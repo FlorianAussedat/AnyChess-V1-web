@@ -1,7 +1,10 @@
 package expo.modules.voskasr
 
 import android.Manifest
+import android.app.ActivityManager
+import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.StatFs
 import androidx.core.content.ContextCompat
 import expo.modules.kotlin.modules.Module
@@ -17,9 +20,11 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipInputStream
 
 class VoskAsrModule : Module() {
@@ -32,6 +37,7 @@ class VoskAsrModule : Module() {
   private val activeSession = AtomicInteger(-1)
   /** Latest start requested by JS. A stop or a newer start supersedes an older one. */
   private val requestedSession = AtomicInteger(-1)
+  private val lastLoadError = AtomicReference<String?>(null)
 
   private var model: Model? = null
   private var modelPath: String? = null
@@ -41,7 +47,6 @@ class VoskAsrModule : Module() {
 
   private val context: android.content.Context
     get() = appContext.reactContext ?: throw IllegalStateException("React context unavailable")
-
   override fun definition() = ModuleDefinition {
     Name("VoskAsr")
 
@@ -139,79 +144,82 @@ class VoskAsrModule : Module() {
       val root = File(context.filesDir, "vosk/$safe")
       val modelDir = File(root, directory)
       val ready = File(root, "READY")
-      val filesOk = File(modelDir, "conf/model.conf").isFile && File(modelDir, "am/final.mdl").isFile
+      val filesOk = modelTreeOk(modelDir)
       val marked = ready.isFile && ready.readText().trim() == directory
       when {
         marked && filesOk -> "installed"
         // Unpacked files without READY can be loaded without downloading again.
         filesOk -> "unpacked"
+        // Partial trees must not look "ready enough" for a silent load.
+        modelDir.isDirectory -> "unpacked"
         else -> "missing"
       }
     }
 
-    AsyncFunction("install") { zipPath: String, destDir: String, sha256: String, directory: String ->
-      io.submit<String> {
-        val zip = File(zipPath)
-        val root = File(destDir)
-        val zipCanon = zip.canonicalPath
-        val rootPrefix = root.canonicalPath + File.separator
-        if (zipCanon == root.canonicalPath || zipCanon.startsWith(rootPrefix)) {
-          throw IllegalStateException("integrity")
-        }
-        if (!zip.isFile) {
-          throw IllegalStateException("integrity")
-        }
-        if (!sha256.equals(hashFile(zip), ignoreCase = true)) {
-          zip.delete()
-          throw IllegalStateException("integrity")
-        }
-        // Drop a previous incomplete unpack, but keep READY until the new tree is verified.
-        val previousReady = File(root, "READY")
-        if (previousReady.exists()) previousReady.delete()
-        if (root.exists()) root.deleteRecursively()
-        root.mkdirs()
-        unzip(zip, root)
-        val modelDir = File(root, directory)
-        if (!File(modelDir, "conf/model.conf").isFile || !File(modelDir, "am/final.mdl").isFile) {
-          root.deleteRecursively()
-          throw IllegalStateException("incompatible")
-        }
-        // Keep the zip until load succeeds so a failed load can retry without re-download.
-        modelDir.absolutePath
-      }.get()
-    }
-
-    AsyncFunction("load") { path: String ->
-      io.submit<Unit> {
-        if (modelPath == path && model != null) {
-          // Ensure READY exists even if a previous run loaded without writing it.
-          val modelDir = File(path)
-          File(modelDir.parentFile, "READY").writeText(modelDir.name)
-          return@submit
-        }
-        stopListening()
+    Function("clearModel") { language: String, keepZip: Boolean ->
+      val safe = if (language == "en") "en" else "fr"
+      val root = File(context.filesDir, "vosk/$safe")
+      if (root.exists()) root.deleteRecursively()
+      if (!keepZip) File(context.filesDir, "vosk/$safe.download.zip").delete()
+      if (modelPath?.startsWith(root.absolutePath) == true) {
         recognizer?.close()
         recognizer = null
         model?.close()
-        tuneDecoder(File(path))
-        try {
-          model = Model(path)
-        } catch (err: Exception) {
-          model = null
-          modelPath = null
-          throw IllegalStateException("load", err)
-        }
-        modelPath = path
-        recognizer = Recognizer(model, SAMPLE_RATE, grammarJson).also {
-          it.setMaxAlternatives(MAX_ALTERNATIVES)
-          it.setWords(true)
-        }
-        val modelDir = File(path)
-        File(modelDir.parentFile, "READY").writeText(modelDir.name)
-        // Zip is disposable only after a successful load.
-        val safe = modelDir.parentFile?.name ?: return@submit
-        File(context.filesDir, "vosk/$safe.download.zip").delete()
+        model = null
+        modelPath = null
+      }
+      true
+    }
+
+    AsyncFunction("diagnose") { language: String, directory: String, probeLoad: Boolean ->
+      io.submit<Map<String, Any?>> {
+        buildLanguageDiagnose(language, directory, probeLoad)
       }.get()
+    }
+
+    AsyncFunction("diagnoseAll") { probeLoad: Boolean ->
+      io.submit<Map<String, Any?>> {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(memInfo)
+        mapOf(
+          "capturedAt" to System.currentTimeMillis().toDouble(),
+          "packageName" to context.packageName,
+          "variant" to "development",
+          "androidSdk" to Build.VERSION.SDK_INT,
+          "device" to "${Build.MANUFACTURER} ${Build.MODEL}",
+          "abis" to Build.SUPPORTED_ABIS.toList(),
+          "freeBytes" to StatFs(context.filesDir.absolutePath).availableBytes.toDouble(),
+          "totalMemoryMb" to if (am != null) (memInfo.totalMem / (1024.0 * 1024.0)) else null,
+          "availMemoryMb" to if (am != null) (memInfo.availMem / (1024.0 * 1024.0)) else null,
+          "voskMaven" to "com.alphacephei:vosk-android:0.3.75",
+          "nativeLibLoaded" to probeNativeLib(),
+          "languages" to listOf(
+            buildLanguageDiagnose("fr", "vosk-model-small-fr-0.22", probeLoad),
+            buildLanguageDiagnose("en", "vosk-model-small-en-us-0.15", probeLoad),
+          ),
+        )
+      }.get()
+    }
+
+    AsyncFunction("install") { zipPath: String, destDir: String, sha256: String, directory: String ->
+      try {
+        io.submit<String> {
+          unpackZip(File(zipPath), File(destDir), sha256, directory)
+        }.get()
+      } catch (err: ExecutionException) {
+        throw remapAsyncError(err)
+      }
+    }
+
+    AsyncFunction("load") { path: String ->
+      try {
+        io.submit<Unit> {
+          loadModelAt(path, allowRetune = true)
+        }.get()
+      } catch (err: ExecutionException) {
+        throw remapAsyncError(err)
+      }
     }
 
     Function("setGrammar") { json: String ->
@@ -476,6 +484,13 @@ class VoskAsrModule : Module() {
     }
   }
 
+  private fun remapAsyncError(err: ExecutionException): Exception {
+    val cause = err.cause
+    if (cause is IllegalStateException) return cause
+    if (cause is Exception) return IllegalStateException(cause.message ?: "load", cause)
+    return IllegalStateException(err.message ?: "load", err)
+  }
+
   private fun tuneDecoder(modelDir: File) {
     val conf = File(modelDir, "conf/model.conf")
     if (!conf.isFile) return
@@ -488,6 +503,245 @@ class VoskAsrModule : Module() {
       .replace(Regex("(?m)^--lattice-beam=.*$"), "--lattice-beam=8.0")
       .replace(Regex("(?m)^--max-active=.*$"), "--max-active=7000")
     if (tuned != text) conf.writeText(tuned)
+  }
+
+  private fun requiredFiles(): List<Pair<String, Long>> = listOf(
+    "am/final.mdl" to 1_000_000L,
+    "conf/model.conf" to 40L,
+    "conf/mfcc.conf" to 20L,
+    "graph/HCLr.fst" to 1_000_000L,
+    "graph/Gr.fst" to 1_000_000L,
+    "graph/phones/word_boundary.int" to 10L,
+    "ivector/final.ie" to 1_000_000L,
+    "ivector/final.dubm" to 1_000L,
+    "ivector/final.mat" to 1_000L,
+    "ivector/global_cmvn.stats" to 10L,
+    "ivector/splice.conf" to 1L,
+  )
+
+  private fun modelTreeOk(modelDir: File): Boolean {
+    if (!modelDir.isDirectory) return false
+    return requiredFiles().all { (relative, minBytes) ->
+      val file = File(modelDir, relative)
+      file.isFile && file.length() >= minBytes
+    }
+  }
+
+  private fun fileDiag(modelDir: File): List<Map<String, Any?>> {
+    return requiredFiles().map { (relative, minBytes) ->
+      val file = File(modelDir, relative)
+      val bytes = if (file.isFile) file.length() else 0L
+      mapOf(
+        "relativePath" to relative,
+        "exists" to file.isFile,
+        "bytes" to bytes.toDouble(),
+        "minBytes" to minBytes.toDouble(),
+        "ok" to (file.isFile && bytes >= minBytes),
+      )
+    }
+  }
+
+  private fun expectedSha(language: String): String {
+    return if (language == "en") {
+      "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498"
+    } else {
+      "cabf6180e177eb9b3a9a9d43a437bd5e549f3a7d09525e5d69a3fed787be12ad"
+    }
+  }
+
+  private fun unpackZip(zip: File, root: File, sha256: String, directory: String): String {
+    val zipCanon = zip.canonicalPath
+    val rootPrefix = root.canonicalPath + File.separator
+    if (zipCanon == root.canonicalPath || zipCanon.startsWith(rootPrefix)) {
+      throw IllegalStateException("integrity")
+    }
+    if (!zip.isFile) {
+      throw IllegalStateException("integrity")
+    }
+    if (!sha256.equals(hashFile(zip), ignoreCase = true)) {
+      zip.delete()
+      throw IllegalStateException("integrity")
+    }
+    val previousReady = File(root, "READY")
+    if (previousReady.exists()) previousReady.delete()
+    if (root.exists()) root.deleteRecursively()
+    root.mkdirs()
+    unzip(zip, root)
+    val modelDir = File(root, directory)
+    if (!modelTreeOk(modelDir)) {
+      val detail = fileDiag(modelDir)
+        .filter { it["ok"] != true }
+        .joinToString(",") { "${it["relativePath"]}=${it["bytes"]}" }
+      root.deleteRecursively()
+      lastLoadError.set("unpack-incomplete:$detail")
+      throw IllegalStateException("incompatible")
+    }
+    return modelDir.absolutePath
+  }
+
+  /**
+   * Load a model directory into the native engine.
+   * READY is written only after Model() succeeds.
+   * When the tree is incomplete or Model() fails and a verified zip remains,
+   * re-extract once so existing installs can heal without a new download.
+   */
+  private fun loadModelAt(path: String, allowRetune: Boolean) {
+    if (modelPath == path && model != null) {
+      val modelDir = File(path)
+      File(modelDir.parentFile, "READY").writeText(modelDir.name)
+      lastLoadError.set(null)
+      return
+    }
+    stopListening()
+    recognizer?.close()
+    recognizer = null
+    model?.close()
+    model = null
+    modelPath = null
+
+    val modelDir = File(path)
+    val root = modelDir.parentFile
+      ?: throw IllegalStateException("load:missing-parent:$path")
+    val language = root.name
+    val zip = File(context.filesDir, "vosk/$language.download.zip")
+    val sha = expectedSha(language)
+
+    if (!modelTreeOk(modelDir) && zip.isFile) {
+      try {
+        unpackZip(zip, root, sha, modelDir.name)
+      } catch (err: Exception) {
+        lastLoadError.set("repair-unpack:${err.message}")
+        throw IllegalStateException("load", err)
+      }
+    }
+    if (!modelTreeOk(modelDir)) {
+      val detail = fileDiag(modelDir)
+        .filter { it["ok"] != true }
+        .joinToString(",") { "${it["relativePath"]}=${it["bytes"]}" }
+      lastLoadError.set("tree-incomplete:$detail")
+      File(root, "READY").delete()
+      throw IllegalStateException("load")
+    }
+
+    if (allowRetune) tuneDecoder(modelDir)
+
+    try {
+      model = Model(path)
+    } catch (first: Exception) {
+      model = null
+      val firstDetail = describeThrowable(first)
+      lastLoadError.set("model-ctor:$firstDetail")
+      if (zip.isFile) {
+        try {
+          unpackZip(zip, root, sha, modelDir.name)
+          if (allowRetune) tuneDecoder(modelDir)
+          model = Model(path)
+          lastLoadError.set("repaired-after:$firstDetail")
+        } catch (second: Exception) {
+          model = null
+          modelPath = null
+          File(root, "READY").delete()
+          lastLoadError.set("model-ctor-retry:${describeThrowable(second)}|first:$firstDetail")
+          throw IllegalStateException("load", second)
+        }
+      } else {
+        modelPath = null
+        File(root, "READY").delete()
+        throw IllegalStateException("load", first)
+      }
+    }
+
+    modelPath = path
+    recognizer = Recognizer(model, SAMPLE_RATE, grammarJson).also {
+      it.setMaxAlternatives(MAX_ALTERNATIVES)
+      it.setWords(true)
+    }
+    File(root, "READY").writeText(modelDir.name)
+    if (lastLoadError.get()?.startsWith("repaired-after:") != true) {
+      lastLoadError.set(null)
+    }
+    zip.delete()
+  }
+
+  private fun describeThrowable(err: Throwable): String {
+    val parts = mutableListOf<String>()
+    var cur: Throwable? = err
+    var depth = 0
+    while (cur != null && depth < 4) {
+      parts.add("${cur.javaClass.simpleName}:${cur.message ?: ""}")
+      cur = cur.cause
+      depth += 1
+    }
+    return parts.joinToString(" <- ")
+  }
+
+  private fun probeNativeLib(): Boolean {
+    return try {
+      System.loadLibrary("vosk")
+      true
+    } catch (_: UnsatisfiedLinkError) {
+      // Already loaded by vosk-android, or unavailable.
+      try {
+        Class.forName("org.vosk.Model")
+        true
+      } catch (_: Throwable) {
+        false
+      }
+    } catch (_: Throwable) {
+      false
+    }
+  }
+
+  private fun buildLanguageDiagnose(
+    language: String,
+    directory: String,
+    probeLoad: Boolean,
+  ): Map<String, Any?> {
+    val safe = if (language == "en") "en" else "fr"
+    val root = File(context.filesDir, "vosk/$safe")
+    val modelDir = File(root, directory)
+    val zip = File(context.filesDir, "vosk/$safe.download.zip")
+    val ready = File(root, "READY")
+    val files = fileDiag(modelDir)
+    val treeOk = modelTreeOk(modelDir)
+    val status = when {
+      ready.isFile && ready.readText().trim() == directory && treeOk -> "installed"
+      modelDir.isDirectory -> "unpacked"
+      else -> "missing"
+    }
+    var zipShaOk: Boolean? = null
+    if (zip.isFile) {
+      zipShaOk = expectedSha(safe).equals(hashFile(zip), ignoreCase = true)
+    }
+    var loadProbeOk: Boolean? = null
+    var loadProbeError: String? = null
+    if (probeLoad && treeOk) {
+      try {
+        val probe = Model(modelDir.absolutePath)
+        probe.close()
+        loadProbeOk = true
+      } catch (err: Exception) {
+        loadProbeOk = false
+        loadProbeError = describeThrowable(err)
+        lastLoadError.set(loadProbeError)
+      }
+    }
+    return mapOf(
+      "language" to safe,
+      "status" to status,
+      "zipPath" to zip.absolutePath,
+      "zipBytes" to if (zip.isFile) zip.length().toDouble() else 0.0,
+      "zipShaOk" to zipShaOk,
+      "rootPath" to root.absolutePath,
+      "modelPath" to modelDir.absolutePath,
+      "readyMarker" to if (ready.isFile) ready.readText().trim() else null,
+      "files" to files,
+      "treeOk" to treeOk,
+      "lastLoadError" to lastLoadError.get(),
+      "loadProbeOk" to loadProbeOk,
+      "loadProbeError" to loadProbeError,
+      "loadedInProcess" to (modelPath == modelDir.absolutePath && model != null),
+    )
   }
 
   companion object {

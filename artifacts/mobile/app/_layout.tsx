@@ -76,6 +76,10 @@ function RootLayoutNav() {
       {typeof __DEV__ !== 'undefined' && __DEV__ ? (
         <Stack.Screen name="dev/stockfish-uci" options={{ headerShown: true }} />
       ) : null}
+      {(typeof __DEV__ !== 'undefined' && __DEV__) ||
+      process.env.EXPO_PUBLIC_APP_CLIENT === 'dev' ? (
+        <Stack.Screen name="dev/vosk-diagnose" options={{ headerShown: true }} />
+      ) : null}
     </Stack>
   );
 }

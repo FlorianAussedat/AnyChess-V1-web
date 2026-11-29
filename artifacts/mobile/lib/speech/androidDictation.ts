@@ -5,6 +5,7 @@
 import { requireOptionalNativeModule } from 'expo';
 import { VOSK_ASR_MODULE_NAME } from '../../modules/vosk-asr/index.ts';
 import type { ModelLocalStatus } from './offlineModelFlow.ts';
+import type { VoskNativeDiag } from './voskDiagnostic.ts';
 
 export type VoskAlternativeEvent = {
   text: string;
@@ -58,6 +59,15 @@ export type VoskAsrNative = {
    * missing = needs download (or older clients that only returned missing).
    */
   status(language: string, directory: string): ModelLocalStatus | 'missing' | 'installed';
+  /** Wipe the unpacked tree; optionally keep the zip for a local reinstall. */
+  clearModel?: (language: string, keepZip: boolean) => boolean;
+  /** Full native diagnostic for Dev copy/paste. Absent on older APKs. */
+  diagnoseAll?: (probeLoad: boolean) => Promise<VoskNativeDiag>;
+  diagnose?: (
+    language: string,
+    directory: string,
+    probeLoad: boolean,
+  ) => Promise<VoskNativeDiag['languages'][number]>;
   addListener(event: 'onResult', listener: (event: VoskResultEvent) => void): Subscription;
   addListener(event: 'onError', listener: (event: { session: number; message: string }) => void): Subscription;
   addListener(event: 'onProgress', listener: (event: VoskProgressEvent) => void): Subscription;

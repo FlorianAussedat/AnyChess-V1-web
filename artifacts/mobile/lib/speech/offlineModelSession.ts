@@ -181,11 +181,38 @@ function reasonFromError(err: unknown): DownloadReason {
   return 'unknown';
 }
 
-async function loadInstalledModel(native: NonNullable<ReturnType<typeof getVoskModule>>): Promise<void> {
+/**
+ * Load the on-disk model. If Model() fails and a verified zip remains,
+ * reinstall locally. A failed reinstall wipes the tree so the next retry can
+ * download. When there is no zip, keep the tree for another prepare attempt
+ * (transient native failures such as memory pressure).
+ */
+async function loadInstalledModel(
+  native: NonNullable<ReturnType<typeof getVoskModule>>,
+): Promise<'loaded'> {
   const spec = VOSK_MODELS[language];
   const paths = native.paths(language);
+  const modelPath = `${paths.root}/${spec.directory}`;
   apply({ type: 'preparing' });
-  await native.load(`${paths.root}/${spec.directory}`);
+  try {
+    await native.load(modelPath);
+    return 'loaded';
+  } catch (first) {
+    const zipBytes = native.zipBytes?.(language) ?? 0;
+    if (zipBytes > 0) {
+      apply({ type: 'installing' });
+      try {
+        const repaired = await native.install(paths.zip, paths.root, spec.sha256, spec.directory);
+        apply({ type: 'preparing' });
+        await native.load(repaired);
+        return 'loaded';
+      } catch (second) {
+        native.clearModel?.(language, false);
+        throw second instanceof Error ? second : new Error(String(second));
+      }
+    }
+    throw first instanceof Error ? first : new Error(String(first));
+  }
 }
 
 async function runPrepareOnly(): Promise<void> {
@@ -201,7 +228,17 @@ async function runPrepareOnly(): Promise<void> {
     apply({ type: 'installed' });
   } catch (err) {
     if (gen !== generation) return;
-    apply({ type: 'install-failed', reason: reasonFromError(err) === 'unknown' ? 'load' : reasonFromError(err) });
+    const reason = reasonFromError(err);
+    const spec = VOSK_MODELS[language];
+    const status = readModelLocalStatus(native, language, spec.directory);
+    const zipBytes = native.zipBytes?.(language) ?? 0;
+    // Tree wiped after a failed zip repair → next retry must download.
+    if (status === 'missing' && zipBytes <= 0) {
+      flow = { ...flow, repairOnly: false };
+      apply({ type: 'install-failed', reason: reason === 'load' ? 'integrity' : reason });
+      return;
+    }
+    apply({ type: 'install-failed', reason: reason === 'unknown' ? 'load' : reason });
   }
 }
 
@@ -219,14 +256,47 @@ async function runDownload(): Promise<void> {
   try {
     const status = readModelLocalStatus(native, language, spec.directory);
     if (status === 'installed') {
-      apply({ type: 'installed' });
-      return;
+      // Still probe load so a stale READY cannot hide a broken tree.
+      try {
+        await loadInstalledModel(native);
+        if (gen !== generation) return;
+        apply({ type: 'installed' });
+        return;
+      } catch (err) {
+        if (gen !== generation) return;
+        const after = readModelLocalStatus(native, language, spec.directory);
+        const zipBytes = native.zipBytes?.(language) ?? 0;
+        if (after === 'missing' && zipBytes <= 0) {
+          // Local repair wiped the tree — continue into download.
+        } else {
+          apply({
+            type: 'install-failed',
+            reason: reasonFromError(err) === 'unknown' ? 'load' : reasonFromError(err),
+          });
+          return;
+        }
+      }
     }
-    if (status === 'unpacked') {
-      await loadInstalledModel(native);
-      if (gen !== generation) return;
-      apply({ type: 'installed' });
-      return;
+    if (status === 'unpacked' || readModelLocalStatus(native, language, spec.directory) === 'unpacked') {
+      try {
+        await loadInstalledModel(native);
+        if (gen !== generation) return;
+        apply({ type: 'installed' });
+        return;
+      } catch (err) {
+        if (gen !== generation) return;
+        const after = readModelLocalStatus(native, language, spec.directory);
+        const zipBytes = native.zipBytes?.(language) ?? 0;
+        if (after === 'missing' && zipBytes <= 0) {
+          // Tree wiped after a failed zip repair — fall through to download.
+        } else {
+          apply({
+            type: 'install-failed',
+            reason: reasonFromError(err) === 'unknown' ? 'load' : reasonFromError(err),
+          });
+          return;
+        }
+      }
     }
 
     const paths = native.paths(language);

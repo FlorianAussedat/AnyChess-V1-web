@@ -169,6 +169,14 @@ describe('offline model download flow', () => {
     assert.equal(failed.state.repairOnly, true);
   });
 
+  it('clears repairOnly after integrity failure so retry can re-download', () => {
+    let state = offer('wifi', 'unpacked');
+    state = reduceModelFlow(state, { type: 'download', network: 'wifi' }).state;
+    const failed = reduceModelFlow(state, { type: 'install-failed', reason: 'integrity' });
+    assert.equal(failed.state.repairOnly, false);
+    assert.equal(failed.state.reason, 'integrity');
+  });
+
   it('is ready only after verification and a successful load', () => {
     assert.equal(modelIsReady({ verified: true, loaded: false }), false);
     assert.equal(modelIsReady({ verified: false, loaded: true }), false);
