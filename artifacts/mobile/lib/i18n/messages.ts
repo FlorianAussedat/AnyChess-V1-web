@@ -374,6 +374,13 @@ export type MessageKey =
   | 'account.importImage'
   | 'account.mascotTitle'
   | 'account.mascotConfirm'
+  | 'account.mascotPicker.classic'
+  | 'account.mascotPicker.openings'
+  | 'account.mascotPicker.blind'
+  | 'account.mascotPicker.puzzles'
+  | 'account.mascotPicker.visualisation'
+  | 'account.mascotPicker.quiz'
+  | 'account.mascotPicker.parties'
   | 'account.avatarChange'
   | 'account.avatarRemove'
   | 'account.avatarCrop'
@@ -1849,6 +1856,14 @@ const fr: Dict = {
   'account.importImage': 'Importer une image',
   'account.mascotTitle': 'Mascottes AnyChess',
   'account.mascotConfirm': 'Utiliser cette mascotte',
+  // Intentional line breaks keep picker labels readable in a 3-column grid.
+  'account.mascotPicker.classic': 'Partie\nclassique',
+  'account.mascotPicker.openings': 'Apprends tes\nouvertures',
+  'account.mascotPicker.blind': 'Mémorisation',
+  'account.mascotPicker.puzzles': 'Entraînement\ntactique',
+  'account.mascotPicker.visualisation': 'Vision de\nl’échiquier',
+  'account.mascotPicker.quiz': 'Culture\ngénérale',
+  'account.mascotPicker.parties': 'Analyses de\nparties',
   'account.avatarChange': 'Modifier la photo',
   'account.avatarRemove': 'Supprimer la photo',
   'account.avatarCrop': 'Recadrer',
@@ -3454,6 +3469,13 @@ const en: Dict = {
   'account.importImage': 'Import an image',
   'account.mascotTitle': 'AnyChess mascots',
   'account.mascotConfirm': 'Use this mascot',
+  'account.mascotPicker.classic': 'Classic\ngame',
+  'account.mascotPicker.openings': 'Learn your\nopenings',
+  'account.mascotPicker.blind': 'Memorization',
+  'account.mascotPicker.puzzles': 'Tactical\ntraining',
+  'account.mascotPicker.visualisation': 'Board\nvision',
+  'account.mascotPicker.quiz': 'General\nknowledge',
+  'account.mascotPicker.parties': 'Game\nanalysis',
   'account.avatarChange': 'Change photo',
   'account.avatarRemove': 'Remove photo',
   'account.avatarCrop': 'Crop',

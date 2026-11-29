@@ -41,9 +41,12 @@ describe('release brand asset and route integrity', () => {
   });
   it('keeps all eleven stable offline mascot avatars backed by official images', () => {
     const { mascotImage } = bundledModule('components/profile/mascotImages.ts');
-    const catalog = readFileSync(new URL('lib/profile/mascotCatalog.ts', mobile), 'utf8');
-    const ids = [...catalog.matchAll(/id:\s*'([^']+)'/g)].map((match) => match[1]);
+    const { listMascotIds, listSelectableAvatarMascotIds } = bundledModule(
+      'lib/profile/mascotCatalog.ts',
+    );
+    const ids = listMascotIds();
     assert.equal(ids.length, 11);
+    assert.equal(listSelectableAvatarMascotIds().length, 7);
     for (const id of ids) assert.match(mascotImage(id), /assets\/brand\/mascots\/.*\.png$/);
     assert.equal(mascotImage('unknown-avatar'), null);
   });
