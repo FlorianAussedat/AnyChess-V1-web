@@ -538,4 +538,46 @@ describe('avatar crop dialog', () => {
       root!.unmount();
     });
   });
+
+  it('lists seven mode mascots and hides the orange difficulty set', async () => {
+    let root: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      root = TestRenderer.create(
+        <AvatarField
+          username="Ada"
+          imageUri={null}
+          onChange={() => {}}
+          mascotSource={() => ({ uri: 'mascot' })}
+        />,
+      );
+    });
+    await act(async () => {
+      byId(root!, 'avatar-field-add').props.onPress();
+    });
+    await act(async () => {
+      await byId(root!, 'avatar-choice-mascot').props.onPress();
+    });
+    for (const id of [
+      'classic-knight-soundwave',
+      'openings-knight-reading',
+      'blind-knight-blindfold',
+      'tactics-knight-calculator',
+      'visualisation-knight-binoculars',
+      'quiz-knight-detective',
+      'player-knight-dj',
+    ]) {
+      assert.ok(byId(root!, `avatar-mascot-${id}`));
+    }
+    for (const id of [
+      'difficulty-debutant',
+      'difficulty-confirme',
+      'difficulty-expert',
+      'difficulty-gm',
+    ]) {
+      assert.throws(() => byId(root!, `avatar-mascot-${id}`));
+    }
+    await act(async () => {
+      root!.unmount();
+    });
+  });
 });
