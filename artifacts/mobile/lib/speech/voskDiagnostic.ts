@@ -26,8 +26,18 @@ export type VoskLanguageDiag = {
   lastLoadError: string | null;
   loadProbeOk: boolean | null;
   loadProbeError: string | null;
+  /** Clarifies that loadProbeOk is Model-only, not engine READY. */
+  loadProbeNote?: string | null;
   bundledAsset?: boolean;
   bundledAssetBytes?: number;
+  loadedInProcess?: boolean;
+};
+
+export type VoskGrammarDiag = {
+  kind: string;
+  byteLength: number;
+  phraseCount: number;
+  preview: string;
 };
 
 export type VoskNativeDiag = {
@@ -46,9 +56,20 @@ export type VoskNativeDiag = {
   bundledFr?: boolean;
   bundledEn?: boolean;
   modelBusy?: boolean;
+  /** How long modelBusy has been true (ms); 0 when idle. */
+  modelBusyForMs?: number | null;
   loadedPath?: string | null;
+  /** True only when Model + Recognizer are both resident. */
+  engineReady?: boolean | null;
+  modelResident?: boolean | null;
+  recognizerResident?: boolean | null;
+  speechActive?: boolean | null;
+  grammar?: VoskGrammarDiag | null;
+  loadProbeMeaning?: string | null;
   lastNativeOp?: string | null;
   pageSizeHint?: string;
+  workerThread?: string | null;
+  modulesQueueNote?: string | null;
   languages: VoskLanguageDiag[];
 };
 
@@ -74,11 +95,29 @@ export function formatVoskDiagnostic(report: VoskNativeDiag): string {
     `bundledFr=${report.bundledFr ?? 'n/a'}`,
     `bundledEn=${report.bundledEn ?? 'n/a'}`,
     `modelBusy=${report.modelBusy ?? 'n/a'}`,
+    `modelBusyForMs=${report.modelBusyForMs ?? 'n/a'}`,
+    `engineReady=${report.engineReady ?? 'n/a'}`,
+    `modelResident=${report.modelResident ?? 'n/a'}`,
+    `recognizerResident=${report.recognizerResident ?? 'n/a'}`,
+    `speechActive=${report.speechActive ?? 'n/a'}`,
     `loadedPath=${report.loadedPath ?? 'n/a'}`,
     `lastNativeOp=${report.lastNativeOp ?? 'n/a'}`,
     `pageSizeHint=${report.pageSizeHint ?? 'n/a'}`,
-    '',
+    `workerThread=${report.workerThread ?? 'n/a'}`,
+    `loadProbeMeaning=${report.loadProbeMeaning ?? 'n/a'}`,
   ];
+  if (report.grammar) {
+    lines.push(
+      `grammar.kind=${report.grammar.kind} bytes=${report.grammar.byteLength} phrases=${report.grammar.phraseCount}`,
+    );
+    lines.push(`grammar.preview=${report.grammar.preview}`);
+  } else {
+    lines.push('grammar=n/a');
+  }
+  if (report.modulesQueueNote) {
+    lines.push(`modulesQueueNote=${report.modulesQueueNote}`);
+  }
+  lines.push('');
   for (const lang of report.languages) {
     const spec = VOSK_MODELS[lang.language];
     lines.push(`## ${lang.language} (${spec.directory})`);
@@ -95,6 +134,8 @@ export function formatVoskDiagnostic(report: VoskNativeDiag): string {
     lines.push(`lastLoadError=${lang.lastLoadError ?? 'none'}`);
     lines.push(`loadProbeOk=${lang.loadProbeOk}`);
     lines.push(`loadProbeError=${lang.loadProbeError ?? 'none'}`);
+    lines.push(`loadProbeNote=${lang.loadProbeNote ?? 'n/a'}`);
+    lines.push(`loadedInProcess=${lang.loadedInProcess ?? 'n/a'}`);
     for (const file of lang.files) {
       lines.push(
         `file ${file.ok ? 'OK' : 'BAD'} ${file.relativePath} bytes=${file.bytes} min=${file.minBytes} exists=${file.exists}`,

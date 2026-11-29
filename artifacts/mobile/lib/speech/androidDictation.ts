@@ -70,6 +70,11 @@ export type VoskAsrNative = {
   ensureFromAssets?: (language: string, directory: string, sha256: string) => Promise<string>;
   /** True when Model+Recognizer are resident and idle. */
   isModelReady?: () => boolean;
+  /**
+   * True while ensure/load/start holds the native model lock.
+   * Never start a second Model/Recognizer or call clearModel while busy.
+   */
+  isModelBusy?: () => boolean;
   /** Full native diagnostic for Dev/Preview copy/paste. Absent on older APKs. */
   diagnoseAll?: (probeLoad: boolean) => Promise<VoskNativeDiag>;
   diagnose?: (

@@ -5,10 +5,13 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import android.os.StatFs
 import androidx.core.content.ContextCompat
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import org.json.JSONArray
 import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
@@ -23,16 +26,24 @@ import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipInputStream
 
 class VoskAsrModule : Module() {
+  /**
+   * Dedicated worker for Model/Recognizer. AsyncFunctions schedule work here and
+   * resolve a Promise — never Future.get() on Expo modulesQueue, and never run
+   * multi-second JNI ctors on that shared queue.
+   */
   private val io = Executors.newSingleThreadExecutor { runnable ->
     Thread(runnable, "vosk-asr").apply { isDaemon = true }
   }
-  /** Serializes model load / start / stop. Never nest Future.get() on Expo modulesQueue. */
+  /** Serializes model load / start / stop. */
   private val modelLock = Any()
   private val modelBusy = AtomicBoolean(false)
+  /** elapsedRealtime when modelBusy became true; 0 when idle. */
+  private val busySinceElapsed = AtomicLong(0L)
   private val cancelDownload = AtomicBoolean(false)
   private val pauseDownload = AtomicBoolean(false)
   private val activeTransferId = AtomicInteger(0)
@@ -45,6 +56,7 @@ class VoskAsrModule : Module() {
   private var modelPath: String? = null
   private var recognizer: Recognizer? = null
   private var speech: SpeechService? = null
+  /** "[]" / blank = free recognition (never pass to Recognizer 3-arg ctor). */
   private var grammarJson: String = "[]"
 
   private val context: android.content.Context
@@ -162,7 +174,16 @@ class VoskAsrModule : Module() {
     Function("clearModel") { language: String, keepZip: Boolean ->
       val safe = if (language == "en") "en" else "fr"
       val root = File(context.filesDir, "vosk/$safe")
+      // Never release or delete while Model/Recognizer construction holds the lock.
+      if (modelBusy.get()) {
+        writeBreadcrumb("clearModel:busy:$safe")
+        return@Function false
+      }
       synchronized(modelLock) {
+        if (modelBusy.get()) {
+          writeBreadcrumb("clearModel:busy2:$safe")
+          return@Function false
+        }
         stopListening()
         if (modelPath?.startsWith(root.absolutePath) == true) {
           releaseModelUnlocked()
@@ -181,82 +202,67 @@ class VoskAsrModule : Module() {
 
     /**
      * Prepare + load one language from the APK asset. Reuses a valid on-disk
-     * tree. No network. Only this language is loaded into memory.
-     *
-     * Runs on Expo modulesQueue (already async). Must NOT Future.get() another
-     * executor — that blocked the queue during Model() and contributed to
-     * process death right after mic-permission resume.
+     * tree. No network. Heavy JNI runs on vosk-asr — Promise resolves off
+     * modulesQueue (never Future.get()).
      */
-    AsyncFunction("ensureFromAssets") { language: String, directory: String, sha256: String ->
-      withModelLock {
+    AsyncFunction("ensureFromAssets") { language: String, directory: String, sha256: String, promise: Promise ->
+      runModelAsync(promise) {
         ensureModelFromAssets(language, directory, sha256)
       }
     }
 
-    AsyncFunction("diagnose") { language: String, directory: String, probeLoad: Boolean ->
-      withModelLock {
-        // Never construct a second Model while one is loaded (probeLoad=false
-        // unless the caller explicitly wants a disposable probe).
-        buildLanguageDiagnose(language, directory, probeLoad && model == null)
-      }
-    }
-
-    AsyncFunction("diagnoseAll") { probeLoad: Boolean ->
-      withModelLock {
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        val memInfo = ActivityManager.MemoryInfo()
-        am?.getMemoryInfo(memInfo)
-        val variantLabel = when {
-          context.packageName.endsWith(".preview") -> "preview"
-          context.packageName.endsWith(".dev") -> "development"
-          else -> "release"
+    /** Snapshot diagnostics. Does NOT take modelBusy (avoids false positives). */
+    AsyncFunction("diagnose") { language: String, directory: String, probeLoad: Boolean, promise: Promise ->
+      io.execute {
+        try {
+          val busy = modelBusy.get()
+          val result = synchronized(modelLock) {
+            // Never construct a second Model while one is resident or loading.
+            buildLanguageDiagnose(
+              language,
+              directory,
+              probeLoad && model == null && !busy,
+            )
+          }
+          promise.resolve(result)
+        } catch (err: Throwable) {
+          rejectVosk(promise, err)
         }
-        val allowProbe = probeLoad && model == null
-        mapOf(
-          "capturedAt" to System.currentTimeMillis().toDouble(),
-          "packageName" to context.packageName,
-          "variant" to variantLabel,
-          "androidSdk" to Build.VERSION.SDK_INT,
-          "device" to "${Build.MANUFACTURER} ${Build.MODEL}",
-          "abis" to Build.SUPPORTED_ABIS.toList(),
-          "pageSizeHint" to pageSizeHint(),
-          "freeBytes" to StatFs(context.filesDir.absolutePath).availableBytes.toDouble(),
-          "totalMemoryMb" to if (am != null) (memInfo.totalMem / (1024.0 * 1024.0)) else null,
-          "availMemoryMb" to if (am != null) (memInfo.availMem / (1024.0 * 1024.0)) else null,
-          "voskMaven" to "com.alphacephei:vosk-android:0.3.75",
-          "nativeLibLoaded" to probeNativeLib(),
-          "modelBusy" to modelBusy.get(),
-          "loadedPath" to modelPath,
-          "lastNativeOp" to readBreadcrumb(),
-          "bundledFr" to bundledAssetExists("fr"),
-          "bundledEn" to bundledAssetExists("en"),
-          "languages" to listOf(
-            buildLanguageDiagnose("fr", "vosk-model-small-fr-0.22", allowProbe),
-            buildLanguageDiagnose("en", "vosk-model-small-en-us-0.15", allowProbe),
-          ),
-        )
       }
     }
 
-    AsyncFunction("install") { zipPath: String, destDir: String, sha256: String, directory: String ->
-      withModelLock {
+    AsyncFunction("diagnoseAll") { probeLoad: Boolean, promise: Promise ->
+      io.execute {
+        try {
+          promise.resolve(buildDiagnoseAll(probeLoad))
+        } catch (err: Throwable) {
+          rejectVosk(promise, err)
+        }
+      }
+    }
+
+    AsyncFunction("install") { zipPath: String, destDir: String, sha256: String, directory: String, promise: Promise ->
+      runModelAsync(promise) {
         unpackZip(File(zipPath), File(destDir), sha256, directory)
       }
     }
 
-    AsyncFunction("load") { path: String ->
-      withModelLock {
+    AsyncFunction("load") { path: String, promise: Promise ->
+      runModelAsync(promise) {
         loadModelAt(path, allowRetune = true)
+        null
       }
     }
 
     Function("setGrammar") { json: String ->
       grammarJson = if (json.isBlank()) "[]" else json
       synchronized(modelLock) {
+        val rec = recognizer ?: return@synchronized
         try {
-          recognizer?.setGrammar(grammarJson)
+          applyGrammarUnlocked(rec, grammarJson, phase = "setGrammar")
         } catch (err: Throwable) {
           lastLoadError.set("setGrammar:${describeThrowable(err)}")
+          writeBreadcrumb("setGrammar:fail:${describeThrowable(err)}")
         }
       }
     }
@@ -270,18 +276,21 @@ class VoskAsrModule : Module() {
       synchronized(modelLock) { model != null && recognizer != null && !modelBusy.get() }
     }
 
-    AsyncFunction("start") { sessionId: Int ->
+    Function("isModelBusy") {
+      modelBusy.get()
+    }
+
+    AsyncFunction("start") { sessionId: Int, promise: Promise ->
       requestedSession.set(sessionId)
-      withModelLock {
-        if (requestedSession.get() != sessionId) return@withModelLock
-        if (modelBusy.get()) throw IllegalStateException("model")
+      runModelAsync(promise) {
+        if (requestedSession.get() != sessionId) return@runModelAsync null
         if (!hasPermission()) throw IllegalStateException("permission")
         val rec = recognizer ?: throw IllegalStateException("model")
         stopListening()
-        if (requestedSession.get() != sessionId) return@withModelLock
+        if (requestedSession.get() != sessionId) return@runModelAsync null
         writeBreadcrumb("startListening:session=$sessionId")
         try {
-          rec.setGrammar(grammarJson)
+          applyGrammarUnlocked(rec, grammarJson, phase = "start")
           activeSession.set(sessionId)
           val service = SpeechService(rec, SAMPLE_RATE)
           speech = service
@@ -294,6 +303,7 @@ class VoskAsrModule : Module() {
           writeBreadcrumb("startListening:fail:${describeThrowable(err)}")
           throw IllegalStateException("load", err)
         }
+        null
       }
     }
 
@@ -321,17 +331,185 @@ class VoskAsrModule : Module() {
     }
   }
 
-  private inline fun <T> withModelLock(block: () -> T): T {
-    synchronized(modelLock) {
-      if (!modelBusy.compareAndSet(false, true)) {
-        throw IllegalStateException("model")
-      }
+  /** Reject Expo Promise with a compact code/message. */
+  private fun rejectVosk(promise: Promise, err: Throwable) {
+    val msg = err.message ?: err.javaClass.simpleName
+    val code = when {
+      msg == "busy" || msg.contains("busy", ignoreCase = true) -> "E_BUSY"
+      msg == "permission" -> "E_PERMISSION"
+      msg == "model" || msg == "invalid-model" || msg == "load" -> "E_LOAD"
+      msg == "invalid-grammar" -> "E_GRAMMAR"
+      else -> "E_VOSK"
+    }
+    promise.reject(code, msg, err)
+  }
+
+  /**
+   * Run [block] on vosk-asr under modelBusy + modelLock, then resolve/reject
+   * [promise]. Never blocks Expo modulesQueue with Future.get().
+   */
+  private fun runModelAsync(promise: Promise, block: () -> Any?) {
+    if (!modelBusy.compareAndSet(false, true)) {
+      promise.reject("E_BUSY", "busy", null)
+      return
+    }
+    busySinceElapsed.set(SystemClock.elapsedRealtime())
+    io.execute {
       try {
-        return block()
+        val result = synchronized(modelLock) { block() }
+        promise.resolve(result)
+      } catch (err: Throwable) {
+        rejectVosk(promise, err)
       } finally {
+        busySinceElapsed.set(0L)
         modelBusy.set(false)
       }
     }
+  }
+
+  /**
+   * Exclusive access for Model/Recognizer/SpeechService. Prefer [runModelAsync]
+   * for Expo-facing entry points so modulesQueue stays free.
+   */
+  private fun <T> withModelLock(block: () -> T): T {
+    if (!modelBusy.compareAndSet(false, true)) {
+      throw IllegalStateException("busy")
+    }
+    busySinceElapsed.set(SystemClock.elapsedRealtime())
+    return try {
+      synchronized(modelLock) { block() }
+    } finally {
+      busySinceElapsed.set(0L)
+      modelBusy.set(false)
+    }
+  }
+
+  private fun grammarKindOf(json: String): String {
+    val trimmed = json.trim()
+    if (trimmed.isEmpty() || trimmed == "[]") return "free"
+    return try {
+      val arr = JSONArray(trimmed)
+      if (arr.length() == 0) "free" else "constrained"
+    } catch (_: Throwable) {
+      "invalid"
+    }
+  }
+
+  private fun grammarSummary(json: String): Map<String, Any?> {
+    val trimmed = json.trim().ifEmpty { "[]" }
+    val kind = grammarKindOf(trimmed)
+    val phraseCount = try {
+      if (kind == "free") 0 else JSONArray(trimmed).length()
+    } catch (_: Throwable) {
+      -1
+    }
+    return mapOf(
+      "kind" to kind,
+      "byteLength" to trimmed.toByteArray(Charsets.UTF_8).size,
+      "phraseCount" to phraseCount,
+      "preview" to trimmed.take(120),
+    )
+  }
+
+  /**
+   * Apply grammar to an existing Recognizer. Empty / "[]" = free dictation —
+   * do NOT call setGrammar("[]") (that can hang on some Vosk builds).
+   * Constrained JSON goes through setGrammar.
+   */
+  private fun applyGrammarUnlocked(rec: Recognizer, json: String, phase: String) {
+    val kind = grammarKindOf(json)
+    writeBreadcrumb("$phase:grammar:$kind")
+    val t0 = SystemClock.elapsedRealtime()
+    when (kind) {
+      "free" -> {
+        // No-op: 2-arg Recognizer already free; avoid setGrammar("[]").
+      }
+      "constrained" -> {
+        rec.setGrammar(json.trim())
+      }
+      else -> throw IllegalStateException("invalid-grammar")
+    }
+    writeBreadcrumb("$phase:grammar:ok:${SystemClock.elapsedRealtime() - t0}ms")
+  }
+
+  private fun timedNative(label: String, block: () -> Unit) {
+    writeBreadcrumb("$label:begin")
+    val t0 = SystemClock.elapsedRealtime()
+    try {
+      block()
+      writeBreadcrumb("$label:ok:${SystemClock.elapsedRealtime() - t0}ms")
+    } catch (err: Throwable) {
+      writeBreadcrumb("$label:fail:${SystemClock.elapsedRealtime() - t0}ms:${describeThrowable(err)}")
+      throw err
+    }
+  }
+
+  private fun buildDiagnoseAll(probeLoad: Boolean): Map<String, Any?> {
+    val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+    val memInfo = ActivityManager.MemoryInfo()
+    am?.getMemoryInfo(memInfo)
+    val variantLabel = when {
+      context.packageName.endsWith(".preview") -> "preview"
+      context.packageName.endsWith(".dev") -> "development"
+      else -> "release"
+    }
+    val busy = modelBusy.get()
+    val busyForMs = if (busy) {
+      val since = busySinceElapsed.get()
+      if (since > 0L) SystemClock.elapsedRealtime() - since else -1L
+    } else {
+      0L
+    }
+    // Probe only when nothing is resident and nothing is loading — loadProbeOk
+    // means "Model ctor alone works", NOT "engine is READY".
+    val allowProbe = probeLoad && !busy
+    val snapshot = synchronized(modelLock) {
+      val resident = model != null
+      val probeAllowed = allowProbe && !resident
+      mapOf(
+        "loadedPath" to modelPath,
+        "engineReady" to (model != null && recognizer != null),
+        "modelResident" to resident,
+        "recognizerResident" to (recognizer != null),
+        "speechActive" to (speech != null),
+        "grammar" to grammarSummary(grammarJson),
+        "languages" to listOf(
+          buildLanguageDiagnose("fr", "vosk-model-small-fr-0.22", probeAllowed),
+          buildLanguageDiagnose("en", "vosk-model-small-en-us-0.15", probeAllowed),
+        ),
+      )
+    }
+    return mapOf(
+      "capturedAt" to System.currentTimeMillis().toDouble(),
+      "packageName" to context.packageName,
+      "variant" to variantLabel,
+      "androidSdk" to Build.VERSION.SDK_INT,
+      "device" to "${Build.MANUFACTURER} ${Build.MODEL}",
+      "abis" to Build.SUPPORTED_ABIS.toList(),
+      "pageSizeHint" to pageSizeHint(),
+      "freeBytes" to StatFs(context.filesDir.absolutePath).availableBytes.toDouble(),
+      "totalMemoryMb" to if (am != null) (memInfo.totalMem / (1024.0 * 1024.0)) else null,
+      "availMemoryMb" to if (am != null) (memInfo.availMem / (1024.0 * 1024.0)) else null,
+      "voskMaven" to "com.alphacephei:vosk-android:0.3.75",
+      "nativeLibLoaded" to probeNativeLib(),
+      "modelBusy" to busy,
+      "modelBusyForMs" to busyForMs.toDouble(),
+      "loadedPath" to snapshot["loadedPath"],
+      "engineReady" to snapshot["engineReady"],
+      "modelResident" to snapshot["modelResident"],
+      "recognizerResident" to snapshot["recognizerResident"],
+      "speechActive" to snapshot["speechActive"],
+      "grammar" to snapshot["grammar"],
+      "loadProbeMeaning" to
+        "loadProbeOk=Model.ctor only; engine READY needs Model+Recognizer+setMaxAlternatives+setWords",
+      "lastNativeOp" to readBreadcrumb(),
+      "workerThread" to "vosk-asr",
+      "modulesQueueNote" to
+        "ensure/load/start resolve via Promise on vosk-asr; no Future.get on modulesQueue",
+      "bundledFr" to bundledAssetExists("fr"),
+      "bundledEn" to bundledAssetExists("en"),
+      "languages" to snapshot["languages"],
+    )
   }
 
   private fun bundledAssetName(safe: String): String = "vosk/$safe.model.zip"
@@ -810,10 +988,39 @@ class VoskAsrModule : Module() {
   }
 
   /**
+   * Construct Model + free Recognizer (2-arg) + setMaxAlternatives + setWords,
+   * then optionally apply constrained grammar. Each step is breadcrumbed with
+   * duration. Never pass grammarJson="[]" to the 3-arg Recognizer ctor.
+   */
+  private fun constructEngineAt(path: String) {
+    val g = grammarSummary(grammarJson)
+    writeBreadcrumb(
+      "load:construct path=${path.takeLast(48)} grammar=${g["kind"]} bytes=${g["byteLength"]}",
+    )
+    timedNative("load:Model.ctor") {
+      model = Model(path)
+    }
+    // Always 2-arg ctor first. Passing "[]" to the 3-arg ctor hung for tens of
+    // seconds on Pixel 8 Pro (SDK 37) with lastNativeOp stuck at
+    // load:Recognizer.ctor while loadProbeOk (Model-only) stayed true.
+    timedNative("load:Recognizer.ctor") {
+      recognizer = Recognizer(model!!, SAMPLE_RATE)
+    }
+    timedNative("load:setMaxAlternatives") {
+      recognizer!!.setMaxAlternatives(MAX_ALTERNATIVES)
+    }
+    timedNative("load:setWords") {
+      recognizer!!.setWords(true)
+    }
+    applyGrammarUnlocked(recognizer!!, grammarJson, phase = "load")
+  }
+
+  /**
    * Load a model directory into the native engine.
-   * READY is written only after Model() succeeds.
-   * When the tree is incomplete or Model() fails and a verified zip remains,
+   * READY is written only after Model()+Recognizer()+options succeed.
+   * When the tree is incomplete or construction fails and a verified zip remains,
    * re-extract once so existing installs can heal without a new download.
+   * Never starts a second concurrent engine; release only after failure.
    */
   private fun loadModelAt(path: String, allowRetune: Boolean) {
     if (modelPath == path && model != null && recognizer != null) {
@@ -821,6 +1028,16 @@ class VoskAsrModule : Module() {
       File(modelDir.parentFile, "READY").writeText(modelDir.name)
       lastLoadError.set(null)
       writeBreadcrumb("load:reuse:$path")
+      if (allowRetune) {
+        try {
+          val r = recognizer!!
+          timedNative("retune:setMaxAlternatives") { r.setMaxAlternatives(MAX_ALTERNATIVES) }
+          timedNative("retune:setWords") { r.setWords(true) }
+          applyGrammarUnlocked(r, grammarJson, phase = "retune")
+        } catch (err: Throwable) {
+          lastLoadError.set("retune:${describeThrowable(err)}")
+        }
+      }
       return
     }
     stopListening()
@@ -858,13 +1075,7 @@ class VoskAsrModule : Module() {
     ensureMemoryForModel()
 
     try {
-      writeBreadcrumb("load:Model.ctor:$path")
-      model = Model(path)
-      writeBreadcrumb("load:Recognizer.ctor")
-      recognizer = Recognizer(model, SAMPLE_RATE, grammarJson).also {
-        it.setMaxAlternatives(MAX_ALTERNATIVES)
-        it.setWords(true)
-      }
+      constructEngineAt(path)
     } catch (first: Throwable) {
       releaseModelUnlocked()
       val firstDetail = describeThrowable(first)
@@ -876,11 +1087,7 @@ class VoskAsrModule : Module() {
           if (allowRetune) tuneDecoder(modelDir)
           ensureMemoryForModel()
           writeBreadcrumb("load:Model.retry")
-          model = Model(path)
-          recognizer = Recognizer(model, SAMPLE_RATE, grammarJson).also {
-            it.setMaxAlternatives(MAX_ALTERNATIVES)
-            it.setWords(true)
-          }
+          constructEngineAt(path)
           lastLoadError.set("repaired-after:$firstDetail")
         } catch (second: Throwable) {
           releaseModelUnlocked()
@@ -908,7 +1115,7 @@ class VoskAsrModule : Module() {
       lastLoadError.set(null)
     }
     zip.delete()
-    writeBreadcrumb("load:ok:$path")
+    writeBreadcrumb("load:READY:$path")
   }
 
   private fun describeThrowable(err: Throwable): String {
@@ -991,7 +1198,9 @@ class VoskAsrModule : Module() {
       "lastLoadError" to lastLoadError.get(),
       "loadProbeOk" to loadProbeOk,
       "loadProbeError" to loadProbeError,
-      "loadedInProcess" to (modelPath == modelDir.absolutePath && model != null),
+      "loadProbeNote" to
+        "loadProbeOk probes Model() only then closes it; does not create Recognizer or set READY",
+      "loadedInProcess" to (modelPath == modelDir.absolutePath && model != null && recognizer != null),
     )
   }
 

@@ -290,6 +290,10 @@ async function runEnsureFromAssets(): Promise<void> {
   });
   await enqueueEnsure(async () => {
     try {
+      // Refuse overlapping native construction without releasing an in-flight engine.
+      if (native.isModelBusy?.()) {
+        throw new Error('busy');
+      }
       apply({ type: 'preparing' });
       await native.ensureFromAssets!(language, spec.directory, spec.sha256);
       if (gen !== generation) return;
@@ -337,6 +341,9 @@ export async function prepareBundledDictation(
         apply({ type: 'preparing' });
         const paths = native.paths(nextLanguage);
         await enqueueEnsure(async () => {
+          if (native.isModelBusy?.()) {
+            throw new Error('busy');
+          }
           await native.load(`${paths.root}/${spec.directory}`);
         });
         apply({ type: 'installed' });
@@ -378,6 +385,9 @@ export function noteOfflineNetwork(network: NetworkKind): void {
 
 function reasonFromError(err: unknown): DownloadReason {
   const message = String(err).toLowerCase();
+  // Native E_BUSY / "busy": another ensure/load holds the lock. Do not wipe
+  // or start a second engine — surface as load so the banner offers Retry.
+  if (message.includes('busy') || message.includes('e_busy')) return 'load';
   if (message.includes('integrity')) return 'integrity';
   if (message.includes('incompatible')) return 'incompatible';
   if (message.includes('space') || message.includes('enospc')) return 'space';
@@ -412,7 +422,10 @@ async function loadInstalledModel(
         await native.load(repaired);
         return 'loaded';
       } catch (second) {
-        native.clearModel?.(language, false);
+        // Never wipe while the native lock is held (in-flight Model/Recognizer).
+        if (!native.isModelBusy?.()) {
+          native.clearModel?.(language, false);
+        }
         throw second instanceof Error ? second : new Error(String(second));
       }
     }

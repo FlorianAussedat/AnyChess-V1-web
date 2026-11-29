@@ -18,6 +18,14 @@ describe('formatVoskDiagnostic', () => {
       voskMaven: 'com.alphacephei:vosk-android:0.3.75',
       nativeLibLoaded: true,
       gitSha: 'abc1234deadbeef',
+      modelBusy: true,
+      modelBusyForMs: 46328,
+      engineReady: false,
+      modelResident: false,
+      recognizerResident: false,
+      loadProbeMeaning: 'loadProbeOk=Model.ctor only',
+      grammar: { kind: 'free', byteLength: 2, phraseCount: 0, preview: '[]' },
+      lastNativeOp: '123|load:Recognizer.ctor:begin',
       languages: [
         {
           language: 'fr',
@@ -50,5 +58,9 @@ describe('formatVoskDiagnostic', () => {
     assert.match(text, /lastLoadError=model-ctor:IOException:Failed to create a model/);
     assert.match(text, /file BAD ivector\/final\.ie/);
     assert.match(text, /requiredFileCount=11/);
+    assert.match(text, /modelBusyForMs=46328/);
+    assert.match(text, /engineReady=false/);
+    assert.match(text, /grammar\.kind=free/);
+    assert.match(text, /loadProbeMeaning=loadProbeOk=Model\.ctor only/);
   });
 });
