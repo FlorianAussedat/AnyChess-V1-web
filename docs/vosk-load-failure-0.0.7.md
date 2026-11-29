@@ -3,8 +3,13 @@
 ## SHA de référence
 
 - Branche de travail : `cursor/vosk-load-failure-252d` (base `major-update/0.0.7`)
-- APK Dev précédent distribué : SHA `f5c718b` (prerelease `v0.0.7-dev-f5c718b`)
-- Package conservé : `com.anychess.dev` — certificat debug Expo inchangé
+- Commit APK : `422d571`
+- APK Dev précédent : SHA `f5c718b` (prerelease `v0.0.7-dev-f5c718b`)
+- **Nouvel APK Dev** : [AnyChess-Dev-0.0.7-422d571.apk](https://github.com/FlorianAussedat/AnyChess-V1-web/releases/download/v0.0.7-dev-422d571/AnyChess-Dev-0.0.7-422d571.apk)  
+  (prerelease `v0.0.7-dev-422d571`)
+- Package : `com.anychess.dev` — versionCode `1` — certificat debug Expo  
+  SHA-256 `FA:C6:17:45:DC:09:03:78:6F:B9:ED:E6:2A:96:2B:39:9F:73:48:F0:BB:6F:89:9B:83:32:66:75:91:03:3B:9C`
+- `libvosk.so` arm64-v8a embarqué (~10 Mo) — compatible Pixel 8 Pro
 
 ## Cause identifiée
 
@@ -42,6 +47,7 @@
 |------|--------|----------|
 | Unitaires `offlineModelFlow` / `offlineModelSession` / `voskDiagnostic` | Simulation JS | OK |
 | SHA + `Model()` FR/EN via **Vosk Python host** (pas JNI Android) | Moteur natif Linux, pas émulateur | FULL_OK ; arbre `final.ie` tronqué → FAIL attendu |
-| Émulateur Android / APK installé sur Pixel | Non exécuté dans cet environnement (pas d’ADB/SDK émulateur ici) | À confirmer sur appareil via le nouvel APK + diagnostic Dev |
+| `assembleDebug` local → APK `com.anychess.dev` | Build natif réel (Gradle) | BUILD SUCCESSFUL ; symboles `diagnoseAll` / `modelTreeOk` présents dans le DEX |
+| Émulateur Android / install Pixel | Non exécuté ici (pas d’émulateur/ADB device) | À confirmer sur Pixel : installer l’APK, Paramètres → Diagnostic Vosk |
 
 Le problème n’est **pas** déclaré résolu sur Pixel tant que le diagnostic Dev ne montre pas `loadProbeOk=true` et `status=installed` après Préparer.
