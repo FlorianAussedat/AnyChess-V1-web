@@ -140,6 +140,12 @@ export class StockfishEngine implements ChessEngine {
     });
   }
 
+  private searchBudgetMs: number | null = null;
+
+  setSearchBudgetMs(ms: number | null): void {
+    this.searchBudgetMs = ms != null && Number.isFinite(ms) ? Math.max(50, ms) : null;
+  }
+
   async pickMove(game: Chess): Promise<Move | null> {
     return this.runExclusive(() => this.performSearch(game));
   }
@@ -164,11 +170,13 @@ export class StockfishEngine implements ChessEngine {
       return legalMoves[0] ?? null;
     }
 
-    const go = gameGoCommand(this.config);
+    const go = gameGoCommand(this.config, this.searchBudgetMs);
     const movetimeMs =
-      this.config.multiPv > 1
-        ? FLOOR_VARIETY_MOVETIME_MS
-        : humanEloSearchLimit(this.config.elo).movetimeMs;
+      this.searchBudgetMs != null
+        ? this.searchBudgetMs
+        : this.config.multiPv > 1
+          ? FLOOR_VARIETY_MOVETIME_MS
+          : humanEloSearchLimit(this.config.elo).movetimeMs;
     devLog(`search start elo=${this.config.elo}`);
     const startedAt = Date.now();
 

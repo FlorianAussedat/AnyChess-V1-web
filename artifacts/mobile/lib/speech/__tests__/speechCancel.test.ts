@@ -148,6 +148,22 @@ function createGatedStopMachine() {
   };
 }
 
+describe('speakAndWait TTS error semantics', () => {
+  it('rejects onError instead of treating it as a successful utterance', () => {
+    assert.match(speechServiceSrc, /if \(result === 'error'\)/);
+    assert.match(speechServiceSrc, /reject\(new Error\('tts-error'\)\)/);
+    assert.match(speechServiceSrc, /resolves on onDone; rejects on onError/);
+    // Queue must stop after a native TTS failure (no silent advance).
+    assert.match(speechServiceSrc, /Do not silently continue the queue after a native TTS failure/);
+  });
+
+  it('blind dictation surfaces onError and does not count a failed utterance', () => {
+    assert.match(dictationSrc, /onError\?:/);
+    assert.match(dictationSrc, /handlers\.onError\?/);
+    assert.match(dictationSrc, /tts-error/);
+  });
+});
+
 describe('TTS stop/cancel/hardStop re-entrancy gate', () => {
   it('SpeechService latches hardStop before Speech.stop and releases in finally', () => {
     assert.match(speechServiceSrc, /private inHardStop = false/);

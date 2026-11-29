@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { Chess } from 'chess.js';
-import { chessPhraseGrammar } from '../voskGrammar.ts';
+import { chessPhraseGrammar, isFreeVoskGrammar, OPEN_VOSK_GRAMMAR } from '../voskGrammar.ts';
 
 const AMB = '4k3/8/8/8/8/2N3N1/8/4K3 w - - 0 1';
 
@@ -37,5 +37,19 @@ describe('chess phrase grammar', () => {
     assert.ok(english.includes('e eight rook'));
     assert.ok(english.includes('promotion queen'));
     assert.ok(chessPhraseGrammar(promo, 'fr').includes('promotion dame'));
+  });
+});
+
+describe('isFreeVoskGrammar', () => {
+  it('treats OPEN_VOSK_GRAMMAR and empty arrays as free dictation', () => {
+    assert.equal(isFreeVoskGrammar(OPEN_VOSK_GRAMMAR), true);
+    assert.equal(isFreeVoskGrammar('[]'), true);
+    assert.equal(isFreeVoskGrammar('  []  '), true);
+    assert.equal(isFreeVoskGrammar(''), true);
+  });
+
+  it('treats non-empty phrase lists as constrained', () => {
+    assert.equal(isFreeVoskGrammar('["e4","[unk]"]'), false);
+    assert.equal(isFreeVoskGrammar('{bad'), false);
   });
 });

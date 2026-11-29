@@ -125,5 +125,22 @@ export function chessPhraseGrammar(fen: string, language: 'fr' | 'en'): string[]
   return [...phrases];
 }
 
-/** Empty grammar restores the model's default graph. Used for non-move dictation. */
+/**
+ * Free / open dictation marker for JS → native.
+ * Native must treat this as "no grammar" (2-arg Recognizer, skip setGrammar).
+ * Never pass "[]" to Vosk's 3-arg Recognizer(model, rate, grammar) — that hung
+ * on Pixel 8 Pro (SDK 37) at Recognizer.ctor while Model-only loadProbe stayed OK.
+ */
 export const OPEN_VOSK_GRAMMAR = '[]';
+
+/** True when JSON is free dictation (empty / "[]"), not a constrained phrase list. */
+export function isFreeVoskGrammar(json: string): boolean {
+  const trimmed = json.trim();
+  if (!trimmed || trimmed === '[]') return true;
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    return Array.isArray(parsed) && parsed.length === 0;
+  } catch {
+    return false;
+  }
+}

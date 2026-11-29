@@ -76,8 +76,10 @@ interface BlindSequenceContextValue {
   isNewRecord: boolean;
   /** Dictation: how many half-moves have been spoken (0…sequence.length). */
   dictationSpokenCount: number;
-  /** Dictation: last move of the sequence has been queued. */
+  /** Dictation: last move of the sequence has been spoken successfully. */
   dictationComplete: boolean;
+  /** Dictation: native TTS failed — null when idle / ok. */
+  dictationError: string | null;
   setPerspective: (p: BlindPerspective) => void;
   setFullMoves: (n: number) => void;
   selectSubmode: (m: BlindSubmode) => void;
@@ -158,6 +160,7 @@ export function BlindSequenceProvider({ children }: { children: React.ReactNode 
   const [isNewRecord, setIsNewRecord] = useState(false);
   const [dictationSpokenCount, setDictationSpokenCount] = useState(0);
   const [dictationComplete, setDictationComplete] = useState(false);
+  const [dictationError, setDictationError] = useState<string | null>(null);
   const recordEligibleRef = useRef(true);
 
   const { speakSequence, clearDictationTimer } = useBlindDictation();
@@ -363,10 +366,18 @@ export function BlindSequenceProvider({ children }: { children: React.ReactNode 
       resetRecordEligibility();
       setDictationSpokenCount(0);
       setDictationComplete(false);
+      setDictationError(null);
       setPhase('dictation');
       speakSequence(moves, true, {
         onSpokenCount: (n) => setDictationSpokenCount(n),
-        onComplete: () => setDictationComplete(true),
+        onComplete: () => {
+          setDictationError(null);
+          setDictationComplete(true);
+        },
+        onError: () => {
+          setDictationComplete(false);
+          setDictationError('tts-error');
+        },
       });
     },
     [speakSequence, resetRecordEligibility],
@@ -482,9 +493,17 @@ export function BlindSequenceProvider({ children }: { children: React.ReactNode 
     if (sequenceRef.current.length === 0) return;
     setDictationSpokenCount(0);
     setDictationComplete(false);
+    setDictationError(null);
     speakSequence(sequenceRef.current, true, {
       onSpokenCount: (n) => setDictationSpokenCount(n),
-      onComplete: () => setDictationComplete(true),
+      onComplete: () => {
+        setDictationError(null);
+        setDictationComplete(true);
+      },
+      onError: () => {
+        setDictationComplete(false);
+        setDictationError('tts-error');
+      },
     });
   }, [speakSequence]);
 
@@ -813,10 +832,18 @@ export function BlindSequenceProvider({ children }: { children: React.ReactNode 
     if (submode === 'listen-reconstruct') {
       setDictationSpokenCount(0);
       setDictationComplete(false);
+      setDictationError(null);
       setPhase('dictation');
       speakSequence(sequenceRef.current, true, {
         onSpokenCount: (n) => setDictationSpokenCount(n),
-        onComplete: () => setDictationComplete(true),
+        onComplete: () => {
+          setDictationError(null);
+          setDictationComplete(true);
+        },
+        onError: () => {
+          setDictationComplete(false);
+          setDictationError('tts-error');
+        },
       });
     } else if (submode === 'watch-recite') {
       setPhase('observing');
@@ -946,6 +973,7 @@ export function BlindSequenceProvider({ children }: { children: React.ReactNode 
         isNewRecord,
         dictationSpokenCount,
         dictationComplete,
+        dictationError,
         setPerspective,
         setFullMoves,
         selectSubmode,

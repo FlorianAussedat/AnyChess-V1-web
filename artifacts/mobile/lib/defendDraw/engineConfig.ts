@@ -6,15 +6,15 @@ import type { AnyChessDifficultyId } from '../difficulty/anyChessDifficulty.ts';
 
 export const DEFEND_DRAW_ENGINE_CONFIG = {
   /** Fallback when difficulty is unknown. */
-  moveTimeMs: 1000,
+  moveTimeMs: 420,
   /** Safety ceiling so the UI never hangs on "Stockfish réfléchit…". */
-  analysisTimeoutMs: 12_000,
+  analysisTimeoutMs: 8_000,
   bootTimeoutMs: 30_000,
   byDifficulty: {
-    debutant: 400,
-    confirme: 700,
-    expert: 1000,
-    grandMaitre: 1500,
+    debutant: 280,
+    confirme: 360,
+    expert: 450,
+    grandMaitre: 600,
   } satisfies Record<AnyChessDifficultyId, number>,
 } as const;
 

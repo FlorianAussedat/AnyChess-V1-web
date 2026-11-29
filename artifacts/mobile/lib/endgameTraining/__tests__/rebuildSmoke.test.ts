@@ -21,7 +21,11 @@ describe('endgame training rebuild smoke', () => {
     assert.match(menu, /testID="endgame-card-new"/);
     assert.match(menu, /testID="endgame-card-review"/);
     assert.match(menu, /testID="endgame-card-history"/);
+    assert.match(menu, /quiz\.ddNewFinaleSubtitle/);
+    assert.match(menu, /quiz\.ddHistorySubtitle/);
+    assert.match(menu, /quiz\.ddReviewSubtitle/);
     assert.doesNotMatch(menu, /endgame-card-try-again/);
+    assert.doesNotMatch(menu, /HubModeCard/);
   });
 
   it('play screen has no Undo / Annuler for scored attempt', () => {

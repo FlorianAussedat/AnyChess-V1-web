@@ -3,6 +3,7 @@ import { audioSettings } from './AudioSettings';
 import { preferencesStore } from '@/lib/preferences';
 import { speechLocaleForLanguage } from '@/lib/i18n';
 import { DEFAULT_TTS_RATE } from '@/lib/preferences/dictationPace';
+import { getVoskModule } from '@/lib/speech/androidDictation';
 
 /**
  * Centralised text-to-speech service.
@@ -13,7 +14,7 @@ import { DEFAULT_TTS_RATE } from '@/lib/preferences/dictationPace';
  *  - Honour voice-mute (TTS only) via AudioSettings — SFX are independent
  *  - Cancel obsolete multi-step sequences when the user acts or navigates away
  *  - Use a fixed comfortable TTS rate (rhythm is preferences.dictationPace)
- *  - speakAndWait resolves on real utterance end (onDone / onError)
+ *  - speakAndWait resolves on onDone; rejects on onError / cancel
  *
  * Rule: live user action always has priority over queued speech.
  */
@@ -153,9 +154,11 @@ class SpeechService {
   }
 
   /**
-   * Speak text and resolve when the utterance truly finishes (onDone / onError).
+   * Speak text and resolve when the utterance truly finishes (onDone).
    * Resolves immediately when voice is muted or text is empty.
    * Rejects with Error('cancelled') if stop/cancel runs before completion.
+   * Rejects with Error('tts-error') when the native engine reports onError —
+   * never treat a TTS failure as a successful utterance.
    */
   speakAndWait(text: string, options: SpeakOptions = {}): Promise<void> {
     if (!text) return Promise.resolve();
@@ -182,6 +185,10 @@ class SpeechService {
             reject(new Error('cancelled'));
             return;
           }
+          if (result === 'error') {
+            reject(new Error('tts-error'));
+            return;
+          }
           resolve();
         },
       });
@@ -189,6 +196,14 @@ class SpeechService {
         this.startLoop();
       }
     });
+  }
+
+  /**
+   * Short diagnostic utterance for Settings → « Tester la voix ».
+   * Rejects with tts-error / cancelled like speakAndWait.
+   */
+  testVoice(phrase: string, options: SpeakOptions = {}): Promise<void> {
+    return this.speakAndWait(phrase, { ...options, flush: true, ownerId: 'voice-test' });
   }
 
   /**
@@ -319,10 +334,29 @@ class SpeechService {
         return;
       }
       settle(result);
+      if (result === 'error') {
+        // Do not silently continue the queue after a native TTS failure.
+        const pending = this.queue.splice(0, this.queue.length);
+        for (const item of pending) {
+          try {
+            item.onSettled?.('error');
+          } catch {
+            /* ignore */
+          }
+        }
+        this.setSpeaking(false);
+        return;
+      }
       this.step(myToken);
     };
 
     try {
+      // Free Android audio focus held by Vosk before TTS (no-op on web).
+      try {
+        getVoskModule()?.stop();
+      } catch {
+        /* native module absent */
+      }
       Speech.speak(next.text, {
         language: next.language,
         rate: next.rate,

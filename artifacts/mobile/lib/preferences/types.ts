@@ -7,6 +7,7 @@ import {
   DEFAULT_DICTATION_PACE,
   type DictationPace,
 } from './dictationPace.ts';
+import type { ClassicTimeControlId } from '../classic/timeControls.ts';
 
 export const USER_PREFERENCES_DOCUMENT_VERSION = 1 as const;
 
@@ -20,10 +21,7 @@ export type { DictationPace };
 export type UserPreferences = {
   version: typeof USER_PREFERENCES_DOCUMENT_VERSION;
   language: AppLanguage;
-  /**
-   * Spoken move language. Absent means it follows `language`.
-   * French and English are selected one at a time.
-   */
+  /** Compatibility alias, always follows `language`. */
   dictationLanguage?: AppLanguage;
   chessNotation: ChessNotation;
   voiceEnabled: boolean;
@@ -52,6 +50,12 @@ export type UserPreferences = {
    * (see lib/difficulty/StockfishStrengthBands.ts).
    */
   stockfishStrengthBandId: string;
+  /** Classic vs computer time control (see lib/classic/timeControls.ts). */
+  classicTimeControlId: ClassicTimeControlId;
+  /** Classic: show live eval bar during the game (fixed for the session). */
+  classicLiveAnalysis: boolean;
+  /** Classic: orange best-move arrow for the human side (fixed for the session). */
+  classicBestMoveArrow: boolean;
   /**
    * Translate English comments already stored in Openings / Parties libraries.
    * Off by default. Enabling walks existing files; disabling pauses catch-up.
@@ -62,10 +66,7 @@ export type UserPreferences = {
    * Off by default unless a legacy auto-import flag was already stored.
    */
   translateImportedPgnComments: boolean;
-  /**
-   * Defer cloud document and avatar transfers while the link is mobile data.
-   * Absent on older documents: treated as on. Does not disable sign-in or translation.
-   */
+  /** Legacy key retained for old documents; normalized to false and never restricts transfers. */
   syncOnWifiOnly: boolean;
   /**
    * `device` — created from the phone locale, not yet a confirmed account preference.
@@ -83,7 +84,9 @@ export type UserPreferences = {
 
 export type UserPreferencesPatch = Partial<{
   language: AppLanguage;
+  /** @deprecated Compatibility inputs only; update `language` instead. */
   dictationLanguage: AppLanguage;
+  /** @deprecated Display notation follows `language`. */
   chessNotation: ChessNotation;
   voiceEnabled: boolean;
   coordinatesEnabled: boolean;
@@ -93,8 +96,12 @@ export type UserPreferencesPatch = Partial<{
   blindProblemDifficulty: string;
   chessInputMode: ChessInputMode;
   stockfishStrengthBandId: string;
+  classicTimeControlId: ClassicTimeControlId;
+  classicLiveAnalysis: boolean;
+  classicBestMoveArrow: boolean;
   translateExistingPgnComments: boolean;
   translateImportedPgnComments: boolean;
+  /** @deprecated Accepted for compatibility and always normalized to false. */
   syncOnWifiOnly: boolean;
 }>;
 

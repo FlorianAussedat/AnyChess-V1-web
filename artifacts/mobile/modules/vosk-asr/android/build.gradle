@@ -6,12 +6,34 @@ plugins {
 group = 'expo.modules.voskasr'
 version = '0.1.0'
 
+def fetchScript = file("${project.projectDir}/../scripts/fetch-vosk-models.mjs")
+
+tasks.register('fetchVoskModels', Exec) {
+  description = 'Download pinned Vosk FR/EN zips into android assets'
+  workingDir project.projectDir
+  commandLine 'node', fetchScript.absolutePath
+  inputs.file(file("${project.projectDir}/../scripts/vosk-models-manifest.json"))
+  outputs.file(file("${project.projectDir}/src/main/assets/vosk/fr.model.zip"))
+  outputs.file(file("${project.projectDir}/src/main/assets/vosk/en.model.zip"))
+  outputs.file(file("${project.projectDir}/vosk-models.version"))
+}
+
+afterEvaluate {
+  tasks.matching { it.name == 'preBuild' }.configureEach {
+    dependsOn 'fetchVoskModels'
+  }
+}
+
 android {
   namespace "expo.modules.voskasr"
   defaultConfig {
     versionCode 1
     versionName "0.1.0"
     consumerProguardFiles 'consumer-rules.pro'
+  }
+  // Keep model zips stored as-is so AssetManager can stream exact SHA bytes.
+  androidResources {
+    noCompress += ['zip']
   }
   packagingOptions {
     jniLibs {
