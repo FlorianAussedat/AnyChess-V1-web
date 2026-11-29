@@ -32,7 +32,11 @@ import {
   type AvatarPosition,
 } from '@/lib/profile/avatarCrop';
 import type { PickedProfileImage } from '@/lib/profile/pickProfileImage';
-import { ANYCHESS_MASCOTS } from '@/lib/profile/mascotCatalog';
+import {
+  AVATAR_MASCOT_DISPLAY_SCALE,
+  SELECTABLE_AVATAR_MASCOTS,
+  type SelectableAvatarMascotId,
+} from '@/lib/profile/mascotCatalog';
 import { ProfileAvatar } from './ProfileAvatar';
 
 async function defaultPickImage(): Promise<PickedProfileImage | null> {
@@ -192,7 +196,7 @@ export function AvatarField({
       const resolve =
         mascotSource ?? (await import('./mascotImages')).mascotImage;
       const next: Record<string, ImageSourcePropType> = {};
-      for (const mascot of ANYCHESS_MASCOTS) {
+      for (const mascot of SELECTABLE_AVATAR_MASCOTS) {
         const source = resolve(mascot.id);
         if (source) next[mascot.id] = source;
       }
@@ -269,6 +273,54 @@ export function AvatarField({
       if (sessionRef.current === id && phaseRef.current !== 'saving')
         changePhase(null);
     }
+  };
+  const renderMascotCell = (
+    id: SelectableAvatarMascotId,
+    labelKey: (typeof SELECTABLE_AVATAR_MASCOTS)[number]['labelKey'],
+    selected: boolean,
+  ) => {
+    const scale = AVATAR_MASCOT_DISPLAY_SCALE[id];
+    return (
+      <Pressable
+        key={id}
+        testID={`avatar-mascot-${id}`}
+        accessibilityRole="button"
+        accessibilityLabel={t(labelKey).replace(/\n/g, ' ')}
+        accessibilityState={{ selected }}
+        disabled={busy}
+        onPress={() => setSelectedMascot(id)}
+        style={[
+          styles.mascotCell,
+          {
+            borderColor: selected ? colors.primary : colors.border,
+            backgroundColor: colors.background,
+          },
+        ]}
+      >
+        <View style={styles.mascotImageFrame}>
+          {sources[id] ? (
+            <Image
+              source={sources[id]}
+              style={[
+                styles.mascotImage,
+                scale !== 1 ? { transform: [{ scale }] } : null,
+              ]}
+              resizeMode="contain"
+            />
+          ) : null}
+        </View>
+        <Text
+          style={[
+            styles.mascotLabel,
+            {
+              color: selected ? colors.primary : colors.foreground,
+            },
+          ]}
+        >
+          {t(labelKey)}
+        </Text>
+      </Pressable>
+    );
   };
   const point = (event: GestureResponderEvent) => ({
     x: event.nativeEvent.pageX,
@@ -429,49 +481,15 @@ export function AvatarField({
                     {t('account.mascotTitle')}
                   </Text>
                   <View style={styles.gallery}>
-                    {ANYCHESS_MASCOTS.map((mascot) => {
-                      const selected = selectedMascot === mascot.id;
-                      return (
-                        <Pressable
-                          key={mascot.id}
-                          testID={`avatar-mascot-${mascot.id}`}
-                          accessibilityRole="button"
-                          accessibilityLabel={t(mascot.labelKey)}
-                          accessibilityState={{ selected }}
-                          disabled={busy}
-                          onPress={() => setSelectedMascot(mascot.id)}
-                          style={[
-                            styles.mascotCell,
-                            {
-                              borderColor: selected
-                                ? colors.primary
-                                : colors.border,
-                              backgroundColor: colors.background,
-                            },
-                          ]}
-                        >
-                          {sources[mascot.id] ? (
-                            <Image
-                              source={sources[mascot.id]}
-                              style={styles.mascotImage}
-                              resizeMode="contain"
-                            />
-                          ) : null}
-                          <Text
-                            style={[
-                              styles.mascotLabel,
-                              {
-                                color: selected
-                                  ? colors.primary
-                                  : colors.foreground,
-                              },
-                            ]}
-                          >
-                            {t(mascot.labelKey)}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
+                    {SELECTABLE_AVATAR_MASCOTS.slice(0, 6).map((mascot) =>
+                      renderMascotCell(mascot.id, mascot.labelKey, selectedMascot === mascot.id),
+                    )}
+                  </View>
+                  {/* Seventh mascot alone, centered on the last row. */}
+                  <View style={styles.galleryLastRow}>
+                    {SELECTABLE_AVATAR_MASCOTS.slice(6).map((mascot) =>
+                      renderMascotCell(mascot.id, mascot.labelKey, selectedMascot === mascot.id),
+                    )}
                   </View>
                   <AppButton
                     testID="avatar-mascot-confirm"
@@ -784,24 +802,43 @@ const styles = StyleSheet.create({
     borderRadius: DesignTokens.radius.sm,
     backgroundColor: 'transparent',
   },
-  gallery: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  gallery: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: 10,
+  },
+  galleryLastRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    marginTop: 10,
+  },
   mascotCell: {
-    flexBasis: 88,
-    flexGrow: 1,
-    maxWidth: 136,
-    minHeight: 112,
+    width: '31.5%',
+    minHeight: 132,
     borderWidth: 2,
     borderRadius: DesignTokens.radius.md,
-    padding: 6,
+    paddingHorizontal: 4,
+    paddingTop: 8,
+    paddingBottom: 8,
     alignItems: 'center',
-    gap: 4,
+    gap: 6,
   },
-  mascotImage: { width: 72, height: 72 },
+  /** Fixed square slot; scale transforms equalize transparent PNG margins. */
+  mascotImageFrame: {
+    width: 88,
+    height: 88,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
+  mascotImage: { width: 88, height: 88 },
   mascotLabel: {
     fontSize: DesignTokens.typography.micro,
     fontFamily: DesignTokens.typography.weightSemiBold,
     textAlign: 'center',
-    flexShrink: 1,
+    lineHeight: 14,
+    width: '100%',
   },
   trackHit: { height: DesignTokens.minTouchTarget, justifyContent: 'center' },
   track: { height: 4, borderRadius: 2 },

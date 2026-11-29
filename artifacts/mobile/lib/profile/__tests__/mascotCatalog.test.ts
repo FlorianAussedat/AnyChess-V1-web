@@ -3,7 +3,14 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { listMascotIds } from '../mascotCatalog.ts';
+import {
+  AVATAR_MASCOT_DISPLAY_SCALE,
+  isMascotId,
+  isSelectableAvatarMascotId,
+  listMascotIds,
+  listSelectableAvatarMascotIds,
+  SELECTABLE_AVATAR_MASCOTS,
+} from '../mascotCatalog.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '../../..');
@@ -30,5 +37,20 @@ describe('mascot catalog', () => {
     for (const file of required) {
       assert.equal(existsSync(join(root, 'assets/brand/mascots', file)), true);
     }
+  });
+
+  it('offers only the seven mode mascots in the avatar picker', () => {
+    const selectable = listSelectableAvatarMascotIds();
+    assert.equal(selectable.length, 7);
+    assert.equal(SELECTABLE_AVATAR_MASCOTS.length, 7);
+    for (const id of selectable) {
+      assert.equal(id.startsWith('difficulty-'), false);
+      assert.equal(isSelectableAvatarMascotId(id), true);
+      assert.equal(typeof AVATAR_MASCOT_DISPLAY_SCALE[id], 'number');
+      assert.ok(AVATAR_MASCOT_DISPLAY_SCALE[id] > 0);
+    }
+    assert.equal(isSelectableAvatarMascotId('difficulty-debutant'), false);
+    assert.equal(isMascotId('difficulty-debutant'), true);
+    assert.equal(isMascotId('difficulty-gm'), true);
   });
 });
