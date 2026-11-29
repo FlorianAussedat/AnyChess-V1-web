@@ -1433,6 +1433,9 @@ export type MessageKey =
   | 'speech.voskDiagCopied'
   | 'speech.voskDiagMissing'
   | 'speech.voskDiagBusy'
+  | 'speech.voskDiagWipe'
+  | 'speech.voskDiagWipeDone'
+  | 'speech.voskDiagWipeFailed'
   | 'speech.offlineConflict'
   | 'speech.repeatMove'
   | 'speech.dictationLanguage'
@@ -3047,6 +3050,11 @@ const fr: Dict = {
   'speech.voskDiagMissing':
     'Le module natif Vosk est absent de cette version, ou trop ancien pour le diagnostic.',
   'speech.voskDiagBusy': 'Diagnostic en cours…',
+  'speech.voskDiagWipe': 'Supprimer et réinstaller le modèle',
+  'speech.voskDiagWipeDone':
+    'Modèle {{lang}} effacé sur cet appareil. Les autres données sont intactes. Relance Parler pour télécharger à nouveau.',
+  'speech.voskDiagWipeFailed':
+    'Impossible d’effacer le modèle (module natif trop ancien). Réinstalle l’APK Preview.',
   'speech.offlineNoPosition':
     'La dictée a besoin de la position en cours. Le clavier reste disponible.',
   'speech.offlineConflict':
@@ -4661,6 +4669,11 @@ const en: Dict = {
   'speech.voskDiagMissing':
     'The native Vosk module is missing from this build, or too old for diagnostics.',
   'speech.voskDiagBusy': 'Running diagnostic…',
+  'speech.voskDiagWipe': 'Delete and reinstall the model',
+  'speech.voskDiagWipeDone':
+    '{{lang}} model cleared on this device. Other data is untouched. Tap Speak again to download.',
+  'speech.voskDiagWipeFailed':
+    'Could not clear the model (native module too old). Reinstall the Preview APK.',
   'speech.offlineNoPosition':
     'Dictation needs the current position. The keyboard stays available.',
   'speech.offlineConflict':

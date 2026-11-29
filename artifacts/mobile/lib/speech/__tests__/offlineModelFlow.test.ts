@@ -83,13 +83,37 @@ describe('offline model download flow', () => {
     const started = reduceModelFlow(asked, { type: 'download-mobile', network: 'cellular' });
     assert.equal(started.state.mobileAllowed, true);
     assert.equal(started.effect, 'start');
-    const later = reduceModelFlow(started.state, {
+    // A re-offer while downloading must not clobber the active transfer or consent.
+    const during = reduceModelFlow(started.state, {
+      type: 'offer',
+      network: 'cellular',
+      status: 'missing',
+    });
+    assert.equal(during.state.phase, 'downloading');
+    assert.equal(during.state.mobileAllowed, true);
+    // After success, a fresh offer resets mobile consent for the next language/download.
+    const ready = reduceModelFlow(started.state, { type: 'installed' }).state;
+    const later = reduceModelFlow(ready, {
       type: 'offer',
       network: 'cellular',
       status: 'missing',
     });
     assert.equal(later.state.mobileAllowed, false);
     assert.equal(later.state.phase, 'ask');
+  });
+
+  it('does not bounce an error banner back to ask when Speak re-offers', () => {
+    let state = reduceModelFlow(offer('wifi'), { type: 'download', network: 'wifi' }).state;
+    state = reduceModelFlow(state, { type: 'received', ok: false, reason: 'network' }).state;
+    assert.equal(state.phase, 'error');
+    const reoffer = reduceModelFlow(state, {
+      type: 'offer',
+      network: 'wifi',
+      status: 'missing',
+    });
+    assert.equal(reoffer.state.phase, 'error');
+    assert.equal(reoffer.state.reason, 'network');
+    assert.equal(reoffer.effect, 'none');
   });
 
   it('waits for Wi-Fi when mobile data is refused', () => {
@@ -144,8 +168,23 @@ describe('offline model download flow', () => {
     assert.equal(cancelled.state.reason, 'cancelled');
     assert.equal(cancelled.state.mobileAllowed, false);
     const retry = reduceModelFlow(cancelled.state, { type: 'retry', network: 'cellular' });
-    assert.equal(retry.state.phase, 'ask');
+    // Retry must progress (cellular ask / download), not bounce to the Download dialog.
+    assert.equal(retry.state.phase, 'cellular-ask');
     assert.equal(retry.state.mobileAllowed, false);
+    const wifiRetry = reduceModelFlow(cancelled.state, { type: 'retry', network: 'wifi' });
+    assert.equal(wifiRetry.state.phase, 'downloading');
+    assert.equal(wifiRetry.effect, 'start');
+  });
+
+  it('retries a repairOnly failure with prepare, not ask', () => {
+    let state = offer('wifi', 'unpacked');
+    state = reduceModelFlow(state, { type: 'download', network: 'wifi' }).state;
+    state = reduceModelFlow(state, { type: 'install-failed', reason: 'load' }).state;
+    assert.equal(state.phase, 'error');
+    assert.equal(state.repairOnly, true);
+    const retry = reduceModelFlow(state, { type: 'retry', network: 'wifi' });
+    assert.equal(retry.state.phase, 'preparing');
+    assert.equal(retry.effect, 'prepare');
   });
 
   it('walks verifying → installing → preparing → ready after a successful transfer', () => {

@@ -40,6 +40,7 @@ export type VoskNativeDiag = {
   availMemoryMb?: number | null;
   voskMaven: string;
   nativeLibLoaded?: boolean;
+  gitSha?: string;
   languages: VoskLanguageDiag[];
 };
 
@@ -51,6 +52,7 @@ export function formatVoskDiagnostic(report: VoskNativeDiag): string {
   const lines: string[] = [
     'AnyChess Vosk diagnostic',
     `capturedAt=${captured}`,
+    `gitSha=${report.gitSha ?? 'n/a'}`,
     `package=${report.packageName}`,
     `variant=${report.variant}`,
     `androidSdk=${report.androidSdk}`,

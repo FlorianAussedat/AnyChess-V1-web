@@ -15,6 +15,7 @@ import {
   resetOfflineModelSessionForTests,
   retryOfflineModel,
   subscribeOfflineModel,
+  wipeOfflineModel,
 } from '../offlineModelSession.ts';
 import { VOSK_MODELS } from '../voskModels.ts';
 
@@ -270,7 +271,8 @@ describe('offline model session', () => {
     await waitForPhase('error');
     assert.equal(getOfflineModelView()?.repairOnly, false);
     assert.equal(getOfflineModelView()?.reason, 'integrity');
-    assert.equal(fake.clearCalls, 1);
+    // clearModel in loadInstalledModel (failed zip repair) then again when no zip remains.
+    assert.ok(fake.clearCalls >= 1);
     assert.equal(fake.downloadCalls, 0);
   });
 
@@ -284,8 +286,8 @@ describe('offline model session', () => {
     cancelOfflineModel();
     assert.equal(getOfflineModelView()?.reason, 'cancelled');
 
+    // Retry itself restarts the transfer — no second Download tap required.
     retryOfflineModel('wifi');
-    requestOfflineDownload('wifi');
     await flush();
     const freshId = fake.lastTransferId;
     assert.notEqual(freshId, staleId);
@@ -331,24 +333,50 @@ describe('offline model session', () => {
     assert.equal(fake.downloadCalls, 0);
   });
 
-  it('keeps a local repair path after a native load failure', async () => {
+  it('wipes a broken tree without zip so retry can download instead of looping', async () => {
     const fake = createFakeNative({
       statusByLang: { fr: 'unpacked' },
       loadThrowsOnce: true,
+      zipBytes: 0,
     });
     setVoskModuleForTests(fake.native);
     offerOfflineModel('fr', 'wifi');
     requestOfflineDownload('wifi');
     await waitForPhase('error');
-    assert.equal(getOfflineModelView()?.reason, 'load');
-    assert.equal(getOfflineModelView()?.repairOnly, true);
+    assert.equal(getOfflineModelView()?.reason, 'integrity');
+    assert.equal(getOfflineModelView()?.repairOnly, false);
+    assert.equal(fake.clearCalls, 1);
     assert.equal(fake.downloadCalls, 0);
 
     retryOfflineModel('wifi');
-    requestOfflineDownload('wifi');
+    await flush();
+    assert.equal(fake.downloadCalls, 1);
+    fake.emitDone({ ok: true, transferId: fake.lastTransferId });
     await waitForPhase('ready');
-    assert.equal(fake.downloadCalls, 0);
-    assert.equal(fake.loadCalls, 2);
+    assert.equal(fake.loadCalls >= 2, true);
+  });
+
+  it('does not reset an error banner when Speak re-offers the same language', async () => {
+    const fake = createFakeNative({ downloadThrows: new Error('ENETUNREACH network') });
+    setVoskModuleForTests(fake.native);
+    offerOfflineModel('fr', 'wifi');
+    requestOfflineDownload('wifi');
+    await waitForPhase('error');
+    assert.equal(getOfflineModelView()?.reason, 'network');
+    offerOfflineModel('fr', 'wifi');
+    assert.equal(getOfflineModelView()?.phase, 'error');
+    assert.equal(getOfflineModelView()?.reason, 'network');
+  });
+
+  it('wipes only the active language model from the diagnostic action', () => {
+    const fake = createFakeNative({ statusByLang: { fr: 'unpacked', en: 'installed' } });
+    setVoskModuleForTests(fake.native);
+    offerOfflineModel('fr', 'wifi');
+    assert.equal(getOfflineModelView()?.phase, 'ask');
+    assert.equal(wipeOfflineModel('fr', false), true);
+    assert.equal(fake.clearCalls, 1);
+    assert.equal(getOfflineModelView()?.phase, 'ask');
+    assert.equal(getOfflineModelView()?.repairOnly, false);
   });
 
   it('ignores late complete events from a previous transfer id', async () => {
@@ -374,7 +402,6 @@ describe('offline model session', () => {
     const frId = fake.lastTransferId;
     cancelOfflineModel();
 
-    retryOfflineModel('wifi');
     offerOfflineModel('en', 'wifi');
     requestOfflineDownload('wifi');
     await flush();

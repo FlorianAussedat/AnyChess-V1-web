@@ -148,10 +148,11 @@ class VoskAsrModule : Module() {
       val marked = ready.isFile && ready.readText().trim() == directory
       when {
         marked && filesOk -> "installed"
-        // Unpacked files without READY can be loaded without downloading again.
+        // Complete tree without READY: load/prepare only, no re-download.
         filesOk -> "unpacked"
-        // Partial trees must not look "ready enough" for a silent load.
-        modelDir.isDirectory -> "unpacked"
+        // Incomplete/partial trees used to report "unpacked", which locked the
+        // UI into repairOnly forever (Download ↔ Retry). Treat them as missing
+        // so the session can download (or wipe + reinstall from zip).
         else -> "missing"
       }
     }
@@ -182,10 +183,15 @@ class VoskAsrModule : Module() {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val memInfo = ActivityManager.MemoryInfo()
         am?.getMemoryInfo(memInfo)
+        val variantLabel = when {
+          context.packageName.endsWith(".preview") -> "preview"
+          context.packageName.endsWith(".dev") -> "development"
+          else -> "release"
+        }
         mapOf(
           "capturedAt" to System.currentTimeMillis().toDouble(),
           "packageName" to context.packageName,
-          "variant" to "development",
+          "variant" to variantLabel,
           "androidSdk" to Build.VERSION.SDK_INT,
           "device" to "${Build.MANUFACTURER} ${Build.MODEL}",
           "abis" to Build.SUPPORTED_ABIS.toList(),
@@ -706,7 +712,8 @@ class VoskAsrModule : Module() {
     val treeOk = modelTreeOk(modelDir)
     val status = when {
       ready.isFile && ready.readText().trim() == directory && treeOk -> "installed"
-      modelDir.isDirectory -> "unpacked"
+      treeOk -> "unpacked"
+      modelDir.isDirectory -> "incomplete"
       else -> "missing"
     }
     var zipShaOk: Boolean? = null

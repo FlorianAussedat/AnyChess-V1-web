@@ -119,6 +119,20 @@ export function reduceModelFlow(
 ): { state: ModelFlowState; effect: ModelFlowEffect } {
   switch (event.type) {
     case 'offer': {
+      // Never bounce an active banner (error ↔ ask loop). Speak/mic may re-offer
+      // while the person is already deciding; only refresh the network kind.
+      if (
+        state.phase === 'ask' ||
+        state.phase === 'error' ||
+        state.phase === 'cellular-ask' ||
+        state.phase === 'waiting-wifi' ||
+        state.phase === 'downloading' ||
+        state.phase === 'verifying' ||
+        state.phase === 'installing' ||
+        state.phase === 'preparing'
+      ) {
+        return { state: { ...state, network: event.network }, effect: 'none' };
+      }
       if (event.status === 'installed') {
         return {
           state: { ...freshConsent(state, event.network), phase: 'hidden' },
@@ -222,14 +236,24 @@ export function reduceModelFlow(
       };
     }
     case 'retry': {
-      return {
-        state: {
-          ...freshConsent(state, event.network),
-          phase: 'ask',
-          repairOnly: state.repairOnly,
-        },
-        effect: 'none',
+      // Réessayer must re-run the work — bouncing to "ask" made Download ↔ Retry
+      // alternate forever without progressing.
+      const next = {
+        ...freshConsent(state, event.network),
+        accepted: true,
+        repairOnly: state.repairOnly,
+        mobileAllowed: state.mobileAllowed,
       };
+      if (state.repairOnly) {
+        return { state: { ...next, phase: 'preparing', reason: 'unknown' }, effect: 'prepare' };
+      }
+      if (event.network === 'offline') {
+        return { state: { ...next, phase: 'error', reason: 'offline' }, effect: 'none' };
+      }
+      if (!isUnmetered(event.network) && !state.mobileAllowed) {
+        return { state: { ...next, accepted: false, phase: 'cellular-ask' }, effect: 'none' };
+      }
+      return { state: { ...next, phase: 'downloading', reason: 'unknown' }, effect: 'start' };
     }
     case 'network': {
       const network = event.network;

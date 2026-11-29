@@ -121,6 +121,11 @@ function runEffect(effect: ModelFlowEffect): void {
 }
 
 export function offerOfflineModel(nextLanguage: DictationLanguage, network: NetworkKind): void {
+  // Language switch always re-evaluates. Same language must not reset an open banner.
+  if (language === nextLanguage && flow.phase !== 'hidden' && flow.phase !== 'ready') {
+    runEffect(apply({ type: 'network', network }));
+    return;
+  }
   language = nextLanguage;
   const native = getVoskModule();
   const spec = VOSK_MODELS[nextLanguage];
@@ -162,8 +167,27 @@ export function retryOfflineModel(network: NetworkKind): void {
   const status = readModelLocalStatus(native, language, spec.directory);
   if (status === 'unpacked') {
     flow = { ...flow, repairOnly: true };
+  } else if (status === 'missing') {
+    flow = { ...flow, repairOnly: false };
   }
   runEffect(apply({ type: 'retry', network }));
+}
+
+/**
+ * Wipe only the dictation model files (and optional zip) for one language.
+ * Profile, studies and other storage are untouched.
+ */
+export function wipeOfflineModel(languageToWipe: DictationLanguage, keepZip = false): boolean {
+  const native = getVoskModule();
+  if (!native?.clearModel) return false;
+  native.clearModel(languageToWipe, keepZip);
+  if (language === languageToWipe) {
+    generation += 1;
+    clearDownloadListeners();
+    flow = { ...initialModelFlow(flow.network), phase: 'ask', repairOnly: false };
+    publish();
+  }
+  return true;
 }
 
 /** Called while a transfer is running or waiting, including Wi-Fi to mobile. */
@@ -229,13 +253,17 @@ async function runPrepareOnly(): Promise<void> {
   } catch (err) {
     if (gen !== generation) return;
     const reason = reasonFromError(err);
-    const spec = VOSK_MODELS[language];
-    const status = readModelLocalStatus(native, language, spec.directory);
     const zipBytes = native.zipBytes?.(language) ?? 0;
-    // Tree wiped after a failed zip repair → next retry must download.
-    if (status === 'missing' && zipBytes <= 0) {
+    // A broken tree without a kept zip cannot be healed by "Préparer" forever —
+    // that produced the Download/Retry (or Prepare/Retry) bounce. Wipe locally
+    // so the next retry downloads a fresh archive when online.
+    if (zipBytes <= 0) {
+      native.clearModel?.(language, false);
       flow = { ...flow, repairOnly: false };
-      apply({ type: 'install-failed', reason: reason === 'load' ? 'integrity' : reason });
+      apply({
+        type: 'install-failed',
+        reason: reason === 'load' || reason === 'unknown' ? 'integrity' : reason,
+      });
       return;
     }
     apply({ type: 'install-failed', reason: reason === 'unknown' ? 'load' : reason });
