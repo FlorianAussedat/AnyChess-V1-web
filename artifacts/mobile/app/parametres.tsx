@@ -43,6 +43,7 @@ import {
   PgnTranslationTechnicalDiagnostic,
 } from '@/components/pgn/PgnTranslationSettingsSection';
 import { VoskTechnicalDiagnostic } from '@/components/speech/VoskTechnicalDiagnostic';
+import { TtsTechnicalDiagnostic } from '@/components/speech/TtsTechnicalDiagnostic';
 import type { MessageKey } from '@/lib/i18n/messages';
 
 type EditorKind =
@@ -351,6 +352,7 @@ export default function ParametresScreen() {
       {typeof __DEV__ !== 'undefined' && __DEV__ ? (
         <PgnTranslationTechnicalDiagnostic />
       ) : null}
+      <TtsTechnicalDiagnostic />
       <VoskTechnicalDiagnostic />
 
       <Modal

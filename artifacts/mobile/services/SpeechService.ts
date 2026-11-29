@@ -1,9 +1,17 @@
+import { Audio } from 'expo-av';
 import * as Speech from 'expo-speech';
+import { Platform } from 'react-native';
 import { audioSettings } from './AudioSettings';
 import { preferencesStore } from '@/lib/preferences';
 import { speechLocaleForLanguage } from '@/lib/i18n';
 import { DEFAULT_TTS_RATE } from '@/lib/preferences/dictationPace';
 import { getVoskModule } from '@/lib/speech/androidDictation';
+import {
+  markTtsInitialized,
+  recordTtsEvent,
+  setTtsVoicesCache,
+  type TtsVoiceInfo,
+} from '@/lib/speech/ttsDiagnostic';
 
 /**
  * Centralised text-to-speech service.
@@ -17,6 +25,10 @@ import { getVoskModule } from '@/lib/speech/androidDictation';
  *  - speakAndWait resolves on onDone; rejects on onError / cancel
  *
  * Rule: live user action always has priority over queued speech.
+ *
+ * Important: intentional flush before a new utterance must NOT notify
+ * onCancel listeners. Blind dictation wires onCancel → clearDictationTimer,
+ * which would abort a brand-new speakSequence if flush notified.
  */
 
 export interface SpeakOptions {
@@ -34,6 +46,11 @@ export interface SpeakOptions {
    * cancel runs, stale callbacks for this utterance are ignored.
    */
   ownerId?: string;
+  /**
+   * When true, reject instead of silently resolving if voice is muted or no
+   * matching offline voice is available. Used by « Écouter puis reconstruire ».
+   */
+  requireAudible?: boolean;
 }
 
 type QueueItem = {
@@ -76,6 +93,9 @@ class SpeechService {
   private activeSettler: ((result: 'done' | 'error' | 'cancelled') => void) | null =
     null;
 
+  private voicesPromise: Promise<TtsVoiceInfo[]> | null = null;
+  private audioModeReady = false;
+
   /** Subscribe to speaking-state changes. Returns an unsubscribe function. */
   onSpeakingChange(listener: SpeakingListener): () => void {
     this.listeners.add(listener);
@@ -87,6 +107,7 @@ class SpeechService {
   /**
    * Notify when any speech sequence is hard-cancelled (navigation, user move,
    * new exercise, etc.). Useful for clearing dictation timers outside TTS.
+   * Does NOT fire for intentional flush before a new utterance.
    */
   onCancel(listener: CancelListener): () => void {
     this.cancelListeners.add(listener);
@@ -123,6 +144,66 @@ class SpeechService {
     return DEFAULT_TTS_RATE;
   }
 
+  /** Refresh and cache system TTS voices (Android offline packs included). */
+  async refreshVoices(): Promise<TtsVoiceInfo[]> {
+    if (this.voicesPromise) return this.voicesPromise;
+    this.voicesPromise = (async () => {
+      try {
+        const raw = await Speech.getAvailableVoicesAsync();
+        const mapped: TtsVoiceInfo[] = (raw ?? []).map((v) => ({
+          identifier: String(v.identifier ?? ''),
+          name: String(v.name ?? v.identifier ?? ''),
+          language: String(v.language ?? ''),
+          quality: typeof v.quality === 'number' ? v.quality : undefined,
+        }));
+        setTtsVoicesCache(mapped);
+        markTtsInitialized();
+        return mapped;
+      } catch (err) {
+        recordTtsEvent('onError', {
+          detail: `getAvailableVoicesAsync:${err instanceof Error ? err.message : String(err)}`,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        setTtsVoicesCache([]);
+        return [];
+      } finally {
+        this.voicesPromise = null;
+      }
+    })();
+    return this.voicesPromise;
+  }
+
+  /**
+   * True when at least one installed voice matches the speech locale prefix
+   * (e.g. fr* for fr-FR). Empty list → unknown (do not block; Android may
+   * still speak with a network voice).
+   */
+  async hasMatchingVoice(locale?: string): Promise<'yes' | 'no' | 'unknown'> {
+    const lang = (locale ?? this.resolveLanguage()).slice(0, 2).toLowerCase();
+    const voices = await this.refreshVoices();
+    if (voices.length === 0) return 'unknown';
+    return voices.some((v) => v.language.toLowerCase().startsWith(lang)) ? 'yes' : 'no';
+  }
+
+  private async ensureAndroidPlaybackMode(): Promise<void> {
+    if (Platform.OS !== 'android') return;
+    try {
+      await Audio.setAudioModeAsync({
+        allowsRecordingIOS: false,
+        playsInSilentModeIOS: true,
+        staysActiveInBackground: false,
+        shouldDuckAndroid: true,
+        playThroughEarpieceAndroid: false,
+      });
+      this.audioModeReady = true;
+      recordTtsEvent('audio-mode', { detail: 'speaker+duck' });
+    } catch (err) {
+      recordTtsEvent('audio-mode', {
+        detail: `fail:${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  }
+
   /**
    * Enqueue text to be spoken. Utterances play sequentially. Pass
    * `{ flush: true }` to interrupt whatever is playing and speak now.
@@ -132,12 +213,14 @@ class SpeechService {
     if (!text) return;
 
     if (!audioSettings.isVoiceEnabled()) {
-      if (options.flush) this.hardStop({ notify: true });
+      if (options.flush) this.hardStop({ notify: false });
+      recordTtsEvent('voice-muted', { text, ownerId: options.ownerId });
       return;
     }
 
     if (options.flush) {
-      this.hardStop({ notify: true });
+      // Intentional replace — do not notify onCancel (would abort blind dictation).
+      this.hardStop({ notify: false });
     }
 
     if (options.ownerId) this.activeOwnerId = options.ownerId;
@@ -155,22 +238,40 @@ class SpeechService {
 
   /**
    * Speak text and resolve when the utterance truly finishes (onDone).
-   * Resolves immediately when voice is muted or text is empty.
-   * Rejects with Error('cancelled') if stop/cancel runs before completion.
-   * Rejects with Error('tts-error') when the native engine reports onError —
-   * never treat a TTS failure as a successful utterance.
+   * Resolves immediately when voice is muted or text is empty (unless
+   * requireAudible). Rejects with Error('cancelled') if stop/cancel runs
+   * before completion. Rejects with Error('tts-error') on native onError.
+   * Rejects with Error('voice-muted') / Error('no-voice') when requireAudible.
    */
-  speakAndWait(text: string, options: SpeakOptions = {}): Promise<void> {
-    if (!text) return Promise.resolve();
+  async speakAndWait(text: string, options: SpeakOptions = {}): Promise<void> {
+    if (!text) {
+      if (options.requireAudible) throw new Error('tts-error');
+      return;
+    }
 
     if (!audioSettings.isVoiceEnabled()) {
-      if (options.flush) this.hardStop({ notify: true });
-      return Promise.resolve();
+      if (options.flush) this.hardStop({ notify: false });
+      recordTtsEvent('voice-muted', { text, ownerId: options.ownerId });
+      if (options.requireAudible) throw new Error('voice-muted');
+      return;
+    }
+
+    if (options.requireAudible) {
+      const match = await this.hasMatchingVoice(options.language);
+      if (match === 'no') {
+        recordTtsEvent('no-voice', {
+          text,
+          language: this.resolveLanguage(options.language),
+          ownerId: options.ownerId,
+          detail: 'no-matching-installed-voice',
+        });
+        throw new Error('no-voice');
+      }
     }
 
     return new Promise<void>((resolve, reject) => {
       if (options.flush) {
-        this.hardStop({ notify: true });
+        this.hardStop({ notify: false });
       }
 
       if (options.ownerId) this.activeOwnerId = options.ownerId;
@@ -200,10 +301,15 @@ class SpeechService {
 
   /**
    * Short diagnostic utterance for Settings → « Tester la voix ».
-   * Rejects with tts-error / cancelled like speakAndWait.
+   * Same engine/params as blind dictation (requireAudible).
    */
   testVoice(phrase: string, options: SpeakOptions = {}): Promise<void> {
-    return this.speakAndWait(phrase, { ...options, flush: true, ownerId: 'voice-test' });
+    return this.speakAndWait(phrase, {
+      ...options,
+      flush: true,
+      ownerId: 'voice-test',
+      requireAudible: true,
+    });
   }
 
   /**
@@ -216,7 +322,7 @@ class SpeechService {
     options: SpeakOptions & { gapMs?: number } = {},
   ): number {
     const { gapMs = 0, ...speakOpts } = options;
-    this.hardStop({ notify: true });
+    this.hardStop({ notify: false });
     if (!texts.length) return this.token;
 
     if (gapMs <= 0) {
@@ -224,7 +330,6 @@ class SpeechService {
       return this.token;
     }
 
-    // Schedule with cancellable delays tracked via token.
     const myToken = this.token;
     const ownerId = speakOpts.ownerId;
     texts.forEach((text, i) => {
@@ -254,6 +359,15 @@ class SpeechService {
     this.hardStop({ notify: true });
   }
 
+  /**
+   * Clear queue / stop engine without notifying onCancel listeners.
+   * Used when starting a new dictation flush so BlindSequenceContext does
+   * not treat the flush as an external cancel.
+   */
+  flushQueue(): void {
+    this.hardStop({ notify: false });
+  }
+
   private hardStop(opts: { notify: boolean }): void {
     if (this.inHardStop) return;
     this.inHardStop = true;
@@ -264,9 +378,6 @@ class SpeechService {
       this.activeSettler = null;
       this.activeOwnerId = undefined;
       try {
-        // Latch is already set so native onStopped/onDone cannot recurse into
-        // cancel → hardStop → Speech.stop() on the same stack. Swallow the
-        // returned promise so a native rejection cannot surface uncaught.
         void Promise.resolve(Speech.stop()).catch(() => {});
       } catch {
         /* ignore */
@@ -287,6 +398,7 @@ class SpeechService {
         }
       }
       if (opts.notify) {
+        recordTtsEvent('cancelled', { detail: 'hardStop-notify' });
         this.cancelListeners.forEach((l) => {
           try {
             l();
@@ -303,10 +415,10 @@ class SpeechService {
   private startLoop(): void {
     const myToken = this.token;
     this.setSpeaking(true);
-    this.step(myToken);
+    void this.step(myToken);
   }
 
-  private step(myToken: number): void {
+  private async step(myToken: number): Promise<void> {
     if (myToken !== this.token) return;
 
     const next = this.queue.shift();
@@ -335,7 +447,6 @@ class SpeechService {
       }
       settle(result);
       if (result === 'error') {
-        // Do not silently continue the queue after a native TTS failure.
         const pending = this.queue.splice(0, this.queue.length);
         for (const item of pending) {
           try {
@@ -347,26 +458,69 @@ class SpeechService {
         this.setSpeaking(false);
         return;
       }
-      this.step(myToken);
+      void this.step(myToken);
     };
 
     try {
-      // Free Android audio focus held by Vosk before TTS (no-op on web).
+      if (!this.audioModeReady) {
+        await this.ensureAndroidPlaybackMode();
+      }
+      if (myToken !== this.token) {
+        settle('cancelled');
+        return;
+      }
       try {
         getVoskModule()?.stop();
+        recordTtsEvent('vosk-stop', { ownerId: next.ownerId });
       } catch {
         /* native module absent */
       }
+      recordTtsEvent('speak-begin', {
+        text: next.text,
+        language: next.language,
+        ownerId: next.ownerId,
+      });
       Speech.speak(next.text, {
         language: next.language,
         rate: next.rate,
-        onDone: () => advance('done'),
+        onStart: () => {
+          recordTtsEvent('onStart', {
+            text: next.text,
+            language: next.language,
+            ownerId: next.ownerId,
+          });
+          markTtsInitialized();
+        },
+        onDone: () => {
+          recordTtsEvent('onDone', {
+            text: next.text,
+            language: next.language,
+            ownerId: next.ownerId,
+          });
+          advance('done');
+        },
         onStopped: () => {
+          recordTtsEvent('onStopped', {
+            text: next.text,
+            ownerId: next.ownerId,
+          });
           /* Stops are driven by hardStop(), which settles activeSettler. */
         },
-        onError: () => advance('error'),
+        onError: () => {
+          recordTtsEvent('onError', {
+            text: next.text,
+            language: next.language,
+            ownerId: next.ownerId,
+            error: 'native-onError',
+          });
+          advance('error');
+        },
       });
-    } catch {
+    } catch (err) {
+      recordTtsEvent('onError', {
+        text: next.text,
+        error: err instanceof Error ? err.message : String(err),
+      });
       advance('error');
     }
   }
