@@ -408,6 +408,10 @@ export type MessageKey =
   | 'settings.languageUnifiedHint'
   | 'settings.boardDisplay'
   | 'settings.voiceDictation'
+  | 'settings.testVoice'
+  | 'settings.testVoiceOk'
+  | 'settings.testVoiceFail'
+  | 'settings.testVoicePhrase'
   | 'settings.defaultDifficulties'
   | 'settings.sessionDifficultyHint'
   | 'settings.resetSection'
@@ -920,8 +924,11 @@ export type MessageKey =
   | 'quiz.endgameRemoveTryAgain'
   | 'quiz.endgameBackMenu'
   | 'quiz.ddNewFinale'
+  | 'quiz.ddNewFinaleSubtitle'
   | 'quiz.ddReviewFinales'
+  | 'quiz.ddReviewSubtitle'
   | 'quiz.ddHistory'
+  | 'quiz.ddHistorySubtitle'
   | 'quiz.ddFavoritesEmpty'
   | 'quiz.ddHistoryEmpty'
   | 'quiz.ddDefendWithWhite'
@@ -1223,6 +1230,8 @@ export type MessageKey =
   | 'blind.dictationListen'
   | 'blind.dictationInProgress'
   | 'blind.dictationDone'
+  | 'blind.dictationTtsFailed'
+  | 'blind.dictationTtsRetry'
   | 'blind.yourTurn'
   | 'blind.replaySequence'
   | 'blind.startReconstruction'
@@ -1934,6 +1943,10 @@ const fr: Dict = {
   'settings.languageUnifiedHint': 'Ce choix s’applique à l’interface, aux pièces affichées, à la dictée et à la voix. Les fichiers PGN conservent la notation standard anglaise.',
   'settings.boardDisplay': 'Échiquier et affichage',
   'settings.voiceDictation': 'Voix, dictée et rythme',
+  'settings.testVoice': 'Tester la voix',
+  'settings.testVoiceOk': 'Voix OK',
+  'settings.testVoiceFail': 'Synthèse vocale indisponible',
+  'settings.testVoicePhrase': 'AnyChess. La voix fonctionne.',
   'settings.defaultDifficulties': 'Difficultés par défaut',
   'settings.sessionDifficultyHint': 'Ces niveaux sont proposés pour les nouvelles activités. Un choix ponctuel ne change pas vos préférences ni une session en cours.',
   'settings.resetSection': 'Réinitialisation des préférences',
@@ -2486,8 +2499,11 @@ const fr: Dict = {
   'quiz.endgameRemoveTryAgain': 'Retirer des finales à revoir',
   'quiz.endgameBackMenu': 'Retour au menu',
   'quiz.ddNewFinale': 'Nouvelle finale',
+  'quiz.ddNewFinaleSubtitle': 'Entraînez-vous sur une nouvelle position.',
   'quiz.ddReviewFinales': 'Finales à revoir',
+  'quiz.ddReviewSubtitle': 'Mes positions à retravailler',
   'quiz.ddHistory': 'Historique',
+  'quiz.ddHistorySubtitle': 'Mes finales jouées',
   'quiz.ddFavoritesEmpty': 'Aucune finale à revoir. Une étoile ajoute une finale.',
   'quiz.ddHistoryEmpty': 'Aucune tentative. Les dernières apparaîtront ici.',
   'quiz.ddDefendWithWhite': 'Défends la nulle avec les Blancs',
@@ -2833,6 +2849,9 @@ const fr: Dict = {
     'Écoute les {{total}} demi-coups. Aucune notation affichée.',
   'blind.dictationInProgress': 'Dictée en cours',
   'blind.dictationDone': 'Dictée terminée',
+  'blind.dictationTtsFailed':
+    'La synthèse vocale a échoué. Réessaie — le clavier reste disponible ailleurs.',
+  'blind.dictationTtsRetry': 'Réessayer la voix',
   'blind.yourTurn': 'À ton tour',
   'blind.replaySequence': 'Rejouer la séquence',
   'blind.startReconstruction': 'Commencer la reconstruction',
@@ -3584,6 +3603,10 @@ const en: Dict = {
   'settings.languageUnifiedHint': 'This choice applies to the interface, displayed pieces, dictation and speech. PGN files keep standard English notation.',
   'settings.boardDisplay': 'Board and display',
   'settings.voiceDictation': 'Speech, dictation and pace',
+  'settings.testVoice': 'Test voice',
+  'settings.testVoiceOk': 'Voice OK',
+  'settings.testVoiceFail': 'Speech synthesis unavailable',
+  'settings.testVoicePhrase': 'AnyChess. The voice is working.',
   'settings.defaultDifficulties': 'Default difficulties',
   'settings.sessionDifficultyHint': 'These levels are suggested for new activities. A session choice does not change your defaults or an existing session.',
   'settings.resetSection': 'Reset preferences',
@@ -4132,8 +4155,11 @@ const en: Dict = {
   'quiz.endgameRemoveTryAgain': 'Remove from endgames to review',
   'quiz.endgameBackMenu': 'Back to menu',
   'quiz.ddNewFinale': 'New endgame',
+  'quiz.ddNewFinaleSubtitle': 'Train on a new position.',
   'quiz.ddReviewFinales': 'Endgames to review',
+  'quiz.ddReviewSubtitle': 'Positions to rework',
   'quiz.ddHistory': 'History',
+  'quiz.ddHistorySubtitle': 'Endgames I played',
   'quiz.ddFavoritesEmpty': 'No endgame to review. A star adds one.',
   'quiz.ddHistoryEmpty': 'No attempts yet. The latest ones will appear here.',
   'quiz.ddDefendWithWhite': 'Defend the draw with White',
@@ -4478,6 +4504,9 @@ const en: Dict = {
     'Listen to the {{total}} half-moves. No notation shown.',
   'blind.dictationInProgress': 'Dictation in progress',
   'blind.dictationDone': 'Dictation finished',
+  'blind.dictationTtsFailed':
+    'Speech synthesis failed. Try again — the keyboard stays available elsewhere.',
+  'blind.dictationTtsRetry': 'Retry voice',
   'blind.yourTurn': 'Your turn',
   'blind.replaySequence': 'Replay the sequence',
   'blind.startReconstruction': 'Start reconstruction',

@@ -341,9 +341,9 @@ export class EndgameTrainingSession {
       return this.snapshot();
     }
 
-    // Evaluate after player move
+    // Evaluate after player move — fast probe first (≈280 ms).
     this.phase = this.counter.offScore ? 'thinking' : 'verifying-loss';
-    const thinkMs = ENDGAME_TRAINING_CONFIG.opponentThinkMs;
+    const thinkMs = ENDGAME_TRAINING_CONFIG.playerProbeThinkMs;
     let analysis: DefenseAnalysis;
     try {
       analysis = await this.analyzer.analyze(this.game.fen(), thinkMs);
@@ -371,14 +371,21 @@ export class EndgameTrainingSession {
     ) {
       if (crossesLossThreshold(norm.scoreCp) || (norm.mateIn != null && norm.mateIn < 0)) {
         this.phase = 'verifying-loss';
+        // Clear losses / mates: skip the second search. Borderline −2…−3.5
+        // still confirm so a fast false probe can recover.
+        const clearlyLost =
+          (norm.mateIn != null && norm.mateIn < 0) ||
+          norm.scoreCp <= ENDGAME_TRAINING_CONFIG.lossClearSkipConfirmCp;
         let confirmation: DefenseAnalysis | null = null;
-        try {
-          confirmation = await this.analyzer.analyze(
-            this.game.fen(),
-            LOSS_CONFIRM_THINK_MS,
-          );
-        } catch {
-          confirmation = null;
+        if (!clearlyLost) {
+          try {
+            confirmation = await this.analyzer.analyze(
+              this.game.fen(),
+              LOSS_CONFIRM_THINK_MS,
+            );
+          } catch {
+            confirmation = null;
+          }
         }
         const confNorm = confirmation
           ? normalizeForDefender(
@@ -668,11 +675,11 @@ export class EndgameTrainingSession {
       return;
     }
 
-    // Update eval for gauge after opponent move
+    // Light gauge refresh after opponent move (not a second full search).
     try {
       const after = await this.analyzer.analyze(
         this.game.fen(),
-        ENDGAME_TRAINING_CONFIG.opponentThinkMs,
+        ENDGAME_TRAINING_CONFIG.postOpponentEvalMs,
       );
       const norm = normalizeForDefender(
         {

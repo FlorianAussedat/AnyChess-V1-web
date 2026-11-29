@@ -109,10 +109,9 @@ describe('EndgameTrainingSession', () => {
     let analyzeCalls = 0;
     const analyzer = createMockDefenseAnalyzer((fen) => {
       analyzeCalls += 1;
-      // First analyze after player move: −250; confirmation: −100
-      // (session calls analyze then analyze again for confirm, then opponent…)
+      // Borderline probe (−220) needs confirmation; confirmation recovers (−100).
       let defenderPov = 0;
-      if (analyzeCalls === 1) defenderPov = -250;
+      if (analyzeCalls === 1) defenderPov = -220;
       else if (analyzeCalls === 2) defenderPov = -100;
       else defenderPov = 0;
       return baseAnalysis({
@@ -125,6 +124,22 @@ describe('EndgameTrainingSession', () => {
     const snap = await session.attemptMove('d6', 'd7');
     assert.notEqual(snap.phase, 'lost');
     assert.equal(snap.movesResisted, 1);
+  });
+
+  it('declares loss from a clear fast probe without needing a recovering confirmation', async () => {
+    const pos = samplePosition();
+    const analyzer = createMockDefenseAnalyzer((fen) =>
+      baseAnalysis({
+        bestMove: firstLegalBest(fen),
+        // Clear crush (≤ lossClearSkipConfirmCp) — confirmation skipped.
+        scoreCp: stmForDefenderPov(fen, pos.defender, -500),
+      }),
+    );
+    const session = new EndgameTrainingSession({ analyzer });
+    await session.start(pos);
+    const snap = await session.attemptMove('d6', 'e7');
+    assert.equal(snap.phase, 'lost');
+    assert.equal(snap.result?.outcome, 'loss');
   });
 
   it('wins on official stalemate', async () => {

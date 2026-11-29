@@ -7,14 +7,17 @@ import {
 import { speechService } from '@/services/SpeechService';
 
 type ProgressHandlers = {
-  /** Called with 1-based spoken count after each utterance starts. */
+  /** Called with 1-based spoken count after each successful utterance. */
   onSpokenCount?: (spokenCount: number, total: number) => void;
-  /** Called once when the last move has been spoken (or sequence cancelled). */
+  /** Called once when the last move has been spoken. */
   onComplete?: () => void;
+  /** Native TTS failure — sequence stops; do not treat as spoken. */
+  onError?: (message: string) => void;
 };
 
 /**
  * Blind listen-mode dictation: speak → wait real TTS end → global pace gap → next.
+ * TTS errors abort the sequence without advancing progress.
  */
 export function useBlindDictation() {
   const cancelledRef = useRef(false);
@@ -39,10 +42,18 @@ export function useBlindDictation() {
         for (let i = 0; i < moves.length; i++) {
           if (cancelledRef.current || runId !== runIdRef.current) return;
           try {
-            await speechService.speakAndWait(moves[i].verbal, { flush: false });
-          } catch {
+            await speechService.speakAndWait(moves[i].verbal, {
+              flush: false,
+              ownerId: 'blind-dictation',
+            });
+          } catch (err) {
+            if (cancelledRef.current || runId !== runIdRef.current) return;
+            const message = err instanceof Error ? err.message : String(err);
+            if (message === 'cancelled') return;
+            handlers.onError?.(message === 'tts-error' ? 'tts-error' : message);
             return;
           }
+          if (cancelledRef.current || runId !== runIdRef.current) return;
           handlers.onSpokenCount?.(i + 1, moves.length);
           if (i < moves.length - 1) {
             await new Promise<void>((resolve) => {

@@ -77,6 +77,8 @@ export default function ParametresScreen() {
   const cloud = useCloudAccount();
 
   const [editor, setEditor] = useState<EditorKind>(null);
+  const [voiceTestLabel, setVoiceTestLabel] = useState<string | null>(null);
+  const [voiceTestBusy, setVoiceTestBusy] = useState(false);
 
   const notationLabel =
     chessNotation === 'en' ? t('profil.notationEn') : t('profil.notationFr');
@@ -212,6 +214,45 @@ export default function ParametresScreen() {
           inactiveIcon="volume-mute"
           testID="profil-pref-voice"
         />
+        <Pressable
+          testID="parametres-test-voice"
+          disabled={voiceTestBusy || !voiceEnabled}
+          onPress={() => {
+            setVoiceTestBusy(true);
+            setVoiceTestLabel(null);
+            void import('@/services/SpeechService')
+              .then(({ speechService }) =>
+                speechService.testVoice(t('settings.testVoicePhrase')),
+              )
+              .then(() => setVoiceTestLabel(t('settings.testVoiceOk')))
+              .catch((err) => {
+                const msg = err instanceof Error ? err.message : String(err);
+                if (msg === 'cancelled') return;
+                setVoiceTestLabel(t('settings.testVoiceFail'));
+              })
+              .finally(() => setVoiceTestBusy(false));
+          }}
+          style={({ pressed }) => [
+            styles.testVoiceBtn,
+            {
+              borderColor: colors.border,
+              backgroundColor: colors.secondary,
+              opacity: !voiceEnabled || voiceTestBusy ? 0.45 : pressed ? 0.75 : 1,
+            },
+          ]}
+        >
+          <Text style={{ color: colors.foreground, fontFamily: DesignTokens.typography.weightSemiBold }}>
+            {t('settings.testVoice')}
+          </Text>
+        </Pressable>
+        {voiceTestLabel ? (
+          <Text
+            testID="parametres-test-voice-status"
+            style={{ color: colors.mutedForeground, fontSize: 13 }}
+          >
+            {voiceTestLabel}
+          </Text>
+        ) : null}
       </View>
 
       <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
@@ -462,6 +503,15 @@ const styles = StyleSheet.create({
     fontFamily: DesignTokens.typography.weightSemiBold,
   },
   section: { gap: 8 },
+  testVoiceBtn: {
+    borderWidth: 1,
+    borderRadius: DesignTokens.radius.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    minHeight: DesignTokens.minTouchTarget,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   notice: {
     borderWidth: 1,
     borderRadius: DesignTokens.radius.md,

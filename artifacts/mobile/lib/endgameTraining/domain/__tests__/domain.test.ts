@@ -269,4 +269,11 @@ describe('practical-pressure policy', () => {
     assert.equal(ENDGAME_TRAINING_CONFIG.targetPlayerMoves, 30);
     assert.equal(ENDGAME_TRAINING_CONFIG.lossThresholdCp, -200);
   });
+
+  it('uses a fast player probe and shorter confirmation for fluent loss feedback', () => {
+    assert.ok(ENDGAME_TRAINING_CONFIG.playerProbeThinkMs <= 300);
+    assert.ok(ENDGAME_TRAINING_CONFIG.playerProbeThinkMs >= 200);
+    assert.ok(ENDGAME_TRAINING_CONFIG.lossConfirmThinkMs <= 600);
+    assert.ok(ENDGAME_TRAINING_CONFIG.opponentThinkMs <= 500);
+  });
 });
