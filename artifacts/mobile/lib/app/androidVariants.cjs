@@ -60,8 +60,8 @@ function resolveAndroidVariant(variant, env = process.env) {
       android: {
         ...base.android,
         package: development ? DEV_PACKAGE : preview ? PREVIEW_PACKAGE : stable ? STABLE_PACKAGE : STANDALONE_PACKAGE,
-        // Preview last distributed on device was versionCode 6 — next APK must be 7+.
-        versionCode: development ? 1 : preview ? 7 : stable ? 8 : 2,
+        // Preview last EAS build was versionCode 7 — next APK (bundled Vosk) must be 8+.
+        versionCode: development ? 1 : preview ? 8 : stable ? 8 : 2,
         adaptiveIcon: {
           ...base.android.adaptiveIcon,
           foregroundImage: development

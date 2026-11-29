@@ -31,6 +31,8 @@ function createFakeNative(opts?: {
   loadAlwaysThrows?: boolean;
   installThrows?: Error | null;
   zipBytes?: number;
+  bundled?: boolean;
+  ensureThrows?: Error | null;
 }) {
   const listeners: ListenerMap = {
     onProgress: new Set(),
@@ -47,6 +49,7 @@ function createFakeNative(opts?: {
   let installCalls = 0;
   let cancelCalls = 0;
   let clearCalls = 0;
+  let ensureCalls = 0;
   let zipBytesValue = opts?.zipBytes ?? 0;
 
   const native: VoskAsrNative = {
@@ -97,6 +100,18 @@ function createFakeNative(opts?: {
       zipBytesValue = 0;
       return true;
     }),
+    hasBundledModel: opts?.bundled
+      ? mock.fn((_language: string) => true)
+      : undefined,
+    ensureFromAssets: opts?.bundled
+      ? mock.fn(async (language: string, directory: string, _sha: string) => {
+          ensureCalls += 1;
+          if (opts?.ensureThrows) throw opts.ensureThrows;
+          const lang = language === 'en' ? 'en' : 'fr';
+          statusByLang[lang] = 'installed';
+          return `/tmp/vosk/${lang}/${directory}`;
+        })
+      : undefined,
     addListener: (event, listener) => {
       if (event === 'onProgress') {
         listeners.onProgress.add(listener as (event: VoskProgressEvent) => void);
@@ -131,6 +146,9 @@ function createFakeNative(opts?: {
     },
     get clearCalls() {
       return clearCalls;
+    },
+    get ensureCalls() {
+      return ensureCalls;
     },
     get lastTransferId() {
       return lastTransferId;
@@ -453,5 +471,50 @@ describe('offline model session', () => {
     });
     await waitForPhase('error');
     assert.equal(getOfflineModelView()?.reason, 'integrity');
+  });
+
+  it('prepares a bundled model offline without download or cellular prompts', async () => {
+    const fake = createFakeNative({ bundled: true, statusByLang: { fr: 'missing' } });
+    setVoskModuleForTests(fake.native);
+    offerOfflineModel('fr', 'offline');
+    assert.equal(getOfflineModelView()?.bundled, true);
+    assert.equal(getOfflineModelView()?.phase, 'preparing');
+    await waitForPhase('ready');
+    assert.equal(fake.ensureCalls, 1);
+    assert.equal(fake.downloadCalls, 0);
+  });
+
+  it('reuses an already installed bundled model without ensureFromAssets', () => {
+    const fake = createFakeNative({ bundled: true, statusByLang: { fr: 'installed' } });
+    setVoskModuleForTests(fake.native);
+    offerOfflineModel('fr', 'offline');
+    assert.equal(getOfflineModelView(), null);
+    assert.equal(fake.ensureCalls, 0);
+  });
+
+  it('repairs a bundled model from APK assets after wipe (no network)', async () => {
+    const fake = createFakeNative({
+      bundled: true,
+      statusByLang: { fr: 'unpacked' },
+      ensureThrows: new Error('load failed'),
+    });
+    setVoskModuleForTests(fake.native);
+    offerOfflineModel('fr', 'offline');
+    await waitForPhase('error');
+    assert.equal(getOfflineModelView()?.bundled, true);
+
+    // Second ensure succeeds (simulate healthy asset reinstall after wipe).
+    let calls = 0;
+    fake.native.ensureFromAssets = mock.fn(async (language: string, directory: string) => {
+      calls += 1;
+      const lang = language === 'en' ? 'en' : 'fr';
+      fake.setStatus(lang, 'installed');
+      return `/tmp/vosk/${lang}/${directory}`;
+    });
+    retryOfflineModel('offline');
+    await waitForPhase('ready');
+    assert.equal(calls, 1);
+    assert.equal(fake.clearCalls >= 1, true);
+    assert.equal(fake.downloadCalls, 0);
   });
 });

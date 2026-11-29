@@ -1,7 +1,18 @@
 /**
  * Offline dictation models. Apache-2.0 Vosk models, pinned by archive hash.
- * They are downloaded by AnyChess, not bundled in the APK.
+ * Preview APKs embed both zips under assets/vosk/ (fetched at Gradle preBuild).
+ * Older Dev clients without assets may still download once over the network.
  */
+
+/** Combined FR+EN zip payload embedded in the APK (exact bytes). */
+export const VOSK_BUNDLED_APK_BYTES =
+  42_233_323 + 41_205_931; /* ~83.4 MB; zips do not recompress meaningfully */
+
+/** Peak filesDir for one language: brief zip copy + unpacked tree, then zip deleted. */
+export const VOSK_PEAK_PREPARE_BYTES = 42_233_323 + 70_898_967 + 8_000_000; /* ~121 MB */
+
+/** Steady filesDir after prepare for one language (unpacked only). */
+export const VOSK_STEADY_ONE_LANG_BYTES = 70_898_967; /* EN is the larger tree */
 export type DictationLanguage = 'fr' | 'en';
 
 export type VoskModelSpec = {

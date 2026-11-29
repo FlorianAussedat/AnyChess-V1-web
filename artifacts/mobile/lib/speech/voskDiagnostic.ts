@@ -26,6 +26,8 @@ export type VoskLanguageDiag = {
   lastLoadError: string | null;
   loadProbeOk: boolean | null;
   loadProbeError: string | null;
+  bundledAsset?: boolean;
+  bundledAssetBytes?: number;
 };
 
 export type VoskNativeDiag = {
@@ -41,6 +43,8 @@ export type VoskNativeDiag = {
   voskMaven: string;
   nativeLibLoaded?: boolean;
   gitSha?: string;
+  bundledFr?: boolean;
+  bundledEn?: boolean;
   languages: VoskLanguageDiag[];
 };
 
@@ -63,6 +67,8 @@ export function formatVoskDiagnostic(report: VoskNativeDiag): string {
     `availMemoryMb=${report.availMemoryMb ?? 'n/a'}`,
     `voskMaven=${report.voskMaven}`,
     `nativeLibLoaded=${report.nativeLibLoaded ?? 'n/a'}`,
+    `bundledFr=${report.bundledFr ?? 'n/a'}`,
+    `bundledEn=${report.bundledEn ?? 'n/a'}`,
     '',
   ];
   for (const lang of report.languages) {
@@ -71,6 +77,9 @@ export function formatVoskDiagnostic(report: VoskNativeDiag): string {
     lines.push(`status=${lang.status}`);
     lines.push(`zipPath=${lang.zipPath}`);
     lines.push(`zipBytes=${lang.zipBytes} expected=${spec.downloadBytes} shaOk=${lang.zipShaOk}`);
+    lines.push(
+      `bundledAsset=${lang.bundledAsset ?? 'n/a'} bundledAssetBytes=${lang.bundledAssetBytes ?? 'n/a'}`,
+    );
     lines.push(`rootPath=${lang.rootPath}`);
     lines.push(`modelPath=${lang.modelPath}`);
     lines.push(`readyMarker=${lang.readyMarker ?? 'none'}`);

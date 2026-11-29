@@ -61,7 +61,14 @@ export type VoskAsrNative = {
   status(language: string, directory: string): ModelLocalStatus | 'missing' | 'installed';
   /** Wipe the unpacked tree; optionally keep the zip for a local reinstall. */
   clearModel?: (language: string, keepZip: boolean) => boolean;
-  /** Full native diagnostic for Dev copy/paste. Absent on older APKs. */
+  /** True when the APK embeds the language zip under assets/vosk/. */
+  hasBundledModel?: (language: string) => boolean;
+  /**
+   * Copy/unpack/load one language from APK assets. No network.
+   * Reuses a valid on-disk tree. Absent on older APKs.
+   */
+  ensureFromAssets?: (language: string, directory: string, sha256: string) => Promise<string>;
+  /** Full native diagnostic for Dev/Preview copy/paste. Absent on older APKs. */
   diagnoseAll?: (probeLoad: boolean) => Promise<VoskNativeDiag>;
   diagnose?: (
     language: string,

@@ -1442,7 +1442,9 @@ export type MessageKey =
   | 'speech.dictationLanguageHint'
   | 'speech.dictationActive'
   | 'speech.offlineDownloadTitle'
+  | 'speech.offlinePrepareTitle'
   | 'speech.offlineDownloadBody'
+  | 'speech.offlinePrepareBody'
   | 'speech.offlineRepairBody'
   | 'speech.offlineCellularTitle'
   | 'speech.offlineCellularBody'
@@ -3052,7 +3054,7 @@ const fr: Dict = {
   'speech.voskDiagBusy': 'Diagnostic en cours…',
   'speech.voskDiagWipe': 'Supprimer et réinstaller le modèle',
   'speech.voskDiagWipeDone':
-    'Modèle {{lang}} effacé sur cet appareil. Les autres données sont intactes. Relance Parler pour télécharger à nouveau.',
+    'Modèle {{lang}} effacé. Les autres données sont intactes. Réinstallation depuis l’APK en cours (hors ligne).',
   'speech.voskDiagWipeFailed':
     'Impossible d’effacer le modèle (module natif trop ancien). Réinstalle l’APK Preview.',
   'speech.offlineNoPosition':
@@ -3064,8 +3066,11 @@ const fr: Dict = {
   'speech.dictationLanguageHint': 'Français : « cavalier f3 ». Anglais : « knight f3 ». Une seule langue est reconnue à la fois.',
   'speech.dictationActive': 'Dictée en {{lang}}',
   'speech.offlineDownloadTitle': 'Dictée hors connexion',
+  'speech.offlinePrepareTitle': 'Préparation de la dictée',
   'speech.offlineDownloadBody':
     'Le modèle {{lang}} permet de dicter les coups sans réseau. Téléchargement : {{size}}. Environ {{installed}} une fois installé. Rien ne démarre sans ton accord.',
+  'speech.offlinePrepareBody':
+    'Préparation du modèle {{lang}} inclus dans l’application. Aucune connexion Internet n’est requise.',
   'speech.offlineRepairBody':
     'Le modèle {{lang}} est déjà sur l’appareil mais pas encore prêt. Une préparation locale suffit — aucun nouveau téléchargement.',
   'speech.offlineCellularTitle': 'Télécharger avec les données mobiles ?',
@@ -4671,7 +4676,7 @@ const en: Dict = {
   'speech.voskDiagBusy': 'Running diagnostic…',
   'speech.voskDiagWipe': 'Delete and reinstall the model',
   'speech.voskDiagWipeDone':
-    '{{lang}} model cleared on this device. Other data is untouched. Tap Speak again to download.',
+    '{{lang}} model cleared. Other data is untouched. Reinstalling from the APK offline.',
   'speech.voskDiagWipeFailed':
     'Could not clear the model (native module too old). Reinstall the Preview APK.',
   'speech.offlineNoPosition':
@@ -4683,8 +4688,11 @@ const en: Dict = {
   'speech.dictationLanguageHint': 'French: “cavalier f3”. English: “knight f3”. Only one language is recognized at a time.',
   'speech.dictationActive': 'Dictation in {{lang}}',
   'speech.offlineDownloadTitle': 'Offline dictation',
+  'speech.offlinePrepareTitle': 'Preparing dictation',
   'speech.offlineDownloadBody':
     'The {{lang}} model lets you dictate moves without a network. Download: {{size}}. About {{installed}} once installed. Nothing starts without your agreement.',
+  'speech.offlinePrepareBody':
+    'Preparing the {{lang}} model included in the app. No Internet connection is required.',
   'speech.offlineRepairBody':
     'The {{lang}} model is already on this device but not ready yet. A local preparation is enough — no new download.',
   'speech.offlineCellularTitle': 'Download using mobile data?',
