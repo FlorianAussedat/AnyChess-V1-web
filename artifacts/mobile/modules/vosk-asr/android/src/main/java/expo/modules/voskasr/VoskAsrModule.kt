@@ -148,10 +148,11 @@ class VoskAsrModule : Module() {
       val marked = ready.isFile && ready.readText().trim() == directory
       when {
         marked && filesOk -> "installed"
-        // Unpacked files without READY can be loaded without downloading again.
+        // Complete tree without READY: load/prepare only, no re-download.
         filesOk -> "unpacked"
-        // Partial trees must not look "ready enough" for a silent load.
-        modelDir.isDirectory -> "unpacked"
+        // Incomplete/partial trees used to report "unpacked", which locked the
+        // UI into repairOnly forever (Download ↔ Retry). Treat them as missing
+        // so the session can download (or wipe + reinstall from zip).
         else -> "missing"
       }
     }
@@ -171,6 +172,25 @@ class VoskAsrModule : Module() {
       true
     }
 
+    /** True when the APK ships the language zip under assets/vosk/. */
+    Function("hasBundledModel") { language: String ->
+      bundledAssetExists(if (language == "en") "en" else "fr")
+    }
+
+    /**
+     * Prepare + load one language from the APK asset. Reuses a valid on-disk
+     * tree. No network. Only this language is loaded into memory.
+     */
+    AsyncFunction("ensureFromAssets") { language: String, directory: String, sha256: String ->
+      try {
+        io.submit<String> {
+          ensureModelFromAssets(language, directory, sha256)
+        }.get()
+      } catch (err: ExecutionException) {
+        throw remapAsyncError(err)
+      }
+    }
+
     AsyncFunction("diagnose") { language: String, directory: String, probeLoad: Boolean ->
       io.submit<Map<String, Any?>> {
         buildLanguageDiagnose(language, directory, probeLoad)
@@ -182,10 +202,15 @@ class VoskAsrModule : Module() {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val memInfo = ActivityManager.MemoryInfo()
         am?.getMemoryInfo(memInfo)
+        val variantLabel = when {
+          context.packageName.endsWith(".preview") -> "preview"
+          context.packageName.endsWith(".dev") -> "development"
+          else -> "release"
+        }
         mapOf(
           "capturedAt" to System.currentTimeMillis().toDouble(),
           "packageName" to context.packageName,
-          "variant" to "development",
+          "variant" to variantLabel,
           "androidSdk" to Build.VERSION.SDK_INT,
           "device" to "${Build.MANUFACTURER} ${Build.MODEL}",
           "abis" to Build.SUPPORTED_ABIS.toList(),
@@ -194,6 +219,8 @@ class VoskAsrModule : Module() {
           "availMemoryMb" to if (am != null) (memInfo.availMem / (1024.0 * 1024.0)) else null,
           "voskMaven" to "com.alphacephei:vosk-android:0.3.75",
           "nativeLibLoaded" to probeNativeLib(),
+          "bundledFr" to bundledAssetExists("fr"),
+          "bundledEn" to bundledAssetExists("en"),
           "languages" to listOf(
             buildLanguageDiagnose("fr", "vosk-model-small-fr-0.22", probeLoad),
             buildLanguageDiagnose("en", "vosk-model-small-en-us-0.15", probeLoad),
@@ -271,6 +298,101 @@ class VoskAsrModule : Module() {
       requestedSession.set(-1)
       activeSession.set(-1)
       io.execute { stopListening() }
+    }
+  }
+
+  private fun bundledAssetName(safe: String): String = "vosk/$safe.model.zip"
+
+  private fun bundledAssetExists(safe: String): Boolean {
+    return try {
+      context.assets.open(bundledAssetName(safe)).close()
+      true
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  private fun bundledAssetLength(safe: String): Long {
+    return try {
+      context.assets.openFd(bundledAssetName(safe)).use { it.length }
+    } catch (_: Exception) {
+      -1L
+    }
+  }
+
+  private fun copyBundledAsset(safe: String, dest: File) {
+    dest.parentFile?.mkdirs()
+    if (dest.exists()) dest.delete()
+    val total = bundledAssetLength(safe)
+    context.assets.open(bundledAssetName(safe)).use { input ->
+      FileOutputStream(dest).use { output ->
+        val buffer = ByteArray(256 * 1024)
+        var copied = 0L
+        while (true) {
+          val n = input.read(buffer)
+          if (n <= 0) break
+          output.write(buffer, 0, n)
+          copied += n
+          if (total > 0L) {
+            sendEvent(
+              "onProgress",
+              mapOf(
+                "received" to copied.toDouble(),
+                "total" to total.toDouble(),
+                "transferId" to -1,
+              ),
+            )
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Install one language from APK assets into filesDir, then load it.
+   * Valid existing trees are reused. The temporary zip is deleted after unpack
+   * so repair always re-reads the immutable APK asset (airplane-mode safe).
+   */
+  private fun ensureModelFromAssets(language: String, directory: String, sha256: String): String {
+    val safe = if (language == "en") "en" else "fr"
+    val root = File(context.filesDir, "vosk/$safe")
+    val modelDir = File(root, directory)
+    val ready = File(root, "READY")
+    if (ready.isFile && ready.readText().trim() == directory && modelTreeOk(modelDir)) {
+      loadModelAt(modelDir.absolutePath, allowRetune = true)
+      return modelDir.absolutePath
+    }
+    if (modelTreeOk(modelDir)) {
+      loadModelAt(modelDir.absolutePath, allowRetune = true)
+      return modelDir.absolutePath
+    }
+    if (!bundledAssetExists(safe)) {
+      lastLoadError.set("bundled-missing:$safe")
+      throw IllegalStateException("incompatible")
+    }
+    val assetBytes = bundledAssetLength(safe).coerceAtLeast(40_000_000L)
+    val free = StatFs(context.filesDir.absolutePath).availableBytes
+    // Zip copy + unpack coexist briefly; keep an 8 MiB margin.
+    val need = assetBytes + 80_000_000L + 8_000_000L
+    if (free < need) {
+      lastLoadError.set("bundled-space:free=$free need=$need")
+      throw IllegalStateException("space")
+    }
+    val zip = File(context.filesDir, "vosk/$safe.download.zip")
+    try {
+      copyBundledAsset(safe, zip)
+      if (!sha256.equals(hashFile(zip), ignoreCase = true)) {
+        zip.delete()
+        lastLoadError.set("bundled-sha-mismatch:$safe")
+        throw IllegalStateException("integrity")
+      }
+      val path = unpackZip(zip, root, sha256, directory)
+      zip.delete()
+      loadModelAt(path, allowRetune = true)
+      return path
+    } catch (err: Exception) {
+      zip.delete()
+      throw err
     }
   }
 
@@ -706,7 +828,8 @@ class VoskAsrModule : Module() {
     val treeOk = modelTreeOk(modelDir)
     val status = when {
       ready.isFile && ready.readText().trim() == directory && treeOk -> "installed"
-      modelDir.isDirectory -> "unpacked"
+      treeOk -> "unpacked"
+      modelDir.isDirectory -> "incomplete"
       else -> "missing"
     }
     var zipShaOk: Boolean? = null
@@ -732,6 +855,8 @@ class VoskAsrModule : Module() {
       "zipPath" to zip.absolutePath,
       "zipBytes" to if (zip.isFile) zip.length().toDouble() else 0.0,
       "zipShaOk" to zipShaOk,
+      "bundledAsset" to bundledAssetExists(safe),
+      "bundledAssetBytes" to bundledAssetLength(safe).toDouble(),
       "rootPath" to root.absolutePath,
       "modelPath" to modelDir.absolutePath,
       "readyMarker" to if (ready.isFile) ready.readText().trim() else null,

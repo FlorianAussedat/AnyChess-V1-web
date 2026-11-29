@@ -30,6 +30,8 @@ export type OfflineModelView = {
   total: number;
   reason: DownloadReason;
   repairOnly: boolean;
+  /** True when the APK embeds the model — no download / Wi-Fi / mobile prompts. */
+  bundled: boolean;
 };
 
 type Listener = () => void;
@@ -46,6 +48,11 @@ let rejectDownloadWait: ((err: Error) => void) | null = null;
 let generation = 0;
 let transferSeq = 0;
 let resumeAfterPause = false;
+let bundledSession = false;
+
+function nativeHasBundled(native: ReturnType<typeof getVoskModule>, lang: DictationLanguage): boolean {
+  return Boolean(native?.hasBundledModel?.(lang) && native?.ensureFromAssets);
+}
 
 function emit(): void {
   for (const listener of listeners) listener();
@@ -66,6 +73,7 @@ function publish(): void {
           : spec.downloadBytes,
       reason: flow.reason,
       repairOnly: flow.repairOnly,
+      bundled: bundledSession,
     };
   }
   emit();
@@ -121,10 +129,38 @@ function runEffect(effect: ModelFlowEffect): void {
 }
 
 export function offerOfflineModel(nextLanguage: DictationLanguage, network: NetworkKind): void {
-  language = nextLanguage;
   const native = getVoskModule();
+  const bundled = nativeHasBundled(native, nextLanguage);
+
+  // Language switch always re-evaluates. Same language must not reset an open banner.
+  if (language === nextLanguage && flow.phase !== 'hidden' && flow.phase !== 'ready') {
+    if (bundled) return;
+    runEffect(apply({ type: 'network', network }));
+    return;
+  }
+  language = nextLanguage;
+  bundledSession = bundled;
   const spec = VOSK_MODELS[nextLanguage];
   const status = readModelLocalStatus(native, nextLanguage, spec.directory);
+
+  if (bundled) {
+    if (status === 'installed') {
+      flow = initialModelFlow(network);
+      publish();
+      return;
+    }
+    // No consent / Wi-Fi / mobile dialogs — prepare from APK assets immediately.
+    flow = {
+      ...initialModelFlow(network),
+      phase: 'preparing',
+      accepted: true,
+      repairOnly: true,
+    };
+    publish();
+    void runEnsureFromAssets();
+    return;
+  }
+
   runEffect(apply({ type: 'offer', network, status }));
 }
 
@@ -158,12 +194,99 @@ export function retryOfflineModel(network: NetworkKind): void {
   generation += 1;
   clearDownloadListeners();
   const native = getVoskModule();
+  if (bundledSession || nativeHasBundled(native, language)) {
+    bundledSession = true;
+    // Wipe a broken tree, then reinstall from the immutable APK asset.
+    native?.clearModel?.(language, false);
+    flow = {
+      ...initialModelFlow(network),
+      phase: 'preparing',
+      accepted: true,
+      repairOnly: true,
+    };
+    publish();
+    void runEnsureFromAssets();
+    return;
+  }
   const spec = VOSK_MODELS[language];
   const status = readModelLocalStatus(native, language, spec.directory);
   if (status === 'unpacked') {
     flow = { ...flow, repairOnly: true };
+  } else if (status === 'missing') {
+    flow = { ...flow, repairOnly: false };
   }
   runEffect(apply({ type: 'retry', network }));
+}
+
+/**
+ * Wipe only the dictation model files (and optional zip) for one language.
+ * Profile, studies and other storage are untouched. With bundled assets the
+ * next Speak / diagnostic reinstall copies again from the APK (no network).
+ */
+export function wipeOfflineModel(languageToWipe: DictationLanguage, keepZip = false): boolean {
+  const native = getVoskModule();
+  if (!native?.clearModel) return false;
+  native.clearModel(languageToWipe, keepZip);
+  if (language === languageToWipe) {
+    generation += 1;
+    clearDownloadListeners();
+    const bundled = bundledSession || nativeHasBundled(native, languageToWipe);
+    bundledSession = bundled;
+    if (bundled) {
+      flow = {
+        ...initialModelFlow(flow.network),
+        phase: 'preparing',
+        accepted: true,
+        repairOnly: true,
+      };
+      publish();
+      void runEnsureFromAssets();
+    } else {
+      flow = { ...initialModelFlow(flow.network), phase: 'ask', repairOnly: false };
+      publish();
+    }
+  }
+  return true;
+}
+
+async function runEnsureFromAssets(): Promise<void> {
+  const gen = ++generation;
+  const native = getVoskModule();
+  const spec = VOSK_MODELS[language];
+  if (!native?.ensureFromAssets) {
+    apply({ type: 'install-failed', reason: 'unknown' });
+    return;
+  }
+  clearDownloadListeners();
+  progressSub = native.addListener('onProgress', (event) => {
+    if (gen !== generation || !view) return;
+    if (event.transferId != null && event.transferId !== -1) return;
+    view = {
+      ...view,
+      phase: view.phase === 'error' ? view.phase : 'installing',
+      received: event.received,
+      total: event.total > 0 ? event.total : view.total,
+      bundled: true,
+    };
+    if (flow.phase !== 'installing' && flow.phase !== 'error') {
+      flow = { ...flow, phase: 'installing' };
+    }
+    emit();
+  });
+  try {
+    apply({ type: 'preparing' });
+    await native.ensureFromAssets(language, spec.directory, spec.sha256);
+    if (gen !== generation) return;
+    clearDownloadListeners();
+    apply({ type: 'installed' });
+  } catch (err) {
+    if (gen !== generation) return;
+    clearDownloadListeners();
+    apply({
+      type: 'install-failed',
+      reason: reasonFromError(err) === 'unknown' ? 'load' : reasonFromError(err),
+    });
+  }
 }
 
 /** Called while a transfer is running or waiting, including Wi-Fi to mobile. */
@@ -229,13 +352,17 @@ async function runPrepareOnly(): Promise<void> {
   } catch (err) {
     if (gen !== generation) return;
     const reason = reasonFromError(err);
-    const spec = VOSK_MODELS[language];
-    const status = readModelLocalStatus(native, language, spec.directory);
     const zipBytes = native.zipBytes?.(language) ?? 0;
-    // Tree wiped after a failed zip repair → next retry must download.
-    if (status === 'missing' && zipBytes <= 0) {
+    // A broken tree without a kept zip cannot be healed by "Préparer" forever —
+    // that produced the Download/Retry (or Prepare/Retry) bounce. Wipe locally
+    // so the next retry downloads a fresh archive when online.
+    if (zipBytes <= 0) {
+      native.clearModel?.(language, false);
       flow = { ...flow, repairOnly: false };
-      apply({ type: 'install-failed', reason: reason === 'load' ? 'integrity' : reason });
+      apply({
+        type: 'install-failed',
+        reason: reason === 'load' || reason === 'unknown' ? 'integrity' : reason,
+      });
       return;
     }
     apply({ type: 'install-failed', reason: reason === 'unknown' ? 'load' : reason });
@@ -443,4 +570,5 @@ export function resetOfflineModelSessionForTests(): void {
   view = null;
   resumeAfterPause = false;
   transferSeq = 0;
+  bundledSession = false;
 }

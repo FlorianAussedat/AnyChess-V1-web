@@ -1,7 +1,7 @@
 /**
- * Download prompt for one offline dictation model.
- * It sits above the navigation and does not replace the keyboard.
- * Closing the mobile-data dialog, or the Android back key, does not start the transfer.
+ * Dictation model banner.
+ * Bundled Preview APKs: prepare/repair from APK assets only (no Wi-Fi / mobile dialogs).
+ * Legacy clients without assets: keep the download + cellular consent flow.
  */
 import React, { useEffect, useSyncExternalStore } from 'react';
 import { BackHandler, Modal, StyleSheet, Text, View } from 'react-native';
@@ -43,7 +43,7 @@ export function OfflineModelBanner() {
   const colors = useColors();
 
   useEffect(() => {
-    if (!view) return;
+    if (!view || view.bundled) return;
     if (view.phase !== 'downloading' && view.phase !== 'waiting-wifi') return;
     let stop = false;
     const tick = () => {
@@ -57,7 +57,7 @@ export function OfflineModelBanner() {
       stop = true;
       clearInterval(id);
     };
-  }, [view?.phase]);
+  }, [view?.phase, view?.bundled]);
 
   useEffect(() => {
     if (!view) return;
@@ -97,13 +97,16 @@ export function OfflineModelBanner() {
   const langName = view.language === 'en'
     ? (language === 'en' ? 'English' : 'Anglais')
     : (language === 'en' ? 'French' : 'français');
+  const bundled = view.bundled;
 
-  let body = view.repairOnly
-    ? t('speech.offlineRepairBody', { lang: langName })
-    : t('speech.offlineDownloadBody', { lang: langName, size, installed });
-  if (view.phase === 'waiting-wifi') {
+  let body = bundled
+    ? t('speech.offlinePrepareBody', { lang: langName })
+    : view.repairOnly
+      ? t('speech.offlineRepairBody', { lang: langName })
+      : t('speech.offlineDownloadBody', { lang: langName, size, installed });
+  if (!bundled && view.phase === 'waiting-wifi') {
     body = t('speech.offlineWaiting', { lang: langName, size });
-  } else if (view.phase === 'downloading') {
+  } else if (view.phase === 'downloading' || (bundled && view.phase === 'installing' && view.received > 0)) {
     const percent = progressPercent(view.received, view.total);
     body = t('speech.offlineProgress', {
       progress: `${formatMegabytesOnly(view.received, uiLang)} / ${formatMegabytesOnly(view.total, uiLang)}`,
@@ -124,17 +127,23 @@ export function OfflineModelBanner() {
     } else if (view.reason === 'load') body = t('speech.offlineFailedLoad');
     else if (view.reason === 'offline') body = t('speech.offlineFailedOffline');
     else if (view.reason === 'cancelled') body = t('speech.offlineCancel');
-    else body = t('speech.offlineFailedNetwork');
+    else body = bundled ? t('speech.offlineFailedLoad') : t('speech.offlineFailedNetwork');
   }
 
-  const cellular = view.phase === 'cellular-ask';
+  const cellular = !bundled && view.phase === 'cellular-ask';
   const percent = progressPercent(view.received, view.total);
   const busy =
     view.phase === 'downloading' ||
     view.phase === 'verifying' ||
     view.phase === 'installing' ||
     view.phase === 'preparing';
-  const showProgress = view.phase === 'downloading' || view.phase === 'verifying' || view.phase === 'installing' || view.phase === 'preparing';
+  const showProgress =
+    view.phase === 'downloading' ||
+    view.phase === 'verifying' ||
+    view.phase === 'installing' ||
+    view.phase === 'preparing';
+  const determinate =
+    view.phase === 'downloading' || (bundled && view.phase === 'installing' && view.received > 0);
 
   return (
     <View>
@@ -179,7 +188,7 @@ export function OfflineModelBanner() {
           testID="offline-model-banner"
         >
           <Text style={[styles.title, { color: colors.foreground }]}>
-            {t('speech.offlineDownloadTitle')}
+            {bundled ? t('speech.offlinePrepareTitle') : t('speech.offlineDownloadTitle')}
           </Text>
           <Text style={[styles.body, { color: colors.mutedForeground }]}>{body}</Text>
           {showProgress ? (
@@ -190,18 +199,18 @@ export function OfflineModelBanner() {
                     styles.progressFill,
                     {
                       backgroundColor: colors.primary,
-                      width: `${view.phase === 'downloading' ? percent : 100}%`,
+                      width: `${determinate ? percent : 100}%`,
                     },
                   ]}
                 />
               </View>
               <Text style={[styles.percent, { color: colors.primary }]}>
-                {view.phase === 'downloading' ? `${percent} %` : t('speech.offlineProgressIndeterminate')}
+                {determinate ? `${percent} %` : t('speech.offlineProgressIndeterminate')}
               </Text>
             </View>
           ) : null}
           <View style={styles.row}>
-            {view.phase === 'ask' ? (
+            {!bundled && view.phase === 'ask' ? (
               <AppButton
                 label={view.repairOnly ? t('speech.offlineRepair') : t('speech.offlineDownload')}
                 variant="primary"

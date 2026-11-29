@@ -17,6 +17,7 @@ describe('formatVoskDiagnostic', () => {
       availMemoryMb: 4_000,
       voskMaven: 'com.alphacephei:vosk-android:0.3.75',
       nativeLibLoaded: true,
+      gitSha: 'abc1234deadbeef',
       languages: [
         {
           language: 'fr',
@@ -42,9 +43,11 @@ describe('formatVoskDiagnostic', () => {
       ],
     };
     const text = formatVoskDiagnostic(report);
+    assert.match(text, /gitSha=abc1234deadbeef/);
     assert.match(text, /package=com\.anychess\.dev/);
     assert.match(text, /device=Google Pixel 8 Pro/);
     assert.match(text, /loadProbeError=IOException:Failed to create a model/);
+    assert.match(text, /lastLoadError=model-ctor:IOException:Failed to create a model/);
     assert.match(text, /file BAD ivector\/final\.ie/);
     assert.match(text, /requiredFileCount=11/);
   });

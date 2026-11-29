@@ -1,6 +1,6 @@
 /**
- * Dev-only Vosk diagnostic: runs native diagnoseAll(probeLoad=true) and lets
- * the person copy the report without ADB.
+ * Preview/Dev Vosk diagnostic: copyable native report, build SHA, and a
+ * model-only wipe/reinstall without touching other user data.
  */
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -11,12 +11,28 @@ import { DesignTokens } from '@/constants/designTokens';
 import { copyToClipboard } from '@/lib/clipboard';
 import { getVoskModule } from '@/lib/speech/androidDictation';
 import { formatVoskDiagnostic, type VoskNativeDiag } from '@/lib/speech/voskDiagnostic';
+import { wipeOfflineModel } from '@/lib/speech/offlineModelSession';
+import { activeDictationLanguage } from '@/lib/speech/voskModels';
+import { preferencesStore } from '@/lib/preferences';
 
-const IS_DEV_BUILD =
+const APP_CLIENT = process.env.EXPO_PUBLIC_APP_CLIENT ?? '';
+const SHOW_DIAGNOSTIC =
   (typeof __DEV__ !== 'undefined' && __DEV__) ||
-  process.env.EXPO_PUBLIC_APP_CLIENT === 'dev';
+  APP_CLIENT === 'dev' ||
+  APP_CLIENT === 'preview';
+
+function readGitSha(): string {
+  const extra = Constants.expoConfig?.extra as { gitSha?: string } | undefined;
+  return (
+    extra?.gitSha ||
+    process.env.EAS_BUILD_GIT_COMMIT_HASH ||
+    process.env.EXPO_PUBLIC_GIT_SHA ||
+    'unknown'
+  );
+}
 
 function enrichReport(report: VoskNativeDiag): VoskNativeDiag {
+  const gitSha = readGitSha();
   const extra = {
     appVersion: Constants.nativeApplicationVersion ?? Constants.expoConfig?.version ?? 'n/a',
     appBuild: Constants.nativeBuildVersion ?? 'n/a',
@@ -24,10 +40,9 @@ function enrichReport(report: VoskNativeDiag): VoskNativeDiag {
   };
   return {
     ...report,
-    // Keep the typed payload; formatter ignores unknown keys via explicit fields.
     packageName: report.packageName || String(Constants.expoConfig?.android?.package ?? ''),
-    variant: report.variant || String(process.env.EXPO_PUBLIC_APP_CLIENT ?? 'unknown'),
-    // Stash build metadata into device line when native omitted it.
+    variant: report.variant || APP_CLIENT || 'unknown',
+    gitSha,
     device: report.device
       ? `${report.device} | app=${extra.appVersion}(${extra.appBuild}) sdk=${extra.expoSdk}`
       : `app=${extra.appVersion}(${extra.appBuild}) sdk=${extra.expoSdk}`,
@@ -41,33 +56,59 @@ export function VoskTechnicalDiagnostic({ startOpen = false }: { startOpen?: boo
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState('');
   const [copied, setCopied] = useState(false);
+  const [wipeNote, setWipeNote] = useState<string | null>(null);
 
   const run = async () => {
     setBusy(true);
     setCopied(false);
+    setWipeNote(null);
     try {
       const native = getVoskModule();
       if (!native?.diagnoseAll) {
-        setText(t('speech.voskDiagMissing'));
+        setText(
+          [
+            t('speech.voskDiagMissing'),
+            `gitSha=${readGitSha()}`,
+            `package=${Constants.expoConfig?.android?.package ?? 'n/a'}`,
+            `variant=${APP_CLIENT || 'unknown'}`,
+            `versionCode=${Constants.nativeBuildVersion ?? 'n/a'}`,
+          ].join('\n'),
+        );
         return;
       }
       const report = enrichReport(await native.diagnoseAll(true));
       setText(formatVoskDiagnostic(report));
     } catch (err) {
-      setText(`diagnoseAll failed: ${err instanceof Error ? err.message : String(err)}`);
+      setText(
+        [
+          `diagnoseAll failed: ${err instanceof Error ? err.message : String(err)}`,
+          `gitSha=${readGitSha()}`,
+        ].join('\n'),
+      );
     } finally {
       setBusy(false);
     }
   };
 
+  const wipeActiveModel = () => {
+    const language = activeDictationLanguage(preferencesStore.getPreferences());
+    const ok = wipeOfflineModel(language, false);
+    setWipeNote(
+      ok
+        ? t('speech.voskDiagWipeDone', { lang: language === 'en' ? 'English' : 'français' })
+        : t('speech.voskDiagWipeFailed'),
+    );
+    void run();
+  };
+
   useEffect(() => {
-    if (!IS_DEV_BUILD || Platform.OS !== 'android') return;
+    if (!SHOW_DIAGNOSTIC || Platform.OS !== 'android') return;
     if (startOpen) void run();
-    // Intentionally once on mount when the dedicated Dev screen opens.
+    // Intentionally once on mount when the dedicated screen opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [startOpen]);
 
-  if (!IS_DEV_BUILD || Platform.OS !== 'android') return null;
+  if (!SHOW_DIAGNOSTIC || Platform.OS !== 'android') return null;
 
   return (
     <View style={styles.wrap} testID="parametres-vosk-diagnostic">
@@ -85,6 +126,9 @@ export function VoskTechnicalDiagnostic({ startOpen = false }: { startOpen?: boo
       </Pressable>
       {open ? (
         <View style={styles.details}>
+          <Text style={[styles.meta, { color: colors.mutedForeground }]}>
+            {`SHA ${readGitSha()} · vc ${Constants.nativeBuildVersion ?? '?'}`}
+          </Text>
           {busy ? (
             <View style={styles.busyRow}>
               <ActivityIndicator color={colors.primary} />
@@ -99,6 +143,9 @@ export function VoskTechnicalDiagnostic({ startOpen = false }: { startOpen?: boo
               {text || t('speech.voskDiagMissing')}
             </Text>
           )}
+          {wipeNote ? (
+            <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>{wipeNote}</Text>
+          ) : null}
           <View style={styles.row}>
             <Pressable
               onPress={() => void run()}
@@ -134,6 +181,19 @@ export function VoskTechnicalDiagnostic({ startOpen = false }: { startOpen?: boo
                 {copied ? t('speech.voskDiagCopied') : t('speech.voskDiagCopy')}
               </Text>
             </Pressable>
+            <Pressable
+              onPress={wipeActiveModel}
+              disabled={busy}
+              testID="parametres-vosk-diag-wipe"
+              style={({ pressed }) => [
+                styles.btn,
+                { borderColor: colors.border, opacity: pressed || busy ? 0.6 : 1 },
+              ]}
+            >
+              <Text style={{ color: colors.primary, fontFamily: DesignTokens.typography.weightSemiBold }}>
+                {t('speech.voskDiagWipe')}
+              </Text>
+            </Pressable>
           </View>
         </View>
       ) : null}
@@ -149,6 +209,10 @@ const styles = StyleSheet.create({
   link: {
     fontFamily: DesignTokens.typography.weightSemiBold,
     fontSize: 14,
+  },
+  meta: {
+    fontFamily: DesignTokens.typography.weightRegular,
+    fontSize: 12,
   },
   details: {
     gap: 10,

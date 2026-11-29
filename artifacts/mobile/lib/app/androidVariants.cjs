@@ -60,7 +60,8 @@ function resolveAndroidVariant(variant, env = process.env) {
       android: {
         ...base.android,
         package: development ? DEV_PACKAGE : preview ? PREVIEW_PACKAGE : stable ? STABLE_PACKAGE : STANDALONE_PACKAGE,
-        versionCode: development ? 1 : preview ? 4 : stable ? 8 : 2,
+        // Preview last EAS build was versionCode 7 — next APK (bundled Vosk) must be 8+.
+        versionCode: development ? 1 : preview ? 8 : stable ? 8 : 2,
         adaptiveIcon: {
           ...base.android.adaptiveIcon,
           foregroundImage: development
@@ -82,6 +83,11 @@ function resolveAndroidVariant(variant, env = process.env) {
         ...(base.extra || {}),
         ...(preview && projectId ? { eas: { projectId } } : {}),
         anychessVariant: variant,
+        // EAS injects EAS_BUILD_GIT_COMMIT_HASH; local builds stay "local".
+        gitSha:
+          process.env.EAS_BUILD_GIT_COMMIT_HASH ||
+          process.env.GITHUB_SHA ||
+          'local',
         ...(preview ? {} : { easUpdateChannel: variant }),
       },
     },

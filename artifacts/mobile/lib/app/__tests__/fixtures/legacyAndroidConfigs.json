@@ -55,6 +55,7 @@
         "reactCompiler": true
       },
       "extra": {
+        "gitSha": "local",
         "anychessVariant": "development",
         "easUpdateChannel": "development"
       }
@@ -126,6 +127,7 @@
         ]
       },
       "extra": {
+        "gitSha": "local",
         "anychessVariant": "stable",
         "easUpdateChannel": "stable"
       }
@@ -197,6 +199,7 @@
         ]
       },
       "extra": {
+        "gitSha": "local",
         "anychessVariant": "standalone",
         "easUpdateChannel": "standalone"
       }
