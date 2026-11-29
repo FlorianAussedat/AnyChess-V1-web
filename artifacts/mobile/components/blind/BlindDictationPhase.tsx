@@ -59,7 +59,11 @@ export function BlindDictationPhase() {
               style={{ color: colors.destructive, fontFamily: 'Inter_600SemiBold', marginTop: 10 }}
               testID="blind-dictation-tts-error"
             >
-              {t('blind.dictationTtsFailed')}
+              {dictationError === 'voice-muted'
+                ? t('blind.dictationTtsMuted')
+                : dictationError === 'no-voice'
+                  ? t('blind.dictationTtsNoVoice')
+                  : t('blind.dictationTtsFailed')}
             </Text>
           )}
           {showReady && (

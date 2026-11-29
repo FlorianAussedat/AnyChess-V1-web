@@ -18,6 +18,10 @@ type ProgressHandlers = {
 /**
  * Blind listen-mode dictation: speak → wait real TTS end → global pace gap → next.
  * TTS errors abort the sequence without advancing progress.
+ *
+ * Flush before start uses speechService.flushQueue() (notify:false). A notifying
+ * cancel would fire BlindSequenceContext onCancel → clearDictationTimer and
+ * abort this brand-new run before the first utterance (Pixel silent hang).
  */
 export function useBlindDictation() {
   const cancelledRef = useRef(false);
@@ -31,35 +35,56 @@ export function useBlindDictation() {
 
   const speakSequence = useCallback(
     (moves: BlindSequenceMove[], flush = true, handlers: ProgressHandlers = {}) => {
-      cancelledRef.current = false;
-      if (flush) speechService.cancel('dictation');
+      // Allocate run id first, then clear the engine without notifying onCancel.
       const runId = ++runIdRef.current;
+      cancelledRef.current = false;
+      if (flush) {
+        speechService.flushQueue();
+      }
+      // Guard against any nested cancel that still flipped the flag.
+      if (cancelledRef.current || runId !== runIdRef.current) {
+        cancelledRef.current = false;
+      }
+      const activeRun = runIdRef.current === runId ? runId : ++runIdRef.current;
+      cancelledRef.current = false;
 
       void (async () => {
         const pace = preferencesStore.getPreferences().dictationPace;
         const gapMs = dictationPaceToGapMs(pace);
 
         for (let i = 0; i < moves.length; i++) {
-          if (cancelledRef.current || runId !== runIdRef.current) return;
-          try {
-            await speechService.speakAndWait(moves[i].verbal, {
-              flush: false,
-              ownerId: 'blind-dictation',
-            });
-          } catch (err) {
-            if (cancelledRef.current || runId !== runIdRef.current) return;
-            const message = err instanceof Error ? err.message : String(err);
-            if (message === 'cancelled') return;
-            handlers.onError?.(message === 'tts-error' ? 'tts-error' : message);
+          if (cancelledRef.current || activeRun !== runIdRef.current) return;
+          const verbal = moves[i].verbal?.trim() ?? '';
+          if (!verbal) {
+            handlers.onError?.('tts-error');
             return;
           }
-          if (cancelledRef.current || runId !== runIdRef.current) return;
+          try {
+            await speechService.speakAndWait(verbal, {
+              flush: false,
+              ownerId: 'blind-dictation',
+              requireAudible: true,
+            });
+          } catch (err) {
+            if (cancelledRef.current || activeRun !== runIdRef.current) return;
+            const message = err instanceof Error ? err.message : String(err);
+            if (message === 'cancelled') return;
+            handlers.onError?.(
+              message === 'tts-error' ||
+                message === 'voice-muted' ||
+                message === 'no-voice'
+                ? message
+                : 'tts-error',
+            );
+            return;
+          }
+          if (cancelledRef.current || activeRun !== runIdRef.current) return;
           handlers.onSpokenCount?.(i + 1, moves.length);
           if (i < moves.length - 1) {
             await new Promise<void>((resolve) => {
               const t = setTimeout(resolve, gapMs);
               const check = setInterval(() => {
-                if (cancelledRef.current || runId !== runIdRef.current) {
+                if (cancelledRef.current || activeRun !== runIdRef.current) {
                   clearTimeout(t);
                   clearInterval(check);
                   resolve();
@@ -69,7 +94,7 @@ export function useBlindDictation() {
             });
           }
         }
-        if (!cancelledRef.current && runId === runIdRef.current) {
+        if (!cancelledRef.current && activeRun === runIdRef.current) {
           handlers.onComplete?.();
         }
       })();

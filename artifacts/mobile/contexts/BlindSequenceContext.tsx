@@ -374,9 +374,14 @@ export function BlindSequenceProvider({ children }: { children: React.ReactNode 
           setDictationError(null);
           setDictationComplete(true);
         },
-        onError: () => {
+        onError: (message) => {
           setDictationComplete(false);
-          setDictationError('tts-error');
+          // Never advance to reconstruction after a silent/failed utterance.
+          setDictationError(
+            message === 'voice-muted' || message === 'no-voice' || message === 'tts-error'
+              ? message
+              : 'tts-error',
+          );
         },
       });
     },

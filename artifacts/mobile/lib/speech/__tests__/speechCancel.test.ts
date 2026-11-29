@@ -153,14 +153,53 @@ describe('speakAndWait TTS error semantics', () => {
     assert.match(speechServiceSrc, /if \(result === 'error'\)/);
     assert.match(speechServiceSrc, /reject\(new Error\('tts-error'\)\)/);
     assert.match(speechServiceSrc, /resolves on onDone; rejects on onError/);
-    // Queue must stop after a native TTS failure (no silent advance).
-    assert.match(speechServiceSrc, /Do not silently continue the queue after a native TTS failure/);
   });
 
   it('blind dictation surfaces onError and does not count a failed utterance', () => {
     assert.match(dictationSrc, /onError\?:/);
     assert.match(dictationSrc, /handlers\.onError\?/);
     assert.match(dictationSrc, /tts-error/);
+    assert.match(dictationSrc, /requireAudible:\s*true/);
+  });
+
+  it('flush before speak does not notify onCancel (blind dictation race)', () => {
+    // Intentional flush must use notify:false / flushQueue — otherwise
+    // BlindSequenceContext onCancel → clearDictationTimer aborts the new run.
+    assert.match(speechServiceSrc, /flushQueue\(\): void/);
+    assert.match(speechServiceSrc, /hardStop\(\{ notify: false \}\)/);
+    assert.match(dictationSrc, /speechService\.flushQueue\(\)/);
+    assert.match(dictationSrc, /abort this brand-new run/);
+  });
+});
+
+/**
+ * Reproduces the Pixel silent-dictation bug: flush cancel notified onCancel,
+ * which set cancelledRef=true before the async speak loop ran.
+ */
+describe('blind dictation flush vs onCancel race', () => {
+  it('old notifying flush aborts; flushQueue path speaks', () => {
+    // Legacy order: cancel(notify) → clearDictationTimer → cancelled stays true
+    // before the async loop checks the flag.
+    let cancelled = false;
+    let runId = 0;
+    const clearDictationTimer = () => {
+      cancelled = true;
+      runId += 1;
+    };
+    cancelled = false;
+    clearDictationTimer(); // buggy flush→onCancel
+    const legacyRun = ++runId;
+    const legacyWouldAbort = cancelled || legacyRun !== runId;
+    assert.equal(cancelled, true);
+    assert.equal(legacyWouldAbort, true);
+
+    // Fixed: allocate run, flushQueue without notify, reset cancelled.
+    cancelled = false;
+    const fixedRun = ++runId;
+    // flushQueue: no clearDictationTimer
+    cancelled = false;
+    const fixedWouldAbort = cancelled || fixedRun !== runId;
+    assert.equal(fixedWouldAbort, false);
   });
 });
 

@@ -1231,6 +1231,8 @@ export type MessageKey =
   | 'blind.dictationInProgress'
   | 'blind.dictationDone'
   | 'blind.dictationTtsFailed'
+  | 'blind.dictationTtsMuted'
+  | 'blind.dictationTtsNoVoice'
   | 'blind.dictationTtsRetry'
   | 'blind.yourTurn'
   | 'blind.replaySequence'
@@ -1457,6 +1459,10 @@ export type MessageKey =
   | 'speech.offlineModelNeeded'
   | 'speech.offlineModelRepairNeeded'
   | 'speech.offlineNoPosition'
+  | 'speech.ttsDiagTitle'
+  | 'speech.ttsDiagRun'
+  | 'speech.ttsDiagCopied'
+  | 'speech.ttsDiagBusy'
   | 'speech.voskDiagTitle'
   | 'speech.voskDiagRun'
   | 'speech.voskDiagCopy'
@@ -2851,6 +2857,10 @@ const fr: Dict = {
   'blind.dictationDone': 'Dictée terminée',
   'blind.dictationTtsFailed':
     'La synthèse vocale a échoué. Réessaie — le clavier reste disponible ailleurs.',
+  'blind.dictationTtsMuted':
+    'La voix est coupée dans Paramètres. Réactive « Voix » puis réessaie la dictée.',
+  'blind.dictationTtsNoVoice':
+    'Aucune voix hors connexion pour cette langue. Installe une voix TTS dans les réglages Android (Synthèse vocale), puis réessaie.',
   'blind.dictationTtsRetry': 'Réessayer la voix',
   'blind.yourTurn': 'À ton tour',
   'blind.replaySequence': 'Rejouer la séquence',
@@ -3106,6 +3116,10 @@ const fr: Dict = {
     'La dictée hors connexion a besoin du modèle {{lang}} ({{size}}). Le clavier reste disponible.',
   'speech.offlineModelRepairNeeded':
     'Le modèle {{lang}} est sur l’appareil mais pas encore prêt. Utilise Préparer — aucun nouveau téléchargement. Le clavier reste disponible.',
+  'speech.ttsDiagTitle': 'Diagnostic TTS',
+  'speech.ttsDiagRun': 'Collecter le diagnostic TTS',
+  'speech.ttsDiagCopied': 'Diagnostic TTS copié',
+  'speech.ttsDiagBusy': 'Diagnostic TTS…',
   'speech.voskDiagTitle': 'Diagnostic Vosk (Dev)',
   'speech.voskDiagRun': 'Lancer le diagnostic',
   'speech.voskDiagCopy': 'Copier le rapport',
@@ -4506,6 +4520,10 @@ const en: Dict = {
   'blind.dictationDone': 'Dictation finished',
   'blind.dictationTtsFailed':
     'Speech synthesis failed. Try again — the keyboard stays available elsewhere.',
+  'blind.dictationTtsMuted':
+    'Voice is muted in Settings. Turn « Voice » back on, then retry dictation.',
+  'blind.dictationTtsNoVoice':
+    'No offline voice for this language. Install a TTS voice in Android settings (Text-to-speech), then retry.',
   'blind.dictationTtsRetry': 'Retry voice',
   'blind.yourTurn': 'Your turn',
   'blind.replaySequence': 'Replay the sequence',
@@ -4759,6 +4777,10 @@ const en: Dict = {
     'Offline dictation needs the {{lang}} model ({{size}}). The keyboard stays available.',
   'speech.offlineModelRepairNeeded':
     'The {{lang}} model is on the device but not ready yet. Use Prepare — no new download. The keyboard stays available.',
+  'speech.ttsDiagTitle': 'TTS diagnostic',
+  'speech.ttsDiagRun': 'Collect TTS diagnostic',
+  'speech.ttsDiagCopied': 'TTS diagnostic copied',
+  'speech.ttsDiagBusy': 'TTS diagnostic…',
   'speech.voskDiagTitle': 'Vosk diagnostic (Dev)',
   'speech.voskDiagRun': 'Run diagnostic',
   'speech.voskDiagCopy': 'Copy report',
