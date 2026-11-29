@@ -27,7 +27,9 @@ function createFakeNative(opts?: {
   statusByLang?: Partial<Record<'fr' | 'en', ModelLocalStatus>>;
   downloadThrows?: Error | null;
   loadThrowsOnce?: boolean;
+  loadAlwaysThrows?: boolean;
   installThrows?: Error | null;
+  zipBytes?: number;
 }) {
   const listeners: ListenerMap = {
     onProgress: new Set(),
@@ -43,6 +45,8 @@ function createFakeNative(opts?: {
   let loadCalls = 0;
   let installCalls = 0;
   let cancelCalls = 0;
+  let clearCalls = 0;
+  let zipBytesValue = opts?.zipBytes ?? 0;
 
   const native: VoskAsrNative = {
     download: mock.fn(async (_url, _dest, _sha, transferId?: number) => {
@@ -57,7 +61,7 @@ function createFakeNative(opts?: {
       cancelCalls += 1;
     }),
     freeBytes: () => 500_000_000,
-    zipBytes: () => 0,
+    zipBytes: () => zipBytesValue,
     install: mock.fn(async (zipPath, destDir, _sha, directory) => {
       installCalls += 1;
       if (opts?.installThrows) throw opts.installThrows;
@@ -68,6 +72,9 @@ function createFakeNative(opts?: {
       loadCalls += 1;
       loads += 1;
       if (opts?.loadThrowsOnce && loads === 1) {
+        throw new Error('load failed');
+      }
+      if (opts?.loadAlwaysThrows) {
         throw new Error('load failed');
       }
       const lang = path.includes('en-us') || path.includes('/en/') ? 'en' : 'fr';
@@ -82,6 +89,13 @@ function createFakeNative(opts?: {
       root: `/tmp/vosk/${language}`,
     }),
     status: (language: string) => statusByLang[language] ?? 'missing',
+    clearModel: mock.fn((_language: string, _keepZip: boolean) => {
+      clearCalls += 1;
+      statusByLang.fr = 'missing';
+      statusByLang.en = 'missing';
+      zipBytesValue = 0;
+      return true;
+    }),
     addListener: (event, listener) => {
       if (event === 'onProgress') {
         listeners.onProgress.add(listener as (event: VoskProgressEvent) => void);
@@ -114,11 +128,17 @@ function createFakeNative(opts?: {
     get cancelCalls() {
       return cancelCalls;
     },
+    get clearCalls() {
+      return clearCalls;
+    },
     get lastTransferId() {
       return lastTransferId;
     },
     setStatus(language: 'fr' | 'en', status: ModelLocalStatus) {
       statusByLang[language] = status;
+    },
+    setZipBytes(bytes: number) {
+      zipBytesValue = bytes;
     },
     emitProgress(event: VoskProgressEvent) {
       for (const l of listeners.onProgress) l(event);
@@ -220,6 +240,38 @@ describe('offline model session', () => {
     await waitForPhase('ready');
     assert.equal(fake.downloadCalls, 0);
     assert.equal(fake.loadCalls, 1);
+  });
+
+  it('repairs a failed load from the kept zip without downloading again', async () => {
+    const fake = createFakeNative({
+      statusByLang: { fr: 'unpacked' },
+      loadThrowsOnce: true,
+      zipBytes: VOSK_MODELS.fr.downloadBytes,
+    });
+    setVoskModuleForTests(fake.native);
+    offerOfflineModel('fr', 'wifi');
+    requestOfflineDownload('wifi');
+    await waitForPhase('ready');
+    assert.equal(fake.downloadCalls, 0);
+    assert.equal(fake.installCalls, 1);
+    assert.equal(fake.loadCalls, 2);
+  });
+
+  it('wipes a broken tree and asks for download when zip repair also fails', async () => {
+    const fake = createFakeNative({
+      statusByLang: { fr: 'unpacked' },
+      loadAlwaysThrows: true,
+      installThrows: new Error('integrity'),
+      zipBytes: VOSK_MODELS.fr.downloadBytes,
+    });
+    setVoskModuleForTests(fake.native);
+    offerOfflineModel('fr', 'wifi');
+    requestOfflineDownload('wifi');
+    await waitForPhase('error');
+    assert.equal(getOfflineModelView()?.repairOnly, false);
+    assert.equal(getOfflineModelView()?.reason, 'integrity');
+    assert.equal(fake.clearCalls, 1);
+    assert.equal(fake.downloadCalls, 0);
   });
 
   it('cancels then resumes with a fresh transfer id', async () => {

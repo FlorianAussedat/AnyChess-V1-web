@@ -1418,7 +1418,14 @@ export type MessageKey =
   | 'speech.offlineEngineMissing'
   | 'speech.offlineEngineFailed'
   | 'speech.offlineModelNeeded'
+  | 'speech.offlineModelRepairNeeded'
   | 'speech.offlineNoPosition'
+  | 'speech.voskDiagTitle'
+  | 'speech.voskDiagRun'
+  | 'speech.voskDiagCopy'
+  | 'speech.voskDiagCopied'
+  | 'speech.voskDiagMissing'
+  | 'speech.voskDiagBusy'
   | 'speech.offlineConflict'
   | 'speech.repeatMove'
   | 'speech.dictationLanguage'
@@ -3016,6 +3023,15 @@ const fr: Dict = {
     'La dictée hors connexion a échoué. Le clavier reste disponible.',
   'speech.offlineModelNeeded':
     'La dictée hors connexion a besoin du modèle {{lang}} ({{size}}). Le clavier reste disponible.',
+  'speech.offlineModelRepairNeeded':
+    'Le modèle {{lang}} est sur l’appareil mais pas encore prêt. Utilise Préparer — aucun nouveau téléchargement. Le clavier reste disponible.',
+  'speech.voskDiagTitle': 'Diagnostic Vosk (Dev)',
+  'speech.voskDiagRun': 'Lancer le diagnostic',
+  'speech.voskDiagCopy': 'Copier le rapport',
+  'speech.voskDiagCopied': 'Rapport Vosk copié',
+  'speech.voskDiagMissing':
+    'Le module natif Vosk est absent de cette version, ou trop ancien pour le diagnostic.',
+  'speech.voskDiagBusy': 'Diagnostic en cours…',
   'speech.offlineNoPosition':
     'La dictée a besoin de la position en cours. Le clavier reste disponible.',
   'speech.offlineConflict':
@@ -4614,6 +4630,15 @@ const en: Dict = {
     'Offline dictation failed. The keyboard stays available.',
   'speech.offlineModelNeeded':
     'Offline dictation needs the {{lang}} model ({{size}}). The keyboard stays available.',
+  'speech.offlineModelRepairNeeded':
+    'The {{lang}} model is on the device but not ready yet. Use Prepare — no new download. The keyboard stays available.',
+  'speech.voskDiagTitle': 'Vosk diagnostic (Dev)',
+  'speech.voskDiagRun': 'Run diagnostic',
+  'speech.voskDiagCopy': 'Copy report',
+  'speech.voskDiagCopied': 'Vosk report copied',
+  'speech.voskDiagMissing':
+    'The native Vosk module is missing from this build, or too old for diagnostics.',
+  'speech.voskDiagBusy': 'Running diagnostic…',
   'speech.offlineNoPosition':
     'Dictation needs the current position. The keyboard stays available.',
   'speech.offlineConflict':

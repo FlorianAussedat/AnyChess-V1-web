@@ -288,7 +288,11 @@ export function reduceModelFlow(
           ...state,
           phase: 'error',
           reason: event.reason,
-          repairOnly: event.reason === 'load' || state.repairOnly,
+          // load → keep local repair; integrity/incompatible → allow re-download.
+          repairOnly:
+            event.reason === 'integrity' || event.reason === 'incompatible'
+              ? false
+              : event.reason === 'load' || state.repairOnly,
         },
         effect: 'none',
       };

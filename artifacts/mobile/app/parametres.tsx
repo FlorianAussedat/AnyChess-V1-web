@@ -42,6 +42,7 @@ import {
   PgnTranslationSettingsSection,
   PgnTranslationTechnicalDiagnostic,
 } from '@/components/pgn/PgnTranslationSettingsSection';
+import { VoskTechnicalDiagnostic } from '@/components/speech/VoskTechnicalDiagnostic';
 import type { MessageKey } from '@/lib/i18n/messages';
 
 type EditorKind =
@@ -309,6 +310,7 @@ export default function ParametresScreen() {
       {typeof __DEV__ !== 'undefined' && __DEV__ ? (
         <PgnTranslationTechnicalDiagnostic />
       ) : null}
+      <VoskTechnicalDiagnostic />
 
       <Modal
         visible={editor === 'visualDifficulty' || editor === 'blindDifficulty'}

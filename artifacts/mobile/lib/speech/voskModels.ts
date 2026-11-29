@@ -17,6 +17,32 @@ export type VoskModelSpec = {
   installedBytes: number;
 };
 
+/**
+ * Files Kaldi/Vosk actually mmap when constructing Model().
+ * Checking only conf/model.conf + am/final.mdl is not enough: a partial unzip
+ * can leave those two present while graph/ or ivector/ is incomplete, and
+ * Model() then fails after install() already returned success.
+ */
+export type VoskModelRequiredFile = {
+  relativePath: string;
+  /** Minimum accepted size in bytes (empty marker files may be 0). */
+  minBytes: number;
+};
+
+export const VOSK_REQUIRED_FILES: readonly VoskModelRequiredFile[] = [
+  { relativePath: 'am/final.mdl', minBytes: 1_000_000 },
+  { relativePath: 'conf/model.conf', minBytes: 40 },
+  { relativePath: 'conf/mfcc.conf', minBytes: 20 },
+  { relativePath: 'graph/HCLr.fst', minBytes: 1_000_000 },
+  { relativePath: 'graph/Gr.fst', minBytes: 1_000_000 },
+  { relativePath: 'graph/phones/word_boundary.int', minBytes: 10 },
+  { relativePath: 'ivector/final.ie', minBytes: 1_000_000 },
+  { relativePath: 'ivector/final.dubm', minBytes: 1_000 },
+  { relativePath: 'ivector/final.mat', minBytes: 1_000 },
+  { relativePath: 'ivector/global_cmvn.stats', minBytes: 10 },
+  { relativePath: 'ivector/splice.conf', minBytes: 1 },
+];
+
 export const VOSK_ENGINE = {
   androidMaven: 'com.alphacephei:vosk-android:0.3.75',
   license: 'Apache-2.0',
