@@ -42,10 +42,15 @@ Ce n’est **plus** un problème de téléchargement / décompression.
 
 | Test | Résultat |
 |------|----------|
-| Unitaires speech (grammar / diagnostic / session) | À exécuter sur cette branche |
-| `assembleDebug` Dev `com.anychess.dev` vc1 | À reconstruire après commit |
+| Unitaires speech (grammar / diagnostic / session) | OK |
+| `tsc --noEmit` | OK |
+| `assembleDebug` Dev `com.anychess.dev` vc1 | BUILD SUCCESSFUL |
+| Symboles DEX | `engineReady`, `isModelBusy`, `loadProbeMeaning`, `load:Recognizer.ctor`, `E_BUSY` |
 | Pixel 8 Pro | Après install APK : Diagnostic → `engineReady=true`, `lastNativeOp` avec `load:READY` et durées, `grammar.kind=free` |
 
 ## APK Dev
 
-Voir la prerelease GitHub associée au SHA de ce correctif (même certificat debug Expo, mise à jour sans désinstallation).
+- SHA : `b68c369`
+- Lien durable : https://github.com/FlorianAussedat/AnyChess-V1-web/releases/download/v0.0.7-dev-b68c369/AnyChess-Dev-0.0.7-b68c369.apk
+- Fiche : `artifacts/mobile/docs/0.0.7-dev-vosk-recognizer-hang-b68c369.md`
+- Même certificat debug Expo, versionCode 1 — mise à jour sans désinstallation.
