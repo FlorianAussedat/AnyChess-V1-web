@@ -7,6 +7,7 @@ import {
   DEFAULT_DICTATION_PACE,
   type DictationPace,
 } from './dictationPace.ts';
+import type { ClassicTimeControlId } from '../classic/timeControls.ts';
 
 export const USER_PREFERENCES_DOCUMENT_VERSION = 1 as const;
 
@@ -49,6 +50,12 @@ export type UserPreferences = {
    * (see lib/difficulty/StockfishStrengthBands.ts).
    */
   stockfishStrengthBandId: string;
+  /** Classic vs computer time control (see lib/classic/timeControls.ts). */
+  classicTimeControlId: ClassicTimeControlId;
+  /** Classic: show live eval bar during the game (fixed for the session). */
+  classicLiveAnalysis: boolean;
+  /** Classic: orange best-move arrow for the human side (fixed for the session). */
+  classicBestMoveArrow: boolean;
   /**
    * Translate English comments already stored in Openings / Parties libraries.
    * Off by default. Enabling walks existing files; disabling pauses catch-up.
@@ -89,6 +96,9 @@ export type UserPreferencesPatch = Partial<{
   blindProblemDifficulty: string;
   chessInputMode: ChessInputMode;
   stockfishStrengthBandId: string;
+  classicTimeControlId: ClassicTimeControlId;
+  classicLiveAnalysis: boolean;
+  classicBestMoveArrow: boolean;
   translateExistingPgnComments: boolean;
   translateImportedPgnComments: boolean;
   /** @deprecated Accepted for compatibility and always normalized to false. */

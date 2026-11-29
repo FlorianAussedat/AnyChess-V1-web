@@ -612,6 +612,27 @@ export type MessageKey =
   | 'game.drawRepetition'
   | 'game.drawMaterial'
   | 'game.gameOver'
+  | 'game.timeoutWinWhite'
+  | 'game.timeoutWinBlack'
+  | 'game.timeoutDraw'
+  | 'classic.timeControlSection'
+  | 'classic.time.unlimited'
+  | 'classic.time.bullet'
+  | 'classic.time.blitz'
+  | 'classic.time.rapid'
+  | 'classic.timeUnlimitedDetail'
+  | 'classic.timeBulletDetail'
+  | 'classic.timeBlitzDetail'
+  | 'classic.timeRapidDetail'
+  | 'classic.assistanceSection'
+  | 'classic.liveAnalysis'
+  | 'classic.liveAnalysisHint'
+  | 'classic.bestMoveArrow'
+  | 'classic.bestMoveArrowHint'
+  | 'classic.assistOn'
+  | 'classic.assistOff'
+  | 'classic.you'
+  | 'classic.opponent'
   | 'game.undoToStartStatus'
   | 'game.undoToStartSpeak'
   | 'game.undoOpponentSpeak'
@@ -2108,6 +2129,27 @@ const fr: Dict = {
   'game.exportPgn': 'Exporter en PGN',
   'game.export': 'Exporter',
   'game.yourTurn': 'À toi de jouer.',
+  'game.timeoutWinWhite': 'Temps écoulé — les Blancs gagnent.',
+  'game.timeoutWinBlack': 'Temps écoulé — les Noirs gagnent.',
+  'game.timeoutDraw': 'Temps écoulé — partie nulle (matériel insuffisant).',
+  'classic.timeControlSection': 'Cadence de jeu',
+  'classic.time.unlimited': 'Libre',
+  'classic.time.bullet': 'Bullet',
+  'classic.time.blitz': 'Blitz',
+  'classic.time.rapid': 'Rapide',
+  'classic.timeUnlimitedDetail': 'Sans limite de temps',
+  'classic.timeBulletDetail': '1 min + 1 s / coup',
+  'classic.timeBlitzDetail': '3 min + 2 s / coup',
+  'classic.timeRapidDetail': '10 min + 2 s / coup',
+  'classic.assistanceSection': 'Assistance de jeu',
+  'classic.liveAnalysis': 'Analyse en direct',
+  'classic.liveAnalysisHint': 'Barre d’évaluation pendant la partie',
+  'classic.bestMoveArrow': 'Flèche du meilleur coup',
+  'classic.bestMoveArrowHint': 'Conseil orange à ton tour seulement',
+  'classic.assistOn': 'Oui',
+  'classic.assistOff': 'Non',
+  'classic.you': 'Toi',
+  'classic.opponent': 'Ordinateur',
   'game.opponentThinking': "L'adversaire réfléchit…",
   'game.opponentPreparing': "L'adversaire prépare son coup…",
   'game.opponentFailed': "Le moteur n'a pas pu jouer ce coup.",
@@ -3728,6 +3770,27 @@ const en: Dict = {
   'game.exportPgn': 'Export PGN',
   'game.export': 'Export',
   'game.yourTurn': 'Your move.',
+  'game.timeoutWinWhite': 'Time — White wins.',
+  'game.timeoutWinBlack': 'Time — Black wins.',
+  'game.timeoutDraw': 'Time — draw (insufficient mating material).',
+  'classic.timeControlSection': 'Time control',
+  'classic.time.unlimited': 'Unlimited',
+  'classic.time.bullet': 'Bullet',
+  'classic.time.blitz': 'Blitz',
+  'classic.time.rapid': 'Rapid',
+  'classic.timeUnlimitedDetail': 'No time limit',
+  'classic.timeBulletDetail': '1 min + 1 s / move',
+  'classic.timeBlitzDetail': '3 min + 2 s / move',
+  'classic.timeRapidDetail': '10 min + 2 s / move',
+  'classic.assistanceSection': 'Playing aids',
+  'classic.liveAnalysis': 'Live analysis',
+  'classic.liveAnalysisHint': 'Evaluation bar during the game',
+  'classic.bestMoveArrow': 'Best-move arrow',
+  'classic.bestMoveArrowHint': 'Orange hint on your turn only',
+  'classic.assistOn': 'On',
+  'classic.assistOff': 'Off',
+  'classic.you': 'You',
+  'classic.opponent': 'Computer',
   'game.opponentThinking': 'Opponent is thinking…',
   'game.opponentPreparing': 'Opponent is preparing a move…',
   'game.opponentFailed': 'The engine could not play this move.',

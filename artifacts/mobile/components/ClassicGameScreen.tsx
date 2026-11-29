@@ -32,6 +32,10 @@ import { GameMicButton } from '@/components/game/GameMicButton';
 import { GameMoveHistoryCard } from '@/components/game/GameMoveHistoryCard';
 import { GameExportPgnModal } from '@/components/game/GameExportPgnModal';
 import { StrengthBandSlider } from '@/components/ui/StrengthBandSlider';
+import { TimeControlPicker } from '@/components/classic/TimeControlPicker';
+import { AssistanceToggles } from '@/components/classic/AssistanceToggles';
+import { PlayerClockBadge } from '@/components/classic/PlayerClockBadge';
+import { EvalBalanceBar } from '@/components/analysis/EvalBalanceBar';
 import { useGame, type ClassicPlaySnapshot } from '@/contexts/GameContext';
 import { confirmAbandonGame, endActivity } from '@/lib/activitySessions';
 import { useActiveSessionBack } from '@/hooks/useActiveSessionBack';
@@ -54,6 +58,12 @@ import {
 import { useChessInputMode } from '@/hooks/useChessInputMode';
 import { fenFromSanHistory } from '@/lib/moveInput/keypadPromotion';
 import { preferencesStore } from '@/lib/preferences';
+import {
+  DEFAULT_CLASSIC_TIME_CONTROL_ID,
+  type ClassicTimeControlId,
+} from '@/lib/classic/timeControls';
+import { useClassicPlayAids } from '@/hooks/useClassicPlayAids';
+import { useColors } from '@/hooks/useColors';
 
 /** Classic input UI: voice/board (classic) vs chess keypad. */
 export type ClassicInputMode = 'classic' | 'keypad';
@@ -91,6 +101,7 @@ export function ClassicGameScreen() {
     );
   }, [windowWidth, windowHeight, contentTop, contentBottom]);
 
+  const colors = useColors();
   const {
     board,
     history,
@@ -105,6 +116,11 @@ export function ClassicGameScreen() {
     isSpeaking,
     strengthBandId,
     setStrengthBandId,
+    sessionConfig,
+    configureSession,
+    clocksEnabled,
+    clockRemainingMs,
+    clockActive,
     applyUserMove,
     movePieceBySquare,
     getLegalDestinations,
@@ -136,6 +152,17 @@ export function ClassicGameScreen() {
   const [pendingSide, setPendingSide] = useState<SideChoice>('w');
   const [setupBandId, setSetupBandId] = useState(() =>
     preferredStrengthBandId(strengthBandId || DEFAULT_STRENGTH_BAND_ID),
+  );
+  const [setupTimeControlId, setSetupTimeControlId] = useState<ClassicTimeControlId>(
+    () =>
+      preferencesStore.getPreferences().classicTimeControlId ||
+      DEFAULT_CLASSIC_TIME_CONTROL_ID,
+  );
+  const [setupLiveAnalysis, setSetupLiveAnalysis] = useState(
+    () => Boolean(preferencesStore.getPreferences().classicLiveAnalysis),
+  );
+  const [setupBestMoveArrow, setSetupBestMoveArrow] = useState(
+    () => Boolean(preferencesStore.getPreferences().classicBestMoveArrow),
   );
   const [boardVisible, setBoardVisible] = useState(true);
   const [exportOpen, setExportOpen] = useState(false);
@@ -198,6 +225,18 @@ export function ClassicGameScreen() {
   }, [chessNotation]);
 
   const keypadFen = useMemo(() => fenFromSanHistory(history), [history]);
+  const {
+    evalValue: aidEval,
+    evalDepth: aidDepth,
+    evalLoading: aidEvalLoading,
+    arrow: aidArrow,
+  } = useClassicPlayAids({
+    enabledEval: campLocked && sessionConfig.liveAnalysis,
+    enabledArrow: campLocked && sessionConfig.bestMoveArrow,
+    fen: keypadFen,
+    waitingForUser: waitingForUser && !isOpponentThinking,
+    isGameOver,
+  });
 
   const {
     micActive,
@@ -243,10 +282,30 @@ export function ClassicGameScreen() {
       const result = beginGameFromCampChoice(side);
       setPendingSide(side);
       setStrengthBandId(setupBandId);
+      configureSession({
+        timeControlId: setupTimeControlId,
+        liveAnalysis: setupLiveAnalysis,
+        bestMoveArrow: setupBestMoveArrow,
+      });
+      void preferencesStore.update({
+        classicTimeControlId: setupTimeControlId,
+        classicLiveAnalysis: setupLiveAnalysis,
+        classicBestMoveArrow: setupBestMoveArrow,
+        stockfishStrengthBandId: setupBandId,
+      });
       applySide(result.playerColor);
       setCampLocked(true);
     },
-    [campLocked, setupBandId, setStrengthBandId, applySide],
+    [
+      campLocked,
+      setupBandId,
+      setupTimeControlId,
+      setupLiveAnalysis,
+      setupBestMoveArrow,
+      setStrengthBandId,
+      configureSession,
+      applySide,
+    ],
   );
 
   const resetCurrentGame = useCallback(() => {
@@ -346,6 +405,16 @@ export function ClassicGameScreen() {
         {!campLocked ? (
           <View style={styles.setupBlock}>
             <StrengthBandSlider bandId={setupBandId} onBandIdChange={onPickSetupBand} />
+            <TimeControlPicker
+              value={setupTimeControlId}
+              onChange={setSetupTimeControlId}
+            />
+            <AssistanceToggles
+              liveAnalysis={setupLiveAnalysis}
+              bestMoveArrow={setupBestMoveArrow}
+              onLiveAnalysisChange={setSetupLiveAnalysis}
+              onBestMoveArrowChange={setSetupBestMoveArrow}
+            />
             <BoardCampPicker onSelect={onPickSide} sizeMode="wide" />
           </View>
         ) : (
@@ -387,6 +456,30 @@ export function ClassicGameScreen() {
               </View>
             </View>
 
+            {sessionConfig.liveAnalysis ? (
+              <EvalBalanceBar
+                value={aidEval}
+                depth={aidDepth}
+                loading={aidEvalLoading}
+                testID="classic-live-eval"
+              />
+            ) : null}
+
+            {clocksEnabled ? (
+              <View style={styles.clockRow} testID="classic-clock-opponent">
+                <Text style={[styles.clockLabel, { color: colors.mutedForeground }]}>
+                  {t('classic.opponent')}
+                </Text>
+                <PlayerClockBadge
+                  remainingMs={
+                    clockRemainingMs[playerColor === 'w' ? 'b' : 'w']
+                  }
+                  active={clockActive === (playerColor === 'w' ? 'b' : 'w')}
+                  testID="classic-clock-top"
+                />
+              </View>
+            ) : null}
+
             <ChessBoardSection boardSize={boardSize} testID="classic-board-block">
               {boardVisible ? (
                 <ChessBoard
@@ -399,6 +492,7 @@ export function ClassicGameScreen() {
                   showCoordinates={showCoordinates}
                   sizeMode="wide"
                   size={boardSize}
+                  arrows={aidArrow ? [aidArrow] : undefined}
                 />
               ) : (
                 <HiddenBoardPlaceholder
@@ -408,6 +502,19 @@ export function ClassicGameScreen() {
                 />
               )}
             </ChessBoardSection>
+
+            {clocksEnabled ? (
+              <View style={styles.clockRow} testID="classic-clock-player">
+                <Text style={[styles.clockLabel, { color: colors.mutedForeground }]}>
+                  {playerColor === 'w' ? t('common.whites') : t('common.blacks')}
+                </Text>
+                <PlayerClockBadge
+                  remainingMs={clockRemainingMs[playerColor]}
+                  active={clockActive === playerColor}
+                  testID="classic-clock-bottom"
+                />
+              </View>
+            ) : null}
 
             {/*
               Keypad mode: BOARD → KEYPAD → TALK+TOGGLE → HISTORY
@@ -497,6 +604,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+  },
+  clockRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 2,
+  },
+  clockLabel: {
+    fontFamily: DesignTokens.typography.weightSemiBold,
+    fontSize: 12,
   },
   commandRow: {
     flexDirection: 'row',

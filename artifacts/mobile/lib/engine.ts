@@ -35,6 +35,12 @@ export interface ChessEngine {
   init?(): Promise<void>;
 
   /**
+   * Optional per-search think budget for timed Classic games.
+   * Pass null to restore the strength-profile default.
+   */
+  setSearchBudgetMs?(ms: number | null): void;
+
+  /**
    * Return the engine's chosen move for the current position,
    * or null if the game is over / no legal moves.
    *

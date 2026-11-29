@@ -35,6 +35,10 @@ import {
   DEFAULT_STRENGTH_BAND_ID,
   getStrengthBand,
 } from '../difficulty/StockfishStrengthBands.ts';
+import {
+  DEFAULT_CLASSIC_TIME_CONTROL_ID,
+  isClassicTimeControlId,
+} from '../classic/timeControls.ts';
 
 function normalizeStrengthBandId(
   value: unknown,
@@ -84,6 +88,9 @@ export function defaultUserPreferences(): UserPreferences {
     blindProblemDifficulty: DEFAULT_BLIND_PROBLEM_DIFFICULTY,
     chessInputMode: 'classic',
     stockfishStrengthBandId: DEFAULT_STRENGTH_BAND_ID,
+    classicTimeControlId: DEFAULT_CLASSIC_TIME_CONTROL_ID,
+    classicLiveAnalysis: false,
+    classicBestMoveArrow: false,
     translateExistingPgnComments: false,
     translateImportedPgnComments: false,
     syncOnWifiOnly: false,
@@ -144,6 +151,15 @@ export function mergePreferencesDocument(
       o.stockfishStrengthBandId,
       next.stockfishStrengthBandId,
     );
+  }
+  if (isClassicTimeControlId(o.classicTimeControlId)) {
+    next.classicTimeControlId = o.classicTimeControlId;
+  }
+  if (typeof o.classicLiveAnalysis === 'boolean') {
+    next.classicLiveAnalysis = o.classicLiveAnalysis;
+  }
+  if (typeof o.classicBestMoveArrow === 'boolean') {
+    next.classicBestMoveArrow = o.classicBestMoveArrow;
   }
   if (typeof o.translateExistingPgnComments === 'boolean') {
     next.translateExistingPgnComments = o.translateExistingPgnComments;
@@ -429,6 +445,19 @@ export class PreferencesStore {
               current.stockfishStrengthBandId,
             )
           : current.stockfishStrengthBandId,
+      classicTimeControlId:
+        patch.classicTimeControlId !== undefined &&
+        isClassicTimeControlId(patch.classicTimeControlId)
+          ? patch.classicTimeControlId
+          : current.classicTimeControlId,
+      classicLiveAnalysis:
+        patch.classicLiveAnalysis !== undefined
+          ? Boolean(patch.classicLiveAnalysis)
+          : current.classicLiveAnalysis,
+      classicBestMoveArrow:
+        patch.classicBestMoveArrow !== undefined
+          ? Boolean(patch.classicBestMoveArrow)
+          : current.classicBestMoveArrow,
       translateExistingPgnComments:
         patch.translateExistingPgnComments !== undefined
           ? Boolean(patch.translateExistingPgnComments)
