@@ -11,6 +11,7 @@ import {
   cancelOfflineModel,
   getOfflineModelView,
   offerOfflineModel,
+  prepareBundledDictation,
   requestOfflineDownload,
   resetOfflineModelSessionForTests,
   retryOfflineModel,
@@ -86,6 +87,7 @@ function createFakeNative(opts?: {
     }),
     setGrammar: mock.fn(() => {}),
     hasMicPermission: () => true,
+    isModelReady: () => false,
     start: mock.fn(async () => {}),
     stop: mock.fn(() => {}),
     paths: (language: string) => ({
@@ -490,6 +492,35 @@ describe('offline model session', () => {
     offerOfflineModel('fr', 'offline');
     assert.equal(getOfflineModelView(), null);
     assert.equal(fake.ensureCalls, 0);
+  });
+
+  it('prepareBundledDictation warms an installed model without network', async () => {
+    const fake = createFakeNative({ bundled: true, statusByLang: { fr: 'installed' } });
+    setVoskModuleForTests(fake.native);
+    const ok = await prepareBundledDictation('fr');
+    assert.equal(ok, true);
+    assert.equal(fake.loadCalls, 1);
+    assert.equal(fake.ensureCalls, 0);
+  });
+
+  it('serializes overlapping ensureFromAssets via prepareBundledDictation', async () => {
+    const fake = createFakeNative({ bundled: true, statusByLang: { fr: 'missing' } });
+    let concurrent = 0;
+    let maxConcurrent = 0;
+    fake.native.ensureFromAssets = mock.fn(async (language: string, directory: string) => {
+      concurrent += 1;
+      maxConcurrent = Math.max(maxConcurrent, concurrent);
+      await new Promise((r) => setTimeout(r, 40));
+      concurrent -= 1;
+      fake.setStatus(language as 'fr' | 'en', 'installed');
+      return `/vosk/${language}/${directory}`;
+    });
+    setVoskModuleForTests(fake.native);
+    const a = prepareBundledDictation('fr');
+    const b = prepareBundledDictation('fr');
+    assert.equal(await a, true);
+    assert.equal(await b, true);
+    assert.equal(maxConcurrent, 1);
   });
 
   it('repairs a bundled model from APK assets after wipe (no network)', async () => {

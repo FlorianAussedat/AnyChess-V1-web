@@ -249,6 +249,21 @@ export function wipeOfflineModel(languageToWipe: DictationLanguage, keepZip = fa
   return true;
 }
 
+let ensureChain: Promise<void> = Promise.resolve();
+
+/**
+ * Serialize native ensure/load calls from JS so permission-resume + Speak
+ * retries cannot overlap Model() construction.
+ */
+function enqueueEnsure(task: () => Promise<void>): Promise<void> {
+  const run = ensureChain.then(task, task);
+  ensureChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
 async function runEnsureFromAssets(): Promise<void> {
   const gen = ++generation;
   const native = getVoskModule();
@@ -273,20 +288,87 @@ async function runEnsureFromAssets(): Promise<void> {
     }
     emit();
   });
-  try {
-    apply({ type: 'preparing' });
-    await native.ensureFromAssets(language, spec.directory, spec.sha256);
-    if (gen !== generation) return;
-    clearDownloadListeners();
-    apply({ type: 'installed' });
-  } catch (err) {
-    if (gen !== generation) return;
-    clearDownloadListeners();
-    apply({
-      type: 'install-failed',
-      reason: reasonFromError(err) === 'unknown' ? 'load' : reasonFromError(err),
-    });
+  await enqueueEnsure(async () => {
+    try {
+      apply({ type: 'preparing' });
+      await native.ensureFromAssets!(language, spec.directory, spec.sha256);
+      if (gen !== generation) return;
+      clearDownloadListeners();
+      apply({ type: 'installed' });
+    } catch (err) {
+      if (gen !== generation) return;
+      clearDownloadListeners();
+      apply({
+        type: 'install-failed',
+        reason: reasonFromError(err) === 'unknown' ? 'load' : reasonFromError(err),
+      });
+    }
+  });
+}
+
+/** Coalesce overlapping warm-ups (Speak + timed preflight) onto one native ensure. */
+let prepareInFlight: Promise<boolean> | null = null;
+let prepareInFlightLang: DictationLanguage | null = null;
+
+/**
+ * Prepare bundled dictation before a timed Classic game starts so the clock
+ * does not run during first-time Model() load. No mic permission required.
+ * Resolves true when READY; false on failure (keyboard play still OK).
+ */
+export async function prepareBundledDictation(
+  nextLanguage: DictationLanguage,
+): Promise<boolean> {
+  if (prepareInFlight && prepareInFlightLang === nextLanguage) {
+    return prepareInFlight;
   }
+  prepareInFlightLang = nextLanguage;
+  const run = (async (): Promise<boolean> => {
+    const native = getVoskModule();
+    const bundled = nativeHasBundled(native, nextLanguage);
+    if (!bundled || !native?.ensureFromAssets) return true;
+    const spec = VOSK_MODELS[nextLanguage];
+    const status = readModelLocalStatus(native, nextLanguage, spec.directory);
+    if (status === 'installed' && native.isModelReady?.()) return true;
+    language = nextLanguage;
+    bundledSession = true;
+    if (status === 'installed') {
+      // Files READY but Model not resident — load without re-copy.
+      try {
+        apply({ type: 'preparing' });
+        const paths = native.paths(nextLanguage);
+        await enqueueEnsure(async () => {
+          await native.load(`${paths.root}/${spec.directory}`);
+        });
+        apply({ type: 'installed' });
+        return true;
+      } catch (err) {
+        apply({
+          type: 'install-failed',
+          reason: reasonFromError(err) === 'unknown' ? 'load' : reasonFromError(err),
+        });
+        return false;
+      }
+    }
+    flow = {
+      ...initialModelFlow('unknown'),
+      phase: 'preparing',
+      accepted: true,
+      repairOnly: true,
+    };
+    publish();
+    await runEnsureFromAssets();
+    // Re-check after the queue: overlapping callers share one ensure.
+    if (flow.phase === 'ready') return true;
+    const after = readModelLocalStatus(native, nextLanguage, spec.directory);
+    return after === 'installed' && (native.isModelReady?.() ?? true);
+  })();
+  prepareInFlight = run.finally(() => {
+    if (prepareInFlightLang === nextLanguage) {
+      prepareInFlight = null;
+      prepareInFlightLang = null;
+    }
+  });
+  return prepareInFlight;
 }
 
 /** Called while a transfer is running or waiting, including Wi-Fi to mobile. */
@@ -571,4 +653,7 @@ export function resetOfflineModelSessionForTests(): void {
   resumeAfterPause = false;
   transferSeq = 0;
   bundledSession = false;
+  ensureChain = Promise.resolve();
+  prepareInFlight = null;
+  prepareInFlightLang = null;
 }

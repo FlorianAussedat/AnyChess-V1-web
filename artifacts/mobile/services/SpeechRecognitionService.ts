@@ -704,9 +704,20 @@ async function startAndroidDictation(refs: {
   }
   try {
     const paths = native.paths(language);
+    // Load may throw a recoverable "model" busy / ctor error — never crash JS.
     await native.load(`${paths.root}/${spec.directory}`);
     if (!refs.aliveRef.current || !refs.micActiveRef.current) {
       native.stop();
+      return;
+    }
+    if (native.isModelReady && !native.isModelReady()) {
+      refs.setMicActive(false);
+      refs.setIsListening(false);
+      refs.setStatus({
+        code: 'start-failed',
+        message: tMsg('speech.offlineEngineFailed'),
+        lastError: 'model-not-ready',
+      });
       return;
     }
     const grammar = grammarFor(refs.dictationRef.current, refs.fenRef.current, language);

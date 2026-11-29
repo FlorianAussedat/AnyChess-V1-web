@@ -20,7 +20,6 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
-import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -31,6 +30,9 @@ class VoskAsrModule : Module() {
   private val io = Executors.newSingleThreadExecutor { runnable ->
     Thread(runnable, "vosk-asr").apply { isDaemon = true }
   }
+  /** Serializes model load / start / stop. Never nest Future.get() on Expo modulesQueue. */
+  private val modelLock = Any()
+  private val modelBusy = AtomicBoolean(false)
   private val cancelDownload = AtomicBoolean(false)
   private val pauseDownload = AtomicBoolean(false)
   private val activeTransferId = AtomicInteger(0)
@@ -160,14 +162,14 @@ class VoskAsrModule : Module() {
     Function("clearModel") { language: String, keepZip: Boolean ->
       val safe = if (language == "en") "en" else "fr"
       val root = File(context.filesDir, "vosk/$safe")
-      if (root.exists()) root.deleteRecursively()
-      if (!keepZip) File(context.filesDir, "vosk/$safe.download.zip").delete()
-      if (modelPath?.startsWith(root.absolutePath) == true) {
-        recognizer?.close()
-        recognizer = null
-        model?.close()
-        model = null
-        modelPath = null
+      synchronized(modelLock) {
+        stopListening()
+        if (modelPath?.startsWith(root.absolutePath) == true) {
+          releaseModelUnlocked()
+        }
+        if (root.exists()) root.deleteRecursively()
+        if (!keepZip) File(context.filesDir, "vosk/$safe.download.zip").delete()
+        writeBreadcrumb("clearModel:$safe")
       }
       true
     }
@@ -180,25 +182,27 @@ class VoskAsrModule : Module() {
     /**
      * Prepare + load one language from the APK asset. Reuses a valid on-disk
      * tree. No network. Only this language is loaded into memory.
+     *
+     * Runs on Expo modulesQueue (already async). Must NOT Future.get() another
+     * executor — that blocked the queue during Model() and contributed to
+     * process death right after mic-permission resume.
      */
     AsyncFunction("ensureFromAssets") { language: String, directory: String, sha256: String ->
-      try {
-        io.submit<String> {
-          ensureModelFromAssets(language, directory, sha256)
-        }.get()
-      } catch (err: ExecutionException) {
-        throw remapAsyncError(err)
+      withModelLock {
+        ensureModelFromAssets(language, directory, sha256)
       }
     }
 
     AsyncFunction("diagnose") { language: String, directory: String, probeLoad: Boolean ->
-      io.submit<Map<String, Any?>> {
-        buildLanguageDiagnose(language, directory, probeLoad)
-      }.get()
+      withModelLock {
+        // Never construct a second Model while one is loaded (probeLoad=false
+        // unless the caller explicitly wants a disposable probe).
+        buildLanguageDiagnose(language, directory, probeLoad && model == null)
+      }
     }
 
     AsyncFunction("diagnoseAll") { probeLoad: Boolean ->
-      io.submit<Map<String, Any?>> {
+      withModelLock {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val memInfo = ActivityManager.MemoryInfo()
         am?.getMemoryInfo(memInfo)
@@ -207,6 +211,7 @@ class VoskAsrModule : Module() {
           context.packageName.endsWith(".dev") -> "development"
           else -> "release"
         }
+        val allowProbe = probeLoad && model == null
         mapOf(
           "capturedAt" to System.currentTimeMillis().toDouble(),
           "packageName" to context.packageName,
@@ -214,44 +219,46 @@ class VoskAsrModule : Module() {
           "androidSdk" to Build.VERSION.SDK_INT,
           "device" to "${Build.MANUFACTURER} ${Build.MODEL}",
           "abis" to Build.SUPPORTED_ABIS.toList(),
+          "pageSizeHint" to pageSizeHint(),
           "freeBytes" to StatFs(context.filesDir.absolutePath).availableBytes.toDouble(),
           "totalMemoryMb" to if (am != null) (memInfo.totalMem / (1024.0 * 1024.0)) else null,
           "availMemoryMb" to if (am != null) (memInfo.availMem / (1024.0 * 1024.0)) else null,
           "voskMaven" to "com.alphacephei:vosk-android:0.3.75",
           "nativeLibLoaded" to probeNativeLib(),
+          "modelBusy" to modelBusy.get(),
+          "loadedPath" to modelPath,
+          "lastNativeOp" to readBreadcrumb(),
           "bundledFr" to bundledAssetExists("fr"),
           "bundledEn" to bundledAssetExists("en"),
           "languages" to listOf(
-            buildLanguageDiagnose("fr", "vosk-model-small-fr-0.22", probeLoad),
-            buildLanguageDiagnose("en", "vosk-model-small-en-us-0.15", probeLoad),
+            buildLanguageDiagnose("fr", "vosk-model-small-fr-0.22", allowProbe),
+            buildLanguageDiagnose("en", "vosk-model-small-en-us-0.15", allowProbe),
           ),
         )
-      }.get()
+      }
     }
 
     AsyncFunction("install") { zipPath: String, destDir: String, sha256: String, directory: String ->
-      try {
-        io.submit<String> {
-          unpackZip(File(zipPath), File(destDir), sha256, directory)
-        }.get()
-      } catch (err: ExecutionException) {
-        throw remapAsyncError(err)
+      withModelLock {
+        unpackZip(File(zipPath), File(destDir), sha256, directory)
       }
     }
 
     AsyncFunction("load") { path: String ->
-      try {
-        io.submit<Unit> {
-          loadModelAt(path, allowRetune = true)
-        }.get()
-      } catch (err: ExecutionException) {
-        throw remapAsyncError(err)
+      withModelLock {
+        loadModelAt(path, allowRetune = true)
       }
     }
 
     Function("setGrammar") { json: String ->
       grammarJson = if (json.isBlank()) "[]" else json
-      io.execute { recognizer?.setGrammar(grammarJson) }
+      synchronized(modelLock) {
+        try {
+          recognizer?.setGrammar(grammarJson)
+        } catch (err: Throwable) {
+          lastLoadError.set("setGrammar:${describeThrowable(err)}")
+        }
+      }
     }
 
     Function("hasMicPermission") {
@@ -259,45 +266,71 @@ class VoskAsrModule : Module() {
         PackageManager.PERMISSION_GRANTED
     }
 
+    Function("isModelReady") {
+      synchronized(modelLock) { model != null && recognizer != null && !modelBusy.get() }
+    }
+
     AsyncFunction("start") { sessionId: Int ->
       requestedSession.set(sessionId)
-      io.submit<Unit> {
-        if (requestedSession.get() != sessionId) return@submit
+      withModelLock {
+        if (requestedSession.get() != sessionId) return@withModelLock
+        if (modelBusy.get()) throw IllegalStateException("model")
         if (!hasPermission()) throw IllegalStateException("permission")
         val rec = recognizer ?: throw IllegalStateException("model")
         stopListening()
-        if (requestedSession.get() != sessionId) return@submit
-        rec.setGrammar(grammarJson)
-        activeSession.set(sessionId)
-        val service = SpeechService(rec, SAMPLE_RATE)
-        speech = service
-        service.startListening(listener)
-      }.get()
+        if (requestedSession.get() != sessionId) return@withModelLock
+        writeBreadcrumb("startListening:session=$sessionId")
+        try {
+          rec.setGrammar(grammarJson)
+          activeSession.set(sessionId)
+          val service = SpeechService(rec, SAMPLE_RATE)
+          speech = service
+          service.startListening(listener)
+          writeBreadcrumb("startListening:ok:$sessionId")
+        } catch (err: Throwable) {
+          stopListening()
+          activeSession.set(-1)
+          lastLoadError.set("start:${describeThrowable(err)}")
+          writeBreadcrumb("startListening:fail:${describeThrowable(err)}")
+          throw IllegalStateException("load", err)
+        }
+      }
     }
 
     Function("stop") {
       requestedSession.set(-1)
       activeSession.set(-1)
-      io.execute { stopListening() }
+      synchronized(modelLock) { stopListening() }
     }
 
     OnDestroy {
       cancelDownload.set(true)
       requestedSession.set(-1)
       activeSession.set(-1)
-      io.execute {
+      synchronized(modelLock) {
         stopListening()
-        recognizer?.close()
-        recognizer = null
-        model?.close()
-        model = null
+        releaseModelUnlocked()
       }
     }
 
     OnActivityEntersBackground {
+      // Stop AudioRecord only — keep Model/Recognizer warm across permission dialogs.
       requestedSession.set(-1)
       activeSession.set(-1)
-      io.execute { stopListening() }
+      synchronized(modelLock) { stopListening() }
+    }
+  }
+
+  private inline fun <T> withModelLock(block: () -> T): T {
+    synchronized(modelLock) {
+      if (!modelBusy.compareAndSet(false, true)) {
+        throw IllegalStateException("model")
+      }
+      try {
+        return block()
+      } finally {
+        modelBusy.set(false)
+      }
     }
   }
 
@@ -324,17 +357,21 @@ class VoskAsrModule : Module() {
     dest.parentFile?.mkdirs()
     if (dest.exists()) dest.delete()
     val total = bundledAssetLength(safe)
+    writeBreadcrumb("copyAsset:$safe:total=$total")
     context.assets.open(bundledAssetName(safe)).use { input ->
       FileOutputStream(dest).use { output ->
         val buffer = ByteArray(256 * 1024)
         var copied = 0L
+        var lastEmit = 0L
         while (true) {
           val n = input.read(buffer)
           if (n <= 0) break
           output.write(buffer, 0, n)
           copied += n
-          if (total > 0L) {
-            sendEvent(
+          // Throttle bridge traffic; a flood after permission resume is risky.
+          if (total > 0L && (copied - lastEmit >= 1_000_000L || copied >= total)) {
+            lastEmit = copied
+            safeSendEvent(
               "onProgress",
               mapOf(
                 "received" to copied.toDouble(),
@@ -344,8 +381,79 @@ class VoskAsrModule : Module() {
             )
           }
         }
+        output.fd.sync()
       }
     }
+    writeBreadcrumb("copyAsset:$safe:done:${dest.length()}")
+  }
+
+  private fun safeSendEvent(name: String, payload: Map<String, Any?>) {
+    try {
+      sendEvent(name, payload)
+    } catch (err: Throwable) {
+      lastLoadError.set("sendEvent:$name:${describeThrowable(err)}")
+    }
+  }
+
+  private fun breadcrumbFile(): File = File(context.filesDir, "vosk/last-native-op.txt")
+
+  private fun writeBreadcrumb(line: String) {
+    try {
+      val file = breadcrumbFile()
+      file.parentFile?.mkdirs()
+      file.writeText("${System.currentTimeMillis()}|$line")
+    } catch (_: Throwable) {
+    }
+  }
+
+  private fun readBreadcrumb(): String? {
+    return try {
+      val file = breadcrumbFile()
+      if (file.isFile) file.readText() else null
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
+  private fun pageSizeHint(): String {
+    return try {
+      if (Build.VERSION.SDK_INT >= 31) {
+        // Reflective: not all SDKs expose getPageSize in compile classpath.
+        val method = Class.forName("android.system.Os").getMethod("getpagesize")
+        val size = method.invoke(null) as? Int
+        size?.toString() ?: "unknown"
+      } else {
+        "legacy"
+      }
+    } catch (_: Throwable) {
+      "unknown"
+    }
+  }
+
+  private fun ensureMemoryForModel() {
+    val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
+    val mem = ActivityManager.MemoryInfo()
+    am.getMemoryInfo(mem)
+    // Small Vosk models typically need ~150–250 MB contiguous headroom with Stockfish resident.
+    val need = 180L * 1024L * 1024L
+    if (mem.availMem < need || mem.lowMemory) {
+      lastLoadError.set("low-memory:avail=${mem.availMem}:low=${mem.lowMemory}")
+      throw IllegalStateException("load")
+    }
+  }
+
+  private fun releaseModelUnlocked() {
+    try {
+      recognizer?.close()
+    } catch (_: Throwable) {
+    }
+    recognizer = null
+    try {
+      model?.close()
+    } catch (_: Throwable) {
+    }
+    model = null
+    modelPath = null
   }
 
   /**
@@ -358,11 +466,13 @@ class VoskAsrModule : Module() {
     val root = File(context.filesDir, "vosk/$safe")
     val modelDir = File(root, directory)
     val ready = File(root, "READY")
+    writeBreadcrumb("ensureFromAssets:begin:$safe")
     if (ready.isFile && ready.readText().trim() == directory && modelTreeOk(modelDir)) {
       loadModelAt(modelDir.absolutePath, allowRetune = true)
       return modelDir.absolutePath
     }
     if (modelTreeOk(modelDir)) {
+      // Tree present without READY: load first; READY is written only on success.
       loadModelAt(modelDir.absolutePath, allowRetune = true)
       return modelDir.absolutePath
     }
@@ -386,13 +496,18 @@ class VoskAsrModule : Module() {
         lastLoadError.set("bundled-sha-mismatch:$safe")
         throw IllegalStateException("integrity")
       }
+      writeBreadcrumb("ensureFromAssets:unpack:$safe")
       val path = unpackZip(zip, root, sha256, directory)
       zip.delete()
       loadModelAt(path, allowRetune = true)
+      writeBreadcrumb("ensureFromAssets:ok:$safe")
       return path
-    } catch (err: Exception) {
+    } catch (err: Throwable) {
       zip.delete()
-      throw err
+      File(root, "READY").delete()
+      writeBreadcrumb("ensureFromAssets:fail:${describeThrowable(err)}")
+      if (err is Exception) throw err
+      throw IllegalStateException("load", err)
     }
   }
 
@@ -606,13 +721,6 @@ class VoskAsrModule : Module() {
     }
   }
 
-  private fun remapAsyncError(err: ExecutionException): Exception {
-    val cause = err.cause
-    if (cause is IllegalStateException) return cause
-    if (cause is Exception) return IllegalStateException(cause.message ?: "load", cause)
-    return IllegalStateException(err.message ?: "load", err)
-  }
-
   private fun tuneDecoder(modelDir: File) {
     val conf = File(modelDir, "conf/model.conf")
     if (!conf.isFile) return
@@ -708,18 +816,15 @@ class VoskAsrModule : Module() {
    * re-extract once so existing installs can heal without a new download.
    */
   private fun loadModelAt(path: String, allowRetune: Boolean) {
-    if (modelPath == path && model != null) {
+    if (modelPath == path && model != null && recognizer != null) {
       val modelDir = File(path)
       File(modelDir.parentFile, "READY").writeText(modelDir.name)
       lastLoadError.set(null)
+      writeBreadcrumb("load:reuse:$path")
       return
     }
     stopListening()
-    recognizer?.close()
-    recognizer = null
-    model?.close()
-    model = null
-    modelPath = null
+    releaseModelUnlocked()
 
     val modelDir = File(path)
     val root = modelDir.parentFile
@@ -727,12 +832,16 @@ class VoskAsrModule : Module() {
     val language = root.name
     val zip = File(context.filesDir, "vosk/$language.download.zip")
     val sha = expectedSha(language)
+    // READY only after a successful Model()+Recognizer(). Clear any stale marker first.
+    File(root, "READY").delete()
+    writeBreadcrumb("load:begin:$path")
 
     if (!modelTreeOk(modelDir) && zip.isFile) {
       try {
         unpackZip(zip, root, sha, modelDir.name)
       } catch (err: Exception) {
         lastLoadError.set("repair-unpack:${err.message}")
+        writeBreadcrumb("load:repair-unpack-fail")
         throw IllegalStateException("load", err)
       }
     }
@@ -741,48 +850,65 @@ class VoskAsrModule : Module() {
         .filter { it["ok"] != true }
         .joinToString(",") { "${it["relativePath"]}=${it["bytes"]}" }
       lastLoadError.set("tree-incomplete:$detail")
-      File(root, "READY").delete()
+      writeBreadcrumb("load:tree-incomplete:$detail")
       throw IllegalStateException("load")
     }
 
     if (allowRetune) tuneDecoder(modelDir)
+    ensureMemoryForModel()
 
     try {
+      writeBreadcrumb("load:Model.ctor:$path")
       model = Model(path)
-    } catch (first: Exception) {
-      model = null
+      writeBreadcrumb("load:Recognizer.ctor")
+      recognizer = Recognizer(model, SAMPLE_RATE, grammarJson).also {
+        it.setMaxAlternatives(MAX_ALTERNATIVES)
+        it.setWords(true)
+      }
+    } catch (first: Throwable) {
+      releaseModelUnlocked()
       val firstDetail = describeThrowable(first)
       lastLoadError.set("model-ctor:$firstDetail")
+      writeBreadcrumb("load:Model.fail:$firstDetail")
       if (zip.isFile) {
         try {
           unpackZip(zip, root, sha, modelDir.name)
           if (allowRetune) tuneDecoder(modelDir)
+          ensureMemoryForModel()
+          writeBreadcrumb("load:Model.retry")
           model = Model(path)
+          recognizer = Recognizer(model, SAMPLE_RATE, grammarJson).also {
+            it.setMaxAlternatives(MAX_ALTERNATIVES)
+            it.setWords(true)
+          }
           lastLoadError.set("repaired-after:$firstDetail")
-        } catch (second: Exception) {
-          model = null
-          modelPath = null
+        } catch (second: Throwable) {
+          releaseModelUnlocked()
           File(root, "READY").delete()
           lastLoadError.set("model-ctor-retry:${describeThrowable(second)}|first:$firstDetail")
+          writeBreadcrumb("load:Model.retry-fail:${describeThrowable(second)}")
           throw IllegalStateException("load", second)
         }
       } else {
-        modelPath = null
         File(root, "READY").delete()
         throw IllegalStateException("load", first)
       }
     }
 
-    modelPath = path
-    recognizer = Recognizer(model, SAMPLE_RATE, grammarJson).also {
-      it.setMaxAlternatives(MAX_ALTERNATIVES)
-      it.setWords(true)
+    if (model == null || recognizer == null) {
+      releaseModelUnlocked()
+      File(root, "READY").delete()
+      lastLoadError.set("model-null-after-ctor")
+      throw IllegalStateException("load")
     }
+
+    modelPath = path
     File(root, "READY").writeText(modelDir.name)
     if (lastLoadError.get()?.startsWith("repaired-after:") != true) {
       lastLoadError.set(null)
     }
     zip.delete()
+    writeBreadcrumb("load:ok:$path")
   }
 
   private fun describeThrowable(err: Throwable): String {

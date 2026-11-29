@@ -68,6 +68,8 @@ export type VoskAsrNative = {
    * Reuses a valid on-disk tree. Absent on older APKs.
    */
   ensureFromAssets?: (language: string, directory: string, sha256: string) => Promise<string>;
+  /** True when Model+Recognizer are resident and idle. */
+  isModelReady?: () => boolean;
   /** Full native diagnostic for Dev/Preview copy/paste. Absent on older APKs. */
   diagnoseAll?: (probeLoad: boolean) => Promise<VoskNativeDiag>;
   diagnose?: (

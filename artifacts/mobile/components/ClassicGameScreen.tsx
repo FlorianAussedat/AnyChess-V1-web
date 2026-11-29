@@ -64,6 +64,8 @@ import {
 } from '@/lib/classic/timeControls';
 import { useClassicPlayAids } from '@/hooks/useClassicPlayAids';
 import { useColors } from '@/hooks/useColors';
+import { prepareBundledDictation } from '@/lib/speech/offlineModelSession';
+import { activeDictationLanguage } from '@/lib/speech/voskModels';
 
 /** Classic input UI: voice/board (classic) vs chess keypad. */
 export type ClassicInputMode = 'classic' | 'keypad';
@@ -282,19 +284,30 @@ export function ClassicGameScreen() {
       const result = beginGameFromCampChoice(side);
       setPendingSide(side);
       setStrengthBandId(setupBandId);
-      configureSession({
-        timeControlId: setupTimeControlId,
-        liveAnalysis: setupLiveAnalysis,
-        bestMoveArrow: setupBestMoveArrow,
-      });
-      void preferencesStore.update({
-        classicTimeControlId: setupTimeControlId,
-        classicLiveAnalysis: setupLiveAnalysis,
-        classicBestMoveArrow: setupBestMoveArrow,
-        stockfishStrengthBandId: setupBandId,
-      });
-      applySide(result.playerColor);
-      setCampLocked(true);
+
+      const startSession = () => {
+        configureSession({
+          timeControlId: setupTimeControlId,
+          liveAnalysis: setupLiveAnalysis,
+          bestMoveArrow: setupBestMoveArrow,
+        });
+        void preferencesStore.update({
+          classicTimeControlId: setupTimeControlId,
+          classicLiveAnalysis: setupLiveAnalysis,
+          classicBestMoveArrow: setupBestMoveArrow,
+          stockfishStrengthBandId: setupBandId,
+        });
+        applySide(result.playerColor);
+        setCampLocked(true);
+      };
+
+      // Timed + voice: warm Vosk before the clock starts (no mic permission yet).
+      if (setupTimeControlId !== 'unlimited' && inputMode === 'classic') {
+        const lang = activeDictationLanguage(preferencesStore.getPreferences());
+        void prepareBundledDictation(lang).finally(startSession);
+        return;
+      }
+      startSession();
     },
     [
       campLocked,
@@ -305,6 +318,7 @@ export function ClassicGameScreen() {
       setStrengthBandId,
       configureSession,
       applySide,
+      inputMode,
     ],
   );
 

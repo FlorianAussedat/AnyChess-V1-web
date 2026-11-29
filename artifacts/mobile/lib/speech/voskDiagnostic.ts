@@ -45,6 +45,10 @@ export type VoskNativeDiag = {
   gitSha?: string;
   bundledFr?: boolean;
   bundledEn?: boolean;
+  modelBusy?: boolean;
+  loadedPath?: string | null;
+  lastNativeOp?: string | null;
+  pageSizeHint?: string;
   languages: VoskLanguageDiag[];
 };
 
@@ -69,6 +73,10 @@ export function formatVoskDiagnostic(report: VoskNativeDiag): string {
     `nativeLibLoaded=${report.nativeLibLoaded ?? 'n/a'}`,
     `bundledFr=${report.bundledFr ?? 'n/a'}`,
     `bundledEn=${report.bundledEn ?? 'n/a'}`,
+    `modelBusy=${report.modelBusy ?? 'n/a'}`,
+    `loadedPath=${report.loadedPath ?? 'n/a'}`,
+    `lastNativeOp=${report.lastNativeOp ?? 'n/a'}`,
+    `pageSizeHint=${report.pageSizeHint ?? 'n/a'}`,
     '',
   ];
   for (const lang of report.languages) {
