@@ -46,8 +46,14 @@ Limites LWW restantes :
 - Poignée `reorder-three` via `react-native-gesture-handler` + `react-native-reanimated` déjà installés — **aucune nouvelle dépendance native**, pas de rebuild Dev obligatoire.
 - Actif uniquement en mode « Classement manuel », hors sélection multiple.
 - Réordonne les frères du même niveau ; déplacement hiérarchique toujours via `FolderPickModal`.
+- Index de drop : `measureInWindow` (pageY + hauteur) des frères ; repli sur estimation 72 px si mesures absentes.
 - Auto-scroll près des bords ; scroll de la liste désactivé pendant le drag.
 - Boutons monter/descendre conservés (accessibilité).
+- Interactions tactiles Pixel : validation manuelle à la prochaine livraison Dev (non couvertes ici).
+
+### Fenêtre 0.0.7 sur le document distant
+
+Si un client Stable 0.0.7 réécrit le document cloud **sans** `sortIndex`, le blob distant peut temporairement perdre ces champs. Un client 0.0.8 qui merge encore une copie locale les récupère (back-fill LWW) puis les rétablit au prochain push. Un **nouvel** appareil 0.0.8 qui télécharge uniquement pendant cette fenêtre ne voit que le classement alpha de migration — pas le manuel d’origine.
 
 ## Exercices
 

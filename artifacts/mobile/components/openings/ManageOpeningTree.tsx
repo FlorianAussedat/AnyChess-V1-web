@@ -2,8 +2,12 @@
  * Expandable openings tree for Gérer.
  * One scroll parent: rows indent in place, folders stay above studies.
  */
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import {
+  dropIndexFromPointer,
+  type OpeningDragRowFrame,
+} from '@/lib/repertoire/openingDragIndex';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, type Href } from 'expo-router';
 import { useColors } from '@/hooks/useColors';
@@ -87,6 +91,23 @@ export function ManageOpeningTree({
   const { t } = useTranslation();
   const router = useRouter();
   const manual = sortMode === 'manual';
+  const rowRefs = useRef<Record<string, View | null>>({});
+  const rowFramesRef = useRef<Record<string, OpeningDragRowFrame>>({});
+  const [, setFrameTick] = useState(0);
+  const measureRow = useCallback((id: string) => {
+    const node = rowRefs.current[id];
+    if (!node || typeof node.measureInWindow !== 'function') return;
+    node.measureInWindow((_x, pageY, _w, height) => {
+      if (!(height > 0) || !Number.isFinite(pageY)) return;
+      const current = rowFramesRef.current[id];
+      if (current && current.pageY === pageY && current.height === height) return;
+      rowFramesRef.current = {
+        ...rowFramesRef.current,
+        [id]: { pageY, height },
+      };
+      setFrameTick((tick) => tick + 1);
+    });
+  }, []);
   const rows = useMemo(
     () => flattenOpeningTree(folders, files, roots, expanded, sortMode),
     [expanded, files, folders, roots, sortMode],
@@ -105,6 +126,10 @@ export function ManageOpeningTree({
           return (
             <View
               key={file.id}
+              ref={(node) => {
+                rowRefs.current[file.id] = node;
+              }}
+              onLayout={() => measureRow(file.id)}
               style={[
                 styles.pgnRow,
                 {
@@ -159,13 +184,27 @@ export function ManageOpeningTree({
                         .sort(
                           (a, b) => (a.sortIndex ?? 0) - (b.sortIndex ?? 0) || a.id.localeCompare(b.id),
                         );
-                      const siblingIndex = siblings.findIndex((f) => f.id === file.id);
+                      const siblingIndex = Math.max(
+                        0,
+                        siblings.findIndex((f) => f.id === file.id),
+                      );
                       return (
                         <OpeningReorderHandle
                           enabled
                           siblingCount={siblings.length}
-                          siblingIndex={Math.max(0, siblingIndex)}
-                          onDragStart={() => onDragActiveChange?.(true)}
+                          resolveDropIndex={(absoluteY, translationY) =>
+                            dropIndexFromPointer(
+                              absoluteY,
+                              translationY,
+                              siblingIndex,
+                              siblings.length,
+                              siblings.map((item) => rowFramesRef.current[item.id] ?? null),
+                            )
+                          }
+                          onDragStart={() => {
+                            for (const item of siblings) measureRow(item.id);
+                            onDragActiveChange?.(true);
+                          }}
                           onDragMove={onDragMove}
                           onDragEnd={(toIndex) => {
                             onDragActiveChange?.(false);
@@ -263,6 +302,10 @@ export function ManageOpeningTree({
         return (
           <View
             key={folder.id}
+            ref={(node) => {
+              rowRefs.current[folder.id] = node;
+            }}
+            onLayout={() => measureRow(folder.id)}
             style={[
               styles.folderCard,
               {
@@ -391,13 +434,27 @@ export function ManageOpeningTree({
                           (a, b) =>
                             (a.sortIndex ?? 0) - (b.sortIndex ?? 0) || a.id.localeCompare(b.id),
                         );
-                        const siblingIndex = siblings.findIndex((f) => f.id === folder.id);
+                        const siblingIndex = Math.max(
+                          0,
+                          siblings.findIndex((f) => f.id === folder.id),
+                        );
                         return (
                           <OpeningReorderHandle
                             enabled
                             siblingCount={siblings.length}
-                            siblingIndex={Math.max(0, siblingIndex)}
-                            onDragStart={() => onDragActiveChange?.(true)}
+                            resolveDropIndex={(absoluteY, translationY) =>
+                              dropIndexFromPointer(
+                                absoluteY,
+                                translationY,
+                                siblingIndex,
+                                siblings.length,
+                                siblings.map((item) => rowFramesRef.current[item.id] ?? null),
+                              )
+                            }
+                            onDragStart={() => {
+                              for (const item of siblings) measureRow(item.id);
+                              onDragActiveChange?.(true);
+                            }}
                             onDragMove={onDragMove}
                             onDragEnd={(toIndex) => {
                               onDragActiveChange?.(false);

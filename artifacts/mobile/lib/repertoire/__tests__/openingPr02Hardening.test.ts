@@ -464,4 +464,116 @@ describe('PR02 hardening — atomic move, DnD, sync', () => {
     const entries = listReviewPoolEntries(svc.getFolders(), svc.getAllFiles());
     assert.equal(entries.length, 2);
   });
+
+  it('full 0.0.8 → 0.0.7 → 0.0.8 sync cycle recovers sortIndex in the merge result', () => {
+    // 1) 0.0.8 ranked folders and synced to "server"
+    let server = JSON.stringify({
+      version: 2,
+      folders: [
+        {
+          id: 'f1',
+          name: 'Alpha',
+          side: 'white',
+          parentId: null,
+          sortIndex: 1,
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        },
+        {
+          id: 'f2',
+          name: 'Beta',
+          side: 'white',
+          parentId: null,
+          sortIndex: 0,
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+      files: [
+        {
+          id: 'p1',
+          folderId: 'f1',
+          filename: 'a.pgn',
+          pgnText: PGN,
+          sortIndex: 2,
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+    });
+
+    // 2–4) 0.0.7 loads, renames (strips sortIndex from its typed write), uploads
+    const from07 = JSON.parse(server) as RepertoireStoreSnapshot;
+    const uploaded07 = {
+      version: 2,
+      folders: from07.folders.map((folder) => ({
+        id: folder.id,
+        name: folder.id === 'f1' ? 'Alpha renamed' : folder.name,
+        side: folder.side,
+        parentId: folder.parentId ?? null,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-02-01T00:00:00.000Z',
+      })),
+      files: from07.files.map((file) => ({
+        id: file.id,
+        folderId: file.folderId,
+        filename: file.filename,
+        pgnText: file.pgnText,
+        updatedAt: '2026-02-01T00:00:00.000Z',
+      })),
+    };
+    server = JSON.stringify(uploaded07);
+    // Remote document no longer carries sortIndex (0.0.7 wipe on server).
+    assert.equal(
+      typeof (JSON.parse(server) as RepertoireStoreSnapshot).folders[0]!.sortIndex,
+      'undefined',
+    );
+
+    // 5) 0.0.8 still has local ranked copy and merges with remote rename
+    const local08 = JSON.stringify({
+      version: 2,
+      folders: [
+        {
+          id: 'f1',
+          name: 'Alpha',
+          side: 'white',
+          parentId: null,
+          sortIndex: 1,
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        },
+        {
+          id: 'f2',
+          name: 'Beta',
+          side: 'white',
+          parentId: null,
+          sortIndex: 0,
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+      files: [
+        {
+          id: 'p1',
+          folderId: 'f1',
+          filename: 'a.pgn',
+          pgnText: PGN,
+          sortIndex: 2,
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+    });
+    const merged = JSON.parse(
+      mergeDocumentPayload(StorageKeys.repertoires.key, local08, server) ?? '{}',
+    ) as RepertoireStoreSnapshot;
+    assert.equal(merged.folders.find((f) => f.id === 'f1')!.name, 'Alpha renamed');
+    assert.equal(merged.folders.find((f) => f.id === 'f1')!.sortIndex, 1);
+    assert.equal(merged.folders.find((f) => f.id === 'f2')!.sortIndex, 0);
+    assert.equal(merged.files.find((f) => f.id === 'p1')!.sortIndex, 2);
+
+    // After 0.0.8 pushes the merge, a fresh 0.0.8 device recovers indices from server.
+    const pushed = JSON.stringify(merged);
+    const fresh = JSON.parse(pushed) as RepertoireStoreSnapshot;
+    assert.equal(fresh.folders.find((f) => f.id === 'f1')!.sortIndex, 1);
+
+    // Gap: a fresh 0.0.8 that downloads *before* 0.0.8 re-pushes only gets alpha fill.
+    const midAir = migrateOpeningHierarchy(JSON.parse(server));
+    assert.ok(typeof midAir.snapshot.folders.find((f) => f.id === 'f1')!.sortIndex === 'number');
+    assert.notEqual(midAir.snapshot.folders.find((f) => f.id === 'f1')!.sortIndex, 1);
+  });
 });
