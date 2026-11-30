@@ -17,6 +17,8 @@
  *   in Gérer les PGN; those folders are excluded from Review until then.
  * - Folders cannot be “both sides”; each folder is White XOR Black.
  *   A subfolder keeps its parent's side.
+ * - Additive `sortIndex` (0.0.8 PR02): sibling order for manual ranking.
+ *   Missing indices are filled idempotently from current alpha order.
  */
 import type { RepertoireIssue } from '../types';
 import { migrateOpeningHierarchy } from '../folderTree.ts';
@@ -41,6 +43,11 @@ export interface RepertoireFolder {
   enabled?: boolean;
   /** Permanent catch-all folder — not user-deletable. Independent from game library. */
   systemKey?: 'unfiled';
+  /**
+   * Manual order among siblings (same parent + color root). Lower = higher.
+   * Missing values are migrated; auto-sort modes do not clear this field.
+   */
+  sortIndex?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -83,6 +90,11 @@ export interface StoredPgnFile {
    * Has no effect on Review selection.
    */
   priority?: boolean;
+  /**
+   * Manual order among studies in the same folder. Lower = higher.
+   * Missing values are migrated; auto-sort modes do not clear this field.
+   */
+  sortIndex?: number;
 }
 
 /** Prefer displayName, else filename. */

@@ -33,7 +33,7 @@ export default function OpeningsLearnScreen() {
   const { t } = useTranslation();
   const { contentTop, contentBottom } = useAppSafeInsets();
   const router = useRouter();
-  const { ready, folders, getSubtreeFiles } = useRepertoireLibrary();
+  const { ready, folders, getSubtreeFiles, sortMode } = useRepertoireLibrary();
   const access = usePersonalPgnAccess();
   const { expanded, toggle } = useOpeningTreeExpanded();
 
@@ -73,11 +73,11 @@ export default function OpeningsLearnScreen() {
   };
 
   const renderSection = (roots: RepertoireFolder[]) => {
-    const rows = flattenOpeningTree(folders, [], roots, expanded);
+    const rows = flattenOpeningTree(folders, [], roots, expanded, sortMode);
     return rows.map((row) => {
       if (row.kind !== 'folder') return null;
       const folder = row.folder;
-      const count = getSubtreeFiles(folder.id).length;
+      const count = row.subtreeFileCount || getSubtreeFiles(folder.id).length;
       const played = isUnfiledOpeningFolder(folder)
         ? t('openings.systemFolder')
         : hasAssignedRepertoireSide(folder.side)

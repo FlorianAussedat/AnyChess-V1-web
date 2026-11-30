@@ -86,11 +86,12 @@ describe('opening folder tree', () => {
     const kinds = both.map((row) =>
       row.kind === 'folder' ? `folder:${row.folder.name}@${row.depth}` : `file:${row.file.displayName}@${row.depth}`,
     );
+    // Manual sortIndex follows creation order (piano before knights).
     assert.deepEqual(kinds, [
       'folder:Italienne@0',
-      'folder:Deux Cavaliers@1',
       'folder:Giuoco Piano@1',
       'file:Variante principale@2',
+      'folder:Deux Cavaliers@1',
       'file:Étude racine@1',
     ]);
 

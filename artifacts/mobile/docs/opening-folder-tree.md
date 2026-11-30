@@ -4,6 +4,8 @@ Les dossiers d’ouvertures forment un arbre. Le lien est `RepertoireFolder.pare
 
 Le document reste la version 2, clé `anychess.repertoire.v2`. Les études gardent leur `id`, leur `folderId`, le PGN, les commentaires et les statistiques. L’historique de révision reste dans `anychess.openingLineMastery.v1`, indexé par l’identifiant du fichier.
 
+Compléments 0.0.8 PR02 (`sortIndex`, tri d’affichage, fil d’Ariane, multi-sélection dossiers) : voir `opening-folder-organization-0.0.8.md`.
+
 ## Migration
 
 Au chargement, un dossier sans `parentId` devient une racine (`parentId: null`). Un parent inconnu, un cycle, ou un sous-dossier placé sous À classer est ramené à la racine. Une étude dont le dossier n’existe plus est rattachée à À classer. Rien n’est réimporté ni dupliqué. La copie migrée est réécrite une fois.
