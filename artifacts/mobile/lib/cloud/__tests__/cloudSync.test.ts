@@ -146,7 +146,11 @@ describe('account sync engine', () => {
     const key = await engine.backupLocal();
     await storage.setItem(StorageKeys.repertoires.key, repertoire([]));
     assert.equal(await restoreBackup(storage, key), true);
-    assert.deepEqual(JSON.parse((await storage.getItem(StorageKeys.repertoires.key))!).files, JSON.parse(original).files);
+    const restored = JSON.parse((await storage.getItem(StorageKeys.repertoires.key))!).files;
+    assert.equal(restored.length, 1);
+    assert.equal(restored[0].id, 'keep');
+    assert.equal(restored[0].pgnText, '1. e4 e5 *');
+    // merge+migrate may add additive sortIndex (0.0.8) — content must survive.
     assert.match(key, new RegExp(cloudBackupKey('').replace('.v1', '')));
   });
 
@@ -183,6 +187,7 @@ describe('account sync engine', () => {
     assert.equal(assertNoDeepLKeyInCloudConfig(), true);
     assert.ok(SYNCABLE_STORAGE_KEYS.includes(StorageKeys.pgnCommentTranslations.key));
     assert.ok(SYNCABLE_STORAGE_KEYS.includes(StorageKeys.openingLineMastery.key));
+    assert.ok(SYNCABLE_STORAGE_KEYS.includes(StorageKeys.openingEnrichments.key));
     const live = readFileSync(join(here, '../SupabaseCloud.ts'), 'utf8');
     const config = readFileSync(join(here, '../supabaseConfig.ts'), 'utf8');
     assert.doesNotMatch(live, /DEEPL_API_KEY|api-free\.deepl/);

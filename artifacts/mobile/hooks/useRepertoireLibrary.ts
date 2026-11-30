@@ -263,6 +263,31 @@ export function useRepertoireLibrary() {
     [bump],
   );
 
+  const duplicateOpening = useCallback(
+    async (
+      fileId: string,
+      options?: { displayName?: string; folderId?: string; copyTags?: boolean },
+    ) => {
+      const file = await repertoireService.duplicateOpening(fileId, options);
+      bump();
+      return file;
+    },
+    [bump],
+  );
+
+  const createVariantFromPly = useCallback(
+    async (
+      fileId: string,
+      plyCount: number,
+      options?: { displayName?: string; folderId?: string },
+    ) => {
+      const file = await repertoireService.createVariantFromPly(fileId, plyCount, options);
+      bump();
+      return file;
+    },
+    [bump],
+  );
+
   const getFolder = useCallback(
     (folderId: string) => repertoireService.getFolder(folderId),
     [tick],
@@ -330,6 +355,8 @@ export function useRepertoireLibrary() {
     copyPgnToFolder,
     setFileEnabled,
     setFilePriority,
+    duplicateOpening,
+    createVariantFromPly,
     setFolderSide,
     setFolderEnabled,
     getAllFiles,

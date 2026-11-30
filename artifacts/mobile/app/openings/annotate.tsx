@@ -1,6 +1,6 @@
 import { useWebNavigationGuard } from '@/hooks/useWebNavigationGuard';
 import { useSmartBack } from '@/lib/navigation/useSmartBack';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -30,7 +30,28 @@ import { GuestLibraryLock } from '@/components/openings/GuestLibraryLock';
 import { GameReaderNavControls } from '@/components/gameReader/GameReaderNavControls';
 import { OpeningStudyNotation } from '@/components/openings/OpeningStudyNotation';
 import { OpeningChoiceModal } from '@/components/openings/OpeningChoiceModal';
-import { repertoireService, pgnFileDisplayName, type RepertoireFolder, type RepertoireSide } from '@/lib/repertoire';
+import {
+  OPENING_ANNOTATION_COLORS,
+  annotationsToBoardArrows,
+  annotationsToSquareColors,
+  findOpeningDuplicates,
+  isChessContentChange,
+  mergeCommentWithBoardAnnotations,
+  parseOpeningBoardAnnotations,
+  pgnFileDisplayName,
+  reconcileAnnotationsAfterChessEdit,
+  repertoireService,
+  shouldPromptForDuplicates,
+  shouldShowOpeningBoardAnnotations,
+  stripBoardAnnotationDirectives,
+  type OpeningAnnotationColorKey,
+  type OpeningBoardAnnotations,
+  type OpeningDuplicateMatch,
+  type RepertoireFolder,
+  type RepertoireSide,
+} from '@/lib/repertoire';
+import { confirmAction } from '@/lib/openings/confirmAction';
+import { CreateVariantAction } from '@/components/openings/CreateVariantAction';
 import { requestPgnExport } from '@/lib/files/presentChessExport';
 import { formatSanForDisplay } from '@/lib/chess/notation';
 import { computeBoardSize, fitBoardSizeToViewport } from '@/lib/game/boardSize';
@@ -42,7 +63,6 @@ import {
   editorCanGoForward,
   editorCanRedo,
   editorCanUndo,
-  editorClearComment,
   editorCurrentFen,
   editorCurrentNode,
   editorDeleteCurrentVariation,
@@ -64,6 +84,7 @@ import {
   editorUndo,
   formatNags,
   loadEditorSessionFromPgn,
+  mainLinePlyForNode,
   openEditorPositionInAnalyzer,
   setParkedOpeningEditor,
   takeParkedOpeningEditor,
@@ -81,6 +102,46 @@ const EDITOR_CHROME = 340;
 function boardFromFen(fen: string): (BoardPiece | null)[][] {
   return new Chess(fen).board() as (BoardPiece | null)[][];
 }
+
+const BOARD_DIRECTIVE_RE = /\[%\s*(?:cal|csl)\s/i;
+const ANNOTATION_COLOR_KEYS: OpeningAnnotationColorKey[] = ['G', 'R', 'Y', 'B'];
+
+/** Human-readable part of a node comment (board directives live outside the text box). */
+function draftFromComment(comment: string | undefined | null): string {
+  const text = comment ?? '';
+  return BOARD_DIRECTIVE_RE.test(text) ? stripBoardAnnotationDirectives(text) : text;
+}
+
+function commentWithAnnotations(draft: string, existingComment: string | undefined | null): string {
+  const annotations = parseOpeningBoardAnnotations(existingComment);
+  if (annotations.arrows.length === 0 && annotations.squares.length === 0) return draft;
+  return mergeCommentWithBoardAnnotations(draft, annotations);
+}
+
+function toggleArrow(
+  annotations: OpeningBoardAnnotations,
+  from: string,
+  to: string,
+  colorKey: OpeningAnnotationColorKey,
+): OpeningBoardAnnotations {
+  const existing = annotations.arrows.find((a) => a.from === from && a.to === to);
+  const others = annotations.arrows.filter((a) => a !== existing);
+  if (existing && existing.colorKey === colorKey) return { ...annotations, arrows: others };
+  return { ...annotations, arrows: [...others, { from, to, colorKey }] };
+}
+
+function toggleSquare(
+  annotations: OpeningBoardAnnotations,
+  square: string,
+  colorKey: OpeningAnnotationColorKey,
+): OpeningBoardAnnotations {
+  const existing = annotations.squares.find((a) => a.square === square);
+  const others = annotations.squares.filter((a) => a !== existing);
+  if (existing && existing.colorKey === colorKey) return { ...annotations, squares: others };
+  return { ...annotations, squares: [...others, { square, colorKey }] };
+}
+
+type DuplicateChoice = 'consult' | 'save' | 'cancel';
 
 function oneParam(value?: string | string[]): string | undefined {
   if (Array.isArray(value)) return value[0];
@@ -103,11 +164,13 @@ export default function OpeningAnnotateScreen() {
     name?: string;
     nodeId?: string;
     external?: string;
+    intentionalDuplicate?: string;
   }>();
   const fileIdParam = oneParam(params.fileId);
   const folderIdParam = oneParam(params.folderId);
   const nameParam = oneParam(params.name);
   const nodeIdParam = oneParam(params.nodeId);
+  const intentionalDuplicateParam = oneParam(params.intentionalDuplicate);
   const externalHandoff = oneParam(params.external)
     ? EXTERNAL_OPENING_EDITOR_HANDOFF
     : undefined;
@@ -127,6 +190,17 @@ export default function OpeningAnnotateScreen() {
   const [createSide, setCreateSide] = useState<RepertoireSide | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [saveIntent, setSaveIntent] = useState<'save' | 'save-and-leave' | null>(null);
+  const [annotateMode, setAnnotateMode] = useState(false);
+  const [arrowFrom, setArrowFrom] = useState<string | null>(null);
+  const [annotationColor, setAnnotationColor] = useState<OpeningAnnotationColorKey>('G');
+  const [duplicatePrompt, setDuplicatePrompt] = useState<{
+    matches: OpeningDuplicateMatch[];
+    resolve: (choice: DuplicateChoice) => void;
+  } | null>(null);
+  const intentionalDuplicateRef = useRef(Boolean(intentionalDuplicateParam));
+  useEffect(() => {
+    intentionalDuplicateRef.current = Boolean(intentionalDuplicateParam);
+  }, [intentionalDuplicateParam]);
 
   const boardSize = useMemo(() => {
     const wide = computeBoardSize(windowWidth, 'wide');
@@ -145,7 +219,7 @@ export default function OpeningAnnotateScreen() {
     });
     if (!parked) return false;
     setSession(parked.session);
-    setCommentDraft(parked.commentDraft || editorNodeComment(parked.session));
+    setCommentDraft(draftFromComment(parked.commentDraft || editorNodeComment(parked.session)));
     setSide(parked.side);
     setError(null);
     setLoading(false);
@@ -178,7 +252,7 @@ export default function OpeningAnnotateScreen() {
           if (cancelled) return;
           setSide(folder?.side === 'black' ? 'black' : 'white');
           setSession(next);
-          setCommentDraft(editorNodeComment(next));
+          setCommentDraft(draftFromComment(editorNodeComment(next)));
           setError(null);
           setLoading(false);
           return;
@@ -238,15 +312,20 @@ export default function OpeningAnnotateScreen() {
     (current: OpeningEditorSession): OpeningEditorSession => {
       const node = editorCurrentNode(current);
       if (!node) return current;
-      return editorSetComment(current, commentDraft);
+      if (commentDraft === draftFromComment(node.comment)) return current;
+      return editorSetComment(current, commentWithAnnotations(commentDraft, node.comment));
     },
     [commentDraft],
   );
 
   useEffect(() => {
     if (!session) return;
-    setCommentDraft(editorNodeComment(session));
+    setCommentDraft(draftFromComment(editorNodeComment(session)));
   }, [session?.snapshot.currentNodeId, session?.snapshot.game]);
+
+  useEffect(() => {
+    setArrowFrom(null);
+  }, [session?.snapshot.currentNodeId, annotateMode]);
 
   const mutate = useCallback(
     (updater: (current: OpeningEditorSession) => OpeningEditorSession) => {
@@ -262,6 +341,75 @@ export default function OpeningAnnotateScreen() {
   const board = useMemo(() => (fen ? boardFromFen(fen) : []), [fen]);
   const node = session ? editorCurrentNode(session) : null;
   const lastMove: LastMove | null = node?.from && node.to ? { from: node.from, to: node.to } : null;
+
+  const showBoardAnnotations = shouldShowOpeningBoardAnnotations('annotate');
+  const annotations = useMemo(
+    () => parseOpeningBoardAnnotations(node?.comment),
+    [node?.comment],
+  );
+  const boardArrows = useMemo(
+    () => (showBoardAnnotations ? annotationsToBoardArrows(annotations) : []),
+    [annotations, showBoardAnnotations],
+  );
+  const boardSquareColors = useMemo(
+    () => (showBoardAnnotations ? annotationsToSquareColors(annotations) : undefined),
+    [annotations, showBoardAnnotations],
+  );
+  const hasBoardAnnotations = annotations.arrows.length + annotations.squares.length > 0;
+
+  const updateAnnotations = useCallback(
+    (change: (current: OpeningBoardAnnotations) => OpeningBoardAnnotations) => {
+      mutate((current) => {
+        const currentNode = editorCurrentNode(current);
+        if (!currentNode) return current;
+        const next = change(parseOpeningBoardAnnotations(currentNode.comment));
+        return editorSetComment(
+          current,
+          mergeCommentWithBoardAnnotations(draftFromComment(currentNode.comment), next),
+        );
+      });
+    },
+    [mutate],
+  );
+
+  const onAnnotateSquarePress = useCallback(
+    (square: string) => {
+      if (!node) return;
+      if (arrowFrom == null) {
+        setArrowFrom(square);
+        return;
+      }
+      if (arrowFrom === square) {
+        setArrowFrom(null);
+        return;
+      }
+      const from = arrowFrom;
+      setArrowFrom(null);
+      updateAnnotations((current) => toggleArrow(current, from, square, annotationColor));
+    },
+    [annotationColor, arrowFrom, node, updateAnnotations],
+  );
+
+  const onAnnotateSquareLongPress = useCallback(
+    (square: string) => {
+      if (!node) return;
+      setArrowFrom(null);
+      updateAnnotations((current) => toggleSquare(current, square, annotationColor));
+    },
+    [annotationColor, node, updateAnnotations],
+  );
+
+  const clearPositionAnnotations = useCallback(() => {
+    confirmAction(
+      t('openings.clearPositionAnnotations'),
+      t('openings.clearPositionAnnotationsBody'),
+      () => {
+        setArrowFrom(null);
+        updateAnnotations(() => ({ arrows: [], squares: [] }));
+      },
+      { destructive: true },
+    );
+  }, [t, updateAnnotations]);
 
   const getLegalDestinations = useCallback(
     (square: string) => (session ? editorLegalDestinations(session, square) : []),
@@ -286,7 +434,7 @@ export default function OpeningAnnotateScreen() {
   );
 
   const { touchSelected, legalDests, onSquarePress } = useBoardTouchSelection({
-    canAct: Boolean(session) && !pendingMove && !busy,
+    canAct: Boolean(session) && !pendingMove && !busy && !annotateMode,
     getLegalDestinations,
     movePieceBySquare,
   });
@@ -300,7 +448,7 @@ export default function OpeningAnnotateScreen() {
   }, [chessNotation, node, session, t]);
 
   const allowEditorRemoval = useWebNavigationGuard(
-    Boolean(session && (session.dirty || commentDraft !== editorNodeComment(session))),
+    Boolean(session && (session.dirty || flushComment(session) !== session)),
     () => requestLeave(),
   );
   const leaveEditor = useCallback(() => {
@@ -318,6 +466,27 @@ export default function OpeningAnnotateScreen() {
       }
     },
     [leaveEditor, saveIntent],
+  );
+
+  const askDuplicateChoice = useCallback(
+    (matches: OpeningDuplicateMatch[]) =>
+      new Promise<DuplicateChoice>((resolve) => {
+        setDuplicatePrompt({ matches, resolve });
+      }),
+    [],
+  );
+
+  const confirmAnnotationLoss = useCallback(
+    () =>
+      new Promise<boolean>((resolve) => {
+        confirmAction(
+          t('openings.saveToAnyChess'),
+          t('openings.annotationsLostWarning'),
+          () => resolve(true),
+          { onCancel: () => resolve(false) },
+        );
+      }),
+    [t],
   );
 
   const saveToLibrary = useCallback(
@@ -342,8 +511,46 @@ export default function OpeningAnnotateScreen() {
       }
       setBusy(true);
       try {
+        await repertoireService.ensureLoaded();
+        const previous = flushed.fileId ? repertoireService.getFile(flushed.fileId) : null;
+        const chessChanged = !previous || isChessContentChange(previous.pgnText, pgn);
+        if (previous && chessChanged) {
+          const report = reconcileAnnotationsAfterChessEdit(previous.pgnText, pgn);
+          if (report.lostAnnotations) {
+            setLeaveOpen(false);
+            if (!(await confirmAnnotationLoss())) {
+              applySession(flushed);
+              return false;
+            }
+          }
+        }
+        if (chessChanged && shouldPromptForDuplicates({ intentionalDuplicate: intentionalDuplicateRef.current })) {
+          const targetFolderId = previous?.folderId ?? folderId;
+          const folderSides = repertoireService.folderSideById();
+          const matches = findOpeningDuplicates({
+            pgnText: pgn,
+            side: folderSides.get(targetFolderId) ?? null,
+            excludeFileId: flushed.fileId ?? null,
+            files: repertoireService.getAllFiles(),
+            folderSideById: folderSides,
+          });
+          if (matches.length > 0) {
+            setLeaveOpen(false);
+            const choice = await askDuplicateChoice(matches);
+            if (choice !== 'save') {
+              applySession(flushed);
+              if (choice === 'consult') {
+                router.push(
+                  `/openings/study?fileId=${encodeURIComponent(matches[0]!.file.id)}` as Href,
+                );
+              }
+              return false;
+            }
+          }
+        }
         if (flushed.fileId) {
           await repertoireService.replacePgn(flushed.fileId, pgn);
+          intentionalDuplicateRef.current = false;
           const current = repertoireService.getFile(flushed.fileId);
           if (current && pgnFileDisplayName(current) !== displayName) {
             await repertoireService.renamePgnDisplayName(flushed.fileId, displayName);
@@ -359,6 +566,7 @@ export default function OpeningAnnotateScreen() {
           pgn,
           displayName,
         );
+        intentionalDuplicateRef.current = false;
         applySession(
           editorMarkSaved(
             { ...flushed, folderId, snapshot: { ...flushed.snapshot, displayName } },
@@ -378,7 +586,16 @@ export default function OpeningAnnotateScreen() {
         setBusy(false);
       }
     },
-    [applySession, flushComment, leaveOpen, session, t],
+    [
+      applySession,
+      askDuplicateChoice,
+      confirmAnnotationLoss,
+      flushComment,
+      leaveOpen,
+      router,
+      session,
+      t,
+    ],
   );
 
   const saveIntoFolder = useCallback(
@@ -542,9 +759,12 @@ export default function OpeningAnnotateScreen() {
           showCoordinates={showCoordinates}
           sizeMode="wide"
           size={boardSize}
-          selectedSquare={touchSelected}
-          legalDots={legalDests}
-          onSquarePress={onSquarePress}
+          selectedSquare={annotateMode ? arrowFrom : touchSelected}
+          legalDots={annotateMode ? undefined : legalDests}
+          onSquarePress={annotateMode ? onAnnotateSquarePress : onSquarePress}
+          onSquareLongPress={annotateMode ? onAnnotateSquareLongPress : undefined}
+          arrows={boardArrows}
+          squareColors={boardSquareColors}
         />
       </ChessBoardSection>
 
@@ -573,6 +793,85 @@ export default function OpeningAnnotateScreen() {
         contentContainerStyle={styles.scroll}
         keyboardShouldPersistTaps="handled"
       >
+
+        <View style={styles.rowWrap}>
+          <Pressable
+            onPress={() => setAnnotateMode((on) => !on)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: annotateMode }}
+            style={[
+              styles.chip,
+              {
+                borderColor: annotateMode ? colors.primary : colors.border,
+                backgroundColor: annotateMode ? colors.secondary : colors.card,
+              },
+            ]}
+            testID="opening-annotate-mode-toggle"
+          >
+            <Text style={[styles.chipLabel, { color: annotateMode ? colors.primary : colors.foreground }]}>
+              {annotateMode ? t('openings.playMode') : t('openings.annotationMode')}
+            </Text>
+          </Pressable>
+          <CreateVariantAction
+            fileId={session.fileId}
+            plyCount={mainLinePlyForNode(session.snapshot.game, session.snapshot.currentNodeId)}
+            baseName={session.snapshot.displayName}
+            disabled={busy}
+            beforeCreate={async () => {
+              if (!session.dirty && flushComment(session) === session) return true;
+              return saveToLibrary();
+            }}
+            testID="opening-annotate-create-variant"
+          />
+        </View>
+
+        {annotateMode ? (
+          <View style={styles.annotateTools}>
+            <View style={styles.rowWrap}>
+              {ANNOTATION_COLOR_KEYS.map((key) => {
+                const active = annotationColor === key;
+                return (
+                  <Pressable
+                    key={key}
+                    onPress={() => setAnnotationColor(key)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={key}
+                    hitSlop={6}
+                    style={[
+                      styles.colorDot,
+                      {
+                        backgroundColor: OPENING_ANNOTATION_COLORS[key],
+                        borderColor: active ? colors.foreground : 'transparent',
+                      },
+                    ]}
+                    testID={`opening-annotate-color-${key}`}
+                  />
+                );
+              })}
+              <Pressable
+                onPress={clearPositionAnnotations}
+                disabled={!hasBoardAnnotations}
+                style={[
+                  styles.chip,
+                  {
+                    borderColor: colors.destructive,
+                    backgroundColor: colors.card,
+                    opacity: hasBoardAnnotations ? 1 : 0.5,
+                  },
+                ]}
+                testID="opening-annotate-clear-annotations"
+              >
+                <Text style={[styles.chipLabel, { color: colors.destructive }]}>
+                  {t('openings.clearPositionAnnotations')}
+                </Text>
+              </Pressable>
+            </View>
+            <Text style={[styles.hint, { color: colors.mutedForeground }]}>
+              {node ? t('openings.annotationModeHint') : t('openings.commentNeedMove')}
+            </Text>
+          </View>
+        ) : null}
 
         <Text style={[styles.hint, { color: colors.mutedForeground }]}>
           {t('openings.createVariationHint')}
@@ -608,21 +907,26 @@ export default function OpeningAnnotateScreen() {
 
         <View style={styles.rowWrap}>
           <Pressable
-            onPress={() => mutate((current) => editorSetComment(current, commentDraft))}
+            onPress={() => mutate((current) => current)}
             disabled={!node}
             style={[styles.chip, { borderColor: colors.border, backgroundColor: colors.card }]}
             testID="opening-annotate-save-comment"
           >
             <Text style={[styles.chipLabel, { color: colors.foreground }]}>
-              {node?.comment ? t('openings.editComment') : t('openings.addComment')}
+              {draftFromComment(node?.comment).trim() ? t('openings.editComment') : t('openings.addComment')}
             </Text>
           </Pressable>
           <Pressable
             onPress={() => {
               setCommentDraft('');
-              mutate(editorClearComment);
+              mutate((current) =>
+                editorSetComment(
+                  current,
+                  commentWithAnnotations('', editorNodeComment(current)),
+                ),
+              );
             }}
-            disabled={!node?.comment}
+            disabled={!draftFromComment(node?.comment).trim()}
             style={[styles.chip, { borderColor: colors.border, backgroundColor: colors.card }]}
             testID="opening-annotate-delete-comment"
           >
@@ -794,6 +1098,48 @@ export default function OpeningAnnotateScreen() {
         ]}
       />
 
+      <OpeningChoiceModal
+        visible={duplicatePrompt != null}
+        title={t('openings.duplicatesTitle')}
+        body={t('openings.duplicatesFound', {
+          names: duplicatePrompt
+            ? duplicatePrompt.matches
+                .slice(0, 3)
+                .map((m) => m.displayName)
+                .join(', ') +
+              (duplicatePrompt.matches.length > 3 ? '…' : '')
+            : '',
+        })}
+        testID="opening-duplicates-modal"
+        actions={[
+          {
+            label: t('openings.duplicatesConsult'),
+            testID: 'opening-duplicates-consult',
+            onPress: () => {
+              duplicatePrompt?.resolve('consult');
+              setDuplicatePrompt(null);
+            },
+          },
+          {
+            label: t('openings.duplicatesSaveAnyway'),
+            testID: 'opening-duplicates-save',
+            primary: true,
+            onPress: () => {
+              duplicatePrompt?.resolve('save');
+              setDuplicatePrompt(null);
+            },
+          },
+          {
+            label: t('openings.duplicatesCancel'),
+            testID: 'opening-duplicates-cancel',
+            onPress: () => {
+              duplicatePrompt?.resolve('cancel');
+              setDuplicatePrompt(null);
+            },
+          },
+        ]}
+      />
+
       <FolderPickModal
         visible={folderPickOpen}
         folders={folders}
@@ -872,7 +1218,9 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter_400Regular',
     textAlignVertical: 'top',
   },
-  rowWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  rowWrap: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
+  annotateTools: { gap: 6 },
+  colorDot: { width: 28, height: 28, borderRadius: 14, borderWidth: 2 },
   chip: {
     borderWidth: 1,
     borderRadius: 10,

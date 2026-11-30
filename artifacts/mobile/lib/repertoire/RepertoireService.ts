@@ -42,6 +42,10 @@ import {
   makeUnfiledOpeningFolder,
 } from './unfiledFolder';
 import { openingMasteryStore } from './OpeningMasteryStore';
+import { openingEnrichmentStore } from './OpeningEnrichmentStore.ts';
+import { openingChessIdentityFromPgn } from './openingChessIdentity.ts';
+import { createVariantPgnFromPly } from './openingVariantFromPly.ts';
+import { isChessContentChange, reconcileAnnotationsAfterChessEdit } from './openingAnnotationIntegrity.ts';
 import { prunePgnCommentFile, scheduleImportedPgnComments } from '../pgnComments/schedule.ts';
 import { assertPersonalPgnWrite } from './personalPgnAccess';
 import {
@@ -514,15 +518,27 @@ export class RepertoireService {
     return file;
   }
 
-  /** Replace an existing file's content (re-parses and updates stats). */
+  /**
+   * Replace an existing file's content (re-parses and updates stats).
+   * Chess-content changes prune mastery path orphans (history kept under old keys).
+   * Presentation-only PGN noise that does not change the SAN fingerprint does not
+   * reset mastery. Incompatible annotations past a shared prefix are stripped.
+   */
   async replacePgn(fileId: string, pgnText: string, filename?: string): Promise<StoredPgnFile> {
     assertPersonalPgnWrite();
     await this.ensureLoaded();
     const file = this.snapshot!.files.find((f) => f.id === fileId);
     if (!file) throw new Error(tMsg('errors.pgnNotFound'));
 
-    const text = pgnText.trim();
+    let text = pgnText.trim();
     if (!text) throw new Error(tMsg('errors.pgnEmpty'));
+
+    const previousPgn = file.pgnText;
+    const chessChanged = isChessContentChange(previousPgn, text);
+    if (chessChanged) {
+      const reconciled = reconcileAnnotationsAfterChessEdit(previousPgn, text);
+      text = reconciled.pgnText.trim();
+    }
 
     const previousFile = { ...file };
     const mutationAt = nowIso();
@@ -544,8 +560,18 @@ export class RepertoireService {
       invalidateFolderRepertoireCache(file.folderId);
       throw error;
     }
-    const liveIds = buildRepertoire(file.pgnText).trainingPaths?.map((p) => p.id) ?? [];
-    await openingMasteryStore.pruneOrphans(file.id, liveIds);
+    if (chessChanged) {
+      const liveIds = buildRepertoire(file.pgnText).trainingPaths?.map((p) => p.id) ?? [];
+      await openingMasteryStore.pruneOrphans(file.id, liveIds);
+      const identity = openingChessIdentityFromPgn(file.pgnText, folder?.side ?? null);
+      if (identity) {
+        try {
+          await openingEnrichmentStore.setContentFingerprint(file.id, identity.fingerprint);
+        } catch {
+          // Fingerprint cache is optional.
+        }
+      }
+    }
     void scheduleImportedPgnComments(file.pgnText, 'repertoire', file.id);
     return file;
   }
@@ -564,7 +590,10 @@ export class RepertoireService {
     return file;
   }
 
-  /** Pin / unpin a PGN on the Learning screen. Does not affect Review. */
+  /**
+   * Pin / unpin a PGN (Learning favorite). Mirrors into openingEnrichments sidecar
+   * so favorites survive 0.0.7 repertoire rewrites; does not affect Review.
+   */
   async setFilePriority(fileId: string, priority: boolean): Promise<StoredPgnFile> {
     assertPersonalPgnWrite();
     await this.ensureLoaded();
@@ -574,6 +603,11 @@ export class RepertoireService {
     const folder = this.snapshot!.folders.find((f) => f.id === file.folderId);
     if (folder) folder.updatedAt = nowIso();
     await this.persist();
+    try {
+      await openingEnrichmentStore.setFavorite(fileId, priority);
+    } catch {
+      // Sidecar write is best-effort; repertoire priority remains source for Learning.
+    }
     return file;
   }
 
@@ -593,6 +627,11 @@ export class RepertoireService {
     invalidateFolderRepertoireCache(file.folderId);
     await this.persist();
     await openingMasteryStore.pruneFile(fileId);
+    try {
+      await openingEnrichmentStore.pruneFile(fileId);
+    } catch {
+      // Enrichment tombstone is best-effort.
+    }
     await prunePgnCommentFile('repertoire', fileId);
   }
 
@@ -886,6 +925,107 @@ export class RepertoireService {
       file.pgnText,
       file.displayName,
     );
+  }
+
+  /**
+   * Duplicate a study as an independent line (new id). Copies PGN + tags;
+   * does not copy mastery, priority/favorite, or review history.
+   */
+  async duplicateOpening(
+    fileId: string,
+    options?: {
+      displayName?: string;
+      folderId?: string;
+      /** Copy tags from enrichment sidecar (default true). */
+      copyTags?: boolean;
+    },
+  ): Promise<StoredPgnFile> {
+    assertPersonalPgnWrite();
+    await this.ensureLoaded();
+    const file = this.snapshot!.files.find((f) => f.id === fileId);
+    if (!file) throw new Error(tMsg('errors.pgnNotFound'));
+    const targetFolderId = options?.folderId ?? file.folderId;
+    const name =
+      options?.displayName?.trim() ||
+      `${file.displayName?.trim() || file.filename.replace(/\.pgn$/i, '')} (copie)`;
+    const created = await this.importPgn(
+      targetFolderId,
+      file.filename,
+      file.pgnText,
+      name,
+    );
+    // Never inherit favorite / priority.
+    created.priority = false;
+    await this.persist();
+    if (options?.copyTags !== false) {
+      try {
+        const tags = openingEnrichmentStore.tagIdsForFile(fileId);
+        if (tags.length) await openingEnrichmentStore.setFileTags(created.id, tags);
+        await openingEnrichmentStore.setFavorite(created.id, false);
+        const folder = this.snapshot!.folders.find((f) => f.id === created.folderId);
+        const identity = openingChessIdentityFromPgn(created.pgnText, folder?.side ?? null);
+        if (identity) {
+          await openingEnrichmentStore.setContentFingerprint(created.id, identity.fingerprint);
+        }
+      } catch {
+        // Enrichment is optional for the duplicate to succeed.
+      }
+    }
+    return created;
+  }
+
+  /**
+   * Create a new independent line from the first `plyCount` half-moves of a study
+   * (0 = start position only). Original file is never modified. No mastery copied.
+   */
+  async createVariantFromPly(
+    fileId: string,
+    plyCount: number,
+    options?: { displayName?: string; folderId?: string },
+  ): Promise<StoredPgnFile> {
+    assertPersonalPgnWrite();
+    await this.ensureLoaded();
+    const file = this.snapshot!.files.find((f) => f.id === fileId);
+    if (!file) throw new Error(tMsg('errors.pgnNotFound'));
+    const variant = createVariantPgnFromPly(file.pgnText, plyCount, {
+      displayName: options?.displayName,
+    });
+    const targetFolderId = options?.folderId ?? file.folderId;
+    const name =
+      options?.displayName?.trim() ||
+      `${file.displayName?.trim() || file.filename.replace(/\.pgn$/i, '')} (variante)`;
+    const created = await this.importPgn(
+      targetFolderId,
+      file.filename,
+      variant.pgnText,
+      name,
+    );
+    created.priority = false;
+    await this.persist();
+    try {
+      await openingEnrichmentStore.setFavorite(created.id, false);
+      const folder = this.snapshot!.folders.find((f) => f.id === created.folderId);
+      const identity = openingChessIdentityFromPgn(created.pgnText, folder?.side ?? null);
+      if (identity) {
+        await openingEnrichmentStore.setContentFingerprint(created.id, identity.fingerprint);
+      }
+    } catch {
+      // optional
+    }
+    return created;
+  }
+
+  /** Folder side map for duplicate detection / filters. */
+  folderSideById(): Map<string, RepertoireSide | null> {
+    const map = new Map<string, RepertoireSide | null>();
+    if (!this.snapshot) return map;
+    for (const folder of this.snapshot.folders) {
+      map.set(
+        folder.id,
+        folder.side === 'white' || folder.side === 'black' ? folder.side : null,
+      );
+    }
+    return map;
   }
 
   // ── Merged repertoire tree ────────────────────────────────────────────────

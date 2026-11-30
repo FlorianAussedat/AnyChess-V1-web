@@ -19,7 +19,11 @@ import { useTranslation } from '@/hooks/useTranslation';
 import { useRepertoireLibrary } from '@/hooks/useRepertoireLibrary';
 import { usePersonalPgnAccess } from '@/hooks/usePersonalPgnAccess';
 import { useOpeningTreeExpanded } from '@/hooks/useOpeningTreeExpanded';
+import { useOpeningEnrichment } from '@/hooks/useOpeningEnrichment';
 import {
+  activeOpeningFilterCount,
+  emptyOpeningLibraryFilter,
+  filterOpeningFiles,
   hasAssignedRepertoireSide,
   isOpeningFolderRoot,
   isUnfiledOpeningFolder,
@@ -30,6 +34,8 @@ import {
   pruneNestedFolderSelection,
   selectedPgnImports,
   selectionTotalCount,
+  type OpeningFilterableFile,
+  type OpeningLibraryFilter,
   type RepertoireFolder,
   type RepertoireSide,
   type StoredPgnFile,
@@ -49,6 +55,8 @@ import { NameModal } from '@/components/openings/NameModal';
 import { FolderPickModal } from '@/components/openings/FolderPickModal';
 import { ManageOpeningTree } from '@/components/openings/ManageOpeningTree';
 import { OpeningSortMenu } from '@/components/openings/OpeningSortMenu';
+import { OpeningFilterBar } from '@/components/openings/OpeningFilterBar';
+import { OpeningTagsModal } from '@/components/openings/OpeningTagsModal';
 import { GuestLibraryLock } from '@/components/openings/GuestLibraryLock';
 import { RepertoireSidePicker, sideLabel } from '@/components/RepertoireSidePicker';
 import {
@@ -95,7 +103,9 @@ export default function OpeningsManageScreen() {
     setFolderSide,
     setFolderEnabled,
     setFileEnabled,
+    duplicateOpening,
   } = useRepertoireLibrary();
+  const enrichment = useOpeningEnrichment();
   const { expanded, toggle: toggleExpanded, expand: expandFolders } = useOpeningTreeExpanded();
   const scrollRef = useRef<ScrollView>(null);
   const scrollOffsetRef = useRef(0);
@@ -126,34 +136,75 @@ export default function OpeningsManageScreen() {
   const [createPgnFolderId, setCreatePgnFolderId] = useState<string | null>(null);
   const [createPgnNameOpen, setCreatePgnNameOpen] = useState(false);
   const [pgnPickMode, setPgnPickMode] = useState<'import' | 'edit' | null>(null);
+  const [filter, setFilter] = useState<OpeningLibraryFilter>(() => emptyOpeningLibraryFilter());
+  const [duplicateTarget, setDuplicateTarget] = useState<StoredPgnFile | null>(null);
+  const [tagsModal, setTagsModal] = useState<
+    { kind: 'file'; file: StoredPgnFile } | { kind: 'bulk' } | { kind: 'catalog' } | null
+  >(null);
+  const [tagsError, setTagsError] = useState<string | null>(null);
+
+  const filterActive = activeOpeningFilterCount(filter) > 0;
+  const allFiles = useMemo(() => getAllFiles(), [getAllFiles]);
+  const tagsById = useMemo(
+    () => new Map(enrichment.tags.map((tag) => [tag.id, tag])),
+    [enrichment.tags],
+  );
+  // Presentation-only: never rewrites sortIndex or file order in storage.
+  const visibleFiles = useMemo(() => {
+    if (!filterActive) return allFiles;
+    const decorated: OpeningFilterableFile[] = allFiles.map((file) => ({
+      ...file,
+      favorite: enrichment.isFavorite(file.id),
+      tagIds: enrichment.tagIdsForFile(file.id),
+    }));
+    const matching = new Set(filterOpeningFiles(decorated, filter, tagsById).map((f) => f.id));
+    return allFiles.filter((file) => matching.has(file.id));
+  }, [allFiles, enrichment.isFavorite, enrichment.tagIdsForFile, filter, filterActive, tagsById]);
+  const visibleFolders = useMemo(() => {
+    if (!filterActive) return folders;
+    const keep = new Set<string>();
+    const byId = new Map(folders.map((folder) => [folder.id, folder]));
+    for (const file of visibleFiles) {
+      let id: string | null | undefined = file.folderId;
+      while (id && !keep.has(id)) {
+        keep.add(id);
+        id = byId.get(id)?.parentId;
+      }
+    }
+    return folders.filter((folder) => keep.has(folder.id));
+  }, [filterActive, folders, visibleFiles]);
+  const visibleExpanded = useMemo<ReadonlySet<string>>(
+    () => (filterActive ? new Set(visibleFolders.map((folder) => folder.id)) : expanded),
+    [expanded, filterActive, visibleFolders],
+  );
 
   const whiteFolders = useMemo(
     () =>
-      folders.filter(
+      visibleFolders.filter(
         (f) => f.side === 'white' && !isUnfiledOpeningFolder(f) && isOpeningFolderRoot(f),
       ),
-    [folders],
+    [visibleFolders],
   );
   const blackFolders = useMemo(
     () =>
-      folders.filter(
+      visibleFolders.filter(
         (f) => f.side === 'black' && !isUnfiledOpeningFolder(f) && isOpeningFolderRoot(f),
       ),
-    [folders],
+    [visibleFolders],
   );
   const unassignedFolders = useMemo(
     () =>
-      folders.filter(
+      visibleFolders.filter(
         (f) =>
           !hasAssignedRepertoireSide(f.side) &&
           !isUnfiledOpeningFolder(f) &&
           isOpeningFolderRoot(f),
       ),
-    [folders],
+    [visibleFolders],
   );
   const unfiledFolder = useMemo(
-    () => folders.find((f) => isUnfiledOpeningFolder(f)) ?? null,
-    [folders],
+    () => visibleFolders.find((f) => isUnfiledOpeningFolder(f)) ?? null,
+    [visibleFolders],
   );
 
   const openCreatePgn = useCallback(() => {
@@ -535,13 +586,13 @@ export default function OpeningsManageScreen() {
   const selectAllVisible = useCallback(() => {
     const nextFiles = new Set<string>();
     const nextFolders = new Set<string>();
-    for (const folder of folders) {
+    for (const folder of visibleFolders) {
       if (!isUnfiledOpeningFolder(folder)) nextFolders.add(folder.id);
     }
-    for (const file of getAllFiles()) nextFiles.add(file.id);
+    for (const file of visibleFiles) nextFiles.add(file.id);
     setSelectedFolderIds(nextFolders);
     setSelectedFileIds(nextFiles);
-  }, [folders, getAllFiles]);
+  }, [visibleFiles, visibleFolders]);
 
   const openBulkMove = useCallback(() => {
     const folderIds = pruneNestedFolderSelection(folders, [...selectedFolderIds]);
@@ -578,6 +629,68 @@ export default function OpeningsManageScreen() {
   }, [folders, getAllFiles, selectedFileIds, selectedFolderIds]);
 
   const selectedCount = selectionTotalCount(selectedFolderIds.size, selectedFileIds.size);
+
+  const openDuplicate = useCallback(
+    (file: StoredPgnFile) => {
+      setFormError(null);
+      setNameDraft(t('openings.duplicateNameDefault', { name: pgnFileDisplayName(file) }));
+      setDuplicateTarget(file);
+    },
+    [t],
+  );
+
+  const submitDuplicate = useCallback(async () => {
+    if (!duplicateTarget) return;
+    setBusy(true);
+    setFormError(null);
+    try {
+      const created = await duplicateOpening(duplicateTarget.id, {
+        displayName: nameDraft.trim() || undefined,
+      });
+      setDuplicateTarget(null);
+      expandFolders([created.folderId]);
+      router.push(
+        `/openings/annotate?fileId=${encodeURIComponent(created.id)}&intentionalDuplicate=1` as Href,
+      );
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }, [duplicateOpening, duplicateTarget, expandFolders, nameDraft, router]);
+
+  const closeTagsModal = useCallback(() => {
+    setTagsModal(null);
+    setTagsError(null);
+  }, []);
+
+  const runTagsAction = useCallback(
+    async (action: () => Promise<unknown>, closeAfter: boolean) => {
+      setBusy(true);
+      setTagsError(null);
+      try {
+        await action();
+        if (closeAfter) closeTagsModal();
+      } catch (err) {
+        setTagsError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [closeTagsModal],
+  );
+
+  const removeDeletedTagFromFilter = useCallback(
+    async (tagId: string) => {
+      await enrichment.deleteTag(tagId);
+      setFilter((prev) =>
+        prev.tagIds?.includes(tagId)
+          ? { ...prev, tagIds: prev.tagIds.filter((id) => id !== tagId) }
+          : prev,
+      );
+    },
+    [enrichment],
+  );
 
   const askDeleteFolder = useCallback(
     (folder: RepertoireFolder) => {
@@ -617,9 +730,25 @@ export default function OpeningsManageScreen() {
   );
 
   const treeProps = {
-    folders,
-    files: getAllFiles(),
-    expanded,
+    folders: visibleFolders,
+    files: visibleFiles,
+    expanded: visibleExpanded,
+    reorderDisabled: filterActive,
+    isFavorite: enrichment.isFavorite,
+    onToggleFavorite: (file: StoredPgnFile) => {
+      void enrichment.setFavorite(file.id, !enrichment.isFavorite(file.id));
+    },
+    tagLabels: (fileId: string) =>
+      enrichment
+        .tagIdsForFile(fileId)
+        .map((id) => tagsById.get(id))
+        .filter((tag): tag is NonNullable<typeof tag> => tag != null)
+        .map((tag) => ({ id: tag.id, name: tag.name, color: tag.color })),
+    onDuplicateFile: openDuplicate,
+    onManageTags: (file: StoredPgnFile) => {
+      setTagsError(null);
+      setTagsModal({ kind: 'file', file });
+    },
     onToggle: toggleExpanded,
     sortMode,
     selecting,
@@ -816,6 +945,15 @@ export default function OpeningsManageScreen() {
         </View>
       ) : (
         <View style={styles.treePane}>
+        <OpeningFilterBar
+          filter={filter}
+          onChange={setFilter}
+          tags={enrichment.tags}
+          onManageTags={() => {
+            setTagsError(null);
+            setTagsModal({ kind: 'catalog' });
+          }}
+        />
         <View style={styles.toolbarRow}>
           <OpeningSortMenu value={sortMode} onChange={(mode) => void setSortMode(mode)} />
         </View>
@@ -870,6 +1008,25 @@ export default function OpeningsManageScreen() {
               </Text>
             </Pressable>
           ) : null}
+          {selecting && selectedFileIds.size > 0 ? (
+            <Pressable
+              testID="tag-selection-btn"
+              accessibilityRole="button"
+              accessibilityLabel={t('openings.tags')}
+              onPress={() => {
+                setTagsError(null);
+                setTagsModal({ kind: 'bulk' });
+              }}
+              style={({ pressed }) => [
+                styles.selectBtn,
+                { borderColor: colors.border, opacity: pressed ? 0.8 : 1 },
+              ]}
+            >
+              <Text style={[styles.compactActionLabel, { color: colors.foreground }]}>
+                {t('openings.tags')}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
         {selecting && selectedCount > 0 ? (
           <Text style={[styles.hint, { color: colors.mutedForeground }]} testID="selection-count">
@@ -886,6 +1043,14 @@ export default function OpeningsManageScreen() {
           }}
           scrollEventThrottle={16}
         >
+          {filterActive && visibleFiles.length === 0 ? (
+            <Text
+              style={[styles.hint, { color: colors.mutedForeground }]}
+              testID="opening-filter-empty"
+            >
+              {t('openings.filterEmpty')}
+            </Text>
+          ) : null}
           {whiteFolders.length > 0 && (
             <View style={styles.section}>
               <Text style={[styles.sectionTitle, { color: colors.mutedForeground }]}>
@@ -1007,6 +1172,56 @@ export default function OpeningsManageScreen() {
         busy={busy}
         error={formError}
         submitLabel={t('common.save')}
+      />
+
+      <NameModal
+        visible={duplicateTarget != null}
+        title={t('openings.duplicateNameTitle')}
+        placeholder={t('openings.newPgnNamePlaceholder')}
+        value={nameDraft}
+        onChangeText={setNameDraft}
+        onCancel={() => setDuplicateTarget(null)}
+        onSubmit={() => {
+          void submitDuplicate();
+        }}
+        busy={busy}
+        error={formError}
+        submitLabel={t('openings.duplicateLine')}
+      />
+
+      <OpeningTagsModal
+        visible={tagsModal != null}
+        tags={enrichment.tags}
+        initialSelectedIds={
+          tagsModal?.kind === 'file' ? enrichment.tagIdsForFile(tagsModal.file.id) : undefined
+        }
+        bulkCount={tagsModal?.kind === 'bulk' ? selectedFileIds.size : undefined}
+        busy={busy}
+        error={tagsError}
+        onClose={closeTagsModal}
+        onSave={
+          tagsModal?.kind === 'file'
+            ? (tagIds) => {
+                const fileId = tagsModal.file.id;
+                void runTagsAction(() => enrichment.setFileTags(fileId, tagIds), true);
+              }
+            : undefined
+        }
+        onBulkAdd={(tagIds) =>
+          void runTagsAction(
+            () => enrichment.addTagsToFiles([...selectedFileIds], tagIds),
+            true,
+          )
+        }
+        onBulkRemove={(tagIds) =>
+          void runTagsAction(
+            () => enrichment.removeTagsFromFiles([...selectedFileIds], tagIds),
+            true,
+          )
+        }
+        onCreateTag={(name) => enrichment.createTag(name)}
+        onRenameTag={(tagId, name) => enrichment.renameTag(tagId, name)}
+        onDeleteTag={removeDeletedTagFromFilter}
       />
 
       <PgnGameSelectModal

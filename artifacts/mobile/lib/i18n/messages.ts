@@ -248,6 +248,44 @@ export type MessageKey =
   | 'openings.emptyFilterAll'
   | 'openings.priorityA11yOn'
   | 'openings.priorityA11yOff'
+  | 'errors.tagEmptyName'
+  | 'errors.tagExists'
+  | 'errors.tagNotFound'
+  | 'openings.favoriteA11yOn'
+  | 'openings.favoriteA11yOff'
+  | 'openings.addFavorite'
+  | 'openings.removeFavorite'
+  | 'openings.filterFavorites'
+  | 'openings.filterClear'
+  | 'openings.filterSearchPlaceholder'
+  | 'openings.filterEmpty'
+  | 'openings.duplicateLine'
+  | 'openings.duplicateNameTitle'
+  | 'openings.duplicateNameDefault'
+  | 'openings.createVariant'
+  | 'openings.createVariantTitle'
+  | 'openings.createVariantNameDefault'
+  | 'openings.createVariantNeedsMainLine'
+  | 'openings.tags'
+  | 'openings.tagCreate'
+  | 'openings.tagRename'
+  | 'openings.tagDelete'
+  | 'openings.tagDeleteBody'
+  | 'openings.tagNamePlaceholder'
+  | 'openings.tagsEmpty'
+  | 'openings.tagsAddToSelection'
+  | 'openings.tagsRemoveFromSelection'
+  | 'openings.duplicatesTitle'
+  | 'openings.duplicatesFound'
+  | 'openings.duplicatesConsult'
+  | 'openings.duplicatesSaveAnyway'
+  | 'openings.duplicatesCancel'
+  | 'openings.annotationMode'
+  | 'openings.playMode'
+  | 'openings.annotationModeHint'
+  | 'openings.clearPositionAnnotations'
+  | 'openings.clearPositionAnnotationsBody'
+  | 'openings.annotationsLostWarning'
   | 'openings.trainUnmastered'
   | 'openings.noUnmasteredLines'
   | 'openings.continueVsEngineShort'
@@ -1792,6 +1830,44 @@ const fr: Dict = {
   'openings.emptyFilterAll': 'Aucun PGN à afficher.',
   'openings.priorityA11yOn': 'Retirer le statut prioritaire',
   'openings.priorityA11yOff': 'Marquer comme prioritaire',
+  'errors.tagEmptyName': 'Le nom du tag est vide.',
+  'errors.tagExists': 'Le tag « {{name}} » existe déjà.',
+  'errors.tagNotFound': 'Tag introuvable.',
+  'openings.favoriteA11yOn': 'Retirer des favoris',
+  'openings.favoriteA11yOff': 'Ajouter aux favoris',
+  'openings.addFavorite': 'Ajouter aux favoris',
+  'openings.removeFavorite': 'Retirer des favoris',
+  'openings.filterFavorites': 'Favoris',
+  'openings.filterClear': 'Effacer',
+  'openings.filterSearchPlaceholder': 'Rechercher une ligne ou un tag',
+  'openings.filterEmpty': 'Aucune ligne ne correspond aux filtres.',
+  'openings.duplicateLine': 'Dupliquer',
+  'openings.duplicateNameTitle': 'Nom de la copie',
+  'openings.duplicateNameDefault': '{{name}} (copie)',
+  'openings.createVariant': 'Créer une variante ici',
+  'openings.createVariantTitle': 'Nom de la variante',
+  'openings.createVariantNameDefault': '{{name}} (variante)',
+  'openings.createVariantNeedsMainLine': 'Placez-vous sur un coup de la ligne principale.',
+  'openings.tags': 'Tags',
+  'openings.tagCreate': 'Créer un tag',
+  'openings.tagRename': 'Renommer le tag',
+  'openings.tagDelete': 'Supprimer le tag',
+  'openings.tagDeleteBody': 'Le tag « {{name}} » sera retiré de toutes les lignes. Les lignes sont conservées.',
+  'openings.tagNamePlaceholder': 'Nom du tag',
+  'openings.tagsEmpty': 'Aucun tag pour le moment.',
+  'openings.tagsAddToSelection': 'Ajouter à la sélection',
+  'openings.tagsRemoveFromSelection': 'Retirer de la sélection',
+  'openings.duplicatesTitle': 'Ligne en double',
+  'openings.duplicatesFound': 'Une ligne identique existe déjà : {{names}}.',
+  'openings.duplicatesConsult': 'Consulter',
+  'openings.duplicatesSaveAnyway': 'Enregistrer quand même',
+  'openings.duplicatesCancel': 'Annuler',
+  'openings.annotationMode': 'Mode annotation',
+  'openings.playMode': 'Mode jeu',
+  'openings.annotationModeHint': 'Touchez deux cases pour une flèche, appui long pour colorier une case.',
+  'openings.clearPositionAnnotations': 'Effacer flèches et cases',
+  'openings.clearPositionAnnotationsBody': 'Les flèches et cases colorées de cette position seront supprimées.',
+  'openings.annotationsLostWarning': 'Les commentaires et flèches placés après le point de divergence seront retirés. Continuer ?',
   'openings.trainUnmastered': 'Entraîner les lignes à travailler',
   'openings.noUnmasteredLines': 'Toutes les lignes de ce PGN sont maîtrisées.',
   'openings.continueVsEngineShort': 'Continuer contre Stockfish',
@@ -3487,6 +3563,44 @@ const en: Dict = {
   'openings.emptyFilterAll': 'No PGN to show.',
   'openings.priorityA11yOn': 'Remove priority',
   'openings.priorityA11yOff': 'Mark as priority',
+  'errors.tagEmptyName': 'Tag name is empty.',
+  'errors.tagExists': 'Tag "{{name}}" already exists.',
+  'errors.tagNotFound': 'Tag not found.',
+  'openings.favoriteA11yOn': 'Remove from favorites',
+  'openings.favoriteA11yOff': 'Add to favorites',
+  'openings.addFavorite': 'Add to favorites',
+  'openings.removeFavorite': 'Remove from favorites',
+  'openings.filterFavorites': 'Favorites',
+  'openings.filterClear': 'Clear',
+  'openings.filterSearchPlaceholder': 'Search a line or tag',
+  'openings.filterEmpty': 'No line matches the filters.',
+  'openings.duplicateLine': 'Duplicate',
+  'openings.duplicateNameTitle': 'Name of the copy',
+  'openings.duplicateNameDefault': '{{name}} (copy)',
+  'openings.createVariant': 'Create variant here',
+  'openings.createVariantTitle': 'Variant name',
+  'openings.createVariantNameDefault': '{{name}} (variant)',
+  'openings.createVariantNeedsMainLine': 'Select a move on the main line first.',
+  'openings.tags': 'Tags',
+  'openings.tagCreate': 'Create tag',
+  'openings.tagRename': 'Rename tag',
+  'openings.tagDelete': 'Delete tag',
+  'openings.tagDeleteBody': 'Tag "{{name}}" will be removed from all lines. The lines are kept.',
+  'openings.tagNamePlaceholder': 'Tag name',
+  'openings.tagsEmpty': 'No tags yet.',
+  'openings.tagsAddToSelection': 'Add to selection',
+  'openings.tagsRemoveFromSelection': 'Remove from selection',
+  'openings.duplicatesTitle': 'Duplicate line',
+  'openings.duplicatesFound': 'An identical line already exists: {{names}}.',
+  'openings.duplicatesConsult': 'View it',
+  'openings.duplicatesSaveAnyway': 'Save anyway',
+  'openings.duplicatesCancel': 'Cancel',
+  'openings.annotationMode': 'Annotation mode',
+  'openings.playMode': 'Play mode',
+  'openings.annotationModeHint': 'Tap two squares for an arrow, long-press to color a square.',
+  'openings.clearPositionAnnotations': 'Clear arrows and squares',
+  'openings.clearPositionAnnotationsBody': 'Arrows and colored squares on this position will be removed.',
+  'openings.annotationsLostWarning': 'Comments and arrows placed after the point of divergence will be removed. Continue?',
   'openings.trainUnmastered': 'Train lines to work on',
   'openings.noUnmasteredLines': 'Every line in this PGN is mastered.',
   'openings.continueVsEngineShort': 'Continue vs Stockfish',

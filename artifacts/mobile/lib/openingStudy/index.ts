@@ -99,3 +99,4 @@ export {
   graftAnalyzedLineOntoParkedEditor,
   createOpeningStudySession,
 } from './openingEditorAnalyzer.ts';
+export { mainLinePlyForNode } from './mainLinePly.ts';

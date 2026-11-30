@@ -147,6 +147,18 @@ export const StorageKeys = {
       'OpeningLineMasterySnapshot { version: 1, lines: Record<fileId:pathId, { recent, totalAttempts, totalSuccesses, lastRevisionAt }> }',
     documentVersion: 1,
   },
+  /**
+   * Opening favorites + custom tags (sidecar — not inside repertoire v2).
+   * Survives Stable 0.0.7 clients that rewrite repertoire JSON without additive fields.
+   * Favorites are mirrored onto StoredPgnFile.priority for Learning UI.
+   */
+  openingEnrichments: {
+    key: 'anychess.openingEnrichments.v1',
+    feature: 'openings/enrichment',
+    shape:
+      'OpeningEnrichmentSnapshot { version: 1, tags, files: Record<fileId, { favorite?, tagIds?, contentFingerprint?, updatedAt }>, syncDeletedIds? }',
+    documentVersion: 1,
+  },
   pgnCommentTranslations: {
     key: 'anychess.pgnCommentTranslations.v1',
     feature: 'pgn/comments',
