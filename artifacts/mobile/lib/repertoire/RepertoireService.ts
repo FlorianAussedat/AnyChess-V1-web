@@ -44,6 +44,19 @@ import {
 import { openingMasteryStore } from './OpeningMasteryStore';
 import { prunePgnCommentFile, scheduleImportedPgnComments } from '../pgnComments/schedule.ts';
 import { assertPersonalPgnWrite } from './personalPgnAccess';
+import {
+  moveItemInOrderedList,
+  nextSiblingSortIndex,
+  reindexSortOrder,
+  siblingFoldersAtParent,
+  sortFiles,
+  sortFolders,
+  type OpeningLibrarySortMode,
+} from './openingSort';
+import {
+  planOpeningSelectionMove,
+  type OpeningSelectionMoveTarget,
+} from './openingBulkMove';
 
 export { normaliseFilename, uniquePgnFilename } from './pgnFilename';
 
@@ -121,24 +134,54 @@ export class RepertoireService {
     await next;
   }
 
-  getFolders(): RepertoireFolder[] {
+  /**
+   * Persist a fully computed snapshot only after a successful write.
+   * On failure the in-memory library stays at `previous` (atomic for the caller).
+   */
+  private async commitSnapshot(
+    next: RepertoireStoreSnapshot,
+    previous: RepertoireStoreSnapshot | null = this.snapshot,
+  ): Promise<void> {
+    const epoch = this.loadEpoch;
+    const run = async () => {
+      if (epoch !== this.loadEpoch) {
+        throw new Error(tMsg('errors.folderNotFound'));
+      }
+      await this.storage.save(next);
+      if (epoch !== this.loadEpoch) return;
+      this.snapshot = next;
+    };
+    const chained = this.writeChain.then(run, run);
+    this.writeChain = chained.then(
+      () => undefined,
+      () => undefined,
+    );
+    try {
+      await chained;
+    } catch (err) {
+      if (this.snapshot !== previous) this.snapshot = previous;
+      throw err;
+    }
+  }
+
+  getFolders(sortMode: OpeningLibrarySortMode = 'manual'): RepertoireFolder[] {
     if (!this.snapshot) return [];
-    return [...this.snapshot.folders].sort((a, b) => {
-      if (isUnfiledOpeningFolder(a) && !isUnfiledOpeningFolder(b)) return -1;
-      if (!isUnfiledOpeningFolder(a) && isUnfiledOpeningFolder(b)) return 1;
-      return a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' });
-    });
+    return sortFolders(this.snapshot.folders, sortMode);
   }
 
   getFolder(folderId: string): RepertoireFolder | null {
     return this.snapshot?.folders.find((f) => f.id === folderId) ?? null;
   }
 
-  getFiles(folderId: string): StoredPgnFile[] {
+  getFiles(
+    folderId: string,
+    sortMode: OpeningLibrarySortMode = 'manual',
+  ): StoredPgnFile[] {
     if (!this.snapshot) return [];
-    return this.snapshot.files
-      .filter((f) => f.folderId === folderId)
-      .sort((a, b) => a.filename.localeCompare(b.filename, 'fr', { sensitivity: 'base' }));
+    return sortFiles(
+      this.snapshot.files.filter((f) => f.folderId === folderId),
+      sortMode,
+    );
   }
 
   getFile(fileId: string): StoredPgnFile | null {
@@ -203,12 +246,18 @@ export class RepertoireService {
       throw new Error(tMsg('errors.folderExists', { name: trimmed }));
     }
 
+    const siblings = siblingFoldersAtParent(
+      this.snapshot!.folders,
+      nextParentId,
+      assignedSide,
+    );
     const folder: RepertoireFolder = {
       id: newId('folder'),
       name: trimmed,
       parentId: nextParentId,
       side: assignedSide,
       enabled,
+      sortIndex: nextSiblingSortIndex(siblings),
       createdAt: nowIso(),
       updatedAt: nowIso(),
     };
@@ -376,8 +425,12 @@ export class RepertoireService {
     const existingNames = this.snapshot!.files
       .filter((f) => f.folderId === targetFolderId && f.id !== file.id)
       .map((f) => f.filename);
+    const siblings = this.snapshot!.files.filter(
+      (f) => f.folderId === targetFolderId && f.id !== file.id,
+    );
     const fromFolderId = file.folderId;
     file.folderId = targetFolderId;
+    file.sortIndex = nextSiblingSortIndex(siblings);
     file.updatedAt = nowIso();
     file.filename = uniquePgnFilename(file.filename, existingNames);
     const from = this.snapshot!.folders.find((f) => f.id === fromFolderId);
@@ -430,12 +483,14 @@ export class RepertoireService {
       .filter((f) => f.folderId === folderId)
       .map((f) => f.filename);
 
+    const siblings = this.snapshot!.files.filter((f) => f.folderId === folderId);
     const file: StoredPgnFile = {
       id: newId('pgn'),
       folderId,
       filename: uniquePgnFilename(filename, existingNames),
       displayName: displayName?.trim() || undefined,
       importedAt: nowIso(),
+      sortIndex: nextSiblingSortIndex(siblings),
       pgnText: text,
       summary: summariseParse(text),
       enabled: true,
@@ -637,11 +692,180 @@ export class RepertoireService {
       throw new Error(tMsg('errors.folderExists', { name: folder.name }));
     }
     folder.parentId = nextParentId;
+    const siblings = siblingFoldersAtParent(
+      this.snapshot!.folders.filter((f) => f.id !== folder.id),
+      nextParentId,
+      nextSide,
+    );
+    folder.sortIndex = nextSiblingSortIndex(siblings);
     if (hasAssignedRepertoireSide(nextSide)) this.applySideToSubtree(folder.id, nextSide);
     else folder.updatedAt = nowIso();
     invalidateFolderRepertoireCache();
     await this.persist();
     return folder;
+  }
+
+  /**
+   * Reorder a folder among its siblings. Persists contiguous sortIndex values.
+   * Direction is relative to the current manual ordering.
+   */
+  async reorderFolder(
+    folderId: string,
+    direction: 'up' | 'down',
+  ): Promise<RepertoireFolder> {
+    await this.ensureLoaded();
+    const folder = this.getFolder(folderId);
+    if (!folder) throw new Error(tMsg('errors.folderNotFound'));
+    const parentId = folder.parentId ?? null;
+    const siblings = sortFolders(
+      siblingFoldersAtParent(this.snapshot!.folders, parentId, folder.side),
+      'manual',
+    );
+    const from = siblings.findIndex((f) => f.id === folderId);
+    if (from < 0) return folder;
+    const to = direction === 'up' ? from - 1 : from + 1;
+    return this.reorderFolderToIndex(folderId, to);
+  }
+
+  /** Drag-and-drop / absolute reorder among siblings (manual sortIndex). */
+  async reorderFolderToIndex(
+    folderId: string,
+    toIndex: number,
+  ): Promise<RepertoireFolder> {
+    assertPersonalPgnWrite();
+    await this.ensureLoaded();
+    const previous = this.snapshot!;
+    const next = structuredClone(previous);
+    const folder = next.folders.find((f) => f.id === folderId);
+    if (!folder) throw new Error(tMsg('errors.folderNotFound'));
+    if (isUnfiledOpeningFolder(folder)) {
+      throw new Error(tMsg('errors.systemFolderProtected'));
+    }
+    const parentId = folder.parentId ?? null;
+    const siblings = sortFolders(
+      siblingFoldersAtParent(next.folders, parentId, folder.side),
+      'manual',
+    );
+    const from = siblings.findIndex((f) => f.id === folderId);
+    if (from < 0) return this.getFolder(folderId)!;
+    const clamped = Math.max(0, Math.min(toIndex, siblings.length - 1));
+    if (from === clamped) return this.getFolder(folderId)!;
+    const ordered = moveItemInOrderedList(siblings, from, clamped);
+    reindexSortOrder(ordered);
+    const stamp = nowIso();
+    const byId = new Map(next.folders.map((f) => [f.id, f]));
+    for (const item of ordered) {
+      const live = byId.get(item.id);
+      if (live) {
+        live.sortIndex = item.sortIndex;
+        live.updatedAt = stamp;
+      }
+    }
+    await this.commitSnapshot(next, previous);
+    return this.getFolder(folderId)!;
+  }
+
+  /** Reorder a study among files in the same folder. */
+  async reorderPgn(
+    fileId: string,
+    direction: 'up' | 'down',
+  ): Promise<StoredPgnFile> {
+    await this.ensureLoaded();
+    const file = this.getFile(fileId);
+    if (!file) throw new Error(tMsg('errors.pgnNotFound'));
+    const siblings = sortFiles(
+      this.snapshot!.files.filter((f) => f.folderId === file.folderId),
+      'manual',
+    );
+    const from = siblings.findIndex((f) => f.id === fileId);
+    if (from < 0) return file;
+    const to = direction === 'up' ? from - 1 : from + 1;
+    return this.reorderPgnToIndex(fileId, to);
+  }
+
+  async reorderPgnToIndex(fileId: string, toIndex: number): Promise<StoredPgnFile> {
+    assertPersonalPgnWrite();
+    await this.ensureLoaded();
+    const previous = this.snapshot!;
+    const next = structuredClone(previous);
+    const file = next.files.find((f) => f.id === fileId);
+    if (!file) throw new Error(tMsg('errors.pgnNotFound'));
+    const siblings = sortFiles(
+      next.files.filter((f) => f.folderId === file.folderId),
+      'manual',
+    );
+    const from = siblings.findIndex((f) => f.id === fileId);
+    if (from < 0) return this.getFile(fileId)!;
+    const clamped = Math.max(0, Math.min(toIndex, siblings.length - 1));
+    if (from === clamped) return this.getFile(fileId)!;
+    const ordered = moveItemInOrderedList(siblings, from, clamped);
+    reindexSortOrder(ordered);
+    const stamp = nowIso();
+    const byId = new Map(next.files.map((f) => [f.id, f]));
+    for (const item of ordered) {
+      const live = byId.get(item.id);
+      if (live) {
+        live.sortIndex = item.sortIndex;
+        live.updatedAt = stamp;
+      }
+    }
+    const folder = next.folders.find((f) => f.id === file.folderId);
+    if (folder) folder.updatedAt = stamp;
+    await this.commitSnapshot(next, previous);
+    return this.getFile(fileId)!;
+  }
+
+  /**
+   * Move several folders under one parent via the atomic selection planner.
+   */
+  async moveFolders(
+    folderIds: readonly string[],
+    parentId: string | null,
+    side?: RepertoireSide,
+  ): Promise<RepertoireFolder[]> {
+    await this.ensureLoaded();
+    let target: OpeningSelectionMoveTarget;
+    if (parentId == null) {
+      const sample = this.snapshot!.folders.find((f) => folderIds.includes(f.id));
+      const rootSide =
+        side && hasAssignedRepertoireSide(side)
+          ? side
+          : sample && hasAssignedRepertoireSide(sample.side)
+            ? sample.side
+            : null;
+      if (!rootSide) throw new Error(tMsg('errors.folderNotFound'));
+      target = { kind: 'root', side: rootSide };
+    } else {
+      target = { kind: 'folder', folderId: parentId };
+    }
+    await this.moveSelection(folderIds, [], target);
+    return folderIds
+      .map((id) => this.getFolder(id))
+      .filter((f): f is RepertoireFolder => f != null);
+  }
+
+  /**
+   * Atomic multi-select move: validate + compute full next snapshot, then one write.
+   * Persistence failure restores the previous in-memory library.
+   */
+  async moveSelection(
+    folderIds: readonly string[],
+    fileIds: readonly string[],
+    target: OpeningSelectionMoveTarget,
+  ): Promise<RepertoireStoreSnapshot> {
+    assertPersonalPgnWrite();
+    await this.ensureLoaded();
+    const previous = structuredClone(this.snapshot!);
+    const planned = planOpeningSelectionMove(
+      this.snapshot!,
+      folderIds,
+      fileIds,
+      target,
+    );
+    if (!planned.ok) throw new Error(planned.error);
+    invalidateFolderRepertoireCache();
+    await this.commitSnapshot(planned.snapshot, previous);
+    return this.snapshot!;
   }
 
   /**

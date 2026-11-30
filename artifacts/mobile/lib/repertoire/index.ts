@@ -129,6 +129,7 @@ export { learningFilesInFolder } from './learningScope';
 export {
   canMoveOpeningFolder,
   collectDescendantFolderIds,
+  countLinesInFolderSubtree,
   filesInFolderSubtree,
   flattenOpeningFoldersDepthFirst,
   flattenOpeningTree,
@@ -136,6 +137,42 @@ export {
   listChildFolders,
   openingTreeIndent,
 } from './folderTree';
+export {
+  DEFAULT_OPENING_LIBRARY_SORT_MODE,
+  OPENING_LIBRARY_SORT_MODES,
+  compareFilesByMode,
+  compareFoldersByMode,
+  ensureFileSortIndices,
+  ensureFolderSortIndices,
+  isOpeningLibrarySortMode,
+  moveItemInOrderedList,
+  nextSiblingSortIndex,
+  reindexSortOrder,
+  siblingFoldersAtParent,
+  sortFiles,
+  sortFolders,
+} from './openingSort';
+export type { OpeningLibrarySortMode } from './openingSort';
+export { openingFolderBreadcrumb } from './openingBreadcrumb';
+export type { OpeningBreadcrumbCrumb } from './openingBreadcrumb';
+export {
+  loadOpeningLibrarySortMode,
+  saveOpeningLibrarySortMode,
+} from './openingLibrarySortStore';
+export {
+  pruneFileSelectionCoveredByFolders,
+  pruneNestedFolderSelection,
+  selectionTotalCount,
+} from './openingSelection';
+export {
+  blockedFolderMoveTargets,
+  isValidFolderMoveDestination,
+  planOpeningSelectionMove,
+} from './openingBulkMove';
+export type {
+  OpeningSelectionMovePlan,
+  OpeningSelectionMoveTarget,
+} from './openingBulkMove';
 export {
   OpeningReviewAttempt,
   countUserMovesToFind,

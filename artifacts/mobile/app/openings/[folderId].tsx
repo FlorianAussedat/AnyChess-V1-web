@@ -17,6 +17,7 @@ import { useLearningPgnList } from '@/hooks/useLearningPgnList';
 import { isUnfiledOpeningFolder, learningFilesInFolder } from '@/lib/repertoire';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { GuestLibraryLock } from '@/components/openings/GuestLibraryLock';
+import { OpeningFolderBreadcrumb } from '@/components/openings/OpeningFolderBreadcrumb';
 import { LearningMasteryFilters, emptyFilterCopy } from '@/components/openings/LearningMasteryFilters';
 import { LearningPgnCard } from '@/components/openings/LearningPgnCard';
 import { DesignTokens } from '@/constants/designTokens';
@@ -60,6 +61,16 @@ export default function LearnFolderScreen() {
         }}
         title={t('openings.learn')}
       />
+      {folderId && folder ? (
+        <OpeningFolderBreadcrumb
+          folders={folders}
+          folderId={folderId}
+          onNavigateRoot={() => router.replace('/openings/learn' as Href)}
+          onNavigateFolder={(id) =>
+            router.replace(`/openings/${encodeURIComponent(id)}` as Href)
+          }
+        />
+      ) : null}
       <Text
         style={[styles.folderName, { color: colors.foreground }]}
         testID="learn-folder-title"

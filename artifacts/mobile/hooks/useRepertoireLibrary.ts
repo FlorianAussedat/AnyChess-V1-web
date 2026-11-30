@@ -5,7 +5,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getActiveCloudEngine } from '@/lib/cloud';
 import {
+  DEFAULT_OPENING_LIBRARY_SORT_MODE,
+  loadOpeningLibrarySortMode,
   repertoireService,
+  saveOpeningLibrarySortMode,
+  type OpeningLibrarySortMode,
+  type OpeningSelectionMoveTarget,
   type RepertoireFolder,
   type RepertoireSide,
   type StoredPgnFile,
@@ -16,17 +21,24 @@ export function useRepertoireLibrary() {
   const [folders, setFolders] = useState<RepertoireFolder[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  const [sortMode, setSortModeState] = useState<OpeningLibrarySortMode>(
+    DEFAULT_OPENING_LIBRARY_SORT_MODE,
+  );
 
   const refresh = useCallback(async () => {
     try {
       await repertoireService.ensureLoaded();
-      setFolders(repertoireService.getFolders());
+      setFolders(repertoireService.getFolders(sortMode));
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setReady(true);
     }
+  }, [sortMode]);
+
+  useEffect(() => {
+    void loadOpeningLibrarySortMode().then(setSortModeState);
   }, []);
 
   useEffect(() => {
@@ -82,8 +94,13 @@ export function useRepertoireLibrary() {
   );
 
   const getFiles = useCallback((folderId: string): StoredPgnFile[] => {
-    return repertoireService.getFiles(folderId);
-  }, [tick]);
+    return repertoireService.getFiles(folderId, sortMode);
+  }, [tick, sortMode]);
+
+  const setSortMode = useCallback(async (mode: OpeningLibrarySortMode) => {
+    setSortModeState(mode);
+    await saveOpeningLibrarySortMode(mode);
+  }, []);
 
   const getSubtreeFiles = useCallback((folderId: string): StoredPgnFile[] => {
     return repertoireService.getFilesInSubtree(folderId);
@@ -140,6 +157,64 @@ export function useRepertoireLibrary() {
       const folder = await repertoireService.moveFolder(folderId, parentId, side);
       bump();
       return folder;
+    },
+    [bump],
+  );
+
+  const moveFolders = useCallback(
+    async (folderIds: readonly string[], parentId: string | null, side?: RepertoireSide) => {
+      const moved = await repertoireService.moveFolders(folderIds, parentId, side);
+      bump();
+      return moved;
+    },
+    [bump],
+  );
+
+  const moveSelection = useCallback(
+    async (
+      folderIds: readonly string[],
+      fileIds: readonly string[],
+      target: OpeningSelectionMoveTarget,
+    ) => {
+      const snap = await repertoireService.moveSelection(folderIds, fileIds, target);
+      bump();
+      return snap;
+    },
+    [bump],
+  );
+
+  const reorderFolder = useCallback(
+    async (folderId: string, direction: 'up' | 'down') => {
+      const folder = await repertoireService.reorderFolder(folderId, direction);
+      bump();
+      return folder;
+    },
+    [bump],
+  );
+
+  const reorderPgn = useCallback(
+    async (fileId: string, direction: 'up' | 'down') => {
+      const file = await repertoireService.reorderPgn(fileId, direction);
+      bump();
+      return file;
+    },
+    [bump],
+  );
+
+  const reorderFolderToIndex = useCallback(
+    async (folderId: string, toIndex: number) => {
+      const folder = await repertoireService.reorderFolderToIndex(folderId, toIndex);
+      bump();
+      return folder;
+    },
+    [bump],
+  );
+
+  const reorderPgnToIndex = useCallback(
+    async (fileId: string, toIndex: number) => {
+      const file = await repertoireService.reorderPgnToIndex(fileId, toIndex);
+      bump();
+      return file;
     },
     [bump],
   );
@@ -231,6 +306,8 @@ export function useRepertoireLibrary() {
     folders,
     error,
     refresh,
+    sortMode,
+    setSortMode,
     createFolder,
     renameFolder,
     deleteFolder,
@@ -239,6 +316,12 @@ export function useRepertoireLibrary() {
     getSubtreeFiles,
     movePgns,
     moveFolder,
+    moveFolders,
+    moveSelection,
+    reorderFolder,
+    reorderPgn,
+    reorderFolderToIndex,
+    reorderPgnToIndex,
     importPgn,
     replacePgn,
     deletePgn,

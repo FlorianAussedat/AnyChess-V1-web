@@ -81,6 +81,23 @@ function mergeStudies<T extends { id: string }>(left: T[], right: T[], deleted: 
   return [...map.values()].sort((a, b) => compareText(a.id, b.id));
 }
 
+/**
+ * LWW by updatedAt, but keep additive 0.0.8 fields (sortIndex) when a newer
+ * 0.0.7-shaped record omits them — Stable must not silently wipe ranking.
+ */
+function mergeRepertoireRecord<T extends { id: string; updatedAt?: string; sortIndex?: number }>(
+  left: T,
+  right: T,
+): T {
+  const newer = timestampOf(left) >= timestampOf(right) ? left : right;
+  const older = newer === left ? right : left;
+  if (typeof newer.sortIndex === 'number') return newer;
+  if (typeof older.sortIndex === 'number') {
+    return { ...newer, sortIndex: older.sortIndex };
+  }
+  return newer;
+}
+
 function mergeRepertoire(local: unknown, remote: unknown): unknown {
   const a = asRecord(local);
   const b = asRecord(remote);
@@ -91,19 +108,45 @@ function mergeRepertoire(local: unknown, remote: unknown): unknown {
     ...((b.syncDeletedIds as string[]) ?? []),
   ]);
   const folders = mergeById(
-    (Array.isArray(a.folders) ? a.folders : []) as { id: string; updatedAt?: string }[],
-    (Array.isArray(b.folders) ? b.folders : []) as { id: string; updatedAt?: string }[],
+    (Array.isArray(a.folders) ? a.folders : []) as {
+      id: string;
+      updatedAt?: string;
+      sortIndex?: number;
+    }[],
+    (Array.isArray(b.folders) ? b.folders : []) as {
+      id: string;
+      updatedAt?: string;
+      sortIndex?: number;
+    }[],
     deleted,
-    (x, y) => (timestampOf(x) >= timestampOf(y) ? x : y),
+    mergeRepertoireRecord,
   );
   const filesLeft = (Array.isArray(a.files) ? a.files : []) as {
     id: string;
     filename?: string;
     pgnText?: string;
     importedAt?: string;
+    updatedAt?: string;
+    sortIndex?: number;
   }[];
   const filesRight = (Array.isArray(b.files) ? b.files : []) as typeof filesLeft;
-  const deduped = mergeStudies(filesLeft, filesRight, deleted, file => file.pgnText ?? '');
+  const byIdLeft = new Map(filesLeft.map((f) => [f.id, f]));
+  const byIdRight = new Map(filesRight.map((f) => [f.id, f]));
+  // Keep mergeStudies recovery semantics; only back-fill additive sortIndex.
+  const deduped = mergeStudies(
+    filesLeft,
+    filesRight,
+    deleted,
+    (file) => file.pgnText ?? '',
+  ).map((file) => {
+    if (typeof file.sortIndex === 'number') return file;
+    const left = byIdLeft.get(file.id);
+    const right = byIdRight.get(file.id);
+    const inherited =
+      (typeof left?.sortIndex === 'number' ? left.sortIndex : undefined) ??
+      (typeof right?.sortIndex === 'number' ? right.sortIndex : undefined);
+    return typeof inherited === 'number' ? { ...file, sortIndex: inherited } : file;
+  });
   const merged = migrateOpeningHierarchy({
     version: 2 as const,
     folders: folders as { id: string; name: string; parentId?: string | null }[],

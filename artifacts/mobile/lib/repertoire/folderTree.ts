@@ -9,6 +9,14 @@
  * `null` and repairs dangling parents or cycles without new folder ids and
  * without rewriting PGN text.
  */
+import {
+  ensureFileSortIndices,
+  ensureFolderSortIndices,
+  sortFiles,
+  sortFolders,
+  type OpeningLibrarySortMode,
+} from './openingSort.ts';
+
 /** Same id as `UNFILED_OPENING_FOLDER_ID` (kept local to avoid a types cycle). */
 const UNFILED_OPENING_FOLDER_ID = 'folder_system_unfiled';
 
@@ -21,6 +29,9 @@ export type TreeFolder = {
   parentId?: string | null;
   side?: 'white' | 'black';
   systemKey?: 'unfiled';
+  sortIndex?: number;
+  createdAt?: string;
+  updatedAt?: string;
 };
 
 export type TreeFile = {
@@ -28,6 +39,9 @@ export type TreeFile = {
   folderId: string;
   filename: string;
   displayName?: string;
+  sortIndex?: number;
+  importedAt?: string;
+  updatedAt?: string;
 };
 
 export function openingTreeIndent(depth: number): number {
@@ -159,10 +173,30 @@ export function uniqueSiblingFolderName(
 export function listChildFolders<F extends TreeFolder>(
   folders: readonly F[],
   parentId: string | null,
+  mode: OpeningLibrarySortMode = 'manual',
 ): F[] {
-  return folders
-    .filter((folder) => folderParentId(folder) === parentId)
-    .sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
+  return sortFolders(
+    folders.filter((folder) => folderParentId(folder) === parentId),
+    mode,
+  );
+}
+
+/** Studies + recursive studies under descendants (unique by id). */
+export function countLinesInFolderSubtree(
+  files: readonly { folderId: string; summary?: { branchCount?: number } }[],
+  folders: readonly { id: string; parentId?: string | null }[],
+  rootId: string,
+): { fileCount: number; lineCount: number } {
+  const ids = new Set(collectDescendantFolderIds(folders, rootId));
+  let fileCount = 0;
+  let lineCount = 0;
+  for (const file of files) {
+    if (!ids.has(file.folderId)) continue;
+    fileCount += 1;
+    const branches = file.summary?.branchCount;
+    lineCount += typeof branches === 'number' && branches > 0 ? branches : 1;
+  }
+  return { fileCount, lineCount };
 }
 
 export function filesInFolderSubtree<T extends { folderId: string }>(
@@ -174,11 +208,6 @@ export function filesInFolderSubtree<T extends { folderId: string }>(
   return files.filter((file) => ids.has(file.folderId));
 }
 
-function fileLabel(file: { filename: string; displayName?: string }): string {
-  const named = file.displayName?.trim();
-  return named || file.filename;
-}
-
 export type OpeningTreeFolderRow<F> = {
   kind: 'folder';
   folder: F;
@@ -186,6 +215,10 @@ export type OpeningTreeFolderRow<F> = {
   expanded: boolean;
   directFolderCount: number;
   directFileCount: number;
+  /** Recursive study count (this folder + descendants). */
+  subtreeFileCount: number;
+  /** Recursive line/branch estimate for display. */
+  subtreeLineCount: number;
 };
 
 export type OpeningTreeFileRow<File> = {
@@ -207,6 +240,7 @@ export function flattenOpeningTree<F extends TreeFolder, File extends TreeFile>(
   files: readonly File[],
   roots: readonly F[],
   expanded: ReadonlySet<string>,
+  sortMode: OpeningLibrarySortMode = 'manual',
 ): OpeningTreeRow<F, File>[] {
   const childrenByParent = new Map<string, F[]>();
   for (const folder of folders) {
@@ -216,8 +250,8 @@ export function flattenOpeningTree<F extends TreeFolder, File extends TreeFile>(
     list.push(folder);
     childrenByParent.set(parent, list);
   }
-  for (const list of childrenByParent.values()) {
-    list.sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
+  for (const [key, list] of childrenByParent) {
+    childrenByParent.set(key, sortFolders(list, sortMode));
   }
 
   const filesByFolder = new Map<string, File[]>();
@@ -226,10 +260,8 @@ export function flattenOpeningTree<F extends TreeFolder, File extends TreeFile>(
     list.push(file);
     filesByFolder.set(file.folderId, list);
   }
-  for (const list of filesByFolder.values()) {
-    list.sort((a, b) =>
-      fileLabel(a).localeCompare(fileLabel(b), 'fr', { sensitivity: 'base' }),
-    );
+  for (const [key, list] of filesByFolder) {
+    filesByFolder.set(key, sortFiles(list, sortMode));
   }
 
   const rows: OpeningTreeRow<F, File>[] = [];
@@ -237,6 +269,14 @@ export function flattenOpeningTree<F extends TreeFolder, File extends TreeFile>(
     const children = childrenByParent.get(folder.id) ?? [];
     const directFiles = filesByFolder.get(folder.id) ?? [];
     const isOpen = expanded.has(folder.id);
+    const subtree = countLinesInFolderSubtree(
+      files as unknown as {
+        folderId: string;
+        summary?: { branchCount?: number };
+      }[],
+      folders,
+      folder.id,
+    );
     rows.push({
       kind: 'folder',
       folder,
@@ -244,6 +284,8 @@ export function flattenOpeningTree<F extends TreeFolder, File extends TreeFile>(
       expanded: isOpen,
       directFolderCount: children.length,
       directFileCount: directFiles.length,
+      subtreeFileCount: subtree.fileCount,
+      subtreeLineCount: subtree.lineCount,
     });
     if (!isOpen) return;
     for (const child of children) walk(child, depth + 1);
@@ -251,7 +293,8 @@ export function flattenOpeningTree<F extends TreeFolder, File extends TreeFile>(
       rows.push({ kind: 'file', file, depth: depth + 1 });
     }
   };
-  for (const root of roots) walk(root, 0);
+  const orderedRoots = sortFolders([...roots], sortMode);
+  for (const root of orderedRoots) walk(root, 0);
   return rows;
 }
 
@@ -340,6 +383,10 @@ export function migrateOpeningHierarchy<F extends TreeFolder, File extends TreeF
   for (const folder of folders) {
     if (originalRawParent.get(folder.id) !== folder.parentId) changed = true;
   }
+
+  const folderIdx = ensureFolderSortIndices(folders);
+  const fileIdx = ensureFileSortIndices(files);
+  if (folderIdx.changed || fileIdx.changed) changed = true;
 
   const next: OpeningStoreLike<F, File> = {
     ...snapshot,

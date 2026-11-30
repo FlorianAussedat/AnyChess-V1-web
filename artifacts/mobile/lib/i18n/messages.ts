@@ -720,7 +720,23 @@ export type MessageKey =
   | 'openings.selectStudies'
   | 'openings.cancelSelection'
   | 'openings.moveSelection'
+  | 'openings.selectAll'
+  | 'openings.selectedCount'
   | 'openings.treeContents'
+  | 'openings.subtreeLines'
+  | 'openings.sortMenu'
+  | 'openings.sortMenuHint'
+  | 'openings.sortManual'
+  | 'openings.sortNameAsc'
+  | 'openings.sortNameDesc'
+  | 'openings.sortCreatedAsc'
+  | 'openings.sortCreatedDesc'
+  | 'openings.sortUpdatedAsc'
+  | 'openings.sortUpdatedDesc'
+  | 'openings.reorderUp'
+  | 'openings.reorderDown'
+  | 'openings.dragHandle'
+  | 'openings.breadcrumbRoot'
   | 'openings.learnSubtreeHint'
   | 'openings.accountRequiredTitle'
   | 'openings.accountRequiredBody'
@@ -2287,7 +2303,24 @@ const fr: Dict = {
   'openings.selectStudies': 'Sélectionner',
   'openings.cancelSelection': 'Annuler la sélection',
   'openings.moveSelection': 'Déplacer ({{count}})',
+  'openings.selectAll': 'Tout sélectionner',
+  'openings.selectedCount': '{{count}} élément(s) sélectionné(s)',
   'openings.treeContents': '{{folders}} dossier(s) · {{files}} étude(s)',
+  'openings.subtreeLines': '{{count}} ligne(s)',
+  'openings.sortMenu': 'Trier',
+  'openings.sortMenuHint':
+    'Le tri automatique n’efface pas le classement manuel enregistré.',
+  'openings.sortManual': 'Classement manuel',
+  'openings.sortNameAsc': 'Nom A → Z',
+  'openings.sortNameDesc': 'Nom Z → A',
+  'openings.sortCreatedAsc': 'Date de création ↑',
+  'openings.sortCreatedDesc': 'Date de création ↓',
+  'openings.sortUpdatedAsc': 'Date de modification ↑',
+  'openings.sortUpdatedDesc': 'Date de modification ↓',
+  'openings.reorderUp': 'Monter',
+  'openings.reorderDown': 'Descendre',
+  'openings.dragHandle': 'Poignée de classement — faites glisser pour réordonner',
+  'openings.breadcrumbRoot': 'Racine du répertoire',
   'openings.learnSubtreeHint': 'Les études des sous-dossiers sont incluses.',
   'openings.accountRequiredTitle': 'Tes études sont liées à ton compte',
   'openings.accountRequiredBody':
@@ -3963,7 +3996,24 @@ const en: Dict = {
   'openings.selectStudies': 'Select',
   'openings.cancelSelection': 'Cancel selection',
   'openings.moveSelection': 'Move ({{count}})',
+  'openings.selectAll': 'Select all',
+  'openings.selectedCount': '{{count}} item(s) selected',
   'openings.treeContents': '{{folders}} folder(s) · {{files}} studies',
+  'openings.subtreeLines': '{{count}} line(s)',
+  'openings.sortMenu': 'Sort',
+  'openings.sortMenuHint':
+    'Automatic sorting does not erase your saved manual order.',
+  'openings.sortManual': 'Manual order',
+  'openings.sortNameAsc': 'Name A → Z',
+  'openings.sortNameDesc': 'Name Z → A',
+  'openings.sortCreatedAsc': 'Created ↑',
+  'openings.sortCreatedDesc': 'Created ↓',
+  'openings.sortUpdatedAsc': 'Updated ↑',
+  'openings.sortUpdatedDesc': 'Updated ↓',
+  'openings.reorderUp': 'Move up',
+  'openings.reorderDown': 'Move down',
+  'openings.dragHandle': 'Reorder handle — drag to rearrange',
+  'openings.breadcrumbRoot': 'Repertoire root',
   'openings.learnSubtreeHint': 'Studies in subfolders are included.',
   'openings.accountRequiredTitle': 'Your studies belong to your account',
   'openings.accountRequiredBody':

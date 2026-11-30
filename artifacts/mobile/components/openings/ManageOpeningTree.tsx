@@ -2,8 +2,12 @@
  * Expandable openings tree for Gérer.
  * One scroll parent: rows indent in place, folders stay above studies.
  */
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import {
+  dropIndexFromPointer,
+  type OpeningDragRowFrame,
+} from '@/lib/repertoire/openingDragIndex';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, type Href } from 'expo-router';
 import { useColors } from '@/hooks/useColors';
@@ -16,10 +20,13 @@ import {
   isUnfiledOpeningFolder,
   openingTreeIndent,
   pgnFileDisplayName,
+  siblingFoldersAtParent,
+  type OpeningLibrarySortMode,
   type RepertoireFolder,
   type RepertoireSide,
   type StoredPgnFile,
 } from '@/lib/repertoire';
+import { OpeningReorderHandle } from '@/components/openings/OpeningReorderHandle';
 
 type Props = {
   roots: RepertoireFolder[];
@@ -27,13 +34,22 @@ type Props = {
   files: StoredPgnFile[];
   expanded: ReadonlySet<string>;
   onToggle: (folderId: string) => void;
+  sortMode: OpeningLibrarySortMode;
   selecting: boolean;
   selectedFileIds: ReadonlySet<string>;
-  onToggleSelected: (fileId: string) => void;
+  selectedFolderIds: ReadonlySet<string>;
+  onToggleSelectedFile: (fileId: string) => void;
+  onToggleSelectedFolder: (folderId: string) => void;
   onCreateSubfolder: (folder: RepertoireFolder) => void;
   onRenameFolder: (folder: RepertoireFolder) => void;
   onMoveFolder: (folder: RepertoireFolder) => void;
   onDeleteFolder: (folder: RepertoireFolder) => void;
+  onReorderFolder: (folder: RepertoireFolder, direction: 'up' | 'down') => void;
+  onReorderFile: (file: StoredPgnFile, direction: 'up' | 'down') => void;
+  onReorderFolderToIndex: (folder: RepertoireFolder, toIndex: number) => void;
+  onReorderFileToIndex: (file: StoredPgnFile, toIndex: number) => void;
+  onDragActiveChange?: (active: boolean) => void;
+  onDragMove?: (absoluteY: number) => void;
   onSetSide: (folderId: string, side: RepertoireSide) => void;
   onSetFolderEnabled: (folderId: string, enabled: boolean) => void;
   onSetFileEnabled: (fileId: string, enabled: boolean) => void;
@@ -48,13 +64,22 @@ export function ManageOpeningTree({
   files,
   expanded,
   onToggle,
+  sortMode,
   selecting,
   selectedFileIds,
-  onToggleSelected,
+  selectedFolderIds,
+  onToggleSelectedFile,
+  onToggleSelectedFolder,
   onCreateSubfolder,
   onRenameFolder,
   onMoveFolder,
   onDeleteFolder,
+  onReorderFolder,
+  onReorderFile,
+  onReorderFolderToIndex,
+  onReorderFileToIndex,
+  onDragActiveChange,
+  onDragMove,
   onSetSide,
   onSetFolderEnabled,
   onSetFileEnabled,
@@ -65,9 +90,27 @@ export function ManageOpeningTree({
   const colors = useColors();
   const { t } = useTranslation();
   const router = useRouter();
+  const manual = sortMode === 'manual';
+  const rowRefs = useRef<Record<string, View | null>>({});
+  const rowFramesRef = useRef<Record<string, OpeningDragRowFrame>>({});
+  const [, setFrameTick] = useState(0);
+  const measureRow = useCallback((id: string) => {
+    const node = rowRefs.current[id];
+    if (!node || typeof node.measureInWindow !== 'function') return;
+    node.measureInWindow((_x, pageY, _w, height) => {
+      if (!(height > 0) || !Number.isFinite(pageY)) return;
+      const current = rowFramesRef.current[id];
+      if (current && current.pageY === pageY && current.height === height) return;
+      rowFramesRef.current = {
+        ...rowFramesRef.current,
+        [id]: { pageY, height },
+      };
+      setFrameTick((tick) => tick + 1);
+    });
+  }, []);
   const rows = useMemo(
-    () => flattenOpeningTree(folders, files, roots, expanded),
-    [expanded, files, folders, roots],
+    () => flattenOpeningTree(folders, files, roots, expanded, sortMode),
+    [expanded, files, folders, roots, sortMode],
   );
 
   return (
@@ -83,6 +126,10 @@ export function ManageOpeningTree({
           return (
             <View
               key={file.id}
+              ref={(node) => {
+                rowRefs.current[file.id] = node;
+              }}
+              onLayout={() => measureRow(file.id)}
               style={[
                 styles.pgnRow,
                 {
@@ -96,7 +143,7 @@ export function ManageOpeningTree({
               <View style={styles.pgnTop}>
                 {selecting ? (
                   <Pressable
-                    onPress={() => onToggleSelected(file.id)}
+                    onPress={() => onToggleSelectedFile(file.id)}
                     hitSlop={8}
                     style={styles.checkHit}
                     testID={`select-pgn-${file.id}`}
@@ -129,6 +176,64 @@ export function ManageOpeningTree({
                 />
               </View>
               <View style={styles.pgnActions}>
+                {manual && !selecting ? (
+                  <>
+                    {(() => {
+                      const siblings = files
+                        .filter((f) => f.folderId === file.folderId)
+                        .sort(
+                          (a, b) => (a.sortIndex ?? 0) - (b.sortIndex ?? 0) || a.id.localeCompare(b.id),
+                        );
+                      const siblingIndex = Math.max(
+                        0,
+                        siblings.findIndex((f) => f.id === file.id),
+                      );
+                      return (
+                        <OpeningReorderHandle
+                          enabled
+                          siblingCount={siblings.length}
+                          resolveDropIndex={(absoluteY, translationY) =>
+                            dropIndexFromPointer(
+                              absoluteY,
+                              translationY,
+                              siblingIndex,
+                              siblings.length,
+                              siblings.map((item) => rowFramesRef.current[item.id] ?? null),
+                            )
+                          }
+                          onDragStart={() => {
+                            for (const item of siblings) measureRow(item.id);
+                            onDragActiveChange?.(true);
+                          }}
+                          onDragMove={onDragMove}
+                          onDragEnd={(toIndex) => {
+                            onDragActiveChange?.(false);
+                            onReorderFileToIndex(file, toIndex);
+                          }}
+                          testID={`drag-pgn-${file.id}`}
+                        />
+                      );
+                    })()}
+                    <Pressable
+                      onPress={() => onReorderFile(file, 'up')}
+                      hitSlop={8}
+                      style={styles.iconHit}
+                      testID={`reorder-pgn-up-${file.id}`}
+                      accessibilityLabel={t('openings.reorderUp')}
+                    >
+                      <Ionicons name="chevron-up" size={18} color={colors.mutedForeground} />
+                    </Pressable>
+                    <Pressable
+                      onPress={() => onReorderFile(file, 'down')}
+                      hitSlop={8}
+                      style={styles.iconHit}
+                      testID={`reorder-pgn-down-${file.id}`}
+                      accessibilityLabel={t('openings.reorderDown')}
+                    >
+                      <Ionicons name="chevron-down" size={18} color={colors.mutedForeground} />
+                    </Pressable>
+                  </>
+                ) : null}
                 <Pressable
                   onPress={() =>
                     router.push(`/openings/study?fileId=${encodeURIComponent(file.id)}` as Href)
@@ -193,9 +298,14 @@ export function ManageOpeningTree({
         const unfiled = isUnfiledOpeningFolder(folder);
         const folderOn = folder.enabled !== false;
         const label = unfiled ? t('openings.toClassify') : folder.name;
+        const selectedFolder = selectedFolderIds.has(folder.id);
         return (
           <View
             key={folder.id}
+            ref={(node) => {
+              rowRefs.current[folder.id] = node;
+            }}
+            onLayout={() => measureRow(folder.id)}
             style={[
               styles.folderCard,
               {
@@ -207,25 +317,42 @@ export function ManageOpeningTree({
             testID={`manage-folder-${folder.id}`}
           >
             <View style={[styles.folderHeader, unfiled ? styles.compactFolderHeader : null]}>
-              <Pressable
-                onPress={() => onToggle(folder.id)}
-                accessibilityRole="button"
-                accessibilityState={{ expanded: row.expanded }}
-                accessibilityLabel={
-                  row.expanded
-                    ? t('openings.collapseFolder', { name: label })
-                    : t('openings.expandFolder', { name: label })
-                }
-                hitSlop={6}
-                style={styles.chevronHit}
-                testID={`folder-expand-${folder.id}`}
-              >
-                <Ionicons
-                  name={row.expanded ? 'chevron-down' : 'chevron-forward'}
-                  size={18}
-                  color={colors.mutedForeground}
-                />
-              </Pressable>
+              {selecting && !unfiled ? (
+                <Pressable
+                  onPress={() => onToggleSelectedFolder(folder.id)}
+                  hitSlop={8}
+                  style={styles.checkHit}
+                  testID={`select-folder-${folder.id}`}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: selectedFolder }}
+                >
+                  <Ionicons
+                    name={selectedFolder ? 'checkbox' : 'square-outline'}
+                    size={22}
+                    color={selectedFolder ? colors.primary : colors.mutedForeground}
+                  />
+                </Pressable>
+              ) : (
+                <Pressable
+                  onPress={() => onToggle(folder.id)}
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: row.expanded }}
+                  accessibilityLabel={
+                    row.expanded
+                      ? t('openings.collapseFolder', { name: label })
+                      : t('openings.expandFolder', { name: label })
+                  }
+                  hitSlop={6}
+                  style={styles.chevronHit}
+                  testID={`folder-expand-${folder.id}`}
+                >
+                  <Ionicons
+                    name={row.expanded ? 'chevron-down' : 'chevron-forward'}
+                    size={18}
+                    color={colors.mutedForeground}
+                  />
+                </Pressable>
+              )}
               <Pressable
                 onPress={() => onToggle(folder.id)}
                 accessibilityRole="button"
@@ -254,6 +381,12 @@ export function ManageOpeningTree({
                           files: row.directFileCount,
                         })
                       : ''}
+                    {!unfiled && row.subtreeFileCount > 0 ? (
+                      <>
+                        {' · '}
+                        {t('openings.subtreeLines', { count: row.subtreeLineCount })}
+                      </>
+                    ) : null}
                   </Text>
                 </View>
               </Pressable>
@@ -290,6 +423,67 @@ export function ManageOpeningTree({
                     onValueChange={(value) => onSetFolderEnabled(folder.id, value)}
                     testID={`toggle-folder-${folder.id}`}
                   />
+                  {manual && !selecting ? (
+                    <>
+                      {(() => {
+                        const siblings = siblingFoldersAtParent(
+                          folders,
+                          folder.parentId ?? null,
+                          folder.side,
+                        ).sort(
+                          (a, b) =>
+                            (a.sortIndex ?? 0) - (b.sortIndex ?? 0) || a.id.localeCompare(b.id),
+                        );
+                        const siblingIndex = Math.max(
+                          0,
+                          siblings.findIndex((f) => f.id === folder.id),
+                        );
+                        return (
+                          <OpeningReorderHandle
+                            enabled
+                            siblingCount={siblings.length}
+                            resolveDropIndex={(absoluteY, translationY) =>
+                              dropIndexFromPointer(
+                                absoluteY,
+                                translationY,
+                                siblingIndex,
+                                siblings.length,
+                                siblings.map((item) => rowFramesRef.current[item.id] ?? null),
+                              )
+                            }
+                            onDragStart={() => {
+                              for (const item of siblings) measureRow(item.id);
+                              onDragActiveChange?.(true);
+                            }}
+                            onDragMove={onDragMove}
+                            onDragEnd={(toIndex) => {
+                              onDragActiveChange?.(false);
+                              onReorderFolderToIndex(folder, toIndex);
+                            }}
+                            testID={`drag-folder-${folder.id}`}
+                          />
+                        );
+                      })()}
+                      <Pressable
+                        onPress={() => onReorderFolder(folder, 'up')}
+                        hitSlop={8}
+                        style={styles.iconHit}
+                        testID={`reorder-folder-up-${folder.id}`}
+                        accessibilityLabel={t('openings.reorderUp')}
+                      >
+                        <Ionicons name="chevron-up" size={18} color={colors.mutedForeground} />
+                      </Pressable>
+                      <Pressable
+                        onPress={() => onReorderFolder(folder, 'down')}
+                        hitSlop={8}
+                        style={styles.iconHit}
+                        testID={`reorder-folder-down-${folder.id}`}
+                        accessibilityLabel={t('openings.reorderDown')}
+                      >
+                        <Ionicons name="chevron-down" size={18} color={colors.mutedForeground} />
+                      </Pressable>
+                    </>
+                  ) : null}
                   <Pressable
                     onPress={() => onCreateSubfolder(folder)}
                     hitSlop={8}

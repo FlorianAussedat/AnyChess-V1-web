@@ -44,6 +44,16 @@ export const StorageKeys = {
     shape: 'string[] folder ids',
     documentVersion: 1,
   },
+  /**
+   * Device-local display sort for Gérer / Apprendre.
+   * Does not sync; manual `sortIndex` on repertoire items does.
+   */
+  openingsLibrarySortMode: {
+    key: 'anychess.openings.librarySortMode.v1',
+    feature: 'openings/repertoire',
+    shape: 'OpeningLibrarySortMode string',
+    documentVersion: 1,
+  },
   /** Legacy repertoire blob — read once, migrated to v2, then deleted. */
   repertoiresLegacyV1: {
     key: 'anychess.repertoire.v1',

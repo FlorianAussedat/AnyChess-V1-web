@@ -1,12 +1,15 @@
 import { parseReaderPgn } from '@/lib/gameReader/parseReaderPgn';
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Dimensions,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, type Href } from 'expo-router';
@@ -23,7 +26,10 @@ import {
   listChildFolders,
   needsOppositeSideMoveConfirm,
   pgnFileDisplayName,
+  pruneFileSelectionCoveredByFolders,
+  pruneNestedFolderSelection,
   selectedPgnImports,
+  selectionTotalCount,
   type RepertoireFolder,
   type RepertoireSide,
   type StoredPgnFile,
@@ -42,6 +48,7 @@ import { DesignTokens } from '@/constants/designTokens';
 import { NameModal } from '@/components/openings/NameModal';
 import { FolderPickModal } from '@/components/openings/FolderPickModal';
 import { ManageOpeningTree } from '@/components/openings/ManageOpeningTree';
+import { OpeningSortMenu } from '@/components/openings/OpeningSortMenu';
 import { GuestLibraryLock } from '@/components/openings/GuestLibraryLock';
 import { RepertoireSidePicker, sideLabel } from '@/components/RepertoireSidePicker';
 import {
@@ -67,6 +74,8 @@ export default function OpeningsManageScreen() {
     ready,
     folders,
     error,
+    sortMode,
+    setSortMode,
     createFolder,
     renameFolder,
     deleteFolder,
@@ -78,11 +87,19 @@ export default function OpeningsManageScreen() {
     movePgn,
     movePgns,
     moveFolder,
+    moveSelection,
+    reorderFolder,
+    reorderPgn,
+    reorderFolderToIndex,
+    reorderPgnToIndex,
     setFolderSide,
     setFolderEnabled,
     setFileEnabled,
   } = useRepertoireLibrary();
   const { expanded, toggle: toggleExpanded, expand: expandFolders } = useOpeningTreeExpanded();
+  const scrollRef = useRef<ScrollView>(null);
+  const scrollOffsetRef = useRef(0);
+  const [dragging, setDragging] = useState(false);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createSide, setCreateSide] = useState<RepertoireSide | null>(null);
@@ -92,8 +109,10 @@ export default function OpeningsManageScreen() {
   const [moveFile, setMoveFile] = useState<StoredPgnFile | null>(null);
   const [moveFileIds, setMoveFileIds] = useState<string[] | null>(null);
   const [moveFolderTarget, setMoveFolderTarget] = useState<RepertoireFolder | null>(null);
+  const [moveFolderIds, setMoveFolderIds] = useState<string[] | null>(null);
   const [selecting, setSelecting] = useState(false);
   const [selectedFileIds, setSelectedFileIds] = useState<Set<string>>(new Set());
+  const [selectedFolderIds, setSelectedFolderIds] = useState<Set<string>>(new Set());
   const [nameDraft, setNameDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -451,23 +470,114 @@ export default function OpeningsManageScreen() {
     [applyMove, applyMoveMany, confirmSideChange, folders, getAllFiles, moveFile, moveFileIds],
   );
 
-  const applyFolderMove = useCallback(
-    async (parentId: string | null, side?: RepertoireSide) => {
-      if (!moveFolderTarget) return;
+  const applyAtomicMove = useCallback(
+    async (
+      folderIds: string[],
+      fileIds: string[],
+      target:
+        | { kind: 'folder'; folderId: string }
+        | { kind: 'root'; side: RepertoireSide },
+    ) => {
       setBusy(true);
       try {
-        await moveFolder(moveFolderTarget.id, parentId, side);
+        await moveSelection(folderIds, fileIds, target);
         setMoveFolderTarget(null);
+        setMoveFolderIds(null);
+        setMoveFile(null);
+        setMoveFileIds(null);
+        setSelecting(false);
+        setSelectedFolderIds(new Set());
+        setSelectedFileIds(new Set());
         setFolderPickOpen(false);
-        if (parentId) expandFolders([parentId]);
+        if (target.kind === 'folder') expandFolders([target.folderId]);
       } catch (err) {
         setStatusMsg(err instanceof Error ? err.message : String(err));
       } finally {
         setBusy(false);
       }
     },
-    [expandFolders, moveFolder, moveFolderTarget],
+    [expandFolders, moveSelection],
   );
+
+  const applyFolderMove = useCallback(
+    async (parentId: string | null, side?: RepertoireSide) => {
+      const ids = moveFolderIds ?? (moveFolderTarget ? [moveFolderTarget.id] : []);
+      const files = moveFileIds ?? [];
+      if (ids.length === 0 && files.length === 0) return;
+      if (parentId == null) {
+        if (!side) return;
+        await applyAtomicMove(ids, files, { kind: 'root', side });
+        return;
+      }
+      await applyAtomicMove(ids, files, { kind: 'folder', folderId: parentId });
+    },
+    [applyAtomicMove, moveFileIds, moveFolderIds, moveFolderTarget],
+  );
+
+  const onDragMove = useCallback((absoluteY: number) => {
+    const { height } = Dimensions.get('window');
+    const edge = 72;
+    if (absoluteY < edge) {
+      scrollOffsetRef.current = Math.max(0, scrollOffsetRef.current - 18);
+      scrollRef.current?.scrollTo({ y: scrollOffsetRef.current, animated: false });
+    } else if (absoluteY > height - edge) {
+      scrollOffsetRef.current += 18;
+      scrollRef.current?.scrollTo({ y: scrollOffsetRef.current, animated: false });
+    }
+  }, []);
+
+  const clearSelection = useCallback(() => {
+    setSelecting(false);
+    setSelectedFileIds(new Set());
+    setSelectedFolderIds(new Set());
+  }, []);
+
+  const selectAllVisible = useCallback(() => {
+    const nextFiles = new Set<string>();
+    const nextFolders = new Set<string>();
+    for (const folder of folders) {
+      if (!isUnfiledOpeningFolder(folder)) nextFolders.add(folder.id);
+    }
+    for (const file of getAllFiles()) nextFiles.add(file.id);
+    setSelectedFolderIds(nextFolders);
+    setSelectedFileIds(nextFiles);
+  }, [folders, getAllFiles]);
+
+  const openBulkMove = useCallback(() => {
+    const folderIds = pruneNestedFolderSelection(folders, [...selectedFolderIds]);
+    const fileIds = pruneFileSelectionCoveredByFolders(
+      folders,
+      getAllFiles(),
+      folderIds,
+      [...selectedFileIds],
+    );
+    setMoveFile(null);
+    setCreatePgn(false);
+    setPendingImport(null);
+    if (folderIds.length > 0 && fileIds.length === 0) {
+      setMoveFileIds(null);
+      setMoveFolderTarget(null);
+      setMoveFolderIds(folderIds);
+      setFolderPickOpen(true);
+      return;
+    }
+    if (fileIds.length > 0 && folderIds.length === 0) {
+      setMoveFolderTarget(null);
+      setMoveFolderIds(null);
+      setMoveFileIds(fileIds);
+      setFolderPickOpen(true);
+      return;
+    }
+    // Mixed: move folders first destination, then remaining files to same target via two-step UX —
+    // require a single destination; apply folders then files.
+    setMoveFolderIds(folderIds);
+    setMoveFileIds(fileIds);
+    setMoveFolderTarget(null);
+    setMoveFile(null);
+    setFolderPickOpen(true);
+  }, [folders, getAllFiles, selectedFileIds, selectedFolderIds]);
+
+  const selectedCount = selectionTotalCount(selectedFolderIds.size, selectedFileIds.size);
 
   const askDeleteFolder = useCallback(
     (folder: RepertoireFolder) => {
@@ -511,13 +621,23 @@ export default function OpeningsManageScreen() {
     files: getAllFiles(),
     expanded,
     onToggle: toggleExpanded,
+    sortMode,
     selecting,
     selectedFileIds,
-    onToggleSelected: (fileId: string) => {
+    selectedFolderIds,
+    onToggleSelectedFile: (fileId: string) => {
       setSelectedFileIds((prev) => {
         const next = new Set(prev);
         if (next.has(fileId)) next.delete(fileId);
         else next.add(fileId);
+        return next;
+      });
+    },
+    onToggleSelectedFolder: (folderId: string) => {
+      setSelectedFolderIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(folderId)) next.delete(folderId);
+        else next.add(folderId);
         return next;
       });
     },
@@ -530,12 +650,27 @@ export default function OpeningsManageScreen() {
     onMoveFolder: (folder: RepertoireFolder) => {
       setMoveFile(null);
       setMoveFileIds(null);
+      setMoveFolderIds(null);
       setCreatePgn(false);
       setPendingImport(null);
       setMoveFolderTarget(folder);
       setFolderPickOpen(true);
     },
     onDeleteFolder: askDeleteFolder,
+    onReorderFolder: (folder: RepertoireFolder, direction: 'up' | 'down') => {
+      void reorderFolder(folder.id, direction);
+    },
+    onReorderFile: (file: StoredPgnFile, direction: 'up' | 'down') => {
+      void reorderPgn(file.id, direction);
+    },
+    onReorderFolderToIndex: (folder: RepertoireFolder, toIndex: number) => {
+      void reorderFolderToIndex(folder.id, toIndex);
+    },
+    onReorderFileToIndex: (file: StoredPgnFile, toIndex: number) => {
+      void reorderPgnToIndex(file.id, toIndex);
+    },
+    onDragActiveChange: setDragging,
+    onDragMove,
     onSetSide: (folderId: string, side: RepertoireSide) => {
       void setFolderSide(folderId, side);
     },
@@ -552,6 +687,7 @@ export default function OpeningsManageScreen() {
     },
     onMoveFile: (file: StoredPgnFile) => {
       setMoveFolderTarget(null);
+      setMoveFolderIds(null);
       setMoveFileIds(null);
       setMoveFile(file);
       setCreatePgn(false);
@@ -680,13 +816,20 @@ export default function OpeningsManageScreen() {
         </View>
       ) : (
         <View style={styles.treePane}>
+        <View style={styles.toolbarRow}>
+          <OpeningSortMenu value={sortMode} onChange={(mode) => void setSortMode(mode)} />
+        </View>
         <View style={styles.selectRow}>
           <Pressable
             testID="select-studies-btn"
             accessibilityRole="button"
             onPress={() => {
-              setSelecting((value) => !value);
-              setSelectedFileIds(new Set());
+              if (selecting) clearSelection();
+              else {
+                setSelecting(true);
+                setSelectedFileIds(new Set());
+                setSelectedFolderIds(new Set());
+              }
             }}
             style={({ pressed }) => [
               styles.selectBtn,
@@ -697,29 +840,52 @@ export default function OpeningsManageScreen() {
               {selecting ? t('openings.cancelSelection') : t('openings.selectStudies')}
             </Text>
           </Pressable>
-          {selecting && selectedFileIds.size > 0 ? (
+          {selecting ? (
+            <Pressable
+              testID="select-all-btn"
+              accessibilityRole="button"
+              onPress={selectAllVisible}
+              style={({ pressed }) => [
+                styles.selectBtn,
+                { borderColor: colors.border, opacity: pressed ? 0.8 : 1 },
+              ]}
+            >
+              <Text style={[styles.compactActionLabel, { color: colors.foreground }]}>
+                {t('openings.selectAll')}
+              </Text>
+            </Pressable>
+          ) : null}
+          {selecting && selectedCount > 0 ? (
             <Pressable
               testID="move-selection-btn"
               accessibilityRole="button"
-              onPress={() => {
-                setMoveFile(null);
-                setMoveFolderTarget(null);
-                setCreatePgn(false);
-                setMoveFileIds([...selectedFileIds]);
-                setFolderPickOpen(true);
-              }}
+              onPress={openBulkMove}
               style={({ pressed }) => [
                 styles.selectBtn,
                 { backgroundColor: colors.primary, borderColor: colors.primary, opacity: pressed ? 0.85 : 1 },
               ]}
             >
               <Text style={[styles.compactActionLabel, { color: colors.primaryForeground }]}>
-                {t('openings.moveSelection', { count: selectedFileIds.size })}
+                {t('openings.moveSelection', { count: selectedCount })}
               </Text>
             </Pressable>
           ) : null}
         </View>
-        <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
+        {selecting && selectedCount > 0 ? (
+          <Text style={[styles.hint, { color: colors.mutedForeground }]} testID="selection-count">
+            {t('openings.selectedCount', { count: selectedCount })}
+          </Text>
+        ) : null}
+        <ScrollView
+          ref={scrollRef}
+          contentContainerStyle={styles.list}
+          showsVerticalScrollIndicator={false}
+          scrollEnabled={!dragging}
+          onScroll={(event: NativeSyntheticEvent<NativeScrollEvent>) => {
+            scrollOffsetRef.current = event.nativeEvent.contentOffset.y;
+          }}
+          scrollEventThrottle={16}
+        >
           {whiteFolders.length > 0 && (
             <View style={styles.section}>
               <Text style={[styles.sectionTitle, { color: colors.mutedForeground }]}>
@@ -858,21 +1024,37 @@ export default function OpeningsManageScreen() {
         visible={folderPickOpen}
         folders={folders}
         busy={busy}
-        title={moveFolderTarget || moveFile || moveFileIds ? t('openings.moveToTitle') : undefined}
-        excludeFolderId={moveFileIds ? null : moveFile?.folderId}
+        title={
+          moveFolderTarget || moveFolderIds || moveFile || moveFileIds
+            ? t('openings.moveToTitle')
+            : undefined
+        }
+        excludeFolderId={moveFileIds || moveFolderIds ? null : moveFile?.folderId}
         movingFolderId={moveFolderTarget?.id ?? null}
-        showRootTargets={moveFolderTarget != null}
+        movingFolderIds={
+          moveFolderIds ?? (moveFolderTarget ? [moveFolderTarget.id] : null)
+        }
+        showRootTargets={moveFolderTarget != null || (moveFolderIds?.length ?? 0) > 0}
         onSelectRoot={(side) => {
-          if (!moveFolderTarget) return;
-          const synthetic = { ...moveFolderTarget, side };
-          confirmSideChange(moveFolderTarget, synthetic, () => {
+          if (!moveFolderTarget && !(moveFolderIds?.length)) return;
+          const sample =
+            moveFolderTarget ??
+            folders.find((folder) => folder.id === moveFolderIds?.[0]) ??
+            null;
+          if (!sample) return;
+          const synthetic = { ...sample, side };
+          confirmSideChange(sample, synthetic, () => {
             void applyFolderMove(null, side);
           });
         }}
         onSelect={(folderId) => {
-          if (moveFolderTarget) {
+          if (moveFolderTarget || (moveFolderIds?.length ?? 0) > 0) {
             const target = folders.find((folder) => folder.id === folderId) ?? null;
-            confirmSideChange(moveFolderTarget, target, () => {
+            const sample =
+              moveFolderTarget ??
+              folders.find((folder) => folder.id === moveFolderIds?.[0]) ??
+              null;
+            confirmSideChange(sample, target, () => {
               void applyFolderMove(folderId);
             });
             return;
@@ -891,10 +1073,11 @@ export default function OpeningsManageScreen() {
           openCreate(null);
         }}
         onCancel={() => {
-          if (moveFile || moveFileIds || moveFolderTarget) {
+          if (moveFile || moveFileIds || moveFolderTarget || moveFolderIds) {
             setMoveFile(null);
             setMoveFileIds(null);
             setMoveFolderTarget(null);
+            setMoveFolderIds(null);
             setFolderPickOpen(false);
             return;
           }
@@ -955,6 +1138,7 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter_600SemiBold',
   },
   treePane: { flex: 1, gap: 8 },
+  toolbarRow: { flexDirection: 'row', alignItems: 'center' },
   list: { gap: 16, paddingBottom: 140 },
   section: { gap: 10 },
   sectionTitle: {
