@@ -1,6 +1,7 @@
 /**
- * Pure UI-state helper for Continue la ligne notation cards.
+ * Pure UI-state helper for Récite la ligne notation cards.
  * Avoids duplicating the initial reference line before the first correct move.
+ * (Preamble is empty when the exercise starts at ply 0.)
  */
 import { tMsg } from '../i18n/tMsg.ts';
 

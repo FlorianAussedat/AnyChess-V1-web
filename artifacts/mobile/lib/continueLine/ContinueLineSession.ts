@@ -1,9 +1,12 @@
 /**
- * Session engine for Continue la ligne.
+ * Session engine for « Récite la ligne » / Recite the line.
  *
- * One fixed PGN branch is followed strictly.
+ * One fixed PGN branch is followed strictly from the first half-move.
  * The user only recites THEIR side; opponent half-moves are auto-played
  * from the selected branch (no Stockfish, no free forks).
+ *
+ * Wrong legal moves do not advance the board; the user may retry or reveal.
+ * Recognition / parse failures are never counted as memory errors.
  */
 import { Chess } from 'chess.js';
 import type { Move } from 'chess.js';
@@ -11,7 +14,6 @@ import { DEFAULT_FEN } from '../repertoire/repertoireTree.ts';
 import type { ParsedRepertoire } from '../repertoire/types.ts';
 import {
   fenAfterSans,
-  pickStartPly,
   sampleRandomPath,
 } from './RepertoireBranchSelector.ts';
 import type {
@@ -21,6 +23,14 @@ import type {
   ContinueLineResult,
   ContinueLineSessionSnapshot,
 } from './types.ts';
+import {
+  RECITE_LINE_MODE_ID,
+  firstTryRatePercent,
+  type ReciteAttemptEvent,
+  type ReciteAttemptOutcome,
+  type ReciteSessionSummary,
+  type ReciteTrainingSide,
+} from './reciteTelemetry.ts';
 import { tMsg } from '../i18n/tMsg.ts';
 
 export type ContinueLineAttemptResult = {
@@ -29,6 +39,12 @@ export type ContinueLineAttemptResult = {
   /** Opponent SANs auto-played after a correct user move (or at session start). */
   autoPlayedSans?: string[];
 };
+
+function countUserMoves(sans: readonly string[], side: ReciteTrainingSide): number {
+  return sans.filter((_, index) =>
+    side === 'white' ? index % 2 === 0 : index % 2 === 1,
+  ).length;
+}
 
 export class ContinueLineSession {
   private rep: ParsedRepertoire | null = null;
@@ -47,9 +63,27 @@ export class ContinueLineSession {
   private lineCompleted = false;
   private errorMessage: string | null = null;
   private folderId: string | undefined;
-  private trainingSide: 'white' | 'black' | undefined;
+  private trainingSide: ReciteTrainingSide | undefined;
   /** Remaining SANs on the fixed branch (strict order). */
   private branchTail: string[] = [];
+  private awaitingRetry = false;
+  private expectedUserMoves = 0;
+  private firstTryCorrect = 0;
+  private totalErrors = 0;
+  private revealedCount = 0;
+  private lastOpponentSan: string | null = null;
+  private startedAtMs: number | null = null;
+  private events: ReciteAttemptEvent[] = [];
+  private plyHadError = false;
+  private plyHadReveal = false;
+  private attemptsOnPly = 0;
+  private plyStartedAtMs: number | null = null;
+  private nowFn: () => number = () => Date.now();
+
+  /** Test hook for deterministic clocks. */
+  setNow(now: () => number): void {
+    this.nowFn = now;
+  }
 
   loadError(message: string): void {
     this.phase = 'error';
@@ -62,6 +96,44 @@ export class ContinueLineSession {
 
   private isUserToMove(): boolean {
     return this.board.turn() === this.userColor();
+  }
+
+  private currentPlyIndex(): number {
+    return this.startPly + this.board.history().length;
+  }
+
+  private resetPlyTracking(): void {
+    this.plyHadError = false;
+    this.plyHadReveal = false;
+    this.attemptsOnPly = 0;
+    this.plyStartedAtMs = this.phase === 'reciting' ? this.nowFn() : null;
+  }
+
+  private pushEvent(
+    outcome: ReciteAttemptOutcome,
+    extra: Partial<ReciteAttemptEvent> = {},
+  ): void {
+    const lineId = this.path?.id ?? '';
+    const side = this.trainingSide ?? 'white';
+    const expected = this.branchTail[0] ?? null;
+    const now = this.nowFn();
+    const responseTimeMs =
+      this.plyStartedAtMs != null ? Math.max(0, now - this.plyStartedAtMs) : null;
+    this.events.push({
+      lineId,
+      exerciseMode: RECITE_LINE_MODE_ID,
+      trainingSide: side,
+      plyIndex: this.currentPlyIndex(),
+      expectedSan: expected,
+      attemptsOnPly: this.attemptsOnPly,
+      hadErrorOnPly: this.plyHadError,
+      revealedOnPly: this.plyHadReveal,
+      firstTrySuccess: outcome === 'correct-first-try',
+      responseTimeMs,
+      outcome,
+      atMs: now,
+      ...extra,
+    });
   }
 
   /**
@@ -80,11 +152,36 @@ export class ContinueLineSession {
       if (!move) break;
       this.branchTail = this.branchTail.slice(1);
       played.push(move.san);
+      this.lastOpponentSan = move.san;
     }
-    if (this.branchTail.length === 0) {
+    if (this.branchTail.length === 0 && this.phase === 'reciting') {
       this.phase = 'completed';
       this.lineCompleted = true;
+      this.pushEvent('completed', {
+        expectedSan: null,
+        attemptsOnPly: 0,
+        hadErrorOnPly: false,
+        revealedOnPly: false,
+        firstTrySuccess: false,
+        responseTimeMs: this.startedAtMs != null
+          ? Math.max(0, this.nowFn() - this.startedAtMs)
+          : null,
+      });
+    } else if (this.isUserToMove()) {
+      this.resetPlyTracking();
     }
+    return played;
+  }
+
+  private applyExpectedUserSan(expected: string): Move | null {
+    const probe = new Chess(this.board.fen());
+    const legal = probe.move(expected);
+    if (!legal) return null;
+    const played = this.board.move({
+      from: legal.from,
+      to: legal.to,
+      promotion: legal.promotion || 'q',
+    });
     return played;
   }
 
@@ -96,9 +193,13 @@ export class ContinueLineSession {
       rng?: () => number;
       sourceLabel?: string | null;
       path?: ContinueLinePath | null;
+      /**
+       * Ignored for Récite la ligne — always starts at ply 0.
+       * Kept for call-site compatibility with older helpers.
+       */
       startPly?: number;
       folderId?: string;
-      trainingSide?: 'white' | 'black';
+      trainingSide?: ReciteTrainingSide;
     } = {},
   ): ContinueLineSessionSnapshot {
     this.rep = rep;
@@ -112,6 +213,14 @@ export class ContinueLineSession {
     this.lineCompleted = false;
     this.correctCount = 0;
     this.errorMessage = null;
+    this.awaitingRetry = false;
+    this.firstTryCorrect = 0;
+    this.totalErrors = 0;
+    this.revealedCount = 0;
+    this.lastOpponentSan = null;
+    this.startedAtMs = null;
+    this.events = [];
+    this.resetPlyTracking();
 
     const path =
       options.path ??
@@ -124,18 +233,21 @@ export class ContinueLineSession {
       this.phase = 'error';
       this.errorMessage = tMsg('openings.noPlayableLine');
       this.path = null;
+      this.expectedUserMoves = 0;
       return this.snapshot();
     }
 
     this.path = path;
-    const startPly =
-      options.startPly ??
-      pickStartPly(path.sans.length, { rng: options.rng, minTail: 3 });
-    this.startPly = startPly;
-    this.preambleSans = path.sans.slice(0, startPly);
-    this.branchTail = path.sans.slice(startPly);
-    this.startFen = fenAfterSans(path.fensBefore[0] ?? DEFAULT_FEN, this.preambleSans);
+    // Récite la ligne: always from the first recorded half-move.
+    this.startPly = 0;
+    this.preambleSans = [];
+    this.branchTail = path.sans.slice();
+    this.startFen = fenAfterSans(path.fensBefore[0] ?? DEFAULT_FEN, []);
     this.board = new Chess(this.startFen);
+    this.expectedUserMoves = countUserMoves(
+      path.sans,
+      this.trainingSide ?? 'white',
+    );
     this.phase = 'ready';
     return this.snapshot();
   }
@@ -145,6 +257,7 @@ export class ContinueLineSession {
       return { kind: 'correct', snapshot: this.snapshot(), autoPlayedSans: [] };
     }
     this.phase = 'reciting';
+    this.startedAtMs = this.nowFn();
     if (this.branchTail.length === 0) {
       this.phase = 'completed';
       this.lineCompleted = true;
@@ -165,10 +278,17 @@ export class ContinueLineSession {
 
     const expected = this.branchTail[0] ?? null;
     if (!expected || move.san !== expected) {
-      this.phase = 'failed';
+      this.awaitingRetry = true;
       this.incorrectSan = move.san;
       this.validAlternatives = expected ? [expected] : [];
-      this.proposedContinuation = [...this.branchTail];
+      this.proposedContinuation = [];
+      this.totalErrors += 1;
+      this.plyHadError = true;
+      this.attemptsOnPly += 1;
+      this.pushEvent('wrong-legal', {
+        expectedSan: expected,
+      });
+      // Board and branchTail unchanged — memory error, not position corruption.
       return { kind: 'wrong', snapshot: this.snapshot() };
     }
 
@@ -178,21 +298,52 @@ export class ContinueLineSession {
       promotion: move.promotion || 'q',
     });
     if (!played || played.san !== expected) {
-      // Undo partial if SAN mismatched after apply
       if (played) this.board.undo();
-      this.phase = 'failed';
+      this.awaitingRetry = true;
       this.incorrectSan = move.san;
       this.validAlternatives = [expected];
-      this.proposedContinuation = [...this.branchTail];
+      this.proposedContinuation = [];
+      this.totalErrors += 1;
+      this.plyHadError = true;
+      this.attemptsOnPly += 1;
+      this.pushEvent('wrong-legal', { expectedSan: expected });
       return { kind: 'wrong', snapshot: this.snapshot() };
     }
 
     this.branchTail = this.branchTail.slice(1);
     this.correctCount += 1;
+    this.awaitingRetry = false;
+    this.incorrectSan = null;
+    this.validAlternatives = [];
+    this.proposedContinuation = [];
+    this.attemptsOnPly += 1;
+
+    const firstTry = !this.plyHadError && !this.plyHadReveal;
+    if (firstTry) this.firstTryCorrect += 1;
+    const outcome: ReciteAttemptOutcome = firstTry
+      ? 'correct-first-try'
+      : this.plyHadReveal
+        ? 'correct-after-reveal'
+        : 'correct-after-error';
+    this.pushEvent(outcome, {
+      expectedSan: expected,
+      firstTrySuccess: firstTry,
+    });
 
     if (this.branchTail.length === 0) {
       this.phase = 'completed';
       this.lineCompleted = true;
+      this.pushEvent('completed', {
+        expectedSan: null,
+        attemptsOnPly: 0,
+        hadErrorOnPly: false,
+        revealedOnPly: false,
+        firstTrySuccess: false,
+        responseTimeMs:
+          this.startedAtMs != null
+            ? Math.max(0, this.nowFn() - this.startedAtMs)
+            : null,
+      });
       return { kind: 'correct', snapshot: this.snapshot(), autoPlayedSans: [] };
     }
 
@@ -200,27 +351,157 @@ export class ContinueLineSession {
     return { kind: 'correct', snapshot: this.snapshot(), autoPlayedSans };
   }
 
+  /**
+   * Reveal the expected user move after an error (or voluntarily).
+   * Applies it to the board, records the help, then continues normally.
+   */
+  revealExpectedMove(): ContinueLineAttemptResult {
+    if (this.phase !== 'reciting' || !this.isUserToMove()) {
+      return { kind: 'wrong', snapshot: this.snapshot() };
+    }
+    const expected = this.branchTail[0] ?? null;
+    if (!expected) {
+      this.phase = 'completed';
+      this.lineCompleted = true;
+      return { kind: 'revealed', snapshot: this.snapshot(), autoPlayedSans: [] };
+    }
+
+    const played = this.applyExpectedUserSan(expected);
+    if (!played) {
+      return { kind: 'wrong', snapshot: this.snapshot() };
+    }
+
+    this.branchTail = this.branchTail.slice(1);
+    this.correctCount += 1;
+    this.revealedCount += 1;
+    this.plyHadReveal = true;
+    this.attemptsOnPly += 1;
+    this.awaitingRetry = false;
+    this.incorrectSan = null;
+    this.validAlternatives = [];
+    this.proposedContinuation = [];
+    this.pushEvent('revealed', {
+      expectedSan: expected,
+      revealedOnPly: true,
+      firstTrySuccess: false,
+    });
+
+    if (this.branchTail.length === 0) {
+      this.phase = 'completed';
+      this.lineCompleted = true;
+      this.pushEvent('completed', {
+        expectedSan: null,
+        attemptsOnPly: 0,
+        hadErrorOnPly: false,
+        revealedOnPly: false,
+        firstTrySuccess: false,
+        responseTimeMs:
+          this.startedAtMs != null
+            ? Math.max(0, this.nowFn() - this.startedAtMs)
+            : null,
+      });
+      return { kind: 'revealed', snapshot: this.snapshot(), autoPlayedSans: [] };
+    }
+
+    const autoPlayedSans = this.autoPlayOpponentFromBranch();
+    return { kind: 'revealed', snapshot: this.snapshot(), autoPlayedSans };
+  }
+
   recordRecognitionFailure(): ContinueLineSessionSnapshot {
+    if (this.phase === 'reciting' && this.isUserToMove()) {
+      this.pushEvent('invalid-input', {
+        firstTrySuccess: false,
+        responseTimeMs:
+          this.plyStartedAtMs != null
+            ? Math.max(0, this.nowFn() - this.plyStartedAtMs)
+            : null,
+      });
+    }
     return this.snapshot();
+  }
+
+  markAbandoned(): ReciteSessionSummary {
+    this.pushEvent('abandoned', {
+      expectedSan: this.branchTail[0] ?? null,
+      firstTrySuccess: false,
+      responseTimeMs:
+        this.startedAtMs != null
+          ? Math.max(0, this.nowFn() - this.startedAtMs)
+          : null,
+    });
+    return this.getSummary({ abandoned: true });
   }
 
   getResult(): ContinueLineResult | null {
     if (this.phase !== 'completed' && this.phase !== 'failed') return null;
+    const summary = this.getSummary({ abandoned: false });
     return {
       repertoireName: this.repertoireName,
       sourceLabel: this.sourceLabel,
+      trainingSide: this.trainingSide,
+      lineId: this.path?.id ?? null,
+      exerciseMode: RECITE_LINE_MODE_ID,
       correctHalfMoves: this.correctCount,
       incorrectSan: this.incorrectSan,
       validAlternatives: this.validAlternatives,
       proposedContinuation: this.proposedContinuation,
       lineCompleted: this.lineCompleted,
       preambleSans: this.preambleSans,
+      expectedUserMoves: this.expectedUserMoves,
+      firstTryCorrect: this.firstTryCorrect,
+      totalErrors: this.totalErrors,
+      revealedCount: this.revealedCount,
+      firstTryRatePercent: summary.firstTryRatePercent,
+      elapsedMs: summary.elapsedMs,
+      events: summary.events,
+    };
+  }
+
+  getSummary(options: { abandoned?: boolean } = {}): ReciteSessionSummary {
+    const elapsedMs =
+      this.startedAtMs != null
+        ? Math.max(0, this.nowFn() - this.startedAtMs)
+        : 0;
+    return {
+      lineId: this.path?.id ?? null,
+      exerciseMode: RECITE_LINE_MODE_ID,
+      trainingSide: this.trainingSide,
+      repertoireName: this.repertoireName,
+      sourceLabel: this.sourceLabel,
+      expectedUserMoves: this.expectedUserMoves,
+      firstTryCorrect: this.firstTryCorrect,
+      totalErrors: this.totalErrors,
+      revealedCount: this.revealedCount,
+      firstTryRatePercent: firstTryRatePercent(
+        this.firstTryCorrect,
+        this.expectedUserMoves,
+      ),
+      elapsedMs,
+      lineCompleted: this.lineCompleted,
+      abandoned: options.abandoned === true,
+      events: [...this.events],
     };
   }
 
   snapshot(): ContinueLineSessionSnapshot {
     const fen = this.board.fen();
-    const expected = this.phase === 'reciting' ? (this.branchTail[0] ?? null) : null;
+    const expected =
+      this.phase === 'reciting' && this.isUserToMove()
+        ? (this.branchTail[0] ?? null)
+        : null;
+    const progressHalfMoves = this.board.history().length;
+    const totalHalfMoves = this.path?.sans.length ?? 0;
+    const plyIndex = this.currentPlyIndex();
+    const expectedFullMoveNumber = Math.floor(plyIndex / 2) + 1;
+    const nextUserMoveIndex = Math.min(
+      this.expectedUserMoves,
+      this.correctCount + (this.phase === 'reciting' && this.isUserToMove() ? 1 : 0),
+    );
+    const elapsedMs =
+      this.startedAtMs != null
+        ? Math.max(0, this.nowFn() - this.startedAtMs)
+        : 0;
+
     return {
       phase: this.phase,
       repertoireName: this.repertoireName,
@@ -239,6 +520,20 @@ export class ContinueLineSession {
       errorMessage: this.errorMessage,
       folderId: this.folderId,
       trainingSide: this.trainingSide,
+      exerciseMode: RECITE_LINE_MODE_ID,
+      lineId: this.path?.id ?? null,
+      awaitingRetry: this.awaitingRetry,
+      expectedUserMoves: this.expectedUserMoves,
+      firstTryCorrect: this.firstTryCorrect,
+      totalErrors: this.totalErrors,
+      revealedCount: this.revealedCount,
+      lastOpponentSan: this.lastOpponentSan,
+      expectedFullMoveNumber,
+      nextUserMoveIndex,
+      progressHalfMoves,
+      totalHalfMoves,
+      startedAtMs: this.startedAtMs,
+      elapsedMs,
     };
   }
 
@@ -254,4 +549,3 @@ export class ContinueLineSession {
     return this.startPly;
   }
 }
-

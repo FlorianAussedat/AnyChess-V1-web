@@ -115,6 +115,11 @@ export const StorageKeys = {
       '{ bestByDifficulty: Record<AnyChessDifficultyId, number 0..10> }',
     documentVersion: 1,
   },
+  /**
+   * Anti-repeat path ids for « Récite la ligne » (formerly Continue la ligne).
+   * Key name kept for backward compatibility — this is NOT a score ledger and
+   * must never be re-labelled as recite-line mastery statistics.
+   */
   continueLineRecent: {
     key: 'anychess.continueLine.recent.v1',
     feature: 'openings/continue-line',

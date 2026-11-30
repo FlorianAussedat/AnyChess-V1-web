@@ -5,7 +5,7 @@ Branche publiée : `cursor/openings-variants-files-0b65` (contenu de `codex/open
 
 Le parseur conserve les vrais chemins PGN racine-feuille, variantes imbriquées comprises, avant fusion des transpositions. Les chemins identiques sont dédupliqués. La révision tire uniformément parmi ces chemins, tous dossiers sélectionnés confondus. L'historique privilégie les lignes non vues puis les plus anciennes, jusqu'à 10 000 entrées par sélection.
 
-En jeu contre le répertoire, le fournisseur choisit une ligne complète compatible avec les coups déjà joués et la suit. Un autre choix théorique du joueur peut changer les continuations compatibles. La rotation de ce mode dure pendant la présence sur l'écran; celle de Continue la ligne est persistante.
+En jeu contre le répertoire, le fournisseur choisit une ligne complète compatible avec les coups déjà joués et la suit. Un autre choix théorique du joueur peut changer les continuations compatibles. La rotation de ce mode dure pendant la présence sur l'écran; celle de Récite la ligne (ex-Continue la ligne) est persistante.
 
 L'indice affiche toutes les réponses attendues dans la notation choisie (« Cc3 ou e4 »). Il ne déplace ni n'annule de pièce, ne déclenche pas l'adversaire et reste dans le panneau de décision. Le bouton de retour permet ensuite de réessayer.
 
