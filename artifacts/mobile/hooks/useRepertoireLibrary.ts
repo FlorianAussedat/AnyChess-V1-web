@@ -10,6 +10,7 @@ import {
   repertoireService,
   saveOpeningLibrarySortMode,
   type OpeningLibrarySortMode,
+  type OpeningSelectionMoveTarget,
   type RepertoireFolder,
   type RepertoireSide,
   type StoredPgnFile,
@@ -169,6 +170,19 @@ export function useRepertoireLibrary() {
     [bump],
   );
 
+  const moveSelection = useCallback(
+    async (
+      folderIds: readonly string[],
+      fileIds: readonly string[],
+      target: OpeningSelectionMoveTarget,
+    ) => {
+      const snap = await repertoireService.moveSelection(folderIds, fileIds, target);
+      bump();
+      return snap;
+    },
+    [bump],
+  );
+
   const reorderFolder = useCallback(
     async (folderId: string, direction: 'up' | 'down') => {
       const folder = await repertoireService.reorderFolder(folderId, direction);
@@ -181,6 +195,24 @@ export function useRepertoireLibrary() {
   const reorderPgn = useCallback(
     async (fileId: string, direction: 'up' | 'down') => {
       const file = await repertoireService.reorderPgn(fileId, direction);
+      bump();
+      return file;
+    },
+    [bump],
+  );
+
+  const reorderFolderToIndex = useCallback(
+    async (folderId: string, toIndex: number) => {
+      const folder = await repertoireService.reorderFolderToIndex(folderId, toIndex);
+      bump();
+      return folder;
+    },
+    [bump],
+  );
+
+  const reorderPgnToIndex = useCallback(
+    async (fileId: string, toIndex: number) => {
+      const file = await repertoireService.reorderPgnToIndex(fileId, toIndex);
       bump();
       return file;
     },
@@ -285,8 +317,11 @@ export function useRepertoireLibrary() {
     movePgns,
     moveFolder,
     moveFolders,
+    moveSelection,
     reorderFolder,
     reorderPgn,
+    reorderFolderToIndex,
+    reorderPgnToIndex,
     importPgn,
     replacePgn,
     deletePgn,

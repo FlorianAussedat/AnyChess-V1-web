@@ -165,6 +165,15 @@ export {
   selectionTotalCount,
 } from './openingSelection';
 export {
+  blockedFolderMoveTargets,
+  isValidFolderMoveDestination,
+  planOpeningSelectionMove,
+} from './openingBulkMove';
+export type {
+  OpeningSelectionMovePlan,
+  OpeningSelectionMoveTarget,
+} from './openingBulkMove';
+export {
   OpeningReviewAttempt,
   countUserMovesToFind,
   emptyReviewAttemptSnapshot,

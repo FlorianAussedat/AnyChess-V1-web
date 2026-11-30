@@ -735,6 +735,7 @@ export type MessageKey =
   | 'openings.sortUpdatedDesc'
   | 'openings.reorderUp'
   | 'openings.reorderDown'
+  | 'openings.dragHandle'
   | 'openings.breadcrumbRoot'
   | 'openings.learnSubtreeHint'
   | 'openings.accountRequiredTitle'
@@ -2318,6 +2319,7 @@ const fr: Dict = {
   'openings.sortUpdatedDesc': 'Date de modification ↓',
   'openings.reorderUp': 'Monter',
   'openings.reorderDown': 'Descendre',
+  'openings.dragHandle': 'Poignée de classement — faites glisser pour réordonner',
   'openings.breadcrumbRoot': 'Racine du répertoire',
   'openings.learnSubtreeHint': 'Les études des sous-dossiers sont incluses.',
   'openings.accountRequiredTitle': 'Tes études sont liées à ton compte',
@@ -4010,6 +4012,7 @@ const en: Dict = {
   'openings.sortUpdatedDesc': 'Updated ↓',
   'openings.reorderUp': 'Move up',
   'openings.reorderDown': 'Move down',
+  'openings.dragHandle': 'Reorder handle — drag to rearrange',
   'openings.breadcrumbRoot': 'Repertoire root',
   'openings.learnSubtreeHint': 'Studies in subfolders are included.',
   'openings.accountRequiredTitle': 'Your studies belong to your account',

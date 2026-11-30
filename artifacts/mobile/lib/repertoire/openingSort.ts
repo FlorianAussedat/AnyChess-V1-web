@@ -202,8 +202,9 @@ export function nextSiblingSortIndex(
 }
 
 /**
- * Assign contiguous sortIndex values within each sibling group when missing.
- * Idempotent when every sibling already has a finite index.
+ * Fill missing sortIndex values within each sibling group.
+ * When every sibling already has an index, leave them untouched (idempotent,
+ * no sync churn, preserves LWW-inherited indices from older clients).
  */
 export function ensureFolderSortIndices<F extends SortableFolder>(
   folders: F[],
@@ -217,6 +218,7 @@ export function ensureFolderSortIndices<F extends SortableFolder>(
     groups.set(key, list);
   }
   for (const list of groups.values()) {
+    if (list.every((folder) => typeof folder.sortIndex === 'number')) continue;
     const ordered = sortFolders(list, 'manual');
     ordered.forEach((folder, index) => {
       if (folder.sortIndex !== index) {
@@ -239,6 +241,7 @@ export function ensureFileSortIndices<T extends SortableFile>(
     groups.set(file.folderId, list);
   }
   for (const list of groups.values()) {
+    if (list.every((file) => typeof file.sortIndex === 'number')) continue;
     const ordered = sortFiles(list, 'manual');
     ordered.forEach((file, index) => {
       if (file.sortIndex !== index) {

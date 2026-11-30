@@ -16,11 +16,13 @@ import {
   isUnfiledOpeningFolder,
   openingTreeIndent,
   pgnFileDisplayName,
+  siblingFoldersAtParent,
   type OpeningLibrarySortMode,
   type RepertoireFolder,
   type RepertoireSide,
   type StoredPgnFile,
 } from '@/lib/repertoire';
+import { OpeningReorderHandle } from '@/components/openings/OpeningReorderHandle';
 
 type Props = {
   roots: RepertoireFolder[];
@@ -40,6 +42,10 @@ type Props = {
   onDeleteFolder: (folder: RepertoireFolder) => void;
   onReorderFolder: (folder: RepertoireFolder, direction: 'up' | 'down') => void;
   onReorderFile: (file: StoredPgnFile, direction: 'up' | 'down') => void;
+  onReorderFolderToIndex: (folder: RepertoireFolder, toIndex: number) => void;
+  onReorderFileToIndex: (file: StoredPgnFile, toIndex: number) => void;
+  onDragActiveChange?: (active: boolean) => void;
+  onDragMove?: (absoluteY: number) => void;
   onSetSide: (folderId: string, side: RepertoireSide) => void;
   onSetFolderEnabled: (folderId: string, enabled: boolean) => void;
   onSetFileEnabled: (fileId: string, enabled: boolean) => void;
@@ -66,6 +72,10 @@ export function ManageOpeningTree({
   onDeleteFolder,
   onReorderFolder,
   onReorderFile,
+  onReorderFolderToIndex,
+  onReorderFileToIndex,
+  onDragActiveChange,
+  onDragMove,
   onSetSide,
   onSetFolderEnabled,
   onSetFileEnabled,
@@ -143,6 +153,28 @@ export function ManageOpeningTree({
               <View style={styles.pgnActions}>
                 {manual && !selecting ? (
                   <>
+                    {(() => {
+                      const siblings = files
+                        .filter((f) => f.folderId === file.folderId)
+                        .sort(
+                          (a, b) => (a.sortIndex ?? 0) - (b.sortIndex ?? 0) || a.id.localeCompare(b.id),
+                        );
+                      const siblingIndex = siblings.findIndex((f) => f.id === file.id);
+                      return (
+                        <OpeningReorderHandle
+                          enabled
+                          siblingCount={siblings.length}
+                          siblingIndex={Math.max(0, siblingIndex)}
+                          onDragStart={() => onDragActiveChange?.(true)}
+                          onDragMove={onDragMove}
+                          onDragEnd={(toIndex) => {
+                            onDragActiveChange?.(false);
+                            onReorderFileToIndex(file, toIndex);
+                          }}
+                          testID={`drag-pgn-${file.id}`}
+                        />
+                      );
+                    })()}
                     <Pressable
                       onPress={() => onReorderFile(file, 'up')}
                       hitSlop={8}
@@ -350,6 +382,31 @@ export function ManageOpeningTree({
                   />
                   {manual && !selecting ? (
                     <>
+                      {(() => {
+                        const siblings = siblingFoldersAtParent(
+                          folders,
+                          folder.parentId ?? null,
+                          folder.side,
+                        ).sort(
+                          (a, b) =>
+                            (a.sortIndex ?? 0) - (b.sortIndex ?? 0) || a.id.localeCompare(b.id),
+                        );
+                        const siblingIndex = siblings.findIndex((f) => f.id === folder.id);
+                        return (
+                          <OpeningReorderHandle
+                            enabled
+                            siblingCount={siblings.length}
+                            siblingIndex={Math.max(0, siblingIndex)}
+                            onDragStart={() => onDragActiveChange?.(true)}
+                            onDragMove={onDragMove}
+                            onDragEnd={(toIndex) => {
+                              onDragActiveChange?.(false);
+                              onReorderFolderToIndex(folder, toIndex);
+                            }}
+                            testID={`drag-folder-${folder.id}`}
+                          />
+                        );
+                      })()}
                       <Pressable
                         onPress={() => onReorderFolder(folder, 'up')}
                         hitSlop={8}

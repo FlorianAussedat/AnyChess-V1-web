@@ -14,11 +14,12 @@ import {
 import { useColors } from '@/hooks/useColors';
 import { useTranslation } from '@/hooks/useTranslation';
 import {
-  collectDescendantFolderIds,
+  blockedFolderMoveTargets,
   flattenOpeningFoldersDepthFirst,
   hasAssignedRepertoireSide,
   isOpeningFolderRoot,
   isUnfiledOpeningFolder,
+  isValidFolderMoveDestination,
   openingTreeIndent,
   type RepertoireFolder,
   type RepertoireSide,
@@ -33,6 +34,8 @@ type Props = {
   excludeFolderId?: string | null;
   /** Folder being moved: itself and its descendants cannot be targets. */
   movingFolderId?: string | null;
+  /** Multiple folders being moved — all blocked with descendants / side rules. */
+  movingFolderIds?: readonly string[] | null;
   /** Offer White / Black roots when moving a folder. */
   showRootTargets?: boolean;
   busy?: boolean;
@@ -48,6 +51,7 @@ export function FolderPickModal({
   title,
   excludeFolderId,
   movingFolderId,
+  movingFolderIds,
   showRootTargets = false,
   busy = false,
   onSelect,
@@ -57,32 +61,70 @@ export function FolderPickModal({
 }: Props) {
   const colors = useColors();
   const { t } = useTranslation();
+  const movingIds = useMemo(() => {
+    if (movingFolderIds && movingFolderIds.length > 0) return [...movingFolderIds];
+    if (movingFolderId) return [movingFolderId];
+    return [] as string[];
+  }, [movingFolderId, movingFolderIds]);
+
+  const moveBlock = useMemo(
+    () =>
+      movingIds.length > 0
+        ? blockedFolderMoveTargets(folders, movingIds)
+        : {
+            blockedIds: new Set<string>(),
+            allowedSide: null as RepertoireSide | null,
+            rootFolderIds: [] as string[],
+          },
+    [folders, movingIds],
+  );
+
   const visibleFolders = useMemo(() => {
-    const blocked = new Set(
-      movingFolderId ? collectDescendantFolderIds(folders, movingFolderId) : [],
-    );
-    return folders.filter((folder) => !blocked.has(folder.id));
-  }, [folders, movingFolderId]);
+    return folders.filter((folder) => {
+      if (excludeFolderId && folder.id === excludeFolderId) return false;
+      if (moveBlock.blockedIds.has(folder.id)) return false;
+      if (
+        movingIds.length > 0 &&
+        moveBlock.allowedSide &&
+        hasAssignedRepertoireSide(folder.side) &&
+        folder.side !== moveBlock.allowedSide &&
+        !isUnfiledOpeningFolder(folder)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [excludeFolderId, folders, moveBlock.allowedSide, moveBlock.blockedIds, movingIds.length]);
+
   const sections = useMemo(() => {
     const groups: { key: string; title: string | null; roots: RepertoireFolder[] }[] = [
       {
         key: 'white',
         title: t('openings.sectionWhite'),
         roots: visibleFolders.filter(
-          (folder) => folder.side === 'white' && isOpeningFolderRoot(folder) && !isUnfiledOpeningFolder(folder),
+          (folder) =>
+            folder.side === 'white' &&
+            isOpeningFolderRoot(folder) &&
+            !isUnfiledOpeningFolder(folder),
         ),
       },
       {
         key: 'black',
         title: t('openings.sectionBlack'),
         roots: visibleFolders.filter(
-          (folder) => folder.side === 'black' && isOpeningFolderRoot(folder) && !isUnfiledOpeningFolder(folder),
+          (folder) =>
+            folder.side === 'black' &&
+            isOpeningFolderRoot(folder) &&
+            !isUnfiledOpeningFolder(folder),
         ),
       },
       {
         key: 'unfiled',
         title: null,
-        roots: visibleFolders.filter((folder) => isUnfiledOpeningFolder(folder)),
+        roots:
+          movingIds.length > 0
+            ? []
+            : visibleFolders.filter((folder) => isUnfiledOpeningFolder(folder)),
       },
       {
         key: 'unassigned',
@@ -96,7 +138,20 @@ export function FolderPickModal({
       },
     ];
     return groups.filter((group) => group.roots.length > 0);
-  }, [t, visibleFolders]);
+  }, [movingIds.length, t, visibleFolders]);
+
+  const rootWhiteOk =
+    movingIds.length === 0 ||
+    isValidFolderMoveDestination(folders, movingIds, null);
+  const rootBlackOk = rootWhiteOk;
+  const showWhiteRoot =
+    showRootTargets &&
+    onSelectRoot &&
+    (!moveBlock.allowedSide || moveBlock.allowedSide === 'white');
+  const showBlackRoot =
+    showRootTargets &&
+    onSelectRoot &&
+    (!moveBlock.allowedSide || moveBlock.allowedSide === 'black');
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
@@ -120,40 +175,44 @@ export function FolderPickModal({
             <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
               {showRootTargets && onSelectRoot ? (
                 <View style={styles.section}>
-                  <Pressable
-                    testID="openings-folder-pick-root-white"
-                    disabled={busy}
-                    onPress={() => onSelectRoot('white')}
-                    style={({ pressed }) => [
-                      styles.row,
-                      {
-                        borderColor: colors.border,
-                        backgroundColor: colors.secondary,
-                        opacity: pressed || busy ? 0.7 : 1,
-                      },
-                    ]}
-                  >
-                    <Text style={[styles.rowTitle, { color: colors.foreground }]} numberOfLines={2}>
-                      {t('openings.moveToRootWhite')}
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    testID="openings-folder-pick-root-black"
-                    disabled={busy}
-                    onPress={() => onSelectRoot('black')}
-                    style={({ pressed }) => [
-                      styles.row,
-                      {
-                        borderColor: colors.border,
-                        backgroundColor: colors.secondary,
-                        opacity: pressed || busy ? 0.7 : 1,
-                      },
-                    ]}
-                  >
-                    <Text style={[styles.rowTitle, { color: colors.foreground }]} numberOfLines={2}>
-                      {t('openings.moveToRootBlack')}
-                    </Text>
-                  </Pressable>
+                  {showWhiteRoot ? (
+                    <Pressable
+                      testID="openings-folder-pick-root-white"
+                      disabled={busy || !rootWhiteOk}
+                      onPress={() => onSelectRoot('white')}
+                      style={({ pressed }) => [
+                        styles.row,
+                        {
+                          borderColor: colors.border,
+                          backgroundColor: colors.secondary,
+                          opacity: pressed || busy || !rootWhiteOk ? 0.45 : 1,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.rowTitle, { color: colors.foreground }]} numberOfLines={2}>
+                        {t('openings.moveToRootWhite')}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                  {showBlackRoot ? (
+                    <Pressable
+                      testID="openings-folder-pick-root-black"
+                      disabled={busy || !rootBlackOk}
+                      onPress={() => onSelectRoot('black')}
+                      style={({ pressed }) => [
+                        styles.row,
+                        {
+                          borderColor: colors.border,
+                          backgroundColor: colors.secondary,
+                          opacity: pressed || busy || !rootBlackOk ? 0.45 : 1,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.rowTitle, { color: colors.foreground }]} numberOfLines={2}>
+                        {t('openings.moveToRootBlack')}
+                      </Text>
+                    </Pressable>
+                  ) : null}
                 </View>
               ) : null}
               {sections.map((section) => (
@@ -163,38 +222,45 @@ export function FolderPickModal({
                       {section.title}
                     </Text>
                   ) : null}
-                  {flattenOpeningFoldersDepthFirst(visibleFolders, section.roots).map(({ folder, depth }) => {
-                    if (folder.id === excludeFolderId) return null;
-                    return (
-                    <Pressable
-                      key={folder.id}
-                      testID={`openings-folder-pick-${folder.id}`}
-                      disabled={busy}
-                      onPress={() => onSelect(folder.id)}
-                      style={({ pressed }) => [
-                        styles.row,
-                        {
-                          borderColor: colors.border,
-                          backgroundColor: colors.secondary,
-                          marginLeft: openingTreeIndent(depth),
-                          opacity: pressed || busy ? 0.7 : 1,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[styles.rowTitle, { color: colors.foreground }]}
-                        numberOfLines={2}
-                      >
-                        {isUnfiledOpeningFolder(folder) ? t('openings.toClassify') : folder.name}
-                      </Text>
-                      <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
-                        {hasAssignedRepertoireSide(folder.side)
-                          ? sideLabel(folder.side)
-                          : `${t('openings.toClassify')} · ${t('openings.chooseWhiteOrBlack')}`}
-                      </Text>
-                    </Pressable>
-                    );
-                  })}
+                  {flattenOpeningFoldersDepthFirst(visibleFolders, section.roots).map(
+                    ({ folder, depth }) => {
+                      if (folder.id === excludeFolderId) return null;
+                      const allowed =
+                        movingIds.length === 0 ||
+                        isValidFolderMoveDestination(folders, movingIds, folder.id);
+                      return (
+                        <Pressable
+                          key={folder.id}
+                          testID={`openings-folder-pick-${folder.id}`}
+                          disabled={busy || !allowed}
+                          onPress={() => onSelect(folder.id)}
+                          style={({ pressed }) => [
+                            styles.row,
+                            {
+                              borderColor: colors.border,
+                              backgroundColor: colors.secondary,
+                              marginLeft: openingTreeIndent(depth),
+                              opacity: pressed || busy || !allowed ? 0.45 : 1,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[styles.rowTitle, { color: colors.foreground }]}
+                            numberOfLines={2}
+                          >
+                            {isUnfiledOpeningFolder(folder)
+                              ? t('openings.toClassify')
+                              : folder.name}
+                          </Text>
+                          <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
+                            {hasAssignedRepertoireSide(folder.side)
+                              ? sideLabel(folder.side)
+                              : `${t('openings.toClassify')} · ${t('openings.chooseWhiteOrBlack')}`}
+                          </Text>
+                        </Pressable>
+                      );
+                    },
+                  )}
                 </View>
               ))}
             </ScrollView>

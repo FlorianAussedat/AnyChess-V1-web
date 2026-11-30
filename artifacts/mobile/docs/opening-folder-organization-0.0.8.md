@@ -28,6 +28,27 @@ Retour arrière : retirer la lecture de `sortIndex` côté UI ; les champs addit
 
 Toujours via `mergeRepertoire` → LWW par `updatedAt` sur dossiers/études, puis `migrateOpeningHierarchy`. Pas de second canal. Hors ligne : CRUD dossiers/lignes/ordre dans AsyncStorage, sync au retour réseau.
 
+### Champs additifs `sortIndex` (compat 0.0.7)
+
+Lorsqu’un enregistrement plus récent **omet** `sortIndex` (client Stable 0.0.7), la fusion **conserve** la valeur présente sur l’autre version. Un renommage Stable ne peut donc plus effacer silencieusement le classement 0.0.8.
+
+Limites LWW restantes :
+
+- Deux appareils qui réordonnent le même frère : le `updatedAt` le plus récent gagne entièrement (y compris `sortIndex`).
+- Pas de CRDT d’ordre ; après conflit concurrent, un seul classement « gagnant » reste.
+
+### Déplacements groupés
+
+`moveSelection` calcule un snapshot complet (prune parent/enfant, cycles, couleurs) puis **une** écriture. Échec de persistance → restauration mémoire, aucun état partiel.
+
+## Classement manuel (glisser-déposer)
+
+- Poignée `reorder-three` via `react-native-gesture-handler` + `react-native-reanimated` déjà installés — **aucune nouvelle dépendance native**, pas de rebuild Dev obligatoire.
+- Actif uniquement en mode « Classement manuel », hors sélection multiple.
+- Réordonne les frères du même niveau ; déplacement hiérarchique toujours via `FolderPickModal`.
+- Auto-scroll près des bords ; scroll de la liste désactivé pendant le drag.
+- Boutons monter/descendre conservés (accessibilité).
+
 ## Exercices
 
 Apprendre / Réviser / Jouer / Récite la ligne / visualisation continuent d’utiliser les études de tout le sous-arbre (`getFilesInSubtree`, `listReviewPoolEntries`). Aucune ligne n’est exclue parce qu’elle est dans un sous-dossier.

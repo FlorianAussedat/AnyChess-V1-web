@@ -115,15 +115,17 @@ describe('opening library sort & selection (PR02)', () => {
     assert.equal(svc.getFile(first.id)!.id, first.id);
   });
 
-  it('prevents cross-repertoire folder cycles and incompatible bulk move', async () => {
+  it('prevents cycles and refuses opposite-color folder destinations', async () => {
     const { svc } = await service();
     const white = await svc.createFolder('1.e4', 'white');
     const child = await svc.createFolder('Italienne', 'white', true, white.id);
+    const sibling = await svc.createFolder('Française', 'white');
     const black = await svc.createFolder('Contre e4', 'black');
     await assert.rejects(() => svc.moveFolder(white.id, child.id));
-    await svc.moveFolders([child.id], black.id);
-    assert.equal(svc.getFolder(child.id)!.side, 'black');
-    assert.equal(svc.getFolder(child.id)!.parentId, black.id);
+    await assert.rejects(() => svc.moveFolders([child.id], black.id));
+    await svc.moveFolders([child.id], sibling.id);
+    assert.equal(svc.getFolder(child.id)!.side, 'white');
+    assert.equal(svc.getFolder(child.id)!.parentId, sibling.id);
   });
 
   it('creates a line in a folder and moves it to root via unfiled', async () => {
