@@ -29,4 +29,21 @@ export {
   DEFAULT_VOICE_SPEED,
   voiceSpeedToRate,
 } from './voiceSpeed.ts';
+export {
+  RECITE_LINE_MODE_ID,
+  LEGACY_CONTINUE_LINE_MODE_ID,
+  firstTryRatePercent,
+  formatElapsedMs,
+} from './reciteTelemetry.ts';
+export type {
+  ReciteAttemptEvent,
+  ReciteAttemptOutcome,
+  ReciteExerciseModeId,
+  ReciteSessionSummary,
+  ReciteTrainingSide,
+} from './reciteTelemetry.ts';
+export {
+  reciteBilanMessage,
+  presentReciteLineBilan,
+} from './presentReciteLineBilan.ts';
 

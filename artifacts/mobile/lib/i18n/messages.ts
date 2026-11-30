@@ -1210,6 +1210,22 @@ export type MessageKey =
   | 'openings.incorrectSpeak'
   | 'openings.continueSpeak'
   | 'openings.continueFromStartSpeak'
+  | 'openings.reciteWrongRetry'
+  | 'openings.reciteRevealAnswer'
+  | 'openings.reciteRevealedMove'
+  | 'openings.reciteLastOpponent'
+  | 'openings.reciteProgress'
+  | 'openings.reciteExpectedMoveNumber'
+  | 'openings.reciteHistory'
+  | 'openings.reciteYourTurn'
+  | 'openings.reciteExpectedMoves'
+  | 'openings.reciteFirstTryCorrect'
+  | 'openings.reciteTotalErrors'
+  | 'openings.reciteRevealed'
+  | 'openings.reciteFirstTryRate'
+  | 'openings.reciteElapsed'
+  | 'openings.reciteNoUserMoves'
+  | 'openings.reciteQuit'
   | 'blind.hubLead'
   | 'blind.record'
   | 'blind.recordZero'
@@ -1532,7 +1548,7 @@ const fr: Dict = {
   "storage.cultureFeedback": "Retours culture",
   "storage.endgames": "Entraînement finales",
   "storage.theoretical": "Finales théoriques",
-  "storage.continueLine": "Continuer la ligne",
+  "storage.continueLine": "Récite la ligne (anti-répétition)",
   "storage.size": "{{value}} Kio",
   "storage.total": "Volume physique mesuré (approximatif) : {{size}}",
   "storage.shared": "Blocs compressés partagés : {{size}}",
@@ -1658,7 +1674,7 @@ const fr: Dict = {
     "L’échiquier s’oriente selon le côté enregistré pour ce répertoire.\n\nL’adversaire suit ton répertoire tant que tu restes dans la théorie. Dès que tu en sors, Stockfish prend le relais.",
   'openings.review': 'Révision',
   'openings.reviewHint':
-    'Continue la ligne sur un ou plusieurs répertoires — l’orientation suit le côté de chaque ligne.',
+    'Récite la ligne sur un ou plusieurs répertoires — l’orientation suit le côté de chaque ligne.',
   'openings.reviewAll': 'Tout réviser',
   'openings.reviewWhite': 'Réviser Blancs',
   'openings.reviewBlack': 'Réviser Noirs',
@@ -1737,7 +1753,7 @@ const fr: Dict = {
   'openings.variation': 'variante',
   'openings.returnToCourse': '↩ Revenir au cours',
   'openings.playThisLine': 'Jouer cette ligne',
-  'openings.continueThisLine': 'Continuer cette ligne',
+  'openings.continueThisLine': 'Réciter cette ligne',
   'openings.analyzeGame': 'Analyser la partie',
   'openings.studyThisOpening': 'Étudier cette ouverture',
   'openings.currentMove': 'Coup {{move}}',
@@ -2285,7 +2301,7 @@ const fr: Dict = {
   'openings.replace': 'Remplacer',
   'openings.exercises': 'Exercices',
   'openings.playVsRepertoire': 'Jouer contre le répertoire',
-  'openings.continueLine': 'Continue la ligne',
+  'openings.continueLine': 'Récite la ligne',
   'openings.folderMissing': 'Dossier introuvable',
   'openings.repertoire': 'Répertoire',
   'openings.theory': 'Théorie',
@@ -2313,7 +2329,7 @@ const fr: Dict = {
   'openings.theoryReportComplete':
     'Rapport : ligne théorique importée suivie jusqu’à son terme.',
   'openings.returnToRepertoire': 'Retour au répertoire',
-  'openings.yourTurnContinue': 'À toi de continuer',
+  'openings.yourTurnContinue': 'À toi de réciter',
   'openings.lineComplete': 'Ligne complète',
   'openings.lineFinishedTitle': 'Ligne terminée',
   'openings.lineFinishedErrors':
@@ -2748,7 +2764,7 @@ const fr: Dict = {
   'openings.playVsDesc':
     'L’adversaire suit tes lignes importées, puis Stockfish hors livre.',
   'openings.continueLineDesc':
-    'Récite la suite d’une branche choisie dans ce répertoire.',
+    'Récite intégralement une ligne d’ouverture depuis le premier coup, sans échiquier.',
   'openings.emptyPgnBody':
     'Importe un ou plusieurs fichiers .pgn dans ce dossier.',
   'openings.filesCount': '{{count}} fichier(s) PGN',
@@ -2766,8 +2782,8 @@ const fr: Dict = {
     'Inclut les coups, le résultat, ta couleur, le répertoire et le commentaire de sortie de théorie.',
   'openings.status': 'Statut',
   'openings.correctMoves': 'Coups corrects : {{count}}',
-  'openings.failed': 'Erreur — exercice arrêté',
-  'openings.fromStart': 'Continue la ligne depuis le début{{side}}.',
+  'openings.failed': 'Erreur — réessaie ou révèle la réponse',
+  'openings.fromStart': 'Récite la ligne depuis le début{{side}}.',
   'openings.replaySameLine': 'Rejouer la même ligne',
   'openings.newLine': 'Nouvelle ligne',
   'openings.voiceSpeedRange': 'Vitesse de la voix (1–10)',
@@ -2822,9 +2838,26 @@ const fr: Dict = {
   'openings.proposedContinuation': 'Suite proposée :',
   'openings.none': '(aucun)',
   'openings.endOfLine': '(fin de ligne)',
-  'openings.incorrectSpeak': 'Incorrect. Votre coup : {{move}}. Suite proposée : {{suite}}',
-  'openings.continueSpeak': 'Continue la ligne{{side}}.',
-  'openings.continueFromStartSpeak': 'Continue la ligne depuis le début{{side}}.',
+  'openings.incorrectSpeak': 'Incorrect. Votre coup : {{move}}. Réessaie ou révèle la réponse.',
+  'openings.continueSpeak': 'Récite la ligne{{side}}.',
+  'openings.continueFromStartSpeak': 'Récite la ligne depuis le début{{side}}.',
+  'openings.reciteWrongRetry':
+    'Incorrect : {{move}}. Ce n’est pas le coup de la ligne. Réessaie ou révèle la réponse.',
+  'openings.reciteRevealAnswer': 'Révéler la réponse',
+  'openings.reciteRevealedMove': 'Réponse révélée : {{move}}',
+  'openings.reciteLastOpponent': 'Dernier coup adverse : {{move}}',
+  'openings.reciteProgress': 'Progression : {{done}} / {{total}}',
+  'openings.reciteExpectedMoveNumber': 'Coup attendu n° {{number}}',
+  'openings.reciteHistory': 'Historique de la ligne',
+  'openings.reciteYourTurn': 'À toi de jouer',
+  'openings.reciteExpectedMoves': 'Coups attendus : {{count}}',
+  'openings.reciteFirstTryCorrect': 'Réussis au premier essai : {{count}}',
+  'openings.reciteTotalErrors': 'Erreurs : {{count}}',
+  'openings.reciteRevealed': 'Réponses révélées : {{count}}',
+  'openings.reciteFirstTryRate': 'Taux de réussite au premier essai : {{percent}} %',
+  'openings.reciteElapsed': 'Temps : {{time}}',
+  'openings.reciteNoUserMoves': 'Aucun coup utilisateur sur cette ligne.',
+  'openings.reciteQuit': 'Quitter',
   'blind.hubLead':
     'Travaille ta mémoire en retenant des suites de coups à l’oreille ou à l’œil.',
   'blind.record': 'Record : {{count}} coups complets',
@@ -3193,7 +3226,7 @@ const en: Dict = {
   "storage.cultureFeedback": "Culture feedback",
   "storage.endgames": "Endgame training",
   "storage.theoretical": "Theoretical endgames",
-  "storage.continueLine": "Continue the line",
+  "storage.continueLine": "Recite the line (anti-repeat)",
   "storage.size": "{{value}} KiB",
   "storage.total": "Measured physical values (approximate): {{size}}",
   "storage.shared": "Shared compressed blocks: {{size}}",
@@ -3319,7 +3352,7 @@ const en: Dict = {
     'The board orientation follows the side saved for this repertoire.\n\nThe opponent follows your repertoire while you stay in theory. When you leave it, Stockfish takes over.',
   'openings.review': 'Review',
   'openings.reviewHint':
-    'Continue the line across one or more repertoires — orientation follows each line’s side.',
+    'Recite the line across one or more repertoires — orientation follows each line’s side.',
   'openings.reviewAll': 'Review all',
   'openings.reviewWhite': 'Review White',
   'openings.reviewBlack': 'Review Black',
@@ -3398,7 +3431,7 @@ const en: Dict = {
   'openings.variation': 'variation',
   'openings.returnToCourse': '↩ Back to the lesson',
   'openings.playThisLine': 'Play this line',
-  'openings.continueThisLine': 'Continue this line',
+  'openings.continueThisLine': 'Recite this line',
   'openings.analyzeGame': 'Analyse the game',
   'openings.studyThisOpening': 'Study this opening',
   'openings.currentMove': 'Move {{move}}',
@@ -3944,7 +3977,7 @@ const en: Dict = {
   'openings.replace': 'Replace',
   'openings.exercises': 'Exercises',
   'openings.playVsRepertoire': 'Play against the repertoire',
-  'openings.continueLine': 'Continue the line',
+  'openings.continueLine': 'Recite the line',
   'openings.folderMissing': 'Folder not found',
   'openings.repertoire': 'Repertoire',
   'openings.theory': 'Theory',
@@ -3971,7 +4004,7 @@ const en: Dict = {
   'openings.theoryReportComplete':
     'Report: imported theory line followed to the end.',
   'openings.returnToRepertoire': 'Back to repertoire',
-  'openings.yourTurnContinue': 'Your turn to continue',
+  'openings.yourTurnContinue': 'Your turn to recite',
   'openings.lineComplete': 'Line complete',
   'openings.lineFinishedTitle': 'Line finished',
   'openings.lineFinishedErrors':
@@ -4403,7 +4436,7 @@ const en: Dict = {
   'openings.playVsDesc':
     'The opponent follows your imported lines, then Stockfish out of book.',
   'openings.continueLineDesc':
-    'Recite the continuation of a branch chosen from this repertoire.',
+    'Recite a full opening line from the first move, without a board.',
   'openings.emptyPgnBody':
     'Import one or more .pgn files into this folder.',
   'openings.filesCount': '{{count}} PGN file(s)',
@@ -4421,8 +4454,8 @@ const en: Dict = {
     'Includes moves, result, your color, the repertoire, and the theory-exit comment.',
   'openings.status': 'Status',
   'openings.correctMoves': 'Correct moves: {{count}}',
-  'openings.failed': 'Error — exercise stopped',
-  'openings.fromStart': 'Continue the line from the start{{side}}.',
+  'openings.failed': 'Wrong — retry or reveal the answer',
+  'openings.fromStart': 'Recite the line from the start{{side}}.',
   'openings.replaySameLine': 'Replay the same line',
   'openings.newLine': 'New line',
   'openings.voiceSpeedRange': 'Voice speed (1–10)',
@@ -4477,9 +4510,26 @@ const en: Dict = {
   'openings.proposedContinuation': 'Suggested continuation:',
   'openings.none': '(none)',
   'openings.endOfLine': '(end of line)',
-  'openings.incorrectSpeak': 'Incorrect. Your move: {{move}}. Suggested continuation: {{suite}}',
-  'openings.continueSpeak': 'Continue the line{{side}}.',
-  'openings.continueFromStartSpeak': 'Continue the line from the start{{side}}.',
+  'openings.incorrectSpeak': 'Incorrect. Your move: {{move}}. Retry or reveal the answer.',
+  'openings.continueSpeak': 'Recite the line{{side}}.',
+  'openings.continueFromStartSpeak': 'Recite the line from the start{{side}}.',
+  'openings.reciteWrongRetry':
+    'Incorrect: {{move}}. That is not the book move. Retry or reveal the answer.',
+  'openings.reciteRevealAnswer': 'Reveal the answer',
+  'openings.reciteRevealedMove': 'Answer revealed: {{move}}',
+  'openings.reciteLastOpponent': 'Last opponent move: {{move}}',
+  'openings.reciteProgress': 'Progress: {{done}} / {{total}}',
+  'openings.reciteExpectedMoveNumber': 'Expected move #{{number}}',
+  'openings.reciteHistory': 'Line history',
+  'openings.reciteYourTurn': 'Your turn',
+  'openings.reciteExpectedMoves': 'Expected moves: {{count}}',
+  'openings.reciteFirstTryCorrect': 'Correct on first try: {{count}}',
+  'openings.reciteTotalErrors': 'Errors: {{count}}',
+  'openings.reciteRevealed': 'Answers revealed: {{count}}',
+  'openings.reciteFirstTryRate': 'First-try success rate: {{percent}}%',
+  'openings.reciteElapsed': 'Time: {{time}}',
+  'openings.reciteNoUserMoves': 'No user moves on this line.',
+  'openings.reciteQuit': 'Quit',
   'blind.hubLead':
     'Train your memory by remembering move sequences by ear or by eye.',
   'blind.record': 'Record: {{count}} full moves',

@@ -1,6 +1,6 @@
-import { useSmartBack } from '@/lib/navigation/useSmartBack';
 /**
- * Continue la ligne — recite repertoire continuations.
+ * Récite la ligne / Recite the line — recite a repertoire branch from move one.
+ * Route kept as /openings/continue for deep-link and stack stability.
  * Query: /openings/continue?folderId=…
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -30,17 +30,13 @@ import { useActiveSessionBack } from '@/hooks/useActiveSessionBack';
 import { repertoireService, mixedTrainingKey, pickMixedLine, filterEntriesByReviewSide, ephemeralSessionForOrigin, repertoireFromSans, leaveEphemeralOpeningExercise, applyReviewPick, pickReviewLineFromMemory, listReviewPoolEntries, recordOpeningRevisionResult } from '@/lib/repertoire';
 import type { ReviewSideFilter } from '@/lib/repertoire';
 import { getOpeningDisplayName } from '@/lib/openings';
-import { formatNumberedSan } from '@/lib/moves/formatNumberedSan';
-import {
-  formatNumberedSanForDisplay,
-  formatSanForDisplay,
-} from '@/lib/chess/notation';
+import { formatSanForDisplay } from '@/lib/chess/notation';
 import { usePreferences } from '@/hooks/usePreferences';
 import { sanToVerbal } from '@/lib/chessParser';
 import { parseChessVoice } from '@/lib/voice';
 import {
   ContinueLineSession,
-  continueLineNotationDisplay,
+  presentReciteLineBilan,
   type ContinueLineSessionSnapshot,
 } from '@/lib/continueLine';
 import { continueLineRecentStorage } from '@/lib/continueLine/recentStore';
@@ -54,26 +50,12 @@ function openingLabelFromRepertoire(rep: {
   return getOpeningDisplayName({ headersList: rep.headers });
 }
 
-function formatLine(
-  sans: string[],
-  startPly = 0,
-  notation: 'fr' | 'en' = 'fr',
-): string {
-  return sans
-    .map((san, i) =>
-      formatNumberedSanForDisplay(formatNumberedSan(startPly + i, san), notation),
-    )
-    .join('  ');
-}
-
-
 export default function ContinueLineScreen() {
   useCancelSpeechOnLeave('/openings/continue');
   const colors = useColors();
   const { t } = useTranslation();
   const { contentTop, contentBottom } = useAppSafeInsets();
   const router = useRouter();
-  const goBack = useSmartBack();
   const { soundEnabled } = useAudioSettings();
   const { chessNotation } = usePreferences();
 
@@ -111,6 +93,7 @@ export default function ContinueLineScreen() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [bilanShown, setBilanShown] = useState(false);
   const folderIdRef = useRef(mixedFolderIds[0]);
   const activeFolderIdRef = useRef<string | null>(null);
   const reviewLineRef = useRef<{ fileId: string; pathId: string } | null>(null);
@@ -144,10 +127,41 @@ export default function ContinueLineScreen() {
     [soundEnabled],
   );
 
+  const quitToRepertoire = useCallback(() => {
+    leaveEphemeralOpeningExercise();
+    router.replace(
+      (isMixed
+        ? '/openings'
+        : activeFolderIdRef.current
+          ? `/openings/${encodeURIComponent(activeFolderIdRef.current)}`
+          : '/openings') as Href,
+    );
+  }, [isMixed, router]);
+
+  const showBilanIfNeeded = useCallback(
+    (next: ContinueLineSessionSnapshot) => {
+      if (next.phase !== 'completed' || bilanShown) return;
+      setBilanShown(true);
+      const summary = sessionRef.current.getSummary({ abandoned: false });
+      presentReciteLineBilan({
+        summary,
+        onNewLine: () => {
+          setBilanShown(false);
+          void startExerciseRef.current();
+        },
+        onQuit: quitToRepertoire,
+      });
+    },
+    [bilanShown, quitToRepertoire],
+  );
+
+  const startExerciseRef = useRef<() => Promise<void>>(async () => {});
+
   const startExercise = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
     setFeedback(null);
+    setBilanShown(false);
     try {
       await repertoireService.ensureLoaded();
       reviewRecordedRef.current = false;
@@ -176,6 +190,12 @@ export default function ContinueLineScreen() {
         setSnap(begun.snapshot);
         setLoading(false);
         setFeedback(null);
+        if (soundEnabled) {
+          const sideHint = begun.snapshot.trainingSide
+            ? ` (${sideLabel(begun.snapshot.trainingSide)})`
+            : '';
+          speak(t('openings.continueFromStartSpeak', { side: sideHint }));
+        }
         return;
       }
 
@@ -215,15 +235,21 @@ export default function ContinueLineScreen() {
           const begun = session.beginRecitation();
           setSnap(begun.snapshot);
           setLoading(false);
+          if (soundEnabled) {
+            const sideHint = begun.snapshot.trainingSide
+              ? ` (${sideLabel(begun.snapshot.trainingSide)})`
+              : '';
+            speak(t('openings.continueFromStartSpeak', { side: sideHint }));
+          }
           return;
         }
       }
 
-    if (mixedFolderIds.length === 0) {
-      setLoadError(t('openings.folderIdMissing'));
-      setLoading(false);
-      return;
-    }
+      if (mixedFolderIds.length === 0) {
+        setLoadError(t('openings.folderIdMissing'));
+        setLoading(false);
+        return;
+      }
       const entries = [];
       for (const id of mixedFolderIds) {
         const folder = repertoireService.getFolder(id);
@@ -316,16 +342,9 @@ export default function ContinueLineScreen() {
       }
 
       const sideHint = next.trainingSide ? ` (${sideLabel(next.trainingSide)})` : '';
-      // No duplicate text card for the reference line — shown once as Ligne de départ.
       setFeedback(null);
       if (soundEnabled) {
-        const verbalCue =
-          next.preambleSans.length > 0
-            ? next.preambleSans.map((s) => sanToVerbal(s)).join('. ') +
-              '. ' +
-              t('openings.continueSpeak', { side: sideHint })
-            : t('openings.continueFromStartSpeak', { side: sideHint });
-        speak(verbalCue);
+        speak(t('openings.continueFromStartSpeak', { side: sideHint }));
       }
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : String(err));
@@ -333,16 +352,17 @@ export default function ContinueLineScreen() {
     }
   }, [fileId, fromOrigin, gameIndex, mixedFolderIds, isMixed, recentKey, reviewSide, soundEnabled, speak, t]);
 
-  // Dedicated retry that keeps the current path if still available
+  startExerciseRef.current = startExercise;
+
   const retrySame = useCallback(async () => {
     if (mixedFolderIds.length === 0) return;
     setLoading(true);
     setFeedback(null);
+    setBilanShown(false);
     try {
       await repertoireService.ensureLoaded();
       const session = sessionRef.current;
       const path = session.getPath();
-      const startPly = session.getStartPly();
       const activeId = activeFolderIdRef.current ?? mixedFolderIds[0];
       const folder = repertoireService.getFolder(activeId);
       if (!folder) {
@@ -357,7 +377,6 @@ export default function ContinueLineScreen() {
       }
       session.start(rep, folder.name, {
         path,
-        startPly,
         folderId: folder.id,
         trainingSide: folder.side,
         sourceLabel: openingLabelFromRepertoire(rep),
@@ -367,13 +386,7 @@ export default function ContinueLineScreen() {
       setLoading(false);
       setFeedback(null);
       if (soundEnabled) {
-        speak(
-          begun.snapshot.preambleSans.length > 0
-            ? begun.snapshot.preambleSans.map((s) => sanToVerbal(s)).join('. ') +
-                '. ' +
-                t('openings.continueSpeak', { side: '' })
-            : t('openings.continueSpeak', { side: '' }),
-        );
+        speak(t('openings.continueFromStartSpeak', { side: '' }));
       }
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : String(err));
@@ -389,6 +402,31 @@ export default function ContinueLineScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mixedFolderIds.join(','), fileId, gameIndex]);
 
+  const maybeRecordReview = useCallback(
+    (next: ContinueLineSessionSnapshot) => {
+      if (
+        fromOrigin !== 'review' ||
+        reviewRecordedRef.current ||
+        !reviewLineRef.current ||
+        next.phase !== 'completed'
+      ) {
+        return;
+      }
+      reviewRecordedRef.current = true;
+      const perfect =
+        next.totalErrors === 0 &&
+        next.revealedCount === 0 &&
+        next.lineCompleted;
+      void recordOpeningRevisionResult(
+        'review',
+        reviewLineRef.current.fileId,
+        reviewLineRef.current.pathId,
+        perfect ? 'success' : 'failure',
+      );
+    },
+    [fromOrigin],
+  );
+
   const applyRaw = useCallback(
     (raw: string) => {
       const session = sessionRef.current;
@@ -398,7 +436,6 @@ export default function ContinueLineScreen() {
       const parsed = parseChessVoice(raw, probe, { mode: 'opening' });
 
       if (parsed.type === 'command') {
-        // Ignore app commands during this exercise
         return;
       }
       if (parsed.type === 'unrecognized' || parsed.type === 'ambiguous') {
@@ -419,90 +456,75 @@ export default function ContinueLineScreen() {
       const move = parsed.move as Move;
       const result = session.applyChessMove(move);
       setSnap(result.snapshot);
-
-      if (
-        fromOrigin === 'review' &&
-        !reviewRecordedRef.current &&
-        reviewLineRef.current &&
-        (result.snapshot.phase === 'completed' || result.snapshot.phase === 'failed')
-      ) {
-        reviewRecordedRef.current = true;
-        void recordOpeningRevisionResult(
-          'review',
-          reviewLineRef.current.fileId,
-          reviewLineRef.current.pathId,
-          result.snapshot.phase === 'completed' && !result.snapshot.incorrectSan
-            ? 'success'
-            : 'failure',
-        );
-      }
+      maybeRecordReview(result.snapshot);
 
       if (result.kind === 'correct') {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         if (result.snapshot.phase === 'completed') {
           setFeedback(t('openings.lineComplete'));
           speak(t('openings.lineComplete'));
+          showBilanIfNeeded(result.snapshot);
         } else {
-          setFeedback(t('openings.okMove', { san: formatSanForDisplay(move.san, chessNotation) }));
+          const opponent = result.autoPlayedSans?.[result.autoPlayedSans.length - 1];
+          setFeedback(
+            opponent
+              ? `${t('openings.okMove', { san: formatSanForDisplay(move.san, chessNotation) })} · ${t('openings.reciteLastOpponent', { move: formatSanForDisplay(opponent, chessNotation) })}`
+              : t('openings.okMove', { san: formatSanForDisplay(move.san, chessNotation) }),
+          );
         }
         return;
       }
 
-      // wrong
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
-      const alts = result.snapshot.validAlternatives
-        .map((s) =>
-          formatNumberedSanForDisplay(
-            formatNumberedSan(
-              result.snapshot.startPly + result.snapshot.correctCount,
-              s,
-            ),
-            chessNotation,
-          ),
-        )
-        .join('\n• ');
-      const suite = formatLine(
-        result.snapshot.proposedContinuation,
-        result.snapshot.startPly + result.snapshot.correctCount,
-        chessNotation,
-      );
-      const played = formatNumberedSanForDisplay(
-        formatNumberedSan(
-          result.snapshot.startPly + result.snapshot.correctCount,
-          result.snapshot.incorrectSan ?? '?',
-        ),
-        chessNotation,
-      );
-      setFeedback(
-        `${t('openings.yourMove', { move: played })}\n\n` +
-          `${t('openings.expectedOnLine')}\n• ${alts || t('openings.none')}\n\n` +
-          `${t('openings.proposedContinuation')}\n${suite || t('openings.endOfLine')}`,
-      );
+      const played = formatSanForDisplay(result.snapshot.incorrectSan ?? '?', chessNotation);
+      setFeedback(t('openings.reciteWrongRetry', { move: played }));
       if (soundEnabled) {
-        const verbal = t('openings.incorrectSpeak', {
-          move: sanToVerbal(result.snapshot.incorrectSan ?? ''),
-          suite: result.snapshot.proposedContinuation
-            .map((s) => sanToVerbal(s))
-            .join('. '),
-        });
-        speak(verbal);
+        speak(
+          t('openings.incorrectSpeak', {
+            move: sanToVerbal(result.snapshot.incorrectSan ?? ''),
+            suite: '',
+          }),
+        );
       }
     },
-    [chessNotation, fromOrigin, soundEnabled, speak, t],
+    [chessNotation, maybeRecordReview, showBilanIfNeeded, soundEnabled, speak, t],
   );
+
+  const onReveal = useCallback(() => {
+    const session = sessionRef.current;
+    if (session.snapshot().phase !== 'reciting') return;
+    const expectedSan = session.snapshot().availableSans[0] ?? session.snapshot().validAlternatives[0];
+    const result = session.revealExpectedMove();
+    setSnap(result.snapshot);
+    maybeRecordReview(result.snapshot);
+    const shown = formatSanForDisplay(
+      expectedSan ?? result.snapshot.recitedSans[result.snapshot.recitedSans.length - 1] ?? '?',
+      chessNotation,
+    );
+    setFeedback(t('openings.reciteRevealedMove', { move: shown }));
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+    if (result.snapshot.phase === 'completed') {
+      speak(t('openings.lineComplete'));
+      showBilanIfNeeded(result.snapshot);
+    } else if (soundEnabled) {
+      speak(t('openings.reciteRevealedMove', { move: sanToVerbal(expectedSan ?? '') }));
+    }
+  }, [chessNotation, maybeRecordReview, showBilanIfNeeded, soundEnabled, speak, t]);
 
   const applyRef = useRef(applyRaw);
   useEffect(() => {
     applyRef.current = applyRaw;
   }, [applyRaw]);
 
-  const finished =
-    snap.phase === 'completed' || snap.phase === 'failed' || snap.phase === 'error';
+  const finished = snap.phase === 'completed' || snap.phase === 'error';
 
   const leaveContinue = useCallback(() => {
+    if (snap.phase === 'reciting') {
+      sessionRef.current.markAbandoned();
+    }
     leaveEphemeralOpeningExercise();
-    goBack();
-  }, [goBack]);
+    router.back();
+  }, [router, snap.phase]);
   const onBack = useActiveSessionBack({
     sessionActive: !loading && snap.phase === 'reciting',
     kind: 'exercice',
@@ -557,7 +579,7 @@ export default function ContinueLineScreen() {
         <Pressable
           onPress={() => {
             leaveEphemeralOpeningExercise();
-            goBack();
+            router.back();
           }}
           style={[styles.btn, { backgroundColor: colors.primary, marginTop: 20 }]}
         >
@@ -592,7 +614,7 @@ export default function ContinueLineScreen() {
       {!!continueOpeningLabel && (
         <Text
           testID="continue-opening-label"
-          numberOfLines={1}
+          numberOfLines={2}
           style={{ color: colors.mutedForeground, fontFamily: 'Inter_600SemiBold', fontSize: 12 }}
         >
           {continueOpeningLabel}
@@ -602,49 +624,66 @@ export default function ContinueLineScreen() {
       <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
         <Text style={[styles.cardLabel, { color: colors.mutedForeground }]}>{t('openings.status')}</Text>
         <Text style={{ color: colors.foreground, fontFamily: 'Inter_500Medium' }}>
-          {snap.phase === 'reciting' && t('openings.yourTurnContinue')}
+          {snap.phase === 'reciting' && t('openings.reciteYourTurn')}
           {snap.phase === 'completed' && t('openings.lineComplete')}
-          {snap.phase === 'failed' && t('openings.failed')}
         </Text>
-        <Text style={{ color: colors.mutedForeground, marginTop: 4 }}>
-          {t('openings.correctMoves', { count: snap.correctCount })}
-        </Text>
-      </View>
-
-      {(() => {
-        const notation = continueLineNotationDisplay(
-          snap.preambleSans,
-          snap.recitedSans,
-          snap.correctCount,
-        );
-        if (notation.kind === 'none') {
-          return (
-            <View
-              style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
-              testID="continue-start-empty"
-            >
-              <Text style={{ color: colors.foreground, fontFamily: 'Inter_400Regular' }}>
-                {t('openings.fromStart', {
-                  side: snap.trainingSide ? ` (${sideLabel(snap.trainingSide)})` : '',
+        {snap.phase === 'reciting' ? (
+          <>
+            <Text style={{ color: colors.mutedForeground, marginTop: 4 }} testID="recite-move-number">
+              {t('openings.reciteExpectedMoveNumber', {
+                number: snap.expectedFullMoveNumber,
+              })}
+            </Text>
+            <Text style={{ color: colors.mutedForeground, marginTop: 2 }} testID="recite-progress">
+              {t('openings.reciteProgress', {
+                done: snap.progressHalfMoves,
+                total: snap.totalHalfMoves,
+              })}
+            </Text>
+            {snap.lastOpponentSan ? (
+              <Text style={{ color: colors.foreground, marginTop: 6 }} testID="recite-last-opponent">
+                {t('openings.reciteLastOpponent', {
+                  move: formatSanForDisplay(snap.lastOpponentSan, chessNotation),
                 })}
               </Text>
-            </View>
-          );
-        }
-        return (
-          <View
-            style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
-            testID={
-              notation.kind === 'start' ? 'continue-start-line' : 'continue-position-reached'
-            }
+            ) : null}
+          </>
+        ) : (
+          <Text style={{ color: colors.mutedForeground, marginTop: 4 }}>
+            {t('openings.correctMoves', { count: snap.correctCount })}
+          </Text>
+        )}
+      </View>
+
+      {snap.recitedSans.length === 0 ? (
+        <View
+          style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
+          testID="continue-start-empty"
+        >
+          <Text style={{ color: colors.foreground, fontFamily: 'Inter_400Regular' }}>
+            {t('openings.fromStart', {
+              side: snap.trainingSide ? ` (${sideLabel(snap.trainingSide)})` : '',
+            })}
+          </Text>
+        </View>
+      ) : (
+        <View
+          style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
+          testID="continue-position-reached"
+        >
+          <Text style={[styles.cardLabel, { color: colors.mutedForeground }]}>
+            {t('openings.reciteHistory')}
+          </Text>
+          <ScrollView
+            horizontal={false}
+            nestedScrollEnabled
+            style={{ maxHeight: 180 }}
+            testID="recite-history-scroll"
           >
-            <Text style={[styles.cardLabel, { color: colors.mutedForeground }]}>
-              {notation.heading}
-            </Text>
-            <NumberedSanRows sans={notation.sans} testID="continue-san-rows" />
-          </View>
-        );
-      })()}
+            <NumberedSanRows sans={snap.recitedSans} testID="continue-san-rows" />
+          </ScrollView>
+        </View>
+      )}
 
       {feedback ? (
         <View
@@ -659,6 +698,26 @@ export default function ContinueLineScreen() {
 
       {!finished && (
         <>
+          {snap.awaitingRetry ? (
+            <Pressable
+              onPress={onReveal}
+              testID="recite-reveal"
+              style={({ pressed }) => [
+                styles.btn,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.border,
+                  borderWidth: 1,
+                  opacity: pressed ? 0.85 : 1,
+                },
+              ]}
+            >
+              <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}>
+                {t('openings.reciteRevealAnswer')}
+              </Text>
+            </Pressable>
+          ) : null}
+
           <Text
             style={{ color: colors.mutedForeground, fontSize: 12, fontFamily: 'Inter_400Regular' }}
             testID="continue-pace-hint"
@@ -702,8 +761,40 @@ export default function ContinueLineScreen() {
         </>
       )}
 
-      {finished && (snap.phase === 'completed' || snap.phase === 'failed') && (
+      {finished && snap.phase === 'completed' && (
         <View style={{ gap: 10 }}>
+          <View
+            style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
+            testID="recite-bilan-inline"
+          >
+            <Text style={[styles.cardLabel, { color: colors.mutedForeground }]}>
+              {t('openings.lineFinishedTitle')}
+            </Text>
+            <Text style={{ color: colors.foreground }}>
+              {t('openings.reciteExpectedMoves', { count: snap.expectedUserMoves })}
+            </Text>
+            <Text style={{ color: colors.foreground }}>
+              {t('openings.reciteFirstTryCorrect', { count: snap.firstTryCorrect })}
+            </Text>
+            <Text style={{ color: colors.foreground }}>
+              {t('openings.reciteTotalErrors', { count: snap.totalErrors })}
+            </Text>
+            <Text style={{ color: colors.foreground }}>
+              {t('openings.reciteRevealed', { count: snap.revealedCount })}
+            </Text>
+            {snap.expectedUserMoves > 0 ? (
+              <Text style={{ color: colors.foreground }}>
+                {t('openings.reciteFirstTryRate', {
+                  percent: Math.round((100 * snap.firstTryCorrect) / snap.expectedUserMoves),
+                })}
+              </Text>
+            ) : null}
+            <Text style={{ color: colors.mutedForeground }}>
+              {t('openings.reciteElapsed', {
+                time: `${Math.floor(snap.elapsedMs / 1000)}s`,
+              })}
+            </Text>
+          </View>
           <Pressable
             onPress={() => retrySame()}
             style={[styles.btn, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1 }]}
@@ -715,23 +806,16 @@ export default function ContinueLineScreen() {
           <Pressable
             onPress={() => startExercise()}
             style={[styles.btn, { backgroundColor: colors.primary }]}
+            testID="recite-new-line"
           >
             <Text style={{ color: colors.primaryForeground, fontFamily: 'Inter_600SemiBold' }}>
               {t('openings.newLine')}
             </Text>
           </Pressable>
           <Pressable
-            onPress={() => {
-              leaveEphemeralOpeningExercise();
-              router.replace(
-                (isMixed
-                  ? '/openings'
-                  : activeFolderIdRef.current
-                    ? `/openings/${encodeURIComponent(activeFolderIdRef.current)}`
-                    : '/openings') as Href,
-              );
-            }}
+            onPress={quitToRepertoire}
             style={[styles.btn, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1 }]}
+            testID="recite-quit"
           >
             <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}>
               {t('openings.returnToRepertoire')}
@@ -764,4 +848,3 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
 });
-
