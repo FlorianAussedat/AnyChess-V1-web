@@ -5,6 +5,11 @@ import { mergeEndgameTrainingDocuments } from '../endgameTraining/persistence/de
 import { mergeTheoreticalDocuments } from '../theoreticalEndgame/persistence/TheoreticalEndgameStore.ts';
 import { getPositionById } from '../endgameTraining/selection/selectors.ts';
 import { mergeRecordDocument } from '../records/scoreDocument.ts';
+import { isOpeningStatsBatchKey } from '../openingStats/types.ts';
+import {
+  mergeOpeningStatsBatchPayload,
+  mergeOpeningStatsMetaPayload,
+} from '../openingStats/OpeningStatsStore.ts';
 
 function compareText(a: string, b: string): number { return a < b ? -1 : a > b ? 1 : 0; }
 
@@ -410,6 +415,11 @@ export function mergeDocumentPayload(
           ...(Object.keys(retired).length ? { retired } : {}),
         }
       : keyed;
+  } else if (docKey === StorageKeys.openingStatsMeta.key) {
+    return mergeOpeningStatsMetaPayload(localRaw, remoteRaw);
+  } else if (isOpeningStatsBatchKey(docKey)) {
+    const month = docKey.slice('anychess.openingStats.batch.'.length, -3);
+    return mergeOpeningStatsBatchPayload(localRaw, remoteRaw, month || '1970-01');
   } else if (
     docKey === StorageKeys.pgnCommentTranslations.key ||
     docKey === StorageKeys.pgnTranslationQueue.key ||

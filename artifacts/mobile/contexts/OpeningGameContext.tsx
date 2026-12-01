@@ -415,7 +415,7 @@ export function OpeningGameProvider({
       const exit = opponentRef.current?.getTheoryExit();
       if (exit?.kind === 'player-deviation') {
         if (!reviewAttemptRef.current) resetReviewAttempt();
-        reviewAttemptRef.current?.markError(exit.ply);
+        reviewAttemptRef.current?.markError(exit.ply, played.san);
         bumpReviewStats();
       }
 

@@ -159,6 +159,18 @@ export const StorageKeys = {
       'OpeningEnrichmentSnapshot { version: 1, tags, files: Record<fileId, { favorite?, tagIds?, contentFingerprint?, updatedAt }>, syncDeletedIds? }',
     documentVersion: 1,
   },
+  /**
+   * Opening training stats index + voluntary-reset tombstones.
+   * Monthly event/session batches use `anychess.openingStats.batch.YYYY-MM.v1`
+   * (discovered via meta.batchMonths — not fixed Syncable keys).
+   */
+  openingStatsMeta: {
+    key: 'anychess.openingStats.meta.v1',
+    feature: 'openings/stats',
+    shape:
+      'OpeningStatsMetaDocument { schemaVersion: 1, batchMonths, tombstones, updatedAt }',
+    documentVersion: 1,
+  },
   pgnCommentTranslations: {
     key: 'anychess.pgnCommentTranslations.v1',
     feature: 'pgn/comments',

@@ -42,6 +42,8 @@ import {
   getStrengthBand,
 } from '@/lib/difficulty/StockfishStrengthBands';
 import { preferencesStore } from '@/lib/preferences';
+import { persistPlayOpeningStats, newOpeningStatsId } from '@/lib/openingStats';
+import { openingEnrichmentStore } from '@/lib/repertoire/OpeningEnrichmentStore';
 
 /**
  * Opening Game play route.
@@ -92,11 +94,8 @@ export default function OpeningPlayRoute() {
     parkedRef.current = session;
     autoUnmasteredRef.current = session.autoUnmastered === true;
     originRef.current = session.origin;
-    if (session.origin === 'review') {
-      setRevisionIds({ fileId: session.fileId, pathId: session.pathId });
-    } else {
-      setRevisionIds(null);
-    }
+    // Always keep ids for opening-stats; mastery writes stay review-gated.
+    setRevisionIds({ fileId: session.fileId, pathId: session.pathId });
     setLineLabel(session.lineName?.trim() || session.displayName);
     setTrainingPathSans(session.pathSans);
   }, []);
@@ -308,6 +307,8 @@ export default function OpeningPlayRoute() {
           origin={originRef.current}
           fileId={revisionIds?.fileId}
           pathId={revisionIds?.pathId}
+          pathSans={trainingPathSans}
+          trainingSide={playerColor === 'b' ? 'black' : 'white'}
         />
         <OpeningGameScreen />
       </ApplyInitialColor>
@@ -319,24 +320,75 @@ function ReviewAttemptRecorder({
   origin,
   fileId,
   pathId,
+  pathSans,
+  trainingSide,
 }: {
   origin: 'review' | 'study' | null;
   fileId?: string;
   pathId?: string;
+  pathSans?: string[] | null;
+  trainingSide: 'white' | 'black';
 }) {
   const { trainingState, reviewStats, getFinalLineComment, openingLabel } = useOpeningGame();
   const bilanKeyRef = useRef<string | null>(null);
+  const statsSessionIdRef = useRef(newOpeningStatsId('osess'));
+  const statsPersistedRef = useRef(false);
+  const startedAtIsoRef = useRef(new Date().toISOString());
 
   useEffect(() => {
     bilanKeyRef.current = null;
+    statsPersistedRef.current = false;
+    statsSessionIdRef.current = newOpeningStatsId('osess');
+    startedAtIsoRef.current = new Date().toISOString();
   }, [pathId]);
 
+  const persistStats = useCallback(
+    (status: 'completed' | 'abandoned' | 'interrupted') => {
+      if (statsPersistedRef.current || !fileId || !pathId) return;
+      // Do not invent a session when nothing was evaluated and the user left early.
+      if (
+        status !== 'completed' &&
+        reviewStats.errorMoveCount === 0 &&
+        reviewStats.revealedMoveCount === 0 &&
+        !reviewStats.revealedContinuation
+      ) {
+        return;
+      }
+      statsPersistedRef.current = true;
+      const contentRevision =
+        openingEnrichmentStore.getFileMeta(fileId)?.contentRevision ?? null;
+      const endedAtIso = new Date().toISOString();
+      void persistPlayOpeningStats({
+        snapshot: reviewStats,
+        fileId,
+        pathId,
+        pathSans,
+        trainingSide,
+        contentRevision,
+        sessionId: statsSessionIdRef.current,
+        status,
+        startedAtIso: startedAtIsoRef.current,
+        endedAtIso,
+        activeDurationMs: Math.max(
+          0,
+          Date.parse(endedAtIso) - Date.parse(startedAtIsoRef.current),
+        ),
+        exerciseMode: origin === 'review' ? 'review' : 'play',
+      }).catch(() => {
+        statsPersistedRef.current = false;
+      });
+    },
+    [fileId, origin, pathId, pathSans, reviewStats, trainingSide],
+  );
+
   useEffect(() => {
-    if (origin !== 'review' || trainingState !== 'lineComplete' || !fileId || !pathId) {
+    if (trainingState !== 'lineComplete' || !fileId || !pathId) {
       return;
     }
     const key = `${fileId}:${pathId}`;
     void (async () => {
+      persistStats('completed');
+      if (origin !== 'review') return;
       const totals = await commitOpeningReviewAttempt(
         'review',
         fileId,
@@ -357,7 +409,28 @@ function ReviewAttemptRecorder({
           : undefined,
       });
     })();
-  }, [fileId, getFinalLineComment, openingLabel, origin, pathId, reviewStats, trainingState]);
+  }, [
+    fileId,
+    getFinalLineComment,
+    openingLabel,
+    origin,
+    pathId,
+    persistStats,
+    reviewStats,
+    trainingState,
+  ]);
+
+  const trainingStateRef = useRef(trainingState);
+  trainingStateRef.current = trainingState;
+
+  // Flush evaluated work on unmount (Android back / screen dispose) without
+  // inventing empty abandoned sessions.
+  useEffect(() => {
+    return () => {
+      if (trainingStateRef.current === 'lineComplete') return;
+      persistStats('abandoned');
+    };
+  }, [persistStats]);
 
   return null;
 }

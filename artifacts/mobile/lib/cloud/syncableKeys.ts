@@ -1,8 +1,14 @@
 import { StorageKeys } from '../storage/StorageKeys.ts';
+import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
+import { isOpeningStatsBatchKey } from '../openingStats/types.ts';
+import { listOpeningStatsBatchKeysFromStorage } from '../openingStats/batchKeys.ts';
 
 /**
  * User-owned documents that follow a device across sign-in.
  * Ephemeral sessions (lecteur en cours, activités ouvertes) stay local.
+ *
+ * Opening-stats monthly batches are discovered dynamically from meta (and from
+ * remote doc keys) so history is not forced into a single LWW JSON blob.
  */
 export const SYNCABLE_STORAGE_KEYS = [
   StorageKeys.repertoires.key,
@@ -11,6 +17,7 @@ export const SYNCABLE_STORAGE_KEYS = [
   StorageKeys.pgnTranslationQueue.key,
   StorageKeys.openingLineMastery.key,
   StorageKeys.openingEnrichments.key,
+  StorageKeys.openingStatsMeta.key,
   StorageKeys.userPreferences.key,
   StorageKeys.userProfile.key,
   StorageKeys.openingQuizRecords.key,
@@ -30,6 +37,23 @@ export type SyncableStorageKey = (typeof SYNCABLE_STORAGE_KEYS)[number];
 
 export function isSyncableStorageKey(key: string): key is SyncableStorageKey {
   return (SYNCABLE_STORAGE_KEYS as readonly string[]).includes(key);
+}
+
+export function isExtendedSyncableStorageKey(key: string): boolean {
+  return isSyncableStorageKey(key) || isOpeningStatsBatchKey(key);
+}
+
+/**
+ * Fixed syncable keys plus opening-stats batch documents known locally and/or
+ * advertised by the remote document list.
+ */
+export async function listExtendedSyncableStorageKeys(
+  storage: KeyValueStorage,
+  remoteDocKeys: readonly string[] = [],
+): Promise<string[]> {
+  const batchKeys = await listOpeningStatsBatchKeysFromStorage(storage);
+  const remoteBatches = remoteDocKeys.filter(isOpeningStatsBatchKey);
+  return [...new Set([...SYNCABLE_STORAGE_KEYS, ...batchKeys, ...remoteBatches])];
 }
 
 export const CLOUD_ACTIVE_USER_KEY = 'anychess.cloud.activeUser.v1';

@@ -42,6 +42,7 @@ import {
   SYNCABLE_STORAGE_KEYS,
   cloudBackupKey,
   cloudWorkspaceKey,
+  listExtendedSyncableStorageKeys,
 } from './syncableKeys.ts';
 import { decideCloudTransfer } from './syncTransport.ts';
 import type {
@@ -423,8 +424,12 @@ export class CloudSyncEngine {
       note: 'Remote repertoire listed before any guest copy.',
     });
     const local = await readDocs(this.storage);
+    const guestImportKeys = await listExtendedSyncableStorageKeys(
+      this.storage,
+      remoteDocs.map((d) => d.docKey),
+    );
     const merged: Record<string, string | null> = {};
-    for (const key of SYNCABLE_STORAGE_KEYS) {
+    for (const key of guestImportKeys) {
       merged[key] = mergeDocumentPayload(key, mergeDocumentPayload(key, local[key] ?? null, guestDocs[key] ?? null), remoteMap.get(key)?.payload ?? null);
     }
     if (
@@ -441,7 +446,7 @@ export class CloudSyncEngine {
       return { ok: false, error: 'remote_unverified' };
     }
     try {
-      for (const key of SYNCABLE_STORAGE_KEYS) {
+      for (const key of guestImportKeys) {
         if (stale()) return { ok: false, error: 'signed_out' };
         const next = merged[key];
         if (next == null) continue;
@@ -482,7 +487,7 @@ export class CloudSyncEngine {
     }
     if (stale()) return { ok: false, error: 'signed_out' };
     await this.withSilentWrites(async () => {
-      for (const key of SYNCABLE_STORAGE_KEYS) {
+      for (const key of guestImportKeys) {
         if (stale()) return;
         if (this.storage.updateItem) await this.storage.updateItem(key, live => stale() ? live : mergeDocumentPayload(key, live, merged[key] ?? null), 'cloud');
         else if (merged[key] != null) await this.storage.setItem(key, merged[key]!);
@@ -954,13 +959,17 @@ export class CloudSyncEngine {
       const remoteDocs = await cloudStep('sync.list_documents', 'remote', () => this.remote.listDocuments(user.id));
       if (stale()) return this.getState();
       const remoteMap = new Map(remoteDocs.map((doc) => [doc.docKey, doc]));
+      const syncKeys = await listExtendedSyncableStorageKeys(
+        this.storage,
+        remoteDocs.map((d) => d.docKey),
+      );
       const localDocs = await cloudStep('sync.read_documents', 'local', () => readDocs(this.storage));
       if (stale()) return this.getState();
-      if (SYNCABLE_STORAGE_KEYS.some(key => remoteMap.get(key)?.payload != null && !documentPayloadsEqual(remoteMap.get(key)?.payload, localDocs[key]))) {
+      if (syncKeys.some(key => remoteMap.get(key)?.payload != null && !documentPayloadsEqual(remoteMap.get(key)?.payload, localDocs[key]))) {
         await cloudStep('sync.backup', 'local', () => this.backupLocal(false));
       }
       const merged: Record<string, string | null> = { ...localDocs };
-      const push = async (key: (typeof SYNCABLE_STORAGE_KEYS)[number], payload: string) => {
+      const push = async (key: string, payload: string) => {
         const sessionUser = await this.auth.getUser();
         if (stale() || !sessionUser || sessionUser.id !== ownerId) return false;
         await cloudStep('sync.upsert_document', 'remote', () => this.remote.upsertDocument(ownerId, {
@@ -976,7 +985,7 @@ export class CloudSyncEngine {
         remoteMap.set(key, { docKey: key, payload, updatedAt: new Date().toISOString(), deletedAt: null, revision: (previous?.revision ?? 0) + 1 });
         return true;
       };
-      for (const key of SYNCABLE_STORAGE_KEYS) {
+      for (const key of syncKeys) {
         if (stale()) return this.getState();
         const local = localDocs[key] ?? null;
         const remote = remoteMap.get(key)?.payload ?? null;
@@ -988,7 +997,7 @@ export class CloudSyncEngine {
       if (stale()) return this.getState();
       const seen = this.mutationEpoch;
       const fresh = await cloudStep('sync.reread_documents', 'local', () => readDocs(this.storage));
-      for (const key of SYNCABLE_STORAGE_KEYS) {
+      for (const key of syncKeys) {
         if (stale()) return this.getState();
         if (documentPayloadsEqual(fresh[key], localDocs[key])) continue;
         const next = mergeDocumentPayload(key, fresh[key] ?? null, merged[key] ?? null);
@@ -1001,12 +1010,12 @@ export class CloudSyncEngine {
       this.syncAudit.reads++;
       const confirmed = new Map((await cloudStep('sync.verify_remote', 'remote', () => this.remote.listDocuments(ownerId))).map(doc => [doc.docKey, doc.payload]));
       if (stale()) return this.getState();
-      for (const key of SYNCABLE_STORAGE_KEYS) {
+      for (const key of syncKeys) {
         const combined = mergeDocumentPayload(key, merged[key] ?? null, confirmed.get(key) ?? null);
         if (!documentPayloadsEqual(combined, confirmed.get(key))) this.requireFollowUp('remote_differs', key);
         merged[key] = combined;
       }
-      for (const key of SYNCABLE_STORAGE_KEYS) {
+      for (const key of syncKeys) {
         if (stale()) return this.getState();
         let repertoireChanged=false;
         const apply = (onDisk: string | null) => {
@@ -1137,10 +1146,11 @@ export async function restoreBackup(
     const parsed = JSON.parse(raw) as { ownerId?: string; docs?: Record<string, string | null> };
     const owner = (await storage.getItem(CLOUD_ACTIVE_USER_KEY)) ?? GUEST_OWNER_ID;
     if ((parsed.ownerId ?? GUEST_OWNER_ID) !== owner || !parsed.docs || typeof parsed.docs !== 'object' || Array.isArray(parsed.docs)) return false;
-    if (SYNCABLE_STORAGE_KEYS.some(key => parsed.docs![key] != null && typeof parsed.docs![key] !== 'string')) return false;
+    const restoreKeys = await listExtendedSyncableStorageKeys(storage, Object.keys(parsed.docs));
+    if (restoreKeys.some(key => parsed.docs![key] != null && typeof parsed.docs![key] !== 'string')) return false;
     const before = await readDocs(storage);
     await verifiedBackup(storage, owner, before);
-    for (const key of SYNCABLE_STORAGE_KEYS) {
+    for (const key of restoreKeys) {
       if (((await storage.getItem(CLOUD_ACTIVE_USER_KEY)) ?? GUEST_OWNER_ID) !== owner) return false;
       const backup = parsed.docs[key] ?? null;
       if (!backup) continue;
