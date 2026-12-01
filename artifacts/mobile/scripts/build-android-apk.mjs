@@ -3,6 +3,10 @@
  * from the working tree's responsibility: the release key stays in .signing/.
  *
  * Usage: node scripts/build-android-apk.mjs stable|development
+ *
+ * Development builds force JS embed (`debuggableVariants = []`) so the APK is
+ * usable without Metro, while keeping package com.anychess.dev and the
+ * historical Expo debug certificate FA:C6:17….
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -30,6 +34,67 @@ function run(command, args, extraEnv, cwd = MOBILE_ROOT) {
   }
 }
 
+function ensureHistoricalDevKeystore() {
+  const homeKs = path.join(os.homedir(), '.android', 'debug.keystore');
+  const appKs = path.join(MOBILE_ROOT, 'android', 'app', 'debug.keystore');
+  const expected = 'FA:C6:17:45:DC:09:03:78:6F:B9:ED:E6:2A:96:2B:39:9F:73:48:F0:BB:6F:89:9B:83:32:66:75:91:03:3B:9C';
+  const list = (ks) => {
+    if (!fs.existsSync(ks)) return null;
+    const out = spawnSync(
+      'keytool',
+      ['-list', '-v', '-keystore', ks, '-storepass', 'android', '-alias', 'androiddebugkey'],
+      { encoding: 'utf8' },
+    );
+    const text = `${out.stdout || ''}\n${out.stderr || ''}`;
+    const m = text.match(/SHA256:\s*([0-9A-Fa-f:]+)/);
+    return m ? m[1].toUpperCase() : null;
+  };
+  const normalize = (v) => String(v || '').toUpperCase().replace(/[^0-9A-F]/g, '');
+  let source = null;
+  for (const candidate of [homeKs, appKs, path.join(MOBILE_ROOT, '.signing', 'dev-debug.keystore')]) {
+    if (normalize(list(candidate)) === normalize(expected)) {
+      source = candidate;
+      break;
+    }
+  }
+  if (!source) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'anychess-dev-ks-'));
+    const pack = spawnSync('npm', ['pack', 'expo-template-bare-minimum@58.0.36', '--pack-destination', tmp], {
+      encoding: 'utf8',
+    });
+    if (pack.status !== 0) throw new Error('npm pack expo-template-bare-minimum failed');
+    const tgz = fs.readdirSync(tmp).find((n) => n.endsWith('.tgz'));
+    spawnSync('tar', ['-xzf', path.join(tmp, tgz), '-C', tmp], { encoding: 'utf8' });
+    source = path.join(tmp, 'package', 'android', 'app', 'debug.keystore');
+    if (normalize(list(source)) !== normalize(expected)) {
+      throw new Error('Expo template keystore is not FA:C6:17…');
+    }
+  }
+  fs.mkdirSync(path.dirname(homeKs), { recursive: true, mode: 0o700 });
+  fs.copyFileSync(source, homeKs);
+  fs.chmodSync(homeKs, 0o600);
+  if (fs.existsSync(path.dirname(appKs))) {
+    fs.copyFileSync(source, appKs);
+    fs.chmodSync(appKs, 0o600);
+  }
+  console.log('[anychess] Dev debug keystore ready SHA-256 FA:C6:17…');
+}
+
+function enableDebugJsEmbed() {
+  const gradle = path.join(MOBILE_ROOT, 'android', 'app', 'build.gradle');
+  let text = fs.readFileSync(gradle, 'utf8');
+  if (text.includes('debuggableVariants = []')) return;
+  if (!text.includes('// debuggableVariants = ["liteDebug", "prodDebug"]')) {
+    throw new Error('android/app/build.gradle missing debuggableVariants marker');
+  }
+  text = text.replace(
+    '// debuggableVariants = ["liteDebug", "prodDebug"]',
+    '// Force embed for autonomous Dev APKs (no Metro).\n    debuggableVariants = []',
+  );
+  fs.writeFileSync(gradle, text);
+  console.log('[anychess] debug JS embed enabled (debuggableVariants = [])');
+}
+
 const androidHome = process.env.ANDROID_HOME || path.join(os.homedir(), 'android-sdk');
 const client = variant === 'stable' ? 'app' : 'dev';
 const env = {
@@ -48,14 +113,31 @@ if (variant === 'stable') {
   run(process.execPath, [path.join(MOBILE_ROOT, 'scripts', 'verify-release-keystore.mjs')], env);
 }
 
+if (variant === 'development') {
+  run(process.execPath, [path.join(MOBILE_ROOT, 'scripts', 'ensure-supabase-public-env.mjs')], env);
+  ensureHistoricalDevKeystore();
+}
+
 const packageJson = path.join(MOBILE_ROOT, 'package.json');
 const packageBackup = fs.readFileSync(packageJson);
 try {
   run('pnpm', ['exec', 'expo', 'prebuild', '--platform', 'android', '--no-install', '--clean'], env);
+  if (variant === 'development') {
+    ensureHistoricalDevKeystore();
+    enableDebugJsEmbed();
+  }
   const gradleEnv = {
     ...env,
     PATH: `${androidHome}/cmdline-tools/latest/bin:${androidHome}/platform-tools:${process.env.PATH ?? ''}`,
   };
+  // Load public Supabase env into gradle/metro bundling process if present.
+  const envFile = path.join(MOBILE_ROOT, '.env');
+  if (fs.existsSync(envFile)) {
+    for (const line of fs.readFileSync(envFile, 'utf8').split('\n')) {
+      const m = line.trim().match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
+      if (m && !gradleEnv[m[1]]) gradleEnv[m[1]] = m[2];
+    }
+  }
   const task = variant === 'stable' ? ':app:assembleRelease' : ':app:assembleDebug';
   run(
     path.join(MOBILE_ROOT, 'android', 'gradlew'),
