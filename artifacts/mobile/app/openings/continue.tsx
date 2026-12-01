@@ -30,6 +30,7 @@ import { NumberedSanRows } from '@/components/moves/NumberedSanRows';
 import { sideLabel } from '@/components/RepertoireSidePicker';
 import { useActiveSessionBack } from '@/hooks/useActiveSessionBack';
 import { repertoireService, mixedTrainingKey, pickMixedLine, filterEntriesByReviewSide, ephemeralSessionForOrigin, repertoireFromSans, leaveEphemeralOpeningExercise, applyReviewPick, pickReviewLineFromMemory, listReviewPoolEntries, recordOpeningRevisionResult } from '@/lib/repertoire';
+import { resolveNextReviewPick } from '@/lib/openingRevision';
 import type { ReviewSideFilter } from '@/lib/repertoire';
 import { getOpeningDisplayName } from '@/lib/openings';
 import { formatSanForDisplay } from '@/lib/chess/notation';
@@ -268,14 +269,19 @@ export default function ContinueLineScreen() {
         const sessionData = existing
           ? eph!
           : (() => {
-              const pick = pickReviewLineFromMemory(
-                listReviewPoolEntries(
-                  repertoireService.getFolders(),
-                  repertoireService.getAllFiles(),
-                ),
-                undefined,
-                reviewSideRef.current,
-              );
+              const pick =
+                resolveNextReviewPick({
+                  folders: repertoireService.getFolders(),
+                  files: repertoireService.getAllFiles(),
+                }) ??
+                pickReviewLineFromMemory(
+                  listReviewPoolEntries(
+                    repertoireService.getFolders(),
+                    repertoireService.getAllFiles(),
+                  ),
+                  undefined,
+                  reviewSideRef.current,
+                );
               return pick ? applyReviewPick(pick, 'review') : null;
             })();
         if (sessionData) {

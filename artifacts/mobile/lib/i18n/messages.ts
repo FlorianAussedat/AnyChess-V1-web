@@ -166,6 +166,29 @@ export type MessageKey =
   | 'openings.manageTitle'
   | 'openings.hubLead'
   | 'openings.hubReviewHint'
+  | 'openings.strategyTitle'
+  | 'openings.strategyRandom'
+  | 'openings.strategyIntelligent'
+  | 'openings.strategyFrequentErrors'
+  | 'openings.strategyManual'
+  | 'openings.sessionLengthTitle'
+  | 'openings.sessionLengthN'
+  | 'openings.sessionLengthFree'
+  | 'openings.revisionNoneDue'
+  | 'openings.revisionAllNew'
+  | 'openings.revisionNoLines'
+  | 'openings.revisionPlanReady'
+  | 'openings.manualSelectHint'
+  | 'openings.masteryStatusNew'
+  | 'openings.masteryStatusFragile'
+  | 'openings.masteryStatusLearning'
+  | 'openings.masteryStatusMastered'
+  | 'openings.masteryStatusDue'
+  | 'openings.adaptiveMasteryMeta'
+  | 'openings.masteryModeReview'
+  | 'openings.masteryModeRecite'
+  | 'openings.masteryModePlay'
+  | 'openings.masteryUnevaluated'
   | 'openings.hubLearnHint'
   | 'openings.reviewPoolSummary'
   | 'openings.activePgnList'
@@ -1768,6 +1791,29 @@ const fr: Dict = {
   'openings.hubLead':
     'Découvre tes ouvertures, puis entraîne-toi à retrouver les bons coups.',
   'openings.hubReviewHint': 'Retrouve les bons coups de tes ouvertures.',
+  'openings.strategyTitle': 'Stratégie de sélection',
+  'openings.strategyRandom': 'Aléatoire',
+  'openings.strategyIntelligent': 'Révision intelligente',
+  'openings.strategyFrequentErrors': 'Erreurs fréquentes',
+  'openings.strategyManual': 'Sélection manuelle',
+  'openings.sessionLengthTitle': 'Longueur de session',
+  'openings.sessionLengthN': '{{count}} lignes',
+  'openings.sessionLengthFree': 'Libre',
+  'openings.revisionNoneDue': 'Aucune échéance aujourd’hui — entraînement de secours proposé.',
+  'openings.revisionAllNew': 'Répertoire neuf — uniquement des nouvelles lignes.',
+  'openings.revisionNoLines': 'Aucune ligne disponible pour cette stratégie.',
+  'openings.revisionPlanReady': 'Session préparée : {{count}} / {{available}} lignes.',
+  'openings.manualSelectHint': 'Coche les PGN à inclure, puis lance un exercice.',
+  'openings.masteryStatusNew': 'Nouvelle',
+  'openings.masteryStatusFragile': 'Fragile',
+  'openings.masteryStatusLearning': 'En apprentissage',
+  'openings.masteryStatusMastered': 'Maîtrisée',
+  'openings.masteryStatusDue': 'À réviser',
+  'openings.adaptiveMasteryMeta': '{{mode}} · {{status}} · {{percent}} %',
+  'openings.masteryModeReview': 'Réviser',
+  'openings.masteryModeRecite': 'Récite',
+  'openings.masteryModePlay': 'Jouer',
+  'openings.masteryUnevaluated': '{{mode}} · Nouvelle',
   'openings.hubLearnHint':
     'Parcours tes ouvertures à ton rythme, coup par coup.',
   'openings.reviewPoolSummary': 'PGN actifs · {{files}} fichiers · {{lines}} lignes',
@@ -3536,6 +3582,29 @@ const en: Dict = {
   'openings.hubLead':
     'Discover your openings, then practice finding the right moves.',
   'openings.hubReviewHint': 'Find the right moves of your openings.',
+  'openings.strategyTitle': 'Selection strategy',
+  'openings.strategyRandom': 'Random',
+  'openings.strategyIntelligent': 'Smart review',
+  'openings.strategyFrequentErrors': 'Frequent errors',
+  'openings.strategyManual': 'Manual selection',
+  'openings.sessionLengthTitle': 'Session length',
+  'openings.sessionLengthN': '{{count}} lines',
+  'openings.sessionLengthFree': 'Free',
+  'openings.revisionNoneDue': 'Nothing due today — fallback practice suggested.',
+  'openings.revisionAllNew': 'Fresh repertoire — new lines only.',
+  'openings.revisionNoLines': 'No lines available for this strategy.',
+  'openings.revisionPlanReady': 'Session ready: {{count}} / {{available}} lines.',
+  'openings.manualSelectHint': 'Tick the PGNs to include, then start an exercise.',
+  'openings.masteryStatusNew': 'New',
+  'openings.masteryStatusFragile': 'Fragile',
+  'openings.masteryStatusLearning': 'Learning',
+  'openings.masteryStatusMastered': 'Mastered',
+  'openings.masteryStatusDue': 'Due',
+  'openings.adaptiveMasteryMeta': '{{mode}} · {{status}} · {{percent}}%',
+  'openings.masteryModeReview': 'Review',
+  'openings.masteryModeRecite': 'Recite',
+  'openings.masteryModePlay': 'Play',
+  'openings.masteryUnevaluated': '{{mode}} · New',
   'openings.hubLearnHint':
     'Browse your openings at your own pace, move by move.',
   'openings.reviewPoolSummary': 'Active PGNs · {{files}} files · {{lines}} lines',

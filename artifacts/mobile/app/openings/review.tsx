@@ -18,10 +18,20 @@ import {
   applyReviewPick,
   countReviewLines,
   listReviewPoolEntries,
-  pickReviewLineFromMemory,
   pgnFileDisplayName,
   sideToPlayerColor,
 } from '@/lib/repertoire';
+import {
+  planOpeningRevisionSession,
+  resolveNextReviewPick,
+  reconstructAdaptiveMastery,
+  pickRepresentativeFileMastery,
+  type OpeningRevisionSelectionStrategyId,
+  type OpeningSessionLength,
+  type OpeningAdaptiveMasteryState,
+  OPENING_SESSION_LENGTH_OPTIONS,
+} from '@/lib/openingRevision';
+import { openingStatsStore } from '@/lib/openingStats';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { GuestLibraryLock } from '@/components/openings/GuestLibraryLock';
 import { HubModeCard } from '@/components/HubModeCard';
@@ -29,6 +39,13 @@ import { sideLabel } from '@/components/RepertoireSidePicker';
 import { preferencesStore } from '@/lib/preferences';
 import { getStrengthBand } from '@/lib/difficulty/StockfishStrengthBands';
 import { DesignTokens } from '@/constants/designTokens';
+
+const STRATEGIES: OpeningRevisionSelectionStrategyId[] = [
+  'random',
+  'intelligent',
+  'frequent-errors',
+  'manual',
+];
 
 export default function OpeningsReviewScreen() {
   const colors = useColors();
@@ -38,35 +55,176 @@ export default function OpeningsReviewScreen() {
   const { ready, folders, getAllFiles } = useRepertoireLibrary();
   const access = usePersonalPgnAccess();
   const [poolOpen, setPoolOpen] = useState(false);
+  const [strategy, setStrategy] = useState<OpeningRevisionSelectionStrategyId>('intelligent');
+  const [sessionLength, setSessionLength] = useState<OpeningSessionLength>(10);
+  const [manualKeys, setManualKeys] = useState<string[]>([]);
+  const [planning, setPlanning] = useState(false);
+  const [planNote, setPlanNote] = useState<string | null>(null);
+  const [masteryByFile, setMasteryByFile] = useState<
+    Record<string, OpeningAdaptiveMasteryState | null>
+  >({});
 
+  const files = useMemo(() => getAllFiles(), [getAllFiles, ready]);
   const entries = useMemo(
-    () => listReviewPoolEntries(folders, getAllFiles()),
-    [folders, getAllFiles],
+    () => listReviewPoolEntries(folders, files),
+    [folders, files],
   );
   const lineCount = countReviewLines(entries);
   const canTrain = entries.length > 0;
 
-  const startPlay = useCallback(() => {
-    const pick = pickReviewLineFromMemory(entries);
-    if (!pick) return;
-    applyReviewPick(pick, 'review');
-    const color = sideToPlayerColor(pick.side);
-    const band = getStrengthBand(
-      preferencesStore.getPreferences().stockfishStrengthBandId || '',
-    ).id;
-    router.push(
-      `/openings/play?folderId=${encodeURIComponent(pick.folder.id)}&fileId=${encodeURIComponent(pick.file.id)}&color=${color}&band=${encodeURIComponent(band)}&from=review` as Href,
-    );
-  }, [entries, router]);
+  const loadPoolMastery = useCallback(async () => {
+    try {
+      const { sessions, events } = await openingStatsStore.loadAll();
+      const reconstructed = reconstructAdaptiveMastery({
+        sessions,
+        events,
+        modes: ['review'],
+      });
+      const states = [...reconstructed.values()];
+      const next: Record<string, OpeningAdaptiveMasteryState | null> = {};
+      for (const entry of entries) {
+        next[entry.file.id] = pickRepresentativeFileMastery(states, entry.file.id, 'review');
+      }
+      setMasteryByFile(next);
+    } catch {
+      setMasteryByFile({});
+    }
+  }, [entries]);
 
-  const startContinue = useCallback(() => {
-    const pick = pickReviewLineFromMemory(entries);
-    if (!pick) return;
-    applyReviewPick(pick, 'review');
-    router.push(
-      `/openings/continue?folderId=${encodeURIComponent(pick.folder.id)}&fileId=${encodeURIComponent(pick.file.id)}&from=review` as Href,
-    );
-  }, [entries, router]);
+  const strategyLabel = useCallback(
+    (id: OpeningRevisionSelectionStrategyId) => {
+      switch (id) {
+        case 'random':
+          return t('openings.strategyRandom');
+        case 'intelligent':
+          return t('openings.strategyIntelligent');
+        case 'frequent-errors':
+          return t('openings.strategyFrequentErrors');
+        case 'manual':
+          return t('openings.strategyManual');
+      }
+    },
+    [t],
+  );
+
+  const masteryStatusLabel = useCallback(
+    (status: OpeningAdaptiveMasteryState['status']) => {
+      switch (status) {
+        case 'new':
+          return t('openings.masteryStatusNew');
+        case 'fragile':
+          return t('openings.masteryStatusFragile');
+        case 'learning':
+          return t('openings.masteryStatusLearning');
+        case 'mastered':
+          return t('openings.masteryStatusMastered');
+        case 'due':
+          return t('openings.masteryStatusDue');
+      }
+    },
+    [t],
+  );
+
+  const masteryMetaForFile = useCallback(
+    (fileId: string) => {
+      const state = masteryByFile[fileId];
+      const mode = t('openings.masteryModeReview');
+      if (!state || state.scorePercent == null) {
+        return t('openings.masteryUnevaluated', { mode });
+      }
+      return t('openings.adaptiveMasteryMeta', {
+        mode,
+        status: masteryStatusLabel(state.status),
+        percent: state.scorePercent,
+      });
+    },
+    [masteryByFile, masteryStatusLabel, t],
+  );
+
+  const masteryAccent = useCallback(
+    (fileId: string) => {
+      const status = masteryByFile[fileId]?.status;
+      if (status === 'due' || status === 'mastered') return colors.primary;
+      if (status === 'fragile') return colors.destructive;
+      return colors.mutedForeground;
+    },
+    [colors, masteryByFile],
+  );
+
+  const ensurePlan = useCallback(
+    async (exerciseMode: 'review' | 'recite-line') => {
+      setPlanning(true);
+      try {
+        const plan = await planOpeningRevisionSession({
+          folders,
+          files,
+          strategy,
+          exerciseMode: exerciseMode === 'recite-line' ? 'recite-line' : 'review',
+          count: sessionLength,
+          manualKeys: strategy === 'manual' ? manualKeys : undefined,
+        });
+        if (plan.notes.includes('no-due')) {
+          setPlanNote(t('openings.revisionNoneDue'));
+        } else if (plan.notes.includes('all-new')) {
+          setPlanNote(t('openings.revisionAllNew'));
+        } else if (plan.items.length === 0) {
+          setPlanNote(t('openings.revisionNoLines'));
+        } else {
+          setPlanNote(
+            t('openings.revisionPlanReady', {
+              count: plan.items.length,
+              available: plan.availableCount,
+            }),
+          );
+        }
+        return plan;
+      } finally {
+        setPlanning(false);
+      }
+    },
+    [files, folders, manualKeys, sessionLength, strategy, t],
+  );
+
+  const launchPick = useCallback(
+    (mode: 'play' | 'continue') => {
+      const pick = resolveNextReviewPick({ folders, files });
+      if (!pick) return;
+      applyReviewPick(pick, 'review');
+      if (mode === 'play') {
+        const color = sideToPlayerColor(pick.side);
+        const band = getStrengthBand(
+          preferencesStore.getPreferences().stockfishStrengthBandId || '',
+        ).id;
+        router.push(
+          `/openings/play?folderId=${encodeURIComponent(pick.folder.id)}&fileId=${encodeURIComponent(pick.file.id)}&color=${color}&band=${encodeURIComponent(band)}&from=review` as Href,
+        );
+      } else {
+        router.push(
+          `/openings/continue?folderId=${encodeURIComponent(pick.folder.id)}&fileId=${encodeURIComponent(pick.file.id)}&from=review` as Href,
+        );
+      }
+    },
+    [files, folders, router],
+  );
+
+  const startPlay = useCallback(async () => {
+    await ensurePlan('review');
+    launchPick('play');
+  }, [ensurePlan, launchPick]);
+
+  const startContinue = useCallback(async () => {
+    await ensurePlan('recite-line');
+    launchPick('continue');
+  }, [ensurePlan, launchPick]);
+
+  const toggleManualFile = useCallback((fileId: string, pathIds: string[]) => {
+    setManualKeys((prev) => {
+      const keys = pathIds.map((p) => `${fileId}:${p}`);
+      const allSelected = keys.every((k) => prev.includes(k));
+      if (allSelected) return prev.filter((k) => !keys.includes(k));
+      return [...new Set([...prev, ...keys])];
+    });
+  }, []);
 
   return (
     <View
@@ -92,20 +250,102 @@ export default function OpeningsReviewScreen() {
         <GuestLibraryLock />
       ) : (
         <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
+          <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
+            {t('openings.strategyTitle')}
+          </Text>
+          <View style={styles.chipRow}>
+            {STRATEGIES.map((id) => {
+              const selected = strategy === id;
+              return (
+                <Pressable
+                  key={id}
+                  onPress={() => setStrategy(id)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  style={({ pressed }) => [
+                    styles.chip,
+                    {
+                      borderColor: selected ? colors.primary : colors.border,
+                      backgroundColor: selected ? colors.primary + '22' : colors.card,
+                      opacity: pressed ? 0.85 : 1,
+                    },
+                  ]}
+                  testID={`review-strategy-${id}`}
+                >
+                  <Text
+                    style={[
+                      styles.chipText,
+                      { color: selected ? colors.primary : colors.foreground },
+                    ]}
+                  >
+                    {strategyLabel(id)}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
+            {t('openings.sessionLengthTitle')}
+          </Text>
+          <View style={styles.chipRow}>
+            {OPENING_SESSION_LENGTH_OPTIONS.map((n) => {
+              const selected = sessionLength === n;
+              const label =
+                n === 0 ? t('openings.sessionLengthFree') : t('openings.sessionLengthN', { count: n });
+              return (
+                <Pressable
+                  key={String(n)}
+                  onPress={() => setSessionLength(n)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  style={({ pressed }) => [
+                    styles.chip,
+                    {
+                      borderColor: selected ? colors.primary : colors.border,
+                      backgroundColor: selected ? colors.primary + '22' : colors.card,
+                      opacity: pressed ? 0.85 : 1,
+                    },
+                  ]}
+                  testID={`review-length-${n}`}
+                >
+                  <Text
+                    style={[
+                      styles.chipText,
+                      { color: selected ? colors.primary : colors.foreground },
+                    ]}
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {planNote ? (
+            <Text style={[styles.planNote, { color: colors.mutedForeground }]} testID="review-plan-note">
+              {planNote}
+            </Text>
+          ) : null}
+
           {canTrain ? (
             <>
               <HubModeCard
                 title={t('openings.playVsRepertoire')}
                 description={t('openings.playVsDesc')}
                 iconName="game-controller-outline"
-                onPress={startPlay}
+                onPress={() => {
+                  if (!planning) void startPlay();
+                }}
                 testID="review-play-btn"
               />
               <HubModeCard
                 title={t('openings.continueLine')}
                 description={t('openings.continueLineDesc')}
                 iconName="git-branch-outline"
-                onPress={startContinue}
+                onPress={() => {
+                  if (!planning) void startContinue();
+                }}
                 testID="review-continue-btn"
               />
             </>
@@ -116,7 +356,13 @@ export default function OpeningsReviewScreen() {
           )}
 
           <Pressable
-            onPress={() => setPoolOpen((open) => !open)}
+            onPress={() => {
+              setPoolOpen((open) => {
+                const next = !open;
+                if (next) void loadPoolMastery();
+                return next;
+              });
+            }}
             accessibilityRole="button"
             accessibilityState={{ expanded: poolOpen }}
             style={({ pressed }) => [
@@ -151,25 +397,55 @@ export default function OpeningsReviewScreen() {
               ) : (
                 <>
                   <Text style={[styles.listTitle, { color: colors.mutedForeground }]}>
-                    {t('openings.activePgnList')}
+                    {strategy === 'manual'
+                      ? t('openings.manualSelectHint')
+                      : t('openings.activePgnList')}
                   </Text>
-                  {entries.map((entry) => (
-                    <View
-                      key={entry.file.id}
-                      style={[styles.pgnChip, { borderColor: colors.border, backgroundColor: colors.card }]}
-                    >
-                      <Text style={[styles.pgnName, { color: colors.foreground }]}>
-                        {pgnFileDisplayName(entry.file)}
-                      </Text>
-                      <Text style={[styles.pgnMeta, { color: colors.mutedForeground }]}>
-                        {entry.folder.name}
-                        {' · '}
-                        {sideLabel(entry.side)}
-                        {' · '}
-                        {t('openings.linesShort', { count: entry.paths.length })}
-                      </Text>
-                    </View>
-                  ))}
+                  {entries.map((entry) => {
+                    const pathKeys = entry.paths.map((p) => `${entry.file.id}:${p.id}`);
+                    const selected =
+                      strategy === 'manual' && pathKeys.every((k) => manualKeys.includes(k));
+                    return (
+                      <Pressable
+                        key={entry.file.id}
+                        disabled={strategy !== 'manual'}
+                        onPress={() =>
+                          toggleManualFile(
+                            entry.file.id,
+                            entry.paths.map((p) => p.id),
+                          )
+                        }
+                        style={({ pressed }) => [
+                          styles.pgnChip,
+                          {
+                            borderColor: selected ? colors.primary : colors.border,
+                            backgroundColor: colors.card,
+                            opacity: pressed && strategy === 'manual' ? 0.85 : 1,
+                          },
+                        ]}
+                        testID={`review-pool-file-${entry.file.id}`}
+                      >
+                        <Text style={[styles.pgnName, { color: colors.foreground }]}>
+                          {strategy === 'manual' ? (selected ? '✓ ' : '○ ') : ''}
+                          {pgnFileDisplayName(entry.file)}
+                        </Text>
+                        <Text style={[styles.pgnMeta, { color: colors.mutedForeground }]}>
+                          {entry.folder.name}
+                          {' · '}
+                          {sideLabel(entry.side)}
+                          {' · '}
+                          {t('openings.linesShort', { count: entry.paths.length })}
+                        </Text>
+                        <Text
+                          style={[styles.pgnMastery, { color: masteryAccent(entry.file.id) }]}
+                          accessibilityLabel={masteryMetaForFile(entry.file.id)}
+                          testID={`review-pool-mastery-${entry.file.id}`}
+                        >
+                          {masteryMetaForFile(entry.file.id)}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
                 </>
               )}
             </View>
@@ -177,18 +453,17 @@ export default function OpeningsReviewScreen() {
         </ScrollView>
       )}
 
-      {access.signedIn ? <Pressable
-        onPress={() => router.push('/openings/manage' as Href)}
-        style={({ pressed }) => [
-          styles.manageLink,
-          { opacity: pressed ? 0.7 : 1 },
-        ]}
-        testID="review-manage-link"
-      >
-        <Text style={[styles.manageLabel, { color: colors.primary }]}>
-          {t('openings.managePgn')}
-        </Text>
-      </Pressable> : null}
+      {access.signedIn ? (
+        <Pressable
+          onPress={() => router.push('/openings/manage' as Href)}
+          style={({ pressed }) => [styles.manageLink, { opacity: pressed ? 0.7 : 1 }]}
+          testID="review-manage-link"
+        >
+          <Text style={[styles.manageLabel, { color: colors.primary }]}>
+            {t('openings.managePgn')}
+          </Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -197,6 +472,23 @@ const styles = StyleSheet.create({
   root: { flex: 1, paddingHorizontal: 14, gap: 12 },
   list: { gap: 12, paddingBottom: 16 },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  sectionLabel: {
+    fontSize: 11,
+    fontFamily: 'Inter_600SemiBold',
+    letterSpacing: 0.6,
+    marginTop: 2,
+  },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    minHeight: DesignTokens.minTouchTarget,
+    justifyContent: 'center',
+  },
+  chipText: { fontSize: 13, lineHeight: 16, fontFamily: 'Inter_600SemiBold' },
+  planNote: { fontSize: 13, lineHeight: 18, fontFamily: 'Inter_400Regular' },
   disclosure: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -232,6 +524,17 @@ const styles = StyleSheet.create({
   },
   pgnName: { fontSize: 14, lineHeight: 18, fontFamily: 'Inter_600SemiBold' },
   pgnMeta: { fontSize: 12, lineHeight: 16, fontFamily: 'Inter_400Regular' },
-  manageLink: { minHeight: DesignTokens.minTouchTarget, paddingVertical: 12, alignItems: 'center', justifyContent: 'center' },
-  manageLabel: { fontSize: 14, lineHeight: 18, fontFamily: 'Inter_600SemiBold', textAlign: 'center' },
+  pgnMastery: { fontSize: 12, lineHeight: 16, fontFamily: 'Inter_500Medium', marginTop: 2 },
+  manageLink: {
+    minHeight: DesignTokens.minTouchTarget,
+    paddingVertical: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  manageLabel: {
+    fontSize: 14,
+    lineHeight: 18,
+    fontFamily: 'Inter_600SemiBold',
+    textAlign: 'center',
+  },
 });
