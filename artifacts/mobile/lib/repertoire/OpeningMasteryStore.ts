@@ -25,9 +25,22 @@ export type OpeningLineMasteryRecord = {
   lastRevisionAt: string;
 };
 
+export type OpeningRetiredMasteryRecord = OpeningLineMasteryRecord & {
+  /** Active key before retirement (`fileId:pathId`). */
+  originalKey: string;
+  retiredAt: string;
+  /** Stable line revision at retirement (enrichment contentRevision). */
+  contentRevision?: number;
+};
+
 export type OpeningLineMasterySnapshot = {
   version: 1;
   lines: Record<string, OpeningLineMasteryRecord>;
+  /**
+   * Historical results no longer attributed to current line mastery.
+   * Keys are opaque (`retired:<fileId>:<stamp>:<n>`).
+   */
+  retired?: Record<string, OpeningRetiredMasteryRecord>;
   syncDeletedIds?: string[];
 };
 
@@ -60,9 +73,32 @@ function readDeletedIds(raw: unknown): string[] | undefined {
   return ids.length ? ids : undefined;
 }
 
+function validateRetired(raw: unknown): OpeningRetiredMasteryRecord | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const row = raw as Record<string, unknown>;
+  const base = validateRecord(raw);
+  if (!base) return null;
+  if (typeof row.originalKey !== 'string' || !row.originalKey) return null;
+  if (typeof row.retiredAt !== 'string') return null;
+  return {
+    ...base,
+    originalKey: row.originalKey,
+    retiredAt: row.retiredAt,
+    contentRevision:
+      typeof row.contentRevision === 'number' && Number.isFinite(row.contentRevision)
+        ? Math.max(0, Math.floor(row.contentRevision))
+        : undefined,
+  };
+}
+
 function validate(parsed: unknown): OpeningLineMasterySnapshot | null {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-  const row = parsed as { version?: unknown; lines?: unknown; syncDeletedIds?: unknown };
+  const row = parsed as {
+    version?: unknown;
+    lines?: unknown;
+    retired?: unknown;
+    syncDeletedIds?: unknown;
+  };
   if (row.version !== 1) return null;
   if (!row.lines || typeof row.lines !== 'object' || Array.isArray(row.lines)) return null;
   const lines: Record<string, OpeningLineMasteryRecord> = {};
@@ -71,17 +107,38 @@ function validate(parsed: unknown): OpeningLineMasterySnapshot | null {
     if (!rec) continue;
     lines[key] = rec;
   }
+  let retired: Record<string, OpeningRetiredMasteryRecord> | undefined;
+  if (row.retired && typeof row.retired === 'object' && !Array.isArray(row.retired)) {
+    retired = {};
+    for (const [key, value] of Object.entries(row.retired as Record<string, unknown>)) {
+      const rec = validateRetired(value);
+      if (!rec) continue;
+      retired[key] = rec;
+    }
+    if (Object.keys(retired).length === 0) retired = undefined;
+  }
   const syncDeletedIds = readDeletedIds(row.syncDeletedIds);
-  return syncDeletedIds ? { version: 1, lines, syncDeletedIds } : { version: 1, lines };
+  return {
+    version: 1,
+    lines,
+    ...(retired ? { retired } : {}),
+    ...(syncDeletedIds ? { syncDeletedIds } : {}),
+  };
 }
 
 function withLines(
   prev: OpeningLineMasterySnapshot,
   lines: Record<string, OpeningLineMasteryRecord>,
   extraDeleted: string[] = [],
+  retired: Record<string, OpeningRetiredMasteryRecord> | undefined = prev.retired,
 ): OpeningLineMasterySnapshot {
   const syncDeletedIds = [...new Set([...(prev.syncDeletedIds ?? []), ...extraDeleted])];
-  return syncDeletedIds.length ? { version: 1, lines, syncDeletedIds } : { version: 1, lines };
+  return {
+    version: 1,
+    lines,
+    ...(retired && Object.keys(retired).length ? { retired } : {}),
+    ...(syncDeletedIds.length ? { syncDeletedIds } : {}),
+  };
 }
 
 export class OpeningMasteryStore {
@@ -147,10 +204,51 @@ export class OpeningMasteryStore {
       totalSuccesses: (prev?.totalSuccesses ?? 0) + (result === 'success' ? 1 : 0),
       lastRevisionAt: at,
     };
-    this.snapshot = withLines(this.snapshot!, { ...this.snapshot!.lines, [key]: next });
+    // Clear tombstone so a re-trained line after chess reset can sync again.
+    const clearedDeleted = (this.snapshot!.syncDeletedIds ?? []).filter((id) => id !== key);
+    const base = withLines(this.snapshot!, { ...this.snapshot!.lines, [key]: next });
+    this.snapshot = clearedDeleted.length
+      ? { ...base, syncDeletedIds: clearedDeleted }
+      : { version: 1, lines: base.lines, ...(base.retired ? { retired: base.retired } : {}) };
     await this.persist();
     this.emit();
     return next;
+  }
+
+  /**
+   * Retire ALL active mastery for a file after a chess-content / side change.
+   * History is kept under `retired` and active keys are tombstoned so a later
+   * restore of the same SAN sequence does not revive prior mastery.
+   */
+  async retireFileMastery(
+    fileId: string,
+    options?: { contentRevision?: number; at?: string },
+  ): Promise<number> {
+    await this.ensureLoaded();
+    const prefix = `${fileId}:`;
+    const lines = { ...this.snapshot!.lines };
+    const retired = { ...(this.snapshot!.retired ?? {}) };
+    const removed: string[] = [];
+    const stamp = options?.at ?? new Date().toISOString();
+    let n = 0;
+    for (const [key, rec] of Object.entries(lines)) {
+      if (!key.startsWith(prefix)) continue;
+      delete lines[key];
+      removed.push(key);
+      const retiredKey = `retired:${fileId}:${stamp}:${n}`;
+      retired[retiredKey] = {
+        ...rec,
+        originalKey: key,
+        retiredAt: stamp,
+        contentRevision: options?.contentRevision,
+      };
+      n += 1;
+    }
+    if (removed.length === 0) return 0;
+    this.snapshot = withLines(this.snapshot!, lines, removed, retired);
+    await this.persist();
+    this.emit();
+    return removed.length;
   }
 
   async pruneFile(fileId: string): Promise<void> {

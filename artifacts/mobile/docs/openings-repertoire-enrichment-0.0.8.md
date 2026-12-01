@@ -49,10 +49,31 @@ Stockées dans les commentaires PGN via `%cal` / `%csl` (compatible conventions 
 | Mod échiquéenne | Réconcilie annotations ; `pruneOrphans` maîtrise (historique sous anciennes clés) |
 | Mod présentation | Pas de reset maîtrise |
 
+## Favoris — source de vérité
+
+- **0.0.8 SoT :** `openingEnrichments.files[id].favorite`
+- **Miroir :** `StoredPgnFile.priority` (Apprendre + visibilité 0.0.7)
+- Seed `priority→favorite` uniquement si le sidecar n’a **aucune** décision (`favorite` undefined) — ne ressuscite jamais un `favorite=false`
+- Après sync : `syncPriorityFromEnrichment()` aligne `priority` sur le sidecar
+
+## Maîtrise — révision de contenu
+
+Sur modification échiquéenne (SAN / FEN / couleur travaillée) :
+
+1. `contentRevision++` dans le sidecar
+2. `retireFileMastery(fileId)` — historique déplacé vers `retired`, clés actives tombstonées
+3. Restaurer l’ancienne séquence **ne** réactive **pas** l’ancienne maîtrise
+
+Les edits de présentation (nom, tags, favoris, commentaires, flèches) ne bumpent pas la révision.
+
+## Annotations — protection 0.0.7
+
+Backup `annotatedPgnBackup` dans le sidecar. Si un éditeur ancien retire `%cal`/`%csl` à empreinte échiquéenne égale, `recoverAnnotationsFromBackup` restaure à la sauvegarde 0.0.8.
+
 ## Risque 0.0.7 ↔ 0.0.8
 
-Le back-fill local de `sortIndex` (PR02) ne suffit pas pour favoris/tags. Le sidecar syncable est la mitigation : même si 0.0.7 écrase le répertoire, les enrichissements restent sur leur propre document distant. Pas de migration Supabase prod dans cette PR.
+Le sidecar syncable survit aux réécritures `repertoire.v2`. Limite LWW : deux appareils qui éditent le même tag/favori en parallèle — le `updatedAt` le plus récent gagne ; pas de fusion champ-à-champ des `tagIds` (dernier gagnant). Pas de migration Supabase prod.
 
 ## Tests
 
-`lib/repertoire/__tests__/openingEnrichmentPr03.test.ts` + régressions PR01/PR02 / i18n / sync.
+`openingEnrichmentPr03.test.ts`, `openingPr03Validation.test.ts`, `openingDuplicateVariantService.test.ts` + régressions PR01/PR02 / i18n / sync.

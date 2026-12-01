@@ -27,11 +27,22 @@ export type OpeningTag = {
 };
 
 export type OpeningFileEnrichment = {
-  /** User favorite (mirrored to file.priority). */
+  /** User favorite — source of truth on 0.0.8 (mirrored onto file.priority). */
   favorite?: boolean;
   tagIds?: string[];
   /** Last known chess-content fingerprint (optional cache). */
   contentFingerprint?: string;
+  /**
+   * Monotonic chess-content revision. Bumped when moves / start FEN / side change.
+   * Mastery of prior revisions is retired and must not auto-reactivate.
+   */
+  contentRevision?: number;
+  /**
+   * Last 0.0.8 PGN snapshot that still carried personal comments / %cal / %csl.
+   * Used to recover annotations if a 0.0.7 save stripped unrecognized directives
+   * while leaving the same chess fingerprint.
+   */
+  annotatedPgnBackup?: string;
   updatedAt: string;
 };
 
@@ -92,6 +103,14 @@ export function validateOpeningEnrichment(raw: unknown): OpeningEnrichmentSnapsh
       tagIds: tagIds?.length ? [...new Set(tagIds)] : undefined,
       contentFingerprint:
         typeof file.contentFingerprint === 'string' ? file.contentFingerprint : undefined,
+      contentRevision:
+        typeof file.contentRevision === 'number' && Number.isFinite(file.contentRevision)
+          ? Math.max(0, Math.floor(file.contentRevision))
+          : undefined,
+      annotatedPgnBackup:
+        typeof file.annotatedPgnBackup === 'string' && file.annotatedPgnBackup.trim()
+          ? file.annotatedPgnBackup
+          : undefined,
       updatedAt: file.updatedAt,
     };
   }

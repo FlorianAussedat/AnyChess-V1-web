@@ -1,7 +1,7 @@
 /**
  * React hook over the openings enrichment sidecar (favorites + custom tags).
- * Favorites are written through repertoireService.setFilePriority so the
- * Learning `priority` flag and the sidecar stay mirrored.
+ * Favorites: sidecar is 0.0.8 source of truth; repertoire `priority` is the mirror
+ * written through repertoireService.setFilePriority / syncPriorityFromEnrichment.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { getActiveCloudEngine } from '@/lib/cloud';
@@ -19,9 +19,7 @@ export function useOpeningEnrichment() {
 
   const refresh = useCallback(async () => {
     try {
-      await repertoireService.ensureLoaded();
-      await openingEnrichmentStore.ensureLoaded();
-      await openingEnrichmentStore.mirrorPrioritiesFromFiles(repertoireService.getAllFiles());
+      await repertoireService.syncPriorityFromEnrichment();
       setTags(openingEnrichmentStore.getTags());
     } finally {
       setReady(true);
@@ -118,7 +116,6 @@ export function useOpeningEnrichment() {
 
   return {
     ready,
-    tick,
     tags,
     isFavorite,
     tagIdsForFile,

@@ -43,15 +43,15 @@ describe('Android install variants', () => {
     assert.equal(dev.expo.android.versionCode, 1);
     assert.equal(stable.expo.android.versionCode, 8);
     assert.equal(standalone.expo.android.versionCode, 2);
-    assert.equal(stable.expo.version, '0.0.7');
+    assert.equal(stable.expo.version, '0.0.8');
     assert.equal(stable.expo.scheme, 'mobile');
     assert.equal(dev.expo.slug, 'anychessdev');
     assert.equal(dev.expo.scheme, 'anychessdev');
     assert.equal(pluginNames(stable).includes('expo-dev-client'), false);
     assert.ok(pluginNames(stable).includes('./plugins/withReleaseSigning.js'));
     assert.ok(pluginNames(stable).includes('./plugins/withStandaloneAutolinking.js'));
-    assert.equal(dev.expo.version, '0.0.7');
-    assert.equal(standalone.expo.version, '0.0.7');
+    assert.equal(dev.expo.version, '0.0.8');
+    assert.equal(standalone.expo.version, '0.0.8');
   });
 
   it('uses a discreet dev launcher and the final icon plus splash for the release', () => {

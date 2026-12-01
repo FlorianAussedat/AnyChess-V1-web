@@ -396,10 +396,23 @@ export function mergeDocumentPayload(
   else if (docKey === StorageKeys.gameLibrary.key) merged = mergeGameLibrary(local, remote);
   else if (docKey === StorageKeys.openingEnrichments.key) {
     merged = mergeOpeningEnrichments(local, remote);
+  } else if (docKey === StorageKeys.openingLineMastery.key) {
+    const keyed = mergeKeyedRecords(local, remote) as Record<string, unknown> | null;
+    const a = asRecord(local);
+    const b = asRecord(remote);
+    const retired = dropDeletedKeys(
+      mergeEntries(a?.retired, b?.retired),
+      deletedIdSet(a, b),
+    );
+    merged = keyed
+      ? {
+          ...keyed,
+          ...(Object.keys(retired).length ? { retired } : {}),
+        }
+      : keyed;
   } else if (
     docKey === StorageKeys.pgnCommentTranslations.key ||
     docKey === StorageKeys.pgnTranslationQueue.key ||
-    docKey === StorageKeys.openingLineMastery.key ||
     docKey === StorageKeys.chessCultureFeedback.key
   ) {
     merged = mergeKeyedRecords(local, remote);

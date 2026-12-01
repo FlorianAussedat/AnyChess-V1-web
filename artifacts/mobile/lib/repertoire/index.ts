@@ -291,5 +291,9 @@ export {
   shouldShowOpeningBoardAnnotations,
 } from './openingRevealGuards';
 export type { OpeningRevealContext } from './openingRevealGuards';
+export {
+  recoverAnnotationsFromBackup,
+  pgnHasPersonalAnnotations,
+} from './openingAnnotationRecovery';
 
 

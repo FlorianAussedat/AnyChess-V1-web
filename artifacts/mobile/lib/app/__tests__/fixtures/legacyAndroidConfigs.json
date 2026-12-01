@@ -3,7 +3,7 @@
     "expo": {
       "name": "AnyChess Dev",
       "slug": "anychessdev",
-      "version": "0.0.7",
+      "version": "0.0.8",
       "orientation": "portrait",
       "icon": "./assets/icon/android-dev-icon.png",
       "scheme": "anychessdev",
@@ -65,7 +65,7 @@
     "expo": {
       "name": "AnyChess",
       "slug": "mobile",
-      "version": "0.0.7",
+      "version": "0.0.8",
       "orientation": "portrait",
       "icon": "./assets/images/icon.png",
       "scheme": "mobile",
@@ -137,7 +137,7 @@
     "expo": {
       "name": "AnyChess",
       "slug": "mobile",
-      "version": "0.0.7",
+      "version": "0.0.8",
       "orientation": "portrait",
       "icon": "./assets/images/icon.png",
       "scheme": "anychess",

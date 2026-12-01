@@ -163,22 +163,26 @@ export class OpeningEnrichmentStore {
     await this.persist();
   }
 
-  async setFavorite(fileId: string, favorite: boolean): Promise<OpeningFileEnrichment> {
-    await this.ensureLoaded();
-    const stamp = nowIso();
+  private patchFile(
+    fileId: string,
+    patch: Partial<OpeningFileEnrichment>,
+  ): OpeningFileEnrichment {
     const prev = this.snapshot!.files[fileId];
     const next: OpeningFileEnrichment = {
       ...prev,
-      favorite,
-      tagIds: prev?.tagIds,
-      contentFingerprint: prev?.contentFingerprint,
-      updatedAt: stamp,
+      ...patch,
+      updatedAt: nowIso(),
     };
     this.snapshot!.files[fileId] = next;
-    // Clear tombstone if re-favoriting after delete of file meta
     this.snapshot!.syncDeletedIds = (this.snapshot!.syncDeletedIds ?? []).filter(
       (id) => id !== fileEnrichmentTombstone(fileId),
     );
+    return next;
+  }
+
+  async setFavorite(fileId: string, favorite: boolean): Promise<OpeningFileEnrichment> {
+    await this.ensureLoaded();
+    const next = this.patchFile(fileId, { favorite });
     await this.persist();
     return next;
   }
@@ -187,19 +191,9 @@ export class OpeningEnrichmentStore {
     await this.ensureLoaded();
     const known = new Set(Object.keys(this.snapshot!.tags));
     const unique = [...new Set(tagIds.filter((id) => known.has(id)))];
-    const stamp = nowIso();
-    const prev = this.snapshot!.files[fileId];
-    const next: OpeningFileEnrichment = {
-      ...prev,
-      favorite: prev?.favorite,
+    const next = this.patchFile(fileId, {
       tagIds: unique.length ? unique : undefined,
-      contentFingerprint: prev?.contentFingerprint,
-      updatedAt: stamp,
-    };
-    this.snapshot!.files[fileId] = next;
-    this.snapshot!.syncDeletedIds = (this.snapshot!.syncDeletedIds ?? []).filter(
-      (id) => id !== fileEnrichmentTombstone(fileId),
-    );
+    });
     await this.persist();
     return next;
   }
@@ -229,15 +223,36 @@ export class OpeningEnrichmentStore {
 
   async setContentFingerprint(fileId: string, fingerprint: string): Promise<void> {
     await this.ensureLoaded();
-    const prev = this.snapshot!.files[fileId];
-    this.snapshot!.files[fileId] = {
-      ...prev,
-      favorite: prev?.favorite,
-      tagIds: prev?.tagIds,
-      contentFingerprint: fingerprint,
-      updatedAt: nowIso(),
-    };
+    this.patchFile(fileId, { contentFingerprint: fingerprint });
     await this.persist();
+  }
+
+  /** Bump chess-content revision; returns the new revision number. */
+  async bumpContentRevision(
+    fileId: string,
+    fingerprint?: string,
+  ): Promise<number> {
+    await this.ensureLoaded();
+    const prev = this.snapshot!.files[fileId];
+    const nextRev = (prev?.contentRevision ?? 0) + 1;
+    this.patchFile(fileId, {
+      contentRevision: nextRev,
+      ...(fingerprint ? { contentFingerprint: fingerprint } : {}),
+    });
+    await this.persist();
+    return nextRev;
+  }
+
+  async setAnnotatedPgnBackup(fileId: string, pgnText: string): Promise<void> {
+    await this.ensureLoaded();
+    const text = pgnText.trim();
+    if (!text) return;
+    this.patchFile(fileId, { annotatedPgnBackup: text });
+    await this.persist();
+  }
+
+  contentRevisionFor(fileId: string): number {
+    return this.snapshot?.files[fileId]?.contentRevision ?? 0;
   }
 
   /** Drop enrichment when a repertoire file is deleted. */
@@ -258,8 +273,8 @@ export class OpeningEnrichmentStore {
   }
 
   /**
-   * Seed favorites from legacy `priority` flags once.
-   * Does not clear priority; mirrors into the sidecar.
+   * Seed favorites from legacy `priority` only when the sidecar has no decision yet.
+   * Never overwrites an explicit favorite=false (prevents 0.0.7 priority resurrection).
    */
   async mirrorPrioritiesFromFiles(
     files: readonly { id: string; priority?: boolean }[],
@@ -270,17 +285,39 @@ export class OpeningEnrichmentStore {
     for (const file of files) {
       if (file.priority !== true) continue;
       const meta = this.snapshot!.files[file.id];
-      if (meta?.favorite === true) continue;
+      if (meta && meta.favorite !== undefined) continue;
       this.snapshot!.files[file.id] = {
         ...meta,
         favorite: true,
         tagIds: meta?.tagIds,
         contentFingerprint: meta?.contentFingerprint,
+        contentRevision: meta?.contentRevision,
+        annotatedPgnBackup: meta?.annotatedPgnBackup,
         updatedAt: stamp,
       };
       changed = true;
     }
     if (changed) await this.persist();
+  }
+
+  /**
+   * Push sidecar favorites onto repertoire `priority` so Apprendre matches Gérer.
+   * Sidecar is the 0.0.8 source of truth after the first explicit decision.
+   */
+  applyFavoritesToPriority(
+    files: { id: string; priority?: boolean }[],
+  ): { changed: boolean } {
+    if (!this.snapshot) return { changed: false };
+    let changed = false;
+    for (const file of files) {
+      const fav = this.snapshot.files[file.id]?.favorite;
+      if (fav === undefined) continue;
+      const next = fav === true;
+      if ((file.priority === true) === next) continue;
+      file.priority = next;
+      changed = true;
+    }
+    return { changed };
   }
 }
 
