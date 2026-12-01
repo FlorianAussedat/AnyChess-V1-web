@@ -30,6 +30,24 @@ On compare uniquement le SHA-256.
 
 Le certificat debug Expo, SHA-256 `FA:C6:17:45:DC:09:03:78:6F:B9:ED:E6:2A:96:2B:39:9F:73:48:F0:BB:6F:89:9B:83:32:66:75:91:03:3B:9C`, signe uniquement AnyChess Dev (`com.anychess.dev`). Il est refusé pour Stable.
 
+### AnyChess Dev (`com.anychess.dev`)
+
+Empreinte publique : `signing/dev-debug-cert.json`.
+
+Ce certificat est le **keystore debug public** d’`expo-template-bare-minimum` (`android/app/debug.keystore`), pas un secret privé. Toutes les APK Dev 0.0.7 / 0.0.8 compatibles (`FA:C6:17…`) en dérivent.
+
+Avant un build Dev :
+
+```bash
+node scripts/ensure-dev-debug-keystore.mjs
+# optionnel après prebuild :
+node scripts/ensure-dev-debug-keystore.mjs --install-android-app
+```
+
+`scripts/build-android-apk.mjs development` appelle déjà ces étapes. Un `~/.android/debug.keystore` généré localement (ex. `E6:5D:BA…`) **ne doit jamais** signer une mise à jour Dev.
+
+Le fichier `.signing/dev-debug.keystore` est gitignoré. Seule l’empreinte publique est versionnée.
+
 Stable utilise la clé privée créée par `scripts/create-stable-release-keystore.mjs`. Son empreinte publique est `signing/stable-release-cert.json`. Le keystore historique de `com.anychess.standalone` reste introuvable et n’est pas remplacé par cette clé.
 
 Vérification :

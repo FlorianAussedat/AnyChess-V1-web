@@ -48,10 +48,23 @@ if (variant === 'stable') {
   run(process.execPath, [path.join(MOBILE_ROOT, 'scripts', 'verify-release-keystore.mjs')], env);
 }
 
+if (variant === 'development') {
+  // Restore FA:C6:17… before prebuild so ~/.android and .signing match history.
+  run(process.execPath, [path.join(MOBILE_ROOT, 'scripts', 'ensure-dev-debug-keystore.mjs')], env);
+}
+
 const packageJson = path.join(MOBILE_ROOT, 'package.json');
 const packageBackup = fs.readFileSync(packageJson);
 try {
   run('pnpm', ['exec', 'expo', 'prebuild', '--platform', 'android', '--no-install', '--clean'], env);
+  if (variant === 'development') {
+    // After --clean, pin android/app/debug.keystore to the historical cert.
+    run(
+      process.execPath,
+      [path.join(MOBILE_ROOT, 'scripts', 'ensure-dev-debug-keystore.mjs'), '--install-android-app'],
+      env,
+    );
+  }
   const gradleEnv = {
     ...env,
     PATH: `${androidHome}/cmdline-tools/latest/bin:${androidHome}/platform-tools:${process.env.PATH ?? ''}`,
