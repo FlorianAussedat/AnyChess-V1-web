@@ -23,23 +23,33 @@ import { useOpeningEnrichment } from '@/hooks/useOpeningEnrichment';
 import {
   activeOpeningFilterCount,
   emptyOpeningLibraryFilter,
+  exportOpeningLines,
   filterOpeningFiles,
   hasAssignedRepertoireSide,
   isOpeningFolderRoot,
   isUnfiledOpeningFolder,
   listChildFolders,
   needsOppositeSideMoveConfirm,
+  openingExportInputsFromSources,
+  openingFolderBreadcrumb,
+  openingImportFilename,
+  planOpeningPgnImport,
   pgnFileDisplayName,
   pruneFileSelectionCoveredByFolders,
   pruneNestedFolderSelection,
+  repertoireService,
+  resolveOpeningExportSelection,
+  selectLinesForImport,
   selectedPgnImports,
   selectionTotalCount,
+  type OpeningExportFormat,
   type OpeningFilterableFile,
   type OpeningLibraryFilter,
   type RepertoireFolder,
   type RepertoireSide,
   type StoredPgnFile,
 } from '@/lib/repertoire';
+import { requestPgnExport } from '@/lib/files/presentChessExport';
 import { pickPgnFile } from '@/lib/repertoire/pickPgnFile';
 import {
   indexPgnGamesLight,
@@ -58,6 +68,7 @@ import { OpeningSortMenu } from '@/components/openings/OpeningSortMenu';
 import { OpeningFilterBar } from '@/components/openings/OpeningFilterBar';
 import { OpeningTagsModal } from '@/components/openings/OpeningTagsModal';
 import { GuestLibraryLock } from '@/components/openings/GuestLibraryLock';
+import { OpeningExportModal } from '@/components/openings/OpeningExportModal';
 import { RepertoireSidePicker, sideLabel } from '@/components/RepertoireSidePicker';
 import {
   PgnGameSelectModal,
@@ -321,9 +332,74 @@ export default function OpeningsManageScreen() {
     [beginFolderPick, launchExternalEditor, t],
   );
 
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportFormat, setExportFormat] = useState<OpeningExportFormat>('independent');
+  const [exportBusy, setExportBusy] = useState(false);
+
   const openImport = useCallback(() => {
     router.push('/openings/import' as Href);
   }, [router]);
+
+  const exportSelectionSources = useMemo(() => {
+    const count = selectionTotalCount(selectedFolderIds.size, selectedFileIds.size);
+    if (!selecting || count === 0) return [];
+    return resolveOpeningExportSelection({
+      folders,
+      files: getAllFiles(),
+      selectedFolderIds,
+      selectedFileIds,
+    });
+  }, [folders, getAllFiles, selectedFileIds, selectedFolderIds, selecting]);
+
+  const runExportSelection = useCallback(async () => {
+    if (exportSelectionSources.length === 0) return;
+    setExportBusy(true);
+    try {
+      const sideByFolderId = new Map(
+        folders.map((f) => [f.id, (f.side ?? null) as RepertoireSide | null]),
+      );
+      const folderPathById = new Map(
+        folders.map((f) => [
+          f.id,
+          openingFolderBreadcrumb(folders, f.id, { unfiledLabel: t('openings.toClassify') })
+            .map((c) => c.name)
+            .join('/'),
+        ]),
+      );
+      const tagsByFileId = new Map<string, string[]>();
+      const favoriteByFileId = new Map<string, boolean>();
+      for (const src of exportSelectionSources) {
+        const tagIds = enrichment.tagIdsForFile(src.id);
+        const tagNames = tagIds
+          .map((id) => enrichment.tags.find((tag) => tag.id === id)?.name)
+          .filter((n): n is string => !!n);
+        if (tagNames.length) tagsByFileId.set(src.id, tagNames);
+        if (enrichment.isFavorite(src.id)) favoriteByFileId.set(src.id, true);
+      }
+      const inputs = openingExportInputsFromSources(exportSelectionSources, {
+        sideByFolderId,
+        folderPathById,
+        tagsByFileId,
+        favoriteByFileId,
+      });
+      const exported = exportOpeningLines(inputs, exportFormat);
+      if (!exported.pgnText.trim()) {
+        setStatusMsg(t('files.failed'));
+        return;
+      }
+      await requestPgnExport(
+        exportSelectionSources.length === 1
+          ? exportSelectionSources[0]!.filename
+          : 'anychess-openings.pgn',
+        exported.pgnText,
+      );
+      setExportOpen(false);
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setExportBusy(false);
+    }
+  }, [enrichment, exportFormat, exportSelectionSources, folders, t]);
 
   const openEditPgn = useCallback(() => {
     void pickOpeningPgn('edit');
@@ -363,8 +439,42 @@ export default function OpeningsManageScreen() {
           pendingImport.selectedIndices,
           pendingImport.filename,
         );
-        for (const item of imports) {
-          await importPgn(folderId, item.filename, item.pgnText, item.displayName);
+        const folder = folders.find((f) => f.id === folderId) ?? null;
+        const side = folder && hasAssignedRepertoireSide(folder.side) ? folder.side : null;
+        const sourceText = imports.map((item) => item.pgnText.trim()).filter(Boolean).join('\n\n');
+        const plan = planOpeningPgnImport({
+          pgnText: sourceText,
+          side,
+          existingFiles: getAllFiles(),
+          destinationFolderId: folderId,
+        });
+        const lines = selectLinesForImport(plan, 'skip') ?? [];
+        if (lines.length === 0 && plan.linesDetected > 0) {
+          setStatusMsg(
+            t('openings.importResultSummary', {
+              imported: 0,
+              skipped: plan.duplicateCount,
+              invalid: plan.invalidCount,
+              destination: folder?.name ?? folderId,
+            }),
+          );
+          clearImportFlow();
+          return;
+        }
+        if (lines.length > 0) {
+          await repertoireService.importOpeningLinesBatch(
+            folderId,
+            lines.map((line, index) => ({
+              filename: openingImportFilename(line.suggestedName, index),
+              pgnText: line.pgnText,
+              displayName: line.suggestedName,
+            })),
+          );
+        } else {
+          // Fallback: legacy single-game write when expansion finds nothing.
+          for (const item of imports) {
+            await importPgn(folderId, item.filename, item.pgnText, item.displayName);
+          }
         }
         clearImportFlow();
         expandFolders([folderId]);
@@ -375,7 +485,7 @@ export default function OpeningsManageScreen() {
         setBusy(false);
       }
     },
-    [clearImportFlow, expandFolders, importPgn, pendingImport],
+    [clearImportFlow, expandFolders, folders, getAllFiles, importPgn, pendingImport, t],
   );
 
   const submitCreate = useCallback(async () => {
@@ -988,6 +1098,25 @@ export default function OpeningsManageScreen() {
               </Text>
             </Pressable>
           ) : null}
+          {selecting && exportSelectionSources.length > 0 ? (
+            <Pressable
+              testID="export-selection-btn"
+              accessibilityRole="button"
+              accessibilityLabel={t('openings.exportPgn')}
+              onPress={() => {
+                setExportFormat('independent');
+                setExportOpen(true);
+              }}
+              style={({ pressed }) => [
+                styles.selectBtn,
+                { borderColor: colors.border, opacity: pressed ? 0.8 : 1 },
+              ]}
+            >
+              <Text style={[styles.compactActionLabel, { color: colors.foreground }]}>
+                {t('openings.exportPgn')}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
         {selecting && selectedCount > 0 ? (
           <Text style={[styles.hint, { color: colors.mutedForeground }]} testID="selection-count">
@@ -1148,6 +1277,18 @@ export default function OpeningsManageScreen() {
         busy={busy}
         error={formError}
         submitLabel={t('openings.duplicateLine')}
+      />
+
+      <OpeningExportModal
+        visible={exportOpen}
+        lineCount={exportSelectionSources.length}
+        busy={exportBusy}
+        format={exportFormat}
+        onFormatChange={setExportFormat}
+        onCancel={() => setExportOpen(false)}
+        onConfirm={() => {
+          void runExportSelection();
+        }}
       />
 
       <OpeningTagsModal

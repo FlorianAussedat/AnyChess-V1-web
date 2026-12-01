@@ -295,5 +295,58 @@ export {
   recoverAnnotationsFromBackup,
   pgnHasPersonalAnnotations,
 } from './openingAnnotationRecovery';
+export {
+  extractOpeningLinesFromPgn,
+  serializeLinearOpeningPgn,
+} from './extractOpeningLinesFromPgn';
+export type {
+  ExtractedOpeningLine,
+  InvalidOpeningBranch,
+  ExtractOpeningLinesResult,
+  OpeningLinePlyAnnotation,
+} from './extractOpeningLinesFromPgn';
+export {
+  suggestOpeningLineName,
+  assignUniqueOpeningLineNames,
+} from './suggestOpeningLineName';
+export {
+  planOpeningPgnImport,
+  selectLinesForImport,
+  openingImportFilename,
+} from './planOpeningPgnImport';
+export type {
+  OpeningImportDuplicatePolicy,
+  PlannedOpeningImportLine,
+  OpeningPgnImportPlan,
+  PlanOpeningPgnImportInput,
+} from './planOpeningPgnImport';
+export {
+  exportOpeningLines,
+  openingExportInputsFromSources,
+} from './exportOpeningLines';
+export type {
+  OpeningExportFormat,
+  OpeningExportLineInput,
+  OpeningExportResult,
+} from './exportOpeningLines';
+export {
+  resolveOpeningExportSelection,
+  resolveOpeningFolderExport,
+  resolveOpeningSideExport,
+} from './resolveOpeningExportSelection';
+export type { OpeningExportSource } from './resolveOpeningExportSelection';
+export {
+  ANYCHESS_PGN_META,
+  encodeAnyChessSide,
+  decodeAnyChessSide,
+  anyChessLineEndDirective,
+  parseAnyChessLineEnd,
+} from './anyChessPgnMeta';
+export {
+  MAX_OPENING_PGN_IMPORT_BYTES,
+  MAX_OPENING_PGN_IMPORT_GAMES,
+  MAX_OPENING_PGN_IMPORT_LINES,
+  MAX_OPENING_PGN_LINE_PLIES,
+} from './openingPgnLimits';
 
 
