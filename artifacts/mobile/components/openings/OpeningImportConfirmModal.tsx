@@ -11,6 +11,7 @@ import {
   StyleSheet,
   Switch,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { useColors } from '@/hooks/useColors';
@@ -31,6 +32,9 @@ type Props = {
   subfolderPerGame: boolean;
   onSubfolderPerGameChange: (value: boolean) => void;
   showSubfolderOption: boolean;
+  /** Optional overrides for suggested display names (keyed by planned line key). */
+  nameOverrides?: ReadonlyMap<string, string>;
+  onNameOverrideChange?: (key: string, name: string) => void;
   busy: boolean;
   onCancel: () => void;
   onConfirm: () => void;
@@ -49,6 +53,8 @@ export function OpeningImportConfirmModal({
   subfolderPerGame,
   onSubfolderPerGameChange,
   showSubfolderOption,
+  nameOverrides,
+  onNameOverrideChange,
   busy,
   onCancel,
   onConfirm,
@@ -158,6 +164,38 @@ export function OpeningImportConfirmModal({
                   disabled={busy}
                   testID="opening-import-subfolder-switch"
                 />
+              </View>
+            ) : null}
+
+            {onNameOverrideChange ? (
+              <View style={{ marginTop: 12, gap: 8 }}>
+                <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}>
+                  {t('openings.importEditNames')}
+                </Text>
+                {(duplicatePolicy === 'skip'
+                  ? plan.importableWhenSkippingDuplicates
+                  : plan.lines.filter((l) => l.identity && l.identity.mainlineSans.length > 0)
+                )
+                  .slice(0, 40)
+                  .map((line) => (
+                    <TextInput
+                      key={line.key}
+                      value={nameOverrides?.get(line.key) ?? line.suggestedName}
+                      onChangeText={(value) => onNameOverrideChange(line.key, value)}
+                      editable={!busy}
+                      testID={`opening-import-name-${line.key}`}
+                      style={{
+                        borderWidth: 1,
+                        borderColor: colors.border,
+                        backgroundColor: colors.input,
+                        color: colors.foreground,
+                        borderRadius: 10,
+                        paddingHorizontal: 10,
+                        paddingVertical: 8,
+                        fontSize: 13,
+                      }}
+                    />
+                  ))}
               </View>
             ) : null}
 

@@ -39,10 +39,12 @@ import {
   pruneNestedFolderSelection,
   repertoireService,
   resolveOpeningExportSelection,
+  resolveOpeningSideExport,
   selectLinesForImport,
   selectedPgnImports,
   selectionTotalCount,
   type OpeningExportFormat,
+  type OpeningExportSource,
   type OpeningFilterableFile,
   type OpeningLibraryFilter,
   type RepertoireFolder,
@@ -335,6 +337,7 @@ export default function OpeningsManageScreen() {
   const [exportOpen, setExportOpen] = useState(false);
   const [exportFormat, setExportFormat] = useState<OpeningExportFormat>('independent');
   const [exportBusy, setExportBusy] = useState(false);
+  const [exportSources, setExportSources] = useState<OpeningExportSource[]>([]);
 
   const openImport = useCallback(() => {
     router.push('/openings/import' as Href);
@@ -351,8 +354,18 @@ export default function OpeningsManageScreen() {
     });
   }, [folders, getAllFiles, selectedFileIds, selectedFolderIds, selecting]);
 
+  const beginExport = useCallback((sources: OpeningExportSource[]) => {
+    if (sources.length === 0) {
+      setStatusMsg(t('openings.noValidPositions'));
+      return;
+    }
+    setExportSources(sources);
+    setExportFormat('independent');
+    setExportOpen(true);
+  }, [t]);
+
   const runExportSelection = useCallback(async () => {
-    if (exportSelectionSources.length === 0) return;
+    if (exportSources.length === 0) return;
     setExportBusy(true);
     try {
       const sideByFolderId = new Map(
@@ -368,7 +381,7 @@ export default function OpeningsManageScreen() {
       );
       const tagsByFileId = new Map<string, string[]>();
       const favoriteByFileId = new Map<string, boolean>();
-      for (const src of exportSelectionSources) {
+      for (const src of exportSources) {
         const tagIds = enrichment.tagIdsForFile(src.id);
         const tagNames = tagIds
           .map((id) => enrichment.tags.find((tag) => tag.id === id)?.name)
@@ -376,7 +389,7 @@ export default function OpeningsManageScreen() {
         if (tagNames.length) tagsByFileId.set(src.id, tagNames);
         if (enrichment.isFavorite(src.id)) favoriteByFileId.set(src.id, true);
       }
-      const inputs = openingExportInputsFromSources(exportSelectionSources, {
+      const inputs = openingExportInputsFromSources(exportSources, {
         sideByFolderId,
         folderPathById,
         tagsByFileId,
@@ -388,18 +401,19 @@ export default function OpeningsManageScreen() {
         return;
       }
       await requestPgnExport(
-        exportSelectionSources.length === 1
-          ? exportSelectionSources[0]!.filename
+        exportSources.length === 1
+          ? exportSources[0]!.filename
           : 'anychess-openings.pgn',
         exported.pgnText,
       );
       setExportOpen(false);
+      setExportSources([]);
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : String(err));
     } finally {
       setExportBusy(false);
     }
-  }, [enrichment, exportFormat, exportSelectionSources, folders, t]);
+  }, [enrichment, exportFormat, exportSources, folders, t]);
 
   const openEditPgn = useCallback(() => {
     void pickOpeningPgn('edit');
@@ -1103,10 +1117,7 @@ export default function OpeningsManageScreen() {
               testID="export-selection-btn"
               accessibilityRole="button"
               accessibilityLabel={t('openings.exportPgn')}
-              onPress={() => {
-                setExportFormat('independent');
-                setExportOpen(true);
-              }}
+              onPress={() => beginExport(exportSelectionSources)}
               style={({ pressed }) => [
                 styles.selectBtn,
                 { borderColor: colors.border, opacity: pressed ? 0.8 : 1 },
@@ -1114,6 +1125,26 @@ export default function OpeningsManageScreen() {
             >
               <Text style={[styles.compactActionLabel, { color: colors.foreground }]}>
                 {t('openings.exportPgn')}
+              </Text>
+            </Pressable>
+          ) : null}
+          {!selecting ? (
+            <Pressable
+              testID="export-repertoire-btn"
+              accessibilityRole="button"
+              accessibilityLabel={t('openings.exportRepertoire')}
+              onPress={() =>
+                beginExport(
+                  resolveOpeningSideExport('all', folders, getAllFiles()),
+                )
+              }
+              style={({ pressed }) => [
+                styles.selectBtn,
+                { borderColor: colors.border, opacity: pressed ? 0.8 : 1 },
+              ]}
+            >
+              <Text style={[styles.compactActionLabel, { color: colors.foreground }]}>
+                {t('openings.exportRepertoire')}
               </Text>
             </Pressable>
           ) : null}
@@ -1281,11 +1312,14 @@ export default function OpeningsManageScreen() {
 
       <OpeningExportModal
         visible={exportOpen}
-        lineCount={exportSelectionSources.length}
+        lineCount={exportSources.length}
         busy={exportBusy}
         format={exportFormat}
         onFormatChange={setExportFormat}
-        onCancel={() => setExportOpen(false)}
+        onCancel={() => {
+          setExportOpen(false);
+          setExportSources([]);
+        }}
         onConfirm={() => {
           void runExportSelection();
         }}

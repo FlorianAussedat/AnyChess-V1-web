@@ -59,6 +59,7 @@ export default function OpeningsImportScreen() {
   const [duplicatePolicy, setDuplicatePolicy] =
     useState<OpeningImportDuplicatePolicy>('skip');
   const [subfolderPerGame, setSubfolderPerGame] = useState(false);
+  const [nameOverrides, setNameOverrides] = useState<Map<string, string>>(new Map());
 
   useEffect(() => {
     if (!access.signedIn) return;
@@ -140,6 +141,7 @@ export default function OpeningsImportScreen() {
       setPendingPlan(plan);
       setDuplicatePolicy('skip');
       setSubfolderPerGame(false);
+      setNameOverrides(new Map(plan.lines.map((l) => [l.key, l.suggestedName])));
       setConfirmOpen(true);
       // Panel expects a result object; defer actual write to confirm.
       return { imported: 0, failed: 0, errors: [] };
@@ -198,6 +200,22 @@ export default function OpeningsImportScreen() {
       let importedCount = 0;
       let failedCount = 0;
 
+      const nameByFingerprint = new Map<string, string>();
+      for (const line of pendingPlan.lines) {
+        const fp = line.identity?.fingerprint;
+        if (!fp) continue;
+        const override = nameOverrides.get(line.key)?.trim();
+        nameByFingerprint.set(fp, override || line.suggestedName);
+      }
+      const displayNameFor = (line: (typeof toImport)[number], index: number) => {
+        const fp = line.identity?.fingerprint;
+        const named =
+          (fp ? nameByFingerprint.get(fp) : undefined) ||
+          nameOverrides.get(line.key)?.trim() ||
+          line.suggestedName;
+        return named || `L${index + 1}`;
+      };
+
       if (subfolderPerGame && plan.gamesDetected > 1) {
         const byGame = new Map<number, typeof toImport>();
         for (const line of toImport) {
@@ -214,11 +232,14 @@ export default function OpeningsImportScreen() {
           );
           const result = await repertoireService.importOpeningLinesBatch(
             sub.id,
-            gameLines.map((l, i) => ({
-              filename: openingImportFilename(l.suggestedName, i),
-              pgnText: l.pgnText,
-              displayName: l.suggestedName,
-            })),
+            gameLines.map((l, i) => {
+              const name = displayNameFor(l, i);
+              return {
+                filename: openingImportFilename(name, i),
+                pgnText: l.pgnText,
+                displayName: name,
+              };
+            }),
           );
           importedCount += result.imported.length;
           failedCount += result.failed;
@@ -226,11 +247,14 @@ export default function OpeningsImportScreen() {
       } else {
         const result = await repertoireService.importOpeningLinesBatch(
           folderId,
-          toImport.map((l, i) => ({
-            filename: openingImportFilename(l.suggestedName, i),
-            pgnText: l.pgnText,
-            displayName: l.suggestedName,
-          })),
+          toImport.map((l, i) => {
+            const name = displayNameFor(l, i);
+            return {
+              filename: openingImportFilename(name, i),
+              pgnText: l.pgnText,
+              displayName: name,
+            };
+          }),
         );
         importedCount = result.imported.length;
         failedCount = result.failed;
@@ -239,6 +263,7 @@ export default function OpeningsImportScreen() {
       await revealFolder(folderId);
       setConfirmOpen(false);
       setPendingPlan(null);
+      setNameOverrides(new Map());
       presentAppDialog({
         title: importedCount > 0 ? t('openings.importSuccess') : t('openings.importPartial'),
         message: t('openings.importResultSummary', {
@@ -272,6 +297,7 @@ export default function OpeningsImportScreen() {
     folderSideById,
     importSide,
     language,
+    nameOverrides,
     pendingPlan,
     pendingSourceText,
     revealFolder,
@@ -388,10 +414,19 @@ export default function OpeningsImportScreen() {
         subfolderPerGame={subfolderPerGame}
         onSubfolderPerGameChange={setSubfolderPerGame}
         showSubfolderOption={(pendingPlan?.gamesDetected ?? 0) > 1}
+        nameOverrides={nameOverrides}
+        onNameOverrideChange={(key, name) => {
+          setNameOverrides((prev) => {
+            const next = new Map(prev);
+            next.set(key, name);
+            return next;
+          });
+        }}
         busy={busy}
         onCancel={() => {
           setConfirmOpen(false);
           setPendingPlan(null);
+          setNameOverrides(new Map());
         }}
         onConfirm={() => {
           void persistPlan();

@@ -199,7 +199,9 @@ export type MessageKey =
   | 'openings.exportFormatMultivariant'
   | 'openings.exportFormatMultivariantHint'
   | 'openings.exportConfirm'
+  | 'openings.exportRepertoire'
   | 'openings.importConfirmTitle'
+  | 'openings.importEditNames'
   | 'openings.importConfirmSummary'
   | 'openings.importConfirmAction'
   | 'openings.importDuplicatePolicy'
@@ -1805,7 +1807,9 @@ const fr: Dict = {
   'openings.exportFormatMultivariantHint':
     'Regroupe les préfixes communs en variantes imbriquées lorsque c’est cohérent.',
   'openings.exportConfirm': 'Exporter',
+  'openings.exportRepertoire': 'Exporter le répertoire',
   'openings.importConfirmTitle': 'Confirmer l’importation',
+  'openings.importEditNames': 'Noms suggérés (modifiables)',
   'openings.importConfirmSummary':
     '{{games}} partie(s) · {{lines}} ligne(s) · {{duplicates}} doublon(s) · {{invalid}} invalide(s) → {{destination}}',
   'openings.importConfirmAction': 'Importer {{count}}',
@@ -3571,7 +3575,9 @@ const en: Dict = {
   'openings.exportFormatMultivariantHint':
     'Groups shared prefixes into nested variations when coherent.',
   'openings.exportConfirm': 'Export',
+  'openings.exportRepertoire': 'Export repertoire',
   'openings.importConfirmTitle': 'Confirm import',
+  'openings.importEditNames': 'Suggested names (editable)',
   'openings.importConfirmSummary':
     '{{games}} game(s) · {{lines}} line(s) · {{duplicates}} duplicate(s) · {{invalid}} invalid → {{destination}}',
   'openings.importConfirmAction': 'Import {{count}}',
