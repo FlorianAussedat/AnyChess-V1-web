@@ -155,7 +155,7 @@ export function FolderPickModal({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
-      <View style={styles.backdrop}>
+      <View style={[styles.backdrop, { backgroundColor: 'rgba(7, 15, 30, 0.72)' }]}>
         <View
           style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
           testID="openings-folder-pick"
@@ -297,7 +297,6 @@ export function FolderPickModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
     justifyContent: 'center',
     padding: 20,
   },
