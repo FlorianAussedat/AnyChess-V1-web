@@ -17,6 +17,8 @@ export default function OpeningsLayout() {
       <Stack.Screen name="[folderId]" />
       <Stack.Screen name="play" />
       <Stack.Screen name="continue" />
+      <Stack.Screen name="stats" />
+      <Stack.Screen name="stats-line" />
     </Stack>
   );
 }

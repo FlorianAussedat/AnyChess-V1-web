@@ -75,6 +75,13 @@ export default function OpeningsHub() {
             onPress={() => router.push('/openings/learn' as Href)}
             testID="openings-hub-learn"
           />
+          <HubModeCard
+            title={t('openings.statsTitle')}
+            description={t('openings.hubStatsHint')}
+            iconName="stats-chart-outline"
+            onPress={() => router.push('/openings/stats' as Href)}
+            testID="openings-hub-stats"
+          />
         </ScrollView>
       )}
 

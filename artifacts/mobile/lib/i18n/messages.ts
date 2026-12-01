@@ -189,6 +189,93 @@ export type MessageKey =
   | 'openings.masteryModeRecite'
   | 'openings.masteryModePlay'
   | 'openings.masteryUnevaluated'
+  | 'openings.statsTitle'
+  | 'openings.statsSubtitle'
+  | 'openings.statsPeriod.7d'
+  | 'openings.statsPeriod.30d'
+  | 'openings.statsPeriod.90d'
+  | 'openings.statsPeriod.all'
+  | 'openings.statsSide.all'
+  | 'openings.statsSide.white'
+  | 'openings.statsSide.black'
+  | 'openings.statsMode.all'
+  | 'openings.statsMode.play'
+  | 'openings.statsMode.recite-line'
+  | 'openings.statsMode.review'
+  | 'openings.statsAllTags'
+  | 'openings.statsTagSearch'
+  | 'openings.statsScopeFavorites'
+  | 'openings.statsFiltersReset'
+  | 'openings.statsSectionOverview'
+  | 'openings.statsSectionProgress'
+  | 'openings.statsSectionLines'
+  | 'openings.statsSectionWeak'
+  | 'openings.statsMasteryModeHint'
+  | 'openings.statsMetricLines'
+  | 'openings.statsMetricWorked'
+  | 'openings.statsMetricNew'
+  | 'openings.statsMetricMastered'
+  | 'openings.statsMetricLearning'
+  | 'openings.statsMetricFragile'
+  | 'openings.statsMetricDue'
+  | 'openings.statsMetricSessions'
+  | 'openings.statsMetricMoves'
+  | 'openings.statsMetricTime'
+  | 'openings.statsMetricFirstTry'
+  | 'openings.statsMetricAutonomous'
+  | 'openings.statsResetTitle'
+  | 'openings.statsResetBody'
+  | 'openings.statsResetAll'
+  | 'openings.statsResetLine'
+  | 'openings.statsResetFolder'
+  | 'openings.statsModeCompareTitle'
+  | 'openings.statsModeCompareMeta'
+  | 'openings.statsChartAutonomous'
+  | 'openings.statsChartTime'
+  | 'openings.statsPeriodPerfHint'
+  | 'openings.statsCurrentMasteryHint'
+  | 'openings.statsHistoryMasteryHint'
+  | 'openings.statsModeUnavailable'
+  | 'openings.statsFenBefore'
+  | 'openings.statsFenUnavailable'
+  | 'openings.statsHistoryMore'
+  | 'openings.statsEmptyRepertoire'
+  | 'openings.statsEmptyTraining'
+  | 'openings.statsEmptyBucketHint'
+  | 'openings.statsChartFirstTry'
+  | 'openings.statsChartSessions'
+  | 'openings.statsChartMastery'
+  | 'openings.statsSearchPlaceholder'
+  | 'openings.statsSortName'
+  | 'openings.statsSortMasteryAsc'
+  | 'openings.statsSortMasteryDesc'
+  | 'openings.statsSortErrors'
+  | 'openings.statsSortLast'
+  | 'openings.statsSortDue'
+  | 'openings.statsSortSessions'
+  | 'openings.statsNoLines'
+  | 'openings.statsNoWeakPlies'
+  | 'openings.statsWeakMeta'
+  | 'openings.statsLowSample'
+  | 'openings.statsTrainLine'
+  | 'openings.statsHistoryTitle'
+  | 'openings.statsHistoryMeta'
+  | 'openings.statsSession.completed'
+  | 'openings.statsSession.abandoned'
+  | 'openings.statsSession.interrupted'
+  | 'openings.statsBuiltIn'
+  | 'openings.statsLineTitle'
+  | 'openings.statsLineMissing'
+  | 'openings.statsMasteryByMode'
+  | 'openings.statsForgottenPlies'
+  | 'openings.statsShortcuts'
+  | 'openings.statsShortcutStudy'
+  | 'openings.statsShortcutPlay'
+  | 'openings.statsShortcutRecite'
+  | 'openings.statsNextDue'
+  | 'openings.hubStatsHint'
+  | 'records.cat.openingTraining'
+  | 'records.cat.openingTrainingDesc'
   | 'openings.hubLearnHint'
   | 'openings.reviewPoolSummary'
   | 'openings.activePgnList'
@@ -1814,6 +1901,93 @@ const fr: Dict = {
   'openings.masteryModeRecite': 'Récite',
   'openings.masteryModePlay': 'Jouer',
   'openings.masteryUnevaluated': '{{mode}} · Nouvelle',
+  'openings.statsTitle': 'Statistiques des ouvertures',
+  'openings.statsSubtitle': 'Maîtrise, progression et points faibles',
+  'openings.statsPeriod.7d': '7 jours',
+  'openings.statsPeriod.30d': '30 jours',
+  'openings.statsPeriod.90d': '90 jours',
+  'openings.statsPeriod.all': 'Depuis le début',
+  'openings.statsSide.all': 'Toutes couleurs',
+  'openings.statsSide.white': 'Blancs',
+  'openings.statsSide.black': 'Noirs',
+  'openings.statsMode.all': 'Tous les modes',
+  'openings.statsMode.play': 'Jouer',
+  'openings.statsMode.recite-line': 'Récite',
+  'openings.statsMode.review': 'Réviser',
+  'openings.statsAllTags': 'Voir tous les tags',
+  'openings.statsTagSearch': 'Rechercher un tag',
+  'openings.statsScopeFavorites': 'Favoris',
+  'openings.statsFiltersReset': 'Filtres par défaut',
+  'openings.statsSectionOverview': 'Vue d’ensemble',
+  'openings.statsSectionProgress': 'Progression',
+  'openings.statsSectionLines': 'Par ouverture',
+  'openings.statsSectionWeak': 'Erreurs',
+  'openings.statsMasteryModeHint': 'Maîtrise affichée pour : {{mode}}',
+  'openings.statsMetricLines': 'Lignes',
+  'openings.statsMetricWorked': 'Travaillées',
+  'openings.statsMetricNew': 'Jamais évaluées',
+  'openings.statsMetricMastered': 'Maîtrisées',
+  'openings.statsMetricLearning': 'En apprentissage',
+  'openings.statsMetricFragile': 'Fragiles',
+  'openings.statsMetricDue': 'À réviser',
+  'openings.statsMetricSessions': 'Sessions terminées',
+  'openings.statsMetricMoves': 'Coups évalués',
+  'openings.statsMetricTime': 'Temps d’entraînement',
+  'openings.statsMetricFirstTry': 'Réussite 1er essai',
+  'openings.statsMetricAutonomous': 'Réussite autonome',
+  'openings.statsResetTitle': 'Réinitialiser les statistiques ?',
+  'openings.statsResetBody': 'Cette action concerne {{count}} ligne(s). La maîtrise et les échéances seront effacées. Les ouvertures, annotations, favoris et dossiers sont conservés. Irréversible.',
+  'openings.statsResetAll': 'Réinitialiser toutes les stats d’ouvertures',
+  'openings.statsResetLine': 'Réinitialiser cette ligne',
+  'openings.statsResetFolder': 'Réinitialiser les stats de ce dossier',
+  'openings.statsModeCompareTitle': 'Comparaison des modes',
+  'openings.statsModeCompareMeta': '1er essai {{firstTry}} · autonome {{autonomous}} · {{sessions}} sessions · {{moves}} coups',
+  'openings.statsChartAutonomous': 'Taux de réussite autonome',
+  'openings.statsChartTime': 'Temps d’entraînement (minutes)',
+  'openings.statsPeriodPerfHint': 'Taux et sessions : performances mesurées sur la période filtrée.',
+  'openings.statsCurrentMasteryHint': 'Répartition de maîtrise : état actuel du répertoire ({{mode}}), indépendant de la période.',
+  'openings.statsHistoryMasteryHint': 'Courbes de maîtrise reconstruites uniquement à partir des événements connus jusqu’à chaque date.',
+  'openings.statsModeUnavailable': 'indisponible',
+  'openings.statsFenBefore': 'Position : {{fen}}',
+  'openings.statsFenUnavailable': 'Position non reconstructible.',
+  'openings.statsHistoryMore': 'Charger plus ({{shown}}/{{total}})',
+  'openings.statsEmptyRepertoire': 'Aucune ouverture dans ce périmètre.',
+  'openings.statsEmptyTraining': 'Aucun entraînement sur la période sélectionnée.',
+  'openings.statsEmptyBucketHint': 'Les jours sans entraînement laissent un trou dans le graphique (≠ 0 %).',
+  'openings.statsChartFirstTry': 'Taux de réussite au premier essai',
+  'openings.statsChartSessions': 'Sessions terminées',
+  'openings.statsChartMastery': 'Maîtrise moyenne (lignes évaluées)',
+  'openings.statsSearchPlaceholder': 'Rechercher une ouverture…',
+  'openings.statsSortName': 'Nom',
+  'openings.statsSortMasteryAsc': 'Maîtrise ↑',
+  'openings.statsSortMasteryDesc': 'Maîtrise ↓',
+  'openings.statsSortErrors': 'Erreurs',
+  'openings.statsSortLast': 'Dernier entraînement',
+  'openings.statsSortDue': 'Prochaine échéance',
+  'openings.statsSortSessions': 'Sessions',
+  'openings.statsNoLines': 'Aucune ligne à afficher.',
+  'openings.statsNoWeakPlies': 'Aucun coup faible documenté.',
+  'openings.statsWeakMeta': '{{asked}} présentations · {{wrong}} erreurs · {{reveal}} révélations · fragilité {{fragility}} %',
+  'openings.statsLowSample': 'faible échantillon',
+  'openings.statsTrainLine': 'Voir / entraîner la ligne',
+  'openings.statsHistoryTitle': 'Sessions récentes',
+  'openings.statsHistoryMeta': '{{wrong}} erreurs · {{hints}} indices · {{reveal}} révélations',
+  'openings.statsSession.completed': 'Terminée',
+  'openings.statsSession.abandoned': 'Abandonnée',
+  'openings.statsSession.interrupted': 'Interrompue',
+  'openings.statsBuiltIn': 'Calculé en {{ms}} ms',
+  'openings.statsLineTitle': 'Détail de ligne',
+  'openings.statsLineMissing': 'Ligne introuvable.',
+  'openings.statsMasteryByMode': 'Maîtrise par mode',
+  'openings.statsForgottenPlies': 'Coups régulièrement oubliés',
+  'openings.statsShortcuts': 'Raccourcis',
+  'openings.statsShortcutStudy': 'Étudier cette ligne',
+  'openings.statsShortcutPlay': 'Jouer cette ligne',
+  'openings.statsShortcutRecite': 'Réciter cette ligne',
+  'openings.statsNextDue': 'Prochaine révision : {{date}}',
+  'openings.hubStatsHint': 'Consulte ta maîtrise, ta progression et tes points faibles.',
+  'records.cat.openingTraining': 'Ouvertures (entraînement)',
+  'records.cat.openingTrainingDesc': 'Statistiques de Jouer, Récite et Réviser',
   'openings.hubLearnHint':
     'Parcours tes ouvertures à ton rythme, coup par coup.',
   'openings.reviewPoolSummary': 'PGN actifs · {{files}} fichiers · {{lines}} lignes',
@@ -3605,6 +3779,93 @@ const en: Dict = {
   'openings.masteryModeRecite': 'Recite',
   'openings.masteryModePlay': 'Play',
   'openings.masteryUnevaluated': '{{mode}} · New',
+  'openings.statsTitle': 'Openings statistics',
+  'openings.statsSubtitle': 'Mastery, progress and weak spots',
+  'openings.statsPeriod.7d': '7 days',
+  'openings.statsPeriod.30d': '30 days',
+  'openings.statsPeriod.90d': '90 days',
+  'openings.statsPeriod.all': 'All time',
+  'openings.statsSide.all': 'All colours',
+  'openings.statsSide.white': 'White',
+  'openings.statsSide.black': 'Black',
+  'openings.statsMode.all': 'All modes',
+  'openings.statsMode.play': 'Play',
+  'openings.statsMode.recite-line': 'Recite',
+  'openings.statsMode.review': 'Review',
+  'openings.statsAllTags': 'View all tags',
+  'openings.statsTagSearch': 'Search tags',
+  'openings.statsScopeFavorites': 'Favorites',
+  'openings.statsFiltersReset': 'Default filters',
+  'openings.statsSectionOverview': 'Overview',
+  'openings.statsSectionProgress': 'Progress',
+  'openings.statsSectionLines': 'By opening',
+  'openings.statsSectionWeak': 'Errors',
+  'openings.statsMasteryModeHint': 'Mastery shown for: {{mode}}',
+  'openings.statsMetricLines': 'Lines',
+  'openings.statsMetricWorked': 'Worked',
+  'openings.statsMetricNew': 'Never evaluated',
+  'openings.statsMetricMastered': 'Mastered',
+  'openings.statsMetricLearning': 'Learning',
+  'openings.statsMetricFragile': 'Fragile',
+  'openings.statsMetricDue': 'Due',
+  'openings.statsMetricSessions': 'Completed sessions',
+  'openings.statsMetricMoves': 'Evaluated moves',
+  'openings.statsMetricTime': 'Training time',
+  'openings.statsMetricFirstTry': 'First-try success',
+  'openings.statsMetricAutonomous': 'Autonomous success',
+  'openings.statsResetTitle': 'Reset statistics?',
+  'openings.statsResetBody': 'This affects {{count}} line(s). Mastery and due dates will be cleared. Openings, annotations, favorites and folders are kept. Irreversible.',
+  'openings.statsResetAll': 'Reset all opening stats',
+  'openings.statsResetLine': 'Reset this line',
+  'openings.statsResetFolder': 'Reset stats for this folder',
+  'openings.statsModeCompareTitle': 'Mode comparison',
+  'openings.statsModeCompareMeta': 'First try {{firstTry}} · autonomous {{autonomous}} · {{sessions}} sessions · {{moves}} moves',
+  'openings.statsChartAutonomous': 'Autonomous success rate',
+  'openings.statsChartTime': 'Training time (minutes)',
+  'openings.statsPeriodPerfHint': 'Rates and sessions: performance measured in the selected period.',
+  'openings.statsCurrentMasteryHint': 'Mastery distribution: current repertoire state ({{mode}}), independent of the period.',
+  'openings.statsHistoryMasteryHint': 'Mastery curves are reconstructed only from events known up to each date.',
+  'openings.statsModeUnavailable': 'unavailable',
+  'openings.statsFenBefore': 'Position: {{fen}}',
+  'openings.statsFenUnavailable': 'Position not reconstructible.',
+  'openings.statsHistoryMore': 'Load more ({{shown}}/{{total}})',
+  'openings.statsEmptyRepertoire': 'No openings in this scope.',
+  'openings.statsEmptyTraining': 'No training in the selected period.',
+  'openings.statsEmptyBucketHint': 'Days without training leave a gap in the chart (≠ 0%).',
+  'openings.statsChartFirstTry': 'First-try success rate',
+  'openings.statsChartSessions': 'Completed sessions',
+  'openings.statsChartMastery': 'Average mastery (evaluated lines)',
+  'openings.statsSearchPlaceholder': 'Search an opening…',
+  'openings.statsSortName': 'Name',
+  'openings.statsSortMasteryAsc': 'Mastery ↑',
+  'openings.statsSortMasteryDesc': 'Mastery ↓',
+  'openings.statsSortErrors': 'Errors',
+  'openings.statsSortLast': 'Last trained',
+  'openings.statsSortDue': 'Next due',
+  'openings.statsSortSessions': 'Sessions',
+  'openings.statsNoLines': 'No lines to show.',
+  'openings.statsNoWeakPlies': 'No documented weak moves.',
+  'openings.statsWeakMeta': '{{asked}} asks · {{wrong}} errors · {{reveal}} reveals · fragility {{fragility}}%',
+  'openings.statsLowSample': 'small sample',
+  'openings.statsTrainLine': 'View / train line',
+  'openings.statsHistoryTitle': 'Recent sessions',
+  'openings.statsHistoryMeta': '{{wrong}} errors · {{hints}} hints · {{reveal}} reveals',
+  'openings.statsSession.completed': 'Completed',
+  'openings.statsSession.abandoned': 'Abandoned',
+  'openings.statsSession.interrupted': 'Interrupted',
+  'openings.statsBuiltIn': 'Built in {{ms}} ms',
+  'openings.statsLineTitle': 'Line detail',
+  'openings.statsLineMissing': 'Line not found.',
+  'openings.statsMasteryByMode': 'Mastery by mode',
+  'openings.statsForgottenPlies': 'Frequently forgotten moves',
+  'openings.statsShortcuts': 'Shortcuts',
+  'openings.statsShortcutStudy': 'Study this line',
+  'openings.statsShortcutPlay': 'Play this line',
+  'openings.statsShortcutRecite': 'Recite this line',
+  'openings.statsNextDue': 'Next review: {{date}}',
+  'openings.hubStatsHint': 'Review mastery, progress and weak spots.',
+  'records.cat.openingTraining': 'Openings (training)',
+  'records.cat.openingTrainingDesc': 'Play, Recite and Review statistics',
   'openings.hubLearnHint':
     'Browse your openings at your own pace, move by move.',
   'openings.reviewPoolSummary': 'Active PGNs · {{files}} files · {{lines}} lines',

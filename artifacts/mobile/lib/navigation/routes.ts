@@ -23,9 +23,11 @@ export function showMainNavigation(pathname: string, introDone: boolean): boolea
 export function backFallback(pathname: string): string {
   if (pathname === '/creer-compte' || pathname === '/profil') return '/utilisateur';
   if (pathname === '/openings/annotate') return '/openings/manage';
+  if (pathname === '/openings/stats-line') return '/openings/stats';
   if (/^\/openings\/[^/]+$/.test(pathname) &&
       !['/openings/manage', '/openings/import', '/openings/learn', '/openings/play',
-        '/openings/review', '/openings/continue', '/openings/study'].includes(pathname)) {
+        '/openings/review', '/openings/continue', '/openings/study', '/openings/stats',
+        '/openings/stats-line'].includes(pathname)) {
     return '/openings/learn';
   }
   if (pathname.startsWith('/puzzles/defends-nulle-')) return '/puzzles/defends-nulle';

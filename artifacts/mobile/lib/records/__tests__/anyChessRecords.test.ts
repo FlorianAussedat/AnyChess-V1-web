@@ -20,8 +20,9 @@ describe('AnyChessRecords catalog', () => {
       'play-move',
       'memorisation',
       'opening-quiz',
+      'opening-training',
     ]);
-    assert.equal(RECORDS_CATEGORIES.length, 5);
+    assert.equal(RECORDS_CATEGORIES.length, 6);
     for (const cat of RECORDS_CATEGORIES) {
       assert.ok(cat.labelKey.trim());
       assert.ok(cat.descriptionKey.trim());
