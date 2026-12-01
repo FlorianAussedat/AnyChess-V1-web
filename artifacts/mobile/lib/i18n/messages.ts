@@ -283,6 +283,10 @@ export type MessageKey =
   | 'openings.annotationMode'
   | 'openings.playMode'
   | 'openings.annotationModeHint'
+  | 'openings.annotationToolArrow'
+  | 'openings.annotationToolSquare'
+  | 'openings.annotationArrowHint'
+  | 'openings.annotationSquareHint'
   | 'openings.clearPositionAnnotations'
   | 'openings.clearPositionAnnotationsBody'
   | 'openings.annotationsLostWarning'
@@ -1865,6 +1869,10 @@ const fr: Dict = {
   'openings.annotationMode': 'Mode annotation',
   'openings.playMode': 'Mode jeu',
   'openings.annotationModeHint': 'Touchez deux cases pour une flèche, appui long pour colorier une case.',
+  'openings.annotationToolArrow': 'Flèche',
+  'openings.annotationToolSquare': 'Colorer une case',
+  'openings.annotationArrowHint': 'Outil flèche : touchez la case de départ puis la case d’arrivée. Appui long = colorier.',
+  'openings.annotationSquareHint': 'Outil couleur : touchez une case pour la colorier (retouche = enlever). Aucune pièce ni flèche.',
   'openings.clearPositionAnnotations': 'Effacer flèches et cases',
   'openings.clearPositionAnnotationsBody': 'Les flèches et cases colorées de cette position seront supprimées.',
   'openings.annotationsLostWarning': 'Les commentaires et flèches placés après le point de divergence seront retirés. Continuer ?',
@@ -3598,6 +3606,10 @@ const en: Dict = {
   'openings.annotationMode': 'Annotation mode',
   'openings.playMode': 'Play mode',
   'openings.annotationModeHint': 'Tap two squares for an arrow, long-press to color a square.',
+  'openings.annotationToolArrow': 'Arrow',
+  'openings.annotationToolSquare': 'Color a square',
+  'openings.annotationArrowHint': 'Arrow tool: tap from, then to. Long-press colors a square.',
+  'openings.annotationSquareHint': 'Color tool: tap a square to tint it (tap again to clear). No piece moves or arrows.',
   'openings.clearPositionAnnotations': 'Clear arrows and squares',
   'openings.clearPositionAnnotationsBody': 'Arrows and colored squares on this position will be removed.',
   'openings.annotationsLostWarning': 'Comments and arrows placed after the point of divergence will be removed. Continue?',

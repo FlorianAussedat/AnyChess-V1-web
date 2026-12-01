@@ -1,5 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { APP_NAME, APP_STAGE, APP_VERSION, formatAppVersionLabel } from '../version.ts';
 import {
   DEFAULT_PLAYER_DIFFICULTY,
@@ -9,12 +12,18 @@ import {
 } from '../../difficulty/PlayerDifficultyProfile.ts';
 import { MemoryKeyValueStorage } from '../../storage/KeyValueStorage.ts';
 
+const mobileRoot = join(dirname(fileURLToPath(import.meta.url)), '../../..');
+
 describe('app version', () => {
-  it('formats the beta display label from one source of truth', () => {
-    assert.equal(formatAppVersionLabel(), 'AnyChess V0.0.7');
+  it('formats the beta display label from Expo app.json version', () => {
+    const pkg = JSON.parse(readFileSync(join(mobileRoot, 'package.json'), 'utf8'));
+    const app = JSON.parse(readFileSync(join(mobileRoot, 'app.json'), 'utf8'));
+    assert.equal(app.expo.version, '0.0.8');
+    assert.equal(pkg.version, app.expo.version);
+    assert.equal(APP_VERSION, app.expo.version);
+    assert.equal(formatAppVersionLabel(), `AnyChess V${app.expo.version}`);
     assert.equal(APP_NAME, 'AnyChess');
     assert.equal(APP_STAGE, 'Beta');
-    assert.equal(APP_VERSION, '0.0.7');
   });
 
   it('updates when constants change without hardcoding in the assertion of structure', () => {

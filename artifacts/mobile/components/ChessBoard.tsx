@@ -118,8 +118,6 @@ export function ChessBoard({
               bg = isLight ? LIGHT_SEL : DARK_SEL;
             } else if (isLastMove) {
               bg = isLight ? LIGHT_LAST : DARK_LAST;
-            } else if (tint) {
-              bg = tint;
             } else {
               bg = isLight ? LIGHT_SQ : DARK_SQ;
             }
@@ -141,6 +139,18 @@ export function ChessBoard({
                   justifyContent: 'center',
                 }}
               >
+                {tint ? (
+                  <View
+                    pointerEvents="none"
+                    style={{
+                      ...StyleSheet.absoluteFillObject,
+                      backgroundColor: tint,
+                      opacity: 0.55,
+                    }}
+                    testID={`board-square-tint-${sqName}`}
+                  />
+                ) : null}
+
                 {piece != null && (
                   <PieceSvg
                     type={piece.type as PType}

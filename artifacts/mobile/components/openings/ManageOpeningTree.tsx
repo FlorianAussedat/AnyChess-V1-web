@@ -153,8 +153,8 @@ export function ManageOpeningTree({
               style={[
                 styles.pgnRow,
                 {
-                  borderColor: colors.border,
-                  backgroundColor: colors.secondary,
+                  borderColor: selected ? colors.primary : colors.border,
+                  backgroundColor: selected ? colors.accent : colors.secondary,
                   marginLeft: openingTreeIndent(row.depth),
                 },
               ]}
@@ -406,8 +406,8 @@ export function ManageOpeningTree({
             style={[
               styles.folderCard,
               {
-                backgroundColor: colors.card,
-                borderColor: colors.border,
+                backgroundColor: selectedFolder ? colors.accent : colors.card,
+                borderColor: selectedFolder ? colors.primary : colors.border,
                 marginLeft: openingTreeIndent(row.depth),
               },
             ]}

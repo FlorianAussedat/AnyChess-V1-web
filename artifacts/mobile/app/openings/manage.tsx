@@ -92,8 +92,6 @@ export default function OpeningsManageScreen() {
     importPgn,
     deletePgn,
     renamePgnDisplayName,
-    movePgn,
-    movePgns,
     moveFolder,
     moveSelection,
     reorderFolder,
@@ -441,42 +439,6 @@ export default function OpeningsManageScreen() {
     }
   }, [nameDraft, renameFile, renamePgnDisplayName]);
 
-  const applyMove = useCallback(
-    async (file: StoredPgnFile, targetFolderId: string) => {
-      setBusy(true);
-      try {
-        await movePgn(file.id, targetFolderId);
-        setMoveFile(null);
-        setFolderPickOpen(false);
-      } catch (err) {
-        setStatusMsg(err instanceof Error ? err.message : String(err));
-      } finally {
-        setBusy(false);
-      }
-    },
-    [movePgn],
-  );
-
-  const applyMoveMany = useCallback(
-    async (fileIds: string[], targetFolderId: string) => {
-      setBusy(true);
-      try {
-        await movePgns(fileIds, targetFolderId);
-        setMoveFile(null);
-        setMoveFileIds(null);
-        setSelecting(false);
-        setSelectedFileIds(new Set());
-        setFolderPickOpen(false);
-        expandFolders([targetFolderId]);
-      } catch (err) {
-        setStatusMsg(err instanceof Error ? err.message : String(err));
-      } finally {
-        setBusy(false);
-      }
-    },
-    [expandFolders, movePgns],
-  );
-
   const confirmSideChange = useCallback(
     (from: RepertoireFolder | null, to: RepertoireFolder | null, run: () => void) => {
       if (!needsOppositeSideMoveConfirm(from, to)) {
@@ -493,32 +455,6 @@ export default function OpeningsManageScreen() {
       );
     },
     [t],
-  );
-
-  const onPickMoveFolder = useCallback(
-    (targetFolderId: string) => {
-      const ids = moveFileIds ?? (moveFile ? [moveFile.id] : []);
-      if (ids.length === 0) return;
-      const library = getAllFiles();
-      const to = folders.find((folder) => folder.id === targetFolderId) ?? null;
-      const changesSide = ids.some((id) => {
-        const file = library.find((item) => item.id === id);
-        const from = folders.find((folder) => folder.id === file?.folderId) ?? null;
-        return needsOppositeSideMoveConfirm(from, to);
-      });
-      const run = () => {
-        if (ids.length === 1 && moveFile && !moveFileIds) void applyMove(moveFile, targetFolderId);
-        else void applyMoveMany(ids, targetFolderId);
-      };
-      if (!changesSide) {
-        run();
-        return;
-      }
-      const sample = library.find((item) => ids.includes(item.id));
-      const from = folders.find((folder) => folder.id === sample?.folderId) ?? null;
-      confirmSideChange(from, to, run);
-    },
-    [applyMove, applyMoveMany, confirmSideChange, folders, getAllFiles, moveFile, moveFileIds],
   );
 
   const applyAtomicMove = useCallback(
@@ -548,6 +484,31 @@ export default function OpeningsManageScreen() {
       }
     },
     [expandFolders, moveSelection],
+  );
+
+  const onPickMoveFolder = useCallback(
+    (targetFolderId: string) => {
+      const ids = moveFileIds ?? (moveFile ? [moveFile.id] : []);
+      if (ids.length === 0) return;
+      const library = getAllFiles();
+      const to = folders.find((folder) => folder.id === targetFolderId) ?? null;
+      const changesSide = ids.some((id) => {
+        const file = library.find((item) => item.id === id);
+        const from = folders.find((folder) => folder.id === file?.folderId) ?? null;
+        return needsOppositeSideMoveConfirm(from, to);
+      });
+      const run = () => {
+        void applyAtomicMove([], ids, { kind: 'folder', folderId: targetFolderId });
+      };
+      if (!changesSide) {
+        run();
+        return;
+      }
+      const sample = library.find((item) => ids.includes(item.id));
+      const from = folders.find((folder) => folder.id === sample?.folderId) ?? null;
+      confirmSideChange(from, to, run);
+    },
+    [applyAtomicMove, confirmSideChange, folders, getAllFiles, moveFile, moveFileIds],
   );
 
   const applyFolderMove = useCallback(
@@ -999,7 +960,7 @@ export default function OpeningsManageScreen() {
               accessibilityRole="button"
               onPress={openBulkMove}
               style={({ pressed }) => [
-                styles.selectBtn,
+                styles.selectBtnPrimary,
                 { backgroundColor: colors.primary, borderColor: colors.primary, opacity: pressed ? 0.85 : 1 },
               ]}
             >
@@ -1389,9 +1350,15 @@ const styles = StyleSheet.create({
   pgnMain: { flex: 1, gap: 2 },
   pgnName: { fontSize: 14, fontFamily: 'Inter_600SemiBold' },
   pgnActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10 },
-  selectRow: { flexDirection: 'row', gap: 8 },
+  selectRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    alignItems: 'stretch',
+  },
   selectBtn: {
-    flex: 1,
+    minWidth: '47%',
+    flexGrow: 1,
     minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1399,6 +1366,17 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     paddingHorizontal: 10,
     paddingVertical: 8,
+  },
+  selectBtnPrimary: {
+    minWidth: '100%',
+    flexGrow: 1,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
   },
   status: { fontSize: 12, fontFamily: 'Inter_400Regular' },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },

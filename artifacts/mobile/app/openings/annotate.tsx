@@ -191,6 +191,7 @@ export default function OpeningAnnotateScreen() {
   const [formError, setFormError] = useState<string | null>(null);
   const [saveIntent, setSaveIntent] = useState<'save' | 'save-and-leave' | null>(null);
   const [annotateMode, setAnnotateMode] = useState(false);
+  const [annotationTool, setAnnotationTool] = useState<'arrow' | 'square'>('arrow');
   const [arrowFrom, setArrowFrom] = useState<string | null>(null);
   const [annotationColor, setAnnotationColor] = useState<OpeningAnnotationColorKey>('G');
   const [duplicatePrompt, setDuplicatePrompt] = useState<{
@@ -375,6 +376,11 @@ export default function OpeningAnnotateScreen() {
   const onAnnotateSquarePress = useCallback(
     (square: string) => {
       if (!node) return;
+      if (annotationTool === 'square') {
+        setArrowFrom(null);
+        updateAnnotations((current) => toggleSquare(current, square, annotationColor));
+        return;
+      }
       if (arrowFrom == null) {
         setArrowFrom(square);
         return;
@@ -387,9 +393,10 @@ export default function OpeningAnnotateScreen() {
       setArrowFrom(null);
       updateAnnotations((current) => toggleArrow(current, from, square, annotationColor));
     },
-    [annotationColor, arrowFrom, node, updateAnnotations],
+    [annotationColor, annotationTool, arrowFrom, node, updateAnnotations],
   );
 
+  /** Long-press remains a shortcut to color a square even in arrow tool. */
   const onAnnotateSquareLongPress = useCallback(
     (square: string) => {
       if (!node) return;
@@ -828,6 +835,57 @@ export default function OpeningAnnotateScreen() {
         {annotateMode ? (
           <View style={styles.annotateTools}>
             <View style={styles.rowWrap}>
+              <Pressable
+                onPress={() => {
+                  setAnnotationTool('arrow');
+                }}
+                accessibilityRole="button"
+                accessibilityState={{ selected: annotationTool === 'arrow' }}
+                style={[
+                  styles.chip,
+                  {
+                    borderColor: annotationTool === 'arrow' ? colors.primary : colors.border,
+                    backgroundColor: annotationTool === 'arrow' ? colors.secondary : colors.card,
+                  },
+                ]}
+                testID="opening-annotate-tool-arrow"
+              >
+                <Text
+                  style={[
+                    styles.chipLabel,
+                    { color: annotationTool === 'arrow' ? colors.primary : colors.foreground },
+                  ]}
+                >
+                  {t('openings.annotationToolArrow')}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setAnnotationTool('square');
+                  setArrowFrom(null);
+                }}
+                accessibilityRole="button"
+                accessibilityState={{ selected: annotationTool === 'square' }}
+                style={[
+                  styles.chip,
+                  {
+                    borderColor: annotationTool === 'square' ? colors.primary : colors.border,
+                    backgroundColor: annotationTool === 'square' ? colors.secondary : colors.card,
+                  },
+                ]}
+                testID="opening-annotate-tool-square"
+              >
+                <Text
+                  style={[
+                    styles.chipLabel,
+                    { color: annotationTool === 'square' ? colors.primary : colors.foreground },
+                  ]}
+                >
+                  {t('openings.annotationToolSquare')}
+                </Text>
+              </Pressable>
+            </View>
+            <View style={styles.rowWrap}>
               {ANNOTATION_COLOR_KEYS.map((key) => {
                 const active = annotationColor === key;
                 return (
@@ -842,7 +900,8 @@ export default function OpeningAnnotateScreen() {
                       styles.colorDot,
                       {
                         backgroundColor: OPENING_ANNOTATION_COLORS[key],
-                        borderColor: active ? colors.foreground : 'transparent',
+                        borderColor: active ? colors.foreground : colors.border,
+                        borderWidth: active ? 3 : 1,
                       },
                     ]}
                     testID={`opening-annotate-color-${key}`}
@@ -867,8 +926,12 @@ export default function OpeningAnnotateScreen() {
                 </Text>
               </Pressable>
             </View>
-            <Text style={[styles.hint, { color: colors.mutedForeground }]}>
-              {node ? t('openings.annotationModeHint') : t('openings.commentNeedMove')}
+            <Text style={[styles.hint, { color: colors.mutedForeground }]} testID="opening-annotate-tool-hint">
+              {node
+                ? annotationTool === 'square'
+                  ? t('openings.annotationSquareHint')
+                  : t('openings.annotationArrowHint')
+                : t('openings.commentNeedMove')}
             </Text>
           </View>
         ) : null}
