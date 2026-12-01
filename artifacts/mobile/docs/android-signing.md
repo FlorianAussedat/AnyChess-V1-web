@@ -2,6 +2,8 @@
 
 AnyChess Stable (`com.anychess.app`) est signé avec une clé release privée, décrite dans `docs/android-stable-dev.md`. Le certificat debug public ne signe plus cette application. `com.anychess.standalone` n’est pas reconstruit.
 
+**Workflow tests manuels :** utiliser exclusivement **AnyChess Preview** (`com.anychess.preview`) pour la recette Pixel hors ligne. Dev reste le canal technique. Voir `docs/dev-preview-workflow.md`.
+
 L’application déjà installée sous `com.anychess.standalone` (APK `AnyChess-standalone-release.apk`, version affichée 0.0.6, `versionCode` 1) ne peut être mise à jour que par un APK du même paquet, signé avec le même certificat, et portant un `versionCode` supérieur à 1. Le code source prévoit déjà `versionCode` 2 pour cette variante.
 
 ## Certificat public attendu
