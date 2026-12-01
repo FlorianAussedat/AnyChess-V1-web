@@ -303,7 +303,7 @@ describe('fromRecite conversion', () => {
 });
 
 describe('fromPlay conversion', () => {
-  it('does not invent per-ply events from coarse snapshots', () => {
+  it('keeps session-only aggregates when ply lists are absent', () => {
     const records = playAttemptToStatsRecords({
       snapshot: {
         userMovesToFind: 4,
@@ -311,6 +311,9 @@ describe('fromPlay conversion', () => {
         revealedMoveCount: 0,
         revealedContinuation: false,
         isSuccess: false,
+        errorPlies: [],
+        revealedPlies: [],
+        errorProposedSans: {},
       },
       fileId: 'f',
       pathId: 'p',
@@ -320,6 +323,36 @@ describe('fromPlay conversion', () => {
     assert.equal(records!.events.length, 0);
     assert.equal(records!.session.wrongLegal, 1);
     assert.equal(records!.session.expectedUserMoves, 4);
+  });
+
+  it('emits faithful ply events when path + ply lists are known', () => {
+    const records = playAttemptToStatsRecords({
+      snapshot: {
+        userMovesToFind: 2,
+        errorMoveCount: 1,
+        revealedMoveCount: 0,
+        revealedContinuation: false,
+        isSuccess: false,
+        errorPlies: [2],
+        revealedPlies: [],
+        errorProposedSans: { 2: 'Nc3' },
+      },
+      fileId: 'f',
+      pathId: 'fen|e4 e5 Nf3',
+      pathSans: ['e4', 'e5', 'Nf3'],
+      trainingSide: 'white',
+      sessionId: 'play-2',
+      status: 'completed',
+    });
+    assert.ok(records);
+    assert.ok(records!.events.length >= 1);
+    const err = records!.events.find((e) => e.plyIndex === 2);
+    assert.ok(err);
+    assert.equal(err!.outcome, 'wrong-legal');
+    assert.equal(err!.expectedSan, 'Nf3');
+    assert.equal(err!.proposedSan, 'Nc3');
+    assert.equal(err!.autonomousSuccess, false);
+    assert.equal(err!.responseTimeMs, null);
   });
 });
 

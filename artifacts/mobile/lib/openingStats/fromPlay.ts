@@ -1,9 +1,13 @@
 /**
  * Convert OpeningReviewAttempt (play vs repertoire) into durable opening-stats.
  *
- * The public snapshot is coarse (counts, not per-ply lists). We persist a
- * faithful session summary and do NOT invent per-ply outcomes we cannot prove.
- * Future play instrumentation may emit richer events without breaking this.
+ * When the snapshot exposes error/reveal ply lists and a training path is known,
+ * emit faithful per-ply events (expected SAN from path, proposed SAN when
+ * captured). Do NOT invent response times, multi-attempt recovery, or
+ * correct-after-error outcomes that Play does not track.
+ *
+ * On a fixed review/study line, a book deviation is a memorization error for
+ * that mode. Free folder play without a fixed path keeps session aggregates only.
  */
 import type { OpeningReviewAttemptSnapshot } from '../repertoire/openingReviewAttempt.ts';
 import { buildOpeningLineIdentity, newOpeningStatsId } from './identity.ts';
@@ -19,6 +23,8 @@ export type PlayStatsPersistInput = {
   snapshot: OpeningReviewAttemptSnapshot;
   fileId: string | null | undefined;
   pathId: string | null | undefined;
+  /** Full SAN path of the drilled line — required for expectedSan on events. */
+  pathSans?: readonly string[] | null;
   contentRevision?: number | null;
   chessFingerprint?: string | null;
   trainingSide?: OpeningTrainingSide | null;
@@ -29,6 +35,14 @@ export type PlayStatsPersistInput = {
   sessionId?: string;
   activeDurationMs?: number;
 };
+
+function userPlyIndices(pathSans: readonly string[], side: OpeningTrainingSide | null): number[] {
+  if (side === 'black') {
+    return pathSans.map((_, i) => i).filter((i) => i % 2 === 1);
+  }
+  // Default white (and null) — even plies are the reviewed side for white lines.
+  return pathSans.map((_, i) => i).filter((i) => i % 2 === 0);
+}
 
 export function playAttemptToStatsRecords(
   input: PlayStatsPersistInput,
@@ -51,15 +65,84 @@ export function playAttemptToStatsRecords(
     side: input.trainingSide ?? null,
   });
 
-  // Coarse session-only events: one synthetic "line result" marker is avoided —
-  // we keep events empty when ply detail is unavailable (do not invent).
+  const atMs = Date.parse(endedAtIso) || Date.now();
+  const pathSans = input.pathSans ?? [];
+  const errorPlies = new Set(snap.errorPlies ?? []);
+  const revealedPlies = new Set(snap.revealedPlies ?? []);
+  const proposed = snap.errorProposedSans ?? {};
   const events: OpeningMoveAttemptEvent[] = [];
 
-  const firstTryCorrect =
-    snap.isSuccess && snap.userMovesToFind > 0 ? snap.userMovesToFind : 0;
-  const wrongLegal = Math.max(0, snap.errorMoveCount);
-  const revealedCount =
-    Math.max(0, snap.revealedMoveCount) + (snap.revealedContinuation ? 1 : 0);
+  if (pathSans.length > 0) {
+    const userPlies = userPlyIndices(pathSans, input.trainingSide ?? null);
+    const signalMax = Math.max(-1, ...errorPlies, ...revealedPlies);
+    const emitAllUserPlies = snap.isSuccess && status === 'completed';
+
+    for (const ply of userPlies) {
+      const revealed = revealedPlies.has(ply);
+      const hadError = errorPlies.has(ply);
+      const beforeOrAtSignal = signalMax >= 0 && ply <= signalMax;
+
+      if (!emitAllUserPlies && !revealed && !hadError && !beforeOrAtSignal) {
+        continue;
+      }
+      // Incomplete session with no signals → nothing evaluated yet.
+      if (!emitAllUserPlies && signalMax < 0 && !revealed && !hadError) {
+        continue;
+      }
+
+      let outcome: OpeningMoveAttemptEvent['outcome'];
+      let firstTrySuccess = false;
+      let autonomousSuccess = false;
+      if (revealed) {
+        outcome = 'revealed';
+      } else if (hadError) {
+        outcome = 'wrong-legal';
+      } else {
+        // On-book ply with no sticky error/reveal. Play has no same-ply retry ledger.
+        outcome = 'correct-first-try';
+        firstTrySuccess = true;
+        autonomousSuccess = true;
+      }
+
+      events.push({
+        id: newOpeningStatsId('oevt'),
+        sessionId,
+        line,
+        exerciseMode,
+        trainingSide: input.trainingSide ?? null,
+        plyIndex: ply,
+        fenBefore: null,
+        expectedSan: pathSans[ply] ?? null,
+        proposedSan: proposed[ply] ?? null,
+        attemptsOnPly: 1,
+        wrongCountOnPly: hadError ? 1 : 0,
+        firstTrySuccess,
+        autonomousSuccess,
+        assisted: false,
+        revealed,
+        hintUsed: false,
+        responseTimeMs: null,
+        outcome,
+        atMs,
+        atIso: endedAtIso,
+      });
+    }
+  }
+
+  const firstTryCorrect = events.length
+    ? events.filter((e) => e.firstTrySuccess).length
+    : snap.isSuccess && snap.userMovesToFind > 0
+      ? snap.userMovesToFind
+      : 0;
+  const wrongLegal = events.length
+    ? events.filter((e) => e.outcome === 'wrong-legal').length
+    : Math.max(0, snap.errorMoveCount);
+  const revealedCount = events.length
+    ? events.filter((e) => e.revealed).length + (snap.revealedContinuation ? 1 : 0)
+    : Math.max(0, snap.revealedMoveCount) + (snap.revealedContinuation ? 1 : 0);
+  const autonomousCorrect = events.length
+    ? events.filter((e) => e.autonomousSuccess).length
+    : firstTryCorrect;
 
   const session: OpeningTrainingSession = {
     id: sessionId,
@@ -72,13 +155,24 @@ export function playAttemptToStatsRecords(
     lineIds: [pathId],
     fileIds: [fileId],
     expectedUserMoves: Math.max(0, snap.userMovesToFind),
-    presentedUserMoves: Math.max(0, snap.userMovesToFind),
-    resolvedUserMoves: Math.max(
-      0,
-      snap.userMovesToFind - wrongLegal - Math.max(0, snap.revealedMoveCount),
-    ),
+    presentedUserMoves: events.length
+      ? events.length
+      : Math.max(0, snap.userMovesToFind),
+    resolvedUserMoves: events.length
+      ? events.filter(
+          (e) =>
+            e.outcome === 'correct-first-try' ||
+            e.outcome === 'correct-after-error' ||
+            e.outcome === 'correct-assisted' ||
+            e.outcome === 'correct-after-reveal' ||
+            e.outcome === 'revealed',
+        ).length
+      : Math.max(
+          0,
+          snap.userMovesToFind - wrongLegal - Math.max(0, snap.revealedMoveCount),
+        ),
     firstTryCorrect,
-    autonomousCorrect: firstTryCorrect,
+    autonomousCorrect,
     assistedCorrect: 0,
     wrongLegal,
     technicalErrors: 0,

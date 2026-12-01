@@ -103,11 +103,21 @@ function validateBatch(raw: unknown, month: string): OpeningStatsBatchDocument |
   };
 }
 
+function atOrBeforeTombstone(iso: string, tomb: OpeningStatsTombstone): boolean {
+  const eventMs = Date.parse(iso);
+  const tombMs = Date.parse(tomb.atIso);
+  if (Number.isNaN(eventMs) || Number.isNaN(tombMs)) return true;
+  return eventMs <= tombMs;
+}
+
 export function eventMatchesTombstone(
   event: OpeningMoveAttemptEvent,
   tomb: OpeningStatsTombstone,
   folderPathIds?: ReadonlySet<string>,
 ): boolean {
+  // Voluntary resets hide history at-or-before the tombstone timestamp so
+  // later trainings on the same line remain visible after sync.
+  if (!atOrBeforeTombstone(event.atIso, tomb)) return false;
   if (tomb.scope === 'all') return true;
   if (tomb.scope === 'file') return Boolean(tomb.fileId && event.line.fileId === tomb.fileId);
   if (tomb.scope === 'line') {
@@ -130,6 +140,8 @@ export function sessionMatchesTombstone(
   tomb: OpeningStatsTombstone,
   folderPathIds?: ReadonlySet<string>,
 ): boolean {
+  const sessionIso = session.endedAtIso || session.startedAtIso;
+  if (!atOrBeforeTombstone(sessionIso, tomb)) return false;
   if (tomb.scope === 'all') return true;
   if (tomb.scope === 'file') {
     return Boolean(tomb.fileId && session.fileIds.includes(tomb.fileId));

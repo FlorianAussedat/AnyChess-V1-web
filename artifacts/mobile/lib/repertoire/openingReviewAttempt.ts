@@ -4,6 +4,10 @@
  * Only the reviewed side's moves count. Opponent book replies are ignored.
  * Errors and reveals are stored by ply so undo cannot erase them, and several
  * wrong tries on the same move still count as one error-move.
+ *
+ * Snapshot exposes ply lists (additive) so opening-stats can persist faithful
+ * per-ply events without inventing outcomes. Mastery still uses the aggregate
+ * counts / isSuccess only.
  */
 import type { OpeningRevisionResult } from './openingMastery.ts';
 
@@ -15,6 +19,12 @@ export type OpeningReviewAttemptSnapshot = {
   revealedMoveCount: number;
   revealedContinuation: boolean;
   isSuccess: boolean;
+  /** Sorted unique plies where a book deviation was recorded. */
+  errorPlies: number[];
+  /** Sorted unique plies where the expected move was revealed. */
+  revealedPlies: number[];
+  /** Proposed SAN at first error for a ply, when captured. */
+  errorProposedSans: Record<number, string>;
 };
 
 export function countUserMovesToFind(
@@ -35,12 +45,16 @@ export function emptyReviewAttemptSnapshot(
     revealedMoveCount: 0,
     revealedContinuation: false,
     isSuccess: userMovesToFind >= 0,
+    errorPlies: [],
+    revealedPlies: [],
+    errorProposedSans: {},
   };
 }
 
 export class OpeningReviewAttempt {
   private readonly errorPlies = new Set<number>();
   private readonly revealedPlies = new Set<number>();
+  private readonly errorProposedSans = new Map<number, string>();
   private revealedContinuation = false;
   readonly userMovesToFind: number;
 
@@ -48,8 +62,12 @@ export class OpeningReviewAttempt {
     this.userMovesToFind = userMovesToFind;
   }
 
-  markError(ply: number): void {
+  markError(ply: number, proposedSan?: string | null): void {
     this.errorPlies.add(ply);
+    const san = proposedSan?.trim();
+    if (san && !this.errorProposedSans.has(ply)) {
+      this.errorProposedSans.set(ply, san);
+    }
   }
 
   markReveal(ply: number): void {
@@ -63,6 +81,10 @@ export class OpeningReviewAttempt {
   snapshot(): OpeningReviewAttemptSnapshot {
     const errorMoveCount = this.errorPlies.size;
     const revealedMoveCount = this.revealedPlies.size;
+    const errorProposedSans: Record<number, string> = {};
+    for (const [ply, san] of this.errorProposedSans) {
+      errorProposedSans[ply] = san;
+    }
     return {
       userMovesToFind: this.userMovesToFind,
       errorMoveCount,
@@ -72,6 +94,9 @@ export class OpeningReviewAttempt {
         errorMoveCount === 0 &&
         revealedMoveCount === 0 &&
         !this.revealedContinuation,
+      errorPlies: [...this.errorPlies].sort((a, b) => a - b),
+      revealedPlies: [...this.revealedPlies].sort((a, b) => a - b),
+      errorProposedSans,
     };
   }
 }

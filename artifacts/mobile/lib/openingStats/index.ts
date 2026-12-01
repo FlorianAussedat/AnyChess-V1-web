@@ -7,11 +7,20 @@
  * - Technical outcomes never count as learning errors.
  * - Revealed answers are not autonomous successes.
  * - contentRevision filters “current mastery window”; historical events remain.
- * - Voluntary reset uses tombstones; chess edits use mastery retirement (PR01–03).
+ * - Voluntary reset uses time-bounded tombstones (at-or-before); chess edits use
+ *   mastery retirement (PR01–03).
  * - Timezones: period filters use absolute ISO timestamps; day buckets for charts
  *   should use UTC month keys for storage and local calendar for UI (PR07).
  * - Sessions crossing midnight belong to the end-month batch of endedAt (or start
  *   if no end); they are not split.
+ *
+ * Mode instrumentation (what is actually recorded):
+ * | Mode | Per-ply events | Session | Missing today |
+ * | Récite / Review-via-Récite | yes (expected SAN, attempts, reveal, first-try, responseTime, invalid-input) | yes | fenBefore often null |
+ * | Jouer / Review-via-Jouer (fixed path) | yes when pathSans + error/reveal plies known (expected SAN, proposed SAN on first error, reveal) | yes | responseTime, attemptsOnPly>1, correct-after-error, technical voice errors |
+ * | Folder free play (no path) | session aggregates only | yes if ids known | per-ply stream |
+ * | Étudier browse | none (not graded) | none | optional study-time later |
+ * Mastery remains mode-distinct: Review mastery sidecar vs stats exerciseMode field.
  */
 export * from './types.ts';
 export * from './rates.ts';

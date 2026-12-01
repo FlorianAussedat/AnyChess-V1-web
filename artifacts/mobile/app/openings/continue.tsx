@@ -6,6 +6,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
+  type AppStateStatus,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -143,16 +145,34 @@ export default function ContinueLineScreen() {
     );
   }, [isMixed, router]);
 
+  const statsStatusRef = useRef<'completed' | 'abandoned' | 'interrupted' | null>(
+    null,
+  );
+
   const persistCurrentStats = useCallback(
     (status: 'completed' | 'abandoned' | 'interrupted') => {
-      if (statsPersistedRef.current) return;
       const line = statsLineRef.current ?? reviewLineRef.current;
       const sessionId = statsSessionIdRef.current;
       if (!line?.fileId || !line.pathId || !sessionId) return;
-      statsPersistedRef.current = true;
       const summary = sessionRef.current.getSummary({
-        abandoned: status === 'abandoned',
+        abandoned: status === 'abandoned' || status === 'interrupted',
       });
+      const evaluated = summary.events.some(
+        (e) =>
+          e.outcome !== 'completed' &&
+          e.outcome !== 'abandoned' &&
+          e.outcome !== 'invalid-input',
+      );
+      // No ghost sessions: interrupt/abandon before any evaluated ply is a no-op.
+      if (!evaluated && status !== 'completed') return;
+      // Idempotent finalize; allow completed to supersede an earlier interrupt flush.
+      if (statsPersistedRef.current) {
+        if (!(statsStatusRef.current === 'interrupted' && status === 'completed')) {
+          return;
+        }
+      }
+      statsPersistedRef.current = true;
+      statsStatusRef.current = status;
       const contentRevision =
         openingEnrichmentStore.getFileMeta(line.fileId)?.contentRevision ?? null;
       void persistReciteOpeningStats({
@@ -165,6 +185,7 @@ export default function ContinueLineScreen() {
         exerciseMode: fromOrigin === 'review' ? 'review' : 'recite-line',
       }).catch(() => {
         statsPersistedRef.current = false;
+        statsStatusRef.current = null;
       });
     },
     [fromOrigin],
@@ -200,6 +221,7 @@ export default function ContinueLineScreen() {
       reviewRecordedRef.current = false;
       reviewLineRef.current = null;
       statsPersistedRef.current = false;
+      statsStatusRef.current = null;
       statsSessionIdRef.current = newOpeningStatsId('osess');
       statsLineRef.current = null;
       const eph = ephemeralSessionForOrigin(fromOrigin);
@@ -573,6 +595,23 @@ export default function ContinueLineScreen() {
     leaveEphemeralOpeningExercise();
     router.back();
   }, [persistCurrentStats, router, snap.phase]);
+
+  // Background / unmount: flush observed attempts as interrupted without mutating
+  // the live session (markAbandoned is reserved for explicit leave).
+  useEffect(() => {
+    const onChange = (state: AppStateStatus) => {
+      if (state !== 'background' && state !== 'inactive') return;
+      if (sessionRef.current.snapshot().phase !== 'reciting') return;
+      persistCurrentStats('interrupted');
+    };
+    const sub = AppState.addEventListener('change', onChange);
+    return () => {
+      sub.remove();
+      if (sessionRef.current.snapshot().phase === 'reciting') {
+        persistCurrentStats('interrupted');
+      }
+    };
+  }, [persistCurrentStats]);
   const onBack = useActiveSessionBack({
     sessionActive: !loading && snap.phase === 'reciting',
     kind: 'exercice',
