@@ -563,6 +563,89 @@ export class RepertoireService {
   }
 
   /**
+   * Persist a prepared openings import batch atomically (single write).
+   * Validates every line first; on persist failure rolls the whole batch back.
+   * Does not attach mastery / statistics to new lines.
+   */
+  async importOpeningLinesBatch(
+    folderId: string,
+    lines: readonly {
+      filename: string;
+      pgnText: string;
+      displayName?: string;
+    }[],
+  ): Promise<{ imported: StoredPgnFile[]; failed: number }> {
+    assertPersonalPgnWrite();
+    await this.ensureLoaded();
+    const folder = this.snapshot!.folders.find((f) => f.id === folderId);
+    if (!folder) throw new Error(tMsg('errors.folderNotFound'));
+    if (lines.length === 0) return { imported: [], failed: 0 };
+
+    const prepared: StoredPgnFile[] = [];
+    const existingNames = this.snapshot!.files
+      .filter((f) => f.folderId === folderId)
+      .map((f) => f.filename);
+    const namePool = [...existingNames];
+    let siblings = this.snapshot!.files.filter((f) => f.folderId === folderId);
+    const mutationAt = nowIso();
+    const previousUpdatedAt = folder.updatedAt;
+
+    for (const line of lines) {
+      const text = line.pgnText.trim();
+      if (!text) continue;
+      const filename = uniquePgnFilename(line.filename, namePool);
+      namePool.push(filename);
+      const file: StoredPgnFile = {
+        id: newId('pgn'),
+        folderId,
+        filename,
+        displayName: line.displayName?.trim() || undefined,
+        importedAt: mutationAt,
+        sortIndex: nextSiblingSortIndex(siblings),
+        pgnText: text,
+        summary: summariseParse(text),
+        enabled: true,
+      };
+      if (!file.summary.parseSucceeded && file.summary.positionCount === 0) {
+        continue;
+      }
+      prepared.push(file);
+      siblings = [...siblings, file];
+    }
+
+    if (prepared.length === 0) return { imported: [], failed: lines.length };
+
+    this.snapshot!.files.push(...prepared);
+    folder.updatedAt = mutationAt;
+    invalidateFolderRepertoireCache(folderId);
+    try {
+      await this.persist();
+    } catch (error) {
+      const ids = new Set(prepared.map((f) => f.id));
+      this.snapshot!.files = this.snapshot!.files.filter((f) => !ids.has(f.id));
+      if (folder.updatedAt === mutationAt) folder.updatedAt = previousUpdatedAt;
+      invalidateFolderRepertoireCache(folderId);
+      throw error;
+    }
+
+    for (const file of prepared) {
+      void scheduleImportedPgnComments(file.pgnText, 'repertoire', file.id);
+      if (pgnHasPersonalAnnotations(file.pgnText)) {
+        try {
+          await openingEnrichmentStore.setAnnotatedPgnBackup(file.id, file.pgnText);
+        } catch {
+          // optional
+        }
+      }
+    }
+
+    return {
+      imported: prepared,
+      failed: Math.max(0, lines.length - prepared.length),
+    };
+  }
+
+  /**
    * Replace an existing file's content (re-parses and updates stats).
    * Chess-content changes retire ALL mastery for the file (history kept under
    * `retired`, not attributed to the new revision). Presentation-only edits

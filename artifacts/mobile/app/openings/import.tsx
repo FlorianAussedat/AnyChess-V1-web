@@ -1,17 +1,17 @@
-import { importPgnBatch } from '@/lib/pgnImport/importPgnBatch';
 /**
- * Opening PGN import — same panel as game analyses, without FEN.
- * Destination defaults to the system folder « À classer » and can be any
- * folder in the tree, including a nested one.
+ * Opening PGN import — multivariant expansion (PR04) with confirm summary.
+ * Destination defaults to « À classer »; side must be chosen when the folder
+ * has no repertoire color.
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useRouter, type Href } from 'expo-router';
+import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { PgnImportPanel, type PgnImportPayload } from '@/components/library/PgnImportPanel';
 import { FolderPickModal } from '@/components/openings/FolderPickModal';
 import { NameModal } from '@/components/openings/NameModal';
 import { GuestLibraryLock } from '@/components/openings/GuestLibraryLock';
+import { OpeningImportConfirmModal } from '@/components/openings/OpeningImportConfirmModal';
 import { RepertoireSidePicker } from '@/components/RepertoireSidePicker';
 import { useAppSafeInsets } from '@/hooks/useAppSafeInsets';
 import { useColors } from '@/hooks/useColors';
@@ -19,28 +19,47 @@ import { useRepertoireLibrary } from '@/hooks/useRepertoireLibrary';
 import { usePersonalPgnAccess } from '@/hooks/usePersonalPgnAccess';
 import { useTranslation } from '@/hooks/useTranslation';
 import { DesignTokens } from '@/constants/designTokens';
+import { presentAppDialog } from '@/lib/ui/appDialogStore';
 import { MAX_OPENINGS_PGN_IMPORT_BATCH } from '@/lib/gameLibrary';
 import {
+  hasAssignedRepertoireSide,
   isUnfiledOpeningFolder,
+  openingImportFilename,
+  planOpeningPgnImport,
   repertoireService,
+  selectLinesForImport,
+  type OpeningImportDuplicatePolicy,
+  type OpeningPgnImportPlan,
   type RepertoireSide,
 } from '@/lib/repertoire';
 import { loadExpandedFolderIds, saveExpandedFolderIds } from '@/lib/repertoire/folderTreeExpanded';
 
 export default function OpeningsImportScreen() {
   const colors = useColors();
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const insets = useAppSafeInsets();
   const router = useRouter();
-  const { folders, importPgn, createFolder } = useRepertoireLibrary();
+  const params = useLocalSearchParams<{ folderId?: string }>();
+  const { folders, createFolder, getAllFiles } = useRepertoireLibrary();
   const access = usePersonalPgnAccess();
-  const [destinationId, setDestinationId] = useState<string | null>(null);
+  const [destinationId, setDestinationId] = useState<string | null>(
+    typeof params.folderId === 'string' ? params.folderId : null,
+  );
   const [pickOpen, setPickOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [createSide, setCreateSide] = useState<RepertoireSide | null>(null);
   const [nameDraft, setNameDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [pendingPlan, setPendingPlan] = useState<OpeningPgnImportPlan | null>(null);
+  const [pendingSourceText, setPendingSourceText] = useState<string>('');
+  const [importSide, setImportSide] = useState<RepertoireSide | null>(null);
+  const [duplicatePolicy, setDuplicatePolicy] =
+    useState<OpeningImportDuplicatePolicy>('skip');
+  const [subfolderPerGame, setSubfolderPerGame] = useState(false);
+  const [nameOverrides, setNameOverrides] = useState<Map<string, string>>(new Map());
 
   useEffect(() => {
     if (!access.signedIn) return;
@@ -59,6 +78,20 @@ export default function OpeningsImportScreen() {
     : isUnfiledOpeningFolder(destination)
       ? t('openings.toClassify')
       : destination.name;
+
+  const showSidePicker = !destination || !hasAssignedRepertoireSide(destination.side);
+
+  useEffect(() => {
+    if (destination && hasAssignedRepertoireSide(destination.side)) {
+      setImportSide(destination.side);
+    }
+  }, [destination]);
+
+  const folderSideById = useMemo(() => {
+    const map = new Map<string, RepertoireSide | null>();
+    for (const f of folders) map.set(f.id, f.side ?? null);
+    return map;
+  }, [folders]);
 
   const revealFolder = useCallback(async (folderId: string) => {
     const known = repertoireService.getFolders();
@@ -82,15 +115,196 @@ export default function OpeningsImportScreen() {
       if (payload.games.length === 0) {
         throw new Error(t('parties.pgnInvalid'));
       }
-      const folderId = destinationId ?? (await repertoireService.getUnfiledFolderId());
-      const result = await importPgnBatch(payload.games, game => importPgn(folderId, game.filename?.trim() || 'opening.pgn', game.pgnText, game.displayName));
-      if (!result.imported) throw new Error(t('parties.importFailed'));
-      await revealFolder(folderId);
-      router.replace('/openings/manage' as Href);
-      return { imported: result.imported, failed: result.failed, errors: result.failedFiles.map(filename => `${filename}: ${t('parties.importFailed')}`) };
+      const sourceText = payload.games.map((g) => g.pgnText.trim()).filter(Boolean).join('\n\n');
+      const side =
+        destination && hasAssignedRepertoireSide(destination.side)
+          ? destination.side
+          : importSide;
+      const plan = planOpeningPgnImport({
+        pgnText: sourceText,
+        side,
+        existingFiles: getAllFiles(),
+        destinationFolderId: destinationId,
+        folderSideById,
+        locale: language === 'en' ? 'en' : 'fr',
+      });
+      if (plan.sizeError || plan.syntaxError) {
+        throw new Error(plan.sizeError || plan.syntaxError || t('parties.pgnInvalid'));
+      }
+      if (plan.truncated) {
+        throw new Error(t('openings.importTooLarge'));
+      }
+      if (plan.linesDetected === 0 && plan.invalidCount === 0) {
+        throw new Error(t('openings.noValidPositions'));
+      }
+      setPendingSourceText(sourceText);
+      setPendingPlan(plan);
+      setDuplicatePolicy('skip');
+      setSubfolderPerGame(false);
+      setNameOverrides(new Map(plan.lines.map((l) => [l.key, l.suggestedName])));
+      setConfirmOpen(true);
+      // Panel expects a result object; defer actual write to confirm.
+      return { imported: 0, failed: 0, errors: [] };
     },
-    [destinationId, importPgn, revealFolder, router, t],
+    [destination, destinationId, folderSideById, getAllFiles, importSide, language, t],
   );
+
+  const persistPlan = useCallback(async () => {
+    if (!pendingPlan) return;
+    if (duplicatePolicy === 'cancel') {
+      setConfirmOpen(false);
+      setPendingPlan(null);
+      return;
+    }
+    const side =
+      destination && hasAssignedRepertoireSide(destination.side)
+        ? destination.side
+        : importSide;
+    if (!side) {
+      setFormError(t('openings.sideRequired'));
+      return;
+    }
+    const lines = selectLinesForImport(pendingPlan, duplicatePolicy);
+    if (!lines || lines.length === 0) {
+      setConfirmOpen(false);
+      setPendingPlan(null);
+      presentAppDialog({
+        title: t('openings.importSuccess'),
+        message: t('openings.importResultSummary', {
+          imported: 0,
+          skipped: pendingPlan.duplicateCount,
+          invalid: pendingPlan.invalidCount,
+          destination: destinationLabel,
+        }),
+        variant: 'info',
+        actions: [{ label: t('common.close'), onPress: () => {} }],
+      });
+      return;
+    }
+
+    setBusy(true);
+    setFormError(null);
+    try {
+      const folderId = destinationId ?? (await repertoireService.getUnfiledFolderId());
+      // Re-plan with explicit side for duplicate identity if side just chosen.
+      const plan = planOpeningPgnImport({
+        pgnText: pendingSourceText || lines.map((l) => l.pgnText).join('\n\n'),
+        side,
+        existingFiles: repertoireService.getAllFiles(),
+        destinationFolderId: folderId,
+        folderSideById,
+        locale: language === 'en' ? 'en' : 'fr',
+      });
+      const toImport = selectLinesForImport(plan, duplicatePolicy) ?? [];
+
+      let importedCount = 0;
+      let failedCount = 0;
+
+      const nameByFingerprint = new Map<string, string>();
+      for (const line of pendingPlan.lines) {
+        const fp = line.identity?.fingerprint;
+        if (!fp) continue;
+        const override = nameOverrides.get(line.key)?.trim();
+        nameByFingerprint.set(fp, override || line.suggestedName);
+      }
+      const displayNameFor = (line: (typeof toImport)[number], index: number) => {
+        const fp = line.identity?.fingerprint;
+        const named =
+          (fp ? nameByFingerprint.get(fp) : undefined) ||
+          nameOverrides.get(line.key)?.trim() ||
+          line.suggestedName;
+        return named || `L${index + 1}`;
+      };
+
+      if (subfolderPerGame && plan.gamesDetected > 1) {
+        const byGame = new Map<number, typeof toImport>();
+        for (const line of toImport) {
+          const list = byGame.get(line.gameIndex) ?? [];
+          list.push(line);
+          byGame.set(line.gameIndex, list);
+        }
+        for (const [gameIndex, gameLines] of byGame) {
+          const sub = await createFolder(
+            t('openings.importGameFolder', { index: gameIndex + 1 }),
+            side,
+            true,
+            folderId,
+          );
+          const result = await repertoireService.importOpeningLinesBatch(
+            sub.id,
+            gameLines.map((l, i) => {
+              const name = displayNameFor(l, i);
+              return {
+                filename: openingImportFilename(name, i),
+                pgnText: l.pgnText,
+                displayName: name,
+              };
+            }),
+          );
+          importedCount += result.imported.length;
+          failedCount += result.failed;
+        }
+      } else {
+        const result = await repertoireService.importOpeningLinesBatch(
+          folderId,
+          toImport.map((l, i) => {
+            const name = displayNameFor(l, i);
+            return {
+              filename: openingImportFilename(name, i),
+              pgnText: l.pgnText,
+              displayName: name,
+            };
+          }),
+        );
+        importedCount = result.imported.length;
+        failedCount = result.failed;
+      }
+
+      await revealFolder(folderId);
+      setConfirmOpen(false);
+      setPendingPlan(null);
+      setNameOverrides(new Map());
+      presentAppDialog({
+        title: importedCount > 0 ? t('openings.importSuccess') : t('openings.importPartial'),
+        message: t('openings.importResultSummary', {
+          imported: importedCount,
+          skipped: plan.duplicateCount,
+          invalid: plan.invalidCount + failedCount,
+          destination: destinationLabel,
+        }),
+        variant: 'info',
+        actions: [
+          {
+            label: t('common.close'),
+            onPress: () => {
+              router.replace('/openings/manage' as Href);
+            },
+          },
+        ],
+      });
+      router.replace('/openings/manage' as Href);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }, [
+    createFolder,
+    destination,
+    destinationId,
+    destinationLabel,
+    duplicatePolicy,
+    folderSideById,
+    importSide,
+    language,
+    nameOverrides,
+    pendingPlan,
+    pendingSourceText,
+    revealFolder,
+    router,
+    subfolderPerGame,
+    t,
+  ]);
 
   const submitCreate = useCallback(async () => {
     if (!createSide) {
@@ -102,6 +316,7 @@ export default function OpeningsImportScreen() {
     try {
       const folder = await createFolder(nameDraft, createSide, true, null);
       setDestinationId(folder.id);
+      setImportSide(createSide);
       setCreateOpen(false);
       setNameDraft('');
     } catch (err) {
@@ -125,7 +340,7 @@ export default function OpeningsImportScreen() {
         testID="openings-import-screen"
       >
         <ScreenHeader
-            title={t('openings.importTitle')}
+          title={t('openings.importTitle')}
           titleNumberOfLines={2}
           backTestID="openings-import-back"
         />
@@ -152,7 +367,7 @@ export default function OpeningsImportScreen() {
         backTestID="openings-import-back"
       />
       <Text style={{ color: colors.mutedForeground, fontSize: 13, lineHeight: 18 }}>
-        {t('pgn.importNotice')}
+        {t('openings.importMultivariantHint')}
       </Text>
       <Pressable
         testID="openings-import-destination"
@@ -174,10 +389,49 @@ export default function OpeningsImportScreen() {
           {destinationLabel}
         </Text>
       </Pressable>
+      {showSidePicker ? (
+        <View style={{ gap: 6 }}>
+          <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
+            {t('openings.sidePickerTitle')}
+          </Text>
+          <RepertoireSidePicker value={importSide} onChange={setImportSide} />
+        </View>
+      ) : null}
       <PgnImportPanel
         allowFen={false}
         maxGameSelection={MAX_OPENINGS_PGN_IMPORT_BATCH}
         onLoad={onLoad}
+      />
+      <OpeningImportConfirmModal
+        visible={confirmOpen}
+        plan={pendingPlan}
+        destinationLabel={destinationLabel}
+        importSide={importSide}
+        onImportSideChange={setImportSide}
+        showSidePicker={showSidePicker}
+        duplicatePolicy={duplicatePolicy}
+        onDuplicatePolicyChange={setDuplicatePolicy}
+        subfolderPerGame={subfolderPerGame}
+        onSubfolderPerGameChange={setSubfolderPerGame}
+        showSubfolderOption={(pendingPlan?.gamesDetected ?? 0) > 1}
+        nameOverrides={nameOverrides}
+        onNameOverrideChange={(key, name) => {
+          setNameOverrides((prev) => {
+            const next = new Map(prev);
+            next.set(key, name);
+            return next;
+          });
+        }}
+        busy={busy}
+        onCancel={() => {
+          setConfirmOpen(false);
+          setPendingPlan(null);
+          setNameOverrides(new Map());
+        }}
+        onConfirm={() => {
+          void persistPlan();
+        }}
+        onPickDestination={() => setPickOpen(true)}
       />
       <FolderPickModal
         visible={pickOpen}

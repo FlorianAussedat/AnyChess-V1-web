@@ -192,6 +192,30 @@ export type MessageKey =
   | 'openings.createFolderA11y'
   | 'openings.saveToAnyChess'
   | 'openings.exportPgn'
+  | 'openings.exportTitle'
+  | 'openings.exportSummary'
+  | 'openings.exportFormatIndependent'
+  | 'openings.exportFormatIndependentHint'
+  | 'openings.exportFormatMultivariant'
+  | 'openings.exportFormatMultivariantHint'
+  | 'openings.exportConfirm'
+  | 'openings.exportRepertoire'
+  | 'openings.importConfirmTitle'
+  | 'openings.importEditNames'
+  | 'openings.importConfirmSummary'
+  | 'openings.importConfirmAction'
+  | 'openings.importDuplicatePolicy'
+  | 'openings.importDuplicatesSkip'
+  | 'openings.importDuplicatesImport'
+  | 'openings.importDuplicatesCancel'
+  | 'openings.importSubfolderPerGame'
+  | 'openings.importInvalidDetail'
+  | 'openings.importInvalidLine'
+  | 'openings.importDuplicateHint'
+  | 'openings.importResultSummary'
+  | 'openings.importMultivariantHint'
+  | 'openings.importTooLarge'
+  | 'openings.importGameFolder'
   | 'openings.addComment'
   | 'openings.editComment'
   | 'openings.deleteComment'
@@ -1774,6 +1798,37 @@ const fr: Dict = {
   'openings.createFolderA11y': 'Créer un nouveau dossier',
   'openings.saveToAnyChess': 'Sauvegarder dans AnyChess',
   'openings.exportPgn': 'Exporter en PGN',
+  'openings.exportTitle': 'Exporter des ouvertures',
+  'openings.exportSummary': '{{count}} ligne(s) seront exportées.',
+  'openings.exportFormatIndependent': 'Lignes indépendantes',
+  'openings.exportFormatIndependentHint':
+    'Chaque ouverture devient une partie PGN distincte, avec son nom et ses métadonnées.',
+  'openings.exportFormatMultivariant': 'PGN multivariantes',
+  'openings.exportFormatMultivariantHint':
+    'Regroupe les préfixes communs en variantes imbriquées lorsque c’est cohérent.',
+  'openings.exportConfirm': 'Exporter',
+  'openings.exportRepertoire': 'Exporter le répertoire',
+  'openings.importConfirmTitle': 'Confirmer l’importation',
+  'openings.importEditNames': 'Noms suggérés (modifiables)',
+  'openings.importConfirmSummary':
+    '{{games}} partie(s) · {{lines}} ligne(s) · {{duplicates}} doublon(s) · {{invalid}} invalide(s) → {{destination}}',
+  'openings.importConfirmAction': 'Importer {{count}}',
+  'openings.importDuplicatePolicy': 'Doublons détectés',
+  'openings.importDuplicatesSkip': 'Ignorer les doublons (recommandé)',
+  'openings.importDuplicatesImport': 'Importer malgré les doublons',
+  'openings.importDuplicatesCancel': 'Annuler l’importation',
+  'openings.importSubfolderPerGame': 'Créer un sous-dossier par partie PGN',
+  'openings.importInvalidDetail': 'Branches invalides :',
+  'openings.importInvalidLine':
+    'Partie {{game}}, branche {{branch}}, coup « {{move}} » — {{message}}',
+  'openings.importDuplicateHint': '{{count}} doublon(s) détecté(s) dans la destination ou le fichier.',
+  'openings.importResultSummary':
+    'Importées : {{imported}} · doublons ignorés : {{skipped}} · invalides : {{invalid}} → {{destination}}',
+  'openings.importMultivariantHint':
+    'Les variantes et sous-variantes du PGN sont importées automatiquement. Choisissez le dossier et la couleur avant confirmation.',
+  'openings.importTooLarge':
+    'Ce fichier dépasse la limite de sécurité d’importation. Réduisez-le ou importez-le en plusieurs fois.',
+  'openings.importGameFolder': 'Partie {{index}}',
   'openings.addComment': 'Ajouter un commentaire',
   'openings.editComment': 'Modifier le commentaire',
   'openings.deleteComment': 'Supprimer le commentaire',
@@ -3511,6 +3566,37 @@ const en: Dict = {
   'openings.createFolderA11y': 'Create a new folder',
   'openings.saveToAnyChess': 'Save to AnyChess',
   'openings.exportPgn': 'Export PGN',
+  'openings.exportTitle': 'Export openings',
+  'openings.exportSummary': '{{count}} line(s) will be exported.',
+  'openings.exportFormatIndependent': 'Independent lines',
+  'openings.exportFormatIndependentHint':
+    'Each opening becomes a distinct PGN game with its name and metadata.',
+  'openings.exportFormatMultivariant': 'Multivariant PGN',
+  'openings.exportFormatMultivariantHint':
+    'Groups shared prefixes into nested variations when coherent.',
+  'openings.exportConfirm': 'Export',
+  'openings.exportRepertoire': 'Export repertoire',
+  'openings.importConfirmTitle': 'Confirm import',
+  'openings.importEditNames': 'Suggested names (editable)',
+  'openings.importConfirmSummary':
+    '{{games}} game(s) · {{lines}} line(s) · {{duplicates}} duplicate(s) · {{invalid}} invalid → {{destination}}',
+  'openings.importConfirmAction': 'Import {{count}}',
+  'openings.importDuplicatePolicy': 'Duplicates found',
+  'openings.importDuplicatesSkip': 'Skip duplicates (recommended)',
+  'openings.importDuplicatesImport': 'Import despite duplicates',
+  'openings.importDuplicatesCancel': 'Cancel import',
+  'openings.importSubfolderPerGame': 'Create a subfolder per PGN game',
+  'openings.importInvalidDetail': 'Invalid branches:',
+  'openings.importInvalidLine':
+    'Game {{game}}, branch {{branch}}, move "{{move}}" — {{message}}',
+  'openings.importDuplicateHint': '{{count}} duplicate(s) found in the destination or file.',
+  'openings.importResultSummary':
+    'Imported: {{imported}} · duplicates skipped: {{skipped}} · invalid: {{invalid}} → {{destination}}',
+  'openings.importMultivariantHint':
+    'PGN variations and sub-variations are imported automatically. Choose the folder and color before confirming.',
+  'openings.importTooLarge':
+    'This file exceeds the import safety limit. Shrink it or import it in several batches.',
+  'openings.importGameFolder': 'Game {{index}}',
   'openings.addComment': 'Add a comment',
   'openings.editComment': 'Edit the comment',
   'openings.deleteComment': 'Delete the comment',
