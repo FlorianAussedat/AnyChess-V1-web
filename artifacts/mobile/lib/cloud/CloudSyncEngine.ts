@@ -570,6 +570,14 @@ export class CloudSyncEngine {
     } catch {
       // The next screen load reads storage again.
     }
+    try {
+      const { openingEnrichmentStore } = await import(
+        '../repertoire/OpeningEnrichmentStore.ts'
+      );
+      openingEnrichmentStore.discardCachedSnapshot();
+    } catch {
+      // Next openings screen reload reads enrichment storage again.
+    }
   }
 
   /** Pull merged preferences into the in-memory store when it uses this storage. */

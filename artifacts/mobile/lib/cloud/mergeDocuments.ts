@@ -262,6 +262,42 @@ function mergeKeyedRecords(local: unknown, remote: unknown): unknown {
   return lastWriteWins(a, b);
 }
 
+/**
+ * Opening enrichments (favorites + tags) — keyed LWW with tombstones.
+ * Kept as its own document so 0.0.7 repertoire rewrites cannot wipe them.
+ */
+function mergeOpeningEnrichments(local: unknown, remote: unknown): unknown {
+  const a = asRecord(local);
+  const b = asRecord(remote);
+  if (!a) return b;
+  if (!b) return a;
+  const deleted = deletedIdSet(a, b);
+  const tags = dropDeletedKeys(mergeEntries(a.tags, b.tags), deleted);
+  // File meta uses `file:<id>` tombstones in syncDeletedIds.
+  const filesRaw = mergeEntries(a.files, b.files);
+  const files: Record<string, unknown> = {};
+  for (const [fileId, meta] of Object.entries(filesRaw)) {
+    if (deleted.has(`file:${fileId}`)) continue;
+    files[fileId] = meta;
+  }
+  // Drop tag refs that no longer exist after merge.
+  const tagIds = new Set(Object.keys(tags));
+  for (const [fileId, meta] of Object.entries(files)) {
+    const row = asRecord(meta);
+    if (!row || !Array.isArray(row.tagIds)) continue;
+    const next = row.tagIds.filter(
+      (id): id is string => typeof id === 'string' && tagIds.has(id),
+    );
+    files[fileId] = { ...row, tagIds: next.length ? next : undefined };
+  }
+  return {
+    version: 1,
+    tags,
+    files,
+    syncDeletedIds: [...deleted],
+  };
+}
+
 const PREFERENCE_META_KEYS = new Set(['preferencesOrigin', 'manualFields', 'updatedAt', 'version']);
 
 /**
@@ -358,10 +394,25 @@ export function mergeDocumentPayload(
     merged = Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])].sort().map(key => [key, [...new Set([...(Array.isArray(a[key]) ? a[key] : []), ...(Array.isArray(b[key]) ? b[key] : [])])].sort().slice(-200)]));
   } else if (docKey === StorageKeys.repertoires.key) merged = mergeRepertoire(local, remote);
   else if (docKey === StorageKeys.gameLibrary.key) merged = mergeGameLibrary(local, remote);
-  else if (
+  else if (docKey === StorageKeys.openingEnrichments.key) {
+    merged = mergeOpeningEnrichments(local, remote);
+  } else if (docKey === StorageKeys.openingLineMastery.key) {
+    const keyed = mergeKeyedRecords(local, remote) as Record<string, unknown> | null;
+    const a = asRecord(local);
+    const b = asRecord(remote);
+    const retired = dropDeletedKeys(
+      mergeEntries(a?.retired, b?.retired),
+      deletedIdSet(a, b),
+    );
+    merged = keyed
+      ? {
+          ...keyed,
+          ...(Object.keys(retired).length ? { retired } : {}),
+        }
+      : keyed;
+  } else if (
     docKey === StorageKeys.pgnCommentTranslations.key ||
     docKey === StorageKeys.pgnTranslationQueue.key ||
-    docKey === StorageKeys.openingLineMastery.key ||
     docKey === StorageKeys.chessCultureFeedback.key
   ) {
     merged = mergeKeyedRecords(local, remote);

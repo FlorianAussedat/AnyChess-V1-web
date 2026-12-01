@@ -28,6 +28,10 @@ import {
 } from '@/lib/repertoire';
 import { OpeningReorderHandle } from '@/components/openings/OpeningReorderHandle';
 
+export type ManageTreeTagLabel = { id: string; name: string; color?: string };
+
+const MAX_TAG_CHIPS = 3;
+
 type Props = {
   roots: RepertoireFolder[];
   folders: RepertoireFolder[];
@@ -56,6 +60,14 @@ type Props = {
   onRenameFile: (file: StoredPgnFile) => void;
   onMoveFile: (file: StoredPgnFile) => void;
   onDeleteFile: (file: StoredPgnFile) => void;
+  isFavorite?: (fileId: string) => boolean;
+  onToggleFavorite?: (file: StoredPgnFile) => void;
+  /** Resolved tag labels for one file (chips under the name). */
+  tagLabels?: (fileId: string) => ManageTreeTagLabel[];
+  onDuplicateFile?: (file: StoredPgnFile) => void;
+  onManageTags?: (file: StoredPgnFile) => void;
+  /** Hide drag / arrow reordering (e.g. while a filter shows a subset of siblings). */
+  reorderDisabled?: boolean;
 };
 
 export function ManageOpeningTree({
@@ -86,11 +98,17 @@ export function ManageOpeningTree({
   onRenameFile,
   onMoveFile,
   onDeleteFile,
+  isFavorite,
+  onToggleFavorite,
+  tagLabels,
+  onDuplicateFile,
+  onManageTags,
+  reorderDisabled = false,
 }: Props) {
   const colors = useColors();
   const { t } = useTranslation();
   const router = useRouter();
-  const manual = sortMode === 'manual';
+  const manual = sortMode === 'manual' && !reorderDisabled;
   const rowRefs = useRef<Record<string, View | null>>({});
   const rowFramesRef = useRef<Record<string, OpeningDragRowFrame>>({});
   const [, setFrameTick] = useState(0);
@@ -123,6 +141,8 @@ export function ManageOpeningTree({
           const active = folder.enabled !== false && file.enabled !== false;
           const name = pgnFileDisplayName(file);
           const selected = selectedFileIds.has(file.id);
+          const favorite = isFavorite?.(file.id) === true;
+          const fileTags = tagLabels?.(file.id) ?? [];
           return (
             <View
               key={file.id}
@@ -168,7 +188,73 @@ export function ManageOpeningTree({
                     {' · '}
                     {t('openings.linesShort', { count: file.summary.branchCount })}
                   </Text>
+                  {fileTags.length > 0 || onManageTags ? (
+                    <Pressable
+                      onPress={onManageTags ? () => onManageTags(file) : undefined}
+                      disabled={!onManageTags}
+                      accessibilityRole={onManageTags ? 'button' : undefined}
+                      accessibilityLabel={t('openings.tags')}
+                      hitSlop={4}
+                      style={styles.tagRow}
+                      testID={`manage-pgn-tags-${file.id}`}
+                    >
+                      {fileTags.slice(0, MAX_TAG_CHIPS).map((tag) => (
+                        <View
+                          key={tag.id}
+                          style={[
+                            styles.tagChip,
+                            { borderColor: colors.border, backgroundColor: colors.card },
+                          ]}
+                        >
+                          {tag.color ? (
+                            <View style={[styles.tagDot, { backgroundColor: tag.color }]} />
+                          ) : null}
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.tagText, { color: colors.foreground }]}
+                          >
+                            {tag.name}
+                          </Text>
+                        </View>
+                      ))}
+                      {fileTags.length > MAX_TAG_CHIPS ? (
+                        <Text style={[styles.tagText, { color: colors.mutedForeground }]}>
+                          {`+${fileTags.length - MAX_TAG_CHIPS}`}
+                        </Text>
+                      ) : null}
+                      {fileTags.length === 0 && onManageTags ? (
+                        <View style={styles.tagAdd}>
+                          <Ionicons
+                            name="pricetag-outline"
+                            size={12}
+                            color={colors.mutedForeground}
+                          />
+                          <Text style={[styles.tagText, { color: colors.mutedForeground }]}>
+                            {t('openings.tags')}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </Pressable>
+                  ) : null}
                 </View>
+                {onToggleFavorite ? (
+                  <Pressable
+                    onPress={() => onToggleFavorite(file)}
+                    hitSlop={10}
+                    style={styles.starHit}
+                    testID={`manage-pgn-favorite-${file.id}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      favorite ? t('openings.favoriteA11yOn') : t('openings.favoriteA11yOff')
+                    }
+                  >
+                    <Ionicons
+                      name={favorite ? 'star' : 'star-outline'}
+                      size={18}
+                      color={favorite ? colors.primary : colors.mutedForeground}
+                    />
+                  </Pressable>
+                ) : null}
                 <Switch
                   value={file.enabled !== false}
                   onValueChange={(value) => onSetFileEnabled(file.id, value)}
@@ -272,6 +358,17 @@ export function ManageOpeningTree({
                 >
                   <Ionicons name="folder-outline" size={18} color={colors.mutedForeground} />
                 </Pressable>
+                {onDuplicateFile ? (
+                  <Pressable
+                    onPress={() => onDuplicateFile(file)}
+                    hitSlop={8}
+                    style={styles.iconHit}
+                    testID={`duplicate-pgn-${file.id}`}
+                    accessibilityLabel={t('openings.duplicateLine')}
+                  >
+                    <Ionicons name="copy-outline" size={18} color={colors.mutedForeground} />
+                  </Pressable>
+                ) : null}
                 <Pressable
                   onPress={() => void requestPgnExport(file.filename, file.pgnText)}
                   hitSlop={8}
@@ -558,6 +655,21 @@ const styles = StyleSheet.create({
   pgnMain: { flex: 1, gap: 2, minWidth: 0 },
   pgnName: { fontSize: 14, lineHeight: 18, fontFamily: 'Inter_600SemiBold' },
   pgnActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4 },
+  starHit: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
+  tagRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4, paddingTop: 2 },
+  tagChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    maxWidth: 110,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  tagDot: { width: 6, height: 6, borderRadius: 3 },
+  tagText: { fontSize: 11, lineHeight: 14, fontFamily: 'Inter_500Medium', flexShrink: 1 },
+  tagAdd: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   iconHit: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   checkHit: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
 });

@@ -219,5 +219,81 @@ export type {
   GameTreeLine,
   GameTreeStats,
 } from './trainingLines';
+export {
+  OPENING_TAG_COLORS,
+  emptyOpeningEnrichment,
+  normalizeTagName,
+  validateOpeningEnrichment,
+  pruneEnrichmentTagRefs,
+  fileEnrichmentTombstone,
+} from './openingEnrichment';
+export type {
+  OpeningTag,
+  OpeningTagColor,
+  OpeningFileEnrichment,
+  OpeningEnrichmentSnapshot,
+} from './openingEnrichment';
+export {
+  OpeningEnrichmentStore,
+  openingEnrichmentStore,
+} from './OpeningEnrichmentStore';
+export {
+  openingChessIdentityFromPgn,
+  sameOpeningChessContent,
+  isStrictMainlinePrefix,
+} from './openingChessIdentity';
+export type { OpeningChessIdentity } from './openingChessIdentity';
+export {
+  findOpeningDuplicates,
+  shouldPromptForDuplicates,
+} from './openingDuplicateDetection';
+export type {
+  OpeningDuplicateMatch,
+  OpeningDuplicateScanInput,
+} from './openingDuplicateDetection';
+export {
+  createVariantPgnFromPly,
+  truncateReaderGameToPly,
+} from './openingVariantFromPly';
+export type { VariantFromPlyResult } from './openingVariantFromPly';
+export {
+  reconcileAnnotationsAfterChessEdit,
+  isChessContentChange,
+} from './openingAnnotationIntegrity';
+export type { AnnotationIntegrityReport } from './openingAnnotationIntegrity';
+export {
+  parseOpeningBoardAnnotations,
+  stripBoardAnnotationDirectives,
+  serializeOpeningBoardAnnotations,
+  mergeCommentWithBoardAnnotations,
+  annotationsToBoardArrows,
+  annotationsToSquareColors,
+  OPENING_ANNOTATION_COLORS,
+} from './openingBoardAnnotations';
+export type {
+  OpeningBoardArrow,
+  OpeningColoredSquare,
+  OpeningBoardAnnotations,
+  OpeningAnnotationColorKey,
+} from './openingBoardAnnotations';
+export {
+  filterOpeningFiles,
+  openingFileMatchesFilter,
+  activeOpeningFilterCount,
+  emptyOpeningLibraryFilter,
+} from './openingLibraryFilter';
+export type {
+  OpeningLibraryFilter,
+  OpeningFilterableFile,
+} from './openingLibraryFilter';
+export {
+  shouldShowOpeningComments,
+  shouldShowOpeningBoardAnnotations,
+} from './openingRevealGuards';
+export type { OpeningRevealContext } from './openingRevealGuards';
+export {
+  recoverAnnotationsFromBackup,
+  pgnHasPersonalAnnotations,
+} from './openingAnnotationRecovery';
 
 

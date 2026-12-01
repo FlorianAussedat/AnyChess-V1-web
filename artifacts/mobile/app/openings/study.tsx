@@ -24,7 +24,22 @@ import { OpeningStudyCommentText } from '@/components/openings/OpeningStudyComme
 import { OpeningStudyNotation } from '@/components/openings/OpeningStudyNotation';
 import { OpeningLineMasteryRow } from '@/components/openings/OpeningLineMasteryRow';
 import { useOpeningMastery } from '@/hooks/useOpeningMastery';
-import { repertoireService, pgnFileDisplayName, setEphemeralOpeningSession, describeOpeningPgnMastery, pickUnmasteredLearningPath, openingMasteryStore, reviewLineDisplayName } from '@/lib/repertoire';
+import {
+  annotationsToBoardArrows,
+  annotationsToSquareColors,
+  describeOpeningPgnMastery,
+  openingMasteryStore,
+  parseOpeningBoardAnnotations,
+  pgnFileDisplayName,
+  pickUnmasteredLearningPath,
+  repertoireService,
+  reviewLineDisplayName,
+  setEphemeralOpeningSession,
+  shouldShowOpeningBoardAnnotations,
+  shouldShowOpeningComments,
+  stripBoardAnnotationDirectives,
+} from '@/lib/repertoire';
+import { CreateVariantAction } from '@/components/openings/CreateVariantAction';
 import { parseReaderPgn } from '@/lib/gameReader';
 import {
   annotatePlayableCommentTokens,
@@ -38,6 +53,7 @@ import {
   formatNags,
   lastMoveFromSans,
   lineSansToLeaf,
+  mainLinePlyForNode,
   preferredStudyTab,
   returnToCourse,
   selectStudyBranch,
@@ -68,6 +84,13 @@ import {
 import { usePgnCommentTranslations } from '@/hooks/usePgnCommentTranslations';
 
 const STUDY_CHROME = 260;
+
+const BOARD_DIRECTIVE_RE = /\[%\s*(?:cal|csl)\s/i;
+
+/** Board arrows / squares live in %cal / %csl directives — never show them as prose. */
+function hideBoardDirectives(text: string): string {
+  return BOARD_DIRECTIVE_RE.test(text) ? stripBoardAnnotationDirectives(text) : text;
+}
 
 function boardFromFen(fen: string): (BoardPiece | null)[][] {
   return new Chess(fen).board() as (BoardPiece | null)[][];
@@ -161,7 +184,7 @@ export default function OpeningStudyScreen() {
     const id = state.currentNodeId ?? '__start__';
     if (lastAutoTabNodeId.current === id) return;
     lastAutoTabNodeId.current = id;
-    setTab(preferredStudyTab(combinedCommentText(state)));
+    setTab(preferredStudyTab(hideBoardDirectives(combinedCommentText(state))));
   }, [state]);
 
   const fen = state ? currentStudyFen(state) : null;
@@ -176,10 +199,28 @@ export default function OpeningStudyScreen() {
     return { from: node.from, to: node.to };
   }, [node, state]);
 
+  const showBoardAnnotations = shouldShowOpeningBoardAnnotations('study');
+  const boardAnnotations = useMemo(
+    () =>
+      showBoardAnnotations && state && !state.exploringSans
+        ? parseOpeningBoardAnnotations(node?.comment)
+        : null,
+    [node?.comment, showBoardAnnotations, state],
+  );
+  const boardArrows = useMemo(
+    () => (boardAnnotations ? annotationsToBoardArrows(boardAnnotations) : []),
+    [boardAnnotations],
+  );
+  const boardSquareColors = useMemo(
+    () => (boardAnnotations ? annotationsToSquareColors(boardAnnotations) : undefined),
+    [boardAnnotations],
+  );
+
   const [commentMode, setCommentMode] = useState<CommentDisplayMode>('auto');
   const comment = useMemo(() => {
     if (!state) return '';
-    if (!fileId) return combinedCommentText(state);
+    if (!shouldShowOpeningComments('study')) return '';
+    if (!fileId) return hideBoardDirectives(combinedCommentText(state));
     const parts = commentsForCurrentPosition(state);
     const nodeId = state.currentNodeId ?? state.game.rootIds[0] ?? 'n1';
     const before = parts.before
@@ -198,7 +239,7 @@ export default function OpeningStudyScreen() {
           commentMode,
         ).text
       : '';
-    return [before, after].filter(Boolean).join('\n\n');
+    return [before, after].map(hideBoardDirectives).filter(Boolean).join('\n\n');
   }, [commentMode, fileId, language, state]);
   const canToggleCommentLanguage = useMemo(() => {
     if (!state || !fileId) return false;
@@ -379,6 +420,8 @@ export default function OpeningStudyScreen() {
           showCoordinates={showCoordinates}
           sizeMode="wide"
           size={boardSize}
+          arrows={boardArrows}
+          squareColors={boardSquareColors}
         />
       </ChessBoardSection>
 
@@ -401,6 +444,19 @@ export default function OpeningStudyScreen() {
         }}
         testID="opening-study-nav"
       />
+
+      {fileId ? (
+        <View style={styles.variantRow}>
+          <CreateVariantAction
+            fileId={fileId}
+            plyCount={
+              state.exploringSans ? null : mainLinePlyForNode(state.game, state.currentNodeId)
+            }
+            baseName={title}
+            testID="opening-study-create-variant"
+          />
+        </View>
+      ) : null}
 
       {state.exploringSans ? (
         <Pressable
@@ -584,6 +640,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     paddingVertical: 10,
   },
+  variantRow: { flexDirection: 'row', justifyContent: 'center' },
   annotateBtn: {
     alignItems: 'center',
     borderWidth: 1,

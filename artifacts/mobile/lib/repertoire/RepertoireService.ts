@@ -42,6 +42,14 @@ import {
   makeUnfiledOpeningFolder,
 } from './unfiledFolder';
 import { openingMasteryStore } from './OpeningMasteryStore';
+import { openingEnrichmentStore } from './OpeningEnrichmentStore.ts';
+import { openingChessIdentityFromPgn } from './openingChessIdentity.ts';
+import { createVariantPgnFromPly } from './openingVariantFromPly.ts';
+import { isChessContentChange, reconcileAnnotationsAfterChessEdit } from './openingAnnotationIntegrity.ts';
+import {
+  pgnHasPersonalAnnotations,
+  recoverAnnotationsFromBackup,
+} from './openingAnnotationRecovery.ts';
 import { prunePgnCommentFile, scheduleImportedPgnComments } from '../pgnComments/schedule.ts';
 import { assertPersonalPgnWrite } from './personalPgnAccess';
 import {
@@ -367,6 +375,7 @@ export class RepertoireService {
       throw new Error(tMsg('errors.systemFolderProtected'));
     }
     const assigned = requireRepertoireSide(side);
+    const previousSide = folder.side;
     if (folder.parentId) {
       const parent = this.snapshot!.folders.find((f) => f.id === folder.parentId);
       if (parent && hasAssignedRepertoireSide(parent.side) && parent.side !== assigned) {
@@ -380,6 +389,22 @@ export class RepertoireService {
     }
     this.applySideToSubtree(folder.id, assigned);
     await this.persist();
+    // Working-color change is a chess-context change → retire mastery for the subtree.
+    if (previousSide !== assigned) {
+      const files = this.getFilesInSubtree(folderId);
+      for (const file of files) {
+        try {
+          const rev = await openingEnrichmentStore.bumpContentRevision(file.id);
+          await openingMasteryStore.retireFileMastery(file.id, { contentRevision: rev });
+          const identity = openingChessIdentityFromPgn(file.pgnText, assigned);
+          if (identity) {
+            await openingEnrichmentStore.setContentFingerprint(file.id, identity.fingerprint);
+          }
+        } catch {
+          // Mastery / enrichment retirement is best-effort after side persist.
+        }
+      }
+    }
     return folder;
   }
 
@@ -401,6 +426,22 @@ export class RepertoireService {
   getAllFiles(): StoredPgnFile[] {
     if (!this.snapshot) return [];
     return [...this.snapshot.files];
+  }
+
+  /**
+   * Align repertoire `priority` with enrichment favorites (0.0.8 SoT).
+   * Call after sync / enrichment load so Apprendre matches Gérer.
+   */
+  async syncPriorityFromEnrichment(): Promise<void> {
+    await this.ensureLoaded();
+    try {
+      await openingEnrichmentStore.ensureLoaded();
+      await openingEnrichmentStore.mirrorPrioritiesFromFiles(this.snapshot!.files);
+      const { changed } = openingEnrichmentStore.applyFavoritesToPriority(this.snapshot!.files);
+      if (changed) await this.persist();
+    } catch {
+      // Enrichment optional during early boot.
+    }
   }
 
   /** Studies in this folder and every nested folder. Ids are unchanged. */
@@ -511,18 +552,49 @@ export class RepertoireService {
       throw error;
     }
     void scheduleImportedPgnComments(file.pgnText, 'repertoire', file.id);
+    if (pgnHasPersonalAnnotations(file.pgnText)) {
+      try {
+        await openingEnrichmentStore.setAnnotatedPgnBackup(file.id, file.pgnText);
+      } catch {
+        // optional
+      }
+    }
     return file;
   }
 
-  /** Replace an existing file's content (re-parses and updates stats). */
+  /**
+   * Replace an existing file's content (re-parses and updates stats).
+   * Chess-content changes retire ALL mastery for the file (history kept under
+   * `retired`, not attributed to the new revision). Presentation-only edits
+   * (comments / arrows / name) do not reset mastery.
+   */
   async replacePgn(fileId: string, pgnText: string, filename?: string): Promise<StoredPgnFile> {
     assertPersonalPgnWrite();
     await this.ensureLoaded();
     const file = this.snapshot!.files.find((f) => f.id === fileId);
     if (!file) throw new Error(tMsg('errors.pgnNotFound'));
 
-    const text = pgnText.trim();
+    let text = pgnText.trim();
     if (!text) throw new Error(tMsg('errors.pgnEmpty'));
+
+    // Recover annotations stripped by an older editor when chess content matches.
+    try {
+      await openingEnrichmentStore.ensureLoaded();
+      const backup = openingEnrichmentStore.getFileMeta(fileId)?.annotatedPgnBackup;
+      if (backup) {
+        const recovered = recoverAnnotationsFromBackup(text, backup);
+        if (recovered.recovered) text = recovered.pgnText.trim();
+      }
+    } catch {
+      // Recovery is best-effort.
+    }
+
+    const previousPgn = file.pgnText;
+    const chessChanged = isChessContentChange(previousPgn, text);
+    if (chessChanged) {
+      const reconciled = reconcileAnnotationsAfterChessEdit(previousPgn, text);
+      text = reconciled.pgnText.trim();
+    }
 
     const previousFile = { ...file };
     const mutationAt = nowIso();
@@ -544,8 +616,20 @@ export class RepertoireService {
       invalidateFolderRepertoireCache(file.folderId);
       throw error;
     }
-    const liveIds = buildRepertoire(file.pgnText).trainingPaths?.map((p) => p.id) ?? [];
-    await openingMasteryStore.pruneOrphans(file.id, liveIds);
+    try {
+      if (chessChanged) {
+        const identity = openingChessIdentityFromPgn(file.pgnText, folder?.side ?? null);
+        const rev = await openingEnrichmentStore.bumpContentRevision(
+          file.id,
+          identity?.fingerprint,
+        );
+        await openingMasteryStore.retireFileMastery(file.id, { contentRevision: rev });
+      } else if (pgnHasPersonalAnnotations(file.pgnText)) {
+        await openingEnrichmentStore.setAnnotatedPgnBackup(file.id, file.pgnText);
+      }
+    } catch {
+      // Enrichment / mastery sidecars are best-effort after repertoire persist.
+    }
     void scheduleImportedPgnComments(file.pgnText, 'repertoire', file.id);
     return file;
   }
@@ -564,12 +648,23 @@ export class RepertoireService {
     return file;
   }
 
-  /** Pin / unpin a PGN on the Learning screen. Does not affect Review. */
+  /**
+   * Pin / unpin a PGN (Learning favorite).
+   * 0.0.8 source of truth: openingEnrichments.favorite; `priority` is the mirror
+   * for Learning UI and 0.0.7 visibility. Does not affect Review.
+   */
   async setFilePriority(fileId: string, priority: boolean): Promise<StoredPgnFile> {
     assertPersonalPgnWrite();
     await this.ensureLoaded();
     const file = this.snapshot!.files.find((f) => f.id === fileId);
     if (!file) throw new Error(tMsg('errors.pgnNotFound'));
+    // Write sidecar first so an explicit favorite=false cannot be resurrected
+    // by a later priority=true seed from a 0.0.7 client.
+    try {
+      await openingEnrichmentStore.setFavorite(fileId, priority);
+    } catch {
+      // continue — still persist repertoire mirror
+    }
     file.priority = priority;
     const folder = this.snapshot!.folders.find((f) => f.id === file.folderId);
     if (folder) folder.updatedAt = nowIso();
@@ -593,6 +688,11 @@ export class RepertoireService {
     invalidateFolderRepertoireCache(file.folderId);
     await this.persist();
     await openingMasteryStore.pruneFile(fileId);
+    try {
+      await openingEnrichmentStore.pruneFile(fileId);
+    } catch {
+      // Enrichment tombstone is best-effort.
+    }
     await prunePgnCommentFile('repertoire', fileId);
   }
 
@@ -886,6 +986,107 @@ export class RepertoireService {
       file.pgnText,
       file.displayName,
     );
+  }
+
+  /**
+   * Duplicate a study as an independent line (new id). Copies PGN + tags;
+   * does not copy mastery, priority/favorite, or review history.
+   */
+  async duplicateOpening(
+    fileId: string,
+    options?: {
+      displayName?: string;
+      folderId?: string;
+      /** Copy tags from enrichment sidecar (default true). */
+      copyTags?: boolean;
+    },
+  ): Promise<StoredPgnFile> {
+    assertPersonalPgnWrite();
+    await this.ensureLoaded();
+    const file = this.snapshot!.files.find((f) => f.id === fileId);
+    if (!file) throw new Error(tMsg('errors.pgnNotFound'));
+    const targetFolderId = options?.folderId ?? file.folderId;
+    const name =
+      options?.displayName?.trim() ||
+      `${file.displayName?.trim() || file.filename.replace(/\.pgn$/i, '')} (copie)`;
+    const created = await this.importPgn(
+      targetFolderId,
+      file.filename,
+      file.pgnText,
+      name,
+    );
+    // Never inherit favorite / priority.
+    created.priority = false;
+    await this.persist();
+    if (options?.copyTags !== false) {
+      try {
+        const tags = openingEnrichmentStore.tagIdsForFile(fileId);
+        if (tags.length) await openingEnrichmentStore.setFileTags(created.id, tags);
+        await openingEnrichmentStore.setFavorite(created.id, false);
+        const folder = this.snapshot!.folders.find((f) => f.id === created.folderId);
+        const identity = openingChessIdentityFromPgn(created.pgnText, folder?.side ?? null);
+        if (identity) {
+          await openingEnrichmentStore.setContentFingerprint(created.id, identity.fingerprint);
+        }
+      } catch {
+        // Enrichment is optional for the duplicate to succeed.
+      }
+    }
+    return created;
+  }
+
+  /**
+   * Create a new independent line from the first `plyCount` half-moves of a study
+   * (0 = start position only). Original file is never modified. No mastery copied.
+   */
+  async createVariantFromPly(
+    fileId: string,
+    plyCount: number,
+    options?: { displayName?: string; folderId?: string },
+  ): Promise<StoredPgnFile> {
+    assertPersonalPgnWrite();
+    await this.ensureLoaded();
+    const file = this.snapshot!.files.find((f) => f.id === fileId);
+    if (!file) throw new Error(tMsg('errors.pgnNotFound'));
+    const variant = createVariantPgnFromPly(file.pgnText, plyCount, {
+      displayName: options?.displayName,
+    });
+    const targetFolderId = options?.folderId ?? file.folderId;
+    const name =
+      options?.displayName?.trim() ||
+      `${file.displayName?.trim() || file.filename.replace(/\.pgn$/i, '')} (variante)`;
+    const created = await this.importPgn(
+      targetFolderId,
+      file.filename,
+      variant.pgnText,
+      name,
+    );
+    created.priority = false;
+    await this.persist();
+    try {
+      await openingEnrichmentStore.setFavorite(created.id, false);
+      const folder = this.snapshot!.folders.find((f) => f.id === created.folderId);
+      const identity = openingChessIdentityFromPgn(created.pgnText, folder?.side ?? null);
+      if (identity) {
+        await openingEnrichmentStore.setContentFingerprint(created.id, identity.fingerprint);
+      }
+    } catch {
+      // optional
+    }
+    return created;
+  }
+
+  /** Folder side map for duplicate detection / filters. */
+  folderSideById(): Map<string, RepertoireSide | null> {
+    const map = new Map<string, RepertoireSide | null>();
+    if (!this.snapshot) return map;
+    for (const folder of this.snapshot.folders) {
+      map.set(
+        folder.id,
+        folder.side === 'white' || folder.side === 'black' ? folder.side : null,
+      );
+    }
+    return map;
   }
 
   // ── Merged repertoire tree ────────────────────────────────────────────────

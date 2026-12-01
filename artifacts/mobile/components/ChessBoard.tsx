@@ -55,6 +55,8 @@ interface Props {
    * cannot steal destination clicks (e.g. engine arrow g1→f3 / Cf3).
    */
   onSquarePress?: (square: string) => void;
+  /** Optional long-press on a square (e.g. toggle a colored square while annotating). */
+  onSquareLongPress?: (square: string) => void;
   /** Hide rank/file labels for recognition exercises. */
   showCoordinates?: boolean;
   /**
@@ -64,8 +66,10 @@ interface Props {
   sizeMode?: BoardSizeMode;
   /** Optional explicit edge length (overrides sizeMode calculation). */
   size?: number;
-  /** Optional analysis arrows (UCI squares). */
+  /** Optional analysis / study arrows (UCI squares). Multiple arrows supported. */
   arrows?: { from: string; to: string; color?: string }[];
+  /** Optional colored square overlays (algebraic square → CSS color). */
+  squareColors?: Record<string, string>;
 }
 
 export function ChessBoard({
@@ -75,10 +79,12 @@ export function ChessBoard({
   selectedSquare = null,
   legalDots = [],
   onSquarePress,
+  onSquareLongPress,
   showCoordinates = true,
   sizeMode = 'default',
   size,
   arrows = [],
+  squareColors,
 }: Props) {
   const { width } = useWindowDimensions();
   const boardSize = size ?? computeBoardSize(width, sizeMode);
@@ -106,11 +112,14 @@ export function ChessBoard({
             const isLegal = legalDots.includes(sqName);
             const isCapture = isLegal && piece != null;
 
+            const tint = squareColors?.[sqName];
             let bg: string;
             if (isSelected) {
               bg = isLight ? LIGHT_SEL : DARK_SEL;
             } else if (isLastMove) {
               bg = isLight ? LIGHT_LAST : DARK_LAST;
+            } else if (tint) {
+              bg = tint;
             } else {
               bg = isLight ? LIGHT_SQ : DARK_SQ;
             }
@@ -205,18 +214,21 @@ export function ChessBoard({
             height={boardSize}
           >
             <Defs>
-              <Marker
-                id="anyliseur-arrow"
-                markerWidth="6"
-                markerHeight="6"
-                refX="5"
-                refY="3"
-                orient="auto"
-              >
-                <Path d="M0,0 L6,3 L0,6 Z" fill={arrows[0]?.color ?? '#F5A623'} />
-              </Marker>
+              {arrows.map((arrow, idx) => (
+                <Marker
+                  key={`marker-${idx}`}
+                  id={`anyliseur-arrow-${idx}`}
+                  markerWidth="6"
+                  markerHeight="6"
+                  refX="5"
+                  refY="3"
+                  orient="auto"
+                >
+                  <Path d="M0,0 L6,3 L0,6 Z" fill={arrow.color ?? '#F5A623'} />
+                </Marker>
+              ))}
             </Defs>
-            {arrows.slice(0, 1).map((arrow, idx) => {
+            {arrows.map((arrow, idx) => {
               const segment = arrowSegment(arrow.from, arrow.to, {
                 flipped: isFlipped,
                 cellSize,
@@ -233,7 +245,7 @@ export function ChessBoard({
                   stroke={arrow.color ?? '#F5A623'}
                   strokeWidth={Math.max(3, cellSize * 0.08)}
                   strokeLinecap="round"
-                  markerEnd="url(#anyliseur-arrow)"
+                  markerEnd={`url(#anyliseur-arrow-${idx})`}
                   opacity={0.9}
                   pointerEvents="none"
                 />
@@ -243,7 +255,7 @@ export function ChessBoard({
         </View>
       ) : null}
 
-      {onSquarePress ? (
+      {onSquarePress || onSquareLongPress ? (
         <View
           testID="board-hit-overlay"
           style={[StyleSheet.absoluteFill, styles.hitOverlay]}
@@ -258,7 +270,10 @@ export function ChessBoard({
                     testID={`board-square-${sqName}`}
                     accessibilityRole="button"
                     accessibilityLabel={sqName}
-                    onPress={() => onSquarePress(sqName)}
+                    onPress={() => onSquarePress?.(sqName)}
+                    onLongPress={
+                      onSquareLongPress ? () => onSquareLongPress(sqName) : undefined
+                    }
                     style={[styles.hitCell, { cursor: 'pointer' as const }]}
                   />
                 );

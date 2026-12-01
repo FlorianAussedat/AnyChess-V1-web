@@ -33,7 +33,7 @@ it('resolves four distinct Android identities and an autonomous Preview without 
   const configs = ['development','stable','standalone','preview'].map(v=>resolveAndroidVariant(v).expo);
   assert.equal(new Set(configs.map(c=>c.android.package)).size,4);
   assert.equal(new Set(configs.map(c=>c.scheme)).size,4);
-  const c=configs[3]; assert.equal(c.name,'AnyChess Preview');assert.equal(c.version,'0.0.7');assert.equal(c.android.package,'com.anychess.preview');assert.equal(c.scheme,'anychesspreview');assert.equal(c.android.versionCode,9);
+  const c=configs[3]; assert.equal(c.name,'AnyChess Preview');assert.equal(c.version,'0.0.8');assert.equal(c.android.package,'com.anychess.preview');assert.equal(c.scheme,'anychesspreview');assert.equal(c.android.versionCode,9);
   assert.deepEqual(c.autolinking.exclude,DEV_CLIENT_MODULES);
   assert.ok(c.plugins.includes('./plugins/withPreviewSigning.js'));
   assert.ok(c.plugins.includes('./modules/stockfish-uci/app.plugin.js'));
@@ -94,7 +94,7 @@ it('rejects OTA channels, inherited profiles, plugins and dependencies for Previ
     () => assertPreviewWithoutOta({ ...profile, extends: 'stable' }, config, manifest),
     () => assertPreviewWithoutOta(profile, { ...config, updates: { enabled: true } }, manifest),
     () => assertPreviewWithoutOta(profile, { ...config, updates: { enabled: false, url: 'https://u.expo.dev/fixture' } }, manifest),
-    () => assertPreviewWithoutOta(profile, { ...config, runtimeVersion: '0.0.7' }, manifest),
+    () => assertPreviewWithoutOta(profile, { ...config, runtimeVersion: '0.0.8' }, manifest),
     () => assertPreviewWithoutOta(profile, { ...config, extra: { ...config.extra, easUpdateChannel: 'preview' } }, manifest),
     () => assertPreviewWithoutOta(profile, { ...config, plugins: [...config.plugins, ['expo-updates', {}]] }, manifest),
     ...['dependencies', 'devDependencies', 'optionalDependencies'].map(section =>
