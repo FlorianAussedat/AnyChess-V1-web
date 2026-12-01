@@ -5,6 +5,7 @@
 import { preferencesStore } from '../preferences/PreferencesStore.ts';
 import { resolvePgnComment } from '../pgnComments/resolveComment.ts';
 import type { PgnCommentAnchor } from '../pgnComments/types.ts';
+import { stripBoardAnnotationDirectives } from './openingBoardAnnotations.ts';
 import { parsePgn, type PgnMoveNode } from './pgnParser.ts';
 import { matchPlayedLine } from './playedLineAnnotations.ts';
 
@@ -102,7 +103,11 @@ export function displayReviewedMoveComment(
   hit: ReviewedMoveComment,
   fileId: string | null | undefined,
 ): string {
-  if (!fileId) return hit.comment;
+  // Never surface %cal/%csl board marks in exercise/review prose — they would
+  // reveal annotated answers. Study/annotate keep directives on the board only.
+  const humanOnly = stripBoardAnnotationDirectives(hit.comment).trim();
+  if (!humanOnly) return '';
+  if (!fileId) return humanOnly;
   const language = preferencesStore.getPreferences().language;
   const anchor: PgnCommentAnchor = {
     source: 'repertoire',
@@ -111,7 +116,7 @@ export function displayReviewedMoveComment(
     nodeId: hit.nodeId,
     slot: 'after',
   };
-  return resolvePgnComment(anchor, hit.comment, language).text;
+  return resolvePgnComment(anchor, humanOnly, language).text;
 }
 
 export function resolvedCommentOnReviewedLinePly(
