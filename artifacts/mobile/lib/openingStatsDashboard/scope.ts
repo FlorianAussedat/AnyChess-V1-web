@@ -120,3 +120,38 @@ export function currentRevisionMap(
   }
   return map;
 }
+
+/**
+ * Line keys (`fileId:pathId`) for every folder including descendants —
+ * required so folder tombstones hide only their own subtree.
+ */
+export function folderLineKeyIndex(input: {
+  folders: readonly RepertoireFolder[];
+  files: readonly StoredPgnFile[];
+}): Map<string, Set<string>> {
+  const index = new Map<string, Set<string>>();
+  for (const folder of input.folders) {
+    const lines = collectDashboardLines({
+      folders: input.folders,
+      files: input.files,
+      scope: { kind: 'folder', folderId: folder.id },
+      side: 'all',
+    });
+    index.set(folder.id, new Set(lines.map((l) => openingStatsLineKey(l.fileId, l.pathId))));
+  }
+  return index;
+}
+
+/** Count lines in a folder scope including recursive descendants. */
+export function countLinesInFolderScope(input: {
+  folders: readonly RepertoireFolder[];
+  files: readonly StoredPgnFile[];
+  folderId: string;
+}): number {
+  return collectDashboardLines({
+    folders: input.folders,
+    files: input.files,
+    scope: { kind: 'folder', folderId: input.folderId },
+    side: 'all',
+  }).length;
+}

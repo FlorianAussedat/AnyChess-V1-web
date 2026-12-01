@@ -23,12 +23,15 @@ import { GuestLibraryLock } from '@/components/openings/GuestLibraryLock';
 import { OptionChip } from '@/components/ui/OptionChip';
 import { MasteryDistributionBar } from '@/components/openings/stats/MasteryDistributionBar';
 import { StatsBarChart } from '@/components/openings/stats/StatsBarChart';
+import { StatsMultiSeriesChart } from '@/components/openings/stats/StatsMultiSeriesChart';
 import { DesignTokens } from '@/constants/designTokens';
 import { confirmAction } from '@/lib/openings/confirmAction';
 import { openingStatsStore } from '@/lib/openingStats';
 import { openingEnrichmentStore } from '@/lib/repertoire/OpeningEnrichmentStore';
 import {
   buildOpeningStatsDashboard,
+  countLinesInFolderScope,
+  MODE_COMPARE_COLORS,
   resetOpeningStatsFilters,
   toggleDashboardTag,
   type OpeningStatsDashboardFilters,
@@ -39,6 +42,7 @@ import {
   type OpeningStatsSideFilter,
   DEFAULT_OPENING_STATS_FILTERS,
 } from '@/lib/openingStatsDashboard';
+import type { OpeningExerciseModeId } from '@/lib/openingStats';
 
 function formatDuration(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -80,6 +84,11 @@ export default function OpeningsStatsScreen() {
   const [showAllTags, setShowAllTags] = useState(false);
   const [tagSearch, setTagSearch] = useState('');
   const [tagNames, setTagNames] = useState<{ id: string; name: string }[]>([]);
+  const [historyLimit, setHistoryLimit] = useState(40);
+  const [compareModes, setCompareModes] = useState<OpeningExerciseModeId[]>([
+    'play',
+    'recite-line',
+  ]);
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -87,7 +96,7 @@ export default function OpeningsStatsScreen() {
     try {
       await openingEnrichmentStore.ensureLoaded().catch(() => {});
       setTagNames(
-        openingEnrichmentStore.getTags().map((t) => ({ id: t.id, name: t.name })),
+        openingEnrichmentStore.getTags().map((tag) => ({ id: tag.id, name: tag.name })),
       );
       const next = await buildOpeningStatsDashboard({
         folders,
@@ -95,7 +104,7 @@ export default function OpeningsStatsScreen() {
         filters,
         sort,
         search,
-        historyLimit: 40,
+        historyLimit,
       });
       setModel(next);
     } catch (e) {
@@ -103,7 +112,7 @@ export default function OpeningsStatsScreen() {
     } finally {
       setLoading(false);
     }
-  }, [files, filters, folders, search, sort]);
+  }, [files, filters, folders, historyLimit, search, sort]);
 
   useEffect(() => {
     if (!ready || access.locked) return;
@@ -115,11 +124,23 @@ export default function OpeningsStatsScreen() {
   const setSide = (side: OpeningStatsSideFilter) => setFilters((f) => ({ ...f, side }));
   const setMode = (mode: OpeningStatsModeFilter) => setFilters((f) => ({ ...f, mode }));
 
+  const toggleCompareMode = (mode: OpeningExerciseModeId) => {
+    setCompareModes((prev) => {
+      if (prev.includes(mode)) {
+        if (prev.length <= 1) return prev;
+        return prev.filter((m) => m !== mode);
+      }
+      return [...prev, mode].slice(0, 3);
+    });
+  };
+
   const confirmReset = (scope: 'all' | 'folder', folderId?: string) => {
     const count =
       scope === 'all'
         ? model?.overview.linesRegistered ?? 0
-        : model?.lines.filter((l) => l.folderId === folderId).length ?? 0;
+        : folderId
+          ? countLinesInFolderScope({ folders, files, folderId })
+          : 0;
     confirmAction(
       t('openings.statsResetTitle'),
       t('openings.statsResetBody', { count }),
@@ -345,7 +366,10 @@ export default function OpeningsStatsScreen() {
                     {t('openings.statsSectionOverview')}
                   </Text>
                   <Text style={[styles.modeHint, { color: colors.mutedForeground }]}>
-                    {t('openings.statsMasteryModeHint', {
+                    {t('openings.statsPeriodPerfHint')}
+                  </Text>
+                  <Text style={[styles.modeHint, { color: colors.mutedForeground }]}>
+                    {t('openings.statsCurrentMasteryHint', {
                       mode: t(`openings.statsMode.${filters.mode}` as 'openings.statsMode.all'),
                     })}
                   </Text>
@@ -451,29 +475,62 @@ export default function OpeningsStatsScreen() {
                   <Text style={[styles.blockTitle, { color: colors.mutedForeground }]}>
                     {t('openings.statsSectionProgress')}
                   </Text>
-                  <Text style={[styles.chartTitle, { color: colors.foreground }]}>
-                    {t('openings.statsChartFirstTry')}
+                  <Text style={[styles.modeHint, { color: colors.mutedForeground }]}>
+                    {t('openings.statsHistoryMasteryHint')}
                   </Text>
-                  <StatsBarChart
-                    points={model.progression.map((p) => ({
-                      label: p.label,
-                      value: p.empty ? null : p.firstTryRate == null ? null : p.firstTryRate * 100,
-                    }))}
-                    accessibilityLabel={t('openings.statsChartFirstTry')}
-                    valueSuffix="%"
-                  />
-                  <Text style={[styles.chartTitle, { color: colors.foreground }]}>
-                    {t('openings.statsChartAutonomous')}
-                  </Text>
-                  <StatsBarChart
-                    points={model.progression.map((p) => ({
-                      label: p.label,
-                      value:
-                        p.empty ? null : p.autonomousRate == null ? null : p.autonomousRate * 100,
-                    }))}
-                    accessibilityLabel={t('openings.statsChartAutonomous')}
-                    valueSuffix="%"
-                  />
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+                    {(['play', 'recite-line', 'review'] as OpeningExerciseModeId[]).map((mode) => (
+                      <OptionChip
+                        key={mode}
+                        label={t(`openings.statsMode.${mode}` as 'openings.statsMode.play')}
+                        active={compareModes.includes(mode)}
+                        onPress={() => toggleCompareMode(mode)}
+                        testID={`stats-compare-${mode}`}
+                      />
+                    ))}
+                  </ScrollView>
+                  {(['firstTry', 'autonomous', 'mastery'] as const).map((metric) => {
+                    const title =
+                      metric === 'firstTry'
+                        ? t('openings.statsChartFirstTry')
+                        : metric === 'autonomous'
+                          ? t('openings.statsChartAutonomous')
+                          : t('openings.statsChartMastery');
+                    const labels =
+                      model.modeProgression[0]?.points.map((p) => p.label) ??
+                      model.progression.map((p) => p.label);
+                    const series = compareModes.map((mode) => {
+                      const row = model.modeProgression.find((s) => s.exerciseMode === mode);
+                      const color =
+                        MODE_COMPARE_COLORS[mode as keyof typeof MODE_COMPARE_COLORS] ??
+                        colors.primary;
+                      return {
+                        id: mode,
+                        label: row?.available
+                          ? t(`openings.statsMode.${mode}` as 'openings.statsMode.play')
+                          : `${t(`openings.statsMode.${mode}` as 'openings.statsMode.play')} (${t('openings.statsModeUnavailable')})`,
+                        color,
+                        values: (row?.points ?? model.progression).map((p) => {
+                          if (!row?.available) return null;
+                          if (metric === 'mastery') return p.masteryAverage;
+                          if (p.empty) return null;
+                          const rate = metric === 'firstTry' ? p.firstTryRate : p.autonomousRate;
+                          return rate == null ? null : rate * 100;
+                        }),
+                      };
+                    });
+                    return (
+                      <View key={metric} style={{ gap: 6 }}>
+                        <Text style={[styles.chartTitle, { color: colors.foreground }]}>{title}</Text>
+                        <StatsMultiSeriesChart
+                          labels={labels}
+                          series={series}
+                          accessibilityLabel={title}
+                          valueSuffix="%"
+                        />
+                      </View>
+                    );
+                  })}
                   <Text style={[styles.chartTitle, { color: colors.foreground }]}>
                     {t('openings.statsChartSessions')}
                   </Text>
@@ -497,17 +554,6 @@ export default function OpeningsStatsScreen() {
                     }))}
                     accessibilityLabel={t('openings.statsChartTime')}
                     valueSuffix="m"
-                  />
-                  <Text style={[styles.chartTitle, { color: colors.foreground }]}>
-                    {t('openings.statsChartMastery')}
-                  </Text>
-                  <StatsBarChart
-                    points={model.progression.map((p) => ({
-                      label: p.label,
-                      value: p.masteryAverage,
-                    }))}
-                    accessibilityLabel={t('openings.statsChartMastery')}
-                    valueSuffix="%"
                   />
                   <Text style={[styles.modeHint, { color: colors.mutedForeground }]}>
                     {t('openings.statsEmptyBucketHint')}
@@ -616,10 +662,22 @@ export default function OpeningsStatsScreen() {
                           })}
                           {p.lowSample ? ` · ${t('openings.statsLowSample')}` : ''}
                         </Text>
+                        {p.fenBefore ? (
+                          <Text
+                            style={{ color: colors.mutedForeground, fontSize: 11, fontFamily: 'Inter_400Regular' }}
+                            numberOfLines={1}
+                          >
+                            {t('openings.statsFenBefore', { fen: p.fenBefore.split(' ').slice(0, 4).join(' ') })}
+                          </Text>
+                        ) : (
+                          <Text style={{ color: colors.mutedForeground, fontSize: 11 }}>
+                            {t('openings.statsFenUnavailable')}
+                          </Text>
+                        )}
                         <Pressable
                           onPress={() =>
                             router.push(
-                              `/openings/stats-line?fileId=${encodeURIComponent(p.fileId)}&pathId=${encodeURIComponent(p.pathId)}` as Href,
+                              `/openings/stats-line?fileId=${encodeURIComponent(p.fileId)}&pathId=${encodeURIComponent(p.pathId)}&from=${fromRecords ? 'records' : 'openings'}` as Href,
                             )
                           }
                         >
@@ -657,6 +715,20 @@ export default function OpeningsStatsScreen() {
                       </Text>
                     </View>
                   ))}
+                  {model.history.rows.length < model.history.total ? (
+                    <Pressable
+                      onPress={() => setHistoryLimit((n) => n + 40)}
+                      style={[styles.resetBtn, { borderColor: colors.border }]}
+                      testID="stats-history-more"
+                    >
+                      <Text style={{ color: colors.primary, fontFamily: 'Inter_600SemiBold' }}>
+                        {t('openings.statsHistoryMore', {
+                          shown: model.history.rows.length,
+                          total: model.history.total,
+                        })}
+                      </Text>
+                    </Pressable>
+                  ) : null}
                 </View>
               ) : null}
 

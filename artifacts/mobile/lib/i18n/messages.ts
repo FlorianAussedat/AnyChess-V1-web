@@ -232,6 +232,13 @@ export type MessageKey =
   | 'openings.statsModeCompareMeta'
   | 'openings.statsChartAutonomous'
   | 'openings.statsChartTime'
+  | 'openings.statsPeriodPerfHint'
+  | 'openings.statsCurrentMasteryHint'
+  | 'openings.statsHistoryMasteryHint'
+  | 'openings.statsModeUnavailable'
+  | 'openings.statsFenBefore'
+  | 'openings.statsFenUnavailable'
+  | 'openings.statsHistoryMore'
   | 'openings.statsEmptyRepertoire'
   | 'openings.statsEmptyTraining'
   | 'openings.statsEmptyBucketHint'
@@ -1937,6 +1944,13 @@ const fr: Dict = {
   'openings.statsModeCompareMeta': '1er essai {{firstTry}} · autonome {{autonomous}} · {{sessions}} sessions · {{moves}} coups',
   'openings.statsChartAutonomous': 'Taux de réussite autonome',
   'openings.statsChartTime': 'Temps d’entraînement (minutes)',
+  'openings.statsPeriodPerfHint': 'Taux et sessions : performances mesurées sur la période filtrée.',
+  'openings.statsCurrentMasteryHint': 'Répartition de maîtrise : état actuel du répertoire ({{mode}}), indépendant de la période.',
+  'openings.statsHistoryMasteryHint': 'Courbes de maîtrise reconstruites uniquement à partir des événements connus jusqu’à chaque date.',
+  'openings.statsModeUnavailable': 'indisponible',
+  'openings.statsFenBefore': 'Position : {{fen}}',
+  'openings.statsFenUnavailable': 'Position non reconstructible.',
+  'openings.statsHistoryMore': 'Charger plus ({{shown}}/{{total}})',
   'openings.statsEmptyRepertoire': 'Aucune ouverture dans ce périmètre.',
   'openings.statsEmptyTraining': 'Aucun entraînement sur la période sélectionnée.',
   'openings.statsEmptyBucketHint': 'Les jours sans entraînement laissent un trou dans le graphique (≠ 0 %).',
@@ -3808,6 +3822,13 @@ const en: Dict = {
   'openings.statsModeCompareMeta': 'First try {{firstTry}} · autonomous {{autonomous}} · {{sessions}} sessions · {{moves}} moves',
   'openings.statsChartAutonomous': 'Autonomous success rate',
   'openings.statsChartTime': 'Training time (minutes)',
+  'openings.statsPeriodPerfHint': 'Rates and sessions: performance measured in the selected period.',
+  'openings.statsCurrentMasteryHint': 'Mastery distribution: current repertoire state ({{mode}}), independent of the period.',
+  'openings.statsHistoryMasteryHint': 'Mastery curves are reconstructed only from events known up to each date.',
+  'openings.statsModeUnavailable': 'unavailable',
+  'openings.statsFenBefore': 'Position: {{fen}}',
+  'openings.statsFenUnavailable': 'Position not reconstructible.',
+  'openings.statsHistoryMore': 'Load more ({{shown}}/{{total}})',
   'openings.statsEmptyRepertoire': 'No openings in this scope.',
   'openings.statsEmptyTraining': 'No training in the selected period.',
   'openings.statsEmptyBucketHint': 'Days without training leave a gap in the chart (≠ 0%).',

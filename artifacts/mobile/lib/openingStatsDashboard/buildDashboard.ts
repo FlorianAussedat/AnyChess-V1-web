@@ -17,10 +17,15 @@ import {
   collectDashboardLines,
   currentRevisionMap,
   dashboardLineKeys,
+  folderLineKeyIndex,
   type DashboardLineRef,
 } from './scope.ts';
 import { buildOpeningStatsOverview, type OpeningStatsOverview } from './overview.ts';
 import { buildOpeningProgression, type OpeningProgressionPoint } from './progression.ts';
+import {
+  buildModeProgressionSeries,
+  type ModeProgressionSeries,
+} from './modeProgression.ts';
 import {
   buildOpeningStatsLineRows,
   type OpeningStatsLineRow,
@@ -44,6 +49,7 @@ export type OpeningStatsDashboardModel = {
   overview: OpeningStatsOverview;
   modeComparison: OpeningModeComparisonRow[];
   progression: OpeningProgressionPoint[];
+  modeProgression: ModeProgressionSeries[];
   lineRows: OpeningStatsLineRow[];
   weakPlies: OpeningWeakPlyRow[];
   history: { rows: OpeningSessionHistoryRow[]; total: number };
@@ -66,7 +72,11 @@ export async function buildOpeningStatsDashboard(input: {
 }): Promise<OpeningStatsDashboardModel> {
   const t0 = Date.now();
   await openingEnrichmentStore.ensureLoaded().catch(() => {});
-  const { sessions, events } = await openingStatsStore.loadAll();
+  const folderLineKeys = folderLineKeyIndex({
+    folders: input.folders,
+    files: input.files,
+  });
+  const { sessions, events } = await openingStatsStore.loadAll({ folderLineKeys });
   const nowMs = input.nowMs ?? Date.now();
   const period = periodPresetToStatsPeriod(input.filters.period, nowMs);
   const modes = modeFilterToModes(input.filters.mode) ?? ['recite-line', 'review', 'play'];
@@ -82,9 +92,11 @@ export async function buildOpeningStatsDashboard(input: {
   const lineKeys = dashboardLineKeys(lines);
   const lineKeySet = new Set(lineKeys);
   const revisionMap = currentRevisionMap(lines);
+  const pathSansByLine = new Map(
+    lines.map((l) => [openingStatsLineKey(l.fileId, l.pathId), l.pathSans] as const),
+  );
 
   const clock = systemOpeningRevisionClock();
-  // Override clock.now for deterministic due status when nowMs injected.
   const masteryClock =
     input.nowMs != null
       ? {
@@ -138,6 +150,17 @@ export async function buildOpeningStatsDashboard(input: {
     masterySampleEvery: input.filters.period === 'all' ? 2 : 1,
   });
 
+  const modeProgression = buildModeProgressionSeries({
+    sessions,
+    events,
+    period,
+    periodPreset: input.filters.period as OpeningStatsPeriodPreset,
+    modes,
+    lineKeySet,
+    nowMs,
+    masterySampleEvery: input.filters.period === 'all' ? 3 : 2,
+  });
+
   const lineRows = buildOpeningStatsLineRows({
     lines,
     sessions,
@@ -155,6 +178,7 @@ export async function buildOpeningStatsDashboard(input: {
     modes,
     lineKeySet,
     limit: 40,
+    pathSansByLine,
   });
 
   const history = buildSessionHistory({
@@ -172,6 +196,7 @@ export async function buildOpeningStatsDashboard(input: {
     overview,
     modeComparison,
     progression,
+    modeProgression,
     lineRows,
     weakPlies,
     history,

@@ -8,6 +8,7 @@ import type {
   OpeningExerciseModeId,
   OpeningMoveAttemptEvent,
 } from '../openingStats/types.ts';
+import { resolveFenBeforePly } from './fenBeforePly.ts';
 
 export type OpeningWeakPlyRow = {
   fileId: string;
@@ -26,6 +27,8 @@ export type OpeningWeakPlyRow = {
   fragility: number;
   lowSample: boolean;
   lineKey: string;
+  /** FEN before the ply when stored or faithfully reconstructed; else null. */
+  fenBefore: string | null;
 };
 
 export function buildWeakPlyRows(input: {
@@ -35,6 +38,8 @@ export function buildWeakPlyRows(input: {
   lineKeySet: ReadonlySet<string>;
   limit?: number;
   minAsked?: number;
+  /** Optional path SANs by line key for FEN reconstruction. */
+  pathSansByLine?: ReadonlyMap<string, readonly string[]>;
 }): OpeningWeakPlyRow[] {
   const minAsked = input.minAsked ?? 1;
   const limit = input.limit ?? 50;
@@ -45,10 +50,28 @@ export function buildWeakPlyRows(input: {
     return input.lineKeySet.has(openingStatsLineKey(p.fileId, p.pathId));
   });
 
+  // Prefer a stored fenBefore from any event of this ply.
+  const fenByPly = new Map<string, string>();
+  for (const e of input.events) {
+    if (!e.fenBefore) continue;
+    const key = `${openingStatsLineKey(e.line.fileId, e.line.pathId)}:${e.exerciseMode}:${e.plyIndex}`;
+    if (!fenByPly.has(key)) fenByPly.set(key, e.fenBefore);
+  }
+
   const rows: OpeningWeakPlyRow[] = plies.map((p) => {
     const asked = p.timesAsked + 2;
     const bad = p.wrongLegal + p.revealedCount + 0.5 * p.hintsUsed;
     const fragility = bad / asked;
+    const lineKey = openingStatsLineKey(p.fileId, p.pathId);
+    const fenKey = `${lineKey}:${p.exerciseMode}:${p.plyIndex}`;
+    let fenBefore = fenByPly.get(fenKey) ?? null;
+    if (!fenBefore && input.pathSansByLine) {
+      fenBefore = resolveFenBeforePly({
+        fenBefore: null,
+        pathSans: input.pathSansByLine.get(lineKey),
+        plyIndex: p.plyIndex,
+      });
+    }
     return {
       fileId: p.fileId,
       pathId: p.pathId,
@@ -64,7 +87,8 @@ export function buildWeakPlyRows(input: {
       meanResponseTimeMs: p.meanResponseTimeMs,
       fragility,
       lowSample: p.timesAsked < 3,
-      lineKey: openingStatsLineKey(p.fileId, p.pathId),
+      lineKey,
+      fenBefore,
     };
   });
 

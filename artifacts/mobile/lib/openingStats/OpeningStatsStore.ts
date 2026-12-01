@@ -110,10 +110,23 @@ function atOrBeforeTombstone(iso: string, tomb: OpeningStatsTombstone): boolean 
   return eventMs <= tombMs;
 }
 
+/** Line keys (`fileId:pathId`) belonging to each folder (incl. descendants). */
+export type FolderLineKeyIndex = ReadonlyMap<string, ReadonlySet<string>>;
+
+function lineKeyInFolder(
+  fileId: string | undefined,
+  pathId: string | undefined,
+  folderId: string | undefined,
+  folderLineKeys?: FolderLineKeyIndex,
+): boolean {
+  if (!fileId || !pathId || !folderId || !folderLineKeys) return false;
+  return folderLineKeys.get(folderId)?.has(`${fileId}:${pathId}`) === true;
+}
+
 export function eventMatchesTombstone(
   event: OpeningMoveAttemptEvent,
   tomb: OpeningStatsTombstone,
-  folderPathIds?: ReadonlySet<string>,
+  folderLineKeys?: FolderLineKeyIndex,
 ): boolean {
   // Voluntary resets hide history at-or-before the tombstone timestamp so
   // later trainings on the same line remain visible after sync.
@@ -129,8 +142,7 @@ export function eventMatchesTombstone(
     );
   }
   if (tomb.scope === 'folder') {
-    if (!tomb.folderId) return false;
-    if (folderPathIds?.has(event.line.pathId)) return true;
+    return lineKeyInFolder(event.line.fileId, event.line.pathId, tomb.folderId, folderLineKeys);
   }
   return false;
 }
@@ -138,7 +150,7 @@ export function eventMatchesTombstone(
 export function sessionMatchesTombstone(
   session: OpeningTrainingSession,
   tomb: OpeningStatsTombstone,
-  folderPathIds?: ReadonlySet<string>,
+  folderLineKeys?: FolderLineKeyIndex,
 ): boolean {
   const sessionIso = session.endedAtIso || session.startedAtIso;
   if (!atOrBeforeTombstone(sessionIso, tomb)) return false;
@@ -154,8 +166,12 @@ export function sessionMatchesTombstone(
         session.lineIds.includes(tomb.pathId),
     );
   }
-  if (tomb.scope === 'folder' && tomb.folderId && folderPathIds) {
-    return session.lineIds.some((id) => folderPathIds.has(id));
+  if (tomb.scope === 'folder' && tomb.folderId && folderLineKeys) {
+    // Hide the whole session if any of its lines belong to the reset folder.
+    // Per-line events for other lines stay visible via event tombstone rules.
+    return session.lineIds.some((pathId, i) =>
+      lineKeyInFolder(session.fileIds[i] ?? session.fileIds[0], pathId, tomb.folderId, folderLineKeys),
+    );
   }
   return false;
 }
@@ -163,22 +179,22 @@ export function sessionMatchesTombstone(
 export function applyTombstonesToEvents(
   events: readonly OpeningMoveAttemptEvent[],
   tombstones: readonly OpeningStatsTombstone[],
-  folderPathIds?: ReadonlySet<string>,
+  folderLineKeys?: FolderLineKeyIndex,
 ): OpeningMoveAttemptEvent[] {
   if (!tombstones.length) return [...events];
   return events.filter(
-    (e) => !tombstones.some((t) => eventMatchesTombstone(e, t, folderPathIds)),
+    (e) => !tombstones.some((t) => eventMatchesTombstone(e, t, folderLineKeys)),
   );
 }
 
 export function applyTombstonesToSessions(
   sessions: readonly OpeningTrainingSession[],
   tombstones: readonly OpeningStatsTombstone[],
-  folderPathIds?: ReadonlySet<string>,
+  folderLineKeys?: FolderLineKeyIndex,
 ): OpeningTrainingSession[] {
   if (!tombstones.length) return [...sessions];
   return sessions.filter(
-    (s) => !tombstones.some((t) => sessionMatchesTombstone(s, t, folderPathIds)),
+    (s) => !tombstones.some((t) => sessionMatchesTombstone(s, t, folderLineKeys)),
   );
 }
 
@@ -378,6 +394,9 @@ export class OpeningStatsStore {
 
   async loadAll(options?: {
     applyTombstones?: boolean;
+    /** Preferred: line keys per folder for scoped folder tombstones. */
+    folderLineKeys?: FolderLineKeyIndex;
+    /** @deprecated Prefer folderLineKeys — path-only sets cannot scope per folder. */
     folderPathIds?: ReadonlySet<string>;
   }): Promise<{
     meta: OpeningStatsMetaDocument;
@@ -395,14 +414,19 @@ export class OpeningStatsStore {
     if (options?.applyTombstones === false) {
       return { meta, events, sessions };
     }
+    const folderLineKeys =
+      options?.folderLineKeys ??
+      (options?.folderPathIds
+        ? new Map(
+            meta.tombstones
+              .filter((t) => t.scope === 'folder' && t.folderId)
+              .map((t) => [t.folderId!, options.folderPathIds!] as const),
+          )
+        : undefined);
     return {
       meta,
-      events: applyTombstonesToEvents(events, meta.tombstones, options?.folderPathIds),
-      sessions: applyTombstonesToSessions(
-        sessions,
-        meta.tombstones,
-        options?.folderPathIds,
-      ),
+      events: applyTombstonesToEvents(events, meta.tombstones, folderLineKeys),
+      sessions: applyTombstonesToSessions(sessions, meta.tombstones, folderLineKeys),
     };
   }
 
