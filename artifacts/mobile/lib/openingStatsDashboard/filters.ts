@@ -51,7 +51,12 @@ export function modeFilterToModes(
 }
 
 export function resetOpeningStatsFilters(): OpeningStatsDashboardFilters {
-  return { ...DEFAULT_OPENING_STATS_FILTERS, scope: { kind: 'all' } };
+  return {
+    ...DEFAULT_OPENING_STATS_FILTERS,
+    scope: { kind: 'all' },
+    tagIds: undefined,
+    favoritesOnly: undefined,
+  };
 }
 
 export function toggleDashboardTag(ids: readonly string[], id: string): string[] {
