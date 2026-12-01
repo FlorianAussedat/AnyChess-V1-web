@@ -43,6 +43,7 @@ import {
 } from '@/lib/difficulty/StockfishStrengthBands';
 import { preferencesStore } from '@/lib/preferences';
 import { persistPlayOpeningStats, newOpeningStatsId } from '@/lib/openingStats';
+import { resolveNextReviewPick } from '@/lib/openingRevision';
 import { openingEnrichmentStore } from '@/lib/repertoire/OpeningEnrichmentStore';
 
 /**
@@ -132,12 +133,17 @@ export default function OpeningPlayRoute() {
           return;
         }
         if (fromOrigin === 'review') {
-          const pick = pickReviewLineFromMemory(
-            listReviewPoolEntries(
-              repertoireService.getFolders(),
-              repertoireService.getAllFiles(),
-            ),
-          );
+          const pick =
+            resolveNextReviewPick({
+              folders: repertoireService.getFolders(),
+              files: repertoireService.getAllFiles(),
+            }) ??
+            pickReviewLineFromMemory(
+              listReviewPoolEntries(
+                repertoireService.getFolders(),
+                repertoireService.getAllFiles(),
+              ),
+            );
           if (pick) {
             const session = applyReviewPick(pick, 'review');
             rememberParked(session);
@@ -233,7 +239,11 @@ export default function OpeningPlayRoute() {
       repertoireService.getFolders(),
       repertoireService.getAllFiles(),
     );
-    const pick = pickReviewLineFromMemory(entries, undefined, parkedRef.current?.side);
+    const pick =
+      resolveNextReviewPick({
+        folders: repertoireService.getFolders(),
+        files: repertoireService.getAllFiles(),
+      }) ?? pickReviewLineFromMemory(entries, undefined, parkedRef.current?.side);
     if (!pick) return;
     const session = applyReviewPick(pick, 'review');
     rememberParked(session);

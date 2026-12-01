@@ -30,6 +30,7 @@ import { NumberedSanRows } from '@/components/moves/NumberedSanRows';
 import { sideLabel } from '@/components/RepertoireSidePicker';
 import { useActiveSessionBack } from '@/hooks/useActiveSessionBack';
 import { repertoireService, mixedTrainingKey, pickMixedLine, filterEntriesByReviewSide, ephemeralSessionForOrigin, repertoireFromSans, leaveEphemeralOpeningExercise, applyReviewPick, pickReviewLineFromMemory, listReviewPoolEntries, recordOpeningRevisionResult } from '@/lib/repertoire';
+import { resolveNextReviewPick, requeueFailedOpeningLine } from '@/lib/openingRevision';
 import type { ReviewSideFilter } from '@/lib/repertoire';
 import { getOpeningDisplayName } from '@/lib/openings';
 import { formatSanForDisplay } from '@/lib/chess/notation';
@@ -197,6 +198,17 @@ export default function ContinueLineScreen() {
       setBilanShown(true);
       persistCurrentStats('completed');
       const summary = sessionRef.current.getSummary({ abandoned: false });
+      // Corrective requeue is EXTRA beyond the planned session length (bounded).
+      if (
+        fromOrigin === 'review' &&
+        reviewLineRef.current &&
+        (summary.revealedCount > 0 || summary.totalErrors >= 2)
+      ) {
+        requeueFailedOpeningLine(
+          reviewLineRef.current.fileId,
+          reviewLineRef.current.pathId,
+        );
+      }
       presentReciteLineBilan({
         summary,
         onNewLine: () => {
@@ -206,7 +218,7 @@ export default function ContinueLineScreen() {
         onQuit: quitToRepertoire,
       });
     },
-    [bilanShown, persistCurrentStats, quitToRepertoire],
+    [bilanShown, fromOrigin, persistCurrentStats, quitToRepertoire],
   );
 
   const startExerciseRef = useRef<() => Promise<void>>(async () => {});
@@ -268,14 +280,19 @@ export default function ContinueLineScreen() {
         const sessionData = existing
           ? eph!
           : (() => {
-              const pick = pickReviewLineFromMemory(
-                listReviewPoolEntries(
-                  repertoireService.getFolders(),
-                  repertoireService.getAllFiles(),
-                ),
-                undefined,
-                reviewSideRef.current,
-              );
+              const pick =
+                resolveNextReviewPick({
+                  folders: repertoireService.getFolders(),
+                  files: repertoireService.getAllFiles(),
+                }) ??
+                pickReviewLineFromMemory(
+                  listReviewPoolEntries(
+                    repertoireService.getFolders(),
+                    repertoireService.getAllFiles(),
+                  ),
+                  undefined,
+                  reviewSideRef.current,
+                );
               return pick ? applyReviewPick(pick, 'review') : null;
             })();
         if (sessionData) {
