@@ -1,12 +1,15 @@
 /**
  * Apply one qualified session outcome to an adaptive mastery state.
  *
- * Independent-success rule:
+ * Independent-success / ladder rules (algorithm v2):
  * - Only `perfect` outcomes can advance the SRS ladder.
- * - A perfect outcome counts as “independent” only if ≥ OPENING_SRS_INDEPENDENT_GAP_MS
- *   has elapsed since the previous independent success (or the previous review that
- *   advanced the ladder). Same-day grinding improves local familiarity (history) but
- *   does not skip ladder steps.
+ * - Ladder advancement also requires the review to be at or after `nextDueAtIso`
+ *   (or first evaluation). Early practice never increases the interval index and
+ *   never pushes the due date later.
+ * - Additionally, ≥ OPENING_SRS_INDEPENDENT_GAP_MS must separate independent
+ *   successes (blocks same-day grinding even when due).
+ * - Early perfect: keep due + interval; history still updates the score mildly.
+ * - Rapid perfect while due (gap < 18h): no ladder jump; mild near-term refresh.
  * - `autonomous-with-errors` may keep/gently shorten the interval but never advances.
  * - `assisted` / `revealed` pull the next due closer and reduce consecutive perfects.
  * - `empty` / `insufficient-data` leave the state unchanged.
@@ -26,6 +29,8 @@ import {
 } from './score.ts';
 import type { OpeningAdaptiveMasteryState, OpeningLineOutcomeKind } from './types.ts';
 
+export type OpeningReviewTiming = 'first' | 'early' | 'due' | 'overdue' | 'rapid';
+
 function pushHistory(
   history: readonly OpeningLineOutcomeKind[],
   outcome: OpeningLineOutcomeKind,
@@ -35,6 +40,26 @@ function pushHistory(
 
 function shortenIntervalIndex(index: number, steps: number): number {
   return Math.max(-1, index - steps);
+}
+
+export function classifyOpeningReviewTiming(
+  prev: OpeningAdaptiveMasteryState,
+  reviewedAtMs: number,
+): OpeningReviewTiming {
+  if (prev.intervalIndex < 0 || !prev.nextDueAtIso) return 'first';
+  const dueMs = Date.parse(prev.nextDueAtIso);
+  if (Number.isNaN(dueMs)) return 'first';
+  if (reviewedAtMs < dueMs) return 'early';
+
+  const lastIndependentIso = prev.lastIndependentSuccessAtIso;
+  const lastMs = lastIndependentIso ? Date.parse(lastIndependentIso) : NaN;
+  const gapOk =
+    !lastIndependentIso ||
+    Number.isNaN(lastMs) ||
+    reviewedAtMs - lastMs >= OPENING_SRS_INDEPENDENT_GAP_MS;
+  if (!gapOk) return 'rapid';
+  if (reviewedAtMs - dueMs >= 86_400_000) return 'overdue';
+  return 'due';
 }
 
 export function applyOpeningOutcome(
@@ -55,15 +80,10 @@ export function applyOpeningOutcome(
   };
 
   const reviewedAtMs = Date.parse(reviewedAtIso);
-  const lastIndependentIso = prev.lastIndependentSuccessAtIso;
-  const gapOk =
-    !lastIndependentIso ||
-    Number.isNaN(Date.parse(lastIndependentIso)) ||
-    reviewedAtMs - Date.parse(lastIndependentIso) >= OPENING_SRS_INDEPENDENT_GAP_MS;
+  const timing = classifyOpeningReviewTiming(prev, reviewedAtMs);
 
   if (outcome === 'perfect') {
-    const independent = gapOk || prev.independentSuccessCount === 0 || prev.intervalIndex < 0;
-    if (independent) {
+    if (timing === 'first' || timing === 'due' || timing === 'overdue') {
       const newIndex = Math.min(
         prev.intervalIndex + 1,
         OPENING_SRS_INTERVAL_DAYS.length - 1,
@@ -80,21 +100,34 @@ export function applyOpeningOutcome(
         lastIndependentSuccessAtIso: reviewedAtIso,
         nextDueAtIso: dueIsoFrom(reviewedAtIso, intervalDays),
       };
+    } else if (timing === 'early') {
+      // Anticipated practice: useful familiarity signal, no ladder / no due push.
+      next = {
+        ...next,
+        intervalIndex: prev.intervalIndex,
+        intervalDays: prev.intervalDays,
+        nextDueAtIso: prev.nextDueAtIso,
+        independentSuccessCount: prev.independentSuccessCount,
+        consecutiveIndependentPerfect: prev.consecutiveIndependentPerfect,
+        lastIndependentSuccessAtIso: prev.lastIndependentSuccessAtIso,
+      };
     } else {
-      // Rapid re-success: refresh due mildly (half current interval, min 1 day) without ladder jump.
+      // rapid while due/overdue window but < 18h gap: reinforce without ladder jump.
       const days = Math.max(1, Math.floor((prev.intervalDays ?? 1) / 2));
       next = {
         ...next,
         consecutiveIndependentPerfect: prev.consecutiveIndependentPerfect,
         nextDueAtIso: dueIsoFrom(reviewedAtIso, days),
         intervalDays: prev.intervalDays,
+        intervalIndex: prev.intervalIndex,
       };
     }
   } else if (outcome === 'autonomous-with-errors') {
     const intervalIndex = shortenIntervalIndex(prev.intervalIndex, 0);
+    const fromLadder = intervalDaysForIndex(intervalIndex);
     const intervalDays =
-      intervalDaysForIndex(intervalIndex) ??
-      Math.max(1, Math.floor((prev.intervalDays ?? 3) * 0.75));
+      fromLadder ??
+      Math.max(1, Math.floor((prev.intervalDays ?? 1) * 0.75) || 1);
     next = {
       ...next,
       consecutiveIndependentPerfect: 0,

@@ -2,12 +2,17 @@
  * Versioned spaced-repetition configuration for openings (0.0.8 PR06).
  * Tunable by developers — not exposed as complex user settings in this PR.
  */
-export const OPENING_REVISION_ALGORITHM_VERSION = 1 as const;
+export const OPENING_REVISION_ALGORITHM_VERSION = 2 as const;
 
 /** Interval ladder in whole days after independent successful reviews. */
 export const OPENING_SRS_INTERVAL_DAYS = [1, 3, 7, 14, 30, 60, 90] as const;
 
-/** Same-day / near-term successes within this window do not advance the ladder. */
+/**
+ * Minimum gap between independent successes that advance the ladder.
+ * Even when a line is due, successes closer than this do not climb the ladder
+ * (blocks grinding through multiple “due” windows fabricated by clock skew).
+ * Early reviews before nextDueAtIso never advance regardless of this gap.
+ */
 export const OPENING_SRS_INDEPENDENT_GAP_MS = 18 * 60 * 60 * 1000; // 18 hours
 
 /** Caps how many times a failed line may reappear in one session queue. */

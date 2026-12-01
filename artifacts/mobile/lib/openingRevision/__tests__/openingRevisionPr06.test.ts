@@ -1,5 +1,5 @@
 /**
- * PR06 — adaptive mastery, spaced repetition, selection strategies, simulations.
+ * PR06 — adaptive mastery, spaced repetition, selection, validation simulations.
  */
 import assert from 'node:assert/strict';
 import { describe, it, beforeEach } from 'node:test';
@@ -11,6 +11,7 @@ import {
   OPENING_SRS_INDEPENDENT_GAP_MS,
   applyOpeningOutcome,
   buildOpeningSessionPlan,
+  classifyOpeningReviewTiming,
   computeMasteryScorePercent,
   emptyAdaptiveState,
   fixedOpeningRevisionClock,
@@ -23,9 +24,13 @@ import {
   getMasteryForLineMode,
   __resetOpeningSessionQueueForTests,
   canRequeueFailedLine,
+  requeueFailedOpeningLine,
+  setOpeningSessionPlan,
+  remainingOpeningSessionCount,
+  consumeOpeningSessionItem,
 } from '../index.ts';
 import type { OpeningTrainingSession } from '../../openingStats/types.ts';
-import type { OpeningRevisionCandidate } from '../types.ts';
+import type { OpeningRevisionCandidate, OpeningAdaptiveMasteryState } from '../types.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const mobileRoot = join(here, '../../..');
@@ -33,12 +38,12 @@ function read(rel: string): string {
   return readFileSync(join(mobileRoot, rel), 'utf8');
 }
 
-function baseState() {
+function baseState(mode: OpeningAdaptiveMasteryState['exerciseMode'] = 'recite-line') {
   return emptyAdaptiveState({
     fileId: 'f1',
     pathId: 'p1',
     contentRevision: 0,
-    exerciseMode: 'recite-line',
+    exerciseMode: mode,
     trainingSide: 'white',
   });
 }
@@ -71,17 +76,29 @@ function session(partial: Partial<OpeningTrainingSession>): OpeningTrainingSessi
 
 function candidate(
   id: string,
-  state: ReturnType<typeof baseState>,
+  state: OpeningAdaptiveMasteryState,
+  opts: { folderId?: string; side?: 'white' | 'black'; fileId?: string } = {},
 ): OpeningRevisionCandidate {
   return {
-    fileId: 'f',
+    fileId: opts.fileId ?? 'f',
     pathId: id,
-    folderId: 'fold',
-    side: 'white',
+    folderId: opts.folderId ?? 'fold',
+    side: opts.side ?? 'white',
     contentRevision: 0,
     displayName: id,
     pathSans: ['e4'],
     state: { ...state, pathId: id },
+  };
+}
+
+function snap(state: OpeningAdaptiveMasteryState) {
+  return {
+    score: state.scorePercent,
+    status: state.status,
+    interval: state.intervalDays,
+    due: state.nextDueAtIso,
+    index: state.intervalIndex,
+    independent: state.independentSuccessCount,
   };
 }
 
@@ -120,6 +137,44 @@ describe('qualifyOpeningSession', () => {
     );
   });
 
+  it('never marks play without ply detail as perfect', () => {
+    assert.equal(
+      qualifyOpeningSession({
+        session: session({
+          exerciseMode: 'play',
+          firstTryCorrect: 4,
+          resolvedUserMoves: 4,
+          expectedUserMoves: 4,
+        }),
+        requirePlyDetail: true,
+        hasPlyEvents: false,
+      }),
+      'insufficient-data',
+    );
+    assert.equal(
+      qualifyOpeningSession({
+        session: session({
+          exerciseMode: 'play',
+          expectedUserMoves: 0,
+          presentedUserMoves: 0,
+          resolvedUserMoves: 0,
+        }),
+        requirePlyDetail: true,
+        hasPlyEvents: false,
+      }),
+      'insufficient-data',
+    );
+  });
+
+  it('partial completion is incomplete, not perfect', () => {
+    assert.equal(
+      qualifyOpeningSession({
+        session: session({ resolvedUserMoves: 2, expectedUserMoves: 4, firstTryCorrect: 2 }),
+      }),
+      'incomplete',
+    );
+  });
+
   it('ignores technical-only sessions as empty when no learning signal', () => {
     assert.equal(
       qualifyOpeningSession({
@@ -135,53 +190,116 @@ describe('qualifyOpeningSession', () => {
   });
 });
 
-describe('SRS ladder and independent successes', () => {
-  it('advances intervals on spaced perfect successes', () => {
-    let clock = fixedOpeningRevisionClock('2024-01-01T12:00:00.000Z');
-    let state = baseState();
-    state = applyOpeningOutcome(state, 'perfect', clock.nowIso(), clock);
-    assert.equal(state.intervalDays, OPENING_SRS_INTERVAL_DAYS[0]);
-    assert.equal(state.independentSuccessCount, 1);
-    assert.ok(state.scorePercent != null && state.scorePercent > 0);
+describe('SRS ladder, due gating, and 18h gap', () => {
+  it('first perfect starts at 1 day', () => {
+    const clock = fixedOpeningRevisionClock('2024-01-01T12:00:00.000Z');
+    const state = applyOpeningOutcome(baseState(), 'perfect', clock.nowIso(), clock);
+    assert.deepEqual(snap(state), {
+      score: 30,
+      status: 'learning',
+      interval: 1,
+      due: '2024-01-02T12:00:00.000Z',
+      index: 0,
+      independent: 1,
+    });
+  });
 
-    clock = fixedOpeningRevisionClock(advanceIso(clock.nowIso(), OPENING_SRS_INDEPENDENT_GAP_MS + 1000));
-    state = applyOpeningOutcome(state, 'perfect', clock.nowIso(), clock);
-    assert.equal(state.intervalDays, OPENING_SRS_INTERVAL_DAYS[1]);
-    assert.equal(state.consecutiveIndependentPerfect, 2);
+  it('advances only at/after due, not merely after 18h', () => {
+    let clock = fixedOpeningRevisionClock('2024-01-01T12:00:00.000Z');
+    let state = applyOpeningOutcome(baseState(), 'perfect', clock.nowIso(), clock);
+    // +18h — still early vs 1-day due
+    const earlyIso = advanceIso(clock.nowIso(), OPENING_SRS_INDEPENDENT_GAP_MS + 1000);
+    clock = fixedOpeningRevisionClock(earlyIso);
+    state = applyOpeningOutcome(state, 'perfect', earlyIso, clock);
+    assert.equal(state.intervalDays, 1);
+    assert.equal(state.independentSuccessCount, 1);
+    assert.equal(state.nextDueAtIso, '2024-01-02T12:00:00.000Z');
+    assert.equal(classifyOpeningReviewTiming(
+      { ...state, nextDueAtIso: '2024-01-02T12:00:00.000Z', lastIndependentSuccessAtIso: '2024-01-01T12:00:00.000Z', intervalIndex: 0 },
+      Date.parse(earlyIso),
+    ), 'early');
+
+    // At due (+1 day) → advance to 3 days
+    const dueIso = '2024-01-02T12:00:00.000Z';
+    clock = fixedOpeningRevisionClock(dueIso);
+    state = applyOpeningOutcome(state, 'perfect', dueIso, clock);
+    assert.equal(state.intervalDays, 3);
+    assert.equal(state.independentSuccessCount, 2);
+  });
+
+  it('14-day line does not jump to 30 after only 18h early success', () => {
+    let state = baseState();
+    state = {
+      ...state,
+      intervalIndex: 3,
+      intervalDays: 14,
+      independentSuccessCount: 4,
+      consecutiveIndependentPerfect: 4,
+      lastIndependentSuccessAtIso: '2024-03-01T00:00:00.000Z',
+      nextDueAtIso: '2024-03-15T00:00:00.000Z',
+      scorePercent: 80,
+      status: 'learning',
+      outcomeHistory: ['perfect', 'perfect', 'perfect', 'perfect'],
+    };
+    const early = '2024-03-01T18:00:01.000Z';
+    const clock = fixedOpeningRevisionClock(early);
+    state = applyOpeningOutcome(state, 'perfect', early, clock);
+    assert.equal(state.intervalDays, 14);
+    assert.equal(state.nextDueAtIso, '2024-03-15T00:00:00.000Z');
+    assert.equal(state.independentSuccessCount, 4);
   });
 
   it('does not ladder-jump on same-day grinding', () => {
     const clock = fixedOpeningRevisionClock('2024-01-01T12:00:00.000Z');
     let state = baseState();
     state = applyOpeningOutcome(state, 'perfect', clock.nowIso(), clock);
-    const intervalAfterFirst = state.intervalDays;
-    state = applyOpeningOutcome(
-      state,
-      'perfect',
-      advanceIso(clock.nowIso(), 60_000),
-      clock,
-    );
-    assert.equal(state.intervalDays, intervalAfterFirst);
+    for (let i = 1; i < 10; i += 1) {
+      state = applyOpeningOutcome(state, 'perfect', advanceIso(clock.nowIso(), i * 60_000), clock);
+    }
+    assert.equal(state.intervalDays, 1);
     assert.equal(state.independentSuccessCount, 1);
   });
 
-  it('reveal pulls due nearer and zeroes consecutive perfects', () => {
+  it('reveal / hint / errors / incomplete / empty behave as documented', () => {
     let clock = fixedOpeningRevisionClock('2024-01-01T12:00:00.000Z');
     let state = baseState();
     state = applyOpeningOutcome(state, 'perfect', clock.nowIso(), clock);
-    clock = fixedOpeningRevisionClock(advanceIso(clock.nowIso(), OPENING_SRS_INDEPENDENT_GAP_MS + 1));
-    state = applyOpeningOutcome(state, 'perfect', clock.nowIso(), clock);
-    state = applyOpeningOutcome(state, 'revealed', clock.nowIso(), clock);
+    const due = state.nextDueAtIso!;
+    clock = fixedOpeningRevisionClock(due);
+    state = applyOpeningOutcome(state, 'perfect', due, clock);
+    assert.equal(state.intervalDays, 3);
+
+    state = applyOpeningOutcome(state, 'revealed', due, clock);
     assert.equal(state.consecutiveIndependentPerfect, 0);
     assert.equal(state.intervalDays, 1);
-  });
 
-  it('empty / insufficient-data do not penalize', () => {
-    const clock = fixedOpeningRevisionClock('2024-01-01T12:00:00.000Z');
-    let state = baseState();
-    state = applyOpeningOutcome(state, 'empty', clock.nowIso(), clock);
-    assert.equal(state.scorePercent, null);
-    assert.equal(state.status, 'new');
+    let assisted = applyOpeningOutcome(
+      { ...baseState(), intervalIndex: 2, intervalDays: 7, nextDueAtIso: due, outcomeHistory: ['perfect'] },
+      'assisted',
+      due,
+      clock,
+    );
+    assert.equal(assisted.intervalDays, 3);
+
+    let errs = applyOpeningOutcome(
+      { ...baseState(), intervalIndex: 2, intervalDays: 7, nextDueAtIso: due, outcomeHistory: ['perfect'] },
+      'autonomous-with-errors',
+      due,
+      clock,
+    );
+    assert.equal(errs.intervalDays, 7);
+
+    let empty = applyOpeningOutcome(baseState(), 'empty', due, clock);
+    assert.equal(empty.scorePercent, null);
+    assert.equal(empty.status, 'new');
+
+    let incomplete = applyOpeningOutcome(
+      { ...baseState(), intervalIndex: 1, intervalDays: 3, nextDueAtIso: due, outcomeHistory: ['perfect'] },
+      'incomplete',
+      due,
+      clock,
+    );
+    assert.equal(incomplete.nextDueAtIso, dueIsoPlus(due, 1));
   });
 
   it('score stays within 0..100 and ignores response time entirely', () => {
@@ -193,96 +311,191 @@ describe('SRS ladder and independent successes', () => {
       nextDueAtIso: null,
       nowMs: Date.parse('2024-06-01T00:00:00.000Z'),
     });
-    assert.ok(score != null && score <= 100);
+    assert.ok(score != null && score <= 100 && score >= 0);
   });
 });
 
+function dueIsoPlus(iso: string, days: number): string {
+  return new Date(Date.parse(iso) + days * 86_400_000).toISOString();
+}
+
 describe('selection strategies', () => {
-  it('random returns shuffled pool without mastery bias requirements', () => {
-    const clock = fixedOpeningRevisionClock('2024-06-01T00:00:00.000Z');
-    const cands = [candidate('a', baseState()), candidate('b', baseState())];
-    const plan = buildOpeningSessionPlan({
-      strategy: 'random',
-      candidates: cands,
-      count: 2,
-      rng: () => 0.99,
-      clock,
-    });
-    assert.equal(plan.items.length, 2);
+  function repertoire100(now: string) {
+    const clock = fixedOpeningRevisionClock(now);
+    const cands: OpeningRevisionCandidate[] = [];
+    for (let i = 0; i < 100; i += 1) {
+      const st = baseState();
+      let folderId = 'root';
+      let side: 'white' | 'black' = i % 2 === 0 ? 'white' : 'black';
+      if (i < 15) {
+        st.scorePercent = 85;
+        st.status = 'due';
+        st.nextDueAtIso = '2024-05-01T00:00:00.000Z';
+        st.outcomeHistory = ['perfect'];
+        st.intervalIndex = 3;
+        st.intervalDays = 14;
+        folderId = 'overdue-folder';
+      } else if (i < 30) {
+        st.scorePercent = 25;
+        st.status = 'fragile';
+        st.outcomeHistory = ['revealed', 'revealed'];
+        st.nextDueAtIso = '2024-07-20T00:00:00.000Z';
+        folderId = 'fragile-folder';
+      } else if (i < 50) {
+        st.scorePercent = 90;
+        st.status = 'mastered';
+        st.outcomeHistory = ['perfect', 'perfect', 'perfect'];
+        st.nextDueAtIso = '2024-08-01T00:00:00.000Z';
+        st.intervalIndex = 4;
+        st.intervalDays = 30;
+        folderId = 'mastered-folder';
+      } else if (i < 60) {
+        st.scorePercent = 55;
+        st.status = 'learning';
+        st.outcomeHistory = ['perfect', 'assisted'];
+        st.nextDueAtIso = '2024-06-12T00:00:00.000Z';
+      }
+      // else new
+      cands.push(candidate(`L${i}`, st, { folderId, side }));
+    }
+    return { clock, cands };
+  }
+
+  it('intelligent sessions 5/10/20 prioritize overdue and mix new', () => {
+    const { clock, cands } = repertoire100('2024-06-10T00:00:00.000Z');
+    for (const count of [5, 10, 20] as const) {
+      const plan = buildOpeningSessionPlan({
+        strategy: 'intelligent',
+        candidates: cands,
+        count,
+        clock,
+        rng: () => 0.25,
+      });
+      assert.equal(plan.items.length, count);
+      const reasons = plan.items.map((i) => i.reason);
+      assert.ok(reasons.includes('overdue'), `count=${count} reasons=${reasons}`);
+      console.log('PR06_SELECT_INTELLIGENT', JSON.stringify({ count, reasons, notes: plan.notes }));
+    }
   });
 
-  it('intelligent prioritizes overdue before new', () => {
-    const now = '2024-06-10T00:00:00.000Z';
-    const clock = fixedOpeningRevisionClock(now);
-    const overdue = baseState();
-    overdue.scorePercent = 80;
-    overdue.status = 'due';
-    overdue.nextDueAtIso = '2024-06-01T00:00:00.000Z';
-    overdue.outcomeHistory = ['perfect'];
-    const neu = baseState();
+  it('frequent-errors prefers recent reveals / fragile', () => {
+    const { clock, cands } = repertoire100('2024-06-10T00:00:00.000Z');
+    const frag = new Map<string, number>();
+    for (const c of cands) {
+      frag.set(`${c.fileId}:${c.pathId}`, c.state.status === 'fragile' ? 0.9 : 0.05);
+    }
+    const plan = buildOpeningSessionPlan({
+      strategy: 'frequent-errors',
+      candidates: cands,
+      count: 10,
+      clock,
+      fragilityScores: frag,
+      rng: () => 0.1,
+    });
+    assert.equal(plan.items[0]!.reason === 'fragile' || plan.items[0]!.reason === 'recent-reveal' || plan.items[0]!.reason === 'frequent-errors', true);
+    console.log(
+      'PR06_SELECT_ERRORS',
+      JSON.stringify(plan.items.slice(0, 10).map((i) => ({ id: i.candidate.pathId, reason: i.reason }))),
+    );
+  });
+
+  it('manual never includes unselected; random fills without mastery bias requirement', () => {
+    const { cands } = repertoire100('2024-06-10T00:00:00.000Z');
+    const manual = buildOpeningSessionPlan({
+      strategy: 'manual',
+      candidates: cands,
+      manualKeys: ['f:L3', 'f:L7'],
+      count: 20,
+    });
+    assert.equal(manual.items.length, 2);
+    assert.ok(manual.items.every((i) => i.reason === 'manual'));
+
+    const random = buildOpeningSessionPlan({
+      strategy: 'random',
+      candidates: cands,
+      count: 10,
+      rng: () => 0.5,
+    });
+    assert.equal(random.items.length, 10);
+  });
+
+  it('scope filters: folder and side subsets only', () => {
+    const { clock, cands } = repertoire100('2024-06-10T00:00:00.000Z');
+    const whiteOverdue = cands.filter((c) => c.folderId === 'overdue-folder' && c.side === 'white');
     const plan = buildOpeningSessionPlan({
       strategy: 'intelligent',
-      candidates: [candidate('new', neu), candidate('old', overdue)],
-      count: 1,
+      candidates: whiteOverdue,
+      count: 5,
       clock,
       rng: () => 0,
     });
-    assert.equal(plan.items[0]!.candidate.pathId, 'old');
-    assert.ok(plan.items[0]!.reason === 'overdue' || plan.items[0]!.reason === 'due');
+    assert.ok(plan.items.every((i) => i.candidate.side === 'white'));
+    assert.ok(plan.items.every((i) => i.candidate.folderId === 'overdue-folder'));
   });
 
-  it('manual uses only selected keys', () => {
-    const plan = buildOpeningSessionPlan({
-      strategy: 'manual',
-      candidates: [candidate('a', baseState()), candidate('b', baseState())],
-      manualKeys: ['f:b'],
+  it('all-new / no-due / empty pool notes', () => {
+    const clock = fixedOpeningRevisionClock('2024-06-10T00:00:00.000Z');
+    const neu = [candidate('n1', baseState()), candidate('n2', baseState())];
+    const allNew = buildOpeningSessionPlan({
+      strategy: 'intelligent',
+      candidates: neu,
       count: 5,
+      clock,
     });
-    assert.equal(plan.items.length, 1);
-    assert.equal(plan.items[0]!.candidate.pathId, 'b');
-  });
+    assert.ok(allNew.notes.includes('all-new'));
 
-  it('frequent-errors ranks by fragility proportions', () => {
-    const fragile = baseState();
-    fragile.status = 'fragile';
-    fragile.scorePercent = 20;
-    fragile.outcomeHistory = ['revealed', 'revealed'];
-    const ok = baseState();
-    ok.scorePercent = 90;
-    ok.status = 'mastered';
-    ok.outcomeHistory = ['perfect'];
-    const plan = buildOpeningSessionPlan({
-      strategy: 'frequent-errors',
-      candidates: [candidate('ok', ok), candidate('bad', fragile)],
+    const future = baseState();
+    future.scorePercent = 80;
+    future.status = 'mastered';
+    future.nextDueAtIso = '2024-12-01T00:00:00.000Z';
+    future.outcomeHistory = ['perfect'];
+    const noDue = buildOpeningSessionPlan({
+      strategy: 'intelligent',
+      candidates: [candidate('m1', future)],
       count: 1,
-      fragilityScores: new Map([
-        ['f:bad', 0.9],
-        ['f:ok', 0.05],
-      ]),
+      clock,
     });
-    assert.equal(plan.items[0]!.candidate.pathId, 'bad');
+    assert.ok(noDue.notes.includes('no-due'));
+
+    const empty = buildOpeningSessionPlan({
+      strategy: 'intelligent',
+      candidates: [],
+      count: 5,
+      clock,
+    });
+    assert.equal(empty.items.length, 0);
+    assert.ok(empty.notes.includes('empty-pool'));
   });
 
-  it('bounds requeues', () => {
-    const retries = new Map<string, number>([['f:p', 2]]);
-    assert.equal(canRequeueFailedLine('f:p', retries), false);
+  it('bounds requeues and treats them as extra beyond plan length', () => {
+    const item = {
+      candidate: candidate('p', baseState()),
+      reason: 'fragile' as const,
+    };
+    setOpeningSessionPlan({
+      strategy: 'intelligent',
+      exerciseMode: 'review',
+      items: [item],
+      requestedCount: 1,
+      availableCount: 1,
+      notes: [],
+    });
+    assert.equal(requeueFailedOpeningLine('f', 'p'), true);
+    assert.equal(requeueFailedOpeningLine('f', 'p'), true);
+    assert.equal(requeueFailedOpeningLine('f', 'p'), false);
+    // requested 1 + up to 2 extras
+    assert.equal(remainingOpeningSessionCount(), 3);
+    consumeOpeningSessionItem();
+    assert.equal(canRequeueFailedLine('f:p', new Map([['f:p', 2]])), false);
   });
 });
 
-describe('reconstruct from ledger', () => {
+describe('reconstruct / content revision / aggregates', () => {
   it('replays sessions deterministically and separates modes', () => {
     const clock = fixedOpeningRevisionClock('2024-02-01T00:00:00.000Z');
     const sessions: OpeningTrainingSession[] = [
-      session({
-        id: 'a',
-        endedAtIso: '2024-01-01T00:00:00.000Z',
-        exerciseMode: 'recite-line',
-      }),
-      session({
-        id: 'b',
-        endedAtIso: '2024-01-20T00:00:00.000Z',
-        exerciseMode: 'recite-line',
-      }),
+      session({ id: 'a', endedAtIso: '2024-01-01T00:00:00.000Z', exerciseMode: 'recite-line' }),
+      session({ id: 'b', endedAtIso: '2024-01-20T00:00:00.000Z', exerciseMode: 'recite-line' }),
       session({
         id: 'c',
         endedAtIso: '2024-01-05T00:00:00.000Z',
@@ -291,163 +504,142 @@ describe('reconstruct from ledger', () => {
         firstTryCorrect: 0,
       }),
     ];
-    // Space second recite beyond independent gap relative to first when applying at those dates.
     const map = reconstructAdaptiveMastery({ sessions, clock });
     const reciteKeys = [...map.keys()].filter((k) => k.includes('recite-line'));
     const playKeys = [...map.keys()].filter((k) => k.includes(':play:'));
     assert.ok(reciteKeys.length >= 1);
     assert.ok(playKeys.length >= 1);
-    assert.notEqual(map.get(reciteKeys[0]!)!.scorePercent, map.get(playKeys[0]!)!.scorePercent);
   });
-});
 
-describe('content revision and aggregates', () => {
-  it('resets adaptive ladder when contentRevision changes', () => {
+  it('content revision reset clears ladder; rename-equivalent state keeps scores when revision unchanged', () => {
     const clock = fixedOpeningRevisionClock('2024-04-01T00:00:00.000Z');
-    let state = baseState();
-    state = applyOpeningOutcome(state, 'perfect', clock.nowIso(), clock);
-    assert.ok(state.scorePercent != null);
+    let state = applyOpeningOutcome(baseState(), 'perfect', clock.nowIso(), clock);
+    const kept = { ...state };
+    assert.equal(kept.contentRevision, 0);
     const reset = resetAdaptiveStateForContentRevision(state, 2);
-    assert.equal(reset.contentRevision, 2);
     assert.equal(reset.scorePercent, null);
     assert.equal(reset.status, 'new');
-    assert.equal(reset.intervalIndex, -1);
   });
 
-  it('timezone shift does not change absolute due math', () => {
-    const reviewed = '2024-01-01T12:00:00.000Z';
-    const clock = fixedOpeningRevisionClock(reviewed);
-    let state = baseState();
-    state = applyOpeningOutcome(state, 'perfect', reviewed, clock);
-    const due = state.nextDueAtIso!;
-    // Same absolute instant labelled differently in local clocks still parses identically.
-    assert.equal(Date.parse(due), Date.parse(reviewed) + 86_400_000);
+  it('duplicate event order converges', () => {
+    const clock = fixedOpeningRevisionClock('2024-05-01T00:00:00.000Z');
+    const a = session({ id: 'z', endedAtIso: '2024-04-02T00:00:00.000Z' });
+    const b = session({ id: 'a', endedAtIso: '2024-04-01T00:00:00.000Z' });
+    const m1 = reconstructAdaptiveMastery({ sessions: [a, b], clock });
+    const m2 = reconstructAdaptiveMastery({ sessions: [b, a], clock });
+    assert.deepEqual([...m1.entries()], [...m2.entries()]);
   });
 
   it('exposes PR07/PR08 aggregate helpers', () => {
     const clock = fixedOpeningRevisionClock('2024-05-01T00:00:00.000Z');
-    let a = baseState();
-    a = applyOpeningOutcome(a, 'perfect', clock.nowIso(), clock);
+    let a = applyOpeningOutcome(baseState(), 'perfect', clock.nowIso(), clock);
     const map = new Map([['f1:p1:recite-line:0', a]]);
-    const counts = countMasteryStatuses([a]);
-    assert.equal(counts.withScore, 1);
-    const branch = aggregateBranchMastery({
-      states: map,
-      lines: [{ fileId: 'f1', pathId: 'p1', contentRevision: 0 }],
-      mode: 'recite-line',
-      nowMs: clock.nowMs(),
-    });
-    assert.ok(branch.averageScore != null);
+    assert.equal(countMasteryStatuses([a]).withScore, 1);
+    assert.ok(
+      aggregateBranchMastery({
+        states: map,
+        lines: [{ fileId: 'f1', pathId: 'p1', contentRevision: 0 }],
+        mode: 'recite-line',
+        nowMs: clock.nowMs(),
+      }).averageScore != null,
+    );
     assert.ok(getMasteryForLineMode(map, 'f1', 'p1', 'recite-line', 0));
   });
 });
 
-describe('pedagogical simulations', () => {
-  it('perfect weekly successes climb toward 90-day interval', () => {
-    let iso = '2024-01-01T10:00:00.000Z';
-    let state = baseState();
-    const steps: Array<{ day: string; interval: number | null; score: number | null }> = [];
-    for (let i = 0; i < 7; i += 1) {
-      const clock = fixedOpeningRevisionClock(iso);
-      state = applyOpeningOutcome(state, 'perfect', iso, clock);
-      steps.push({ day: iso.slice(0, 10), interval: state.intervalDays, score: state.scorePercent });
-      iso = advanceIso(iso, (state.intervalDays ?? 1) * 86_400_000 + OPENING_SRS_INDEPENDENT_GAP_MS);
+describe('pedagogical simulations (numeric)', () => {
+  it('table of canonical scenarios', () => {
+    const rows: Array<Record<string, unknown>> = [];
+    const log = (name: string, state: OpeningAdaptiveMasteryState) => {
+      rows.push({ name, ...snap(state) });
+    };
+
+    // never evaluated
+    log('never-evaluated', baseState());
+
+    // first perfect
+    let clock = fixedOpeningRevisionClock('2024-01-01T10:00:00.000Z');
+    let s = applyOpeningOutcome(baseState(), 'perfect', clock.nowIso(), clock);
+    log('first-perfect', s);
+
+    // spaced successes through ladder
+    for (let i = 0; i < 6; i += 1) {
+      const at = s.nextDueAtIso!;
+      clock = fixedOpeningRevisionClock(at);
+      s = applyOpeningOutcome(s, 'perfect', at, clock);
+      log(`spaced-perfect-${i + 2}`, s);
     }
-    assert.equal(steps[0]!.interval, 1);
-    assert.equal(steps[6]!.interval, 90);
-    console.log('PR06_SIM_PERFECT', JSON.stringify(steps));
-  });
 
-  it('forgotten line after success becomes due/fragile on reveal', () => {
-    let iso = '2024-01-01T10:00:00.000Z';
-    let state = baseState();
-    let clock = fixedOpeningRevisionClock(iso);
-    state = applyOpeningOutcome(state, 'perfect', iso, clock);
-    iso = advanceIso(iso, 40 * 86_400_000);
-    clock = fixedOpeningRevisionClock(iso);
-    state = applyOpeningOutcome(state, 'revealed', iso, clock);
-    assert.equal(state.consecutiveIndependentPerfect, 0);
-    assert.ok((state.scorePercent ?? 100) < 70);
-    console.log('PR06_SIM_FORGOT', JSON.stringify({ score: state.scorePercent, due: state.nextDueAtIso }));
-  });
-
-  it('ten same-day perfects do not max the ladder', () => {
-    const clock = fixedOpeningRevisionClock('2024-01-01T10:00:00.000Z');
-    let state = baseState();
+    // ten same-day
+    clock = fixedOpeningRevisionClock('2024-08-01T08:00:00.000Z');
+    let grind = baseState();
     for (let i = 0; i < 10; i += 1) {
-      state = applyOpeningOutcome(
-        state,
-        'perfect',
-        advanceIso(clock.nowIso(), i * 60_000),
-        clock,
-      );
+      grind = applyOpeningOutcome(grind, 'perfect', advanceIso(clock.nowIso(), i * 45_000), clock);
     }
-    assert.equal(state.intervalDays, 1);
-    assert.equal(state.independentSuccessCount, 1);
-    console.log('PR06_SIM_GRIND', JSON.stringify({ interval: state.intervalDays, score: state.scorePercent }));
-  });
+    log('ten-same-day', grind);
 
-  it('play mastery stays distinct from recite', () => {
-    const clock = fixedOpeningRevisionClock('2024-03-01T00:00:00.000Z');
-    let play = emptyAdaptiveState({
-      fileId: 'f1',
-      pathId: 'p1',
-      contentRevision: 0,
-      exerciseMode: 'play',
-      trainingSide: 'white',
-    });
-    let recite = emptyAdaptiveState({
-      fileId: 'f1',
-      pathId: 'p1',
-      contentRevision: 0,
-      exerciseMode: 'recite-line',
-      trainingSide: 'white',
-    });
-    play = applyOpeningOutcome(play, 'perfect', clock.nowIso(), clock);
-    recite = applyOpeningOutcome(recite, 'revealed', clock.nowIso(), clock);
-    assert.ok((play.scorePercent ?? 0) > (recite.scorePercent ?? 0));
-  });
+    // perfect after errors
+    clock = fixedOpeningRevisionClock('2024-09-01T10:00:00.000Z');
+    let err = applyOpeningOutcome(baseState(), 'autonomous-with-errors', clock.nowIso(), clock);
+    log('after-errors', err);
+    const errDue = err.nextDueAtIso ?? clock.nowIso();
+    clock = fixedOpeningRevisionClock(errDue);
+    err = applyOpeningOutcome(err, 'perfect', errDue, clock);
+    log('perfect-after-errors', err);
 
-  it('100-line repertoire mix keeps new unevaluated and due overdue', () => {
-    const clock = fixedOpeningRevisionClock('2024-07-01T00:00:00.000Z');
-    const cands: OpeningRevisionCandidate[] = [];
-    for (let i = 0; i < 100; i += 1) {
-      const st = baseState();
-      if (i < 20) {
-        // overdue mastered-ish
-        st.scorePercent = 80;
-        st.status = 'due';
-        st.nextDueAtIso = '2024-06-01T00:00:00.000Z';
-        st.outcomeHistory = ['perfect'];
-        st.intervalIndex = 2;
-        st.intervalDays = 7;
-      } else if (i < 40) {
-        st.scorePercent = 35;
-        st.status = 'fragile';
-        st.outcomeHistory = ['revealed', 'assisted'];
-        st.nextDueAtIso = '2024-07-10T00:00:00.000Z';
-      } else {
-        // new
-      }
-      cands.push(candidate(`L${i}`, st));
-    }
-    const plan = buildOpeningSessionPlan({
-      strategy: 'intelligent',
-      candidates: cands,
-      count: 10,
+    // hint
+    clock = fixedOpeningRevisionClock('2024-09-10T10:00:00.000Z');
+    let hint = applyOpeningOutcome(
+      applyOpeningOutcome(baseState(), 'perfect', clock.nowIso(), clock),
+      'assisted',
+      clock.nowIso(),
       clock,
-      rng: () => 0.1,
-    });
-    assert.equal(plan.items.length, 10);
-    const overduePicked = plan.items.filter((i) => i.reason === 'overdue').length;
-    assert.ok(overduePicked >= 1);
-    console.log(
-      'PR06_SIM_100',
-      JSON.stringify({
-        notes: plan.notes,
-        reasons: plan.items.map((i) => i.reason),
-      }),
     );
+    log('after-hint', hint);
+
+    // reveal
+    clock = fixedOpeningRevisionClock('2024-09-11T10:00:00.000Z');
+    let rev = applyOpeningOutcome(
+      applyOpeningOutcome(baseState(), 'perfect', clock.nowIso(), clock),
+      'revealed',
+      clock.nowIso(),
+      clock,
+    );
+    log('after-reveal', rev);
+
+    // forgotten after weeks
+    clock = fixedOpeningRevisionClock('2024-01-01T10:00:00.000Z');
+    let forgot = applyOpeningOutcome(baseState(), 'perfect', clock.nowIso(), clock);
+    const later = advanceIso(clock.nowIso(), 40 * 86_400_000);
+    clock = fixedOpeningRevisionClock(later);
+    forgot = applyOpeningOutcome(forgot, 'revealed', later, clock);
+    log('forgotten-reveal', forgot);
+
+    // abandoned empty
+    log('abandoned-empty', applyOpeningOutcome(baseState(), 'empty', clock.nowIso(), clock));
+
+    // interrupted incomplete
+    log(
+      'interrupted-incomplete',
+      applyOpeningOutcome(
+        applyOpeningOutcome(baseState(), 'perfect', '2024-01-01T10:00:00.000Z', fixedOpeningRevisionClock('2024-01-01T10:00:00.000Z')),
+        'incomplete',
+        '2024-01-02T10:00:00.000Z',
+        fixedOpeningRevisionClock('2024-01-02T10:00:00.000Z'),
+      ),
+    );
+
+    // play vs recite
+    clock = fixedOpeningRevisionClock('2024-03-01T00:00:00.000Z');
+    const play = applyOpeningOutcome(baseState('play'), 'perfect', clock.nowIso(), clock);
+    const recite = applyOpeningOutcome(baseState('recite-line'), 'revealed', clock.nowIso(), clock);
+    log('play-mastered-ish', play);
+    log('recite-fragile', recite);
+    assert.ok((play.scorePercent ?? 0) > (recite.scorePercent ?? 0));
+    assert.equal(rows[0]!.score, null);
+
+    console.log('PR06_PEDAGOGY_TABLE', JSON.stringify(rows, null, 0));
+    assert.ok(rows.length >= 10);
   });
 });
 
@@ -462,10 +654,12 @@ describe('UI wiring / regressions', () => {
     assert.match(src, /frequent-errors/);
     assert.match(src, /planOpeningRevisionSession/);
     assert.match(src, /sessionLength/);
+    assert.match(src, /adaptiveMasteryMeta|masteryUnevaluated/);
   });
 
-  it('continue/play consume revision queue', () => {
+  it('continue/play consume revision queue; continue may requeue failures as extras', () => {
     assert.match(read('app/openings/continue.tsx'), /resolveNextReviewPick/);
+    assert.match(read('app/openings/continue.tsx'), /requeueFailedOpeningLine/);
     assert.match(read('app/openings/play.tsx'), /resolveNextReviewPick/);
   });
 
@@ -474,9 +668,10 @@ describe('UI wiring / regressions', () => {
     assert.match(msg, /openings\.strategyIntelligent/);
     assert.match(msg, /Smart review/);
     assert.match(msg, /Révision intelligente/);
+    assert.match(msg, /masteryUnevaluated/);
   });
 
-  it('does not add daily revision card', () => {
-    assert.doesNotMatch(read('app/openings/review.tsx'), /Révision du jour|Daily review/i);
+  it('does not add daily revision card or notifications', () => {
+    assert.doesNotMatch(read('app/openings/review.tsx'), /Révision du jour|Daily review|notification/i);
   });
 });

@@ -7,6 +7,10 @@
  * - The two systems coexist; adaptive scores never overwrite Review history.
  *
  * Ledger (PR05) is SoT for performance; adaptive states are reconstructible.
+ *
+ * Session queue: planned length is the primary queue. Corrective requeues
+ * (`requeueFailedOpeningLine`) append EXTRA items beyond the requested count
+ * (bounded by OPENING_SESSION_MAX_RETRY_PER_LINE).
  */
 export * from './config.ts';
 export * from './types.ts';
