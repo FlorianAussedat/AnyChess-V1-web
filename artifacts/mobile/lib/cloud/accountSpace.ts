@@ -5,6 +5,7 @@ import {
   GUEST_OWNER_ID,
   SYNCABLE_STORAGE_KEYS,
   cloudWorkspaceKey,
+  listExtendedSyncableStorageKeys,
 } from './syncableKeys.ts';
 
 export type WorkspaceOrigin = 'guest' | 'account' | 'legacy';
@@ -19,9 +20,15 @@ export type WorkspaceEnvelope = {
 export async function readSyncableDocs(
   storage: KeyValueStorage,
 ): Promise<Record<string, string | null>> {
+  const keys = await listExtendedSyncableStorageKeys(storage);
   const docs: Record<string, string | null> = {};
-  for (const key of SYNCABLE_STORAGE_KEYS) {
-    docs[key] = await cloudStep(`workspace.read_document.${SYNCABLE_STORAGE_KEYS.indexOf(key)}`, 'local', () => storage.getItem(key));
+  for (const key of keys) {
+    const labelIndex = (SYNCABLE_STORAGE_KEYS as readonly string[]).indexOf(key);
+    docs[key] = await cloudStep(
+      `workspace.read_document.${labelIndex >= 0 ? labelIndex : key}`,
+      'local',
+      () => storage.getItem(key),
+    );
   }
   return docs;
 }
@@ -30,7 +37,8 @@ export async function writeSyncableDocs(
   storage: KeyValueStorage,
   docs: Record<string, string | null>,
 ): Promise<void> {
-  for (const key of SYNCABLE_STORAGE_KEYS) {
+  const keys = await listExtendedSyncableStorageKeys(storage, Object.keys(docs));
+  for (const key of keys) {
     const value = docs[key];
     if (storage.updateItem) await storage.updateItem(key, () => value ?? null, 'cloud');
     else if (value == null) await storage.removeItem(key);

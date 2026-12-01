@@ -40,6 +40,8 @@ import {
   type ContinueLineSessionSnapshot,
 } from '@/lib/continueLine';
 import { continueLineRecentStorage } from '@/lib/continueLine/recentStore';
+import { persistReciteOpeningStats, newOpeningStatsId } from '@/lib/openingStats';
+import { openingEnrichmentStore } from '@/lib/repertoire/OpeningEnrichmentStore';
 import { useSpeechInput } from '@/services/SpeechRecognitionService';
 import { speechService } from '@/services/SpeechService';
 import { useAudioSettings } from '@/hooks/useAudioSettings';
@@ -99,6 +101,9 @@ export default function ContinueLineScreen() {
   const reviewLineRef = useRef<{ fileId: string; pathId: string } | null>(null);
   const reviewSideRef = useRef<'white' | 'black' | undefined>(undefined);
   const reviewRecordedRef = useRef(false);
+  const statsSessionIdRef = useRef<string | null>(null);
+  const statsLineRef = useRef<{ fileId: string; pathId: string } | null>(null);
+  const statsPersistedRef = useRef(false);
 
   useEffect(() => {
     folderIdRef.current = mixedFolderIds[0];
@@ -138,10 +143,38 @@ export default function ContinueLineScreen() {
     );
   }, [isMixed, router]);
 
+  const persistCurrentStats = useCallback(
+    (status: 'completed' | 'abandoned' | 'interrupted') => {
+      if (statsPersistedRef.current) return;
+      const line = statsLineRef.current ?? reviewLineRef.current;
+      const sessionId = statsSessionIdRef.current;
+      if (!line?.fileId || !line.pathId || !sessionId) return;
+      statsPersistedRef.current = true;
+      const summary = sessionRef.current.getSummary({
+        abandoned: status === 'abandoned',
+      });
+      const contentRevision =
+        openingEnrichmentStore.getFileMeta(line.fileId)?.contentRevision ?? null;
+      void persistReciteOpeningStats({
+        summary,
+        fileId: line.fileId,
+        pathId: line.pathId,
+        contentRevision,
+        sessionId,
+        status,
+        exerciseMode: fromOrigin === 'review' ? 'review' : 'recite-line',
+      }).catch(() => {
+        statsPersistedRef.current = false;
+      });
+    },
+    [fromOrigin],
+  );
+
   const showBilanIfNeeded = useCallback(
     (next: ContinueLineSessionSnapshot) => {
       if (next.phase !== 'completed' || bilanShown) return;
       setBilanShown(true);
+      persistCurrentStats('completed');
       const summary = sessionRef.current.getSummary({ abandoned: false });
       presentReciteLineBilan({
         summary,
@@ -152,7 +185,7 @@ export default function ContinueLineScreen() {
         onQuit: quitToRepertoire,
       });
     },
-    [bilanShown, quitToRepertoire],
+    [bilanShown, persistCurrentStats, quitToRepertoire],
   );
 
   const startExerciseRef = useRef<() => Promise<void>>(async () => {});
@@ -166,12 +199,19 @@ export default function ContinueLineScreen() {
       await repertoireService.ensureLoaded();
       reviewRecordedRef.current = false;
       reviewLineRef.current = null;
+      statsPersistedRef.current = false;
+      statsSessionIdRef.current = newOpeningStatsId('osess');
+      statsLineRef.current = null;
       const eph = ephemeralSessionForOrigin(fromOrigin);
       if (eph?.origin === 'study') {
         const rep = repertoireFromSans(eph.pathSans);
         const path = rep.trainingPaths?.[0];
         const session = sessionRef.current;
         activeFolderIdRef.current = eph.folderId;
+        statsLineRef.current = {
+          fileId: eph.fileId,
+          pathId: path?.id ?? eph.pathId,
+        };
         session.start(rep, eph.displayName, {
           recentPathIds: [],
           sourceLabel: eph.displayName,
@@ -232,6 +272,7 @@ export default function ContinueLineScreen() {
             fileId: sessionData.fileId,
             pathId: path?.id ?? sessionData.pathId,
           };
+          statsLineRef.current = reviewLineRef.current;
           const begun = session.beginRecitation();
           setSnap(begun.snapshot);
           setLoading(false);
@@ -339,6 +380,10 @@ export default function ContinueLineScreen() {
       if (pathId && activeId) {
         const storageId = useMixed ? `${activeId}:${pathId}` : pathId;
         await continueLineRecentStorage.pushRecentPathId(recentKey, storageId);
+      }
+      const paramFileId = Array.isArray(fileId) ? fileId[0] : fileId;
+      if (paramFileId && pathId) {
+        statsLineRef.current = { fileId: paramFileId, pathId };
       }
 
       const sideHint = next.trainingSide ? ` (${sideLabel(next.trainingSide)})` : '';
@@ -521,10 +566,13 @@ export default function ContinueLineScreen() {
   const leaveContinue = useCallback(() => {
     if (snap.phase === 'reciting') {
       sessionRef.current.markAbandoned();
+      persistCurrentStats('abandoned');
+    } else if (snap.phase === 'completed') {
+      persistCurrentStats('completed');
     }
     leaveEphemeralOpeningExercise();
     router.back();
-  }, [router, snap.phase]);
+  }, [persistCurrentStats, router, snap.phase]);
   const onBack = useActiveSessionBack({
     sessionActive: !loading && snap.phase === 'reciting',
     kind: 'exercice',

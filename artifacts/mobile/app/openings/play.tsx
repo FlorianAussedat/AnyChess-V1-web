@@ -42,6 +42,8 @@ import {
   getStrengthBand,
 } from '@/lib/difficulty/StockfishStrengthBands';
 import { preferencesStore } from '@/lib/preferences';
+import { persistPlayOpeningStats, newOpeningStatsId } from '@/lib/openingStats';
+import { openingEnrichmentStore } from '@/lib/repertoire/OpeningEnrichmentStore';
 
 /**
  * Opening Game play route.
@@ -326,17 +328,38 @@ function ReviewAttemptRecorder({
 }) {
   const { trainingState, reviewStats, getFinalLineComment, openingLabel } = useOpeningGame();
   const bilanKeyRef = useRef<string | null>(null);
+  const statsSessionIdRef = useRef(newOpeningStatsId('osess'));
+  const statsPersistedRef = useRef(false);
 
   useEffect(() => {
     bilanKeyRef.current = null;
+    statsPersistedRef.current = false;
+    statsSessionIdRef.current = newOpeningStatsId('osess');
   }, [pathId]);
 
   useEffect(() => {
-    if (origin !== 'review' || trainingState !== 'lineComplete' || !fileId || !pathId) {
+    if (trainingState !== 'lineComplete' || !fileId || !pathId) {
       return;
     }
     const key = `${fileId}:${pathId}`;
     void (async () => {
+      if (!statsPersistedRef.current) {
+        statsPersistedRef.current = true;
+        const contentRevision =
+          openingEnrichmentStore.getFileMeta(fileId)?.contentRevision ?? null;
+        await persistPlayOpeningStats({
+          snapshot: reviewStats,
+          fileId,
+          pathId,
+          contentRevision,
+          sessionId: statsSessionIdRef.current,
+          status: 'completed',
+          exerciseMode: origin === 'review' ? 'review' : 'play',
+        }).catch(() => {
+          statsPersistedRef.current = false;
+        });
+      }
+      if (origin !== 'review') return;
       const totals = await commitOpeningReviewAttempt(
         'review',
         fileId,
