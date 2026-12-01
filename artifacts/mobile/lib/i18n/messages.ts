@@ -274,6 +274,26 @@ export type MessageKey =
   | 'openings.statsShortcutRecite'
   | 'openings.statsNextDue'
   | 'openings.hubStatsHint'
+  | 'openings.treeTitle'
+  | 'openings.treeSubtitle'
+  | 'openings.hubTreeHint'
+  | 'openings.treeViewVertical'
+  | 'openings.treeViewGraphic'
+  | 'openings.treeEmpty'
+  | 'openings.treeRoot'
+  | 'openings.treeLines'
+  | 'openings.treeContinuations'
+  | 'openings.treeEnding'
+  | 'openings.treeTransposition'
+  | 'openings.treeTranspositions'
+  | 'openings.treeUnevaluated'
+  | 'openings.treeSequence'
+  | 'openings.treeStats'
+  | 'openings.treeCreateVariant'
+  | 'openings.treeGotoPath'
+  | 'openings.treeBuiltIn'
+  | 'openings.treePickLineTitle'
+  | 'openings.treePickLineBody'
   | 'records.cat.openingTraining'
   | 'records.cat.openingTrainingDesc'
   | 'openings.hubLearnHint'
@@ -1986,6 +2006,26 @@ const fr: Dict = {
   'openings.statsShortcutRecite': 'Réciter cette ligne',
   'openings.statsNextDue': 'Prochaine révision : {{date}}',
   'openings.hubStatsHint': 'Consulte ta maîtrise, ta progression et tes points faibles.',
+  'openings.treeTitle': 'Arbre des ouvertures',
+  'openings.treeSubtitle': 'Explorer, entraîner et prolonger le répertoire',
+  'openings.hubTreeHint': 'Vue graphique et verticale de tes lignes.',
+  'openings.treeViewVertical': 'Liste',
+  'openings.treeViewGraphic': 'Graphique',
+  'openings.treeEmpty': 'Aucune ligne dans ce périmètre.',
+  'openings.treeRoot': 'Départ',
+  'openings.treeLines': 'Lignes',
+  'openings.treeContinuations': 'Continuations',
+  'openings.treeEnding': 'Fin de ligne',
+  'openings.treeTransposition': 'transposition',
+  'openings.treeTranspositions': 'Transpositions',
+  'openings.treeUnevaluated': 'Non évaluée',
+  'openings.treeSequence': 'Séquence',
+  'openings.treeStats': 'Statistiques de branche',
+  'openings.treeCreateVariant': 'Créer une variante',
+  'openings.treeGotoPath': 'Autre chemin',
+  'openings.treeBuiltIn': 'Arbre : {{nodes}} nœuds · {{ms}} ms',
+  'openings.treePickLineTitle': 'Plusieurs lignes concernées',
+  'openings.treePickLineBody': '{{count}} lignes passent par ce nœud. Ouvrir la première dans l’éditeur ?',
   'records.cat.openingTraining': 'Ouvertures (entraînement)',
   'records.cat.openingTrainingDesc': 'Statistiques de Jouer, Récite et Réviser',
   'openings.hubLearnHint':
@@ -3864,6 +3904,26 @@ const en: Dict = {
   'openings.statsShortcutRecite': 'Recite this line',
   'openings.statsNextDue': 'Next review: {{date}}',
   'openings.hubStatsHint': 'Review mastery, progress and weak spots.',
+  'openings.treeTitle': 'Openings tree',
+  'openings.treeSubtitle': 'Explore, train and extend your repertoire',
+  'openings.hubTreeHint': 'Graphic and vertical views of your lines.',
+  'openings.treeViewVertical': 'List',
+  'openings.treeViewGraphic': 'Graphic',
+  'openings.treeEmpty': 'No lines in this scope.',
+  'openings.treeRoot': 'Start',
+  'openings.treeLines': 'Lines',
+  'openings.treeContinuations': 'Continuations',
+  'openings.treeEnding': 'Line end',
+  'openings.treeTransposition': 'transposition',
+  'openings.treeTranspositions': 'Transpositions',
+  'openings.treeUnevaluated': 'Unevaluated',
+  'openings.treeSequence': 'Sequence',
+  'openings.treeStats': 'Branch statistics',
+  'openings.treeCreateVariant': 'Create a variation',
+  'openings.treeGotoPath': 'Other path',
+  'openings.treeBuiltIn': 'Tree: {{nodes}} nodes · {{ms}} ms',
+  'openings.treePickLineTitle': 'Several lines involved',
+  'openings.treePickLineBody': '{{count}} lines pass through this node. Open the first in the editor?',
   'records.cat.openingTraining': 'Openings (training)',
   'records.cat.openingTrainingDesc': 'Play, Recite and Review statistics',
   'openings.hubLearnHint':
