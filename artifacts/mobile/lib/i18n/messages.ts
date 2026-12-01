@@ -202,6 +202,8 @@ export type MessageKey =
   | 'openings.statsMode.play'
   | 'openings.statsMode.recite-line'
   | 'openings.statsMode.review'
+  | 'openings.statsAllTags'
+  | 'openings.statsTagSearch'
   | 'openings.statsScopeFavorites'
   | 'openings.statsFiltersReset'
   | 'openings.statsSectionOverview'
@@ -1905,6 +1907,8 @@ const fr: Dict = {
   'openings.statsMode.play': 'Jouer',
   'openings.statsMode.recite-line': 'Récite',
   'openings.statsMode.review': 'Réviser',
+  'openings.statsAllTags': 'Voir tous les tags',
+  'openings.statsTagSearch': 'Rechercher un tag',
   'openings.statsScopeFavorites': 'Favoris',
   'openings.statsFiltersReset': 'Filtres par défaut',
   'openings.statsSectionOverview': 'Vue d’ensemble',
@@ -3774,6 +3778,8 @@ const en: Dict = {
   'openings.statsMode.play': 'Play',
   'openings.statsMode.recite-line': 'Recite',
   'openings.statsMode.review': 'Review',
+  'openings.statsAllTags': 'View all tags',
+  'openings.statsTagSearch': 'Search tags',
   'openings.statsScopeFavorites': 'Favorites',
   'openings.statsFiltersReset': 'Default filters',
   'openings.statsSectionOverview': 'Overview',

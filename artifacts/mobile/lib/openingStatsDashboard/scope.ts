@@ -7,7 +7,7 @@ import type { RepertoireFolder, StoredPgnFile } from '../repertoire/storage/type
 import type { ContinueLinePath } from '../continueLine/types.ts';
 import { buildRepertoire } from '../repertoire/repertoireTree.ts';
 import { openingEnrichmentStore } from '../repertoire/OpeningEnrichmentStore.ts';
-import type { OpeningStatsScopeFilter, OpeningStatsSideFilter } from './filters.ts';
+import { matchesDashboardTags, type OpeningStatsScopeFilter, type OpeningStatsSideFilter } from './filters.ts';
 
 export type DashboardLineRef = {
   fileId: string;
@@ -52,6 +52,8 @@ export function collectDashboardLines(input: {
   files: readonly StoredPgnFile[];
   scope: OpeningStatsScopeFilter;
   side: OpeningStatsSideFilter;
+  tagIds?: readonly string[];
+  favoritesOnly?: boolean;
 }): DashboardLineRef[] {
   const byFolder = new Map(input.folders.map((f) => [f.id, f]));
   let folderIds: Set<string> | null = null;
@@ -68,7 +70,8 @@ export function collectDashboardLines(input: {
     const meta = openingEnrichmentStore.getFileMeta(file.id);
     const favorite = meta?.favorite === true;
     const tags = openingEnrichmentStore.tagIdsForFile(file.id);
-    if (input.scope.kind === 'favorites' && !favorite) continue;
+    if ((input.scope.kind === 'favorites' || input.favoritesOnly) && !favorite) continue;
+    if (!matchesDashboardTags(tags, input.tagIds ?? [])) continue;
     if (input.scope.kind === 'tag' && !tags.includes(input.scope.tag)) continue;
 
     const side = (folder.side === 'white' || folder.side === 'black' ? folder.side : null) as

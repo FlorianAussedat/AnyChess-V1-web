@@ -76,6 +76,8 @@ export async function buildOpeningStatsDashboard(input: {
     files: input.files,
     scope: input.filters.scope,
     side: input.filters.side,
+    tagIds: input.filters.tagIds,
+    favoritesOnly: input.filters.favoritesOnly,
   });
   const lineKeys = dashboardLineKeys(lines);
   const lineKeySet = new Set(lineKeys);

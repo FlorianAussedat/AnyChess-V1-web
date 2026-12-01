@@ -30,6 +30,7 @@ import { openingEnrichmentStore } from '@/lib/repertoire/OpeningEnrichmentStore'
 import {
   buildOpeningStatsDashboard,
   resetOpeningStatsFilters,
+  toggleDashboardTag,
   type OpeningStatsDashboardFilters,
   type OpeningStatsDashboardModel,
   type OpeningStatsLineSort,
@@ -76,6 +77,8 @@ export default function OpeningsStatsScreen() {
     () => folders.filter((f) => f.parentId == null || f.parentId === undefined),
     [folders],
   );
+  const [showAllTags, setShowAllTags] = useState(false);
+  const [tagSearch, setTagSearch] = useState('');
   const [tagNames, setTagNames] = useState<{ id: string; name: string }[]>([]);
 
   const reload = useCallback(async () => {
@@ -201,11 +204,11 @@ export default function OpeningsStatsScreen() {
             ))}
             <OptionChip
               label={t('openings.statsScopeFavorites')}
-              active={filters.scope.kind === 'favorites'}
+              active={!!filters.favoritesOnly}
               onPress={() =>
                 setFilters((f) => ({
                   ...f,
-                  scope: f.scope.kind === 'favorites' ? { kind: 'all' } : { kind: 'favorites' },
+                  favoritesOnly: !f.favoritesOnly,
                 }))
               }
               testID="stats-scope-favorites"
@@ -231,19 +234,16 @@ export default function OpeningsStatsScreen() {
               <OptionChip
                 key={tag.id}
                 label={tag.name}
-                active={filters.scope.kind === 'tag' && filters.scope.tag === tag.id}
-                onPress={() =>
-                  setFilters((f) => ({
-                    ...f,
-                    scope:
-                      f.scope.kind === 'tag' && f.scope.tag === tag.id
-                        ? { kind: 'all' }
-                        : { kind: 'tag', tag: tag.id },
-                  }))
-                }
+                active={filters.tagIds?.includes(tag.id) ?? false}
+                onPress={() => setFilters((f) => ({ ...f, tagIds: toggleDashboardTag(f.tagIds ?? [], tag.id) }))}
                 testID={`stats-scope-tag-${tag.id}`}
               />
             ))}
+            <OptionChip
+              label={`${t('openings.statsAllTags')} (${filters.tagIds?.length ?? 0})`}
+              active={showAllTags}
+              onPress={() => setShowAllTags((v) => !v)}
+            />
             <OptionChip
               label={t('openings.statsFiltersReset')}
               active={false}
@@ -251,6 +251,31 @@ export default function OpeningsStatsScreen() {
               testID="stats-filters-reset"
             />
           </ScrollView>
+
+          {(filters.tagIds?.length ?? 0) > 0 && (
+            <ScrollView horizontal style={{ flexGrow: 0 }} contentContainerStyle={styles.filterRow}>
+              {tagNames.filter((tag) => filters.tagIds?.includes(tag.id)).map((tag) => (
+                <OptionChip key={tag.id} label={`${tag.name} ×`} active
+                  onPress={() => setFilters((f) => ({ ...f, tagIds: toggleDashboardTag(f.tagIds ?? [], tag.id) }))} />
+              ))}
+            </ScrollView>
+          )}
+          {showAllTags && (
+            <View style={{ maxHeight: 220, paddingHorizontal: 12 }}>
+              <TextInput value={tagSearch} onChangeText={setTagSearch}
+                placeholder={t('openings.statsTagSearch')} placeholderTextColor={colors.mutedForeground}
+                style={{ color: colors.foreground, padding: 8 }} />
+              <FlatList
+                keyboardShouldPersistTaps="handled"
+                data={tagNames.filter((tag) => tag.name.toLocaleLowerCase().includes(tagSearch.toLocaleLowerCase()))}
+                keyExtractor={(tag) => tag.id}
+                renderItem={({ item: tag }) => (
+                  <OptionChip label={tag.name} active={filters.tagIds?.includes(tag.id) ?? false}
+                    onPress={() => setFilters((f) => ({ ...f, tagIds: toggleDashboardTag(f.tagIds ?? [], tag.id) }))} />
+                )}
+              />
+            </View>
+          )}
 
           <View style={styles.sectionTabs}>
             {(

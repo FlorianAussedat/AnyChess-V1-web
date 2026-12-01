@@ -23,6 +23,8 @@ export type OpeningStatsDashboardFilters = {
   side: OpeningStatsSideFilter;
   mode: OpeningStatsModeFilter;
   scope: OpeningStatsScopeFilter;
+  tagIds?: string[];
+  favoritesOnly?: boolean;
 };
 
 export const DEFAULT_OPENING_STATS_FILTERS: OpeningStatsDashboardFilters = {
@@ -50,4 +52,12 @@ export function modeFilterToModes(
 
 export function resetOpeningStatsFilters(): OpeningStatsDashboardFilters {
   return { ...DEFAULT_OPENING_STATS_FILTERS, scope: { kind: 'all' } };
+}
+
+export function toggleDashboardTag(ids: readonly string[], id: string): string[] {
+  return ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id];
+}
+
+export function matchesDashboardTags(tags: readonly string[], selected: readonly string[]): boolean {
+  return selected.every((id) => tags.includes(id));
 }
