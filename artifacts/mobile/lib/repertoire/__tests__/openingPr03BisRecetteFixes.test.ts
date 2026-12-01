@@ -21,6 +21,7 @@ import {
 import type { RepertoireStorage } from '../storage/RepertoireStorage.ts';
 import { APP_VERSION, formatAppVersionLabel } from '../../app/version.ts';
 import colors from '../../../constants/colors.ts';
+import { displayReviewedMoveComment } from '../reviewLineComment.ts';
 
 const mobileRoot = join(dirname(fileURLToPath(import.meta.url)), '../../..');
 const PGN = '1. e4 e5 2. Nf3 Nc6 *';
@@ -154,6 +155,33 @@ describe('PR03 bis — annotation square tool', () => {
     const board = readFileSync(join(mobileRoot, 'components/ChessBoard.tsx'), 'utf8');
     assert.match(board, /board-square-tint-/);
     assert.match(board, /opacity:\s*0\.55/);
+  });
+});
+
+describe('PR03 bis — exercise comments never leak board marks', () => {
+  it('strips %cal/%csl from reviewed-move prose', () => {
+    const text = displayReviewedMoveComment(
+      {
+        comment: 'Préparer d4 [%cal Ge2e4][%csl Rf7]',
+        gameIndex: 0,
+        nodeId: 'n1',
+      },
+      null,
+    );
+    assert.equal(text, 'Préparer d4');
+    assert.doesNotMatch(text, /%cal|%csl|Ge2e4|Rf7/);
+  });
+
+  it('returns empty when the comment is only board directives', () => {
+    const text = displayReviewedMoveComment(
+      {
+        comment: '[%cal Ge2e4][%csl Rf7]',
+        gameIndex: 0,
+        nodeId: 'n1',
+      },
+      null,
+    );
+    assert.equal(text, '');
   });
 });
 

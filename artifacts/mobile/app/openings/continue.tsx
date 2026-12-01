@@ -731,7 +731,7 @@ export default function ContinueLineScreen() {
             style={({ pressed }) => [
               styles.micBtn,
               {
-                backgroundColor: micActive ? '#C44' : colors.primary,
+                backgroundColor: micActive ? colors.destructive : colors.primary,
                 opacity: pressed ? 0.8 : 1,
               },
             ]}
