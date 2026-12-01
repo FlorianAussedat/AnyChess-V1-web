@@ -1,0 +1,8 @@
+{
+  "package": "com.anychess.preview",
+  "certSha1": "F0:53:DD:AE:D0:DB:95:F8:3C:0C:45:58:9D:E6:AB:98:F0:07:1E:92",
+  "certSha256": "83:CB:68:63:05:0B:87:CD:BE:4C:52:91:26:F4:0D:F2:91:0A:23:58:C9:D0:FF:03:F8:02:44:22:1E:D7:31:2C",
+  "purpose": "AnyChess Preview release. Public certificate fingerprint only. Private key stays in EAS remote credentials.",
+  "credentials": "EAS remote (credentialsSource=remote) for @anychess/anychess — never regenerate for updates",
+  "lastKnownVersionCode": 10
+}
