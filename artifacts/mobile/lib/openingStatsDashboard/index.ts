@@ -1,0 +1,20 @@
+/**
+ * Openings statistics dashboard domain (0.0.8 PR07).
+ *
+ * Reuses openingStats ledger + openingRevision mastery projection.
+ * No second collection pipeline and no alternate mastery algorithm.
+ *
+ * PR08 can reuse: buildOpeningStatsLineRows, buildWeakPlyRows,
+ * buildOpeningStatsOverview, and openingRevision.aggregateBranchMastery.
+ */
+export * from './filters.ts';
+export * from './scope.ts';
+export * from './overview.ts';
+export * from './progression.ts';
+export * from './lines.ts';
+export * from './weakPlies.ts';
+export * from './history.ts';
+export * from './lineDetail.ts';
+export * from './modeComparison.ts';
+export { buildOpeningStatsDashboard } from './buildDashboard.ts';
+export type { OpeningStatsDashboardModel } from './buildDashboard.ts';

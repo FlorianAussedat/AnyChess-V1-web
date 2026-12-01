@@ -10,6 +10,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useRouter, type Href } from 'expo-router';
 import { useColors } from '@/hooks/useColors';
 import { useAppSafeInsets } from '@/hooks/useAppSafeInsets';
 import { useTranslation } from '@/hooks/useTranslation';
@@ -17,6 +18,7 @@ import { confirmAction } from '@/lib/openings/confirmAction';
 import { DesignTokens } from '@/constants/designTokens';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { OptionChip } from '@/components/ui/OptionChip';
+import { AppButton } from '@/components/ui/AppButton';
 import {
   PIECE_COUNT_BANDS,
   PUZZLE_RATING_BANDS,
@@ -64,6 +66,7 @@ function pieceLabel(id: string): string {
 export default function RecordsHubScreen() {
   const colors = useColors();
   const { t } = useTranslation();
+  const router = useRouter();
   const { top: topPad, bottom: bottomPad } = useAppSafeInsets();
 
   const [category, setCategory] = useState<RecordsCategoryId>('tactics');
@@ -162,6 +165,17 @@ export default function RecordsHubScreen() {
           onReset={() => resetOpeningQuizRecords().then(reload)}
           colors={colors}
         />
+      ) : category === 'opening-training' ? (
+        <View style={styles.panel} testID="records-opening-training-panel">
+          <Text style={[styles.catDesc, { color: colors.foreground }]}>
+            {t('records.cat.openingTrainingDesc')}
+          </Text>
+          <AppButton
+            label={t('openings.statsTitle')}
+            onPress={() => router.push('/openings/stats?from=records' as Href)}
+            testID="records-open-opening-stats"
+          />
+        </View>
       ) : (
         <Session60RecordsPanel
           label={t('records.cat.naming')}

@@ -9,7 +9,8 @@ export type RecordsCategoryId =
   | 'move-naming'
   | 'play-move'
   | 'memorisation'
-  | 'opening-quiz';
+  | 'opening-quiz'
+  | 'opening-training';
 
 export interface RecordsCategoryMeta {
   id: RecordsCategoryId;
@@ -50,6 +51,12 @@ export const RECORDS_CATEGORIES: RecordsCategoryMeta[] = [
     labelKey: 'records.cat.openingQuiz',
     descriptionKey: 'records.cat.openingQuizDesc',
     legacyRoute: '/quiz-ouverture/quelle',
+  },
+  {
+    id: 'opening-training',
+    labelKey: 'records.cat.openingTraining',
+    descriptionKey: 'records.cat.openingTrainingDesc',
+    legacyRoute: '/openings/stats?from=records',
   },
 ];
 
