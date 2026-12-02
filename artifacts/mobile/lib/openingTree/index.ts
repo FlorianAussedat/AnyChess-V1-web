@@ -11,5 +11,7 @@ export * from './fromRepertoire.ts';
 export * from './nodeStats.ts';
 export * from './nodeWeakPlies.ts';
 export * from './selectTraining.ts';
+export * from './visibility.ts';
+export * from './treeUiPrefs.ts';
 export { buildOpeningTreeModel } from './buildModel.ts';
-export type { OpeningTreeModel } from './buildModel.ts';
+export type { OpeningTreeModel, OpeningTreeBuildTimings } from './buildModel.ts';

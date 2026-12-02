@@ -1,264 +1,449 @@
-import React, { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import Svg, { Circle, Line, Text as SvgText } from 'react-native-svg';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import Svg, { Line, Path } from 'react-native-svg';
+import {
+  Gesture,
+  GestureDetector,
+  GestureHandlerRootView,
+} from 'react-native-gesture-handler';
 import Animated, {
-  runOnJS,
   useAnimatedStyle,
   useSharedValue,
+  withTiming,
 } from 'react-native-reanimated';
 import { useColors } from '@/hooks/useColors';
-import type { OpeningTreeForest, OpeningTreeNodeId } from '@/lib/openingTree';
+import {
+  boundedCameraOffset,
+  cameraForVisible,
+  cameraForNavigation,
+  fitScaleForVisible,
+  layoutBounds,
+  layoutVisibleTree,
+  type OpeningTreeForest,
+  type OpeningTreeNodeId,
+} from '@/lib/openingTree';
 import { DesignTokens } from '@/constants/designTokens';
 
-type LaidOut = {
-  id: OpeningTreeNodeId;
-  x: number;
-  y: number;
-  label: string;
-  parentId: OpeningTreeNodeId | null;
-  lineCount: number;
-  isEnding: boolean;
-  hasTranspose: boolean;
-  collapsedChildren: number;
-};
+const ACTIVE = '#E67A2E';
+const ACTIVE_TEXT = '#19130F';
+const NODE_WIDTH = 104;
+const NODE_HEIGHT = 48;
 
-function layoutForest(
-  forest: OpeningTreeForest,
-  expanded: ReadonlySet<OpeningTreeNodeId>,
-): LaidOut[] {
-  const out: LaidOut[] = [];
-  let leaf = 0;
-  const place = (id: OpeningTreeNodeId, depth: number): number => {
-    const node = forest.nodes.get(id);
-    if (!node) return leaf;
-    const showChildren = expanded.has(id);
-    const children = showChildren ? node.childIds : [];
-    let yCenter: number;
-    if (children.length === 0) {
-      yCenter = leaf * 56 + 28;
-      leaf += 1;
-    } else {
-      const ys = children.map((c) => place(c, depth + 1));
-      yCenter = (Math.min(...ys) + Math.max(...ys)) / 2;
-    }
-    out.push({
-      id,
-      x: depth * 110 + 40,
-      y: yCenter,
-      label: node.san ?? '●',
-      parentId: node.parentId,
-      lineCount: node.lineKeysThrough.length,
-      isEnding: node.lineKeysEnding.length > 0,
-      hasTranspose: node.transpositionNodeIds.length > 0,
-      collapsedChildren: showChildren ? 0 : node.childIds.length,
-    });
-    return yCenter;
+type Props = {
+  forest: OpeningTreeForest;
+  expanded: ReadonlySet<OpeningTreeNodeId>;
+  selectedId: OpeningTreeNodeId | null;
+  onSelect: (id: OpeningTreeNodeId) => void;
+  position: React.ReactNode;
+  labels: {
+    fit: string;
+    recenter: string;
+    fullscreen: string;
+    exitFullscreen: string;
+    zoomIn: string;
+    zoomOut: string;
+    position: string;
+    root: string;
+    folded: (count: number) => string;
   };
-  for (const root of forest.roots) place(root, 0);
-  return out;
-}
+};
 
 export function OpeningTreeGraphic({
   forest,
+  expanded,
   selectedId,
   onSelect,
-  highlightPath,
-}: {
-  forest: OpeningTreeForest;
-  selectedId: OpeningTreeNodeId | null;
-  onSelect: (id: OpeningTreeNodeId) => void;
-  highlightPath: readonly OpeningTreeNodeId[];
-}) {
+  labels,
+  position,
+}: Props) {
   const colors = useColors();
-  const [scale, setScale] = useState(1);
-  const [expanded, setExpanded] = useState<Set<OpeningTreeNodeId>>(
-    () => new Set(forest.roots),
+  const [fullscreen, setFullscreen] = useState(false);
+  const [showPosition, setShowPosition] = useState(false);
+  const nodes = useMemo(
+    () => layoutVisibleTree(forest, expanded, selectedId),
+    [forest, expanded, selectedId],
   );
-  const highlight = useMemo(() => new Set(highlightPath), [highlightPath]);
-  const translateX = useSharedValue(0);
-  const translateY = useSharedValue(0);
-  const panOriginX = useSharedValue(0);
-  const panOriginY = useSharedValue(0);
-  const pinchOrigin = useSharedValue(1);
-
-  const nodes = useMemo(() => layoutForest(forest, expanded), [expanded, forest]);
-  const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
-  const width = Math.max(320, ...nodes.map((n) => n.x + 80));
-  const height = Math.max(240, ...nodes.map((n) => n.y + 40));
-
-  const applyScale = (next: number) => {
-    setScale(Math.min(2.4, Math.max(0.45, next)));
-  };
-
-  const fitScreen = () => {
-    translateX.value = 0;
-    translateY.value = 0;
-    // Fit roughly into a 360×280 viewport
-    const sx = 360 / Math.max(width, 1);
-    const sy = 280 / Math.max(height, 1);
-    applyScale(Math.min(1.2, Math.max(0.45, Math.min(sx, sy))));
-  };
-
-  const pan = Gesture.Pan()
-    .onBegin(() => {
-      panOriginX.value = translateX.value;
-      panOriginY.value = translateY.value;
-    })
-    .onUpdate((e) => {
-      translateX.value = panOriginX.value + e.translationX;
-      translateY.value = panOriginY.value + e.translationY;
-    });
-
-  const pinch = Gesture.Pinch()
-    .onBegin(() => {
-      pinchOrigin.value = scale;
-    })
-    .onUpdate((e) => {
-      runOnJS(applyScale)(pinchOrigin.value * e.scale);
-    });
-
-  const gestures = Gesture.Simultaneous(pan, pinch);
-
-  const animatedStyle = useAnimatedStyle(() => ({
-    transform: [
-      { translateX: translateX.value },
-      { translateY: translateY.value },
-    ],
-  }));
-
-  const toggleExpand = (id: OpeningTreeNodeId) => {
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  const bounds = useMemo(() => layoutBounds(nodes), [nodes]);
+  const close = () => {
+    setShowPosition(false);
+    setFullscreen(false);
   };
 
   return (
     <View style={styles.wrap} testID="opening-tree-graphic">
-      <View style={styles.toolbar}>
-        <Pressable
-          onPress={() => applyScale(scale + 0.15)}
-          style={[styles.toolBtn, { borderColor: colors.border }]}
-          testID="tree-zoom-in"
-        >
-          <Text style={{ color: colors.foreground }}>+</Text>
-        </Pressable>
-        <Pressable
-          onPress={() => applyScale(scale - 0.15)}
-          style={[styles.toolBtn, { borderColor: colors.border }]}
-          testID="tree-zoom-out"
-        >
-          <Text style={{ color: colors.foreground }}>−</Text>
-        </Pressable>
-        <Pressable
-          onPress={() => {
-            applyScale(1);
-            translateX.value = 0;
-            translateY.value = 0;
-            setExpanded(new Set(forest.roots));
-          }}
-          style={[styles.toolBtn, { borderColor: colors.border }]}
-          testID="tree-recenter"
-        >
-          <Text style={{ color: colors.foreground, fontSize: 12 }}>⟲</Text>
-        </Pressable>
-        <Pressable
-          onPress={fitScreen}
-          style={[styles.toolBtn, { borderColor: colors.border }]}
-          testID="tree-fit"
-        >
-          <Text style={{ color: colors.foreground, fontSize: 11 }}>fit</Text>
-        </Pressable>
-      </View>
-      <GestureDetector gesture={gestures}>
-        <Animated.View style={[{ width: width * scale, height: height * scale }, animatedStyle]}>
-          <Svg width={width * scale} height={height * scale}>
-            {nodes.map((n) => {
-              if (!n.parentId) return null;
-              const p = byId.get(n.parentId);
-              if (!p) return null;
-              const active = highlight.has(n.id) && highlight.has(n.parentId);
-              return (
-                <Line
-                  key={`e-${n.id}`}
-                  x1={p.x * scale}
-                  y1={p.y * scale}
-                  x2={n.x * scale}
-                  y2={n.y * scale}
-                  stroke={active ? colors.primary : colors.border}
-                  strokeWidth={active ? 2.5 : 1.2}
-                />
-              );
-            })}
-            {nodes.map((n) => {
-              const selected = selectedId === n.id;
-              const active = highlight.has(n.id);
-              return (
-                <React.Fragment key={n.id}>
-                  <Circle
-                    cx={n.x * scale}
-                    cy={n.y * scale}
-                    r={14 * scale}
-                    fill={selected ? colors.primary : colors.card}
-                    stroke={
-                      n.hasTranspose
-                        ? '#E67A2E'
-                        : active
-                          ? colors.primary
-                          : colors.border
-                    }
-                    strokeWidth={n.isEnding ? 2.5 : 1.5}
-                    onPress={() => {
-                      onSelect(n.id);
-                      // Expand only this node — do not expand siblings
-                      setExpanded((prev) => new Set(prev).add(n.id));
-                    }}
-                    onLongPress={() => toggleExpand(n.id)}
-                  />
-                  <SvgText
-                    x={n.x * scale}
-                    y={n.y * scale + 4 * scale}
-                    fill={selected ? colors.primaryForeground : colors.foreground}
-                    fontSize={10 * scale}
-                    fontWeight="600"
-                    textAnchor="middle"
-                    onPress={() => onSelect(n.id)}
-                  >
-                    {n.label}
-                  </SvgText>
-                  <SvgText
-                    x={n.x * scale}
-                    y={n.y * scale + 26 * scale}
-                    fill={colors.mutedForeground}
-                    fontSize={9 * scale}
-                    textAnchor="middle"
-                  >
-                    {n.collapsedChildren > 0
-                      ? `${n.lineCount}+${n.collapsedChildren}`
-                      : String(n.lineCount)}
-                  </SvgText>
-                </React.Fragment>
-              );
-            })}
-          </Svg>
-        </Animated.View>
-      </GestureDetector>
+      <TreeCanvas
+        nodes={nodes}
+        bounds={bounds}
+        labels={labels}
+        onSelect={onSelect}
+        controls={
+          <Tool
+            label={labels.fullscreen}
+            testID="tree-fullscreen"
+            onPress={() => setFullscreen(true)}
+          />
+        }
+      />
+      <Modal visible={fullscreen} animationType="slide" onRequestClose={close}>
+        {fullscreen ? (
+          <GestureHandlerRootView style={styles.wrap}>
+            <SafeAreaView
+              style={[styles.fullRoot, { backgroundColor: colors.background }]}
+              testID="opening-tree-graphic-fullscreen"
+            >
+              <TreeCanvas
+                nodes={nodes}
+                bounds={bounds}
+                labels={labels}
+                onSelect={onSelect}
+                controls={
+                  <>
+                    <Tool
+                      label={labels.position}
+                      testID="tree-fullscreen-position"
+                      onPress={() => setShowPosition(!showPosition)}
+                    />
+                    <Tool
+                      label={labels.exitFullscreen}
+                      testID="tree-fullscreen-exit"
+                      onPress={close}
+                    />
+                  </>
+                }
+              />
+              {showPosition ? (
+                <View style={styles.position}>{position}</View>
+              ) : null}
+            </SafeAreaView>
+          </GestureHandlerRootView>
+        ) : null}
+      </Modal>
     </View>
   );
 }
 
+function TreeCanvas({
+  nodes,
+  bounds,
+  labels,
+  onSelect,
+  controls,
+}: {
+  nodes: ReturnType<typeof layoutVisibleTree>;
+  bounds: ReturnType<typeof layoutBounds>;
+  labels: Props['labels'];
+  onSelect: Props['onSelect'];
+  controls: React.ReactNode;
+}) {
+  const colors = useColors();
+  const [viewport, setViewport] = useState({ w: 0, h: 0 });
+  const scale = useSharedValue(1);
+  const readingScale = useSharedValue(1);
+  const x = useSharedValue(0);
+  const y = useSharedValue(0);
+  const startScale = useSharedValue(1);
+  const focalX = useSharedValue(0);
+  const focalY = useSharedValue(0);
+  const { w, h } = viewport;
+  const { width, height, minX, minY } = bounds;
+  const minimum = Math.min(0.55, fitScaleForVisible(bounds, w, h));
+  const active = nodes.find((node) => node.isActive);
+  const applyCamera = (next: ReturnType<typeof cameraForVisible>) => {
+    scale.value = withTiming(next.scale, { duration: 140 });
+    x.value = withTiming(next.x, { duration: 140 });
+    y.value = withTiming(next.y, { duration: 140 });
+  };
+  const recenter = () =>
+    applyCamera(cameraForVisible(bounds, viewport, active, scale.value));
+  const zoom = (factor: number) => {
+    const next = Math.max(minimum, Math.min(3, scale.value * factor));
+    readingScale.value = next;
+    applyCamera(cameraForVisible(bounds, viewport, active, next));
+  };
+
+  useEffect(() => {
+    if (!w || !h) return;
+    applyCamera(
+      cameraForNavigation(
+        bounds,
+        viewport,
+        active,
+        nodes.filter((node) => node.isContinuation),
+        readingScale.value,
+        { width: NODE_WIDTH, height: NODE_HEIGHT },
+      ),
+    );
+    // Reposition only on selection, layout or viewport changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, bounds, w, h]);
+
+  const pan = Gesture.Pan()
+    .maxPointers(1)
+    .minDistance(8)
+    .onChange((event) => {
+      x.value = boundedCameraOffset(
+        x.value + event.changeX,
+        w,
+        width * scale.value,
+      );
+      y.value = boundedCameraOffset(
+        y.value + event.changeY,
+        h,
+        height * scale.value,
+      );
+    });
+  const pinch = Gesture.Pinch()
+    .onStart((event) => {
+      startScale.value = scale.value;
+      focalX.value = (event.focalX - x.value) / scale.value;
+      focalY.value = (event.focalY - y.value) / scale.value;
+    })
+    .onUpdate((event) => {
+      if (!w || !h) return;
+      const next = Math.max(
+        minimum,
+        Math.min(3, startScale.value * event.scale),
+      );
+      x.value = boundedCameraOffset(
+        event.focalX - focalX.value * next,
+        w,
+        width * next,
+      );
+      y.value = boundedCameraOffset(
+        event.focalY - focalY.value * next,
+        h,
+        height * next,
+      );
+      scale.value = next;
+      readingScale.value = next;
+    });
+  const animatedStyle = useAnimatedStyle(() => ({
+    transform: [
+      { translateX: x.value },
+      { translateY: y.value },
+      { scale: scale.value },
+    ],
+  }));
+  const byId = useMemo(
+    () => new Map(nodes.map((node) => [node.id, node])),
+    [nodes],
+  );
+
+  return (
+    <>
+      <View style={styles.toolbar}>
+        <Tool
+          label="−"
+          accessibilityLabel={labels.zoomOut}
+          testID="tree-zoom-out"
+          onPress={() => zoom(1 / 1.2)}
+        />
+        <Tool
+          label="+"
+          accessibilityLabel={labels.zoomIn}
+          testID="tree-zoom-in"
+          onPress={() => zoom(1.2)}
+        />
+        <Tool
+          label="◎"
+          accessibilityLabel={labels.recenter}
+          testID="tree-recenter"
+          onPress={recenter}
+        />
+        <Tool
+          label={labels.fit}
+          testID="tree-fit"
+          onPress={() => applyCamera(cameraForVisible(bounds, viewport))}
+        />
+        {controls}
+      </View>
+      <GestureDetector gesture={Gesture.Simultaneous(pan, pinch)}>
+        <View
+          collapsable={false}
+          style={[styles.canvas, { backgroundColor: colors.background }]}
+          onLayout={({ nativeEvent: { layout } }) =>
+            setViewport((prev) =>
+              prev.w === layout.width && prev.h === layout.height
+                ? prev
+                : { w: layout.width, h: layout.height },
+            )
+          }
+          testID="opening-tree-graphic-canvas"
+        >
+          <Animated.View
+            style={[
+              styles.world,
+              { width, height, transformOrigin: 'top left' },
+              animatedStyle,
+            ]}
+          >
+            <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+              <Svg width={width} height={height}>
+                {nodes.map((node) => {
+                  const parent = node.parentId
+                    ? byId.get(node.parentId)
+                    : undefined;
+                  if (!parent) return null;
+                  const onPath = node.onActivePath && parent.onActivePath;
+                  return (
+                    <Line
+                      key={node.id}
+                      x1={parent.x - minX}
+                      y1={parent.y - minY}
+                      x2={node.x - minX}
+                      y2={node.y - minY}
+                      stroke={
+                        onPath
+                          ? ACTIVE
+                          : node.isContinuation
+                            ? colors.primary
+                            : colors.mutedForeground
+                      }
+                      opacity={onPath || node.isContinuation ? 1 : 0.62}
+                      strokeWidth={onPath ? 4 : 2}
+                    />
+                  );
+                })}
+              </Svg>
+            </View>
+            {nodes.map((node) => {
+              const label = node.movePrefix
+                ? `${node.movePrefix} ${node.label}`
+                : labels.root;
+              return (
+                <Pressable
+                  key={node.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    node.collapsedChildren
+                      ? `${label}. ${labels.folded(node.collapsedChildren)}`
+                      : label
+                  }
+                  accessibilityState={{ selected: node.isActive }}
+                  onPress={() => onSelect(node.id)}
+                  testID={`tree-graph-node-${node.label}`}
+                  style={[
+                    styles.node,
+                    {
+                      left: node.x - minX - NODE_WIDTH / 2,
+                      top: node.y - minY - NODE_HEIGHT / 2,
+                      backgroundColor: node.isActive ? ACTIVE : colors.card,
+                      borderColor: node.onActivePath
+                        ? ACTIVE
+                        : node.isContinuation
+                          ? colors.primary
+                          : colors.border,
+                      borderWidth: node.onActivePath ? 3 : 1,
+                    },
+                  ]}
+                >
+                  {node.collapsedChildren > 0 ? (
+                    <View
+                      style={styles.foldedIcon}
+                      pointerEvents="none"
+                      accessible={false}
+                    >
+                      <Svg width={14} height={14} viewBox="0 0 14 14">
+                        <Path
+                          d="M7 2v4m-4 5V8l4-2 4 2v3"
+                          fill="none"
+                          stroke={colors.mutedForeground}
+                          strokeWidth={1.5}
+                          strokeLinecap="round"
+                        />
+                      </Svg>
+                    </View>
+                  ) : null}
+                  {node.movePrefix ? (
+                    <Text
+                      style={[
+                        styles.moveNumber,
+                        {
+                          color: node.isActive
+                            ? ACTIVE_TEXT
+                            : colors.foreground,
+                        },
+                      ]}
+                    >
+                      {node.movePrefix}
+                      {node.hasTranspose ? ' ↔' : ''}
+                      {node.isEnding ? ' ▮' : ''}
+                    </Text>
+                  ) : null}
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    style={[
+                      styles.san,
+                      {
+                        color: node.isActive ? ACTIVE_TEXT : colors.foreground,
+                      },
+                    ]}
+                  >
+                    {node.movePrefix ? node.label : labels.root}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </Animated.View>
+        </View>
+      </GestureDetector>
+    </>
+  );
+}
+
+function Tool({
+  label,
+  accessibilityLabel,
+  testID,
+  onPress,
+}: {
+  label: string;
+  accessibilityLabel?: string;
+  testID: string;
+  onPress: () => void;
+}) {
+  const colors = useColors();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? label}
+      style={[styles.tool, { borderColor: colors.border }]}
+      testID={testID}
+      onPress={onPress}
+    >
+      <Text style={{ color: colors.foreground, fontSize: 12 }}>{label}</Text>
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
-  wrap: { gap: 8, minHeight: 260, overflow: 'hidden' },
-  toolbar: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
-  toolBtn: {
+  wrap: { flex: 1, minHeight: 0, gap: 6 },
+  fullRoot: { flex: 1, paddingHorizontal: 12, gap: 8 },
+  position: { alignItems: 'center', paddingBottom: 8 },
+  toolbar: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
+  tool: {
+    minWidth: DesignTokens.minTouchTarget,
+    minHeight: DesignTokens.minTouchTarget,
+    paddingHorizontal: 8,
     borderWidth: 1,
     borderRadius: 8,
-    width: DesignTokens.minTouchTarget,
-    height: DesignTokens.minTouchTarget,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  canvas: { flex: 1, minHeight: 0, overflow: 'hidden', borderRadius: 8 },
+  world: { position: 'absolute', left: 0, top: 0 },
+  node: {
+    width: NODE_WIDTH,
+    height: NODE_HEIGHT,
+    position: 'absolute',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    paddingHorizontal: 4,
+  },
+  foldedIcon: { position: 'absolute', top: 4, right: 5 },
+  san: { fontSize: 15, fontFamily: 'Inter_600SemiBold' },
+  moveNumber: { fontSize: 11, fontFamily: 'Inter_400Regular' },
 });

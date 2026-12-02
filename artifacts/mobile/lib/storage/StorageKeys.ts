@@ -54,6 +54,16 @@ export const StorageKeys = {
     shape: 'OpeningLibrarySortMode string',
     documentVersion: 1,
   },
+  /**
+   * Device-local openings interactive-tree UI prefs (side / view).
+   * Not part of cloud sync.
+   */
+  openingsTreeUiPrefs: {
+    key: 'anychess.openings.treeUiPrefs.v1',
+    feature: 'openings/tree',
+    shape: '{ side: "white"|"black", view?: "graphic"|"vertical" }',
+    documentVersion: 1,
+  },
   /** Legacy repertoire blob — read once, migrated to v2, then deleted. */
   repertoiresLegacyV1: {
     key: 'anychess.repertoire.v1',

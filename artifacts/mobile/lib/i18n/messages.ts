@@ -279,6 +279,7 @@ export type MessageKey =
   | 'openings.hubTreeHint'
   | 'openings.treeViewVertical'
   | 'openings.treeViewGraphic'
+  | 'openings.treeEmptyForFilters'
   | 'openings.treeEmpty'
   | 'openings.treeRoot'
   | 'openings.treeLines'
@@ -307,6 +308,29 @@ export type MessageKey =
   | 'openings.treeStrategyWeak'
   | 'openings.treeLineSearch'
   | 'openings.treeFolder'
+  | 'openings.treeDisplayType'
+  | 'openings.treeRepertoireSection'
+  | 'openings.treeMasterySection'
+  | 'openings.treeAllFoldersSide'
+  | 'openings.treeTags'
+  | 'openings.treeTagSearch'
+  | 'openings.treeShowMastery'
+  | 'openings.treeHideMastery'
+  | 'openings.treeFit'
+  | 'openings.treeRecenter'
+  | 'openings.treeFullscreen'
+  | 'openings.treeExitFullscreen'
+  | 'openings.treeZoomIn'
+  | 'openings.treeZoomOut'
+  | 'openings.treeGoRoot'
+  | 'openings.treePosition'
+  | 'openings.treeNodeDetails'
+  | 'openings.treeExpandBoard'
+  | 'openings.treeShortPrev'
+  | 'openings.treeShortRoot'
+  | 'openings.treeFoldedContinuations'
+  | 'openings.treeCurrentMove'
+  | 'openings.treePickContinuation'
   | 'records.cat.openingTraining'
   | 'records.cat.openingTrainingDesc'
   | 'openings.hubLearnHint'
@@ -2026,6 +2050,7 @@ const fr: Dict = {
   'openings.hubTreeHint': 'Vue graphique et verticale de tes lignes.',
   'openings.treeViewVertical': 'Liste',
   'openings.treeViewGraphic': 'Graphique',
+  'openings.treeEmptyForFilters': 'Aucune ouverture pour ce camp avec les filtres actifs. Vérifiez le camp ou réinitialisez les filtres.',
   'openings.treeEmpty': 'Aucune ligne dans ce périmètre.',
   'openings.treeRoot': 'Départ',
   'openings.treeLines': 'Lignes',
@@ -2054,6 +2079,29 @@ const fr: Dict = {
   'openings.treeStrategyWeak': 'Erreurs fréquentes',
   'openings.treeLineSearch': 'Rechercher une ligne…',
   'openings.treeFolder': 'Dossier',
+  'openings.treeDisplayType': 'Type d’affichage',
+  'openings.treeRepertoireSection': 'Répertoire affiché',
+  'openings.treeMasterySection': 'Indicateurs de maîtrise',
+  'openings.treeAllFoldersSide': 'Tous les dossiers du camp',
+  'openings.treeTags': 'Tags',
+  'openings.treeTagSearch': 'Rechercher un tag…',
+  'openings.treeShowMastery': 'Afficher les statistiques',
+  'openings.treeHideMastery': 'Masquer les statistiques',
+  'openings.treeFit': 'Ajuster',
+  'openings.treeRecenter': 'Recentrer',
+  'openings.treeFullscreen': 'Plein écran',
+  'openings.treeExitFullscreen': 'Quitter plein écran',
+  'openings.treeZoomIn': 'Zoom +',
+  'openings.treeZoomOut': 'Zoom −',
+  'openings.treeGoRoot': 'Début de l’ouverture',
+  'openings.treePosition': 'Position actuelle',
+  'openings.treeNodeDetails': 'Détails du nœud',
+  'openings.treeExpandBoard': 'Agrandir l’échiquier',
+  'openings.treeShortPrev': 'Précédent',
+  'openings.treeShortRoot': 'Début',
+  'openings.treeFoldedContinuations': '{count} continuation(s) repliée(s)',
+  'openings.treeCurrentMove': 'Coup actuel',
+  'openings.treePickContinuation': 'Plusieurs continuations — choisis un coup',
   'records.cat.openingTraining': 'Ouvertures (entraînement)',
   'records.cat.openingTrainingDesc': 'Statistiques de Jouer, Récite et Réviser',
   'openings.hubLearnHint':
@@ -3940,6 +3988,7 @@ const en: Dict = {
   'openings.hubTreeHint': 'Graphic and vertical views of your lines.',
   'openings.treeViewVertical': 'List',
   'openings.treeViewGraphic': 'Graphic',
+  'openings.treeEmptyForFilters': 'No openings match this side and the active filters. Check the side or reset the filters.',
   'openings.treeEmpty': 'No lines in this scope.',
   'openings.treeRoot': 'Start',
   'openings.treeLines': 'Lines',
@@ -3968,6 +4017,29 @@ const en: Dict = {
   'openings.treeStrategyWeak': 'Frequent errors',
   'openings.treeLineSearch': 'Search for a line…',
   'openings.treeFolder': 'Folder',
+  'openings.treeDisplayType': 'Display type',
+  'openings.treeRepertoireSection': 'Displayed repertoire',
+  'openings.treeMasterySection': 'Mastery indicators',
+  'openings.treeAllFoldersSide': 'All folders for this side',
+  'openings.treeTags': 'Tags',
+  'openings.treeTagSearch': 'Search tags…',
+  'openings.treeShowMastery': 'Show statistics',
+  'openings.treeHideMastery': 'Hide statistics',
+  'openings.treeFit': 'Fit',
+  'openings.treeRecenter': 'Recenter',
+  'openings.treeFullscreen': 'Fullscreen',
+  'openings.treeExitFullscreen': 'Exit fullscreen',
+  'openings.treeZoomIn': 'Zoom in',
+  'openings.treeZoomOut': 'Zoom out',
+  'openings.treeGoRoot': 'Start of opening',
+  'openings.treePosition': 'Current position',
+  'openings.treeNodeDetails': 'Node details',
+  'openings.treeExpandBoard': 'Enlarge board',
+  'openings.treeShortPrev': 'Previous',
+  'openings.treeShortRoot': 'Start',
+  'openings.treeFoldedContinuations': '{count} folded continuation(s)',
+  'openings.treeCurrentMove': 'Current move',
+  'openings.treePickContinuation': 'Several continuations — pick a move',
   'records.cat.openingTraining': 'Openings (training)',
   'records.cat.openingTrainingDesc': 'Play, Recite and Review statistics',
   'openings.hubLearnHint':

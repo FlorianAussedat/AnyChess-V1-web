@@ -5,10 +5,7 @@
 import { Chess } from 'chess.js';
 import { openingStatsLineKey } from '../openingStats/identity.ts';
 import { DEFAULT_FEN } from '../repertoire/repertoireTree.ts';
-import {
-  chessPositionKey,
-  normalizeStartFen,
-} from './positionIdentity.ts';
+import { chessPositionKey, normalizeStartFen } from './positionIdentity.ts';
 import type {
   OpeningTreeForest,
   OpeningTreeLineRef,
@@ -18,7 +15,10 @@ import type {
 } from './types.ts';
 import type { OpeningTrainingSide } from '../openingStats/types.ts';
 
-function nodeIdFor(startFenKey: string, sans: readonly string[]): OpeningTreeNodeId {
+function nodeIdFor(
+  startFenKey: string,
+  sans: readonly string[],
+): OpeningTreeNodeId {
   return `${startFenKey}|${sans.join(' ')}`;
 }
 
@@ -42,7 +42,6 @@ function insertLine(
   skipped: OpeningTreeSkippedLine[],
 ): void {
   const startFen = normalizeStartFen(line.startFen);
-  const startKey = chessPositionKey(startFen);
   const lineKey = openingStatsLineKey(line.fileId, line.pathId);
   const revision = {
     fileId: line.fileId,
@@ -52,10 +51,7 @@ function insertLine(
 
   let chess: Chess;
   try {
-    chess =
-      startFen === DEFAULT_FEN || chessPositionKey(startFen) === chessPositionKey(DEFAULT_FEN)
-        ? new Chess()
-        : new Chess(startFen);
+    chess = startFen === DEFAULT_FEN ? new Chess() : new Chess(startFen);
   } catch {
     skipped.push({
       lineKey,
@@ -67,11 +63,12 @@ function insertLine(
     return;
   }
 
+  const rootFen = chess.fen();
+  const startKey = rootFen;
   let rootId = rootsByStart.get(startKey);
   if (!rootId) {
     rootId = nodeIdFor(startKey, []);
     rootsByStart.set(startKey, rootId);
-    const rootFen = chess.fen();
     nodes.set(rootId, {
       id: rootId,
       san: null,
@@ -80,7 +77,7 @@ function insertLine(
       playedBy: null,
       sideToMove: sideFromFen(rootFen),
       fen: rootFen,
-      positionKey: startKey,
+      positionKey: chessPositionKey(rootFen),
       parentId: null,
       childIds: [],
       lineKeysThrough: [],
@@ -106,9 +103,9 @@ function insertLine(
   let parentId = rootId;
   const prefix: string[] = [];
   let playedCount = 0;
+  let beforeFen = rootFen;
   for (let i = 0; i < line.pathSans.length; i += 1) {
     const san = line.pathSans[i]!;
-    const beforeFen = chess.fen();
     let played;
     try {
       played = chess.move(san);
@@ -155,6 +152,7 @@ function insertLine(
     }
     touch(id, i === line.pathSans.length - 1);
     parentId = id;
+    beforeFen = afterFen;
   }
 
   if (line.pathSans.length > 0 && playedCount === 0) {
@@ -169,7 +167,9 @@ function insertLine(
   }
 }
 
-function linkTranspositions(nodes: Map<OpeningTreeNodeId, OpeningTreeNode>): void {
+function linkTranspositions(
+  nodes: Map<OpeningTreeNodeId, OpeningTreeNode>,
+): void {
   const byPos = new Map<string, OpeningTreeNodeId[]>();
   for (const node of nodes.values()) {
     const list = byPos.get(node.positionKey) ?? [];
@@ -198,7 +198,9 @@ export function buildOpeningTree(input: {
   for (const line of input.lines) {
     insertLine(nodes, rootsByStart, line, skipped);
   }
+  const transposeStart = performance.now();
   linkTranspositions(nodes);
+  const transposeMs = performance.now() - transposeStart;
 
   for (const node of nodes.values()) {
     node.childIds.sort((a, b) => {
@@ -225,6 +227,7 @@ export function buildOpeningTree(input: {
     builtAtIso: new Date(nowMs).toISOString(),
     durationMs: Date.now() - t0,
     nodeCount: nodes.size,
+    transposeMs,
   };
 }
 
