@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import Svg, { Line } from 'react-native-svg';
+import Svg, { Line, Path } from 'react-native-svg';
 import {
   Gesture,
   GestureDetector,
@@ -10,11 +10,13 @@ import {
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
+  withTiming,
 } from 'react-native-reanimated';
 import { useColors } from '@/hooks/useColors';
 import {
   boundedCameraOffset,
   cameraForVisible,
+  cameraForNavigation,
   fitScaleForVisible,
   layoutBounds,
   layoutVisibleTree,
@@ -43,6 +45,7 @@ type Props = {
     zoomOut: string;
     position: string;
     root: string;
+    folded: (count: number) => string;
   };
 };
 
@@ -136,7 +139,7 @@ function TreeCanvas({
   const colors = useColors();
   const [viewport, setViewport] = useState({ w: 0, h: 0 });
   const scale = useSharedValue(1);
-  const automaticFit = useSharedValue(true);
+  const readingScale = useSharedValue(1);
   const x = useSharedValue(0);
   const y = useSharedValue(0);
   const startScale = useSharedValue(1);
@@ -146,27 +149,31 @@ function TreeCanvas({
   const { width, height, minX, minY } = bounds;
   const minimum = Math.min(0.55, fitScaleForVisible(bounds, w, h));
   const active = nodes.find((node) => node.isActive);
-  const camera = (target?: typeof active, zoom?: number) => {
-    if (!w || !h) return;
-    const next = cameraForVisible(bounds, viewport, target, zoom);
-    scale.value = next.scale;
-    x.value = next.x;
-    y.value = next.y;
+  const applyCamera = (next: ReturnType<typeof cameraForVisible>) => {
+    scale.value = withTiming(next.scale, { duration: 140 });
+    x.value = withTiming(next.x, { duration: 140 });
+    y.value = withTiming(next.y, { duration: 140 });
   };
-
-  const focusActive = (zoom = scale.value) => {
-    automaticFit.value = false;
-    camera(active, zoom);
-  };
-  const fit = () => {
-    automaticFit.value = true;
-    camera();
+  const recenter = () =>
+    applyCamera(cameraForVisible(bounds, viewport, active, scale.value));
+  const zoom = (factor: number) => {
+    const next = Math.max(minimum, Math.min(3, scale.value * factor));
+    readingScale.value = next;
+    applyCamera(cameraForVisible(bounds, viewport, active, next));
   };
 
   useEffect(() => {
     if (!w || !h) return;
-    if (automaticFit.value) camera();
-    else camera(active, Math.max(minimum, scale.value));
+    applyCamera(
+      cameraForNavigation(
+        bounds,
+        viewport,
+        active,
+        nodes.filter((node) => node.isContinuation),
+        readingScale.value,
+        { width: NODE_WIDTH, height: NODE_HEIGHT },
+      ),
+    );
     // Reposition only on selection, layout or viewport changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, bounds, w, h]);
@@ -175,7 +182,6 @@ function TreeCanvas({
     .maxPointers(1)
     .minDistance(8)
     .onChange((event) => {
-      automaticFit.value = false;
       x.value = boundedCameraOffset(
         x.value + event.changeX,
         w,
@@ -189,7 +195,6 @@ function TreeCanvas({
     });
   const pinch = Gesture.Pinch()
     .onStart((event) => {
-      automaticFit.value = false;
       startScale.value = scale.value;
       focalX.value = (event.focalX - x.value) / scale.value;
       focalY.value = (event.focalY - y.value) / scale.value;
@@ -211,6 +216,7 @@ function TreeCanvas({
         height * next,
       );
       scale.value = next;
+      readingScale.value = next;
     });
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [
@@ -231,21 +237,25 @@ function TreeCanvas({
           label="−"
           accessibilityLabel={labels.zoomOut}
           testID="tree-zoom-out"
-          onPress={() => focusActive(Math.max(minimum, scale.value / 1.2))}
+          onPress={() => zoom(1 / 1.2)}
         />
         <Tool
           label="+"
           accessibilityLabel={labels.zoomIn}
           testID="tree-zoom-in"
-          onPress={() => focusActive(Math.min(3, scale.value * 1.2))}
+          onPress={() => zoom(1.2)}
         />
         <Tool
           label="◎"
           accessibilityLabel={labels.recenter}
           testID="tree-recenter"
-          onPress={() => focusActive()}
+          onPress={recenter}
         />
-        <Tool label={labels.fit} testID="tree-fit" onPress={fit} />
+        <Tool
+          label={labels.fit}
+          testID="tree-fit"
+          onPress={() => applyCamera(cameraForVisible(bounds, viewport))}
+        />
         {controls}
       </View>
       <GestureDetector gesture={Gesture.Simultaneous(pan, pinch)}>
@@ -288,8 +298,9 @@ function TreeCanvas({
                           ? ACTIVE
                           : node.isContinuation
                             ? colors.primary
-                            : colors.border
+                            : colors.mutedForeground
                       }
+                      opacity={onPath || node.isContinuation ? 1 : 0.62}
                       strokeWidth={onPath ? 4 : 2}
                     />
                   );
@@ -304,7 +315,11 @@ function TreeCanvas({
                 <Pressable
                   key={node.id}
                   accessibilityRole="button"
-                  accessibilityLabel={label}
+                  accessibilityLabel={
+                    node.collapsedChildren
+                      ? `${label}. ${labels.folded(node.collapsedChildren)}`
+                      : label
+                  }
                   accessibilityState={{ selected: node.isActive }}
                   onPress={() => onSelect(node.id)}
                   testID={`tree-graph-node-${node.label}`}
@@ -323,6 +338,23 @@ function TreeCanvas({
                     },
                   ]}
                 >
+                  {node.collapsedChildren > 0 ? (
+                    <View
+                      style={styles.foldedIcon}
+                      pointerEvents="none"
+                      accessible={false}
+                    >
+                      <Svg width={14} height={14} viewBox="0 0 14 14">
+                        <Path
+                          d="M7 2v4m-4 5V8l4-2 4 2v3"
+                          fill="none"
+                          stroke={colors.mutedForeground}
+                          strokeWidth={1.5}
+                          strokeLinecap="round"
+                        />
+                      </Svg>
+                    </View>
+                  ) : null}
                   {node.movePrefix ? (
                     <Text
                       style={[
@@ -337,9 +369,6 @@ function TreeCanvas({
                       {node.movePrefix}
                       {node.hasTranspose ? ' ↔' : ''}
                       {node.isEnding ? ' ▮' : ''}
-                      {node.collapsedChildren
-                        ? ` +${node.collapsedChildren}`
-                        : ''}
                     </Text>
                   ) : null}
                   <Text
@@ -414,6 +443,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     paddingHorizontal: 4,
   },
+  foldedIcon: { position: 'absolute', top: 4, right: 5 },
   san: { fontSize: 15, fontFamily: 'Inter_600SemiBold' },
   moveNumber: { fontSize: 11, fontFamily: 'Inter_400Regular' },
 });

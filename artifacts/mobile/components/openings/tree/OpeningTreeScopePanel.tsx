@@ -30,7 +30,6 @@ import { toggleDashboardTag } from '@/lib/openingStatsDashboard';
 export function OpeningTreeScopePanel({
   view,
   onViewChange,
-  onToggleTheme,
   side,
   onSideChange,
   scope,
@@ -53,7 +52,6 @@ export function OpeningTreeScopePanel({
 }: {
   view: OpeningTreeViewMode;
   onViewChange: (v: OpeningTreeViewMode) => void;
-  onToggleTheme: () => void;
   side: OpeningTrainingSide;
   onSideChange: (s: OpeningTrainingSide) => void;
   scope: OpeningStatsScopeFilter;
@@ -74,7 +72,6 @@ export function OpeningTreeScopePanel({
   onMasteryOpenChange: (v: boolean) => void;
   labels: {
     displayType: string;
-    switchTheme: string;
     graphic: string;
     list: string;
     repertoire: string;
@@ -148,10 +145,11 @@ export function OpeningTreeScopePanel({
 
   return (
     <View style={styles.wrap} testID="opening-tree-scope-panel">
-      <Text style={[styles.zoneTitle, { color: colors.mutedForeground }]}>
-        {labels.displayType}
-      </Text>
-      <View style={styles.row} testID="tree-display-type">
+      <View
+        style={styles.row}
+        accessibilityLabel={labels.displayType}
+        testID="tree-display-type"
+      >
         <OptionChip
           label={labels.graphic}
           active={view === 'graphic'}
@@ -164,17 +162,6 @@ export function OpeningTreeScopePanel({
           onPress={() => onViewChange('vertical')}
           testID="tree-view-vertical"
         />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={labels.switchTheme}
-          style={[styles.theme, { borderColor: colors.border }]}
-          onPress={onToggleTheme}
-          testID="tree-theme"
-        >
-          <Text style={{ color: colors.foreground, fontSize: 13 }}>
-            {labels.switchTheme}
-          </Text>
-        </Pressable>
       </View>
 
       <Pressable
@@ -404,26 +391,13 @@ export function OpeningTreeScopePanel({
 }
 
 const styles = StyleSheet.create({
-  wrap: { gap: 8 },
-  theme: {
-    marginLeft: 'auto',
-    minHeight: 44,
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 8,
-  },
-  zoneTitle: {
-    fontSize: 11,
-    fontFamily: 'Inter_600SemiBold',
-    letterSpacing: 0.5,
-    textTransform: 'uppercase',
-  },
+  wrap: { gap: 4 },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
   sectionHeader: {
     borderWidth: 1,
     borderRadius: 8,
-    padding: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
     minHeight: DesignTokens.minTouchTarget,
     justifyContent: 'center',
   },

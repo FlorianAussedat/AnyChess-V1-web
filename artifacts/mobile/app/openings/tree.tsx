@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import { useRouter, type Href } from 'expo-router';
-import { ColorsOverride, useColors } from '@/hooks/useColors';
+import { useColors } from '@/hooks/useColors';
 import { useAppSafeInsets } from '@/hooks/useAppSafeInsets';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useRepertoireLibrary } from '@/hooks/useRepertoireLibrary';
@@ -77,43 +77,7 @@ type PendingTrain = {
   strategy: 'manual' | 'random' | 'intelligent' | 'weak';
 };
 
-const lightTreeColors = {
-  background: '#F2F6FC',
-  foreground: '#102040',
-  text: '#102040',
-  card: '#FFFFFF',
-  cardForeground: '#102040',
-  primary: '#934506',
-  primaryForeground: '#FFFFFF',
-  tint: '#934506',
-  muted: '#E8EFF8',
-  mutedForeground: '#415772',
-  secondary: '#DDE8F6',
-  secondaryForeground: '#102040',
-  accent: '#1F4080',
-  border: '#879BB5',
-  input: '#FFFFFF',
-};
-
 export default function OpeningsTreeScreen() {
-  const [light, setLight] = useState(false);
-  return (
-    <ColorsOverride.Provider value={light ? lightTreeColors : undefined}>
-      <OpeningsTreeContent
-        light={light}
-        onToggleTheme={() => setLight((value) => !value)}
-      />
-    </ColorsOverride.Provider>
-  );
-}
-
-function OpeningsTreeContent({
-  light,
-  onToggleTheme,
-}: {
-  light: boolean;
-  onToggleTheme: () => void;
-}) {
   const colors = useColors();
   const { t } = useTranslation();
   const { contentTop, contentBottom } = useAppSafeInsets();
@@ -459,7 +423,6 @@ function OpeningsTreeContent({
         <>
           <OpeningTreeScopePanel
             view={view}
-            onToggleTheme={onToggleTheme}
             onViewChange={persistView}
             side={side}
             onSideChange={persistSide}
@@ -481,9 +444,6 @@ function OpeningsTreeContent({
             onMasteryOpenChange={setMasteryOpen}
             labels={{
               displayType: t('openings.treeDisplayType'),
-              switchTheme: light
-                ? t('openings.treeUseDarkTheme')
-                : t('openings.treeUseLightTheme'),
               graphic: t('openings.treeViewGraphic'),
               list: t('openings.treeViewVertical'),
               repertoire: t('openings.treeRepertoireSection'),
@@ -569,6 +529,8 @@ function OpeningsTreeContent({
                       zoomOut: t('openings.treeZoomOut'),
                       position: t('openings.treePosition'),
                       root: t('openings.treeRoot'),
+                      folded: (count) =>
+                        t('openings.treeFoldedContinuations', { count }),
                     }}
                   />
                 )}
@@ -600,6 +562,13 @@ function OpeningsTreeContent({
                     prev: t('openings.treePrevNode'),
                     goRoot: t('openings.treeGoRoot'),
                     currentMove: t('openings.treeCurrentMove'),
+                    root: t('openings.treeRoot'),
+                    details: t('openings.treeNodeDetails'),
+                    expandBoard: t('openings.treeExpandBoard'),
+                    position: t('openings.treePosition'),
+                    close: t('common.close'),
+                    shortPrev: t('openings.treeShortPrev'),
+                    shortRoot: t('openings.treeShortRoot'),
                     pickContinuation: t('openings.treePickContinuation'),
                   }}
                   onTrain={(k) => beginTrain(k)}
@@ -748,14 +717,14 @@ function OpeningsTreeContent({
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, paddingHorizontal: 12, gap: 8 },
+  root: { flex: 1, paddingHorizontal: 12, gap: 4 },
   centered: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
   },
-  body: { flex: 1, gap: 8 },
+  body: { flex: 1, gap: 4 },
   treePane: { flex: 1, minHeight: 0 },
   empty: { fontSize: 16, fontFamily: 'Inter_600SemiBold', textAlign: 'center' },
   folderPick: {

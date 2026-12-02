@@ -226,6 +226,46 @@ export function cameraForVisible(
   };
 }
 
+/** Keep the selection readable, shifting just enough to include its next moves. */
+export function cameraForNavigation(
+  bounds: ReturnType<typeof layoutBounds>,
+  viewport: { w: number; h: number },
+  active: { x: number; y: number } | undefined,
+  continuations: readonly { x: number; y: number }[],
+  scale: number,
+  card: { width: number; height: number },
+) {
+  const camera = cameraForVisible(bounds, viewport, active, scale);
+  if (!active || continuations.length === 0) return camera;
+
+  function keepInView(
+    center: number,
+    origin: number,
+    extent: number,
+    size: number,
+    coordinates: number[],
+  ) {
+    const margin = (size * scale) / 2 + 6;
+    const first = (Math.min(...coordinates) - origin) * scale;
+    const last = (Math.max(...coordinates) - origin) * scale;
+    const lower = margin - first;
+    const upper = extent - margin - last;
+    return lower <= upper ? Math.max(lower, Math.min(upper, center)) : center;
+  }
+
+  return {
+    scale,
+    x: keepInView(camera.x, bounds.minX, viewport.w, card.width, [
+      active.x,
+      ...continuations.map((node) => node.x),
+    ]),
+    y: keepInView(camera.y, bounds.minY, viewport.h, card.height, [
+      active.y,
+      ...continuations.map((node) => node.y),
+    ]),
+  };
+}
+
 export function boundedCameraOffset(
   offset: number,
   viewport: number,

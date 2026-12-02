@@ -18,6 +18,7 @@ import type { OpeningTreeLineRef } from '../types.ts';
 import {
   boundedCameraOffset,
   cameraForVisible,
+  cameraForNavigation,
   collectVisibleTreeRows,
   computeExpandedForActivePath,
   findNodeBySans,
@@ -233,4 +234,46 @@ it('publishes only the current request when rapid side and folder loads complete
   requests.invalidate();
   await obsolete;
   assert.deepEqual(published, ['black/sicilian']);
+});
+
+it('keeps reading zoom through deep navigation and frames direct continuations', () => {
+  const path = legalPath(42, 22);
+  const forest = buildOpeningTree({ lines: [line(0, path)] });
+  const viewport = { w: 340, h: 214 };
+  const card = { width: 104, height: 48 };
+  const manualZoom = 1.2;
+  for (const ply of [0, 4, 10, 20]) {
+    const id = findNodeBySans(forest, path.slice(0, ply))!;
+    const nodes = layoutVisibleTree(
+      forest,
+      computeExpandedForActivePath(forest, id),
+      id,
+    );
+    const bounds = layoutBounds(nodes);
+    const active = nodes.find((node) => node.isActive)!;
+    const continuations = nodes.filter((node) => node.isContinuation);
+    assert.equal(continuations.length, 1);
+    const camera = cameraForNavigation(
+      bounds,
+      viewport,
+      active,
+      continuations,
+      manualZoom,
+      card,
+    );
+    assert.equal(camera.scale, manualZoom);
+    for (const node of [active, ...continuations]) {
+      const x = camera.x + (node.x - bounds.minX) * camera.scale;
+      const y = camera.y + (node.y - bounds.minY) * camera.scale;
+      assert.ok(
+        x - (card.width * manualZoom) / 2 >= 0 &&
+          x + (card.width * manualZoom) / 2 <= viewport.w,
+      );
+      assert.ok(
+        y - (card.height * manualZoom) / 2 >= 0 &&
+          y + (card.height * manualZoom) / 2 <= viewport.h,
+      );
+    }
+    if (ply >= 10) assert.ok(cameraForVisible(bounds, viewport).scale < 0.55);
+  }
 });

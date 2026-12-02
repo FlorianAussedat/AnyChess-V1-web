@@ -279,8 +279,6 @@ export type MessageKey =
   | 'openings.hubTreeHint'
   | 'openings.treeViewVertical'
   | 'openings.treeViewGraphic'
-  | 'openings.treeUseLightTheme'
-  | 'openings.treeUseDarkTheme'
   | 'openings.treeEmptyForFilters'
   | 'openings.treeEmpty'
   | 'openings.treeRoot'
@@ -326,6 +324,11 @@ export type MessageKey =
   | 'openings.treeZoomOut'
   | 'openings.treeGoRoot'
   | 'openings.treePosition'
+  | 'openings.treeNodeDetails'
+  | 'openings.treeExpandBoard'
+  | 'openings.treeShortPrev'
+  | 'openings.treeShortRoot'
+  | 'openings.treeFoldedContinuations'
   | 'openings.treeCurrentMove'
   | 'openings.treePickContinuation'
   | 'records.cat.openingTraining'
@@ -2047,8 +2050,6 @@ const fr: Dict = {
   'openings.hubTreeHint': 'Vue graphique et verticale de tes lignes.',
   'openings.treeViewVertical': 'Liste',
   'openings.treeViewGraphic': 'Graphique',
-  'openings.treeUseLightTheme': 'Thème clair',
-  'openings.treeUseDarkTheme': 'Thème sombre',
   'openings.treeEmptyForFilters': 'Aucune ouverture pour ce camp avec les filtres actifs. Vérifiez le camp ou réinitialisez les filtres.',
   'openings.treeEmpty': 'Aucune ligne dans ce périmètre.',
   'openings.treeRoot': 'Départ',
@@ -2094,6 +2095,11 @@ const fr: Dict = {
   'openings.treeZoomOut': 'Zoom −',
   'openings.treeGoRoot': 'Début de l’ouverture',
   'openings.treePosition': 'Position actuelle',
+  'openings.treeNodeDetails': 'Détails du nœud',
+  'openings.treeExpandBoard': 'Agrandir l’échiquier',
+  'openings.treeShortPrev': 'Précédent',
+  'openings.treeShortRoot': 'Début',
+  'openings.treeFoldedContinuations': '{count} continuation(s) repliée(s)',
   'openings.treeCurrentMove': 'Coup actuel',
   'openings.treePickContinuation': 'Plusieurs continuations — choisis un coup',
   'records.cat.openingTraining': 'Ouvertures (entraînement)',
@@ -3982,8 +3988,6 @@ const en: Dict = {
   'openings.hubTreeHint': 'Graphic and vertical views of your lines.',
   'openings.treeViewVertical': 'List',
   'openings.treeViewGraphic': 'Graphic',
-  'openings.treeUseLightTheme': 'Light theme',
-  'openings.treeUseDarkTheme': 'Dark theme',
   'openings.treeEmptyForFilters': 'No openings match this side and the active filters. Check the side or reset the filters.',
   'openings.treeEmpty': 'No lines in this scope.',
   'openings.treeRoot': 'Start',
@@ -4029,6 +4033,11 @@ const en: Dict = {
   'openings.treeZoomOut': 'Zoom out',
   'openings.treeGoRoot': 'Start of opening',
   'openings.treePosition': 'Current position',
+  'openings.treeNodeDetails': 'Node details',
+  'openings.treeExpandBoard': 'Enlarge board',
+  'openings.treeShortPrev': 'Previous',
+  'openings.treeShortRoot': 'Start',
+  'openings.treeFoldedContinuations': '{count} folded continuation(s)',
   'openings.treeCurrentMove': 'Current move',
   'openings.treePickContinuation': 'Several continuations — pick a move',
   'records.cat.openingTraining': 'Openings (training)',
