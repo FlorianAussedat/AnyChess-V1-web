@@ -375,6 +375,11 @@ describe('UI wiring', () => {
   it('does not add daily review card', () => {
     assert.doesNotMatch(read('app/openings/stats.tsx'), /Révision du jour|Daily review/i);
   });
+
+  it('uses stable filter chrome separated from content loading', () => {
+    assert.match(read('app/openings/stats.tsx'), /OpeningStatsFilterChrome/);
+    assert.match(read('components/openings/stats/OpeningStatsFilterChrome.tsx'), /flexGrow:\s*0/);
+  });
 });
 
 describe('scope helpers', () => {

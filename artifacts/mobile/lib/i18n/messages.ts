@@ -242,6 +242,14 @@ export type MessageKey =
   | 'openings.statsEmptyRepertoire'
   | 'openings.statsEmptyTraining'
   | 'openings.statsEmptyBucketHint'
+  | 'openings.statsNavSection'
+  | 'openings.statsPeriodSection'
+  | 'openings.statsRepertoireSection'
+  | 'openings.statsMasteryCurrent'
+  | 'openings.statsPeriodPerformance'
+  | 'openings.statsAllFolders'
+  | 'openings.statsTagsLabel'
+  | 'openings.statsRefreshing'
   | 'openings.statsChartFirstTry'
   | 'openings.statsChartSessions'
   | 'openings.statsChartMastery'
@@ -2013,6 +2021,14 @@ const fr: Dict = {
   'openings.statsEmptyRepertoire': 'Aucune ouverture dans ce périmètre.',
   'openings.statsEmptyTraining': 'Aucun entraînement sur la période sélectionnée.',
   'openings.statsEmptyBucketHint': 'Les jours sans entraînement laissent un trou dans le graphique (≠ 0 %).',
+  'openings.statsNavSection': 'Navigation',
+  'openings.statsPeriodSection': 'Période analysée',
+  'openings.statsRepertoireSection': 'Filtres du répertoire',
+  'openings.statsMasteryCurrent': 'Maîtrise actuelle',
+  'openings.statsPeriodPerformance': 'Performances sur la période',
+  'openings.statsAllFolders': 'Tous les dossiers',
+  'openings.statsTagsLabel': 'Tags',
+  'openings.statsRefreshing': 'Mise à jour…',
   'openings.statsChartFirstTry': 'Taux de réussite au premier essai',
   'openings.statsChartSessions': 'Sessions terminées',
   'openings.statsChartMastery': 'Maîtrise moyenne (lignes évaluées)',
@@ -3951,6 +3967,14 @@ const en: Dict = {
   'openings.statsEmptyRepertoire': 'No openings in this scope.',
   'openings.statsEmptyTraining': 'No training in the selected period.',
   'openings.statsEmptyBucketHint': 'Days without training leave a gap in the chart (≠ 0%).',
+  'openings.statsNavSection': 'Navigation',
+  'openings.statsPeriodSection': 'Analysed period',
+  'openings.statsRepertoireSection': 'Repertoire filters',
+  'openings.statsMasteryCurrent': 'Current mastery',
+  'openings.statsPeriodPerformance': 'Performance in period',
+  'openings.statsAllFolders': 'All folders',
+  'openings.statsTagsLabel': 'Tags',
+  'openings.statsRefreshing': 'Updating…',
   'openings.statsChartFirstTry': 'First-try success rate',
   'openings.statsChartSessions': 'Completed sessions',
   'openings.statsChartMastery': 'Average mastery (evaluated lines)',
