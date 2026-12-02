@@ -118,16 +118,22 @@ export function openingStatsBatchKey(month: string): string {
 }
 
 export function isOpeningStatsBatchKey(key: string): boolean {
-  return (
-    key.startsWith(OPENING_STATS_BATCH_PREFIX) &&
-    key.endsWith('.v1') &&
-    /^\d{4}-\d{2}$/.test(key.slice(OPENING_STATS_BATCH_PREFIX.length, -3))
-  );
+  if (!key.startsWith(OPENING_STATS_BATCH_PREFIX) || !key.endsWith('.v1')) {
+    return false;
+  }
+  const mid = key.slice(OPENING_STATS_BATCH_PREFIX.length, -3);
+  // Monthly lot: YYYY-MM — or additive sub-lot: YYYY-MM.pN (PR09 soft sharding).
+  return /^\d{4}-\d{2}$/.test(mid) || /^\d{4}-\d{2}\.p\d+$/.test(mid);
 }
 
 export type OpeningStatsMetaDocument = {
   schemaVersion: typeof OPENING_STATS_SCHEMA_VERSION;
   batchMonths: string[];
+  /**
+   * Optional PR09 index: month → number of sub-lots (`p0` … `pN-1`).
+   * Absent for unsharded months. Older clients ignore this field.
+   */
+  batchParts?: Record<string, number>;
   tombstones: OpeningStatsTombstone[];
   updatedAt: string;
 };

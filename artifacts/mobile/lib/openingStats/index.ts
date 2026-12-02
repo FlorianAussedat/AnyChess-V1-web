@@ -41,8 +41,17 @@ export {
   listOpeningStatsBatchKeysFromStorage,
   applyTombstonesToEvents,
   applyTombstonesToSessions,
+  sessionMatchesTombstone,
+  projectSessionAfterTombstones,
   OPENING_STATS_META_KEY,
   OPENING_STATS_BATCH_PREFIX,
   openingStatsBatchKey,
   isOpeningStatsBatchKey,
 } from './OpeningStatsStore.ts';
+export {
+  OPENING_STATS_SOFT_MAX_EVENTS,
+  OPENING_STATS_SOFT_MAX_BYTES,
+  openingStatsBatchPartKey,
+  isOpeningStatsBatchPartKey,
+  shouldShardOpeningStatsBatch,
+} from './softLimits.ts';

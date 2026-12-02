@@ -229,7 +229,7 @@ it('reads a PR127 randomly named generation without rewriting or weakening its i
   await assert.rejects(() => storage.getItem(root), /local_storage/);
 });
 
-it('fits active copies, one verified backup and one workspace for all 18 large categories below 6 MiB', async () => {
+it('fits active copies, one verified backup and one workspace for all syncable large categories below 6 MiB', async () => {
   const p = await phone();
   for (const [k, i] of SYNCABLE_STORAGE_KEYS.map((k, i) => [k, i] as const))
     await p.storage.setItem(k, JSON.stringify({ category: i, data: 'x'.repeat(90000) }));
@@ -241,7 +241,7 @@ it('fits active copies, one verified backup and one workspace for all 18 large c
   assert.ok(p.raw.size() < 6 * 1024 * 1024);
   assert.equal((await p.engine.signOut()).ok, true);
   const copy = JSON.parse((await p.storage.getItem(first))!);
-  assert.equal(Object.keys(copy.docs).length, 18);
+  assert.equal(Object.keys(copy.docs).length, SYNCABLE_STORAGE_KEYS.length);
 });
 
 it('coalesces simultaneous identical backups without duplicate roots or index entries', async () => {

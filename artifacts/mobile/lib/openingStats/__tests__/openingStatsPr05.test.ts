@@ -782,9 +782,13 @@ describe('volume smoke', () => {
       const loaded = await store.loadAll({ applyTombstones: false });
       assert.equal(loaded.events.filter((e) => e.id.startsWith(`vol-${n}-`)).length, n);
       assert.ok(elapsed < 30_000, `append ${n} took ${elapsed}ms`);
-      const raw = await storage.getItem(openingStatsBatchKey(monthKeyFromIso(session.endedAtIso)));
-      assert.ok(raw);
-      assert.ok(raw!.length > n); // payload grew with volume
+      const keys = await store.listBatchStorageKeys();
+      assert.ok(keys.length >= 1);
+      let totalBytes = 0;
+      for (const key of keys) {
+        totalBytes += ((await storage.getItem(key)) ?? '').length;
+      }
+      assert.ok(totalBytes > n); // payload grew with volume (monthly and/or soft parts)
     }
   });
 

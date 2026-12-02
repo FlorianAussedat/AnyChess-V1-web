@@ -786,7 +786,10 @@ describe('performance and storage volumes', () => {
         events,
       );
       const writeMs = Date.now() - t0;
-      const bytes = ((await storage2.getItem(openingStatsBatchKey('2024-02'))) ?? '').length;
+      let bytes = 0;
+      for (const key of await store2.listBatchStorageKeys()) {
+        bytes += ((await storage2.getItem(key)) ?? '').length;
+      }
       const t1 = Date.now();
       const loaded = await store2.loadAll();
       const loadMs = Date.now() - t1;
@@ -847,11 +850,12 @@ describe('performance and storage volumes', () => {
     const meta = await store3.loadMeta();
     let totalBytes = ((await storage3.getItem(OPENING_STATS_META_KEY)) ?? '').length;
     let maxSeg = 0;
-    for (const m of meta.batchMonths) {
-      const b = ((await storage3.getItem(openingStatsBatchKey(m))) ?? '').length;
+    for (const key of await store3.listBatchStorageKeys()) {
+      const b = ((await storage3.getItem(key)) ?? '').length;
       totalBytes += b;
       maxSeg = Math.max(maxSeg, b);
     }
+    assert.ok(meta.batchMonths.length >= 3);
     const tLoad = Date.now();
     const all = await store3.loadAll();
     const multiLoadMs = Date.now() - tLoad;

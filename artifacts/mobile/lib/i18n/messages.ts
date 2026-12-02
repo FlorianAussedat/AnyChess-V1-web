@@ -359,6 +359,8 @@ export type MessageKey =
   | 'openings.importMultivariantHint'
   | 'openings.importTooLarge'
   | 'openings.importGameFolder'
+  | 'openings.importRestoreMetaTitle'
+  | 'openings.importRestoreMetaBody'
   | 'openings.addComment'
   | 'openings.editComment'
   | 'openings.deleteComment'
@@ -2115,6 +2117,9 @@ const fr: Dict = {
   'openings.importTooLarge':
     'Ce fichier dépasse la limite de sécurité d’importation. Réduisez-le ou importez-le en plusieurs fois.',
   'openings.importGameFolder': 'Partie {{index}}',
+  'openings.importRestoreMetaTitle': 'Restaurer favoris et tags AnyChess ?',
+  'openings.importRestoreMetaBody':
+    'Le PGN contient des métadonnées AnyChess (favoris / tags). Les appliquer aux lignes importées ? Le dossier de destination choisi reste inchangé.',
   'openings.addComment': 'Ajouter un commentaire',
   'openings.editComment': 'Modifier le commentaire',
   'openings.deleteComment': 'Supprimer le commentaire',
@@ -4026,6 +4031,9 @@ const en: Dict = {
   'openings.importTooLarge':
     'This file exceeds the import safety limit. Shrink it or import it in several batches.',
   'openings.importGameFolder': 'Game {{index}}',
+  'openings.importRestoreMetaTitle': 'Restore AnyChess favorites and tags?',
+  'openings.importRestoreMetaBody':
+    'This PGN includes AnyChess metadata (favorites / tags). Apply them to the imported lines? Your chosen destination folder stays unchanged.',
   'openings.addComment': 'Add a comment',
   'openings.editComment': 'Edit the comment',
   'openings.deleteComment': 'Delete the comment',

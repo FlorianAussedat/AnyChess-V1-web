@@ -4,6 +4,7 @@
  * Layout:
  * - `anychess.openingStats.meta.v1` — index + voluntary-reset tombstones
  * - `anychess.openingStats.batch.YYYY-MM.v1` — events + sessions for that month
+ * - `anychess.openingStats.batch.YYYY-MM.pN.v1` — optional soft sub-lots (PR09)
  *
  * Sync merges by unique event/session ids (not LWW of the whole history).
  * Tombstones hide reset scopes across devices without deleting raw batches.
@@ -24,11 +25,18 @@ import {
   type OpeningStatsTombstone,
   type OpeningTrainingSession,
 } from './types.ts';
+import {
+  OPENING_STATS_SOFT_MAX_BYTES,
+  openingStatsBatchPartKey,
+  planOpeningStatsEventParts,
+  shouldShardOpeningStatsBatch,
+} from './softLimits.ts';
 
 function emptyMeta(): OpeningStatsMetaDocument {
   return {
     schemaVersion: OPENING_STATS_SCHEMA_VERSION,
     batchMonths: [],
+    batchParts: {},
     tombstones: [],
     updatedAt: new Date().toISOString(),
   };
@@ -78,9 +86,18 @@ function validateMeta(raw: unknown): OpeningStatsMetaDocument | null {
       });
     }
   }
+  const batchParts: Record<string, number> = {};
+  if (row.batchParts && typeof row.batchParts === 'object' && !Array.isArray(row.batchParts)) {
+    for (const [month, count] of Object.entries(row.batchParts as Record<string, unknown>)) {
+      if (!/^\d{4}-\d{2}$/.test(month)) continue;
+      if (typeof count !== 'number' || !Number.isFinite(count) || count < 1) continue;
+      batchParts[month] = Math.floor(count);
+    }
+  }
   return {
     schemaVersion: OPENING_STATS_SCHEMA_VERSION,
     batchMonths: [...new Set(batchMonths)].sort(),
+    ...(Object.keys(batchParts).length ? { batchParts } : {}),
     tombstones,
     updatedAt:
       typeof row.updatedAt === 'string' ? row.updatedAt : new Date().toISOString(),
@@ -147,6 +164,34 @@ export function eventMatchesTombstone(
   return false;
 }
 
+function lineIndexMatchesTombstone(
+  session: OpeningTrainingSession,
+  index: number,
+  tomb: OpeningStatsTombstone,
+  folderLineKeys?: FolderLineKeyIndex,
+): boolean {
+  const sessionIso = session.endedAtIso || session.startedAtIso;
+  if (!atOrBeforeTombstone(sessionIso, tomb)) return false;
+  if (tomb.scope === 'all') return true;
+  const pathId = session.lineIds[index]!;
+  const fileId = session.fileIds[index] ?? session.fileIds[0];
+  if (!fileId || !pathId) return false;
+  if (tomb.scope === 'file') return Boolean(tomb.fileId && fileId === tomb.fileId);
+  if (tomb.scope === 'line') {
+    return Boolean(tomb.fileId && tomb.pathId && fileId === tomb.fileId && pathId === tomb.pathId);
+  }
+  if (tomb.scope === 'folder') {
+    return lineKeyInFolder(fileId, pathId, tomb.folderId, folderLineKeys);
+  }
+  return false;
+}
+
+/**
+ * True when the session should be hidden entirely after tombstones.
+ * Multi-line sessions are kept when at least one line survives a line/folder reset
+ * (PR09) — survivors keep their per-line events; reset lines are stripped via
+ * {@link projectSessionAfterTombstones}.
+ */
 export function sessionMatchesTombstone(
   session: OpeningTrainingSession,
   tomb: OpeningStatsTombstone,
@@ -159,21 +204,66 @@ export function sessionMatchesTombstone(
     return Boolean(tomb.fileId && session.fileIds.includes(tomb.fileId));
   }
   if (tomb.scope === 'line') {
-    return Boolean(
-      tomb.fileId &&
-        tomb.pathId &&
-        session.fileIds.includes(tomb.fileId) &&
-        session.lineIds.includes(tomb.pathId),
-    );
+    if (
+      !tomb.fileId ||
+      !tomb.pathId ||
+      !session.fileIds.includes(tomb.fileId) ||
+      !session.lineIds.includes(tomb.pathId)
+    ) {
+      return false;
+    }
+    // Dedicated single-line session → hide. Mixed sessions stay (projected).
+    return session.lineIds.length <= 1;
   }
   if (tomb.scope === 'folder' && tomb.folderId && folderLineKeys) {
-    // Hide the whole session if any of its lines belong to the reset folder.
-    // Per-line events for other lines stay visible via event tombstone rules.
-    return session.lineIds.some((pathId, i) =>
+    // Hide only when every line in the session belongs to the reset folder.
+    if (session.lineIds.length === 0) return false;
+    return session.lineIds.every((pathId, i) =>
       lineKeyInFolder(session.fileIds[i] ?? session.fileIds[0], pathId, tomb.folderId, folderLineKeys),
     );
   }
   return false;
+}
+
+/** Strip tombstoned lines from a multi-line session; null if nothing remains. */
+export function projectSessionAfterTombstones(
+  session: OpeningTrainingSession,
+  tombstones: readonly OpeningStatsTombstone[],
+  folderLineKeys?: FolderLineKeyIndex,
+): OpeningTrainingSession | null {
+  if (!tombstones.length) return session;
+  if (tombstones.some((t) => sessionMatchesTombstone(session, t, folderLineKeys))) {
+    return null;
+  }
+  const keepIdx: number[] = [];
+  for (let i = 0; i < session.lineIds.length; i += 1) {
+    const hit = tombstones.some((t) =>
+      lineIndexMatchesTombstone(session, i, t, folderLineKeys),
+    );
+    if (!hit) keepIdx.push(i);
+  }
+  if (keepIdx.length === session.lineIds.length) return session;
+  if (keepIdx.length === 0) return null;
+  // Duration / aggregate session counters are session-global and cannot be
+  // split safely — mark as partial by zeroing ambiguous totals when mixed.
+  return {
+    ...session,
+    lineIds: keepIdx.map((i) => session.lineIds[i]!),
+    fileIds: keepIdx.map((i) => session.fileIds[i] ?? session.fileIds[0]!),
+    // Keep eventIds; filtered events drive ply metrics. Session-level rates
+    // become unavailable for mixed survivors (nullish via zeros + note).
+    expectedUserMoves: 0,
+    presentedUserMoves: 0,
+    resolvedUserMoves: 0,
+    firstTryCorrect: 0,
+    autonomousCorrect: 0,
+    assistedCorrect: 0,
+    wrongLegal: 0,
+    technicalErrors: 0,
+    hintsUsed: 0,
+    revealedCount: 0,
+    activeDurationMs: 0,
+  };
 }
 
 export function applyTombstonesToEvents(
@@ -193,9 +283,12 @@ export function applyTombstonesToSessions(
   folderLineKeys?: FolderLineKeyIndex,
 ): OpeningTrainingSession[] {
   if (!tombstones.length) return [...sessions];
-  return sessions.filter(
-    (s) => !tombstones.some((t) => sessionMatchesTombstone(s, t, folderLineKeys)),
-  );
+  const out: OpeningTrainingSession[] = [];
+  for (const s of sessions) {
+    const projected = projectSessionAfterTombstones(s, tombstones, folderLineKeys);
+    if (projected) out.push(projected);
+  }
+  return out;
 }
 
 export function mergeOpeningStatsBatches(
@@ -247,12 +340,58 @@ export function mergeOpeningStatsMeta(
   for (const t of [...(local.tombstones ?? []), ...(remote.tombstones ?? [])]) {
     if (t?.id) tombMap.set(t.id, t);
   }
+  const batchParts: Record<string, number> = {};
+  for (const source of [local.batchParts ?? {}, remote.batchParts ?? {}]) {
+    for (const [month, count] of Object.entries(source)) {
+      if (!/^\d{4}-\d{2}$/.test(month)) continue;
+      if (typeof count !== 'number' || !Number.isFinite(count) || count < 1) continue;
+      batchParts[month] = Math.max(batchParts[month] ?? 0, Math.floor(count));
+    }
+  }
   return {
     schemaVersion: OPENING_STATS_SCHEMA_VERSION,
     batchMonths: [...months].sort(),
+    ...(Object.keys(batchParts).length ? { batchParts } : {}),
     tombstones: [...tombMap.values()].sort((a, b) => a.atIso.localeCompare(b.atIso)),
     updatedAt: new Date().toISOString(),
   };
+}
+
+function stripStatsUpdatedAt(raw: string): string {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return JSON.stringify({ ...parsed, updatedAt: null });
+  } catch {
+    return raw;
+  }
+}
+
+/** Prefer an existing updatedAt when merge is content-identical (sync idempotency). */
+function stabilizeStatsMerge(
+  mergedRaw: string,
+  localRaw: string,
+  remoteRaw: string,
+): string {
+  const mergedStrip = stripStatsUpdatedAt(mergedRaw);
+  if (mergedStrip === stripStatsUpdatedAt(localRaw)) {
+    try {
+      const local = JSON.parse(localRaw) as { updatedAt?: string };
+      const merged = JSON.parse(mergedRaw) as Record<string, unknown>;
+      return JSON.stringify({ ...merged, updatedAt: local.updatedAt ?? merged.updatedAt });
+    } catch {
+      return mergedRaw;
+    }
+  }
+  if (mergedStrip === stripStatsUpdatedAt(remoteRaw)) {
+    try {
+      const remote = JSON.parse(remoteRaw) as { updatedAt?: string };
+      const merged = JSON.parse(mergedRaw) as Record<string, unknown>;
+      return JSON.stringify({ ...merged, updatedAt: remote.updatedAt ?? merged.updatedAt });
+    } catch {
+      return mergedRaw;
+    }
+  }
+  return mergedRaw;
 }
 
 export function mergeOpeningStatsMetaPayload(
@@ -271,7 +410,11 @@ export function mergeOpeningStatsMetaPayload(
   }
   const local = validateMeta(localParsed) ?? emptyMeta();
   const remote = validateMeta(remoteParsed) ?? emptyMeta();
-  return JSON.stringify(mergeOpeningStatsMeta(local, remote));
+  return stabilizeStatsMerge(
+    JSON.stringify(mergeOpeningStatsMeta(local, remote)),
+    localRaw,
+    remoteRaw,
+  );
 }
 
 export function mergeOpeningStatsBatchPayload(
@@ -291,7 +434,11 @@ export function mergeOpeningStatsBatchPayload(
   }
   const local = validateBatch(localParsed, monthHint) ?? emptyBatch(monthHint);
   const remote = validateBatch(remoteParsed, monthHint) ?? emptyBatch(monthHint);
-  return JSON.stringify(mergeOpeningStatsBatches(local, remote));
+  return stabilizeStatsMerge(
+    JSON.stringify(mergeOpeningStatsBatches(local, remote)),
+    localRaw,
+    remoteRaw,
+  );
 }
 
 export class OpeningStatsStore {
@@ -332,30 +479,268 @@ export class OpeningStatsStore {
     await this.storage.setItem(OPENING_STATS_META_KEY, JSON.stringify(next));
   }
 
+  private async readRawBatch(
+    key: string,
+    month: string,
+  ): Promise<OpeningStatsBatchDocument | null> {
+    try {
+      const raw = await this.storage.getItem(key);
+      if (!raw) return null;
+      return validateBatch(JSON.parse(raw), month);
+    } catch {
+      return null;
+    }
+  }
+
+  private async discoverPartCount(month: string, _hinted?: number): Promise<number> {
+    // Always probe contiguous parts from p0. Do not trust meta alone — an
+    // interrupted migration may under-report batchParts while parts exist.
+    let part = 0;
+    while (part < 256) {
+      const raw = await this.storage.getItem(openingStatsBatchPartKey(month, part));
+      if (!raw) break;
+      part += 1;
+    }
+    return part;
+  }
+
   async loadBatch(month: string): Promise<OpeningStatsBatchDocument> {
     const cached = this.batchCache.get(month);
     if (cached) return cached;
-    try {
-      const raw = await this.storage.getItem(openingStatsBatchKey(month));
-      if (!raw) {
-        const empty = emptyBatch(month);
-        this.batchCache.set(month, empty);
-        return empty;
-      }
-      const parsed = validateBatch(JSON.parse(raw), month) ?? emptyBatch(month);
-      this.batchCache.set(month, parsed);
-      return parsed;
-    } catch {
-      const empty = emptyBatch(month);
-      this.batchCache.set(month, empty);
-      return empty;
+    const meta = await this.loadMeta();
+    const monthly =
+      (await this.readRawBatch(openingStatsBatchKey(month), month)) ?? emptyBatch(month);
+    const partCount = await this.discoverPartCount(month, meta.batchParts?.[month]);
+    let merged = monthly;
+    for (let i = 0; i < partCount; i += 1) {
+      const part = await this.readRawBatch(openingStatsBatchPartKey(month, i), month);
+      if (part) merged = mergeOpeningStatsBatches(merged, part);
     }
+    this.batchCache.set(month, merged);
+    return merged;
   }
 
   private async saveBatch(batch: OpeningStatsBatchDocument): Promise<void> {
     const next = { ...batch, updatedAt: new Date().toISOString() };
     this.batchCache.set(batch.month, next);
-    await this.storage.setItem(openingStatsBatchKey(batch.month), JSON.stringify(next));
+    const payload = JSON.stringify(next);
+    const approxBytes = payload.length;
+    const meta = await this.loadMeta();
+    const knownParts = meta.batchParts?.[batch.month] ?? 0;
+
+    if (
+      !shouldShardOpeningStatsBatch({
+        eventCount: next.events.length,
+        approxBytes,
+      })
+    ) {
+      await this.storage.setItem(openingStatsBatchKey(batch.month), payload);
+      // Clear stale parts if a prior oversized month shrank (rare).
+      if (knownParts > 0) {
+        for (let i = 0; i < knownParts; i += 1) {
+          await this.storage.removeItem(openingStatsBatchPartKey(batch.month, i));
+        }
+        const batchParts = { ...(meta.batchParts ?? {}) };
+        delete batchParts[batch.month];
+        await this.saveMeta({ ...meta, batchParts });
+      }
+      return;
+    }
+
+    const parts = planOpeningStatsEventParts(next.events, (slice) =>
+      JSON.stringify({
+        schemaVersion: OPENING_STATS_SCHEMA_VERSION,
+        month: batch.month,
+        events: slice,
+        sessions: [] as OpeningTrainingSession[],
+        updatedAt: next.updatedAt,
+      }).length,
+    );
+
+    // Further split any part that still exceeds the hard soft-max byte budget.
+    const finalParts: OpeningMoveAttemptEvent[][] = [];
+    for (const chunk of parts) {
+      let queue = [chunk];
+      while (queue.length) {
+        const slice = queue.shift()!;
+        const probe: OpeningStatsBatchDocument = {
+          schemaVersion: OPENING_STATS_SCHEMA_VERSION,
+          month: batch.month,
+          events: slice,
+          sessions: finalParts.length === 0 ? next.sessions : [],
+          updatedAt: next.updatedAt,
+        };
+        const raw = JSON.stringify(probe);
+        if (raw.length >= OPENING_STATS_SOFT_MAX_BYTES && slice.length > 1) {
+          const half = Math.ceil(slice.length / 2);
+          queue.unshift(slice.slice(half), slice.slice(0, half));
+          continue;
+        }
+        finalParts.push(slice);
+      }
+    }
+
+    // Write parts first (interrupt-safe: load merges by id).
+    for (let i = 0; i < finalParts.length; i += 1) {
+      const partDoc: OpeningStatsBatchDocument = {
+        schemaVersion: OPENING_STATS_SCHEMA_VERSION,
+        month: batch.month,
+        events: finalParts[i]!,
+        sessions: i === 0 ? next.sessions : [],
+        updatedAt: next.updatedAt,
+      };
+      await this.storage.setItem(
+        openingStatsBatchPartKey(batch.month, i),
+        JSON.stringify(partDoc),
+      );
+    }
+
+    // Remove leftover higher parts from a previous larger shard.
+    const previousParts = Math.max(knownParts, finalParts.length);
+    for (let i = finalParts.length; i < previousParts; i += 1) {
+      await this.storage.removeItem(openingStatsBatchPartKey(batch.month, i));
+    }
+
+    // Replace monthly document with an empty shell so old readers without part
+    // discovery still see a valid month key (events live in parts — no truncation).
+    await this.storage.setItem(
+      openingStatsBatchKey(batch.month),
+      JSON.stringify({
+        schemaVersion: OPENING_STATS_SCHEMA_VERSION,
+        month: batch.month,
+        events: [],
+        sessions: [],
+        updatedAt: next.updatedAt,
+        sharded: true,
+        partCount: finalParts.length,
+      }),
+    );
+
+    await this.saveMeta({
+      ...meta,
+      batchParts: {
+        ...(meta.batchParts ?? {}),
+        [batch.month]: finalParts.length,
+      },
+    });
+  }
+
+  private async ensureMonthIndexed(month: string): Promise<void> {
+    const meta = await this.loadMeta();
+    if (meta.batchMonths.includes(month)) {
+      await this.saveMeta(meta);
+      return;
+    }
+    await this.saveMeta({
+      ...meta,
+      batchMonths: [...meta.batchMonths, month].sort(),
+    });
+  }
+
+  private async writePartDocument(
+    month: string,
+    partIndex: number,
+    doc: OpeningStatsBatchDocument,
+  ): Promise<void> {
+    await this.storage.setItem(
+      openingStatsBatchPartKey(month, partIndex),
+      JSON.stringify(doc),
+    );
+  }
+
+  /**
+   * Incremental append into an already-sharded month (avoid O(n²) full rewrite).
+   */
+  private async appendToShardedMonth(
+    month: string,
+    partCount: number,
+    session: OpeningTrainingSession,
+    events: readonly OpeningMoveAttemptEvent[],
+  ): Promise<void> {
+    const stamp = new Date().toISOString();
+    const lastIdx = Math.max(0, partCount - 1);
+    const last =
+      (await this.readRawBatch(openingStatsBatchPartKey(month, lastIdx), month)) ??
+      emptyBatch(month);
+    let mergedLast = mergeOpeningStatsBatches(last, {
+      schemaVersion: OPENING_STATS_SCHEMA_VERSION,
+      month,
+      events: [...events],
+      sessions: lastIdx === 0 ? [session] : [],
+      updatedAt: stamp,
+    });
+
+    let nextPartCount = partCount;
+    const lastPayload = JSON.stringify(mergedLast);
+    if (
+      shouldShardOpeningStatsBatch({
+        eventCount: mergedLast.events.length,
+        approxBytes: lastPayload.length,
+      })
+    ) {
+      const planned = planOpeningStatsEventParts(mergedLast.events, (slice) =>
+        JSON.stringify({
+          schemaVersion: OPENING_STATS_SCHEMA_VERSION,
+          month,
+          events: slice,
+          sessions: [] as OpeningTrainingSession[],
+          updatedAt: stamp,
+        }).length,
+      );
+      // Keep first planned chunk on lastIdx; write overflow as new parts.
+      for (let i = 0; i < planned.length; i += 1) {
+        const idx = lastIdx + i;
+        const doc: OpeningStatsBatchDocument = {
+          schemaVersion: OPENING_STATS_SCHEMA_VERSION,
+          month,
+          events: planned[i]!,
+          sessions: idx === 0 ? mergedLast.sessions : [],
+          updatedAt: stamp,
+        };
+        await this.writePartDocument(month, idx, doc);
+        nextPartCount = Math.max(nextPartCount, idx + 1);
+      }
+    } else {
+      await this.writePartDocument(month, lastIdx, mergedLast);
+    }
+
+    if (lastIdx !== 0) {
+      const part0 =
+        (await this.readRawBatch(openingStatsBatchPartKey(month, 0), month)) ??
+        emptyBatch(month);
+      const withSession = mergeOpeningStatsBatches(part0, {
+        schemaVersion: OPENING_STATS_SCHEMA_VERSION,
+        month,
+        events: [],
+        sessions: [session],
+        updatedAt: stamp,
+      });
+      await this.writePartDocument(month, 0, withSession);
+    }
+
+    const meta = await this.loadMeta();
+    await this.saveMeta({
+      ...meta,
+      batchParts: {
+        ...(meta.batchParts ?? {}),
+        [month]: nextPartCount,
+      },
+    });
+
+    // Keep in-memory cache coherent when present.
+    const cached = this.batchCache.get(month);
+    if (cached) {
+      this.batchCache.set(
+        month,
+        mergeOpeningStatsBatches(cached, {
+          schemaVersion: OPENING_STATS_SCHEMA_VERSION,
+          month,
+          events: [...events],
+          sessions: [session],
+          updatedAt: stamp,
+        }),
+      );
+    }
   }
 
   /**
@@ -369,6 +754,13 @@ export class OpeningStatsStore {
     const run = async () => {
       const month = monthKeyFromIso(session.endedAtIso || session.startedAtIso);
       const meta = await this.loadMeta();
+      const partCount = meta.batchParts?.[month] ?? 0;
+      if (partCount > 0) {
+        await this.appendToShardedMonth(month, partCount, session, events);
+        await this.ensureMonthIndexed(month);
+        return;
+      }
+
       const batch = await this.loadBatch(month);
       const next = mergeOpeningStatsBatches(batch, {
         schemaVersion: OPENING_STATS_SCHEMA_VERSION,
@@ -378,18 +770,25 @@ export class OpeningStatsStore {
         updatedAt: new Date().toISOString(),
       });
       await this.saveBatch(next);
-      if (!meta.batchMonths.includes(month)) {
-        await this.saveMeta({
-          ...meta,
-          batchMonths: [...meta.batchMonths, month].sort(),
-        });
-      } else {
-        await this.saveMeta(meta);
-      }
+      await this.ensureMonthIndexed(month);
     };
-    const next = this.writeChain.then(run, run);
-    this.writeChain = next;
-    await next;
+    const chained = this.writeChain.then(run, run);
+    this.writeChain = chained;
+    await chained;
+  }
+
+  /**
+   * Write a full month snapshot (may soft-shard). Used by tests/migrations.
+   * Idempotent merge semantics are the caller's responsibility.
+   */
+  async writeMonthSnapshot(batch: OpeningStatsBatchDocument): Promise<void> {
+    const run = async () => {
+      await this.saveBatch(batch);
+      await this.ensureMonthIndexed(batch.month);
+    };
+    const chained = this.writeChain.then(run, run);
+    this.writeChain = chained;
+    await chained;
   }
 
   async loadAll(options?: {
@@ -457,7 +856,15 @@ export class OpeningStatsStore {
 
   async listBatchStorageKeys(): Promise<string[]> {
     const meta = await this.loadMeta();
-    return meta.batchMonths.map((m) => openingStatsBatchKey(m));
+    const keys: string[] = [];
+    for (const month of meta.batchMonths) {
+      keys.push(openingStatsBatchKey(month));
+      const parts = meta.batchParts?.[month] ?? 0;
+      for (let i = 0; i < parts; i += 1) {
+        keys.push(openingStatsBatchPartKey(month, i));
+      }
+    }
+    return keys;
   }
 }
 

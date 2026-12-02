@@ -24,6 +24,7 @@ import type {
 import { reconstructAdaptiveMastery } from '../openingRevision/reconstruct.ts';
 import { fixedOpeningRevisionClock } from '../openingRevision/clock.ts';
 import { countMasteryStatuses } from '../openingRevision/aggregates.ts';
+import type { OpeningAdaptiveMasteryState } from '../openingRevision/types.ts';
 import type { OpeningStatsPeriodPreset } from './filters.ts';
 
 export type ProgressionBucketKind = 'day' | 'week' | 'month';
@@ -216,9 +217,20 @@ export function buildOpeningProgression(input: {
         clock,
         modes: [...input.modes],
       });
-      const states = [...map.values()].filter((s) =>
-        input.lineKeySet.has(openingStatsLineKey(s.fileId, s.pathId)),
-      );
+      // One state per (lineKey, mode): prefer the highest contentRevision known
+      // by this bucket. Never count multiple revisions as many lines, and never
+      // mix training modes into a single mastery point.
+      const byLineMode = new Map<string, OpeningAdaptiveMasteryState>();
+      for (const state of map.values()) {
+        const lk = openingStatsLineKey(state.fileId, state.pathId);
+        if (!input.lineKeySet.has(lk)) continue;
+        const key = `${lk}|${state.exerciseMode}`;
+        const prev = byLineMode.get(key);
+        if (!prev || state.contentRevision >= prev.contentRevision) {
+          byLineMode.set(key, state);
+        }
+      }
+      const states = [...byLineMode.values()];
       const counts = countMasteryStatuses(states);
       masteryWithScore = counts.withScore;
       if (counts.withScore > 0) {

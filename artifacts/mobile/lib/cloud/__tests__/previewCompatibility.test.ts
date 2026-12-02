@@ -86,7 +86,7 @@ it('keeps package-local documents separate while profile, language and records c
   assert.equal(JSON.parse((await dev.storage.getItem(StorageKeys.userPreferences.key))!).language,'en');
   assert.equal(JSON.parse((await preview.storage.getItem(StorageKeys.moveNamingSession60.key))!).best,12);
   assert.equal(await dev.storage.getItem('local-only-session'),'private-dev-session');assert.equal(await preview.storage.getItem('local-only-session'),'private-preview-session');
-  assert.equal(SYNCABLE_STORAGE_KEYS.length,18);assert.ok(![...rows.values()].some(row=>row.doc_key==='local-only-session'));
+  assert.equal(SYNCABLE_STORAGE_KEYS.length, 20);assert.ok(![...rows.values()].some(row=>row.doc_key==='local-only-session'));
 });
 it('retains a Preview offline edit across restart then makes it available to Dev',async()=>{
   const dev=await phone('dev'),preview=await phone('preview');

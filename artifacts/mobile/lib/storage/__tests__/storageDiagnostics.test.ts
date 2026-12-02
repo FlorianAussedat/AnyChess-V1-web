@@ -36,7 +36,7 @@ it('measures categories, backups, blocks and candidates without writes or exposi
   const report = await storage.diagnoseStorage();
   assert.equal(raw.writes, writes);
   assert.deepEqual(await raw.getAllKeys(), keys);
-  assert.equal(report.categories.length, 18);
+  assert.equal(report.categories.length, SYNCABLE_STORAGE_KEYS.length);
   assert.equal(report.snapshots.backups, 1);
   assert.equal(report.snapshots.workspaces, 1);
   assert.ok(report.blocks.referencedCount > 0);

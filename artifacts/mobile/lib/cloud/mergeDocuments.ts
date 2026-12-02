@@ -418,8 +418,9 @@ export function mergeDocumentPayload(
   } else if (docKey === StorageKeys.openingStatsMeta.key) {
     return mergeOpeningStatsMetaPayload(localRaw, remoteRaw);
   } else if (isOpeningStatsBatchKey(docKey)) {
-    const month = docKey.slice('anychess.openingStats.batch.'.length, -3);
-    return mergeOpeningStatsBatchPayload(localRaw, remoteRaw, month || '1970-01');
+    const mid = docKey.slice('anychess.openingStats.batch.'.length, -3);
+    const month = mid.match(/^(\d{4}-\d{2})/)?.[1] ?? '1970-01';
+    return mergeOpeningStatsBatchPayload(localRaw, remoteRaw, month);
   } else if (
     docKey === StorageKeys.pgnCommentTranslations.key ||
     docKey === StorageKeys.pgnTranslationQueue.key ||
