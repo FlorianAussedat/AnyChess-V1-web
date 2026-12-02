@@ -445,6 +445,8 @@ describe('UI wiring', () => {
     assert.match(read('app/openings/tree.tsx'), /OpeningTreeLinePicker/);
     assert.match(read('app/openings/tree.tsx'), /tree-strategy-manual/);
     assert.match(read('app/openings/tree.tsx'), /createVariantFromPathSans/);
+    assert.match(read('app/openings/tree.tsx'), /computeExpandedForActivePath/);
+    assert.match(read('app/openings/tree.tsx'), /OpeningTreeScopePanel/);
   });
 
   it('i18n FR/EN keys exist', () => {
@@ -454,6 +456,8 @@ describe('UI wiring', () => {
     assert.match(msg, /Openings tree/);
     assert.match(msg, /treeStrategyManual/);
     assert.match(msg, /treeWeakPlies/);
+    assert.match(msg, /treePickContinuation/);
+    assert.match(msg, /treeGoRoot/);
   });
 });
 

@@ -1,5 +1,9 @@
 /**
  * Offline facade: repertoire → tree forest + mastery projection (PR08).
+ *
+ * Forest construction is intentionally filter-scoped and must NOT re-run on
+ * every active-node navigation gesture — only when the repertoire scope or
+ * mastery mode changes.
  */
 import { openingStatsStore } from '../openingStats/OpeningStatsStore.ts';
 import { reconstructAdaptiveMastery } from '../openingRevision/reconstruct.ts';
@@ -25,11 +29,20 @@ import { collectOpeningTreeLines } from './fromRepertoire.ts';
 import { buildOpeningTree } from './buildTree.ts';
 import type { OpeningTreeForest } from './types.ts';
 
+export type OpeningTreeBuildTimings = {
+  parseMs: number;
+  forestMs: number;
+  transposeMs: number;
+  statsMs: number;
+  totalMs: number;
+};
+
 export type OpeningTreeModel = {
   forest: OpeningTreeForest;
   masteryStates: Map<string, OpeningAdaptiveMasteryState>;
   mode: OpeningExerciseModeId;
   durationMs: number;
+  timings: OpeningTreeBuildTimings;
   sessions: OpeningTrainingSession[];
   events: OpeningMoveAttemptEvent[];
 };
@@ -50,8 +63,11 @@ export async function buildOpeningTreeModel(input: {
     folders: input.folders,
     files: input.files,
   });
+  const tLoad = Date.now();
   const { sessions, events } = await openingStatsStore.loadAll({ folderLineKeys });
+  const parseMs = Date.now() - tLoad;
 
+  const tLines = Date.now();
   const lines = collectOpeningTreeLines({
     folders: input.folders,
     files: input.files,
@@ -60,8 +76,15 @@ export async function buildOpeningTreeModel(input: {
     tagIds: input.tagIds,
     favoritesOnly: input.favoritesOnly,
   });
+  const lineCollectMs = Date.now() - tLines;
 
+  const tForest = Date.now();
   const forest = buildOpeningTree({ lines, nowMs: input.nowMs });
+  const forestMs = Date.now() - tForest;
+  // Transpositions are linked inside buildOpeningTree; expose forest.durationMs
+  // as the tree builder's own wall time, and approximate transpose share.
+  const transposeMs = Math.min(forest.durationMs, forestMs);
+
   const mode = input.mode ?? 'recite-line';
   const revisionMap = currentRevisionMap(
     lines.map((l) => ({
@@ -86,6 +109,7 @@ export async function buildOpeningTreeModel(input: {
         }
       : systemOpeningRevisionClock();
 
+  const tStats = Date.now();
   const masteryStates = reconstructAdaptiveMastery({
     sessions,
     events,
@@ -101,12 +125,21 @@ export async function buildOpeningTreeModel(input: {
     if (cur != null && state.contentRevision !== cur) continue;
     current.set(key, state);
   }
+  const statsMs = Date.now() - tStats;
+  const totalMs = Date.now() - t0;
 
   return {
     forest,
     masteryStates: current,
     mode,
-    durationMs: Date.now() - t0,
+    durationMs: totalMs,
+    timings: {
+      parseMs: parseMs + lineCollectMs,
+      forestMs,
+      transposeMs,
+      statsMs,
+      totalMs,
+    },
     sessions,
     events,
   };

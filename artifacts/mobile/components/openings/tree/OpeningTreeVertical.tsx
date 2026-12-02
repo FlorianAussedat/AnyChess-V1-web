@@ -1,47 +1,38 @@
-import React, { useCallback, useMemo, useState } from 'react';
+/**
+ * List view of the openings tree — expansion controlled by active-path sync.
+ */
+import React, { useEffect, useMemo, useRef } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useColors } from '@/hooks/useColors';
-import type { OpeningTreeForest, OpeningTreeNode, OpeningTreeNodeId } from '@/lib/openingTree';
-import { buildOpeningTreeNodeStats } from '@/lib/openingTree';
+import {
+  buildOpeningTreeNodeStats,
+  collectVisibleTreeRows,
+  type OpeningTreeForest,
+  type OpeningTreeNodeId,
+} from '@/lib/openingTree';
 import type { OpeningAdaptiveMasteryState } from '@/lib/openingRevision';
 import type { OpeningExerciseModeId } from '@/lib/openingStats';
 import { DesignTokens } from '@/constants/designTokens';
 
-type Row = {
-  node: OpeningTreeNode;
-  depth: number;
-};
-
-function collectVisible(
-  forest: OpeningTreeForest,
-  expanded: ReadonlySet<OpeningTreeNodeId>,
-): Row[] {
-  const out: Row[] = [];
-  const walk = (id: OpeningTreeNodeId, depth: number) => {
-    const node = forest.nodes.get(id);
-    if (!node) return;
-    out.push({ node, depth });
-    if (expanded.has(id) || depth === 0) {
-      for (const child of node.childIds) walk(child, depth + 1);
-    }
-  };
-  for (const root of forest.roots) walk(root, 0);
-  return out;
-}
+const ACTIVE_ORANGE = '#E67A2E';
 
 export function OpeningTreeVertical({
   forest,
+  expanded,
   masteryStates,
   mode,
   selectedId,
   onSelect,
+  showStats,
   labels,
 }: {
   forest: OpeningTreeForest;
+  expanded: ReadonlySet<OpeningTreeNodeId>;
   masteryStates: Map<string, OpeningAdaptiveMasteryState>;
   mode: OpeningExerciseModeId;
   selectedId: OpeningTreeNodeId | null;
   onSelect: (id: OpeningTreeNodeId) => void;
+  showStats: boolean;
   labels: {
     root: string;
     lines: string;
@@ -52,76 +43,113 @@ export function OpeningTreeVertical({
   };
 }) {
   const colors = useColors();
-  const [expanded, setExpanded] = useState<Set<OpeningTreeNodeId>>(
-    () => new Set(forest.roots),
+  const listRef = useRef<FlatList<(typeof rows)[number]>>(null);
+  const rows = useMemo(
+    () => collectVisibleTreeRows(forest, expanded, selectedId),
+    [expanded, forest, selectedId],
   );
 
-  const rows = useMemo(() => collectVisible(forest, expanded), [expanded, forest]);
-
-  const toggle = useCallback((id: OpeningTreeNodeId) => {
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }, []);
+  useEffect(() => {
+    if (!selectedId) return;
+    const index = rows.findIndex((r) => r.node.id === selectedId);
+    if (index < 0) return;
+    try {
+      listRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.35 });
+    } catch {
+      /* index may be off-screen before measure */
+    }
+  }, [rows, selectedId]);
 
   return (
     <FlatList
+      ref={listRef}
       data={rows}
       keyExtractor={(item) => item.node.id}
       testID="opening-tree-vertical"
       initialNumToRender={24}
       windowSize={8}
+      onScrollToIndexFailed={(info) => {
+        setTimeout(() => {
+          listRef.current?.scrollToIndex({
+            index: info.index,
+            animated: true,
+            viewPosition: 0.35,
+          });
+        }, 80);
+      }}
       renderItem={({ item }) => {
-        const { node, depth } = item;
+        const { node, depth, onActivePath, isActive, isContinuation, isAlternative } =
+          item;
         const hasChildren = node.childIds.length > 0;
         const open = expanded.has(node.id);
-        const stats = buildOpeningTreeNodeStats({
-          forest,
-          node,
-          masteryStates,
-          mode,
-        });
-        const selected = selectedId === node.id;
+        const stats = showStats
+          ? buildOpeningTreeNodeStats({
+              forest,
+              node,
+              masteryStates,
+              mode,
+            })
+          : null;
         const label =
           node.san == null
             ? labels.root
             : `${node.moveNumber}${node.playedBy === 'white' ? '.' : '...'}${node.san}`;
+        const border =
+          isActive || onActivePath
+            ? ACTIVE_ORANGE
+            : isContinuation || isAlternative
+              ? colors.primary
+              : colors.border;
         return (
           <Pressable
             onPress={() => onSelect(node.id)}
-            onLongPress={() => hasChildren && toggle(node.id)}
             style={[
               styles.row,
               {
                 marginLeft: depth * 14,
-                borderColor: selected ? colors.primary : colors.border,
-                backgroundColor: selected ? colors.card : colors.background,
+                borderColor: border,
+                backgroundColor: isActive ? colors.card : colors.background,
+                borderWidth: isActive || onActivePath ? 2 : 1,
               },
             ]}
             testID={`tree-node-${node.plyIndex}-${node.san ?? 'root'}`}
           >
-            <Pressable onPress={() => hasChildren && toggle(node.id)} hitSlop={8}>
-              <Text style={{ color: colors.mutedForeground, width: 18 }}>
-                {hasChildren ? (open ? '▾' : '▸') : '·'}
-              </Text>
-            </Pressable>
+            <Text style={{ color: colors.mutedForeground, width: 18 }}>
+              {hasChildren ? (open ? '▾' : '▸') : node.lineKeysEnding.length ? '▮' : '·'}
+            </Text>
             <View style={styles.body}>
-              <Text style={[styles.san, { color: colors.foreground }]}>{label}</Text>
-              <Text style={[styles.meta, { color: colors.mutedForeground }]}>
-                {labels.lines}: {stats.lineCount}
-                {' · '}
-                {labels.continuations}: {stats.continuationCount}
-                {node.lineKeysEnding.length
-                  ? ` · ${labels.ending}: ${node.lineKeysEnding.length}`
-                  : ''}
+              <Text
+                style={[
+                  styles.san,
+                  {
+                    color: isActive || onActivePath ? ACTIVE_ORANGE : colors.foreground,
+                  },
+                ]}
+              >
+                {label}
                 {node.transpositionNodeIds.length ? ` · ${labels.transposition}` : ''}
-                {stats.averageScore == null
-                  ? ` · ${labels.unevaluated}`
-                  : ` · ${stats.averageScore}%`}
               </Text>
+              {showStats && stats ? (
+                <Text style={[styles.meta, { color: colors.mutedForeground }]}>
+                  {labels.lines}: {stats.lineCount}
+                  {' · '}
+                  {labels.continuations}: {stats.continuationCount}
+                  {node.lineKeysEnding.length
+                    ? ` · ${labels.ending}: ${node.lineKeysEnding.length}`
+                    : ''}
+                  {stats.averageScore == null
+                    ? ` · ${labels.unevaluated}`
+                    : ` · ${stats.averageScore}%`}
+                </Text>
+              ) : (
+                <Text style={[styles.meta, { color: colors.mutedForeground }]}>
+                  {labels.lines}: {node.lineKeysThrough.length}
+                  {hasChildren
+                    ? ` · ${labels.continuations}: ${node.childIds.length}`
+                    : ''}
+                  {node.lineKeysEnding.length ? ` · ${labels.ending}` : ''}
+                </Text>
+              )}
             </View>
           </Pressable>
         );
@@ -135,7 +163,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 6,
-    borderWidth: 1,
     borderRadius: 8,
     padding: 10,
     marginBottom: 6,

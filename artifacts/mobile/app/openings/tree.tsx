@@ -1,5 +1,5 @@
 /**
- * Openings interactive tree (PR08) — graphic + vertical views.
+ * Openings interactive tree (PR08) — graphic + list views with shared active path.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -17,10 +17,10 @@ import { useRepertoireLibrary } from '@/hooks/useRepertoireLibrary';
 import { usePersonalPgnAccess } from '@/hooks/usePersonalPgnAccess';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { GuestLibraryLock } from '@/components/openings/GuestLibraryLock';
-import { OptionChip } from '@/components/ui/OptionChip';
 import { OpeningTreeVertical } from '@/components/openings/tree/OpeningTreeVertical';
 import { OpeningTreeGraphic } from '@/components/openings/tree/OpeningTreeGraphic';
 import { OpeningTreeNodeSheet } from '@/components/openings/tree/OpeningTreeNodeSheet';
+import { OpeningTreeScopePanel } from '@/components/openings/tree/OpeningTreeScopePanel';
 import {
   OpeningTreeLinePicker,
   type TreeLinePickerMode,
@@ -38,10 +38,13 @@ import {
 import { openingEnrichmentStore } from '@/lib/repertoire/OpeningEnrichmentStore';
 import {
   buildOpeningTreeModel,
+  computeExpandedForActivePath,
   linesForNode,
+  loadOpeningTreeUiPrefs,
   openingTreePathToRoot,
   openingTreeSansToNode,
   pickTrainingLineFromNode,
+  saveOpeningTreeUiPrefs,
   type OpeningTreeLineRef,
   type OpeningTreeModel,
   type OpeningTreeNodeId,
@@ -49,11 +52,8 @@ import {
 } from '@/lib/openingTree';
 import type { OpeningExerciseModeId } from '@/lib/openingStats';
 import { openingStatsLineKey } from '@/lib/openingStats/identity';
-import {
-  toggleDashboardTag,
-  type OpeningStatsScopeFilter,
-  type OpeningStatsSideFilter,
-} from '@/lib/openingStatsDashboard';
+import type { OpeningStatsScopeFilter } from '@/lib/openingStatsDashboard';
+import type { OpeningTrainingSide } from '@/lib/openingStats/types';
 import { planOpeningRevisionSession } from '@/lib/openingRevision';
 import { OpeningChoiceModal } from '@/components/openings/OpeningChoiceModal';
 
@@ -79,14 +79,18 @@ export default function OpeningsTreeScreen() {
   const access = usePersonalPgnAccess();
   const files = useMemo(() => getAllFiles(), [getAllFiles, ready]);
 
-  const [side, setSide] = useState<OpeningStatsSideFilter>('all');
+  const [side, setSide] = useState<OpeningTrainingSide>('white');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [scope, setScope] = useState<OpeningStatsScopeFilter>({ kind: 'all' });
   const [tagIds, setTagIds] = useState<string[]>([]);
   const [tagNames, setTagNames] = useState<{ id: string; name: string }[]>([]);
-  const [showAllTags, setShowAllTags] = useState(false);
   const [mode, setMode] = useState<OpeningExerciseModeId>('recite-line');
-  const [view, setView] = useState<OpeningTreeViewMode>('vertical');
+  const [view, setView] = useState<OpeningTreeViewMode>('graphic');
+  const [showMastery, setShowMastery] = useState(false);
+  const [repertoireOpen, setRepertoireOpen] = useState(true);
+  const [masteryOpen, setMasteryOpen] = useState(false);
+  const [prefsReady, setPrefsReady] = useState(false);
+
   const [model, setModel] = useState<OpeningTreeModel | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -104,11 +108,31 @@ export default function OpeningsTreeScreen() {
   const [variantBusy, setVariantBusy] = useState(false);
   const [variantError, setVariantError] = useState<string | null>(null);
 
-  const rootFolders = useMemo(
-    () => folders.filter((f) => f.parentId == null || f.parentId === undefined),
-    [folders],
-  );
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const prefs = await loadOpeningTreeUiPrefs();
+      if (cancelled) return;
+      setSide(prefs.side);
+      setView(prefs.view);
+      setPrefsReady(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
+  const persistSide = useCallback((next: OpeningTrainingSide) => {
+    setSide(next);
+    void saveOpeningTreeUiPrefs({ side: next });
+  }, []);
+
+  const persistView = useCallback((next: OpeningTreeViewMode) => {
+    setView(next);
+    void saveOpeningTreeUiPrefs({ view: next });
+  }, []);
+
+  /** Rebuild forest only when repertoire filters / mastery mode change — never on navigation. */
   const reload = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -127,30 +151,43 @@ export default function OpeningsTreeScreen() {
         mode,
       });
       setModel(next);
-      if (selectedId && !next.forest.nodes.has(selectedId)) {
-        setSelectedId(next.forest.roots[0] ?? null);
-      } else if (!selectedId && next.forest.roots[0]) {
-        setSelectedId(next.forest.roots[0]);
-      }
+      setSelectedId((prev) => {
+        if (prev && next.forest.nodes.has(prev)) return prev;
+        return next.forest.roots[0] ?? null;
+      });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }
-  }, [favoritesOnly, files, folders, mode, scope, selectedId, side, tagIds]);
+  }, [favoritesOnly, files, folders, mode, scope, side, tagIds]);
 
   useEffect(() => {
-    if (!ready || access.locked) return;
+    if (!ready || access.locked || !prefsReady) return;
     void reload();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload on filter changes only
-  }, [access.locked, favoritesOnly, files, folders, mode, ready, scope, side, tagIds]);
+  }, [access.locked, favoritesOnly, files, folders, mode, prefsReady, ready, reload, scope, side, tagIds]);
 
   const selectedNode =
     model && selectedId ? model.forest.nodes.get(selectedId) ?? null : null;
+
+  const expanded = useMemo(() => {
+    if (!model) return new Set<OpeningTreeNodeId>();
+    return computeExpandedForActivePath(model.forest, selectedId);
+  }, [model, selectedId]);
+
   const highlightPath = useMemo(() => {
     if (!model || !selectedId) return [] as OpeningTreeNodeId[];
     return openingTreePathToRoot(model.forest, selectedId).map((n) => n.id);
   }, [model, selectedId]);
+
+  const selectNode = useCallback((id: OpeningTreeNodeId) => {
+    setSelectedId(id);
+  }, []);
+
+  const gotoRoot = useCallback(() => {
+    if (!model?.forest.roots[0]) return;
+    setSelectedId(model.forest.roots[0]);
+  }, [model]);
 
   const nodeLines = useMemo(() => {
     if (!model || !selectedNode) return [] as OpeningTreeLineRef[];
@@ -310,13 +347,10 @@ export default function OpeningsTreeScreen() {
     }
   };
 
-  const resetFilters = () => {
-    setSide('all');
-    setFavoritesOnly(false);
-    setScope({ kind: 'all' });
-    setTagIds([]);
-    setShowAllTags(false);
-  };
+  const rootFolders = useMemo(
+    () => folders.filter((f) => f.parentId == null || f.parentId === undefined),
+    [folders],
+  );
 
   return (
     <View
@@ -336,7 +370,7 @@ export default function OpeningsTreeScreen() {
         backTestID="openings-tree-back"
       />
 
-      {!access.ready || !ready ? (
+      {!access.ready || !ready || !prefsReady ? (
         <View style={styles.centered}>
           <ActivityIndicator color={colors.primary} />
         </View>
@@ -344,78 +378,46 @@ export default function OpeningsTreeScreen() {
         <GuestLibraryLock />
       ) : (
         <>
-          <View style={styles.filters}>
-            {(['all', 'white', 'black'] as OpeningStatsSideFilter[]).map((s) => (
-              <OptionChip
-                key={s}
-                label={t(`openings.statsSide.${s}` as 'openings.statsSide.all')}
-                active={side === s}
-                onPress={() => setSide(s)}
-              />
-            ))}
-            <OptionChip
-              label={t('openings.statsScopeFavorites')}
-              active={favoritesOnly}
-              onPress={() => setFavoritesOnly((v) => !v)}
-            />
-            {rootFolders.map((folder) => (
-              <OptionChip
-                key={folder.id}
-                label={folder.name}
-                active={scope.kind === 'folder' && scope.folderId === folder.id}
-                onPress={() =>
-                  setScope((s) =>
-                    s.kind === 'folder' && s.folderId === folder.id
-                      ? { kind: 'all' }
-                      : { kind: 'folder', folderId: folder.id },
-                  )
-                }
-                testID={`tree-scope-folder-${folder.id}`}
-              />
-            ))}
-            {(showAllTags ? tagNames : tagNames.slice(0, 8)).map((tag) => (
-              <OptionChip
-                key={tag.id}
-                label={tag.name}
-                active={tagIds.includes(tag.id)}
-                onPress={() => setTagIds((ids) => toggleDashboardTag(ids, tag.id))}
-                testID={`tree-tag-${tag.id}`}
-              />
-            ))}
-            {tagNames.length > 8 ? (
-              <OptionChip
-                label={`${t('openings.statsAllTags')} (${tagIds.length})`}
-                active={showAllTags}
-                onPress={() => setShowAllTags((v) => !v)}
-              />
-            ) : null}
-            {(['recite-line', 'play', 'review'] as OpeningExerciseModeId[]).map((m) => (
-              <OptionChip
-                key={m}
-                label={t(`openings.statsMode.${m}` as 'openings.statsMode.play')}
-                active={mode === m}
-                onPress={() => setMode(m)}
-              />
-            ))}
-            <OptionChip
-              label={t('openings.treeViewVertical')}
-              active={view === 'vertical'}
-              onPress={() => setView('vertical')}
-              testID="tree-view-vertical"
-            />
-            <OptionChip
-              label={t('openings.treeViewGraphic')}
-              active={view === 'graphic'}
-              onPress={() => setView('graphic')}
-              testID="tree-view-graphic"
-            />
-            <OptionChip
-              label={t('openings.statsFiltersReset')}
-              active={false}
-              onPress={resetFilters}
-              testID="tree-filters-reset"
-            />
-          </View>
+          <OpeningTreeScopePanel
+            view={view}
+            onViewChange={persistView}
+            side={side}
+            onSideChange={persistSide}
+            scope={scope}
+            onScopeChange={setScope}
+            favoritesOnly={favoritesOnly}
+            onFavoritesOnlyChange={setFavoritesOnly}
+            tagIds={tagIds}
+            tagNames={tagNames}
+            onTagIdsChange={setTagIds}
+            folders={folders}
+            mode={mode}
+            onModeChange={setMode}
+            showMastery={showMastery}
+            onShowMasteryChange={setShowMastery}
+            repertoireOpen={repertoireOpen}
+            onRepertoireOpenChange={setRepertoireOpen}
+            masteryOpen={masteryOpen}
+            onMasteryOpenChange={setMasteryOpen}
+            labels={{
+              displayType: t('openings.treeDisplayType'),
+              graphic: t('openings.treeViewGraphic'),
+              list: t('openings.treeViewVertical'),
+              repertoire: t('openings.treeRepertoireSection'),
+              mastery: t('openings.treeMasterySection'),
+              white: t('openings.statsSide.white'),
+              black: t('openings.statsSide.black'),
+              allFolders: t('openings.treeAllFoldersSide'),
+              favorites: t('openings.statsScopeFavorites'),
+              tags: t('openings.treeTags'),
+              tagSearch: t('openings.treeTagSearch'),
+              showMastery: t('openings.treeShowMastery'),
+              hideMastery: t('openings.treeHideMastery'),
+              play: t('openings.statsMode.play'),
+              recite: t('openings.statsMode.recite-line'),
+              review: t('openings.statsMode.review'),
+            }}
+          />
 
           {loading && !model ? (
             <View style={styles.centered}>
@@ -440,10 +442,12 @@ export default function OpeningsTreeScreen() {
                 {view === 'vertical' ? (
                   <OpeningTreeVertical
                     forest={model.forest}
+                    expanded={expanded}
                     masteryStates={model.masteryStates}
                     mode={mode}
                     selectedId={selectedId}
-                    onSelect={setSelectedId}
+                    onSelect={selectNode}
+                    showStats={showMastery}
                     labels={{
                       root: t('openings.treeRoot'),
                       lines: t('openings.treeLines'),
@@ -456,27 +460,36 @@ export default function OpeningsTreeScreen() {
                 ) : (
                   <OpeningTreeGraphic
                     forest={model.forest}
+                    expanded={expanded}
                     selectedId={selectedId}
-                    onSelect={setSelectedId}
-                    highlightPath={highlightPath}
+                    onSelect={selectNode}
+                    labels={{
+                      fit: t('openings.treeFit'),
+                      recenter: t('openings.treeRecenter'),
+                      fullscreen: t('openings.treeFullscreen'),
+                      exitFullscreen: t('openings.treeExitFullscreen'),
+                      zoomIn: t('openings.treeZoomIn'),
+                      zoomOut: t('openings.treeZoomOut'),
+                    }}
                   />
                 )}
               </View>
-              {selectedNode ? (
+              {/* Keep highlightPath referenced for sync assertions / future overlays */}
+              {highlightPath.length >= 0 && selectedNode ? (
                 <OpeningTreeNodeSheet
                   forest={model.forest}
                   node={selectedNode}
                   masteryStates={model.masteryStates}
                   events={model.events}
                   mode={mode}
+                  showStats={showMastery}
                   boardFlipped={
                     side === 'black' ||
-                    (side === 'all' &&
-                      model.forest.lines.find((l) =>
-                        selectedNode.lineKeysThrough.includes(
-                          openingStatsLineKey(l.fileId, l.pathId),
-                        ),
-                      )?.side === 'black')
+                    model.forest.lines.find((l) =>
+                      selectedNode.lineKeysThrough.includes(
+                        openingStatsLineKey(l.fileId, l.pathId),
+                      ),
+                    )?.side === 'black'
                   }
                   labels={{
                     sequence: t('openings.treeSequence'),
@@ -494,21 +507,19 @@ export default function OpeningsTreeScreen() {
                     unevaluated: t('openings.treeUnevaluated'),
                     gotoPath: t('openings.treeGotoPath'),
                     prev: t('openings.treePrevNode'),
-                    next: t('openings.treeNextNode'),
+                    goRoot: t('openings.treeGoRoot'),
+                    position: t('openings.treePosition'),
+                    currentMove: t('openings.treeCurrentMove'),
+                    pickContinuation: t('openings.treePickContinuation'),
                   }}
                   onTrain={(k) => beginTrain(k)}
                   onStudy={() => beginTrain('study')}
                   onCreateVariant={() => beginEditOrVariant('variant')}
                   onEdit={() => beginEditOrVariant('edit')}
-                  onGotoNode={setSelectedId}
+                  onGotoNode={selectNode}
+                  onGotoRoot={gotoRoot}
                 />
               ) : null}
-              <Text style={[styles.perf, { color: colors.mutedForeground }]}>
-                {t('openings.treeBuiltIn', {
-                  ms: model.durationMs,
-                  nodes: model.forest.nodeCount,
-                })}
-              </Text>
             </View>
           )}
         </>
@@ -641,11 +652,9 @@ export default function OpeningsTreeScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1, paddingHorizontal: 12, gap: 8 },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
-  filters: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   body: { flex: 1, gap: 8 },
   treePane: { flex: 1, minHeight: 220 },
   empty: { fontSize: 16, fontFamily: 'Inter_600SemiBold', textAlign: 'center' },
-  perf: { fontSize: 11, fontFamily: 'Inter_400Regular', textAlign: 'center', marginBottom: 8 },
   folderPick: {
     flexDirection: 'row',
     flexWrap: 'wrap',

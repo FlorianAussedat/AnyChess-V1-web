@@ -1,0 +1,248 @@
+/**
+ * Active-path visibility for the interactive openings tree.
+ *
+ * The graphic and list views share one expansion policy derived from the
+ * selected node — never a second independent expanded store that can drift
+ * from the board position.
+ */
+import type { OpeningTreeForest, OpeningTreeNode, OpeningTreeNodeId } from './types.ts';
+import { openingTreePathToRoot } from './buildTree.ts';
+
+export const OPENING_TREE_LAYOUT = {
+  /** Horizontal gap between sibling leaf columns. */
+  colGap: 72,
+  /** Vertical gap between successive plies (top → bottom). */
+  rowGap: 64,
+  /** Radius used by the SVG renderer for hit targets. */
+  nodeRadius: 16,
+  padding: 36,
+} as const;
+
+export type OpeningTreeLaidOutNode = {
+  id: OpeningTreeNodeId;
+  x: number;
+  y: number;
+  label: string;
+  parentId: OpeningTreeNodeId | null;
+  lineCount: number;
+  isEnding: boolean;
+  hasTranspose: boolean;
+  collapsedChildren: number;
+  onActivePath: boolean;
+  isActive: boolean;
+  isContinuation: boolean;
+  isAlternative: boolean;
+};
+
+export type OpeningTreeVisibleRow = {
+  node: OpeningTreeNode;
+  depth: number;
+  onActivePath: boolean;
+  isActive: boolean;
+  isContinuation: boolean;
+  isAlternative: boolean;
+};
+
+/**
+ * Expand ancestors + the active node (so direct continuations appear).
+ * Keep siblings of every path node visible by expanding their parents.
+ * Do not expand siblings themselves — that collapses inactive descendants.
+ */
+export function computeExpandedForActivePath(
+  forest: OpeningTreeForest,
+  activeId: OpeningTreeNodeId | null,
+): Set<OpeningTreeNodeId> {
+  const expanded = new Set<OpeningTreeNodeId>();
+  for (const root of forest.roots) expanded.add(root);
+
+  if (!activeId || !forest.nodes.has(activeId)) return expanded;
+
+  const path = openingTreePathToRoot(forest, activeId);
+  for (const node of path) {
+    expanded.add(node.id);
+  }
+  return expanded;
+}
+
+export function activePathIdSet(
+  forest: OpeningTreeForest,
+  activeId: OpeningTreeNodeId | null,
+): Set<OpeningTreeNodeId> {
+  if (!activeId || !forest.nodes.has(activeId)) return new Set();
+  return new Set(openingTreePathToRoot(forest, activeId).map((n) => n.id));
+}
+
+function classifyNode(
+  node: OpeningTreeNode,
+  activeId: OpeningTreeNodeId | null,
+  pathSet: ReadonlySet<OpeningTreeNodeId>,
+): Pick<
+  OpeningTreeVisibleRow,
+  'onActivePath' | 'isActive' | 'isContinuation' | 'isAlternative'
+> {
+  const isActive = activeId === node.id;
+  const onActivePath = pathSet.has(node.id);
+  const isContinuation = Boolean(
+    activeId && node.parentId === activeId && !onActivePath,
+  );
+  const isAlternative =
+    !onActivePath &&
+    !isContinuation &&
+    Boolean(node.parentId && pathSet.has(node.parentId));
+  return { onActivePath, isActive, isContinuation, isAlternative };
+}
+
+/** Depth-first visible rows for the list view. */
+export function collectVisibleTreeRows(
+  forest: OpeningTreeForest,
+  expanded: ReadonlySet<OpeningTreeNodeId>,
+  activeId: OpeningTreeNodeId | null,
+): OpeningTreeVisibleRow[] {
+  const pathSet = activePathIdSet(forest, activeId);
+  const out: OpeningTreeVisibleRow[] = [];
+  const walk = (id: OpeningTreeNodeId, depth: number) => {
+    const node = forest.nodes.get(id);
+    if (!node) return;
+    out.push({
+      node,
+      depth,
+      ...classifyNode(node, activeId, pathSet),
+    });
+    if (expanded.has(id)) {
+      for (const child of node.childIds) walk(child, depth + 1);
+    }
+  };
+  for (const root of forest.roots) walk(root, 0);
+  return out;
+}
+
+/**
+ * Vertical branched layout: successive plies top → bottom, siblings left → right.
+ * Only expanded branches participate — never force-fit the whole forest.
+ */
+export function layoutVisibleTree(
+  forest: OpeningTreeForest,
+  expanded: ReadonlySet<OpeningTreeNodeId>,
+  activeId: OpeningTreeNodeId | null,
+): OpeningTreeLaidOutNode[] {
+  const pathSet = activePathIdSet(forest, activeId);
+  const out: OpeningTreeLaidOutNode[] = [];
+  let leaf = 0;
+
+  const place = (id: OpeningTreeNodeId, depth: number): number => {
+    const node = forest.nodes.get(id);
+    if (!node) return leaf;
+    const showChildren = expanded.has(id);
+    const children = showChildren ? node.childIds : [];
+    let xCenter: number;
+    if (children.length === 0) {
+      xCenter = leaf * OPENING_TREE_LAYOUT.colGap + OPENING_TREE_LAYOUT.padding;
+      leaf += 1;
+    } else {
+      const xs = children.map((c) => place(c, depth + 1));
+      xCenter = (Math.min(...xs) + Math.max(...xs)) / 2;
+    }
+    const flags = classifyNode(node, activeId, pathSet);
+    out.push({
+      id,
+      x: xCenter,
+      y: depth * OPENING_TREE_LAYOUT.rowGap + OPENING_TREE_LAYOUT.padding,
+      label: node.san ?? '●',
+      parentId: node.parentId,
+      lineCount: node.lineKeysThrough.length,
+      isEnding: node.lineKeysEnding.length > 0,
+      hasTranspose: node.transpositionNodeIds.length > 0,
+      collapsedChildren: showChildren ? 0 : node.childIds.length,
+      ...flags,
+    });
+    return xCenter;
+  };
+
+  for (const root of forest.roots) place(root, 0);
+  return out;
+}
+
+export function layoutBounds(nodes: readonly OpeningTreeLaidOutNode[]): {
+  width: number;
+  height: number;
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+} {
+  if (nodes.length === 0) {
+    return { width: 320, height: 240, minX: 0, minY: 0, maxX: 320, maxY: 240 };
+  }
+  const pad = OPENING_TREE_LAYOUT.padding;
+  const minX = Math.min(...nodes.map((n) => n.x)) - pad;
+  const maxX = Math.max(...nodes.map((n) => n.x)) + pad;
+  const minY = Math.min(...nodes.map((n) => n.y)) - pad;
+  const maxY = Math.max(...nodes.map((n) => n.y)) + pad;
+  return {
+    width: Math.max(280, maxX - minX),
+    height: Math.max(200, maxY - minY),
+    minX,
+    minY,
+    maxX,
+    maxY,
+  };
+}
+
+/** Translate needed to centre `targetId` in a viewport of given size. */
+export function translateToCenterNode(
+  nodes: readonly OpeningTreeLaidOutNode[],
+  targetId: OpeningTreeNodeId | null,
+  viewportW: number,
+  viewportH: number,
+  scale: number,
+): { x: number; y: number } {
+  const target = targetId ? nodes.find((n) => n.id === targetId) : nodes[0];
+  if (!target) return { x: 0, y: 0 };
+  return {
+    x: viewportW / 2 - target.x * scale,
+    y: viewportH / 2 - target.y * scale,
+  };
+}
+
+/**
+ * Fit scale so currently visible nodes fill the viewport (with margin),
+ * without shrinking below a readable floor when the forest is huge and
+ * collapsed to the active path only.
+ */
+export function fitScaleForVisible(
+  bounds: { width: number; height: number },
+  viewportW: number,
+  viewportH: number,
+): number {
+  const sx = (viewportW * 0.92) / Math.max(bounds.width, 1);
+  const sy = (viewportH * 0.92) / Math.max(bounds.height, 1);
+  return Math.min(1.6, Math.max(0.55, Math.min(sx, sy)));
+}
+
+/** Resolve a node id from a SAN path under a given root (or first matching root). */
+export function findNodeBySans(
+  forest: OpeningTreeForest,
+  sans: readonly string[],
+  rootId?: OpeningTreeNodeId,
+): OpeningTreeNodeId | null {
+  const roots = rootId ? [rootId] : forest.roots;
+  for (const start of roots) {
+    let cur = forest.nodes.get(start);
+    if (!cur) continue;
+    let ok = true;
+    for (const san of sans) {
+      const nextId = cur.childIds.find((cid) => forest.nodes.get(cid)?.san === san);
+      if (!nextId) {
+        ok = false;
+        break;
+      }
+      cur = forest.nodes.get(nextId);
+      if (!cur) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok && cur) return cur.id;
+  }
+  return null;
+}
