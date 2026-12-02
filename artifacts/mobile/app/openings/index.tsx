@@ -82,6 +82,13 @@ export default function OpeningsHub() {
             onPress={() => router.push('/openings/stats' as Href)}
             testID="openings-hub-stats"
           />
+          <HubModeCard
+            title={t('openings.treeTitle')}
+            description={t('openings.hubTreeHint')}
+            iconName="git-network-outline"
+            onPress={() => router.push('/openings/tree' as Href)}
+            testID="openings-hub-tree"
+          />
         </ScrollView>
       )}
 

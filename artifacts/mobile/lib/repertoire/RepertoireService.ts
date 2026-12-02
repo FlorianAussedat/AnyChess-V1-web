@@ -44,7 +44,10 @@ import {
 import { openingMasteryStore } from './OpeningMasteryStore';
 import { openingEnrichmentStore } from './OpeningEnrichmentStore.ts';
 import { openingChessIdentityFromPgn } from './openingChessIdentity.ts';
-import { createVariantPgnFromPly } from './openingVariantFromPly.ts';
+import {
+  createVariantPgnFromPathSans,
+  createVariantPgnFromPly,
+} from './openingVariantFromPly.ts';
 import { isChessContentChange, reconcileAnnotationsAfterChessEdit } from './openingAnnotationIntegrity.ts';
 import {
   pgnHasPersonalAnnotations,
@@ -1134,6 +1137,34 @@ export class RepertoireService {
     const variant = createVariantPgnFromPly(file.pgnText, plyCount, {
       displayName: options?.displayName,
     });
+    return this.persistCreatedVariant(file, variant.pgnText, options);
+  }
+
+  /**
+   * Create a new independent line from an explicit SAN path (any branch).
+   * Preserves prefix annotations when the path can be walked in the source PGN.
+   */
+  async createVariantFromPathSans(
+    fileId: string,
+    pathSans: readonly string[],
+    options?: { displayName?: string; folderId?: string; plyCount?: number },
+  ): Promise<StoredPgnFile> {
+    assertPersonalPgnWrite();
+    await this.ensureLoaded();
+    const file = this.snapshot!.files.find((f) => f.id === fileId);
+    if (!file) throw new Error(tMsg('errors.pgnNotFound'));
+    const variant = createVariantPgnFromPathSans(file.pgnText, pathSans, {
+      displayName: options?.displayName,
+      plyCount: options?.plyCount,
+    });
+    return this.persistCreatedVariant(file, variant.pgnText, options);
+  }
+
+  private async persistCreatedVariant(
+    file: StoredPgnFile,
+    pgnText: string,
+    options?: { displayName?: string; folderId?: string },
+  ): Promise<StoredPgnFile> {
     const targetFolderId = options?.folderId ?? file.folderId;
     const name =
       options?.displayName?.trim() ||
@@ -1141,7 +1172,7 @@ export class RepertoireService {
     const created = await this.importPgn(
       targetFolderId,
       file.filename,
-      variant.pgnText,
+      pgnText,
       name,
     );
     created.priority = false;

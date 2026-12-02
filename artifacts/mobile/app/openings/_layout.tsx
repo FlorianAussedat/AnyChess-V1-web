@@ -19,6 +19,7 @@ export default function OpeningsLayout() {
       <Stack.Screen name="continue" />
       <Stack.Screen name="stats" />
       <Stack.Screen name="stats-line" />
+      <Stack.Screen name="tree" />
     </Stack>
   );
 }
