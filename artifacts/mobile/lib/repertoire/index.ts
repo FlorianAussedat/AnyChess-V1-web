@@ -339,9 +339,21 @@ export {
   ANYCHESS_PGN_META,
   encodeAnyChessSide,
   decodeAnyChessSide,
+  decodeAnyChessFolderPath,
+  decodeAnyChessTags,
+  decodeAnyChessFavorite,
+  readAnyChessPgnImportHints,
   anyChessLineEndDirective,
   parseAnyChessLineEnd,
 } from './anyChessPgnMeta';
+export type { AnyChessPgnImportHints, AnyChessPgnSide } from './anyChessPgnMeta';
+export {
+  hintsFromPgnText,
+  pgnBatchHasRestorableHints,
+  applyAnyChessPgnImportHints,
+  ensureTagsByNames,
+} from './applyAnyChessPgnImportHints';
+export type { ApplyAnyChessPgnImportHintsOptions } from './applyAnyChessPgnImportHints';
 export {
   MAX_OPENING_PGN_IMPORT_BYTES,
   MAX_OPENING_PGN_IMPORT_GAMES,

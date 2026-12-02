@@ -60,7 +60,7 @@ describe('review screen', () => {
     assert.match(src, /useState\(false\)/);
     assert.match(src, /chevron-down/);
     assert.match(src, /files: entries\.length/);
-    assert.match(src, /pickReviewLineFromMemory/);
+    assert.match(src, /resolveNextReviewPick/);
     assert.match(src, /review-manage-link/);
     const playAt = src.indexOf('review-play-btn');
     const poolAt = src.indexOf('review-pool-summary');
@@ -85,7 +85,7 @@ describe('line-complete actions', () => {
   it('play reloads a new pool line without returning to the menu', () => {
     const play = read('app/openings/play.tsx');
     assert.match(play, /onRequestNextLine/);
-    assert.match(play, /pickReviewLineFromMemory/);
+    assert.match(play, /resolveNextReviewPick/);
     assert.match(play, /repertoireFromSans/);
   });
 });

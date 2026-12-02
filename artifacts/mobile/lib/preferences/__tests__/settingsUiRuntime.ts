@@ -73,6 +73,12 @@ export function PgnTranslationSettingsSection() {
 export function PgnTranslationTechnicalDiagnostic() {
   return null;
 }
+export function VoskTechnicalDiagnostic() {
+  return null;
+}
+export default function VoskAsrStub() {
+  return null;
+}
 export const speechService = {
   stop() {
     state.stops++;

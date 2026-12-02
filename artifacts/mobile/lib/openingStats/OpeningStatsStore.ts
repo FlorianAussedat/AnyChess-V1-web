@@ -147,6 +147,34 @@ export function eventMatchesTombstone(
   return false;
 }
 
+function lineIndexMatchesTombstone(
+  session: OpeningTrainingSession,
+  index: number,
+  tomb: OpeningStatsTombstone,
+  folderLineKeys?: FolderLineKeyIndex,
+): boolean {
+  const sessionIso = session.endedAtIso || session.startedAtIso;
+  if (!atOrBeforeTombstone(sessionIso, tomb)) return false;
+  if (tomb.scope === 'all') return true;
+  const pathId = session.lineIds[index]!;
+  const fileId = session.fileIds[index] ?? session.fileIds[0];
+  if (!fileId || !pathId) return false;
+  if (tomb.scope === 'file') return Boolean(tomb.fileId && fileId === tomb.fileId);
+  if (tomb.scope === 'line') {
+    return Boolean(tomb.fileId && tomb.pathId && fileId === tomb.fileId && pathId === tomb.pathId);
+  }
+  if (tomb.scope === 'folder') {
+    return lineKeyInFolder(fileId, pathId, tomb.folderId, folderLineKeys);
+  }
+  return false;
+}
+
+/**
+ * True when the session should be hidden entirely after tombstones.
+ * Multi-line sessions are kept when at least one line survives a line/folder reset
+ * (PR09) — survivors keep their per-line events; reset lines are stripped via
+ * {@link projectSessionAfterTombstones}.
+ */
 export function sessionMatchesTombstone(
   session: OpeningTrainingSession,
   tomb: OpeningStatsTombstone,
@@ -159,21 +187,66 @@ export function sessionMatchesTombstone(
     return Boolean(tomb.fileId && session.fileIds.includes(tomb.fileId));
   }
   if (tomb.scope === 'line') {
-    return Boolean(
-      tomb.fileId &&
-        tomb.pathId &&
-        session.fileIds.includes(tomb.fileId) &&
-        session.lineIds.includes(tomb.pathId),
-    );
+    if (
+      !tomb.fileId ||
+      !tomb.pathId ||
+      !session.fileIds.includes(tomb.fileId) ||
+      !session.lineIds.includes(tomb.pathId)
+    ) {
+      return false;
+    }
+    // Dedicated single-line session → hide. Mixed sessions stay (projected).
+    return session.lineIds.length <= 1;
   }
   if (tomb.scope === 'folder' && tomb.folderId && folderLineKeys) {
-    // Hide the whole session if any of its lines belong to the reset folder.
-    // Per-line events for other lines stay visible via event tombstone rules.
-    return session.lineIds.some((pathId, i) =>
+    // Hide only when every line in the session belongs to the reset folder.
+    if (session.lineIds.length === 0) return false;
+    return session.lineIds.every((pathId, i) =>
       lineKeyInFolder(session.fileIds[i] ?? session.fileIds[0], pathId, tomb.folderId, folderLineKeys),
     );
   }
   return false;
+}
+
+/** Strip tombstoned lines from a multi-line session; null if nothing remains. */
+export function projectSessionAfterTombstones(
+  session: OpeningTrainingSession,
+  tombstones: readonly OpeningStatsTombstone[],
+  folderLineKeys?: FolderLineKeyIndex,
+): OpeningTrainingSession | null {
+  if (!tombstones.length) return session;
+  if (tombstones.some((t) => sessionMatchesTombstone(session, t, folderLineKeys))) {
+    return null;
+  }
+  const keepIdx: number[] = [];
+  for (let i = 0; i < session.lineIds.length; i += 1) {
+    const hit = tombstones.some((t) =>
+      lineIndexMatchesTombstone(session, i, t, folderLineKeys),
+    );
+    if (!hit) keepIdx.push(i);
+  }
+  if (keepIdx.length === session.lineIds.length) return session;
+  if (keepIdx.length === 0) return null;
+  // Duration / aggregate session counters are session-global and cannot be
+  // split safely — mark as partial by zeroing ambiguous totals when mixed.
+  return {
+    ...session,
+    lineIds: keepIdx.map((i) => session.lineIds[i]!),
+    fileIds: keepIdx.map((i) => session.fileIds[i] ?? session.fileIds[0]!),
+    // Keep eventIds; filtered events drive ply metrics. Session-level rates
+    // become unavailable for mixed survivors (nullish via zeros + note).
+    expectedUserMoves: 0,
+    presentedUserMoves: 0,
+    resolvedUserMoves: 0,
+    firstTryCorrect: 0,
+    autonomousCorrect: 0,
+    assistedCorrect: 0,
+    wrongLegal: 0,
+    technicalErrors: 0,
+    hintsUsed: 0,
+    revealedCount: 0,
+    activeDurationMs: 0,
+  };
 }
 
 export function applyTombstonesToEvents(
@@ -193,9 +266,12 @@ export function applyTombstonesToSessions(
   folderLineKeys?: FolderLineKeyIndex,
 ): OpeningTrainingSession[] {
   if (!tombstones.length) return [...sessions];
-  return sessions.filter(
-    (s) => !tombstones.some((t) => sessionMatchesTombstone(s, t, folderLineKeys)),
-  );
+  const out: OpeningTrainingSession[] = [];
+  for (const s of sessions) {
+    const projected = projectSessionAfterTombstones(s, tombstones, folderLineKeys);
+    if (projected) out.push(projected);
+  }
+  return out;
 }
 
 export function mergeOpeningStatsBatches(
@@ -255,6 +331,43 @@ export function mergeOpeningStatsMeta(
   };
 }
 
+function stripStatsUpdatedAt(raw: string): string {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return JSON.stringify({ ...parsed, updatedAt: null });
+  } catch {
+    return raw;
+  }
+}
+
+/** Prefer an existing updatedAt when merge is content-identical (sync idempotency). */
+function stabilizeStatsMerge(
+  mergedRaw: string,
+  localRaw: string,
+  remoteRaw: string,
+): string {
+  const mergedStrip = stripStatsUpdatedAt(mergedRaw);
+  if (mergedStrip === stripStatsUpdatedAt(localRaw)) {
+    try {
+      const local = JSON.parse(localRaw) as { updatedAt?: string };
+      const merged = JSON.parse(mergedRaw) as Record<string, unknown>;
+      return JSON.stringify({ ...merged, updatedAt: local.updatedAt ?? merged.updatedAt });
+    } catch {
+      return mergedRaw;
+    }
+  }
+  if (mergedStrip === stripStatsUpdatedAt(remoteRaw)) {
+    try {
+      const remote = JSON.parse(remoteRaw) as { updatedAt?: string };
+      const merged = JSON.parse(mergedRaw) as Record<string, unknown>;
+      return JSON.stringify({ ...merged, updatedAt: remote.updatedAt ?? merged.updatedAt });
+    } catch {
+      return mergedRaw;
+    }
+  }
+  return mergedRaw;
+}
+
 export function mergeOpeningStatsMetaPayload(
   localRaw: string | null,
   remoteRaw: string | null,
@@ -271,7 +384,11 @@ export function mergeOpeningStatsMetaPayload(
   }
   const local = validateMeta(localParsed) ?? emptyMeta();
   const remote = validateMeta(remoteParsed) ?? emptyMeta();
-  return JSON.stringify(mergeOpeningStatsMeta(local, remote));
+  return stabilizeStatsMerge(
+    JSON.stringify(mergeOpeningStatsMeta(local, remote)),
+    localRaw,
+    remoteRaw,
+  );
 }
 
 export function mergeOpeningStatsBatchPayload(
@@ -291,7 +408,11 @@ export function mergeOpeningStatsBatchPayload(
   }
   const local = validateBatch(localParsed, monthHint) ?? emptyBatch(monthHint);
   const remote = validateBatch(remoteParsed, monthHint) ?? emptyBatch(monthHint);
-  return JSON.stringify(mergeOpeningStatsBatches(local, remote));
+  return stabilizeStatsMerge(
+    JSON.stringify(mergeOpeningStatsBatches(local, remote)),
+    localRaw,
+    remoteRaw,
+  );
 }
 
 export class OpeningStatsStore {

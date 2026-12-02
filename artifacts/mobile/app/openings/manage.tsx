@@ -33,7 +33,10 @@ import {
   openingExportInputsFromSources,
   openingFolderBreadcrumb,
   openingImportFilename,
+  applyAnyChessPgnImportHints,
+  openingEnrichmentStore,
   planOpeningPgnImport,
+  pgnBatchHasRestorableHints,
   pgnFileDisplayName,
   pruneFileSelectionCoveredByFolders,
   pruneNestedFolderSelection,
@@ -475,8 +478,9 @@ export default function OpeningsManageScreen() {
           clearImportFlow();
           return;
         }
+        let importedFiles: StoredPgnFile[] = [];
         if (lines.length > 0) {
-          await repertoireService.importOpeningLinesBatch(
+          const batch = await repertoireService.importOpeningLinesBatch(
             folderId,
             lines.map((line, index) => ({
               filename: openingImportFilename(line.suggestedName, index),
@@ -484,14 +488,41 @@ export default function OpeningsManageScreen() {
               displayName: line.suggestedName,
             })),
           );
+          importedFiles = batch.imported;
         } else {
           // Fallback: legacy single-game write when expansion finds nothing.
           for (const item of imports) {
-            await importPgn(folderId, item.filename, item.pgnText, item.displayName);
+            importedFiles.push(
+              await importPgn(folderId, item.filename, item.pgnText, item.displayName),
+            );
           }
         }
         clearImportFlow();
         expandFolders([folderId]);
+        if (
+          importedFiles.length > 0 &&
+          pgnBatchHasRestorableHints(importedFiles)
+        ) {
+          const files = importedFiles;
+          confirmAction(
+            t('openings.importRestoreMetaTitle'),
+            t('openings.importRestoreMetaBody'),
+            () => {
+              void applyAnyChessPgnImportHints(openingEnrichmentStore, files, {
+                applyFavorite: true,
+                applyTags: true,
+                setFavorite: (fileId, favorite) =>
+                  repertoireService.setFilePriority(fileId, favorite),
+              })
+                .then(() => enrichment.refresh())
+                .catch(() => undefined);
+            },
+            {
+              confirmLabel: t('common.yes'),
+              cancelLabel: t('common.no'),
+            },
+          );
+        }
       } catch (err) {
         setFormError(err instanceof Error ? err.message : String(err));
         setStatusMsg(err instanceof Error ? err.message : String(err));
@@ -499,7 +530,7 @@ export default function OpeningsManageScreen() {
         setBusy(false);
       }
     },
-    [clearImportFlow, expandFolders, folders, getAllFiles, importPgn, pendingImport, t],
+    [clearImportFlow, enrichment, expandFolders, folders, getAllFiles, importPgn, pendingImport, t],
   );
 
   const submitCreate = useCallback(async () => {

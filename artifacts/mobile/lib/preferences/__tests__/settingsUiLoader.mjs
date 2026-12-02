@@ -14,14 +14,19 @@ const overrides = new Set([
   '@/lib/openings/confirmAction',
   '@/components/SoundToggle',
   '@/components/pgn/PgnTranslationSettingsSection',
+  '@/components/speech/VoskTechnicalDiagnostic',
   '@/lib/engines',
   '@/hooks/usePersistedActivity',
   '@/hooks/useActiveSessionBack',
+  'vosk-asr',
+  'expo-modules-core',
 ]);
 export async function resolve(specifier, context, nextResolve) {
   if (
     overrides.has(specifier) ||
-    /(?:^|\/)SpeechService(?:\.ts)?$/.test(specifier)
+    /(?:^|\/)SpeechService(?:\.ts)?$/.test(specifier) ||
+    /(?:^|\/)modules\/vosk-asr(?:\/|$)/.test(specifier) ||
+    specifier.includes('expo-modules-core')
   )
     return { url: runtime, shortCircuit: true };
   if (specifier === '@react-native-community/slider')
