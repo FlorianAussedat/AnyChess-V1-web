@@ -3,8 +3,21 @@
 Cases: OK / BUG / NON TESTÉ. Priorité: P0 critique · P1 important · P2 confort.
 
 Ne pas utiliser les vraies ouvertures pour les tests destructifs.
+Ne jamais effacer les données réelles du téléphone pour tester une réinitialisation.
 
-## Recette rapide (P0)
+## APK publiée
+
+| Champ | Valeur |
+|-------|--------|
+| Fichier | `AnyChess-Preview-0.0.8-vc12-be866fe.apk` |
+| Téléchargement | https://github.com/FlorianAussedat/AnyChess-V1-web/releases/download/v0.0.8-preview-be866fe/AnyChess-Preview-0.0.8-vc12-be866fe.apk |
+| Release | https://github.com/FlorianAussedat/AnyChess-V1-web/releases/tag/v0.0.8-preview-be866fe |
+| Package | `com.anychess.preview` |
+| VersionName / Code | 0.0.8 / **12** |
+| SHA code | `be866fece0e8331b8d8f43b4ce590bc3b66c5667` |
+| Certificat | `83:CB:…:31:2C` (identique vc11) |
+
+## A. RECETTE RAPIDE (~15–20 min) — P0
 
 | # | Chemin | Action | Attendu | □ |
 |---|--------|--------|---------|---|
