@@ -3,7 +3,14 @@
  * A) Display type  B) Repertoire scope  C) Mastery indicators
  */
 import React, { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { useColors } from '@/hooks/useColors';
 import { OptionChip } from '@/components/ui/OptionChip';
 import { OpeningFolderBreadcrumb } from '@/components/openings/OpeningFolderBreadcrumb';
@@ -23,6 +30,7 @@ import { toggleDashboardTag } from '@/lib/openingStatsDashboard';
 export function OpeningTreeScopePanel({
   view,
   onViewChange,
+  onToggleTheme,
   side,
   onSideChange,
   scope,
@@ -45,6 +53,7 @@ export function OpeningTreeScopePanel({
 }: {
   view: OpeningTreeViewMode;
   onViewChange: (v: OpeningTreeViewMode) => void;
+  onToggleTheme: () => void;
   side: OpeningTrainingSide;
   onSideChange: (s: OpeningTrainingSide) => void;
   scope: OpeningStatsScopeFilter;
@@ -65,6 +74,7 @@ export function OpeningTreeScopePanel({
   onMasteryOpenChange: (v: boolean) => void;
   labels: {
     displayType: string;
+    switchTheme: string;
     graphic: string;
     list: string;
     repertoire: string;
@@ -75,6 +85,7 @@ export function OpeningTreeScopePanel({
     favorites: string;
     tags: string;
     tagSearch: string;
+    reset: string;
     showMastery: string;
     hideMastery: string;
     play: string;
@@ -108,7 +119,10 @@ export function OpeningTreeScopePanel({
     } else {
       bits.push(labels.allFolders);
     }
-    if (tagIds.length) bits.push(`${labels.tags}: ${tagIds.length}`);
+    if (tagIds.length)
+      bits.push(
+        `${labels.tags}: ${tagIds.map((id) => tagNames.find((tag) => tag.id === id)?.name ?? id).join(', ')}`,
+      );
     return bits.join(' · ');
   }, [
     favoritesOnly,
@@ -120,14 +134,17 @@ export function OpeningTreeScopePanel({
     labels.white,
     scope,
     side,
-    tagIds.length,
+    tagIds,
+    tagNames,
   ]);
 
   const filteredTags = useMemo(() => {
     const q = tagQuery.trim().toLowerCase();
-    if (!q) return tagNames;
-    return tagNames.filter((t) => t.name.toLowerCase().includes(q));
-  }, [tagNames, tagQuery]);
+    return tagNames.filter(
+      (tag) =>
+        !tagIds.includes(tag.id) && (!q || tag.name.toLowerCase().includes(q)),
+    );
+  }, [tagIds, tagNames, tagQuery]);
 
   return (
     <View style={styles.wrap} testID="opening-tree-scope-panel">
@@ -147,29 +164,55 @@ export function OpeningTreeScopePanel({
           onPress={() => onViewChange('vertical')}
           testID="tree-view-vertical"
         />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={labels.switchTheme}
+          style={[styles.theme, { borderColor: colors.border }]}
+          onPress={onToggleTheme}
+          testID="tree-theme"
+        >
+          <Text style={{ color: colors.foreground, fontSize: 13 }}>
+            {labels.switchTheme}
+          </Text>
+        </Pressable>
       </View>
 
       <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${labels.repertoire}. ${summary}`}
+        accessibilityState={{ expanded: repertoireOpen }}
         onPress={() => onRepertoireOpenChange(!repertoireOpen)}
         style={[styles.sectionHeader, { borderColor: colors.border }]}
         testID="tree-repertoire-toggle"
       >
-        <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}>
+        <Text
+          style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}
+        >
           {labels.repertoire} {repertoireOpen ? '▾' : '▸'}
         </Text>
-        {!repertoireOpen ? (
+        {
           <Text
-            style={{ color: colors.mutedForeground, fontSize: 12, marginTop: 4 }}
+            style={{
+              color: colors.mutedForeground,
+              fontSize: 12,
+              marginTop: 4,
+            }}
             numberOfLines={2}
             testID="tree-repertoire-summary"
           >
             {summary}
           </Text>
-        ) : null}
+        }
       </Pressable>
 
       {repertoireOpen ? (
-        <View style={styles.sectionBody} testID="tree-repertoire-body">
+        <ScrollView
+          style={styles.filterScroll}
+          contentContainerStyle={styles.sectionBody}
+          keyboardShouldPersistTaps="handled"
+          nestedScrollEnabled
+          testID="tree-repertoire-body"
+        >
           <View style={styles.row}>
             <OptionChip
               label={labels.white}
@@ -194,8 +237,22 @@ export function OpeningTreeScopePanel({
           </View>
 
           <OptionChip
+            label={labels.reset}
+            active={false}
+            onPress={() => {
+              onScopeChange({ kind: 'all' });
+              onFavoritesOnlyChange(false);
+              onTagIdsChange([]);
+              setTagQuery('');
+              setBrowseParentId(null);
+            }}
+            testID="tree-filters-reset"
+          />
+          <OptionChip
             label={labels.allFolders}
-            active={scope.kind === 'all' && !favoritesOnly}
+            active={
+              scope.kind === 'all' && !favoritesOnly && tagIds.length === 0
+            }
             onPress={() => {
               onScopeChange({ kind: 'all' });
               onFavoritesOnlyChange(false);
@@ -216,7 +273,8 @@ export function OpeningTreeScopePanel({
 
           <View style={styles.row}>
             {sideFolders.map((folder) => {
-              const hasChildren = listChildFolders(folders, folder.id, 'manual').length > 0;
+              const hasChildren =
+                listChildFolders(folders, folder.id, 'manual').length > 0;
               const active = scopeFolderId === folder.id;
               return (
                 <View key={folder.id} style={styles.folderChipWrap}>
@@ -225,7 +283,9 @@ export function OpeningTreeScopePanel({
                     active={active}
                     onPress={() =>
                       onScopeChange(
-                        active ? { kind: 'all' } : { kind: 'folder', folderId: folder.id },
+                        active
+                          ? { kind: 'all' }
+                          : { kind: 'folder', folderId: folder.id },
                       )
                     }
                     testID={`tree-scope-folder-${folder.id}`}
@@ -233,10 +293,14 @@ export function OpeningTreeScopePanel({
                   {hasChildren ? (
                     <Pressable
                       onPress={() => setBrowseParentId(folder.id)}
-                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={folder.name}
+                      style={styles.drill}
                       testID={`tree-scope-folder-drill-${folder.id}`}
                     >
-                      <Text style={{ color: colors.primary, fontSize: 12 }}>›</Text>
+                      <Text style={{ color: colors.primary, fontSize: 12 }}>
+                        ›
+                      </Text>
                     </Pressable>
                   ) : null}
                 </View>
@@ -261,22 +325,37 @@ export function OpeningTreeScopePanel({
             placeholderTextColor={colors.mutedForeground}
             style={[
               styles.tagSearch,
-              { borderColor: colors.border, color: colors.foreground, backgroundColor: colors.card },
+              {
+                borderColor: colors.border,
+                color: colors.foreground,
+                backgroundColor: colors.card,
+              },
             ]}
             testID="tree-tag-search"
           />
           <View style={styles.row}>
+            {tagIds.map((id) => (
+              <OptionChip
+                key={id}
+                label={tagNames.find((tag) => tag.id === id)?.name ?? id}
+                active
+                onPress={() => onTagIdsChange(toggleDashboardTag(tagIds, id))}
+                testID={`tree-tag-${id}`}
+              />
+            ))}
             {filteredTags.map((tag) => (
               <OptionChip
                 key={tag.id}
                 label={tag.name}
-                active={tagIds.includes(tag.id)}
-                onPress={() => onTagIdsChange(toggleDashboardTag(tagIds, tag.id))}
+                active={false}
+                onPress={() =>
+                  onTagIdsChange(toggleDashboardTag(tagIds, tag.id))
+                }
                 testID={`tree-tag-${tag.id}`}
               />
             ))}
           </View>
-        </View>
+        </ScrollView>
       ) : null}
 
       <Pressable
@@ -284,7 +363,9 @@ export function OpeningTreeScopePanel({
         style={[styles.sectionHeader, { borderColor: colors.border }]}
         testID="tree-mastery-toggle"
       >
-        <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}>
+        <Text
+          style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}
+        >
           {labels.mastery} {masteryOpen ? '▾' : '▸'}
         </Text>
       </Pressable>
@@ -324,6 +405,14 @@ export function OpeningTreeScopePanel({
 
 const styles = StyleSheet.create({
   wrap: { gap: 8 },
+  theme: {
+    marginLeft: 'auto',
+    minHeight: 44,
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+  },
   zoneTitle: {
     fontSize: 11,
     fontFamily: 'Inter_600SemiBold',
@@ -336,6 +425,13 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     padding: 10,
     minHeight: DesignTokens.minTouchTarget,
+    justifyContent: 'center',
+  },
+  filterScroll: { maxHeight: 180, flexGrow: 0 },
+  drill: {
+    minWidth: 48,
+    minHeight: 48,
+    alignItems: 'center',
     justifyContent: 'center',
   },
   sectionBody: { gap: 8, paddingLeft: 4 },

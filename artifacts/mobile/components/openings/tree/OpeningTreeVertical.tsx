@@ -1,7 +1,7 @@
 /**
  * List view of the openings tree — expansion controlled by active-path sync.
  */
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useLayoutEffect, useMemo, useRef } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useColors } from '@/hooks/useColors';
 import {
@@ -12,9 +12,13 @@ import {
 } from '@/lib/openingTree';
 import type { OpeningAdaptiveMasteryState } from '@/lib/openingRevision';
 import type { OpeningExerciseModeId } from '@/lib/openingStats';
-import { DesignTokens } from '@/constants/designTokens';
 
+import {
+  deepSelectionScroll,
+  OPENING_TREE_ROW_HEIGHT,
+} from '@/lib/openingTree/deepSelectionScroll';
 const ACTIVE_ORANGE = '#E67A2E';
+const ACTIVE_TEXT = '#19130F';
 
 export function OpeningTreeVertical({
   forest,
@@ -49,16 +53,14 @@ export function OpeningTreeVertical({
     [expanded, forest, selectedId],
   );
 
-  useEffect(() => {
-    if (!selectedId) return;
-    const index = rows.findIndex((r) => r.node.id === selectedId);
-    if (index < 0) return;
-    try {
-      listRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.35 });
-    } catch {
-      /* index may be off-screen before measure */
-    }
-  }, [rows, selectedId]);
+  const activeIndex = rows.findIndex((row) => row.isActive);
+  const scroll = useRef<ReturnType<typeof deepSelectionScroll>>(null);
+  useLayoutEffect(() => {
+    const request = deepSelectionScroll(activeIndex, () => listRef.current);
+    scroll.current = request;
+    request.scroll();
+    return () => request.cancel();
+  }, [activeIndex, rows]);
 
   return (
     <FlatList
@@ -68,18 +70,21 @@ export function OpeningTreeVertical({
       testID="opening-tree-vertical"
       initialNumToRender={24}
       windowSize={8}
-      onScrollToIndexFailed={(info) => {
-        setTimeout(() => {
-          listRef.current?.scrollToIndex({
-            index: info.index,
-            animated: true,
-            viewPosition: 0.35,
-          });
-        }, 80);
-      }}
+      getItemLayout={(_, index) => ({
+        length: OPENING_TREE_ROW_HEIGHT,
+        offset: OPENING_TREE_ROW_HEIGHT * index,
+        index,
+      })}
+      onScrollToIndexFailed={({ index }) => scroll.current?.failed(index)}
       renderItem={({ item }) => {
-        const { node, depth, onActivePath, isActive, isContinuation, isAlternative } =
-          item;
+        const {
+          node,
+          depth,
+          onActivePath,
+          isActive,
+          isContinuation,
+          isAlternative,
+        } = item;
         const hasChildren = node.childIds.length > 0;
         const open = expanded.has(node.id);
         const stats = showStats
@@ -94,6 +99,7 @@ export function OpeningTreeVertical({
           node.san == null
             ? labels.root
             : `${node.moveNumber}${node.playedBy === 'white' ? '.' : '...'}${node.san}`;
+        const detailColor = isActive ? ACTIVE_TEXT : colors.mutedForeground;
         const border =
           isActive || onActivePath
             ? ACTIVE_ORANGE
@@ -102,35 +108,50 @@ export function OpeningTreeVertical({
               : colors.border;
         return (
           <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={label}
+            accessibilityState={{ selected: isActive }}
             onPress={() => onSelect(node.id)}
             style={[
               styles.row,
               {
-                marginLeft: depth * 14,
+                marginLeft: Math.min(depth, 6) * 12,
                 borderColor: border,
-                backgroundColor: isActive ? colors.card : colors.background,
+                backgroundColor: isActive ? ACTIVE_ORANGE : colors.background,
                 borderWidth: isActive || onActivePath ? 2 : 1,
               },
             ]}
             testID={`tree-node-${node.plyIndex}-${node.san ?? 'root'}`}
           >
-            <Text style={{ color: colors.mutedForeground, width: 18 }}>
-              {hasChildren ? (open ? '▾' : '▸') : node.lineKeysEnding.length ? '▮' : '·'}
+            <Text style={{ color: detailColor, width: 18 }}>
+              {hasChildren
+                ? open
+                  ? '▾'
+                  : '▸'
+                : node.lineKeysEnding.length
+                  ? '▮'
+                  : '·'}
             </Text>
             <View style={styles.body}>
               <Text
+                numberOfLines={1}
                 style={[
                   styles.san,
                   {
-                    color: isActive || onActivePath ? ACTIVE_ORANGE : colors.foreground,
+                    color: isActive ? ACTIVE_TEXT : colors.foreground,
                   },
                 ]}
               >
                 {label}
-                {node.transpositionNodeIds.length ? ` · ${labels.transposition}` : ''}
+                {node.transpositionNodeIds.length
+                  ? ` · ${labels.transposition}`
+                  : ''}
               </Text>
               {showStats && stats ? (
-                <Text style={[styles.meta, { color: colors.mutedForeground }]}>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.meta, { color: detailColor }]}
+                >
                   {labels.lines}: {stats.lineCount}
                   {' · '}
                   {labels.continuations}: {stats.continuationCount}
@@ -142,7 +163,10 @@ export function OpeningTreeVertical({
                     : ` · ${stats.averageScore}%`}
                 </Text>
               ) : (
-                <Text style={[styles.meta, { color: colors.mutedForeground }]}>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.meta, { color: detailColor }]}
+                >
                   {labels.lines}: {node.lineKeysThrough.length}
                   {hasChildren
                     ? ` · ${labels.continuations}: ${node.childIds.length}`
@@ -166,7 +190,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     padding: 10,
     marginBottom: 6,
-    minHeight: DesignTokens.minTouchTarget,
+    height: OPENING_TREE_ROW_HEIGHT - 6,
   },
   body: { flex: 1, gap: 2 },
   san: { fontSize: 14, fontFamily: 'Inter_600SemiBold' },

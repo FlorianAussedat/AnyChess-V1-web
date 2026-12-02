@@ -2,7 +2,10 @@
  * Interactive openings tree model (0.0.8 PR08).
  * Derived from repertoire lines — not a second storage SoT.
  */
-import type { OpeningExerciseModeId, OpeningTrainingSide } from '../openingStats/types.ts';
+import type {
+  OpeningExerciseModeId,
+  OpeningTrainingSide,
+} from '../openingStats/types.ts';
 import type { OpeningMasteryAggregate } from '../openingRevision/aggregates.ts';
 
 export type OpeningTreeLineRef = {
@@ -68,6 +71,7 @@ export type OpeningTreeForest = {
   builtAtIso: string;
   durationMs: number;
   nodeCount: number;
+  transposeMs?: number;
 };
 
 export type OpeningTreeNodeStats = OpeningMasteryAggregate & {

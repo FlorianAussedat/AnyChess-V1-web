@@ -14,10 +14,13 @@ import type {
   OpeningMoveAttemptEvent,
   OpeningTrainingSession,
 } from '../openingStats/types.ts';
-import type { RepertoireFolder, StoredPgnFile } from '../repertoire/storage/types.ts';
+import type {
+  RepertoireFolder,
+  StoredPgnFile,
+} from '../repertoire/storage/types.ts';
 import { openingEnrichmentStore } from '../repertoire/OpeningEnrichmentStore.ts';
 import {
-  folderLineKeyIndex,
+  collectDashboardLines,
   currentRevisionMap,
 } from '../openingStatsDashboard/scope.ts';
 import type {
@@ -33,6 +36,7 @@ export type OpeningTreeBuildTimings = {
   parseMs: number;
   forestMs: number;
   transposeMs: number;
+  statsLoadMs: number;
   statsMs: number;
   totalMs: number;
 };
@@ -55,37 +59,80 @@ export async function buildOpeningTreeModel(input: {
   tagIds?: readonly string[];
   favoritesOnly?: boolean;
   mode?: OpeningExerciseModeId;
+  showMastery?: boolean;
+  reuseForest?: OpeningTreeForest;
   nowMs?: number;
 }): Promise<OpeningTreeModel> {
   const t0 = Date.now();
   await openingEnrichmentStore.ensureLoaded().catch(() => {});
-  const folderLineKeys = folderLineKeyIndex({
-    folders: input.folders,
-    files: input.files,
-  });
-  const tLoad = Date.now();
-  const { sessions, events } = await openingStatsStore.loadAll({ folderLineKeys });
-  const parseMs = Date.now() - tLoad;
-
-  const tLines = Date.now();
-  const lines = collectOpeningTreeLines({
-    folders: input.folders,
-    files: input.files,
-    scope: input.scope ?? { kind: 'all' },
-    side: input.side ?? 'all',
-    tagIds: input.tagIds,
-    favoritesOnly: input.favoritesOnly,
-  });
-  const lineCollectMs = Date.now() - tLines;
-
-  const tForest = Date.now();
-  const forest = buildOpeningTree({ lines, nowMs: input.nowMs });
-  const forestMs = Date.now() - tForest;
-  // Transpositions are linked inside buildOpeningTree; expose forest.durationMs
-  // as the tree builder's own wall time, and approximate transpose share.
-  const transposeMs = Math.min(forest.durationMs, forestMs);
-
+  const tLines = performance.now();
+  const lines =
+    input.reuseForest?.lines ??
+    collectOpeningTreeLines({
+      folders: input.folders,
+      files: input.files,
+      scope: input.scope ?? { kind: 'all' },
+      side: input.side ?? 'all',
+      tagIds: input.tagIds,
+      favoritesOnly: input.favoritesOnly,
+    });
+  const parseMs = performance.now() - tLines;
+  const tForest = performance.now();
+  const forest =
+    input.reuseForest ?? buildOpeningTree({ lines, nowMs: input.nowMs });
+  const transposeMs = input.reuseForest ? 0 : (forest.transposeMs ?? 0);
+  const forestMs = input.reuseForest
+    ? 0
+    : performance.now() - tForest - transposeMs;
   const mode = input.mode ?? 'recite-line';
+  if (input.showMastery === false) {
+    const totalMs = Date.now() - t0;
+    return {
+      forest,
+      mode,
+      durationMs: totalMs,
+      masteryStates: new Map(),
+      sessions: [],
+      events: [],
+      timings: {
+        parseMs,
+        forestMs,
+        transposeMs,
+        statsLoadMs: 0,
+        statsMs: 0,
+        totalMs,
+      },
+    };
+  }
+
+  const tLoad = performance.now();
+  const parents = new Map(
+    input.folders.map((folder) => [folder.id, folder.parentId]),
+  );
+  const folderLineKeys = new Map(
+    input.folders.map((folder) => [folder.id, new Set<string>()]),
+  );
+  const allLines = collectDashboardLines({
+    folders: input.folders,
+    files: input.files,
+    scope: { kind: 'all' },
+    side: 'all',
+  });
+  for (const line of allLines) {
+    let id: string | null | undefined = line.folderId;
+    const key = openingStatsLineKey(line.fileId, line.pathId);
+    while (id) {
+      const keys = folderLineKeys.get(id);
+      if (!keys || keys.has(key)) break;
+      keys.add(key);
+      id = parents.get(id);
+    }
+  }
+  const { sessions, events } = await openingStatsStore.loadAll({
+    folderLineKeys,
+  });
+  const statsLoadMs = performance.now() - tLoad;
+  const tStats = performance.now();
   const revisionMap = currentRevisionMap(
     lines.map((l) => ({
       fileId: l.fileId,
@@ -109,7 +156,6 @@ export async function buildOpeningTreeModel(input: {
         }
       : systemOpeningRevisionClock();
 
-  const tStats = Date.now();
   const masteryStates = reconstructAdaptiveMastery({
     sessions,
     events,
@@ -121,11 +167,13 @@ export async function buildOpeningTreeModel(input: {
   // Keep current revision only
   const current = new Map<string, OpeningAdaptiveMasteryState>();
   for (const [key, state] of masteryStates) {
-    const cur = revisionMap.get(openingStatsLineKey(state.fileId, state.pathId));
+    const cur = revisionMap.get(
+      openingStatsLineKey(state.fileId, state.pathId),
+    );
     if (cur != null && state.contentRevision !== cur) continue;
     current.set(key, state);
   }
-  const statsMs = Date.now() - tStats;
+  const statsMs = performance.now() - tStats;
   const totalMs = Date.now() - t0;
 
   return {
@@ -134,7 +182,8 @@ export async function buildOpeningTreeModel(input: {
     mode,
     durationMs: totalMs,
     timings: {
-      parseMs: parseMs + lineCollectMs,
+      parseMs,
+      statsLoadMs,
       forestMs,
       transposeMs,
       statsMs,

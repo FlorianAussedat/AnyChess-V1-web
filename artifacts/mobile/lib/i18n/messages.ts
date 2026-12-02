@@ -279,6 +279,9 @@ export type MessageKey =
   | 'openings.hubTreeHint'
   | 'openings.treeViewVertical'
   | 'openings.treeViewGraphic'
+  | 'openings.treeUseLightTheme'
+  | 'openings.treeUseDarkTheme'
+  | 'openings.treeEmptyForFilters'
   | 'openings.treeEmpty'
   | 'openings.treeRoot'
   | 'openings.treeLines'
@@ -2044,6 +2047,9 @@ const fr: Dict = {
   'openings.hubTreeHint': 'Vue graphique et verticale de tes lignes.',
   'openings.treeViewVertical': 'Liste',
   'openings.treeViewGraphic': 'Graphique',
+  'openings.treeUseLightTheme': 'Thème clair',
+  'openings.treeUseDarkTheme': 'Thème sombre',
+  'openings.treeEmptyForFilters': 'Aucune ouverture pour ce camp avec les filtres actifs. Vérifiez le camp ou réinitialisez les filtres.',
   'openings.treeEmpty': 'Aucune ligne dans ce périmètre.',
   'openings.treeRoot': 'Départ',
   'openings.treeLines': 'Lignes',
@@ -3976,6 +3982,9 @@ const en: Dict = {
   'openings.hubTreeHint': 'Graphic and vertical views of your lines.',
   'openings.treeViewVertical': 'List',
   'openings.treeViewGraphic': 'Graphic',
+  'openings.treeUseLightTheme': 'Light theme',
+  'openings.treeUseDarkTheme': 'Dark theme',
+  'openings.treeEmptyForFilters': 'No openings match this side and the active filters. Check the side or reset the filters.',
   'openings.treeEmpty': 'No lines in this scope.',
   'openings.treeRoot': 'Start',
   'openings.treeLines': 'Lines',

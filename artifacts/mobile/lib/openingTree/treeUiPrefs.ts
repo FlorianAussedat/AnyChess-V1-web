@@ -3,6 +3,7 @@
  * Persists the last chosen camp so White/Black are never mixed by accident.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { serializedUpdate } from '../storage/serializedUpdate.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import type { OpeningTrainingSide } from '../openingStats/types.ts';
 import type { OpeningTreeViewMode } from './types.ts';
@@ -42,11 +43,10 @@ export async function loadOpeningTreeUiPrefs(): Promise<OpeningTreeUiPrefs> {
 export async function saveOpeningTreeUiPrefs(
   prefs: Partial<OpeningTreeUiPrefs>,
 ): Promise<OpeningTreeUiPrefs> {
-  const current = await loadOpeningTreeUiPrefs();
-  const next: OpeningTreeUiPrefs = {
-    side: prefs.side === 'black' || prefs.side === 'white' ? prefs.side : current.side,
-    view: prefs.view === 'vertical' || prefs.view === 'graphic' ? prefs.view : current.view,
-  };
-  await AsyncStorage.setItem(KEY, JSON.stringify(next));
-  return next;
+  return serializedUpdate(AsyncStorage, KEY, async () => {
+    const current = await loadOpeningTreeUiPrefs();
+    const next: OpeningTreeUiPrefs = { ...current, ...prefs };
+    await AsyncStorage.setItem(KEY, JSON.stringify(next));
+    return next;
+  });
 }

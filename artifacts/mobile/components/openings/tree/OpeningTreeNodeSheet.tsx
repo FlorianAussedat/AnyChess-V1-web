@@ -13,12 +13,16 @@ import {
   buildOpeningTreeNodeWeakPlies,
   linesForNode,
   openingTreeSansToNode,
+  openingTreePathToRoot,
   type OpeningTreeForest,
   type OpeningTreeNode,
   type OpeningTreeNodeId,
 } from '@/lib/openingTree';
 import type { OpeningAdaptiveMasteryState } from '@/lib/openingRevision';
-import type { OpeningExerciseModeId, OpeningMoveAttemptEvent } from '@/lib/openingStats';
+import type {
+  OpeningExerciseModeId,
+  OpeningMoveAttemptEvent,
+} from '@/lib/openingStats';
 
 export function OpeningTreeNodeSheet({
   forest,
@@ -60,7 +64,6 @@ export function OpeningTreeNodeSheet({
     gotoPath: string;
     prev: string;
     goRoot: string;
-    position: string;
     currentMove: string;
     pickContinuation: string;
   };
@@ -85,7 +88,10 @@ export function OpeningTreeNodeSheet({
     [forest, masteryStates, mode, node, showStats],
   );
   const lines = useMemo(() => linesForNode(forest, node), [forest, node]);
-  const sans = useMemo(() => openingTreeSansToNode(forest, node.id), [forest, node.id]);
+  const sans = useMemo(
+    () => openingTreeSansToNode(forest, node.id),
+    [forest, node.id],
+  );
   const weak = useMemo(
     () =>
       showStats
@@ -99,73 +105,171 @@ export function OpeningTreeNodeSheet({
         : [],
     [events, forest, mode, node, showStats],
   );
-  const board = useMemo(() => {
-    try {
-      return boardFromFen(node.fen);
-    } catch {
-      return null;
-    }
-  }, [node.fen]);
-
   const moveLabel = node.san
     ? `${node.moveNumber}${node.playedBy === 'white' ? '.' : '...'}${node.san}`
     : '●';
 
-  const rootId = forest.roots[0] ?? null;
+  const rootId = openingTreePathToRoot(forest, node.id)[0]?.id;
 
   return (
-    <ScrollView style={styles.sheet} testID="opening-tree-node-sheet">
-      <View style={styles.navRow}>
-        <Pressable
-          disabled={!node.parentId}
-          onPress={() => node.parentId && onGotoNode(node.parentId)}
-          style={[
-            styles.navBtn,
-            { borderColor: colors.border, opacity: node.parentId ? 1 : 0.4 },
-          ]}
-          testID="tree-node-prev"
-        >
-          <Text style={{ color: colors.foreground }}>{labels.prev}</Text>
-        </Pressable>
-        <Pressable
-          disabled={!rootId || node.id === rootId}
-          onPress={onGotoRoot}
-          style={[
-            styles.navBtn,
-            {
-              borderColor: colors.border,
-              opacity: rootId && node.id !== rootId ? 1 : 0.4,
-            },
-          ]}
-          testID="tree-node-root"
-        >
-          <Text style={{ color: colors.foreground }}>{labels.goRoot}</Text>
-        </Pressable>
+    <View style={styles.sheet} testID="opening-tree-node-sheet">
+      <View style={styles.positionRow}>
+        <OpeningTreeBoard fen={node.fen} flipped={boardFlipped} size={144} />
+        <ScrollView style={styles.details} nestedScrollEnabled>
+          <View style={styles.navRow}>
+            <Pressable
+              disabled={!node.parentId}
+              onPress={() => node.parentId && onGotoNode(node.parentId)}
+              style={[
+                styles.navBtn,
+                {
+                  borderColor: colors.border,
+                  opacity: node.parentId ? 1 : 0.4,
+                },
+              ]}
+              testID="tree-node-prev"
+            >
+              <Text style={{ color: colors.foreground }}>{labels.prev}</Text>
+            </Pressable>
+            <Pressable
+              disabled={!rootId || node.id === rootId}
+              onPress={onGotoRoot}
+              style={[
+                styles.navBtn,
+                {
+                  borderColor: colors.border,
+                  opacity: rootId && node.id !== rootId ? 1 : 0.4,
+                },
+              ]}
+              testID="tree-node-root"
+            >
+              <Text style={{ color: colors.foreground }}>{labels.goRoot}</Text>
+            </Pressable>
+          </View>
+
+          <Text
+            style={[styles.title, { color: colors.foreground }]}
+            accessibilityLabel={labels.currentMove}
+          >
+            {moveLabel}
+          </Text>
+          <Text
+            style={{ color: colors.foreground, fontFamily: 'Inter_400Regular' }}
+          >
+            {sans.length ? sans.join(' ') : '—'}
+          </Text>
+          {showStats && stats ? (
+            <>
+              <Text style={[styles.section, { color: colors.mutedForeground }]}>
+                {labels.stats}
+              </Text>
+              <Text style={{ color: colors.foreground, fontSize: 13 }}>
+                {labels.lines}: {stats.lineCount}
+                {' · '}
+                {labels.continuations}: {stats.continuationCount}
+                {' · '}
+                {stats.averageScore == null
+                  ? labels.unevaluated
+                  : `${stats.averageScore} %`}
+                {' · '}
+                new {stats.new} / frag {stats.fragile} / learn {stats.learning}{' '}
+                / mast {stats.mastered}
+                {' · '}
+                due {stats.due}
+              </Text>
+
+              <Text style={[styles.section, { color: colors.mutedForeground }]}>
+                {labels.weak}
+              </Text>
+              {weak.length === 0 ? (
+                <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
+                  —
+                </Text>
+              ) : (
+                weak.map((w) => (
+                  <Text
+                    key={`${w.lineKey}:${w.plyIndex}:${w.expectedSan}`}
+                    style={{ color: colors.foreground, fontSize: 13 }}
+                  >
+                    {w.expectedSan ?? '?'} · ply {w.plyIndex} · frag{' '}
+                    {Math.round(w.fragility * 100)}%
+                  </Text>
+                ))
+              )}
+            </>
+          ) : null}
+
+          <Text style={[styles.section, { color: colors.mutedForeground }]}>
+            {labels.lines}
+          </Text>
+          {lines.slice(0, 12).map((l) => (
+            <Text
+              key={`${l.fileId}:${l.pathId}`}
+              style={{ color: colors.foreground, fontSize: 13 }}
+            >
+              {l.displayName} · {l.folderName}
+            </Text>
+          ))}
+
+          {node.transpositionNodeIds.length > 0 ? (
+            <>
+              <Text style={[styles.section, { color: colors.mutedForeground }]}>
+                {labels.transpositions}
+              </Text>
+              {node.transpositionNodeIds.map((id) => {
+                const other = forest.nodes.get(id);
+                if (!other) return null;
+                return (
+                  <Pressable
+                    key={id}
+                    accessibilityRole="button"
+                    style={styles.navBtn}
+                    onPress={() => onGotoNode(id)}
+                    testID={`tree-transpose-${id}`}
+                  >
+                    <Text
+                      style={{
+                        color: colors.mutedForeground,
+                        fontFamily: 'Inter_500Medium',
+                      }}
+                    >
+                      {labels.gotoPath}:{' '}
+                      {openingTreeSansToNode(forest, id).join(' ') || '●'}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </>
+          ) : null}
+
+          <View style={styles.actions}>
+            <Action label={labels.study} onPress={onStudy} colors={colors} />
+            <Action
+              label={labels.play}
+              onPress={() => onTrain('play')}
+              colors={colors}
+              primary
+            />
+            <Action
+              label={labels.recite}
+              onPress={() => onTrain('recite')}
+              colors={colors}
+              primary
+            />
+            <Action
+              label={labels.review}
+              onPress={() => onTrain('review')}
+              colors={colors}
+            />
+            <Action label={labels.edit} onPress={onEdit} colors={colors} />
+            <Action
+              label={labels.variant}
+              onPress={onCreateVariant}
+              colors={colors}
+            />
+          </View>
+        </ScrollView>
       </View>
-
-      <Text style={[styles.section, { color: colors.mutedForeground }]}>
-        {labels.position}
-      </Text>
-      <View style={styles.boardWrap}>
-        {board ? (
-          <ChessBoard board={board} lastMove={null} isFlipped={boardFlipped} sizeMode="default" />
-        ) : (
-          <Text style={{ color: colors.mutedForeground }}>—</Text>
-        )}
-      </View>
-
-      <Text style={[styles.section, { color: colors.mutedForeground }]}>
-        {labels.currentMove}
-      </Text>
-      <Text style={[styles.title, { color: colors.foreground }]}>{moveLabel}</Text>
-
-      <Text style={[styles.section, { color: colors.mutedForeground }]}>
-        {labels.sequence}
-      </Text>
-      <Text style={{ color: colors.foreground, fontFamily: 'Inter_400Regular' }}>
-        {sans.length ? sans.join(' ') : '—'}
-      </Text>
-
       <Text style={[styles.section, { color: colors.mutedForeground }]}>
         {labels.continuations}
       </Text>
@@ -175,13 +279,21 @@ export function OpeningTreeNodeSheet({
         <>
           {node.childIds.length > 1 ? (
             <Text
-              style={{ color: colors.mutedForeground, fontSize: 12, marginBottom: 6 }}
+              style={{
+                color: colors.mutedForeground,
+                fontSize: 12,
+                marginBottom: 6,
+              }}
               testID="tree-multi-continuation-hint"
             >
               {labels.pickContinuation}
             </Text>
           ) : null}
-          <View style={styles.contRow}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator
+            contentContainerStyle={styles.contRow}
+          >
             {node.childIds.map((id) => {
               const child = forest.nodes.get(id);
               if (!child?.san) return null;
@@ -190,92 +302,52 @@ export function OpeningTreeNodeSheet({
                 <Pressable
                   key={id}
                   onPress={() => onGotoNode(id)}
-                  style={[styles.contBtn, { borderColor: colors.primary, backgroundColor: colors.card }]}
+                  style={[
+                    styles.contBtn,
+                    {
+                      borderColor: colors.primary,
+                      backgroundColor: colors.card,
+                    },
+                  ]}
                   testID={`tree-cont-${child.san}`}
                 >
-                  <Text style={{ color: colors.primary, fontFamily: 'Inter_600SemiBold' }}>
+                  <Text
+                    style={{
+                      color: colors.primary,
+                      fontFamily: 'Inter_600SemiBold',
+                    }}
+                  >
                     {sanLabel}
                   </Text>
                 </Pressable>
               );
             })}
-          </View>
+          </ScrollView>
         </>
       )}
-
-      {showStats && stats ? (
-        <>
-          <Text style={[styles.section, { color: colors.mutedForeground }]}>
-            {labels.stats}
-          </Text>
-          <Text style={{ color: colors.foreground, fontSize: 13 }}>
-            {labels.lines}: {stats.lineCount}
-            {' · '}
-            {labels.continuations}: {stats.continuationCount}
-            {' · '}
-            {stats.averageScore == null ? labels.unevaluated : `${stats.averageScore} %`}
-            {' · '}
-            new {stats.new} / frag {stats.fragile} / learn {stats.learning} / mast{' '}
-            {stats.mastered}
-            {' · '}
-            due {stats.due}
-          </Text>
-
-          <Text style={[styles.section, { color: colors.mutedForeground }]}>
-            {labels.weak}
-          </Text>
-          {weak.length === 0 ? (
-            <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>—</Text>
-          ) : (
-            weak.map((w) => (
-              <Text
-                key={`${w.lineKey}:${w.plyIndex}:${w.expectedSan}`}
-                style={{ color: colors.foreground, fontSize: 13 }}
-              >
-                {w.expectedSan ?? '?'} · ply {w.plyIndex} · frag{' '}
-                {Math.round(w.fragility * 100)}%
-              </Text>
-            ))
-          )}
-        </>
-      ) : null}
-
-      <Text style={[styles.section, { color: colors.mutedForeground }]}>{labels.lines}</Text>
-      {lines.slice(0, 12).map((l) => (
-        <Text key={`${l.fileId}:${l.pathId}`} style={{ color: colors.foreground, fontSize: 13 }}>
-          {l.displayName} · {l.folderName}
-        </Text>
-      ))}
-
-      {node.transpositionNodeIds.length > 0 ? (
-        <>
-          <Text style={[styles.section, { color: colors.mutedForeground }]}>
-            {labels.transpositions}
-          </Text>
-          {node.transpositionNodeIds.map((id) => {
-            const other = forest.nodes.get(id);
-            if (!other) return null;
-            return (
-              <Pressable key={id} onPress={() => onGotoNode(id)} testID={`tree-transpose-${id}`}>
-                <Text style={{ color: colors.mutedForeground, fontFamily: 'Inter_500Medium' }}>
-                  {labels.gotoPath}: {openingTreeSansToNode(forest, id).join(' ') || '●'}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </>
-      ) : null}
-
-      <View style={styles.actions}>
-        <Action label={labels.study} onPress={onStudy} colors={colors} />
-        <Action label={labels.play} onPress={() => onTrain('play')} colors={colors} primary />
-        <Action label={labels.recite} onPress={() => onTrain('recite')} colors={colors} primary />
-        <Action label={labels.review} onPress={() => onTrain('review')} colors={colors} />
-        <Action label={labels.edit} onPress={onEdit} colors={colors} />
-        <Action label={labels.variant} onPress={onCreateVariant} colors={colors} />
-      </View>
-    </ScrollView>
+    </View>
   );
+}
+
+export function OpeningTreeBoard({
+  fen,
+  flipped,
+  size,
+}: {
+  fen: string;
+  flipped: boolean;
+  size: number;
+}) {
+  const board = useMemo(() => {
+    try {
+      return boardFromFen(fen);
+    } catch {
+      return null;
+    }
+  }, [fen]);
+  return board ? (
+    <ChessBoard board={board} lastMove={null} isFlipped={flipped} size={size} />
+  ) : null;
 }
 
 function Action({
@@ -314,7 +386,9 @@ function Action({
 }
 
 const styles = StyleSheet.create({
-  sheet: { maxHeight: 420, paddingHorizontal: 4 },
+  sheet: { paddingHorizontal: 4, flexShrink: 0 },
+  positionRow: { height: 144, flexDirection: 'row', gap: 8 },
+  details: { flex: 1 },
   navRow: { flexDirection: 'row', gap: 8, marginBottom: 8, flexWrap: 'wrap' },
   navBtn: {
     borderWidth: 1,
@@ -324,7 +398,6 @@ const styles = StyleSheet.create({
     minHeight: DesignTokens.minTouchTarget,
     justifyContent: 'center',
   },
-  boardWrap: { alignItems: 'center', marginBottom: 8 },
   title: { fontSize: 16, fontFamily: 'Inter_600SemiBold', marginBottom: 6 },
   section: {
     fontSize: 11,
@@ -334,7 +407,7 @@ const styles = StyleSheet.create({
     marginTop: 10,
     marginBottom: 4,
   },
-  contRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  contRow: { flexDirection: 'row', gap: 8 },
   contBtn: {
     borderWidth: 1,
     borderRadius: 8,

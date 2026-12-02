@@ -5,17 +5,21 @@
  * selected node — never a second independent expanded store that can drift
  * from the board position.
  */
-import type { OpeningTreeForest, OpeningTreeNode, OpeningTreeNodeId } from './types.ts';
+import type {
+  OpeningTreeForest,
+  OpeningTreeNode,
+  OpeningTreeNodeId,
+} from './types.ts';
 import { openingTreePathToRoot } from './buildTree.ts';
 
 export const OPENING_TREE_LAYOUT = {
   /** Horizontal gap between sibling leaf columns. */
-  colGap: 72,
+  colGap: 116,
   /** Vertical gap between successive plies (top → bottom). */
-  rowGap: 64,
+  rowGap: 72,
   /** Radius used by the SVG renderer for hit targets. */
-  nodeRadius: 16,
-  padding: 36,
+  nodeRadius: 24,
+  padding: 58,
 } as const;
 
 export type OpeningTreeLaidOutNode = {
@@ -23,6 +27,7 @@ export type OpeningTreeLaidOutNode = {
   x: number;
   y: number;
   label: string;
+  movePrefix: string;
   parentId: OpeningTreeNodeId | null;
   lineCount: number;
   isEnding: boolean;
@@ -148,6 +153,9 @@ export function layoutVisibleTree(
       x: xCenter,
       y: depth * OPENING_TREE_LAYOUT.rowGap + OPENING_TREE_LAYOUT.padding,
       label: node.san ?? '●',
+      movePrefix: node.playedBy
+        ? `${node.moveNumber}${node.playedBy === 'white' ? '.' : '...'}`
+        : '',
       parentId: node.parentId,
       lineCount: node.lineKeysThrough.length,
       isEnding: node.lineKeysEnding.length > 0,
@@ -179,8 +187,8 @@ export function layoutBounds(nodes: readonly OpeningTreeLaidOutNode[]): {
   const minY = Math.min(...nodes.map((n) => n.y)) - pad;
   const maxY = Math.max(...nodes.map((n) => n.y)) + pad;
   return {
-    width: Math.max(280, maxX - minX),
-    height: Math.max(200, maxY - minY),
+    width: maxX - minX,
+    height: maxY - minY,
     minX,
     minY,
     maxX,
@@ -188,35 +196,47 @@ export function layoutBounds(nodes: readonly OpeningTreeLaidOutNode[]): {
   };
 }
 
-/** Translate needed to centre `targetId` in a viewport of given size. */
-export function translateToCenterNode(
-  nodes: readonly OpeningTreeLaidOutNode[],
-  targetId: OpeningTreeNodeId | null,
-  viewportW: number,
-  viewportH: number,
-  scale: number,
-): { x: number; y: number } {
-  const target = targetId ? nodes.find((n) => n.id === targetId) : nodes[0];
-  if (!target) return { x: 0, y: 0 };
-  return {
-    x: viewportW / 2 - target.x * scale,
-    y: viewportH / 2 - target.y * scale,
-  };
-}
-
-/**
- * Fit scale so currently visible nodes fill the viewport (with margin),
- * without shrinking below a readable floor when the forest is huge and
- * collapsed to the active path only.
- */
 export function fitScaleForVisible(
   bounds: { width: number; height: number },
   viewportW: number,
   viewportH: number,
 ): number {
-  const sx = (viewportW * 0.92) / Math.max(bounds.width, 1);
-  const sy = (viewportH * 0.92) / Math.max(bounds.height, 1);
-  return Math.min(1.6, Math.max(0.55, Math.min(sx, sy)));
+  return Math.min(
+    1.6,
+    (viewportW * 0.94) / bounds.width,
+    (viewportH * 0.94) / bounds.height,
+  );
+}
+
+/** Both the SVG and the camera use coordinates relative to the layout bounds. */
+export function cameraForVisible(
+  bounds: ReturnType<typeof layoutBounds>,
+  viewport: { w: number; h: number },
+  target?: { x: number; y: number },
+  scale = fitScaleForVisible(bounds, viewport.w, viewport.h),
+) {
+  return {
+    scale,
+    x:
+      viewport.w / 2 -
+      (target ? target.x - bounds.minX : bounds.width / 2) * scale,
+    y:
+      viewport.h / 2 -
+      (target ? target.y - bounds.minY : bounds.height / 2) * scale,
+  };
+}
+
+export function boundedCameraOffset(
+  offset: number,
+  viewport: number,
+  extent: number,
+): number {
+  'worklet';
+  const gutter = Math.min(72, viewport / 3);
+  return Math.max(
+    Math.min(viewport - extent - gutter, -gutter),
+    Math.min(viewport - gutter, offset),
+  );
 }
 
 /** Resolve a node id from a SAN path under a given root (or first matching root). */
@@ -231,7 +251,9 @@ export function findNodeBySans(
     if (!cur) continue;
     let ok = true;
     for (const san of sans) {
-      const nextId = cur.childIds.find((cid) => forest.nodes.get(cid)?.san === san);
+      const nextId = cur.childIds.find(
+        (cid) => forest.nodes.get(cid)?.san === san,
+      );
       if (!nextId) {
         ok = false;
         break;
