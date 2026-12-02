@@ -5,7 +5,11 @@ import { openingStatsStore } from '../openingStats/OpeningStatsStore.ts';
 import { reconstructAdaptiveMastery } from '../openingRevision/reconstruct.ts';
 import { systemOpeningRevisionClock } from '../openingRevision/clock.ts';
 import type { OpeningAdaptiveMasteryState } from '../openingRevision/types.ts';
-import type { OpeningExerciseModeId } from '../openingStats/types.ts';
+import type {
+  OpeningExerciseModeId,
+  OpeningMoveAttemptEvent,
+  OpeningTrainingSession,
+} from '../openingStats/types.ts';
 import type { RepertoireFolder, StoredPgnFile } from '../repertoire/storage/types.ts';
 import { openingEnrichmentStore } from '../repertoire/OpeningEnrichmentStore.ts';
 import {
@@ -26,6 +30,8 @@ export type OpeningTreeModel = {
   masteryStates: Map<string, OpeningAdaptiveMasteryState>;
   mode: OpeningExerciseModeId;
   durationMs: number;
+  sessions: OpeningTrainingSession[];
+  events: OpeningMoveAttemptEvent[];
 };
 
 export async function buildOpeningTreeModel(input: {
@@ -101,5 +107,7 @@ export async function buildOpeningTreeModel(input: {
     masteryStates: current,
     mode,
     durationMs: Date.now() - t0,
+    sessions,
+    events,
   };
 }

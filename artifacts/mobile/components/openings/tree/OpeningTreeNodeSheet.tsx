@@ -6,29 +6,34 @@ import { DesignTokens } from '@/constants/designTokens';
 import { boardFromFen } from '@/lib/chessCulture';
 import {
   buildOpeningTreeNodeStats,
+  buildOpeningTreeNodeWeakPlies,
   linesForNode,
   openingTreeSansToNode,
   type OpeningTreeForest,
   type OpeningTreeNode,
+  type OpeningTreeNodeId,
 } from '@/lib/openingTree';
 import type { OpeningAdaptiveMasteryState } from '@/lib/openingRevision';
-import type { OpeningExerciseModeId } from '@/lib/openingStats';
+import type { OpeningExerciseModeId, OpeningMoveAttemptEvent } from '@/lib/openingStats';
 
 export function OpeningTreeNodeSheet({
   forest,
   node,
   masteryStates,
+  events,
   mode,
   boardFlipped,
   labels,
   onTrain,
   onStudy,
   onCreateVariant,
-  onGotoTranspose,
+  onEdit,
+  onGotoNode,
 }: {
   forest: OpeningTreeForest;
   node: OpeningTreeNode;
   masteryStates: Map<string, OpeningAdaptiveMasteryState>;
+  events: readonly OpeningMoveAttemptEvent[];
   mode: OpeningExerciseModeId;
   boardFlipped: boolean;
   labels: {
@@ -37,18 +42,23 @@ export function OpeningTreeNodeSheet({
     stats: string;
     continuations: string;
     transpositions: string;
+    weak: string;
     study: string;
     play: string;
     recite: string;
     review: string;
     variant: string;
+    edit: string;
     unevaluated: string;
     gotoPath: string;
+    prev: string;
+    next: string;
   };
   onTrain: (kind: 'play' | 'recite' | 'review') => void;
   onStudy: () => void;
   onCreateVariant: () => void;
-  onGotoTranspose: (id: string) => void;
+  onEdit: () => void;
+  onGotoNode: (id: OpeningTreeNodeId) => void;
 }) {
   const colors = useColors();
   const stats = useMemo(
@@ -63,6 +73,17 @@ export function OpeningTreeNodeSheet({
   );
   const lines = useMemo(() => linesForNode(forest, node), [forest, node]);
   const sans = useMemo(() => openingTreeSansToNode(forest, node.id), [forest, node.id]);
+  const weak = useMemo(
+    () =>
+      buildOpeningTreeNodeWeakPlies({
+        forest,
+        node,
+        events,
+        mode,
+        limit: 8,
+      }),
+    [events, forest, mode, node],
+  );
   const board = useMemo(() => {
     try {
       return boardFromFen(node.fen);
@@ -73,6 +94,26 @@ export function OpeningTreeNodeSheet({
 
   return (
     <ScrollView style={styles.sheet} testID="opening-tree-node-sheet">
+      <View style={styles.navRow}>
+        <Pressable
+          disabled={!node.parentId}
+          onPress={() => node.parentId && onGotoNode(node.parentId)}
+          style={[styles.navBtn, { borderColor: colors.border, opacity: node.parentId ? 1 : 0.4 }]}
+          testID="tree-node-prev"
+        >
+          <Text style={{ color: colors.foreground }}>{labels.prev}</Text>
+        </Pressable>
+        {node.childIds[0] ? (
+          <Pressable
+            onPress={() => onGotoNode(node.childIds[0]!)}
+            style={[styles.navBtn, { borderColor: colors.border }]}
+            testID="tree-node-next"
+          >
+            <Text style={{ color: colors.foreground }}>{labels.next}</Text>
+          </Pressable>
+        ) : null}
+      </View>
+
       <View style={styles.boardWrap}>
         {board ? (
           <ChessBoard board={board} lastMove={null} isFlipped={boardFlipped} sizeMode="default" />
@@ -109,7 +150,7 @@ export function OpeningTreeNodeSheet({
           const child = forest.nodes.get(id);
           if (!child?.san) return null;
           return (
-            <Pressable key={id} onPress={() => onGotoTranspose(id)}>
+            <Pressable key={id} onPress={() => onGotoNode(id)}>
               <Text style={{ color: colors.primary, fontSize: 13, fontFamily: 'Inter_600SemiBold' }}>
                 {child.moveNumber}
                 {child.playedBy === 'white' ? '.' : '...'}
@@ -129,6 +170,20 @@ export function OpeningTreeNodeSheet({
         </Text>
       ))}
 
+      <Text style={[styles.section, { color: colors.mutedForeground }]}>{labels.weak}</Text>
+      {weak.length === 0 ? (
+        <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>—</Text>
+      ) : (
+        weak.map((w) => (
+          <Text
+            key={`${w.lineKey}:${w.plyIndex}:${w.expectedSan}`}
+            style={{ color: colors.foreground, fontSize: 13 }}
+          >
+            {w.expectedSan ?? '?'} · ply {w.plyIndex} · frag {Math.round(w.fragility * 100)}%
+          </Text>
+        ))
+      )}
+
       {node.transpositionNodeIds.length > 0 ? (
         <>
           <Text style={[styles.section, { color: colors.mutedForeground }]}>
@@ -138,7 +193,7 @@ export function OpeningTreeNodeSheet({
             const other = forest.nodes.get(id);
             if (!other) return null;
             return (
-              <Pressable key={id} onPress={() => onGotoTranspose(id)}>
+              <Pressable key={id} onPress={() => onGotoNode(id)}>
                 <Text style={{ color: colors.primary, fontFamily: 'Inter_600SemiBold' }}>
                   {labels.gotoPath}: {openingTreeSansToNode(forest, id).join(' ') || '●'}
                 </Text>
@@ -153,6 +208,7 @@ export function OpeningTreeNodeSheet({
         <Action label={labels.play} onPress={() => onTrain('play')} colors={colors} primary />
         <Action label={labels.recite} onPress={() => onTrain('recite')} colors={colors} primary />
         <Action label={labels.review} onPress={() => onTrain('review')} colors={colors} />
+        <Action label={labels.edit} onPress={onEdit} colors={colors} />
         <Action label={labels.variant} onPress={onCreateVariant} colors={colors} />
       </View>
     </ScrollView>
@@ -195,7 +251,16 @@ function Action({
 }
 
 const styles = StyleSheet.create({
-  sheet: { maxHeight: 420, paddingHorizontal: 4 },
+  sheet: { maxHeight: 460, paddingHorizontal: 4 },
+  navRow: { flexDirection: 'row', gap: 8, marginBottom: 8 },
+  navBtn: {
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    minHeight: DesignTokens.minTouchTarget,
+    justifyContent: 'center',
+  },
   boardWrap: { alignItems: 'center', marginBottom: 8 },
   title: { fontSize: 16, fontFamily: 'Inter_600SemiBold', marginBottom: 6 },
   section: {

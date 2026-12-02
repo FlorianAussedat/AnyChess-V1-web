@@ -6,14 +6,15 @@ import { Chess } from 'chess.js';
 import { openingStatsLineKey } from '../openingStats/identity.ts';
 import { DEFAULT_FEN } from '../repertoire/repertoireTree.ts';
 import {
+  chessPositionKey,
   normalizeStartFen,
-  positionKey,
 } from './positionIdentity.ts';
 import type {
   OpeningTreeForest,
   OpeningTreeLineRef,
   OpeningTreeNode,
   OpeningTreeNodeId,
+  OpeningTreeSkippedLine,
 } from './types.ts';
 import type { OpeningTrainingSide } from '../openingStats/types.ts';
 
@@ -25,21 +26,23 @@ function sideFromFen(fen: string): OpeningTrainingSide {
   return fen.split(/\s+/)[1] === 'b' ? 'black' : 'white';
 }
 
-function moveNumberForPly(plyIndex: number): number {
-  return Math.floor((plyIndex + 1) / 2) || 1;
+function moveNumberFromFen(fen: string): number {
+  const n = Number.parseInt(fen.split(/\s+/)[5] ?? '1', 10);
+  return Number.isFinite(n) && n > 0 ? n : 1;
 }
 
 /**
- * Insert one line into the forest. Illegal SAN sequences are skipped from the
- * failing ply onward (prefix already inserted remains).
+ * Insert one line into the forest. Illegal SAN sequences stop at the failing
+ * ply; an empty insert is reported as skipped/unrepresentable.
  */
 function insertLine(
   nodes: Map<OpeningTreeNodeId, OpeningTreeNode>,
   rootsByStart: Map<string, OpeningTreeNodeId>,
   line: OpeningTreeLineRef,
+  skipped: OpeningTreeSkippedLine[],
 ): void {
   const startFen = normalizeStartFen(line.startFen);
-  const startKey = positionKey(startFen);
+  const startKey = chessPositionKey(startFen);
   const lineKey = openingStatsLineKey(line.fileId, line.pathId);
   const revision = {
     fileId: line.fileId,
@@ -47,18 +50,36 @@ function insertLine(
     contentRevision: line.contentRevision,
   };
 
+  let chess: Chess;
+  try {
+    chess =
+      startFen === DEFAULT_FEN || chessPositionKey(startFen) === chessPositionKey(DEFAULT_FEN)
+        ? new Chess()
+        : new Chess(startFen);
+  } catch {
+    skipped.push({
+      lineKey,
+      fileId: line.fileId,
+      pathId: line.pathId,
+      reason: 'invalid-start-fen',
+      displayName: line.displayName,
+    });
+    return;
+  }
+
   let rootId = rootsByStart.get(startKey);
   if (!rootId) {
     rootId = nodeIdFor(startKey, []);
     rootsByStart.set(startKey, rootId);
+    const rootFen = chess.fen();
     nodes.set(rootId, {
       id: rootId,
       san: null,
       plyIndex: 0,
-      moveNumber: 0,
+      moveNumber: moveNumberFromFen(rootFen),
       playedBy: null,
-      sideToMove: sideFromFen(startFen),
-      fen: startFen,
+      sideToMove: sideFromFen(rootFen),
+      fen: rootFen,
       positionKey: startKey,
       parentId: null,
       childIds: [],
@@ -82,17 +103,9 @@ function insertLine(
 
   touch(rootId, line.pathSans.length === 0);
 
-  let chess: Chess;
-  try {
-    chess = startFen === DEFAULT_FEN || positionKey(startFen) === positionKey(DEFAULT_FEN)
-      ? new Chess()
-      : new Chess(startFen);
-  } catch {
-    return;
-  }
-
   let parentId = rootId;
   const prefix: string[] = [];
+  let playedCount = 0;
   for (let i = 0; i < line.pathSans.length; i += 1) {
     const san = line.pathSans[i]!;
     const beforeFen = chess.fen();
@@ -102,7 +115,19 @@ function insertLine(
     } catch {
       played = null;
     }
-    if (!played) break;
+    if (!played) {
+      skipped.push({
+        lineKey,
+        fileId: line.fileId,
+        pathId: line.pathId,
+        reason: 'illegal-san',
+        displayName: line.displayName,
+        failedSan: san,
+        failedAtPly: i + 1,
+      });
+      break;
+    }
+    playedCount += 1;
     prefix.push(played.san);
     const afterFen = chess.fen();
     const id = nodeIdFor(startKey, prefix);
@@ -112,11 +137,11 @@ function insertLine(
         id,
         san: played.san,
         plyIndex: i + 1,
-        moveNumber: moveNumberForPly(i + 1),
+        moveNumber: moveNumberFromFen(beforeFen),
         playedBy: sideFromFen(beforeFen),
         sideToMove: sideFromFen(afterFen),
         fen: afterFen,
-        positionKey: positionKey(afterFen),
+        positionKey: chessPositionKey(afterFen),
         parentId,
         childIds: [],
         lineKeysThrough: [],
@@ -131,6 +156,17 @@ function insertLine(
     touch(id, i === line.pathSans.length - 1);
     parentId = id;
   }
+
+  if (line.pathSans.length > 0 && playedCount === 0) {
+    // Already recorded as illegal-san / invalid — ensure root is not left
+    // claiming a through-line that never advanced when path was non-empty.
+    const root = nodes.get(rootId)!;
+    root.lineKeysThrough = root.lineKeysThrough.filter((k) => k !== lineKey);
+    root.lineKeysEnding = root.lineKeysEnding.filter((k) => k !== lineKey);
+    root.lineRevisions = root.lineRevisions.filter(
+      (r) => openingStatsLineKey(r.fileId, r.pathId) !== lineKey,
+    );
+  }
 }
 
 function linkTranspositions(nodes: Map<OpeningTreeNodeId, OpeningTreeNode>): void {
@@ -144,6 +180,7 @@ function linkTranspositions(nodes: Map<OpeningTreeNodeId, OpeningTreeNode>): voi
     if (ids.length < 2) continue;
     for (const id of ids) {
       const node = nodes.get(id)!;
+      // Link only — never reparent. Keeps the tree acyclic.
       node.transpositionNodeIds = ids.filter((other) => other !== id);
     }
   }
@@ -156,13 +193,13 @@ export function buildOpeningTree(input: {
   const t0 = Date.now();
   const nodes = new Map<OpeningTreeNodeId, OpeningTreeNode>();
   const rootsByStart = new Map<string, OpeningTreeNodeId>();
+  const skipped: OpeningTreeSkippedLine[] = [];
 
   for (const line of input.lines) {
-    insertLine(nodes, rootsByStart, line);
+    insertLine(nodes, rootsByStart, line, skipped);
   }
   linkTranspositions(nodes);
 
-  // Stable child order by SAN
   for (const node of nodes.values()) {
     node.childIds.sort((a, b) => {
       const sa = nodes.get(a)?.san ?? '';
@@ -171,12 +208,20 @@ export function buildOpeningTree(input: {
     });
   }
 
-  const roots = [...rootsByStart.values()].sort();
+  // Drop empty roots that lost all lines after illegal inserts
+  const roots = [...rootsByStart.values()]
+    .filter((id) => {
+      const n = nodes.get(id);
+      return n && (n.lineKeysThrough.length > 0 || n.childIds.length > 0);
+    })
+    .sort();
+
   const nowMs = input.nowMs ?? Date.now();
   return {
     roots,
     nodes,
     lines: [...input.lines],
+    skippedLines: skipped,
     builtAtIso: new Date(nowMs).toISOString(),
     durationMs: Date.now() - t0,
     nodeCount: nodes.size,

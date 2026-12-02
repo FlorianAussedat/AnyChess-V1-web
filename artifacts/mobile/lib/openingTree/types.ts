@@ -48,11 +48,23 @@ export type OpeningTreeNode = {
   transpositionNodeIds: OpeningTreeNodeId[];
 };
 
+export type OpeningTreeSkippedLine = {
+  lineKey: string;
+  fileId: string;
+  pathId: string;
+  reason: 'invalid-start-fen' | 'illegal-san';
+  displayName: string;
+  failedSan?: string;
+  failedAtPly?: number;
+};
+
 export type OpeningTreeForest = {
   /** One root per distinct start FEN (never merge different starts). */
   roots: OpeningTreeNodeId[];
   nodes: Map<OpeningTreeNodeId, OpeningTreeNode>;
   lines: OpeningTreeLineRef[];
+  /** Lines that could not be fully represented (do not block the rest). */
+  skippedLines: OpeningTreeSkippedLine[];
   builtAtIso: string;
   durationMs: number;
   nodeCount: number;

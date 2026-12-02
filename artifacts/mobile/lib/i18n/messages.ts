@@ -294,6 +294,19 @@ export type MessageKey =
   | 'openings.treeBuiltIn'
   | 'openings.treePickLineTitle'
   | 'openings.treePickLineBody'
+  | 'openings.treeSkipped'
+  | 'openings.treeWeakPlies'
+  | 'openings.treeEditLine'
+  | 'openings.treePrevNode'
+  | 'openings.treeNextNode'
+  | 'openings.treeStrategyTitle'
+  | 'openings.treeStrategyBody'
+  | 'openings.treeStrategyManual'
+  | 'openings.treeStrategyRandom'
+  | 'openings.treeStrategyIntelligent'
+  | 'openings.treeStrategyWeak'
+  | 'openings.treeLineSearch'
+  | 'openings.treeFolder'
   | 'records.cat.openingTraining'
   | 'records.cat.openingTrainingDesc'
   | 'openings.hubLearnHint'
@@ -2025,7 +2038,20 @@ const fr: Dict = {
   'openings.treeGotoPath': 'Autre chemin',
   'openings.treeBuiltIn': 'Arbre : {{nodes}} nœuds · {{ms}} ms',
   'openings.treePickLineTitle': 'Plusieurs lignes concernées',
-  'openings.treePickLineBody': '{{count}} lignes passent par ce nœud. Ouvrir la première dans l’éditeur ?',
+  'openings.treePickLineBody': '{{count}} lignes passent par ce nœud. Choisis celles à utiliser.',
+  'openings.treeSkipped': '{{count}} ligne(s) non représentable(s) dans l’arbre',
+  'openings.treeWeakPlies': 'Coups faibles',
+  'openings.treeEditLine': 'Modifier dans l’éditeur',
+  'openings.treePrevNode': 'Nœud précédent',
+  'openings.treeNextNode': 'Continuation',
+  'openings.treeStrategyTitle': 'Sélection des lignes',
+  'openings.treeStrategyBody': '{{count}} lignes sur cette branche. Choisis une stratégie.',
+  'openings.treeStrategyManual': 'Manuelle',
+  'openings.treeStrategyRandom': 'Aléatoire',
+  'openings.treeStrategyIntelligent': 'Intelligente',
+  'openings.treeStrategyWeak': 'Erreurs fréquentes',
+  'openings.treeLineSearch': 'Rechercher une ligne…',
+  'openings.treeFolder': 'Dossier',
   'records.cat.openingTraining': 'Ouvertures (entraînement)',
   'records.cat.openingTrainingDesc': 'Statistiques de Jouer, Récite et Réviser',
   'openings.hubLearnHint':
@@ -3923,7 +3949,20 @@ const en: Dict = {
   'openings.treeGotoPath': 'Other path',
   'openings.treeBuiltIn': 'Tree: {{nodes}} nodes · {{ms}} ms',
   'openings.treePickLineTitle': 'Several lines involved',
-  'openings.treePickLineBody': '{{count}} lines pass through this node. Open the first in the editor?',
+  'openings.treePickLineBody': '{{count}} lines pass through this node. Choose which to use.',
+  'openings.treeSkipped': '{{count}} line(s) could not be represented in the tree',
+  'openings.treeWeakPlies': 'Weak moves',
+  'openings.treeEditLine': 'Edit in the editor',
+  'openings.treePrevNode': 'Previous node',
+  'openings.treeNextNode': 'Continuation',
+  'openings.treeStrategyTitle': 'Line selection',
+  'openings.treeStrategyBody': '{{count}} lines on this branch. Choose a strategy.',
+  'openings.treeStrategyManual': 'Manual',
+  'openings.treeStrategyRandom': 'Random',
+  'openings.treeStrategyIntelligent': 'Intelligent',
+  'openings.treeStrategyWeak': 'Frequent errors',
+  'openings.treeLineSearch': 'Search for a line…',
+  'openings.treeFolder': 'Folder',
   'records.cat.openingTraining': 'Openings (training)',
   'records.cat.openingTrainingDesc': 'Play, Recite and Review statistics',
   'openings.hubLearnHint':

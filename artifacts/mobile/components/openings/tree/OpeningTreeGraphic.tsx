@@ -20,20 +20,20 @@ type LaidOut = {
   lineCount: number;
   isEnding: boolean;
   hasTranspose: boolean;
+  collapsedChildren: number;
 };
 
 function layoutForest(
   forest: OpeningTreeForest,
   expanded: ReadonlySet<OpeningTreeNodeId>,
-  maxDepth: number,
 ): LaidOut[] {
   const out: LaidOut[] = [];
   let leaf = 0;
   const place = (id: OpeningTreeNodeId, depth: number): number => {
     const node = forest.nodes.get(id);
     if (!node) return leaf;
-    const children =
-      depth < maxDepth && (expanded.has(id) || depth < 2) ? node.childIds : [];
+    const showChildren = expanded.has(id);
+    const children = showChildren ? node.childIds : [];
     let yCenter: number;
     if (children.length === 0) {
       yCenter = leaf * 56 + 28;
@@ -51,6 +51,7 @@ function layoutForest(
       lineCount: node.lineKeysThrough.length,
       isEnding: node.lineKeysEnding.length > 0,
       hasTranspose: node.transpositionNodeIds.length > 0,
+      collapsedChildren: showChildren ? 0 : node.childIds.length,
     });
     return yCenter;
   };
@@ -81,16 +82,22 @@ export function OpeningTreeGraphic({
   const panOriginY = useSharedValue(0);
   const pinchOrigin = useSharedValue(1);
 
-  const nodes = useMemo(
-    () => layoutForest(forest, expanded, 8),
-    [expanded, forest],
-  );
+  const nodes = useMemo(() => layoutForest(forest, expanded), [expanded, forest]);
   const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
   const width = Math.max(320, ...nodes.map((n) => n.x + 80));
   const height = Math.max(240, ...nodes.map((n) => n.y + 40));
 
   const applyScale = (next: number) => {
     setScale(Math.min(2.4, Math.max(0.45, next)));
+  };
+
+  const fitScreen = () => {
+    translateX.value = 0;
+    translateY.value = 0;
+    // Fit roughly into a 360×280 viewport
+    const sx = 360 / Math.max(width, 1);
+    const sy = 280 / Math.max(height, 1);
+    applyScale(Math.min(1.2, Math.max(0.45, Math.min(sx, sy))));
   };
 
   const pan = Gesture.Pan()
@@ -120,6 +127,15 @@ export function OpeningTreeGraphic({
     ],
   }));
 
+  const toggleExpand = (id: OpeningTreeNodeId) => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
   return (
     <View style={styles.wrap} testID="opening-tree-graphic">
       <View style={styles.toolbar}>
@@ -148,6 +164,13 @@ export function OpeningTreeGraphic({
           testID="tree-recenter"
         >
           <Text style={{ color: colors.foreground, fontSize: 12 }}>⟲</Text>
+        </Pressable>
+        <Pressable
+          onPress={fitScreen}
+          style={[styles.toolBtn, { borderColor: colors.border }]}
+          testID="tree-fit"
+        >
+          <Text style={{ color: colors.foreground, fontSize: 11 }}>fit</Text>
         </Pressable>
       </View>
       <GestureDetector gesture={gestures}>
@@ -190,8 +213,10 @@ export function OpeningTreeGraphic({
                     strokeWidth={n.isEnding ? 2.5 : 1.5}
                     onPress={() => {
                       onSelect(n.id);
+                      // Expand only this node — do not expand siblings
                       setExpanded((prev) => new Set(prev).add(n.id));
                     }}
+                    onLongPress={() => toggleExpand(n.id)}
                   />
                   <SvgText
                     x={n.x * scale}
@@ -211,7 +236,9 @@ export function OpeningTreeGraphic({
                     fontSize={9 * scale}
                     textAnchor="middle"
                   >
-                    {n.lineCount}
+                    {n.collapsedChildren > 0
+                      ? `${n.lineCount}+${n.collapsedChildren}`
+                      : String(n.lineCount)}
                   </SvgText>
                 </React.Fragment>
               );
@@ -225,7 +252,7 @@ export function OpeningTreeGraphic({
 
 const styles = StyleSheet.create({
   wrap: { gap: 8, minHeight: 260, overflow: 'hidden' },
-  toolbar: { flexDirection: 'row', gap: 8 },
+  toolbar: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
   toolBtn: {
     borderWidth: 1,
     borderRadius: 8,

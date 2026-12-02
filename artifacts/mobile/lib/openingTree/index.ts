@@ -9,6 +9,7 @@ export * from './positionIdentity.ts';
 export * from './buildTree.ts';
 export * from './fromRepertoire.ts';
 export * from './nodeStats.ts';
+export * from './nodeWeakPlies.ts';
 export * from './selectTraining.ts';
 export { buildOpeningTreeModel } from './buildModel.ts';
 export type { OpeningTreeModel } from './buildModel.ts';
