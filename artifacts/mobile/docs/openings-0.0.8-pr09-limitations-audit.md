@@ -14,7 +14,7 @@ Inventaire classé après PR01–PR08. Décisions documentées pour 0.0.8.
 
 | Sujet | Décision |
 |-------|----------|
-| Ledger mensuel trop gros | Soft-sharding `YYYY-MM.pN.v1` au-delà de 8000 events ; migration additive |
+| Ledger mensuel trop gros | Soft-sharding réel `YYYY-MM.pN.v1` (seuil events **et** octets) ; append incrémental ; découverte interrupt-safe ; migration additive |
 | sortIndex perdu via client 0.0.7 | Merge LWW conserve `sortIndex` additive depuis l’enregistrement plus ancien |
 | Métadonnées PGN à la réimportation | Restauration **explicite** favoris/tags ; dossier destination utilisateur prioritaire |
 | Arbre < 5k nœuds sur corpus précédent | Corpus légal PR09 ≥ 5000 nœuds + multi-racines |

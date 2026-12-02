@@ -217,18 +217,20 @@ export function buildOpeningProgression(input: {
         clock,
         modes: [...input.modes],
       });
-      // One state per current line key: prefer the highest contentRevision that
-      // existed by this bucket (do not count multiple revisions as many lines).
-      const byLine = new Map<string, OpeningAdaptiveMasteryState>();
+      // One state per (lineKey, mode): prefer the highest contentRevision known
+      // by this bucket. Never count multiple revisions as many lines, and never
+      // mix training modes into a single mastery point.
+      const byLineMode = new Map<string, OpeningAdaptiveMasteryState>();
       for (const state of map.values()) {
         const lk = openingStatsLineKey(state.fileId, state.pathId);
         if (!input.lineKeySet.has(lk)) continue;
-        const prev = byLine.get(lk);
+        const key = `${lk}|${state.exerciseMode}`;
+        const prev = byLineMode.get(key);
         if (!prev || state.contentRevision >= prev.contentRevision) {
-          byLine.set(lk, state);
+          byLineMode.set(key, state);
         }
       }
-      const states = [...byLine.values()];
+      const states = [...byLineMode.values()];
       const counts = countMasteryStatuses(states);
       masteryWithScore = counts.withScore;
       if (counts.withScore > 0) {

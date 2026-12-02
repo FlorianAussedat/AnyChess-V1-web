@@ -129,6 +129,11 @@ export function isOpeningStatsBatchKey(key: string): boolean {
 export type OpeningStatsMetaDocument = {
   schemaVersion: typeof OPENING_STATS_SCHEMA_VERSION;
   batchMonths: string[];
+  /**
+   * Optional PR09 index: month → number of sub-lots (`p0` … `pN-1`).
+   * Absent for unsharded months. Older clients ignore this field.
+   */
+  batchParts?: Record<string, number>;
   tombstones: OpeningStatsTombstone[];
   updatedAt: string;
 };
