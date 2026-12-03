@@ -651,7 +651,12 @@ export class CloudSyncEngine {
           }
           if (!current()) return this.getState();
           this.setState({ user, lastBackupKey: backup, status: 'pending' });
+          // Unblock Openings/account UI as soon as the local workspace is restored.
+          // Remote sync continues in the background and invalidates the repertoire
+          // cache via libraryRevision when documents actually change.
+          if (!this.state.sessionReady) this.setState({ sessionReady: true });
           await this.sync();
+          if (!current()) return this.getState();
           await this.settleAccountLifecycle();
         }
       }

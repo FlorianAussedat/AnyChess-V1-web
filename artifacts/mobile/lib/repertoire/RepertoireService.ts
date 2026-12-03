@@ -109,6 +109,16 @@ export class RepertoireService {
     this.loadPromise = null;
   }
 
+  /** True when a repertoire snapshot is already in memory (warm navigation). */
+  hasCachedSnapshot(): boolean {
+    return this.snapshot != null;
+  }
+
+  /** Synchronous peek — null until ensureLoaded has completed at least once. */
+  peekSnapshot(): RepertoireStoreSnapshot | null {
+    return this.snapshot;
+  }
+
   // ── Load / save ───────────────────────────────────────────────────────────
 
   async ensureLoaded(): Promise<RepertoireStoreSnapshot> {
