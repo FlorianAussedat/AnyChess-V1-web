@@ -1,11 +1,15 @@
 /**
  * Discrete « Avec ou sans échiquier » comparison (Play vs Recite first-try).
  * Absolute percentage-point gaps — never relative %.
+ *
+ * Volumes always reflect observed classified moves. The min-evaluated threshold
+ * only gates `deltaPoints` / `sufficientSample` — it never zeroes volumes.
  */
 import {
   filterEventsByPeriod,
   type StatsPeriod,
 } from '../openingStats/aggregate.ts';
+import { boardPresenceForExerciseMode } from '../openingStats/boardPresence.ts';
 import { openingStatsLineKey } from '../openingStats/identity.ts';
 import {
   computeOpeningStatsRates,
@@ -13,10 +17,7 @@ import {
   isTechnicalOutcome,
 } from '../openingStats/rates.ts';
 import type { OpeningMoveAttemptEvent } from '../openingStats/types.ts';
-import {
-  BOARD_BLIND_MIN_EVALUATED,
-  BOARD_BLIND_MODES,
-} from './unifiedModes.ts';
+import { BOARD_BLIND_MIN_EVALUATED } from './unifiedModes.ts';
 
 export type BoardBlindSideStats = {
   exerciseMode: 'play' | 'recite-line';
@@ -24,6 +25,13 @@ export type BoardBlindSideStats = {
   firstTryRate: number | null;
   lineCount: number;
 };
+
+export type BoardBlindSampleState =
+  | 'empty'
+  | 'review-unclassified-only'
+  | 'one-sided'
+  | 'insufficient'
+  | 'comparable';
 
 export type BoardBlindComparison = {
   withBoard: BoardBlindSideStats;
@@ -34,6 +42,12 @@ export type BoardBlindComparison = {
   usedCommonLines: boolean;
   minEvaluatedRequired: number;
   commonLineCount: number;
+  /**
+   * Historical sessions tagged `review` (pre modality-fix) cannot be assigned
+   * to with/without board without inventing data.
+   */
+  unclassifiedReviewMoves: number;
+  sampleState: BoardBlindSampleState;
 };
 
 function rateFromEvents(events: readonly OpeningMoveAttemptEvent[]): {
@@ -71,6 +85,20 @@ function rateFromEvents(events: readonly OpeningMoveAttemptEvent[]): {
   };
 }
 
+function resolveSampleState(input: {
+  withMoves: number;
+  withoutMoves: number;
+  unclassified: number;
+  sufficientSample: boolean;
+}): BoardBlindSampleState {
+  if (input.withMoves === 0 && input.withoutMoves === 0) {
+    return input.unclassified > 0 ? 'review-unclassified-only' : 'empty';
+  }
+  if (input.withMoves === 0 || input.withoutMoves === 0) return 'one-sided';
+  if (!input.sufficientSample) return 'insufficient';
+  return 'comparable';
+}
+
 export function buildBoardBlindComparison(input: {
   events: readonly OpeningMoveAttemptEvent[];
   period: StatsPeriod;
@@ -82,10 +110,17 @@ export function buildBoardBlindComparison(input: {
     input.lineKeySet.has(openingStatsLineKey(e.line.fileId, e.line.pathId)),
   );
 
-  const playAll = periodEvents.filter((e) => e.exerciseMode === BOARD_BLIND_MODES.withBoard);
-  const reciteAll = periodEvents.filter(
-    (e) => e.exerciseMode === BOARD_BLIND_MODES.withoutBoard,
-  );
+  let unclassifiedReviewMoves = 0;
+  const playAll: OpeningMoveAttemptEvent[] = [];
+  const reciteAll: OpeningMoveAttemptEvent[] = [];
+  for (const e of periodEvents) {
+    if (isTechnicalOutcome(e.outcome)) continue;
+    if (!isEvaluatedMoveOutcome(e.outcome) && e.outcome !== 'revealed') continue;
+    const presence = boardPresenceForExerciseMode(e.exerciseMode);
+    if (presence === 'with-board') playAll.push(e);
+    else if (presence === 'without-board') reciteAll.push(e);
+    else if (e.exerciseMode === 'review') unclassifiedReviewMoves += 1;
+  }
 
   const playLines = new Set(
     playAll.map((e) => openingStatsLineKey(e.line.fileId, e.line.pathId)),
@@ -110,6 +145,8 @@ export function buildBoardBlindComparison(input: {
     playCommonStats.evaluatedMoves >= minEvaluated &&
     reciteCommonStats.evaluatedMoves >= minEvaluated;
 
+  // Threshold gates comparison only — volumes always use the full classified set
+  // when common-line gating is not active.
   const playStats = useCommon ? playCommonStats : rateFromEvents(playAll);
   const reciteStats = useCommon ? reciteCommonStats : rateFromEvents(reciteAll);
 
@@ -141,6 +178,13 @@ export function buildBoardBlindComparison(input: {
     usedCommonLines: useCommon,
     minEvaluatedRequired: minEvaluated,
     commonLineCount: common.length,
+    unclassifiedReviewMoves,
+    sampleState: resolveSampleState({
+      withMoves: playStats.evaluatedMoves,
+      withoutMoves: reciteStats.evaluatedMoves,
+      unclassified: unclassifiedReviewMoves,
+      sufficientSample,
+    }),
   };
 }
 
