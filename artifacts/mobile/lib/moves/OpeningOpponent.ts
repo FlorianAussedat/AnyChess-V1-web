@@ -88,6 +88,12 @@ export function trainingStateFromPhase(phase: OpeningPhase): OpeningTrainingStat
 export class OpeningOpponent {
   private phase: OpeningPhase = 'book';
   private theoryExit: TheoryExit | null = null;
+  /**
+   * When the user explores vs Stockfish after a player deviation, keep the ply
+   * *before* the off-book move so the exercise can be restored without ending
+   * the attempt or rewriting mastery events.
+   */
+  private exerciseResumePly: number | null = null;
   private readonly book: OpeningMoveProvider;
   private readonly engine: StockfishMoveProvider;
   private readonly repertoire: ParsedRepertoire;
@@ -113,6 +119,7 @@ export class OpeningOpponent {
   newGame(): void {
     this.phase = 'book';
     this.theoryExit = null;
+    this.exerciseResumePly = null;
     this.book.newGame();
     this.engine.newGame?.();
   }
@@ -141,10 +148,28 @@ export class OpeningOpponent {
   /**
    * User chose to keep the current board and play vs the engine.
    * Preserves position; only flips phase to engine.
+   * After a player deviation, records the resume ply (before the wrong move).
    */
   continueVsEngine(): void {
     if (this.phase === 'engine') return;
+    if (
+      this.phase === 'outOfTheory' &&
+      this.theoryExit?.kind === 'player-deviation'
+    ) {
+      this.exerciseResumePly = this.theoryExit.ply;
+    } else {
+      this.exerciseResumePly = null;
+    }
     this.phase = 'engine';
+  }
+
+  /** True while a Stockfish exploration can return to the pre-error exercise ply. */
+  canResumeExercise(): boolean {
+    return this.phase === 'engine' && this.exerciseResumePly != null;
+  }
+
+  getExerciseResumePly(): number | null {
+    return this.exerciseResumePly;
   }
 
   /**
@@ -179,6 +204,7 @@ export class OpeningOpponent {
       remainingPlyCount <= this.theoryExit.ply
     ) {
       this.theoryExit = null;
+      this.exerciseResumePly = null;
       this.phase = 'book';
     }
     this.engine.cancel?.();
@@ -187,6 +213,7 @@ export class OpeningOpponent {
   /** Clear deviation and return to book (after undoing the off-book move). */
   returnToTheory(): void {
     this.theoryExit = null;
+    this.exerciseResumePly = null;
     this.phase = 'book';
     this.engine.cancel?.();
   }

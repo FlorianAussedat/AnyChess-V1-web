@@ -551,6 +551,8 @@ export type MessageKey =
   | 'openings.trainUnmastered'
   | 'openings.noUnmasteredLines'
   | 'openings.continueVsEngineShort'
+  | 'openings.resumeExercise'
+  | 'openings.resumeExerciseStatus'
   | 'openings.toggleReview'
   | 'openings.setSide'
   | 'openings.unassignedSideHint'
@@ -2427,6 +2429,8 @@ const fr: Dict = {
   'openings.trainUnmastered': 'Entraîner les lignes à travailler',
   'openings.noUnmasteredLines': 'Toutes les lignes de ce PGN sont maîtrisées.',
   'openings.continueVsEngineShort': 'Continuer contre Stockfish',
+  'openings.resumeExercise': "Reprendre l'exercice",
+  'openings.resumeExerciseStatus': 'Exercice repris — rejouez le coup attendu',
   'openings.toggleReview': 'Révision',
   'openings.setSide': 'Camp du dossier',
   'openings.unassignedSideHint':
@@ -4454,6 +4458,8 @@ const en: Dict = {
   'openings.trainUnmastered': 'Train lines to work on',
   'openings.noUnmasteredLines': 'Every line in this PGN is mastered.',
   'openings.continueVsEngineShort': 'Continue vs Stockfish',
+  'openings.resumeExercise': 'Resume exercise',
+  'openings.resumeExerciseStatus': 'Exercise resumed — play the expected move again',
   'openings.toggleReview': 'Review',
   'openings.setSide': 'Folder side',
   'openings.unassignedSideHint':

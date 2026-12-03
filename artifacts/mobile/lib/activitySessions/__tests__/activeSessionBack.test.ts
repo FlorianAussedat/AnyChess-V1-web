@@ -134,7 +134,12 @@ describe('header and Android back share one guard', () => {
   it('opening training header uses exercise copy; action row keep existing quit', () => {
     const opening = read('components/OpeningGameScreen.tsx');
     assert.match(opening, /useActiveSessionBack/);
-    assert.match(opening, /sessionActive: ready && history\.length > 0 && !isGameOver/);
+    // During Stockfish exploration, sessionActive is false so back resumes the exercise.
+    assert.match(
+      opening,
+      /sessionActive:\s*ready &&\s*history\.length > 0 &&\s*!isGameOver &&\s*!canResumeExercise/,
+    );
+    assert.match(opening, /canResumeExercise && resumeExercise\(\)/);
     assert.match(opening, /kind: 'exercice'/);
     assert.match(opening, /confirmLeaveToHub\('opening-play'/);
   });

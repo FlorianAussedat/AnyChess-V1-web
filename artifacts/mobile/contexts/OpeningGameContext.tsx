@@ -48,6 +48,7 @@ import {
   playTurnAfterEmptyOpponentPick,
   playTurnAfterUndo,
   speakMoveHistorySummary,
+  restoreGameToPly,
   undoPlayerTurn,
   type BoardPiece,
   type LastMove,
@@ -98,6 +99,13 @@ interface OpeningGameContextValue {
   continueVsEngine: () => void;
   /** Undo off-book move and return to theory without revealing. */
   undoAndThinkAgain: () => void;
+  /**
+   * Leave temporary Stockfish exploration and restore the exercise to the
+   * position before the wrong move. Does not close the session or rewrite stats.
+   */
+  resumeExercise: () => boolean;
+  /** True while Stockfish exploration can return to the pre-error ply. */
+  canResumeExercise: boolean;
   /** Show all expected book moves without changing board or turn state. */
   showExpectedMove: () => { label: string; comment: string | null } | null;
   /** Count show-full-line as a continuation reveal for Review success. */
@@ -413,7 +421,8 @@ export function OpeningGameProvider({
       const theoryMsg = opponentRef.current?.onPlayerMove(beforeFen, played, plyAfter) ?? null;
       syncTheoryUi();
       const exit = opponentRef.current?.getTheoryExit();
-      if (exit?.kind === 'player-deviation') {
+      // Count the deviation once when leaving theory — never during Stockfish exploration.
+      if (theoryMsg && exit?.kind === 'player-deviation') {
         if (!reviewAttemptRef.current) resetReviewAttempt();
         reviewAttemptRef.current?.markError(exit.ply, played.san);
         bumpReviewStats();
@@ -736,6 +745,43 @@ export function OpeningGameProvider({
     speak,
   ]);
 
+  const resumeExercise = useCallback((): boolean => {
+    const opp = opponentRef.current;
+    if (!opp?.canResumeExercise()) return false;
+    const resumePly = opp.getExerciseResumePly();
+    if (resumePly == null) return false;
+    cancelPending();
+    speechService.cancel('resume-exercise');
+    opp.cancel();
+    const game = gameRef.current;
+    if (!restoreGameToPly(game, resumePly)) return false;
+    opp.returnToTheory();
+    syncTheoryUi();
+    syncState();
+    setHeardText('');
+    setPlayTurn('waitingForUser');
+    const remaining = game.history({ verbose: true }) as Move[];
+    const last = remaining[remaining.length - 1];
+    setLastMove(last ? { from: last.from, to: last.to } : null);
+    setStatus(tMsg('openings.resumeExerciseStatus'));
+    speak(tMsg('openings.resumeExerciseStatus'));
+    return true;
+  }, [
+    cancelPending,
+    gameRef,
+    syncTheoryUi,
+    syncState,
+    setHeardText,
+    setPlayTurn,
+    setLastMove,
+    setStatus,
+    speak,
+  ]);
+
+  const canResumeExercise =
+    trainingState === 'engineContinuation' &&
+    theoryExit?.kind === 'player-deviation';
+
   const showExpectedMove = useCallback((): {
     label: string;
     comment: string | null;
@@ -873,6 +919,8 @@ export function OpeningGameProvider({
         retryOpponentMove,
         continueVsEngine,
         undoAndThinkAgain,
+        resumeExercise,
+        canResumeExercise,
         showExpectedMove,
         markContinuationRevealed,
         reviewStats,

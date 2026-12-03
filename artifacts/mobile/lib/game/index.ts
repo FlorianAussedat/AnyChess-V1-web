@@ -23,6 +23,7 @@ export {
 export type { BoardSizeMode } from './boardSize.ts';
 export { speakMoveHistorySummary } from './speakMoveHistory.ts';
 export { undoPlayerTurn, type UndoPlayerTurnResult } from './undoPlayerTurn.ts';
+export { restoreGameToPly } from './restoreGameToPly.ts';
 export {
   applyUserMoveInput,
   type ApplyUserMoveInputResult,
