@@ -25,6 +25,10 @@ import { reconstructAdaptiveMastery } from '../openingRevision/reconstruct.ts';
 import { fixedOpeningRevisionClock } from '../openingRevision/clock.ts';
 import { countMasteryStatuses } from '../openingRevision/aggregates.ts';
 import type { OpeningAdaptiveMasteryState } from '../openingRevision/types.ts';
+import {
+  isEvaluableCompletedSession,
+  isPerfectCompletedSession,
+} from '../openingPedagogy/performanceRates.ts';
 import type { OpeningStatsPeriodPreset } from './filters.ts';
 
 export type ProgressionBucketKind = 'day' | 'week' | 'month';
@@ -37,6 +41,13 @@ export type OpeningProgressionPoint = {
   /** null when no evaluated moves in the bucket. */
   firstTryRate: number | null;
   autonomousRate: number | null;
+  /**
+   * Q6=B: perfect completed evaluable attempts / completed evaluable attempts
+   * in the bucket. null when denominator is empty (never fake 0%).
+   */
+  perfectAttemptRate: number | null;
+  perfectAttempts: number;
+  completedEvaluableAttempts: number;
   evaluatedMoves: number;
   completedSessions: number;
   activeDurationMs: number;
@@ -183,11 +194,23 @@ export function buildOpeningProgression(input: {
     }
     let completedSessions = 0;
     let activeDurationMs = 0;
+    let completedEvaluableAttempts = 0;
+    let perfectAttempts = 0;
+    const eventsBySession = new Map<string, number>();
+    for (const e of scopedEvents) {
+      if (e.atMs < start || e.atMs > end) continue;
+      eventsBySession.set(e.sessionId, (eventsBySession.get(e.sessionId) ?? 0) + 1);
+    }
     for (const s of scopedSessions) {
       const at = Date.parse(s.endedAtIso || s.startedAtIso);
       if (!Number.isFinite(at) || at < start || at > end) continue;
       activeDurationMs += Math.max(0, s.activeDurationMs);
       if (s.status === 'completed') completedSessions += 1;
+      const hasPly = (eventsBySession.get(s.id) ?? 0) > 0;
+      if (isEvaluableCompletedSession(s, hasPly)) {
+        completedEvaluableAttempts += 1;
+        if (isPerfectCompletedSession(s, hasPly)) perfectAttempts += 1;
+      }
     }
 
     const rates = computeOpeningStatsRates({
@@ -197,7 +220,15 @@ export function buildOpeningProgression(input: {
       assistedCorrect: assisted,
       revealedCount: revealed,
     });
-    const empty = evaluated === 0 && completedSessions === 0 && activeDurationMs === 0;
+    const perfectAttemptRate =
+      completedEvaluableAttempts > 0
+        ? perfectAttempts / completedEvaluableAttempts
+        : null;
+    const empty =
+      evaluated === 0 &&
+      completedSessions === 0 &&
+      activeDurationMs === 0 &&
+      completedEvaluableAttempts === 0;
 
     let masteryAverage: number | null = null;
     let masteryWithScore = 0;
@@ -268,6 +299,9 @@ export function buildOpeningProgression(input: {
       kind,
       firstTryRate: empty ? null : rates.firstTryRate,
       autonomousRate: empty ? null : rates.autonomousRate,
+      perfectAttemptRate: empty ? null : perfectAttemptRate,
+      perfectAttempts,
+      completedEvaluableAttempts,
       evaluatedMoves: evaluated,
       completedSessions,
       activeDurationMs,

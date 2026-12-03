@@ -36,7 +36,10 @@ export type PedagogyPerformanceSnapshot = {
   activeDurationMs: number;
 };
 
-function isEvaluableCompleted(session: OpeningTrainingSession, hasPly: boolean): boolean {
+export function isEvaluableCompletedSession(
+  session: OpeningTrainingSession,
+  hasPly: boolean,
+): boolean {
   if (session.status !== 'completed') return false;
   const outcome = qualifyOpeningSession({
     session,
@@ -46,7 +49,10 @@ function isEvaluableCompleted(session: OpeningTrainingSession, hasPly: boolean):
   return outcome !== 'insufficient-data' && outcome !== 'empty';
 }
 
-function isPerfectSession(session: OpeningTrainingSession, hasPly: boolean): boolean {
+export function isPerfectCompletedSession(
+  session: OpeningTrainingSession,
+  hasPly: boolean,
+): boolean {
   if (session.status !== 'completed') return false;
   return (
     qualifyOpeningSession({
@@ -56,6 +62,11 @@ function isPerfectSession(session: OpeningTrainingSession, hasPly: boolean): boo
     }) === 'perfect'
   );
 }
+
+/** @deprecated use isEvaluableCompletedSession */
+const isEvaluableCompleted = isEvaluableCompletedSession;
+/** @deprecated use isPerfectCompletedSession */
+const isPerfectSession = isPerfectCompletedSession;
 
 export function buildPedagogyPerformance(input: {
   sessions: readonly OpeningTrainingSession[];

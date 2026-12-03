@@ -8,6 +8,7 @@ import { useColors } from '@/hooks/useColors';
 import { useTranslation } from '@/hooks/useTranslation';
 import { DesignTokens } from '@/constants/designTokens';
 import type { OpeningStatsLineRow } from '@/lib/openingStatsDashboard';
+import type { PedagogicalStateId } from '@/lib/openingPedagogy';
 import type { MessageKey, MessageParams } from '@/lib/i18n/messages';
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
@@ -30,21 +31,17 @@ function formatRelativeDay(iso: string | null, t: Translate): string {
   return day;
 }
 
-function masteryLabel(
-  status: OpeningStatsLineRow['status'],
-  t: Translate,
-): string {
-  switch (status) {
-    case 'due':
-      return t('openings.masteryStatusDue');
-    case 'fragile':
-      return t('openings.masteryStatusFragile');
+function pedagogyLabel(state: PedagogicalStateId, t: Translate): string {
+  switch (state) {
+    case 'acquired':
+      return t('openings.statsMetricAcquired');
+    case 'consolidate':
+      return t('openings.statsMetricConsolidate');
     case 'learning':
-      return t('openings.masteryStatusLearning');
-    case 'mastered':
-      return t('openings.masteryStatusMastered');
+      return t('openings.statsMetricLearning');
+    case 'unworked':
     default:
-      return t('openings.masteryStatusNew');
+      return t('openings.statsMetricUnworked');
   }
 }
 
@@ -115,7 +112,9 @@ export function RecentTrainedLinesSection({
                 {row.folderName} · {side}
               </Text>
               <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
-                {formatRelativeDay(row.lastTrainedAtIso, t)} · {masteryLabel(row.status, t)}
+                {formatRelativeDay(row.lastTrainedAtIso, t)} ·{' '}
+                {pedagogyLabel(row.pedagogicalState, t)}
+                {row.due ? ` · ${t('openings.statsMetricDue')}` : ''}
                 {firstTry ? ` · ${firstTry}` : ''}
               </Text>
             </View>
