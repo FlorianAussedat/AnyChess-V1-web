@@ -6,6 +6,7 @@ import { mergeTheoreticalDocuments } from '../theoreticalEndgame/persistence/The
 import { getPositionById } from '../endgameTraining/selection/selectors.ts';
 import { mergeRecordDocument } from '../records/scoreDocument.ts';
 import { isOpeningStatsBatchKey } from '../openingStats/types.ts';
+import { isRepertoireBodyKey } from '../repertoire/storage/repertoireBodyShards.ts';
 import {
   mergeOpeningStatsBatchPayload,
   mergeOpeningStatsMetaPayload,
@@ -421,6 +422,14 @@ export function mergeDocumentPayload(
     const mid = docKey.slice('anychess.openingStats.batch.'.length, -3);
     const month = mid.match(/^(\d{4}-\d{2})/)?.[1] ?? '1970-01';
     return mergeOpeningStatsBatchPayload(localRaw, remoteRaw, month);
+  } else if (isRepertoireBodyKey(docKey)) {
+    // Opaque PGN body envelopes — last-write-wins on updatedAt / payload length.
+    merged = lastWriteWins(local, remote);
+    if (merged == null) {
+      const localText = typeof localRaw === 'string' ? localRaw : '';
+      const remoteText = typeof remoteRaw === 'string' ? remoteRaw : '';
+      return localText.length >= remoteText.length ? localRaw : remoteRaw;
+    }
   } else if (
     docKey === StorageKeys.pgnCommentTranslations.key ||
     docKey === StorageKeys.pgnTranslationQueue.key ||

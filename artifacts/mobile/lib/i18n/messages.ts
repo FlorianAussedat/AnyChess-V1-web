@@ -442,6 +442,8 @@ export type MessageKey =
   | 'openings.importInvalidLine'
   | 'openings.importDuplicateHint'
   | 'openings.importResultSummary'
+  | 'openings.importResultDetailed'
+  | 'openings.importNothingSaved'
   | 'openings.importMultivariantHint'
   | 'openings.importTooLarge'
   | 'openings.importGameFolder'
@@ -2308,6 +2310,10 @@ const fr: Dict = {
   'openings.importDuplicateHint': '{{count}} doublon(s) détecté(s) dans la destination ou le fichier.',
   'openings.importResultSummary':
     'Importées : {{imported}} · doublons ignorés : {{skipped}} · invalides : {{invalid}} → {{destination}}',
+  'openings.importResultDetailed':
+    '{{games}} partie(s) PGN analysée(s) — {{lines}} ligne(s) importée(s) — {{skipped}} doublon(s) ignoré(s) — {{invalid}} invalide(s) — {{failed}} échec(s) → {{destination}}',
+  'openings.importNothingSaved':
+    'Aucune ligne n’a été enregistrée. Vérifie le stockage local, puis réessaie.',
   'openings.importMultivariantHint':
     'Les variantes et sous-variantes du PGN sont importées automatiquement. Choisissez le dossier et la couleur avant confirmation.',
   'openings.importTooLarge':
@@ -4332,6 +4338,10 @@ const en: Dict = {
   'openings.importDuplicateHint': '{{count}} duplicate(s) found in the destination or file.',
   'openings.importResultSummary':
     'Imported: {{imported}} · duplicates skipped: {{skipped}} · invalid: {{invalid}} → {{destination}}',
+  'openings.importResultDetailed':
+    '{{games}} PGN game(s) analyzed — {{lines}} line(s) imported — {{skipped}} duplicate(s) skipped — {{invalid}} invalid — {{failed}} failure(s) → {{destination}}',
+  'openings.importNothingSaved':
+    'No lines were saved. Check local storage, then retry.',
   'openings.importMultivariantHint':
     'PGN variations and sub-variations are imported automatically. Choose the folder and color before confirming.',
   'openings.importTooLarge':

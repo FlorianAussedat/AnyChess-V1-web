@@ -15,6 +15,8 @@ import {
   type OpeningEditorSession,
 } from '@/lib/openingStudy';
 import type { RepertoireSide } from '@/lib/repertoire';
+import { localStorageErrorMessageKey } from '@/lib/storage/localStorageErrors';
+import { CloudOperationError } from '@/lib/cloud/diagnostics';
 
 type Step = 'folder' | 'create-folder' | 'name' | 'scope';
 
@@ -122,7 +124,13 @@ export function CreateOpeningStudyModal({
               setNameDraft(t('openings.newStudyDefault'));
               setStep('name');
             } catch (err) {
-              setFormError(err instanceof Error ? err.message : String(err));
+              if (err instanceof CloudOperationError || (err instanceof Error && /^[a-z_]+$/.test(err.message))) {
+                setFormError(t(localStorageErrorMessageKey(err)));
+              } else if (err instanceof Error && err.message.trim()) {
+                setFormError(err.message);
+              } else {
+                setFormError(t('cloud.errorLocalStorage'));
+              }
             } finally {
               setBusy(false);
             }

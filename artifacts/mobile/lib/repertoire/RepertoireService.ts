@@ -283,7 +283,14 @@ export class RepertoireService {
       updatedAt: nowIso(),
     };
     this.snapshot!.folders.push(folder);
-    await this.persist();
+    try {
+      await this.persist();
+    } catch (error) {
+      // Never leave a ghost folder in memory after a failed write.
+      const index = this.snapshot?.folders.indexOf(folder) ?? -1;
+      if (index >= 0) this.snapshot!.folders.splice(index, 1);
+      throw error;
+    }
     invalidateFolderRepertoireCache();
     return folder;
   }

@@ -2,6 +2,7 @@ import { StorageKeys } from '../storage/StorageKeys.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { isOpeningStatsBatchKey } from '../openingStats/types.ts';
 import { listOpeningStatsBatchKeysFromStorage } from '../openingStats/batchKeys.ts';
+import { isRepertoireBodyKey } from '../repertoire/storage/repertoireBodyShards.ts';
 
 /**
  * User-owned documents that follow a device across sign-in.
@@ -40,12 +41,28 @@ export function isSyncableStorageKey(key: string): key is SyncableStorageKey {
 }
 
 export function isExtendedSyncableStorageKey(key: string): boolean {
-  return isSyncableStorageKey(key) || isOpeningStatsBatchKey(key);
+  return (
+    isSyncableStorageKey(key) ||
+    isOpeningStatsBatchKey(key) ||
+    isRepertoireBodyKey(key)
+  );
+}
+
+async function listRepertoireBodyKeysFromStorage(
+  storage: KeyValueStorage,
+): Promise<string[]> {
+  if (!storage.getAllKeys) return [];
+  try {
+    const keys = await storage.getAllKeys();
+    return keys.filter(isRepertoireBodyKey);
+  } catch {
+    return [];
+  }
 }
 
 /**
- * Fixed syncable keys plus opening-stats batch documents known locally and/or
- * advertised by the remote document list.
+ * Fixed syncable keys plus opening-stats batch documents and repertoire PGN
+ * body shards known locally and/or advertised by the remote document list.
  */
 export async function listExtendedSyncableStorageKeys(
   storage: KeyValueStorage,
@@ -53,7 +70,17 @@ export async function listExtendedSyncableStorageKeys(
 ): Promise<string[]> {
   const batchKeys = await listOpeningStatsBatchKeysFromStorage(storage);
   const remoteBatches = remoteDocKeys.filter(isOpeningStatsBatchKey);
-  return [...new Set([...SYNCABLE_STORAGE_KEYS, ...batchKeys, ...remoteBatches])];
+  const bodyKeys = await listRepertoireBodyKeysFromStorage(storage);
+  const remoteBodies = remoteDocKeys.filter(isRepertoireBodyKey);
+  return [
+    ...new Set([
+      ...SYNCABLE_STORAGE_KEYS,
+      ...batchKeys,
+      ...remoteBatches,
+      ...bodyKeys,
+      ...remoteBodies,
+    ]),
+  ];
 }
 
 export const CLOUD_ACTIVE_USER_KEY = 'anychess.cloud.activeUser.v1';

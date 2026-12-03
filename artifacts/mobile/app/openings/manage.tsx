@@ -79,6 +79,23 @@ import {
   PgnGameSelectModal,
   type PgnGameSelectCandidate,
 } from '@/components/parties/PgnGameSelectModal';
+import { localStorageErrorMessageKey } from '@/lib/storage/localStorageErrors';
+import { CloudOperationError } from '@/lib/cloud/diagnostics';
+import type { MessageKey } from '@/lib/i18n/messages';
+
+function openingsPersistErrorMessage(
+  err: unknown,
+  t: (key: MessageKey) => string,
+): string {
+  if (err instanceof CloudOperationError) {
+    return t(localStorageErrorMessageKey(err));
+  }
+  if (err instanceof Error && /^[a-z_]+$/.test(err.message)) {
+    return t(localStorageErrorMessageKey(err));
+  }
+  if (err instanceof Error && err.message.trim()) return err.message;
+  return t('cloud.errorLocalStorage');
+}
 
 type PendingImport = {
   filename: string;
@@ -524,8 +541,9 @@ export default function OpeningsManageScreen() {
           );
         }
       } catch (err) {
-        setFormError(err instanceof Error ? err.message : String(err));
-        setStatusMsg(err instanceof Error ? err.message : String(err));
+        const message = openingsPersistErrorMessage(err, t);
+        setFormError(message);
+        setStatusMsg(message);
       } finally {
         setBusy(false);
       }
@@ -560,7 +578,7 @@ export default function OpeningsManageScreen() {
       }
       expandFolders([folder.id, ...(createParent ? [createParent.id] : [])]);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : String(err));
+      setFormError(openingsPersistErrorMessage(err, t));
     } finally {
       setBusy(false);
     }

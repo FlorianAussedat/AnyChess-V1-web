@@ -36,10 +36,11 @@ export function findOpeningDuplicates(
   const matches: OpeningDuplicateMatch[] = [];
   for (const file of input.files) {
     if (input.excludeFileId && file.id === input.excludeFileId) continue;
-    const side =
-      input.folderSideById?.get(file.folderId) ??
-      input.side ??
-      null;
+    // Prefer the file’s folder side when known. Never borrow the candidate’s
+    // side for another folder — that would conflate White and Black libraries.
+    const side = input.folderSideById
+      ? (input.folderSideById.get(file.folderId) ?? null)
+      : (input.side ?? null);
     const identity = openingChessIdentityFromPgn(file.pgnText, side);
     if (!identity) continue;
     if (!sameOpeningChessContent(candidate, identity)) continue;
