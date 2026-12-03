@@ -549,6 +549,7 @@ export default function OpeningsStatsScreen() {
                 ).map(([id, key]) => (
                   <OptionChip
                     key={id}
+                    preventClip
                     label={t(key)}
                     active={sort === id}
                     onPress={() => setSort(id)}

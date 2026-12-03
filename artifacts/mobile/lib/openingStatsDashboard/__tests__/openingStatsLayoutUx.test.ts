@@ -42,7 +42,8 @@ describe('stats filter chrome layout contract', () => {
     const chip = read('components/ui/OptionChip.tsx');
     assert.doesNotMatch(chip, /flexGrow/);
     assert.doesNotMatch(chip, /minHeight:\s*200/);
-    assert.match(chip, /flexShrink:\s*0/);
+    // Truncation guard is opt-in (preventClip), not a global default
+    assert.match(chip, /preventClip\s*=\s*false/);
   });
 });
 

@@ -493,13 +493,20 @@ describe('unified UI / i18n contracts', () => {
     assert.match(src, /\(\['mastery', 'firstTry', 'autonomous'\]/);
   });
 
-  it('keeps OptionChip labels from shrinking (Vue d’ensemble truncation)', () => {
+  it('scopes OptionChip preventClip to stats chrome (no global flexShrink default)', () => {
     const chip = read('components/ui/OptionChip.tsx');
-    assert.match(chip, /flexShrink:\s*0/);
+    assert.match(chip, /preventClip\s*=\s*false/);
     assert.match(chip, /numberOfLines=\{1\}/);
+    assert.match(chip, /chipNoClip/);
+    const chrome = read('components/openings/stats/OpeningStatsFilterChrome.tsx');
+    assert.match(chrome, /preventClip/);
+    // Other high-traffic chip hosts keep default behaviour
+    assert.doesNotMatch(read('components/openings/tree/OpeningTreeScopePanel.tsx'), /preventClip/);
+    assert.doesNotMatch(read('app/parametres.tsx'), /preventClip/);
+    assert.doesNotMatch(read('components/puzzles/PuzzleFilterChip.tsx'), /preventClip/);
   });
 
-  it('covers FR/EN board-blind and empty-progress copy', () => {
+  it('covers FR/EN board-blind and empty-progress copy with correct direction', () => {
     const msg = read('lib/i18n/messages.ts');
     for (const key of [
       'statsBoardBlindTitle',
@@ -518,5 +525,18 @@ describe('unified UI / i18n contracts', () => {
     assert.match(msg, /With or without board/);
     assert.match(msg, /Pas encore assez de données/);
     assert.match(msg, /Not enough data yet/);
+    // BlindHigher must describe advantage WITHOUT board (not the same as BoardHigher)
+    assert.match(
+      msg,
+      /statsBoardBlindBlindHigher': 'Ton taux de réussite est supérieur de \{\{points\}\} points sans échiquier\./,
+    );
+    assert.match(
+      msg,
+      /statsBoardBlindBlindHigher': 'Your success rate is \{\{points\}\} points higher without a board\./,
+    );
+    assert.doesNotMatch(
+      msg,
+      /statsBoardBlindBlindHigher': 'Ton taux de réussite est inférieur de \{\{points\}\} points sans échiquier\./,
+    );
   });
 });

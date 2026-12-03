@@ -5,6 +5,10 @@ import { DesignTokens } from '@/constants/designTokens';
 
 /**
  * Compact selectable chip (filters, strength bands, option rows).
+ *
+ * `preventClip` is opt-in for horizontal filter rows with long FR labels
+ * (e.g. openings stats « Vue d'ensemble »). Default keeps prior flex behaviour
+ * so wrapped chip rows elsewhere are unchanged.
  */
 export function OptionChip({
   label,
@@ -13,6 +17,7 @@ export function OptionChip({
   testID,
   accessibilityLabel,
   disabled = false,
+  preventClip = false,
 }: {
   label: string;
   active: boolean;
@@ -20,6 +25,8 @@ export function OptionChip({
   testID?: string;
   accessibilityLabel?: string;
   disabled?: boolean;
+  /** When true, chip/label refuse flex shrink so long labels are not clipped. */
+  preventClip?: boolean;
 }) {
   const colors = useColors();
   return (
@@ -32,6 +39,7 @@ export function OptionChip({
       accessibilityState={{ selected: active, disabled }}
       style={[
         styles.chip,
+        preventClip ? styles.chipNoClip : null,
         {
           backgroundColor: active ? colors.primary : colors.card,
           borderColor: active ? colors.primary : colors.border,
@@ -44,7 +52,7 @@ export function OptionChip({
           fontSize: 12,
           fontFamily: DesignTokens.typography.weightSemiBold,
           color: active ? colors.primaryForeground : colors.foreground,
-          flexShrink: 0,
+          ...(preventClip ? { flexShrink: 0 } : null),
         }}
       >
         {label}
@@ -59,7 +67,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     paddingHorizontal: 10,
     paddingVertical: DesignTokens.spacing.sm,
-    // Prevent long FR labels (e.g. « Vue d'ensemble ») from being clipped.
+  },
+  chipNoClip: {
     flexShrink: 0,
     alignSelf: 'flex-start',
   },
