@@ -15,6 +15,8 @@ export * from './lines.ts';
 export * from './weakPlies.ts';
 export * from './history.ts';
 export * from './lineDetail.ts';
+export * from './lineProgress.ts';
+export * from './recentLines.ts';
 export * from './modeComparison.ts';
 export * from './modeProgression.ts';
 export * from './boardBlindComparison.ts';

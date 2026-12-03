@@ -34,6 +34,7 @@ export function presentReciteLineBilan(options: {
   summary: ReciteSessionSummary;
   onNewLine?: () => void;
   onQuit?: () => void;
+  onViewLineProgress?: () => void;
 }): void {
   presentAppDialog({
     title: tMsg('openings.lineFinishedTitle'),
@@ -46,6 +47,16 @@ export function presentReciteLineBilan(options: {
         variant: 'primary',
         testID: 'recite-bilan-new-line',
       },
+      ...(options.onViewLineProgress
+        ? [
+            {
+              label: tMsg('openings.viewLineProgress'),
+              onPress: () => options.onViewLineProgress?.(),
+              variant: 'secondary' as const,
+              testID: 'recite-bilan-line-progress',
+            },
+          ]
+        : []),
       {
         label: tMsg('openings.returnToRepertoire'),
         onPress: () => options.onQuit?.(),

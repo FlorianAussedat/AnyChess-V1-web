@@ -38,6 +38,8 @@ type Props = {
   onHideBoard: () => void;
   onRestart: () => void;
   onNextLine: () => void;
+  /** Opens individual line progress after the current attempt is persisted. */
+  onViewLineProgress?: () => void;
   onQuit: () => void;
 };
 
@@ -58,6 +60,7 @@ export function ReciteEndPanel({
   onHideBoard,
   onRestart,
   onNextLine,
+  onViewLineProgress,
   onQuit,
 }: Props) {
   const colors = useColors();
@@ -240,6 +243,14 @@ export function ReciteEndPanel({
           testID="recite-new-line"
           primary
         />
+        {onViewLineProgress ? (
+          <ActionBtn
+            label={t('openings.viewLineProgress')}
+            onPress={onViewLineProgress}
+            testID="recite-view-line-progress"
+            primary={false}
+          />
+        ) : null}
         <ActionBtn
           label={t('openings.returnToRepertoire')}
           onPress={onQuit}

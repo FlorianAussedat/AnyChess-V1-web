@@ -218,7 +218,7 @@ export default function ContinueLineScreen() {
           reviewLineRef.current.pathId,
         );
       }
-      // In-screen ReciteEndPanel (Play-style) replaces the old dialog bilan.
+// In-screen ReciteEndPanel (Play-style) replaces the old dialog bilan.
     },
     [bilanShown, fromOrigin, persistCurrentStats],
   );
@@ -878,7 +878,7 @@ export default function ContinueLineScreen() {
         </>
       )}
 
-      {finished && snap.phase === 'completed' ? (
+{finished && snap.phase === 'completed' ? (
         <ReciteEndPanel
           repertoireName={snap.repertoireName}
           sourceLabel={snap.sourceLabel}
@@ -901,6 +901,14 @@ export default function ContinueLineScreen() {
             setBilanShown(false);
             setBoardRevealed(false);
             void startExercise();
+          }}
+          onViewLineProgress={() => {
+            const line = statsLineRef.current ?? reviewLineRef.current;
+            if (!line) return;
+            leaveEphemeralOpeningExercise();
+            router.push(
+              `/openings/stats-line?fileId=${encodeURIComponent(line.fileId)}&pathId=${encodeURIComponent(line.pathId)}&from=recite` as Href,
+            );
           }}
           onQuit={quitToRepertoire}
         />

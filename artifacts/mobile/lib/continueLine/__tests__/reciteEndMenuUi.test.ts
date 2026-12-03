@@ -45,6 +45,14 @@ describe('Récite end menu — Play-aligned panel', () => {
     assert.match(panel, /recite-quit/);
   });
 
+  it('wires view-line-progress from continue into ReciteEndPanel', () => {
+    assert.match(panel, /onViewLineProgress/);
+    assert.match(panel, /openings\.viewLineProgress/);
+    assert.match(panel, /recite-view-line-progress/);
+    assert.match(continueScreen, /onViewLineProgress=\{/);
+    assert.match(continueScreen, /stats-line\?fileId=/);
+  });
+
   it('reuses Play board visibility primitives without changing TheoryDecisionPanel', () => {
     assert.match(panel, /BoardVisibilityToggle/);
     assert.match(panel, /HiddenBoardPlaceholder/);

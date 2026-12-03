@@ -301,6 +301,43 @@ export type MessageKey =
   | 'openings.statsShortcutPlay'
   | 'openings.statsShortcutRecite'
   | 'openings.statsNextDue'
+  | 'openings.statsRecentTrained'
+  | 'openings.statsRecentTrainedHint'
+  | 'openings.statsRecentEmpty'
+  | 'openings.statsRecentFiltered'
+  | 'openings.statsRecentSeeAll'
+  | 'openings.statsRecentToday'
+  | 'openings.statsRecentYesterday'
+  | 'openings.statsRecentFirstTry'
+  | 'openings.viewLineProgress'
+  | 'openings.lineProgressNone'
+  | 'openings.lineProgressNoneCta'
+  | 'openings.lineProgressFirst'
+  | 'openings.lineProgressFirstGeneric'
+  | 'openings.lineProgressUp'
+  | 'openings.lineProgressDown'
+  | 'openings.lineProgressFlat'
+  | 'openings.lineProgressTrend'
+  | 'openings.lineProgressResults'
+  | 'openings.lineProgressMasteryVsSession'
+  | 'openings.lineProgressLastFirstTry'
+  | 'openings.lineProgressBestFirstTry'
+  | 'openings.lineProgressHistory'
+  | 'openings.lineProgressNoHistory'
+  | 'openings.lineProgressWeakPlies'
+  | 'openings.lineProgressHideBoard'
+  | 'openings.lineProgressRetrain'
+  | 'openings.lineProgressLength'
+  | 'openings.lineProgressLastSession'
+  | 'openings.lineProgressStatus.completed'
+  | 'openings.lineProgressStatus.abandoned'
+  | 'openings.lineProgressStatus.interrupted'
+  | 'openings.lineProgressOpenStats'
+  | 'openings.lineProgressSessionsHint'
+  | 'openings.lineProgressErrorsTotal'
+  | 'openings.lineProgressErrorsAvg'
+  | 'openings.lineProgressDueNow'
+  | 'openings.lineProgressNoDue'
   | 'openings.hubStatsHint'
   | 'openings.treeTitle'
   | 'openings.treeSubtitle'
@@ -2115,6 +2152,51 @@ const fr: Dict = {
   'openings.statsShortcutPlay': 'Jouer cette ligne',
   'openings.statsShortcutRecite': 'Réciter cette ligne',
   'openings.statsNextDue': 'Prochaine révision : {{date}}',
+  'openings.statsRecentTrained': 'Dernières lignes travaillées',
+  'openings.statsRecentTrainedHint':
+    'Tes dernières sessions — pas un classement de maîtrise.',
+  'openings.statsRecentEmpty':
+    'Aucune ligne travaillée sur la période ou le filtre choisi.',
+  'openings.statsRecentFiltered':
+    'Les filtres actifs masquent peut‑être des sessions récentes.',
+  'openings.statsRecentSeeAll': 'Voir toutes les lignes travaillées',
+  'openings.statsRecentToday': 'Aujourd’hui',
+  'openings.statsRecentYesterday': 'Hier',
+  'openings.statsRecentFirstTry': '{{percent}} % au premier essai',
+  'openings.viewLineProgress': 'Voir les progrès de cette ligne',
+  'openings.lineProgressNone': 'Tu n’as pas encore travaillé cette ligne.',
+  'openings.lineProgressNoneCta':
+    'Lance ton premier entraînement avec Jouer ou Récite ci‑dessous.',
+  'openings.lineProgressFirst':
+    'Premier entraînement enregistré : {{percent}} % de réussite au premier essai.',
+  'openings.lineProgressFirstGeneric': 'Premier entraînement enregistré.',
+  'openings.lineProgressUp':
+    'Tu as progressé de {{points}} points depuis ton entraînement précédent.',
+  'openings.lineProgressDown':
+    'Tu as perdu {{points}} points depuis ton entraînement précédent — continue pour consolider.',
+  'openings.lineProgressFlat': 'Résultat stable par rapport à la session précédente.',
+  'openings.lineProgressTrend': 'Évolution sur tes dernières sessions.',
+  'openings.lineProgressResults': 'Résultats',
+  'openings.lineProgressMasteryVsSession':
+    'La maîtrise durable (SRS) se distingue du score d’une session.',
+  'openings.lineProgressLastFirstTry': 'Dernier 1er essai',
+  'openings.lineProgressBestFirstTry': 'Meilleur 1er essai',
+  'openings.lineProgressHistory': 'Historique des entraînements',
+  'openings.lineProgressNoHistory': 'Pas encore de session enregistrée.',
+  'openings.lineProgressWeakPlies': 'Coups à consolider',
+  'openings.lineProgressHideBoard': 'Masquer l’échiquier',
+  'openings.lineProgressRetrain': 'Retravailler cette ligne',
+  'openings.lineProgressLength': '{{count}} demi‑coups',
+  'openings.lineProgressLastSession': 'Dernière session : {{date}}',
+  'openings.lineProgressStatus.completed': 'Terminée',
+  'openings.lineProgressStatus.abandoned': 'Interrompue',
+  'openings.lineProgressStatus.interrupted': 'Interrompue',
+  'openings.lineProgressOpenStats': 'Stats',
+  'openings.lineProgressSessionsHint': '{{count}} récentes',
+  'openings.lineProgressErrorsTotal': 'Erreurs totales',
+  'openings.lineProgressErrorsAvg': 'Moyenne / session',
+  'openings.lineProgressDueNow': 'Révision intelligente due maintenant',
+  'openings.lineProgressNoDue': 'Pas encore d’échéance de révision intelligente',
   'openings.hubStatsHint': 'Consulte ta maîtrise, ta progression et tes points faibles.',
   'openings.treeTitle': 'Arbre des ouvertures',
   'openings.treeSubtitle': 'Explorer, entraîner et prolonger le répertoire',
@@ -4097,6 +4179,51 @@ const en: Dict = {
   'openings.statsShortcutPlay': 'Play this line',
   'openings.statsShortcutRecite': 'Recite this line',
   'openings.statsNextDue': 'Next review: {{date}}',
+  'openings.statsRecentTrained': 'Recently trained lines',
+  'openings.statsRecentTrainedHint':
+    'Your latest sessions — not a mastery ranking.',
+  'openings.statsRecentEmpty':
+    'No trained lines for the selected period or filters.',
+  'openings.statsRecentFiltered':
+    'Active filters may be hiding recent sessions.',
+  'openings.statsRecentSeeAll': 'See all trained lines',
+  'openings.statsRecentToday': 'Today',
+  'openings.statsRecentYesterday': 'Yesterday',
+  'openings.statsRecentFirstTry': '{{percent}}% first try',
+  'openings.viewLineProgress': 'View progress for this line',
+  'openings.lineProgressNone': 'You have not trained this line yet.',
+  'openings.lineProgressNoneCta':
+    'Start your first session with Play or Recite below.',
+  'openings.lineProgressFirst':
+    'First session recorded: {{percent}}% first-try success.',
+  'openings.lineProgressFirstGeneric': 'First session recorded.',
+  'openings.lineProgressUp':
+    'You gained {{points}} points since your previous session.',
+  'openings.lineProgressDown':
+    'You lost {{points}} points since your previous session — keep consolidating.',
+  'openings.lineProgressFlat': 'Stable result versus the previous session.',
+  'openings.lineProgressTrend': 'Trend across your recent sessions.',
+  'openings.lineProgressResults': 'Results',
+  'openings.lineProgressMasteryVsSession':
+    'Durable mastery (SRS) is distinct from a single session score.',
+  'openings.lineProgressLastFirstTry': 'Last first try',
+  'openings.lineProgressBestFirstTry': 'Best first try',
+  'openings.lineProgressHistory': 'Training history',
+  'openings.lineProgressNoHistory': 'No session recorded yet.',
+  'openings.lineProgressWeakPlies': 'Moves to consolidate',
+  'openings.lineProgressHideBoard': 'Hide board',
+  'openings.lineProgressRetrain': 'Retrain this line',
+  'openings.lineProgressLength': '{{count}} half-moves',
+  'openings.lineProgressLastSession': 'Last session: {{date}}',
+  'openings.lineProgressStatus.completed': 'Completed',
+  'openings.lineProgressStatus.abandoned': 'Abandoned',
+  'openings.lineProgressStatus.interrupted': 'Interrupted',
+  'openings.lineProgressOpenStats': 'Stats',
+  'openings.lineProgressSessionsHint': '{{count}} recent',
+  'openings.lineProgressErrorsTotal': 'Total errors',
+  'openings.lineProgressErrorsAvg': 'Average / session',
+  'openings.lineProgressDueNow': 'Smart review due now',
+  'openings.lineProgressNoDue': 'No smart review due date yet',
   'openings.hubStatsHint': 'Review mastery, progress and weak spots.',
   'openings.treeTitle': 'Openings tree',
   'openings.treeSubtitle': 'Explore, train and extend your repertoire',

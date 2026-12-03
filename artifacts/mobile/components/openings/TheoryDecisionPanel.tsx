@@ -17,6 +17,8 @@ type Props = {
   onAnalyzeGame?: () => void;
   onStudyOpening?: () => void;
   onShowFinalComment?: () => void;
+  /** Opens individual line progress after the current attempt is persisted. */
+  onViewLineProgress?: () => void;
 };
 
 export function TheoryDecisionPanel({
@@ -31,6 +33,7 @@ export function TheoryDecisionPanel({
   onAnalyzeGame,
   onStudyOpening,
   onShowFinalComment,
+  onViewLineProgress,
 }: Props) {
   const colors = useColors();
   const { t } = useTranslation();
@@ -41,6 +44,14 @@ export function TheoryDecisionPanel({
   }
 
   const continueLabel = t('openings.continueVsStockfish', { level: strengthBandLabel });
+  const progressBtn = onViewLineProgress ? (
+    <ActionBtn
+      label={t('openings.viewLineProgress')}
+      onPress={onViewLineProgress}
+      testID="theory-view-line-progress"
+      primary={false}
+    />
+  ) : null;
 
   if (trainingState === 'lineComplete') {
     return (
@@ -75,6 +86,7 @@ export function TheoryDecisionPanel({
             primary={false}
           />
         ) : null}
+        {progressBtn}
         <ActionBtn label={t('openings.nextLine')} onPress={onNextLine} testID="theory-next-line" primary={false} />
       </View>
     );
@@ -101,6 +113,7 @@ export function TheoryDecisionPanel({
         testID="theory-show-full-line"
         primary={false}
       />
+      {progressBtn}
     </View>
   );
 }

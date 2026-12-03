@@ -543,6 +543,11 @@ export default function OpeningStudyScreen() {
               line={line}
               selected={selectedPathId === line.path.id}
               onPress={() => setSelectedPathId(line.path.id)}
+              onOpenStats={() =>
+                router.push(
+                  `/openings/stats-line?fileId=${encodeURIComponent(masteryView.fileId)}&pathId=${encodeURIComponent(line.path.id)}&from=study` as Href,
+                )
+              }
               testID={`opening-study-line-${line.path.id}`}
             />
           ))}
