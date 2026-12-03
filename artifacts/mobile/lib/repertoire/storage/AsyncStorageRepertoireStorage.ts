@@ -2,7 +2,9 @@
  * AsyncStorage-backed RepertoireStorage via KeyValueStorage.
  *
  * Suitable for web (localStorage under the hood) and React Native. Keeps the
- * whole repertoire store as a single JSON document under a versioned key.
+ * repertoire index as a versioned JSON document. When the inline document
+ * exceeds a soft budget, PGN bodies are stored in additive per-file keys
+ * (`anychess.repertoire.body.{fileId}.v1`) without rewriting historical ids.
  */
 import { mergeDocumentPayload } from '../../cloud/mergeDocuments.ts';
 import { CLOUD_ACTIVE_USER_KEY } from '../../cloud/syncableKeys.ts';
@@ -14,6 +16,12 @@ import type { RepertoireStorage } from './RepertoireStorage.ts';
 import { migrateOpeningHierarchy } from '../folderTree.ts';
 import type { RepertoireStoreSnapshot } from './types.ts';
 import { coerceRepertoireStore, emptyRepertoireStore } from './types.ts';
+import {
+  hydrateRepertoireBodies,
+  projectRepertoireForStorage,
+  shouldExternalizeRepertoireBodies,
+  writeRepertoireBodyShards,
+} from './repertoireBodyShards.ts';
 
 function validateRepertoire(raw: unknown): RepertoireStoreSnapshot | null {
   return coerceRepertoireStore(raw);
@@ -38,7 +46,8 @@ export class AsyncStorageRepertoireStorage implements RepertoireStorage {
     if (primary.status === 'corrupt' && primary.raw && primary.reason) await quarantineCorruptValue(this.storage, StorageKeys.repertoires.key, primary.raw, primary.reason);
     this.baseline = primary.raw;
     if (primary.status === 'ok') {
-      const migrated = migrateOpeningHierarchy(primary.value);
+      const hydrated = await hydrateRepertoireBodies(this.storage, primary.value);
+      const migrated = migrateOpeningHierarchy(hydrated);
       if (migrated.changed) await this.save(migrated.snapshot);
       return migrated.snapshot;
     }
@@ -73,7 +82,14 @@ export class AsyncStorageRepertoireStorage implements RepertoireStorage {
   async save(snapshot: RepertoireStoreSnapshot): Promise<void> {
     const owner = await this.storage.getItem(CLOUD_ACTIVE_USER_KEY);
     if (owner !== this.owner) throw new Error('repertoire_owner_changed');
-    const next = JSON.stringify(snapshot);
+    const externalize = shouldExternalizeRepertoireBodies(snapshot);
+    const { index, bodies } = projectRepertoireForStorage(snapshot, externalize);
+    // Write body shards first so a failed index write never loses PGN text that
+    // already lived only in memory for this mutation.
+    if (bodies.length > 0) {
+      await writeRepertoireBodyShards(this.storage, bodies);
+    }
+    const next = JSON.stringify(index);
     let written = next;
     const update = (live: string | null) => {
       written = live !== this.baseline ? mergeDocumentPayload(StorageKeys.repertoires.key, next, live)! : next;
@@ -82,7 +98,6 @@ export class AsyncStorageRepertoireStorage implements RepertoireStorage {
     if (this.storage.updateItem) await this.storage.updateItem(StorageKeys.repertoires.key, update);
     else await this.storage.setItem(StorageKeys.repertoires.key, update(await this.storage.getItem(StorageKeys.repertoires.key)));
     this.baseline = written;
-
   }
 
   async clear(): Promise<void> {

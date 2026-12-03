@@ -60,6 +60,11 @@ type Props = {
     imported: number;
     failed: number;
     errors?: string[];
+    /**
+     * Caller owns confirmation / final bilan (e.g. openings multivariant modal).
+     * When true, the panel must not show a premature import summary.
+     */
+    deferred?: boolean;
   }> | void;
 };
 
@@ -244,6 +249,9 @@ export function PgnImportPanel({
         return;
       }
       const report = await onLoad({ kind: 'pgn', games: valid });
+      // Openings (and similar) defer the real write to a confirm modal — do not
+      // announce a fake “0 imported” bilan here.
+      if (report?.deferred) return;
       presentAppDialog({
         title: t('files.importSummary'),
         variant: 'info',
@@ -257,7 +265,6 @@ export function PgnImportPanel({
           ...warnings,
           ...invalid,
           ...(report?.errors ?? []),
-          t('files.duplicates'),
         ].join('\n'),
       });
     };

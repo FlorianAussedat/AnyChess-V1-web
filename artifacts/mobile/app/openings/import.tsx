@@ -33,6 +33,23 @@ import {
   type RepertoireSide,
 } from '@/lib/repertoire';
 import { loadExpandedFolderIds, saveExpandedFolderIds } from '@/lib/repertoire/folderTreeExpanded';
+import { localStorageErrorMessageKey } from '@/lib/storage/localStorageErrors';
+import { CloudOperationError } from '@/lib/cloud/diagnostics';
+import type { MessageKey } from '@/lib/i18n/messages';
+
+function openingsPersistErrorMessage(
+  err: unknown,
+  t: (key: MessageKey) => string,
+): string {
+  if (err instanceof CloudOperationError) {
+    return t(localStorageErrorMessageKey(err));
+  }
+  if (err instanceof Error && /^[a-z_]+$/.test(err.message)) {
+    return t(localStorageErrorMessageKey(err));
+  }
+  if (err instanceof Error && err.message.trim()) return err.message;
+  return t('cloud.errorLocalStorage');
+}
 
 export default function OpeningsImportScreen() {
   const colors = useColors();
@@ -143,8 +160,8 @@ export default function OpeningsImportScreen() {
       setSubfolderPerGame(false);
       setNameOverrides(new Map(plan.lines.map((l) => [l.key, l.suggestedName])));
       setConfirmOpen(true);
-      // Panel expects a result object; defer actual write to confirm.
-      return { imported: 0, failed: 0, errors: [] };
+      // Defer the real write + bilan to OpeningImportConfirmModal.
+      return { imported: 0, failed: 0, errors: [], deferred: true };
     },
     [destination, destinationId, folderSideById, getAllFiles, importSide, language, t],
   );
@@ -199,6 +216,10 @@ export default function OpeningsImportScreen() {
 
       let importedCount = 0;
       let failedCount = 0;
+      const skippedDuplicates =
+        duplicatePolicy === 'skip'
+          ? Math.max(0, plan.duplicateCount)
+          : 0;
 
       const nameByFingerprint = new Map<string, string>();
       for (const line of pendingPlan.lines) {
@@ -260,16 +281,22 @@ export default function OpeningsImportScreen() {
         failedCount = result.failed;
       }
 
+      if (importedCount <= 0 && failedCount <= 0) {
+        throw new Error(t('openings.importNothingSaved'));
+      }
+
       await revealFolder(folderId);
       setConfirmOpen(false);
       setPendingPlan(null);
       setNameOverrides(new Map());
       presentAppDialog({
-        title: importedCount > 0 ? t('openings.importSuccess') : t('openings.importPartial'),
-        message: t('openings.importResultSummary', {
-          imported: importedCount,
-          skipped: plan.duplicateCount,
-          invalid: plan.invalidCount + failedCount,
+        title: failedCount > 0 ? t('openings.importPartial') : t('openings.importSuccess'),
+        message: t('openings.importResultDetailed', {
+          games: plan.gamesDetected,
+          lines: importedCount,
+          skipped: skippedDuplicates,
+          invalid: plan.invalidCount,
+          failed: failedCount,
           destination: destinationLabel,
         }),
         variant: 'info',
@@ -284,7 +311,7 @@ export default function OpeningsImportScreen() {
       });
       router.replace('/openings/manage' as Href);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : String(err));
+      setFormError(openingsPersistErrorMessage(err, t));
     } finally {
       setBusy(false);
     }
@@ -320,7 +347,7 @@ export default function OpeningsImportScreen() {
       setCreateOpen(false);
       setNameDraft('');
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : String(err));
+      setFormError(openingsPersistErrorMessage(err, t));
     } finally {
       setBusy(false);
     }

@@ -122,36 +122,46 @@ export function OpeningImportConfirmModal({
               </View>
             ) : null}
 
-            <Text style={[styles.section, { color: colors.foreground }]}>
-              {t('openings.importDuplicatePolicy')}
-            </Text>
-            {(
-              [
-                ['skip', 'openings.importDuplicatesSkip'],
-                ['import', 'openings.importDuplicatesImport'],
-                ['cancel', 'openings.importDuplicatesCancel'],
-              ] as const
-            ).map(([policy, labelKey]) => (
-              <Pressable
-                key={policy}
-                disabled={busy}
-                onPress={() => onDuplicatePolicyChange(policy)}
-                style={styles.radioRow}
-                testID={`opening-import-dup-${policy}`}
-              >
-                <View
-                  style={[
-                    styles.radio,
-                    {
-                      borderColor: colors.border,
-                      backgroundColor:
-                        duplicatePolicy === policy ? colors.primary : 'transparent',
-                    },
-                  ]}
-                />
-                <Text style={{ color: colors.foreground, flex: 1 }}>{t(labelKey)}</Text>
-              </Pressable>
-            ))}
+            {plan.duplicateCount > 0 ? (
+              <>
+                <Text
+                  style={[styles.section, { color: colors.foreground }]}
+                  testID="opening-import-duplicates-section"
+                >
+                  {t('openings.importDuplicatePolicy')}
+                </Text>
+                {(
+                  [
+                    ['skip', 'openings.importDuplicatesSkip'],
+                    ['import', 'openings.importDuplicatesImport'],
+                    ['cancel', 'openings.importDuplicatesCancel'],
+                  ] as const
+                ).map(([policy, labelKey]) => (
+                  <Pressable
+                    key={policy}
+                    disabled={busy}
+                    onPress={() => onDuplicatePolicyChange(policy)}
+                    style={styles.radioRow}
+                    testID={`opening-import-dup-${policy}`}
+                  >
+                    <View
+                      style={[
+                        styles.radio,
+                        {
+                          borderColor: colors.border,
+                          backgroundColor:
+                            duplicatePolicy === policy ? colors.primary : 'transparent',
+                        },
+                      ]}
+                    />
+                    <Text style={{ color: colors.foreground, flex: 1 }}>{t(labelKey)}</Text>
+                  </Pressable>
+                ))}
+                <Text style={{ color: colors.mutedForeground, fontSize: 12, marginTop: 4 }}>
+                  {t('openings.importDuplicateHint', { count: plan.duplicateCount })}
+                </Text>
+              </>
+            ) : null}
 
             {showSubfolderOption ? (
               <View style={styles.switchRow}>
@@ -217,11 +227,6 @@ export function OpeningImportConfirmModal({
               </View>
             ) : null}
 
-            {plan.duplicateCount > 0 ? (
-              <Text style={{ color: colors.mutedForeground, fontSize: 12, marginTop: 8 }}>
-                {t('openings.importDuplicateHint', { count: plan.duplicateCount })}
-              </Text>
-            ) : null}
           </ScrollView>
 
           <View style={styles.actions}>
