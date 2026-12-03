@@ -172,12 +172,17 @@ export type MessageKey =
   | 'openings.strategyIntelligent'
   | 'openings.strategyFrequentErrors'
   | 'openings.strategyManual'
+  | 'openings.strategyDescRandom'
+  | 'openings.strategyDescIntelligent'
+  | 'openings.strategyDescFrequentErrors'
+  | 'openings.strategyDescManual'
   | 'openings.sessionLengthTitle'
   | 'openings.sessionLengthN'
   | 'openings.sessionLengthFree'
   | 'openings.revisionNoneDue'
   | 'openings.revisionAllNew'
   | 'openings.revisionNoLines'
+  | 'openings.revisionManualEmpty'
   | 'openings.revisionPlanReady'
   | 'openings.manualSelectHint'
   | 'openings.masteryStatusNew'
@@ -1969,17 +1974,29 @@ const fr: Dict = {
     'Découvre tes ouvertures, puis entraîne-toi à retrouver les bons coups.',
   'openings.hubLibraryLoading': 'Chargement du répertoire…',
   'openings.hubReviewHint': 'Retrouve les bons coups de tes ouvertures.',
-  'openings.strategyTitle': 'Stratégie de sélection',
+  'openings.strategyTitle': 'Comment choisir les lignes ?',
   'openings.strategyRandom': 'Aléatoire',
   'openings.strategyIntelligent': 'Révision intelligente',
   'openings.strategyFrequentErrors': 'Erreurs fréquentes',
   'openings.strategyManual': 'Sélection manuelle',
+  'openings.strategyDescRandom':
+    'Travaille des lignes choisies au hasard dans ton répertoire.',
+  'openings.strategyDescIntelligent':
+    'Travaille en priorité les lignes que tu risques d’oublier, au meilleur moment pour les mémoriser durablement.',
+  'openings.strategyDescFrequentErrors':
+    'Concentre-toi sur les lignes où tu fais le plus d’erreurs (ou encore fragiles si tu n’as pas encore d’historique).',
+  'openings.strategyDescManual':
+    'Choisis toi-même les lignes que tu souhaites travailler.',
   'openings.sessionLengthTitle': 'Longueur de session',
   'openings.sessionLengthN': '{{count}} lignes',
   'openings.sessionLengthFree': 'Libre',
-  'openings.revisionNoneDue': 'Aucune échéance aujourd’hui — entraînement de secours proposé.',
-  'openings.revisionAllNew': 'Répertoire neuf — uniquement des nouvelles lignes.',
+  'openings.revisionNoneDue':
+    'Tu es à jour ! Profite de cette session pour consolider tes ouvertures.',
+  'openings.revisionAllNew':
+    'Répertoire tout neuf — cette session commence par de nouvelles lignes.',
   'openings.revisionNoLines': 'Aucune ligne disponible pour cette stratégie.',
+  'openings.revisionManualEmpty':
+    'Sélectionne au moins une ligne dans la liste ci-dessous, puis relance.',
   'openings.revisionPlanReady': 'Session préparée : {{count}} / {{available}} lignes.',
   'openings.manualSelectHint': 'Coche les PGN à inclure, puis lance un exercice.',
   'openings.masteryStatusNew': 'Nouvelle',
@@ -2126,11 +2143,12 @@ const fr: Dict = {
   'openings.treePrevNode': 'Nœud précédent',
   'openings.treeNextNode': 'Continuation',
   'openings.treeStrategyTitle': 'Sélection des lignes',
-  'openings.treeStrategyBody': '{{count}} lignes sur cette branche. Choisis une stratégie.',
+  'openings.treeStrategyBody':
+    '{{count}} lignes sur cette branche. « Points faibles » cible cette branche, pas tout le répertoire.',
   'openings.treeStrategyManual': 'Manuelle',
   'openings.treeStrategyRandom': 'Aléatoire',
   'openings.treeStrategyIntelligent': 'Intelligente',
-  'openings.treeStrategyWeak': 'Erreurs fréquentes',
+  'openings.treeStrategyWeak': 'Points faibles (branche)',
   'openings.treeLineSearch': 'Rechercher une ligne…',
   'openings.treeFolder': 'Dossier',
   'openings.treeDisplayType': 'Type d’affichage',
@@ -3940,17 +3958,27 @@ const en: Dict = {
     'Discover your openings, then practice finding the right moves.',
   'openings.hubLibraryLoading': 'Loading repertoire…',
   'openings.hubReviewHint': 'Find the right moves of your openings.',
-  'openings.strategyTitle': 'Selection strategy',
+  'openings.strategyTitle': 'How to pick lines?',
   'openings.strategyRandom': 'Random',
   'openings.strategyIntelligent': 'Smart review',
   'openings.strategyFrequentErrors': 'Frequent errors',
   'openings.strategyManual': 'Manual selection',
+  'openings.strategyDescRandom': 'Practice lines picked at random from your repertoire.',
+  'openings.strategyDescIntelligent':
+    'Prioritize lines you’re at risk of forgetting, when it’s best to remember them long-term.',
+  'openings.strategyDescFrequentErrors':
+    'Focus on lines where you make the most mistakes (or still-fragile ones if you have no history yet).',
+  'openings.strategyDescManual': 'Choose yourself which lines you want to work on.',
   'openings.sessionLengthTitle': 'Session length',
   'openings.sessionLengthN': '{{count}} lines',
   'openings.sessionLengthFree': 'Free',
-  'openings.revisionNoneDue': 'Nothing due today — fallback practice suggested.',
-  'openings.revisionAllNew': 'Fresh repertoire — new lines only.',
+  'openings.revisionNoneDue':
+    'You’re up to date! Use this session to consolidate your openings.',
+  'openings.revisionAllNew':
+    'Brand-new repertoire — this session starts with fresh lines.',
   'openings.revisionNoLines': 'No lines available for this strategy.',
+  'openings.revisionManualEmpty':
+    'Select at least one line from the list below, then start again.',
   'openings.revisionPlanReady': 'Session ready: {{count}} / {{available}} lines.',
   'openings.manualSelectHint': 'Tick the PGNs to include, then start an exercise.',
   'openings.masteryStatusNew': 'New',
@@ -4097,11 +4125,12 @@ const en: Dict = {
   'openings.treePrevNode': 'Previous node',
   'openings.treeNextNode': 'Continuation',
   'openings.treeStrategyTitle': 'Line selection',
-  'openings.treeStrategyBody': '{{count}} lines on this branch. Choose a strategy.',
+  'openings.treeStrategyBody':
+    '{{count}} lines on this branch. “Weak spots” targets this branch, not the whole repertoire.',
   'openings.treeStrategyManual': 'Manual',
   'openings.treeStrategyRandom': 'Random',
   'openings.treeStrategyIntelligent': 'Intelligent',
-  'openings.treeStrategyWeak': 'Frequent errors',
+  'openings.treeStrategyWeak': 'Weak spots (branch)',
   'openings.treeLineSearch': 'Search for a line…',
   'openings.treeFolder': 'Folder',
   'openings.treeDisplayType': 'Display type',

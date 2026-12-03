@@ -25,4 +25,5 @@ export * from './sessionQueue.ts';
 export * from './buildCandidates.ts';
 export * from './aggregates.ts';
 export { planOpeningRevisionSession } from './OpeningRevisionService.ts';
+export { revisionPlanMessageKey, type RevisionPlanMessageKey } from './planNote.ts';
 export { resolveNextReviewPick, startQueuedOrRandomReview } from './pickNext.ts';

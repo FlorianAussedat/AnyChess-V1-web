@@ -669,6 +669,9 @@ describe('UI wiring / regressions', () => {
     assert.match(msg, /Smart review/);
     assert.match(msg, /Révision intelligente/);
     assert.match(msg, /masteryUnevaluated/);
+    assert.match(msg, /openings\.strategyDescRandom/);
+    assert.match(msg, /Comment choisir les lignes/);
+    assert.match(msg, /openings\.revisionManualEmpty/);
   });
 
   it('does not add daily revision card or notifications', () => {
