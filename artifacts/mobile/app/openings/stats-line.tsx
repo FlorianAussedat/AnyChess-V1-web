@@ -320,9 +320,25 @@ export default function OpeningsStatsLineScreen() {
               style={{ color: colors.primary, fontFamily: 'Inter_700Bold', fontSize: 22 }}
               testID="stats-line-mastery"
             >
-              {model.mastery == null || model.mastery.scorePercent == null
-                ? t('openings.masteryStatusNew')
-                : `${t(masteryStatusKey(model.mastery.status))} · ${model.mastery.scorePercent} %`}
+              {model.pedagogy
+                ? model.pedagogy.state === 'acquired'
+                  ? t('openings.linePedagogyAcquired', { when: dueLabel ?? '—' })
+                  : model.pedagogy.state === 'consolidate'
+                    ? t('openings.linePedagogyConsolidate')
+                    : model.pedagogy.state === 'learning'
+                      ? model.pedagogy.limitedHistoricalData
+                        ? `${t('openings.linePedagogyLearning', {
+                            count: model.pedagogy.independentRcaCount,
+                            needed: model.pedagogy.independentRcaNeeded,
+                          })} — ${t('openings.statsLimitedHistoricalData')}`
+                        : t('openings.linePedagogyLearning', {
+                            count: model.pedagogy.independentRcaCount,
+                            needed: model.pedagogy.independentRcaNeeded,
+                          })
+                      : t('openings.linePedagogyUnworked')
+                : model.mastery == null || model.mastery.scorePercent == null
+                  ? t('openings.masteryStatusNew')
+                  : `${t(masteryStatusKey(model.mastery.status))} · ${model.mastery.scorePercent} %`}
             </Text>
             {dueLabel ? (
               <Text

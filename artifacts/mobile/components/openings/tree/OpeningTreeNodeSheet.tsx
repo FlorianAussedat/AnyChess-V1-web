@@ -35,11 +35,13 @@ import type {
   OpeningExerciseModeId,
   OpeningMoveAttemptEvent,
 } from '@/lib/openingStats';
+import type { PedagogicalLineState } from '@/lib/openingPedagogy';
 
 export function OpeningTreeNodeSheet({
   forest,
   node,
   masteryStates,
+  pedagogicalStates,
   events,
   mode,
   boardFlipped,
@@ -54,6 +56,7 @@ export function OpeningTreeNodeSheet({
   forest: OpeningTreeForest;
   node: OpeningTreeNode;
   masteryStates: Map<string, OpeningAdaptiveMasteryState>;
+  pedagogicalStates?: Map<string, PedagogicalLineState>;
   events: readonly OpeningMoveAttemptEvent[];
   mode: OpeningExerciseModeId;
   boardFlipped: boolean;
@@ -114,10 +117,11 @@ export function OpeningTreeNodeSheet({
             forest,
             node,
             masteryStates,
+            pedagogicalStates,
             mode,
           })
         : null,
-    [detailsOpen, forest, masteryStates, mode, node],
+    [detailsOpen, forest, masteryStates, pedagogicalStates, mode, node],
   );
   const lines = useMemo(
     () => (detailsOpen ? linesForNode(forest, node) : []),
@@ -302,13 +306,13 @@ export function OpeningTreeNodeSheet({
                       {labels.lines}: {stats.lineCount}
                       {' · '}
                       {labels.continuations}: {stats.continuationCount}
-                      {' · '}
-                      {stats.averageScore == null
-                        ? labels.unevaluated
-                        : `${stats.averageScore} %`}
-                      {' · '}
-                      new {stats.new} / frag {stats.fragile} / learn{' '}
-                      {stats.learning} / mast {stats.mastered}
+                      {stats.pedagogy
+                        ? ` · ${Math.round(stats.pedagogy.acquiredPercent ?? 0)}% acq ${stats.pedagogy.acquired}/${stats.lineCount} · learn ${stats.pedagogy.learning} · consol ${stats.pedagogy.consolidate} · unwork ${stats.pedagogy.unworked}`
+                        : ` · ${
+                            stats.averageScore == null
+                              ? labels.unevaluated
+                              : `${stats.averageScore} %`
+                          } · new ${stats.new} / frag ${stats.fragile} / learn ${stats.learning} / mast ${stats.mastered}`}
                       {' · '}
                       due {stats.due}
                     </Text>

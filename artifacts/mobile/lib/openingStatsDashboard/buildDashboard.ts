@@ -7,6 +7,12 @@ import { systemOpeningRevisionClock } from '../openingRevision/clock.ts';
 import type { OpeningAdaptiveMasteryState } from '../openingRevision/types.ts';
 import type { RepertoireFolder, StoredPgnFile } from '../repertoire/storage/types.ts';
 import { openingEnrichmentStore } from '../repertoire/OpeningEnrichmentStore.ts';
+import { openingMasteryStore } from '../repertoire/OpeningMasteryStore.ts';
+import { openingLineKey } from '../repertoire/openingMastery.ts';
+import {
+  filterEventsByPeriod,
+  filterSessionsByPeriod,
+} from '../openingStats/aggregate.ts';
 import {
   periodPresetToStatsPeriod,
   unifiedDashboardModes,
@@ -41,16 +47,49 @@ import {
   buildBoardBlindComparison,
   type BoardBlindComparison,
 } from './boardBlindComparison.ts';
+import {
+  buildFrequentErrorCandidates,
+  type FrequentErrorCandidate,
+} from './frequentErrorCandidates.ts';
 import { openingStatsLineKey } from '../openingStats/identity.ts';
 import type {
   OpeningMoveAttemptEvent,
   OpeningTrainingSession,
 } from '../openingStats/types.ts';
+import {
+  acquiredPercent,
+  aggregateFolderPedagogy,
+  buildAcquisitionProgression,
+  buildModalityPerformance,
+  buildPedagogyPerformance,
+  buildTodayWorkBuckets,
+  countPedagogicalStates,
+  derivePedagogicalStates,
+  type AcquisitionProgressionResult,
+  type FolderPedagogyRow,
+  type ModalityPerformanceComparison,
+  type PedagogicalLineState,
+  type PedagogicalStateCounts,
+  type PedagogyPerformanceSnapshot,
+  type TodayWorkBuckets,
+} from '../openingPedagogy/index.ts';
 
 export type OpeningStatsDashboardModel = {
   filters: OpeningStatsDashboardFilters;
   lines: DashboardLineRef[];
   overview: OpeningStatsOverview;
+  /** Pedagogical repertoire state — independent of the period filter. */
+  pedagogy: {
+    counts: PedagogicalStateCounts;
+    acquiredPercent: number | null;
+    states: Map<string, PedagogicalLineState>;
+  };
+  performance: PedagogyPerformanceSnapshot;
+  modalityPerformance: ModalityPerformanceComparison;
+  todayWork: TodayWorkBuckets;
+  folderPedagogy: FolderPedagogyRow[];
+  frequentErrors: FrequentErrorCandidate[];
+  acquisitionProgression: AcquisitionProgressionResult;
   modeComparison: OpeningModeComparisonRow[];
   boardBlind: BoardBlindComparison;
   progression: OpeningProgressionPoint[];
@@ -65,6 +104,18 @@ export type OpeningStatsDashboardModel = {
   durationMs: number;
 };
 
+function sessionTouchesScope(
+  session: OpeningTrainingSession,
+  lineKeySet: ReadonlySet<string>,
+): boolean {
+  for (let i = 0; i < session.lineIds.length; i += 1) {
+    const fileId = session.fileIds[i] ?? session.fileIds[0];
+    const pathId = session.lineIds[i]!;
+    if (fileId && lineKeySet.has(openingStatsLineKey(fileId, pathId))) return true;
+  }
+  return false;
+}
+
 export async function buildOpeningStatsDashboard(input: {
   folders: readonly RepertoireFolder[];
   files: readonly StoredPgnFile[];
@@ -77,6 +128,7 @@ export async function buildOpeningStatsDashboard(input: {
 }): Promise<OpeningStatsDashboardModel> {
   const t0 = Date.now();
   await openingEnrichmentStore.ensureLoaded().catch(() => {});
+  await openingMasteryStore.ensureLoaded().catch(() => {});
   const folderLineKeys = folderLineKeyIndex({
     folders: input.folders,
     files: input.files,
@@ -84,7 +136,6 @@ export async function buildOpeningStatsDashboard(input: {
   const { sessions, events } = await openingStatsStore.loadAll({ folderLineKeys });
   const nowMs = input.nowMs ?? Date.now();
   const period = periodPresetToStatsPeriod(input.filters.period, nowMs);
-  // Unified dashboard: ignore legacy mode filter; pool graded modes.
   const unified = unifiedDashboardModes();
   const modes = unified.activity;
   const filters: OpeningStatsDashboardFilters = { ...input.filters, mode: 'all' };
@@ -121,7 +172,6 @@ export async function buildOpeningStatsDashboard(input: {
     modes: unified.mastery,
   });
 
-  // Keep current revision only for dashboard mastery.
   const currentMastery = new Map<string, OpeningAdaptiveMasteryState>();
   for (const [key, state] of masteryStates) {
     const cur = revisionMap.get(openingStatsLineKey(state.fileId, state.pathId));
@@ -129,6 +179,96 @@ export async function buildOpeningStatsDashboard(input: {
     if (!lineKeySet.has(openingStatsLineKey(state.fileId, state.pathId))) continue;
     currentMastery.set(key, state);
   }
+
+  // Legacy binary histories — flag limited data only; never invent RCA credits.
+  const legacyBinaryHistoryByLine = new Map<string, readonly unknown[]>();
+  const snap = openingMasteryStore.getSnapshot();
+  for (const line of lines) {
+    const key = openingLineKey(line.fileId, line.pathId);
+    const hist = snap.lines[key]?.recent;
+    if (hist && hist.length > 0) {
+      legacyBinaryHistoryByLine.set(
+        openingStatsLineKey(line.fileId, line.pathId),
+        hist,
+      );
+    }
+  }
+
+  const pedagogicalStates = derivePedagogicalStates({
+    sessions,
+    events,
+    lines: lines.map((l) => ({
+      fileId: l.fileId,
+      pathId: l.pathId,
+      contentRevision: l.contentRevision,
+    })),
+    legacyBinaryHistoryByLine,
+    modes: ['play', 'recite-line', 'review', 'learn'],
+  });
+
+  const pedagogyCounts = countPedagogicalStates(pedagogicalStates.values());
+
+  const periodSessions = filterSessionsByPeriod(sessions, period).filter(
+    (s) =>
+      (modes as readonly string[]).includes(s.exerciseMode) &&
+      sessionTouchesScope(s, lineKeySet),
+  );
+  const periodEvents = filterEventsByPeriod(events, period).filter((e) =>
+    lineKeySet.has(openingStatsLineKey(e.line.fileId, e.line.pathId)),
+  );
+
+  const performance = buildPedagogyPerformance({
+    sessions: periodSessions,
+    events: periodEvents,
+    modes: unified.rates,
+  });
+
+  const modalityPerformance = buildModalityPerformance({
+    sessions: periodSessions,
+    events: periodEvents,
+  });
+
+  const frequentErrors = buildFrequentErrorCandidates({
+    events: periodEvents.length > 0 ? periodEvents : events.filter((e) =>
+      lineKeySet.has(openingStatsLineKey(e.line.fileId, e.line.pathId)),
+    ),
+  });
+
+  const todayWork = buildTodayWorkBuckets({
+    pedagogicalStates,
+    masteryStates: currentMastery.values(),
+    frequentErrors,
+  });
+
+  const lineFolderByKey = new Map<string, string>();
+  for (const line of lines) {
+    lineFolderByKey.set(openingStatsLineKey(line.fileId, line.pathId), line.folderId);
+  }
+  const dueByLineKey = new Map<string, boolean>();
+  for (const s of currentMastery.values()) {
+    if (s.status === 'due') {
+      dueByLineKey.set(openingStatsLineKey(s.fileId, s.pathId), true);
+    }
+  }
+  const folderPedagogy = aggregateFolderPedagogy({
+    folders: input.folders,
+    lineFolderByKey,
+    states: pedagogicalStates,
+    dueByLineKey,
+  });
+
+  const acquisitionProgression = buildAcquisitionProgression({
+    sessions,
+    events,
+    lines: lines.map((l) => ({
+      fileId: l.fileId,
+      pathId: l.pathId,
+      contentRevision: l.contentRevision,
+    })),
+    modes: ['play', 'recite-line', 'review', 'learn'],
+    legacyBinaryHistoryByLine,
+    maxPoints: filters.period === 'all' ? 48 : 60,
+  });
 
   const progression = buildOpeningProgression({
     sessions,
@@ -165,7 +305,6 @@ export async function buildOpeningStatsDashboard(input: {
     lineKeySet,
   });
 
-  // Retained for tests / optional diagnostics — UI no longer overlays modes.
   const modeProgression = buildModeProgressionSeries({
     sessions,
     events,
@@ -210,6 +349,17 @@ export async function buildOpeningStatsDashboard(input: {
     filters,
     lines,
     overview,
+    pedagogy: {
+      counts: pedagogyCounts,
+      acquiredPercent: acquiredPercent(pedagogyCounts),
+      states: pedagogicalStates,
+    },
+    performance,
+    modalityPerformance,
+    todayWork,
+    folderPedagogy,
+    frequentErrors,
+    acquisitionProgression,
     modeComparison,
     boardBlind,
     progression,

@@ -292,18 +292,15 @@ describe('commitOpeningReviewAttempt records once', () => {
     leaveEphemeralOpeningExercise();
   });
 
-  it('writes the result once and then returns the same totals', async () => {
+  it('Q5=C: stops redundant binary writes while still marking the session recorded', async () => {
     const store = new OpeningMasteryStore(new MemoryKeyValueStorage());
     setEphemeralOpeningSession(session());
     const first = await commitOpeningReviewAttempt('review', 'f1', 'p1', 'success', store);
-    assert.equal(first.recorded, true);
-    assert.equal(first.totalAttempts, 1);
-    assert.equal(first.totalSuccesses, 1);
+    assert.equal(first.recorded, false);
+    assert.equal(store.historyFor('f1', 'p1').length, 0);
     const second = await commitOpeningReviewAttempt('review', 'f1', 'p1', 'failure', store);
     assert.equal(second.recorded, false);
-    assert.equal(second.totalAttempts, 1);
-    assert.equal(second.totalSuccesses, 1);
-    assert.deepEqual(store.historyFor('f1', 'p1'), ['success']);
+    assert.equal(store.historyFor('f1', 'p1').length, 0);
   });
 
   it('does not write Learning / study attempts', async () => {
@@ -313,15 +310,14 @@ describe('commitOpeningReviewAttempt records once', () => {
     assert.equal(store.historyFor('f1', 'p1').length, 0);
   });
 
-  it('allows a restart to become a new attempt', async () => {
+  it('restart flag reset still does not revive binary writes', async () => {
     const store = new OpeningMasteryStore(new MemoryKeyValueStorage());
     setEphemeralOpeningSession(session());
     await commitOpeningReviewAttempt('review', 'f1', 'p1', 'failure', store);
     resetOpeningReviewRecordedFlag();
     const again = await commitOpeningReviewAttempt('review', 'f1', 'p1', 'success', store);
-    assert.equal(again.recorded, true);
-    assert.equal(again.totalAttempts, 2);
-    assert.equal(again.totalSuccesses, 1);
+    assert.equal(again.recorded, false);
+    assert.equal(store.historyFor('f1', 'p1').length, 0);
   });
 });
 

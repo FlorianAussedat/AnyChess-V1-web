@@ -12,6 +12,7 @@ import {
 } from '@/lib/openingTree';
 import type { OpeningAdaptiveMasteryState } from '@/lib/openingRevision';
 import type { OpeningExerciseModeId } from '@/lib/openingStats';
+import type { PedagogicalLineState } from '@/lib/openingPedagogy';
 
 import {
   deepSelectionScroll,
@@ -24,6 +25,7 @@ export function OpeningTreeVertical({
   forest,
   expanded,
   masteryStates,
+  pedagogicalStates,
   mode,
   selectedId,
   onSelect,
@@ -32,6 +34,7 @@ export function OpeningTreeVertical({
   forest: OpeningTreeForest;
   expanded: ReadonlySet<OpeningTreeNodeId>;
   masteryStates: Map<string, OpeningAdaptiveMasteryState>;
+  pedagogicalStates?: Map<string, PedagogicalLineState>;
   mode: OpeningExerciseModeId;
   selectedId: OpeningTreeNodeId | null;
   onSelect: (id: OpeningTreeNodeId) => void;
@@ -89,6 +92,7 @@ export function OpeningTreeVertical({
           forest,
           node,
           masteryStates,
+          pedagogicalStates,
           mode,
         });
         const label =
@@ -154,9 +158,11 @@ export function OpeningTreeVertical({
                 {node.lineKeysEnding.length
                   ? ` · ${labels.ending}: ${node.lineKeysEnding.length}`
                   : ''}
-                {stats.averageScore == null
-                  ? ` · ${labels.unevaluated}`
-                  : ` · ${stats.averageScore}%`}
+                {stats.pedagogy
+                  ? ` · ${Math.round(stats.pedagogy.acquiredPercent ?? 0)}%`
+                  : stats.averageScore == null
+                    ? ` · ${labels.unevaluated}`
+                    : ` · ${stats.averageScore}%`}
               </Text>
             </View>
           </Pressable>

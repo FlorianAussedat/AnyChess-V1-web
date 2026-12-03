@@ -24,10 +24,14 @@ import { OpeningStudyCommentText } from '@/components/openings/OpeningStudyComme
 import { OpeningStudyNotation } from '@/components/openings/OpeningStudyNotation';
 import { OpeningLineMasteryRow } from '@/components/openings/OpeningLineMasteryRow';
 import { useOpeningMastery } from '@/hooks/useOpeningMastery';
+import { usePedagogicalMastery } from '@/hooks/usePedagogicalMastery';
+import {
+  describeOpeningPgnPedagogy,
+  pedagogyViewAsLegacyMastery,
+} from '@/lib/openingPedagogy';
 import {
   annotationsToBoardArrows,
   annotationsToSquareColors,
-  describeOpeningPgnMastery,
   openingMasteryStore,
   parseOpeningBoardAnnotations,
   pgnFileDisplayName,
@@ -263,13 +267,23 @@ export default function OpeningStudyScreen() {
     [comment, state],
   );
 
+  const studyFiles = useMemo(() => {
+    if (!fileId) return [];
+    const file = repertoireService.getFile(fileId);
+    return file ? [file] : [];
+  }, [fileId, sourcePgn, mastery.tick]);
+  const pedagogy = usePedagogicalMastery(studyFiles);
+
   const masteryView = useMemo(() => {
     void mastery.tick;
+    void pedagogy.tick;
     if (!fileId) return null;
     const file = repertoireService.getFile(fileId);
     if (!file) return null;
-    return describeOpeningPgnMastery(file, openingMasteryStore);
-  }, [fileId, mastery.tick, sourcePgn]);
+    return pedagogyViewAsLegacyMastery(
+      describeOpeningPgnPedagogy(file, pedagogy.states),
+    );
+  }, [fileId, mastery.tick, pedagogy.states, pedagogy.tick, sourcePgn]);
 
   const moveLabel = useMemo(() => {
     if (!state) return '';
@@ -346,9 +360,14 @@ export default function OpeningStudyScreen() {
 
   const launchUnmastered = useCallback(() => {
     if (!fileId || !masteryView) return;
-    const pick = pickUnmasteredLearningPath(fileId, masteryView.paths, (key) =>
-      openingMasteryStore.historyByKey(key),
-    );
+    // Q5=C: treat non-acquired pedagogical lines as the Learning queue.
+    const unacquired = masteryView.lines.filter((l) => !l.mastered).map((l) => l.path);
+    const pick =
+      unacquired.length > 0
+        ? unacquired[Math.floor(Math.random() * unacquired.length)]!
+        : pickUnmasteredLearningPath(fileId, masteryView.paths, (key) =>
+            openingMasteryStore.historyByKey(key),
+          );
     if (!pick) return;
     setSelectedPathId(pick.id);
     launchLine('play', { autoUnmastered: true, sans: pick.sans, pathId: pick.id });

@@ -451,6 +451,7 @@ export default function OpeningsTreeScreen() {
                     forest={model.forest}
                     expanded={expanded}
                     masteryStates={model.masteryStates}
+                    pedagogicalStates={model.pedagogicalStates}
                     mode={mode}
                     selectedId={selectedId}
                     onSelect={selectNode}
@@ -501,6 +502,7 @@ export default function OpeningsTreeScreen() {
                   forest={model.forest}
                   node={selectedNode}
                   masteryStates={model.masteryStates}
+                  pedagogicalStates={model.pedagogicalStates}
                   events={model.events}
                   mode={mode}
                   boardFlipped={request.side === 'black'}
