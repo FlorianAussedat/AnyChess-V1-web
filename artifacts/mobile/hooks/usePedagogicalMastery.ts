@@ -41,7 +41,7 @@ export function usePedagogicalMastery(files: readonly StoredPgnFile[]) {
             pathId: path.id,
             contentRevision: rev,
           });
-          const hist = snap.lines[openingLineKey(file.id, path.id)]?.history;
+          const hist = snap.lines[openingLineKey(file.id, path.id)]?.recent;
           if (hist?.length) {
             legacy.set(`${file.id}:${path.id}`, hist);
           }

@@ -28,9 +28,10 @@ function collectDescendantFolderIds(
 ): Set<string> {
   const byParent = new Map<string | null, string[]>();
   for (const f of folders) {
-    const list = byParent.get(f.parentId) ?? [];
+    const parent = f.parentId ?? null;
+    const list = byParent.get(parent) ?? [];
     list.push(f.id);
-    byParent.set(f.parentId, list);
+    byParent.set(parent, list);
   }
   const out = new Set<string>([rootId]);
   const stack = [rootId];
@@ -74,7 +75,7 @@ export function aggregateFolderPedagogy(input: {
     rows.push({
       folderId: folder.id,
       folderName: folder.name,
-      parentId: folder.parentId,
+      parentId: folder.parentId ?? null,
       counts,
       acquiredPercent: acquiredPercent(counts),
       linesDue,

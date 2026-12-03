@@ -185,7 +185,7 @@ export async function buildOpeningStatsDashboard(input: {
   const snap = openingMasteryStore.getSnapshot();
   for (const line of lines) {
     const key = openingLineKey(line.fileId, line.pathId);
-    const hist = snap.lines[key]?.history;
+    const hist = snap.lines[key]?.recent;
     if (hist && hist.length > 0) {
       legacyBinaryHistoryByLine.set(
         openingStatsLineKey(line.fileId, line.pathId),
