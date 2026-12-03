@@ -490,7 +490,8 @@ describe('unified UI / i18n contracts', () => {
     assert.match(src, /stats-board-blind/);
     assert.match(src, /statsProgressNotEnoughData/);
     assert.match(src, /stats-progress-\$\{metric\}/);
-    assert.match(src, /\(\['mastery', 'firstTry', 'autonomous'\]/);
+    assert.match(src, /\(\['firstTry', 'perfect'\]/);
+    assert.match(src, /stats-progress-acquisitions/);
   });
 
   it('scopes OptionChip preventClip to stats chrome (no global flexShrink default)', () => {

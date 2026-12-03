@@ -20,6 +20,7 @@ export * from './recentLines.ts';
 export * from './modeComparison.ts';
 export * from './modeProgression.ts';
 export * from './boardBlindComparison.ts';
+export * from './frequentErrorCandidates.ts';
 export * from './unifiedModes.ts';
 export * from './fenBeforePly.ts';
 export { buildOpeningStatsDashboard } from './buildDashboard.ts';

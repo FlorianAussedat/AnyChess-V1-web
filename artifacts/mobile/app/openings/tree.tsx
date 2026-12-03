@@ -492,6 +492,9 @@ export default function OpeningsTreeScreen() {
                     forest={model.forest}
                     expanded={expanded}
                     masteryStates={stats?.masteryStates ?? model.masteryStates}
+                    pedagogicalStates={
+                      stats?.pedagogicalStates ?? model.pedagogicalStates
+                    }
                     mode={mode}
                     selectedId={selectedId}
                     onSelect={selectNode}
@@ -540,6 +543,9 @@ export default function OpeningsTreeScreen() {
                   forest={model.forest}
                   node={selectedNode}
                   masteryStates={stats?.masteryStates ?? model.masteryStates}
+                  pedagogicalStates={
+                    stats?.pedagogicalStates ?? model.pedagogicalStates
+                  }
                   events={stats?.events ?? model.events}
                   mode={mode}
                   showStats={Boolean(stats)}

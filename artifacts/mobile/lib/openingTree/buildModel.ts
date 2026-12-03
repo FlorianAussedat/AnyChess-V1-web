@@ -28,6 +28,10 @@ import type {
   OpeningStatsSideFilter,
 } from '../openingStatsDashboard/filters.ts';
 import { openingStatsLineKey } from '../openingStats/identity.ts';
+import {
+  derivePedagogicalStates,
+  type PedagogicalLineState,
+} from '../openingPedagogy/index.ts';
 import { collectOpeningTreeLines } from './fromRepertoire.ts';
 import { buildOpeningTree } from './buildTree.ts';
 import type { OpeningTreeForest } from './types.ts';
@@ -44,6 +48,7 @@ export type OpeningTreeBuildTimings = {
 export type OpeningTreeModel = {
   forest: OpeningTreeForest;
   masteryStates: Map<string, OpeningAdaptiveMasteryState>;
+  pedagogicalStates: Map<string, PedagogicalLineState>;
   mode: OpeningExerciseModeId;
   durationMs: number;
   timings: OpeningTreeBuildTimings;
@@ -92,6 +97,7 @@ export async function buildOpeningTreeModel(input: {
       mode,
       durationMs: totalMs,
       masteryStates: new Map(),
+      pedagogicalStates: new Map(),
       sessions: [],
       events: [],
       timings: {
@@ -173,12 +179,23 @@ export async function buildOpeningTreeModel(input: {
     if (cur != null && state.contentRevision !== cur) continue;
     current.set(key, state);
   }
+  const pedagogicalStates = derivePedagogicalStates({
+    sessions,
+    events,
+    lines: lines.map((l) => ({
+      fileId: l.fileId,
+      pathId: l.pathId,
+      contentRevision: l.contentRevision,
+    })),
+    modes: ['play', 'recite-line', 'review', 'learn'],
+  });
   const statsMs = performance.now() - tStats;
   const totalMs = Date.now() - t0;
 
   return {
     forest,
     masteryStates: current,
+    pedagogicalStates,
     mode,
     durationMs: totalMs,
     timings: {
