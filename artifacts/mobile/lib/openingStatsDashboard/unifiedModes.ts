@@ -33,7 +33,11 @@ export const UNIFIED_MASTERY_MODES: readonly OpeningExerciseModeId[] = [
   'review',
 ];
 
-/** Board (Play) vs blind (Recite) comparison — Review is out of scope. */
+/**
+ * Board (Play) vs blind (Recite) comparison.
+ * Review *selection* is not a modality: Review→Play persists as `play`,
+ * Review→Recite as `recite-line`. Legacy `review`-tagged events stay unclassified.
+ */
 export const BOARD_BLIND_MODES = {
   withBoard: 'play' as const,
   withoutBoard: 'recite-line' as const,

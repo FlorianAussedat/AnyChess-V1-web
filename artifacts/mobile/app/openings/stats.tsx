@@ -330,6 +330,9 @@ export default function OpeningsStatsScreen() {
               </Text>
               <Text style={[styles.modeHint, { color: colors.mutedForeground }]}>
                 {t('openings.statsPeriodPerfHint')}
+                {model.overview.periodFirstTryDeltaPoints != null
+                  ? ` ${t('openings.statsMetricPeriodEvolutionHint')}`
+                  : ''}
               </Text>
               <View style={styles.grid}>
                 {(
@@ -382,6 +385,30 @@ export default function OpeningsStatsScreen() {
                       ? null
                       : Math.round(bb.withoutBoard.firstTryRate * 100);
                   const maxBar = Math.max(withPct ?? 0, withoutPct ?? 0, 1);
+                  const analysisText =
+                    bb.sampleState === 'empty'
+                      ? t('openings.statsBoardBlindEmpty')
+                      : bb.sampleState === 'review-unclassified-only'
+                        ? t('openings.statsBoardBlindReviewUnclassified', {
+                            count: bb.unclassifiedReviewMoves,
+                          })
+                        : bb.sampleState === 'one-sided'
+                          ? t('openings.statsBoardBlindOneSided', {
+                              min: bb.minEvaluatedRequired,
+                            })
+                          : kind === 'insufficient'
+                            ? t('openings.statsBoardBlindInsufficient', {
+                                min: bb.minEvaluatedRequired,
+                              })
+                            : kind === 'equal'
+                              ? t('openings.statsBoardBlindEqual')
+                              : kind === 'boardHigher'
+                                ? t('openings.statsBoardBlindBoardHigher', {
+                                    points: Math.abs(bb.deltaPoints ?? 0),
+                                  })
+                                : t('openings.statsBoardBlindBlindHigher', {
+                                    points: Math.abs(bb.deltaPoints ?? 0),
+                                  });
                   return (
                     <View style={{ gap: 8 }}>
                       {(
@@ -432,20 +459,19 @@ export default function OpeningsStatsScreen() {
                         style={{ color: colors.foreground, fontSize: 13, fontFamily: 'Inter_400Regular' }}
                         testID="stats-board-blind-analysis"
                       >
-                        {kind === 'insufficient'
-                          ? t('openings.statsBoardBlindInsufficient', {
-                              min: bb.minEvaluatedRequired,
-                            })
-                          : kind === 'equal'
-                            ? t('openings.statsBoardBlindEqual')
-                            : kind === 'boardHigher'
-                              ? t('openings.statsBoardBlindBoardHigher', {
-                                  points: Math.abs(bb.deltaPoints ?? 0),
-                                })
-                              : t('openings.statsBoardBlindBlindHigher', {
-                                  points: Math.abs(bb.deltaPoints ?? 0),
-                                })}
+                        {analysisText}
                       </Text>
+                      {bb.unclassifiedReviewMoves > 0 &&
+                      bb.sampleState !== 'review-unclassified-only' ? (
+                        <Text
+                          style={{ color: colors.mutedForeground, fontSize: 11 }}
+                          testID="stats-board-blind-unclassified"
+                        >
+                          {t('openings.statsBoardBlindUnclassifiedVolume', {
+                            count: bb.unclassifiedReviewMoves,
+                          })}
+                        </Text>
+                      ) : null}
                       {bb.usedCommonLines ? (
                         <Text style={{ color: colors.mutedForeground, fontSize: 11 }}>
                           {t('openings.statsBoardBlindCommonLines', {

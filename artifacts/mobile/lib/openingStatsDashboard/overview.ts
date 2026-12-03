@@ -32,8 +32,15 @@ import {
 
 export type OpeningStatsOverview = {
   linesRegistered: number;
+  /** Lines touched by at least one activity session in the selected period. */
   linesWorked: number;
+  /**
+   * Lines with no adaptive mastery score yet (current repertoire state —
+   * independent of the period filter). Alias of “never evaluated”.
+   */
   linesNeverEvaluated: number;
+  /** Lines that currently expose a non-null adaptive mastery score. */
+  linesEvaluated: number;
   mastery: OpeningMasteryStatusCounts;
   /** Mean adaptive score among lines with a score (one state per line). */
   masteryScoreAverage: number | null;
@@ -189,6 +196,9 @@ export function buildOpeningStatsOverview(input: {
   }
   const masteryScoreAverage =
     masteryScoreN > 0 ? Math.round(masteryScoreSum / masteryScoreN) : null;
+  const linesEvaluated = masteryScoreN;
+  // “Jamais évaluées” = no mastery score yet (not “not worked in this period”).
+  const linesNeverEvaluated = Math.max(0, lineKeySet.size - linesEvaluated);
 
   let evaluated = 0;
   let firstTry = 0;
@@ -235,7 +245,8 @@ export function buildOpeningStatsOverview(input: {
   return {
     linesRegistered: lineKeySet.size,
     linesWorked: worked.size,
-    linesNeverEvaluated: Math.max(0, lineKeySet.size - worked.size),
+    linesNeverEvaluated,
+    linesEvaluated,
     mastery,
     masteryScoreAverage,
     linesDue,

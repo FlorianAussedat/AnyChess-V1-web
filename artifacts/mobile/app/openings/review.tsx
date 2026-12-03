@@ -169,14 +169,15 @@ export default function OpeningsReviewScreen() {
   );
 
   const ensurePlan = useCallback(
-    async (exerciseMode: 'review' | 'recite-line') => {
+    async (exerciseMode: 'play' | 'recite-line') => {
       setPlanning(true);
       try {
         const plan = await planOpeningRevisionSession({
           folders,
           files,
           strategy,
-          exerciseMode: exerciseMode === 'recite-line' ? 'recite-line' : 'review',
+          // Plan against the same modality that will be persisted (Play / Recite).
+          exerciseMode,
           count: sessionLength,
           manualKeys: strategy === 'manual' ? manualKeys : undefined,
         });
@@ -222,7 +223,7 @@ export default function OpeningsReviewScreen() {
   );
 
   const startPlay = useCallback(async () => {
-    await ensurePlan('review');
+    await ensurePlan('play');
     launchPick('play');
   }, [ensurePlan, launchPick]);
 
