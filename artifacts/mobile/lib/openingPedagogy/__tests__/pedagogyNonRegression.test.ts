@@ -452,8 +452,13 @@ describe('§11 stack independence guards', () => {
   });
 
   it('keeps #171 permanent indicators present in tree/stats wiring', () => {
-    assert.match(read('app/openings/tree.tsx'), /showStats/);
+    // #171 removed the Afficher/Masquer toggle: mastery is always loaded/wired.
+    const tree = read('app/openings/tree.tsx');
+    assert.doesNotMatch(tree, /showMastery|treeShowMastery|treeHideMastery/);
+    assert.match(tree, /pedagogicalStates=\{model\.pedagogicalStates\}/);
+    assert.match(tree, /masteryStates=\{model\.masteryStates\}/);
     assert.match(read('components/openings/tree/OpeningTreeNodeSheet.tsx'), /pedagogy/);
+    assert.doesNotMatch(read('lib/openingTree/buildModel.ts'), /showMastery === false/);
   });
 });
 
