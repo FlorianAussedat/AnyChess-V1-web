@@ -16,16 +16,32 @@ import {
   type StoredPgnFile,
 } from '@/lib/repertoire';
 
+function seedFromCache(sortMode: OpeningLibrarySortMode): {
+  ready: boolean;
+  folders: RepertoireFolder[];
+} {
+  const cached = repertoireService.peekSnapshot();
+  if (!cached) return { ready: false, folders: [] };
+  return {
+    ready: true,
+    folders: repertoireService.getFolders(sortMode),
+  };
+}
+
 export function useRepertoireLibrary() {
-  const [ready, setReady] = useState(false);
-  const [folders, setFolders] = useState<RepertoireFolder[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [tick, setTick] = useState(0);
   const [sortMode, setSortModeState] = useState<OpeningLibrarySortMode>(
     DEFAULT_OPENING_LIBRARY_SORT_MODE,
   );
+  const seed = seedFromCache(sortMode);
+  const [ready, setReady] = useState(seed.ready);
+  const [folders, setFolders] = useState<RepertoireFolder[]>(seed.folders);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [tick, setTick] = useState(0);
 
   const refresh = useCallback(async () => {
+    const hadCache = repertoireService.hasCachedSnapshot();
+    if (hadCache) setRefreshing(true);
     try {
       await repertoireService.ensureLoaded();
       setFolders(repertoireService.getFolders(sortMode));
@@ -34,6 +50,7 @@ export function useRepertoireLibrary() {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setReady(true);
+      setRefreshing(false);
     }
   }, [sortMode]);
 
@@ -42,7 +59,7 @@ export function useRepertoireLibrary() {
   }, []);
 
   useEffect(() => {
-    refresh();
+    void refresh();
   }, [refresh, tick]);
 
   const bump = useCallback(() => setTick((t) => t + 1), []);
@@ -330,6 +347,7 @@ export function useRepertoireLibrary() {
     ready,
     folders,
     error,
+    refreshing,
     refresh,
     sortMode,
     setSortMode,

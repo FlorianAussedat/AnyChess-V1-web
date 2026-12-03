@@ -165,6 +165,7 @@ export type MessageKey =
   | 'openings.managePgn'
   | 'openings.manageTitle'
   | 'openings.hubLead'
+  | 'openings.hubLibraryLoading'
   | 'openings.hubReviewHint'
   | 'openings.strategyTitle'
   | 'openings.strategyRandom'
@@ -1958,6 +1959,7 @@ const fr: Dict = {
   'openings.manageTitle': 'Mes PGN d’ouverture',
   'openings.hubLead':
     'Découvre tes ouvertures, puis entraîne-toi à retrouver les bons coups.',
+  'openings.hubLibraryLoading': 'Chargement du répertoire…',
   'openings.hubReviewHint': 'Retrouve les bons coups de tes ouvertures.',
   'openings.strategyTitle': 'Stratégie de sélection',
   'openings.strategyRandom': 'Aléatoire',
@@ -3918,6 +3920,7 @@ const en: Dict = {
   'openings.manageTitle': 'My opening PGNs',
   'openings.hubLead':
     'Discover your openings, then practice finding the right moves.',
+  'openings.hubLibraryLoading': 'Loading repertoire…',
   'openings.hubReviewHint': 'Find the right moves of your openings.',
   'openings.strategyTitle': 'Selection strategy',
   'openings.strategyRandom': 'Random',
