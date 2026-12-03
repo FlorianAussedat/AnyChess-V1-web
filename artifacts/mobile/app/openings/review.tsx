@@ -26,6 +26,7 @@ import {
   resolveNextReviewPick,
   reconstructAdaptiveMastery,
   pickRepresentativeFileMastery,
+  revisionPlanMessageKey,
   type OpeningRevisionSelectionStrategyId,
   type OpeningSessionLength,
   type OpeningAdaptiveMasteryState,
@@ -107,6 +108,22 @@ export default function OpeningsReviewScreen() {
     [t],
   );
 
+  const strategyDescription = useCallback(
+    (id: OpeningRevisionSelectionStrategyId) => {
+      switch (id) {
+        case 'random':
+          return t('openings.strategyDescRandom');
+        case 'intelligent':
+          return t('openings.strategyDescIntelligent');
+        case 'frequent-errors':
+          return t('openings.strategyDescFrequentErrors');
+        case 'manual':
+          return t('openings.strategyDescManual');
+      }
+    },
+    [t],
+  );
+
   const masteryStatusLabel = useCallback(
     (status: OpeningAdaptiveMasteryState['status']) => {
       switch (status) {
@@ -163,19 +180,16 @@ export default function OpeningsReviewScreen() {
           count: sessionLength,
           manualKeys: strategy === 'manual' ? manualKeys : undefined,
         });
-        if (plan.notes.includes('no-due')) {
-          setPlanNote(t('openings.revisionNoneDue'));
-        } else if (plan.notes.includes('all-new')) {
-          setPlanNote(t('openings.revisionAllNew'));
-        } else if (plan.items.length === 0) {
-          setPlanNote(t('openings.revisionNoLines'));
-        } else {
+        const messageKey = revisionPlanMessageKey(plan);
+        if (messageKey === 'openings.revisionPlanReady') {
           setPlanNote(
             t('openings.revisionPlanReady', {
               count: plan.items.length,
               available: plan.availableCount,
             }),
           );
+        } else {
+          setPlanNote(t(messageKey));
         }
         return plan;
       } finally {
@@ -250,10 +264,20 @@ export default function OpeningsReviewScreen() {
         <GuestLibraryLock />
       ) : (
         <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
-          <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
-            {t('openings.strategyTitle')}
-          </Text>
-          <View style={styles.chipRow}>
+          <View style={styles.strategySection}>
+            <View style={styles.strategyTitleRow}>
+              <Text style={[styles.sectionLabel, { color: colors.mutedForeground, flex: 1 }]}>
+                {t('openings.strategyTitle')}
+              </Text>
+              <Ionicons
+                name="information-circle-outline"
+                size={15}
+                color={colors.mutedForeground}
+                accessibilityElementsHidden
+                importantForAccessibility="no"
+              />
+            </View>
+            <View style={styles.chipRow}>
             {STRATEGIES.map((id) => {
               const selected = strategy === id;
               return (
@@ -283,6 +307,14 @@ export default function OpeningsReviewScreen() {
                 </Pressable>
               );
             })}
+            </View>
+            <Text
+              style={[styles.strategyDesc, { color: colors.mutedForeground }]}
+              testID="review-strategy-desc"
+              accessibilityLabel={strategyDescription(strategy)}
+            >
+              {strategyDescription(strategy)}
+            </Text>
           </View>
 
           <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
@@ -477,6 +509,14 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter_600SemiBold',
     letterSpacing: 0.6,
     marginTop: 2,
+  },
+  strategySection: { gap: 8 },
+  strategyTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  strategyDesc: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontFamily: 'Inter_400Regular',
+    minHeight: 54,
   },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {

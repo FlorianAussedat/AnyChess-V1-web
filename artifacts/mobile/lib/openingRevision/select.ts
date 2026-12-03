@@ -102,6 +102,9 @@ export function buildOpeningSessionPlan(options: SelectOptions): OpeningSessionP
           ? 'fragile'
           : 'frequent-errors') as OpeningSelectionReason,
     }));
+    if (!options.fragilityScores || options.fragilityScores.size === 0) {
+      notes.push('no-error-history');
+    }
   } else {
     // intelligent
     const overdue: OpeningRevisionCandidate[] = [];
