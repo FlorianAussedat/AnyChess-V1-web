@@ -304,8 +304,8 @@ describe('individual progress UI wiring', () => {
     assert.match(line, /lineProgressErrorsTotal/);
     assert.match(line, /lineProgressErrorsAvg/);
     assert.doesNotMatch(line, /statsMetricMasteryScore/);
-    assert.match(theory, /viewLineProgress/);
-    assert.match(continueScreen, /viewLineProgress|recite-view-line-progress/);
+    assert.match(theory, /onViewLineProgress|viewLineProgress/);
+    assert.match(continueScreen, /onViewLineProgress|recite-view-line-progress/);
     assert.match(study, /onOpenStats/);
     assert.match(study, /fileId=\$\{encodeURIComponent\(masteryView\.fileId\)\}/);
     assert.match(study, /pathId=\$\{encodeURIComponent\(line\.path\.id\)\}/);

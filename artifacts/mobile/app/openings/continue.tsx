@@ -218,7 +218,7 @@ export default function ContinueLineScreen() {
           reviewLineRef.current.pathId,
         );
       }
-// In-screen ReciteEndPanel (Play-style) replaces the old dialog bilan.
+      // In-screen ReciteEndPanel (Play-style) replaces the old dialog bilan.
     },
     [bilanShown, fromOrigin, persistCurrentStats],
   );
@@ -878,7 +878,7 @@ export default function ContinueLineScreen() {
         </>
       )}
 
-{finished && snap.phase === 'completed' ? (
+      {finished && snap.phase === 'completed' ? (
         <ReciteEndPanel
           repertoireName={snap.repertoireName}
           sourceLabel={snap.sourceLabel}
