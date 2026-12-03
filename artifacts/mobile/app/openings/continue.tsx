@@ -39,7 +39,6 @@ import { sanToVerbal } from '@/lib/chessParser';
 import { parseChessVoice } from '@/lib/voice';
 import {
   ContinueLineSession,
-  presentReciteLineBilan,
   type ContinueLineSessionSnapshot,
 } from '@/lib/continueLine';
 import { continueLineRecentStorage } from '@/lib/continueLine/recentStore';
@@ -48,6 +47,7 @@ import { openingEnrichmentStore } from '@/lib/repertoire/OpeningEnrichmentStore'
 import { useSpeechInput } from '@/services/SpeechRecognitionService';
 import { speechService } from '@/services/SpeechService';
 import { useAudioSettings } from '@/hooks/useAudioSettings';
+import { ReciteEndPanel } from '@/components/openings/ReciteEndPanel';
 
 function openingLabelFromRepertoire(rep: {
   headers: Array<Record<string, string>>;
@@ -99,6 +99,12 @@ export default function ContinueLineScreen() {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [bilanShown, setBilanShown] = useState(false);
+  /** Post-end board reveal only — never feeds stats / mastery. */
+  const [boardRevealed, setBoardRevealed] = useState(false);
+  const [endEvents, setEndEvents] = useState<
+    ReturnType<ContinueLineSession['getSummary']>['events']
+  >([]);
+  const [theorySans, setTheorySans] = useState<string[]>([]);
   const folderIdRef = useRef(mixedFolderIds[0]);
   const activeFolderIdRef = useRef<string | null>(null);
   const reviewLineRef = useRef<{ fileId: string; pathId: string } | null>(null);
@@ -196,8 +202,11 @@ export default function ContinueLineScreen() {
     (next: ContinueLineSessionSnapshot) => {
       if (next.phase !== 'completed' || bilanShown) return;
       setBilanShown(true);
-      persistCurrentStats('completed');
+      setBoardRevealed(false);
       const summary = sessionRef.current.getSummary({ abandoned: false });
+      setEndEvents(summary.events);
+      setTheorySans(sessionRef.current.getPath()?.sans.slice() ?? []);
+      persistCurrentStats('completed');
       // Corrective requeue is EXTRA beyond the planned session length (bounded).
       if (
         fromOrigin === 'review' &&
@@ -209,16 +218,9 @@ export default function ContinueLineScreen() {
           reviewLineRef.current.pathId,
         );
       }
-      presentReciteLineBilan({
-        summary,
-        onNewLine: () => {
-          setBilanShown(false);
-          void startExerciseRef.current();
-        },
-        onQuit: quitToRepertoire,
-      });
+      // In-screen ReciteEndPanel (Play-style) replaces the old dialog bilan.
     },
-    [bilanShown, fromOrigin, persistCurrentStats, quitToRepertoire],
+    [bilanShown, fromOrigin, persistCurrentStats],
   );
 
   const startExerciseRef = useRef<() => Promise<void>>(async () => {});
@@ -228,6 +230,9 @@ export default function ContinueLineScreen() {
     setLoadError(null);
     setFeedback(null);
     setBilanShown(false);
+    setBoardRevealed(false);
+    setEndEvents([]);
+    setTheorySans([]);
     try {
       await repertoireService.ensureLoaded();
       reviewRecordedRef.current = false;
@@ -443,6 +448,14 @@ export default function ContinueLineScreen() {
     setLoading(true);
     setFeedback(null);
     setBilanShown(false);
+    setBoardRevealed(false);
+    setEndEvents([]);
+    setTheorySans([]);
+    // Fresh stats session — do not reopen the previous completed attempt.
+    statsPersistedRef.current = false;
+    statsStatusRef.current = null;
+    statsSessionIdRef.current = newOpeningStatsId('osess');
+    reviewRecordedRef.current = false;
     try {
       await repertoireService.ensureLoaded();
       const session = sessionRef.current;
@@ -865,68 +878,33 @@ export default function ContinueLineScreen() {
         </>
       )}
 
-      {finished && snap.phase === 'completed' && (
-        <View style={{ gap: 10 }}>
-          <View
-            style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
-            testID="recite-bilan-inline"
-          >
-            <Text style={[styles.cardLabel, { color: colors.mutedForeground }]}>
-              {t('openings.lineFinishedTitle')}
-            </Text>
-            <Text style={{ color: colors.foreground }}>
-              {t('openings.reciteExpectedMoves', { count: snap.expectedUserMoves })}
-            </Text>
-            <Text style={{ color: colors.foreground }}>
-              {t('openings.reciteFirstTryCorrect', { count: snap.firstTryCorrect })}
-            </Text>
-            <Text style={{ color: colors.foreground }}>
-              {t('openings.reciteTotalErrors', { count: snap.totalErrors })}
-            </Text>
-            <Text style={{ color: colors.foreground }}>
-              {t('openings.reciteRevealed', { count: snap.revealedCount })}
-            </Text>
-            {snap.expectedUserMoves > 0 ? (
-              <Text style={{ color: colors.foreground }}>
-                {t('openings.reciteFirstTryRate', {
-                  percent: Math.round((100 * snap.firstTryCorrect) / snap.expectedUserMoves),
-                })}
-              </Text>
-            ) : null}
-            <Text style={{ color: colors.mutedForeground }}>
-              {t('openings.reciteElapsed', {
-                time: `${Math.floor(snap.elapsedMs / 1000)}s`,
-              })}
-            </Text>
-          </View>
-          <Pressable
-            onPress={() => retrySame()}
-            style={[styles.btn, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1 }]}
-          >
-            <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}>
-              {t('openings.replaySameLine')}
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={() => startExercise()}
-            style={[styles.btn, { backgroundColor: colors.primary }]}
-            testID="recite-new-line"
-          >
-            <Text style={{ color: colors.primaryForeground, fontFamily: 'Inter_600SemiBold' }}>
-              {t('openings.newLine')}
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={quitToRepertoire}
-            style={[styles.btn, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1 }]}
-            testID="recite-quit"
-          >
-            <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}>
-              {t('openings.returnToRepertoire')}
-            </Text>
-          </Pressable>
-        </View>
-      )}
+      {finished && snap.phase === 'completed' ? (
+        <ReciteEndPanel
+          repertoireName={snap.repertoireName}
+          sourceLabel={snap.sourceLabel}
+          trainingSide={snap.trainingSide}
+          startFen={snap.startFen}
+          theorySans={theorySans}
+          events={endEvents}
+          expectedUserMoves={snap.expectedUserMoves}
+          firstTryCorrect={snap.firstTryCorrect}
+          totalErrors={snap.totalErrors}
+          revealedCount={snap.revealedCount}
+          elapsedMs={snap.elapsedMs}
+          boardRevealed={boardRevealed}
+          onRevealBoard={() => setBoardRevealed(true)}
+          onHideBoard={() => setBoardRevealed(false)}
+          onRestart={() => {
+            void retrySame();
+          }}
+          onNextLine={() => {
+            setBilanShown(false);
+            setBoardRevealed(false);
+            void startExercise();
+          }}
+          onQuit={quitToRepertoire}
+        />
+      ) : null}
     </ScrollView>
   );
 }

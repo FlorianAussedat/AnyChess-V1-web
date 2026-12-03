@@ -817,7 +817,10 @@ describe('regression wiring', () => {
     const src = read('app/openings/continue.tsx');
     assert.match(src, /persistReciteOpeningStats/);
     assert.match(src, /recordOpeningRevisionResult/);
-    assert.match(src, /presentReciteLineBilan/);
+    // End chrome is ReciteEndPanel; persist still runs once in showBilanIfNeeded.
+    assert.match(src, /ReciteEndPanel/);
+    assert.match(src, /persistCurrentStats\('completed'\)/);
+    assert.doesNotMatch(src, /onRevealBoard[\s\S]{0,80}persist/);
   });
 
   it('play.tsx persists play/review session stats', () => {

@@ -29,8 +29,11 @@ describe('Récite la ligne — copy replacement', () => {
     assert.match(continueScreen, /openings\.continueLine/);
     assert.match(continueScreen, /recite-reveal/);
     assert.match(continueScreen, /revealExpectedMove/);
-    assert.match(continueScreen, /presentReciteLineBilan/);
-    assert.doesNotMatch(continueScreen, /ChessBoard/);
+    // End menu is in-screen (ReciteEndPanel); dialog bilan is no longer mounted.
+    assert.match(continueScreen, /ReciteEndPanel/);
+    assert.doesNotMatch(continueScreen, /presentReciteLineBilan/);
+    // No live board import on the exercise route (end panel owns ChessBoard).
+    assert.doesNotMatch(continueScreen, /components\/ChessBoard/);
     assert.doesNotMatch(continueScreen, /Continue la ligne/);
   });
 

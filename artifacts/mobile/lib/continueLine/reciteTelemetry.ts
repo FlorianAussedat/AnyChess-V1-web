@@ -37,6 +37,8 @@ export type ReciteAttemptEvent = {
   plyIndex: number;
   /** SAN expected on the fixed branch at this ply (user moves only). */
   expectedSan: string | null;
+  /** SAN the user actually entered on wrong-legal (display / end review). */
+  playedSan?: string | null;
   /** Attempts already made on this ply before this event (0 = first try). */
   attemptsOnPly: number;
   hadErrorOnPly: boolean;

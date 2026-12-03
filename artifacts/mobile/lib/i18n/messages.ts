@@ -1486,6 +1486,14 @@ export type MessageKey =
   | 'openings.continueFromStartSpeak'
   | 'openings.reciteWrongRetry'
   | 'openings.reciteRevealAnswer'
+  | 'openings.reciteRevealBoard'
+  | 'openings.reciteHideBoard'
+  | 'openings.reciteBoardHiddenHint'
+  | 'openings.reciteBoardReviewHint'
+  | 'openings.recitePrevPly'
+  | 'openings.reciteNextPly'
+  | 'openings.reciteErrorAtPly'
+  | 'openings.reciteExpectedAtPly'
   | 'openings.reciteRevealedMove'
   | 'openings.reciteLastOpponent'
   | 'openings.reciteProgress'
@@ -3401,6 +3409,16 @@ const fr: Dict = {
   'openings.reciteWrongRetry':
     'Incorrect : {{move}}. Ce n’est pas le coup de la ligne. Réessaie ou révèle la réponse.',
   'openings.reciteRevealAnswer': 'Révéler la réponse',
+  'openings.reciteRevealBoard': 'Révéler l’échiquier',
+  'openings.reciteHideBoard': 'Masquer l’échiquier',
+  'openings.reciteBoardHiddenHint':
+    'L’échiquier reste masqué. Tu peux le révéler pour revoir la ligne.',
+  'openings.reciteBoardReviewHint':
+    'Relecture seule — sans effet sur les stats ni la maîtrise.',
+  'openings.recitePrevPly': 'Coup précédent',
+  'openings.reciteNextPly': 'Coup suivant',
+  'openings.reciteErrorAtPly': 'Joué {{played}} — attendu {{expected}}',
+  'openings.reciteExpectedAtPly': 'Coup attendu : {{expected}}',
   'openings.reciteRevealedMove': 'Réponse révélée : {{move}}',
   'openings.reciteLastOpponent': 'Dernier coup adverse : {{move}}',
   'openings.reciteProgress': 'Progression : {{done}} / {{total}}',
@@ -5356,6 +5374,16 @@ const en: Dict = {
   'openings.reciteWrongRetry':
     'Incorrect: {{move}}. That is not the book move. Retry or reveal the answer.',
   'openings.reciteRevealAnswer': 'Reveal the answer',
+  'openings.reciteRevealBoard': 'Reveal the board',
+  'openings.reciteHideBoard': 'Hide the board',
+  'openings.reciteBoardHiddenHint':
+    'The board stays hidden. Reveal it to review the line.',
+  'openings.reciteBoardReviewHint':
+    'Review only — no effect on stats or mastery.',
+  'openings.recitePrevPly': 'Previous move',
+  'openings.reciteNextPly': 'Next move',
+  'openings.reciteErrorAtPly': 'Played {{played}} — expected {{expected}}',
+  'openings.reciteExpectedAtPly': 'Expected move: {{expected}}',
   'openings.reciteRevealedMove': 'Answer revealed: {{move}}',
   'openings.reciteLastOpponent': 'Last opponent move: {{move}}',
   'openings.reciteProgress': 'Progress: {{done}} / {{total}}',
