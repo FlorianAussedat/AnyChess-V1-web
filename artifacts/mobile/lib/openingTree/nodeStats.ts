@@ -10,6 +10,11 @@ import type { OpeningAdaptiveMasteryState } from '../openingRevision/types.ts';
 import type { OpeningExerciseModeId } from '../openingStats/types.ts';
 import { adaptiveStateKey } from '../openingRevision/reconstruct.ts';
 import { openingStatsLineKey } from '../openingStats/identity.ts';
+import {
+  acquiredPercent,
+  countPedagogicalStates,
+  type PedagogicalLineState,
+} from '../openingPedagogy/index.ts';
 import type {
   OpeningTreeForest,
   OpeningTreeNode,
@@ -22,6 +27,8 @@ export function buildOpeningTreeNodeStats(input: {
   masteryStates: Map<string, OpeningAdaptiveMasteryState>;
   mode: OpeningExerciseModeId;
   nowMs?: number;
+  /** Full-line pedagogical states — aggregated for descendant complete lines. */
+  pedagogicalStates?: ReadonlyMap<string, PedagogicalLineState>;
 }): OpeningTreeNodeStats {
   const nowMs = input.nowMs ?? Date.now();
   const lines = input.node.lineRevisions;
@@ -49,6 +56,29 @@ export function buildOpeningTreeNodeStats(input: {
   );
   const neverEvaluated = Math.max(0, lines.length - withState.size);
 
+  let pedagogy: OpeningTreeNodeStats['pedagogy'];
+  if (input.pedagogicalStates) {
+    // Aggregate pedagogical states of complete lines through this node.
+    // Effectifs/proportions — never claim the trunk ply itself is acquired.
+    const states: PedagogicalLineState[] = [];
+    const seen = new Set<string>();
+    for (const line of lines) {
+      const key = openingStatsLineKey(line.fileId, line.pathId);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const st = input.pedagogicalStates.get(key);
+      if (st) states.push(st);
+    }
+    const counts = countPedagogicalStates(states);
+    pedagogy = {
+      unworked: counts.unworked,
+      learning: counts.learning,
+      acquired: counts.acquired,
+      consolidate: counts.consolidate,
+      acquiredPercent: acquiredPercent(counts),
+    };
+  }
+
   return {
     ...aggregate,
     // Prefer exclusive-ish presentation: new includes never-evaluated lines
@@ -59,6 +89,7 @@ export function buildOpeningTreeNodeStats(input: {
     continuationCount: input.node.childIds.length,
     neverEvaluated,
     mode: input.mode,
+    pedagogy,
   };
 }
 

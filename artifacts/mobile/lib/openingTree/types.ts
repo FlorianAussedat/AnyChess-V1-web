@@ -80,6 +80,14 @@ export type OpeningTreeNodeStats = OpeningMasteryAggregate & {
   continuationCount: number;
   neverEvaluated: number;
   mode: OpeningExerciseModeId;
+  /** Pedagogical counts over complete descendant lines (not trunk-only). */
+  pedagogy?: {
+    unworked: number;
+    learning: number;
+    acquired: number;
+    consolidate: number;
+    acquiredPercent: number | null;
+  };
 };
 
 export type OpeningTreeViewMode = 'graphic' | 'vertical';

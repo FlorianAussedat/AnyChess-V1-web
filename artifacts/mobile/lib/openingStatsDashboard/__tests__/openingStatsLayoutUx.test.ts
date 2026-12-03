@@ -84,10 +84,11 @@ describe('stats screen loading vs content isolation', () => {
 
   it('splits overview into mastery vs period performance blocks', () => {
     const src = read('app/openings/stats.tsx');
-    assert.match(src, /openings\.statsMasteryCurrent/);
+    assert.match(src, /openings\.statsMyRepertoire/);
     assert.match(src, /openings\.statsPeriodPerformance/);
     assert.match(src, /statsMetricLearning/);
     assert.match(src, /statsMetricFirstTry/);
+    assert.match(src, /statsTodayWork/);
   });
 
   it('preserves PR07 entry points and avoids daily-review card', () => {
