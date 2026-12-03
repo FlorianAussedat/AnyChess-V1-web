@@ -11,12 +11,11 @@ function canUseExpoSqlite(): boolean {
   if (typeof process !== 'undefined' && process.env?.ANYCHESS_OPENINGS_SQLITE === 'memory') {
     return false;
   }
-  // Node unit tests / non-RN runtimes.
-  if (typeof navigator === 'undefined') return false;
-  if (typeof navigator !== 'undefined' && (navigator as { product?: string }).product === 'Node') {
-    return false;
-  }
-  return true;
+  // Expo/RN only — Node may polyfill `navigator` without product "ReactNative".
+  return (
+    typeof navigator !== 'undefined' &&
+    (navigator as { product?: string }).product === 'ReactNative'
+  );
 }
 
 export function setOpeningsSqliteForTests(db: OpeningsSqlDatabase | null): void {
@@ -33,12 +32,9 @@ export async function getOpeningsSqliteDb(): Promise<OpeningsSqlDatabase> {
     if (memoryOverride) {
       db = memoryOverride;
     } else if (canUseExpoSqlite()) {
-      try {
-        const { ExpoOpeningsSqlDatabase } = await import('./ExpoOpeningsSqlDatabase.ts');
-        db = await ExpoOpeningsSqlDatabase.open();
-      } catch {
-        db = new MemoryOpeningsSqlDatabase();
-      }
+      // Native APK / Expo Go: never fall back to RAM — packaging must include expo-sqlite.
+      const { ExpoOpeningsSqlDatabase } = await import('./ExpoOpeningsSqlDatabase.ts');
+      db = await ExpoOpeningsSqlDatabase.open();
     } else {
       db = new MemoryOpeningsSqlDatabase();
     }

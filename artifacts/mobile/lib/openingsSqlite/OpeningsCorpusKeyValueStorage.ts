@@ -3,6 +3,7 @@
  * stays on the wrapped AsyncStorage backend (preferences, cloud session, …).
  */
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
+import { emitKeyValueWrite } from '../storage/AsyncKeyValueStorage.ts';
 import { getOpeningsSqliteDb } from './openingsDbSingleton.ts';
 import {
   applyCorpusKvWrite,
@@ -25,6 +26,18 @@ export class OpeningsCorpusKeyValueStorage implements KeyValueStorage {
     this.dbProvider = dbProvider;
   }
 
+  async diagnoseStorage() {
+    if (!this.fallback.diagnoseStorage) {
+      throw new Error('diagnoseStorage_unavailable');
+    }
+    return this.fallback.diagnoseStorage();
+  }
+
+  async compactItem(key: string): Promise<void> {
+    if (isOpeningsCorpusStorageKey(key)) return;
+    await this.fallback.compactItem?.(key);
+  }
+
   async getItem(key: string): Promise<string | null> {
     if (!isOpeningsCorpusStorageKey(key)) return this.fallback.getItem(key);
     const db = await this.dbProvider();
@@ -38,6 +51,7 @@ export class OpeningsCorpusKeyValueStorage implements KeyValueStorage {
     }
     const db = await this.dbProvider();
     await applyCorpusKvWrite(db, key, value);
+    emitKeyValueWrite(key);
   }
 
   async removeItem(key: string): Promise<void> {
@@ -47,15 +61,17 @@ export class OpeningsCorpusKeyValueStorage implements KeyValueStorage {
     }
     const db = await this.dbProvider();
     await applyCorpusKvWrite(db, key, null);
+    emitKeyValueWrite(key);
   }
 
   async updateItem(
     key: string,
     updater: (current: string | null) => string | null,
+    source?: 'cloud',
   ): Promise<void> {
     if (!isOpeningsCorpusStorageKey(key)) {
       if (this.fallback.updateItem) {
-        await this.fallback.updateItem(key, updater);
+        await this.fallback.updateItem(key, updater, source);
         return;
       }
       const current = await this.fallback.getItem(key);
@@ -67,7 +83,9 @@ export class OpeningsCorpusKeyValueStorage implements KeyValueStorage {
     const db = await this.dbProvider();
     const current = await readKvDoc(db, key);
     const next = updater(current);
+    if (next === current) return;
     await applyCorpusKvWrite(db, key, next);
+    emitKeyValueWrite(key, source);
   }
 
   async multiRemove(keys: string[]): Promise<void> {
@@ -82,6 +100,8 @@ export class OpeningsCorpusKeyValueStorage implements KeyValueStorage {
     const corpus = new Set<string>();
     for (const key of [
       StorageKeys.repertoires.key,
+      StorageKeys.openingLineMastery.key,
+      StorageKeys.openingEnrichments.key,
       OPENING_STATS_META_KEY,
       ...(await listKvKeysByPrefix(db, 'anychess.repertoire.body.')),
       ...(await listKvKeysByPrefix(db, 'anychess.openingStats.')),

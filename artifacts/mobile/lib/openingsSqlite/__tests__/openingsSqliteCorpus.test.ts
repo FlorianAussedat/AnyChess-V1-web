@@ -159,13 +159,46 @@ describe('openings SQLite corpus', () => {
     await storage.setItem(StorageKeys.repertoires.key, '{"version":2,"folders":[],"files":[]}');
     await storage.setItem('anychess.repertoire.body.pgn_x.v1', '{"version":1,"pgnText":"1.e4 *","updatedAt":"t"}');
     await storage.setItem('anychess.openingStats.meta.v1', '{"schemaVersion":1,"batchMonths":[],"tombstones":[],"updatedAt":"t"}');
+    await storage.setItem(StorageKeys.openingLineMastery.key, '{"version":1,"lines":{}}');
+    await storage.setItem(StorageKeys.openingEnrichments.key, '{"version":1,"byFileId":{}}');
     await storage.setItem('anychess.prefs.v1', '{"language":"fr"}');
     await writeStorageSchemaVersion(storage, 1);
     const result = await runStorageMigrations(storage);
     assert.equal(result.to, CURRENT_STORAGE_SCHEMA_VERSION);
     assert.equal(await storage.getItem(StorageKeys.repertoires.key), null);
+    assert.equal(await storage.getItem(StorageKeys.openingEnrichments.key), null);
     assert.equal(await storage.getItem('anychess.prefs.v1'), '{"language":"fr"}');
     const wiped = await wipeLegacyOpeningsAsyncStorageKeys(storage);
     assert.equal(wiped.removed, 0);
+    // Idempotent: second run applies zero steps.
+    const second = await runStorageMigrations(storage);
+    assert.equal(second.stepsApplied, 0);
+    assert.equal(second.to, CURRENT_STORAGE_SCHEMA_VERSION);
+  });
+
+  it('routes mastery/enrichments to SQLite and cloud apply does not fill AsyncStorage', async () => {
+    const mem = new MemoryKeyValueStorage();
+    const kv = new OpeningsCorpusKeyValueStorage(mem, async () => db);
+    const mastery = JSON.stringify({ version: 1, lines: { a: 1 } });
+    const enrich = JSON.stringify({ version: 1, byFileId: { pgn_1: { tags: ['x'] } } });
+    await kv.updateItem(StorageKeys.openingLineMastery.key, () => mastery, 'cloud');
+    await kv.updateItem(StorageKeys.openingEnrichments.key, () => enrich, 'cloud');
+    assert.equal(await kv.getItem(StorageKeys.openingLineMastery.key), mastery);
+    assert.equal(await kv.getItem(StorageKeys.openingEnrichments.key), enrich);
+    assert.equal(await mem.getItem(StorageKeys.openingLineMastery.key), null);
+    assert.equal(await mem.getItem(StorageKeys.openingEnrichments.key), null);
+  });
+
+  it('local SQLite repertoire save emits a sync mutation without AsyncStorage corpus keys', async () => {
+    const { subscribeKeyValueWrites } = await import('../../storage/AsyncKeyValueStorage.ts');
+    const seen: string[] = [];
+    const unsub = subscribeKeyValueWrites((key, source) => {
+      if (!source) seen.push(key);
+    });
+    const storage = new SqliteRepertoireStorage(async () => db, new MemoryKeyValueStorage());
+    await storage.save(buildSnapshot(3, 1));
+    unsub();
+    assert.ok(seen.includes(StorageKeys.repertoires.key));
+    // Projection lives in SQLite kv_docs, not the identity Memory handle.
   });
 });

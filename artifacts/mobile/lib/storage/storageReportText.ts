@@ -75,6 +75,31 @@ export function storageReportText(report: StorageReport, t: Translate): string {
         })
       : t('storage.noFailure'),
   );
+  const cause = report.cause;
+  if (cause) {
+    const pct =
+      cause.fillRatioApprox == null
+        ? '—'
+        : `${Math.min(999, Math.round(cause.fillRatioApprox * 100))}%`;
+    lines.push(
+      '',
+      t('storage.causeHypothesis', {
+        code: cause.hypothesisCode,
+        fill: pct,
+      }),
+      t('storage.causeBodies', {
+        count: cause.repertoireBodyShards.count,
+        size: size(cause.repertoireBodyShards.bytes),
+      }),
+      t('storage.causeStatsBatches', {
+        count: cause.statsBatchShards.count,
+        size: size(cause.statsBatchShards.bytes),
+      }),
+      t('storage.causeCandidates', {
+        size: size(cause.unreferencedCandidateBytes),
+      }),
+    );
+  }
   lines.push('', t('storage.limits'));
   return lines.join('\n');
 }

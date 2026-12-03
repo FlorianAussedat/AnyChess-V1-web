@@ -1,7 +1,7 @@
 # Ouvertures — architecture SQLite native (0.0.8)
 
 **Branche :** `cursor/openings-sqlite-storage-4ccb` → `major-update/0.0.8`  
-**Statut :** brouillon — pas d’APK tant que le code n’est pas validé.
+**Statut :** validation code + suite mobile ; SQLite natif à confirmer sur Pixel (Preview vc17).
 
 ## Décision produit
 
@@ -57,12 +57,22 @@ Au premier lancement :
 |--------|------------|
 | Anciennes données locales Preview perdues | Accepté explicitement |
 | Sync cloud historique vs local vide | Local repart de zéro ; remote intact |
-| Memory SQL ≠ SQLite natif | Tests Android obligatoires avant APK |
-| Mastery/enrichments encore AsyncStorage | Corpus PGN/stats en SQLite ; mastery peut suivre plus tard si volume |
+| Memory SQL ≠ SQLite natif | Validation obligatoire sur Pixel 8 Pro (vc17) |
+| Autres volumes AsyncStorage (parties, traductions, workspaces cloud) | Hors corpus ouvertures ; surveiller via diagnostic Compte |
+
+## AsyncStorage restant (hors corpus ouvertures)
+
+Toujours en AsyncStorage (volontairement) :
+
+- préférences appareil, session cloud, workspaces / backups cloud
+- bibliothèque de parties / analyses
+- traductions de commentaires PGN + file d’attente
+- avatars / clés non corpus
+
+Le diagnostic Compte (cause anonymisée #178) reste utile pour ces volumes. Le corpus ouvertures (répertoire, bodies, stats, mastery, enrichments) ne doit plus y grossir.
 
 ## Non-objectifs
 
 - Pas de merge `main`
 - Pas de modification Dev packaging
-- Pas d’APK avant validation
 - Pas de changement des règles pédagogie / SRS (seule la persistence locale du corpus change)

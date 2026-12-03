@@ -10,6 +10,7 @@ import {
   approximateBytes,
   type StorageFailure,
 } from './storageDiagnostics.ts';
+import { classifyStorageCause } from './storageCauseAnalysis.ts';
 /**
  * AsyncStorage implementation of KeyValueStorage (React Native / Expo).
  * Keep AsyncStorage imports here — not in mode business logic.
@@ -39,6 +40,11 @@ function notifyWrite(key: string, source?: 'cloud'): void {
       // listeners must not break persistence
     }
   }
+}
+
+/** Used by SQLite corpus writers so cloud sync still learns of local mutations. */
+export function emitKeyValueWrite(key: string, source?: 'cloud'): void {
+  notifyWrite(key, source);
 }
 
 export function subscribeKeyValueErrors(listener: WriteListener): () => void {
@@ -95,7 +101,20 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
       this.backend,
       () => (backendEpochs.get(this.backend) ?? 0) === epoch,
     );
-    return { ...report, lastFailure: failures.get(this.backend) ?? null };
+    const lastFailure = failures.get(this.backend) ?? null;
+    const withFailure = { ...report, lastFailure };
+    if (!withFailure.cause) return withFailure;
+    return {
+      ...withFailure,
+      cause: classifyStorageCause({
+        measuredPhysicalValueBytes: withFailure.measuredPhysicalValueBytes,
+        backupPhysicalBytes: withFailure.snapshots.backupPhysicalBytes,
+        unreferencedCandidateBytes: withFailure.blocks.unreferencedCandidateBytes,
+        repertoireBodyShards: withFailure.cause.repertoireBodyShards,
+        statsBatchShards: withFailure.cause.statsBatchShards,
+        lastFailure,
+      }),
+    };
   }
   async compactItem(key: string): Promise<void> {
     if (!usesSharedStorage(key)) return;
