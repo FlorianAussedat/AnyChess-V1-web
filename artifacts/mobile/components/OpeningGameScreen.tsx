@@ -486,6 +486,16 @@ export function OpeningGameScreen() {
               goBack();
             }
           }}
+          onViewLineProgress={() => {
+            const session = getEphemeralOpeningSession();
+            const id = session?.fileId;
+            const pathId = session?.pathId;
+            if (!id || !pathId) return;
+            leaveEphemeralOpeningExercise();
+            router.push(
+              `/openings/stats-line?fileId=${encodeURIComponent(id)}&pathId=${encodeURIComponent(pathId)}&from=play` as Href,
+            );
+          }}
         />
 
         {expectedHint ? (

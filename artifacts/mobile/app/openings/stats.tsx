@@ -15,7 +15,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useColors } from '@/hooks/useColors';
 import { useAppSafeInsets } from '@/hooks/useAppSafeInsets';
 import { useTranslation } from '@/hooks/useTranslation';
@@ -25,6 +25,7 @@ import { ScreenHeader } from '@/components/ScreenHeader';
 import { GuestLibraryLock } from '@/components/openings/GuestLibraryLock';
 import { OptionChip } from '@/components/ui/OptionChip';
 import { MasteryDistributionBar } from '@/components/openings/stats/MasteryDistributionBar';
+import { RecentTrainedLinesSection } from '@/components/openings/stats/RecentTrainedLinesSection';
 import { StatsMultiSeriesChart } from '@/components/openings/stats/StatsMultiSeriesChart';
 import {
   OpeningStatsFilterChrome,
@@ -38,6 +39,7 @@ import {
   boardBlindAnalysisKind,
   buildOpeningStatsDashboard,
   countLinesInFolderScope,
+  selectRecentTrainedLines,
   type OpeningStatsDashboardFilters,
   type OpeningStatsDashboardModel,
   type OpeningStatsLineSort,
@@ -81,7 +83,8 @@ export default function OpeningsStatsScreen() {
   const access = usePersonalPgnAccess();
 
   const [filters, setFilters] = useState<OpeningStatsDashboardFilters>(DEFAULT_OPENING_STATS_FILTERS);
-  const [sort, setSort] = useState<OpeningStatsLineSort>('mastery-asc');
+  // Prefer last activity so a just-trained line is not buried under never-evaluated rows.
+  const [sort, setSort] = useState<OpeningStatsLineSort>('last-trained');
   const [search, setSearch] = useState('');
   const [model, setModel] = useState<OpeningStatsDashboardModel | null>(null);
   const [loading, setLoading] = useState(true);
@@ -132,6 +135,19 @@ export default function OpeningsStatsScreen() {
     if (!ready || access.locked) return;
     void reload();
   }, [access.locked, ready, reload]);
+
+  // Local ledger can update while this screen stays mounted — refresh on focus.
+  useFocusEffect(
+    useCallback(() => {
+      if (!ready || access.locked) return;
+      void reload();
+    }, [access.locked, ready, reload]),
+  );
+
+  const recentRows = useMemo(
+    () => (model ? selectRecentTrainedLines(model.lineRows, 5) : []),
+    [model],
+  );
 
   const confirmReset = (scope: 'all' | 'folder', folderId?: string) => {
     const count =
@@ -190,7 +206,14 @@ export default function OpeningsStatsScreen() {
         </View>
       );
     }
+    const filtersIdle =
+      filters.period === 'all' &&
+      filters.side === 'all' &&
+      filters.scope.kind === 'all' &&
+      !filters.favoritesOnly &&
+      !(filters.tagIds?.length);
     if (
+      filtersIdle &&
       model.overview.completedSessions === 0 &&
       model.overview.evaluatedMoves === 0 &&
       section !== 'lines'
@@ -231,6 +254,28 @@ export default function OpeningsStatsScreen() {
         >
           {section === 'overview' ? (
             <View style={styles.block}>
+              <RecentTrainedLinesSection
+                rows={recentRows}
+                filteredOutHint={
+                  recentRows.length === 0 &&
+                  model.overview.completedSessions === 0 &&
+                  (filters.period !== 'all' ||
+                    filters.side !== 'all' ||
+                    filters.scope.kind !== 'all' ||
+                    Boolean(filters.favoritesOnly) ||
+                    (filters.tagIds?.length ?? 0) > 0)
+                }
+                onOpenLine={(row) =>
+                  router.push(
+                    `/openings/stats-line?fileId=${encodeURIComponent(row.fileId)}&pathId=${encodeURIComponent(row.pathId)}${fromRecords ? '&from=records' : ''}` as Href,
+                  )
+                }
+                onSeeAll={() => {
+                  setSort('last-trained');
+                  setSection('lines');
+                }}
+              />
+
               <Text style={[styles.blockTitle, { color: colors.mutedForeground }]}>
                 {t('openings.statsMasteryCurrent')}
               </Text>

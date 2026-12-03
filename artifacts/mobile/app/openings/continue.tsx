@@ -209,16 +209,25 @@ export default function ContinueLineScreen() {
           reviewLineRef.current.pathId,
         );
       }
+      const line = statsLineRef.current ?? reviewLineRef.current;
       presentReciteLineBilan({
         summary,
         onNewLine: () => {
           setBilanShown(false);
           void startExerciseRef.current();
         },
+        onViewLineProgress: line
+          ? () => {
+              leaveEphemeralOpeningExercise();
+              router.push(
+                `/openings/stats-line?fileId=${encodeURIComponent(line.fileId)}&pathId=${encodeURIComponent(line.pathId)}&from=recite` as Href,
+              );
+            }
+          : undefined,
         onQuit: quitToRepertoire,
       });
     },
-    [bilanShown, fromOrigin, persistCurrentStats, quitToRepertoire],
+    [bilanShown, fromOrigin, persistCurrentStats, quitToRepertoire, router],
   );
 
   const startExerciseRef = useRef<() => Promise<void>>(async () => {});
@@ -907,6 +916,24 @@ export default function ContinueLineScreen() {
               {t('openings.replaySameLine')}
             </Text>
           </Pressable>
+          {statsLineRef.current || reviewLineRef.current ? (
+            <Pressable
+              onPress={() => {
+                const line = statsLineRef.current ?? reviewLineRef.current;
+                if (!line) return;
+                leaveEphemeralOpeningExercise();
+                router.push(
+                  `/openings/stats-line?fileId=${encodeURIComponent(line.fileId)}&pathId=${encodeURIComponent(line.pathId)}&from=recite` as Href,
+                );
+              }}
+              style={[styles.btn, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1 }]}
+              testID="recite-view-line-progress"
+            >
+              <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}>
+                {t('openings.viewLineProgress')}
+              </Text>
+            </Pressable>
+          ) : null}
           <Pressable
             onPress={() => startExercise()}
             style={[styles.btn, { backgroundColor: colors.primary }]}
