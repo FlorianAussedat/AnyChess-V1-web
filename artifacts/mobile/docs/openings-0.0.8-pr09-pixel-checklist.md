@@ -9,19 +9,20 @@ Ne jamais effacer les données réelles du téléphone pour tester une réinitia
 
 | Champ | Valeur |
 |-------|--------|
-| Fichier | `AnyChess-Preview-0.0.8-vc12-be866fe.apk` |
-| Téléchargement | https://github.com/FlorianAussedat/AnyChess-V1-web/releases/download/v0.0.8-preview-be866fe/AnyChess-Preview-0.0.8-vc12-be866fe.apk |
-| Release | https://github.com/FlorianAussedat/AnyChess-V1-web/releases/tag/v0.0.8-preview-be866fe |
+| Fichier | `AnyChess-Preview-0.0.8-vc13-30ef096.apk` |
+| Téléchargement | https://github.com/FlorianAussedat/AnyChess-V1-web/releases/download/v0.0.8-preview-30ef096/AnyChess-Preview-0.0.8-vc13-30ef096.apk |
+| Release | https://github.com/FlorianAussedat/AnyChess-V1-web/releases/tag/v0.0.8-preview-30ef096 |
 | Package | `com.anychess.preview` |
-| VersionName / Code | 0.0.8 / **12** |
-| SHA code | `be866fece0e8331b8d8f43b4ce590bc3b66c5667` |
-| Certificat | `83:CB:…:31:2C` (identique vc11) |
+| VersionName / Code | 0.0.8 / **13** |
+| SHA code | `30ef09644eff6dc314a89d64eb78fd221bbfbbef` |
+| Certificat | `83:CB:…:31:2C` (identique vc12) |
+| Contenu | PR #164 arbre UX + PR #165 stats UX |
 
 ## A. RECETTE RAPIDE (~15–20 min) — P0
 
 | # | Chemin | Action | Attendu | □ |
 |---|--------|--------|---------|---|
-| Q1 | Install Preview 0.0.8 vc12 | Mise à jour in-place | Compte, PGN, prefs conservés | |
+| Q1 | Install Preview 0.0.8 vc13 | Mise à jour in-place depuis vc12 | Compte, PGN, prefs conservés | |
 | Q2 | Ouvertures → Récite | Clavier + voix FR | Pas d’annotation révélatrice | |
 | Q3 | Répertoire | Dossiers / favoris / tags | Sync offline puis online | |
 | Q4 | Stats → reset ligne | Reset B d’une session A+B+C | A et C conservés | |
@@ -33,7 +34,7 @@ Ne jamais effacer les données réelles du téléphone pour tester une réinitia
 
 | ID | Chemin | Action | Attendu | Prio | □ |
 |----|--------|--------|---------|------|---|
-| A1 | Install Preview vc12 | Update in-place depuis vc11 | Compte/session/prefs/ouvertures OK | P0 | |
+| A1 | Install Preview vc13 | Update in-place depuis vc12 | Compte/session/prefs/ouvertures OK | P0 | |
 | A2 | Dev vs Preview | Deux packages | Données isolées | P0 | |
 | A3 | Post-update | Aucune invite désinstall | Pas de wipe | P0 | |
 | B1 | Ouvertures → Récite | Clavier | Pas d’annotations révélatrices | P0 | |
