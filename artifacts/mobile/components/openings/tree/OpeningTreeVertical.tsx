@@ -27,7 +27,6 @@ export function OpeningTreeVertical({
   mode,
   selectedId,
   onSelect,
-  showStats,
   labels,
 }: {
   forest: OpeningTreeForest;
@@ -36,7 +35,6 @@ export function OpeningTreeVertical({
   mode: OpeningExerciseModeId;
   selectedId: OpeningTreeNodeId | null;
   onSelect: (id: OpeningTreeNodeId) => void;
-  showStats: boolean;
   labels: {
     root: string;
     lines: string;
@@ -87,14 +85,12 @@ export function OpeningTreeVertical({
         } = item;
         const hasChildren = node.childIds.length > 0;
         const open = expanded.has(node.id);
-        const stats = showStats
-          ? buildOpeningTreeNodeStats({
-              forest,
-              node,
-              masteryStates,
-              mode,
-            })
-          : null;
+        const stats = buildOpeningTreeNodeStats({
+          forest,
+          node,
+          masteryStates,
+          mode,
+        });
         const label =
           node.san == null
             ? labels.root
@@ -147,33 +143,21 @@ export function OpeningTreeVertical({
                   ? ` · ${labels.transposition}`
                   : ''}
               </Text>
-              {showStats && stats ? (
-                <Text
-                  numberOfLines={1}
-                  style={[styles.meta, { color: detailColor }]}
-                >
-                  {labels.lines}: {stats.lineCount}
-                  {' · '}
-                  {labels.continuations}: {stats.continuationCount}
-                  {node.lineKeysEnding.length
-                    ? ` · ${labels.ending}: ${node.lineKeysEnding.length}`
-                    : ''}
-                  {stats.averageScore == null
-                    ? ` · ${labels.unevaluated}`
-                    : ` · ${stats.averageScore}%`}
-                </Text>
-              ) : (
-                <Text
-                  numberOfLines={1}
-                  style={[styles.meta, { color: detailColor }]}
-                >
-                  {labels.lines}: {node.lineKeysThrough.length}
-                  {hasChildren
-                    ? ` · ${labels.continuations}: ${node.childIds.length}`
-                    : ''}
-                  {node.lineKeysEnding.length ? ` · ${labels.ending}` : ''}
-                </Text>
-              )}
+              <Text
+                numberOfLines={1}
+                style={[styles.meta, { color: detailColor }]}
+                testID={`tree-node-mastery-${node.plyIndex}-${node.san ?? 'root'}`}
+              >
+                {labels.lines}: {stats.lineCount}
+                {' · '}
+                {labels.continuations}: {stats.continuationCount}
+                {node.lineKeysEnding.length
+                  ? ` · ${labels.ending}: ${node.lineKeysEnding.length}`
+                  : ''}
+                {stats.averageScore == null
+                  ? ` · ${labels.unevaluated}`
+                  : ` · ${stats.averageScore}%`}
+              </Text>
             </View>
           </Pressable>
         );
