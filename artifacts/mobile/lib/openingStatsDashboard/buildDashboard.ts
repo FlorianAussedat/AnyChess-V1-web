@@ -60,18 +60,30 @@ import {
   acquiredPercent,
   aggregateFolderPedagogy,
   buildAcquisitionProgression,
+  buildActivityMonth,
+  buildActivityYear,
   buildModalityPerformance,
   buildPedagogyPerformance,
+  buildPeriodComparison,
+  buildRepertoireDiscovery,
+  buildSoonAcquiredInsight,
   buildTodayWorkBuckets,
+  buildVisualExerciseHistory,
   countPedagogicalStates,
   derivePedagogicalStates,
   type AcquisitionProgressionResult,
+  type ActivityMonthSummary,
+  type ActivityYearSummary,
   type FolderPedagogyRow,
   type ModalityPerformanceComparison,
   type PedagogicalLineState,
   type PedagogicalStateCounts,
   type PedagogyPerformanceSnapshot,
+  type PeriodComparison,
+  type RepertoireDiscovery,
+  type SoonAcquiredInsight,
   type TodayWorkBuckets,
+  type VisualExerciseHistory,
 } from '../openingPedagogy/index.ts';
 
 export type OpeningStatsDashboardModel = {
@@ -84,8 +96,14 @@ export type OpeningStatsDashboardModel = {
     acquiredPercent: number | null;
     states: Map<string, PedagogicalLineState>;
   };
+  discovery: RepertoireDiscovery;
+  soonAcquired: SoonAcquiredInsight;
   performance: PedagogyPerformanceSnapshot;
   modalityPerformance: ModalityPerformanceComparison;
+  periodComparison: PeriodComparison;
+  visualHistory: VisualExerciseHistory;
+  activityMonth: ActivityMonthSummary;
+  activityYear: ActivityYearSummary;
   todayWork: TodayWorkBuckets;
   folderPedagogy: FolderPedagogyRow[];
   frequentErrors: FrequentErrorCandidate[];
@@ -207,6 +225,8 @@ export async function buildOpeningStatsDashboard(input: {
   });
 
   const pedagogyCounts = countPedagogicalStates(pedagogicalStates.values());
+  const discovery = buildRepertoireDiscovery(pedagogicalStates.values());
+  const soonAcquired = buildSoonAcquiredInsight(pedagogicalStates.values(), nowMs);
 
   const periodSessions = filterSessionsByPeriod(sessions, period).filter(
     (s) =>
@@ -226,6 +246,61 @@ export async function buildOpeningStatsDashboard(input: {
   const modalityPerformance = buildModalityPerformance({
     sessions: periodSessions,
     events: periodEvents,
+  });
+
+  const periodComparison = buildPeriodComparison({
+    sessions: sessions.filter(
+      (s) =>
+        (modes as readonly string[]).includes(s.exerciseMode) &&
+        sessionTouchesScope(s, lineKeySet),
+    ),
+    events: events.filter((e) =>
+      lineKeySet.has(openingStatsLineKey(e.line.fileId, e.line.pathId)),
+    ),
+    period,
+    modes: unified.rates,
+  });
+
+  const lineMeta = new Map(
+    lines.map((l) => [
+      openingStatsLineKey(l.fileId, l.pathId),
+      {
+        displayName: l.displayName,
+        folderName: l.folderName,
+        side: l.side,
+      },
+    ] as const),
+  );
+  const visualHistory = buildVisualExerciseHistory({
+    sessions: periodSessions,
+    events: periodEvents,
+    lineMeta,
+    lineKeySet,
+    modes: unified.rates,
+    limit: 20,
+  });
+
+  const activityNow = new Date(nowMs);
+  const activityMonth = buildActivityMonth({
+    sessions: sessions.filter((s) => sessionTouchesScope(s, lineKeySet)),
+    events: events.filter((e) =>
+      lineKeySet.has(openingStatsLineKey(e.line.fileId, e.line.pathId)),
+    ),
+    year: activityNow.getFullYear(),
+    month: activityNow.getMonth() + 1,
+    nowMs,
+    modes: unified.rates,
+    lineKeySet,
+  });
+  const activityYear = buildActivityYear({
+    sessions: sessions.filter((s) => sessionTouchesScope(s, lineKeySet)),
+    events: events.filter((e) =>
+      lineKeySet.has(openingStatsLineKey(e.line.fileId, e.line.pathId)),
+    ),
+    year: activityNow.getFullYear(),
+    nowMs,
+    modes: unified.rates,
+    lineKeySet,
   });
 
   const frequentErrors = buildFrequentErrorCandidates({
@@ -321,6 +396,7 @@ export async function buildOpeningStatsDashboard(input: {
     sessions,
     events,
     masteryStates: currentMastery,
+    pedagogicalStates,
     period,
     modes: unified.mastery,
     sort: input.sort ?? 'name',
@@ -354,8 +430,14 @@ export async function buildOpeningStatsDashboard(input: {
       acquiredPercent: acquiredPercent(pedagogyCounts),
       states: pedagogicalStates,
     },
+    discovery,
+    soonAcquired,
     performance,
     modalityPerformance,
+    periodComparison,
+    visualHistory,
+    activityMonth,
+    activityYear,
     todayWork,
     folderPedagogy,
     frequentErrors,

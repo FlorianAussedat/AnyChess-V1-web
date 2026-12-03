@@ -11,6 +11,7 @@ import type {
 } from '../openingStats/types.ts';
 import type { OpeningAdaptiveMasteryState, OpeningMasteryStatus } from '../openingRevision/types.ts';
 import { adaptiveStateKey } from '../openingRevision/reconstruct.ts';
+import type { PedagogicalStateId } from '../openingPedagogy/types.ts';
 import type { DashboardLineRef } from './scope.ts';
 
 export type OpeningStatsLineSort =
@@ -32,6 +33,10 @@ export type OpeningStatsLineRow = {
   contentRevision: number;
   scorePercent: number | null;
   status: OpeningMasteryStatus;
+  /** Pedagogical exclusive state (acquisition SoT). */
+  pedagogicalState: PedagogicalStateId;
+  /** SRS due is orthogonal to pedagogicalState. */
+  due: boolean;
   nextDueAtIso: string | null;
   lastTrainedAtIso: string | null;
   completedSessions: number;
@@ -77,6 +82,8 @@ export function buildOpeningStatsLineRows(input: {
   sessions: readonly OpeningTrainingSession[];
   events: readonly OpeningMoveAttemptEvent[];
   masteryStates: Map<string, OpeningAdaptiveMasteryState>;
+  /** Optional pedagogical projection — defaults to unworked when omitted. */
+  pedagogicalStates?: ReadonlyMap<string, { state: PedagogicalStateId }>;
   period: StatsPeriod;
   modes: readonly OpeningExerciseModeId[];
   sort: OpeningStatsLineSort;
@@ -131,6 +138,7 @@ export function buildOpeningStatsLineRows(input: {
     for (const s of stats) hintsUsed += s.assistedCorrect;
 
     const mastery = pickMastery(input.masteryStates, line, input.modes);
+    const ped = input.pedagogicalStates?.get(key);
     rows.push({
       fileId: line.fileId,
       pathId: line.pathId,
@@ -141,6 +149,8 @@ export function buildOpeningStatsLineRows(input: {
       contentRevision: line.contentRevision,
       scorePercent: mastery?.scorePercent ?? null,
       status: mastery?.status ?? 'new',
+      pedagogicalState: ped?.state ?? 'unworked',
+      due: mastery?.status === 'due',
       nextDueAtIso: mastery?.nextDueAtIso ?? null,
       lastTrainedAtIso,
       completedSessions,

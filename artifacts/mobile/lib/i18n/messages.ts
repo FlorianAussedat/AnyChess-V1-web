@@ -300,6 +300,52 @@ export type MessageKey =
   | 'openings.statsHelpPerfectRate'
   | 'openings.statsHelpFirstTry'
   | 'openings.statsHelpFrequentErrors'
+  | 'openings.statsHelpDiscovered'
+  | 'openings.statsHelpVisualHistory'
+  | 'openings.statsHelpPeriodCompare'
+  | 'openings.statsHelpActivityCalendar'
+  | 'openings.statsHelpLowSample'
+  | 'openings.statsDiscoveredHero'
+  | 'openings.statsSoonAcquiredTitle'
+  | 'openings.statsSoonAcquiredMeta'
+  | 'openings.statsSoonAcquiredEligible'
+  | 'openings.statsSoonAcquiredWaiting'
+  | 'openings.statsVisualHistoryTitle'
+  | 'openings.lineVisualHistoryTitle'
+  | 'openings.statsVisualHistorySummary'
+  | 'openings.statsVisualHistoryScope'
+  | 'openings.statsVisualCellPerfect'
+  | 'openings.statsVisualCellImperfect'
+  | 'openings.statsVisualOpenLine'
+  | 'openings.statsPeriodCompareTitle'
+  | 'openings.statsPeriodCompareHint'
+  | 'openings.statsDeltaPoints'
+  | 'openings.statsDeltaCount'
+  | 'openings.statsPeriodCompareNone'
+  | 'openings.statsActivityCalendarTitle'
+  | 'openings.statsActivityCalendarHint'
+  | 'openings.statsActivityMonth'
+  | 'openings.statsActivityYear'
+  | 'openings.statsActivityToday'
+  | 'openings.statsActivityMonthLabel'
+  | 'openings.statsActivityMonthSummary'
+  | 'openings.statsActivityYearSummary'
+  | 'openings.statsActivityLegendNone'
+  | 'openings.statsActivityLegendLow'
+  | 'openings.statsActivityLegendMid'
+  | 'openings.statsActivityLegendHigh'
+  | 'openings.statsActivityLegendMax'
+  | 'openings.statsActivityFutureDay'
+  | 'openings.statsActivityEmptyDay'
+  | 'openings.statsActivityDayMeta'
+  | 'openings.statsActivityOpenHistory'
+  | 'openings.statsEmptyTrainingHint'
+  | 'openings.statsEmptyStatesExplain'
+  | 'openings.lineValidationWaiting'
+  | 'openings.lineModalityUntrained'
+  | 'openings.lineVisualHistoryScope'
+  | 'openings.linePerfectOnStrip'
+  | 'openings.lineFirstTryOnStrip'
   | 'openings.statsFolderPedagogyTitle'
   | 'openings.statsFolderPedagogyMeta'
   | 'openings.statsLimitedHistoricalData'
@@ -2167,7 +2213,7 @@ const fr: Dict = {
   'openings.statsBoardBlindBoardHigher': 'Ton taux de réussite est supérieur de {{points}} points avec échiquier.',
   'openings.statsBoardBlindBlindHigher': 'Ton taux de réussite est supérieur de {{points}} points sans échiquier.',
   'openings.statsMyRepertoire': 'Mon répertoire',
-  'openings.statsAcquiredHero': '{percent} % de lignes acquises — {acquired}/{total}',
+  'openings.statsAcquiredHero': 'Répertoire acquis — {{acquired}}/{{total}} lignes',
   'openings.statsMetricAcquired': 'Acquises',
   'openings.statsMetricConsolidate': 'À consolider',
   'openings.statsMetricUnworked': 'Non travaillées',
@@ -2194,6 +2240,52 @@ const fr: Dict = {
   'openings.statsHelpPerfectRate': 'Exercices réussis sans erreur = tentatives parfaites ÷ tentatives terminées évaluables (ex. 1/10 = 10 %).',
   'openings.statsHelpFirstTry': 'Coups corrects au premier essai : chaque position présentée compte une seule fois par présentation.',
   'openings.statsHelpFrequentErrors': 'Une difficulté fréquente exige ≥3 présentations avec erreur. Actuelle si une des deux dernières a échoué ; corrigée si les deux dernières sont propres.',
+  'openings.statsHelpDiscovered': 'Répertoire découvert = lignes avec au moins une présentation pédagogique exploitable. Répertoire acquis = lignes à l’état Acquise. Ce n’est pas la même chose.',
+  'openings.statsHelpVisualHistory': 'L’historique rouge/vert montre les exercices terminés évaluables : vert = réussite intégrale sans aide ; rouge = terminé avec erreur, aide ou révélation. Les interruptions volontaires n’y figurent pas.',
+  'openings.statsHelpPeriodCompare': 'La comparaison oppose la période choisie à la période précédente de même durée, avec les mêmes filtres. Les écarts de taux sont en points de pourcentage (50 % → 60 % = +10 points).',
+  'openings.statsHelpActivityCalendar': 'Le calendrier colore l’intensité par volume d’exercices du jour (pas par réussite). Une journée d’erreurs sur des lignes difficiles reste productive.',
+  'openings.statsHelpLowSample': '« Peu de données » signale un volume trop faible pour interpréter un taux (<10 exercices pour la réussite intégrale, <30 positions pour le 1er essai). Ce n’est pas une garantie statistique.',
+  'openings.statsDiscoveredHero': 'Répertoire découvert — {{discovered}}/{{total}} lignes',
+  'openings.statsSoonAcquiredTitle': 'Lignes bientôt acquises',
+  'openings.statsSoonAcquiredMeta': '{{count}} lignes bientôt acquises — une dernière validation nécessaire',
+  'openings.statsSoonAcquiredEligible': '{{count}} validables maintenant',
+  'openings.statsSoonAcquiredWaiting': '{{count}} en attente du délai de 18 h',
+  'openings.statsVisualHistoryTitle': 'Mes derniers exercices',
+  'openings.lineVisualHistoryTitle': 'Dernières tentatives',
+  'openings.statsVisualHistorySummary': '{{percent}} % — {{perfect}} exercices parfaits sur {{total}}',
+  'openings.statsVisualHistoryScope': 'Exercices terminés évaluables du périmètre et de la période sélectionnés (du plus ancien au plus récent).',
+  'openings.statsVisualCellPerfect': 'Exercice parfait (sans aide ni erreur)',
+  'openings.statsVisualCellImperfect': 'Exercice terminé avec erreur, aide ou révélation',
+  'openings.statsVisualOpenLine': 'Ouvrir la ligne',
+  'openings.statsPeriodCompareTitle': 'Comparaison avec la période précédente',
+  'openings.statsPeriodCompareHint': 'Même durée, mêmes filtres. Une baisse peut refléter des ouvertures plus difficiles.',
+  'openings.statsDeltaPoints': '{{sign}}{{points}} points',
+  'openings.statsDeltaCount': '{{sign}}{{count}}',
+  'openings.statsPeriodCompareNone': 'Pas de période précédente comparable.',
+  'openings.statsActivityCalendarTitle': 'Mon activité',
+  'openings.statsActivityCalendarHint': 'Intensité = volume d’exercices, pas le taux de réussite.',
+  'openings.statsActivityMonth': 'Mois',
+  'openings.statsActivityYear': 'Année',
+  'openings.statsActivityToday': 'Aujourd’hui',
+  'openings.statsActivityMonthLabel': '{{month}}/{{year}}',
+  'openings.statsActivityMonthSummary': '{{active}}/{{elapsed}} jours · {{exercises}} exercices · {{lines}} lignes',
+  'openings.statsActivityYearSummary': '{{active}} jours actifs · {{exercises}} exercices',
+  'openings.statsActivityLegendNone': '0',
+  'openings.statsActivityLegendLow': '1–5',
+  'openings.statsActivityLegendMid': '6–11',
+  'openings.statsActivityLegendHigh': '12–19',
+  'openings.statsActivityLegendMax': '20+',
+  'openings.statsActivityFutureDay': 'Jour à venir',
+  'openings.statsActivityEmptyDay': 'Pas d’entraînement ce jour-là.',
+  'openings.statsActivityDayMeta': '{{activity}} réalisés · {{completed}} terminés · {{perfect}} parfaits · {{lines}} lignes',
+  'openings.statsActivityOpenHistory': 'Voir l’historique détaillé',
+  'openings.statsEmptyTrainingHint': 'Ton répertoire est prêt. Les quatre états se rempliront dès les premiers exercices.',
+  'openings.statsEmptyStatesExplain': 'Non travaillée → En apprentissage (3 validations espacées de 18 h) → Acquise. À consolider apparaît seulement après acquisition.',
+  'openings.lineValidationWaiting': 'Prochaine validation indépendante possible après {{when}} (délai de 18 h).',
+  'openings.lineModalityUntrained': 'Non entraînée dans cette modalité',
+  'openings.lineVisualHistoryScope': 'Sur les {{total}} dernières tentatives terminées évaluables de cette ligne.',
+  'openings.linePerfectOnStrip': 'Réussite intégrale : {{perfect}}/{{total}} — {{percent}} %',
+  'openings.lineFirstTryOnStrip': 'Coups corrects au 1er essai : {{num}}/{{den}}',
   'openings.statsFolderPedagogyTitle': 'Par ouverture / dossier',
   'openings.statsFolderPedagogyMeta': '{acquired}/{total} lignes acquises — {percent} %',
   'openings.statsLimitedHistoricalData': 'Données historiques limitées',
@@ -2219,7 +2311,7 @@ const fr: Dict = {
   'openings.statsNoLines': 'Aucune ligne à afficher.',
   'openings.statsNoWeakPlies': 'Aucun coup faible documenté.',
   'openings.statsWeakMeta': '{{asked}} présentations · {{wrong}} erreurs · {{reveal}} révélations · fragilité {{fragility}} %',
-  'openings.statsLowSample': 'faible échantillon',
+  'openings.statsLowSample': 'Peu de données',
   'openings.statsTrainLine': 'Voir / entraîner la ligne',
   'openings.statsHistoryTitle': 'Sessions récentes',
   'openings.statsHistoryMeta': '{{wrong}} erreurs · {{hints}} indices · {{reveal}} révélations',
@@ -4239,7 +4331,7 @@ const en: Dict = {
   'openings.statsBoardBlindBoardHigher': 'Your success rate is {{points}} points higher with a board.',
   'openings.statsBoardBlindBlindHigher': 'Your success rate is {{points}} points higher without a board.',
   'openings.statsMyRepertoire': 'My repertoire',
-  'openings.statsAcquiredHero': '{percent}% of lines acquired — {acquired}/{total}',
+  'openings.statsAcquiredHero': 'Acquired repertoire — {{acquired}}/{{total}} lines',
   'openings.statsMetricAcquired': 'Acquired',
   'openings.statsMetricConsolidate': 'Needs consolidation',
   'openings.statsMetricUnworked': 'Unworked',
@@ -4266,6 +4358,52 @@ const en: Dict = {
   'openings.statsHelpPerfectRate': 'Error-free exercises = perfect attempts ÷ completed evaluable attempts (e.g. 1/10 = 10%).',
   'openings.statsHelpFirstTry': 'First-try correct moves: each presented position counts once per presentation.',
   'openings.statsHelpFrequentErrors': 'A frequent difficulty needs ≥3 presentations with an error. Current if one of the last two failed; corrected if both last two were clean.',
+  'openings.statsHelpDiscovered': 'Discovered repertoire = lines with at least one exploitable pedagogical presentation. Acquired repertoire = lines in Acquired state. These are not the same.',
+  'openings.statsHelpVisualHistory': 'The red/green history shows completed evaluable exercises: green = fully successful without help; red = finished with an error, help, or reveal. Voluntary interruptions are excluded.',
+  'openings.statsHelpPeriodCompare': 'Comparison uses the selected period versus the previous window of equal length, with the same filters. Rate gaps are percentage points (50% → 60% = +10 points).',
+  'openings.statsHelpActivityCalendar': 'The calendar colours intensity by daily exercise volume (not success rate). A day of mistakes on hard lines remains productive.',
+  'openings.statsHelpLowSample': '“Few data” flags a sample too small to interpret a rate (<10 exercises for perfect rate, <30 positions for first-try). It is not a statistical guarantee.',
+  'openings.statsDiscoveredHero': 'Discovered repertoire — {{discovered}}/{{total}} lines',
+  'openings.statsSoonAcquiredTitle': 'Lines nearly acquired',
+  'openings.statsSoonAcquiredMeta': '{{count}} lines nearly acquired — one last validation needed',
+  'openings.statsSoonAcquiredEligible': '{{count}} eligible now',
+  'openings.statsSoonAcquiredWaiting': '{{count}} waiting for the 18h gap',
+  'openings.statsVisualHistoryTitle': 'My recent exercises',
+  'openings.lineVisualHistoryTitle': 'Recent attempts',
+  'openings.statsVisualHistorySummary': '{{percent}}% — {{perfect}} perfect exercises out of {{total}}',
+  'openings.statsVisualHistoryScope': 'Completed evaluable exercises for the selected scope and period (oldest to newest).',
+  'openings.statsVisualCellPerfect': 'Perfect exercise (no help or error)',
+  'openings.statsVisualCellImperfect': 'Completed with error, help, or reveal',
+  'openings.statsVisualOpenLine': 'Open line',
+  'openings.statsPeriodCompareTitle': 'Comparison with previous period',
+  'openings.statsPeriodCompareHint': 'Same duration, same filters. A drop may reflect harder openings.',
+  'openings.statsDeltaPoints': '{{sign}}{{points}} points',
+  'openings.statsDeltaCount': '{{sign}}{{count}}',
+  'openings.statsPeriodCompareNone': 'No comparable previous period.',
+  'openings.statsActivityCalendarTitle': 'My activity',
+  'openings.statsActivityCalendarHint': 'Intensity = exercise volume, not success rate.',
+  'openings.statsActivityMonth': 'Month',
+  'openings.statsActivityYear': 'Year',
+  'openings.statsActivityToday': 'Today',
+  'openings.statsActivityMonthLabel': '{{month}}/{{year}}',
+  'openings.statsActivityMonthSummary': '{{active}}/{{elapsed}} days · {{exercises}} exercises · {{lines}} lines',
+  'openings.statsActivityYearSummary': '{{active}} active days · {{exercises}} exercises',
+  'openings.statsActivityLegendNone': '0',
+  'openings.statsActivityLegendLow': '1–5',
+  'openings.statsActivityLegendMid': '6–11',
+  'openings.statsActivityLegendHigh': '12–19',
+  'openings.statsActivityLegendMax': '20+',
+  'openings.statsActivityFutureDay': 'Upcoming day',
+  'openings.statsActivityEmptyDay': 'No training that day.',
+  'openings.statsActivityDayMeta': '{{activity}} done · {{completed}} completed · {{perfect}} perfect · {{lines}} lines',
+  'openings.statsActivityOpenHistory': 'Open detailed history',
+  'openings.statsEmptyTrainingHint': 'Your repertoire is ready. The four states will fill in as soon as you train.',
+  'openings.statsEmptyStatesExplain': 'Unworked → Learning (3 validations 18h apart) → Acquired. Needs consolidation appears only after acquisition.',
+  'openings.lineValidationWaiting': 'Next independent validation possible after {{when}} (18h gap).',
+  'openings.lineModalityUntrained': 'Not trained in this modality',
+  'openings.lineVisualHistoryScope': 'On the last {{total}} completed evaluable attempts for this line.',
+  'openings.linePerfectOnStrip': 'Full success: {{perfect}}/{{total}} — {{percent}}%',
+  'openings.lineFirstTryOnStrip': 'First-try correct moves: {{num}}/{{den}}',
   'openings.statsFolderPedagogyTitle': 'By opening / folder',
   'openings.statsFolderPedagogyMeta': '{acquired}/{total} lines acquired — {percent}%',
   'openings.statsLimitedHistoricalData': 'Limited historical data',
@@ -4291,7 +4429,7 @@ const en: Dict = {
   'openings.statsNoLines': 'No lines to show.',
   'openings.statsNoWeakPlies': 'No documented weak moves.',
   'openings.statsWeakMeta': '{{asked}} asks · {{wrong}} errors · {{reveal}} reveals · fragility {{fragility}}%',
-  'openings.statsLowSample': 'small sample',
+  'openings.statsLowSample': 'Few data',
   'openings.statsTrainLine': 'View / train line',
   'openings.statsHistoryTitle': 'Recent sessions',
   'openings.statsHistoryMeta': '{{wrong}} errors · {{hints}} hints · {{reveal}} reveals',
