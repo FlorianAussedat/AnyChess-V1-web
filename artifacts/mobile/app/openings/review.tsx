@@ -76,15 +76,20 @@ export default function OpeningsReviewScreen() {
   const loadPoolMastery = useCallback(async () => {
     try {
       const { sessions, events } = await openingStatsStore.loadAll();
+      // Post-#173 Review launches persist as play / recite-line — pool mastery
+      // must read those modes (legacy `review` rows remain for old history).
       const reconstructed = reconstructAdaptiveMastery({
         sessions,
         events,
-        modes: ['review'],
+        modes: ['play', 'recite-line', 'review'],
       });
       const states = [...reconstructed.values()];
       const next: Record<string, OpeningAdaptiveMasteryState | null> = {};
       for (const entry of entries) {
-        next[entry.file.id] = pickRepresentativeFileMastery(states, entry.file.id, 'review');
+        next[entry.file.id] =
+          pickRepresentativeFileMastery(states, entry.file.id, 'play') ??
+          pickRepresentativeFileMastery(states, entry.file.id, 'recite-line') ??
+          pickRepresentativeFileMastery(states, entry.file.id, 'review');
       }
       setMasteryByFile(next);
     } catch {

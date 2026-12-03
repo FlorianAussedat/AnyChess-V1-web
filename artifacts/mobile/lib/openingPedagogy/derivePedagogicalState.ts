@@ -216,15 +216,41 @@ export function derivePedagogicalStates(
       return a.id.localeCompare(b.id);
     });
 
+  // Index events by session → line for O(E) prep instead of O(lines·E).
+  const eventsBySessionLine = new Map<string, OpeningMoveAttemptEvent[]>();
+  for (const e of allEvents) {
+    const k = `${e.sessionId}\0${openingStatsLineKey(e.line.fileId, e.line.pathId)}`;
+    const list = eventsBySessionLine.get(k) ?? [];
+    list.push(e);
+    eventsBySessionLine.set(k, list);
+  }
+
+  // Index sessions touching each line (stable chrono order preserved).
+  const sessionsByLine = new Map<string, OpeningTrainingSession[]>();
+  for (const session of ordered) {
+    for (let i = 0; i < session.lineIds.length; i += 1) {
+      const fileId = session.fileIds[i] ?? session.fileIds[0];
+      const pathId = session.lineIds[i]!;
+      if (!fileId) continue;
+      const key = openingStatsLineKey(fileId, pathId);
+      const list = sessionsByLine.get(key) ?? [];
+      list.push(session);
+      sessionsByLine.set(key, list);
+    }
+  }
+
   const result = new Map<string, PedagogicalLineState>();
 
   for (const line of input.lines) {
     const key = openingStatsLineKey(line.fileId, line.pathId);
     const revision = Math.max(0, Math.floor(line.contentRevision ?? 0));
     const presentations: PedagogicalPresentation[] = [];
-    for (const session of ordered) {
+    const touching = sessionsByLine.get(key) ?? [];
+    for (const session of touching) {
       if (!sessionTouchesLine(session, line.fileId, line.pathId)) continue;
-      const ev = eventsForLine(allEvents, session.id, line.fileId, line.pathId);
+      const ev =
+        eventsBySessionLine.get(`${session.id}\0${key}`) ??
+        eventsForLine(allEvents, session.id, line.fileId, line.pathId);
       if (ev.length > 0 && revision > 0) {
         if (!ev.some((e) => e.line.contentRevision === revision)) continue;
       }

@@ -7,7 +7,7 @@ import { DesignTokens } from '@/constants/designTokens';
 import type { OpeningPgnMasteryView } from '@/lib/repertoire';
 
 type Props = {
-  view: OpeningPgnMasteryView;
+  view: OpeningPgnMasteryView & { limitedHistoricalData?: boolean };
   folderName?: string;
   onPress: () => void;
   onTogglePriority: () => void;
@@ -52,6 +52,11 @@ export function LearningPgnCard({
             percent: view.percentRounded,
           })}
         </Text>
+        {view.limitedHistoricalData ? (
+          <Text style={[styles.meta, { color: colors.mutedForeground }]} testID="limited-historical-data">
+            {t('openings.statsLimitedHistoricalData')}
+          </Text>
+        ) : null}
       </View>
       <Pressable
         onPress={onTogglePriority}

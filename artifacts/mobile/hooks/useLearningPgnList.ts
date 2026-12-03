@@ -1,16 +1,18 @@
 import { useMemo, useState } from 'react';
 import type { RepertoireFolder, StoredPgnFile } from '@/lib/repertoire';
 import {
-  describeOpeningPgnMastery,
   isFileVisibleInLearning,
   pgnMatchesLearningFilter,
   sortLearningPgns,
   type OpeningLearningFilter,
-  type OpeningPgnMasteryView,
 } from '@/lib/repertoire';
-import { openingMasteryStore } from '@/lib/repertoire';
+import {
+  describeOpeningPgnPedagogy,
+  pedagogyViewAsLegacyMastery,
+} from '@/lib/openingPedagogy';
+import { usePedagogicalMastery } from './usePedagogicalMastery';
 
-export type LearningPgnListItem = OpeningPgnMasteryView & {
+export type LearningPgnListItem = ReturnType<typeof pedagogyViewAsLegacyMastery> & {
   file: StoredPgnFile;
   folder: RepertoireFolder | null;
   sortName: string;
@@ -21,15 +23,18 @@ export type LearningPgnListItem = OpeningPgnMasteryView & {
 export function useLearningPgnList(
   folders: readonly RepertoireFolder[],
   files: readonly StoredPgnFile[],
-  masteryTick: number,
+  _masteryTick: number,
 ) {
   const [filter, setFilter] = useState<OpeningLearningFilter>('all');
+  const pedagogy = usePedagogicalMastery(files);
 
   const items = useMemo(() => {
-    void masteryTick;
+    void pedagogy.tick;
+    void _masteryTick;
     const byFolder = new Map(folders.map((f) => [f.id, f]));
     const rows: LearningPgnListItem[] = files.filter(isFileVisibleInLearning).map((file) => {
-      const view = describeOpeningPgnMastery(file, openingMasteryStore);
+      const ped = describeOpeningPgnPedagogy(file, pedagogy.states);
+      const view = pedagogyViewAsLegacyMastery(ped);
       return {
         ...view,
         file,
@@ -40,7 +45,7 @@ export function useLearningPgnList(
       };
     });
     return sortLearningPgns(rows);
-  }, [files, folders, masteryTick]);
+  }, [files, folders, pedagogy.states, pedagogy.tick, _masteryTick]);
 
   const counts = useMemo(() => {
     const all = items.length;
@@ -48,13 +53,31 @@ export function useLearningPgnList(
     let partial = 0;
     let mastered = 0;
     let priority = 0;
+    let acquiredLines = 0;
+    let learningLines = 0;
+    let consolidateLines = 0;
+    let unworkedLines = 0;
     for (const item of items) {
       if (item.category === 'unmastered') unmastered += 1;
       else if (item.category === 'partial') partial += 1;
       else mastered += 1;
       if (item.priority) priority += 1;
+      acquiredLines += item.acquiredLines;
+      learningLines += item.learningLines;
+      consolidateLines += item.consolidateLines;
+      unworkedLines += item.unworkedLines;
     }
-    return { unmastered, partial, mastered, priority, all };
+    return {
+      unmastered,
+      partial,
+      mastered,
+      priority,
+      all,
+      acquiredLines,
+      learningLines,
+      consolidateLines,
+      unworkedLines,
+    };
   }, [items]);
 
   const visible = useMemo(
@@ -65,5 +88,13 @@ export function useLearningPgnList(
     [filter, items],
   );
 
-  return { filter, setFilter, items, visible, counts };
+  return {
+    filter,
+    setFilter,
+    items,
+    visible,
+    counts,
+    pedagogyReady: pedagogy.ready,
+    reloadPedagogy: pedagogy.reload,
+  };
 }
