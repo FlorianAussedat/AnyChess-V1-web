@@ -347,9 +347,10 @@ describe('legacy binary without ledger', () => {
       ]),
     });
     const s = map.get('file_a:path_a')!;
-    assert.equal(s.state, 'unworked');
+    assert.equal(s.state, 'learning');
     assert.equal(s.limitedHistoricalData, true);
     assert.equal(s.everAcquired, false);
+    assert.equal(s.independentRcaCount, 0);
   });
 });
 

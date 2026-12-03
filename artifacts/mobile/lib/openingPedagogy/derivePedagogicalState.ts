@@ -159,7 +159,9 @@ export function foldPedagogicalState(input: {
         state = 'acquired';
         everAcquired = true;
         rcaSinceSurveillanceReset = 0;
-        ignoreDifficultAtOrBeforeIso = null;
+        // First acquisition opens a fresh difficulty window — learning-phase
+        // errors must not flip the line to consolidate immediately.
+        ignoreDifficultAtOrBeforeIso = p.atIso;
       } else if (
         everAcquired &&
         state === 'consolidate' &&
@@ -217,11 +219,21 @@ export function derivePedagogicalStates(
     });
 
   // Index events by session → line for O(E) prep instead of O(lines·E).
+  // Sort each bucket deterministically (atIso, atMs, id) so sync order cannot
+  // change pedagogical projection or first-try attribution.
   const eventsBySessionLine = new Map<string, OpeningMoveAttemptEvent[]>();
   for (const e of allEvents) {
     const k = `${e.sessionId}\0${openingStatsLineKey(e.line.fileId, e.line.pathId)}`;
     const list = eventsBySessionLine.get(k) ?? [];
     list.push(e);
+    eventsBySessionLine.set(k, list);
+  }
+  for (const [k, list] of eventsBySessionLine) {
+    list.sort((a, b) => {
+      if (a.atIso !== b.atIso) return a.atIso.localeCompare(b.atIso);
+      if (a.atMs !== b.atMs) return a.atMs - b.atMs;
+      return a.id.localeCompare(b.id);
+    });
     eventsBySessionLine.set(k, list);
   }
 
@@ -248,13 +260,26 @@ export function derivePedagogicalStates(
     const touching = sessionsByLine.get(key) ?? [];
     for (const session of touching) {
       if (!sessionTouchesLine(session, line.fileId, line.pathId)) continue;
-      const ev =
+      const rawEv =
         eventsBySessionLine.get(`${session.id}\0${key}`) ??
         eventsForLine(allEvents, session.id, line.fileId, line.pathId);
-      if (ev.length > 0 && revision > 0) {
-        if (!ev.some((e) => e.line.contentRevision === revision)) continue;
+      let ev = rawEv;
+      if (revision > 0) {
+        if (rawEv.length === 0) {
+          // No ply detail: cannot prove the session belongs to the current
+          // contentRevision — skip rather than pollute the new revision.
+          continue;
+        }
+        ev = rawEv.filter((e) => e.line.contentRevision === revision);
+        if (ev.length === 0) continue;
       }
-      presentations.push(classifyLinePresentation({ session, events: ev }));
+      presentations.push(
+        classifyLinePresentation({
+          session,
+          events: ev,
+          preferLineEvents: true,
+        }),
+      );
     }
 
     const legacy = input.legacyBinaryHistoryByLine?.get(key);
@@ -263,15 +288,20 @@ export function derivePedagogicalStates(
       legacy.length > 0 &&
       !presentations.some((p) => p.kind === 'rca');
 
+    const folded = foldPedagogicalState({
+      fileId: line.fileId,
+      pathId: line.pathId,
+      contentRevision: revision,
+      presentations,
+      limitedHistoricalData: limited,
+    });
+    // Legacy Learning history without ledger RCA → learning + limited flag,
+    // never invent independent RCA credits.
     result.set(
       key,
-      foldPedagogicalState({
-        fileId: line.fileId,
-        pathId: line.pathId,
-        contentRevision: revision,
-        presentations,
-        limitedHistoricalData: limited,
-      }),
+      limited && folded.state === 'unworked'
+        ? { ...folded, state: 'learning' }
+        : folded,
     );
   }
 

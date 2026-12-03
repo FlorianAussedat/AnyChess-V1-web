@@ -4,9 +4,17 @@ import { useColors } from '@/hooks/useColors';
 import { useTranslation } from '@/hooks/useTranslation';
 import { DesignTokens } from '@/constants/designTokens';
 import type { OpeningLineMasteryView, OpeningRevisionResult } from '@/lib/repertoire';
+import type { PedagogicalStateId } from '@/lib/openingPedagogy';
+
+type LineView = OpeningLineMasteryView & {
+  pedagogicalState?: PedagogicalStateId;
+  independentRcaCount?: number;
+  independentRcaNeeded?: number;
+  limitedHistoricalData?: boolean;
+};
 
 type Props = {
-  line: OpeningLineMasteryView;
+  line: LineView;
   selected?: boolean;
   onPress: () => void;
   /** Soft deep-link — no heavy stats computation here. */
@@ -28,10 +36,30 @@ export function OpeningLineMasteryRow({
   const colors = useColors();
   const { t } = useTranslation();
   const history = marks(line.recent);
-  const sessionsHint =
-    line.recent.length > 0
-      ? t('openings.lineProgressSessionsHint', { count: line.recent.length })
-      : null;
+  const ped = line.pedagogicalState;
+  const limited = line.limitedHistoricalData === true;
+  const needed = line.independentRcaNeeded ?? 3;
+  const count = line.independentRcaCount ?? 0;
+
+  let statusText: string;
+  if (ped === 'acquired') {
+    statusText = t('openings.linePedagogyAcquired', { when: '—' });
+  } else if (ped === 'consolidate') {
+    statusText = t('openings.linePedagogyConsolidate');
+  } else if (ped === 'learning' || limited) {
+    statusText = limited
+      ? `${t('openings.linePedagogyLearning', { count, needed })} — ${t('openings.statsLimitedHistoricalData')}`
+      : t('openings.linePedagogyLearning', { count, needed });
+  } else if (ped === 'unworked') {
+    statusText = t('openings.linePedagogyUnworked');
+  } else {
+    statusText = line.mastered ? t('openings.lineMastered') : t('openings.lineToWork');
+    const sessionsHint =
+      line.recent.length > 0
+        ? t('openings.lineProgressSessionsHint', { count: line.recent.length })
+        : null;
+    if (sessionsHint) statusText = `${statusText} · ${sessionsHint}`;
+  }
 
   return (
     <Pressable
@@ -53,13 +81,18 @@ export function OpeningLineMasteryRow({
         <Text
           style={[
             styles.status,
-            { color: line.mastered ? colors.primary : colors.mutedForeground },
+            {
+              color:
+                ped === 'acquired' || line.mastered
+                  ? colors.primary
+                  : colors.mutedForeground,
+            },
           ]}
+          testID={testID ? `${testID}-pedagogy` : 'opening-line-pedagogy'}
         >
-          {line.mastered ? t('openings.lineMastered') : t('openings.lineToWork')}
-          {sessionsHint ? ` · ${sessionsHint}` : ''}
+          {statusText}
         </Text>
-        {history ? (
+        {!ped && history ? (
           <Text style={[styles.history, { color: colors.mutedForeground }]}>{history}</Text>
         ) : null}
       </View>

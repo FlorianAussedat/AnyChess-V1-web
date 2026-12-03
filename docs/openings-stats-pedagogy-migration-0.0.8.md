@@ -46,3 +46,12 @@ Aucune dépendance aux soft-shards repertoire body. Le ledger stats existant res
 - Appartenance passée au répertoire non reconstruite.
 - Révisions de contenu intermédiaires éventuellement sous-comptées.
 - Pas de données inventées avant le premier événement du ledger.
+- Sessions sans événements ply pour `contentRevision > 0` : exclues de la projection (pas d’attribution arbitraire).
+- Sessions multi-lignes sans événements ply : les compteurs session ne sont pas propagés à chaque ligne.
+
+## Non-régression livraison (revue finale)
+
+- Première acquisition : watermark de surveillance des difficultés (pas de bascule immédiate à consolider).
+- Interruptions : vide → ignorée ; coups corrects → neutre ; erreurs → difficile ; hors dénominateur Q6=B.
+- First-try : tri déterministe des événements ; une position / présentation = un compteur.
+- Volume mesuré : 10k lignes + 2k sessions + 8k coups (derive+rates ~45 ms en test).

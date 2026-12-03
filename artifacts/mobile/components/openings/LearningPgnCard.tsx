@@ -54,7 +54,11 @@ export function LearningPgnCard({
         </Text>
         {view.limitedHistoricalData ? (
           <Text style={[styles.meta, { color: colors.mutedForeground }]} testID="limited-historical-data">
-            {t('openings.statsLimitedHistoricalData')}
+            {t('openings.linePedagogyLearning', {
+              count: 0,
+              needed: 3,
+            })}{' '}
+            — {t('openings.statsLimitedHistoricalData')}
           </Text>
         ) : null}
       </View>

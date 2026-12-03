@@ -97,9 +97,15 @@ export function buildPedagogyPerformance(input: {
 
   let firstTryNum = 0;
   let firstTryDen = 0;
-  // One evaluated ply presentation per session+ply (sticky): prefer event stream.
+  // One evaluated ply presentation per session+ply. Sort deterministically so
+  // ledger load / sync order cannot change the rate; keep the earliest event.
+  const orderedEvents = [...input.events].sort((a, b) => {
+    if (a.atIso !== b.atIso) return a.atIso.localeCompare(b.atIso);
+    if (a.atMs !== b.atMs) return a.atMs - b.atMs;
+    return a.id.localeCompare(b.id);
+  });
   const seenPly = new Set<string>();
-  for (const e of input.events) {
+  for (const e of orderedEvents) {
     if (modeSet && !modeSet.has(e.exerciseMode)) continue;
     if (isTechnicalOutcome(e.outcome)) continue;
     if (!isEvaluatedMoveOutcome(e.outcome) && e.outcome !== 'revealed') continue;

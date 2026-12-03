@@ -17,12 +17,18 @@ import type { DashboardLineRef } from './scope.ts';
 import type { StatsPeriod } from '../openingStats/aggregate.ts';
 import { UNIFIED_MASTERY_MODES, UNIFIED_RATE_MODES } from './unifiedModes.ts';
 import type { OpeningSessionHistoryRow } from './history.ts';
+import {
+  derivePedagogicalStates,
+  type PedagogicalLineState,
+} from '../openingPedagogy/index.ts';
 
 export type OpeningLineProgressTone = 'none' | 'first' | 'up' | 'down' | 'flat' | 'trend';
 
 export type OpeningLineProgressModel = OpeningLineDetail & {
-  /** Single displayed mastery (PR #166 collapse). */
+  /** Single displayed SRS adaptive lookup (planning — not pedagogical acquisition). */
   mastery: OpeningMasteryLookup | null;
+  /** Pedagogical exclusive state for this line (acquisition SoT). */
+  pedagogy: PedagogicalLineState | null;
   firstTryRate: number | null;
   autonomousRate: number | null;
   completedSessions: number;
@@ -151,9 +157,24 @@ export function buildOpeningLineProgressModel(input: {
     progressTone = 'first';
   }
 
+  const pedagogyMap = derivePedagogicalStates({
+    sessions: input.sessions,
+    events: input.events,
+    lines: [
+      {
+        fileId: input.line.fileId,
+        pathId: input.line.pathId,
+        contentRevision: input.line.contentRevision,
+      },
+    ],
+  });
+  const pedagogy =
+    pedagogyMap.get(`${input.line.fileId}:${input.line.pathId}`) ?? null;
+
   return {
     ...detail,
     mastery: pickUnifiedMastery(input.masteryStates, input.line),
+    pedagogy,
     firstTryRate: evaluated > 0 ? firstTry / evaluated : null,
     autonomousRate: evaluated > 0 ? autonomous / evaluated : null,
     completedSessions,

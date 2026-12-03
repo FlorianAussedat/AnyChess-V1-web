@@ -71,7 +71,7 @@ describe('Learning migration Q5=C', () => {
       legacyBinaryHistoryByLine: legacy,
     });
     const st = map.get('file_a:path_a')!;
-    assert.equal(st.state, 'unworked');
+    assert.equal(st.state, 'learning');
     assert.equal(st.independentRcaCount, 0);
     assert.equal(st.limitedHistoricalData, true);
   });
