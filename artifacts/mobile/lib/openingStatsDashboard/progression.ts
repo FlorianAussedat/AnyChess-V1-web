@@ -217,20 +217,40 @@ export function buildOpeningProgression(input: {
         clock,
         modes: [...input.modes],
       });
-      // One state per (lineKey, mode): prefer the highest contentRevision known
-      // by this bucket. Never count multiple revisions as many lines, and never
-      // mix training modes into a single mastery point.
-      const byLineMode = new Map<string, OpeningAdaptiveMasteryState>();
+      // Unified mastery: one displayed state per line (prefer fragile / low score),
+      // never average Play/Recite/Review percentages into a fake third score.
+      const byLine = new Map<string, OpeningAdaptiveMasteryState[]>();
       for (const state of map.values()) {
         const lk = openingStatsLineKey(state.fileId, state.pathId);
         if (!input.lineKeySet.has(lk)) continue;
-        const key = `${lk}|${state.exerciseMode}`;
-        const prev = byLineMode.get(key);
-        if (!prev || state.contentRevision >= prev.contentRevision) {
-          byLineMode.set(key, state);
-        }
+        const list = byLine.get(lk) ?? [];
+        list.push(state);
+        byLine.set(lk, list);
       }
-      const states = [...byLineMode.values()];
+      const pickRank = (s: OpeningAdaptiveMasteryState) => {
+        if (s.status === 'fragile') return 0;
+        if (s.status === 'learning') return 1;
+        if (s.status === 'mastered' || s.status === 'due') return 2;
+        return 3;
+      };
+      const states: OpeningAdaptiveMasteryState[] = [];
+      for (const rows of byLine.values()) {
+        const byRev = new Map<number, OpeningAdaptiveMasteryState[]>();
+        for (const r of rows) {
+          const list = byRev.get(r.contentRevision) ?? [];
+          list.push(r);
+          byRev.set(r.contentRevision, list);
+        }
+        const maxRev = Math.max(...byRev.keys());
+        const candidates = byRev.get(maxRev) ?? rows;
+        const pick = [...candidates].sort((a, b) => {
+          const ra = pickRank(a);
+          const rb = pickRank(b);
+          if (ra !== rb) return ra - rb;
+          return (a.scorePercent ?? 101) - (b.scorePercent ?? 101);
+        })[0]!;
+        states.push(pick);
+      }
       const counts = countMasteryStatuses(states);
       masteryWithScore = counts.withScore;
       if (counts.withScore > 0) {

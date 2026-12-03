@@ -19,7 +19,6 @@ import {
   resetOpeningStatsFilters,
   toggleDashboardTag,
   type OpeningStatsDashboardFilters,
-  type OpeningStatsModeFilter,
   type OpeningStatsPeriodPreset,
   type OpeningStatsSideFilter,
 } from '@/lib/openingStatsDashboard';
@@ -41,10 +40,6 @@ type Labels = {
   sideAll: string;
   sideWhite: string;
   sideBlack: string;
-  modeAll: string;
-  modePlay: string;
-  modeRecite: string;
-  modeReview: string;
   favorites: string;
   allFolders: string;
   tags: string;
@@ -95,15 +90,6 @@ export function OpeningStatsFilterChrome({
         : filters.side === 'black'
           ? labels.sideBlack
           : labels.sideAll,
-    );
-    bits.push(
-      filters.mode === 'play'
-        ? labels.modePlay
-        : filters.mode === 'recite-line'
-          ? labels.modeRecite
-          : filters.mode === 'review'
-            ? labels.modeReview
-            : labels.modeAll,
     );
     if (filters.favoritesOnly) bits.push(labels.favorites);
     if (filters.scope.kind === 'folder') {
@@ -229,33 +215,6 @@ export function OpeningStatsFilterChrome({
                   }));
                 }}
                 testID={`stats-side-${id}`}
-              />
-            ))}
-          </ScrollView>
-
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.hScroll}
-            contentContainerStyle={styles.filterRow}
-            testID="stats-mode-row"
-          >
-            {(
-              [
-                ['all', labels.modeAll],
-                ['play', labels.modePlay],
-                ['recite-line', labels.modeRecite],
-                ['review', labels.modeReview],
-              ] as const
-            ).map(([id, label]) => (
-              <OptionChip
-                key={id}
-                label={label}
-                active={filters.mode === id}
-                onPress={() =>
-                  onFiltersChange((f) => ({ ...f, mode: id as OpeningStatsModeFilter }))
-                }
-                testID={`stats-mode-${id}`}
               />
             ))}
           </ScrollView>

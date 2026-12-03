@@ -32,15 +32,17 @@ describe('stats filter chrome layout contract', () => {
     assert.match(chrome, /stats-repertoire-toggle/);
     assert.match(chrome, /stats-repertoire-summary/);
     assert.match(chrome, /stats-side-row/);
-    assert.match(chrome, /stats-mode-row/);
+    // Unified 0.0.8: mode filter removed from main stats chrome
+    assert.doesNotMatch(chrome, /stats-mode-row/);
     assert.match(chrome, /stats-tag-search/);
     assert.match(chrome, /resetOpeningStatsFilters/);
   });
 
-  it('does not globally alter OptionChip styles for this fix', () => {
+  it('does not stretch OptionChip vertically for this layout fix', () => {
     const chip = read('components/ui/OptionChip.tsx');
     assert.doesNotMatch(chip, /flexGrow/);
     assert.doesNotMatch(chip, /minHeight:\s*200/);
+    assert.match(chip, /flexShrink:\s*0/);
   });
 });
 

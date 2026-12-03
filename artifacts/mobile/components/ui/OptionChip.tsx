@@ -39,10 +39,12 @@ export function OptionChip({
       ]}
     >
       <Text
+        numberOfLines={1}
         style={{
           fontSize: 12,
           fontFamily: DesignTokens.typography.weightSemiBold,
           color: active ? colors.primaryForeground : colors.foreground,
+          flexShrink: 0,
         }}
       >
         {label}
@@ -57,5 +59,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     paddingHorizontal: 10,
     paddingVertical: DesignTokens.spacing.sm,
+    // Prevent long FR labels (e.g. « Vue d'ensemble ») from being clipped.
+    flexShrink: 0,
+    alignSelf: 'flex-start',
   },
 });
