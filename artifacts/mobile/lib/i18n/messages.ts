@@ -531,6 +531,7 @@ export type MessageKey =
   | 'openings.importResultSummary'
   | 'openings.importResultDetailed'
   | 'openings.importNothingSaved'
+  | 'openings.importFailedTitle'
   | 'openings.importMultivariantHint'
   | 'openings.importTooLarge'
   | 'openings.importGameFolder'
@@ -2491,6 +2492,7 @@ const fr: Dict = {
     '{{games}} partie(s) PGN analysée(s) — {{lines}} ligne(s) importée(s) — {{skipped}} doublon(s) ignoré(s) — {{invalid}} invalide(s) — {{failed}} échec(s) → {{destination}}',
   'openings.importNothingSaved':
     'Aucune ligne n’a été enregistrée. Vérifie le stockage local, puis réessaie.',
+  'openings.importFailedTitle': 'Import impossible',
   'openings.importMultivariantHint':
     'Les variantes et sous-variantes du PGN sont importées automatiquement. Choisissez le dossier et la couleur avant confirmation.',
   'openings.importTooLarge':
@@ -4609,6 +4611,7 @@ const en: Dict = {
     '{{games}} PGN game(s) analyzed — {{lines}} line(s) imported — {{skipped}} duplicate(s) skipped — {{invalid}} invalid — {{failed}} failure(s) → {{destination}}',
   'openings.importNothingSaved':
     'No lines were saved. Check local storage, then retry.',
+  'openings.importFailedTitle': 'Import failed',
   'openings.importMultivariantHint':
     'PGN variations and sub-variations are imported automatically. Choose the folder and color before confirming.',
   'openings.importTooLarge':

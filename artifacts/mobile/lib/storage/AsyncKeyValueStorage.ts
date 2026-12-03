@@ -18,6 +18,7 @@ import { cloudStep, reportCloudError } from '../cloud/diagnostics.ts';
 import { serializedUpdate } from './serializedUpdate.ts';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { KeyValueStorage } from './KeyValueStorage.ts';
+import { OpeningsCorpusKeyValueStorage } from '../openingsSqlite/OpeningsCorpusKeyValueStorage.ts';
 
 type WriteListener = (key: string, source?: 'cloud') => void;
 const writeListeners = new Set<WriteListener>();
@@ -223,5 +224,10 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
   }
 }
 
-export const defaultKeyValueStorage: KeyValueStorage =
+/** Underlying AsyncStorage adapter (preferences, session, non-corpus docs). */
+export const rawAsyncKeyValueStorage: KeyValueStorage =
   new AsyncKeyValueStorage();
+
+/** Default app storage: openings corpus keys → SQLite; rest → AsyncStorage. */
+export const defaultKeyValueStorage: KeyValueStorage =
+  new OpeningsCorpusKeyValueStorage(rawAsyncKeyValueStorage);

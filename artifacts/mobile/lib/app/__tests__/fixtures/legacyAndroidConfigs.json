@@ -48,15 +48,16 @@
             "speechRecognitionPermission": "AnyChess a besoin de la reconnaissance vocale pour jouer aux échecs."
           }
         ],
-        "./modules/stockfish-uci/app.plugin.js"
+        "./modules/stockfish-uci/app.plugin.js",
+        "expo-sqlite"
       ],
       "experiments": {
         "typedRoutes": true,
         "reactCompiler": true
       },
       "extra": {
-        "gitSha": "local",
         "anychessVariant": "development",
+        "gitSha": "local",
         "easUpdateChannel": "development"
       }
     }
@@ -110,6 +111,7 @@
           }
         ],
         "./modules/stockfish-uci/app.plugin.js",
+        "expo-sqlite",
         "./plugins/withStandaloneAutolinking.js",
         "./plugins/withReleaseSigning.js",
         "./plugins/withStandaloneSchemes.js"
@@ -127,8 +129,8 @@
         ]
       },
       "extra": {
-        "gitSha": "local",
         "anychessVariant": "stable",
+        "gitSha": "local",
         "easUpdateChannel": "stable"
       }
     }
@@ -182,6 +184,7 @@
           }
         ],
         "./modules/stockfish-uci/app.plugin.js",
+        "expo-sqlite",
         "./plugins/withStandaloneAutolinking.js",
         "./plugins/withReleaseSigning.js",
         "./plugins/withStandaloneSchemes.js"
@@ -199,8 +202,8 @@
         ]
       },
       "extra": {
-        "gitSha": "local",
         "anychessVariant": "standalone",
+        "gitSha": "local",
         "easUpdateChannel": "standalone"
       }
     }

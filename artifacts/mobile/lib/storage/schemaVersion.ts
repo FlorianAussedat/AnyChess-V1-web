@@ -9,7 +9,7 @@ import type { KeyValueStorage } from './KeyValueStorage.ts';
 import { StorageKeys } from './StorageKeys.ts';
 
 /** Bump when adding a new migration in `migrations.ts`. */
-export const CURRENT_STORAGE_SCHEMA_VERSION = 1;
+export const CURRENT_STORAGE_SCHEMA_VERSION = 2;
 
 export type StorageMigration = {
   from: number;

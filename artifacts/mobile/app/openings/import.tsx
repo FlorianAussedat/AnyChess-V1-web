@@ -311,7 +311,14 @@ export default function OpeningsImportScreen() {
       });
       router.replace('/openings/manage' as Href);
     } catch (err) {
-      setFormError(openingsPersistErrorMessage(err, t));
+      const message = openingsPersistErrorMessage(err, t);
+      setFormError(message);
+      presentAppDialog({
+        title: t('openings.importFailedTitle'),
+        message,
+        variant: 'info',
+        actions: [{ label: t('common.close'), onPress: () => {} }],
+      });
     } finally {
       setBusy(false);
     }
@@ -450,10 +457,12 @@ export default function OpeningsImportScreen() {
           });
         }}
         busy={busy}
+        error={formError}
         onCancel={() => {
           setConfirmOpen(false);
           setPendingPlan(null);
           setNameOverrides(new Map());
+          setFormError(null);
         }}
         onConfirm={() => {
           void persistPlan();
