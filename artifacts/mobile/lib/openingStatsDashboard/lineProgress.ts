@@ -18,9 +18,16 @@ import type { StatsPeriod } from '../openingStats/aggregate.ts';
 import { UNIFIED_MASTERY_MODES, UNIFIED_RATE_MODES } from './unifiedModes.ts';
 import type { OpeningSessionHistoryRow } from './history.ts';
 import {
+  buildLineValidationProgress,
+  buildModalityPerformance,
+  buildVisualExerciseHistory,
   derivePedagogicalStates,
+  type LineValidationProgress,
+  type ModalityPerformanceComparison,
   type PedagogicalLineState,
+  type VisualExerciseHistory,
 } from '../openingPedagogy/index.ts';
+import { openingStatsLineKey } from '../openingStats/identity.ts';
 
 export type OpeningLineProgressTone = 'none' | 'first' | 'up' | 'down' | 'flat' | 'trend';
 
@@ -29,6 +36,9 @@ export type OpeningLineProgressModel = OpeningLineDetail & {
   mastery: OpeningMasteryLookup | null;
   /** Pedagogical exclusive state for this line (acquisition SoT). */
   pedagogy: PedagogicalLineState | null;
+  validation: LineValidationProgress | null;
+  visualHistory: VisualExerciseHistory;
+  modalityPerformance: ModalityPerformanceComparison;
   firstTryRate: number | null;
   autonomousRate: number | null;
   completedSessions: number;
@@ -168,13 +178,51 @@ export function buildOpeningLineProgressModel(input: {
       },
     ],
   });
-  const pedagogy =
-    pedagogyMap.get(`${input.line.fileId}:${input.line.pathId}`) ?? null;
+  const lineKey = openingStatsLineKey(input.line.fileId, input.line.pathId);
+  const pedagogy = pedagogyMap.get(lineKey) ?? null;
+  const mastery = pickUnifiedMastery(input.masteryStates, input.line);
+  const validation = buildLineValidationProgress({
+    pedagogy,
+    nextSrsDueAtIso: mastery?.nextDueAtIso ?? null,
+  });
+
+  const lineSessions = input.sessions.filter((s) =>
+    s.lineIds.some((pid, i) => {
+      const fid = s.fileIds[i] ?? s.fileIds[0];
+      return fid === input.line.fileId && pid === input.line.pathId;
+    }),
+  );
+  const lineEvents = input.events.filter(
+    (e) => e.line.fileId === input.line.fileId && e.line.pathId === input.line.pathId,
+  );
+  const visualHistory = buildVisualExerciseHistory({
+    sessions: lineSessions,
+    events: lineEvents,
+    lineMeta: new Map([
+      [
+        lineKey,
+        {
+          displayName: input.line.displayName,
+          folderName: input.line.folderName,
+          side: input.line.side,
+        },
+      ],
+    ]),
+    lineKeySet: new Set([lineKey]),
+    limit: 10,
+  });
+  const modalityPerformance = buildModalityPerformance({
+    sessions: lineSessions,
+    events: lineEvents,
+  });
 
   return {
     ...detail,
-    mastery: pickUnifiedMastery(input.masteryStates, input.line),
+    mastery,
     pedagogy,
+    validation,
+    visualHistory,
+    modalityPerformance,
     firstTryRate: evaluated > 0 ? firstTry / evaluated : null,
     autonomousRate: evaluated > 0 ? autonomous / evaluated : null,
     completedSessions,
