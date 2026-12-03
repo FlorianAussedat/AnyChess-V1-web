@@ -17,6 +17,10 @@ import {
   SYNCABLE_STORAGE_KEYS,
   CLOUD_SESSION_KEY,
 } from '../cloud/syncableKeys.ts';
+import {
+  buildCauseSnapshotForReport,
+  type StorageCauseSnapshot,
+} from './storageCauseAnalysis.ts';
 /** UTF-8 payload estimate; excludes SQLite pages, indexes, WAL, native caches and framing overhead. */
 export function approximateBytes(value: string): number {
   let n = 0;
@@ -124,8 +128,8 @@ export async function inspectStorage(
   const workspaceRoots = keys.filter(
     (k) => isSnapshotKey(k) && k.startsWith('anychess.cloud.workspace.'),
   );
-  return {
-    version: 1,
+  const base = {
+    version: 2 as const,
     readOnly: true,
     approximate: true,
     keyEnumerationAvailable: typeof storage.getAllKeys === 'function',
@@ -183,7 +187,9 @@ export async function inspectStorage(
     },
     limits:
       'Payload estimates only; native capacity/free space cannot be determined. Logical categories are decompressed; shared physical blocks must not be added multiple times. Unreferenced blocks may be interrupted recovery copies. No cleanup is authorized.',
+    cause: null as StorageCauseSnapshot | null,
   };
+  return { ...base, cause: buildCauseSnapshotForReport(base, bytes) };
 }
 
 export type StorageReport = Awaited<ReturnType<typeof inspectStorage>>;

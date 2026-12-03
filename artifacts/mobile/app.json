@@ -42,11 +42,12 @@
       [
         "expo-speech-recognition",
         {
-          "microphonePermission": "AnyChess a besoin du microphone pour reconnaître vos coups d'échecs.",
-          "speechRecognitionPermission": "AnyChess a besoin de la reconnaissance vocale pour jouer aux échecs."
+          "microphonePermission": "AnyChess a besoin du microphone pour reconna\u00eetre vos coups d'\u00e9checs.",
+          "speechRecognitionPermission": "AnyChess a besoin de la reconnaissance vocale pour jouer aux \u00e9checs."
         }
       ],
-      "./modules/stockfish-uci/app.plugin.js"
+      "./modules/stockfish-uci/app.plugin.js",
+      "expo-sqlite"
     ],
     "experiments": {
       "typedRoutes": true,

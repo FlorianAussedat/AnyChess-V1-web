@@ -30,6 +30,7 @@ import {
   shouldExternalizeRepertoireBodies,
   writeRepertoireBodyShards,
 } from './repertoireBodyShards.ts';
+import { SqliteRepertoireStorage } from './SqliteRepertoireStorage.ts';
 
 function validateRepertoire(raw: unknown): RepertoireStoreSnapshot | null {
   return coerceRepertoireStore(raw);
@@ -164,6 +165,10 @@ export class AsyncStorageRepertoireStorage implements RepertoireStorage {
   }
 }
 
-/** Default singleton used by RepertoireService. */
+/** Default singleton used by RepertoireService — SQLite corpus (0.0.8+). */
 export const defaultRepertoireStorage: RepertoireStorage =
+  new SqliteRepertoireStorage();
+
+/** Legacy AsyncStorage implementation retained for targeted tests. */
+export const legacyAsyncStorageRepertoireStorage: RepertoireStorage =
   new AsyncStorageRepertoireStorage();

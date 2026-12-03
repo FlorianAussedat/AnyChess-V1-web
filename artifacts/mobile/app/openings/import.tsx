@@ -201,6 +201,12 @@ export default function OpeningsImportScreen() {
 
     setBusy(true);
     setFormError(null);
+    let importedCount = 0;
+    let failedCount = 0;
+    let gamesDetected = pendingPlan.gamesDetected;
+    let invalidCount = pendingPlan.invalidCount;
+    let skippedDuplicates =
+      duplicatePolicy === 'skip' ? Math.max(0, pendingPlan.duplicateCount) : 0;
     try {
       const folderId = destinationId ?? (await repertoireService.getUnfiledFolderId());
       // Re-plan with explicit side for duplicate identity if side just chosen.
@@ -212,11 +218,11 @@ export default function OpeningsImportScreen() {
         folderSideById,
         locale: language === 'en' ? 'en' : 'fr',
       });
+      gamesDetected = plan.gamesDetected;
+      invalidCount = plan.invalidCount;
       const toImport = selectLinesForImport(plan, duplicatePolicy) ?? [];
 
-      let importedCount = 0;
-      let failedCount = 0;
-      const skippedDuplicates =
+      skippedDuplicates =
         duplicatePolicy === 'skip'
           ? Math.max(0, plan.duplicateCount)
           : 0;
@@ -292,10 +298,10 @@ export default function OpeningsImportScreen() {
       presentAppDialog({
         title: failedCount > 0 ? t('openings.importPartial') : t('openings.importSuccess'),
         message: t('openings.importResultDetailed', {
-          games: plan.gamesDetected,
+          games: gamesDetected,
           lines: importedCount,
           skipped: skippedDuplicates,
-          invalid: plan.invalidCount,
+          invalid: invalidCount,
           failed: failedCount,
           destination: destinationLabel,
         }),
@@ -311,7 +317,31 @@ export default function OpeningsImportScreen() {
       });
       router.replace('/openings/manage' as Href);
     } catch (err) {
-      setFormError(openingsPersistErrorMessage(err, t));
+      const message = openingsPersistErrorMessage(err, t);
+      setFormError(message);
+      // Always surface a dialog: the confirm modal used to hide formError entirely.
+      if (importedCount > 0) {
+        presentAppDialog({
+          title: t('openings.importPartial'),
+          message: `${t('openings.importResultDetailed', {
+            games: gamesDetected,
+            lines: importedCount,
+            skipped: skippedDuplicates,
+            invalid: invalidCount,
+            failed: failedCount + Math.max(0, (pendingPlan?.linesDetected ?? 0) - importedCount),
+            destination: destinationLabel,
+          })}\n\n${message}`,
+          variant: 'info',
+          actions: [{ label: t('common.close'), onPress: () => {} }],
+        });
+      } else {
+        presentAppDialog({
+          title: t('openings.importFailedTitle'),
+          message,
+          variant: 'info',
+          actions: [{ label: t('common.close'), onPress: () => {} }],
+        });
+      }
     } finally {
       setBusy(false);
     }
@@ -450,10 +480,12 @@ export default function OpeningsImportScreen() {
           });
         }}
         busy={busy}
+        error={formError}
         onCancel={() => {
           setConfirmOpen(false);
           setPendingPlan(null);
           setNameOverrides(new Map());
+          setFormError(null);
         }}
         onConfirm={() => {
           void persistPlan();
