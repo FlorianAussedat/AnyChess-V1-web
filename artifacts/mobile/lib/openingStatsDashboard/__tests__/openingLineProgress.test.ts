@@ -29,6 +29,8 @@ function row(
     contentRevision: 1,
     scorePercent: 50,
     status: 'learning',
+    pedagogicalState: 'learning',
+    due: false,
     nextDueAtIso: null,
     lastTrainedAtIso: '2026-12-03T10:00:00.000Z',
     completedSessions: 1,

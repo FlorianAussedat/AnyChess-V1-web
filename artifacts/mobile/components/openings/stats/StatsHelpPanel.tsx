@@ -40,8 +40,13 @@ export function StatsHelpPanel() {
               'openings.statsHelpLose',
               'openings.statsHelpReconsolidate',
               'openings.statsHelpDueVsAcquired',
+              'openings.statsHelpDiscovered',
               'openings.statsHelpPerfectRate',
               'openings.statsHelpFirstTry',
+              'openings.statsHelpVisualHistory',
+              'openings.statsHelpPeriodCompare',
+              'openings.statsHelpActivityCalendar',
+              'openings.statsHelpLowSample',
               'openings.statsHelpFrequentErrors',
             ] as const
           ).map((key) => (
