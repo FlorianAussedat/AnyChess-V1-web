@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="700">
+  <rect width="1200" height="700" fill="#1a1f2b"/>
+  <text x="40" y="40" fill="#F4F6FA" font-family="sans-serif" font-size="22">AnyChess openings stats — before / after (unified 0.0.8)</text>
+  <rect x="40" y="70" width="520" height="280" rx="12" fill="#243044" stroke="#3d4f6a" stroke-width="2"/>
+  <text x="54" y="100" fill="#F4F6FA" font-family="sans-serif" font-size="16">BEFORE (vc13)</text>
+  <text x="54" y="130" fill="#C9D2E3" font-family="sans-serif" font-size="14">• Filter: All / Play / Recite / Review</text>
+  <text x="54" y="155" fill="#C9D2E3" font-family="sans-serif" font-size="14">• Multi-mode chart legends</text>
+  <text x="54" y="180" fill="#C9D2E3" font-family="sans-serif" font-size="14">• Mastery averaged across modes</text>
+  <text x="54" y="205" fill="#C9D2E3" font-family="sans-serif" font-size="14">• Mode comparison list</text>
+  <rect x="640" y="70" width="520" height="280" rx="12" fill="#1e3a2f" stroke="#3d9a6a" stroke-width="2"/>
+  <text x="654" y="100" fill="#F4F6FA" font-family="sans-serif" font-size="16">AFTER (unified)</text>
+  <text x="654" y="130" fill="#C9D2E3" font-family="sans-serif" font-size="14">• No mode filter in main stats</text>
+  <text x="654" y="155" fill="#C9D2E3" font-family="sans-serif" font-size="14">• One mastery score per line</text>
+  <text x="654" y="180" fill="#C9D2E3" font-family="sans-serif" font-size="14">• One curve per indicator</text>
+  <text x="654" y="205" fill="#C9D2E3" font-family="sans-serif" font-size="14">• Board vs blind (Play / Recite)</text>
+  <rect x="40" y="380" width="1120" height="260" rx="12" fill="#243044" stroke="#2F6FED" stroke-width="2"/>
+  <text x="54" y="415" fill="#F4F6FA" font-family="sans-serif" font-size="16">Aggregation</text>
+  <text x="54" y="445" fill="#C9D2E3" font-family="sans-serif" font-size="14">Rates = sum(successes) / sum(evaluated events) across graded modes (not mean of %).</text>
+  <text x="54" y="475" fill="#C9D2E3" font-family="sans-serif" font-size="14">Review: activity only when passive (no ledger). Graded review events keep real denominators.</text>
+  <text x="54" y="505" fill="#C9D2E3" font-family="sans-serif" font-size="14">Board/blind: first-try Play vs Recite; min 20 evaluated moves/side; prefer common lines;</text>
+  <text x="54" y="530" fill="#C9D2E3" font-family="sans-serif" font-size="14">delta expressed in absolute percentage points.</text>
+</svg>

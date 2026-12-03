@@ -1,6 +1,6 @@
 /**
- * Overview metrics for the openings stats dashboard (PR07).
- * Mastery counts are mode-scoped; rates use weighted event totals.
+ * Overview metrics for the openings stats dashboard (PR07 + unified 0.0.8).
+ * One mastery cell per line; rates use weighted event totals (never % averages).
  */
 import {
   filterEventsByPeriod,
@@ -24,12 +24,19 @@ import {
 } from '../openingRevision/aggregates.ts';
 import type { OpeningAdaptiveMasteryState } from '../openingRevision/types.ts';
 import type { DashboardLineRef } from './scope.ts';
+import {
+  UNIFIED_ACTIVITY_MODES,
+  UNIFIED_MASTERY_MODES,
+  UNIFIED_RATE_MODES,
+} from './unifiedModes.ts';
 
 export type OpeningStatsOverview = {
   linesRegistered: number;
   linesWorked: number;
   linesNeverEvaluated: number;
   mastery: OpeningMasteryStatusCounts;
+  /** Mean adaptive score among lines with a score (one state per line). */
+  masteryScoreAverage: number | null;
   /** Due is orthogonal to exclusive mastery buckets. */
   linesDue: number;
   completedSessions: number;
@@ -39,6 +46,11 @@ export type OpeningStatsOverview = {
   activeDurationMs: number;
   firstTryRate: number | null;
   autonomousRate: number | null;
+  /**
+   * Absolute percentage-point change of first-try between the earliest and
+   * latest non-empty progression buckets in the period (null if unreliable).
+   */
+  periodFirstTryDeltaPoints: number | null;
   /** Modes included in mastery/rate calculations. */
   masteryModes: OpeningExerciseModeId[];
 };
@@ -61,19 +73,27 @@ export function buildOpeningStatsOverview(input: {
   events: readonly OpeningMoveAttemptEvent[];
   masteryStates: readonly OpeningAdaptiveMasteryState[];
   period: StatsPeriod;
-  modes: readonly OpeningExerciseModeId[];
+  modes?: readonly OpeningExerciseModeId[];
+  /** Optional progression tip for period first-try delta (already unified). */
+  periodFirstTrySeries?: readonly (number | null)[];
 }): OpeningStatsOverview {
   const lineKeySet = new Set(
     input.lines.map((l) => openingStatsLineKey(l.fileId, l.pathId)),
   );
-  const modeSet = new Set(input.modes);
+  const activityModes = new Set(input.modes ?? UNIFIED_ACTIVITY_MODES);
+  const rateModes = new Set(
+    (input.modes ?? UNIFIED_RATE_MODES).filter((m) =>
+      (UNIFIED_RATE_MODES as readonly string[]).includes(m),
+    ),
+  );
+  const masteryModes = new Set(input.modes ?? UNIFIED_MASTERY_MODES);
 
   const sessions = filterSessionsByPeriod(input.sessions, input.period).filter(
-    (s) => modeSet.has(s.exerciseMode) && sessionTouchesScope(s, lineKeySet),
+    (s) => activityModes.has(s.exerciseMode) && sessionTouchesScope(s, lineKeySet),
   );
   const events = filterEventsByPeriod(input.events, input.period).filter(
     (e) =>
-      modeSet.has(e.exerciseMode) &&
+      rateModes.has(e.exerciseMode) &&
       lineKeySet.has(openingStatsLineKey(e.line.fileId, e.line.pathId)),
   );
 
@@ -90,7 +110,7 @@ export function buildOpeningStatsOverview(input: {
   }
 
   const masteryInScope = input.masteryStates.filter((s) => {
-    if (!modeSet.has(s.exerciseMode)) return false;
+    if (!masteryModes.has(s.exerciseMode)) return false;
     return lineKeySet.has(openingStatsLineKey(s.fileId, s.pathId));
   });
 
@@ -117,7 +137,7 @@ export function buildOpeningStatsOverview(input: {
         fileId: line?.fileId ?? key.split(':')[0]!,
         pathId: line?.pathId ?? key.slice(key.indexOf(':') + 1),
         contentRevision: line?.contentRevision ?? 0,
-        exerciseMode: input.modes[0] ?? 'recite-line',
+        exerciseMode: (input.modes ?? UNIFIED_MASTERY_MODES)[0] ?? 'recite-line',
         trainingSide: line?.side ?? null,
         scorePercent: null,
         status: 'new',
@@ -159,6 +179,16 @@ export function buildOpeningStatsOverview(input: {
   }
 
   const mastery = countMasteryStatuses(exclusive);
+  let masteryScoreSum = 0;
+  let masteryScoreN = 0;
+  for (const s of exclusive) {
+    if (s.scorePercent != null) {
+      masteryScoreSum += s.scorePercent;
+      masteryScoreN += 1;
+    }
+  }
+  const masteryScoreAverage =
+    masteryScoreN > 0 ? Math.round(masteryScoreSum / masteryScoreN) : null;
 
   let evaluated = 0;
   let firstTry = 0;
@@ -193,11 +223,21 @@ export function buildOpeningStatsOverview(input: {
     else interruptedSessions += 1;
   }
 
+  let periodFirstTryDeltaPoints: number | null = null;
+  const series = input.periodFirstTrySeries ?? [];
+  const samples = series.filter((v): v is number => v != null);
+  if (samples.length >= 2) {
+    const first = samples[0]!;
+    const last = samples[samples.length - 1]!;
+    periodFirstTryDeltaPoints = Math.round((last - first) * 100);
+  }
+
   return {
     linesRegistered: lineKeySet.size,
     linesWorked: worked.size,
     linesNeverEvaluated: Math.max(0, lineKeySet.size - worked.size),
     mastery,
+    masteryScoreAverage,
     linesDue,
     completedSessions,
     abandonedSessions,
@@ -206,6 +246,7 @@ export function buildOpeningStatsOverview(input: {
     activeDurationMs,
     firstTryRate: rates.firstTryRate,
     autonomousRate: rates.autonomousRate,
-    masteryModes: [...input.modes],
+    periodFirstTryDeltaPoints,
+    masteryModes: [...(input.modes ?? UNIFIED_MASTERY_MODES)],
   };
 }

@@ -13,7 +13,10 @@ import { resolveFenBeforePly } from './fenBeforePly.ts';
 export type OpeningWeakPlyRow = {
   fileId: string;
   pathId: string;
+  /** Dominant mode (most asks) — provenance kept for detail views. */
   exerciseMode: OpeningExerciseModeId;
+  /** All graded modes that contributed events for this ply (no double-count). */
+  exerciseModes: OpeningExerciseModeId[];
   plyIndex: number;
   expectedSan: string | null;
   timesAsked: number;
@@ -58,11 +61,28 @@ export function buildWeakPlyRows(input: {
     if (!fenByPly.has(key)) fenByPly.set(key, e.fenBefore);
   }
 
-  const rows: OpeningWeakPlyRow[] = plies.map((p) => {
-    const asked = p.timesAsked + 2;
-    const bad = p.wrongLegal + p.revealedCount + 0.5 * p.hintsUsed;
-    const fragility = bad / asked;
+  // Merge modes on the same line+ply so Play/Recite/Review do not double-count.
+  type Acc = {
+    fileId: string;
+    pathId: string;
+    plyIndex: number;
+    expectedSan: string | null;
+    timesAsked: number;
+    firstTryCorrect: number;
+    wrongLegal: number;
+    hintsUsed: number;
+    revealedCount: number;
+    lastAttemptAtIso: string | null;
+    responseSum: number;
+    responseN: number;
+    modes: Map<OpeningExerciseModeId, number>;
+    lineKey: string;
+    fenBefore: string | null;
+  };
+  const merged = new Map<string, Acc>();
+  for (const p of plies) {
     const lineKey = openingStatsLineKey(p.fileId, p.pathId);
+    const mergeKey = `${lineKey}:${p.plyIndex}`;
     const fenKey = `${lineKey}:${p.exerciseMode}:${p.plyIndex}`;
     let fenBefore = fenByPly.get(fenKey) ?? null;
     if (!fenBefore && input.pathSansByLine) {
@@ -72,10 +92,58 @@ export function buildWeakPlyRows(input: {
         plyIndex: p.plyIndex,
       });
     }
+    let row = merged.get(mergeKey);
+    if (!row) {
+      row = {
+        fileId: p.fileId,
+        pathId: p.pathId,
+        plyIndex: p.plyIndex,
+        expectedSan: p.expectedSan,
+        timesAsked: 0,
+        firstTryCorrect: 0,
+        wrongLegal: 0,
+        hintsUsed: 0,
+        revealedCount: 0,
+        lastAttemptAtIso: null,
+        responseSum: 0,
+        responseN: 0,
+        modes: new Map(),
+        lineKey,
+        fenBefore,
+      };
+      merged.set(mergeKey, row);
+    }
+    row.timesAsked += p.timesAsked;
+    row.firstTryCorrect += p.firstTryCorrect;
+    row.wrongLegal += p.wrongLegal;
+    row.hintsUsed += p.hintsUsed;
+    row.revealedCount += p.revealedCount;
+    row.modes.set(p.exerciseMode, (row.modes.get(p.exerciseMode) ?? 0) + p.timesAsked);
+    if (p.expectedSan && !row.expectedSan) row.expectedSan = p.expectedSan;
+    if (fenBefore && !row.fenBefore) row.fenBefore = fenBefore;
+    if (
+      p.lastAttemptAtIso &&
+      (!row.lastAttemptAtIso || p.lastAttemptAtIso > row.lastAttemptAtIso)
+    ) {
+      row.lastAttemptAtIso = p.lastAttemptAtIso;
+    }
+    if (p.meanResponseTimeMs != null && p.timesAsked > 0) {
+      row.responseSum += p.meanResponseTimeMs * p.timesAsked;
+      row.responseN += p.timesAsked;
+    }
+  }
+
+  const rows: OpeningWeakPlyRow[] = [...merged.values()].map((p) => {
+    const asked = p.timesAsked + 2;
+    const bad = p.wrongLegal + p.revealedCount + 0.5 * p.hintsUsed;
+    const fragility = bad / asked;
+    const modesSorted = [...p.modes.entries()].sort((a, b) => b[1] - a[1]);
+    const primary = modesSorted[0]?.[0] ?? 'recite-line';
     return {
       fileId: p.fileId,
       pathId: p.pathId,
-      exerciseMode: p.exerciseMode,
+      exerciseMode: primary,
+      exerciseModes: modesSorted.map(([m]) => m),
       plyIndex: p.plyIndex,
       expectedSan: p.expectedSan,
       timesAsked: p.timesAsked,
@@ -84,11 +152,11 @@ export function buildWeakPlyRows(input: {
       hintsUsed: p.hintsUsed,
       revealedCount: p.revealedCount,
       lastAttemptAtIso: p.lastAttemptAtIso,
-      meanResponseTimeMs: p.meanResponseTimeMs,
+      meanResponseTimeMs: p.responseN > 0 ? Math.round(p.responseSum / p.responseN) : null,
       fragility,
       lowSample: p.timesAsked < 3,
-      lineKey,
-      fenBefore,
+      lineKey: p.lineKey,
+      fenBefore: p.fenBefore,
     };
   });
 

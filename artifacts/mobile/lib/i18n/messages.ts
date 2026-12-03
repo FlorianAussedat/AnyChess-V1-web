@@ -250,6 +250,20 @@ export type MessageKey =
   | 'openings.statsAllFolders'
   | 'openings.statsTagsLabel'
   | 'openings.statsRefreshing'
+  | 'openings.statsMetricMasteryScore'
+  | 'openings.statsMetricPeriodEvolution'
+  | 'openings.statsBoardBlindTitle'
+  | 'openings.statsBoardBlindHint'
+  | 'openings.statsBoardBlindWithBoard'
+  | 'openings.statsBoardBlindWithoutBoard'
+  | 'openings.statsBoardBlindVolume'
+  | 'openings.statsBoardBlindInsufficient'
+  | 'openings.statsBoardBlindEqual'
+  | 'openings.statsBoardBlindBoardHigher'
+  | 'openings.statsBoardBlindBlindHigher'
+  | 'openings.statsBoardBlindCommonLines'
+  | 'openings.statsProgressNotEnoughData'
+  | 'openings.statsProgressAxisHint'
   | 'openings.statsChartFirstTry'
   | 'openings.statsChartSessions'
   | 'openings.statsChartMastery'
@@ -2012,7 +2026,7 @@ const fr: Dict = {
   'openings.statsChartAutonomous': 'Taux de réussite autonome',
   'openings.statsChartTime': 'Temps d’entraînement (minutes)',
   'openings.statsPeriodPerfHint': 'Taux et sessions : performances mesurées sur la période filtrée.',
-  'openings.statsCurrentMasteryHint': 'Répartition de maîtrise : état actuel du répertoire ({{mode}}), indépendant de la période.',
+  'openings.statsCurrentMasteryHint': 'Répartition de maîtrise : état actuel unifié du répertoire, indépendant de la période.',
   'openings.statsHistoryMasteryHint': 'Courbes de maîtrise reconstruites uniquement à partir des événements connus jusqu’à chaque date.',
   'openings.statsModeUnavailable': 'indisponible',
   'openings.statsFenBefore': 'Position : {{fen}}',
@@ -2029,6 +2043,20 @@ const fr: Dict = {
   'openings.statsAllFolders': 'Tous les dossiers',
   'openings.statsTagsLabel': 'Tags',
   'openings.statsRefreshing': 'Mise à jour…',
+  'openings.statsMetricMasteryScore': 'Score de maîtrise',
+  'openings.statsMetricPeriodEvolution': 'Évolution 1er essai',
+  'openings.statsBoardBlindTitle': 'Avec ou sans échiquier',
+  'openings.statsBoardBlindHint': 'Comparaison du taux de réussite au premier essai entre Jouer (avec échiquier) et Réciter (sans échiquier).',
+  'openings.statsBoardBlindWithBoard': 'Avec échiquier',
+  'openings.statsBoardBlindWithoutBoard': 'Sans échiquier',
+  'openings.statsBoardBlindVolume': '{{count}} coups',
+  'openings.statsBoardBlindInsufficient': 'Pas assez de données pour comparer (minimum {{min}} coups évalués de chaque côté).',
+  'openings.statsBoardBlindEqual': 'Ton taux de réussite est équivalent avec ou sans échiquier.',
+  'openings.statsBoardBlindBoardHigher': 'Ton taux de réussite est supérieur de {{points}} points avec échiquier.',
+  'openings.statsBoardBlindBlindHigher': 'Ton taux de réussite est supérieur de {{points}} points sans échiquier.',
+  'openings.statsBoardBlindCommonLines': 'Comparaison limitée aux {{count}} lignes communes pour limiter les biais de difficulté.',
+  'openings.statsProgressNotEnoughData': 'Pas encore assez de données',
+  'openings.statsProgressAxisHint': 'Échelle 0–100 % · dates UTC · valeurs absentes = aucune activité',
   'openings.statsChartFirstTry': 'Taux de réussite au premier essai',
   'openings.statsChartSessions': 'Sessions terminées',
   'openings.statsChartMastery': 'Maîtrise moyenne (lignes évaluées)',
@@ -3958,7 +3986,7 @@ const en: Dict = {
   'openings.statsChartAutonomous': 'Autonomous success rate',
   'openings.statsChartTime': 'Training time (minutes)',
   'openings.statsPeriodPerfHint': 'Rates and sessions: performance measured in the selected period.',
-  'openings.statsCurrentMasteryHint': 'Mastery distribution: current repertoire state ({{mode}}), independent of the period.',
+  'openings.statsCurrentMasteryHint': 'Mastery distribution: unified current repertoire state, independent of the period.',
   'openings.statsHistoryMasteryHint': 'Mastery curves are reconstructed only from events known up to each date.',
   'openings.statsModeUnavailable': 'unavailable',
   'openings.statsFenBefore': 'Position: {{fen}}',
@@ -3975,6 +4003,20 @@ const en: Dict = {
   'openings.statsAllFolders': 'All folders',
   'openings.statsTagsLabel': 'Tags',
   'openings.statsRefreshing': 'Updating…',
+  'openings.statsMetricMasteryScore': 'Mastery score',
+  'openings.statsMetricPeriodEvolution': 'First-try evolution',
+  'openings.statsBoardBlindTitle': 'With or without board',
+  'openings.statsBoardBlindHint': 'First-try success comparison between Play (with board) and Recite (without board).',
+  'openings.statsBoardBlindWithBoard': 'With board',
+  'openings.statsBoardBlindWithoutBoard': 'Without board',
+  'openings.statsBoardBlindVolume': '{{count}} moves',
+  'openings.statsBoardBlindInsufficient': 'Not enough data to compare (minimum {{min}} evaluated moves on each side).',
+  'openings.statsBoardBlindEqual': 'Your success rate is equivalent with or without a board.',
+  'openings.statsBoardBlindBoardHigher': 'Your success rate is {{points}} points higher with a board.',
+  'openings.statsBoardBlindBlindHigher': 'Your success rate is {{points}} points higher without a board.',
+  'openings.statsBoardBlindCommonLines': 'Comparison limited to {{count}} shared lines to reduce difficulty bias.',
+  'openings.statsProgressNotEnoughData': 'Not enough data yet',
+  'openings.statsProgressAxisHint': 'Scale 0–100% · UTC dates · missing values = no activity',
   'openings.statsChartFirstTry': 'First-try success rate',
   'openings.statsChartSessions': 'Completed sessions',
   'openings.statsChartMastery': 'Average mastery (evaluated lines)',

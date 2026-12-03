@@ -1,12 +1,19 @@
 /**
- * Dashboard filter model (PR07). Combinable, with an explicit default reset.
+ * Dashboard filter model (PR07 + unified 0.0.8).
+ * Mode filter is retained for ledger compatibility but ignored by the unified UI —
+ * rates/mastery always pool graded modes (see unifiedModes.ts).
  */
 import type { OpeningExerciseModeId, OpeningTrainingSide } from '../openingStats/types.ts';
 import type { StatsPeriod } from '../openingStats/aggregate.ts';
+import {
+  UNIFIED_ACTIVITY_MODES,
+  UNIFIED_MASTERY_MODES,
+  UNIFIED_RATE_MODES,
+} from './unifiedModes.ts';
 
 export type OpeningStatsPeriodPreset = '7d' | '30d' | '90d' | 'all';
 
-/** Graded modes only — study/learn browsing is never treated as mastery. */
+/** @deprecated Unified dashboard no longer exposes a mode filter; always treat as 'all'. */
 export type OpeningStatsModeFilter = 'all' | 'recite-line' | 'review' | 'play';
 
 export type OpeningStatsSideFilter = 'all' | OpeningTrainingSide;
@@ -21,6 +28,7 @@ export type OpeningStatsScopeFilter =
 export type OpeningStatsDashboardFilters = {
   period: OpeningStatsPeriodPreset;
   side: OpeningStatsSideFilter;
+  /** Kept for stored deep-links; unified dashboard forces 'all'. */
   mode: OpeningStatsModeFilter;
   scope: OpeningStatsScopeFilter;
   tagIds?: string[];
@@ -43,11 +51,28 @@ export function periodPresetToStatsPeriod(
   return { kind: 'lastDays', days, nowMs };
 }
 
+/**
+ * Resolves modes for dashboard builders.
+ * Unified product always pools activity/rate/mastery mode sets; a single-mode
+ * filter is only honoured for legacy callers that still pass it explicitly.
+ */
 export function modeFilterToModes(
   mode: OpeningStatsModeFilter,
 ): OpeningExerciseModeId[] | null {
-  if (mode === 'all') return ['recite-line', 'review', 'play'];
+  if (mode === 'all') return [...UNIFIED_ACTIVITY_MODES];
   return [mode];
+}
+
+export function unifiedDashboardModes(): {
+  activity: OpeningExerciseModeId[];
+  rates: OpeningExerciseModeId[];
+  mastery: OpeningExerciseModeId[];
+} {
+  return {
+    activity: [...UNIFIED_ACTIVITY_MODES],
+    rates: [...UNIFIED_RATE_MODES],
+    mastery: [...UNIFIED_MASTERY_MODES],
+  };
 }
 
 export function resetOpeningStatsFilters(): OpeningStatsDashboardFilters {

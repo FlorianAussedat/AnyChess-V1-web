@@ -21,12 +21,15 @@ export function StatsMultiSeriesChart({
   height = 140,
   accessibilityLabel,
   valueSuffix = '',
+  yMax,
 }: {
   labels: readonly string[];
   series: readonly StatsSeries[];
   height?: number;
   accessibilityLabel?: string;
   valueSuffix?: string;
+  /** Fixed upper axis bound (e.g. 100 for percentages). */
+  yMax?: number;
 }) {
   const colors = useColors();
   const active = series.filter((s) => s.values.some((v) => v != null));
@@ -35,6 +38,7 @@ export function StatsMultiSeriesChart({
   const chartH = height - 36;
 
   const max = useMemo(() => {
+    if (yMax != null && yMax > 0) return yMax;
     let m = 0;
     for (const s of active) {
       for (const v of s.values) {
@@ -42,7 +46,7 @@ export function StatsMultiSeriesChart({
       }
     }
     return m > 0 ? m : 1;
-  }, [active]);
+  }, [active, yMax]);
 
   const slot = (width - pad * 2) / Math.max(labels.length, 1);
   const barW = Math.max(3, (slot - 4) / Math.max(active.length, 1) - 1);

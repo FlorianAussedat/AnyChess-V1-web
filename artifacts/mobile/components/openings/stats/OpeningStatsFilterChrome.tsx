@@ -19,7 +19,6 @@ import {
   resetOpeningStatsFilters,
   toggleDashboardTag,
   type OpeningStatsDashboardFilters,
-  type OpeningStatsModeFilter,
   type OpeningStatsPeriodPreset,
   type OpeningStatsSideFilter,
 } from '@/lib/openingStatsDashboard';
@@ -41,10 +40,6 @@ type Labels = {
   sideAll: string;
   sideWhite: string;
   sideBlack: string;
-  modeAll: string;
-  modePlay: string;
-  modeRecite: string;
-  modeReview: string;
   favorites: string;
   allFolders: string;
   tags: string;
@@ -96,15 +91,6 @@ export function OpeningStatsFilterChrome({
           ? labels.sideBlack
           : labels.sideAll,
     );
-    bits.push(
-      filters.mode === 'play'
-        ? labels.modePlay
-        : filters.mode === 'recite-line'
-          ? labels.modeRecite
-          : filters.mode === 'review'
-            ? labels.modeReview
-            : labels.modeAll,
-    );
     if (filters.favoritesOnly) bits.push(labels.favorites);
     if (filters.scope.kind === 'folder') {
       const folderId = filters.scope.folderId;
@@ -143,6 +129,7 @@ export function OpeningStatsFilterChrome({
           ] as const
         ).map(([id, label]) => (
           <OptionChip
+            preventClip
             key={id}
             label={label}
             active={section === id}
@@ -169,6 +156,7 @@ export function OpeningStatsFilterChrome({
           ] as const
         ).map(([id, label]) => (
           <OptionChip
+            preventClip
             key={id}
             label={label}
             active={filters.period === id}
@@ -217,6 +205,7 @@ export function OpeningStatsFilterChrome({
               ] as const
             ).map(([id, label]) => (
               <OptionChip
+            preventClip
                 key={id}
                 label={label}
                 active={filters.side === id}
@@ -238,35 +227,9 @@ export function OpeningStatsFilterChrome({
             showsHorizontalScrollIndicator={false}
             style={styles.hScroll}
             contentContainerStyle={styles.filterRow}
-            testID="stats-mode-row"
-          >
-            {(
-              [
-                ['all', labels.modeAll],
-                ['play', labels.modePlay],
-                ['recite-line', labels.modeRecite],
-                ['review', labels.modeReview],
-              ] as const
-            ).map(([id, label]) => (
-              <OptionChip
-                key={id}
-                label={label}
-                active={filters.mode === id}
-                onPress={() =>
-                  onFiltersChange((f) => ({ ...f, mode: id as OpeningStatsModeFilter }))
-                }
-                testID={`stats-mode-${id}`}
-              />
-            ))}
-          </ScrollView>
-
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.hScroll}
-            contentContainerStyle={styles.filterRow}
           >
             <OptionChip
+            preventClip
               label={labels.allFolders}
               active={filters.scope.kind === 'all' && !filters.favoritesOnly}
               onPress={() => {
@@ -280,6 +243,7 @@ export function OpeningStatsFilterChrome({
               testID="stats-scope-all-folders"
             />
             <OptionChip
+            preventClip
               label={labels.favorites}
               active={!!filters.favoritesOnly}
               onPress={() =>
@@ -316,6 +280,7 @@ export function OpeningStatsFilterChrome({
               return (
                 <View key={folder.id} style={styles.folderChipWrap}>
                   <OptionChip
+            preventClip
                     label={folder.name}
                     active={active}
                     onPress={() =>
@@ -369,6 +334,7 @@ export function OpeningStatsFilterChrome({
           >
             {filteredTags.map((tag) => (
               <OptionChip
+            preventClip
                 key={tag.id}
                 label={tag.name}
                 active={filters.tagIds?.includes(tag.id) ?? false}
@@ -384,6 +350,7 @@ export function OpeningStatsFilterChrome({
           </ScrollView>
 
           <OptionChip
+            preventClip
             label={labels.reset}
             active={false}
             onPress={() => onFiltersChange(() => resetOpeningStatsFilters())}

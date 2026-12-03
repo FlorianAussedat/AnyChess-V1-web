@@ -8,8 +8,8 @@ import type { OpeningAdaptiveMasteryState } from '../openingRevision/types.ts';
 import type { RepertoireFolder, StoredPgnFile } from '../repertoire/storage/types.ts';
 import { openingEnrichmentStore } from '../repertoire/OpeningEnrichmentStore.ts';
 import {
-  modeFilterToModes,
   periodPresetToStatsPeriod,
+  unifiedDashboardModes,
   type OpeningStatsDashboardFilters,
   type OpeningStatsPeriodPreset,
 } from './filters.ts';
@@ -37,6 +37,10 @@ import {
   buildOpeningModeComparison,
   type OpeningModeComparisonRow,
 } from './modeComparison.ts';
+import {
+  buildBoardBlindComparison,
+  type BoardBlindComparison,
+} from './boardBlindComparison.ts';
 import { openingStatsLineKey } from '../openingStats/identity.ts';
 import type {
   OpeningMoveAttemptEvent,
@@ -48,6 +52,7 @@ export type OpeningStatsDashboardModel = {
   lines: DashboardLineRef[];
   overview: OpeningStatsOverview;
   modeComparison: OpeningModeComparisonRow[];
+  boardBlind: BoardBlindComparison;
   progression: OpeningProgressionPoint[];
   modeProgression: ModeProgressionSeries[];
   lineRows: OpeningStatsLineRow[];
@@ -79,15 +84,18 @@ export async function buildOpeningStatsDashboard(input: {
   const { sessions, events } = await openingStatsStore.loadAll({ folderLineKeys });
   const nowMs = input.nowMs ?? Date.now();
   const period = periodPresetToStatsPeriod(input.filters.period, nowMs);
-  const modes = modeFilterToModes(input.filters.mode) ?? ['recite-line', 'review', 'play'];
+  // Unified dashboard: ignore legacy mode filter; pool graded modes.
+  const unified = unifiedDashboardModes();
+  const modes = unified.activity;
+  const filters: OpeningStatsDashboardFilters = { ...input.filters, mode: 'all' };
 
   const lines = collectDashboardLines({
     folders: input.folders,
     files: input.files,
-    scope: input.filters.scope,
-    side: input.filters.side,
-    tagIds: input.filters.tagIds,
-    favoritesOnly: input.filters.favoritesOnly,
+    scope: filters.scope,
+    side: filters.side,
+    tagIds: filters.tagIds,
+    favoritesOnly: filters.favoritesOnly,
   });
   const lineKeys = dashboardLineKeys(lines);
   const lineKeySet = new Set(lineKeys);
@@ -110,7 +118,7 @@ export async function buildOpeningStatsDashboard(input: {
     events,
     currentRevisionByLine: revisionMap,
     clock: masteryClock,
-    modes,
+    modes: unified.mastery,
   });
 
   // Keep current revision only for dashboard mastery.
@@ -122,43 +130,51 @@ export async function buildOpeningStatsDashboard(input: {
     currentMastery.set(key, state);
   }
 
+  const progression = buildOpeningProgression({
+    sessions,
+    events,
+    period,
+    periodPreset: filters.period as OpeningStatsPeriodPreset,
+    modes: unified.rates,
+    lineKeySet,
+    nowMs,
+    masterySampleEvery: filters.period === 'all' ? 2 : 1,
+  });
+
   const overview = buildOpeningStatsOverview({
     lines,
     sessions,
     events,
     masteryStates: [...currentMastery.values()],
     period,
-    modes,
+    modes: unified.mastery,
+    periodFirstTrySeries: progression.map((p) => (p.empty ? null : p.firstTryRate)),
   });
 
   const modeComparison = buildOpeningModeComparison({
     sessions,
     events,
     period,
-    modes,
+    modes: unified.rates,
     lineKeySet,
   });
 
-  const progression = buildOpeningProgression({
-    sessions,
+  const boardBlind = buildBoardBlindComparison({
     events,
     period,
-    periodPreset: input.filters.period as OpeningStatsPeriodPreset,
-    modes,
     lineKeySet,
-    nowMs,
-    masterySampleEvery: input.filters.period === 'all' ? 2 : 1,
   });
 
+  // Retained for tests / optional diagnostics — UI no longer overlays modes.
   const modeProgression = buildModeProgressionSeries({
     sessions,
     events,
     period,
-    periodPreset: input.filters.period as OpeningStatsPeriodPreset,
-    modes,
+    periodPreset: filters.period as OpeningStatsPeriodPreset,
+    modes: ['play', 'recite-line'],
     lineKeySet,
     nowMs,
-    masterySampleEvery: input.filters.period === 'all' ? 3 : 2,
+    masterySampleEvery: filters.period === 'all' ? 3 : 2,
   });
 
   const lineRows = buildOpeningStatsLineRows({
@@ -167,7 +183,7 @@ export async function buildOpeningStatsDashboard(input: {
     events,
     masteryStates: currentMastery,
     period,
-    modes,
+    modes: unified.mastery,
     sort: input.sort ?? 'name',
     search: input.search,
   });
@@ -175,7 +191,7 @@ export async function buildOpeningStatsDashboard(input: {
   const weakPlies = buildWeakPlyRows({
     events,
     period,
-    modes,
+    modes: unified.rates,
     lineKeySet,
     limit: 40,
     pathSansByLine,
@@ -191,10 +207,11 @@ export async function buildOpeningStatsDashboard(input: {
   });
 
   return {
-    filters: input.filters,
+    filters,
     lines,
     overview,
     modeComparison,
+    boardBlind,
     progression,
     modeProgression,
     lineRows,

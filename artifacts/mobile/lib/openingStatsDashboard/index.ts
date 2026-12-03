@@ -17,6 +17,8 @@ export * from './history.ts';
 export * from './lineDetail.ts';
 export * from './modeComparison.ts';
 export * from './modeProgression.ts';
+export * from './boardBlindComparison.ts';
+export * from './unifiedModes.ts';
 export * from './fenBeforePly.ts';
 export { buildOpeningStatsDashboard } from './buildDashboard.ts';
 export type { OpeningStatsDashboardModel } from './buildDashboard.ts';
