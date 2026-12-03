@@ -287,6 +287,7 @@ export class ContinueLineSession {
       this.attemptsOnPly += 1;
       this.pushEvent('wrong-legal', {
         expectedSan: expected,
+        playedSan: move.san,
       });
       // Board and branchTail unchanged — memory error, not position corruption.
       return { kind: 'wrong', snapshot: this.snapshot() };
@@ -306,7 +307,10 @@ export class ContinueLineSession {
       this.totalErrors += 1;
       this.plyHadError = true;
       this.attemptsOnPly += 1;
-      this.pushEvent('wrong-legal', { expectedSan: expected });
+      this.pushEvent('wrong-legal', {
+        expectedSan: expected,
+        playedSan: move.san,
+      });
       return { kind: 'wrong', snapshot: this.snapshot() };
     }
 

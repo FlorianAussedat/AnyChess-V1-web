@@ -46,4 +46,14 @@ export {
   reciteBilanMessage,
   presentReciteLineBilan,
 } from './presentReciteLineBilan.ts';
+export {
+  buildReciteEndReview,
+  expectedMoveHighlight,
+  firstErrorPlyIndex,
+} from './reciteEndReview.ts';
+export type {
+  ReciteEndReviewFrame,
+  ReciteEndReviewLastMove,
+  ReciteEndReviewModel,
+} from './reciteEndReview.ts';
 
