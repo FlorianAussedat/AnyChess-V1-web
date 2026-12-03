@@ -39,6 +39,13 @@ describe('openings hub immediate shell', () => {
     assert.match(index, /openings-hub-soft-loading/);
   });
 
+  it('keeps the manage CTA tied to signedIn (not bare !sessionReady)', () => {
+    assert.match(index, /access\.signedIn\s*\?/);
+    assert.doesNotMatch(index, /access\.signedIn\s*\|\|\s*!access\.ready/);
+    // Soft loading must not replace the mode list.
+    assert.match(index, /openings-hub-soft-loading[\s\S]*openings-hub-review/);
+  });
+
   it('keeps empty state only after repertoire is ready and folders are empty', () => {
     assert.match(index, /ready && folders\.length === 0/);
     assert.match(index, /OpeningEmptyState/);
@@ -100,8 +107,28 @@ describe('repertoire cache reuse and dedupe', () => {
 
     svc.discardCachedSnapshot();
     assert.equal(svc.hasCachedSnapshot(), false);
+    assert.equal(svc.peekSnapshot(), null);
     await svc.ensureLoaded();
     assert.equal(loads, 2);
+  });
+
+  it('clears peekSnapshot on discard so account switches cannot reuse the prior cache', async () => {
+    const kv = new MemoryKeyValueStorage();
+    const storage = new AsyncStorageRepertoireStorage(kv);
+    const svc = new RepertoireService(storage);
+    await svc.ensureLoaded();
+    const folder = await svc.createFolder('Account A', 'white');
+    assert.ok(svc.peekSnapshot()?.folders.some((f) => f.id === folder.id));
+
+    // Simulate park/showOwner / libraryRevision invalidation.
+    svc.discardCachedSnapshot();
+    assert.equal(svc.peekSnapshot(), null);
+    assert.equal(svc.hasCachedSnapshot(), false);
+
+    // Swap underlying workspace (empty account) then reload.
+    for (const key of await kv.getAllKeys()) await kv.removeItem(key);
+    const empty = await svc.ensureLoaded();
+    assert.equal(empty.folders.some((f) => f.id === folder.id), false);
   });
 });
 

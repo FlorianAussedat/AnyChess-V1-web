@@ -16,6 +16,7 @@ Warm returns also looked cold because `useRepertoireLibrary` always started with
 2. `hydrate()` sets `sessionReady` after local workspace restore, before remote `sync()` (background sync + `libraryRevision` invalidation unchanged).
 3. `useRepertoireLibrary` seeds from `peekSnapshot()` / `hasCachedSnapshot()`; concurrent `ensureLoaded` remains deduped.
 4. Stats dashboard, opening tree, Stockfish and Vosk stay on their own routes (unchanged deferral).
+5. Manage CTA stays on `access.signedIn` only (user is set before early `sessionReady`); guests never see it during hydrate.
 
 ## Lab measurements (Node / instrumentation)
 

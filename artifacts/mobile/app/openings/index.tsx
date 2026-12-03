@@ -127,19 +127,17 @@ export default function OpeningsHub() {
         </View>
       )}
 
-      {access.signedIn || !access.ready ? (
+      {/* signedIn is set during hydrate before sessionReady, so manage appears
+          for accounts without waiting on remote sync. Guests never see it. */}
+      {access.signedIn ? (
         <Pressable
-          onPress={() => {
-            if (access.locked) return;
-            router.push('/openings/manage' as Href);
-          }}
-          disabled={access.ready && access.locked}
+          onPress={() => router.push('/openings/manage' as Href)}
           style={({ pressed }) => [
             styles.manageBtn,
             {
               backgroundColor: colors.card,
               borderColor: colors.border,
-              opacity: pressed ? 0.75 : access.ready && access.locked ? 0.45 : 1,
+              opacity: pressed ? 0.75 : 1,
             },
           ]}
           testID="openings-manage-pgn-btn"
