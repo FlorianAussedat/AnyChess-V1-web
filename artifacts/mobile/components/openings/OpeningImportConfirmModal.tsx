@@ -36,6 +36,8 @@ type Props = {
   nameOverrides?: ReadonlyMap<string, string>;
   onNameOverrideChange?: (key: string, name: string) => void;
   busy: boolean;
+  /** Persist/quota errors must surface here — formError on the parent is easy to miss. */
+  error?: string | null;
   onCancel: () => void;
   onConfirm: () => void;
   onPickDestination: () => void;
@@ -56,6 +58,7 @@ export function OpeningImportConfirmModal({
   nameOverrides,
   onNameOverrideChange,
   busy,
+  error = null,
   onCancel,
   onConfirm,
   onPickDestination,
@@ -225,6 +228,15 @@ export function OpeningImportConfirmModal({
                   </Text>
                 ))}
               </View>
+            ) : null}
+
+            {error ? (
+              <Text
+                style={{ color: colors.destructive, fontSize: 13, marginTop: 10, lineHeight: 18 }}
+                testID="opening-import-confirm-error"
+              >
+                {error}
+              </Text>
             ) : null}
 
           </ScrollView>

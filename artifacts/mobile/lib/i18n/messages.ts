@@ -46,6 +46,10 @@ export type MessageKey =
   | "storage.recovery"
   | "storage.limits"
   | "storage.title"
+  | "storage.causeHypothesis"
+  | "storage.causeBodies"
+  | "storage.causeStatsBatches"
+  | "storage.causeCandidates"
 
   | "cloud.quotaPaused"
   | "cloud.storageDiagnostics"
@@ -531,6 +535,7 @@ export type MessageKey =
   | 'openings.importResultSummary'
   | 'openings.importResultDetailed'
   | 'openings.importNothingSaved'
+  | 'openings.importFailedTitle'
   | 'openings.importMultivariantHint'
   | 'openings.importTooLarge'
   | 'openings.importGameFolder'
@@ -1975,6 +1980,10 @@ const fr: Dict = {
   "storage.recovery": "sauvegarde ou espace",
   "storage.limits": "Lecture seule. Les volumes excluent les pages SQLite, index et journaux natifs ; la capacité libre réelle est inconnue. Les blocs sont partagés : ne pas les additionner plusieurs fois. Les candidats peuvent servir à une récupération interrompue : rien ne sera supprimé. L’étape d’échec est conservée en mémoire jusqu’au redémarrage.",
   "storage.title": "Diagnostic du stockage local",
+  "storage.causeHypothesis": "Hypothèse (anonyme) : {{code}} ; occupation estimée vs plafond Preview 32 Mio : {{fill}}",
+  "storage.causeBodies": "Fragments corps PGN (soft-shards) : {{count}} ; {{size}}",
+  "storage.causeStatsBatches": "Lots de statistiques : {{count}} ; {{size}}",
+  "storage.causeCandidates": "Blocs candidats non référencés : {{size}}",
 
   "cloud.quotaPaused": "Stockage local saturé : les reprises automatiques sont suspendues. Les données sont conservées. Ne les efface pas ; après une récupération vérifiée, utilise Synchroniser pour réessayer.",
   "cloud.storageDiagnostics": "Diagnostic du stockage (lecture seule)",
@@ -2491,6 +2500,7 @@ const fr: Dict = {
     '{{games}} partie(s) PGN analysée(s) — {{lines}} ligne(s) importée(s) — {{skipped}} doublon(s) ignoré(s) — {{invalid}} invalide(s) — {{failed}} échec(s) → {{destination}}',
   'openings.importNothingSaved':
     'Aucune ligne n’a été enregistrée. Vérifie le stockage local, puis réessaie.',
+  'openings.importFailedTitle': 'Import impossible',
   'openings.importMultivariantHint':
     'Les variantes et sous-variantes du PGN sont importées automatiquement. Choisissez le dossier et la couleur avant confirmation.',
   'openings.importTooLarge':
@@ -4095,6 +4105,10 @@ const en: Dict = {
   "storage.recovery": "backup or workspace",
   "storage.limits": "Read only. Values exclude native SQLite pages, indexes and journals; actual free capacity is unknown. Blocks are shared: do not count them multiple times. Candidates may belong to interrupted recovery attempts: nothing will be deleted. The failure stage remains in memory until restart.",
   "storage.title": "Local storage diagnostic",
+  "storage.causeHypothesis": "Anonymous hypothesis: {{code}}; estimated fill vs Preview 32 MiB ceiling: {{fill}}",
+  "storage.causeBodies": "PGN body soft-shards: {{count}}; {{size}}",
+  "storage.causeStatsBatches": "Statistics batch docs: {{count}}; {{size}}",
+  "storage.causeCandidates": "Unreferenced candidate blocks: {{size}}",
 
   "cloud.quotaPaused": "Local storage is full: automatic retries are paused. Data is retained. Do not clear it; after verified recovery, use Sync now to retry.",
   "cloud.storageDiagnostics": "Storage diagnostics (read only)",
@@ -4609,6 +4623,7 @@ const en: Dict = {
     '{{games}} PGN game(s) analyzed — {{lines}} line(s) imported — {{skipped}} duplicate(s) skipped — {{invalid}} invalid — {{failed}} failure(s) → {{destination}}',
   'openings.importNothingSaved':
     'No lines were saved. Check local storage, then retry.',
+  'openings.importFailedTitle': 'Import failed',
   'openings.importMultivariantHint':
     'PGN variations and sub-variations are imported automatically. Choose the folder and color before confirming.',
   'openings.importTooLarge':
