@@ -26,6 +26,10 @@ export type OpeningLineProgressModel = OpeningLineDetail & {
   firstTryRate: number | null;
   autonomousRate: number | null;
   completedSessions: number;
+  /** Total wrong-legal across modes (never presented as a fake %). */
+  totalErrors: number;
+  /** Mean wrong-legal per completed session; null when no completed session. */
+  avgErrorsPerSession: number | null;
   lastFirstTryRate: number | null;
   bestFirstTryRate: number | null;
   lastTrainedAtIso: string | null;
@@ -98,6 +102,24 @@ export function buildOpeningLineProgressModel(input: {
     completedSessions += s.completedSessions;
   }
 
+  // Session-level error totals (distinct from event/ply fragility in weakPlies).
+  // Prefer session.wrongLegal so incomplete historical event lots still surface counts.
+  const modeSet = new Set<string>(UNIFIED_RATE_MODES);
+  let totalErrors = 0;
+  let completedForErrors = 0;
+  for (const s of input.sessions) {
+    if (!modeSet.has(s.exerciseMode) || s.status !== 'completed') continue;
+    const touchesLine = s.lineIds.some((pid, i) => {
+      const fid = s.fileIds[i] ?? s.fileIds[0];
+      return fid === input.line.fileId && pid === input.line.pathId;
+    });
+    if (!touchesLine) continue;
+    totalErrors += s.wrongLegal;
+    completedForErrors += 1;
+  }
+  const avgErrorsPerSession =
+    completedForErrors > 0 ? totalErrors / completedForErrors : null;
+
   const completedRows = detail.recentSessions.filter((r) => r.status === 'completed');
   const rates = completedRows
     .map(sessionFirstTryRate)
@@ -135,6 +157,8 @@ export function buildOpeningLineProgressModel(input: {
     firstTryRate: evaluated > 0 ? firstTry / evaluated : null,
     autonomousRate: evaluated > 0 ? autonomous / evaluated : null,
     completedSessions,
+    totalErrors,
+    avgErrorsPerSession,
     lastFirstTryRate,
     bestFirstTryRate,
     lastTrainedAtIso,

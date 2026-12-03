@@ -100,13 +100,15 @@ export function RecentTrainedLinesSection({
               {
                 backgroundColor: colors.card,
                 borderColor: colors.border,
+                borderLeftWidth: 3,
+                borderLeftColor: colors.primary,
                 opacity: pressed ? 0.8 : 1,
               },
             ]}
             testID={`stats-recent-row-${row.fileId}`}
           >
             <View style={{ flex: 1, gap: 2 }}>
-              <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}>
+              <Text style={{ color: colors.foreground, fontFamily: DesignTokens.typography.weightSemiBold }}>
                 {row.displayName}
               </Text>
               <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
@@ -123,7 +125,7 @@ export function RecentTrainedLinesSection({
       })}
 
       <Pressable onPress={onSeeAll} testID="stats-recent-see-all" style={styles.seeAll}>
-        <Text style={{ color: colors.primary, fontFamily: 'Inter_600SemiBold' }}>
+        <Text style={{ color: colors.primary, fontFamily: DesignTokens.typography.weightSemiBold }}>
           {t('openings.statsRecentSeeAll')}
         </Text>
       </Pressable>

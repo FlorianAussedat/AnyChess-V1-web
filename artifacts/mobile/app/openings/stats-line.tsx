@@ -1,8 +1,9 @@
 /**
  * Individual opening-line progress (stable fileId + pathId).
  * Local ledger only — never waits on remote sync.
+ * Theme: AnyChess night-blue + orange via useColors / DesignTokens.
  */
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -60,9 +61,20 @@ function formatDuration(ms: number): string {
   return `${m}:${String(s % 60).padStart(2, '0')}`;
 }
 
+function formatAvgErrors(avg: number | null): string {
+  if (avg == null) return '—';
+  const rounded = Math.round(avg * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
 function masteryStatusKey(
   status: string,
-): 'openings.masteryStatusNew' | 'openings.masteryStatusDue' | 'openings.masteryStatusFragile' | 'openings.masteryStatusLearning' | 'openings.masteryStatusMastered' {
+):
+  | 'openings.masteryStatusNew'
+  | 'openings.masteryStatusDue'
+  | 'openings.masteryStatusFragile'
+  | 'openings.masteryStatusLearning'
+  | 'openings.masteryStatusMastered' {
   switch (status) {
     case 'due':
       return 'openings.masteryStatusDue';
@@ -100,10 +112,12 @@ export default function OpeningsStatsLineScreen() {
   const [model, setModel] = useState<OpeningLineProgressModel | null>(null);
   const [loading, setLoading] = useState(true);
   const [weakPlyIndex, setWeakPlyIndex] = useState<number | null>(null);
+  const hasModelRef = useRef(false);
 
   const load = useCallback(async () => {
     if (!fileId || !pathId) return;
-    setLoading(true);
+    const soft = hasModelRef.current;
+    if (!soft) setLoading(true);
     try {
       await openingEnrichmentStore.ensureLoaded().catch(() => {});
       const { sessions, events } = await openingStatsStore.loadAll();
@@ -116,6 +130,7 @@ export default function OpeningsStatsLineScreen() {
       const line = lines[0];
       if (!line) {
         setModel(null);
+        hasModelRef.current = false;
         return;
       }
       const masteryStates = reconstructAdaptiveMastery({
@@ -135,6 +150,7 @@ export default function OpeningsStatsLineScreen() {
           period: { kind: 'all' },
         }),
       );
+      hasModelRef.current = true;
     } finally {
       setLoading(false);
     }
@@ -186,6 +202,7 @@ export default function OpeningsStatsLineScreen() {
             fileId: model.line.fileId,
             pathId: model.line.pathId,
           });
+          hasModelRef.current = false;
           await load();
         })();
       },
@@ -242,6 +259,14 @@ export default function OpeningsStatsLineScreen() {
     }
   })();
 
+  const dueLabel = (() => {
+    if (!model?.mastery?.nextDueAtIso) return null;
+    const dueDay = model.mastery.nextDueAtIso.slice(0, 10);
+    const today = new Date().toISOString().slice(0, 10);
+    if (dueDay <= today) return t('openings.lineProgressDueNow');
+    return t('openings.statsNextDue', { date: dueDay });
+  })();
+
   return (
     <View
       style={[
@@ -269,11 +294,18 @@ export default function OpeningsStatsLineScreen() {
         </View>
       ) : (
         <ScrollView contentContainerStyle={styles.body} testID="stats-line-detail">
-          <View style={[styles.card, { borderColor: colors.border, backgroundColor: colors.card }]}>
-            <Text style={{ color: colors.foreground, fontFamily: 'Inter_700Bold', fontSize: 18 }}>
-              {model.line.displayName}
-            </Text>
-            <Text style={{ color: colors.mutedForeground }}>
+          <View
+            style={[
+              styles.card,
+              {
+                borderColor: colors.border,
+                backgroundColor: colors.card,
+                borderLeftWidth: 3,
+                borderLeftColor: colors.primary,
+              },
+            ]}
+          >
+            <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
               {model.line.folderName}
               {' · '}
               {model.line.side === 'white'
@@ -284,11 +316,30 @@ export default function OpeningsStatsLineScreen() {
               {' · '}
               {t('openings.lineProgressLength', { count: model.lineLength })}
             </Text>
-            <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}>
+            <Text
+              style={{ color: colors.primary, fontFamily: 'Inter_700Bold', fontSize: 22 }}
+              testID="stats-line-mastery"
+            >
               {model.mastery == null || model.mastery.scorePercent == null
                 ? t('openings.masteryStatusNew')
                 : `${t(masteryStatusKey(model.mastery.status))} · ${model.mastery.scorePercent} %`}
             </Text>
+            {dueLabel ? (
+              <Text
+                style={{
+                  color: model.mastery?.status === 'due' ? colors.primary : colors.foreground,
+                  fontFamily: 'Inter_600SemiBold',
+                  fontSize: 13,
+                }}
+                testID="stats-line-next-due"
+              >
+                {dueLabel}
+              </Text>
+            ) : (
+              <Text style={{ color: colors.mutedForeground, fontSize: 12 }} testID="stats-line-no-due">
+                {t('openings.lineProgressNoDue')}
+              </Text>
+            )}
             {model.lastTrainedAtIso ? (
               <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
                 {t('openings.lineProgressLastSession', {
@@ -296,37 +347,42 @@ export default function OpeningsStatsLineScreen() {
                 })}
               </Text>
             ) : null}
-            {model.mastery?.nextDueAtIso ? (
-              <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
-                {t('openings.statsNextDue', { date: model.mastery.nextDueAtIso.slice(0, 10) })}
-              </Text>
-            ) : null}
           </View>
 
-          <Text style={[styles.section, { color: colors.mutedForeground }]}>
-            {t('openings.lineProgressResults')}
-          </Text>
           {progressMessage ? (
-            <Text style={{ color: colors.foreground }} testID="stats-line-progress-msg">
+            <Text
+              style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold', fontSize: 15 }}
+              testID="stats-line-progress-msg"
+            >
               {progressMessage}
             </Text>
           ) : null}
           <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
             {t('openings.lineProgressMasteryVsSession')}
           </Text>
+
+          {model.progressTone === 'none' ? (
+            <View style={{ gap: 6 }} testID="stats-line-never-trained">
+              <Text style={{ color: colors.foreground }}>{t('openings.lineProgressNoneCta')}</Text>
+            </View>
+          ) : null}
+
           <View style={styles.grid}>
             {(
               [
-                [t('openings.statsMetricMasteryScore'), model.mastery?.scorePercent != null ? `${model.mastery.scorePercent} %` : '—'],
                 [t('openings.statsMetricSessions'), String(model.completedSessions)],
                 [t('openings.statsMetricFirstTry'), formatRate(model.firstTryRate)],
-                [t('openings.lineProgressLastFirstTry'), model.lastFirstTryRate != null ? `${model.lastFirstTryRate} %` : '—'],
-                [t('openings.lineProgressBestFirstTry'), model.bestFirstTryRate != null ? `${model.bestFirstTryRate} %` : '—'],
-                [t('openings.statsMetricAutonomous'), formatRate(model.autonomousRate)],
                 [
-                  t('openings.statsSortErrors'),
-                  String(model.statsByMode.reduce((n, s) => n + s.wrongLegal, 0)),
+                  t('openings.lineProgressLastFirstTry'),
+                  model.lastFirstTryRate != null ? `${model.lastFirstTryRate} %` : '—',
                 ],
+                [
+                  t('openings.lineProgressBestFirstTry'),
+                  model.bestFirstTryRate != null ? `${model.bestFirstTryRate} %` : '—',
+                ],
+                [t('openings.statsMetricAutonomous'), formatRate(model.autonomousRate)],
+                [t('openings.lineProgressErrorsTotal'), String(model.totalErrors)],
+                [t('openings.lineProgressErrorsAvg'), formatAvgErrors(model.avgErrorsPerSession)],
               ] as const
             ).map(([label, value]) => (
               <View
@@ -338,12 +394,6 @@ export default function OpeningsStatsLineScreen() {
               </View>
             ))}
           </View>
-
-          {model.progressTone === 'none' ? (
-            <View style={{ gap: 8 }} testID="stats-line-never-trained">
-              <Text style={{ color: colors.foreground }}>{t('openings.lineProgressNoneCta')}</Text>
-            </View>
-          ) : null}
 
           {model.progressTone === 'trend' ? (
             <View testID="stats-line-progress-chart">
@@ -479,10 +529,10 @@ export default function OpeningsStatsLineScreen() {
             </Pressable>
             <Pressable
               onPress={resetLine}
-              style={[styles.action, { borderColor: colors.destructive, borderWidth: 1 }]}
+              style={[styles.action, { borderColor: colors.border, borderWidth: 1 }]}
               testID="stats-line-reset"
             >
-              <Text style={{ color: colors.destructive, fontFamily: 'Inter_600SemiBold' }}>
+              <Text style={{ color: colors.mutedForeground, fontFamily: 'Inter_600SemiBold' }}>
                 {t('openings.statsResetLine')}
               </Text>
             </Pressable>
@@ -496,15 +546,15 @@ export default function OpeningsStatsLineScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1, paddingHorizontal: 14, gap: 8 },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  body: { gap: 10, paddingBottom: 24 },
+  body: { gap: 8, paddingBottom: 24 },
   section: {
     fontSize: 11,
     fontFamily: 'Inter_600SemiBold',
     letterSpacing: 0.6,
     textTransform: 'uppercase',
-    marginTop: 8,
+    marginTop: 6,
   },
-  card: { borderWidth: 1, borderRadius: 10, padding: 12, gap: 4 },
+  card: { borderWidth: 1, borderRadius: 10, padding: 10, gap: 3 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   metric: {
     width: '47%',

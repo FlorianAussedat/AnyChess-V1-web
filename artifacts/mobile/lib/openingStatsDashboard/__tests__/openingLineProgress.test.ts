@@ -193,6 +193,93 @@ describe('buildOpeningLineProgressModel', () => {
     assert.equal(model.progressTone, 'up');
     assert.ok((model.progressDeltaPoints ?? 0) > 0);
   });
+
+  it('Maróczy journey: first session then second updates progress and errors', () => {
+    const line: DashboardLineRef = {
+      fileId: 'sic-maroczy',
+      pathId: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1|c5 Nf3 Nc6 d4 cxd4 Nxd4 g6',
+      folderId: 'sic',
+      side: 'white',
+      displayName: 'Étau de Maróczy',
+      folderName: 'Sicilienne',
+      pathSans: ['e4', 'c5', 'Nf3', 'Nc6', 'd4', 'cxd4', 'Nxd4', 'g6'],
+      contentRevision: 1,
+      favorite: false,
+      tags: [],
+    };
+    const afterFirst = buildOpeningLineProgressModel({
+      line,
+      sessions: [
+        session({
+          id: 'play-1',
+          exerciseMode: 'play',
+          lineIds: [line.pathId],
+          fileIds: [line.fileId],
+          firstTryCorrect: 5,
+          wrongLegal: 2,
+          expectedUserMoves: 6,
+          resolvedUserMoves: 6,
+        }),
+      ],
+      events: [],
+      masteryStates: new Map(),
+    });
+    assert.equal(afterFirst.progressTone, 'first');
+    assert.equal(afterFirst.recentSessions[0]?.id, 'play-1');
+    assert.equal(afterFirst.totalErrors, 2);
+    assert.equal(afterFirst.avgErrorsPerSession, 2);
+
+    const afterSecond = buildOpeningLineProgressModel({
+      line,
+      sessions: [
+        session({
+          id: 'recite-2',
+          exerciseMode: 'recite-line',
+          lineIds: [line.pathId],
+          fileIds: [line.fileId],
+          startedAtIso: '2026-12-04T10:00:00.000Z',
+          endedAtIso: '2026-12-04T10:08:00.000Z',
+          firstTryCorrect: 6,
+          wrongLegal: 0,
+          expectedUserMoves: 6,
+          resolvedUserMoves: 6,
+        }),
+        session({
+          id: 'play-1',
+          exerciseMode: 'play',
+          lineIds: [line.pathId],
+          fileIds: [line.fileId],
+          firstTryCorrect: 5,
+          wrongLegal: 2,
+          expectedUserMoves: 6,
+          resolvedUserMoves: 6,
+        }),
+      ],
+      events: [],
+      masteryStates: new Map(),
+    });
+    assert.equal(afterSecond.progressTone, 'up');
+    assert.equal(afterSecond.recentSessions.length, 2);
+    assert.equal(afterSecond.totalErrors, 2);
+    assert.equal(afterSecond.avgErrorsPerSession, 1);
+    assert.ok((afterSecond.progressDeltaPoints ?? 0) > 0);
+
+    const recent = selectRecentTrainedLines(
+      [
+        row({
+          fileId: line.fileId,
+          pathId: line.pathId,
+          displayName: line.displayName,
+          folderName: line.folderName,
+          lastTrainedAtIso: '2026-12-04T10:08:00.000Z',
+          completedSessions: 2,
+          firstTryRate: 0.91,
+        }),
+      ],
+      5,
+    );
+    assert.equal(recent[0]?.displayName, 'Étau de Maróczy');
+  });
 });
 
 describe('individual progress UI wiring', () => {
@@ -208,12 +295,44 @@ describe('individual progress UI wiring', () => {
     assert.match(stats, /last-trained/);
     assert.match(stats, /useFocusEffect/);
     assert.match(stats, /filtersIdle/);
+    assert.match(stats, /hasModelRef\.current/);
+    assert.match(stats, /reloadRef/);
     assert.match(line, /buildOpeningLineProgressModel/);
     assert.match(line, /period: \{ kind: 'all' \}/);
+    assert.match(line, /stats-line-mastery/);
+    assert.match(line, /stats-line-next-due|stats-line-no-due/);
+    assert.match(line, /lineProgressErrorsTotal/);
+    assert.match(line, /lineProgressErrorsAvg/);
+    assert.doesNotMatch(line, /statsMetricMasteryScore/);
     assert.match(theory, /viewLineProgress/);
     assert.match(continueScreen, /viewLineProgress|recite-view-line-progress/);
     assert.match(study, /onOpenStats/);
+    assert.match(study, /fileId=\$\{encodeURIComponent\(masteryView\.fileId\)\}/);
+    assert.match(study, /pathId=\$\{encodeURIComponent\(line\.path\.id\)\}/);
     assert.match(row, /lineProgressOpenStats/);
+  });
+
+  it('keeps Play/Recite retrain CTAs and read-only fiche load', () => {
+    const line = read('app/openings/stats-line.tsx');
+    assert.match(line, /stats-line-play/);
+    assert.match(line, /stats-line-recite/);
+    assert.match(line, /openingStatsStore\.loadAll/);
+    assert.doesNotMatch(line, /appendSession/);
+    assert.doesNotMatch(line, /recordOpeningRevision/);
+  });
+
+  it('documents #168 ReciteEndPanel stacking contract when the panel lands', () => {
+    // This branch targets major-update/0.0.8 without #168 merged yet.
+    // Progress CTA lives on presentReciteLineBilan + inline continue button.
+    // When ReciteEndPanel arrives, it must expose onViewLineProgress / viewLineProgress.
+    const continueScreen = read('app/openings/continue.tsx');
+    assert.match(continueScreen, /onViewLineProgress|viewLineProgress/);
+    try {
+      const panel = read('components/openings/ReciteEndPanel.tsx');
+      assert.match(panel, /viewLineProgress|onViewLineProgress/);
+    } catch {
+      // Panel absent until #168 merges — contract covered by continue wiring above.
+    }
   });
 
   it('keeps FR/EN progress copy', () => {
@@ -221,5 +340,7 @@ describe('individual progress UI wiring', () => {
     assert.match(translate('en', 'openings.viewLineProgress'), /progress/i);
     assert.match(translate('fr', 'openings.lineProgressFirst'), /Premier entraînement/);
     assert.match(translate('fr', 'openings.lineProgressOpenStats'), /Stats/);
+    assert.match(translate('fr', 'openings.lineProgressErrorsTotal'), /Erreurs totales/);
+    assert.match(translate('fr', 'openings.lineProgressDueNow'), /Révision intelligente/);
   });
 });

@@ -328,6 +328,10 @@ export type MessageKey =
   | 'openings.lineProgressStatus.interrupted'
   | 'openings.lineProgressOpenStats'
   | 'openings.lineProgressSessionsHint'
+  | 'openings.lineProgressErrorsTotal'
+  | 'openings.lineProgressErrorsAvg'
+  | 'openings.lineProgressDueNow'
+  | 'openings.lineProgressNoDue'
   | 'openings.hubStatsHint'
   | 'openings.treeTitle'
   | 'openings.treeSubtitle'
@@ -2162,6 +2166,10 @@ const fr: Dict = {
   'openings.lineProgressStatus.interrupted': 'Interrompue',
   'openings.lineProgressOpenStats': 'Stats',
   'openings.lineProgressSessionsHint': '{{count}} récentes',
+  'openings.lineProgressErrorsTotal': 'Erreurs totales',
+  'openings.lineProgressErrorsAvg': 'Moyenne / session',
+  'openings.lineProgressDueNow': 'Révision intelligente due maintenant',
+  'openings.lineProgressNoDue': 'Pas encore d’échéance de révision intelligente',
   'openings.hubStatsHint': 'Consulte ta maîtrise, ta progression et tes points faibles.',
   'openings.treeTitle': 'Arbre des ouvertures',
   'openings.treeSubtitle': 'Explorer, entraîner et prolonger le répertoire',
@@ -4163,6 +4171,10 @@ const en: Dict = {
   'openings.lineProgressStatus.interrupted': 'Interrupted',
   'openings.lineProgressOpenStats': 'Stats',
   'openings.lineProgressSessionsHint': '{{count}} recent',
+  'openings.lineProgressErrorsTotal': 'Total errors',
+  'openings.lineProgressErrorsAvg': 'Average / session',
+  'openings.lineProgressDueNow': 'Smart review due now',
+  'openings.lineProgressNoDue': 'No smart review due date yet',
   'openings.hubStatsHint': 'Review mastery, progress and weak spots.',
   'openings.treeTitle': 'Openings tree',
   'openings.treeSubtitle': 'Explore, train and extend your repertoire',

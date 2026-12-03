@@ -93,6 +93,7 @@ export default function OpeningsStatsScreen() {
   const [section, setSection] = useState<StatsSectionId>('overview');
   const requestSeq = useRef(0);
   const hasModelRef = useRef(false);
+  const reloadRef = useRef<() => Promise<void>>(async () => {});
 
   const files = useMemo(() => getAllFiles(), [getAllFiles, ready]);
   const [tagNames, setTagNames] = useState<{ id: string; name: string }[]>([]);
@@ -131,17 +132,21 @@ export default function OpeningsStatsScreen() {
     }
   }, [files, filters, folders, historyLimit, search, sort]);
 
+  reloadRef.current = reload;
+
   useEffect(() => {
     if (!ready || access.locked) return;
     void reload();
   }, [access.locked, ready, reload]);
 
-  // Local ledger can update while this screen stays mounted — refresh on focus.
+  // Soft refresh when returning from a fiche / exercise — skip the first mount
+  // (already covered by useEffect) to avoid a double dashboard build.
+  // Depend only on ready/lock so filter changes do not fire a second focus reload.
   useFocusEffect(
     useCallback(() => {
-      if (!ready || access.locked) return;
-      void reload();
-    }, [access.locked, ready, reload]),
+      if (!ready || access.locked || !hasModelRef.current) return;
+      void reloadRef.current();
+    }, [access.locked, ready]),
   );
 
   const recentRows = useMemo(
