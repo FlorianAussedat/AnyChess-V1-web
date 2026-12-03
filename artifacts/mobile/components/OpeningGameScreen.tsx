@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Image,
+  Pressable,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -111,6 +112,8 @@ export function OpeningGameScreen() {
     retryOpponentMove,
     continueVsEngine,
     undoAndThinkAgain,
+    resumeExercise,
+    canResumeExercise,
     showExpectedMove,
     markContinuationRevealed,
     getFinalLineComment,
@@ -254,11 +257,17 @@ export function OpeningGameScreen() {
     goBack();
   }, [goBack]);
   const onBack = useActiveSessionBack({
-    sessionActive: ready && history.length > 0 && !isGameOver,
+    sessionActive:
+      ready &&
+      history.length > 0 &&
+      !isGameOver &&
+      !canResumeExercise,
     kind: 'exercice',
     activityId: sessionId,
     onLeave: leaveOpeningSession,
     onNavigateBack: () => {
+      // Stockfish exploration is temporary: back resumes the opening exercise.
+      if (canResumeExercise && resumeExercise()) return;
       if (history.length > 0) {
         void endActivity(sessionId).then(leaveOpeningSession);
         return;
@@ -412,6 +421,33 @@ export function OpeningGameScreen() {
             />
           )}
         </ChessBoardSection>
+
+        {canResumeExercise ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              resumeExercise();
+            }}
+            style={[
+              styles.resumeExerciseBtn,
+              {
+                backgroundColor: colors.primary,
+                borderColor: colors.primary,
+              },
+            ]}
+            testID="opening-resume-exercise"
+          >
+            <Text
+              style={{
+                color: colors.primaryForeground,
+                fontFamily: DesignTokens.typography.weightSemiBold,
+                textAlign: 'center',
+              }}
+            >
+              {t('openings.resumeExercise')}
+            </Text>
+          </Pressable>
+        ) : null}
 
         {trainingState === 'lineComplete' || trainingState === 'outOfTheory' ? (
           <StrengthBandSlider
@@ -634,6 +670,13 @@ const styles = StyleSheet.create({
     textShadowRadius: 2,
   },
   errorText: { marginTop: 24, fontFamily: 'Inter_500Medium', fontSize: 14, paddingHorizontal: 8 },
+  resumeExerciseBtn: {
+    borderWidth: 1,
+    borderRadius: DesignTokens.radius.md,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+  },
   expectedHint: { gap: 8 },
   pgnCommentBox: { gap: 4 },
   pgnCommentHeading: {

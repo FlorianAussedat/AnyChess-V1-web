@@ -48,6 +48,8 @@ import { useSpeechInput } from '@/services/SpeechRecognitionService';
 import { speechService } from '@/services/SpeechService';
 import { useAudioSettings } from '@/hooks/useAudioSettings';
 import { ReciteEndPanel } from '@/components/openings/ReciteEndPanel';
+import { ExerciseStockfishExploration } from '@/components/openings/ExerciseStockfishExploration';
+import { fenAfterPlayedSan } from '@/lib/continueLine/explorationFen';
 
 function openingLabelFromRepertoire(rep: {
   headers: Array<Record<string, string>>;
@@ -101,6 +103,8 @@ export default function ContinueLineScreen() {
   const [bilanShown, setBilanShown] = useState(false);
   /** Post-end board reveal only — never feeds stats / mastery. */
   const [boardRevealed, setBoardRevealed] = useState(false);
+  /** Temporary Stockfish exploration after a wrong move — does not touch stats. */
+  const [explorationFen, setExplorationFen] = useState<string | null>(null);
   const [endEvents, setEndEvents] = useState<
     ReturnType<ContinueLineSession['getSummary']>['events']
   >([]);
@@ -231,6 +235,7 @@ export default function ContinueLineScreen() {
     setFeedback(null);
     setBilanShown(false);
     setBoardRevealed(false);
+    setExplorationFen(null);
     setEndEvents([]);
     setTheorySans([]);
     try {
@@ -449,6 +454,7 @@ export default function ContinueLineScreen() {
     setFeedback(null);
     setBilanShown(false);
     setBoardRevealed(false);
+    setExplorationFen(null);
     setEndEvents([]);
     setTheorySans([]);
     // Fresh stats session — do not reopen the previous completed attempt.
@@ -575,6 +581,7 @@ export default function ContinueLineScreen() {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
       const played = formatSanForDisplay(result.snapshot.incorrectSan ?? '?', chessNotation);
       setFeedback(t('openings.reciteWrongRetry', { move: played }));
+      setExplorationFen(null);
       if (soundEnabled) {
         speak(
           t('openings.incorrectSpeak', {
@@ -586,6 +593,36 @@ export default function ContinueLineScreen() {
     },
     [chessNotation, maybeRecordReview, showBilanIfNeeded, soundEnabled, speak, t],
   );
+
+  const startStockfishExploration = useCallback(() => {
+    const session = sessionRef.current;
+    const current = session.snapshot();
+    if (current.phase !== 'reciting' || !current.awaitingRetry || !current.incorrectSan) {
+      return;
+    }
+    const nextFen = fenAfterPlayedSan(current.currentFen, current.incorrectSan);
+    if (!nextFen) {
+      setFeedback(t('openings.notPlayable'));
+      return;
+    }
+    setExplorationFen(nextFen);
+    setFeedback(t('openings.theoryCompleteContinuing'));
+  }, [t]);
+
+  const resumeFromExploration = useCallback(() => {
+    setExplorationFen(null);
+    const incorrect = sessionRef.current.snapshot().incorrectSan;
+    if (incorrect) {
+      setFeedback(
+        `${t('openings.resumeExerciseStatus')} · ${t('openings.reciteWrongRetry', {
+          move: formatSanForDisplay(incorrect, chessNotation),
+        })}`,
+      );
+    } else {
+      setFeedback(t('openings.resumeExerciseStatus'));
+    }
+    speak(t('openings.resumeExerciseStatus'));
+  }, [chessNotation, speak, t]);
 
   const onReveal = useCallback(() => {
     const session = sessionRef.current;
@@ -643,10 +680,16 @@ export default function ContinueLineScreen() {
     };
   }, [persistCurrentStats]);
   const onBack = useActiveSessionBack({
-    sessionActive: !loading && snap.phase === 'reciting',
+    sessionActive: !loading && snap.phase === 'reciting' && !explorationFen,
     kind: 'exercice',
     onLeave: leaveContinue,
-    onNavigateBack: leaveContinue,
+    onNavigateBack: () => {
+      if (explorationFen) {
+        resumeFromExploration();
+        return;
+      }
+      leaveContinue();
+    },
     captureHardwareBack: true,
   });
 
@@ -659,7 +702,7 @@ export default function ContinueLineScreen() {
   );
   const { micActive, isListening, status: micStatus, toggleMic } = useSpeechInput({
     isSpeaking,
-    forceOff: finished || loading,
+    forceOff: finished || loading || Boolean(explorationFen),
     positionFen: snap.currentFen,
     onTranscript: (text) => applyRef.current(text),
   });
@@ -813,26 +856,51 @@ export default function ContinueLineScreen() {
         </View>
       ) : null}
 
-      {!finished && (
+      {!finished && explorationFen ? (
+        <ExerciseStockfishExploration
+          startFen={explorationFen}
+          playerColor={snap.trainingSide === 'black' ? 'b' : 'w'}
+          onResume={resumeFromExploration}
+        />
+      ) : null}
+
+      {!finished && !explorationFen && (
         <>
           {snap.awaitingRetry ? (
-            <Pressable
-              onPress={onReveal}
-              testID="recite-reveal"
-              style={({ pressed }) => [
-                styles.btn,
-                {
-                  backgroundColor: colors.card,
-                  borderColor: colors.border,
-                  borderWidth: 1,
-                  opacity: pressed ? 0.85 : 1,
-                },
-              ]}
-            >
-              <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}>
-                {t('openings.reciteRevealAnswer')}
-              </Text>
-            </Pressable>
+            <>
+              <Pressable
+                onPress={startStockfishExploration}
+                testID="recite-continue-engine"
+                style={({ pressed }) => [
+                  styles.btn,
+                  {
+                    backgroundColor: colors.primary,
+                    opacity: pressed ? 0.85 : 1,
+                  },
+                ]}
+              >
+                <Text style={{ color: colors.primaryForeground, fontFamily: 'Inter_600SemiBold' }}>
+                  {t('openings.continueVsEngineShort')}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={onReveal}
+                testID="recite-reveal"
+                style={({ pressed }) => [
+                  styles.btn,
+                  {
+                    backgroundColor: colors.card,
+                    borderColor: colors.border,
+                    borderWidth: 1,
+                    opacity: pressed ? 0.85 : 1,
+                  },
+                ]}
+              >
+                <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}>
+                  {t('openings.reciteRevealAnswer')}
+                </Text>
+              </Pressable>
+            </>
           ) : null}
 
           <Text

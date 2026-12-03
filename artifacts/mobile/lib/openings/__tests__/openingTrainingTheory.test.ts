@@ -126,6 +126,13 @@ describe('opening training states', () => {
     assert.match(ctx, /nextLine/);
     assert.match(ctx, /openingLabel/);
   });
+
+  it('context can resume an exercise after Stockfish exploration', () => {
+    const ctx = read('contexts/OpeningGameContext.tsx');
+    assert.match(ctx, /resumeExercise/);
+    assert.match(ctx, /canResumeExercise/);
+    assert.match(ctx, /restoreGameToPly/);
+  });
 });
 
 describe('openings review hub', () => {
