@@ -264,6 +264,11 @@ export type MessageKey =
   | 'openings.statsBoardBlindWithoutBoard'
   | 'openings.statsBoardBlindVolume'
   | 'openings.statsBoardBlindInsufficient'
+  | 'openings.statsBoardBlindEmpty'
+  | 'openings.statsBoardBlindReviewUnclassified'
+  | 'openings.statsBoardBlindOneSided'
+  | 'openings.statsBoardBlindUnclassifiedVolume'
+  | 'openings.statsMetricPeriodEvolutionHint'
   | 'openings.statsBoardBlindEqual'
   | 'openings.statsBoardBlindBoardHigher'
   | 'openings.statsBoardBlindBlindHigher'
@@ -2114,6 +2119,14 @@ const fr: Dict = {
   'openings.statsBoardBlindWithoutBoard': 'Sans échiquier',
   'openings.statsBoardBlindVolume': '{{count}} coups',
   'openings.statsBoardBlindInsufficient': 'Pas assez de données pour comparer (minimum {{min}} coups évalués de chaque côté).',
+  'openings.statsBoardBlindEmpty': 'Aucun coup classé avec ou sans échiquier pour cette période.',
+  'openings.statsBoardBlindReviewUnclassified':
+    '{{count}} coup(s) issus d’anciennes sessions « Réviser » ne peuvent pas être classés avec/sans échiquier. Les nouvelles sessions Jouer/Récite depuis Réviser sont correctement ventilées.',
+  'openings.statsBoardBlindOneSided':
+    'Données présentes d’un seul côté — la comparaison reste indisponible (minimum {{min}} coups de chaque côté).',
+  'openings.statsBoardBlindUnclassifiedVolume': '{{count}} coup(s) historiques non classés',
+  'openings.statsMetricPeriodEvolutionHint':
+    'Écart en points de pourcentage du 1er essai entre le premier et le dernier intervalle non vide de la période.',
   'openings.statsBoardBlindEqual': 'Ton taux de réussite est équivalent avec ou sans échiquier.',
   'openings.statsBoardBlindBoardHigher': 'Ton taux de réussite est supérieur de {{points}} points avec échiquier.',
   'openings.statsBoardBlindBlindHigher': 'Ton taux de réussite est supérieur de {{points}} points sans échiquier.',
@@ -4142,6 +4155,14 @@ const en: Dict = {
   'openings.statsBoardBlindWithoutBoard': 'Without board',
   'openings.statsBoardBlindVolume': '{{count}} moves',
   'openings.statsBoardBlindInsufficient': 'Not enough data to compare (minimum {{min}} evaluated moves on each side).',
+  'openings.statsBoardBlindEmpty': 'No moves classified with or without a board for this period.',
+  'openings.statsBoardBlindReviewUnclassified':
+    '{{count}} move(s) from legacy “Review” sessions cannot be classified with/without a board. New Play/Recite sessions launched from Review are split correctly.',
+  'openings.statsBoardBlindOneSided':
+    'Data exists on only one side — comparison stays unavailable (minimum {{min}} moves on each side).',
+  'openings.statsBoardBlindUnclassifiedVolume': '{{count}} historical unclassified move(s)',
+  'openings.statsMetricPeriodEvolutionHint':
+    'Percentage-point gap in first-try rate between the first and last non-empty bucket of the period.',
   'openings.statsBoardBlindEqual': 'Your success rate is equivalent with or without a board.',
   'openings.statsBoardBlindBoardHigher': 'Your success rate is {{points}} points higher with a board.',
   'openings.statsBoardBlindBlindHigher': 'Your success rate is {{points}} points higher without a board.',

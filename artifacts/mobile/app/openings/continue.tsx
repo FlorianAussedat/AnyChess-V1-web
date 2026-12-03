@@ -189,13 +189,14 @@ export default function ContinueLineScreen() {
         contentRevision,
         sessionId,
         status,
-        exerciseMode: fromOrigin === 'review' ? 'review' : 'recite-line',
+        // Board presence follows modality (Recite), not the Review selection strategy.
+        exerciseMode: 'recite-line',
       }).catch(() => {
         statsPersistedRef.current = false;
         statsStatusRef.current = null;
       });
     },
-    [fromOrigin],
+    [],
   );
 
   const showBilanIfNeeded = useCallback(

@@ -413,7 +413,8 @@ export function OpeningGameProvider({
       const theoryMsg = opponentRef.current?.onPlayerMove(beforeFen, played, plyAfter) ?? null;
       syncTheoryUi();
       const exit = opponentRef.current?.getTheoryExit();
-      if (exit?.kind === 'player-deviation') {
+      // Count the deviation once when leaving theory — never during Stockfish exploration.
+      if (theoryMsg && exit?.kind === 'player-deviation') {
         if (!reviewAttemptRef.current) resetReviewAttempt();
         reviewAttemptRef.current?.markError(exit.ply, played.san);
         bumpReviewStats();

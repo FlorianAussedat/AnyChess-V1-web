@@ -123,7 +123,9 @@ describe('known corpus accuracy', () => {
     assert.equal(overview.firstTryRate, 0.5);
     assert.equal(overview.linesRegistered, 2);
     assert.equal(overview.linesWorked, 1);
-    assert.equal(overview.linesNeverEvaluated, 1);
+    // Never-evaluated follows mastery scores (none here), not period-worked lines.
+    assert.equal(overview.linesEvaluated, 0);
+    assert.equal(overview.linesNeverEvaluated, 2);
     // empty period → null rates
     const empty = buildOpeningStatsOverview({
       lines: [lineRef],

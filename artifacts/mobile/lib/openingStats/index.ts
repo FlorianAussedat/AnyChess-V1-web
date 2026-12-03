@@ -16,15 +16,17 @@
  *
  * Mode instrumentation (what is actually recorded):
  * | Mode | Per-ply events | Session | Missing today |
- * | Récite / Review-via-Récite | yes (expected SAN, attempts, reveal, first-try, responseTime, invalid-input) | yes | fenBefore often null |
- * | Jouer / Review-via-Jouer (fixed path) | yes when pathSans + error/reveal plies known (expected SAN, proposed SAN on first error, reveal) | yes | responseTime, attemptsOnPly>1, correct-after-error, technical voice errors |
+ * | Récite (incl. launched from Review) | yes (expected SAN, attempts, reveal, first-try, responseTime, invalid-input) | yes | fenBefore often null |
+ * | Jouer (incl. launched from Review, fixed path) | yes when pathSans + error/reveal plies known | yes | responseTime, attemptsOnPly>1, correct-after-error, technical voice errors |
  * | Folder free play (no path) | session aggregates only | yes if ids known | per-ply stream |
  * | Étudier browse | none (not graded) | none | optional study-time later |
- * Mastery remains mode-distinct: Review mastery sidecar vs stats exerciseMode field.
+ * Board presence follows modality (`play` / `recite-line`), not selection strategy.
+ * Legacy `review`-tagged ledger rows remain readable but are unclassified for board/blind.
  */
 export * from './types.ts';
 export * from './rates.ts';
 export * from './identity.ts';
+export * from './boardPresence.ts';
 export * from './aggregate.ts';
 export * from './queries.ts';
 export * from './fromRecite.ts';

@@ -383,12 +383,13 @@ function ReviewAttemptRecorder({
           0,
           Date.parse(endedAtIso) - Date.parse(startedAtIsoRef.current),
         ),
-        exerciseMode: origin === 'review' ? 'review' : 'play',
+        // Board presence follows modality (Play), not the Review selection strategy.
+        exerciseMode: 'play',
       }).catch(() => {
         statsPersistedRef.current = false;
       });
     },
-    [fileId, origin, pathId, pathSans, reviewStats, trainingSide],
+    [fileId, pathId, pathSans, reviewStats, trainingSide],
   );
 
   useEffect(() => {
