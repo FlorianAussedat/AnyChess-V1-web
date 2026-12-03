@@ -272,6 +272,42 @@ export type MessageKey =
   | 'openings.statsBoardBlindEqual'
   | 'openings.statsBoardBlindBoardHigher'
   | 'openings.statsBoardBlindBlindHigher'
+  | 'openings.statsMyRepertoire'
+  | 'openings.statsAcquiredHero'
+  | 'openings.statsMetricAcquired'
+  | 'openings.statsMetricConsolidate'
+  | 'openings.statsMetricUnworked'
+  | 'openings.statsMetricPerfectAttempts'
+  | 'openings.statsNoDataYet'
+  | 'openings.statsTodayWork'
+  | 'openings.statsTodayWorkHint'
+  | 'openings.statsFrequentErrorsCurrent'
+  | 'openings.statsFrequentErrorsHint'
+  | 'openings.statsFrequentErrorMeta'
+  | 'openings.statsFrequentErrorCurrent'
+  | 'openings.statsFrequentErrorCorrected'
+  | 'openings.statsFrequentErrorStale'
+  | 'openings.statsChartAcquisitions'
+  | 'openings.statsChartPerfectAttempts'
+  | 'openings.statsAcquisitionProgressHint'
+  | 'openings.statsActivityUnitHint'
+  | 'openings.statsHelpTitle'
+  | 'openings.statsHelpStates'
+  | 'openings.statsHelpAcquire'
+  | 'openings.statsHelpLose'
+  | 'openings.statsHelpReconsolidate'
+  | 'openings.statsHelpDueVsAcquired'
+  | 'openings.statsHelpPerfectRate'
+  | 'openings.statsHelpFirstTry'
+  | 'openings.statsHelpFrequentErrors'
+  | 'openings.statsFolderPedagogyTitle'
+  | 'openings.statsFolderPedagogyMeta'
+  | 'openings.statsLimitedHistoricalData'
+  | 'openings.statsModalityTitle'
+  | 'openings.linePedagogyLearning'
+  | 'openings.linePedagogyAcquired'
+  | 'openings.linePedagogyConsolidate'
+  | 'openings.linePedagogyUnworked'
   | 'openings.statsBoardBlindCommonLines'
   | 'openings.statsProgressNotEnoughData'
   | 'openings.statsProgressAxisHint'
@@ -2131,6 +2167,42 @@ const fr: Dict = {
   'openings.statsBoardBlindEqual': 'Ton taux de réussite est équivalent avec ou sans échiquier.',
   'openings.statsBoardBlindBoardHigher': 'Ton taux de réussite est supérieur de {{points}} points avec échiquier.',
   'openings.statsBoardBlindBlindHigher': 'Ton taux de réussite est supérieur de {{points}} points sans échiquier.',
+  'openings.statsMyRepertoire': 'Mon répertoire',
+  'openings.statsAcquiredHero': '{percent} % de lignes acquises — {acquired}/{total}',
+  'openings.statsMetricAcquired': 'Acquises',
+  'openings.statsMetricConsolidate': 'À consolider',
+  'openings.statsMetricUnworked': 'Non travaillées',
+  'openings.statsMetricPerfectAttempts': 'Exercices réussis sans erreur',
+  'openings.statsNoDataYet': 'Pas encore de données',
+  'openings.statsTodayWork': 'À travailler aujourd’hui',
+  'openings.statsTodayWorkHint': 'Catégories indépendantes — ne les additionnez pas.',
+  'openings.statsFrequentErrorsCurrent': 'Erreurs fréquentes',
+  'openings.statsFrequentErrorsHint': 'Positions manquées sur au moins 3 présentations distinctes.',
+  'openings.statsFrequentErrorMeta': '{errors} erreurs sur {presentations} présentations',
+  'openings.statsFrequentErrorCurrent': 'Difficulté actuelle',
+  'openings.statsFrequentErrorCorrected': 'Corrigée',
+  'openings.statsFrequentErrorStale': 'Sans présentation récente',
+  'openings.statsChartAcquisitions': 'Progression des acquisitions',
+  'openings.statsChartPerfectAttempts': 'Exercices réussis sans erreur',
+  'openings.statsAcquisitionProgressHint': 'Rejeu chronologique du ledger — sans extrapolation.',
+  'openings.statsActivityUnitHint': 'Unité : sessions terminées par période.',
+  'openings.statsHelpTitle': 'Comment sont calculées mes statistiques ?',
+  'openings.statsHelpStates': 'Quatre états exclusifs : Non travaillée, En apprentissage, Acquise, À consolider.',
+  'openings.statsHelpAcquire': 'Une ligne devient acquise après 3 réussites complètes autonomes espacées d’au moins 18 h, sans révélation ni assistance.',
+  'openings.statsHelpLose': 'Une ligne acquise passe à consolider après au moins 2 présentations difficiles parmi ses 5 dernières. Une erreur isolée ne suffit pas. Un retard SRS ne fait pas perdre l’acquisition.',
+  'openings.statsHelpReconsolidate': 'Après consolidation, une seule réussite complète autonome indépendante restaure Acquise et ouvre un nouveau cycle (sans oscillation sur les anciennes erreurs).',
+  'openings.statsHelpDueVsAcquired': 'Acquise décrit la maîtrise pédagogique. À réviser (SRS) est orthogonal : une ligne acquise peut aussi être due.',
+  'openings.statsHelpPerfectRate': 'Exercices réussis sans erreur = tentatives parfaites ÷ tentatives terminées évaluables (ex. 1/10 = 10 %).',
+  'openings.statsHelpFirstTry': 'Coups corrects au premier essai : chaque position présentée compte une seule fois par présentation.',
+  'openings.statsHelpFrequentErrors': 'Une difficulté fréquente exige ≥3 présentations avec erreur. Actuelle si une des deux dernières a échoué ; corrigée si les deux dernières sont propres.',
+  'openings.statsFolderPedagogyTitle': 'Par ouverture / dossier',
+  'openings.statsFolderPedagogyMeta': '{acquired}/{total} lignes acquises — {percent} %',
+  'openings.statsLimitedHistoricalData': 'Données historiques limitées',
+  'openings.statsModalityTitle': 'Avec et sans échiquier',
+  'openings.linePedagogyLearning': 'En apprentissage — {count} réussites indépendantes sur {needed}.',
+  'openings.linePedagogyAcquired': 'Acquise — prochaine révision {when}.',
+  'openings.linePedagogyConsolidate': 'À consolider — difficultés répétées lors des dernières révisions.',
+  'openings.linePedagogyUnworked': 'Non travaillée — aucune présentation pédagogique encore.',
   'openings.statsBoardBlindCommonLines': 'Comparaison limitée aux {{count}} lignes communes pour limiter les biais de difficulté.',
   'openings.statsProgressNotEnoughData': 'Pas encore assez de données',
   'openings.statsProgressAxisHint': 'Échelle 0–100 % · dates UTC · valeurs absentes = aucune activité',
@@ -4166,6 +4238,42 @@ const en: Dict = {
   'openings.statsBoardBlindEqual': 'Your success rate is equivalent with or without a board.',
   'openings.statsBoardBlindBoardHigher': 'Your success rate is {{points}} points higher with a board.',
   'openings.statsBoardBlindBlindHigher': 'Your success rate is {{points}} points higher without a board.',
+  'openings.statsMyRepertoire': 'My repertoire',
+  'openings.statsAcquiredHero': '{percent}% of lines acquired — {acquired}/{total}',
+  'openings.statsMetricAcquired': 'Acquired',
+  'openings.statsMetricConsolidate': 'Needs consolidation',
+  'openings.statsMetricUnworked': 'Unworked',
+  'openings.statsMetricPerfectAttempts': 'Error-free completed exercises',
+  'openings.statsNoDataYet': 'No data yet',
+  'openings.statsTodayWork': 'To work on today',
+  'openings.statsTodayWorkHint': 'Independent categories — do not add them up.',
+  'openings.statsFrequentErrorsCurrent': 'Frequent errors',
+  'openings.statsFrequentErrorsHint': 'Positions missed on at least 3 distinct presentations.',
+  'openings.statsFrequentErrorMeta': '{errors} errors on {presentations} presentations',
+  'openings.statsFrequentErrorCurrent': 'Current difficulty',
+  'openings.statsFrequentErrorCorrected': 'Corrected',
+  'openings.statsFrequentErrorStale': 'No recent presentation',
+  'openings.statsChartAcquisitions': 'Acquisition progress',
+  'openings.statsChartPerfectAttempts': 'Error-free completed exercises',
+  'openings.statsAcquisitionProgressHint': 'Chronological ledger replay — no extrapolation.',
+  'openings.statsActivityUnitHint': 'Unit: completed sessions per period.',
+  'openings.statsHelpTitle': 'How are my statistics calculated?',
+  'openings.statsHelpStates': 'Four exclusive states: Unworked, Learning, Acquired, Needs consolidation.',
+  'openings.statsHelpAcquire': 'A line becomes acquired after 3 full autonomous successes at least 18h apart, with no reveal or assistance.',
+  'openings.statsHelpLose': 'An acquired line needs consolidation after ≥2 hard presentations in its last 5. A single miss is not enough. An SRS delay does not drop acquisition.',
+  'openings.statsHelpReconsolidate': 'After consolidation, one independent full autonomous success restores Acquired and starts a new cycle (no oscillation on old errors).',
+  'openings.statsHelpDueVsAcquired': 'Acquired is pedagogical mastery. Due (SRS) is orthogonal: an acquired line can also be due.',
+  'openings.statsHelpPerfectRate': 'Error-free exercises = perfect attempts ÷ completed evaluable attempts (e.g. 1/10 = 10%).',
+  'openings.statsHelpFirstTry': 'First-try correct moves: each presented position counts once per presentation.',
+  'openings.statsHelpFrequentErrors': 'A frequent difficulty needs ≥3 presentations with an error. Current if one of the last two failed; corrected if both last two were clean.',
+  'openings.statsFolderPedagogyTitle': 'By opening / folder',
+  'openings.statsFolderPedagogyMeta': '{acquired}/{total} lines acquired — {percent}%',
+  'openings.statsLimitedHistoricalData': 'Limited historical data',
+  'openings.statsModalityTitle': 'With and without board',
+  'openings.linePedagogyLearning': 'Learning — {count} independent successes out of {needed}.',
+  'openings.linePedagogyAcquired': 'Acquired — next review {when}.',
+  'openings.linePedagogyConsolidate': 'Needs consolidation — repeated difficulties in recent reviews.',
+  'openings.linePedagogyUnworked': 'Unworked — no pedagogical presentation yet.',
   'openings.statsBoardBlindCommonLines': 'Comparison limited to {{count}} shared lines to reduce difficulty bias.',
   'openings.statsProgressNotEnoughData': 'Not enough data yet',
   'openings.statsProgressAxisHint': 'Scale 0–100% · UTC dates · missing values = no activity',
