@@ -156,18 +156,17 @@ it('loads statistics only on demand and reuses the displayed forest', async (t) 
     }),
   );
   const input = { folders: [], files: [], side: 'black' as const };
-  const hidden = await buildOpeningTreeModel({ ...input, showMastery: false });
-  assert.equal(load.mock.callCount(), 0);
-  assert.equal(hidden.timings.statsLoadMs, 0);
-  const visible = await buildOpeningTreeModel({
-    ...input,
-    showMastery: true,
-    reuseForest: hidden.forest,
-  });
+  const first = await buildOpeningTreeModel(input);
   assert.equal(load.mock.callCount(), 1);
-  assert.equal(visible.forest, hidden.forest);
-  assert.equal(visible.timings.forestMs, 0);
-  assert.equal(visible.timings.transposeMs, 0);
+  assert.ok(first.timings.statsLoadMs >= 0);
+  const reused = await buildOpeningTreeModel({
+    ...input,
+    reuseForest: first.forest,
+  });
+  assert.equal(load.mock.callCount(), 2);
+  assert.equal(reused.forest, first.forest);
+  assert.equal(reused.timings.forestMs, 0);
+  assert.equal(reused.timings.transposeMs, 0);
 });
 
 it('keeps list and graph in sync when switching variants in an 800-node repertoire', () => {

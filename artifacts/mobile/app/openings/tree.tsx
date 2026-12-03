@@ -91,11 +91,10 @@ export default function OpeningsTreeScreen() {
   const [scope, setScope] = useState<OpeningStatsScopeFilter>({ kind: 'all' });
   const [tagIds, setTagIds] = useState<string[]>([]);
   const [tagNames, setTagNames] = useState<{ id: string; name: string }[]>([]);
-  const [mode, setMode] = useState<OpeningExerciseModeId>('recite-line');
+  /** Fixed projection mode for always-on node mastery (no UI toggle). */
+  const mode: OpeningExerciseModeId = 'recite-line';
   const [view, setView] = useState<OpeningTreeViewMode>('graphic');
-  const [showMastery, setShowMastery] = useState(false);
   const [repertoireOpen, setRepertoireOpen] = useState(false);
-  const [masteryOpen, setMasteryOpen] = useState(false);
   const [prefsReady, setPrefsReady] = useState(false);
 
   const request = useMemo(
@@ -108,12 +107,7 @@ export default function OpeningsTreeScreen() {
     model?: OpeningTreeModel;
     error?: string;
   }>();
-  const [mastery, setMastery] = useState<OpeningTreeModel>();
   const model = result?.request === request ? result.model : undefined;
-  const stats =
-    showMastery && mastery?.forest === model?.forest && mastery?.mode === mode
-      ? mastery
-      : undefined;
   const [selectedId, setSelectedId] = useState<OpeningTreeNodeId | null>(null);
 
   const [strategyOpen, setStrategyOpen] = useState(false);
@@ -157,7 +151,7 @@ export default function OpeningsTreeScreen() {
   useEffect(() => {
     if (!ready || !access.ready || access.locked || !prefsReady) return;
     const id = requests.start();
-    void buildOpeningTreeModel({ ...request, showMastery: false })
+    void buildOpeningTreeModel({ ...request, mode })
       .then((next) => {
         if (!requests.isCurrent(id)) return;
         setTagNames(
@@ -181,20 +175,7 @@ export default function OpeningsTreeScreen() {
         }
       });
     return requests.invalidate;
-  }, [access.locked, access.ready, prefsReady, ready, request, requests]);
-
-  useEffect(() => {
-    if (!showMastery || !model || stats) return;
-    let cancelled = false;
-    void buildOpeningTreeModel({ ...request, mode, reuseForest: model.forest })
-      .then((next) => {
-        if (!cancelled) setMastery(next);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [mode, model, request, showMastery, stats]);
+  }, [access.locked, access.ready, mode, prefsReady, ready, request, requests]);
 
   const selectedNode =
     model && selectedId ? model.forest.nodes.get(selectedId) : undefined;
@@ -313,21 +294,11 @@ export default function OpeningsTreeScreen() {
       setPendingTrain({ ...pendingTrain, strategy });
       return;
     }
-    const id = requests.current();
-    const trainingStats =
-      strategy === 'random' || stats
-        ? stats
-        : await buildOpeningTreeModel({
-            ...request,
-            mode,
-            reuseForest: model.forest,
-          }).catch(() => undefined);
-    if (!requests.isCurrent(id)) return;
     const pick = pickTrainingLineFromNode({
       forest: model.forest,
       node: selectedNode,
       strategy,
-      masteryStates: trainingStats?.masteryStates ?? model.masteryStates,
+      masteryStates: model.masteryStates,
       mode,
     });
     if (!pick) return;
@@ -434,20 +405,13 @@ export default function OpeningsTreeScreen() {
             tagNames={tagNames}
             onTagIdsChange={setTagIds}
             folders={folders}
-            mode={mode}
-            onModeChange={setMode}
-            showMastery={showMastery}
-            onShowMasteryChange={setShowMastery}
             repertoireOpen={repertoireOpen}
             onRepertoireOpenChange={setRepertoireOpen}
-            masteryOpen={masteryOpen}
-            onMasteryOpenChange={setMasteryOpen}
             labels={{
               displayType: t('openings.treeDisplayType'),
               graphic: t('openings.treeViewGraphic'),
               list: t('openings.treeViewVertical'),
               repertoire: t('openings.treeRepertoireSection'),
-              mastery: t('openings.treeMasterySection'),
               white: t('openings.statsSide.white'),
               black: t('openings.statsSide.black'),
               allFolders: t('openings.treeAllFoldersSide'),
@@ -455,11 +419,6 @@ export default function OpeningsTreeScreen() {
               tags: t('openings.treeTags'),
               tagSearch: t('openings.treeTagSearch'),
               reset: t('openings.statsFiltersReset'),
-              showMastery: t('openings.treeShowMastery'),
-              hideMastery: t('openings.treeHideMastery'),
-              play: t('openings.statsMode.play'),
-              recite: t('openings.statsMode.recite-line'),
-              review: t('openings.statsMode.review'),
             }}
           />
 
@@ -491,11 +450,10 @@ export default function OpeningsTreeScreen() {
                   <OpeningTreeVertical
                     forest={model.forest}
                     expanded={expanded}
-                    masteryStates={stats?.masteryStates ?? model.masteryStates}
+                    masteryStates={model.masteryStates}
                     mode={mode}
                     selectedId={selectedId}
                     onSelect={selectNode}
-                    showStats={Boolean(stats)}
                     labels={{
                       root: t('openings.treeRoot'),
                       lines: t('openings.treeLines'),
@@ -511,6 +469,9 @@ export default function OpeningsTreeScreen() {
                     expanded={expanded}
                     selectedId={selectedId}
                     onSelect={selectNode}
+                    masteryStates={model.masteryStates}
+                    mode={mode}
+                    unevaluatedLabel={t('openings.treeUnevaluated')}
                     position={
                       selectedNode ? (
                         <OpeningTreeBoard
@@ -539,10 +500,9 @@ export default function OpeningsTreeScreen() {
                 <OpeningTreeNodeSheet
                   forest={model.forest}
                   node={selectedNode}
-                  masteryStates={stats?.masteryStates ?? model.masteryStates}
-                  events={stats?.events ?? model.events}
+                  masteryStates={model.masteryStates}
+                  events={model.events}
                   mode={mode}
-                  showStats={Boolean(stats)}
                   boardFlipped={request.side === 'black'}
                   labels={{
                     sequence: t('openings.treeSequence'),

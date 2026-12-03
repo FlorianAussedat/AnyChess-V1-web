@@ -15,6 +15,7 @@ import Animated, {
 import { useColors } from '@/hooks/useColors';
 import {
   boundedCameraOffset,
+  buildOpeningTreeNodeStats,
   cameraForVisible,
   cameraForNavigation,
   fitScaleForVisible,
@@ -23,18 +24,23 @@ import {
   type OpeningTreeForest,
   type OpeningTreeNodeId,
 } from '@/lib/openingTree';
+import type { OpeningAdaptiveMasteryState } from '@/lib/openingRevision';
+import type { OpeningExerciseModeId } from '@/lib/openingStats';
 import { DesignTokens } from '@/constants/designTokens';
 
 const ACTIVE = '#E67A2E';
 const ACTIVE_TEXT = '#19130F';
 const NODE_WIDTH = 104;
-const NODE_HEIGHT = 48;
+const NODE_HEIGHT = 56;
 
 type Props = {
   forest: OpeningTreeForest;
   expanded: ReadonlySet<OpeningTreeNodeId>;
   selectedId: OpeningTreeNodeId | null;
   onSelect: (id: OpeningTreeNodeId) => void;
+  masteryStates: Map<string, OpeningAdaptiveMasteryState>;
+  mode: OpeningExerciseModeId;
+  unevaluatedLabel: string;
   position: React.ReactNode;
   labels: {
     fit: string;
@@ -54,6 +60,9 @@ export function OpeningTreeGraphic({
   expanded,
   selectedId,
   onSelect,
+  masteryStates,
+  mode,
+  unevaluatedLabel,
   labels,
   position,
 }: Props) {
@@ -64,6 +73,26 @@ export function OpeningTreeGraphic({
     () => layoutVisibleTree(forest, expanded, selectedId),
     [forest, expanded, selectedId],
   );
+  const masteryByNode = useMemo(() => {
+    const map = new Map<OpeningTreeNodeId, string>();
+    for (const layout of nodes) {
+      const node = forest.nodes.get(layout.id);
+      if (!node) continue;
+      const stats = buildOpeningTreeNodeStats({
+        forest,
+        node,
+        masteryStates,
+        mode,
+      });
+      map.set(
+        layout.id,
+        stats.averageScore == null
+          ? unevaluatedLabel
+          : `${stats.averageScore}%`,
+      );
+    }
+    return map;
+  }, [forest, masteryStates, mode, nodes, unevaluatedLabel]);
   const bounds = useMemo(() => layoutBounds(nodes), [nodes]);
   const close = () => {
     setShowPosition(false);
@@ -77,6 +106,7 @@ export function OpeningTreeGraphic({
         bounds={bounds}
         labels={labels}
         onSelect={onSelect}
+        masteryByNode={masteryByNode}
         controls={
           <Tool
             label={labels.fullscreen}
@@ -97,6 +127,7 @@ export function OpeningTreeGraphic({
                 bounds={bounds}
                 labels={labels}
                 onSelect={onSelect}
+                masteryByNode={masteryByNode}
                 controls={
                   <>
                     <Tool
@@ -128,12 +159,14 @@ function TreeCanvas({
   bounds,
   labels,
   onSelect,
+  masteryByNode,
   controls,
 }: {
   nodes: ReturnType<typeof layoutVisibleTree>;
   bounds: ReturnType<typeof layoutBounds>;
   labels: Props['labels'];
   onSelect: Props['onSelect'];
+  masteryByNode: ReadonlyMap<OpeningTreeNodeId, string>;
   controls: React.ReactNode;
 }) {
   const colors = useColors();
@@ -311,6 +344,7 @@ function TreeCanvas({
               const label = node.movePrefix
                 ? `${node.movePrefix} ${node.label}`
                 : labels.root;
+              const mastery = masteryByNode.get(node.id);
               return (
                 <Pressable
                   key={node.id}
@@ -383,6 +417,22 @@ function TreeCanvas({
                   >
                     {node.movePrefix ? node.label : labels.root}
                   </Text>
+                  {mastery ? (
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.mastery,
+                        {
+                          color: node.isActive
+                            ? ACTIVE_TEXT
+                            : colors.mutedForeground,
+                        },
+                      ]}
+                      testID={`tree-graph-mastery-${node.label}`}
+                    >
+                      {mastery}
+                    </Text>
+                  ) : null}
                 </Pressable>
               );
             })}
@@ -446,4 +496,5 @@ const styles = StyleSheet.create({
   foldedIcon: { position: 'absolute', top: 4, right: 5 },
   san: { fontSize: 15, fontFamily: 'Inter_600SemiBold' },
   moveNumber: { fontSize: 11, fontFamily: 'Inter_400Regular' },
+  mastery: { fontSize: 10, fontFamily: 'Inter_500Medium', marginTop: 1 },
 });

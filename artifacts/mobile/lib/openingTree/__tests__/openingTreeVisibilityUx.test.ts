@@ -303,12 +303,12 @@ describe('side filtering contract in screen wiring', () => {
     for (const key of [
       'treeDisplayType',
       'treeRepertoireSection',
-      'treeMasterySection',
       'treeAllFoldersSide',
       'treeGoRoot',
       'treePickContinuation',
       'treeFit',
       'treeFullscreen',
+      'treeUnevaluated',
     ]) {
       assert.match(msg, new RegExp(`openings\\.${key}`));
     }
@@ -316,15 +316,24 @@ describe('side filtering contract in screen wiring', () => {
     assert.match(msg, /Display type/);
     assert.match(msg, /D.but de l.ouverture/);
     assert.match(msg, /Start of opening/);
+    assert.doesNotMatch(msg, /treeMasterySection|treeShowMastery|treeHideMastery/);
   });
 
-  it('mastery stats remain available but gated', () => {
+  it('mastery stats are always on — no mastery toggle section', () => {
     const panel = read('components/openings/tree/OpeningTreeScopePanel.tsx');
-    assert.match(panel, /tree-mastery-toggle-stats/);
-    assert.match(panel, /tree-mode-\$\{id\}/);
-    assert.match(panel, /\['play', labels\.play\]/);
-    assert.match(panel, /\['review', labels\.review\]/);
-    assert.match(panel, /\['recite-line', labels\.recite\]/);
+    const screen = read('app/openings/tree.tsx');
+    const graphic = read('components/openings/tree/OpeningTreeGraphic.tsx');
+    const vertical = read('components/openings/tree/OpeningTreeVertical.tsx');
+    assert.doesNotMatch(panel, /tree-mastery-toggle/);
+    assert.doesNotMatch(panel, /tree-mastery-body/);
+    assert.doesNotMatch(panel, /showMastery|masteryOpen|onShowMasteryChange/);
+    assert.doesNotMatch(screen, /showMastery|setShowMastery|masteryOpen/);
+    assert.doesNotMatch(screen, /showStats=\{/);
+    assert.match(screen, /buildOpeningTreeModel\(\{ \.\.\.request, mode \}\)/);
+    assert.match(vertical, /buildOpeningTreeNodeStats/);
+    assert.match(vertical, /tree-node-mastery-/);
+    assert.match(graphic, /masteryByNode/);
+    assert.match(graphic, /tree-graph-mastery-/);
   });
 });
 

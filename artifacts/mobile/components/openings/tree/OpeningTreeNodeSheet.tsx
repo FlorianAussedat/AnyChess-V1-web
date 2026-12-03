@@ -43,7 +43,6 @@ export function OpeningTreeNodeSheet({
   events,
   mode,
   boardFlipped,
-  showStats,
   labels,
   onTrain,
   onStudy,
@@ -58,7 +57,6 @@ export function OpeningTreeNodeSheet({
   events: readonly OpeningMoveAttemptEvent[];
   mode: OpeningExerciseModeId;
   boardFlipped: boolean;
-  showStats: boolean;
   labels: {
     sequence: string;
     lines: string;
@@ -111,7 +109,7 @@ export function OpeningTreeNodeSheet({
   const detailsOpen = panel === 'details';
   const stats = useMemo(
     () =>
-      detailsOpen && showStats
+      detailsOpen
         ? buildOpeningTreeNodeStats({
             forest,
             node,
@@ -119,7 +117,7 @@ export function OpeningTreeNodeSheet({
             mode,
           })
         : null,
-    [detailsOpen, forest, masteryStates, mode, node, showStats],
+    [detailsOpen, forest, masteryStates, mode, node],
   );
   const lines = useMemo(
     () => (detailsOpen ? linesForNode(forest, node) : []),
@@ -131,7 +129,7 @@ export function OpeningTreeNodeSheet({
   );
   const weak = useMemo(
     () =>
-      detailsOpen && showStats
+      detailsOpen
         ? buildOpeningTreeNodeWeakPlies({
             forest,
             node,
@@ -140,7 +138,7 @@ export function OpeningTreeNodeSheet({
             limit: 8,
           })
         : [],
-    [detailsOpen, events, forest, mode, node, showStats],
+    [detailsOpen, events, forest, mode, node],
   );
   const moveLabel = node.san
     ? `${node.moveNumber}${node.playedBy === 'white' ? '.' : '...'}${node.san}`
@@ -287,7 +285,7 @@ export function OpeningTreeNodeSheet({
                 >
                   {sans.length ? sans.join(' ') : '—'}
                 </Text>
-                {showStats && stats ? (
+                {stats ? (
                   <>
                     <Text
                       style={[
@@ -297,7 +295,10 @@ export function OpeningTreeNodeSheet({
                     >
                       {labels.stats}
                     </Text>
-                    <Text style={{ color: colors.foreground, fontSize: 13 }}>
+                    <Text
+                      style={{ color: colors.foreground, fontSize: 13 }}
+                      testID="tree-node-sheet-mastery"
+                    >
                       {labels.lines}: {stats.lineCount}
                       {' · '}
                       {labels.continuations}: {stats.continuationCount}

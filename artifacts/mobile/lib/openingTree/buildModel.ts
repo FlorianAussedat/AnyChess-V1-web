@@ -59,7 +59,6 @@ export async function buildOpeningTreeModel(input: {
   tagIds?: readonly string[];
   favoritesOnly?: boolean;
   mode?: OpeningExerciseModeId;
-  showMastery?: boolean;
   reuseForest?: OpeningTreeForest;
   nowMs?: number;
 }): Promise<OpeningTreeModel> {
@@ -85,25 +84,6 @@ export async function buildOpeningTreeModel(input: {
     ? 0
     : performance.now() - tForest - transposeMs;
   const mode = input.mode ?? 'recite-line';
-  if (input.showMastery === false) {
-    const totalMs = Date.now() - t0;
-    return {
-      forest,
-      mode,
-      durationMs: totalMs,
-      masteryStates: new Map(),
-      sessions: [],
-      events: [],
-      timings: {
-        parseMs,
-        forestMs,
-        transposeMs,
-        statsLoadMs: 0,
-        statsMs: 0,
-        totalMs,
-      },
-    };
-  }
 
   const tLoad = performance.now();
   const parents = new Map(

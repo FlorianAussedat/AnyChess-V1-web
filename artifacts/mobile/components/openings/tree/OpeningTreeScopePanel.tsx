@@ -1,6 +1,7 @@
 /**
  * Separated control zones for the openings tree:
- * A) Display type  B) Repertoire scope  C) Mastery indicators
+ * A) Display type  B) Repertoire scope
+ * Mastery statistics are always shown on tree nodes (no toggle).
  */
 import React, { useMemo, useState } from 'react';
 import {
@@ -21,7 +22,6 @@ import {
   listChildFolders,
   type RepertoireFolder,
 } from '@/lib/repertoire';
-import type { OpeningExerciseModeId } from '@/lib/openingStats';
 import type { OpeningStatsScopeFilter } from '@/lib/openingStatsDashboard';
 import type { OpeningTrainingSide } from '@/lib/openingStats/types';
 import type { OpeningTreeViewMode } from '@/lib/openingTree';
@@ -40,14 +40,8 @@ export function OpeningTreeScopePanel({
   tagNames,
   onTagIdsChange,
   folders,
-  mode,
-  onModeChange,
-  showMastery,
-  onShowMasteryChange,
   repertoireOpen,
   onRepertoireOpenChange,
-  masteryOpen,
-  onMasteryOpenChange,
   labels,
 }: {
   view: OpeningTreeViewMode;
@@ -62,20 +56,13 @@ export function OpeningTreeScopePanel({
   tagNames: { id: string; name: string }[];
   onTagIdsChange: (ids: string[]) => void;
   folders: readonly RepertoireFolder[];
-  mode: OpeningExerciseModeId;
-  onModeChange: (m: OpeningExerciseModeId) => void;
-  showMastery: boolean;
-  onShowMasteryChange: (v: boolean) => void;
   repertoireOpen: boolean;
   onRepertoireOpenChange: (v: boolean) => void;
-  masteryOpen: boolean;
-  onMasteryOpenChange: (v: boolean) => void;
   labels: {
     displayType: string;
     graphic: string;
     list: string;
     repertoire: string;
-    mastery: string;
     white: string;
     black: string;
     allFolders: string;
@@ -83,11 +70,6 @@ export function OpeningTreeScopePanel({
     tags: string;
     tagSearch: string;
     reset: string;
-    showMastery: string;
-    hideMastery: string;
-    play: string;
-    recite: string;
-    review: string;
   };
 }) {
   const colors = useColors();
@@ -343,48 +325,6 @@ export function OpeningTreeScopePanel({
             ))}
           </View>
         </ScrollView>
-      ) : null}
-
-      <Pressable
-        onPress={() => onMasteryOpenChange(!masteryOpen)}
-        style={[styles.sectionHeader, { borderColor: colors.border }]}
-        testID="tree-mastery-toggle"
-      >
-        <Text
-          style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}
-        >
-          {labels.mastery} {masteryOpen ? '▾' : '▸'}
-        </Text>
-      </Pressable>
-
-      {masteryOpen ? (
-        <View style={styles.sectionBody} testID="tree-mastery-body">
-          <OptionChip
-            label={showMastery ? labels.hideMastery : labels.showMastery}
-            active={showMastery}
-            onPress={() => onShowMasteryChange(!showMastery)}
-            testID="tree-mastery-toggle-stats"
-          />
-          {showMastery ? (
-            <View style={styles.row}>
-              {(
-                [
-                  ['play', labels.play],
-                  ['review', labels.review],
-                  ['recite-line', labels.recite],
-                ] as const
-              ).map(([id, label]) => (
-                <OptionChip
-                  key={id}
-                  label={label}
-                  active={mode === id}
-                  onPress={() => onModeChange(id)}
-                  testID={`tree-mode-${id}`}
-                />
-              ))}
-            </View>
-          ) : null}
-        </View>
       ) : null}
     </View>
   );

@@ -375,12 +375,9 @@ export type MessageKey =
   | 'openings.treeFolder'
   | 'openings.treeDisplayType'
   | 'openings.treeRepertoireSection'
-  | 'openings.treeMasterySection'
   | 'openings.treeAllFoldersSide'
   | 'openings.treeTags'
   | 'openings.treeTagSearch'
-  | 'openings.treeShowMastery'
-  | 'openings.treeHideMastery'
   | 'openings.treeFit'
   | 'openings.treeRecenter'
   | 'openings.treeFullscreen'
@@ -2235,12 +2232,9 @@ const fr: Dict = {
   'openings.treeFolder': 'Dossier',
   'openings.treeDisplayType': 'Type d’affichage',
   'openings.treeRepertoireSection': 'Répertoire affiché',
-  'openings.treeMasterySection': 'Indicateurs de maîtrise',
   'openings.treeAllFoldersSide': 'Tous les dossiers du camp',
   'openings.treeTags': 'Tags',
   'openings.treeTagSearch': 'Rechercher un tag…',
-  'openings.treeShowMastery': 'Afficher les statistiques',
-  'openings.treeHideMastery': 'Masquer les statistiques',
   'openings.treeFit': 'Ajuster',
   'openings.treeRecenter': 'Recentrer',
   'openings.treeFullscreen': 'Plein écran',
@@ -4262,12 +4256,9 @@ const en: Dict = {
   'openings.treeFolder': 'Folder',
   'openings.treeDisplayType': 'Display type',
   'openings.treeRepertoireSection': 'Displayed repertoire',
-  'openings.treeMasterySection': 'Mastery indicators',
   'openings.treeAllFoldersSide': 'All folders for this side',
   'openings.treeTags': 'Tags',
   'openings.treeTagSearch': 'Search tags…',
-  'openings.treeShowMastery': 'Show statistics',
-  'openings.treeHideMastery': 'Hide statistics',
   'openings.treeFit': 'Fit',
   'openings.treeRecenter': 'Recenter',
   'openings.treeFullscreen': 'Fullscreen',
