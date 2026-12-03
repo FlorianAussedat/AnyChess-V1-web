@@ -419,6 +419,19 @@ describe('UI contracts — deferred bilan + duplicates section', () => {
     assert.match(src, /openingsPersistErrorMessage/);
     assert.match(src, /importedCount/);
   });
+
+  it('OpeningImportConfirmModal surfaces persist/quota errors (no silent spinner end)', () => {
+    const modal = readFileSync(
+      join(mobileRoot, 'components/openings/OpeningImportConfirmModal.tsx'),
+      'utf8',
+    );
+    const screen = readFileSync(join(mobileRoot, 'app/openings/import.tsx'), 'utf8');
+    assert.match(modal, /error\?:/);
+    assert.match(modal, /opening-import-confirm-error/);
+    assert.match(screen, /error=\{formError\}/);
+    assert.match(screen, /importFailedTitle/);
+    assert.match(screen, /presentAppDialog/);
+  });
 });
 
 describe('volume smoke — 10k lines soft shards', () => {
