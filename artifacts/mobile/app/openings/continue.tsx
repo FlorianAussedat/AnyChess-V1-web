@@ -42,12 +42,13 @@ import {
   type ContinueLineSessionSnapshot,
 } from '@/lib/continueLine';
 import { continueLineRecentStorage } from '@/lib/continueLine/recentStore';
-import { persistReciteOpeningStats, newOpeningStatsId } from '@/lib/openingStats';
+import { persistReciteOpeningStats, newOpeningStatsId, openingStatsStore } from '@/lib/openingStats';
 import { openingEnrichmentStore } from '@/lib/repertoire/OpeningEnrichmentStore';
 import { useSpeechInput } from '@/services/SpeechRecognitionService';
 import { speechService } from '@/services/SpeechService';
 import { useAudioSettings } from '@/hooks/useAudioSettings';
 import { ReciteEndPanel } from '@/components/openings/ReciteEndPanel';
+import type { OpeningExerciseFeeling } from '@/lib/openingStats/types';
 
 function openingLabelFromRepertoire(rep: {
   headers: Array<Record<string, string>>;
@@ -99,6 +100,7 @@ export default function ContinueLineScreen() {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [bilanShown, setBilanShown] = useState(false);
+  const [endFeeling, setEndFeeling] = useState<OpeningExerciseFeeling | null>(null);
   /** Post-end board reveal only — never feeds stats / mastery. */
   const [boardRevealed, setBoardRevealed] = useState(false);
   const [endEvents, setEndEvents] = useState<
@@ -204,6 +206,7 @@ export default function ContinueLineScreen() {
       if (next.phase !== 'completed' || bilanShown) return;
       setBilanShown(true);
       setBoardRevealed(false);
+      setEndFeeling(null);
       const summary = sessionRef.current.getSummary({ abandoned: false });
       setEndEvents(summary.events);
       setTheorySans(sessionRef.current.getPath()?.sans.slice() ?? []);
@@ -902,6 +905,14 @@ export default function ContinueLineScreen() {
             setBilanShown(false);
             setBoardRevealed(false);
             void startExercise();
+          }}
+          sessionId={statsSessionIdRef.current}
+          feeling={endFeeling}
+          onFeelingChange={(feeling) => {
+            setEndFeeling(feeling);
+            const sid = statsSessionIdRef.current;
+            if (!sid) return;
+            void openingStatsStore.patchSessionMeta(sid, { feeling }).catch(() => {});
           }}
           onViewLineProgress={() => {
             const line = statsLineRef.current ?? reviewLineRef.current;

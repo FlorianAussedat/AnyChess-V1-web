@@ -802,10 +802,14 @@ export class OpeningStatsStore {
       fullSolutionRequested?: boolean | null;
     },
   ): Promise<boolean> {
+    let ok = false;
     const run = async () => {
       const { sessions } = await this.loadAll();
       const found = sessions.find((s) => s.id === sessionId);
-      if (!found) return false;
+      if (!found) {
+        ok = false;
+        return;
+      }
       const next: OpeningTrainingSession = {
         ...found,
         feeling: patch.feeling !== undefined ? patch.feeling : found.feeling,
@@ -814,13 +818,23 @@ export class OpeningStatsStore {
             ? patch.fullSolutionRequested
             : found.fullSolutionRequested,
       };
-      // Re-append same status; merge preserves/updates optional fields.
-      await this.appendSession(next, []);
-      return true;
+      const month = monthKeyFromIso(next.endedAtIso || next.startedAtIso);
+      const batch = await this.loadBatch(month);
+      const merged = mergeOpeningStatsBatches(batch, {
+        schemaVersion: OPENING_STATS_SCHEMA_VERSION,
+        month,
+        events: [],
+        sessions: [next],
+        updatedAt: new Date().toISOString(),
+      });
+      await this.saveBatch(merged);
+      await this.ensureMonthIndexed(month);
+      ok = true;
     };
     const chained = this.writeChain.then(run, run);
     this.writeChain = chained;
-    return await chained;
+    await chained;
+    return ok;
   }
 
 

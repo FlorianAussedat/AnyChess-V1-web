@@ -1,0 +1,140 @@
+/**
+ * Small AnyChess knight expressions for optional post-exercise feeling.
+ * Local vector — no emoji dependency.
+ */
+import React from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import Svg, { Circle, Ellipse, Path } from 'react-native-svg';
+import type { OpeningExerciseFeeling } from '@/lib/openingStats/types';
+import { DesignTokens } from '@/constants/designTokens';
+
+const COLORS: Record<OpeningExerciseFeeling, string> = {
+  hard: '#C45C5C',
+  hesitant: '#D4A017',
+  comfortable: '#3D9A6A',
+};
+
+type Props = {
+  feeling: OpeningExerciseFeeling;
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+  testID?: string;
+};
+
+function KnightFace({ feeling }: { feeling: OpeningExerciseFeeling }) {
+  const stroke = COLORS[feeling];
+  const mouth =
+    feeling === 'hard'
+      ? 'M 18 36 Q 28 30 38 36'
+      : feeling === 'hesitant'
+        ? 'M 20 34 L 36 34'
+        : 'M 18 32 Q 28 40 38 32';
+  return (
+    <Svg width={56} height={56} viewBox="0 0 56 56">
+      <Circle cx={28} cy={28} r={24} fill="#1A2B45" stroke={stroke} strokeWidth={2.5} />
+      <Ellipse cx={28} cy={22} rx={14} ry={12} fill="#F2E6D0" />
+      <Path
+        d="M 20 16 Q 28 6 38 14 L 36 22 Q 28 18 22 22 Z"
+        fill="#F2E6D0"
+        stroke={stroke}
+        strokeWidth={1.2}
+      />
+      <Circle cx={22} cy={24} r={2.2} fill="#1A2B45" />
+      <Circle cx={34} cy={24} r={2.2} fill="#1A2B45" />
+      <Path d={mouth} stroke={stroke} strokeWidth={2.2} fill="none" strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+export function FeelingKnight({ feeling, label, selected, onPress, testID }: Props) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      accessibilityLabel={label}
+      style={({ pressed }) => [
+        styles.wrap,
+        {
+          borderColor: selected ? COLORS[feeling] : '#2A3F5F',
+          opacity: pressed ? 0.85 : 1,
+          backgroundColor: selected ? `${COLORS[feeling]}22` : 'transparent',
+        },
+      ]}
+      testID={testID}
+    >
+      <KnightFace feeling={feeling} />
+      <Text style={[styles.label, { color: selected ? COLORS[feeling] : '#A8B4C8' }]}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+export function FeelingPicker(props: {
+  value: OpeningExerciseFeeling | null;
+  onChange: (next: OpeningExerciseFeeling) => void;
+  labels: { hard: string; hesitant: string; comfortable: string };
+  hint: string;
+  prompt: string;
+}) {
+  return (
+    <View style={styles.picker} testID="feeling-picker">
+      <Text style={styles.prompt}>{props.prompt}</Text>
+      <View style={styles.row}>
+        <FeelingKnight
+          feeling="hard"
+          label={props.labels.hard}
+          selected={props.value === 'hard'}
+          onPress={() => props.onChange('hard')}
+          testID="feeling-hard"
+        />
+        <FeelingKnight
+          feeling="hesitant"
+          label={props.labels.hesitant}
+          selected={props.value === 'hesitant'}
+          onPress={() => props.onChange('hesitant')}
+          testID="feeling-hesitant"
+        />
+        <FeelingKnight
+          feeling="comfortable"
+          label={props.labels.comfortable}
+          selected={props.value === 'comfortable'}
+          onPress={() => props.onChange('comfortable')}
+          testID="feeling-comfortable"
+        />
+      </View>
+      <Text style={styles.hint}>{props.hint}</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrap: {
+    alignItems: 'center',
+    gap: 6,
+    padding: 8,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    minWidth: 88,
+    minHeight: DesignTokens.minTouchTarget,
+  },
+  label: {
+    fontSize: 12,
+    fontFamily: DesignTokens.typography.weightSemiBold,
+  },
+  picker: { gap: 10, marginTop: 8 },
+  prompt: {
+    color: '#F5F7FA',
+    fontSize: 15,
+    fontFamily: DesignTokens.typography.weightSemiBold,
+    textAlign: 'center',
+  },
+  row: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
+  hint: {
+    color: '#8A97AB',
+    fontSize: 12,
+    textAlign: 'center',
+  },
+});
