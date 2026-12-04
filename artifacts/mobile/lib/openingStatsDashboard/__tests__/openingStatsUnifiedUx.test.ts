@@ -295,6 +295,7 @@ describe('board / blind comparison', () => {
         event({
           id: `board${i}`,
           exerciseMode: 'play',
+          plyIndex: i,
           firstTrySuccess: true,
           autonomousSuccess: true,
           outcome: 'correct-first-try',
@@ -306,6 +307,7 @@ describe('board / blind comparison', () => {
         event({
           id: `blind${i}`,
           exerciseMode: 'recite-line',
+          plyIndex: i,
           firstTrySuccess: i < 13, // 13/20 = 65%
           autonomousSuccess: i < 13,
           outcome: i < 13 ? 'correct-first-try' : 'wrong-legal',
@@ -359,6 +361,7 @@ describe('board / blind comparison', () => {
         event({
           id: `cplay${i}`,
           exerciseMode: 'play',
+          plyIndex: i,
           line: {
             fileId: 'f1',
             pathId: 'p1',
@@ -377,6 +380,7 @@ describe('board / blind comparison', () => {
         event({
           id: `cblind${i}`,
           exerciseMode: 'recite-line',
+          plyIndex: i,
           line: {
             fileId: 'f1',
             pathId: 'p1',
@@ -398,6 +402,7 @@ describe('board / blind comparison', () => {
         event({
           id: `extra${i}`,
           exerciseMode: 'play',
+          plyIndex: i,
           line: {
             fileId: 'f2',
             pathId: 'p2',

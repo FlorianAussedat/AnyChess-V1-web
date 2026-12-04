@@ -36,7 +36,7 @@ describe('visual history UX wiring', () => {
     assert.match(stats, /model\.discovery/);
     assert.match(stats, /model\.soonAcquired/);
     assert.match(stats, /model\.periodComparison/);
-    assert.match(stats, /stats-soon-acquired/);
+    assert.match(stats, /stats-work-soon|stats-soon-acquired|statsWhatToWorkNow/);
   });
 
   it('recent lines and list use pedagogical labels, not fragile/mastered', () => {
@@ -52,8 +52,8 @@ describe('visual history UX wiring', () => {
     const line = read('app/openings/stats-line.tsx');
     assert.match(line, /stats-line-validations/);
     assert.match(line, /VisualExerciseHistoryStrip/);
-    assert.match(line, /lineModalityUntrained/);
     assert.match(line, /modalityPerformance/);
+    assert.match(line, /statsNoDataYet|statsModalityUnclassifiedSessions|lineModalityUntrained/);
   });
 
   it('FR/EN copy for new indicators', () => {

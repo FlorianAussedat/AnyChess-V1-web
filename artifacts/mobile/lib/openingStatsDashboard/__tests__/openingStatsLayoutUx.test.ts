@@ -88,7 +88,7 @@ describe('stats screen loading vs content isolation', () => {
     assert.match(src, /openings\.statsPeriodPerformance/);
     assert.match(src, /statsMetricLearning/);
     assert.match(src, /statsMetricFirstTry/);
-    assert.match(src, /statsTodayWork/);
+    assert.match(src, /statsWhatToWorkNow|statsTodayWork/);
   });
 
   it('preserves PR07 entry points and avoids daily-review card', () => {

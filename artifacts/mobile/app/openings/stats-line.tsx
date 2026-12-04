@@ -330,7 +330,7 @@ export default function OpeningsStatsLineScreen() {
                 : model.pedagogy?.state === 'consolidate'
                   ? t('openings.linePedagogyConsolidate')
                   : model.pedagogy?.state === 'learning'
-                    ? t('openings.statsStateLearning')
+                    ? t('openings.statsMetricLearning')
                     : t('openings.linePedagogyUnworked')}
             </Text>
             {model.pedagogy?.state === 'learning' && model.validation ? (
@@ -502,7 +502,7 @@ export default function OpeningsStatsLineScreen() {
                     key={label}
                     style={{ color: colors.mutedForeground, fontSize: 13, marginBottom: 2 }}
                   >
-                    {label}: {formatRate(side.firstTryRate)} (
+                    {label}: {formatRate(side.firstTryRate.rate)} (
                     {side.firstTryRate.numerator}/{side.firstTryRate.denominator}) ·{' '}
                     {side.perfectAttemptRate.numerator}/{side.perfectAttemptRate.denominator}{' '}
                     {t('openings.linePerfPerfect').toLowerCase()}
