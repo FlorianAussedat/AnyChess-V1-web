@@ -66,6 +66,8 @@ export function VisualExerciseHistoryStrip({
   const [selected, setSelected] = useState<VisualExerciseCell | null>(null);
 
   const dist = history.distribution;
+  // Hide empty categories (esp. « Avec aide » while hints are not yet emitted).
+  // Technical support for assisted remains in classification + distribution counts.
   const legend = (
     [
       ['perfect', dist.perfect, 'openings.exerciseResultPerfect'] as const,
@@ -73,7 +75,7 @@ export function VisualExerciseHistoryStrip({
       ['assisted', dist.assisted, 'openings.exerciseResultAssisted'] as const,
       ['revealed', dist.revealed, 'openings.exerciseResultRevealed'] as const,
     ] as const
-  ).filter(([, count]) => count > 0 || history.total > 0);
+  ).filter(([, count]) => count > 0);
 
   return (
     <View style={styles.wrap} testID={testID}>

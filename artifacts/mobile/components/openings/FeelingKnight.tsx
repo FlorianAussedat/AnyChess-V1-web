@@ -31,7 +31,7 @@ function KnightFace({ feeling }: { feeling: OpeningExerciseFeeling }) {
         ? 'M 20 34 L 36 34'
         : 'M 18 32 Q 28 40 38 32';
   return (
-    <Svg width={56} height={56} viewBox="0 0 56 56">
+    <Svg width={64} height={64} viewBox="0 0 56 56">
       <Circle cx={28} cy={28} r={24} fill="#1A2B45" stroke={stroke} strokeWidth={2.5} />
       <Ellipse cx={28} cy={22} rx={14} ry={12} fill="#F2E6D0" />
       <Path
@@ -114,15 +114,18 @@ const styles = StyleSheet.create({
   wrap: {
     alignItems: 'center',
     gap: 6,
-    padding: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 6,
     borderRadius: 12,
     borderWidth: 1.5,
-    minWidth: 88,
-    minHeight: DesignTokens.minTouchTarget,
+    flex: 1,
+    minWidth: 96,
+    minHeight: Math.max(DesignTokens.minTouchTarget, 96),
   },
   label: {
-    fontSize: 12,
+    fontSize: 13,
     fontFamily: DesignTokens.typography.weightSemiBold,
+    textAlign: 'center',
   },
   picker: { gap: 10, marginTop: 8 },
   prompt: {

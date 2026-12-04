@@ -64,6 +64,14 @@ describe('visual history UX wiring', () => {
     assert.match(strip, /exerciseResultPerfect/);
     assert.match(strip, /showDistribution/);
     assert.match(strip, /onOpenAttempt/);
+    // Empty categories (esp. assisted) must not clutter the legend.
+    assert.match(strip, /filter\(\(\[, count\]\) => count > 0\)/);
+  });
+
+  it('what-to-work unworked opens a concrete never-trained line', () => {
+    const stats = read('app/openings/stats.tsx');
+    assert.match(stats, /unworkedLineKeys\[0\]/);
+    assert.match(stats, /stats-line\?fileId=/);
   });
 
   it('FR/EN copy for new indicators', () => {

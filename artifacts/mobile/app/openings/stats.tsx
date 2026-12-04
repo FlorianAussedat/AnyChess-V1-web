@@ -570,6 +570,19 @@ export default function OpeningsStatsScreen() {
                     label: t('openings.statsMetricUnworked'),
                     count: model.todayWork.unworkedLineKeys.length,
                     onPress: () => {
+                      // Open a concrete never-trained line in scope (respects filters).
+                      const key = model.todayWork.unworkedLineKeys[0];
+                      const row = key
+                        ? model.lineRows.find(
+                            (l) => `${l.fileId}:${l.pathId}` === key,
+                          )
+                        : undefined;
+                      if (row) {
+                        router.push(
+                          `/openings/stats-line?fileId=${encodeURIComponent(row.fileId)}&pathId=${encodeURIComponent(row.pathId)}${fromRecords ? '&from=records' : ''}` as Href,
+                        );
+                        return;
+                      }
                       setSort('name');
                       setSection('lines');
                     },

@@ -222,10 +222,10 @@ export default function OpeningsStatsAttemptScreen() {
             </View>
             <View style={styles.counter}>
               <Text style={[styles.counterValue, { color: colors.foreground }]}>
-                {model.hintsUsed}
+                {model.errors.filter((e) => e.wrongCountOnPly > 0 || e.incorrectSans.length > 0).length}
               </Text>
               <Text style={[styles.counterLabel, { color: colors.mutedForeground }]}>
-                {t('openings.attemptHintsLabel')}
+                {t('openings.attemptMissedPositionsLabel')}
               </Text>
             </View>
             <View style={styles.counter}>
@@ -237,6 +237,20 @@ export default function OpeningsStatsAttemptScreen() {
               </Text>
             </View>
           </View>
+          {model.hintsUsed > 0 ? (
+            <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
+              {t('openings.attemptHintsLabel')}: {model.hintsUsed}
+            </Text>
+          ) : null}
+          {model.fullSolutionRequested === true ? (
+            <Text style={{ color: colors.mutedForeground, fontSize: 13 }} testID="stats-attempt-full-solution">
+              {t('openings.attemptFullSolutionYes')}
+            </Text>
+          ) : model.fullSolutionRequested === false ? (
+            <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
+              {t('openings.attemptFullSolutionNo')}
+            </Text>
+          ) : null}
 
           {model.feeling ? (
             <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>

@@ -404,8 +404,11 @@ export type MessageKey =
   | 'openings.wellPlayed'
   | 'openings.continueTraining'
   | 'openings.attemptErrorsLabel'
+  | 'openings.attemptMissedPositionsLabel'
   | 'openings.attemptHintsLabel'
   | 'openings.attemptRevealsLabel'
+  | 'openings.attemptFullSolutionYes'
+  | 'openings.attemptFullSolutionNo'
   | 'openings.linePedagogyLearning'
   | 'openings.linePedagogyAcquired'
   | 'openings.linePedagogyConsolidate'
@@ -2405,9 +2408,12 @@ const fr: Dict = {
   'openings.statsHelpUnaidedRate': 'Exercices terminés sans indice ni révélation (parfaits + après correction) / exercices terminés évaluables.',
   'openings.wellPlayed': 'Bien joué !',
   'openings.continueTraining': 'Continuer l’entraînement',
-  'openings.attemptErrorsLabel': 'Erreurs',
+  'openings.attemptErrorsLabel': 'Mauvais coups',
+  'openings.attemptMissedPositionsLabel': 'Positions manquées',
   'openings.attemptHintsLabel': 'Indices',
-  'openings.attemptRevealsLabel': 'Révélations',
+  'openings.attemptRevealsLabel': 'Coups révélés',
+  'openings.attemptFullSolutionYes': 'Solution complète demandée',
+  'openings.attemptFullSolutionNo': 'Pas de solution complète demandée',
   'openings.linePedagogyLearning':
     'En apprentissage — {{count}} réussites indépendantes sur {{needed}}.',
   'openings.linePedagogyAcquired': 'Acquise — prochaine révision {{when}}.',
@@ -4586,9 +4592,12 @@ const en: Dict = {
   'openings.statsHelpUnaidedRate': 'Finished exercises without hint or reveal (perfect + after correction) / evaluable finished exercises.',
   'openings.wellPlayed': 'Well played!',
   'openings.continueTraining': 'Continue training',
-  'openings.attemptErrorsLabel': 'Errors',
+  'openings.attemptErrorsLabel': 'Wrong moves',
+  'openings.attemptMissedPositionsLabel': 'Missed positions',
   'openings.attemptHintsLabel': 'Hints',
-  'openings.attemptRevealsLabel': 'Revelations',
+  'openings.attemptRevealsLabel': 'Revealed moves',
+  'openings.attemptFullSolutionYes': 'Full solution requested',
+  'openings.attemptFullSolutionNo': 'No full solution requested',
   'openings.linePedagogyLearning':
     'Learning — {{count}} independent successes out of {{needed}}.',
   'openings.linePedagogyAcquired': 'Acquired — next review {{when}}.',
