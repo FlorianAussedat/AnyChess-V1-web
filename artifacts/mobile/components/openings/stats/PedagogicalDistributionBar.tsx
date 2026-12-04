@@ -57,13 +57,13 @@ export function PedagogicalDistributionBar({
 }
 
 const styles = StyleSheet.create({
-  root: { gap: 8 },
+  root: { gap: 6 },
   track: {
-    height: 12,
-    borderRadius: 6,
+    height: 10,
+    borderRadius: 5,
     overflow: 'hidden',
     flexDirection: 'row',
   },
-  legend: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  item: { fontSize: 12, fontFamily: 'Inter_400Regular' },
+  legend: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  item: { fontSize: 11, fontFamily: 'Inter_400Regular' },
 });

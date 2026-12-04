@@ -22,6 +22,7 @@ export type ExerciseResultCategory =
   | 'corrected'
   | 'assisted'
   | 'revealed'
+  | 'interrupted'
   | 'insufficient-data';
 
 export const EXERCISE_RESULT_CATEGORY_COLORS: Record<ExerciseResultCategory, string> = {
@@ -29,6 +30,7 @@ export const EXERCISE_RESULT_CATEGORY_COLORS: Record<ExerciseResultCategory, str
   corrected: '#D4A017',
   assisted: '#E08A3A',
   revealed: '#C45C5C',
+  interrupted: '#6B7C93',
   'insufficient-data': '#6B7C93',
 };
 
@@ -37,6 +39,7 @@ export type ExerciseResultIconName =
   | 'refresh'
   | 'bulb-outline'
   | 'eye-outline'
+  | 'pause-outline'
   | 'help-outline';
 
 export function exerciseResultIcon(category: ExerciseResultCategory): ExerciseResultIconName {
@@ -49,6 +52,8 @@ export function exerciseResultIcon(category: ExerciseResultCategory): ExerciseRe
       return 'bulb-outline';
     case 'revealed':
       return 'eye-outline';
+    case 'interrupted':
+      return 'pause-outline';
     default:
       return 'help-outline';
   }
@@ -106,7 +111,9 @@ export function classifyExerciseResult(input: QualifySessionInput): {
 export function buildUnaidedAttemptRate(input: {
   categories: readonly ExerciseResultCategory[];
 }): OutcomeRateWithCounts {
-  const evaluable = input.categories.filter((c) => c !== 'insufficient-data');
+  const evaluable = input.categories.filter(
+    (c) => c !== 'insufficient-data' && c !== 'interrupted',
+  );
   const unaided = evaluable.filter((c) => c === 'perfect' || c === 'corrected').length;
   const denominator = evaluable.length;
   return {
@@ -119,7 +126,9 @@ export function buildUnaidedAttemptRate(input: {
 export function buildPerfectAttemptRateFromCategories(input: {
   categories: readonly ExerciseResultCategory[];
 }): OutcomeRateWithCounts {
-  const evaluable = input.categories.filter((c) => c !== 'insufficient-data');
+  const evaluable = input.categories.filter(
+    (c) => c !== 'insufficient-data' && c !== 'interrupted',
+  );
   const perfect = evaluable.filter((c) => c === 'perfect').length;
   const denominator = evaluable.length;
   return {
@@ -134,6 +143,7 @@ export type ExerciseResultDistribution = {
   corrected: number;
   assisted: number;
   revealed: number;
+  interrupted: number;
   insufficientData: number;
   totalEvaluable: number;
 };
@@ -146,12 +156,17 @@ export function buildExerciseResultDistribution(
     corrected: 0,
     assisted: 0,
     revealed: 0,
+    interrupted: 0,
     insufficientData: 0,
     totalEvaluable: 0,
   };
   for (const c of categories) {
     if (c === 'insufficient-data') {
       dist.insufficientData += 1;
+      continue;
+    }
+    if (c === 'interrupted') {
+      dist.interrupted += 1;
       continue;
     }
     dist.totalEvaluable += 1;

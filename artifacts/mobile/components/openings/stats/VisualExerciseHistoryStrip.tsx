@@ -37,6 +37,7 @@ function resultLabelKey(
   | 'openings.exerciseResultCorrected'
   | 'openings.exerciseResultAssisted'
   | 'openings.exerciseResultRevealed'
+  | 'openings.exerciseResultInterrupted'
   | 'openings.exerciseResultInsufficient' {
   switch (outcome) {
     case 'perfect':
@@ -47,6 +48,8 @@ function resultLabelKey(
       return 'openings.exerciseResultAssisted';
     case 'revealed':
       return 'openings.exerciseResultRevealed';
+    case 'interrupted':
+      return 'openings.exerciseResultInterrupted';
     default:
       return 'openings.exerciseResultInsufficient';
   }
@@ -74,6 +77,7 @@ export function VisualExerciseHistoryStrip({
       ['corrected', dist.corrected, 'openings.exerciseResultCorrected'] as const,
       ['assisted', dist.assisted, 'openings.exerciseResultAssisted'] as const,
       ['revealed', dist.revealed, 'openings.exerciseResultRevealed'] as const,
+      ['interrupted', dist.interrupted, 'openings.exerciseResultInterrupted'] as const,
     ] as const
   ).filter(([, count]) => count > 0);
 

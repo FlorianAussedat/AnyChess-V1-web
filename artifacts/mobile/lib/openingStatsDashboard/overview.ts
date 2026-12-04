@@ -8,11 +8,7 @@ import {
   type StatsPeriod,
 } from '../openingStats/aggregate.ts';
 import { openingStatsLineKey } from '../openingStats/identity.ts';
-import {
-  computeOpeningStatsRates,
-  isEvaluatedMoveOutcome,
-  isTechnicalOutcome,
-} from '../openingStats/rates.ts';
+import { computeOpeningStatsRates } from '../openingStats/rates.ts';
 import type {
   OpeningExerciseModeId,
   OpeningMoveAttemptEvent,
@@ -23,6 +19,7 @@ import {
   type OpeningMasteryStatusCounts,
 } from '../openingRevision/aggregates.ts';
 import type { OpeningAdaptiveMasteryState } from '../openingRevision/types.ts';
+import { firstTryCountsFromEvents } from '../openingPedagogy/exerciseAttempts.ts';
 import type { DashboardLineRef } from './scope.ts';
 import {
   UNIFIED_ACTIVITY_MODES,
@@ -200,23 +197,23 @@ export function buildOpeningStatsOverview(input: {
   // “Jamais évaluées” = no mastery score yet (not “not worked in this period”).
   const linesNeverEvaluated = Math.max(0, lineKeySet.size - linesEvaluated);
 
-  let evaluated = 0;
-  let firstTry = 0;
-  let autonomous = 0;
-  let assisted = 0;
+  const firstTry = firstTryCountsFromEvents(events);
   let revealed = 0;
+  let assisted = 0;
+  let autonomous = 0;
+  const seenAuto = new Set<string>();
   for (const e of events) {
-    if (isTechnicalOutcome(e.outcome)) continue;
-    if (!isEvaluatedMoveOutcome(e.outcome) && e.outcome !== 'revealed') continue;
-    evaluated += 1;
-    if (e.firstTrySuccess) firstTry += 1;
-    if (e.autonomousSuccess) autonomous += 1;
-    if (e.assisted) assisted += 1;
     if (e.revealed) revealed += 1;
+    if (e.assisted) assisted += 1;
+    const plyKey = `${e.sessionId}:${e.line.fileId}:${e.line.pathId}:${e.plyIndex}`;
+    if (e.autonomousSuccess && !seenAuto.has(plyKey)) {
+      seenAuto.add(plyKey);
+      autonomous += 1;
+    }
   }
   const rates = computeOpeningStatsRates({
-    evaluatedMoves: evaluated,
-    firstTryCorrect: firstTry,
+    evaluatedMoves: firstTry.denominator,
+    firstTryCorrect: firstTry.numerator,
     autonomousCorrect: autonomous,
     assistedCorrect: assisted,
     revealedCount: revealed,
@@ -253,7 +250,7 @@ export function buildOpeningStatsOverview(input: {
     completedSessions,
     abandonedSessions,
     interruptedSessions,
-    evaluatedMoves: evaluated,
+    evaluatedMoves: firstTry.denominator,
     activeDurationMs,
     firstTryRate: rates.firstTryRate,
     autonomousRate: rates.autonomousRate,

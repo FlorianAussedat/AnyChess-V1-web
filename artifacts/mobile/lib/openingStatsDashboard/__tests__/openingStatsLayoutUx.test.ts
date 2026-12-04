@@ -79,7 +79,7 @@ describe('stats screen loading vs content isolation', () => {
       /<ScrollView\s+horizontal\s+showsHorizontalScrollIndicator=\{false\}\s+contentContainerStyle=\{styles\.filterRow\}\s*>\s*\{\(\['7d'/,
     );
     assert.match(src, /styles\.main/);
-    assert.match(src, /flex:\s*1,\s*gap:\s*8,\s*minHeight:\s*0/);
+    assert.match(src, /flex:\s*1,\s*gap:\s*10,\s*minHeight:\s*0/);
   });
 
   it('splits overview into mastery vs period performance blocks', () => {

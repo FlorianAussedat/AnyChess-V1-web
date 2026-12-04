@@ -98,11 +98,14 @@ const line = {
 describe('unified rate aggregation', () => {
   it('pools Play + Recite by event denominators (not average of percentages)', () => {
     // Play: 9/10 first-try. Recite: 1/10 first-try. Weighted = 10/20 = 50%, not (90+10)/2.
+    // Distinct plyIndex per presentation (ply-dedupe contract).
     const events: OpeningMoveAttemptEvent[] = [];
     for (let i = 0; i < 10; i += 1) {
       events.push(
         event({
           id: `p${i}`,
+          sessionId: 'sp',
+          plyIndex: i,
           exerciseMode: 'play',
           firstTrySuccess: i < 9,
           autonomousSuccess: i < 9,
@@ -114,6 +117,8 @@ describe('unified rate aggregation', () => {
       events.push(
         event({
           id: `r${i}`,
+          sessionId: 'sr',
+          plyIndex: i,
           exerciseMode: 'recite-line',
           firstTrySuccess: i < 1,
           autonomousSuccess: i < 1,
@@ -144,6 +149,8 @@ describe('unified rate aggregation', () => {
       ...Array.from({ length: 30 }, (_, i) =>
         event({
           id: `p${i}`,
+          sessionId: 'sp',
+          plyIndex: i,
           exerciseMode: 'play',
           firstTrySuccess: true,
           autonomousSuccess: true,
@@ -154,6 +161,8 @@ describe('unified rate aggregation', () => {
       ),
       event({
         id: 'r0',
+        sessionId: 'r',
+        plyIndex: 0,
         exerciseMode: 'recite-line',
         firstTrySuccess: false,
         autonomousSuccess: false,
@@ -164,7 +173,10 @@ describe('unified rate aggregation', () => {
     ];
     const overview = buildOpeningStatsOverview({
       lines: [line],
-      sessions: [session({ exerciseMode: 'play' }), session({ id: 'r', exerciseMode: 'recite-line' })],
+      sessions: [
+        session({ id: 'sp', exerciseMode: 'play' }),
+        session({ id: 'r', exerciseMode: 'recite-line' }),
+      ],
       events,
       masteryStates: [],
       period: { kind: 'all' },
@@ -177,12 +189,14 @@ describe('unified rate aggregation', () => {
     const events = [
       event({
         id: 'ok',
+        plyIndex: 0,
         firstTrySuccess: true,
         autonomousSuccess: true,
         outcome: 'correct-first-try',
       }),
       event({
         id: 'rev',
+        plyIndex: 1,
         firstTrySuccess: false,
         autonomousSuccess: false,
         revealed: true,
@@ -231,6 +245,7 @@ describe('unified rate aggregation', () => {
     const events = Array.from({ length: 4 }, (_, i) =>
       event({
         id: `only${i}`,
+        plyIndex: i,
         exerciseMode: 'play',
         firstTrySuccess: i < 3,
         autonomousSuccess: i < 3,
@@ -494,8 +509,8 @@ describe('unified UI / i18n contracts', () => {
     assert.doesNotMatch(src, /MODE_COMPARE_COLORS/);
     assert.match(src, /stats-board-blind/);
     assert.match(src, /statsProgressNotEnoughData/);
-    assert.match(src, /stats-progress-\$\{metric\}/);
-    assert.match(src, /\(\['firstTry', 'perfect'\]/);
+    assert.match(src, /stats-progress-firstTry/);
+    assert.match(src, /stats-progress-quality/);
     assert.match(src, /stats-progress-acquisitions/);
   });
 

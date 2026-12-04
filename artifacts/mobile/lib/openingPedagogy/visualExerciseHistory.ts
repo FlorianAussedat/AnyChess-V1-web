@@ -1,6 +1,6 @@
 /**
- * Visual history of completed evaluable exercises (four exclusive result colors).
- * Interruptions / non-evaluable sessions are excluded from the strip.
+ * Visual history of completed evaluable exercises (four exclusive result colors)
+ * plus interrupted-with-work cells (grey). Empty interruptions stay out.
  * Multi-line sessions expand to one cell per finished line.
  */
 import { openingStatsLineKey } from '../openingStats/identity.ts';
@@ -70,15 +70,26 @@ export function buildVisualExerciseHistory(input: {
     events: input.events,
     modes: input.modes,
     lineKeySet: input.lineKeySet,
-  }).filter((a) => a.evaluableCompleted && a.resultCategory != null);
+  }).filter((a) => {
+    if (a.evaluableCompleted && a.resultCategory != null) return true;
+    // Interrupted with real work → grey cell (not a finished exercise category).
+    return (
+      a.status === 'interrupted' &&
+      (a.firstTryDenominator > 0 || a.wrongLegal > 0 || a.revealedCount > 0)
+    );
+  });
 
   const candidates: VisualExerciseCell[] = attempts.map((a) => {
     const meta = input.lineMeta.get(openingStatsLineKey(a.fileId, a.pathId));
+    const outcome: VisualExerciseOutcome =
+      a.evaluableCompleted && a.resultCategory != null
+        ? a.resultCategory
+        : 'interrupted';
     return {
       sessionId: a.sessionId,
       attemptId: a.attemptId,
       atIso: a.atIso,
-      outcome: a.resultCategory!,
+      outcome,
       fileId: a.fileId,
       pathId: a.pathId,
       displayName: meta?.displayName ?? a.pathId,
@@ -105,13 +116,14 @@ export function buildVisualExerciseHistory(input: {
   const perfectCount = distribution.perfect;
   const unaidedCount = distribution.perfect + distribution.corrected;
   const total = cells.length;
+  const evaluable = distribution.totalEvaluable;
   return {
     cells,
     perfectCount,
     total,
-    perfectRate: total > 0 ? perfectCount / total : null,
+    perfectRate: evaluable > 0 ? perfectCount / evaluable : null,
     distribution,
     unaidedCount,
-    unaidedRate: total > 0 ? unaidedCount / total : null,
+    unaidedRate: evaluable > 0 ? unaidedCount / evaluable : null,
   };
 }

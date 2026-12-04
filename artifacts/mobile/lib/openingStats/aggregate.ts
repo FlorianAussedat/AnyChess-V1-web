@@ -137,22 +137,38 @@ export function aggregateLineModeStats(
     }
   }
 
-  for (const e of evs) {
+  // Ply-dedupe first-try / evaluated moves (same contract as firstTryCountsFromEvents).
+  const plySeenByRow = new Map<string, Set<string>>();
+  const orderedEvs = [...evs].sort((a, b) => {
+    if (a.atIso !== b.atIso) return a.atIso.localeCompare(b.atIso);
+    if (a.atMs !== b.atMs) return a.atMs - b.atMs;
+    return a.id.localeCompare(b.id);
+  });
+  for (const e of orderedEvs) {
     if (isTechnicalOutcome(e.outcome)) continue;
     const row = touch(e.line.fileId, e.line.pathId, e.exerciseMode, e.line.contentRevision);
-    if (isEvaluatedMoveOutcome(e.outcome) || e.outcome === 'revealed') {
-      row.movesWorked += 1;
-    }
-    if (e.firstTrySuccess) row.firstTryCorrect += 1;
-    if (e.autonomousSuccess) row.autonomousCorrect += 1;
+    const rowKey = `${e.line.fileId}:${e.line.pathId}:${e.exerciseMode}`;
+    if (e.outcome === 'wrong-legal') row.wrongLegal += 1;
     if (e.assisted) row.assistedCorrect += 1;
     if (e.revealed) row.revealedCount += 1;
-    if (e.outcome === 'wrong-legal') row.wrongLegal += 1;
     if (e.responseTimeMs != null && e.responseTimeMs >= 0) {
       row.responseSum += e.responseTimeMs;
       row.responseN += 1;
     }
     if (!row.lastTrainedAtIso || e.atIso > row.lastTrainedAtIso) row.lastTrainedAtIso = e.atIso;
+
+    if (!isEvaluatedMoveOutcome(e.outcome) && e.outcome !== 'revealed') continue;
+    let seen = plySeenByRow.get(rowKey);
+    if (!seen) {
+      seen = new Set();
+      plySeenByRow.set(rowKey, seen);
+    }
+    const plyKey = `${e.sessionId}:${e.line.fileId}:${e.line.pathId}:${e.plyIndex}`;
+    if (seen.has(plyKey)) continue;
+    seen.add(plyKey);
+    row.movesWorked += 1;
+    if (e.firstTrySuccess) row.firstTryCorrect += 1;
+    if (e.autonomousSuccess) row.autonomousCorrect += 1;
   }
 
   return [...map.values()].map((row) => {

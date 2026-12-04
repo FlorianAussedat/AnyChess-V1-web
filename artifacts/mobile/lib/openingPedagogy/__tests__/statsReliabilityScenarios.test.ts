@@ -209,7 +209,7 @@ describe('stats reliability scenarios (vc17 brief)', () => {
     );
   });
 
-  it('D: three completed + two interrupted → integral denom 3, interrupts excluded from strip', () => {
+  it('D: three completed + two interrupted → integral denom 3; strip shows grey interrupts', () => {
     const sessions = [
       session({ id: 'ok1', wrongLegal: 0, firstTryCorrect: 11 }),
       session({ id: 'ok2', wrongLegal: 1, firstTryCorrect: 10 }),
@@ -239,10 +239,12 @@ describe('stats reliability scenarios (vc17 brief)', () => {
     const perf = buildPedagogyPerformance({ sessions, events });
     assert.equal(perf.completedEvaluableAttempts, 3);
     assert.equal(perf.interruptedSessions, 2);
+    // Interruptions with work appear as grey cells, not finished categories.
     assert.equal(
       buildVisualExerciseHistory({ sessions, events, lineMeta: new Map() }).total,
-      3,
+      5,
     );
+    assert.equal(perf.unaidedAttemptRate.denominator, 3);
   });
 
   it('E: multi-line revision session expands to one attempt per finished line', () => {
