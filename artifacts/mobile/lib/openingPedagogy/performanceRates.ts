@@ -30,8 +30,13 @@ export type PedagogyPerformanceSnapshot = {
   completedEvaluableAttempts: number;
   /** Perfect RCA exercises among completed evaluable. */
   perfectAttempts: number;
-  /** Q6=B perfect / completed evaluable. */
+  /** Perfect / completed evaluable. */
   perfectAttemptRate: RateWithCounts;
+  /**
+   * Exercises finished without help or reveal (perfect + corrected) /
+   * completed evaluable. Whole-exercise rate — not the old ply autonomousRate.
+   */
+  unaidedAttemptRate: RateWithCounts;
   /** First-try correct plies / evaluated plies (one count per ply presentation). */
   firstTryRate: RateWithCounts;
   interruptedSessions: number;
@@ -97,10 +102,12 @@ export function buildPedagogyPerformance(input: {
 
   let completedEvaluable = 0;
   let perfect = 0;
+  let unaided = 0;
   for (const a of attempts) {
     if (a.evaluableCompleted) {
       completedEvaluable += 1;
       if (a.perfect) perfect += 1;
+      if (a.unaided) unaided += 1;
     }
   }
 
@@ -112,6 +119,11 @@ export function buildPedagogyPerformance(input: {
     numerator: perfect,
     denominator: completedEvaluable,
     rate: completedEvaluable > 0 ? perfect / completedEvaluable : null,
+  };
+  const unaidedAttemptRate: RateWithCounts = {
+    numerator: unaided,
+    denominator: completedEvaluable,
+    rate: completedEvaluable > 0 ? unaided / completedEvaluable : null,
   };
   const firstTryRate: RateWithCounts = {
     numerator: firstTry.numerator,
@@ -125,6 +137,7 @@ export function buildPedagogyPerformance(input: {
     completedEvaluableAttempts: completedEvaluable,
     perfectAttempts: perfect,
     perfectAttemptRate,
+    unaidedAttemptRate,
     firstTryRate,
     interruptedSessions: interrupted,
     abandonedSessions: abandoned,

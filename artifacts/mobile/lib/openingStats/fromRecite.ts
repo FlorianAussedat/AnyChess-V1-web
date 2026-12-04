@@ -79,7 +79,7 @@ export function reciteSummaryToStatsRecords(
       plyIndex: ev.plyIndex,
       fenBefore: null,
       expectedSan: ev.expectedSan,
-      proposedSan: null,
+      proposedSan: ev.playedSan ?? null,
       attemptsOnPly: ev.attemptsOnPly,
       wrongCountOnPly: ev.hadErrorOnPly ? Math.max(1, ev.attemptsOnPly) : 0,
       firstTrySuccess,
@@ -148,6 +148,8 @@ export function reciteSummaryToStatsRecords(
     technicalErrors,
     hintsUsed: 0,
     revealedCount,
+    fullSolutionRequested: null,
+    feeling: null,
     eventIds: events.map((e) => e.id),
   };
 

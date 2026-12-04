@@ -317,7 +317,21 @@ export function mergeOpeningStatsBatches(
       continue;
     }
     if (rank(s) > rank(existing) || (s.endedAtIso || '') > (existing.endedAtIso || '')) {
-      sessionMap.set(s.id, s);
+      sessionMap.set(s.id, {
+        ...existing,
+        ...s,
+        feeling: s.feeling ?? existing.feeling ?? null,
+        fullSolutionRequested:
+          s.fullSolutionRequested ?? existing.fullSolutionRequested ?? null,
+      });
+    } else {
+      sessionMap.set(s.id, {
+        ...s,
+        ...existing,
+        feeling: existing.feeling ?? s.feeling ?? null,
+        fullSolutionRequested:
+          existing.fullSolutionRequested ?? s.fullSolutionRequested ?? null,
+      });
     }
   }
   return {
@@ -776,6 +790,39 @@ export class OpeningStatsStore {
     this.writeChain = chained;
     await chained;
   }
+
+  /**
+   * Patch optional session meta (feeling / fullSolutionRequested) without creating
+   * a new session id. Additive — never changes objective counters or status.
+   */
+  async patchSessionMeta(
+    sessionId: string,
+    patch: {
+      feeling?: OpeningTrainingSession['feeling'];
+      fullSolutionRequested?: boolean | null;
+    },
+  ): Promise<boolean> {
+    const run = async () => {
+      const { sessions } = await this.loadAll();
+      const found = sessions.find((s) => s.id === sessionId);
+      if (!found) return false;
+      const next: OpeningTrainingSession = {
+        ...found,
+        feeling: patch.feeling !== undefined ? patch.feeling : found.feeling,
+        fullSolutionRequested:
+          patch.fullSolutionRequested !== undefined
+            ? patch.fullSolutionRequested
+            : found.fullSolutionRequested,
+      };
+      // Re-append same status; merge preserves/updates optional fields.
+      await this.appendSession(next, []);
+      return true;
+    };
+    const chained = this.writeChain.then(run, run);
+    this.writeChain = chained;
+    return await chained;
+  }
+
 
   /**
    * Write a full month snapshot (may soft-shard). Used by tests/migrations.

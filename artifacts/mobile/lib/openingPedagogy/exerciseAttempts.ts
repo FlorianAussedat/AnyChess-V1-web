@@ -5,7 +5,6 @@
  * finished line — never a single global session cell for integral success /
  * visual history.
  */
-import { qualifyOpeningSession } from '../openingRevision/qualify.ts';
 import { openingStatsLineKey } from '../openingStats/identity.ts';
 import { boardPresenceForExerciseMode } from '../openingStats/boardPresence.ts';
 import type {
@@ -21,7 +20,12 @@ import {
   lineSignalsFromEvents,
   sessionSliceForLine,
 } from './qualifyPresentation.ts';
+import {
+  classifyExerciseResult,
+  type ExerciseResultCategory,
+} from './exerciseOutcome.ts';
 
+/** @deprecated Prefer resultCategory — kept for binary strip compatibility during migration. */
 export type ExerciseAttemptOutcome = 'perfect' | 'imperfect';
 
 export type ExerciseAttempt = {
@@ -34,9 +38,15 @@ export type ExerciseAttempt = {
   exerciseMode: OpeningExerciseModeId;
   modality: 'with-board' | 'without-board' | 'unclassified';
   status: OpeningTrainingSession['status'];
+  /** Four-way exclusive result; null when not evaluable completed. */
+  resultCategory: ExerciseResultCategory | null;
+  /** Binary projection of resultCategory (perfect vs not). */
   outcome: ExerciseAttemptOutcome | null;
   evaluableCompleted: boolean;
   perfect: boolean;
+  unaided: boolean;
+  feeling: OpeningTrainingSession['feeling'];
+  fullSolutionRequested: boolean | null;
   firstTryCorrect: number;
   firstTryDenominator: number;
   wrongLegal: number;
@@ -133,16 +143,19 @@ export function expandExerciseAttempts(input: {
         preferLineEvents: true,
       });
       const hasPly = lineEvents.length > 0;
-      const outcomeKind = qualifyOpeningSession({
+      const classified = classifyExerciseResult({
         session: scoped,
         requirePlyDetail: session.exerciseMode === 'play',
         hasPlyEvents: hasPly,
       });
-      const evaluableCompleted =
-        session.status === 'completed' &&
-        outcomeKind !== 'insufficient-data' &&
-        outcomeKind !== 'empty';
-      const perfect = evaluableCompleted && outcomeKind === 'perfect';
+      const evaluableCompleted = classified.evaluableCompleted;
+      const resultCategory = evaluableCompleted
+        ? classified.category
+        : classified.category === 'insufficient-data'
+          ? 'insufficient-data'
+          : null;
+      const perfect = resultCategory === 'perfect';
+      const unaided = resultCategory === 'perfect' || resultCategory === 'corrected';
 
       const fromEvents = firstTryCountsFromEvents(lineEvents);
       const sig = lineSignalsFromEvents(lineEvents);
@@ -165,9 +178,18 @@ export function expandExerciseAttempts(input: {
         exerciseMode: session.exerciseMode,
         modality: boardPresenceForExerciseMode(session.exerciseMode),
         status: session.status,
+        resultCategory: resultCategory === 'insufficient-data' ? null : resultCategory,
         outcome: evaluableCompleted ? (perfect ? 'perfect' : 'imperfect') : null,
         evaluableCompleted,
         perfect,
+        unaided: evaluableCompleted && unaided,
+        feeling: session.feeling ?? null,
+        fullSolutionRequested:
+          session.fullSolutionRequested === true
+            ? true
+            : session.fullSolutionRequested === false
+              ? false
+              : null,
         firstTryCorrect,
         firstTryDenominator,
         wrongLegal: scoped.wrongLegal,

@@ -93,9 +93,22 @@ export type OpeningTrainingSession = {
   technicalErrors: number;
   hintsUsed: number;
   revealedCount: number;
+  /**
+   * Optional subjective feeling after the exercise (learning companion).
+   * Never affects objective result category, pedagogy, or SRS.
+   */
+  feeling?: OpeningExerciseFeeling | null;
+  /**
+   * True when the user asked for the full remaining solution (Play continuation reveal).
+   * Distinct from per-ply `revealed` events. null/omitted = unknown for historical rows.
+   */
+  fullSolutionRequested?: boolean | null;
   /** Event ids belonging to this session (dedupe-friendly). */
   eventIds: string[];
 };
+
+/** Subjective ease after an exercise — independent of objective result. */
+export type OpeningExerciseFeeling = 'hard' | 'hesitant' | 'comfortable';
 
 export type OpeningStatsResetScope = 'line' | 'folder' | 'all' | 'file';
 

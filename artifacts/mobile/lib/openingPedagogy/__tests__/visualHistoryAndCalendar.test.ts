@@ -220,7 +220,7 @@ describe('visual exercise history', () => {
     assert.ok(!hist.cells.some((c) => c.sessionId === 'int1'));
     assert.ok(!hist.cells.some((c) => c.sessionId === 'empty1'));
     assert.ok(!hist.cells.some((c) => c.sessionId === 'play-no-ply'));
-    assert.ok(hist.cells.every((c) => c.outcome === 'perfect' || c.outcome === 'imperfect'));
+    assert.ok(hist.cells.every((c) => ['perfect','corrected','assisted','revealed'].includes(c.outcome)));
   });
 
   it('perfect rate uses same helpers as performance (Q6=B)', () => {

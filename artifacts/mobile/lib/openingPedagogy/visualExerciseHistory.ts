@@ -1,5 +1,5 @@
 /**
- * Visual history of completed evaluable exercises (green ✓ / soft-red ✕).
+ * Visual history of completed evaluable exercises (four exclusive result colors).
  * Interruptions / non-evaluable sessions are excluded from the strip.
  * Multi-line sessions expand to one cell per finished line.
  */
@@ -10,8 +10,13 @@ import type {
   OpeningTrainingSession,
 } from '../openingStats/types.ts';
 import { expandExerciseAttempts } from './exerciseAttempts.ts';
+import {
+  buildExerciseResultDistribution,
+  type ExerciseResultCategory,
+  type ExerciseResultDistribution,
+} from './exerciseOutcome.ts';
 
-export type VisualExerciseOutcome = 'perfect' | 'imperfect';
+export type VisualExerciseOutcome = ExerciseResultCategory;
 
 export type VisualExerciseCell = {
   sessionId: string;
@@ -30,13 +35,21 @@ export type VisualExerciseCell = {
   firstTryDenominator: number | null;
   wrongLegal: number;
   revealedCount: number;
+  hintsUsed: number;
+  feeling: OpeningTrainingSession['feeling'];
 };
 
 export type VisualExerciseHistory = {
   cells: VisualExerciseCell[];
+  /** @deprecated Prefer distribution.perfect — kept for existing callers. */
   perfectCount: number;
   total: number;
   perfectRate: number | null;
+  /** Exact counts for the cells currently shown in the strip. */
+  distribution: ExerciseResultDistribution;
+  /** Perfect + corrected among strip cells. */
+  unaidedCount: number;
+  unaidedRate: number | null;
 };
 
 export function buildVisualExerciseHistory(input: {
@@ -57,7 +70,7 @@ export function buildVisualExerciseHistory(input: {
     events: input.events,
     modes: input.modes,
     lineKeySet: input.lineKeySet,
-  }).filter((a) => a.evaluableCompleted && a.outcome != null);
+  }).filter((a) => a.evaluableCompleted && a.resultCategory != null);
 
   const candidates: VisualExerciseCell[] = attempts.map((a) => {
     const meta = input.lineMeta.get(openingStatsLineKey(a.fileId, a.pathId));
@@ -65,7 +78,7 @@ export function buildVisualExerciseHistory(input: {
       sessionId: a.sessionId,
       attemptId: a.attemptId,
       atIso: a.atIso,
-      outcome: a.outcome!,
+      outcome: a.resultCategory!,
       fileId: a.fileId,
       pathId: a.pathId,
       displayName: meta?.displayName ?? a.pathId,
@@ -77,6 +90,8 @@ export function buildVisualExerciseHistory(input: {
       firstTryDenominator: a.firstTryDenominator > 0 ? a.firstTryDenominator : null,
       wrongLegal: a.wrongLegal,
       revealedCount: a.revealedCount,
+      hintsUsed: a.hintsUsed,
+      feeling: a.feeling ?? null,
     };
   });
 
@@ -85,12 +100,18 @@ export function buildVisualExerciseHistory(input: {
     return a.attemptId.localeCompare(b.attemptId);
   });
   const cells = candidates.slice(Math.max(0, candidates.length - limit));
-  const perfectCount = cells.filter((c) => c.outcome === 'perfect').length;
+  const categories = cells.map((c) => c.outcome);
+  const distribution = buildExerciseResultDistribution(categories);
+  const perfectCount = distribution.perfect;
+  const unaidedCount = distribution.perfect + distribution.corrected;
   const total = cells.length;
   return {
     cells,
     perfectCount,
     total,
     perfectRate: total > 0 ? perfectCount / total : null,
+    distribution,
+    unaidedCount,
+    unaidedRate: total > 0 ? unaidedCount / total : null,
   };
 }
