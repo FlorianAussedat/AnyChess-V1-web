@@ -303,8 +303,9 @@ describe('individual progress UI wiring', () => {
     assert.match(line, /period: \{ kind: 'all' \}/);
     assert.match(line, /stats-line-mastery/);
     assert.match(line, /stats-line-next-due|stats-line-no-due/);
-    assert.match(line, /lineProgressErrorsTotal/);
-    assert.match(line, /lineProgressErrorsAvg/);
+    assert.match(line, /linePerfFirstTry|statsMetricFirstTry/);
+    assert.match(line, /linePerfPerfect|statsMetricPerfectAttempts/);
+    assert.match(line, /stats-line-frequent|lineFrequentEmpty/);
     assert.doesNotMatch(line, /statsMetricMasteryScore/);
     assert.match(theory, /onViewLineProgress|viewLineProgress/);
     assert.match(continueScreen, /onViewLineProgress|recite-view-line-progress/);

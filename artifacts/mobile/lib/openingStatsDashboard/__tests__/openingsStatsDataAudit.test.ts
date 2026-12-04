@@ -133,12 +133,13 @@ describe('board/blind volumes vs sample gate', () => {
   it('keeps observed volumes when sample is insufficient', () => {
     const events = [
       ...Array.from({ length: 5 }, (_, i) =>
-        event({ id: `p${i}`, exerciseMode: 'play', atMs: 1000 + i }),
+        event({ id: `p${i}`, exerciseMode: 'play', plyIndex: i, atMs: 1000 + i }),
       ),
       ...Array.from({ length: 3 }, (_, i) =>
         event({
           id: `r${i}`,
           exerciseMode: 'recite-line',
+          plyIndex: i,
           atMs: 2000 + i,
           atIso: new Date(2000 + i).toISOString(),
         }),
@@ -161,6 +162,7 @@ describe('board/blind volumes vs sample gate', () => {
       event({
         id: `rev${i}`,
         exerciseMode: 'review',
+        plyIndex: i,
         atMs: 3000 + i,
         atIso: new Date(3000 + i).toISOString(),
       }),

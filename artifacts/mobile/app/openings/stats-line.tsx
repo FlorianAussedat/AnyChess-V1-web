@@ -21,7 +21,6 @@ import { useRepertoireLibrary } from '@/hooks/useRepertoireLibrary';
 import { useBoardSize } from '@/hooks/useBoardSize';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { ChessBoard } from '@/components/ChessBoard';
-import { StatsMultiSeriesChart } from '@/components/openings/stats/StatsMultiSeriesChart';
 import { VisualExerciseHistoryStrip } from '@/components/openings/stats/VisualExerciseHistoryStrip';
 import { DesignTokens } from '@/constants/designTokens';
 import { confirmAction } from '@/lib/openings/confirmAction';
@@ -34,6 +33,7 @@ import {
   collectDashboardLines,
   type OpeningLineProgressModel,
 } from '@/lib/openingStatsDashboard';
+import { buildFrequentErrorCandidates } from '@/lib/openingStatsDashboard/frequentErrorCandidates';
 import { reconstructAdaptiveMastery } from '@/lib/openingRevision';
 import { openingEnrichmentStore } from '@/lib/repertoire/OpeningEnrichmentStore';
 import { openingStatsLineKey } from '@/lib/openingStats';
@@ -63,33 +63,15 @@ function formatDuration(ms: number): string {
   return `${m}:${String(s % 60).padStart(2, '0')}`;
 }
 
-function formatAvgErrors(avg: number | null): string {
-  if (avg == null) return '—';
-  const rounded = Math.round(avg * 10) / 10;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+
+/** Ply index → "11…e5" / "11.e4" style label (0-based half-moves). */
+function formatPlyLabel(plyIndex: number, san: string | null | undefined): string {
+  const full = Math.floor(plyIndex / 2) + 1;
+  const black = plyIndex % 2 === 1;
+  const move = san?.trim() || '—';
+  return black ? `${full}…${move}` : `${full}.${move}`;
 }
 
-function masteryStatusKey(
-  status: string,
-):
-  | 'openings.masteryStatusNew'
-  | 'openings.masteryStatusDue'
-  | 'openings.masteryStatusFragile'
-  | 'openings.masteryStatusLearning'
-  | 'openings.masteryStatusMastered' {
-  switch (status) {
-    case 'due':
-      return 'openings.masteryStatusDue';
-    case 'fragile':
-      return 'openings.masteryStatusFragile';
-    case 'learning':
-      return 'openings.masteryStatusLearning';
-    case 'mastered':
-      return 'openings.masteryStatusMastered';
-    default:
-      return 'openings.masteryStatusNew';
-  }
-}
 
 export default function OpeningsStatsLineScreen() {
   const colors = useColors();
@@ -114,6 +96,9 @@ export default function OpeningsStatsLineScreen() {
   const [model, setModel] = useState<OpeningLineProgressModel | null>(null);
   const [loading, setLoading] = useState(true);
   const [weakPlyIndex, setWeakPlyIndex] = useState<number | null>(null);
+  const [frequentErrors, setFrequentErrors] = useState<
+    ReturnType<typeof buildFrequentErrorCandidates>
+  >([]);
   const hasModelRef = useRef(false);
 
   const load = useCallback(async () => {
@@ -132,6 +117,7 @@ export default function OpeningsStatsLineScreen() {
       const line = lines[0];
       if (!line) {
         setModel(null);
+        setFrequentErrors([]);
         hasModelRef.current = false;
         return;
       }
@@ -151,6 +137,11 @@ export default function OpeningsStatsLineScreen() {
           masteryStates,
           period: { kind: 'all' },
         }),
+      );
+      setFrequentErrors(
+        buildFrequentErrorCandidates({ events }).filter(
+          (e) => e.fileId === fileId && e.pathId === pathId,
+        ),
       );
       hasModelRef.current = true;
     } finally {
@@ -296,6 +287,7 @@ export default function OpeningsStatsLineScreen() {
         </View>
       ) : (
         <ScrollView contentContainerStyle={styles.body} testID="stats-line-detail">
+          {/* A. Identification */}
           <View
             style={[
               styles.card,
@@ -306,8 +298,15 @@ export default function OpeningsStatsLineScreen() {
                 borderLeftColor: colors.primary,
               },
             ]}
+            testID="stats-line-identity"
           >
-            <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
+            <Text
+              style={{ color: colors.foreground, fontFamily: 'Inter_700Bold', fontSize: 20 }}
+              testID="stats-line-mastery"
+            >
+              {model.line.displayName}
+            </Text>
+            <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
               {model.line.folderName}
               {' · '}
               {model.line.side === 'white'
@@ -318,36 +317,70 @@ export default function OpeningsStatsLineScreen() {
               {' · '}
               {t('openings.lineProgressLength', { count: model.lineLength })}
             </Text>
-            <Text
-              style={{ color: colors.primary, fontFamily: 'Inter_700Bold', fontSize: 22 }}
-              testID="stats-line-mastery"
-            >
-              {model.pedagogy
-                ? model.pedagogy.state === 'acquired'
-                  ? t('openings.linePedagogyAcquired', { when: dueLabel ?? '—' })
-                  : model.pedagogy.state === 'consolidate'
-                    ? t('openings.linePedagogyConsolidate')
-                    : model.pedagogy.state === 'learning'
-                      ? model.pedagogy.limitedHistoricalData
-                        ? `${t('openings.linePedagogyLearning', {
-                            count: model.pedagogy.independentRcaCount,
-                            needed: model.pedagogy.independentRcaNeeded,
-                          })} — ${t('openings.statsLimitedHistoricalData')}`
-                        : t('openings.linePedagogyLearning', {
-                            count: model.pedagogy.independentRcaCount,
-                            needed: model.pedagogy.independentRcaNeeded,
-                          })
-                      : t('openings.linePedagogyUnworked')
-                : model.mastery == null || model.mastery.scorePercent == null
-                  ? t('openings.masteryStatusNew')
-                  : `${t(masteryStatusKey(model.mastery.status))} · ${model.mastery.scorePercent} %`}
+          </View>
+
+          {/* B. Progression pédagogique */}
+          <View
+            style={[styles.card, { borderColor: colors.border, backgroundColor: colors.card }]}
+            testID="stats-line-validations"
+          >
+            <Text style={{ color: colors.primary, fontFamily: 'Inter_700Bold', fontSize: 18 }}>
+              {model.pedagogy?.state === 'acquired'
+                ? t('openings.lineAcquiredLabel')
+                : model.pedagogy?.state === 'consolidate'
+                  ? t('openings.linePedagogyConsolidate')
+                  : model.pedagogy?.state === 'learning'
+                    ? t('openings.statsMetricLearning')
+                    : t('openings.linePedagogyUnworked')}
             </Text>
+            {model.pedagogy?.state === 'learning' && model.validation ? (
+              <>
+                <Text style={{ color: colors.foreground, fontSize: 14 }}>
+                  {t('openings.lineValidationProgress', {
+                    count: model.validation.displayCount,
+                    needed: model.validation.independentRcaNeeded,
+                  })}
+                </Text>
+                <View style={{ flexDirection: 'row', gap: 8, marginVertical: 4 }}>
+                  {model.validation.slots.map((slot, i) => (
+                    <View
+                      key={`slot-${i}`}
+                      style={{
+                        flex: 1,
+                        height: 10,
+                        borderRadius: 4,
+                        backgroundColor:
+                          slot === 'filled'
+                            ? '#3D9A6A'
+                            : slot === 'waiting'
+                              ? colors.primary
+                              : colors.border,
+                      }}
+                      testID={`stats-line-slot-${i}-${slot}`}
+                    />
+                  ))}
+                </View>
+                <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
+                  {t('openings.lineValidationExplain')}
+                </Text>
+                {model.validation.nextIndependentEligibleAtIso ? (
+                  <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
+                    {t('openings.lineValidationWaiting', {
+                      when: model.validation.nextIndependentEligibleAtIso
+                        .slice(0, 16)
+                        .replace('T', ' '),
+                    })}
+                  </Text>
+                ) : null}
+              </>
+            ) : null}
             {dueLabel ? (
               <Text
                 style={{
                   color: model.mastery?.status === 'due' ? colors.primary : colors.foreground,
                   fontFamily: 'Inter_600SemiBold',
                   fontSize: 13,
+                  marginTop: 4,
                 }}
                 testID="stats-line-next-due"
               >
@@ -358,72 +391,26 @@ export default function OpeningsStatsLineScreen() {
                 {t('openings.lineProgressNoDue')}
               </Text>
             )}
-            {model.validation ? (
-              <View style={{ gap: 6, marginTop: 6 }} testID="stats-line-validations">
-                <View style={{ flexDirection: 'row', gap: 6 }}>
-                  {model.validation.slots.map((slot, i) => (
-                    <View
-                      key={`slot-${i}`}
-                      style={{
-                        width: 22,
-                        height: 22,
-                        borderRadius: 5,
-                        borderWidth: 1,
-                        borderColor: colors.border,
-                        backgroundColor:
-                          slot === 'filled'
-                            ? '#3D9A6A'
-                            : slot === 'waiting'
-                              ? colors.primary
-                              : colors.background,
-                      }}
-                      testID={`stats-line-slot-${i}-${slot}`}
-                    />
-                  ))}
-                </View>
-                {model.validation.waitingForGap &&
-                model.validation.nextIndependentEligibleAtIso ? (
-                  <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
-                    {t('openings.lineValidationWaiting', {
-                      when: model.validation.nextIndependentEligibleAtIso
-                        .slice(0, 16)
-                        .replace('T', ' '),
-                    })}
-                  </Text>
-                ) : null}
-              </View>
-            ) : null}
-            {model.lastTrainedAtIso ? (
-              <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
-                {t('openings.lineProgressLastSession', {
-                  date: model.lastTrainedAtIso.slice(0, 16).replace('T', ' '),
-                })}
+            {model.pedagogy?.limitedHistoricalData ? (
+              <Text style={{ color: colors.mutedForeground, fontSize: 11 }}>
+                {t('openings.statsLimitedHistoricalData')}
               </Text>
             ) : null}
           </View>
 
-          {model.visualHistory.total > 0 ? (
-            <View style={{ gap: 6 }} testID="stats-line-visual-history">
-              <VisualExerciseHistoryStrip
-                history={model.visualHistory}
-                titleKey="openings.lineVisualHistoryTitle"
-                scopeHint={t('openings.lineVisualHistoryScope', {
-                  total: model.visualHistory.total,
-                })}
-                testID="stats-line-visual"
-              />
-              <Text style={{ color: colors.foreground, fontSize: 13 }}>
-                {t('openings.linePerfectOnStrip', {
-                  perfect: model.visualHistory.perfectCount,
-                  total: model.visualHistory.total,
-                  percent:
-                    model.visualHistory.perfectRate == null
-                      ? 0
-                      : Math.round(model.visualHistory.perfectRate * 100),
-                })}
-                {isLowSamplePerfectAttempts(model.visualHistory.total)
-                  ? ` · ${t('openings.statsLowSample')}`
-                  : ''}
+          {/* C. Mes performances — two primary indicators only */}
+          <Text style={[styles.section, { color: colors.mutedForeground }]}>
+            {t('openings.linePerfTitle')}
+          </Text>
+          <View style={styles.grid} testID="stats-line-perf">
+            <View
+              style={[styles.metric, { borderColor: colors.border, backgroundColor: colors.card }]}
+            >
+              <Text style={[styles.metricValue, { color: colors.foreground }]}>
+                {formatRate(model.firstTryRate)}
+              </Text>
+              <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>
+                {t('openings.linePerfFirstTry')}
               </Text>
               {(() => {
                 const den = model.visualHistory.cells.reduce(
@@ -436,183 +423,133 @@ export default function OpeningsStatsLineScreen() {
                 );
                 if (den <= 0) return null;
                 return (
-                  <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
-                    {t('openings.lineFirstTryOnStrip', { num, den })}
+                  <Text style={{ color: colors.mutedForeground, fontSize: 11 }}>
+                    {num}/{den}
                     {isLowSampleFirstTry(den) ? ` · ${t('openings.statsLowSample')}` : ''}
                   </Text>
                 );
               })()}
             </View>
-          ) : null}
-
-          <View style={{ gap: 6 }} testID="stats-line-modality">
-            <Text style={[styles.section, { color: colors.mutedForeground }]}>
-              {t('openings.statsModalityTitle')}
-            </Text>
-            {(
-              [
-                [t('openings.statsBoardBlindWithBoard'), model.modalityPerformance.withBoard],
-                [t('openings.statsBoardBlindWithoutBoard'), model.modalityPerformance.withoutBoard],
-              ] as const
-            ).map(([label, side]) => (
-              <View
-                key={label}
-                style={[styles.card, { borderColor: colors.border, backgroundColor: colors.card }]}
-              >
-                <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}>
-                  {label}
+            <View
+              style={[styles.metric, { borderColor: colors.border, backgroundColor: colors.card }]}
+            >
+              <Text style={[styles.metricValue, { color: colors.foreground }]}>
+                {model.visualHistory.perfectCount}/{model.visualHistory.total || 0}
+              </Text>
+              <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>
+                {t('openings.linePerfPerfect')}
+              </Text>
+              {isLowSamplePerfectAttempts(model.visualHistory.total) ? (
+                <Text style={{ color: colors.mutedForeground, fontSize: 11 }}>
+                  {t('openings.statsLowSample')}
                 </Text>
-                {side.completedEvaluableAttempts === 0 ? (
-                  <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
-                    {t('openings.lineModalityUntrained')}
-                  </Text>
-                ) : (
-                  <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
-                    {t('openings.statsMetricSessions')}: {side.completedEvaluableAttempts}
-                    {' · '}
-                    {t('openings.statsMetricPerfectAttempts')}:{' '}
-                    {formatRate(side.perfectAttemptRate.rate)} (
-                    {side.perfectAttemptRate.numerator}/{side.perfectAttemptRate.denominator})
-                    {' · '}
-                    {t('openings.statsMetricFirstTry')}: {formatRate(side.firstTryRate.rate)}
-                  </Text>
-                )}
-              </View>
-            ))}
+              ) : null}
+            </View>
           </View>
-
           {progressMessage ? (
             <Text
-              style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold', fontSize: 15 }}
+              style={{ color: colors.mutedForeground, fontSize: 12 }}
               testID="stats-line-progress-msg"
             >
               {progressMessage}
             </Text>
           ) : null}
-          <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
-            {t('openings.lineProgressMasteryVsSession')}
-          </Text>
 
-          {model.progressTone === 'none' ? (
+          {/* D. Dernières tentatives */}
+          {model.visualHistory.total > 0 ? (
+            <View style={{ gap: 6 }} testID="stats-line-visual-history">
+              <VisualExerciseHistoryStrip
+                history={model.visualHistory}
+                titleKey="openings.lineVisualHistoryTitle"
+                scopeHint={t('openings.lineVisualHistoryScope', {
+                  total: model.visualHistory.total,
+                })}
+                testID="stats-line-visual"
+              />
+            </View>
+          ) : model.progressTone === 'none' ? (
             <View style={{ gap: 6 }} testID="stats-line-never-trained">
               <Text style={{ color: colors.foreground }}>{t('openings.lineProgressNoneCta')}</Text>
             </View>
           ) : null}
 
-          <View style={styles.grid}>
-            {(
-              [
-                [t('openings.statsMetricSessions'), String(model.completedSessions)],
-                [t('openings.statsMetricFirstTry'), formatRate(model.firstTryRate)],
+          {/* E. Avec / sans échiquier — compact */}
+          <View style={{ gap: 6 }} testID="stats-line-modality">
+            <Text style={[styles.section, { color: colors.mutedForeground }]}>
+              {t('openings.statsModalityTitle')}
+            </Text>
+            {model.modalityPerformance.withBoard.completedEvaluableAttempts === 0 &&
+            model.modalityPerformance.withoutBoard.completedEvaluableAttempts === 0 ? (
+              <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
+                {model.modalityPerformance.unclassifiedSessions > 0
+                  ? t('openings.statsModalityUnclassifiedSessions', {
+                      count: model.modalityPerformance.unclassifiedSessions,
+                    })
+                  : t('openings.statsNoDataYet')}
+              </Text>
+            ) : (
+              (
                 [
-                  t('openings.lineProgressLastFirstTry'),
-                  model.lastFirstTryRate != null ? `${model.lastFirstTryRate} %` : '—',
-                ],
-                [
-                  t('openings.lineProgressBestFirstTry'),
-                  model.bestFirstTryRate != null ? `${model.bestFirstTryRate} %` : '—',
-                ],
-                [t('openings.statsMetricAutonomous'), formatRate(model.autonomousRate)],
-                [t('openings.lineProgressErrorsTotal'), String(model.totalErrors)],
-                [t('openings.lineProgressErrorsAvg'), formatAvgErrors(model.avgErrorsPerSession)],
-              ] as const
-            ).map(([label, value]) => (
-              <View
-                key={label}
-                style={[styles.metric, { borderColor: colors.border, backgroundColor: colors.card }]}
-              >
-                <Text style={[styles.metricValue, { color: colors.foreground }]}>{value}</Text>
-                <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>{label}</Text>
-              </View>
-            ))}
+                  [t('openings.statsBoardBlindWithBoard'), model.modalityPerformance.withBoard],
+                  [
+                    t('openings.statsBoardBlindWithoutBoard'),
+                    model.modalityPerformance.withoutBoard,
+                  ],
+                ] as const
+              ).map(([label, side]) =>
+                side.completedEvaluableAttempts === 0 ? null : (
+                  <Text
+                    key={label}
+                    style={{ color: colors.mutedForeground, fontSize: 13, marginBottom: 2 }}
+                  >
+                    {label}: {formatRate(side.firstTryRate.rate)} (
+                    {side.firstTryRate.numerator}/{side.firstTryRate.denominator}) ·{' '}
+                    {side.perfectAttemptRate.numerator}/{side.perfectAttemptRate.denominator}{' '}
+                    {t('openings.linePerfPerfect').toLowerCase()}
+                  </Text>
+                ),
+              )
+            )}
+            {model.modalityPerformance.unclassifiedSessions > 0 &&
+            (model.modalityPerformance.withBoard.completedEvaluableAttempts > 0 ||
+              model.modalityPerformance.withoutBoard.completedEvaluableAttempts > 0) ? (
+              <Text style={{ color: colors.mutedForeground, fontSize: 11 }}>
+                {t('openings.statsModalityUnclassifiedSessions', {
+                  count: model.modalityPerformance.unclassifiedSessions,
+                })}
+              </Text>
+            ) : null}
           </View>
 
-          {model.progressTone === 'trend' ? (
-            <View testID="stats-line-progress-chart">
-              <StatsMultiSeriesChart
-                labels={model.recentSessions
-                  .filter((s) => s.status === 'completed')
-                  .slice(0, 8)
-                  .reverse()
-                  .map((s) => s.endedAtIso.slice(5, 10))}
-                series={[
-                  {
-                    id: 'firstTry',
-                    label: t('openings.statsChartFirstTry'),
-                    color: colors.primary,
-                    values: model.recentSessions
-                      .filter((s) => s.status === 'completed')
-                      .slice(0, 8)
-                      .reverse()
-                      .map((s) => {
-                        const denom = Math.max(s.expectedUserMoves, s.resolvedUserMoves);
-                        return denom > 0
-                          ? Math.round((100 * s.firstTryCorrect) / denom)
-                          : null;
-                      }),
-                  },
-                ]}
-                accessibilityLabel={t('openings.statsChartFirstTry')}
-                valueSuffix="%"
-                yMax={100}
-              />
-            </View>
-          ) : null}
-
+          {/* F. Difficultés — erreurs fréquentes uniquement (≥3 présentations) */}
           <Text style={[styles.section, { color: colors.mutedForeground }]}>
-            {t('openings.lineProgressHistory')}
+            {t('openings.statsFrequentErrorsCurrent')}
           </Text>
-          {model.recentSessions.length === 0 ? (
-            <Text style={{ color: colors.mutedForeground }}>{t('openings.lineProgressNoHistory')}</Text>
-          ) : (
-            model.recentSessions.map((s) => {
-              const denom = Math.max(s.expectedUserMoves, s.resolvedUserMoves);
-              const firstTry = denom > 0 ? Math.round((100 * s.firstTryCorrect) / denom) : null;
-              return (
-                <View
-                  key={s.id}
-                  style={[styles.card, { borderColor: colors.border, backgroundColor: colors.card }]}
-                  testID={`stats-line-session-${s.id}`}
-                >
-                  <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}>
-                    {s.endedAtIso.slice(0, 16).replace('T', ' ')} ·{' '}
-                    {t(`openings.statsMode.${s.exerciseMode}` as 'openings.statsMode.play')}
-                  </Text>
-                  <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
-                    {t(`openings.lineProgressStatus.${s.status}`)}
-                    {firstTry != null ? ` · ${firstTry} %` : ''}
-                    {` · ${t('openings.reciteTotalErrors', { count: s.wrongLegal })}`}
-                    {` · ${t('openings.reciteRevealed', { count: s.revealedCount })}`}
-                    {s.activeDurationMs > 0 ? ` · ${formatDuration(s.activeDurationMs)}` : ''}
-                  </Text>
-                </View>
-              );
-            })
-          )}
-
-          <Text style={[styles.section, { color: colors.mutedForeground }]}>
-            {t('openings.lineProgressWeakPlies')}
+          <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
+            {t('openings.statsFrequentErrorsHint')}
           </Text>
-          {model.weakPlies.length === 0 ? (
-            <Text style={{ color: colors.mutedForeground }}>{t('openings.statsNoWeakPlies')}</Text>
+          {frequentErrors.length === 0 ? (
+            <Text style={{ color: colors.mutedForeground }} testID="stats-line-frequent-empty">
+              {t('openings.lineFrequentEmpty')}
+            </Text>
           ) : (
-            model.weakPlies.slice(0, 12).map((p) => (
+            frequentErrors.slice(0, 8).map((err) => (
               <Pressable
-                key={`${p.exerciseMode}:${p.plyIndex}`}
-                onPress={() => setWeakPlyIndex(p.plyIndex)}
+                key={`${err.plyIndex}:${err.expectedSan ?? ''}`}
+                onPress={() => setWeakPlyIndex(err.plyIndex)}
                 style={[styles.card, { borderColor: colors.border, backgroundColor: colors.card }]}
+                testID={`stats-line-frequent-${err.plyIndex}`}
               >
                 <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}>
-                  #{p.plyIndex + 1} {p.expectedSan ?? '—'}
+                  {formatPlyLabel(err.plyIndex, err.expectedSan)}
                 </Text>
                 <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
-                  {t('openings.statsWeakMeta', {
-                    asked: p.timesAsked,
-                    wrong: p.wrongLegal,
-                    reveal: p.revealedCount,
-                    fragility: Math.round(
-                      ((p.wrongLegal + p.revealedCount) / Math.max(1, p.timesAsked)) * 100,
-                    ),
+                  {t('openings.lineFrequentMeta', {
+                    errors: err.presentationsWithError,
+                    presentations: err.distinctPresentations,
+                    when: err.lastErrorAtIso
+                      ? err.lastErrorAtIso.slice(0, 16).replace('T', ' ')
+                      : '—',
                   })}
                 </Text>
               </Pressable>
@@ -637,9 +574,50 @@ export default function OpeningsStatsLineScreen() {
             </View>
           ) : null}
 
-          <Text style={[styles.section, { color: colors.mutedForeground }]}>
-            {t('openings.lineProgressRetrain')}
-          </Text>
+          {/* Historique détaillé (sessions + interruptions) — secondaire */}
+          {model.recentSessions.length > 0 ? (
+            <View style={{ gap: 6 }} testID="stats-line-history-detail">
+              <Text style={[styles.section, { color: colors.mutedForeground }]}>
+                {t('openings.lineProgressHistory')}
+              </Text>
+              {model.recentSessions.slice(0, 10).map((s) => {
+                const denom =
+                  s.presentedUserMoves > 0
+                    ? s.presentedUserMoves
+                    : s.resolvedUserMoves > 0
+                      ? s.resolvedUserMoves
+                      : 0;
+                const firstTry =
+                  denom > 0
+                    ? Math.round((100 * Math.min(s.firstTryCorrect, denom)) / denom)
+                    : null;
+                return (
+                  <View
+                    key={s.id}
+                    style={[
+                      styles.card,
+                      { borderColor: colors.border, backgroundColor: colors.card },
+                    ]}
+                    testID={`stats-line-session-${s.id}`}
+                  >
+                    <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}>
+                      {s.endedAtIso.slice(0, 16).replace('T', ' ')} ·{' '}
+                      {t(`openings.statsMode.${s.exerciseMode}` as 'openings.statsMode.play')}
+                    </Text>
+                    <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
+                      {t(`openings.lineProgressStatus.${s.status}`)}
+                      {firstTry != null ? ` · ${firstTry} %` : ''}
+                      {` · ${t('openings.reciteTotalErrors', { count: s.wrongLegal })}`}
+                      {` · ${t('openings.reciteRevealed', { count: s.revealedCount })}`}
+                      {s.activeDurationMs > 0 ? ` · ${formatDuration(s.activeDurationMs)}` : ''}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+          ) : null}
+
+          {/* G. Actions — primaire / secondaire / reset secondaire */}
           <View style={styles.actions}>
             <Pressable
               onPress={launchPlay}
@@ -652,19 +630,22 @@ export default function OpeningsStatsLineScreen() {
             </Pressable>
             <Pressable
               onPress={launchRecite}
-              style={[styles.action, { backgroundColor: colors.primary }]}
+              style={[
+                styles.action,
+                { borderColor: colors.primary, borderWidth: 1, backgroundColor: 'transparent' },
+              ]}
               testID="stats-line-recite"
             >
-              <Text style={{ color: colors.primaryForeground, fontFamily: 'Inter_600SemiBold' }}>
+              <Text style={{ color: colors.primary, fontFamily: 'Inter_600SemiBold' }}>
                 {t('openings.statsShortcutRecite')}
               </Text>
             </Pressable>
             <Pressable
               onPress={resetLine}
-              style={[styles.action, { borderColor: colors.border, borderWidth: 1 }]}
+              style={{ paddingVertical: 10, alignItems: 'center' }}
               testID="stats-line-reset"
             >
-              <Text style={{ color: colors.mutedForeground, fontFamily: 'Inter_600SemiBold' }}>
+              <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
                 {t('openings.statsResetLine')}
               </Text>
             </Pressable>
@@ -676,9 +657,9 @@ export default function OpeningsStatsLineScreen() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, paddingHorizontal: 14, gap: 8 },
+  root: { flex: 1, paddingHorizontal: 16, gap: 10 },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  body: { gap: 8, paddingBottom: 24 },
+  body: { gap: 10, paddingBottom: 32, paddingHorizontal: 2 },
   section: {
     fontSize: 11,
     fontFamily: 'Inter_600SemiBold',

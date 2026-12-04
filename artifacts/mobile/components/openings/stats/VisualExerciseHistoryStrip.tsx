@@ -67,7 +67,7 @@ export function VisualExerciseHistoryStrip({
               const bg = perfect ? '#3D9A6A' : '#B86A6A';
               return (
                 <Pressable
-                  key={cell.sessionId}
+                  key={cell.attemptId ?? cell.sessionId}
                   onPress={() => setSelected(cell)}
                   accessibilityRole="button"
                   accessibilityLabel={

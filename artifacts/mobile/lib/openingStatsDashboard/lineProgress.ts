@@ -55,11 +55,20 @@ export type OpeningLineProgressModel = OpeningLineDetail & {
   lineLength: number;
 };
 
+/**
+ * Same formula as dashboard first-try: correct first tries / presented (or
+ * resolved) user plies. Never inflate with unused expectedUserMoves.
+ */
 function sessionFirstTryRate(row: OpeningSessionHistoryRow): number | null {
   if (row.status !== 'completed') return null;
-  const denom = Math.max(row.expectedUserMoves, row.resolvedUserMoves);
+  const denom =
+    row.presentedUserMoves > 0
+      ? row.presentedUserMoves
+      : row.resolvedUserMoves > 0
+        ? row.resolvedUserMoves
+        : 0;
   if (denom <= 0) return null;
-  return Math.round((100 * row.firstTryCorrect) / denom);
+  return Math.round((100 * Math.min(row.firstTryCorrect, denom)) / denom);
 }
 
 function pickUnifiedMastery(

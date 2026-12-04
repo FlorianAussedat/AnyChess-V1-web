@@ -3,6 +3,7 @@ export * from './config.ts';
 export * from './qualifyPresentation.ts';
 export * from './derivePedagogicalState.ts';
 export * from './performanceRates.ts';
+export * from './exerciseAttempts.ts';
 export * from './learningBridge.ts';
 export * from './folderAggregation.ts';
 export * from './acquisitionProgression.ts';
