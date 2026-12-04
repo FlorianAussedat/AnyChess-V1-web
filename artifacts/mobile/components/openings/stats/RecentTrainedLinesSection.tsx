@@ -20,14 +20,23 @@ type Props = {
   onSeeAll: () => void;
 };
 
+function localDayKey(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 function formatRelativeDay(iso: string | null, t: Translate): string {
   if (!iso) return '—';
-  const day = iso.slice(0, 10);
-  const today = new Date().toISOString().slice(0, 10);
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso.slice(0, 10);
+  const day = localDayKey(parsed);
+  const today = localDayKey(new Date());
   if (day === today) return t('openings.statsRecentToday');
   const y = new Date();
   y.setDate(y.getDate() - 1);
-  if (day === y.toISOString().slice(0, 10)) return t('openings.statsRecentYesterday');
+  if (day === localDayKey(y)) return t('openings.statsRecentYesterday');
   return day;
 }
 

@@ -376,6 +376,23 @@ describe('stats reliability scenarios (vc17 brief)', () => {
       });
       assert.doesNotMatch(modality, /\{count\}/);
       assert.match(modality, /4/);
+      const validation = translate(lang, 'openings.lineValidationProgress', {
+        count: 2,
+        needed: 3,
+      });
+      assert.doesNotMatch(validation, /\{count\}|\{needed\}|\{\{/);
+      assert.match(validation, /2\/3|2/);
+      const frequent = translate(lang, 'openings.lineFrequentMeta', {
+        errors: 3,
+        presentations: 5,
+        when: '2026-12-03 10:00',
+      });
+      assert.doesNotMatch(frequent, /\{errors\}|\{presentations\}|\{when\}|\{\{/);
+      assert.match(frequent, /3/);
+      assert.match(frequent, /5/);
+      const beginner = translate(lang, 'openings.statsBeginnerAcquisitionHint');
+      assert.ok(beginner.length > 10);
+      assert.doesNotMatch(beginner, /\{[a-z]+\}/);
     }
   });
 });

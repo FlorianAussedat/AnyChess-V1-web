@@ -355,6 +355,21 @@ export type MessageKey =
   | 'openings.statsLimitedHistoricalData'
   | 'openings.statsModalityTitle'
   | 'openings.statsModalityUnclassifiedSessions'
+  | 'openings.linePerfTitle'
+  | 'openings.linePerfFirstTry'
+  | 'openings.linePerfPerfect'
+  | 'openings.lineValidationExplain'
+  | 'openings.lineValidationProgress'
+  | 'openings.lineAcquiredLabel'
+  | 'openings.lineFrequentEmpty'
+  | 'openings.lineFrequentMeta'
+  | 'openings.statsBeginnerAcquisitionHint'
+  | 'openings.statsWhatToWorkNow'
+  | 'openings.statsNoRevisionScheduled'
+  | 'openings.statsMetricDistinctLines'
+  | 'openings.statsMetricCompletedExercises'
+  | 'openings.statsOpenByOpening'
+  | 'openings.statsBoardBlindUnclassifiedSessions'
   | 'openings.linePedagogyLearning'
   | 'openings.linePedagogyAcquired'
   | 'openings.linePedagogyConsolidate'
@@ -2165,13 +2180,13 @@ const fr: Dict = {
   'openings.statsSectionWeak': 'Erreurs',
   'openings.statsMasteryModeHint': 'Maîtrise affichée pour : {{mode}}',
   'openings.statsMetricLines': 'Lignes',
-  'openings.statsMetricWorked': 'Travaillées',
+  'openings.statsMetricWorked': 'Lignes distinctes travaillées',
   'openings.statsMetricNew': 'Jamais évaluées',
   'openings.statsMetricMastered': 'Maîtrisées',
   'openings.statsMetricLearning': 'En apprentissage',
   'openings.statsMetricFragile': 'Fragiles',
   'openings.statsMetricDue': 'À réviser',
-  'openings.statsMetricSessions': 'Sessions terminées',
+  'openings.statsMetricSessions': 'Exercices terminés',
   'openings.statsMetricMoves': 'Coups évalués',
   'openings.statsMetricTime': 'Temps d’entraînement',
   'openings.statsMetricFirstTry': 'Réussite 1er essai',
@@ -2216,7 +2231,7 @@ const fr: Dict = {
     '{{count}} coup(s) issus d’anciennes sessions « Réviser » ne peuvent pas être classés avec/sans échiquier. Les nouvelles sessions Jouer/Récite depuis Réviser sont correctement ventilées.',
   'openings.statsBoardBlindOneSided':
     'Données présentes d’un seul côté — la comparaison reste indisponible (minimum {{min}} coups de chaque côté).',
-  'openings.statsBoardBlindUnclassifiedVolume': '{{count}} coup(s) historiques non classés',
+  'openings.statsBoardBlindUnclassifiedVolume': '{{count}} coup(s) historiques non classés (modalité inconnue)',
   'openings.statsMetricPeriodEvolutionHint':
     'Écart en points de pourcentage du 1er essai entre le premier et le dernier intervalle non vide de la période.',
   'openings.statsBoardBlindEqual': 'Ton taux de réussite est équivalent avec ou sans échiquier.',
@@ -2229,7 +2244,7 @@ const fr: Dict = {
   'openings.statsMetricUnworked': 'Non travaillées',
   'openings.statsMetricPerfectAttempts': 'Exercices réussis sans erreur',
   'openings.statsNoDataYet': 'Pas encore de données',
-  'openings.statsTodayWork': 'À travailler aujourd’hui',
+  'openings.statsTodayWork': 'Que travailler maintenant ?',
   'openings.statsTodayWorkHint': 'Catégories indépendantes — ne les additionnez pas.',
   'openings.statsFrequentErrorsCurrent': 'Erreurs fréquentes',
   'openings.statsFrequentErrorsHint': 'Positions manquées sur au moins 3 présentations distinctes.',
@@ -2301,6 +2316,25 @@ const fr: Dict = {
   'openings.statsLimitedHistoricalData': 'Données historiques limitées',
   'openings.statsModalityTitle': 'Avec et sans échiquier',
   'openings.statsModalityUnclassifiedSessions':
+    '{{count}} entraînement(s) enregistré(s) — modalité inconnue.',
+  'openings.linePerfTitle': 'Mes performances',
+  'openings.linePerfFirstTry': 'Coups corrects au premier essai',
+  'openings.linePerfPerfect': 'Exercices réussis intégralement',
+  'openings.lineValidationExplain':
+    'Trois réussites parfaites espacées d’au moins 18 heures.',
+  'openings.lineValidationProgress': '{{count}}/{{needed}} validations indépendantes',
+  'openings.lineAcquiredLabel': 'Acquise',
+  'openings.lineFrequentEmpty': 'Aucune erreur fréquente identifiée pour le moment.',
+  'openings.lineFrequentMeta':
+    '{{errors}} présentation(s) en erreur sur {{presentations}} évaluables · dernière {{when}}',
+  'openings.statsBeginnerAcquisitionHint':
+    'Tes premières acquisitions nécessitent plusieurs entraînements espacés.',
+  'openings.statsWhatToWorkNow': 'Que travailler maintenant ?',
+  'openings.statsNoRevisionScheduled': 'Aucune révision planifiée pour le moment.',
+  'openings.statsMetricDistinctLines': 'Lignes distinctes travaillées',
+  'openings.statsMetricCompletedExercises': 'Exercices terminés',
+  'openings.statsOpenByOpening': 'Voir les statistiques par ouverture',
+  'openings.statsBoardBlindUnclassifiedSessions':
     '{{count}} entraînement(s) enregistré(s) — modalité inconnue.',
   'openings.linePedagogyLearning':
     'En apprentissage — {{count}} réussites indépendantes sur {{needed}}.',
@@ -4291,13 +4325,13 @@ const en: Dict = {
   'openings.statsSectionWeak': 'Errors',
   'openings.statsMasteryModeHint': 'Mastery shown for: {{mode}}',
   'openings.statsMetricLines': 'Lines',
-  'openings.statsMetricWorked': 'Worked',
+  'openings.statsMetricWorked': 'Distinct lines trained',
   'openings.statsMetricNew': 'Never evaluated',
   'openings.statsMetricMastered': 'Mastered',
   'openings.statsMetricLearning': 'Learning',
   'openings.statsMetricFragile': 'Fragile',
   'openings.statsMetricDue': 'Due',
-  'openings.statsMetricSessions': 'Completed sessions',
+  'openings.statsMetricSessions': 'Completed exercises',
   'openings.statsMetricMoves': 'Evaluated moves',
   'openings.statsMetricTime': 'Training time',
   'openings.statsMetricFirstTry': 'First-try success',
@@ -4342,7 +4376,7 @@ const en: Dict = {
     '{{count}} move(s) from legacy “Review” sessions cannot be classified with/without a board. New Play/Recite sessions launched from Review are split correctly.',
   'openings.statsBoardBlindOneSided':
     'Data exists on only one side — comparison stays unavailable (minimum {{min}} moves on each side).',
-  'openings.statsBoardBlindUnclassifiedVolume': '{{count}} historical unclassified move(s)',
+  'openings.statsBoardBlindUnclassifiedVolume': '{{count}} historical unclassified move(s) (unknown modality)',
   'openings.statsMetricPeriodEvolutionHint':
     'Percentage-point gap in first-try rate between the first and last non-empty bucket of the period.',
   'openings.statsBoardBlindEqual': 'Your success rate is equivalent with or without a board.',
@@ -4355,7 +4389,7 @@ const en: Dict = {
   'openings.statsMetricUnworked': 'Unworked',
   'openings.statsMetricPerfectAttempts': 'Error-free completed exercises',
   'openings.statsNoDataYet': 'No data yet',
-  'openings.statsTodayWork': 'To work on today',
+  'openings.statsTodayWork': 'What to work on now?',
   'openings.statsTodayWorkHint': 'Independent categories — do not add them up.',
   'openings.statsFrequentErrorsCurrent': 'Frequent errors',
   'openings.statsFrequentErrorsHint': 'Positions missed on at least 3 distinct presentations.',
@@ -4428,6 +4462,25 @@ const en: Dict = {
   'openings.statsModalityTitle': 'With and without board',
   'openings.statsModalityUnclassifiedSessions':
     '{{count}} recorded training(s) — modality unknown.',
+  'openings.linePerfTitle': 'My performance',
+  'openings.linePerfFirstTry': 'Correct moves on first try',
+  'openings.linePerfPerfect': 'Fully successful exercises',
+  'openings.lineValidationExplain':
+    'Three perfect successes at least 18 hours apart.',
+  'openings.lineValidationProgress': '{{count}}/{{needed}} independent validations',
+  'openings.lineAcquiredLabel': 'Acquired',
+  'openings.lineFrequentEmpty': 'No frequent errors identified yet.',
+  'openings.lineFrequentMeta':
+    '{{errors}} error presentation(s) of {{presentations}} evaluable · last {{when}}',
+  'openings.statsBeginnerAcquisitionHint':
+    'Your first acquisitions need several spaced training sessions.',
+  'openings.statsWhatToWorkNow': 'What to work on now?',
+  'openings.statsNoRevisionScheduled': 'No revision scheduled for now.',
+  'openings.statsMetricDistinctLines': 'Distinct lines trained',
+  'openings.statsMetricCompletedExercises': 'Completed exercises',
+  'openings.statsOpenByOpening': 'See stats by opening',
+  'openings.statsBoardBlindUnclassifiedSessions':
+    '{{count}} recorded training(s) — unknown modality.',
   'openings.linePedagogyLearning':
     'Learning — {{count}} independent successes out of {{needed}}.',
   'openings.linePedagogyAcquired': 'Acquired — next review {{when}}.',
