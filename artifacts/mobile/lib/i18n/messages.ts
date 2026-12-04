@@ -370,6 +370,42 @@ export type MessageKey =
   | 'openings.statsMetricCompletedExercises'
   | 'openings.statsOpenByOpening'
   | 'openings.statsBoardBlindUnclassifiedSessions'
+  | 'openings.exerciseResultPerfect'
+  | 'openings.exerciseResultCorrected'
+  | 'openings.exerciseResultAssisted'
+  | 'openings.exerciseResultRevealed'
+  | 'openings.exerciseResultInsufficient'
+  | 'openings.exerciseHistoryOldest'
+  | 'openings.exerciseHistoryNewest'
+  | 'openings.exerciseUnaidedRate'
+  | 'openings.exercisePerfectRate'
+  | 'openings.exerciseFirstTryRate'
+  | 'openings.exerciseCountsMoves'
+  | 'openings.exerciseCountsExercises'
+  | 'openings.exerciseCountsPerfectLow'
+  | 'openings.attemptDetailTitle'
+  | 'openings.attemptDetailUnavailable'
+  | 'openings.attemptYourMove'
+  | 'openings.attemptExpectedMove'
+  | 'openings.attemptReviewErrors'
+  | 'openings.attemptNoErrors'
+  | 'openings.feelingPrompt'
+  | 'openings.feelingHard'
+  | 'openings.feelingHesitant'
+  | 'openings.feelingComfortable'
+  | 'openings.feelingHint'
+  | 'openings.feelingNone'
+  | 'openings.lineValidationsLeft'
+  | 'openings.lineLastAttemptsTitle'
+  | 'openings.lineDifficultiesTitle'
+  | 'openings.lineMissedMeta'
+  | 'openings.statsHelpExerciseResults'
+  | 'openings.statsHelpUnaidedRate'
+  | 'openings.wellPlayed'
+  | 'openings.continueTraining'
+  | 'openings.attemptErrorsLabel'
+  | 'openings.attemptHintsLabel'
+  | 'openings.attemptRevealsLabel'
   | 'openings.linePedagogyLearning'
   | 'openings.linePedagogyAcquired'
   | 'openings.linePedagogyConsolidate'
@@ -2336,6 +2372,42 @@ const fr: Dict = {
   'openings.statsOpenByOpening': 'Voir les statistiques par ouverture',
   'openings.statsBoardBlindUnclassifiedSessions':
     '{{count}} entraînement(s) enregistré(s) — modalité inconnue.',
+  'openings.exerciseResultPerfect': 'Parfaite',
+  'openings.exerciseResultCorrected': 'Après correction',
+  'openings.exerciseResultAssisted': 'Avec aide',
+  'openings.exerciseResultRevealed': 'Avec révélation',
+  'openings.exerciseResultInsufficient': 'Données insuffisantes',
+  'openings.exerciseHistoryOldest': 'Plus ancien',
+  'openings.exerciseHistoryNewest': 'Plus récent',
+  'openings.exerciseUnaidedRate': 'Exercices réussis sans aide',
+  'openings.exercisePerfectRate': 'Exercices parfaits',
+  'openings.exerciseFirstTryRate': 'Coups corrects au premier essai',
+  'openings.exerciseCountsMoves': '{{num}}/{{den}} coups',
+  'openings.exerciseCountsExercises': '{{num}}/{{den}} exercices',
+  'openings.exerciseCountsPerfectLow': '{{num}} exercice(s) parfait(s) sur {{den}}',
+  'openings.attemptDetailTitle': 'Détail de la tentative',
+  'openings.attemptDetailUnavailable': 'Détail non disponible pour cet ancien exercice.',
+  'openings.attemptYourMove': 'Ton coup : {{san}}',
+  'openings.attemptExpectedMove': 'Coup attendu : {{san}}',
+  'openings.attemptReviewErrors': 'Revoir mes {{count}} erreurs',
+  'openings.attemptNoErrors': 'Aucune erreur enregistrée.',
+  'openings.feelingPrompt': 'Comment as-tu vécu cette ligne ?',
+  'openings.feelingHard': 'Difficile',
+  'openings.feelingHesitant': 'Hésitant',
+  'openings.feelingComfortable': 'À l’aise',
+  'openings.feelingHint': 'Facultatif, sans incidence sur ta maîtrise.',
+  'openings.feelingNone': 'Non renseigné',
+  'openings.lineValidationsLeft': 'Encore une réussite parfaite pour acquérir cette ligne.',
+  'openings.lineLastAttemptsTitle': 'Mes 10 dernières tentatives',
+  'openings.lineDifficultiesTitle': 'Mes difficultés',
+  'openings.lineMissedMeta': 'Manqué {{errors}} fois sur {{presentations}} présentations',
+  'openings.statsHelpExerciseResults': 'Quatre résultats exclusifs : parfaite, après correction, avec aide, avec révélation (priorité révélation > aide > correction > parfaite).',
+  'openings.statsHelpUnaidedRate': 'Exercices terminés sans indice ni révélation (parfaits + après correction) / exercices terminés évaluables.',
+  'openings.wellPlayed': 'Bien joué !',
+  'openings.continueTraining': 'Continuer l’entraînement',
+  'openings.attemptErrorsLabel': 'Erreurs',
+  'openings.attemptHintsLabel': 'Indices',
+  'openings.attemptRevealsLabel': 'Révélations',
   'openings.linePedagogyLearning':
     'En apprentissage — {{count}} réussites indépendantes sur {{needed}}.',
   'openings.linePedagogyAcquired': 'Acquise — prochaine révision {{when}}.',
@@ -4481,6 +4553,42 @@ const en: Dict = {
   'openings.statsOpenByOpening': 'See stats by opening',
   'openings.statsBoardBlindUnclassifiedSessions':
     '{{count}} recorded training(s) — unknown modality.',
+  'openings.exerciseResultPerfect': 'Perfect',
+  'openings.exerciseResultCorrected': 'After correction',
+  'openings.exerciseResultAssisted': 'With help',
+  'openings.exerciseResultRevealed': 'With revelation',
+  'openings.exerciseResultInsufficient': 'Insufficient data',
+  'openings.exerciseHistoryOldest': 'Oldest',
+  'openings.exerciseHistoryNewest': 'Newest',
+  'openings.exerciseUnaidedRate': 'Exercises completed without help',
+  'openings.exercisePerfectRate': 'Perfect exercises',
+  'openings.exerciseFirstTryRate': 'Correct moves on first try',
+  'openings.exerciseCountsMoves': '{{num}}/{{den}} moves',
+  'openings.exerciseCountsExercises': '{{num}}/{{den}} exercises',
+  'openings.exerciseCountsPerfectLow': '{{num}} perfect exercise(s) out of {{den}}',
+  'openings.attemptDetailTitle': 'Attempt detail',
+  'openings.attemptDetailUnavailable': 'Detail unavailable for this older exercise.',
+  'openings.attemptYourMove': 'Your move: {{san}}',
+  'openings.attemptExpectedMove': 'Expected move: {{san}}',
+  'openings.attemptReviewErrors': 'Review my {{count}} errors',
+  'openings.attemptNoErrors': 'No recorded errors.',
+  'openings.feelingPrompt': 'How did this line feel?',
+  'openings.feelingHard': 'Hard',
+  'openings.feelingHesitant': 'Hesitant',
+  'openings.feelingComfortable': 'Comfortable',
+  'openings.feelingHint': 'Optional — does not affect mastery.',
+  'openings.feelingNone': 'Not set',
+  'openings.lineValidationsLeft': 'One more perfect success to acquire this line.',
+  'openings.lineLastAttemptsTitle': 'My last 10 attempts',
+  'openings.lineDifficultiesTitle': 'My difficulties',
+  'openings.lineMissedMeta': 'Missed {{errors}} times in {{presentations}} presentations',
+  'openings.statsHelpExerciseResults': 'Four exclusive results: perfect, after correction, with help, with revelation (priority revelation > help > correction > perfect).',
+  'openings.statsHelpUnaidedRate': 'Finished exercises without hint or reveal (perfect + after correction) / evaluable finished exercises.',
+  'openings.wellPlayed': 'Well played!',
+  'openings.continueTraining': 'Continue training',
+  'openings.attemptErrorsLabel': 'Errors',
+  'openings.attemptHintsLabel': 'Hints',
+  'openings.attemptRevealsLabel': 'Revelations',
   'openings.linePedagogyLearning':
     'Learning — {{count}} independent successes out of {{needed}}.',
   'openings.linePedagogyAcquired': 'Acquired — next review {{when}}.',

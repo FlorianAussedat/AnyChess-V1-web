@@ -1,5 +1,6 @@
 /**
- * Chronological green ✓ / soft-red ✕ strip for completed evaluable exercises.
+ * Chronological four-color strip for completed evaluable exercises.
+ * Oldest → newest; never pads with empty cells.
  */
 import React, { useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -7,31 +8,72 @@ import { Ionicons } from '@expo/vector-icons';
 import { useColors } from '@/hooks/useColors';
 import { useTranslation } from '@/hooks/useTranslation';
 import { DesignTokens } from '@/constants/designTokens';
-import type { VisualExerciseCell, VisualExerciseHistory } from '@/lib/openingPedagogy';
-import { isLowSamplePerfectAttempts } from '@/lib/openingPedagogy';
+import type {
+  ExerciseResultCategory,
+  VisualExerciseCell,
+  VisualExerciseHistory,
+} from '@/lib/openingPedagogy';
+import {
+  exerciseResultColor,
+  exerciseResultIcon,
+} from '@/lib/openingPedagogy';
 
 type Props = {
   history: VisualExerciseHistory;
   titleKey?: 'openings.statsVisualHistoryTitle' | 'openings.lineVisualHistoryTitle';
   scopeHint?: string;
+  /** Opens the line fiche (legacy). Prefer onOpenAttempt when available. */
   onOpenLine?: (cell: VisualExerciseCell) => void;
+  /** Opens the attempt detail (preferred). */
+  onOpenAttempt?: (cell: VisualExerciseCell) => void;
+  showDistribution?: boolean;
   testID?: string;
 };
+
+function resultLabelKey(
+  outcome: ExerciseResultCategory,
+):
+  | 'openings.exerciseResultPerfect'
+  | 'openings.exerciseResultCorrected'
+  | 'openings.exerciseResultAssisted'
+  | 'openings.exerciseResultRevealed'
+  | 'openings.exerciseResultInsufficient' {
+  switch (outcome) {
+    case 'perfect':
+      return 'openings.exerciseResultPerfect';
+    case 'corrected':
+      return 'openings.exerciseResultCorrected';
+    case 'assisted':
+      return 'openings.exerciseResultAssisted';
+    case 'revealed':
+      return 'openings.exerciseResultRevealed';
+    default:
+      return 'openings.exerciseResultInsufficient';
+  }
+}
 
 export function VisualExerciseHistoryStrip({
   history,
   titleKey = 'openings.statsVisualHistoryTitle',
   scopeHint,
   onOpenLine,
+  onOpenAttempt,
+  showDistribution = true,
   testID = 'stats-visual-history',
 }: Props) {
   const colors = useColors();
   const { t } = useTranslation();
   const [selected, setSelected] = useState<VisualExerciseCell | null>(null);
 
-  const perfectPct =
-    history.perfectRate == null ? null : Math.round(history.perfectRate * 100);
-  const lowSample = isLowSamplePerfectAttempts(history.total);
+  const dist = history.distribution;
+  const legend = (
+    [
+      ['perfect', dist.perfect, 'openings.exerciseResultPerfect'] as const,
+      ['corrected', dist.corrected, 'openings.exerciseResultCorrected'] as const,
+      ['assisted', dist.assisted, 'openings.exerciseResultAssisted'] as const,
+      ['revealed', dist.revealed, 'openings.exerciseResultRevealed'] as const,
+    ] as const
+  ).filter(([, count]) => count > 0 || history.total > 0);
 
   return (
     <View style={styles.wrap} testID={testID}>
@@ -46,55 +88,76 @@ export function VisualExerciseHistoryStrip({
         </Text>
       ) : (
         <>
-          <Text
-            style={[styles.summary, { color: colors.foreground }]}
-            testID={`${testID}-summary`}
-          >
-            {t('openings.statsVisualHistorySummary', {
-              percent: perfectPct ?? 0,
-              perfect: history.perfectCount,
-              total: history.total,
-            })}
-          </Text>
-          {lowSample ? (
+          <View style={styles.axisRow}>
             <Text style={{ color: colors.mutedForeground, fontSize: 11 }}>
-              {t('openings.statsLowSample')}
+              {t('openings.exerciseHistoryOldest')}
             </Text>
-          ) : null}
+            <Text style={{ color: colors.mutedForeground, fontSize: 11 }}>
+              {t('openings.exerciseHistoryNewest')}
+            </Text>
+          </View>
           <View style={styles.grid} testID={`${testID}-grid`}>
-            {history.cells.map((cell) => {
-              const perfect = cell.outcome === 'perfect';
-              const bg = perfect ? '#3D9A6A' : '#B86A6A';
+            {history.cells.map((cell, index) => {
+              const bg = exerciseResultColor(cell.outcome);
+              const icon = exerciseResultIcon(cell.outcome);
+              const selectedCell = selected?.attemptId === cell.attemptId;
               return (
                 <Pressable
                   key={cell.attemptId ?? cell.sessionId}
-                  onPress={() => setSelected(cell)}
+                  onPress={() => {
+                    if (onOpenAttempt) {
+                      onOpenAttempt(cell);
+                      return;
+                    }
+                    setSelected(cell);
+                  }}
                   accessibilityRole="button"
-                  accessibilityLabel={
-                    perfect
-                      ? t('openings.statsVisualCellPerfect')
-                      : t('openings.statsVisualCellImperfect')
-                  }
+                  accessibilityLabel={t(resultLabelKey(cell.outcome))}
                   style={({ pressed }) => [
                     styles.cell,
-                    { backgroundColor: bg, opacity: pressed ? 0.75 : 1 },
+                    {
+                      backgroundColor: bg,
+                      opacity: pressed ? 0.75 : 1,
+                      borderWidth: selectedCell ? 2 : 0,
+                      borderColor: '#FFFFFF',
+                    },
                   ]}
-                  testID={`${testID}-cell-${cell.sessionId}`}
+                  testID={`${testID}-cell-${index}`}
                 >
-                  <Ionicons
-                    name={perfect ? 'checkmark' : 'close'}
-                    size={14}
-                    color="#FFFFFF"
-                  />
+                  <Ionicons name={icon} size={14} color="#FFFFFF" />
                 </Pressable>
               );
             })}
           </View>
+
+          {showDistribution ? (
+            <View style={styles.legend} testID={`${testID}-legend`}>
+              {legend.map(([key, count, labelKey]) => (
+                <View key={key} style={styles.legendRow}>
+                  <View
+                    style={[styles.legendDot, { backgroundColor: exerciseResultColor(key) }]}
+                  />
+                  <Text style={{ color: colors.mutedForeground, fontSize: 13, flex: 1 }}>
+                    {t(labelKey)}
+                  </Text>
+                  <Text
+                    style={{
+                      color: colors.foreground,
+                      fontFamily: DesignTokens.typography.weightSemiBold,
+                      fontSize: 13,
+                    }}
+                  >
+                    {count}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
         </>
       )}
 
       <Modal
-        visible={selected != null}
+        visible={selected != null && !onOpenAttempt}
         transparent
         animationType="fade"
         onRequestClose={() => setSelected(null)}
@@ -113,27 +176,13 @@ export function VisualExerciseHistoryStrip({
                 <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
                   {selected.atIso.slice(0, 16).replace('T', ' ')}
                 </Text>
-                <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
-                  {selected.folderName}
-                  {selected.side
-                    ? ` · ${t(
-                        selected.side === 'white'
-                          ? 'openings.statsSide.white'
-                          : 'openings.statsSide.black',
-                      )}`
-                    : ''}
-                </Text>
-                <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
-                  {selected.modality === 'with-board'
-                    ? t('openings.statsBoardBlindWithBoard')
-                    : selected.modality === 'without-board'
-                      ? t('openings.statsBoardBlindWithoutBoard')
-                      : t('openings.statsBoardBlindUnclassifiedVolume')}
-                </Text>
-                <Text style={{ color: colors.foreground, fontSize: 14 }}>
-                  {selected.outcome === 'perfect'
-                    ? t('openings.statsVisualCellPerfect')
-                    : t('openings.statsVisualCellImperfect')}
+                <Text
+                  style={{
+                    color: exerciseResultColor(selected.outcome),
+                    fontFamily: DesignTokens.typography.weightSemiBold,
+                  }}
+                >
+                  {t(resultLabelKey(selected.outcome))}
                 </Text>
                 {selected.firstTryDenominator != null && selected.firstTryCorrect != null ? (
                   <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
@@ -179,9 +228,9 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   hint: { fontSize: 12 },
-  summary: {
-    fontSize: 15,
-    fontFamily: DesignTokens.typography.weightSemiBold,
+  axisRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
   },
   grid: {
     flexDirection: 'row',
@@ -195,6 +244,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  legend: { gap: 4, marginTop: 2 },
+  legendRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  legendDot: { width: 8, height: 8, borderRadius: 4 },
   modalBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.55)',
