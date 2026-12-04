@@ -402,13 +402,9 @@ export default function OpeningsStatsScreen() {
               {(() => {
                 const cmp = model.periodComparison;
                 const firstDelta = formatSignedDelta(cmp.firstTryDeltaPoints);
-                const perfectDelta = formatSignedDelta(cmp.perfectDeltaPoints);
-                const completedDelta = formatSignedDelta(cmp.completedDelta);
+                            const completedDelta = formatSignedDelta(cmp.completedDelta);
                 const lowFirst = isLowSampleFirstTry(
                   model.performance.firstTryRate.denominator,
-                );
-                const lowPerfect = isLowSamplePerfectAttempts(
-                  model.performance.perfectAttemptRate.denominator,
                 );
                 return (
                   <View style={styles.grid}>
@@ -435,8 +431,14 @@ export default function OpeningsStatsScreen() {
                         </Text>
                       ) : null}
                       <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>
-                        {t('openings.statsMetricFirstTry')}
+                        {t('openings.exerciseFirstTryRate')}
                         {lowFirst ? ` · ${t('openings.statsLowSample')}` : ''}
+                      </Text>
+                      <Text style={{ color: colors.mutedForeground, fontSize: 11 }}>
+                        {t('openings.exerciseCountsMoves', {
+                          num: model.performance.firstTryRate.numerator,
+                          den: model.performance.firstTryRate.denominator,
+                        })}
                       </Text>
                     </View>
                     <View
@@ -447,23 +449,25 @@ export default function OpeningsStatsScreen() {
                     >
                       <Text style={[styles.metricValue, { color: colors.foreground }]}>
                         {formatRateWithCounts(
-                          model.performance.perfectAttemptRate.rate,
-                          model.performance.perfectAttemptRate.numerator,
-                          model.performance.perfectAttemptRate.denominator,
+                          model.performance.unaidedAttemptRate.rate,
+                          model.performance.unaidedAttemptRate.numerator,
+                          model.performance.unaidedAttemptRate.denominator,
                           t('openings.statsNoDataYet'),
                         )}
                       </Text>
-                      {perfectDelta ? (
-                        <Text style={{ color: '#3D9A6A', fontSize: 12 }}>
-                          {t('openings.statsDeltaPoints', {
-                            sign: perfectDelta.sign,
-                            points: perfectDelta.abs,
-                          })}
-                        </Text>
-                      ) : null}
                       <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>
-                        {t('openings.statsMetricPerfectAttempts')}
-                        {lowPerfect ? ` · ${t('openings.statsLowSample')}` : ''}
+                        {t('openings.exerciseUnaidedRate')}
+                        {isLowSamplePerfectAttempts(
+                          model.performance.unaidedAttemptRate.denominator,
+                        )
+                          ? ` · ${t('openings.statsLowSample')}`
+                          : ''}
+                      </Text>
+                      <Text style={{ color: colors.mutedForeground, fontSize: 11 }}>
+                        {t('openings.exerciseCountsExercises', {
+                          num: model.performance.unaidedAttemptRate.numerator,
+                          den: model.performance.unaidedAttemptRate.denominator,
+                        })}
                       </Text>
                     </View>
                     <View
@@ -566,6 +570,19 @@ export default function OpeningsStatsScreen() {
                     label: t('openings.statsMetricUnworked'),
                     count: model.todayWork.unworkedLineKeys.length,
                     onPress: () => {
+                      // Open a concrete never-trained line in scope (respects filters).
+                      const key = model.todayWork.unworkedLineKeys[0];
+                      const row = key
+                        ? model.lineRows.find(
+                            (l) => `${l.fileId}:${l.pathId}` === key,
+                          )
+                        : undefined;
+                      if (row) {
+                        router.push(
+                          `/openings/stats-line?fileId=${encodeURIComponent(row.fileId)}&pathId=${encodeURIComponent(row.pathId)}${fromRecords ? '&from=records' : ''}` as Href,
+                        );
+                        return;
+                      }
                       setSort('name');
                       setSection('lines');
                     },
@@ -628,6 +645,11 @@ export default function OpeningsStatsScreen() {
               <VisualExerciseHistoryStrip
                 history={model.visualHistory}
                 scopeHint={t('openings.statsVisualHistoryScope')}
+                onOpenAttempt={(cell) =>
+                  router.push(
+                    `/openings/stats-attempt?sessionId=${encodeURIComponent(cell.sessionId)}&fileId=${encodeURIComponent(cell.fileId)}&pathId=${encodeURIComponent(cell.pathId)}${fromRecords ? '&from=records' : ''}` as Href,
+                  )
+                }
                 onOpenLine={(cell) =>
                   router.push(
                     `/openings/stats-line?fileId=${encodeURIComponent(cell.fileId)}&pathId=${encodeURIComponent(cell.pathId)}${fromRecords ? '&from=records' : ''}` as Href,

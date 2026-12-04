@@ -1,0 +1,174 @@
+/**
+ * Reconstruct per-attempt error detail from ledger events.
+ * Never invents missing proposed SAN / FEN — marks detailUnavailable instead.
+ */
+import { Chess } from 'chess.js';
+import type { OpeningMoveAttemptEvent, OpeningTrainingSession } from '../openingStats/types.ts';
+import { isTechnicalOutcome } from '../openingStats/rates.ts';
+import {
+  classifyExerciseResult,
+  type ExerciseResultCategory,
+} from './exerciseOutcome.ts';
+import { boardPresenceForExerciseMode } from '../openingStats/boardPresence.ts';
+
+export type AttemptErrorPly = {
+  plyIndex: number;
+  expectedSan: string | null;
+  /** Incorrect SANs observed on this ply (ordered). */
+  incorrectSans: string[];
+  wrongCountOnPly: number;
+  hintUsed: boolean;
+  revealed: boolean;
+  fenBefore: string | null;
+  detailUnavailable: boolean;
+};
+
+export type AttemptDetailModel = {
+  sessionId: string;
+  attemptId: string;
+  fileId: string;
+  pathId: string;
+  atIso: string;
+  activeDurationMs: number;
+  modality: 'with-board' | 'without-board' | 'unclassified';
+  exerciseMode: OpeningTrainingSession['exerciseMode'];
+  trainingSide: OpeningTrainingSession['trainingSide'];
+  resultCategory: ExerciseResultCategory | null;
+  evaluableCompleted: boolean;
+  firstTryCorrect: number;
+  firstTryDenominator: number;
+  wrongLegal: number;
+  hintsUsed: number;
+  revealedCount: number;
+  fullSolutionRequested: boolean | null;
+  feeling: OpeningTrainingSession['feeling'];
+  errors: AttemptErrorPly[];
+  legacyDetailLimited: boolean;
+};
+
+function fenBeforeFromSans(
+  pathSans: readonly string[] | null | undefined,
+  plyIndex: number,
+  startFen?: string | null,
+): string | null {
+  if (!pathSans || plyIndex < 0) return null;
+  try {
+    const g = new Chess(startFen || undefined);
+    for (let i = 0; i < plyIndex && i < pathSans.length; i += 1) {
+      const san = pathSans[i];
+      if (!san) return null;
+      const mv = g.move(san);
+      if (!mv) return null;
+    }
+    return g.fen();
+  } catch {
+    return null;
+  }
+}
+
+export function buildAttemptDetail(input: {
+  session: OpeningTrainingSession;
+  events: readonly OpeningMoveAttemptEvent[];
+  fileId: string;
+  pathId: string;
+  pathSans?: readonly string[] | null;
+  startFen?: string | null;
+}): AttemptDetailModel | null {
+  const { session, fileId, pathId } = input;
+  if (!session.fileIds.includes(fileId) || !session.lineIds.includes(pathId)) {
+    return null;
+  }
+  const lineEvents = input.events
+    .filter(
+      (e) =>
+        e.sessionId === session.id &&
+        e.line.fileId === fileId &&
+        e.line.pathId === pathId &&
+        !isTechnicalOutcome(e.outcome),
+    )
+    .sort((a, b) => a.atMs - b.atMs || a.id.localeCompare(b.id));
+
+  const classified = classifyExerciseResult({
+    session,
+    requirePlyDetail: session.exerciseMode === 'play',
+    hasPlyEvents: lineEvents.length > 0,
+  });
+
+  const byPly = new Map<number, OpeningMoveAttemptEvent[]>();
+  for (const e of lineEvents) {
+    const list = byPly.get(e.plyIndex) ?? [];
+    list.push(e);
+    byPly.set(e.plyIndex, list);
+  }
+
+  const errors: AttemptErrorPly[] = [];
+  let legacyDetailLimited = lineEvents.length === 0;
+  for (const [plyIndex, plyEvents] of [...byPly.entries()].sort((a, b) => a[0] - b[0])) {
+    const hadWrong = plyEvents.some(
+      (e) => e.outcome === 'wrong-legal' || e.wrongCountOnPly > 0,
+    );
+    const revealed = plyEvents.some((e) => e.revealed || e.outcome === 'revealed');
+    const hintUsed = plyEvents.some((e) => e.hintUsed || e.assisted);
+    if (!hadWrong && !revealed && !hintUsed) continue;
+
+    const incorrectSans = plyEvents
+      .filter((e) => e.outcome === 'wrong-legal' || (e.proposedSan && e.wrongCountOnPly > 0))
+      .map((e) => e.proposedSan)
+      .filter((s): s is string => Boolean(s && s.trim()));
+
+    const expectedSan =
+      plyEvents.map((e) => e.expectedSan).find((s) => s && s.trim()) ??
+      input.pathSans?.[plyIndex] ??
+      null;
+    const fenFromEvent = plyEvents.map((e) => e.fenBefore).find((f) => f && f.trim()) ?? null;
+    const fenBefore =
+      fenFromEvent ?? fenBeforeFromSans(input.pathSans, plyIndex, input.startFen);
+    const detailUnavailable = incorrectSans.length === 0 && hadWrong;
+
+    if (detailUnavailable) legacyDetailLimited = true;
+
+    errors.push({
+      plyIndex,
+      expectedSan,
+      incorrectSans,
+      wrongCountOnPly: Math.max(
+        0,
+        ...plyEvents.map((e) => e.wrongCountOnPly),
+        hadWrong ? 1 : 0,
+      ),
+      hintUsed,
+      revealed,
+      fenBefore,
+      detailUnavailable,
+    });
+  }
+
+  const firstTryDenom = Math.max(session.presentedUserMoves, session.resolvedUserMoves, 0);
+  return {
+    sessionId: session.id,
+    attemptId: `${session.id}:${fileId}:${pathId}`,
+    fileId,
+    pathId,
+    atIso: session.endedAtIso || session.startedAtIso,
+    activeDurationMs: Math.max(0, session.activeDurationMs),
+    modality: boardPresenceForExerciseMode(session.exerciseMode),
+    exerciseMode: session.exerciseMode,
+    trainingSide: session.trainingSide,
+    resultCategory: classified.evaluableCompleted ? classified.category : classified.category,
+    evaluableCompleted: classified.evaluableCompleted,
+    firstTryCorrect: session.firstTryCorrect,
+    firstTryDenominator: firstTryDenom,
+    wrongLegal: session.wrongLegal,
+    hintsUsed: session.hintsUsed,
+    revealedCount: session.revealedCount,
+    fullSolutionRequested:
+      session.fullSolutionRequested === true
+        ? true
+        : session.fullSolutionRequested === false
+          ? false
+          : null,
+    feeling: session.feeling ?? null,
+    errors,
+    legacyDetailLimited,
+  };
+}

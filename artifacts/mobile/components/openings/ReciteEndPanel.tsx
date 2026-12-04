@@ -20,6 +20,12 @@ import {
 } from '@/lib/continueLine/reciteEndReview';
 import type { ReciteAttemptEvent } from '@/lib/continueLine';
 import { formatElapsedMs } from '@/lib/continueLine';
+import { FeelingPicker } from '@/components/openings/FeelingKnight';
+import type { OpeningExerciseFeeling } from '@/lib/openingStats/types';
+import {
+  classifyExerciseResult,
+  exerciseResultColor,
+} from '@/lib/openingPedagogy';
 
 type Props = {
   repertoireName: string;
@@ -41,6 +47,10 @@ type Props = {
   /** Opens individual line progress after the current attempt is persisted. */
   onViewLineProgress?: () => void;
   onQuit: () => void;
+  sessionId?: string | null;
+  feeling?: OpeningExerciseFeeling | null;
+  onFeelingChange?: (feeling: OpeningExerciseFeeling) => void;
+  hintsUsed?: number;
 };
 
 export function ReciteEndPanel({
@@ -62,6 +72,10 @@ export function ReciteEndPanel({
   onNextLine,
   onViewLineProgress,
   onQuit,
+  sessionId,
+  feeling = null,
+  onFeelingChange,
+  hintsUsed = 0,
 }: Props) {
   const colors = useColors();
   const { t } = useTranslation();
@@ -144,6 +158,78 @@ export function ReciteEndPanel({
           {t('openings.reciteElapsed', { time: formatElapsedMs(elapsedMs) })}
         </Text>
       </View>
+
+
+      {(() => {
+        const classified = classifyExerciseResult({
+          session: {
+            id: sessionId ?? 'local',
+            exerciseMode: 'recite-line',
+            trainingSide: trainingSide ?? null,
+            status: 'completed',
+            startedAtIso: new Date().toISOString(),
+            endedAtIso: new Date().toISOString(),
+            activeDurationMs: elapsedMs,
+            lineIds: ['local'],
+            fileIds: ['local'],
+            expectedUserMoves,
+            presentedUserMoves: expectedUserMoves,
+            resolvedUserMoves: expectedUserMoves,
+            firstTryCorrect,
+            autonomousCorrect: firstTryCorrect,
+            assistedCorrect: 0,
+            wrongLegal: totalErrors,
+            technicalErrors: 0,
+            hintsUsed,
+            revealedCount,
+            eventIds: [],
+          },
+          requirePlyDetail: false,
+          hasPlyEvents: true,
+        });
+        const cat = classified.category ?? 'insufficient-data';
+        const labelKey =
+          cat === 'perfect'
+            ? 'openings.exerciseResultPerfect'
+            : cat === 'corrected'
+              ? 'openings.exerciseResultCorrected'
+              : cat === 'assisted'
+                ? 'openings.exerciseResultAssisted'
+                : cat === 'revealed'
+                  ? 'openings.exerciseResultRevealed'
+                  : 'openings.exerciseResultInsufficient';
+        return (
+          <View
+            style={{
+              alignSelf: 'flex-start',
+              paddingHorizontal: 10,
+              paddingVertical: 4,
+              borderRadius: 999,
+              backgroundColor: `${exerciseResultColor(cat)}33`,
+              marginBottom: 4,
+            }}
+            testID="recite-end-result-badge"
+          >
+            <Text style={{ color: exerciseResultColor(cat), fontFamily: DesignTokens.typography.weightSemiBold }}>
+              {t(labelKey)}
+            </Text>
+          </View>
+        );
+      })()}
+
+      {onFeelingChange ? (
+        <FeelingPicker
+          value={feeling}
+          onChange={onFeelingChange}
+          prompt={t('openings.feelingPrompt')}
+          hint={t('openings.feelingHint')}
+          labels={{
+            hard: t('openings.feelingHard'),
+            hesitant: t('openings.feelingHesitant'),
+            comfortable: t('openings.feelingComfortable'),
+          }}
+        />
+      ) : null}
 
       <View style={styles.boardBlock} testID="recite-end-board-block">
         <View style={styles.boardHeader}>

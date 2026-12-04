@@ -97,7 +97,7 @@ function elevenPlyEvents(sessionId: string, wrongPly: number): OpeningMoveAttemp
 }
 
 describe('stats reliability scenarios (vc17 brief)', () => {
-  it('A: 10/11 first-try → 91%, 0/1 perfect, one imperfect cell, no frequent error', () => {
+  it('A: 10/11 first-try → 91%, 0/1 perfect, one corrected cell, no frequent error', () => {
     const s = session({ id: 's1' });
     const events = elevenPlyEvents('s1', 20);
     const first = firstTryCountsFromEvents(events);
@@ -121,7 +121,7 @@ describe('stats reliability scenarios (vc17 brief)', () => {
       ]),
     });
     assert.equal(hist.total, 1);
-    assert.equal(hist.cells[0]!.outcome, 'imperfect');
+    assert.equal(hist.cells[0]!.outcome, 'corrected');
   });
 
   it('B: seven distinct finished lines, three perfect → 43% integral, seven cells', () => {

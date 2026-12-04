@@ -54,6 +54,24 @@ describe('visual history UX wiring', () => {
     assert.match(line, /VisualExerciseHistoryStrip/);
     assert.match(line, /modalityPerformance/);
     assert.match(line, /statsNoDataYet|statsModalityUnclassifiedSessions|lineModalityUntrained/);
+    assert.match(line, /exerciseUnaidedRate|unaidedRate/);
+    assert.match(line, /stats-attempt/);
+  });
+
+  it('visual strip uses four-way results and legend', () => {
+    const strip = read('components/openings/stats/VisualExerciseHistoryStrip.tsx');
+    assert.match(strip, /exerciseResultColor/);
+    assert.match(strip, /exerciseResultPerfect/);
+    assert.match(strip, /showDistribution/);
+    assert.match(strip, /onOpenAttempt/);
+    // Empty categories (esp. assisted) must not clutter the legend.
+    assert.match(strip, /filter\(\(\[, count\]\) => count > 0\)/);
+  });
+
+  it('what-to-work unworked opens a concrete never-trained line', () => {
+    const stats = read('app/openings/stats.tsx');
+    assert.match(stats, /unworkedLineKeys\[0\]/);
+    assert.match(stats, /stats-line\?fileId=/);
   });
 
   it('FR/EN copy for new indicators', () => {

@@ -363,6 +363,11 @@ export default function OpeningsStatsLineScreen() {
                 <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
                   {t('openings.lineValidationExplain')}
                 </Text>
+                {model.validation.displayCount === model.validation.independentRcaNeeded - 1 ? (
+                  <Text style={{ color: colors.foreground, fontSize: 13 }}>
+                    {t('openings.lineValidationsLeft')}
+                  </Text>
+                ) : null}
                 {model.validation.nextIndependentEligibleAtIso ? (
                   <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
                     {t('openings.lineValidationWaiting', {
@@ -398,7 +403,7 @@ export default function OpeningsStatsLineScreen() {
             ) : null}
           </View>
 
-          {/* C. Mes performances — two primary indicators only */}
+          {/* C. Mes performances */}
           <Text style={[styles.section, { color: colors.mutedForeground }]}>
             {t('openings.linePerfTitle')}
           </Text>
@@ -410,7 +415,7 @@ export default function OpeningsStatsLineScreen() {
                 {formatRate(model.firstTryRate)}
               </Text>
               <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>
-                {t('openings.linePerfFirstTry')}
+                {t('openings.exerciseFirstTryRate')}
               </Text>
               {(() => {
                 const den = model.visualHistory.cells.reduce(
@@ -424,7 +429,7 @@ export default function OpeningsStatsLineScreen() {
                 if (den <= 0) return null;
                 return (
                   <Text style={{ color: colors.mutedForeground, fontSize: 11 }}>
-                    {num}/{den}
+                    {t('openings.exerciseCountsMoves', { num, den })}
                     {isLowSampleFirstTry(den) ? ` · ${t('openings.statsLowSample')}` : ''}
                   </Text>
                 );
@@ -433,18 +438,32 @@ export default function OpeningsStatsLineScreen() {
             <View
               style={[styles.metric, { borderColor: colors.border, backgroundColor: colors.card }]}
             >
-              <Text style={[styles.metricValue, { color: colors.foreground }]}>
-                {model.visualHistory.perfectCount}/{model.visualHistory.total || 0}
+              <Text style={[styles.metricValue, { color: '#3D9A6A' }]}>
+                {model.visualHistory.unaidedRate == null
+                  ? '—'
+                  : `${Math.round(model.visualHistory.unaidedRate * 100)} %`}
               </Text>
               <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>
-                {t('openings.linePerfPerfect')}
+                {t('openings.exerciseUnaidedRate')}
               </Text>
-              {isLowSamplePerfectAttempts(model.visualHistory.total) ? (
-                <Text style={{ color: colors.mutedForeground, fontSize: 11 }}>
-                  {t('openings.statsLowSample')}
-                </Text>
-              ) : null}
+              <Text style={{ color: colors.mutedForeground, fontSize: 11 }}>
+                {t('openings.exerciseCountsExercises', {
+                  num: model.visualHistory.unaidedCount,
+                  den: model.visualHistory.total,
+                })}
+              </Text>
             </View>
+            {model.visualHistory.total > 0 ? (
+              <Text
+                style={{ color: colors.mutedForeground, fontSize: 12, width: '100%' }}
+                testID="stats-line-perfect-counts"
+              >
+                {t('openings.exerciseCountsPerfectLow', {
+                  num: model.visualHistory.perfectCount,
+                  den: model.visualHistory.total,
+                })}
+              </Text>
+            ) : null}
           </View>
           {progressMessage ? (
             <Text
@@ -461,9 +480,12 @@ export default function OpeningsStatsLineScreen() {
               <VisualExerciseHistoryStrip
                 history={model.visualHistory}
                 titleKey="openings.lineVisualHistoryTitle"
-                scopeHint={t('openings.lineVisualHistoryScope', {
-                  total: model.visualHistory.total,
-                })}
+                scopeHint={t('openings.lineLastAttemptsTitle')}
+                onOpenAttempt={(cell) =>
+                  router.push(
+                    `/openings/stats-attempt?sessionId=${encodeURIComponent(cell.sessionId)}&fileId=${encodeURIComponent(cell.fileId)}&pathId=${encodeURIComponent(cell.pathId)}` as Href,
+                  )
+                }
                 testID="stats-line-visual"
               />
             </View>
@@ -523,7 +545,7 @@ export default function OpeningsStatsLineScreen() {
 
           {/* F. Difficultés — erreurs fréquentes uniquement (≥3 présentations) */}
           <Text style={[styles.section, { color: colors.mutedForeground }]}>
-            {t('openings.statsFrequentErrorsCurrent')}
+            {t('openings.lineDifficultiesTitle')}
           </Text>
           <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
             {t('openings.statsFrequentErrorsHint')}
@@ -544,12 +566,9 @@ export default function OpeningsStatsLineScreen() {
                   {formatPlyLabel(err.plyIndex, err.expectedSan)}
                 </Text>
                 <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
-                  {t('openings.lineFrequentMeta', {
+                  {t('openings.lineMissedMeta', {
                     errors: err.presentationsWithError,
                     presentations: err.distinctPresentations,
-                    when: err.lastErrorAtIso
-                      ? err.lastErrorAtIso.slice(0, 16).replace('T', ' ')
-                      : '—',
                   })}
                 </Text>
               </Pressable>

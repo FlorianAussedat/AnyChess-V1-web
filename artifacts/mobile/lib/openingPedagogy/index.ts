@@ -11,6 +11,8 @@ export * from './modalityPerformance.ts';
 export * from './todayWork.ts';
 export * from './uxThresholds.ts';
 export * from './visualExerciseHistory.ts';
+export * from './exerciseOutcome.ts';
+export * from './attemptErrors.ts';
 export * from './repertoireInsights.ts';
 export * from './periodComparison.ts';
 export * from './activityCalendar.ts';

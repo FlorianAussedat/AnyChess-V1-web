@@ -178,6 +178,8 @@ export function playAttemptToStatsRecords(
     technicalErrors: 0,
     hintsUsed: 0,
     revealedCount,
+    fullSolutionRequested: Boolean(snap.revealedContinuation),
+    feeling: null,
     eventIds: events.map((e) => e.id),
   };
 

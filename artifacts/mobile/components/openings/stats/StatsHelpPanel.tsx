@@ -43,6 +43,8 @@ export function StatsHelpPanel() {
               'openings.statsHelpDiscovered',
               'openings.statsHelpPerfectRate',
               'openings.statsHelpFirstTry',
+              'openings.statsHelpExerciseResults',
+              'openings.statsHelpUnaidedRate',
               'openings.statsHelpVisualHistory',
               'openings.statsHelpPeriodCompare',
               'openings.statsHelpActivityCalendar',
