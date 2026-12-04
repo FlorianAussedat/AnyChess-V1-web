@@ -54,6 +54,16 @@ describe('visual history UX wiring', () => {
     assert.match(line, /VisualExerciseHistoryStrip/);
     assert.match(line, /modalityPerformance/);
     assert.match(line, /statsNoDataYet|statsModalityUnclassifiedSessions|lineModalityUntrained/);
+    assert.match(line, /exerciseUnaidedRate|unaidedRate/);
+    assert.match(line, /stats-attempt/);
+  });
+
+  it('visual strip uses four-way results and legend', () => {
+    const strip = read('components/openings/stats/VisualExerciseHistoryStrip.tsx');
+    assert.match(strip, /exerciseResultColor/);
+    assert.match(strip, /exerciseResultPerfect/);
+    assert.match(strip, /showDistribution/);
+    assert.match(strip, /onOpenAttempt/);
   });
 
   it('FR/EN copy for new indicators', () => {
