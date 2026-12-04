@@ -18,11 +18,14 @@ export function StatsBarChart({
   height = 120,
   accessibilityLabel,
   valueSuffix = '',
+  /** When set (e.g. 100 for percentages), bars use an absolute scale. */
+  yMax,
 }: {
   points: readonly StatsBarPoint[];
   height?: number;
   accessibilityLabel?: string;
   valueSuffix?: string;
+  yMax?: number;
 }) {
   const colors = useColors();
   const width = Math.max(280, points.length * 18);
@@ -30,12 +33,13 @@ export function StatsBarChart({
   const chartH = height - 28;
 
   const max = useMemo(() => {
+    if (yMax != null && yMax > 0) return yMax;
     let m = 0;
     for (const p of points) {
       if (p.value != null && p.value > m) m = p.value;
     }
     return m > 0 ? m : 1;
-  }, [points]);
+  }, [points, yMax]);
 
   return (
     <View accessibilityLabel={accessibilityLabel} style={styles.wrap}>

@@ -354,6 +354,7 @@ export type MessageKey =
   | 'openings.statsFolderPedagogyMeta'
   | 'openings.statsLimitedHistoricalData'
   | 'openings.statsModalityTitle'
+  | 'openings.statsModalityUnclassifiedSessions'
   | 'openings.linePedagogyLearning'
   | 'openings.linePedagogyAcquired'
   | 'openings.linePedagogyConsolidate'
@@ -2232,7 +2233,7 @@ const fr: Dict = {
   'openings.statsTodayWorkHint': 'Catégories indépendantes — ne les additionnez pas.',
   'openings.statsFrequentErrorsCurrent': 'Erreurs fréquentes',
   'openings.statsFrequentErrorsHint': 'Positions manquées sur au moins 3 présentations distinctes.',
-  'openings.statsFrequentErrorMeta': '{errors} erreurs sur {presentations} présentations',
+  'openings.statsFrequentErrorMeta': '{{errors}} erreurs sur {{presentations}} présentations',
   'openings.statsFrequentErrorCurrent': 'Difficulté actuelle',
   'openings.statsFrequentErrorCorrected': 'Corrigée',
   'openings.statsFrequentErrorStale': 'Sans présentation récente',
@@ -2296,11 +2297,14 @@ const fr: Dict = {
   'openings.linePerfectOnStrip': 'Réussite intégrale : {{perfect}}/{{total}} — {{percent}} %',
   'openings.lineFirstTryOnStrip': 'Coups corrects au 1er essai : {{num}}/{{den}}',
   'openings.statsFolderPedagogyTitle': 'Par ouverture / dossier',
-  'openings.statsFolderPedagogyMeta': '{acquired}/{total} lignes acquises — {percent} %',
+  'openings.statsFolderPedagogyMeta': '{{acquired}}/{{total}} lignes acquises — {{percent}} %',
   'openings.statsLimitedHistoricalData': 'Données historiques limitées',
   'openings.statsModalityTitle': 'Avec et sans échiquier',
-  'openings.linePedagogyLearning': 'En apprentissage — {count} réussites indépendantes sur {needed}.',
-  'openings.linePedagogyAcquired': 'Acquise — prochaine révision {when}.',
+  'openings.statsModalityUnclassifiedSessions':
+    '{{count}} entraînement(s) enregistré(s) — modalité inconnue.',
+  'openings.linePedagogyLearning':
+    'En apprentissage — {{count}} réussites indépendantes sur {{needed}}.',
+  'openings.linePedagogyAcquired': 'Acquise — prochaine révision {{when}}.',
   'openings.linePedagogyConsolidate': 'À consolider — difficultés répétées lors des dernières révisions.',
   'openings.linePedagogyUnworked': 'Non travaillée — aucune présentation pédagogique encore.',
   'openings.statsBoardBlindCommonLines': 'Comparaison limitée aux {{count}} lignes communes pour limiter les biais de difficulté.',
@@ -2435,7 +2439,7 @@ const fr: Dict = {
   'openings.treeExpandBoard': 'Agrandir l’échiquier',
   'openings.treeShortPrev': 'Précédent',
   'openings.treeShortRoot': 'Début',
-  'openings.treeFoldedContinuations': '{count} continuation(s) repliée(s)',
+  'openings.treeFoldedContinuations': '{{count}} continuation(s) repliée(s)',
   'openings.treeCurrentMove': 'Coup actuel',
   'openings.treePickContinuation': 'Plusieurs continuations — choisis un coup',
   'records.cat.openingTraining': 'Ouvertures (entraînement)',
@@ -4355,7 +4359,7 @@ const en: Dict = {
   'openings.statsTodayWorkHint': 'Independent categories — do not add them up.',
   'openings.statsFrequentErrorsCurrent': 'Frequent errors',
   'openings.statsFrequentErrorsHint': 'Positions missed on at least 3 distinct presentations.',
-  'openings.statsFrequentErrorMeta': '{errors} errors on {presentations} presentations',
+  'openings.statsFrequentErrorMeta': '{{errors}} errors on {{presentations}} presentations',
   'openings.statsFrequentErrorCurrent': 'Current difficulty',
   'openings.statsFrequentErrorCorrected': 'Corrected',
   'openings.statsFrequentErrorStale': 'No recent presentation',
@@ -4419,11 +4423,14 @@ const en: Dict = {
   'openings.linePerfectOnStrip': 'Full success: {{perfect}}/{{total}} — {{percent}}%',
   'openings.lineFirstTryOnStrip': 'First-try correct moves: {{num}}/{{den}}',
   'openings.statsFolderPedagogyTitle': 'By opening / folder',
-  'openings.statsFolderPedagogyMeta': '{acquired}/{total} lines acquired — {percent}%',
+  'openings.statsFolderPedagogyMeta': '{{acquired}}/{{total}} lines acquired — {{percent}}%',
   'openings.statsLimitedHistoricalData': 'Limited historical data',
   'openings.statsModalityTitle': 'With and without board',
-  'openings.linePedagogyLearning': 'Learning — {count} independent successes out of {needed}.',
-  'openings.linePedagogyAcquired': 'Acquired — next review {when}.',
+  'openings.statsModalityUnclassifiedSessions':
+    '{{count}} recorded training(s) — modality unknown.',
+  'openings.linePedagogyLearning':
+    'Learning — {{count}} independent successes out of {{needed}}.',
+  'openings.linePedagogyAcquired': 'Acquired — next review {{when}}.',
   'openings.linePedagogyConsolidate': 'Needs consolidation — repeated difficulties in recent reviews.',
   'openings.linePedagogyUnworked': 'Unworked — no pedagogical presentation yet.',
   'openings.statsBoardBlindCommonLines': 'Comparison limited to {{count}} shared lines to reduce difficulty bias.',
@@ -4558,7 +4565,7 @@ const en: Dict = {
   'openings.treeExpandBoard': 'Enlarge board',
   'openings.treeShortPrev': 'Previous',
   'openings.treeShortRoot': 'Start',
-  'openings.treeFoldedContinuations': '{count} folded continuation(s)',
+  'openings.treeFoldedContinuations': '{{count}} folded continuation(s)',
   'openings.treeCurrentMove': 'Current move',
   'openings.treePickContinuation': 'Several continuations — pick a move',
   'records.cat.openingTraining': 'Openings (training)',

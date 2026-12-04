@@ -629,7 +629,7 @@ export default function OpeningsStatsScreen() {
                     bb.withoutBoard.firstTryRate == null
                       ? null
                       : Math.round(bb.withoutBoard.firstTryRate * 100);
-                  const maxBar = Math.max(withPct ?? 0, withoutPct ?? 0, 1);
+                  // Absolute 0–100% scale — never normalize to the larger side.
                   const analysisText =
                     bb.sampleState === 'empty'
                       ? t('openings.statsBoardBlindEmpty')
@@ -691,7 +691,7 @@ export default function OpeningsStatsScreen() {
                           >
                             <View
                               style={{
-                                width: `${pct == null ? 0 : Math.max(4, (pct / maxBar) * 100)}%`,
+                                width: `${pct == null ? 0 : Math.max(4, pct)}%`,
                                 height: 8,
                                 borderRadius: 4,
                                 backgroundColor: barColor,
@@ -774,8 +774,11 @@ export default function OpeningsStatsScreen() {
                   </View>
                 ))}
                 {model.modalityPerformance.unclassifiedSessions > 0 ? (
-                  <Text style={{ color: colors.mutedForeground, fontSize: 11 }}>
-                    {t('openings.statsBoardBlindUnclassifiedVolume', {
+                  <Text
+                    style={{ color: colors.mutedForeground, fontSize: 11 }}
+                    testID="stats-modality-unclassified"
+                  >
+                    {t('openings.statsModalityUnclassifiedSessions', {
                       count: model.modalityPerformance.unclassifiedSessions,
                     })}
                   </Text>

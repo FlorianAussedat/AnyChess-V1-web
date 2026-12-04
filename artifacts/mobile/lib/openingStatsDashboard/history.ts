@@ -27,6 +27,7 @@ export type OpeningSessionHistoryRow = {
   firstTryCorrect: number;
   resolvedUserMoves: number;
   expectedUserMoves: number;
+  presentedUserMoves: number;
 };
 
 export function buildSessionHistory(input: {
@@ -73,6 +74,7 @@ export function buildSessionHistory(input: {
       firstTryCorrect: s.firstTryCorrect,
       resolvedUserMoves: s.resolvedUserMoves,
       expectedUserMoves: s.expectedUserMoves,
+      presentedUserMoves: s.presentedUserMoves,
     })),
   };
 }

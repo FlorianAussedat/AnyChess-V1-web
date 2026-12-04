@@ -545,9 +545,14 @@ export default function OpeningsStatsLineScreen() {
                       .slice(0, 8)
                       .reverse()
                       .map((s) => {
-                        const denom = Math.max(s.expectedUserMoves, s.resolvedUserMoves);
+                        const denom =
+                          s.presentedUserMoves > 0
+                            ? s.presentedUserMoves
+                            : s.resolvedUserMoves > 0
+                              ? s.resolvedUserMoves
+                              : 0;
                         return denom > 0
-                          ? Math.round((100 * s.firstTryCorrect) / denom)
+                          ? Math.round((100 * Math.min(s.firstTryCorrect, denom)) / denom)
                           : null;
                       }),
                   },
@@ -566,8 +571,14 @@ export default function OpeningsStatsLineScreen() {
             <Text style={{ color: colors.mutedForeground }}>{t('openings.lineProgressNoHistory')}</Text>
           ) : (
             model.recentSessions.map((s) => {
-              const denom = Math.max(s.expectedUserMoves, s.resolvedUserMoves);
-              const firstTry = denom > 0 ? Math.round((100 * s.firstTryCorrect) / denom) : null;
+              const denom =
+                s.presentedUserMoves > 0
+                  ? s.presentedUserMoves
+                  : s.resolvedUserMoves > 0
+                    ? s.resolvedUserMoves
+                    : 0;
+              const firstTry =
+                denom > 0 ? Math.round((100 * Math.min(s.firstTryCorrect, denom)) / denom) : null;
               return (
                 <View
                   key={s.id}

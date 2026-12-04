@@ -55,15 +55,25 @@ function rateFromEvents(events: readonly OpeningMoveAttemptEvent[]): {
   firstTryRate: number | null;
   lineCount: number;
 } {
+  // One count per presented ply (earliest event) — matches pedagogy first-try.
+  const ordered = [...events].sort((a, b) => {
+    if (a.atIso !== b.atIso) return a.atIso.localeCompare(b.atIso);
+    if (a.atMs !== b.atMs) return a.atMs - b.atMs;
+    return a.id.localeCompare(b.id);
+  });
   let evaluated = 0;
   let firstTry = 0;
   let autonomous = 0;
   let assisted = 0;
   let revealed = 0;
   const lines = new Set<string>();
-  for (const e of events) {
+  const seenPly = new Set<string>();
+  for (const e of ordered) {
     if (isTechnicalOutcome(e.outcome)) continue;
     if (!isEvaluatedMoveOutcome(e.outcome) && e.outcome !== 'revealed') continue;
+    const plyKey = `${e.sessionId}:${e.line.fileId}:${e.line.pathId}:${e.plyIndex}`;
+    if (seenPly.has(plyKey)) continue;
+    seenPly.add(plyKey);
     evaluated += 1;
     lines.add(openingStatsLineKey(e.line.fileId, e.line.pathId));
     if (e.firstTrySuccess) firstTry += 1;
@@ -111,6 +121,7 @@ export function buildBoardBlindComparison(input: {
   );
 
   let unclassifiedReviewMoves = 0;
+  const unclassifiedPly = new Set<string>();
   const playAll: OpeningMoveAttemptEvent[] = [];
   const reciteAll: OpeningMoveAttemptEvent[] = [];
   for (const e of periodEvents) {
@@ -119,7 +130,12 @@ export function buildBoardBlindComparison(input: {
     const presence = boardPresenceForExerciseMode(e.exerciseMode);
     if (presence === 'with-board') playAll.push(e);
     else if (presence === 'without-board') reciteAll.push(e);
-    else if (e.exerciseMode === 'review') unclassifiedReviewMoves += 1;
+    else if (e.exerciseMode === 'review') {
+      const plyKey = `${e.sessionId}:${e.line.fileId}:${e.line.pathId}:${e.plyIndex}`;
+      if (unclassifiedPly.has(plyKey)) continue;
+      unclassifiedPly.add(plyKey);
+      unclassifiedReviewMoves += 1;
+    }
   }
 
   const playLines = new Set(

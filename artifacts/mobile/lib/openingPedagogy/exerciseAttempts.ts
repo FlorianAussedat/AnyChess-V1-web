@@ -1,0 +1,184 @@
+/**
+ * Expand training sessions into per-line exercise attempts.
+ *
+ * A multi-line revision session must contribute one evaluable exercise per
+ * finished line — never a single global session cell for integral success /
+ * visual history.
+ */
+import { qualifyOpeningSession } from '../openingRevision/qualify.ts';
+import { openingStatsLineKey } from '../openingStats/identity.ts';
+import { boardPresenceForExerciseMode } from '../openingStats/boardPresence.ts';
+import type {
+  OpeningExerciseModeId,
+  OpeningMoveAttemptEvent,
+  OpeningTrainingSession,
+} from '../openingStats/types.ts';
+import {
+  isEvaluatedMoveOutcome,
+  isTechnicalOutcome,
+} from '../openingStats/rates.ts';
+import {
+  lineSignalsFromEvents,
+  sessionSliceForLine,
+} from './qualifyPresentation.ts';
+
+export type ExerciseAttemptOutcome = 'perfect' | 'imperfect';
+
+export type ExerciseAttempt = {
+  /** Stable id: sessionId + line key (unique within a multi-line session). */
+  attemptId: string;
+  sessionId: string;
+  fileId: string;
+  pathId: string;
+  atIso: string;
+  exerciseMode: OpeningExerciseModeId;
+  modality: 'with-board' | 'without-board' | 'unclassified';
+  status: OpeningTrainingSession['status'];
+  outcome: ExerciseAttemptOutcome | null;
+  evaluableCompleted: boolean;
+  perfect: boolean;
+  firstTryCorrect: number;
+  firstTryDenominator: number;
+  wrongLegal: number;
+  revealedCount: number;
+  hintsUsed: number;
+  activeDurationMs: number;
+};
+
+function eventsForLine(
+  sessionId: string,
+  fileId: string,
+  pathId: string,
+  events: readonly OpeningMoveAttemptEvent[],
+): OpeningMoveAttemptEvent[] {
+  return events.filter(
+    (e) =>
+      e.sessionId === sessionId &&
+      e.line.fileId === fileId &&
+      e.line.pathId === pathId,
+  );
+}
+
+/** First-try rate using one count per presented user ply (earliest event wins). */
+export function firstTryCountsFromEvents(
+  events: readonly OpeningMoveAttemptEvent[],
+): { numerator: number; denominator: number } {
+  const ordered = [...events].sort((a, b) => {
+    if (a.atIso !== b.atIso) return a.atIso.localeCompare(b.atIso);
+    if (a.atMs !== b.atMs) return a.atMs - b.atMs;
+    return a.id.localeCompare(b.id);
+  });
+  const seen = new Set<string>();
+  let numerator = 0;
+  let denominator = 0;
+  for (const e of ordered) {
+    if (isTechnicalOutcome(e.outcome)) continue;
+    if (!isEvaluatedMoveOutcome(e.outcome) && e.outcome !== 'revealed') continue;
+    const plyKey = `${e.sessionId}:${e.line.fileId}:${e.line.pathId}:${e.plyIndex}`;
+    if (seen.has(plyKey)) continue;
+    seen.add(plyKey);
+    denominator += 1;
+    if (e.firstTrySuccess) numerator += 1;
+  }
+  return { numerator, denominator };
+}
+
+/**
+ * Preferred first-try denominator for a finished attempt:
+ * presented (or resolved) user plies — never inflate with unused expected moves.
+ */
+export function firstTryDenominatorForSession(session: OpeningTrainingSession): number {
+  if (session.presentedUserMoves > 0) return session.presentedUserMoves;
+  if (session.resolvedUserMoves > 0) return session.resolvedUserMoves;
+  return 0;
+}
+
+export function expandExerciseAttempts(input: {
+  sessions: readonly OpeningTrainingSession[];
+  events: readonly OpeningMoveAttemptEvent[];
+  modes?: readonly OpeningExerciseModeId[];
+  lineKeySet?: ReadonlySet<string>;
+}): ExerciseAttempt[] {
+  const modeSet = input.modes ? new Set(input.modes) : null;
+  const eventsBySession = new Map<string, OpeningMoveAttemptEvent[]>();
+  for (const e of input.events) {
+    if (modeSet && !modeSet.has(e.exerciseMode)) continue;
+    const list = eventsBySession.get(e.sessionId) ?? [];
+    list.push(e);
+    eventsBySession.set(e.sessionId, list);
+  }
+
+  const out: ExerciseAttempt[] = [];
+  for (const session of input.sessions) {
+    if (modeSet && !modeSet.has(session.exerciseMode)) continue;
+    const sessionEvents = eventsBySession.get(session.id) ?? [];
+    const lineCount = Math.max(session.lineIds.length, 1);
+
+    for (let i = 0; i < lineCount; i += 1) {
+      const pathId = session.lineIds[i] ?? session.lineIds[0] ?? '';
+      const fileId = session.fileIds[i] ?? session.fileIds[0] ?? '';
+      if (!fileId || !pathId) continue;
+      const lineKey = openingStatsLineKey(fileId, pathId);
+      if (input.lineKeySet && !input.lineKeySet.has(lineKey)) continue;
+
+      const lineEvents = eventsForLine(session.id, fileId, pathId, sessionEvents);
+      const multiLine = session.lineIds.length > 1;
+      // Multi-line: only count lines that actually have ply activity (or are the
+      // sole attributable line). Skip untouched siblings.
+      if (multiLine && lineEvents.length === 0) continue;
+
+      const scoped = sessionSliceForLine({
+        session,
+        events: lineEvents,
+        preferLineEvents: true,
+      });
+      const hasPly = lineEvents.length > 0;
+      const outcomeKind = qualifyOpeningSession({
+        session: scoped,
+        requirePlyDetail: session.exerciseMode === 'play',
+        hasPlyEvents: hasPly,
+      });
+      const evaluableCompleted =
+        session.status === 'completed' &&
+        outcomeKind !== 'insufficient-data' &&
+        outcomeKind !== 'empty';
+      const perfect = evaluableCompleted && outcomeKind === 'perfect';
+
+      const fromEvents = firstTryCountsFromEvents(lineEvents);
+      const sig = lineSignalsFromEvents(lineEvents);
+      const firstTryDenominator =
+        fromEvents.denominator > 0
+          ? fromEvents.denominator
+          : firstTryDenominatorForSession(scoped) ||
+            (sig.presentedUserMoves > 0 ? sig.presentedUserMoves : 0);
+      const firstTryCorrect =
+        fromEvents.denominator > 0
+          ? fromEvents.numerator
+          : Math.min(scoped.firstTryCorrect, firstTryDenominator);
+
+      out.push({
+        attemptId: `${session.id}:${lineKey}`,
+        sessionId: session.id,
+        fileId,
+        pathId,
+        atIso: session.endedAtIso || session.startedAtIso,
+        exerciseMode: session.exerciseMode,
+        modality: boardPresenceForExerciseMode(session.exerciseMode),
+        status: session.status,
+        outcome: evaluableCompleted ? (perfect ? 'perfect' : 'imperfect') : null,
+        evaluableCompleted,
+        perfect,
+        firstTryCorrect,
+        firstTryDenominator,
+        wrongLegal: scoped.wrongLegal,
+        revealedCount: scoped.revealedCount,
+        hintsUsed: scoped.hintsUsed,
+        // Attribute full session duration only on single-line; otherwise leave 0
+        // for aggregates that sum durations from sessions separately.
+        activeDurationMs: multiLine ? 0 : Math.max(0, session.activeDurationMs),
+      });
+    }
+  }
+
+  return out;
+}
