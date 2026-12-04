@@ -15,18 +15,13 @@ function read(rel: string): string {
 }
 
 describe('visual history UX wiring', () => {
-  it('stats chart uses perfectAttemptRate for perfect metric', () => {
+  it('progress charts wire first-try effectifs and exercise quality series', () => {
     const stats = read('app/openings/stats.tsx');
-    assert.match(stats, /perfectAttemptRate/);
-    assert.doesNotMatch(
-      stats,
-      /Perfect-attempt rate reuses autonomousRate/,
-    );
-    // The perfect branch must not fall back to autonomousRate.
-    assert.match(
-      stats,
-      /metric === 'firstTry' \? p\.firstTryRate : p\.perfectAttemptRate/,
-    );
+    assert.match(stats, /stats-progress-firstTry/);
+    assert.match(stats, /stats-progress-quality/);
+    assert.match(stats, /firstTryNumerator/);
+    assert.match(stats, /correctedAttempts/);
+    assert.doesNotMatch(stats, /Perfect-attempt rate reuses autonomousRate/);
   });
 
   it('overview wires discovery, soon-acquired, visual history and calendar', () => {
@@ -80,5 +75,23 @@ describe('visual history UX wiring', () => {
     assert.match(translate('fr', 'openings.statsActivityCalendarTitle'), /activité/i);
     assert.match(translate('en', 'openings.statsSoonAcquiredTitle'), /nearly acquired/i);
     assert.match(translate('fr', 'openings.statsHelpDiscovered'), /découvert/i);
+    assert.equal(translate('fr', 'openings.statsSectionWeak'), 'Difficultés');
+    assert.equal(translate('en', 'openings.statsSectionWeak'), 'Difficulties');
+    assert.match(translate('fr', 'openings.statsNoDifficultiesTitle'), /difficulté/i);
+    assert.match(translate('fr', 'openings.statsRepertoireNowHint'), /répertoire/i);
+    assert.match(translate('fr', 'openings.statsPeriodScopeHint'), /période/i);
+  });
+
+  it('by-opening section renders folder pedagogy bars', () => {
+    const stats = read('app/openings/stats.tsx');
+    assert.match(stats, /stats-folder-pedagogy/);
+    assert.match(stats, /folderPedagogy/);
+    assert.match(stats, /PedagogicalDistributionBar/);
+  });
+
+  it('modality gate accepts interrupted evaluable plies', () => {
+    const line = read('app/openings/stats-line.tsx');
+    assert.match(line, /statsModalityPartialSample/);
+    assert.match(line, /firstTryRate\.denominator/);
   });
 });

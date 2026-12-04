@@ -157,9 +157,10 @@ describe('overview + rates', () => {
       lines,
       sessions: [session({})],
       events: [
-        event({}),
+        event({ plyIndex: 0 }),
         event({
           id: 'e2',
+          plyIndex: 1,
           firstTrySuccess: false,
           autonomousSuccess: false,
           outcome: 'wrong-legal',

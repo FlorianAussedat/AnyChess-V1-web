@@ -25,7 +25,9 @@ export type ActivityDayCell = {
   intensity: ActivityIntensity;
   /** Sessions with real exploitable activity (incl. interrupted with moves). */
   activityCount: number;
+  /** Finished evaluable exercises (session-level; may differ from per-line attempts). */
   completedEvaluable: number;
+  interrupted: number;
   perfect: number;
   distinctLines: number;
   activeDurationMs: number;
@@ -111,6 +113,7 @@ export function buildActivityMonth(input: {
     {
       activityCount: number;
       completedEvaluable: number;
+      interrupted: number;
       perfect: number;
       lines: Set<string>;
       activeDurationMs: number;
@@ -145,6 +148,7 @@ export function buildActivityMonth(input: {
       row = {
         activityCount: 0,
         completedEvaluable: 0,
+        interrupted: 0,
         perfect: 0,
         lines: new Set(),
         activeDurationMs: 0,
@@ -156,6 +160,7 @@ export function buildActivityMonth(input: {
     row.sessionIds.add(s.id);
     row.activityCount += 1;
     row.activeDurationMs += Math.max(0, s.activeDurationMs);
+    if (s.status === 'interrupted') row.interrupted += 1;
     for (let i = 0; i < s.lineIds.length; i += 1) {
       const fileId = s.fileIds[i] ?? s.fileIds[0];
       const pathId = s.lineIds[i]!;
@@ -191,6 +196,7 @@ export function buildActivityMonth(input: {
       intensity: activityIntensityForCount(activityCount, { future }),
       activityCount,
       completedEvaluable: row?.completedEvaluable ?? 0,
+      interrupted: row?.interrupted ?? 0,
       perfect: row?.perfect ?? 0,
       distinctLines: row?.lines.size ?? 0,
       activeDurationMs: row?.activeDurationMs ?? 0,
@@ -249,6 +255,7 @@ export function buildActivityYear(input: {
     {
       activityCount: number;
       completedEvaluable: number;
+      interrupted: number;
       perfect: number;
       lines: Set<string>;
       activeDurationMs: number;
@@ -283,6 +290,7 @@ export function buildActivityYear(input: {
       row = {
         activityCount: 0,
         completedEvaluable: 0,
+        interrupted: 0,
         perfect: 0,
         lines: new Set(),
         activeDurationMs: 0,
@@ -294,6 +302,7 @@ export function buildActivityYear(input: {
     row.sessionIds.add(s.id);
     row.activityCount += 1;
     row.activeDurationMs += Math.max(0, s.activeDurationMs);
+    if (s.status === 'interrupted') row.interrupted += 1;
     for (let i = 0; i < s.lineIds.length; i += 1) {
       const fileId = s.fileIds[i] ?? s.fileIds[0];
       const pathId = s.lineIds[i]!;
@@ -327,6 +336,7 @@ export function buildActivityYear(input: {
         intensity: activityIntensityForCount(activityCount, { future }),
         activityCount,
         completedEvaluable: row?.completedEvaluable ?? 0,
+        interrupted: row?.interrupted ?? 0,
         perfect: row?.perfect ?? 0,
         distinctLines: row?.lines.size ?? 0,
         activeDurationMs: row?.activeDurationMs ?? 0,

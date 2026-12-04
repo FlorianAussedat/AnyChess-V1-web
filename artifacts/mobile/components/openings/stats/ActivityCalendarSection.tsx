@@ -70,11 +70,39 @@ export function ActivityCalendarSection({
   onOpenDayHistory,
 }: Props) {
   const colors = useColors();
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const [view, setView] = useState<'month' | 'year'>('month');
   const [year, setYear] = useState(initialMonth.year);
   const [month, setMonth] = useState(initialMonth.month);
   const [selected, setSelected] = useState<ActivityDayCell | null>(null);
+
+  const locale = language === 'en' ? 'en-GB' : 'fr-FR';
+  const monthTitle = useMemo(
+    () =>
+      new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' }).format(
+        new Date(year, month - 1, 1),
+      ),
+    [locale, month, year],
+  );
+
+  const formatDayLabel = (dateKey: string): string => {
+    const [y, m, d] = dateKey.split('-').map(Number);
+    if (!y || !m || !d) return dateKey;
+    return new Intl.DateTimeFormat(locale, {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+    }).format(new Date(y, m - 1, d));
+  };
+
+  const formatDurationShort = (ms: number): string => {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    const h = Math.floor(s / 3600);
+    const mins = Math.floor((s % 3600) / 60);
+    if (h > 0) return `${h}h ${mins}m`;
+    if (mins > 0) return `${mins} min`;
+    return `${s}s`;
+  };
 
   const monthSummary = useMemo(() => {
     if (
@@ -205,11 +233,8 @@ export function ActivityCalendarSection({
             <Pressable onPress={() => shiftMonth(-1)} testID="stats-activity-prev-month" hitSlop={8}>
               <Ionicons name="chevron-back" size={20} color={colors.foreground} />
             </Pressable>
-            <Text style={[styles.monthLabel, { color: colors.foreground }]}>
-              {t('openings.statsActivityMonthLabel', {
-                month: monthSummary.month,
-                year: monthSummary.year,
-              })}
+            <Text style={[styles.monthLabel, { color: colors.foreground }]} testID="stats-activity-month-title">
+              {monthTitle}
             </Text>
             <Pressable onPress={() => shiftMonth(1)} testID="stats-activity-next-month" hitSlop={8}>
               <Ionicons name="chevron-forward" size={20} color={colors.foreground} />
@@ -345,11 +370,11 @@ export function ActivityCalendarSection({
 
       {selected ? (
         <View
-          style={[styles.dayDetail, { borderColor: colors.border, backgroundColor: colors.card }]}
+          style={[styles.dayDetail, { backgroundColor: colors.card }]}
           testID="stats-activity-day-detail"
         >
           <Text style={{ color: colors.foreground, fontFamily: DesignTokens.typography.weightSemiBold }}>
-            {selected.dateKey}
+            {formatDayLabel(selected.dateKey)}
           </Text>
           {selected.future ? (
             <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
@@ -365,10 +390,18 @@ export function ActivityCalendarSection({
                 {t('openings.statsActivityDayMeta', {
                   activity: selected.activityCount,
                   completed: selected.completedEvaluable,
+                  interrupted: selected.interrupted,
                   perfect: selected.perfect,
                   lines: selected.distinctLines,
                 })}
               </Text>
+              {selected.activeDurationMs > 0 ? (
+                <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
+                  {t('openings.statsActivityDayDuration', {
+                    duration: formatDurationShort(selected.activeDurationMs),
+                  })}
+                </Text>
+              ) : null}
               {onOpenDayHistory ? (
                 <Pressable
                   onPress={() => onOpenDayHistory(selected.dateKey)}
@@ -388,7 +421,7 @@ export function ActivityCalendarSection({
 }
 
 const styles = StyleSheet.create({
-  wrap: { gap: 10 },
+  wrap: { gap: 8 },
   title: {
     fontSize: 11,
     fontFamily: DesignTokens.typography.weightSemiBold,
@@ -398,7 +431,7 @@ const styles = StyleSheet.create({
   hint: { fontSize: 12 },
   toolbar: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
   chip: {
-    borderWidth: 1,
+    borderWidth: 0,
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 6,
@@ -412,9 +445,10 @@ const styles = StyleSheet.create({
   monthLabel: {
     fontSize: 16,
     fontFamily: DesignTokens.typography.weightSemiBold,
+    textTransform: 'capitalize',
   },
   monthSummary: { fontSize: 13 },
-  weekdayRow: { flexDirection: 'row' },
+  weekdayRow: { flexDirection: 'row', marginBottom: 2 },
   weekday: { flex: 1, textAlign: 'center', fontSize: 11 },
   monthGrid: { flexDirection: 'row', flexWrap: 'wrap' },
   dayCell: {
@@ -422,8 +456,9 @@ const styles = StyleSheet.create({
     aspectRatio: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 6,
-    marginBottom: 4,
+    borderRadius: 8,
+    marginBottom: 3,
+    paddingHorizontal: 1,
   },
   yearGrid: {
     flexDirection: 'row',
@@ -436,11 +471,11 @@ const styles = StyleSheet.create({
     height: 10,
     borderRadius: 2,
   },
-  legend: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  legend: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 2 },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   legendSwatch: { width: 12, height: 12, borderRadius: 3 },
   dayDetail: {
-    borderWidth: 1,
+    borderWidth: 0,
     borderRadius: 12,
     padding: 12,
     gap: 6,

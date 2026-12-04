@@ -107,10 +107,9 @@ function progressionHasEnoughData(
   points: OpeningStatsDashboardModel['progression'],
   pick: (p: OpeningStatsDashboardModel['progression'][number]) => number | null,
 ): boolean {
-  let n = 0;
+  // A single activity day is enough to show a readable point (not an empty card).
   for (const p of points) {
-    if (pick(p) != null) n += 1;
-    if (n >= 2) return true;
+    if (pick(p) != null) return true;
   }
   return false;
 }
@@ -331,9 +330,12 @@ export default function OpeningsStatsScreen() {
         >
           {section === 'overview' ? (
             <View style={styles.block}>
-              {/* 2. Mon répertoire */}
+              {/* 2. Mon répertoire (état actuel) */}
               <Text style={[styles.blockTitle, { color: colors.mutedForeground }]}>
                 {t('openings.statsMyRepertoire')}
+              </Text>
+              <Text style={{ color: colors.mutedForeground, fontSize: 12, marginBottom: 4 }}>
+                {t('openings.statsRepertoireNowHint')}
               </Text>
               <View style={styles.grid}>
                 <View
@@ -341,15 +343,13 @@ export default function OpeningsStatsScreen() {
                   testID="stats-discovered-hero"
                 >
                   <Text style={[styles.metricValue, { color: colors.foreground }]}>
-                    {model.discovery.discoveredPercent == null
-                      ? '—'
-                      : `${Math.round(model.discovery.discoveredPercent)} %`}
+                    {model.discovery.discovered}/{model.discovery.total}
                   </Text>
                   <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>
-                    {t('openings.statsDiscoveredHero', {
-                      discovered: model.discovery.discovered,
-                      total: model.discovery.total,
-                    })}
+                    {t('openings.statsMetricDiscoveredShort')}
+                    {model.discovery.discoveredPercent != null
+                      ? ` · ${Math.round(model.discovery.discoveredPercent)} %`
+                      : ''}
                   </Text>
                 </View>
                 <View
@@ -357,15 +357,13 @@ export default function OpeningsStatsScreen() {
                   testID="stats-acquired-hero"
                 >
                   <Text style={[styles.metricValue, { color: '#3D9A6A' }]}>
-                    {model.discovery.acquiredPercent == null
-                      ? '—'
-                      : `${Math.round(model.discovery.acquiredPercent)} %`}
+                    {model.discovery.acquired}/{model.discovery.total}
                   </Text>
                   <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>
-                    {t('openings.statsAcquiredHero', {
-                      acquired: model.discovery.acquired,
-                      total: model.discovery.total,
-                    })}
+                    {t('openings.statsMetricAcquired')}
+                    {model.discovery.acquiredPercent != null
+                      ? ` · ${Math.round(model.discovery.acquiredPercent)} %`
+                      : ''}
                   </Text>
                 </View>
               </View>
@@ -395,9 +393,17 @@ export default function OpeningsStatsScreen() {
                 </Text>
               ) : null}
 
-              {/* 3. Mes performances */}
+              {/* 3. Mes performances (période) */}
               <Text style={[styles.blockTitle, { color: colors.mutedForeground, marginTop: 8 }]}>
                 {t('openings.statsPeriodPerformance')}
+              </Text>
+              <Text style={{ color: colors.mutedForeground, fontSize: 12, marginBottom: 4 }}>
+                {t('openings.statsPeriodScopeHint')}
+                {' · '}
+                {model.performance.distinctLinesWorked} {t('openings.statsMetricWorked').toLowerCase()}
+                {model.performance.interruptedSessions > 0
+                  ? ` · ${model.performance.interruptedSessions} ${t('openings.exerciseResultInterrupted').toLowerCase()}`
+                  : ''}
               </Text>
               {(() => {
                 const cmp = model.periodComparison;
@@ -865,14 +871,30 @@ export default function OpeningsStatsScreen() {
               <Text style={[styles.modeHint, { color: colors.mutedForeground }]}>
                 {t('openings.statsAcquisitionProgressHint')}
               </Text>
-              {model.acquisitionProgression.points.length >= 2 ? (
+              {model.acquisitionProgression.points.length >= 1 ? (
                 <View style={{ gap: 6 }} testID="stats-progress-acquisitions">
                   <Text style={[styles.chartTitle, { color: colors.foreground }]}>
                     {t('openings.statsChartAcquisitions')}
                   </Text>
+                  <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
+                    {t('openings.statsChartAcquisitionsHint')}
+                  </Text>
+                  {model.discovery.acquired === 0 ? (
+                    <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
+                      {t('openings.statsNoAcquiredYet')}
+                    </Text>
+                  ) : null}
                   <StatsMultiSeriesChart
                     labels={model.acquisitionProgression.points.map((p) => p.label)}
                     series={[
+                      {
+                        id: 'discovered',
+                        label: t('openings.statsMetricDiscoveredShort'),
+                        color: '#E08A3A',
+                        values: model.acquisitionProgression.points.map(
+                          (p) => p.total - p.unworked,
+                        ),
+                      },
                       {
                         id: 'acquired',
                         label: t('openings.statsMetricAcquired'),
@@ -895,28 +917,24 @@ export default function OpeningsStatsScreen() {
                     {t('openings.statsChartAcquisitions')}
                   </Text>
                   <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
-                    {t('openings.statsProgressNotEnoughData')}
+                    {t('openings.statsNoAcquiredYet')}
                   </Text>
                 </View>
               )}
-              {(['firstTry', 'perfect'] as const).map((metric) => {
-                const title =
-                  metric === 'firstTry'
-                    ? t('openings.statsChartFirstTry')
-                    : t('openings.statsChartPerfectAttempts');
+              {(() => {
+                const title = t('openings.statsChartFirstTry');
                 const enough = progressionHasEnoughData(model.progression, (p) => {
                   if (p.empty) return null;
-                  return metric === 'firstTry' ? p.firstTryRate : p.perfectAttemptRate;
+                  return p.firstTryRate;
                 });
                 if (!enough) {
                   return (
                     <View
-                      key={metric}
                       style={[
                         styles.compactEmpty,
                         { borderColor: colors.border, backgroundColor: colors.card },
                       ]}
-                      testID={`stats-progress-empty-${metric}`}
+                      testID="stats-progress-empty-firstTry"
                     >
                       <Text style={[styles.chartTitle, { color: colors.foreground, marginTop: 0 }]}>
                         {title}
@@ -927,59 +945,83 @@ export default function OpeningsStatsScreen() {
                     </View>
                   );
                 }
-                const labels = model.progression.map((p) => p.label);
-                const values = model.progression.map((p) => {
-                  if (p.empty) return null;
-                  const rate =
-                    metric === 'firstTry' ? p.firstTryRate : p.perfectAttemptRate;
-                  return rate == null ? null : rate * 100;
-                });
                 return (
-                  <View key={metric} style={{ gap: 6 }} testID={`stats-progress-${metric}`}>
+                  <View style={{ gap: 6 }} testID="stats-progress-firstTry">
                     <Text style={[styles.chartTitle, { color: colors.foreground }]}>{title}</Text>
                     <Text style={{ color: colors.mutedForeground, fontSize: 11 }}>
-                      {t('openings.statsProgressAxisHint')}
+                      {t('openings.statsProgressAxisHintLocal')}
                     </Text>
                     <StatsMultiSeriesChart
-                      labels={labels}
+                      labels={model.progression.map((p) => p.label)}
                       series={[
                         {
-                          id: metric,
+                          id: 'firstTry',
                           label: title,
                           color: colors.primary,
-                          values,
+                          values: model.progression.map((p) =>
+                            p.empty || p.firstTryRate == null ? null : p.firstTryRate * 100,
+                          ),
                         },
                       ]}
                       accessibilityLabel={title}
                       valueSuffix="%"
                       yMax={100}
+                      detailFormatter={(i, _id, v) => {
+                        const p = model.progression[i];
+                        if (!p) return `${Math.round(v)}%`;
+                        return `${Math.round(v)}% (${p.firstTryNumerator}/${p.firstTryDenominator})`;
+                      }}
                     />
                   </View>
                 );
-              })}
+              })()}
               {progressionHasEnoughData(model.progression, (p) =>
-                p.empty ? null : p.completedSessions,
+                p.empty ? null : p.completedEvaluableAttempts > 0 ? p.completedEvaluableAttempts : null,
               ) ? (
-                <View style={{ gap: 6 }} testID="stats-progress-activity">
+                <View style={{ gap: 6 }} testID="stats-progress-quality">
                   <Text style={[styles.chartTitle, { color: colors.foreground }]}>
-                    {t('openings.statsChartSessions')}
+                    {t('openings.statsChartExerciseQuality')}
                   </Text>
                   <Text style={{ color: colors.mutedForeground, fontSize: 11 }}>
-                    {t('openings.statsActivityUnitHint')}
+                    {t('openings.statsChartExerciseQualityHint')}
                   </Text>
                   <StatsMultiSeriesChart
                     labels={model.progression.map((p) => p.label)}
                     series={[
                       {
-                        id: 'sessions',
-                        label: t('openings.statsChartSessions'),
-                        color: colors.primary,
+                        id: 'perfect',
+                        label: t('openings.exerciseResultPerfect'),
+                        color: '#3D9A6A',
                         values: model.progression.map((p) =>
-                          p.empty ? null : p.completedSessions,
+                          p.empty ? null : p.perfectAttempts || null,
+                        ),
+                      },
+                      {
+                        id: 'corrected',
+                        label: t('openings.exerciseResultCorrected'),
+                        color: '#D4A017',
+                        values: model.progression.map((p) =>
+                          p.empty ? null : p.correctedAttempts || null,
+                        ),
+                      },
+                      {
+                        id: 'assisted',
+                        label: t('openings.exerciseResultAssisted'),
+                        color: '#E08A3A',
+                        values: model.progression.map((p) =>
+                          p.empty ? null : p.assistedAttempts || null,
+                        ),
+                      },
+                      {
+                        id: 'revealed',
+                        label: t('openings.exerciseResultRevealed'),
+                        color: '#C45C5C',
+                        values: model.progression.map((p) =>
+                          p.empty ? null : p.revealedAttempts || null,
                         ),
                       },
                     ]}
-                    accessibilityLabel={t('openings.statsChartSessions')}
+                    accessibilityLabel={t('openings.statsChartExerciseQuality')}
                   />
                 </View>
               ) : null}
@@ -1080,6 +1122,52 @@ export default function OpeningsStatsScreen() {
               <Text style={[styles.blockTitle, { color: colors.mutedForeground }]}>
                 {t('openings.statsSectionLines')}
               </Text>
+              <Text style={[styles.modeHint, { color: colors.mutedForeground }]}>
+                {t('openings.statsRepertoireNowHint')}
+              </Text>
+              {model.folderPedagogy.length > 0 ? (
+                <View style={{ gap: 10 }} testID="stats-folder-pedagogy">
+                  <Text style={[styles.chartTitle, { color: colors.foreground, marginTop: 0 }]}>
+                    {t('openings.statsFolderPedagogyTitle')}
+                  </Text>
+                  {model.folderPedagogy
+                    .filter((f) => f.counts.total > 0)
+                    .slice(0, 24)
+                    .map((folder) => (
+                      <View
+                        key={folder.folderId}
+                        style={styles.folderPedagogyRow}
+                        testID={`stats-folder-${folder.folderId}`}
+                      >
+                        <View style={styles.folderPedagogyHeader}>
+                          <Text
+                            style={[styles.lineName, { color: colors.foreground, flex: 1 }]}
+                            numberOfLines={1}
+                          >
+                            {folder.folderName}
+                          </Text>
+                          <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
+                            {folder.counts.total} {t('openings.statsMetricLines').toLowerCase()}
+                          </Text>
+                        </View>
+                        <PedagogicalDistributionBar
+                          counts={folder.counts}
+                          labels={{
+                            unworked: t('openings.statsMetricUnworked'),
+                            learning: t('openings.statsMetricLearning'),
+                            acquired: t('openings.statsMetricAcquired'),
+                            consolidate: t('openings.statsMetricConsolidate'),
+                          }}
+                        />
+                        {folder.linesDue > 0 ? (
+                          <Text style={{ color: colors.mutedForeground, fontSize: 11 }}>
+                            {folder.linesDue} {t('openings.statsMetricDue').toLowerCase()}
+                          </Text>
+                        ) : null}
+                      </View>
+                    ))}
+                </View>
+              ) : null}
               <TextInput
                 value={search}
                 onChangeText={setSearch}
@@ -1134,8 +1222,8 @@ export default function OpeningsStatsScreen() {
                       )
                     }
                     style={[
-                      styles.lineRow,
-                      { borderColor: colors.border, backgroundColor: colors.card },
+                      styles.lineRowSoft,
+                      { backgroundColor: colors.card },
                     ]}
                     testID={`stats-line-${item.fileId}`}
                   >
@@ -1166,13 +1254,23 @@ export default function OpeningsStatsScreen() {
                 {t('openings.statsFrequentErrorsHint')}
               </Text>
               {model.frequentErrors.length === 0 ? (
-                <Text style={{ color: colors.mutedForeground }}>{t('openings.statsNoWeakPlies')}</Text>
+                <View
+                  style={[styles.compactEmptySoft, { backgroundColor: colors.card }]}
+                  testID="stats-difficulties-empty"
+                >
+                  <Text style={{ color: colors.foreground, fontSize: 14, fontFamily: 'Inter_600SemiBold' }}>
+                    {t('openings.statsNoDifficultiesTitle')}
+                  </Text>
+                  <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
+                    {t('openings.statsNoDifficultiesHint')}
+                  </Text>
+                </View>
               ) : (
                 model.frequentErrors.slice(0, 40).map((p) => {
-                  const pathSans =
+                  const folderName =
                     model.lines.find(
                       (l) => l.fileId === p.fileId && l.pathId === p.pathId,
-                    )?.pathSans ?? [];
+                    )?.folderName ?? '';
                   const displayName =
                     model.lines.find(
                       (l) => l.fileId === p.fileId && l.pathId === p.pathId,
@@ -1182,6 +1280,10 @@ export default function OpeningsStatsScreen() {
                   const moveLabel = p.expectedSan
                     ? `${moveNo}${isBlack ? '…' : '.'}${p.expectedSan}`
                     : `#${p.plyIndex}`;
+                  const errorRate =
+                    p.distinctPresentations > 0
+                      ? Math.round((p.presentationsWithError / p.distinctPresentations) * 100)
+                      : null;
                   return (
                   <Pressable
                     key={`${p.fileId}:${p.pathId}:${p.contentRevision}:${p.plyIndex}`}
@@ -1191,14 +1293,19 @@ export default function OpeningsStatsScreen() {
                       )
                     }
                     style={[
-                      styles.lineRow,
-                      { borderColor: colors.border, backgroundColor: colors.card },
+                      styles.lineRowSoft,
+                      { backgroundColor: colors.card },
                     ]}
                     testID={`stats-frequent-error-${p.fileId}-${p.plyIndex}`}
                   >
                     <Text style={[styles.lineName, { color: colors.foreground }]}>
                       {displayName}
                     </Text>
+                    {folderName ? (
+                      <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
+                        {folderName}
+                      </Text>
+                    ) : null}
                     <Text style={{ color: colors.foreground, fontSize: 13 }}>
                       {moveLabel}
                     </Text>
@@ -1207,6 +1314,7 @@ export default function OpeningsStatsScreen() {
                         errors: p.presentationsWithError,
                         presentations: p.distinctPresentations,
                       })}
+                      {errorRate != null ? ` · ${errorRate} %` : ''}
                       {' · '}
                       {p.status === 'current'
                         ? t('openings.statsFrequentErrorCurrent')
@@ -1214,7 +1322,6 @@ export default function OpeningsStatsScreen() {
                           ? t('openings.statsFrequentErrorCorrected')
                           : t('openings.statsFrequentErrorStale')}
                     </Text>
-                    {void pathSans}
                   </Pressable>
                   );
                 })
@@ -1330,8 +1437,8 @@ export default function OpeningsStatsScreen() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, paddingHorizontal: 16, gap: 10 },
-  main: { flex: 1, gap: 8, minHeight: 0 },
+  root: { flex: 1, paddingHorizontal: 20, gap: 12 },
+  main: { flex: 1, gap: 10, minHeight: 0 },
   contentPane: { flex: 1, minHeight: 0 },
   contentScroll: { flex: 1 },
   contentCentered: {
@@ -1358,8 +1465,8 @@ const styles = StyleSheet.create({
     flexGrow: 0,
     flexShrink: 0,
   },
-  body: { gap: 14, paddingBottom: 32 },
-  block: { gap: 10 },
+  body: { gap: 18, paddingBottom: 40 },
+  block: { gap: 12 },
   blockTitle: {
     fontSize: 11,
     fontFamily: 'Inter_600SemiBold',
@@ -1372,20 +1479,20 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter_600SemiBold',
     lineHeight: 24,
   },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   metric: {
     width: '47%',
-    borderWidth: 1,
-    borderRadius: 10,
-    padding: 10,
-    gap: 2,
+    borderWidth: 0,
+    borderRadius: 14,
+    padding: 14,
+    gap: 4,
   },
-  metricValue: { fontSize: 18, fontFamily: 'Inter_600SemiBold' },
+  metricValue: { fontSize: 22, fontFamily: 'Inter_700Bold' },
   metricLabel: { fontSize: 11, fontFamily: 'Inter_400Regular' },
   chartTitle: { fontSize: 14, fontFamily: 'Inter_600SemiBold', marginTop: 8 },
   search: {
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontFamily: 'Inter_400Regular',
@@ -1393,10 +1500,23 @@ const styles = StyleSheet.create({
   },
   lineRow: {
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: 12,
     padding: 12,
     gap: 2,
     marginBottom: 8,
+  },
+  lineRowSoft: {
+    borderWidth: 0,
+    borderRadius: 12,
+    padding: 12,
+    gap: 2,
+    marginBottom: 8,
+  },
+  folderPedagogyRow: { gap: 6 },
+  folderPedagogyHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   lineName: { fontSize: 14, fontFamily: 'Inter_600SemiBold' },
   resetBtn: {
@@ -1428,8 +1548,14 @@ const styles = StyleSheet.create({
   },
   compactEmpty: {
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: 12,
     padding: 12,
+    gap: 4,
+  },
+  compactEmptySoft: {
+    borderWidth: 0,
+    borderRadius: 12,
+    padding: 14,
     gap: 4,
   },
 });

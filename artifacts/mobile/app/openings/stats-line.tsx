@@ -500,47 +500,51 @@ export default function OpeningsStatsLineScreen() {
             <Text style={[styles.section, { color: colors.mutedForeground }]}>
               {t('openings.statsModalityTitle')}
             </Text>
-            {model.modalityPerformance.withBoard.completedEvaluableAttempts === 0 &&
-            model.modalityPerformance.withoutBoard.completedEvaluableAttempts === 0 ? (
-              <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
-                {model.modalityPerformance.unclassifiedSessions > 0
-                  ? t('openings.statsModalityUnclassifiedSessions', {
-                      count: model.modalityPerformance.unclassifiedSessions,
-                    })
-                  : t('openings.statsNoDataYet')}
-              </Text>
-            ) : (
-              (
-                [
-                  [t('openings.statsBoardBlindWithBoard'), model.modalityPerformance.withBoard],
-                  [
-                    t('openings.statsBoardBlindWithoutBoard'),
-                    model.modalityPerformance.withoutBoard,
-                  ],
-                ] as const
-              ).map(([label, side]) =>
-                side.completedEvaluableAttempts === 0 ? null : (
-                  <Text
-                    key={label}
-                    style={{ color: colors.mutedForeground, fontSize: 13, marginBottom: 2 }}
-                  >
-                    {label}: {formatRate(side.firstTryRate.rate)} (
-                    {side.firstTryRate.numerator}/{side.firstTryRate.denominator}) ·{' '}
-                    {side.perfectAttemptRate.numerator}/{side.perfectAttemptRate.denominator}{' '}
-                    {t('openings.linePerfPerfect').toLowerCase()}
+            {(() => {
+              const sides = [
+                [t('openings.statsBoardBlindWithBoard'), model.modalityPerformance.withBoard],
+                [t('openings.statsBoardBlindWithoutBoard'), model.modalityPerformance.withoutBoard],
+              ] as const;
+              const visible = sides.filter(
+                ([, side]) =>
+                  side.completedEvaluableAttempts > 0 ||
+                  (side.firstTryRate.denominator ?? 0) > 0,
+              );
+              if (visible.length === 0) {
+                return (
+                  <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
+                    {model.modalityPerformance.unclassifiedSessions > 0
+                      ? t('openings.statsModalityUnclassifiedSessions', {
+                          count: model.modalityPerformance.unclassifiedSessions,
+                        })
+                      : t('openings.statsNoDataYet')}
                   </Text>
-                ),
-              )
-            )}
-            {model.modalityPerformance.unclassifiedSessions > 0 &&
-            (model.modalityPerformance.withBoard.completedEvaluableAttempts > 0 ||
-              model.modalityPerformance.withoutBoard.completedEvaluableAttempts > 0) ? (
-              <Text style={{ color: colors.mutedForeground, fontSize: 11 }}>
-                {t('openings.statsModalityUnclassifiedSessions', {
-                  count: model.modalityPerformance.unclassifiedSessions,
-                })}
-              </Text>
-            ) : null}
+                );
+              }
+              return (
+                <>
+                  {visible.map(([label, side]) => (
+                    <Text
+                      key={label}
+                      style={{ color: colors.mutedForeground, fontSize: 13, marginBottom: 2 }}
+                    >
+                      {label}: {formatRate(side.firstTryRate.rate)} (
+                      {side.firstTryRate.numerator}/{side.firstTryRate.denominator})
+                      {side.completedEvaluableAttempts > 0
+                        ? ` · ${side.perfectAttemptRate.numerator}/${side.perfectAttemptRate.denominator} ${t('openings.linePerfPerfect').toLowerCase()}`
+                        : ` · ${t('openings.statsModalityPartialSample')}`}
+                    </Text>
+                  ))}
+                  {model.modalityPerformance.unclassifiedSessions > 0 ? (
+                    <Text style={{ color: colors.mutedForeground, fontSize: 11 }}>
+                      {t('openings.statsModalityUnclassifiedSessions', {
+                        count: model.modalityPerformance.unclassifiedSessions,
+                      })}
+                    </Text>
+                  ) : null}
+                </>
+              );
+            })()}
           </View>
 
           {/* F. Difficultés — erreurs fréquentes uniquement (≥3 présentations) */}

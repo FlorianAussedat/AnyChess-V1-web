@@ -374,6 +374,21 @@ export type MessageKey =
   | 'openings.exerciseResultCorrected'
   | 'openings.exerciseResultAssisted'
   | 'openings.exerciseResultRevealed'
+  | 'openings.exerciseResultInterrupted'
+  | 'openings.statsModalityPartialSample'
+  | 'openings.statsChartAcquisitionsHint'
+  | 'openings.statsNoAcquiredYet'
+  | 'openings.statsProgressAxisHintLocal'
+  | 'openings.statsChartExerciseQuality'
+  | 'openings.statsChartExerciseQualityHint'
+  | 'openings.statsMetricDiscoveredShort'
+  | 'openings.statsRepertoireNowHint'
+  | 'openings.statsPeriodScopeHint'
+  | 'openings.statsCalendarActivityLabel'
+  | 'openings.statsCalendarCompletedLabel'
+  | 'openings.statsNoDifficultiesTitle'
+  | 'openings.statsNoDifficultiesHint'
+  | 'openings.statsActivityDayDuration'
   | 'openings.exerciseResultInsufficient'
   | 'openings.exerciseHistoryOldest'
   | 'openings.exerciseHistoryNewest'
@@ -2216,7 +2231,7 @@ const fr: Dict = {
   'openings.statsSectionOverview': 'Vue d’ensemble',
   'openings.statsSectionProgress': 'Progression',
   'openings.statsSectionLines': 'Par ouverture',
-  'openings.statsSectionWeak': 'Erreurs',
+  'openings.statsSectionWeak': 'Difficultés',
   'openings.statsMasteryModeHint': 'Maîtrise affichée pour : {{mode}}',
   'openings.statsMetricLines': 'Lignes',
   'openings.statsMetricWorked': 'Lignes distinctes travaillées',
@@ -2305,7 +2320,7 @@ const fr: Dict = {
   'openings.statsHelpFirstTry': 'Coups corrects au premier essai : chaque position présentée compte une seule fois par présentation.',
   'openings.statsHelpFrequentErrors': 'Une difficulté fréquente exige ≥3 présentations avec erreur. Actuelle si une des deux dernières a échoué ; corrigée si les deux dernières sont propres.',
   'openings.statsHelpDiscovered': 'Répertoire découvert = lignes avec au moins une présentation pédagogique exploitable. Répertoire acquis = lignes à l’état Acquise. Ce n’est pas la même chose.',
-  'openings.statsHelpVisualHistory': 'L’historique rouge/vert montre les exercices terminés évaluables : vert = réussite intégrale sans aide ; rouge = terminé avec erreur, aide ou révélation. Les interruptions volontaires n’y figurent pas.',
+  'openings.statsHelpVisualHistory': 'L’historique montre les exercices terminés évaluables en quatre couleurs (parfaite, après correction, avec aide, avec révélation). Les interruptions avec travail réel apparaissent en gris et ne sont pas des exercices échoués.',
   'openings.statsHelpPeriodCompare': 'La comparaison oppose la période choisie à la période précédente de même durée, avec les mêmes filtres. Les écarts de taux sont en points de pourcentage (50 % → 60 % = +10 points).',
   'openings.statsHelpActivityCalendar': 'Le calendrier colore l’intensité par volume d’exercices du jour (pas par réussite). Une journée d’erreurs sur des lignes difficiles reste productive.',
   'openings.statsHelpLowSample': '« Peu de données » signale un volume trop faible pour interpréter un taux (<10 exercices pour la réussite intégrale, <30 positions pour le 1er essai). Ce n’est pas une garantie statistique.',
@@ -2341,7 +2356,7 @@ const fr: Dict = {
   'openings.statsActivityLegendMax': '20+',
   'openings.statsActivityFutureDay': 'Jour à venir',
   'openings.statsActivityEmptyDay': 'Pas d’entraînement ce jour-là.',
-  'openings.statsActivityDayMeta': '{{activity}} réalisés · {{completed}} terminés · {{perfect}} parfaits · {{lines}} lignes',
+  'openings.statsActivityDayMeta': '{{activity}} entraînements · {{completed}} exercices terminés · {{interrupted}} interrompus · {{perfect}} parfaits · {{lines}} lignes',
   'openings.statsActivityOpenHistory': 'Voir l’historique détaillé',
   'openings.statsEmptyTrainingHint': 'Ton répertoire est prêt. Les quatre états se rempliront dès les premiers exercices.',
   'openings.statsEmptyStatesExplain': 'Non travaillée → En apprentissage (3 validations espacées de 18 h) → Acquise. À consolider apparaît seulement après acquisition.',
@@ -2379,6 +2394,22 @@ const fr: Dict = {
   'openings.exerciseResultCorrected': 'Après correction',
   'openings.exerciseResultAssisted': 'Avec aide',
   'openings.exerciseResultRevealed': 'Avec révélation',
+  'openings.exerciseResultInterrupted': 'Interrompue',
+  'openings.statsModalityPartialSample': 'échantillon partiel (tentatives non terminées)',
+  'openings.statsChartAcquisitionsHint': 'État historique connu du répertoire (pas d’extrapolation).',
+  'openings.statsNoAcquiredYet': 'Aucune ligne acquise pour le moment.',
+  'openings.statsProgressAxisHintLocal': 'Échelle 0–100 % · dates locales · absence = aucun entraînement',
+  'openings.statsChartExerciseQuality': 'Qualité des exercices',
+  'openings.statsChartExerciseQualityHint': 'Exercices terminés évaluables par catégorie (pas les interruptions).',
+  'openings.statsMetricDiscoveredShort': 'Découvertes',
+  'openings.statsRepertoireNowHint': 'État actuel du répertoire (indépendant de la période).',
+  'openings.statsPeriodScopeHint': 'Performances sur la période sélectionnée.',
+  'openings.statsCalendarActivityLabel': 'Entraînements avec activité',
+  'openings.statsCalendarCompletedLabel': 'Exercices terminés évaluables',
+  'openings.statsNoDifficultiesTitle': 'Aucune difficulté récurrente',
+  'openings.statsNoDifficultiesHint':
+    'Une difficulté apparaît après 3 présentations distinctes manquées sur la même position. Continue — les erreurs ponctuelles restent dans le détail des tentatives.',
+  'openings.statsActivityDayDuration': 'Temps d’entraînement : {{duration}}',
   'openings.exerciseResultInsufficient': 'Données insuffisantes',
   'openings.exerciseHistoryOldest': 'Plus ancien',
   'openings.exerciseHistoryNewest': 'Plus récent',
@@ -4400,7 +4431,7 @@ const en: Dict = {
   'openings.statsSectionOverview': 'Overview',
   'openings.statsSectionProgress': 'Progress',
   'openings.statsSectionLines': 'By opening',
-  'openings.statsSectionWeak': 'Errors',
+  'openings.statsSectionWeak': 'Difficulties',
   'openings.statsMasteryModeHint': 'Mastery shown for: {{mode}}',
   'openings.statsMetricLines': 'Lines',
   'openings.statsMetricWorked': 'Distinct lines trained',
@@ -4489,7 +4520,7 @@ const en: Dict = {
   'openings.statsHelpFirstTry': 'First-try correct moves: each presented position counts once per presentation.',
   'openings.statsHelpFrequentErrors': 'A frequent difficulty needs ≥3 presentations with an error. Current if one of the last two failed; corrected if both last two were clean.',
   'openings.statsHelpDiscovered': 'Discovered repertoire = lines with at least one exploitable pedagogical presentation. Acquired repertoire = lines in Acquired state. These are not the same.',
-  'openings.statsHelpVisualHistory': 'The red/green history shows completed evaluable exercises: green = fully successful without help; red = finished with an error, help, or reveal. Voluntary interruptions are excluded.',
+  'openings.statsHelpVisualHistory': 'History shows finished evaluable exercises in four colors (perfect, after correction, with help, with revelation). Interruptions with real work appear in grey and are not failed exercises.',
   'openings.statsHelpPeriodCompare': 'Comparison uses the selected period versus the previous window of equal length, with the same filters. Rate gaps are percentage points (50% → 60% = +10 points).',
   'openings.statsHelpActivityCalendar': 'The calendar colours intensity by daily exercise volume (not success rate). A day of mistakes on hard lines remains productive.',
   'openings.statsHelpLowSample': '“Few data” flags a sample too small to interpret a rate (<10 exercises for perfect rate, <30 positions for first-try). It is not a statistical guarantee.',
@@ -4525,7 +4556,7 @@ const en: Dict = {
   'openings.statsActivityLegendMax': '20+',
   'openings.statsActivityFutureDay': 'Upcoming day',
   'openings.statsActivityEmptyDay': 'No training that day.',
-  'openings.statsActivityDayMeta': '{{activity}} done · {{completed}} completed · {{perfect}} perfect · {{lines}} lines',
+  'openings.statsActivityDayMeta': '{{activity}} sessions · {{completed}} finished exercises · {{interrupted}} interrupted · {{perfect}} perfect · {{lines}} lines',
   'openings.statsActivityOpenHistory': 'Open detailed history',
   'openings.statsEmptyTrainingHint': 'Your repertoire is ready. The four states will fill in as soon as you train.',
   'openings.statsEmptyStatesExplain': 'Unworked → Learning (3 validations 18h apart) → Acquired. Needs consolidation appears only after acquisition.',
@@ -4563,6 +4594,22 @@ const en: Dict = {
   'openings.exerciseResultCorrected': 'After correction',
   'openings.exerciseResultAssisted': 'With help',
   'openings.exerciseResultRevealed': 'With revelation',
+  'openings.exerciseResultInterrupted': 'Interrupted',
+  'openings.statsModalityPartialSample': 'partial sample (unfinished attempts)',
+  'openings.statsChartAcquisitionsHint': 'Known historical repertoire state (no extrapolation).',
+  'openings.statsNoAcquiredYet': 'No acquired line yet.',
+  'openings.statsProgressAxisHintLocal': 'Scale 0–100% · local dates · gaps = no training',
+  'openings.statsChartExerciseQuality': 'Exercise quality',
+  'openings.statsChartExerciseQualityHint': 'Finished evaluable exercises by category (not interruptions).',
+  'openings.statsMetricDiscoveredShort': 'Discovered',
+  'openings.statsRepertoireNowHint': 'Current repertoire state (independent of the period).',
+  'openings.statsPeriodScopeHint': 'Performance over the selected period.',
+  'openings.statsCalendarActivityLabel': 'Sessions with activity',
+  'openings.statsCalendarCompletedLabel': 'Finished evaluable exercises',
+  'openings.statsNoDifficultiesTitle': 'No recurring difficulties',
+  'openings.statsNoDifficultiesHint':
+    'A difficulty appears after missing the same position on 3 distinct presentations. Keep going — one-off mistakes stay in attempt details.',
+  'openings.statsActivityDayDuration': 'Training time: {{duration}}',
   'openings.exerciseResultInsufficient': 'Insufficient data',
   'openings.exerciseHistoryOldest': 'Oldest',
   'openings.exerciseHistoryNewest': 'Newest',

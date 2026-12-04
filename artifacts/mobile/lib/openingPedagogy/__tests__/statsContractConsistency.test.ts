@@ -1,0 +1,243 @@
+/**
+ * Cross-screen statistical contract: same period + scope → same first-try.
+ */
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import type {
+  OpeningMoveAttemptEvent,
+  OpeningTrainingSession,
+} from '../../openingStats/types.ts';
+import { aggregateLineModeStats } from '../../openingStats/aggregate.ts';
+import { buildOpeningStatsOverview } from '../../openingStatsDashboard/overview.ts';
+import { buildOpeningProgression } from '../../openingStatsDashboard/progression.ts';
+import { firstTryCountsFromEvents } from '../exerciseAttempts.ts';
+import { buildPedagogyPerformance } from '../performanceRates.ts';
+
+function session(
+  partial: Partial<OpeningTrainingSession> & Pick<OpeningTrainingSession, 'id'>,
+): OpeningTrainingSession {
+  return {
+    exerciseMode: 'recite-line',
+    trainingSide: 'white',
+    status: 'completed',
+    startedAtIso: '2026-12-01T10:00:00.000Z',
+    endedAtIso: '2026-12-01T10:05:00.000Z',
+    activeDurationMs: 60_000,
+    lineIds: ['path-a'],
+    fileIds: ['file-a'],
+    expectedUserMoves: 10,
+    presentedUserMoves: 10,
+    resolvedUserMoves: 10,
+    firstTryCorrect: 9,
+    autonomousCorrect: 9,
+    assistedCorrect: 0,
+    wrongLegal: 1,
+    technicalErrors: 0,
+    hintsUsed: 0,
+    revealedCount: 0,
+    eventIds: [],
+    ...partial,
+  };
+}
+
+function plyEvent(
+  partial: Partial<OpeningMoveAttemptEvent> &
+    Pick<OpeningMoveAttemptEvent, 'id' | 'sessionId' | 'plyIndex' | 'firstTrySuccess'>,
+): OpeningMoveAttemptEvent {
+  return {
+    line: {
+      fileId: 'file-a',
+      pathId: 'path-a',
+      contentRevision: 1,
+      chessFingerprint: null,
+      side: 'white',
+    },
+    exerciseMode: 'recite-line',
+    trainingSide: 'white',
+    fenBefore: null,
+    expectedSan: 'e5',
+    proposedSan: partial.firstTrySuccess ? 'e5' : 'c5',
+    attemptsOnPly: 1,
+    wrongCountOnPly: partial.firstTrySuccess ? 0 : 1,
+    autonomousSuccess: partial.firstTrySuccess,
+    assisted: false,
+    revealed: false,
+    hintUsed: false,
+    responseTimeMs: null,
+    outcome: partial.firstTrySuccess ? 'correct-first-try' : 'wrong-legal',
+    atMs: partial.plyIndex * 1000,
+    atIso: `2026-12-01T10:0${Math.min(9, partial.plyIndex)}:00.000Z`,
+    ...partial,
+  };
+}
+
+describe('stats contract consistency', () => {
+  it('54/63 first-try matches across pedagogy, aggregate, overview', () => {
+    // 63 unique plies, 54 first-try success; plus duplicate events on 10 plies
+    // that must NOT inflate the denominator.
+    const sessions = [session({ id: 's1', firstTryCorrect: 54, presentedUserMoves: 63 })];
+    const events: OpeningMoveAttemptEvent[] = [];
+    for (let i = 0; i < 63; i += 1) {
+      events.push(
+        plyEvent({
+          id: `e-${i}`,
+          sessionId: 's1',
+          plyIndex: i,
+          firstTrySuccess: i < 54,
+        }),
+      );
+    }
+    // Duplicate wrong-then-retry events on early plies (Recite-style).
+    for (let i = 0; i < 10; i += 1) {
+      events.push(
+        plyEvent({
+          id: `dup-${i}`,
+          sessionId: 's1',
+          plyIndex: i,
+          firstTrySuccess: false,
+          atMs: i * 1000 + 50,
+          atIso: `2026-12-01T10:0${i}:30.000Z`,
+          outcome: 'correct-after-error',
+        }),
+      );
+    }
+
+    const sot = firstTryCountsFromEvents(events);
+    assert.equal(sot.denominator, 63);
+    assert.equal(sot.numerator, 54);
+
+    const perf = buildPedagogyPerformance({ sessions, events });
+    assert.equal(perf.firstTryRate.denominator, 63);
+    assert.equal(perf.firstTryRate.numerator, 54);
+
+    const agg = aggregateLineModeStats(sessions, events, {
+      fileId: 'file-a',
+      pathId: 'path-a',
+    });
+    assert.equal(agg[0]!.movesWorked, 63);
+    assert.equal(agg[0]!.firstTryCorrect, 54);
+
+    const overview = buildOpeningStatsOverview({
+      lines: [
+        {
+          fileId: 'file-a',
+          pathId: 'path-a',
+          displayName: 'A',
+          folderId: 'f',
+          folderName: 'F',
+          side: 'white',
+          contentRevision: 1,
+          pathSans: [],
+          favorite: false,
+          tags: [],
+        },
+      ],
+      sessions,
+      events,
+      masteryStates: [],
+      period: { kind: 'all' },
+    });
+    assert.equal(overview.evaluatedMoves, 63);
+    assert.equal(overview.firstTryRate, 54 / 63);
+  });
+
+  it('interrupted with plies do not inflate unaided/perfect denominators', () => {
+    const sessions = [
+      session({
+        id: 'ok',
+        wrongLegal: 0,
+        firstTryCorrect: 5,
+        presentedUserMoves: 5,
+        resolvedUserMoves: 5,
+        expectedUserMoves: 5,
+        autonomousCorrect: 5,
+      }),
+      session({
+        id: 'intr',
+        status: 'interrupted',
+        wrongLegal: 1,
+        firstTryCorrect: 2,
+        presentedUserMoves: 3,
+        resolvedUserMoves: 2,
+        expectedUserMoves: 5,
+        endedAtIso: '2026-12-01T11:00:00.000Z',
+      }),
+    ];
+    const events: OpeningMoveAttemptEvent[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      events.push(
+        plyEvent({ id: `ok-${i}`, sessionId: 'ok', plyIndex: i, firstTrySuccess: true }),
+      );
+    }
+    for (let i = 0; i < 3; i += 1) {
+      events.push(
+        plyEvent({
+          id: `intr-${i}`,
+          sessionId: 'intr',
+          plyIndex: i,
+          firstTrySuccess: i > 0,
+          atIso: `2026-12-01T11:0${i}:00.000Z`,
+          atMs: 10_000 + i,
+        }),
+      );
+    }
+    const perf = buildPedagogyPerformance({ sessions, events });
+    assert.equal(perf.completedEvaluableAttempts, 1);
+    assert.equal(perf.perfectAttempts, 1);
+    assert.equal(perf.interruptedSessions, 1);
+    assert.equal(perf.firstTryRate.denominator, 8);
+  });
+
+  it('progression first-try uses ply dedupe in local buckets', () => {
+    const nowMs = Date.now();
+    // Stay strictly in the past relative to now (noon can be in the future).
+    const baseMs = nowMs - 60 * 60_000;
+    const atIso = new Date(baseMs).toISOString();
+    const sessions = [
+      session({
+        id: 's1',
+        startedAtIso: atIso,
+        endedAtIso: atIso,
+      }),
+    ];
+    const events: OpeningMoveAttemptEvent[] = [];
+    for (let i = 0; i < 10; i += 1) {
+      events.push(
+        plyEvent({
+          id: `e-${i}`,
+          sessionId: 's1',
+          plyIndex: i,
+          firstTrySuccess: i !== 3,
+          atMs: baseMs + i * 1000,
+          atIso: new Date(baseMs + i * 1000).toISOString(),
+        }),
+      );
+      events.push(
+        plyEvent({
+          id: `dup-${i}`,
+          sessionId: 's1',
+          plyIndex: i,
+          firstTrySuccess: false,
+          atMs: baseMs + i * 1000 + 10,
+          atIso: new Date(baseMs + i * 1000 + 10).toISOString(),
+          outcome: 'correct-after-error',
+        }),
+      );
+    }
+    const points = buildOpeningProgression({
+      sessions,
+      events,
+      period: { kind: 'lastDays', days: 7, nowMs },
+      periodPreset: '7d',
+      modes: ['recite-line'],
+      lineKeySet: new Set(['file-a:path-a']),
+      nowMs,
+    });
+    const active = points.filter((p) => !p.empty);
+    assert.ok(active.length >= 1);
+    const day = active.find((p) => p.firstTryDenominator > 0);
+    assert.ok(day);
+    assert.equal(day!.firstTryDenominator, 10);
+    assert.equal(day!.firstTryNumerator, 9);
+  });
+});

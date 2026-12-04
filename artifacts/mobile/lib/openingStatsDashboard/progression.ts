@@ -11,11 +11,7 @@ import {
   type StatsPeriod,
 } from '../openingStats/aggregate.ts';
 import { openingStatsLineKey } from '../openingStats/identity.ts';
-import {
-  computeOpeningStatsRates,
-  isEvaluatedMoveOutcome,
-  isTechnicalOutcome,
-} from '../openingStats/rates.ts';
+import { computeOpeningStatsRates, isTechnicalOutcome } from '../openingStats/rates.ts';
 import type {
   OpeningExerciseModeId,
   OpeningMoveAttemptEvent,
@@ -26,30 +22,39 @@ import { fixedOpeningRevisionClock } from '../openingRevision/clock.ts';
 import { countMasteryStatuses } from '../openingRevision/aggregates.ts';
 import type { OpeningAdaptiveMasteryState } from '../openingRevision/types.ts';
 import {
-  isEvaluableCompletedSession,
-  isPerfectCompletedSession,
-} from '../openingPedagogy/performanceRates.ts';
+  expandExerciseAttempts,
+  firstTryCountsFromEvents,
+} from '../openingPedagogy/exerciseAttempts.ts';
 import type { OpeningStatsPeriodPreset } from './filters.ts';
 
 export type ProgressionBucketKind = 'day' | 'week' | 'month';
 
 export type OpeningProgressionPoint = {
-  /** Bucket start ISO (UTC midnight or week/month start). */
+  /** Bucket start ISO. */
   bucketStartIso: string;
+  /** Local-calendar label (YYYY-MM-DD / week start / YYYY-MM). */
   label: string;
   kind: ProgressionBucketKind;
   /** null when no evaluated moves in the bucket. */
   firstTryRate: number | null;
+  firstTryNumerator: number;
+  firstTryDenominator: number;
   autonomousRate: number | null;
   /**
-   * Q6=B: perfect completed evaluable attempts / completed evaluable attempts
+   * Perfect completed evaluable attempts / completed evaluable attempts
    * in the bucket. null when denominator is empty (never fake 0%).
    */
   perfectAttemptRate: number | null;
   perfectAttempts: number;
+  correctedAttempts: number;
+  assistedAttempts: number;
+  revealedAttempts: number;
   completedEvaluableAttempts: number;
   evaluatedMoves: number;
   completedSessions: number;
+  /** Sessions with activity including interrupted-with-moves. */
+  activitySessions: number;
+  interruptedSessions: number;
   activeDurationMs: number;
   /** Mean adaptive score among evaluated lines at bucket end; null if none. */
   masteryAverage: number | null;
@@ -58,25 +63,31 @@ export type OpeningProgressionPoint = {
   empty: boolean;
 };
 
-function utcDayStart(ms: number): number {
+function localDateParts(ms: number): { y: number; m: number; d: number } {
   const d = new Date(ms);
-  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  return { y: d.getFullYear(), m: d.getMonth(), d: d.getDate() };
 }
 
-function addUtcDays(ms: number, days: number): number {
-  return ms + days * 86_400_000;
+function localDayStart(ms: number): number {
+  const { y, m, d } = localDateParts(ms);
+  return new Date(y, m, d).getTime();
 }
 
-function weekStartUtc(ms: number): number {
-  const d = new Date(utcDayStart(ms));
-  const day = d.getUTCDay(); // 0 Sun
+function addLocalDays(ms: number, days: number): number {
+  const { y, m, d } = localDateParts(ms);
+  return new Date(y, m, d + days).getTime();
+}
+
+function weekStartLocal(ms: number): number {
+  const start = localDayStart(ms);
+  const day = new Date(start).getDay(); // 0 Sun
   const diff = (day + 6) % 7; // Monday-based
-  return addUtcDays(d.getTime(), -diff);
+  return addLocalDays(start, -diff);
 }
 
-function monthStartUtc(ms: number): number {
-  const d = new Date(ms);
-  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+function monthStartLocal(ms: number): number {
+  const { y, m } = localDateParts(ms);
+  return new Date(y, m, 1).getTime();
 }
 
 function bucketKindForPreset(preset: OpeningStatsPeriodPreset): ProgressionBucketKind {
@@ -87,9 +98,9 @@ function bucketKindForPreset(preset: OpeningStatsPeriodPreset): ProgressionBucke
 
 function labelFor(ms: number, kind: ProgressionBucketKind): string {
   const d = new Date(ms);
-  const y = d.getUTCFullYear();
-  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
-  const day = String(d.getUTCDate()).padStart(2, '0');
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
   if (kind === 'month') return `${y}-${m}`;
   if (kind === 'week') return `${y}-${m}-${day}`;
   return `${y}-${m}-${day}`;
@@ -116,28 +127,28 @@ function buildBucketStarts(
   const starts: number[] = [];
   let cursor =
     kind === 'day'
-      ? utcDayStart(fromMs)
+      ? localDayStart(fromMs)
       : kind === 'week'
-        ? weekStartUtc(fromMs)
-        : monthStartUtc(fromMs);
+        ? weekStartLocal(fromMs)
+        : monthStartLocal(fromMs);
   const end = toMs;
   while (cursor <= end) {
     starts.push(cursor);
-    if (kind === 'day') cursor = addUtcDays(cursor, 1);
-    else if (kind === 'week') cursor = addUtcDays(cursor, 7);
+    if (kind === 'day') cursor = addLocalDays(cursor, 1);
+    else if (kind === 'week') cursor = addLocalDays(cursor, 7);
     else {
       const d = new Date(cursor);
-      cursor = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
+      cursor = new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime();
     }
   }
   return starts;
 }
 
 function bucketEnd(startMs: number, kind: ProgressionBucketKind): number {
-  if (kind === 'day') return addUtcDays(startMs, 1) - 1;
-  if (kind === 'week') return addUtcDays(startMs, 7) - 1;
+  if (kind === 'day') return addLocalDays(startMs, 1) - 1;
+  if (kind === 'week') return addLocalDays(startMs, 7) - 1;
   const d = new Date(startMs);
-  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) - 1;
+  return new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime() - 1;
 }
 
 export function buildOpeningProgression(input: {
@@ -177,45 +188,73 @@ export function buildOpeningProgression(input: {
     const startIso = new Date(start).toISOString();
     const endIso = new Date(end).toISOString();
 
-    let evaluated = 0;
-    let firstTry = 0;
+    const bucketEvents = scopedEvents.filter((e) => e.atMs >= start && e.atMs <= end);
+    const firstTry = firstTryCountsFromEvents(bucketEvents);
     let autonomous = 0;
     let assisted = 0;
     let revealed = 0;
-    for (const e of scopedEvents) {
-      if (e.atMs < start || e.atMs > end) continue;
+    const seenAuto = new Set<string>();
+    for (const e of bucketEvents) {
       if (isTechnicalOutcome(e.outcome)) continue;
-      if (!isEvaluatedMoveOutcome(e.outcome) && e.outcome !== 'revealed') continue;
-      evaluated += 1;
-      if (e.firstTrySuccess) firstTry += 1;
-      if (e.autonomousSuccess) autonomous += 1;
       if (e.assisted) assisted += 1;
       if (e.revealed) revealed += 1;
+      const plyKey = `${e.sessionId}:${e.line.fileId}:${e.line.pathId}:${e.plyIndex}`;
+      if (e.autonomousSuccess && !seenAuto.has(plyKey)) {
+        seenAuto.add(plyKey);
+        autonomous += 1;
+      }
     }
+    const evaluated = firstTry.denominator;
     let completedSessions = 0;
+    let activitySessions = 0;
+    let interruptedSessions = 0;
     let activeDurationMs = 0;
-    let completedEvaluableAttempts = 0;
-    let perfectAttempts = 0;
     const eventsBySession = new Map<string, number>();
-    for (const e of scopedEvents) {
-      if (e.atMs < start || e.atMs > end) continue;
+    for (const e of bucketEvents) {
       eventsBySession.set(e.sessionId, (eventsBySession.get(e.sessionId) ?? 0) + 1);
     }
     for (const s of scopedSessions) {
       const at = Date.parse(s.endedAtIso || s.startedAtIso);
       if (!Number.isFinite(at) || at < start || at > end) continue;
       activeDurationMs += Math.max(0, s.activeDurationMs);
-      if (s.status === 'completed') completedSessions += 1;
       const hasPly = (eventsBySession.get(s.id) ?? 0) > 0;
-      if (isEvaluableCompletedSession(s, hasPly)) {
-        completedEvaluableAttempts += 1;
-        if (isPerfectCompletedSession(s, hasPly)) perfectAttempts += 1;
-      }
+      const hasActivity =
+        s.status === 'completed' ||
+        s.presentedUserMoves > 0 ||
+        s.resolvedUserMoves > 0 ||
+        s.wrongLegal > 0 ||
+        hasPly;
+      if (hasActivity) activitySessions += 1;
+      if (s.status === 'completed') completedSessions += 1;
+      if (s.status === 'interrupted') interruptedSessions += 1;
+    }
+
+    const bucketAttempts = expandExerciseAttempts({
+      sessions: scopedSessions.filter((s) => {
+        const at = Date.parse(s.endedAtIso || s.startedAtIso);
+        return Number.isFinite(at) && at >= start && at <= end;
+      }),
+      events: bucketEvents,
+      modes: input.modes,
+      lineKeySet: input.lineKeySet,
+    });
+    let completedEvaluableAttempts = 0;
+    let perfectAttempts = 0;
+    let correctedAttempts = 0;
+    let assistedAttempts = 0;
+    let revealedAttempts = 0;
+    for (const a of bucketAttempts) {
+      if (!a.evaluableCompleted || !a.resultCategory) continue;
+      completedEvaluableAttempts += 1;
+      if (a.resultCategory === 'perfect') perfectAttempts += 1;
+      else if (a.resultCategory === 'corrected') correctedAttempts += 1;
+      else if (a.resultCategory === 'assisted') assistedAttempts += 1;
+      else if (a.resultCategory === 'revealed') revealedAttempts += 1;
     }
 
     const rates = computeOpeningStatsRates({
       evaluatedMoves: evaluated,
-      firstTryCorrect: firstTry,
+      firstTryCorrect: firstTry.numerator,
       autonomousCorrect: autonomous,
       assistedCorrect: assisted,
       revealedCount: revealed,
@@ -227,6 +266,7 @@ export function buildOpeningProgression(input: {
     const empty =
       evaluated === 0 &&
       completedSessions === 0 &&
+      activitySessions === 0 &&
       activeDurationMs === 0 &&
       completedEvaluableAttempts === 0;
 
@@ -298,12 +338,19 @@ export function buildOpeningProgression(input: {
       label: labelFor(start, kind),
       kind,
       firstTryRate: empty ? null : rates.firstTryRate,
+      firstTryNumerator: firstTry.numerator,
+      firstTryDenominator: firstTry.denominator,
       autonomousRate: empty ? null : rates.autonomousRate,
       perfectAttemptRate: empty ? null : perfectAttemptRate,
       perfectAttempts,
+      correctedAttempts,
+      assistedAttempts,
+      revealedAttempts,
       completedEvaluableAttempts,
       evaluatedMoves: evaluated,
       completedSessions,
+      activitySessions,
+      interruptedSessions,
       activeDurationMs,
       masteryAverage,
       masteryWithScore,

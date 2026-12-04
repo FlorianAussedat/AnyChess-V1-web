@@ -104,9 +104,10 @@ describe('known corpus accuracy', () => {
       lines: [lineRef, { ...lineRef, fileId: 'f2', pathId: 'p2', displayName: 'B' }],
       sessions: [session({})],
       events: [
-        event({}),
+        event({ plyIndex: 0 }),
         event({
           id: 'e2',
+          plyIndex: 1,
           firstTrySuccess: false,
           autonomousSuccess: false,
           revealed: true,
