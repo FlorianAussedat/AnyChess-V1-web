@@ -57,7 +57,17 @@ const mocks = {
     export * from ${file('lib/openingStats/identity.ts')};
   `,
   'preview-stats-store': `export const openingStatsStore = {
-    loadAll: async () => ({ sessions: ${fixture}.sessions, events: ${fixture}.events }),
+    loadAll: async () => ({
+      sessions: ${fixture}.sessions.map(session => ({
+        ...session, feeling: sessionStorage.getItem('fixture-feeling:' + session.id) ?? session.feeling,
+      })),
+      events: ${fixture}.events,
+    }),
+    patchSessionMeta: async (id, patch) => {
+      if (!${fixture}.sessions.some(session => session.id === id)) return false;
+      sessionStorage.setItem('fixture-feeling:' + id, patch.feeling);
+      return true;
+    },
   };
   export const mergeOpeningStatsMetaPayload = () => { throw Error('Fixture only'); };
   export const mergeOpeningStatsBatchPayload = mergeOpeningStatsMetaPayload;`,

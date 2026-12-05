@@ -45,8 +45,9 @@ function addSession(index: number, line: typeof lines[number], days: number, cou
   const board = new Chess();
   const positions = line.pathSans.map((san) => {
     const fen = board.fen();
+    const alternative = board.moves().find((move) => move !== san);
     board.move(san);
-    return { san, fen };
+    return { san, fen, alternative };
   });
   const attemptEvents = Array.from({ length: count }, (_, n): OpeningMoveAttemptEvent => {
     const plyIndex = n * 2 + (line.side === 'black' ? 1 : 0);
@@ -60,7 +61,7 @@ function addSession(index: number, line: typeof lines[number], days: number, cou
       line: { fileId: line.fileId, pathId: line.pathId, contentRevision: line.contentRevision,
         chessFingerprint: null, side: line.side! },
       plyIndex, fenBefore: position.fen, expectedSan: position.san,
-      proposedSan: wrong ? 'a3' : position.san, attemptsOnPly: wrong ? 2 : 1,
+      proposedSan: wrong ? position.alternative ?? null : position.san, attemptsOnPly: wrong ? 2 : 1,
       wrongCountOnPly: wrong ? 1 : 0, firstTrySuccess: !wrong && !assisted && !revealed,
       autonomousSuccess: !assisted && !revealed, assisted, hintUsed: assisted, revealed,
       outcome: wrong ? 'correct-after-error' : revealed ? 'revealed' : assisted ? 'correct-assisted' : 'correct-first-try',
@@ -86,7 +87,9 @@ function addSession(index: number, line: typeof lines[number], days: number, cou
   });
 }
 
-if (regular) {
+if (params.get('profile') === 'single') {
+  addSession(0, trained[0], 1, 8, 1, 'completed', 'play');
+} else if (regular) {
   for (let i = 0; i < 44; i += 1) {
     const recurring = i % 7 === 0;
     addSession(i, recurring ? dragon[0] : trained[(i % 8) + 1], 46 - i, 8,

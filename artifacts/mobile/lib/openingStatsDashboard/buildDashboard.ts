@@ -246,7 +246,7 @@ export async function buildOpeningStatsDashboard(input: {
 
   const modalityPerformance = buildModalityPerformance({
     sessions: periodSessions,
-    events: periodEvents,
+    events: periodEvents.filter((e) => unified.rates.includes(e.exerciseMode)),
   });
 
   const periodComparison = buildPeriodComparison({

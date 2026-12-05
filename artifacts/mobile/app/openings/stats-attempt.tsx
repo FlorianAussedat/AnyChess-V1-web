@@ -1,3 +1,4 @@
+import { FeelingPicker } from '@/components/openings/FeelingKnight';
 /**
  * Level-3 attempt detail: result category, counters, errors with board.
  */
@@ -75,6 +76,7 @@ export default function OpeningsStatsAttemptScreen() {
     sessionId?: string;
     fileId?: string;
     pathId?: string;
+    ply?: string;
   }>();
   const sessionId = Array.isArray(params.sessionId) ? params.sessionId[0] : params.sessionId;
   const fileId = Array.isArray(params.fileId) ? params.fileId[0] : params.fileId;
@@ -84,15 +86,15 @@ export default function OpeningsStatsAttemptScreen() {
   const files = useMemo(() => getAllFiles(), [getAllFiles, ready]);
   const [model, setModel] = useState<AttemptDetailModel | null>(null);
   const [loading, setLoading] = useState(true);
-  const [focusPly, setFocusPly] = useState<number | null>(null);
+  const [focusPly, setFocusPly] = useState<number | null>(() => params.ply && /^\d+$/.test(params.ply) ? Number(params.ply) : null);
 
-  const pathSans = useMemo(() => {
+  const path = useMemo(() => {
     if (!fileId || !pathId) return null;
     const file = files.find((f) => f.id === fileId);
     if (!file) return null;
     try {
       const paths = buildRepertoire(file.pgnText).trainingPaths ?? [];
-      return paths.find((p) => p.id === pathId)?.sans ?? null;
+      return paths.find((p) => p.id === pathId) ?? null;
     } catch {
       return null;
     }
@@ -114,13 +116,14 @@ export default function OpeningsStatsAttemptScreen() {
           events,
           fileId,
           pathId,
-          pathSans,
+          pathSans: path?.sans,
+          startFen: path?.fensBefore[0],
         }),
       );
     } finally {
       setLoading(false);
     }
-  }, [fileId, pathId, pathSans, sessionId]);
+  }, [fileId, pathId, path, sessionId]);
 
   useFocusEffect(
     useCallback(() => {
@@ -144,7 +147,9 @@ export default function OpeningsStatsAttemptScreen() {
       <ScreenHeader
         title={t('openings.attemptDetailTitle')}
         onBack={() => {
-          if (fileId && pathId) {
+          if (router.canGoBack()) {
+            router.back();
+          } else if (fileId && pathId) {
             router.replace(
               `/openings/stats-line?fileId=${encodeURIComponent(fileId)}&pathId=${encodeURIComponent(pathId)}` as Href,
             );
@@ -164,7 +169,7 @@ export default function OpeningsStatsAttemptScreen() {
       ) : (
         <ScrollView contentContainerStyle={styles.body} testID="stats-attempt-detail">
           <Text style={{ color: colors.foreground, fontFamily: 'Inter_700Bold', fontSize: 18 }}>
-            {model.pathId}
+            {files.find((file) => file.id === model.fileId)?.displayName ?? files.find((file) => file.id === model.fileId)?.filename ?? model.fileId}
           </Text>
           <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
             {new Date(model.atIso).toLocaleString(language, { dateStyle: 'medium', timeStyle: 'short' })}
@@ -179,7 +184,7 @@ export default function OpeningsStatsAttemptScreen() {
               ? t('openings.statsBoardBlindWithBoard')
               : model.modality === 'without-board'
                 ? t('openings.statsBoardBlindWithoutBoard')
-                : t('openings.statsModalityUnclassifiedSessions', { count: 1 })}
+                : t('openings.statsUnknownModality')}
             {model.activeDurationMs > 0 ? ` · ${formatDuration(model.activeDurationMs)}` : ''}
           </Text>
 
@@ -222,7 +227,9 @@ export default function OpeningsStatsAttemptScreen() {
             </View>
             <View style={styles.counter}>
               <Text style={[styles.counterValue, { color: colors.foreground }]}>
-                {model.errors.filter((e) => e.wrongCountOnPly > 0 || e.incorrectSans.length > 0).length}
+                {model.legacyDetailLimited && model.errors.length === 0 && model.wrongLegal > 0
+                  ? '—'
+                  : model.errors.filter((e) => e.wrongCountOnPly > 0).length}
               </Text>
               <Text style={[styles.counterLabel, { color: colors.mutedForeground }]}>
                 {t('openings.attemptMissedPositionsLabel')}
@@ -252,24 +259,20 @@ export default function OpeningsStatsAttemptScreen() {
             </Text>
           ) : null}
 
-          {model.feeling ? (
-            <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
-              {t('openings.feelingPrompt')}{' '}
-              {model.feeling === 'hard'
-                ? t('openings.feelingHard')
-                : model.feeling === 'hesitant'
-                  ? t('openings.feelingHesitant')
-                  : t('openings.feelingComfortable')}
-            </Text>
-          ) : (
-            <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
-              {t('openings.feelingNone')}
-            </Text>
+          {model.evaluableCompleted && (
+            <FeelingPicker value={model.feeling ?? null}
+              onChange={(feeling) => {
+                setModel((previous) => previous ? { ...previous, feeling } : previous);
+                void openingStatsStore.patchSessionMeta(model.sessionId, { feeling }).then((saved) => { if (!saved) void load(); }).catch(() => void load());
+              }}
+              labels={{ hard: t('openings.feelingHard'), hesitant: t('openings.feelingHesitant'),
+                comfortable: t('openings.feelingComfortable') }}
+              prompt={t('openings.feelingPrompt')} hint={t('openings.feelingHint')} />
           )}
 
           <Text style={[styles.section, { color: colors.mutedForeground }]}>
             {model.errors.length > 0
-              ? t('openings.attemptReviewErrors', { count: model.errors.length })
+              ? t('openings.statsAttemptPositions')
               : t('openings.attemptNoErrors')}
           </Text>
 
@@ -278,6 +281,11 @@ export default function OpeningsStatsAttemptScreen() {
               {t('openings.attemptDetailUnavailable')}
             </Text>
           ) : null}
+
+          <Pressable accessibilityRole="button" onPress={() =>
+            router.push(`/openings/stats-line?fileId=${encodeURIComponent(model.fileId)}&pathId=${encodeURIComponent(model.pathId)}` as Href)}>
+            <Text style={{ color: colors.primary }}>{t('openings.statsWorkDifficulty')}</Text>
+          </Pressable>
 
           {model.errors.map((err) => (
             <Pressable

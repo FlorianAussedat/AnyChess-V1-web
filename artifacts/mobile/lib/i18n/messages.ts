@@ -222,6 +222,11 @@ export type MessageKey =
   | 'openings.statsWorkLearn'
   | 'openings.statsWorkDiscover'
   | 'openings.statsHistoricalMoves'
+  | 'openings.statsLastDatedPoint'
+  | 'openings.statsUnknownModality'
+  | 'openings.statsAttemptPositions'
+  | 'openings.statsRecentErrors'
+  | 'openings.statsSortMenu'
   | 'openings.statsAllStates'
   | 'openings.statsFiltersReset'
   | 'openings.statsSectionOverview'
@@ -2243,6 +2248,11 @@ const fr: Dict = {
   'openings.statsWorkLearn': 'Continuer l’apprentissage',
   'openings.statsWorkDiscover': 'Découvrir une ligne',
   'openings.statsHistoricalMoves': 'Modalité inconnue pour {{count}} coups historiques.',
+  'openings.statsLastDatedPoint': 'Dernier point daté · {{discovered}} découvertes · {{acquired}} acquises',
+  'openings.statsUnknownModality': 'Modalité inconnue',
+  'openings.statsAttemptPositions': 'Positions à revoir',
+  'openings.statsRecentErrors': 'Dernières erreurs',
+  'openings.statsSortMenu': 'Trier les lignes',
   'openings.statsAllStates': 'Tous les états',
   'openings.statsFiltersReset': 'Filtres par défaut',
   'openings.statsSectionOverview': 'Résumé',
@@ -4452,6 +4462,11 @@ const en: Dict = {
   'openings.statsWorkLearn': 'Keep learning',
   'openings.statsWorkDiscover': 'Discover a line',
   'openings.statsHistoricalMoves': 'Board visibility unknown for {{count}} historical moves.',
+  'openings.statsLastDatedPoint': 'Last dated point · {{discovered}} discovered · {{acquired}} acquired',
+  'openings.statsUnknownModality': 'Unknown modality',
+  'openings.statsAttemptPositions': 'Positions to revisit',
+  'openings.statsRecentErrors': 'Recent mistakes',
+  'openings.statsSortMenu': 'Sort lines',
   'openings.statsAllStates': 'All states',
   'openings.statsFiltersReset': 'Default filters',
   'openings.statsSectionOverview': 'Overview',

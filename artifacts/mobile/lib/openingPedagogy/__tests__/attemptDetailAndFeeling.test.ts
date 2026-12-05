@@ -181,11 +181,14 @@ describe('attempt detail + feeling persistence', () => {
       hasPlyEvents: true,
     }).category;
     assert.equal(before, 'corrected');
-    const ok = await store.patchSessionMeta('feel-1', { feeling: 'hard' });
+    assert.equal((await store.loadAll()).sessions[0]?.feeling ?? null, null);
+    assert.equal(await store.patchSessionMeta('feel-1', { feeling: 'hard' }), true);
+    const ok = await store.patchSessionMeta('feel-1', { feeling: 'comfortable' });
     assert.equal(ok, true);
-    const { sessions } = await store.loadAll();
+    const { sessions } = await new OpeningStatsStore(storage).loadAll();
+    assert.equal(sessions.length, 1);
     const loaded = sessions.find((x) => x.id === 'feel-1')!;
-    assert.equal(loaded.feeling, 'hard');
+    assert.equal(loaded.feeling, 'comfortable');
     assert.equal(
       classifyExerciseResult({
         session: loaded,

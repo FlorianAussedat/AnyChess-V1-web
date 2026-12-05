@@ -68,13 +68,18 @@ try {
     await run('Page.navigate', { url: url + query });
     await waitFor(`location.search.startsWith(${JSON.stringify(query)}) && Boolean(${selector})`);
   };
-  for (const profile of (mode === 'narrow' ? [] : ['beginner', 'regular'])) {
+  for (const profile of (mode === 'standard' ? ['beginner', 'regular'] : [])) {
     await resize(412, 1260);
     await navigate(`?profile=${profile}`, testId('stats-discovered-hero'));
     if (profile === 'beginner') {
       const text = await evaluate('document.body.innerText');
       assert.match(text, /9\/108/);
       assert.match(text, /54\/63/);
+      assert.match(text, /99 non travaillées/i);
+      assert.match(text, /Réviser \(6\)/);
+      assert.match(text, /6 min/);
+      assert.match(text, /0\/1/);
+      assert.match(text, /1\/1/);
       assert.match(text, /83\s*%/);
       assert.match(text, /33 coups historiques/);
       assert.equal(await evaluate(`${testId('stats-visual-history-grid')}.children.length`), 9);
@@ -108,6 +113,18 @@ try {
     await click(testId('stats-section-weak'));
     await shot(`${profile}-difficultes`);
     if (profile === 'beginner') {
+      assert.ok(await evaluate(`Boolean(${testId('stats-recent-errors')}) && Boolean(${testId('stats-difficulties-empty')})`));
+      await click(`${testId('stats-recent-errors')}.querySelector('[role=button]')`);
+      await waitFor(testId('stats-attempt-board'));
+      await shot('beginner-detail-tentative');
+      await click(testId('feeling-hard'));
+      assert.equal(await evaluate(`sessionStorage.getItem('fixture-feeling:' + new URLSearchParams(location.search).get('sessionId'))`), 'hard');
+      await click(testId('feeling-comfortable'));
+      const attemptQuery = await evaluate('location.search');
+      await navigate(attemptQuery, testId('feeling-picker'));
+      assert.equal(await evaluate(`getComputedStyle(${testId('feeling-comfortable')}).backgroundColor !== getComputedStyle(${testId('feeling-hard')}).backgroundColor`), true);
+      await shot('beginner-ressenti');
+      await navigate('?profile=beginner', testId('stats-discovered-hero'));
       await click(testId('stats-section-overview'));
       await click(testId('stats-work-unworked'));
       await waitFor(testId('stats-line-detail'));
@@ -124,15 +141,48 @@ try {
     }
     await navigate(`?profile=${profile}&screen=line`, testId('stats-line-detail'));
     await shot(`${profile}-fiche`);
+    const legendChoice = `${testId('stats-line-visual-legend')}.querySelector('[role=button]')`;
+    const cells = `${testId('stats-line-visual-grid')}.children.length`;
+    const all = await evaluate(cells);
+    await click(legendChoice);
+    assert.ok(await evaluate(cells) < all);
+    await click(legendChoice);
+    assert.equal(await evaluate(cells), all);
   }
   if (mode === 'narrow') {
-  await resize(320, 1050);
-  await navigate('?profile=regular&lang=en', testId('stats-discovered-hero'));
-  assert.match(await evaluate('document.body.innerText'), /Difficulties/);
-  await click(testId('stats-section-progress'));
-  await waitFor('document.querySelectorAll("[data-testid=stats-multi-chart] svg").length === 3');
-  assert.equal(await evaluate('Array.from(document.querySelectorAll("[data-testid=stats-multi-chart] svg")).every(svg => svg.getBoundingClientRect().right <= innerWidth)'), true);
-  await shot('regular-progress-320-en');
+    for (const width of [320, 360, 412]) {
+      for (const lang of ['fr', 'en']) {
+        await resize(width, 1050);
+        await navigate(`?profile=regular&lang=${lang}`, testId('stats-discovered-hero'));
+        assert.match(await evaluate('document.body.innerText'), lang === 'en' ? /Difficulties/ : /Difficultés/);
+        await click(testId('stats-section-progress'));
+        await waitFor('document.querySelectorAll("[data-testid=stats-multi-chart] svg").length === 3');
+        assert.equal(await evaluate('Array.from(document.querySelectorAll("[data-testid=stats-multi-chart] svg")).every(svg => svg.getBoundingClientRect().right <= innerWidth)'), true);
+        await shot(`regular-progress-${width}-${lang}`);
+      }
+    }
+  }
+  if (mode === 'standard') {
+    await resize(360, 1050);
+    await navigate('?profile=single', testId('stats-discovered-hero'));
+    await click(testId('stats-section-progress'));
+    const single = `${testId('stats-progress-firstTry')}.querySelectorAll('svg circle')`;
+    await waitFor(`${single}.length === 1`);
+    await shot('point-isole-360');
+  }
+  if (mode === 'filters') {
+    await resize(360, 1050);
+    await navigate('?profile=regular', testId('stats-discovered-hero'));
+    const periodToggle = `[...document.querySelectorAll('[role=button]')].find(button =>
+      /^(7 jours|30 jours|90 jours|Depuis le début) ▾$/.test(button.textContent))`;
+    for (const period of ['7d', '90d', 'all', '30d']) {
+      await click(periodToggle);
+      await click(testId(`stats-period-${period}`));
+      await waitFor(`!${testId('stats-refreshing')}`);
+      await click(testId('stats-section-progress'));
+      await waitFor('document.querySelectorAll("[data-testid=stats-multi-chart] svg").length === 3');
+      assert.equal(await evaluate('Array.from(document.querySelectorAll("[data-testid=stats-multi-chart] svg")).every(svg => svg.getBoundingClientRect().right <= innerWidth)'), true);
+    }
   }
   console.log('Capture checks passed:', mode);
 } finally {

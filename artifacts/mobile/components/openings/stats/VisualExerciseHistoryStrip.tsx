@@ -27,6 +27,7 @@ type Props = {
   /** Opens the attempt detail (preferred). */
   onOpenAttempt?: (cell: VisualExerciseCell) => void;
   showDistribution?: boolean;
+  filterByResult?: boolean;
   testID?: string;
 };
 
@@ -62,12 +63,14 @@ export function VisualExerciseHistoryStrip({
   onOpenLine,
   onOpenAttempt,
   showDistribution = true,
+  filterByResult = false,
   testID = 'stats-visual-history',
 }: Props) {
   const colors = useColors();
   const { t } = useTranslation();
   const [selected, setSelected] = useState<VisualExerciseCell | null>(null);
 
+  const [result, setResult] = useState<ExerciseResultCategory | null>(null);
   const dist = history.distribution;
   // Hide empty categories (esp. « Avec aide » while hints are not yet emitted).
   // Technical support for assisted remains in classification + distribution counts.
@@ -105,6 +108,7 @@ export function VisualExerciseHistoryStrip({
           </View>
           <View style={styles.grid} testID={`${testID}-grid`}>
             {history.cells.map((cell, index) => {
+              if (result && cell.outcome !== result) return null;
               const bg = exerciseResultColor(cell.outcome);
               const icon = exerciseResultIcon(cell.outcome);
               const selectedCell = selected?.attemptId === cell.attemptId;
@@ -140,7 +144,10 @@ export function VisualExerciseHistoryStrip({
           {showDistribution ? (
             <View style={styles.legend} testID={`${testID}-legend`}>
               {legend.map(([key, count, labelKey]) => (
-                <View key={key} style={styles.legendRow}>
+                <Pressable key={key} style={[styles.legendRow, result === key && { backgroundColor: colors.muted }]}
+                  disabled={!filterByResult} accessibilityRole={filterByResult ? 'button' : undefined}
+                  accessibilityState={filterByResult ? { selected: result === key } : undefined}
+                  onPress={() => setResult(result === key ? null : key)}>
                   <View
                     style={[styles.legendDot, { backgroundColor: exerciseResultColor(key) }]}
                   />
@@ -156,7 +163,7 @@ export function VisualExerciseHistoryStrip({
                   >
                     {count}
                   </Text>
-                </View>
+                </Pressable>
               ))}
             </View>
           ) : null}

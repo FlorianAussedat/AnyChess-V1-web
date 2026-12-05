@@ -694,7 +694,9 @@ describe('play attempt ply exposure', () => {
       sessionId: 'p',
       status: 'completed',
     })!;
-    assert.ok(records.events.some((e) => e.proposedSan === 'd4'));
+    assert.equal(snap.errorMoveCount, 1);
+    assert.equal(records.session.wrongLegal, 2);
+    assert.equal(records.events.find((e) => e.proposedSan === 'd4')?.wrongCountOnPly, 2);
     assert.ok(records.events.some((e) => e.outcome === 'revealed'));
   });
 });

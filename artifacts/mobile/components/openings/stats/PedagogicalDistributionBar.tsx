@@ -3,6 +3,11 @@ import { View, Text, StyleSheet } from 'react-native';
 import { useColors } from '@/hooks/useColors';
 import type { PedagogicalStateCounts } from '@/lib/openingPedagogy';
 
+export function pedagogicalStateColors(colors: ReturnType<typeof useColors>) {
+  return { unworked: colors.mutedForeground, learning: colors.primary,
+    acquired: '#43B987', consolidate: '#D9B543' };
+}
+
 /**
  * Exclusive pedagogical distribution (unworked / learning / acquired / consolidate).
  */
@@ -19,12 +24,13 @@ export function PedagogicalDistributionBar({
   };
 }) {
   const colors = useColors();
+  const stateColors = pedagogicalStateColors(colors);
   const total = Math.max(1, counts.total);
   const segments = [
     { key: 'unworked', n: counts.unworked, color: '#52647B', label: labels.unworked },
-    { key: 'learning', n: counts.learning, color: colors.primary, label: labels.learning },
-    { key: 'acquired', n: counts.acquired, color: '#43B987', label: labels.acquired },
-    { key: 'consolidate', n: counts.consolidate, color: colors.destructive, label: labels.consolidate },
+    { key: 'learning', n: counts.learning, color: stateColors.learning, label: labels.learning },
+    { key: 'acquired', n: counts.acquired, color: stateColors.acquired, label: labels.acquired },
+    { key: 'consolidate', n: counts.consolidate, color: stateColors.consolidate, label: labels.consolidate },
   ] as const;
 
   return (

@@ -150,7 +150,9 @@ export function expandExerciseAttempts(input: {
       });
       const hasPly = lineEvents.length > 0;
       const classified = classifyExerciseResult({
-        session: scoped,
+        session: !multiLine && session.fullSolutionRequested && scoped.revealedCount === 0
+          ? { ...scoped, revealedCount: 1 }
+          : scoped,
         requirePlyDetail: session.exerciseMode === 'play',
         hasPlyEvents: hasPly,
       });

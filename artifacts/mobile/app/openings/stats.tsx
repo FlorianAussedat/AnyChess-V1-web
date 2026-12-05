@@ -1,3 +1,4 @@
+import { isLowSamplePerfectAttempts } from '@/lib/openingPedagogy/uxThresholds';
 /**
  * Openings statistics dashboard (PR07) — shared from Ouvertures hub and Records.
  *
@@ -25,7 +26,7 @@ import { ScreenHeader } from '@/components/ScreenHeader';
 import { GuestLibraryLock } from '@/components/openings/GuestLibraryLock';
 import { OptionChip } from '@/components/ui/OptionChip';
 import { ActivityCalendarSection } from '@/components/openings/stats/ActivityCalendarSection';
-import { PedagogicalDistributionBar } from '@/components/openings/stats/PedagogicalDistributionBar';
+import { PedagogicalDistributionBar, pedagogicalStateColors } from '@/components/openings/stats/PedagogicalDistributionBar';
 import { StatsHelpPanel } from '@/components/openings/stats/StatsHelpPanel';
 import { StatsMultiSeriesChart } from '@/components/openings/stats/StatsMultiSeriesChart';
 import { VisualExerciseHistoryStrip } from '@/components/openings/stats/VisualExerciseHistoryStrip';
@@ -35,6 +36,7 @@ import {
 } from '@/components/openings/stats/OpeningStatsFilterChrome';
 import { DesignTokens } from '@/constants/designTokens';
 import { confirmAction } from '@/lib/openings/confirmAction';
+import { filterEventsByPeriod } from '@/lib/openingStats/aggregate';
 import { openingStatsStore } from '@/lib/openingStats';
 import { openingEnrichmentStore } from '@/lib/repertoire/OpeningEnrichmentStore';
 import {
@@ -42,6 +44,8 @@ import {
 } from '@/lib/openingPedagogy';
 import {
   buildOpeningStatsDashboard,
+  periodPresetToStatsPeriod,
+  UNIFIED_RATE_MODES,
   countLinesInFolderScope,
   type OpeningStatsDashboardFilters,
   type OpeningStatsDashboardModel,
@@ -89,6 +93,7 @@ export default function OpeningsStatsScreen() {
 
   const [filters, setFilters] = useState<OpeningStatsDashboardFilters>(DEFAULT_OPENING_STATS_FILTERS);
   // Prefer last activity so a just-trained line is not buried under never-evaluated rows.
+  const [sortOpen, setSortOpen] = useState(false);
   const [sort, setSort] = useState<OpeningStatsLineSort>('last-trained');
   const [search, setSearch] = useState('');
   const [model, setModel] = useState<OpeningStatsDashboardModel | null>(null);
@@ -160,10 +165,12 @@ export default function OpeningsStatsScreen() {
   const lineHref = (fileId: string, pathId: string, ply?: number) => {
     const query = new URLSearchParams({ fileId, pathId, from: fromRecords ? 'records' : 'openings' });
     if (ply != null) query.set('ply', String(ply));
+    if (model) { query.set('period', model.filters.period); query.set('asOf', model.builtAtIso); }
     return `/openings/stats-line?${query}` as Href;
   };
-  const openAttempt = ({ sessionId, fileId, pathId }: { sessionId: string; fileId: string; pathId: string }) => {
+  const openAttempt = ({ sessionId, fileId, pathId }: { sessionId: string; fileId: string; pathId: string }, ply?: number) => {
     const query = new URLSearchParams({ sessionId, fileId, pathId, from: fromRecords ? 'records' : 'openings' });
+    if (ply != null) query.set('ply', String(ply));
     router.push(`/openings/stats-attempt?${query}` as Href);
   };
   const labels = {
@@ -289,20 +296,37 @@ export default function OpeningsStatsScreen() {
     const variantOrder = new Map<string, number>();
     const variantCounts = new Map<string, number>();
     for (const line of model.lines) {
-      const ordinal = (variantCounts.get(line.fileId) ?? 0) + 1;
-      variantCounts.set(line.fileId, ordinal);
+      const group = JSON.stringify([line.folderId, line.displayName]);
+      const ordinal = (variantCounts.get(group) ?? 0) + 1;
+      variantCounts.set(group, ordinal);
       variantOrder.set(`${line.fileId}:${line.pathId}`, ordinal);
     }
     const firstBucket = model.progression.findIndex((point) => !point.empty);
     let lastBucket = model.progression.length;
     while (lastBucket > firstBucket && model.progression[lastBucket - 1]?.empty) lastBucket -= 1;
     const timeline = firstBucket < 0 ? [] : model.progression.slice(firstBucket, lastBucket);
+    const lastAcquisition = model.acquisitionProgression.points.at(-1);
     const firstTry = performance.firstTryRate;
     const unaided = performance.unaidedAttemptRate;
     const perfect = performance.perfectAttemptRate;
     const boardBlind = model.modalityPerformance;
-    const unknownMoves = firstTry.denominator - boardBlind.withBoard.firstTryRate.denominator -
-      boardBlind.withoutBoard.firstTryRate.denominator;
+    const unknownMoves = boardBlind.unclassifiedMoves;
+    const recentErrors = new Map<string, typeof model.events[number]>();
+    if (section === 'weak') {
+      const period = periodPresetToStatsPeriod(model.filters.period, Date.parse(model.builtAtIso));
+      const sessionIds = new Set(model.sessions.map((session) => session.id));
+      const errors = filterEventsByPeriod(model.events, period).filter((event) =>
+        (event.outcome === 'wrong-legal' ||
+          (event.wrongCountOnPly > 0 && event.proposedSan != null && event.proposedSan !== event.expectedSan)) &&
+        sessionIds.has(event.sessionId) && UNIFIED_RATE_MODES.includes(event.exerciseMode) &&
+        linesByKey.has(`${event.line.fileId}:${event.line.pathId}`),
+      ).sort((a, b) => b.atMs - a.atMs);
+      for (const event of errors) {
+        const key = `${event.sessionId}:${event.line.fileId}:${event.line.pathId}:${event.plyIndex}`;
+        if (!recentErrors.has(key)) recentErrors.set(key, event);
+        if (recentErrors.size === 5) break;
+      }
+    }
 
     return (
       <View style={styles.contentPane} testID="stats-content-pane">
@@ -379,14 +403,15 @@ export default function OpeningsStatsScreen() {
                     [performance.distinctLinesWorked, t('openings.statsMetricDistinctLines')],
                     [performance.completedEvaluableAttempts, t('openings.statsMetricCompletedExercises')],
                     ...(unaided.denominator ? [[`${unaided.numerator}/${unaided.denominator}`, t('openings.exerciseUnaidedRate')]] : []),
-                    ...(perfect.numerator ? [[`${perfect.numerator}/${perfect.denominator}`, t('openings.exerciseResultPerfect')]] : []),
+                    ...(perfect.denominator ? [[`${perfect.numerator}/${perfect.denominator}`, t('openings.exerciseResultPerfect')]] : []),
                   ].map(([value, label]) => (
                     <View style={styles.metric} key={label}>
-                      <Text style={title}>{value}</Text>
+                      <Text style={[styles.metricValue, { color: colors.foreground, fontSize: 20 }]}>{value}</Text>
                       <Text style={muted}>{label}</Text>
                     </View>
                   ))}
                 </View>
+                {isLowSamplePerfectAttempts(unaided.denominator) && <Text style={muted}>{t('openings.statsLowSample')}</Text>}
               </View>
 
               <View style={card}>
@@ -448,6 +473,13 @@ export default function OpeningsStatsScreen() {
                 <Text style={title}>
                   {discovery.discovered} {t('openings.statsMetricDiscoveredShort').toLowerCase()} · {discovery.acquired} {labels.acquired.toLowerCase()}
                 </Text>
+                {lastAcquisition && (lastAcquisition.total - lastAcquisition.unworked !== discovery.discovered ||
+                  lastAcquisition.acquired !== discovery.acquired) && (
+                  <Text style={muted}>{t('openings.statsLastDatedPoint', {
+                    discovered: lastAcquisition.total - lastAcquisition.unworked,
+                    acquired: lastAcquisition.acquired,
+                  })}</Text>
+                )}
                 {model.acquisitionProgression.points.length > 0 && (
                   <StatsMultiSeriesChart
                     labels={model.acquisitionProgression.points.map((point) => dateLabel(point.atIso, filters.period === 'all'))}
@@ -518,14 +550,13 @@ export default function OpeningsStatsScreen() {
                 ]}
                 testID="stats-search"
               />
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={styles.hScroll}
-                contentContainerStyle={styles.filterRow}
-              >
-                {(
-                  [
+              <Pressable accessibilityRole="button" accessibilityState={{ expanded: sortOpen }}
+                onPress={() => setSortOpen(!sortOpen)} style={[styles.workButton, { backgroundColor: colors.card }]}>
+                <Text style={title}>{t('openings.statsSortMenu')}</Text>
+                <Ionicons name={sortOpen ? 'chevron-up' : 'chevron-down'} size={16} color={colors.primary} />
+              </Pressable>
+              {sortOpen && <View style={[card, styles.grid]}>
+                {([
                     ['name', 'openings.statsSortName'],
                     ['mastery-asc', 'openings.statsSortMasteryAsc'],
                     ['mastery-desc', 'openings.statsSortMasteryDesc'],
@@ -533,25 +564,18 @@ export default function OpeningsStatsScreen() {
                     ['last-trained', 'openings.statsSortLast'],
                     ['next-due', 'openings.statsSortDue'],
                     ['sessions', 'openings.statsSortSessions'],
-                  ] as const
-                ).map(([id, key]) => (
-                  <OptionChip
-                    key={id}
-                    preventClip
-                    label={t(key)}
-                    active={sort === id}
-                    onPress={() => setSort(id)}
-                    testID={`stats-sort-${id}`}
-                  />
+                ] as const).map(([id, key]) => (
+                  <OptionChip key={id} label={t(key)} active={sort === id}
+                    onPress={() => { setSort(id); setSortOpen(false); }} testID={`stats-sort-${id}`} />
                 ))}
-              </ScrollView>
-              <ScrollView horizontal style={styles.hScroll} contentContainerStyle={styles.filterRow}>
+              </View>}
+              <View style={styles.grid}>
                 <OptionChip label={t('openings.statsAllStates')} active={!stateFilter} onPress={() => setStateFilter(null)} />
                 {(Object.keys(labels) as PedagogicalStateId[]).map((state) => (
                   <OptionChip key={state} label={labels[state]} active={stateFilter === state}
                     onPress={() => setStateFilter(stateFilter === state ? null : state)} />
                 ))}
-              </ScrollView>
+              </View>
               {orderedFolders.map(({ folder, depth }) => {
                 const rows = rowsByFolder.get(folder.folderId) ?? [];
                 const isOpen = folderIsOpen(folder.folderId);
@@ -583,14 +607,18 @@ export default function OpeningsStatsScreen() {
                     {isOpen && rows.slice(0, limit).map((item) => {
                       const key = `${item.fileId}:${item.pathId}`;
                       const line = linesByKey.get(key);
+                      const group = JSON.stringify([item.folderId, item.displayName]);
+                      const sameName = (variantCounts.get(group) ?? 0) > 1;
                       return (
                         <Pressable key={`${item.fileId}:${item.pathId}`} accessibilityRole="button"
                           style={[styles.workButton, { backgroundColor: colors.background }]}
                           onPress={() => router.push(lineHref(item.fileId, item.pathId))}>
                           <View style={{ flex: 1, gap: 2 }}>
-                            <Text style={title}>{item.displayName}{(variantCounts.get(item.fileId) ?? 0) > 1 ? ` · ${variantOrder.get(key)}` : ''}</Text>
-                            <Text style={muted}>{labels[item.pedagogicalState]}</Text>
-                            {!!line?.pathSans.length && <Text style={muted} numberOfLines={2}>{line.pathSans.join(' ')}</Text>}
+                            <Text style={title}>{item.displayName}{sameName ? ` · ${variantOrder.get(key)}` : ''}</Text>
+                            <Text style={[muted, { color: pedagogicalStateColors(colors)[item.pedagogicalState] }]}>
+                              {labels[item.pedagogicalState]}
+                            </Text>
+                            {!!line?.pathSans.length && <Text style={muted} numberOfLines={1}>{sameName && line.pathSans.length > 5 ? '… ' : ''}{(sameName ? line.pathSans.slice(-5) : line.pathSans.slice(0, 5)).join(' ')}{!sameName && line.pathSans.length > 5 ? ' …' : ''}</Text>}
                           </View>
                           <Ionicons name="chevron-forward" size={16} color={colors.mutedForeground} />
                         </Pressable>
@@ -666,6 +694,22 @@ export default function OpeningsStatsScreen() {
                 <OptionChip active={false} label={t('openings.statsHistoryMore', {
                   shown: difficultyLimit, total: model.frequentErrors.length,
                 })} onPress={() => setDifficultyLimit((limit) => limit + 20)} />
+              )}
+              {recentErrors.size > 0 && (
+                <View style={card} testID="stats-recent-errors">
+                  {cardTitle('time-outline', t('openings.statsRecentErrors'))}
+                  {[...recentErrors].map(([key, event]) => (
+                    <Pressable key={key} accessibilityRole="button" style={styles.workButton}
+                      onPress={() => openAttempt({ sessionId: event.sessionId,
+                        fileId: event.line.fileId, pathId: event.line.pathId }, event.plyIndex)}>
+                      <View style={{ flex: 1, gap: 3 }}>
+                        <Text style={title}>{linesByKey.get(`${event.line.fileId}:${event.line.pathId}`)?.displayName}</Text>
+                        <Text style={muted}>{dateLabel(event.atIso)} · {event.proposedSan ?? '—'} → {event.expectedSan ?? '—'}</Text>
+                      </View>
+                      <Ionicons name="chevron-forward" size={16} color={colors.primary} />
+                    </Pressable>
+                  ))}
+                </View>
               )}
             </View>
           ) : null}
@@ -748,14 +792,6 @@ const styles = StyleSheet.create({
     gap: 12,
     padding: 24,
     minHeight: 0,
-  },
-  hScroll: { flexGrow: 0, flexShrink: 0 },
-  filterRow: {
-    gap: 8,
-    paddingVertical: 2,
-    paddingRight: 8,
-    alignItems: 'center',
-    minHeight: DesignTokens.minTouchTarget,
   },
   refreshBanner: {
     flexDirection: 'row',

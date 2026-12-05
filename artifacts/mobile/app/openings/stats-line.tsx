@@ -1,3 +1,4 @@
+import { pedagogicalStateColors } from '@/components/openings/stats/PedagogicalDistributionBar';
 /**
  * Individual opening-line progress (stable fileId + pathId).
  * Local ledger only — never waits on remote sync.
@@ -39,7 +40,9 @@ import { openingEnrichmentStore } from '@/lib/repertoire/OpeningEnrichmentStore'
 import { openingStatsLineKey } from '@/lib/openingStats';
 import { boardFromFen } from '@/lib/chessCulture';
 import { fenBeforePlyFromSans } from '@/lib/openingStatsDashboard/fenBeforePly';
-import { UNIFIED_MASTERY_MODES } from '@/lib/openingStatsDashboard/unifiedModes';
+import { filterEventsByPeriod } from '@/lib/openingStats/aggregate';
+import { periodPresetToStatsPeriod } from '@/lib/openingStatsDashboard/filters';
+import { UNIFIED_RATE_MODES, UNIFIED_MASTERY_MODES } from '@/lib/openingStatsDashboard/unifiedModes';
 import { isLowSampleFirstTry, isLowSamplePerfectAttempts } from '@/lib/openingPedagogy';
 
 function resolvePath(filePgn: string, pathId: string) {
@@ -71,11 +74,13 @@ export default function OpeningsStatsLineScreen() {
   const { contentTop, contentBottom } = useAppSafeInsets();
   const router = useRouter();
   const boardSize = useBoardSize('wide');
-  const { fileId: fileIdParam, pathId: pathIdParam, from, ply } = useLocalSearchParams<{
+  const { fileId: fileIdParam, pathId: pathIdParam, from, ply, period, asOf } = useLocalSearchParams<{
     fileId?: string;
     pathId?: string;
     from?: string;
     ply?: string;
+    period?: string;
+    asOf?: string;
   }>();
   const fileId = Array.isArray(fileIdParam) ? fileIdParam[0] : fileIdParam;
   const pathId = Array.isArray(pathIdParam) ? pathIdParam[0] : pathIdParam;
@@ -133,15 +138,19 @@ export default function OpeningsStatsLineScreen() {
         }),
       );
       setFrequentErrors(
-        buildFrequentErrorCandidates({ events }).filter(
-          (e) => e.fileId === fileId && e.pathId === pathId,
-        ),
+        buildFrequentErrorCandidates({
+          events: filterEventsByPeriod(events, periodPresetToStatsPeriod(
+            period === '7d' || period === '30d' || period === '90d' ? period : 'all',
+            asOf && Number.isFinite(Date.parse(asOf)) ? Date.parse(asOf) : Date.now(),
+          )).filter((event) => event.line.fileId === fileId && event.line.pathId === pathId &&
+            UNIFIED_RATE_MODES.includes(event.exerciseMode)),
+        }),
       );
       hasModelRef.current = true;
     } finally {
       setLoading(false);
     }
-  }, [fileId, files, folders, pathId]);
+  }, [asOf, fileId, files, folders, pathId, period]);
 
   useFocusEffect(
     useCallback(() => {
@@ -305,6 +314,9 @@ export default function OpeningsStatsLineScreen() {
               {' · '}
               {t('openings.lineProgressLength', { count: model.lineLength })}
             </Text>
+            <Text selectable style={{ color: colors.mutedForeground, fontSize: 12 }}>
+              {model.line.pathSans.join(' ')}
+            </Text>
           </View>
 
           {/* B. Progression pédagogique */}
@@ -312,7 +324,8 @@ export default function OpeningsStatsLineScreen() {
             style={[styles.card, { borderColor: colors.border, backgroundColor: colors.card }]}
             testID="stats-line-validations"
           >
-            <Text style={{ color: colors.primary, fontFamily: 'Inter_700Bold', fontSize: 18 }}>
+            <Text style={{ color: pedagogicalStateColors(colors)[model.pedagogy?.state ?? 'unworked'],
+              fontFamily: 'Inter_700Bold', fontSize: 18 }}>
               {model.pedagogy?.state === 'acquired'
                 ? t('openings.lineAcquiredLabel')
                 : model.pedagogy?.state === 'consolidate'
@@ -399,6 +412,7 @@ export default function OpeningsStatsLineScreen() {
                     `/openings/stats-attempt?sessionId=${encodeURIComponent(cell.sessionId)}&fileId=${encodeURIComponent(cell.fileId)}&pathId=${encodeURIComponent(cell.pathId)}` as Href,
                   )
                 }
+                filterByResult
                 testID="stats-line-visual"
               />
             </View>
