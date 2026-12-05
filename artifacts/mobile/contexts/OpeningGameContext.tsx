@@ -7,7 +7,7 @@ import React, {
   useEffect,
   useRef,
 } from 'react';
-import type { Move } from 'chess.js';
+import { Chess, type Move } from 'chess.js';
 import { gameStateAnnouncement, verbalMove } from '@/lib/chessParser';
 import { createOpponentEngine, logOpponentMoveDebug } from '@/lib/engines';
 import { uciPlayOptionsForTargetElo } from '@/lib/engines/stockfish/uci';
@@ -98,10 +98,30 @@ interface OpeningGameContextValue {
   continueVsEngine: () => void;
   /** Undo off-book move and return to theory without revealing. */
   undoAndThinkAgain: () => void;
-  /** Show all expected book moves without changing board or turn state. */
-  showExpectedMove: () => { label: string; comment: string | null } | null;
+  /**
+   * Partial hint (from-square) — available before any error while in theory.
+   * Never advances the board.
+   */
+  hintExpectedMove: () => {
+    label: string;
+    cue: string;
+    from: string;
+    to: string;
+    comment: string | null;
+  } | null;
+  /** Show expected book move without changing board or turn state. */
+  showExpectedMove: () => {
+    label: string;
+    from: string;
+    to: string;
+    comment: string | null;
+  } | null;
   /** Count show-full-line as a continuation reveal for Review success. */
   markContinuationRevealed: () => void;
+  /** Restore assist / error counters after a parked course remount. */
+  restoreReviewAttempt: (snap: Partial<OpeningReviewAttemptSnapshot>) => void;
+  /** Last assist arrow for the board (hint / reveal-move). */
+  assistArrow: { from: string; to: string; kind: 'hint' | 'reveal-move' } | null;
   reviewStats: OpeningReviewAttemptSnapshot;
   getFinalLineComment: () => string | null;
   persistReviewResult: () => Promise<void>;
@@ -165,6 +185,11 @@ export function OpeningGameProvider({
   const [trainingState, setTrainingState] =
     React.useState<OpeningTrainingState>('playingTheory');
   const [theoryExit, setTheoryExit] = React.useState<TheoryExit | null>(null);
+  const [assistArrow, setAssistArrow] = React.useState<{
+    from: string;
+    to: string;
+    kind: 'hint' | 'reveal-move';
+  } | null>(null);
   const [ready, setReady] = React.useState(false);
   const [playTurn, setPlayTurnState] = React.useState<PlayTurnState>('waitingForUser');
   const band = getStrengthBand(strengthBandId);
@@ -615,6 +640,7 @@ export function OpeningGameProvider({
       setPhase('book');
       setTrainingState('playingTheory');
       setTheoryExit(null);
+      setAssistArrow(null);
       resetOpeningReviewRecordedFlag();
       resetReviewAttempt();
       syncState();
@@ -737,48 +763,171 @@ export function OpeningGameProvider({
     speak,
   ]);
 
-  const showExpectedMove = useCallback((): {
-    label: string;
-    comment: string | null;
+  const resolveBookExpected = useCallback((): {
+    san: string;
+    from: string;
+    to: string;
+    ply: number;
+    pathSans: readonly string[] | null;
   } | null => {
     const opp = opponentRef.current;
-    const exit = opp?.getTheoryExit();
-    if (!opp || !exit || exit.kind !== 'player-deviation') return null;
-    const expected = exit.analysis?.availableMoves ?? [];
-    if (!expected.length) return null;
-    // A hint is read-only: keep the board, history and decision state unchanged.
+    if (!opp) return null;
+    const exit = opp.getTheoryExit();
     const pathSans = trainingPathRef.current;
-    const preferredSan = pathSans?.[exit.ply];
+    const history = gameRef.current.history();
+
+    const materialize = (fen: string, san: string, ply: number) => {
+      try {
+        const probe = new Chess(fen);
+        const played = probe.move(san);
+        if (!played) return null;
+        return {
+          san: played.san,
+          from: played.from,
+          to: played.to,
+          ply,
+          pathSans,
+        };
+      } catch {
+        return null;
+      }
+    };
+
+    // After a deviation the board still holds the wrong move — resolve against
+    // the pre-move FEN via exit analysis. Before any error, peek the current fen.
+    if (exit?.kind === 'player-deviation') {
+      const expected = exit.analysis?.availableMoves ?? [];
+      if (!expected.length) return null;
+      const preferredSan = pathSans?.[exit.ply];
+      const chosen =
+        (preferredSan
+          ? expected.find((move) => move.san === preferredSan)
+          : undefined) ?? expected[0]!;
+      // Board still holds the off-book move — reconstruct the pre-move FEN.
+      const probe = new Chess(gameRef.current.fen());
+      probe.undo();
+      const fromUci = chosen.uci?.slice(0, 2);
+      const toUci = chosen.uci?.slice(2, 4);
+      if (fromUci && toUci && fromUci.length === 2 && toUci.length === 2) {
+        return {
+          san: chosen.san,
+          from: fromUci,
+          to: toUci,
+          ply: exit.ply,
+          pathSans,
+        };
+      }
+      return materialize(probe.fen(), chosen.san, exit.ply);
+    }
+
+    if (opp.getTrainingState() !== 'playingTheory') return null;
+    const fen = gameRef.current.fen();
+    const expected = opp.peekBookMoves(fen);
+    if (!expected.length) return null;
+    const ply = history.length;
+    const preferredSan = pathSans?.[ply];
     const chosen =
       (preferredSan
         ? expected.find((move) => move.san === preferredSan)
-        : undefined) ?? expected[0];
+        : undefined) ?? expected[0]!;
+    return materialize(fen, chosen.san, ply);
+  }, [gameRef]);
+
+  const hintExpectedMove = useCallback((): {
+    label: string;
+    cue: string;
+    from: string;
+    to: string;
+    comment: string | null;
+  } | null => {
+    const resolved = resolveBookExpected();
+    if (!resolved) return null;
+    const { san, from, to, ply, pathSans } = resolved;
     const notation = preferencesStore.getPreferences().chessNotation;
-    const label = preferredSan
-      ? formatSanForDisplay(chosen.san, notation)
-      : expected.map((move) => formatSanForDisplay(move.san, notation)).join(tMsg('openings.moveOr'));
+    const label = formatSanForDisplay(san, notation);
     if (!reviewAttemptRef.current) resetReviewAttempt();
-    reviewAttemptRef.current?.markReveal(exit.ply);
+    reviewAttemptRef.current?.markHint(ply);
     bumpReviewStats();
     const commentLine =
-      pathSans && pathSans.length > exit.ply
-        ? pathSans.slice(0, exit.ply + 1)
-        : [...gameRef.current.history().slice(0, exit.ply), chosen.san];
+      pathSans && pathSans.length > ply
+        ? pathSans.slice(0, ply + 1)
+        : [...gameRef.current.history().slice(0, ply), san];
     const comment = resolvedCommentOnReviewedLinePly(
       sourcePgn,
       commentLine,
-      exit.ply,
+      ply,
       reviewFileId,
     );
+    setAssistArrow({ from, to, kind: 'hint' });
+    setStatus(tMsg('openings.assistHintStatus', { cue: from }));
+    return {
+      label,
+      cue: from,
+      from,
+      to,
+      comment,
+    };
+  }, [
+    bumpReviewStats,
+    gameRef,
+    resetReviewAttempt,
+    resolveBookExpected,
+    reviewFileId,
+    setStatus,
+    sourcePgn,
+  ]);
+
+  const showExpectedMove = useCallback((): {
+    label: string;
+    from: string;
+    to: string;
+    comment: string | null;
+  } | null => {
+    const resolved = resolveBookExpected();
+    if (!resolved) return null;
+    const { san, from, to, ply, pathSans } = resolved;
+    const notation = preferencesStore.getPreferences().chessNotation;
+    const label = formatSanForDisplay(san, notation);
+    if (!reviewAttemptRef.current) resetReviewAttempt();
+    reviewAttemptRef.current?.markReveal(ply);
+    bumpReviewStats();
+    const commentLine =
+      pathSans && pathSans.length > ply
+        ? pathSans.slice(0, ply + 1)
+        : [...gameRef.current.history().slice(0, ply), san];
+    const comment = resolvedCommentOnReviewedLinePly(
+      sourcePgn,
+      commentLine,
+      ply,
+      reviewFileId,
+    );
+    setAssistArrow({ from, to, kind: 'reveal-move' });
     setStatus(tMsg('openings.expectedMove', { move: label }));
-    return { label, comment };
-  }, [bumpReviewStats, gameRef, resetReviewAttempt, reviewFileId, setStatus, sourcePgn]);
+    return { label, from, to, comment };
+  }, [
+    bumpReviewStats,
+    gameRef,
+    resetReviewAttempt,
+    resolveBookExpected,
+    reviewFileId,
+    setStatus,
+    sourcePgn,
+  ]);
 
   const markContinuationRevealed = useCallback(() => {
     if (!reviewAttemptRef.current) resetReviewAttempt();
     reviewAttemptRef.current?.markContinuationRevealed();
     bumpReviewStats();
   }, [bumpReviewStats, resetReviewAttempt]);
+
+  const restoreReviewAttempt = useCallback(
+    (snap: Partial<OpeningReviewAttemptSnapshot>) => {
+      if (!reviewAttemptRef.current) resetReviewAttempt();
+      reviewAttemptRef.current?.restoreFromSnapshot(snap);
+      bumpReviewStats();
+    },
+    [bumpReviewStats, resetReviewAttempt],
+  );
 
   const getFinalLineComment = useCallback((): string | null => {
     const pathSans = trainingPathRef.current;
@@ -874,8 +1023,11 @@ export function OpeningGameProvider({
         retryOpponentMove,
         continueVsEngine,
         undoAndThinkAgain,
+        hintExpectedMove,
         showExpectedMove,
         markContinuationRevealed,
+        restoreReviewAttempt,
+        assistArrow,
         reviewStats,
         getFinalLineComment,
         persistReviewResult,

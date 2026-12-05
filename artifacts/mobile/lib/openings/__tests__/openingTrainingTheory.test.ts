@@ -94,6 +94,7 @@ describe('opening training states', () => {
 
   it('OpeningGameScreen keeps variation label and decision panels', () => {
     const screen = read('components/OpeningGameScreen.tsx');
+    const assist = read('components/openings/ExpectedMoveAssistBlock.tsx');
     assert.match(screen, /OpeningVariationLabel/);
     assert.match(screen, /TheoryDecisionPanel/);
     assert.match(screen, /opening-status-row/);
@@ -103,7 +104,8 @@ describe('opening training states', () => {
     assert.match(screen, /trainingState === 'lineComplete'/);
     assert.match(screen, /confirmDiscardActivity\('cours'/);
     assert.match(screen, /onShowFinalComment/);
-    assert.match(screen, /opening-expected-pgn-comment/);
+    assert.match(screen, /ExpectedMoveAssistBlock/);
+    assert.match(assist, /opening-expected-pgn-comment/);
   });
 
   it('skips discard confirm on next line only after theory is finished', () => {

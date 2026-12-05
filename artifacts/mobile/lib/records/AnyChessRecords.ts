@@ -36,6 +36,12 @@ export type {
   OpeningQuizRecords,
 };
 export { RECORDS_CATEGORIES, listRecordsCategoryIds };
+export {
+  buildOpeningTrainingRecords,
+  type OpeningTrainingRecordsModel,
+  type OpeningTrainingRecordBucket,
+  type OpeningTrainingRecordMode,
+} from './openingTrainingRecords.ts';
 
 const moveNamingStore = new MoveNamingRecordsStore(defaultKeyValueStorage);
 const playMoveStore = new PlayMoveRecordsStore(defaultKeyValueStorage);

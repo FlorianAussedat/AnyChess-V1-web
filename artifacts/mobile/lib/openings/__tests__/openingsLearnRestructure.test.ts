@@ -74,12 +74,13 @@ describe('review screen', () => {
 describe('line-complete actions', () => {
   it('offers Stockfish, analyse, study and next line at the last PGN move', () => {
     const panel = read('components/openings/TheoryDecisionPanel.tsx');
-    assert.match(panel, /lineComplete/);
-    assert.match(panel, /continueVsEngineShort/);
-    assert.match(panel, /analyzeGame/);
-    assert.match(panel, /studyThisOpening/);
-    assert.match(panel, /nextLine/);
-    assert.match(panel, /theory-next-line/);
+    const actions = read('lib/openingExerciseNav/endActions.ts');
+    assert.match(panel, /line-complete/);
+    assert.match(actions, /continueVsEngineShort/);
+    assert.match(actions, /analyzeGame/);
+    assert.match(actions, /viewCourse/);
+    assert.match(actions, /nextLine/);
+    assert.match(actions, /theory-next-line/);
   });
 
   it('play reloads a new pool line without returning to the menu', () => {
@@ -121,8 +122,11 @@ describe('ephemeral study training', () => {
     assert.match(screen, /leaveEphemeralOpeningExercise/);
     assert.match(screen, /router\.push\(opened\.href\)/);
     assert.match(screen, /\/openings\/study\?fileId=/);
-    assert.doesNotMatch(play, /getEphemeralOpeningSession\(\)/);
-    assert.doesNotMatch(continueLine, /getEphemeralOpeningSession\(\)/);
+    // Resume after “Voir le cours” / analyzer may read the parked attempt id.
+    assert.match(play, /resumeAttemptId|getEphemeralOpeningSession/);
+    assert.match(continueLine, /resumeAttemptId|getEphemeralOpeningSession|parkOpeningExerciseAttempt/);
+    assert.match(screen, /parkOpeningExerciseAttempt/);
+    assert.match(screen, /buildViewCourseHref/);
   });
 });
 
@@ -154,7 +158,7 @@ describe('opening PGN editor', () => {
     assert.match(study, /openings\.annotateThisPgn/);
   });
 
-  it('study comments and notation share one page scroll with actions after the tab', () => {
+  it('study actions follow board navigation and share one scroll with comments and notation', () => {
     const study = read('app/openings/study.tsx');
     const comments = read('components/openings/OpeningStudyCommentText.tsx');
     const notation = read('components/openings/OpeningStudyNotation.tsx');
@@ -169,8 +173,8 @@ describe('opening PGN editor', () => {
     const playIdx = study.indexOf('opening-study-play-line');
     const continueIdx = study.indexOf('opening-study-continue-line');
     const scrollClose = study.lastIndexOf('</ScrollView>');
-    assert.ok(commentsIdx > 0 && commentsIdx < playIdx);
-    assert.ok(notationComp > 0 && notationComp < playIdx);
+    assert.ok(playIdx > 0 && playIdx < commentsIdx);
+    assert.ok(notationComp > playIdx && notationComp < scrollClose);
     assert.ok(playIdx < continueIdx);
     assert.ok(continueIdx < scrollClose);
     assert.doesNotMatch(comments, /numberOfLines/);

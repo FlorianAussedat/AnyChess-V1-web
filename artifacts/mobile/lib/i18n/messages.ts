@@ -437,6 +437,7 @@ export type MessageKey =
   | 'openings.attemptHintsLabel'
   | 'openings.attemptRevealsLabel'
   | 'openings.attemptFullSolutionYes'
+  | 'openings.attemptFullSolutionUnavailable'
   | 'openings.attemptFullSolutionNo'
   | 'openings.linePedagogyLearning'
   | 'openings.linePedagogyAcquired'
@@ -657,6 +658,7 @@ export type MessageKey =
   | 'openings.mainLine'
   | 'openings.variation'
   | 'openings.returnToCourse'
+  | 'openings.returnToExercise'
   | 'openings.playThisLine'
   | 'openings.continueThisLine'
   | 'openings.analyzeGame'
@@ -1237,9 +1239,38 @@ export type MessageKey =
   | 'openings.restartLine'
   | 'openings.nextLine'
   | 'openings.continueVsStockfish'
+  | 'openings.moreActions'
+  | 'openings.wrongMoveShort'
+  | 'openings.moveHistoryPlayer'
+  | 'openings.moveHistoryOpponent'
+  | 'openings.commentExpand'
+  | 'openings.commentCollapse'
+  | 'openings.positionView'
   | 'openings.undoThinkAgain'
   | 'openings.showExpectedMove'
   | 'openings.showFullLine'
+  | 'openings.assistHint'
+  | 'openings.assistRevealMove'
+  | 'openings.assistRevealLine'
+  | 'openings.assistHintTitle'
+  | 'openings.assistRevealMoveTitle'
+  | 'openings.assistRevealLineTitle'
+  | 'openings.assistHintStatus'
+  | 'openings.viewCourse'
+  | 'openings.replayLine'
+  | 'openings.finishReview'
+  | 'openings.tryOtherVariant'
+  | 'openings.tryOtherOpenings'
+  | 'openings.quitExercise'
+  | 'openings.hideBoard'
+  | 'openings.analyzeCourse'
+  | 'openings.sessionLengthFreeNote'
+  | 'records.opening.perfectStreak'
+  | 'records.opening.sessionCount'
+  | 'records.opening.bestFirstTry'
+  | 'records.opening.play'
+  | 'records.opening.recite'
+  | 'records.opening.ambiguous'
   | 'openings.moveOr'
   | 'openings.expectedMove'
   | 'openings.theoryCompleteContinuing'
@@ -2196,9 +2227,9 @@ const fr: Dict = {
   'openings.strategyFrequentErrors': 'Erreurs fréquentes',
   'openings.strategyManual': 'Sélection manuelle',
   'openings.strategyDescRandom':
-    'Travaille des lignes choisies au hasard dans ton répertoire.',
+    'Tire des lignes au hasard en équilibrant les dossiers du répertoire.',
   'openings.strategyDescIntelligent':
-    'Travaille en priorité les lignes que tu risques d’oublier, au meilleur moment pour les mémoriser durablement.',
+    'Revois en priorité les lignes dues ou fragiles et découvre quelques nouveautés.',
   'openings.strategyDescFrequentErrors':
     'Concentre-toi sur les lignes où tu fais le plus d’erreurs (ou encore fragiles si tu n’as pas encore d’historique).',
   'openings.strategyDescManual':
@@ -2473,6 +2504,7 @@ const fr: Dict = {
   'openings.attemptRevealsLabel': 'Coups révélés',
   'openings.attemptFullSolutionYes': 'Solution complète demandée',
   'openings.attemptFullSolutionNo': 'Pas de solution complète demandée',
+  'openings.attemptFullSolutionUnavailable': 'Solution complète · —',
   'openings.linePedagogyLearning':
     'En apprentissage — {{count}} réussites indépendantes sur {{needed}}.',
   'openings.linePedagogyAcquired': 'Acquise — prochaine révision {{when}}.',
@@ -2720,6 +2752,7 @@ const fr: Dict = {
   'openings.mainLine': 'ligne principale',
   'openings.variation': 'variante',
   'openings.returnToCourse': '↩ Revenir au cours',
+  'openings.returnToExercise': '↩ Revenir à l’exercice',
   'openings.playThisLine': 'Jouer cette ligne',
   'openings.continueThisLine': 'Réciter cette ligne',
   'openings.analyzeGame': 'Analyser la partie',
@@ -3342,9 +3375,38 @@ const fr: Dict = {
   'openings.restartLine': 'Recommencer la même ligne',
   'openings.nextLine': 'Ligne suivante',
   'openings.continueVsStockfish': 'Continuer vs Stockfish · {{level}}',
+  'openings.moreActions': 'Autres actions',
+  'openings.wrongMoveShort': '{{move}} sort de la ligne',
+  'openings.moveHistoryPlayer': 'Tes coups',
+  'openings.moveHistoryOpponent': 'Réponses',
+  'openings.commentExpand': 'Lire le commentaire',
+  'openings.commentCollapse': 'Réduire le commentaire',
+  'openings.positionView': 'Voir la position',
   'openings.undoThinkAgain': 'Annuler mon dernier coup et réfléchir',
   'openings.showExpectedMove': 'Voir le coup attendu',
   'openings.showFullLine': 'Voir la ligne complète',
+  'openings.assistHint': 'Indice',
+  'openings.assistRevealMove': 'Révéler le coup',
+  'openings.assistRevealLine': 'Révéler toute la ligne',
+  'openings.assistHintTitle': 'Indice',
+  'openings.assistRevealMoveTitle': 'Coup attendu',
+  'openings.assistRevealLineTitle': 'Continuation complète',
+  'openings.assistHintStatus': 'Indice : {{cue}}',
+  'openings.viewCourse': 'Voir le cours',
+  'openings.replayLine': 'Rejouer la ligne',
+  'openings.finishReview': 'Terminer la révision',
+  'openings.tryOtherVariant': 'Tester une autre variante',
+  'openings.tryOtherOpenings': 'Tester d\'autres lignes',
+  'openings.quitExercise': 'Quitter',
+  'openings.hideBoard': 'Masquer l\'échiquier',
+  'openings.analyzeCourse': 'Analyser',
+  'openings.sessionLengthFreeNote': 'Mode libre : vous décidez quand arrêter. Aucune limite de lignes.',
+  'records.opening.perfectStreak': 'Lignes parfaites de suite',
+  'records.opening.sessionCount': 'Tentatives enregistrées',
+  'records.opening.bestFirstTry': 'Meilleure réussite au premier essai',
+  'records.opening.play': 'Jouer l\'ouverture',
+  'records.opening.recite': 'Réciter la ligne',
+  'records.opening.ambiguous': 'Historique non attribuable',
   'openings.moveOr': ' ou ',
   'openings.expectedMove': 'Coup attendu : {{move}}',
   'openings.theoryCompleteContinuing': 'Théorie terminée · Suite vs Stockfish',
@@ -4411,9 +4473,9 @@ const en: Dict = {
   'openings.strategyIntelligent': 'Smart review',
   'openings.strategyFrequentErrors': 'Frequent errors',
   'openings.strategyManual': 'Manual selection',
-  'openings.strategyDescRandom': 'Practice lines picked at random from your repertoire.',
+  'openings.strategyDescRandom': 'Pick lines at random while balancing repertoire folders.',
   'openings.strategyDescIntelligent':
-    'Prioritize lines you’re at risk of forgetting, when it’s best to remember them long-term.',
+    'Prioritize due or fragile lines and mix in a few new ones.',
   'openings.strategyDescFrequentErrors':
     'Focus on lines where you make the most mistakes (or still-fragile ones if you have no history yet).',
   'openings.strategyDescManual': 'Choose yourself which lines you want to work on.',
@@ -4687,6 +4749,7 @@ const en: Dict = {
   'openings.attemptRevealsLabel': 'Revealed moves',
   'openings.attemptFullSolutionYes': 'Full solution requested',
   'openings.attemptFullSolutionNo': 'No full solution requested',
+  'openings.attemptFullSolutionUnavailable': 'Full solution · —',
   'openings.linePedagogyLearning':
     'Learning — {{count}} independent successes out of {{needed}}.',
   'openings.linePedagogyAcquired': 'Acquired — next review {{when}}.',
@@ -4934,6 +4997,7 @@ const en: Dict = {
   'openings.mainLine': 'main line',
   'openings.variation': 'variation',
   'openings.returnToCourse': '↩ Back to the lesson',
+  'openings.returnToExercise': '↩ Back to the exercise',
   'openings.playThisLine': 'Play this line',
   'openings.continueThisLine': 'Recite this line',
   'openings.analyzeGame': 'Analyse the game',
@@ -5553,9 +5617,38 @@ const en: Dict = {
   'openings.restartLine': 'Restart this line',
   'openings.nextLine': 'Next line',
   'openings.continueVsStockfish': 'Continue vs Stockfish · {{level}}',
+  'openings.moreActions': 'More actions',
+  'openings.wrongMoveShort': '{{move}} leaves the line',
+  'openings.moveHistoryPlayer': 'Your moves',
+  'openings.moveHistoryOpponent': 'Replies',
+  'openings.commentExpand': 'Read comment',
+  'openings.commentCollapse': 'Collapse comment',
+  'openings.positionView': 'View position',
   'openings.undoThinkAgain': 'Undo my last move and think again',
   'openings.showExpectedMove': 'Show expected move',
   'openings.showFullLine': 'Show full line',
+  'openings.assistHint': 'Hint',
+  'openings.assistRevealMove': 'Reveal move',
+  'openings.assistRevealLine': 'Reveal full line',
+  'openings.assistHintTitle': 'Hint',
+  'openings.assistRevealMoveTitle': 'Expected move',
+  'openings.assistRevealLineTitle': 'Full continuation',
+  'openings.assistHintStatus': 'Hint: {{cue}}',
+  'openings.viewCourse': 'View course',
+  'openings.replayLine': 'Replay line',
+  'openings.finishReview': 'Finish review',
+  'openings.tryOtherVariant': 'Try another variation',
+  'openings.tryOtherOpenings': 'Try other opening lines',
+  'openings.quitExercise': 'Quit',
+  'openings.hideBoard': 'Hide board',
+  'openings.analyzeCourse': 'Analyze',
+  'openings.sessionLengthFreeNote': 'Free mode: you decide when to stop. No fixed line count.',
+  'records.opening.perfectStreak': 'Perfect lines in a row',
+  'records.opening.sessionCount': 'Recorded attempts',
+  'records.opening.bestFirstTry': 'Best first-try accuracy',
+  'records.opening.play': 'Play the opening',
+  'records.opening.recite': 'Recite the line',
+  'records.opening.ambiguous': 'Unattributable history',
   'openings.moveOr': ' or ',
   'openings.expectedMove': 'Expected move: {{move}}',
   'openings.theoryCompleteContinuing': 'Theory complete · Continuing vs Stockfish',

@@ -15,11 +15,25 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { Chess } from 'chess.js';
 import type { Move } from 'chess.js';
 import * as Haptics from 'expo-haptics';
 import { Audio } from 'expo-av';
+import { DesignTokens } from '@/constants/designTokens';
+import { OpeningExerciseEndActions } from '@/components/openings/OpeningExerciseEndActions';
+import {
+  buildAssistanceActions,
+  buildViewCourseHref,
+  hasOtherStudyVariant,
+  isOpeningExerciseParkedForCourse,
+  parkOpeningExerciseAttempt,
+  peekParkedOpeningExerciseAttempt,
+  pickOtherStudyVariant,
+  takeParkedOpeningExerciseAttempt,
+} from '@/lib/openingExerciseNav';
+import { classifyExerciseResult } from '@/lib/openingPedagogy';
+import { resolvedCommentOnReviewedLinePly } from '@/lib/repertoire/reviewLineComment';
 import { useColors } from '@/hooks/useColors';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useAppSafeInsets } from '@/hooks/useAppSafeInsets';
@@ -27,9 +41,10 @@ import { useCancelSpeechOnLeave } from '@/hooks/useCancelSpeechOnLeave';
 import { ChessMoveInput } from '@/components/game/ChessMoveInput';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { NumberedSanRows } from '@/components/moves/NumberedSanRows';
+import { ExpectedMoveAssistBlock } from '@/components/openings/ExpectedMoveAssistBlock';
 import { sideLabel } from '@/components/RepertoireSidePicker';
 import { useActiveSessionBack } from '@/hooks/useActiveSessionBack';
-import { repertoireService, mixedTrainingKey, pickMixedLine, filterEntriesByReviewSide, ephemeralSessionForOrigin, repertoireFromSans, leaveEphemeralOpeningExercise, applyReviewPick, pickReviewLineFromMemory, listReviewPoolEntries, recordOpeningRevisionResult } from '@/lib/repertoire';
+import { repertoireService, mixedTrainingKey, pickMixedLine, filterEntriesByReviewSide, ephemeralSessionForOrigin, getEphemeralOpeningSession, repertoireFromSans, leaveEphemeralOpeningExercise, applyReviewPick, pickReviewLineFromMemory, listReviewPoolEntries, recordOpeningRevisionResult, setEphemeralOpeningSession, trainingPathsForPgn } from '@/lib/repertoire';
 import { resolveNextReviewPick, requeueFailedOpeningLine } from '@/lib/openingRevision';
 import type { ReviewSideFilter } from '@/lib/repertoire';
 import { getOpeningDisplayName } from '@/lib/openings';
@@ -42,7 +57,7 @@ import {
   type ContinueLineSessionSnapshot,
 } from '@/lib/continueLine';
 import { continueLineRecentStorage } from '@/lib/continueLine/recentStore';
-import { persistReciteOpeningStats, newOpeningStatsId, openingStatsStore } from '@/lib/openingStats';
+import { persistReciteOpeningStats, newOpeningStatsId, openingStatsStore, reciteSummaryToStatsRecords } from '@/lib/openingStats';
 import { openingEnrichmentStore } from '@/lib/repertoire/OpeningEnrichmentStore';
 import { useSpeechInput } from '@/services/SpeechRecognitionService';
 import { speechService } from '@/services/SpeechService';
@@ -90,6 +105,7 @@ export default function ContinueLineScreen() {
     ? mixedTrainingKey(mixedFolderIds.length > 0 ? mixedFolderIds : [reviewSide ?? 'all'])
     : mixedFolderIds[0] ?? '');
 
+  const historyScrollRef = useRef<ScrollView>(null);
   const sessionRef = useRef(new ContinueLineSession());
   const ephConsumedRef = useRef(false);
   const [snap, setSnap] = useState<ContinueLineSessionSnapshot>(
@@ -98,6 +114,13 @@ export default function ContinueLineScreen() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [assistBlock, setAssistBlock] = useState<{
+    level: 'hint' | 'reveal-move' | 'reveal-line';
+    label: string;
+    cue: string | null;
+    comment: string | null;
+    remainingSans?: string[];
+  } | null>(null);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [bilanShown, setBilanShown] = useState(false);
   const [endFeeling, setEndFeeling] = useState<OpeningExerciseFeeling | null>(null);
@@ -233,6 +256,7 @@ export default function ContinueLineScreen() {
     setLoading(true);
     setLoadError(null);
     setFeedback(null);
+    setAssistBlock(null);
     setBilanShown(false);
     setBoardRevealed(false);
     setEndEvents([]);
@@ -243,7 +267,13 @@ export default function ContinueLineScreen() {
       reviewLineRef.current = null;
       statsPersistedRef.current = false;
       statsStatusRef.current = null;
-      statsSessionIdRef.current = newOpeningStatsId('osess');
+      const parkedResume = peekParkedOpeningExerciseAttempt();
+      const resumeParked =
+        parkedResume?.mode === 'recite-line' ? parkedResume : null;
+      statsSessionIdRef.current =
+        resumeParked?.attemptId ??
+        getEphemeralOpeningSession()?.resumeAttemptId ??
+        newOpeningStatsId('osess');
       statsLineRef.current = null;
       const eph = ephemeralSessionForOrigin(fromOrigin);
       if (eph?.origin === 'study') {
@@ -268,6 +298,27 @@ export default function ContinueLineScreen() {
           setLoading(false);
           setSnap(next);
           return;
+        }
+        if (
+          resumeParked &&
+          resumeParked.pathId === (path?.id ?? eph.pathId)
+        ) {
+          const taken = takeParkedOpeningExerciseAttempt(resumeParked.pathId);
+          if (taken) {
+            const restored = session.restoreParkedProgress({
+              playedSans: taken.playedSans,
+              hintsUsed: taken.hintsUsed,
+              revealedCount: taken.revealedMoveCount,
+              fullSolutionRequested: taken.fullSolutionRequested,
+              totalErrors: taken.totalErrors,
+              courseConsulted: taken.courseConsulted,
+            });
+            setSnap(restored);
+            if (taken.boardHidden) setBoardRevealed(false);
+            setLoading(false);
+            setFeedback(null);
+            return;
+          }
         }
         const begun = session.beginRecitation();
         setSnap(begun.snapshot);
@@ -321,6 +372,26 @@ export default function ContinueLineScreen() {
             pathId: path?.id ?? sessionData.pathId,
           };
           statsLineRef.current = reviewLineRef.current;
+          if (
+            resumeParked &&
+            resumeParked.pathId === reviewLineRef.current.pathId
+          ) {
+            const taken = takeParkedOpeningExerciseAttempt(resumeParked.pathId);
+            if (taken) {
+              const restored = session.restoreParkedProgress({
+                playedSans: taken.playedSans,
+                hintsUsed: taken.hintsUsed,
+                revealedCount: taken.revealedMoveCount,
+                fullSolutionRequested: taken.fullSolutionRequested,
+                totalErrors: taken.totalErrors,
+                courseConsulted: taken.courseConsulted,
+              });
+              setSnap(restored);
+              if (taken.boardHidden) setBoardRevealed(false);
+              setLoading(false);
+              return;
+            }
+          }
           const begun = session.beginRecitation();
           setSnap(begun.snapshot);
           setLoading(false);
@@ -451,6 +522,7 @@ export default function ContinueLineScreen() {
     if (mixedFolderIds.length === 0) return;
     setLoading(true);
     setFeedback(null);
+    setAssistBlock(null);
     setBilanShown(false);
     setBoardRevealed(false);
     setEndEvents([]);
@@ -560,6 +632,7 @@ export default function ContinueLineScreen() {
       maybeRecordReview(result.snapshot);
 
       if (result.kind === 'correct') {
+        setAssistBlock(null);
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         if (result.snapshot.phase === 'completed') {
           setFeedback(t('openings.lineComplete'));
@@ -595,14 +668,16 @@ export default function ContinueLineScreen() {
     const session = sessionRef.current;
     if (session.snapshot().phase !== 'reciting') return;
     const expectedSan = session.snapshot().availableSans[0] ?? session.snapshot().validAlternatives[0];
+    const line = statsLineRef.current ?? reviewLineRef.current;
+    const file = line ? repertoireService.getFile(line.fileId) : null;
+    const comment = resolvedCommentOnReviewedLinePly(
+      file?.pgnText, session.getPath()?.sans ?? [], session.snapshot().progressHalfMoves, line?.fileId,
+    );
     const result = session.revealExpectedMove();
     setSnap(result.snapshot);
     maybeRecordReview(result.snapshot);
-    const shown = formatSanForDisplay(
-      expectedSan ?? result.snapshot.recitedSans[result.snapshot.recitedSans.length - 1] ?? '?',
-      chessNotation,
-    );
-    setFeedback(t('openings.reciteRevealedMove', { move: shown }));
+    setFeedback(null);
+    setAssistBlock({ level: 'reveal-move', label: expectedSan ?? '', cue: null, comment });
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
     if (result.snapshot.phase === 'completed') {
       speak(t('openings.lineComplete'));
@@ -610,7 +685,7 @@ export default function ContinueLineScreen() {
     } else if (soundEnabled) {
       speak(t('openings.reciteRevealedMove', { move: sanToVerbal(expectedSan ?? '') }));
     }
-  }, [chessNotation, maybeRecordReview, showBilanIfNeeded, soundEnabled, speak, t]);
+  }, [maybeRecordReview, showBilanIfNeeded, soundEnabled, speak, t]);
 
   const applyRef = useRef(applyRaw);
   useEffect(() => {
@@ -618,6 +693,80 @@ export default function ContinueLineScreen() {
   }, [applyRaw]);
 
   const finished = snap.phase === 'completed' || snap.phase === 'error';
+
+  const courseLine = statsLineRef.current ?? reviewLineRef.current;
+  const courseFile = courseLine ? repertoireService.getFile(courseLine.fileId) : null;
+  const studySession = fromOrigin === 'study' ? ephemeralSessionForOrigin(fromOrigin) : null;
+  const coursePaths = useMemo(
+    () => finished && studySession && courseFile ? trainingPathsForPgn(courseFile.pgnText) : [],
+    [courseFile, finished, studySession],
+  );
+  const result = useMemo(() => {
+    if (snap.phase !== 'completed') return null;
+    const records = reciteSummaryToStatsRecords({
+      summary: sessionRef.current.getSummary({ abandoned: false }),
+      fileId: courseLine?.fileId ?? 'local',
+      pathId: courseLine?.pathId ?? 'local',
+      sessionId: statsSessionIdRef.current ?? 'display',
+    });
+    return records ? classifyExerciseResult({
+      session: records.session, requirePlyDetail: false, hasPlyEvents: records.events.length > 0,
+    }) : null;
+  }, [courseLine, snap]);
+
+  const viewCourse = courseLine && courseFile ? () => {
+    const eph = getEphemeralOpeningSession();
+    const pathId = studySession?.pathId ?? courseLine.pathId;
+    const pathSans =
+      eph?.pathSans?.slice() ??
+      sessionRef.current.getPath()?.sans.slice() ??
+      [];
+    const attemptId =
+      eph?.resumeAttemptId ??
+      statsSessionIdRef.current ??
+      newOpeningStatsId('osess');
+    statsSessionIdRef.current = attemptId;
+    sessionRef.current.markCourseConsulted();
+    setSnap(sessionRef.current.snapshot());
+    if (eph) {
+      setEphemeralOpeningSession({
+        ...eph,
+        resumeAttemptId: attemptId,
+        focusPly: snap.progressHalfMoves,
+      });
+    }
+    parkOpeningExerciseAttempt({
+      attemptId,
+      mode: 'recite-line',
+      origin:
+        fromOrigin === 'review' || fromOrigin === 'study' ? fromOrigin : 'unknown',
+      fileId: courseLine.fileId,
+      folderId: activeFolderIdRef.current ?? eph?.folderId ?? '',
+      pathId,
+      pathSans,
+      playedSans: snap.recitedSans.slice(),
+      focusPly: snap.progressHalfMoves,
+      nodeId: eph?.focusNodeId ?? null,
+      side: snap.trainingSide === 'black' ? 'black' : 'white',
+      attemptPersisted: statsPersistedRef.current,
+      hintsUsed: snap.hintsUsed,
+      revealedMoveCount: snap.revealedCount,
+      fullSolutionRequested: true,
+      totalErrors: snap.totalErrors,
+      boardHidden: !boardRevealed,
+      courseConsulted: true,
+      parkedAtMs: Date.now(),
+    });
+    router.push(
+      buildViewCourseHref({
+        fileId: courseLine.fileId,
+        folderId: activeFolderIdRef.current ?? undefined,
+        pathId,
+        ply: snap.progressHalfMoves,
+        returnTo: 'continue',
+      }) as Href,
+    );
+  } : undefined;
 
   const leaveContinue = useCallback(() => {
     if (snap.phase === 'reciting') {
@@ -632,20 +781,45 @@ export default function ContinueLineScreen() {
 
   // Background / unmount: flush observed attempts as interrupted without mutating
   // the live session (markAbandoned is reserved for explicit leave).
+  // Skip when parked for “Voir le cours” so return reuses the same attempt.
   useEffect(() => {
     const onChange = (state: AppStateStatus) => {
       if (state !== 'background' && state !== 'inactive') return;
+      if (isOpeningExerciseParkedForCourse()) return;
       if (sessionRef.current.snapshot().phase !== 'reciting') return;
       persistCurrentStats('interrupted');
     };
     const sub = AppState.addEventListener('change', onChange);
     return () => {
       sub.remove();
+      if (isOpeningExerciseParkedForCourse()) return;
       if (sessionRef.current.snapshot().phase === 'reciting') {
         persistCurrentStats('interrupted');
       }
     };
   }, [persistCurrentStats]);
+
+  // Return from course while the screen stayed mounted: clear park, keep state.
+  useFocusEffect(
+    useCallback(() => {
+      const parked = peekParkedOpeningExerciseAttempt();
+      if (!parked || parked.mode !== 'recite-line') return;
+      if (sessionRef.current.snapshot().phase !== 'reciting') return;
+      const taken = takeParkedOpeningExerciseAttempt(parked.pathId);
+      if (!taken) return;
+      statsSessionIdRef.current = taken.attemptId;
+      if (taken.boardHidden) setBoardRevealed(false);
+      const eph = getEphemeralOpeningSession();
+      if (eph) {
+        setEphemeralOpeningSession({
+          ...eph,
+          resumeAttemptId: taken.attemptId,
+          focusPly: taken.focusPly,
+        });
+      }
+      setSnap(sessionRef.current.snapshot());
+    }, []),
+  );
   const onBack = useActiveSessionBack({
     sessionActive: !loading && snap.phase === 'reciting',
     kind: 'exercice',
@@ -719,9 +893,10 @@ export default function ContinueLineScreen() {
         paddingTop: contentTop,
         paddingBottom: contentBottom,
         paddingHorizontal: 18,
-        gap: 14,
+        gap: DesignTokens.spacing.sm,
       }}
       keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
     >
       <ScreenHeader
         onBack={onBack}
@@ -732,7 +907,7 @@ export default function ContinueLineScreen() {
         showSound
       />
 
-      {!!continueOpeningLabel && (
+      {!finished && !!continueOpeningLabel && continueOpeningLabel !== snap.repertoireName && (
         <Text
           testID="continue-opening-label"
           numberOfLines={2}
@@ -742,41 +917,22 @@ export default function ContinueLineScreen() {
         </Text>
       )}
 
-      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-        <Text style={[styles.cardLabel, { color: colors.mutedForeground }]}>{t('openings.status')}</Text>
-        <Text style={{ color: colors.foreground, fontFamily: 'Inter_500Medium' }}>
-          {snap.phase === 'reciting' && t('openings.reciteYourTurn')}
-          {snap.phase === 'completed' && t('openings.lineComplete')}
-        </Text>
-        {snap.phase === 'reciting' ? (
-          <>
-            <Text style={{ color: colors.mutedForeground, marginTop: 4 }} testID="recite-move-number">
-              {t('openings.reciteExpectedMoveNumber', {
-                number: snap.expectedFullMoveNumber,
-              })}
+      {!finished ? (
+        <View style={styles.turnRow}>
+          <Text style={{ color: colors.foreground, fontFamily: DesignTokens.typography.weightSemiBold }}>
+            {t('openings.reciteYourTurn')}
+            {' · '}
+            <Text testID="recite-move-number">
+              {t('openings.reciteExpectedMoveNumber', { number: snap.expectedFullMoveNumber })}
             </Text>
-            <Text style={{ color: colors.mutedForeground, marginTop: 2 }} testID="recite-progress">
-              {t('openings.reciteProgress', {
-                done: snap.progressHalfMoves,
-                total: snap.totalHalfMoves,
-              })}
-            </Text>
-            {snap.lastOpponentSan ? (
-              <Text style={{ color: colors.foreground, marginTop: 6 }} testID="recite-last-opponent">
-                {t('openings.reciteLastOpponent', {
-                  move: formatSanForDisplay(snap.lastOpponentSan, chessNotation),
-                })}
-              </Text>
-            ) : null}
-          </>
-        ) : (
-          <Text style={{ color: colors.mutedForeground, marginTop: 4 }}>
-            {t('openings.correctMoves', { count: snap.correctCount })}
           </Text>
-        )}
-      </View>
+          <Text style={{ color: colors.mutedForeground }} testID="recite-progress">
+            {t('openings.reciteProgress', { done: snap.progressHalfMoves, total: snap.totalHalfMoves })}
+          </Text>
+        </View>
+      ) : null}
 
-      {snap.recitedSans.length === 0 ? (
+      {!finished && (snap.recitedSans.length === 0 ? (
         <View
           style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
           testID="continue-start-empty"
@@ -792,60 +948,75 @@ export default function ContinueLineScreen() {
           style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
           testID="continue-position-reached"
         >
-          <Text style={[styles.cardLabel, { color: colors.mutedForeground }]}>
-            {t('openings.reciteHistory')}
-          </Text>
           <ScrollView
-            horizontal={false}
+            ref={historyScrollRef}
             nestedScrollEnabled
-            style={{ maxHeight: 180 }}
+            onContentSizeChange={() => historyScrollRef.current?.scrollToEnd({ animated: false })}
+            style={{ maxHeight: 92 }}
             testID="recite-history-scroll"
           >
-            <NumberedSanRows sans={snap.recitedSans} testID="continue-san-rows" />
+            <NumberedSanRows sans={snap.recitedSans} playerSide={snap.trainingSide} testID="continue-san-rows" />
           </ScrollView>
         </View>
-      )}
+      ))}
 
-      {feedback ? (
-        <View
-          style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
-          testID="continue-feedback"
-        >
-          <Text style={{ color: colors.foreground, fontFamily: 'Inter_400Regular', lineHeight: 22 }}>
-            {feedback}
-          </Text>
-        </View>
+      {feedback && !finished ? (
+        <Text accessibilityLiveRegion="polite" style={[styles.feedback, { color: colors.foreground }]} testID="continue-feedback">
+          {feedback}
+        </Text>
+      ) : null}
+
+      {assistBlock ? (
+        <ExpectedMoveAssistBlock
+          level={assistBlock.level}
+          moveLabel={
+            assistBlock.label
+              ? formatSanForDisplay(assistBlock.label, chessNotation)
+              : null
+          }
+          hintCue={assistBlock.cue}
+          comment={assistBlock.comment}
+          remainingSans={assistBlock.remainingSans?.map((san) => formatSanForDisplay(san, chessNotation))}
+          highlightIndex={0}
+        />
+      ) : null}
+
+      {!finished && snap.phase === 'reciting' ? (
+        <OpeningExerciseEndActions
+          testID="recite-assist-actions"
+          primaryId={null}
+          leading={['hint', 'reveal-move', ...(assistBlock?.level === 'reveal-line' ? ['view-course' as const] : [])]}
+          actions={buildAssistanceActions({ boardVisible: false })
+            .filter(({ id }) => id !== 'view-course' || !!viewCourse)
+            .map((action) => ({
+              ...action,
+              testID: action.id === 'hint' ? 'recite-hint'
+                : action.id === 'reveal-move' ? 'recite-reveal'
+                : action.id === 'reveal-line' ? 'recite-reveal-line' : action.testID,
+            }))}
+          onAction={(id) => {
+            if (id === 'hint') {
+              const result = sessionRef.current.hintExpectedMove();
+              setSnap(result.snapshot);
+              if (result.cue) {
+                setAssistBlock({ level: 'hint', label: '', cue: result.cue, comment: null });
+              }
+            }
+            if (id === 'reveal-move') onReveal();
+            if (id === 'reveal-line') {
+              const result = sessionRef.current.revealRestOfLine();
+              setSnap(result.snapshot);
+              setAssistBlock({
+                level: 'reveal-line', label: '', cue: null, comment: null, remainingSans: result.remainingSans,
+              });
+            }
+            if (id === 'view-course') viewCourse?.();
+          }}
+        />
       ) : null}
 
       {!finished && (
         <>
-          {snap.awaitingRetry ? (
-            <Pressable
-              onPress={onReveal}
-              testID="recite-reveal"
-              style={({ pressed }) => [
-                styles.btn,
-                {
-                  backgroundColor: colors.card,
-                  borderColor: colors.border,
-                  borderWidth: 1,
-                  opacity: pressed ? 0.85 : 1,
-                },
-              ]}
-            >
-              <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}>
-                {t('openings.reciteRevealAnswer')}
-              </Text>
-            </Pressable>
-          ) : null}
-
-          <Text
-            style={{ color: colors.mutedForeground, fontSize: 12, fontFamily: 'Inter_400Regular' }}
-            testID="continue-pace-hint"
-          >
-            {t('settings.dictationPaceHint')}
-          </Text>
-
           <Pressable
             onPress={toggleMic}
             testID="continue-mic"
@@ -889,12 +1060,23 @@ export default function ContinueLineScreen() {
           trainingSide={snap.trainingSide}
           startFen={snap.startFen}
           theorySans={theorySans}
+          recitedSans={snap.recitedSans}
           events={endEvents}
-          expectedUserMoves={snap.expectedUserMoves}
-          firstTryCorrect={snap.firstTryCorrect}
           totalErrors={snap.totalErrors}
-          revealedCount={snap.revealedCount}
-          elapsedMs={snap.elapsedMs}
+          category={result?.category ?? null}
+          launchContext={fromOrigin === 'study' || fromOrigin === 'review' ? fromOrigin : 'unknown'}
+          onViewCourse={viewCourse}
+          onReturnToCourse={fromOrigin === 'study' ? leaveContinue : undefined}
+          onOtherVariant={studySession && hasOtherStudyVariant(coursePaths, studySession.pathId) ? () => {
+            const otherVariant = pickOtherStudyVariant(coursePaths, studySession.pathId);
+            if (!otherVariant) return;
+            setEphemeralOpeningSession({ ...studySession, pathId: otherVariant.id, pathSans: otherVariant.sans });
+            void startExercise();
+          } : undefined}
+          onOtherOpenings={fromOrigin === 'study' ? () => {
+            leaveEphemeralOpeningExercise();
+            router.navigate('/openings/review' as Href);
+          } : undefined}
           boardRevealed={boardRevealed}
           onRevealBoard={() => setBoardRevealed(true)}
           onHideBoard={() => setBoardRevealed(false)}
@@ -906,7 +1088,6 @@ export default function ContinueLineScreen() {
             setBoardRevealed(false);
             void startExercise();
           }}
-          sessionId={statsSessionIdRef.current}
           feeling={endFeeling}
           onFeelingChange={(feeling) => {
             setEndFeeling(feeling);
@@ -933,9 +1114,10 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   title: { fontSize: 22, fontFamily: 'Inter_700Bold' },
   card: { borderWidth: 1, borderRadius: 14, padding: 14, gap: 4 },
-  cardLabel: { fontSize: 11, fontFamily: 'Inter_500Medium', textTransform: 'uppercase' },
+  turnRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: DesignTokens.spacing.xs },
+  feedback: { fontSize: 14, lineHeight: 20, fontFamily: DesignTokens.typography.weightSemiBold },
   micBtn: {
-    minHeight: 52,
+    minHeight: DesignTokens.minTouchTarget,
     borderRadius: 14,
     flexDirection: 'row',
     alignItems: 'center',

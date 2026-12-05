@@ -28,22 +28,21 @@ import {
   pickRepresentativeFileMastery,
   revisionPlanMessageKey,
   type OpeningRevisionSelectionStrategyId,
-  type OpeningSessionLength,
   type OpeningAdaptiveMasteryState,
-  OPENING_SESSION_LENGTH_OPTIONS,
+  OPENING_SESSION_LENGTH_FREE,
 } from '@/lib/openingRevision';
 import { openingStatsStore } from '@/lib/openingStats';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { GuestLibraryLock } from '@/components/openings/GuestLibraryLock';
-import { HubModeCard } from '@/components/HubModeCard';
+import { AppButton } from '@/components/ui/AppButton';
 import { sideLabel } from '@/components/RepertoireSidePicker';
 import { preferencesStore } from '@/lib/preferences';
 import { getStrengthBand } from '@/lib/difficulty/StockfishStrengthBands';
 import { DesignTokens } from '@/constants/designTokens';
 
 const STRATEGIES: OpeningRevisionSelectionStrategyId[] = [
-  'random',
   'intelligent',
+  'random',
   'frequent-errors',
   'manual',
 ];
@@ -57,7 +56,6 @@ export default function OpeningsReviewScreen() {
   const access = usePersonalPgnAccess();
   const [poolOpen, setPoolOpen] = useState(false);
   const [strategy, setStrategy] = useState<OpeningRevisionSelectionStrategyId>('intelligent');
-  const [sessionLength, setSessionLength] = useState<OpeningSessionLength>(10);
   const [manualKeys, setManualKeys] = useState<string[]>([]);
   const [planning, setPlanning] = useState(false);
   const [planNote, setPlanNote] = useState<string | null>(null);
@@ -183,7 +181,7 @@ export default function OpeningsReviewScreen() {
           strategy,
           // Plan against the same modality that will be persisted (Play / Recite).
           exerciseMode,
-          count: sessionLength,
+          count: OPENING_SESSION_LENGTH_FREE,
           manualKeys: strategy === 'manual' ? manualKeys : undefined,
         });
         const messageKey = revisionPlanMessageKey(plan);
@@ -202,7 +200,7 @@ export default function OpeningsReviewScreen() {
         setPlanning(false);
       }
     },
-    [files, folders, manualKeys, sessionLength, strategy, t],
+    [files, folders, manualKeys, strategy, t],
   );
 
   const launchPick = useCallback(
@@ -271,48 +269,39 @@ export default function OpeningsReviewScreen() {
       ) : (
         <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
           <View style={styles.strategySection}>
-            <View style={styles.strategyTitleRow}>
-              <Text style={[styles.sectionLabel, { color: colors.mutedForeground, flex: 1 }]}>
-                {t('openings.strategyTitle')}
-              </Text>
-              <Ionicons
-                name="information-circle-outline"
-                size={15}
-                color={colors.mutedForeground}
-                accessibilityElementsHidden
-                importantForAccessibility="no"
-              />
-            </View>
-            <View style={styles.chipRow}>
-            {STRATEGIES.map((id) => {
-              const selected = strategy === id;
-              return (
-                <Pressable
-                  key={id}
-                  onPress={() => setStrategy(id)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  style={({ pressed }) => [
-                    styles.chip,
-                    {
-                      borderColor: selected ? colors.primary : colors.border,
-                      backgroundColor: selected ? colors.primary + '22' : colors.card,
-                      opacity: pressed ? 0.85 : 1,
-                    },
-                  ]}
-                  testID={`review-strategy-${id}`}
-                >
-                  <Text
-                    style={[
-                      styles.chipText,
-                      { color: selected ? colors.primary : colors.foreground },
+            <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
+              {t('openings.strategyTitle')}
+            </Text>
+            <View style={styles.chipRow} accessibilityRole="radiogroup">
+              {STRATEGIES.map((id) => {
+                const selected = strategy === id;
+                return (
+                  <Pressable
+                    key={id}
+                    onPress={() => setStrategy(id)}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: selected }}
+                    style={({ pressed }) => [
+                      styles.chip,
+                      {
+                        borderColor: selected ? colors.primary : colors.border,
+                        backgroundColor: selected ? colors.primary + '22' : colors.card,
+                        opacity: pressed ? 0.85 : 1,
+                      },
                     ]}
+                    testID={`review-strategy-${id}`}
                   >
-                    {strategyLabel(id)}
-                  </Text>
-                </Pressable>
-              );
-            })}
+                    <Text
+                      style={[
+                        styles.chipText,
+                        { color: selected ? colors.primary : colors.foreground },
+                      ]}
+                    >
+                      {strategyLabel(id)}
+                    </Text>
+                  </Pressable>
+                );
+              })}
             </View>
             <Text
               style={[styles.strategyDesc, { color: colors.mutedForeground }]}
@@ -323,43 +312,6 @@ export default function OpeningsReviewScreen() {
             </Text>
           </View>
 
-          <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
-            {t('openings.sessionLengthTitle')}
-          </Text>
-          <View style={styles.chipRow}>
-            {OPENING_SESSION_LENGTH_OPTIONS.map((n) => {
-              const selected = sessionLength === n;
-              const label =
-                n === 0 ? t('openings.sessionLengthFree') : t('openings.sessionLengthN', { count: n });
-              return (
-                <Pressable
-                  key={String(n)}
-                  onPress={() => setSessionLength(n)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  style={({ pressed }) => [
-                    styles.chip,
-                    {
-                      borderColor: selected ? colors.primary : colors.border,
-                      backgroundColor: selected ? colors.primary + '22' : colors.card,
-                      opacity: pressed ? 0.85 : 1,
-                    },
-                  ]}
-                  testID={`review-length-${n}`}
-                >
-                  <Text
-                    style={[
-                      styles.chipText,
-                      { color: selected ? colors.primary : colors.foreground },
-                    ]}
-                  >
-                    {label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
           {planNote ? (
             <Text style={[styles.planNote, { color: colors.mutedForeground }]} testID="review-plan-note">
               {planNote}
@@ -368,22 +320,17 @@ export default function OpeningsReviewScreen() {
 
           {canTrain ? (
             <>
-              <HubModeCard
-                title={t('openings.playVsRepertoire')}
-                description={t('openings.playVsDesc')}
-                iconName="game-controller-outline"
-                onPress={() => {
-                  if (!planning) void startPlay();
-                }}
+              <AppButton
+                label={t('openings.playVsRepertoire')}
+                disabled={planning}
+                onPress={() => { void startPlay(); }}
                 testID="review-play-btn"
               />
-              <HubModeCard
-                title={t('openings.continueLine')}
-                description={t('openings.continueLineDesc')}
-                iconName="git-branch-outline"
-                onPress={() => {
-                  if (!planning) void startContinue();
-                }}
+              <AppButton
+                label={t('openings.continueLine')}
+                variant="secondary"
+                disabled={planning}
+                onPress={() => { void startContinue(); }}
                 testID="review-continue-btn"
               />
             </>
@@ -517,18 +464,19 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   strategySection: { gap: 8 },
-  strategyTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   strategyDesc: {
     fontSize: 13,
     lineHeight: 18,
     fontFamily: 'Inter_400Regular',
-    minHeight: 54,
+    paddingHorizontal: DesignTokens.spacing.xs,
   },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
     borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
+    borderRadius: DesignTokens.radius.sm,
+    flexBasis: '47%',
+    flexGrow: 1,
+    paddingHorizontal: DesignTokens.spacing.md,
     paddingVertical: 8,
     minHeight: DesignTokens.minTouchTarget,
     justifyContent: 'center',

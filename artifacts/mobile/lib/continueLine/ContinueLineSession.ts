@@ -71,11 +71,14 @@ export class ContinueLineSession {
   private firstTryCorrect = 0;
   private totalErrors = 0;
   private revealedCount = 0;
+  private hintsUsed = 0;
+  private fullSolutionRequested = false;
   private lastOpponentSan: string | null = null;
   private startedAtMs: number | null = null;
   private events: ReciteAttemptEvent[] = [];
   private plyHadError = false;
   private plyHadReveal = false;
+  private plyHadHint = false;
   private attemptsOnPly = 0;
   private plyStartedAtMs: number | null = null;
   private nowFn: () => number = () => Date.now();
@@ -105,6 +108,7 @@ export class ContinueLineSession {
   private resetPlyTracking(): void {
     this.plyHadError = false;
     this.plyHadReveal = false;
+    this.plyHadHint = false;
     this.attemptsOnPly = 0;
     this.plyStartedAtMs = this.phase === 'reciting' ? this.nowFn() : null;
   }
@@ -217,6 +221,8 @@ export class ContinueLineSession {
     this.firstTryCorrect = 0;
     this.totalErrors = 0;
     this.revealedCount = 0;
+    this.hintsUsed = 0;
+    this.fullSolutionRequested = false;
     this.lastOpponentSan = null;
     this.startedAtMs = null;
     this.events = [];
@@ -265,6 +271,84 @@ export class ContinueLineSession {
     }
     const autoPlayedSans = this.autoPlayOpponentFromBranch();
     return { kind: 'correct', snapshot: this.snapshot(), autoPlayedSans };
+  }
+
+  /**
+   * Resume a parked mid-line attempt without emitting duplicate ply events.
+   * Call after `start()` while phase is `ready`. Advances along `playedSans`
+   * (both sides), then restores assist counters and leaves the user to move.
+   */
+  restoreParkedProgress(input: {
+    playedSans: readonly string[];
+    hintsUsed?: number;
+    revealedCount?: number;
+    fullSolutionRequested?: boolean;
+    totalErrors?: number;
+    courseConsulted?: boolean;
+  }): ContinueLineSessionSnapshot {
+    if (this.phase !== 'ready' && this.phase !== 'reciting') {
+      return this.snapshot();
+    }
+    // Reset board to the line start so we can replay the parked prefix cleanly.
+    this.branchTail = this.path?.sans.slice() ?? [];
+    this.board = new Chess(this.startFen);
+    this.correctCount = 0;
+    this.lastOpponentSan = null;
+    this.phase = 'reciting';
+    this.startedAtMs = this.startedAtMs ?? this.nowFn();
+
+    const pathSans = this.path?.sans ?? [];
+    const limit = Math.min(input.playedSans.length, pathSans.length);
+    const userIsWhite = this.trainingSide !== 'black';
+    for (let i = 0; i < limit; i += 1) {
+      const want = input.playedSans[i]!;
+      if (this.branchTail[0] !== want && this.branchTail[0] !== pathSans[i]) {
+        break;
+      }
+      const expected = this.branchTail[0] ?? pathSans[i]!;
+      const move = this.board.move(expected);
+      if (!move) break;
+      this.branchTail = this.branchTail.slice(1);
+      const plyWasUser = userIsWhite ? i % 2 === 0 : i % 2 === 1;
+      if (plyWasUser) {
+        this.correctCount += 1;
+        this.firstTryCorrect += 1;
+      } else {
+        this.lastOpponentSan = move.san;
+      }
+    }
+    this.autoPlayOpponentFromBranch();
+    this.hintsUsed = Math.max(0, Math.floor(input.hintsUsed ?? 0));
+    this.revealedCount = Math.max(0, Math.floor(input.revealedCount ?? 0));
+    this.totalErrors = Math.max(0, Math.floor(input.totalErrors ?? 0));
+    // firstTryCorrect was inflated above; clamp to remaining user moves found.
+    this.firstTryCorrect = Math.min(
+      this.correctCount,
+      Math.max(0, this.correctCount - this.totalErrors),
+    );
+    if (input.fullSolutionRequested || input.courseConsulted) {
+      this.fullSolutionRequested = true;
+    }
+    this.awaitingRetry = false;
+    this.incorrectSan = null;
+    this.resetPlyTracking();
+    return this.snapshot();
+  }
+
+  /** Mark course consultation as full-solution assistance without revealing SANs on the board. */
+  markCourseConsulted(): ContinueLineSessionSnapshot {
+    if (this.phase === 'reciting') {
+      this.fullSolutionRequested = true;
+      this.pushEvent('line-revealed', {
+        expectedSan: this.branchTail[0] ?? null,
+        revealedOnPly: true,
+        revealed: true,
+        firstTrySuccess: false,
+        assisted: false,
+        autonomousSuccess: false,
+      });
+    }
+    return this.snapshot();
   }
 
   applyChessMove(move: Move): ContinueLineAttemptResult {
@@ -322,16 +406,22 @@ export class ContinueLineSession {
     this.proposedContinuation = [];
     this.attemptsOnPly += 1;
 
-    const firstTry = !this.plyHadError && !this.plyHadReveal;
+    const firstTry = !this.plyHadError && !this.plyHadReveal && !this.plyHadHint;
     if (firstTry) this.firstTryCorrect += 1;
     const outcome: ReciteAttemptOutcome = firstTry
       ? 'correct-first-try'
       : this.plyHadReveal
         ? 'correct-after-reveal'
-        : 'correct-after-error';
+        : this.plyHadHint
+          ? 'correct-assisted'
+          : 'correct-after-error';
     this.pushEvent(outcome, {
       expectedSan: expected,
       firstTrySuccess: firstTry,
+      assisted: this.plyHadHint && !this.plyHadReveal,
+      autonomousSuccess: firstTry,
+      revealed: this.plyHadReveal,
+      hintedOnPly: this.plyHadHint,
     });
 
     if (this.branchTail.length === 0) {
@@ -356,7 +446,53 @@ export class ContinueLineSession {
   }
 
   /**
-   * Reveal the expected user move after an error (or voluntarily).
+   * Partial hint before or after an error — never advances the board.
+   * Available while reciting and it is the user's turn (no prior-error gate).
+   */
+  hintExpectedMove(): ContinueLineAttemptResult & {
+    expectedSan: string | null;
+    cue: string | null;
+  } {
+    if (this.phase !== 'reciting' || !this.isUserToMove()) {
+      return {
+        kind: 'wrong',
+        snapshot: this.snapshot(),
+        expectedSan: null,
+        cue: null,
+      };
+    }
+    const expected = this.branchTail[0] ?? null;
+    if (!expected) {
+      return {
+        kind: 'wrong',
+        snapshot: this.snapshot(),
+        expectedSan: null,
+        cue: null,
+      };
+    }
+    this.hintsUsed += 1;
+    this.plyHadHint = true;
+    this.attemptsOnPly += 1;
+    const cue = /^[KQRBN]/.test(expected) ? expected[0]! : 'P';
+    this.pushEvent('hinted', {
+      expectedSan: expected,
+      hintedOnPly: true,
+      firstTrySuccess: false,
+      assisted: true,
+      autonomousSuccess: false,
+      revealed: false,
+    });
+    this.validAlternatives = [expected];
+    return {
+      kind: 'hinted',
+      snapshot: this.snapshot(),
+      expectedSan: expected,
+      cue,
+    };
+  }
+
+  /**
+   * Reveal the expected user move (before or after an error — never auto).
    * Applies it to the board, records the help, then continues normally.
    */
   revealExpectedMove(): ContinueLineAttemptResult {
@@ -387,7 +523,10 @@ export class ContinueLineSession {
     this.pushEvent('revealed', {
       expectedSan: expected,
       revealedOnPly: true,
+      revealed: true,
       firstTrySuccess: false,
+      assisted: false,
+      autonomousSuccess: false,
     });
 
     if (this.branchTail.length === 0) {
@@ -409,6 +548,38 @@ export class ContinueLineSession {
 
     const autoPlayedSans = this.autoPlayOpponentFromBranch();
     return { kind: 'revealed', snapshot: this.snapshot(), autoPlayedSans };
+  }
+
+  /**
+   * Reveal the remaining continuation without auto-playing every move.
+   * Marks fullSolutionRequested; the next expected SAN stays at branchTail[0]
+   * so UI can highlight it in PGN. Does not invent moves past the leaf.
+   */
+  revealRestOfLine(): ContinueLineAttemptResult & {
+    remainingSans: string[];
+  } {
+    if (this.phase !== 'reciting') {
+      return { kind: 'wrong', snapshot: this.snapshot(), remainingSans: [] };
+    }
+    const remainingSans = this.branchTail.slice();
+    this.fullSolutionRequested = true;
+    if (remainingSans[0]) {
+      this.validAlternatives = [remainingSans[0]];
+      this.proposedContinuation = remainingSans.slice(1);
+    }
+    this.pushEvent('line-revealed', {
+      expectedSan: remainingSans[0] ?? null,
+      revealedOnPly: true,
+      revealed: true,
+      firstTrySuccess: false,
+      assisted: false,
+      autonomousSuccess: false,
+    });
+    return {
+      kind: 'line-revealed',
+      snapshot: this.snapshot(),
+      remainingSans,
+    };
   }
 
   recordRecognitionFailure(): ContinueLineSessionSnapshot {
@@ -455,6 +626,8 @@ export class ContinueLineSession {
       firstTryCorrect: this.firstTryCorrect,
       totalErrors: this.totalErrors,
       revealedCount: this.revealedCount,
+      hintsUsed: this.hintsUsed,
+      fullSolutionRequested: this.fullSolutionRequested,
       firstTryRatePercent: summary.firstTryRatePercent,
       elapsedMs: summary.elapsedMs,
       events: summary.events,
@@ -476,6 +649,8 @@ export class ContinueLineSession {
       firstTryCorrect: this.firstTryCorrect,
       totalErrors: this.totalErrors,
       revealedCount: this.revealedCount,
+      hintsUsed: this.hintsUsed,
+      fullSolutionRequested: this.fullSolutionRequested,
       firstTryRatePercent: firstTryRatePercent(
         this.firstTryCorrect,
         this.expectedUserMoves,
@@ -531,6 +706,8 @@ export class ContinueLineSession {
       firstTryCorrect: this.firstTryCorrect,
       totalErrors: this.totalErrors,
       revealedCount: this.revealedCount,
+      hintsUsed: this.hintsUsed,
+      fullSolutionRequested: this.fullSolutionRequested,
       lastOpponentSan: this.lastOpponentSan,
       expectedFullMoveNumber,
       nextUserMoveIndex,

@@ -10,10 +10,12 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useRouter, type Href } from 'expo-router';
+import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import { useColors } from '@/hooks/useColors';
 import { useAppSafeInsets } from '@/hooks/useAppSafeInsets';
 import { useTranslation } from '@/hooks/useTranslation';
+import { openingStatsStore } from '@/lib/openingStats';
+import { buildOpeningTrainingRecords, type OpeningTrainingRecordsModel } from '@/lib/records/openingTrainingRecords';
 import { confirmAction } from '@/lib/openings/confirmAction';
 import { DesignTokens } from '@/constants/designTokens';
 import { ScreenHeader } from '@/components/ScreenHeader';
@@ -66,7 +68,6 @@ function pieceLabel(id: string): string {
 export default function RecordsHubScreen() {
   const colors = useColors();
   const { t } = useTranslation();
-  const router = useRouter();
   const { top: topPad, bottom: bottomPad } = useAppSafeInsets();
 
   const [category, setCategory] = useState<RecordsCategoryId>('tactics');
@@ -166,16 +167,7 @@ export default function RecordsHubScreen() {
           colors={colors}
         />
       ) : category === 'opening-training' ? (
-        <View style={styles.panel} testID="records-opening-training-panel">
-          <Text style={[styles.catDesc, { color: colors.foreground }]}>
-            {t('records.cat.openingTrainingDesc')}
-          </Text>
-          <AppButton
-            label={t('openings.statsTitle')}
-            onPress={() => router.push('/openings/stats?from=records' as Href)}
-            testID="records-open-opening-stats"
-          />
-        </View>
+        <OpeningTrainingRecordsPanel />
       ) : (
         <Session60RecordsPanel
           label={t('records.cat.naming')}
@@ -186,6 +178,73 @@ export default function RecordsHubScreen() {
         />
       )}
     </ScrollView>
+  );
+}
+
+function OpeningTrainingRecordsPanel() {
+  const colors = useColors();
+  const { t } = useTranslation();
+  const router = useRouter();
+  const [records, setRecords] = useState<OpeningTrainingRecordsModel | null>(null);
+  const [selected, setSelected] = useState<keyof OpeningTrainingRecordsModel>('play');
+
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    void openingStatsStore.loadAll().then(({ sessions }) => {
+      if (active) setRecords(buildOpeningTrainingRecords(sessions));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []));
+
+  const modes = (['play', 'recite', 'ambiguous'] as const)
+    .filter((mode) => records && records[mode].sessionCount > 0);
+  const mode = modes.includes(selected) ? selected : modes[0];
+  const bucket = records && mode ? records[mode] : null;
+
+  return (
+    <View style={styles.panel} testID="records-opening-training-panel">
+      {records && !bucket ? <Text style={{ color: colors.mutedForeground }}>{t('records.empty')}</Text> : null}
+      {records && bucket ? (
+        <>
+          <View style={styles.selector}>
+            {modes.map((item) => (
+              <OptionChip
+                key={item}
+                label={t(records[item].labelKey)}
+                active={mode === item}
+                onPress={() => setSelected(item)}
+                testID={`records-opening-mode-${item}`}
+              />
+            ))}
+          </View>
+          <View style={[styles.openingSummary, { borderColor: colors.border }]} testID={`records-opening-${bucket.mode}`}>
+            <OpeningRecordValue label={t('records.opening.sessionCount')} value={bucket.sessionCount} />
+            {bucket.bestFirstTryRatePercent != null ? (
+              <OpeningRecordValue label={t('records.opening.bestFirstTry')} value={`${bucket.bestFirstTryRatePercent} %`} />
+            ) : null}
+            {bucket.mode !== 'ambiguous' ? (
+              <OpeningRecordValue label={t('records.opening.perfectStreak')} value={bucket.bestPerfectStreak} />
+            ) : null}
+          </View>
+        </>
+      ) : null}
+      <AppButton
+        variant="secondary"
+        label={t('openings.statsTitle')}
+        onPress={() => router.push('/openings/stats?from=records' as Href)}
+        testID="records-open-opening-stats"
+      />
+    </View>
+  );
+}
+
+function OpeningRecordValue({ label, value }: { label: string; value: string | number }) {
+  const colors = useColors();
+  return (
+    <View style={styles.openingMetric}>
+      <Text style={{ color: colors.mutedForeground, flex: 1 }}>{label}</Text>
+      <Text style={{ color: colors.foreground, fontFamily: DesignTokens.typography.weightBold, fontSize: 18 }}>{value}</Text>
+    </View>
   );
 }
 
@@ -398,6 +457,8 @@ function Session60RecordsPanel({
 }
 
 const styles = StyleSheet.create({
+  openingSummary: { borderTopWidth: 1, borderBottomWidth: 1, paddingVertical: DesignTokens.spacing.sm },
+  openingMetric: { flexDirection: 'row', alignItems: 'center', gap: DesignTokens.spacing.md, minHeight: DesignTokens.minTouchTarget },
   page: {
     flexGrow: 1,
     paddingHorizontal: DesignTokens.spacing.screenX,

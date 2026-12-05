@@ -1,3 +1,5 @@
+import { isOpeningExerciseParkedForCourse } from '../openingExerciseNav/parkedExercise.ts';
+
 /**
  * In-memory session for a single-line opening exercise.
  * Never written to the repertoire store.
@@ -22,6 +24,14 @@ export type EphemeralOpeningSession = {
   autoUnmastered?: boolean;
   /** True after this parked attempt has been written to mastery history. */
   revisionRecorded?: boolean;
+  /**
+   * When visiting the course mid-exercise, keep the same stats session id so
+   * return does not duplicate the attempt.
+   */
+  resumeAttemptId?: string;
+  /** Focus ply / node for “Voir le cours”. */
+  focusPly?: number;
+  focusNodeId?: string | null;
 };
 
 let current: EphemeralOpeningSession | null = null;
@@ -54,10 +64,32 @@ export function isOpeningExercisePath(
   return path === '/openings/play' || path === '/openings/continue';
 }
 
+function isCourseReturnPath(pathname: string | null | undefined): boolean {
+  if (!pathname) return false;
+  const [path, query = ''] = pathname.split('?');
+  const clean = path?.replace(/\/+$/, '') || '/';
+  if (clean !== '/openings/study') return false;
+  return (
+    query.includes('from=exercise') ||
+    query.includes('returnTo=play') ||
+    query.includes('returnTo=continue')
+  );
+}
+
+function isAnalyzerPath(pathname: string | null | undefined): boolean {
+  if (!pathname) return false;
+  const clean = pathname.split('?')[0]?.replace(/\/+$/, '') || '/';
+  return clean === '/parties/analyzer' || clean.startsWith('/parties/');
+}
+
 /**
  * Drop the parked line when leaving an exercise route (back, replace, hub,
  * analyser, learning, another mode, unmount). Staying on play/continue keeps it
  * so “ligne suivante” can replace the session in place.
+ *
+ * Visiting the course with `from=exercise` (or Stockfish analyzer while an
+ * attempt is parked) keeps the ephemeral session so the user can return without
+ * spawning a duplicate attempt.
  */
 export function releaseEphemeralOpeningSessionIfLeaving(
   previousPathname: string | null | undefined,
@@ -65,6 +97,10 @@ export function releaseEphemeralOpeningSessionIfLeaving(
 ): boolean {
   if (!isOpeningExercisePath(previousPathname)) return false;
   if (isOpeningExercisePath(nextPathname)) return false;
+  if (isCourseReturnPath(nextPathname)) return false;
+  if (isOpeningExerciseParkedForCourse() && isAnalyzerPath(nextPathname)) {
+    return false;
+  }
   leaveEphemeralOpeningExercise();
   return true;
 }

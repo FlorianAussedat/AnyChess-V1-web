@@ -209,13 +209,21 @@ export function mapReciteOutcome(
       return 'correct-first-try';
     case 'correct-after-error':
       return 'correct-after-error';
+    case 'correct-assisted':
+      return 'correct-assisted';
     case 'correct-after-reveal':
       return 'correct-after-reveal';
     case 'wrong-legal':
       return 'wrong-legal';
     case 'invalid-input':
       return 'invalid-input';
+    case 'hinted':
+      // Hint alone does not resolve the ply; converter skips durable event rows
+      // and relies on session.hintsUsed. Fallback mapping kept for exhaustiveness.
+      return 'technical-error';
     case 'revealed':
+      return 'revealed';
+    case 'line-revealed':
       return 'revealed';
     case 'completed':
       return 'completed';

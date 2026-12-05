@@ -4,13 +4,12 @@
  * Board reveal is display-only — never writes stats / mastery / SRS.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useColors } from '@/hooks/useColors';
 import { useTranslation } from '@/hooks/useTranslation';
 import { DesignTokens } from '@/constants/designTokens';
 import { ChessBoard } from '@/components/ChessBoard';
-import { HiddenBoardPlaceholder } from '@/components/HiddenBoardPlaceholder';
-import { BoardVisibilityToggle } from '@/components/BoardVisibilityToggle';
+import { NumberedSanRows } from '@/components/moves/NumberedSanRows';
 import { useBoardSize } from '@/hooks/useBoardSize';
 import { boardFromFen } from '@/lib/chessCulture';
 import {
@@ -19,13 +18,16 @@ import {
   type ReciteEndReviewFrame,
 } from '@/lib/continueLine/reciteEndReview';
 import type { ReciteAttemptEvent } from '@/lib/continueLine';
-import { formatElapsedMs } from '@/lib/continueLine';
 import { FeelingPicker } from '@/components/openings/FeelingKnight';
 import type { OpeningExerciseFeeling } from '@/lib/openingStats/types';
+import type { ExerciseResultCategory } from '@/lib/openingPedagogy';
+import { OpeningExerciseResult } from './OpeningExerciseResult';
+import { OpeningExerciseEndActions } from './OpeningExerciseEndActions';
 import {
-  classifyExerciseResult,
-  exerciseResultColor,
-} from '@/lib/openingPedagogy';
+  buildOpeningExerciseEndMenu,
+  type OpeningExerciseEndActionId,
+  type OpeningExerciseLaunchContext,
+} from '@/lib/openingExerciseNav';
 
 type Props = {
   repertoireName: string;
@@ -33,12 +35,15 @@ type Props = {
   trainingSide: 'white' | 'black' | undefined;
   startFen: string;
   theorySans: readonly string[];
+  recitedSans?: readonly string[];
   events: readonly ReciteAttemptEvent[];
-  expectedUserMoves: number;
-  firstTryCorrect: number;
   totalErrors: number;
-  revealedCount: number;
-  elapsedMs: number;
+  category: ExerciseResultCategory | null;
+  launchContext: OpeningExerciseLaunchContext;
+  onViewCourse?: () => void;
+  onReturnToCourse?: () => void;
+  onOtherVariant?: () => void;
+  onOtherOpenings?: () => void;
   boardRevealed: boolean;
   onRevealBoard: () => void;
   onHideBoard: () => void;
@@ -47,10 +52,8 @@ type Props = {
   /** Opens individual line progress after the current attempt is persisted. */
   onViewLineProgress?: () => void;
   onQuit: () => void;
-  sessionId?: string | null;
   feeling?: OpeningExerciseFeeling | null;
   onFeelingChange?: (feeling: OpeningExerciseFeeling) => void;
-  hintsUsed?: number;
 };
 
 export function ReciteEndPanel({
@@ -59,12 +62,15 @@ export function ReciteEndPanel({
   trainingSide,
   startFen,
   theorySans,
+  recitedSans,
   events,
-  expectedUserMoves,
-  firstTryCorrect,
   totalErrors,
-  revealedCount,
-  elapsedMs,
+  category,
+  launchContext,
+  onViewCourse,
+  onReturnToCourse,
+  onOtherVariant,
+  onOtherOpenings,
   boardRevealed,
   onRevealBoard,
   onHideBoard,
@@ -72,10 +78,8 @@ export function ReciteEndPanel({
   onNextLine,
   onViewLineProgress,
   onQuit,
-  sessionId,
   feeling = null,
   onFeelingChange,
-  hintsUsed = 0,
 }: Props) {
   const colors = useColors();
   const { t } = useTranslation();
@@ -117,105 +121,145 @@ export function ReciteEndPanel({
       ? [{ from: expectedHL.from, to: expectedHL.to, color: '#2E7D32' }]
       : [];
 
-  const firstTryRate =
-    expectedUserMoves > 0
-      ? Math.round((100 * firstTryCorrect) / expectedUserMoves)
-      : null;
-  const titleLine = (sourceLabel?.trim() || repertoireName.trim()) || t('openings.lineFinishedTitle');
+  const handlers: Partial<Record<OpeningExerciseEndActionId, () => void>> = {
+    'next-line': onNextLine,
+    'replay-line': onRestart,
+    'restart-line': onRestart,
+    'view-course': onViewCourse,
+    'return-to-course': onReturnToCourse,
+    'other-variant': onOtherVariant,
+    'other-openings': onOtherOpenings,
+    'view-line-progress': onViewLineProgress,
+    'finish-review': onQuit,
+    'reveal-board': onRevealBoard,
+    'hide-board': onHideBoard,
+    quit: onQuit,
+  };
+  const { actions } = buildOpeningExerciseEndMenu({
+    phase: 'recite-complete',
+    context: launchContext,
+    mode: 'recite-line',
+    hasCourse: !!onViewCourse,
+    hasOtherVariant: !!onOtherVariant,
+    boardRevealed,
+  });
+  const boardAction = boardRevealed ? 'hide-board' : 'reveal-board';
+  // The generic menu has no recitation-only actions.
+  if (launchContext !== 'review' && launchContext !== 'study') {
+    actions.push({
+      id: boardAction,
+      labelKey: boardRevealed
+        ? 'openings.hideBoard'
+        : 'openings.reciteRevealBoard',
+      available: true,
+      testID: 'recite-end-toggle-board',
+    });
+    if (onViewLineProgress)
+      actions.push({
+        id: 'view-line-progress',
+        labelKey: 'openings.viewLineProgress',
+        available: true,
+        testID: 'recite-view-line-progress',
+      });
+  }
 
   return (
     <View style={styles.wrap} testID="recite-end-panel">
-      <View
-        style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
-        testID="recite-bilan-inline"
-      >
-        <Text style={[styles.cardLabel, { color: colors.mutedForeground }]}>
-          {t('openings.lineFinishedTitle')}
+      <View style={styles.summary} testID="recite-bilan-inline">
+        <Text style={[styles.title, { color: colors.foreground }]}>
+          {sourceLabel?.trim() ||
+            repertoireName.trim() ||
+            t('openings.lineFinishedTitle')}
         </Text>
-        <Text style={{ color: colors.foreground, fontFamily: DesignTokens.typography.weightSemiBold }}>
-          {titleLine}
-        </Text>
-        <Text style={{ color: colors.foreground }} testID="recite-end-expected">
-          {t('openings.reciteExpectedMoves', { count: expectedUserMoves })}
-        </Text>
-        <Text style={{ color: colors.foreground }}>
-          {t('openings.reciteFirstTryCorrect', { count: firstTryCorrect })}
-        </Text>
-        <Text style={{ color: colors.foreground }} testID="recite-end-errors">
-          {t('openings.reciteTotalErrors', { count: totalErrors })}
-        </Text>
-        <Text style={{ color: colors.foreground }} testID="recite-end-revealed">
-          {t('openings.reciteRevealed', { count: revealedCount })}
-        </Text>
-        {firstTryRate != null ? (
-          <Text style={{ color: colors.foreground }}>
-            {t('openings.reciteFirstTryRate', { percent: firstTryRate })}
-          </Text>
-        ) : (
-          <Text style={{ color: colors.mutedForeground }}>{t('openings.reciteNoUserMoves')}</Text>
-        )}
-        <Text style={{ color: colors.mutedForeground }}>
-          {t('openings.reciteElapsed', { time: formatElapsedMs(elapsedMs) })}
-        </Text>
+        <OpeningExerciseResult
+          category={category}
+          testID="recite-end-result-badge"
+        />
       </View>
+      <OpeningExerciseEndActions
+        testID="recite-end-actions"
+        leading={[boardAction]}
+        actions={actions
+          .filter(({ id }) => !!handlers[id])
+          .map((action) =>
+            action.id === boardAction
+              ? {
+                  ...action,
+                  testID: boardRevealed
+                    ? 'recite-end-hide-board'
+                    : 'recite-end-reveal-board',
+                }
+              : action,
+          )}
+        onAction={(id) => handlers[id]?.()}
+      />
 
+      {recitedSans?.length ? (
+        <ScrollView
+          nestedScrollEnabled
+          style={styles.transcript}
+          testID="recite-end-transcript"
+        >
+          <NumberedSanRows sans={recitedSans} playerSide={trainingSide} />
+        </ScrollView>
+      ) : null}
 
-      {(() => {
-        const classified = classifyExerciseResult({
-          session: {
-            id: sessionId ?? 'local',
-            exerciseMode: 'recite-line',
-            trainingSide: trainingSide ?? null,
-            status: 'completed',
-            startedAtIso: new Date().toISOString(),
-            endedAtIso: new Date().toISOString(),
-            activeDurationMs: elapsedMs,
-            lineIds: ['local'],
-            fileIds: ['local'],
-            expectedUserMoves,
-            presentedUserMoves: expectedUserMoves,
-            resolvedUserMoves: expectedUserMoves,
-            firstTryCorrect,
-            autonomousCorrect: firstTryCorrect,
-            assistedCorrect: 0,
-            wrongLegal: totalErrors,
-            technicalErrors: 0,
-            hintsUsed,
-            revealedCount,
-            eventIds: [],
-          },
-          requirePlyDetail: false,
-          hasPlyEvents: true,
-        });
-        const cat = classified.category ?? 'insufficient-data';
-        const labelKey =
-          cat === 'perfect'
-            ? 'openings.exerciseResultPerfect'
-            : cat === 'corrected'
-              ? 'openings.exerciseResultCorrected'
-              : cat === 'assisted'
-                ? 'openings.exerciseResultAssisted'
-                : cat === 'revealed'
-                  ? 'openings.exerciseResultRevealed'
-                  : 'openings.exerciseResultInsufficient';
-        return (
-          <View
-            style={{
-              alignSelf: 'flex-start',
-              paddingHorizontal: 10,
-              paddingVertical: 4,
-              borderRadius: 999,
-              backgroundColor: `${exerciseResultColor(cat)}33`,
-              marginBottom: 4,
-            }}
-            testID="recite-end-result-badge"
-          >
-            <Text style={{ color: exerciseResultColor(cat), fontFamily: DesignTokens.typography.weightSemiBold }}>
-              {t(labelKey)}
-            </Text>
+      {boardRevealed ? (
+        <View style={styles.boardBlock} testID="recite-end-board-block">
+          <View testID="recite-end-board">
+            <ChessBoard
+              board={board}
+              lastMove={lastMove}
+              isFlipped={trainingSide === 'black'}
+              selectedSquare={null}
+              legalDots={[]}
+              onSquarePress={() => {}}
+              sizeMode="wide"
+              size={boardSize}
+              arrows={arrows}
+            />
           </View>
-        );
-      })()}
+          {frame.isErrorPly ? (
+            <Text
+              style={{ color: colors.destructive, fontSize: 12 }}
+              testID="recite-end-error-hint"
+            >
+              {frame.incorrectSan
+                ? t('openings.reciteErrorAtPly', {
+                    played: frame.incorrectSan,
+                    expected: frame.expectedSan ?? '—',
+                  })
+                : t('openings.reciteExpectedAtPly', {
+                    expected: frame.expectedSan ?? '—',
+                  })}
+            </Text>
+          ) : null}
+          <View style={styles.navRow} testID="recite-end-ply-nav">
+            <ActionBtn
+              label={t('openings.recitePrevPly')}
+              onPress={() => setCursor((c) => Math.max(0, c - 1))}
+              testID="recite-end-prev"
+              primary={false}
+              disabled={cursor <= 0}
+            />
+            <Text
+              style={{ color: colors.mutedForeground, fontSize: 12 }}
+              testID="recite-end-ply-label"
+            >
+              {cursor}/{Math.max(0, review.frames.length - 1)}
+            </Text>
+            <ActionBtn
+              label={t('openings.reciteNextPly')}
+              onPress={() =>
+                setCursor((c) => Math.min(review.frames.length - 1, c + 1))
+              }
+              testID="recite-end-next"
+              primary={false}
+              disabled={cursor >= review.frames.length - 1}
+            />
+          </View>
+        </View>
+      ) : null}
 
       {onFeelingChange ? (
         <FeelingPicker
@@ -230,120 +274,6 @@ export function ReciteEndPanel({
           }}
         />
       ) : null}
-
-      <View style={styles.boardBlock} testID="recite-end-board-block">
-        <View style={styles.boardHeader}>
-          <Text style={{ color: colors.mutedForeground, fontSize: 12, flex: 1 }}>
-            {boardRevealed
-              ? t('openings.reciteBoardReviewHint')
-              : t('openings.reciteBoardHiddenHint')}
-          </Text>
-          {boardRevealed ? (
-            <BoardVisibilityToggle visible onToggle={onHideBoard} />
-          ) : null}
-        </View>
-
-        {boardRevealed ? (
-          <>
-            <View testID="recite-end-board">
-              <ChessBoard
-                board={board}
-                lastMove={lastMove}
-                isFlipped={trainingSide === 'black'}
-                selectedSquare={null}
-                legalDots={[]}
-                onSquarePress={() => {}}
-                sizeMode="wide"
-                size={boardSize}
-                arrows={arrows}
-              />
-            </View>
-            {frame.isErrorPly ? (
-              <Text style={{ color: colors.destructive, fontSize: 12 }} testID="recite-end-error-hint">
-                {frame.incorrectSan
-                  ? t('openings.reciteErrorAtPly', {
-                      played: frame.incorrectSan,
-                      expected: frame.expectedSan ?? '—',
-                    })
-                  : t('openings.reciteExpectedAtPly', {
-                      expected: frame.expectedSan ?? '—',
-                    })}
-              </Text>
-            ) : null}
-            <View style={styles.navRow} testID="recite-end-ply-nav">
-              <ActionBtn
-                label={t('openings.recitePrevPly')}
-                onPress={() => setCursor((c) => Math.max(0, c - 1))}
-                testID="recite-end-prev"
-                primary={false}
-                disabled={cursor <= 0}
-              />
-              <Text style={{ color: colors.mutedForeground, fontSize: 12 }} testID="recite-end-ply-label">
-                {cursor}/{Math.max(0, review.frames.length - 1)}
-              </Text>
-              <ActionBtn
-                label={t('openings.reciteNextPly')}
-                onPress={() =>
-                  setCursor((c) => Math.min(review.frames.length - 1, c + 1))
-                }
-                testID="recite-end-next"
-                primary={false}
-                disabled={cursor >= review.frames.length - 1}
-              />
-            </View>
-            <ActionBtn
-              label={t('openings.reciteHideBoard')}
-              onPress={onHideBoard}
-              testID="recite-end-hide-board"
-              primary={false}
-            />
-          </>
-        ) : (
-          <HiddenBoardPlaceholder
-            onReveal={onRevealBoard}
-            sizeMode="wide"
-            size={boardSize}
-          />
-        )}
-
-        {!boardRevealed ? (
-          <ActionBtn
-            label={t('openings.reciteRevealBoard')}
-            onPress={onRevealBoard}
-            testID="recite-end-reveal-board"
-            primary
-          />
-        ) : null}
-      </View>
-
-      <View style={styles.actions} testID="recite-end-actions">
-        <ActionBtn
-          label={t('openings.replaySameLine')}
-          onPress={onRestart}
-          testID="recite-end-restart"
-          primary={false}
-        />
-        <ActionBtn
-          label={t('openings.newLine')}
-          onPress={onNextLine}
-          testID="recite-new-line"
-          primary
-        />
-        {onViewLineProgress ? (
-          <ActionBtn
-            label={t('openings.viewLineProgress')}
-            onPress={onViewLineProgress}
-            testID="recite-view-line-progress"
-            primary={false}
-          />
-        ) : null}
-        <ActionBtn
-          label={t('openings.returnToRepertoire')}
-          onPress={onQuit}
-          testID="recite-quit"
-          primary={false}
-        />
-      </View>
     </View>
   );
 }
@@ -365,6 +295,7 @@ function ActionBtn({
   return (
     <Pressable
       testID={testID}
+      accessibilityRole="button"
       onPress={onPress}
       disabled={disabled}
       style={({ pressed }) => [
@@ -392,25 +323,16 @@ function ActionBtn({
 
 const styles = StyleSheet.create({
   wrap: { gap: 10 },
-  card: { borderWidth: 1, borderRadius: 14, padding: 14, gap: 4 },
-  cardLabel: {
-    fontSize: 11,
-    fontFamily: DesignTokens.typography.weightSemiBold,
-    textTransform: 'uppercase',
-  },
-  boardBlock: { gap: 8, alignItems: 'stretch' },
-  boardHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
+  transcript: { maxHeight: 110, paddingHorizontal: DesignTokens.spacing.sm },
+  summary: { gap: DesignTokens.spacing.sm },
+  title: { fontSize: 17, fontFamily: DesignTokens.typography.weightSemiBold },
+  boardBlock: { gap: DesignTokens.spacing.sm },
   navRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
   },
-  actions: { gap: 8 },
   btn: {
     borderWidth: 1,
     borderRadius: DesignTokens.radius.md,

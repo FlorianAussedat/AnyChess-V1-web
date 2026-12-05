@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { Chess } from 'chess.js';
+import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useColors } from '@/hooks/useColors';
 import { useAppSafeInsets } from '@/hooks/useAppSafeInsets';
@@ -42,6 +43,7 @@ import {
   shouldShowOpeningBoardAnnotations,
   shouldShowOpeningComments,
   stripBoardAnnotationDirectives,
+  trainingPathsForPgn,
 } from '@/lib/repertoire';
 import { CreateVariantAction } from '@/components/openings/CreateVariantAction';
 import { parseReaderPgn } from '@/lib/gameReader';
@@ -68,8 +70,10 @@ import {
   studyGoPrev,
   studyGoStart,
   tryPlaySanSequence,
+  seekOpeningStudyState,
   type OpeningStudyState,
 } from '@/lib/openingStudy';
+import { peekParkedOpeningExerciseAttempt } from '@/lib/openingExerciseNav';
 import { formatSanForDisplay } from '@/lib/chess/notation';
 import {
   computeBoardSize,
@@ -108,7 +112,33 @@ export default function OpeningStudyScreen() {
   const router = useRouter();
   const { showCoordinates } = useBoardCoordinates();
   const { chessNotation } = usePreferences();
-  const { fileId } = useLocalSearchParams<{ fileId: string }>();
+  const {
+    fileId,
+    pathId: pathIdParam,
+    nodeId: nodeIdParam,
+    ply: plyParam,
+    returnTo: returnToParam,
+    from: fromParam,
+  } = useLocalSearchParams<{
+    fileId: string;
+    pathId?: string;
+    nodeId?: string;
+    ply?: string;
+    returnTo?: string;
+    from?: string;
+  }>();
+  const pathId = Array.isArray(pathIdParam) ? pathIdParam[0] : pathIdParam;
+  const nodeId = Array.isArray(nodeIdParam) ? nodeIdParam[0] : nodeIdParam;
+  const plyRaw = Array.isArray(plyParam) ? plyParam[0] : plyParam;
+  const focusPly =
+    plyRaw != null && plyRaw !== '' && Number.isFinite(Number(plyRaw))
+      ? Math.max(0, Math.floor(Number(plyRaw)))
+      : null;
+  const returnTo = Array.isArray(returnToParam) ? returnToParam[0] : returnToParam;
+  const fromExercise =
+    (Array.isArray(fromParam) ? fromParam[0] : fromParam) === 'exercise' ||
+    returnTo === 'play' ||
+    returnTo === 'continue';
   usePgnCommentTranslations();
 
   const [loading, setLoading] = useState(true);
@@ -163,7 +193,38 @@ export default function OpeningStudyScreen() {
         setFolderId(file.folderId);
         setSide(folder?.side === 'black' ? 'black' : 'white');
         setSourcePgn(file.pgnText);
-        setState(createOpeningStudyState(parsed.game));
+
+        const parked = peekParkedOpeningExerciseAttempt();
+        const paths = trainingPathsForPgn(file.pgnText);
+        const pathFromId = pathId
+          ? paths.find((p) => p.id === pathId) ?? null
+          : null;
+        const parkedMatch = parked?.fileId === fileId ? parked : null;
+        const seekPathSans =
+          (parkedMatch && parkedMatch.pathSans.length > 0
+            ? parkedMatch.pathSans
+            : null) ??
+          pathFromId?.sans ??
+          null;
+        const seekNodeId =
+          (nodeId && parsed.game.nodesById[nodeId] ? nodeId : null) ??
+          parkedMatch?.nodeId ??
+          null;
+        const seekPly =
+          focusPly ?? parkedMatch?.focusPly ?? null;
+
+        let nextState = createOpeningStudyState(parsed.game);
+        if (seekNodeId || seekPathSans || seekPly != null) {
+          nextState = seekOpeningStudyState({
+            game: parsed.game,
+            nodeId: seekNodeId,
+            pathSans: seekPathSans,
+            ply: seekPly,
+          });
+        }
+        setState(nextState);
+        if (pathId) setSelectedPathId(pathId);
+        else if (parkedMatch?.pathId) setSelectedPathId(parkedMatch.pathId);
         setError(null);
         setLoading(false);
       } catch (err) {
@@ -177,7 +238,7 @@ export default function OpeningStudyScreen() {
     return () => {
       cancelled = true;
     };
-  }, [fileId, t]);
+  }, [fileId, focusPly, nodeId, pathId, t]);
 
   useEffect(() => {
     lastAutoTabNodeId.current = null;
@@ -402,28 +463,26 @@ export default function OpeningStudyScreen() {
         },
       ]}
     >
-      <ScreenHeader
-        title={title}
-        trailing={
-          <Pressable
-            onPress={() => {
-              if (!fileId) return;
-              const nodeId = state.currentNodeId
-                ? `&nodeId=${encodeURIComponent(state.currentNodeId)}`
-                : '';
-              router.push(
-                `/openings/annotate?fileId=${encodeURIComponent(fileId)}${nodeId}` as Href,
-              );
-            }}
-            style={[styles.annotateBtn, { borderColor: colors.border, backgroundColor: colors.card }]}
-            testID="opening-study-annotate"
-          >
-            <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold', fontSize: 12 }}>
-              {t('openings.annotateThisPgn')}
-            </Text>
-          </Pressable>
-        }
-      />
+      <ScreenHeader title={title} />
+
+      {fromExercise ? (
+        <Pressable
+          onPress={() => {
+            if (returnTo === 'play' || returnTo === 'continue') {
+              router.back();
+              return;
+            }
+            router.back();
+          }}
+          style={[styles.returnExerciseBtn, { backgroundColor: colors.primary }]}
+          accessibilityRole="button"
+          testID="opening-study-return-exercise"
+        >
+          <Text style={[styles.returnLabel, { color: colors.primaryForeground }]}>
+            {t('openings.returnToExercise')}
+          </Text>
+        </Pressable>
+      ) : null}
 
       <ScrollView
         style={styles.scroll}
@@ -463,6 +522,76 @@ export default function OpeningStudyScreen() {
         }}
         testID="opening-study-nav"
       />
+
+      <View style={styles.actions}>
+        <Pressable
+          onPress={() => launchLine('play')}
+          style={styles.actionBtn}
+          accessibilityRole="button"
+          testID="opening-study-play-line"
+        >
+          <Ionicons name="play-outline" size={16} color={colors.primary} />
+          <Text style={[styles.actionLabel, { color: colors.primary }]}>
+            {t('openings.playThisLine')}
+          </Text>
+        </Pressable>
+        <Pressable
+          onPress={() => launchLine('continue')}
+          style={styles.actionBtn}
+          accessibilityRole="button"
+          testID="opening-study-continue-line"
+        >
+          <Ionicons name="mic-outline" size={16} color={colors.foreground} />
+          <Text style={[styles.actionLabel, { color: colors.foreground }]}>
+            {t('openings.continueThisLine')}
+          </Text>
+        </Pressable>
+        <Pressable
+          onPress={async () => {
+            if (!sourcePgn.trim()) return;
+            const { openCourseLineInAnalyzer } = await import(
+              '@/lib/openingExerciseNav'
+            );
+            const opened = await openCourseLineInAnalyzer({
+              pgnText: sourcePgn,
+              fileName: `${title || 'opening'}.pgn`,
+              displayName: title,
+              nodeId: state.currentNodeId,
+              flipped: side === 'black',
+            });
+            if (!opened) return;
+            router.push(opened.href);
+          }}
+          style={styles.actionBtn}
+          accessibilityRole="button"
+          testID="opening-study-analyze"
+        >
+          <Ionicons name="analytics-outline" size={16} color={colors.foreground} />
+          <Text style={[styles.actionLabel, { color: colors.foreground }]}>
+            {t('openings.analyzeCourse')}
+          </Text>
+        </Pressable>
+        {fileId ? (
+          <Pressable
+            onPress={() => {
+              const nodeId = state.currentNodeId
+                ? `&nodeId=${encodeURIComponent(state.currentNodeId)}`
+                : '';
+              router.push(
+                `/openings/annotate?fileId=${encodeURIComponent(fileId)}${nodeId}` as Href,
+              );
+            }}
+            style={styles.actionBtn}
+            accessibilityRole="button"
+            testID="opening-study-annotate"
+          >
+            <Ionicons name="create-outline" size={16} color={colors.foreground} />
+            <Text style={[styles.actionLabel, { color: colors.foreground }]}>
+              {t('openings.annotateThisPgn')}
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
 
       {fileId ? (
         <View style={styles.variantRow}>
@@ -592,26 +721,6 @@ export default function OpeningStudyScreen() {
         </View>
       ) : null}
 
-      <View style={styles.actions}>
-        <Pressable
-          onPress={() => launchLine('play')}
-          style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
-          testID="opening-study-play-line"
-        >
-          <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold', fontSize: 13 }}>
-            {t('openings.playThisLine')}
-          </Text>
-        </Pressable>
-        <Pressable
-          onPress={() => launchLine('continue')}
-          style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
-          testID="opening-study-continue-line"
-        >
-          <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold', fontSize: 13 }}>
-            {t('openings.continueThisLine')}
-          </Text>
-        </Pressable>
-      </View>
       </ScrollView>
 
       <OpeningStudyBranchPicker
@@ -639,6 +748,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
   },
+  returnExerciseBtn: {
+    marginHorizontal: 4,
+    marginBottom: 4,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
   returnLabel: { fontSize: 13, fontFamily: 'Inter_600SemiBold' },
   tabs: { flexDirection: 'row', gap: 8 },
   tab: {
@@ -648,7 +765,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     paddingVertical: 8,
   },
-  actions: { flexDirection: 'row', gap: 8 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' },
   lineList: { gap: 8, marginTop: 4 },
   trainBtn: {
     alignItems: 'center',
@@ -658,18 +775,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   actionBtn: {
-    flex: 1,
+    minHeight: DesignTokens.minTouchTarget,
+    flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingVertical: 10,
+    gap: DesignTokens.spacing.xs,
+    paddingHorizontal: DesignTokens.spacing.sm,
   },
+  actionLabel: { fontSize: 13, flexShrink: 1, fontFamily: DesignTokens.typography.weightSemiBold },
   variantRow: { flexDirection: 'row', justifyContent: 'center' },
-  annotateBtn: {
-    alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-  },
+
 });

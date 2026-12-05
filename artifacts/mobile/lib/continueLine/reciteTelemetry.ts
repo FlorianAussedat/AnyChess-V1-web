@@ -19,9 +19,12 @@ export type ReciteAttemptOutcome =
   | 'correct-first-try'
   | 'correct-after-error'
   | 'correct-after-reveal'
+  | 'correct-assisted'
   | 'wrong-legal'
   | 'invalid-input'
+  | 'hinted'
   | 'revealed'
+  | 'line-revealed'
   | 'completed'
   | 'abandoned';
 
@@ -43,7 +46,15 @@ export type ReciteAttemptEvent = {
   attemptsOnPly: number;
   hadErrorOnPly: boolean;
   revealedOnPly: boolean;
+  /** Partial hint used on this ply (does not advance). */
+  hintedOnPly?: boolean;
+  /** Assisted (hint) success when the ply is later solved. */
+  assisted?: boolean;
+  /** Reveal flag mirrored for stats converters. */
+  revealed?: boolean;
   firstTrySuccess: boolean;
+  /** Autonomous success (no hint/reveal on the ply). */
+  autonomousSuccess?: boolean;
   responseTimeMs: number | null;
   outcome: ReciteAttemptOutcome;
   atMs: number;
@@ -59,6 +70,8 @@ export type ReciteSessionSummary = {
   firstTryCorrect: number;
   totalErrors: number;
   revealedCount: number;
+  hintsUsed: number;
+  fullSolutionRequested: boolean;
   /** 0–100, or null when there were no user moves to find. */
   firstTryRatePercent: number | null;
   elapsedMs: number;

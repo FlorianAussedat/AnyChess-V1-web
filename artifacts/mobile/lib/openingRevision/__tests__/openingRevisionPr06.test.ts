@@ -648,12 +648,12 @@ describe('UI wiring / regressions', () => {
     __resetOpeningSessionQueueForTests();
   });
 
-  it('review screen exposes four strategies and session length', () => {
+  it('review screen exposes four strategies with the free session length', () => {
     const src = read('app/openings/review.tsx');
     assert.match(src, /strategyIntelligent/);
     assert.match(src, /frequent-errors/);
     assert.match(src, /planOpeningRevisionSession/);
-    assert.match(src, /sessionLength/);
+    assert.match(src, /OPENING_SESSION_LENGTH_FREE/);
     assert.match(src, /adaptiveMasteryMeta|masteryUnevaluated/);
   });
 

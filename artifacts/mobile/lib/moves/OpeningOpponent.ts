@@ -11,6 +11,7 @@ import {
   analyzeDeviation,
   type DeviationAnalysis,
 } from '@/lib/repertoire/RepertoireDeviationAnalyzer';
+import { movesForPosition } from '@/lib/repertoire/repertoireTree';
 import { tMsg } from '@/lib/i18n';
 import { formatNumberedSan } from './formatNumberedSan';
 import { OpeningMoveProvider, StockfishMoveProvider } from './MoveProviders';
@@ -136,6 +137,15 @@ export class OpeningOpponent {
 
   getRepertoire(): ParsedRepertoire {
     return this.repertoire;
+  }
+
+  /**
+   * Book moves available at `fen` while still in theory (or after a deviation
+   * that left the board on the pre-move position). Read-only — never reveals
+   * automatically after an error.
+   */
+  peekBookMoves(fen: string): ReturnType<typeof movesForPosition> {
+    return movesForPosition(this.repertoire, fen);
   }
 
   /**

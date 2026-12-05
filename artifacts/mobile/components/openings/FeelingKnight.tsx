@@ -6,6 +6,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Ellipse, Path } from 'react-native-svg';
 import type { OpeningExerciseFeeling } from '@/lib/openingStats/types';
+import { useColors } from '@/hooks/useColors';
 import { DesignTokens } from '@/constants/designTokens';
 
 const COLORS: Record<OpeningExerciseFeeling, string> = {
@@ -48,6 +49,7 @@ function KnightFace({ feeling }: { feeling: OpeningExerciseFeeling }) {
 }
 
 export function FeelingKnight({ feeling, label, selected, onPress, testID }: Props) {
+  const colors = useColors();
   return (
     <Pressable
       onPress={onPress}
@@ -57,7 +59,7 @@ export function FeelingKnight({ feeling, label, selected, onPress, testID }: Pro
       style={({ pressed }) => [
         styles.wrap,
         {
-          borderColor: selected ? COLORS[feeling] : '#2A3F5F',
+          borderColor: selected ? COLORS[feeling] : colors.border,
           opacity: pressed ? 0.85 : 1,
           backgroundColor: selected ? `${COLORS[feeling]}22` : 'transparent',
         },
@@ -65,7 +67,7 @@ export function FeelingKnight({ feeling, label, selected, onPress, testID }: Pro
       testID={testID}
     >
       <KnightFace feeling={feeling} />
-      <Text style={[styles.label, { color: selected ? COLORS[feeling] : '#A8B4C8' }]}>
+      <Text style={[styles.label, { color: selected ? colors.foreground : colors.mutedForeground }]}>
         {label}
       </Text>
     </Pressable>
@@ -79,9 +81,10 @@ export function FeelingPicker(props: {
   hint: string;
   prompt: string;
 }) {
+  const colors = useColors();
   return (
     <View style={styles.picker} testID="feeling-picker">
-      <Text style={styles.prompt}>{props.prompt}</Text>
+      <Text style={[styles.prompt, { color: colors.foreground }]}>{props.prompt}</Text>
       <View style={styles.row}>
         <FeelingKnight
           feeling="hard"
@@ -105,7 +108,7 @@ export function FeelingPicker(props: {
           testID="feeling-comfortable"
         />
       </View>
-      <Text style={styles.hint}>{props.hint}</Text>
+      <Text style={[styles.hint, { color: colors.mutedForeground }]}>{props.hint}</Text>
     </View>
   );
 }
@@ -119,7 +122,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1.5,
     flex: 1,
-    minWidth: 96,
+    minWidth: 0,
     minHeight: Math.max(DesignTokens.minTouchTarget, 96),
   },
   label: {
@@ -129,14 +132,12 @@ const styles = StyleSheet.create({
   },
   picker: { gap: 10, marginTop: 8 },
   prompt: {
-    color: '#F5F7FA',
     fontSize: 15,
     fontFamily: DesignTokens.typography.weightSemiBold,
     textAlign: 'center',
   },
   row: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
   hint: {
-    color: '#8A97AB',
     fontSize: 12,
     textAlign: 'center',
   },

@@ -8,7 +8,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useColors } from '@/hooks/useColors';
 import { useAppSafeInsets } from '@/hooks/useAppSafeInsets';
 import { useBoardCoordinates } from '@/hooks/useBoardCoordinates';
@@ -30,9 +30,20 @@ import { ScreenHeader } from '@/components/ScreenHeader';
 import { BackButton } from '@/components/BackButton';
 import { BoardCoordinatesToggle } from '@/components/BoardCoordinatesToggle';
 import { BoardVisibilityToggle } from '@/components/BoardVisibilityToggle';
-import { TheoryContinuationViewer } from '@/components/TheoryContinuationViewer';
+import { OpeningExerciseResult } from '@/components/openings/OpeningExerciseResult';
+import { classifyExerciseResult } from '@/lib/openingPedagogy';
+import { playAttemptToStatsRecords } from '@/lib/openingStats/fromPlay';
 import { StrengthBandSlider } from '@/components/ui/StrengthBandSlider';
 import { TheoryDecisionPanel } from '@/components/openings/TheoryDecisionPanel';
+import { ExpectedMoveAssistBlock } from '@/components/openings/ExpectedMoveAssistBlock';
+import { OpeningExerciseEndActions } from '@/components/openings/OpeningExerciseEndActions';
+import { buildAssistanceActions } from '@/lib/openingExerciseNav';
+import {
+  buildViewCourseHref,
+  parkOpeningExerciseAttempt,
+  takeParkedOpeningExerciseAttempt,
+  peekParkedOpeningExerciseAttempt,
+} from '@/lib/openingExerciseNav';
 import { GameActionRow } from '@/components/game/GameActionRow';
 import { GameStatusCard } from '@/components/game/GameStatusCard';
 import { GameMicButton } from '@/components/game/GameMicButton';
@@ -49,7 +60,11 @@ import {
   fitBoardSizeToViewport,
 } from '@/lib/game/boardSize';
 import { openPgnInAnalyzer } from '@/lib/gameLibrary';
-import { leaveEphemeralOpeningExercise, getEphemeralOpeningSession } from '@/lib/repertoire';
+import {
+  leaveEphemeralOpeningExercise,
+  getEphemeralOpeningSession,
+  setEphemeralOpeningSession,
+} from '@/lib/repertoire';
 import { formatSanForDisplay } from '@/lib/chess/notation';
 import { useSpeechInput } from '@/services/SpeechRecognitionService';
 import { useOpeningIdentity } from '@/hooks/useOpeningIdentity';
@@ -61,7 +76,10 @@ import { DesignTokens } from '@/constants/designTokens';
 /** Same reserved chrome budget as Classic so board width/margins match. */
 const OPENING_BOARD_RESERVED_CHROME = 340;
 
-export function OpeningGameScreen() {
+export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
+  pathSans?: readonly string[] | null;
+  hasOtherVariant?: boolean;
+}) {
   const colors = useColors();
   const { contentTop, contentBottom } = useAppSafeInsets();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
@@ -111,14 +129,18 @@ export function OpeningGameScreen() {
     retryOpponentMove,
     continueVsEngine,
     undoAndThinkAgain,
+    hintExpectedMove,
     showExpectedMove,
-    markContinuationRevealed,
-    getFinalLineComment,
-    restartLine,
-    nextLine,
-    exportPgn,
-    downloadPgn,
-  } = useOpeningGame();
+  markContinuationRevealed,
+  assistArrow,
+  reviewStats,
+  restoreReviewAttempt,
+  getFinalLineComment,
+  restartLine,
+  nextLine,
+  exportPgn,
+  downloadPgn,
+} = useOpeningGame();
 
   const playParams = useLocalSearchParams();
   const resumeSessionId =
@@ -156,7 +178,6 @@ export function OpeningGameScreen() {
   const { inputMode, setChessInputMode, keypadActive } = useChessInputMode();
   const [boardVisible, setBoardVisible] = useState(true);
   const [exportOpen, setExportOpen] = useState(false);
-  const [theoryOpen, setTheoryOpen] = useState(false);
   const [exportedText, setExportedText] = useState('');
   const [draftMove, setDraftMove] = useState('');
   const prevGameOver = useRef(false);
@@ -210,8 +231,11 @@ export function OpeningGameScreen() {
   }`;
 
   const [expectedHint, setExpectedHint] = useState<{
+    level: 'hint' | 'reveal-move' | 'reveal-line';
     label: string;
+    cue?: string | null;
     comment: string | null;
+    remainingSans?: string[] | null;
   } | null>(null);
   useEffect(() => { setExpectedHint(null); }, [history.length, trainingState]);
   const finalLineComment = trainingState === 'lineComplete' ? getFinalLineComment() : null;
@@ -220,10 +244,148 @@ export function OpeningGameScreen() {
     trainingState === 'lineComplete'
       ? t('openings.endOfTheoreticalLine')
       : trainingState === 'outOfTheory'
-        ? t('openings.leftTheory')
+        ? theoryExit?.san
+          ? t('openings.wrongMoveShort', { move: formatSanForDisplay(theoryExit.san, chessNotation) })
+          : t('openings.leftTheory')
         : trainingState === 'engineContinuation'
           ? status || t('openings.theoryCompleteContinuing')
           : status;
+
+  const currentSession = getEphemeralOpeningSession();
+  const canRevealLine = !!(pathSans?.length || theoryExit?.analysis?.continuation.length);
+  const result = useMemo(() => {
+    if (trainingState !== 'lineComplete') return null;
+    const records = playAttemptToStatsRecords({
+      snapshot: reviewStats,
+      fileId: currentSession?.fileId ?? 'local',
+      pathId: currentSession?.pathId ?? 'local',
+      pathSans,
+      trainingSide: playerColor === 'b' ? 'black' : 'white',
+      sessionId: 'display',
+    });
+    return records ? classifyExerciseResult({
+      session: records.session, requirePlyDetail: true, hasPlyEvents: records.events.length > 0,
+    }) : null;
+  }, [currentSession?.fileId, currentSession?.pathId, pathSans, playerColor, reviewStats, trainingState]);
+
+  const showFullLine = () => {
+    markContinuationRevealed();
+    const ply = theoryExit?.kind === 'player-deviation' ? theoryExit.ply : history.length;
+    const remaining = (pathSans?.length ? pathSans.slice(ply) : null) ??
+      theoryExit?.analysis?.continuation.map((move) => move.san) ?? [];
+    setExpectedHint({
+      level: 'reveal-line',
+      label: '',
+      comment: null,
+      remainingSans: remaining.map((san) => formatSanForDisplay(san, chessNotation)),
+    });
+  };
+
+  const viewCourse = () => {
+    const session = getEphemeralOpeningSession();
+    if (!session) return;
+    const focusPly =
+      theoryExit?.kind === 'player-deviation' ? theoryExit.ply : history.length;
+    // Course shows the full annotated line → count as continuation reveal.
+    markContinuationRevealed();
+    const attemptId =
+      session.resumeAttemptId ??
+      peekParkedOpeningExerciseAttempt()?.attemptId ??
+      `play-${session.pathId}-${Date.now()}`;
+    setEphemeralOpeningSession({
+      ...session,
+      resumeAttemptId: attemptId,
+      focusPly,
+      focusNodeId: session.focusNodeId ?? null,
+    });
+    parkOpeningExerciseAttempt({
+      attemptId,
+      mode: 'play',
+      origin: session.origin,
+      fileId: session.fileId,
+      folderId: session.folderId,
+      pathId: session.pathId,
+      pathSans: session.pathSans.slice(),
+      playedSans: history.slice(),
+      focusPly,
+      nodeId: session.focusNodeId ?? null,
+      side: session.side,
+      attemptPersisted: false,
+      hintsUsed: reviewStats.hintsUsed,
+      revealedMoveCount: Math.max(
+        reviewStats.revealedMoveCount,
+        reviewStats.revealedContinuation ? 1 : 0,
+      ),
+      fullSolutionRequested: true,
+      errorPlies: reviewStats.errorPlies.slice(),
+      errorProposedSans: { ...reviewStats.errorProposedSans },
+      boardHidden: !boardVisible,
+      courseConsulted: true,
+      parkedAtMs: Date.now(),
+    });
+    router.push(
+      buildViewCourseHref({
+        fileId: session.fileId,
+        folderId: session.folderId,
+        pathId: session.pathId,
+        nodeId: session.focusNodeId,
+        ply: focusPly,
+        returnTo: 'play',
+      }) as Href,
+    );
+  };
+
+  // After course visit: clear park on focus. Remount restores counters.
+  useFocusEffect(
+    useCallback(() => {
+      const parked = peekParkedOpeningExerciseAttempt();
+      if (!parked || parked.mode !== 'play') return;
+      const session = getEphemeralOpeningSession();
+      if (!session || session.pathId !== parked.pathId) return;
+      const needsRestore =
+        reviewStats.hintsUsed === 0 &&
+        reviewStats.revealedMoveCount === 0 &&
+        !reviewStats.revealedContinuation &&
+        (parked.courseConsulted ||
+          parked.hintsUsed > 0 ||
+          parked.revealedMoveCount > 0 ||
+          (parked.errorPlies?.length ?? 0) > 0);
+      const taken = takeParkedOpeningExerciseAttempt(parked.pathId);
+      if (!taken) return;
+      if (needsRestore) {
+        restoreReviewAttempt({
+          revealedContinuation:
+            taken.fullSolutionRequested || taken.courseConsulted,
+          hintPlies:
+            taken.hintsUsed > 0
+              ? Array.from({ length: taken.hintsUsed }, () => taken.focusPly)
+              : [],
+          revealedPlies:
+            taken.revealedMoveCount > 0
+              ? Array.from({ length: taken.revealedMoveCount }, () => taken.focusPly)
+              : [],
+          errorPlies: taken.errorPlies ?? [],
+          errorProposedSans: taken.errorProposedSans ?? {},
+          wrongAttemptsByPly: Object.fromEntries(
+            (taken.errorPlies ?? []).map((ply) => [ply, 1]),
+          ),
+        });
+      } else if (taken.courseConsulted || taken.fullSolutionRequested) {
+        markContinuationRevealed();
+      }
+      setEphemeralOpeningSession({
+        ...session,
+        resumeAttemptId: taken.attemptId,
+        focusPly: taken.focusPly,
+      });
+    }, [
+      markContinuationRevealed,
+      restoreReviewAttempt,
+      reviewStats.hintsUsed,
+      reviewStats.revealedContinuation,
+      reviewStats.revealedMoveCount,
+    ]),
+  );
 
   const commitTypedMove = useCallback(
     (raw: string, source: 'text' | 'voice' = 'text'): boolean => {
@@ -403,6 +565,18 @@ export function OpeningGameScreen() {
               showCoordinates={showCoordinates}
               sizeMode="wide"
               size={boardSize}
+              squareColors={assistArrow?.kind === 'hint' ? { [assistArrow.from]: colors.primary } : undefined}
+              arrows={
+                assistArrow?.kind === 'reveal-move'
+                  ? [
+                      {
+                        from: assistArrow.from,
+                        to: assistArrow.to,
+                        color: colors.primary,
+                      },
+                    ]
+                  : []
+              }
             />
           ) : (
             <HiddenBoardPlaceholder
@@ -413,16 +587,84 @@ export function OpeningGameScreen() {
           )}
         </ChessBoardSection>
 
-        {trainingState === 'lineComplete' || trainingState === 'outOfTheory' ? (
-          <StrengthBandSlider
-            bandId={strengthBandId}
-            onBandIdChange={setStrengthBandId}
-            testID="opening-session-strength"
+        {expectedHint ? (
+          <View testID="opening-expected-hint">
+            <ExpectedMoveAssistBlock
+              level={expectedHint.level}
+              moveLabel={expectedHint.label || null}
+              hintCue={expectedHint.cue}
+              comment={expectedHint.comment}
+              remainingSans={expectedHint.remainingSans}
+              highlightIndex={0}
+            />
+          </View>
+        ) : null}
+        {result ? <OpeningExerciseResult category={result.category} testID="play-end-result" /> : null}
+        {trainingState === 'playingTheory' ? (
+          <OpeningExerciseEndActions
+            testID="theory-mid-assist-actions"
+            primaryId={null}
+            leading={['hint', 'reveal-move', ...(expectedHint?.level === 'reveal-line' ? ['view-course' as const] : [])]}
+            actions={buildAssistanceActions({ boardVisible, canRevealLine }).filter(({ id }) =>
+              id !== 'undo-think-again' && (id !== 'view-course' || !!currentSession))}
+            onAction={(id) => {
+              if (id === 'hint') {
+                const hint = hintExpectedMove();
+                if (hint) {
+                  setExpectedHint({
+                    level: 'hint',
+                    label: hint.label,
+                    cue: hint.cue,
+                    comment: hint.comment,
+                  });
+                }
+                return;
+              }
+              if (id === 'reveal-move') {
+                const revealed = showExpectedMove();
+                if (revealed) {
+                  setExpectedHint({
+                    level: 'reveal-move',
+                    label: revealed.label,
+                    comment: revealed.comment,
+                  });
+                }
+                return;
+              }
+              if (id === 'reveal-line') showFullLine();
+              if (id === 'view-course') viewCourse();
+            }}
           />
         ) : null}
+
         <TheoryDecisionPanel
           trainingState={trainingState}
-          strengthBandLabel={strengthBandLabel}
+          canRevealLine={canRevealLine}
+          onAnnotate={currentSession?.fileId && trainingState === 'outOfTheory' ? () => {
+            router.push(`/openings/annotate?fileId=${encodeURIComponent(currentSession.fileId)}` as Href);
+          } : undefined}
+          courseProminent={expectedHint?.level === 'reveal-line'}
+          hasCourse={!!currentSession}
+          hasOtherVariant={hasOtherVariant}
+          onOtherVariant={hasOtherVariant ? nextLine : undefined}
+          onOtherOpenings={() => {
+            leaveEphemeralOpeningExercise();
+            router.navigate('/openings/review' as Href);
+          }}
+          engineSettings={
+            <StrengthBandSlider
+              bandId={strengthBandId}
+              onBandIdChange={setStrengthBandId}
+              testID="opening-session-strength"
+            />
+          }
+          launchContext={
+            getEphemeralOpeningSession()?.origin === 'study'
+              ? 'study'
+              : getEphemeralOpeningSession()?.origin === 'review'
+                ? 'review'
+                : 'unknown'
+          }
           onRestartLine={() => {
             if (history.length > 0) {
               confirmDiscardActivity('cours', () => restartLine());
@@ -443,16 +685,28 @@ export function OpeningGameScreen() {
           }}
           onContinueVsEngine={continueVsEngine}
           onUndoThinkAgain={undoAndThinkAgain}
-          onShowExpected={() => {
-            const hint = showExpectedMove();
+          onHint={() => {
+            const hint = hintExpectedMove();
             if (hint) {
-              setExpectedHint(hint);
+              setExpectedHint({
+                level: 'hint',
+                label: hint.label,
+                cue: hint.cue,
+                comment: hint.comment,
+              });
             }
           }}
-          onShowFullLine={() => {
-            markContinuationRevealed();
-            setTheoryOpen(true);
+          onShowExpected={() => {
+            const revealed = showExpectedMove();
+            if (revealed) {
+              setExpectedHint({
+                level: 'reveal-move',
+                label: revealed.label,
+                comment: revealed.comment,
+              });
+            }
           }}
+          onShowFullLine={showFullLine}
           onShowFinalComment={
             finalLineComment
               ? () =>
@@ -464,6 +718,44 @@ export function OpeningGameScreen() {
           }
           onAnalyzeGame={async () => {
             const pgn = exportPgn();
+            const session = getEphemeralOpeningSession();
+            if (session && trainingState !== 'lineComplete') {
+              const attemptId =
+                session.resumeAttemptId ??
+                peekParkedOpeningExerciseAttempt()?.attemptId ??
+                `play-${session.pathId}-${Date.now()}`;
+              setEphemeralOpeningSession({
+                ...session,
+                resumeAttemptId: attemptId,
+                focusPly: history.length,
+              });
+              parkOpeningExerciseAttempt({
+                attemptId,
+                mode: 'play',
+                origin: session.origin,
+                fileId: session.fileId,
+                folderId: session.folderId,
+                pathId: session.pathId,
+                pathSans: session.pathSans.slice(),
+                playedSans: history.slice(),
+                focusPly: history.length,
+                side: session.side,
+                attemptPersisted: false,
+                hintsUsed: reviewStats.hintsUsed,
+                revealedMoveCount: reviewStats.revealedMoveCount,
+                fullSolutionRequested:
+                  reviewStats.revealedContinuation ||
+                  reviewStats.revealedMoveCount > 0,
+                errorPlies: reviewStats.errorPlies.slice(),
+                errorProposedSans: { ...reviewStats.errorProposedSans },
+                boardHidden: !boardVisible,
+                courseConsulted: false,
+                parkedAtMs: Date.now(),
+                extras: { fromAnalyzer: true },
+              });
+            } else {
+              leaveEphemeralOpeningExercise();
+            }
             const opened = await openPgnInAnalyzer({
               pgnText: pgn,
               fileName: 'ouverture.pgn',
@@ -473,9 +765,9 @@ export function OpeningGameScreen() {
               source: 'live',
             });
             if (!opened) return;
-            leaveEphemeralOpeningExercise();
             router.push(opened.href);
           }}
+          onViewCourse={currentSession ? viewCourse : undefined}
           onStudyOpening={() => {
             const session = getEphemeralOpeningSession();
             const id = session?.fileId;
@@ -485,6 +777,16 @@ export function OpeningGameScreen() {
             } else {
               goBack();
             }
+          }}
+          onReturnToCourse={() => {
+            const session = getEphemeralOpeningSession();
+            if (!session) {
+              goBack();
+              return;
+            }
+            router.push(
+              `/openings/study?fileId=${encodeURIComponent(session.fileId)}&from=exercise` as Href,
+            );
           }}
           onViewLineProgress={() => {
             const session = getEphemeralOpeningSession();
@@ -496,25 +798,11 @@ export function OpeningGameScreen() {
               `/openings/stats-line?fileId=${encodeURIComponent(id)}&pathId=${encodeURIComponent(pathId)}&from=play` as Href,
             );
           }}
+          onFinishReview={() => {
+            leaveEphemeralOpeningExercise();
+            goBack();
+          }}
         />
-
-        {expectedHint ? (
-          <View style={styles.expectedHint} testID="opening-expected-hint">
-            <Text accessibilityLiveRegion="polite" style={{ color: colors.foreground }}>
-              {t('openings.expectedMove', { move: expectedHint.label })}
-            </Text>
-            {expectedHint.comment ? (
-              <View style={styles.pgnCommentBox} testID="opening-expected-pgn-comment">
-                <Text style={[styles.pgnCommentHeading, { color: colors.primary }]}>
-                  {t('openings.pgnCommentHeading')}
-                </Text>
-                <Text style={[styles.pgnCommentBody, { color: colors.foreground }]}>
-                  {expectedHint.comment}
-                </Text>
-              </View>
-            ) : null}
-          </View>
-        ) : null}
 
         {!deciding && (
           <>
@@ -562,13 +850,6 @@ export function OpeningGameScreen() {
           exportMode="icon"
         />
       </ChessScreenScaffold>
-
-      <TheoryContinuationViewer
-        visible={theoryOpen}
-        analysis={theoryExit?.analysis ?? null}
-        openingLabel={openingLabel}
-        onClose={() => setTheoryOpen(false)}
-      />
 
       <GameExportPgnModal
         visible={exportOpen}

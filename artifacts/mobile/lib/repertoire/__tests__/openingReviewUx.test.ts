@@ -325,7 +325,7 @@ describe('Review UI wiring', () => {
   it('play records only on line complete via the shared commit helper', () => {
     const play = read('app/openings/play.tsx');
     assert.match(play, /commitOpeningReviewAttempt/);
-    assert.match(play, /presentReviewLineBilan/);
+    assert.match(read('components/OpeningGameScreen.tsx'), /<OpeningExerciseResult/);
     assert.match(play, /trainingState !== 'lineComplete'/);
     assert.match(play, /origin !== 'review'/);
     assert.doesNotMatch(play, /theoryExit\.kind === 'player-deviation'/);
@@ -341,10 +341,12 @@ describe('Review UI wiring', () => {
     const ctx = read('contexts/OpeningGameContext.tsx');
     assert.match(ctx, /kind === 'player-deviation'/);
     assert.match(ctx, /markError/);
-    assert.doesNotMatch(
-      ctx.slice(ctx.indexOf('if (theoryMsg)'), ctx.indexOf('const showExpectedMove')),
-      /resolvedCommentOnReviewedLinePly/,
+    // On deviation, only markError + status/speak — comments stay in explicit assist handlers.
+    const deviationBlock = ctx.slice(
+      ctx.indexOf('if (theoryMsg)'),
+      ctx.indexOf('const hintExpectedMove'),
     );
+    assert.doesNotMatch(deviationBlock, /resolvedCommentOnReviewedLinePly/);
     assert.match(ctx, /showExpectedMove/);
     assert.match(ctx, /resolvedCommentOnReviewedLinePly/);
   });
@@ -352,8 +354,8 @@ describe('Review UI wiring', () => {
   it('hides the final-comment action when there is no comment', () => {
     const panel = read('components/openings/TheoryDecisionPanel.tsx');
     assert.match(panel, /onShowFinalComment/);
-    assert.match(panel, /openings\.seeFinalComment/);
     const screen = read('components/OpeningGameScreen.tsx');
     assert.match(screen, /finalLineComment\s*\?/);
+    assert.match(screen, /onShowFinalComment/);
   });
 });
