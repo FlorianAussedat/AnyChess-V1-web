@@ -60,12 +60,24 @@ export function reciteSummaryToStatsRecords(
   for (const ev of summary.events) {
     // Session lifecycle markers are not ply evaluations.
     if (ev.outcome === 'completed' || ev.outcome === 'abandoned') continue;
+    // Partial hints are counted on the session (hintsUsed); they do not resolve a ply.
+    if (ev.outcome === 'hinted') continue;
     const outcome = mapReciteOutcome(ev.outcome);
-    const revealed = outcome === 'revealed' || outcome === 'correct-after-reveal' || ev.revealedOnPly;
-    const assisted = false; // Récite has reveal, not a separate hint channel today.
+    const revealed =
+      outcome === 'revealed' ||
+      outcome === 'correct-after-reveal' ||
+      ev.revealedOnPly === true ||
+      ev.outcome === 'line-revealed';
+    const hintUsed = ev.hintedOnPly === true;
+    const assisted =
+      hintUsed ||
+      outcome === 'correct-assisted' ||
+      ev.assisted === true;
     const firstTrySuccess = ev.firstTrySuccess === true && outcome === 'correct-first-try';
     const autonomousSuccess =
-      outcome === 'correct-first-try' || outcome === 'correct-after-error';
+      (outcome === 'correct-first-try' || outcome === 'correct-after-error') &&
+      !hintUsed &&
+      !revealed;
     const id = newOpeningStatsId('oevt');
     events.push({
       id,
@@ -86,7 +98,7 @@ export function reciteSummaryToStatsRecords(
       autonomousSuccess,
       assisted,
       revealed,
-      hintUsed: false,
+      hintUsed,
       responseTimeMs: ev.responseTimeMs,
       outcome,
       atMs: ev.atMs,
@@ -127,6 +139,7 @@ export function reciteSummaryToStatsRecords(
   firstTryCorrect = summary.firstTryCorrect;
   wrongLegal = Math.max(wrongLegal, summary.totalErrors);
   revealedCount = Math.max(revealedCount, summary.revealedCount);
+  assistedCorrect = Math.max(assistedCorrect, summary.hintsUsed ?? 0);
 
   const session: OpeningTrainingSession = {
     id: sessionId,
@@ -146,9 +159,14 @@ export function reciteSummaryToStatsRecords(
     assistedCorrect,
     wrongLegal,
     technicalErrors,
-    hintsUsed: 0,
+    hintsUsed: Math.max(0, summary.hintsUsed ?? 0),
     revealedCount,
-    fullSolutionRequested: null,
+    fullSolutionRequested:
+      summary.fullSolutionRequested === true
+        ? true
+        : summary.fullSolutionRequested === false
+          ? false
+          : null,
     feeling: null,
     eventIds: events.map((e) => e.id),
   };

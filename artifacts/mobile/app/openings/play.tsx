@@ -44,6 +44,7 @@ import {
 import { preferencesStore } from '@/lib/preferences';
 import { persistPlayOpeningStats, newOpeningStatsId } from '@/lib/openingStats';
 import { resolveNextReviewPick } from '@/lib/openingRevision';
+import { pickOtherStudyVariant } from '@/lib/openingExerciseNav';
 import { openingEnrichmentStore } from '@/lib/repertoire/OpeningEnrichmentStore';
 
 /**
@@ -209,20 +210,25 @@ export default function OpeningPlayRoute() {
 
   const requestNextLine = useCallback(() => {
     const eph = parkedRef.current;
-    if (originRef.current === 'study' && eph?.autoUnmastered) {
+    if (originRef.current === 'study' && eph) {
       const file = repertoireService.getFile(eph.fileId);
       if (!file) return;
-      const pick = pickUnmasteredLearningPath(
-        file.id,
-        trainingPathsForPgn(file.pgnText),
-        (key) => openingMasteryStore.historyByKey(key),
-      );
+      const paths = trainingPathsForPgn(file.pgnText);
+      // Learning queue (unmastered) keeps its own picker; otherwise rotate to
+      // another variant of the same course (fixes same-line replay bug).
+      const pick = eph.autoUnmastered
+        ? pickUnmasteredLearningPath(
+            file.id,
+            paths,
+            (key) => openingMasteryStore.historyByKey(key),
+          )
+        : pickOtherStudyVariant(paths, eph.pathId);
       if (!pick) return;
       const next: EphemeralOpeningSession = {
         ...eph,
         pathSans: pick.sans,
         pathId: pick.id,
-        autoUnmastered: true,
+        autoUnmastered: eph.autoUnmastered === true,
       };
       setEphemeralOpeningSession(next);
       rememberParked(next);
@@ -309,7 +315,11 @@ export default function OpeningPlayRoute() {
             }
       }
       onRequestNextLine={
-        originRef.current === 'review' || autoUnmasteredRef.current ? requestNextLine : undefined
+        originRef.current === 'review' ||
+        originRef.current === 'study' ||
+        autoUnmasteredRef.current
+          ? requestNextLine
+          : undefined
       }
     >
       <ApplyInitialColor initialColor={playerColor}>

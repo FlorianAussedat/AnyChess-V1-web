@@ -79,9 +79,13 @@ describe('uniform review line draw', () => {
     assert.equal(lines.filter((line) => line.file.id === 'eight').length, 8);
     assert.equal(lines.filter((line) => line.file.id === 'asleep').length, 0);
 
+    // Historical flat 1/N contract (diagnostics). Product random uses family balance.
     const hits = new Map<string, number>();
     for (let i = 0; i < lines.length; i += 1) {
-      const pick = pickReviewLine(entries, { rng: () => i / lines.length });
+      const pick = pickReviewLine(entries, {
+        rng: () => i / lines.length,
+        uniformFlat: true,
+      });
       const key = `${pick?.file.id}:${pick?.path.sans.join(' ')}`;
       hits.set(key, (hits.get(key) ?? 0) + 1);
     }

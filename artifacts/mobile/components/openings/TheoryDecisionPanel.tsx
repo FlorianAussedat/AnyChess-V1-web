@@ -1,169 +1,153 @@
-import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { useColors } from '@/hooks/useColors';
-import { useTranslation } from '@/hooks/useTranslation';
-import { DesignTokens } from '@/constants/designTokens';
+import React, { useMemo } from 'react';
+import { View } from 'react-native';
 import type { OpeningTrainingState } from '@/lib/moves/OpeningOpponent';
+import {
+  buildOpeningExerciseEndMenu,
+  type OpeningExerciseLaunchContext,
+  type OpeningExerciseEndActionId,
+} from '@/lib/openingExerciseNav';
+import { OpeningExerciseEndActions } from '@/components/openings/OpeningExerciseEndActions';
 
 type Props = {
   trainingState: OpeningTrainingState;
   strengthBandLabel: string;
+  launchContext?: OpeningExerciseLaunchContext;
+  hasOtherVariant?: boolean;
+  hasCourse?: boolean;
   onRestartLine: () => void;
   onNextLine: () => void;
   onContinueVsEngine: () => void;
   onUndoThinkAgain: () => void;
+  onHint?: () => void;
   onShowExpected: () => void;
   onShowFullLine: () => void;
   onAnalyzeGame?: () => void;
   onStudyOpening?: () => void;
+  onViewCourse?: () => void;
   onShowFinalComment?: () => void;
-  /** Opens individual line progress after the current attempt is persisted. */
   onViewLineProgress?: () => void;
+  onFinishReview?: () => void;
+  onReturnToCourse?: () => void;
+  onOtherVariant?: () => void;
+  onOtherOpenings?: () => void;
 };
 
+/**
+ * Contextual end / error actions for Play.
+ * Availability comes from openingExerciseNav endActions — Codex styles only.
+ */
 export function TheoryDecisionPanel({
   trainingState,
   strengthBandLabel,
+  launchContext = 'unknown',
+  hasOtherVariant = false,
+  hasCourse = true,
   onRestartLine,
   onNextLine,
   onContinueVsEngine,
   onUndoThinkAgain,
+  onHint,
   onShowExpected,
   onShowFullLine,
   onAnalyzeGame,
   onStudyOpening,
+  onViewCourse,
   onShowFinalComment,
   onViewLineProgress,
+  onFinishReview,
+  onReturnToCourse,
+  onOtherVariant,
+  onOtherOpenings,
 }: Props) {
-  const colors = useColors();
-  const { t } = useTranslation();
-  void onRestartLine;
+  void strengthBandLabel;
+  void onShowFinalComment;
+  void onStudyOpening;
 
-  if (trainingState !== 'lineComplete' && trainingState !== 'outOfTheory') {
-    return null;
-  }
+  const phase =
+    trainingState === 'lineComplete'
+      ? ('line-complete' as const)
+      : trainingState === 'outOfTheory'
+        ? ('out-of-theory' as const)
+        : null;
 
-  const continueLabel = t('openings.continueVsStockfish', { level: strengthBandLabel });
-  const progressBtn = onViewLineProgress ? (
-    <ActionBtn
-      label={t('openings.viewLineProgress')}
-      onPress={onViewLineProgress}
-      testID="theory-view-line-progress"
-      primary={false}
-    />
-  ) : null;
+  const menu = useMemo(() => {
+    if (!phase) return null;
+    return buildOpeningExerciseEndMenu({
+      context: launchContext,
+      mode: 'play',
+      phase,
+      hasOtherVariant,
+      hasCourse,
+      boardVisible: true,
+    });
+  }, [phase, launchContext, hasOtherVariant, hasCourse]);
 
-  if (trainingState === 'lineComplete') {
-    return (
-      <View style={styles.wrap} testID="theory-line-complete-actions">
-        <ActionBtn
-          label={t('openings.continueVsEngineShort')}
-          onPress={onContinueVsEngine}
-          testID="theory-continue-engine"
-          primary
-        />
-        {onAnalyzeGame ? (
-          <ActionBtn
-            label={t('openings.analyzeGame')}
-            onPress={onAnalyzeGame}
-            testID="theory-analyze-game"
-            primary={false}
-          />
-        ) : null}
-        {onStudyOpening ? (
-          <ActionBtn
-            label={t('openings.studyThisOpening')}
-            onPress={onStudyOpening}
-            testID="theory-study-opening"
-            primary={false}
-          />
-        ) : null}
-        {onShowFinalComment ? (
-          <ActionBtn
-            label={t('openings.seeFinalComment')}
-            onPress={onShowFinalComment}
-            testID="theory-final-comment"
-            primary={false}
-          />
-        ) : null}
-        {progressBtn}
-        <ActionBtn label={t('openings.nextLine')} onPress={onNextLine} testID="theory-next-line" primary={false} />
-      </View>
-    );
-  }
+  if (!menu) return null;
+
+  const handleAction = (id: OpeningExerciseEndActionId) => {
+    switch (id) {
+      case 'next-line':
+        onNextLine();
+        break;
+      case 'replay-line':
+      case 'restart-line':
+        onRestartLine();
+        break;
+      case 'continue-vs-stockfish':
+        onContinueVsEngine();
+        break;
+      case 'undo-think-again':
+        onUndoThinkAgain();
+        break;
+      case 'hint':
+        onHint?.();
+        break;
+      case 'reveal-move':
+        onShowExpected();
+        break;
+      case 'reveal-line':
+        onShowFullLine();
+        break;
+      case 'view-course':
+        (onViewCourse ?? onStudyOpening)?.();
+        break;
+      case 'return-to-course':
+        (onReturnToCourse ?? onViewCourse ?? onStudyOpening)?.();
+        break;
+      case 'analyze-game':
+        onAnalyzeGame?.();
+        break;
+      case 'view-line-progress':
+        onViewLineProgress?.();
+        break;
+      case 'finish-review':
+        onFinishReview?.();
+        break;
+      case 'other-variant':
+        onOtherVariant?.();
+        break;
+      case 'other-openings':
+        onOtherOpenings?.();
+        break;
+      default:
+        break;
+    }
+  };
+
+  // Mid-theory: also expose assistance row via a synthetic out-of-theory menu
+  // when still playing — handled by parent with AssistanceActionsBar.
+  const panelTestId =
+    phase === 'line-complete'
+      ? 'theory-line-complete-actions'
+      : 'theory-out-of-theory-actions';
 
   return (
-    <View style={styles.wrap} testID="theory-out-of-theory-actions">
-      <ActionBtn label={continueLabel} onPress={onContinueVsEngine} testID="theory-continue-engine" primary />
-      <ActionBtn
-        label={t('openings.undoThinkAgain')}
-        onPress={onUndoThinkAgain}
-        testID="theory-undo-think"
-        primary={false}
+    <View testID={panelTestId}>
+      <OpeningExerciseEndActions
+        testID={panelTestId}
+        actions={menu.actions}
+        onAction={handleAction}
       />
-      <ActionBtn
-        label={t('openings.showExpectedMove')}
-        onPress={onShowExpected}
-        testID="theory-show-expected"
-        primary={false}
-      />
-      <ActionBtn
-        label={t('openings.showFullLine')}
-        onPress={onShowFullLine}
-        testID="theory-show-full-line"
-        primary={false}
-      />
-      {progressBtn}
     </View>
   );
 }
-
-function ActionBtn({
-  label,
-  onPress,
-  testID,
-  primary,
-}: {
-  label: string;
-  onPress: () => void;
-  testID: string;
-  primary: boolean;
-}) {
-  const colors = useColors();
-  return (
-    <Pressable
-      testID={testID}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.btn,
-        {
-          backgroundColor: primary ? colors.primary : colors.card,
-          borderColor: primary ? colors.primary : colors.border,
-          opacity: pressed ? 0.75 : 1,
-        },
-      ]}
-    >
-      <Text
-        style={{
-          color: primary ? colors.primaryForeground : colors.foreground,
-          fontFamily: DesignTokens.typography.weightSemiBold,
-          fontSize: 13,
-          textAlign: 'center',
-        }}
-      >
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
-
-const styles = StyleSheet.create({
-  wrap: { gap: 8 },
-  btn: {
-    borderWidth: 1,
-    borderRadius: DesignTokens.radius.md,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    alignItems: 'center',
-  },
-});

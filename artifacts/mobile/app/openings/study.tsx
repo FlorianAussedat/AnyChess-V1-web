@@ -611,6 +611,29 @@ export default function OpeningStudyScreen() {
             {t('openings.continueThisLine')}
           </Text>
         </Pressable>
+        <Pressable
+          onPress={async () => {
+            if (!sourcePgn.trim()) return;
+            const { openCourseLineInAnalyzer } = await import(
+              '@/lib/openingExerciseNav'
+            );
+            const opened = await openCourseLineInAnalyzer({
+              pgnText: sourcePgn,
+              fileName: `${title || 'opening'}.pgn`,
+              displayName: title,
+              nodeId: state.currentNodeId,
+              flipped: side === 'black',
+            });
+            if (!opened) return;
+            router.push(opened.href);
+          }}
+          style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+          testID="opening-study-analyze"
+        >
+          <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold', fontSize: 13 }}>
+            {t('openings.analyzeCourse')}
+          </Text>
+        </Pressable>
       </View>
       </ScrollView>
 

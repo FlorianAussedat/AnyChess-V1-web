@@ -24,7 +24,14 @@ export const OPENING_INTELLIGENT_MIX = {
   newShare: 0.25,
 } as const;
 
-export const OPENING_SESSION_LENGTH_OPTIONS = [5, 10, 20, 0] as const; // 0 = unlimited/free
+/**
+ * @deprecated Product UI no longer offers fixed session lengths — all
+ * strategies run in free mode. Kept for storage/test compatibility.
+ */
+export const OPENING_SESSION_LENGTH_OPTIONS = [5, 10, 20, 0] as const;
+
+/** Product default: free-length sessions (user stops when they decide). */
+export const OPENING_SESSION_LENGTH_FREE = 0 as const;
 
 export type OpeningRevisionSelectionStrategyId =
   | 'random'

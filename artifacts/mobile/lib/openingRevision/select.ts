@@ -1,5 +1,9 @@
 /**
- * Selection strategies for openings training sessions (PR06).
+ * Selection strategies for openings training sessions (PR06 + free-length).
+ *
+ * Session length chips (5/10/20) are removed from product UI: all strategies
+ * run in free mode (`count <= 0`). Intelligent no longer collapses libre to 10.
+ * Random uses family-balanced ordering (see familyBalance.ts).
  */
 import {
   OPENING_INTELLIGENT_MIX,
@@ -14,13 +18,15 @@ import type {
   OpeningSessionPlan,
   OpeningSessionPlanItem,
 } from './types.ts';
+import { buildFamilyBalancedOrder } from './familyBalance.ts';
 
 export type SelectOptions = {
   strategy: OpeningRevisionSelectionStrategyId;
   candidates: readonly OpeningRevisionCandidate[];
   /** Manual picks (fileId:pathId) when strategy === 'manual'. */
   manualKeys?: readonly string[];
-  count: number; // 0 = all eligible / unlimited fill
+  /** 0 = free / unlimited fill (product default). Positive = soft plan size. */
+  count: number;
   rng?: () => number;
   clock?: OpeningRevisionClock;
   fragilityScores?: ReadonlyMap<string, number>; // higher = more fragile
@@ -72,10 +78,18 @@ export function buildOpeningSessionPlan(options: SelectOptions): OpeningSessionP
   let items: OpeningSessionPlanItem[] = [];
 
   if (options.strategy === 'random') {
-    items = shuffle(
-      candidates.map((c) => ({ candidate: c, reason: 'random' as const })),
-      rng,
+    const balanced = buildFamilyBalancedOrder(
+      candidates.map((c) => ({
+        key: keyOf(c),
+        familyId: c.folderId || c.fileId,
+        candidate: c,
+      })),
+      { rng },
     );
+    items = balanced.map((row) => ({
+      candidate: row.candidate,
+      reason: 'random' as const,
+    }));
   } else if (options.strategy === 'manual') {
     const want = new Set(options.manualKeys ?? []);
     items = candidates
@@ -135,9 +149,32 @@ export function buildOpeningSessionPlan(options: SelectOptions): OpeningSessionP
     const sortDue = (list: OpeningRevisionCandidate[]) =>
       [...list].sort((a, b) => dueMs(a, now) - dueMs(b, now) || keyOf(a).localeCompare(keyOf(b)));
 
-    const target = options.count > 0 ? options.count : Math.min(10, availableCount);
-    const revisionSlots = Math.round(target * OPENING_INTELLIGENT_MIX.revisionShare);
-    const newSlots = Math.max(0, target - revisionSlots);
+    // Free mode (`count <= 0`): plan the full pedagogical mix (all due/overdue/
+    // fragile/near + proportional novelties). Live picks after drain use
+    // pickNextIntelligentLive — never silent flat-random fallback for Intelligent.
+    const target =
+      options.count > 0
+        ? options.count
+        : Math.max(
+            1,
+            overdue.length +
+              due.length +
+              fragile.length +
+              near.length +
+              Math.max(
+                1,
+                Math.round(
+                  (overdue.length + due.length + fragile.length + near.length + rest.length) *
+                    (OPENING_INTELLIGENT_MIX.newShare /
+                      Math.max(0.01, OPENING_INTELLIGENT_MIX.revisionShare)),
+                ),
+              ),
+          );
+    const cappedTarget = Math.min(target, availableCount);
+    const revisionSlots = Math.round(
+      cappedTarget * OPENING_INTELLIGENT_MIX.revisionShare,
+    );
+    const newSlots = Math.max(0, cappedTarget - revisionSlots);
 
     const revisionPool = [
       ...sortDue(overdue).map((c) => ({ candidate: c, reason: 'overdue' as const })),
@@ -167,7 +204,7 @@ export function buildOpeningSessionPlan(options: SelectOptions): OpeningSessionP
       const revTake = revisionPool.slice(0, Math.max(revisionSlots, 1));
       let neuTake = newPool.slice(0, newSlots);
       // If overdue pressure is high, shrink new share.
-      if (overdue.length >= target) {
+      if (overdue.length >= cappedTarget) {
         neuTake = newPool.slice(0, Math.min(1, newSlots));
         notes.push('overdue-pressure');
       }
@@ -175,7 +212,7 @@ export function buildOpeningSessionPlan(options: SelectOptions): OpeningSessionP
       // Fill remaining slots from leftover pools.
       const used = new Set(items.map((i) => keyOf(i.candidate)));
       for (const extra of [...revisionPool, ...newPool]) {
-        if (items.length >= target) break;
+        if (items.length >= cappedTarget) break;
         if (used.has(keyOf(extra.candidate))) continue;
         items.push(extra);
         used.add(keyOf(extra.candidate));
@@ -184,6 +221,9 @@ export function buildOpeningSessionPlan(options: SelectOptions): OpeningSessionP
 
     if (overdue.length + due.length === 0) {
       notes.push('no-due');
+    }
+    if (options.count <= 0) {
+      notes.push('free-length');
     }
   }
 

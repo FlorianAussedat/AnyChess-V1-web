@@ -28,9 +28,8 @@ import {
   pickRepresentativeFileMastery,
   revisionPlanMessageKey,
   type OpeningRevisionSelectionStrategyId,
-  type OpeningSessionLength,
   type OpeningAdaptiveMasteryState,
-  OPENING_SESSION_LENGTH_OPTIONS,
+  OPENING_SESSION_LENGTH_FREE,
 } from '@/lib/openingRevision';
 import { openingStatsStore } from '@/lib/openingStats';
 import { ScreenHeader } from '@/components/ScreenHeader';
@@ -57,7 +56,6 @@ export default function OpeningsReviewScreen() {
   const access = usePersonalPgnAccess();
   const [poolOpen, setPoolOpen] = useState(false);
   const [strategy, setStrategy] = useState<OpeningRevisionSelectionStrategyId>('intelligent');
-  const [sessionLength, setSessionLength] = useState<OpeningSessionLength>(10);
   const [manualKeys, setManualKeys] = useState<string[]>([]);
   const [planning, setPlanning] = useState(false);
   const [planNote, setPlanNote] = useState<string | null>(null);
@@ -183,7 +181,7 @@ export default function OpeningsReviewScreen() {
           strategy,
           // Plan against the same modality that will be persisted (Play / Recite).
           exerciseMode,
-          count: sessionLength,
+          count: OPENING_SESSION_LENGTH_FREE,
           manualKeys: strategy === 'manual' ? manualKeys : undefined,
         });
         const messageKey = revisionPlanMessageKey(plan);
@@ -202,7 +200,7 @@ export default function OpeningsReviewScreen() {
         setPlanning(false);
       }
     },
-    [files, folders, manualKeys, sessionLength, strategy, t],
+    [files, folders, manualKeys, strategy, t],
   );
 
   const launchPick = useCallback(
@@ -323,42 +321,12 @@ export default function OpeningsReviewScreen() {
             </Text>
           </View>
 
-          <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
-            {t('openings.sessionLengthTitle')}
+          <Text
+            style={[styles.strategyDesc, { color: colors.mutedForeground }]}
+            testID="review-free-length-note"
+          >
+            {t('openings.sessionLengthFreeNote')}
           </Text>
-          <View style={styles.chipRow}>
-            {OPENING_SESSION_LENGTH_OPTIONS.map((n) => {
-              const selected = sessionLength === n;
-              const label =
-                n === 0 ? t('openings.sessionLengthFree') : t('openings.sessionLengthN', { count: n });
-              return (
-                <Pressable
-                  key={String(n)}
-                  onPress={() => setSessionLength(n)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  style={({ pressed }) => [
-                    styles.chip,
-                    {
-                      borderColor: selected ? colors.primary : colors.border,
-                      backgroundColor: selected ? colors.primary + '22' : colors.card,
-                      opacity: pressed ? 0.85 : 1,
-                    },
-                  ]}
-                  testID={`review-length-${n}`}
-                >
-                  <Text
-                    style={[
-                      styles.chipText,
-                      { color: selected ? colors.primary : colors.foreground },
-                    ]}
-                  >
-                    {label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
 
           {planNote ? (
             <Text style={[styles.planNote, { color: colors.mutedForeground }]} testID="review-plan-note">

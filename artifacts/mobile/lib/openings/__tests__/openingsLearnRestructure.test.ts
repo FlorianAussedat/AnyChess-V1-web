@@ -74,12 +74,13 @@ describe('review screen', () => {
 describe('line-complete actions', () => {
   it('offers Stockfish, analyse, study and next line at the last PGN move', () => {
     const panel = read('components/openings/TheoryDecisionPanel.tsx');
-    assert.match(panel, /lineComplete/);
-    assert.match(panel, /continueVsEngineShort/);
-    assert.match(panel, /analyzeGame/);
-    assert.match(panel, /studyThisOpening/);
-    assert.match(panel, /nextLine/);
-    assert.match(panel, /theory-next-line/);
+    const actions = read('lib/openingExerciseNav/endActions.ts');
+    assert.match(panel, /line-complete/);
+    assert.match(actions, /continueVsEngineShort/);
+    assert.match(actions, /analyzeGame/);
+    assert.match(actions, /viewCourse/);
+    assert.match(actions, /nextLine/);
+    assert.match(actions, /theory-next-line/);
   });
 
   it('play reloads a new pool line without returning to the menu', () => {

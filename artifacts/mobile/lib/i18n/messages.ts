@@ -1240,6 +1240,25 @@ export type MessageKey =
   | 'openings.undoThinkAgain'
   | 'openings.showExpectedMove'
   | 'openings.showFullLine'
+  | 'openings.assistHint'
+  | 'openings.assistRevealMove'
+  | 'openings.assistRevealLine'
+  | 'openings.assistHintTitle'
+  | 'openings.assistRevealMoveTitle'
+  | 'openings.assistRevealLineTitle'
+  | 'openings.assistHintStatus'
+  | 'openings.viewCourse'
+  | 'openings.replayLine'
+  | 'openings.finishReview'
+  | 'openings.tryOtherVariant'
+  | 'openings.tryOtherOpenings'
+  | 'openings.quitExercise'
+  | 'openings.hideBoard'
+  | 'openings.analyzeCourse'
+  | 'openings.sessionLengthFreeNote'
+  | 'records.opening.play'
+  | 'records.opening.recite'
+  | 'records.opening.ambiguous'
   | 'openings.moveOr'
   | 'openings.expectedMove'
   | 'openings.theoryCompleteContinuing'
@@ -3345,6 +3364,25 @@ const fr: Dict = {
   'openings.undoThinkAgain': 'Annuler mon dernier coup et réfléchir',
   'openings.showExpectedMove': 'Voir le coup attendu',
   'openings.showFullLine': 'Voir la ligne complète',
+  'openings.assistHint': 'Indice',
+  'openings.assistRevealMove': 'Révéler le coup',
+  'openings.assistRevealLine': 'Révéler toute la ligne',
+  'openings.assistHintTitle': 'Indice',
+  'openings.assistRevealMoveTitle': 'Coup attendu',
+  'openings.assistRevealLineTitle': 'Continuation complète',
+  'openings.assistHintStatus': 'Indice : {{cue}}',
+  'openings.viewCourse': 'Voir le cours',
+  'openings.replayLine': 'Rejouer la ligne',
+  'openings.finishReview': 'Terminer la révision',
+  'openings.tryOtherVariant': 'Tester une autre variante',
+  'openings.tryOtherOpenings': 'Tester d\'autres lignes',
+  'openings.quitExercise': 'Quitter',
+  'openings.hideBoard': 'Masquer l\'échiquier',
+  'openings.analyzeCourse': 'Analyser',
+  'openings.sessionLengthFreeNote': 'Mode libre : vous décidez quand arrêter. Aucune limite de lignes.',
+  'records.opening.play': 'Jouer l\'ouverture',
+  'records.opening.recite': 'Réciter la ligne',
+  'records.opening.ambiguous': 'Historique non attribuable',
   'openings.moveOr': ' ou ',
   'openings.expectedMove': 'Coup attendu : {{move}}',
   'openings.theoryCompleteContinuing': 'Théorie terminée · Suite vs Stockfish',
@@ -5556,6 +5594,25 @@ const en: Dict = {
   'openings.undoThinkAgain': 'Undo my last move and think again',
   'openings.showExpectedMove': 'Show expected move',
   'openings.showFullLine': 'Show full line',
+  'openings.assistHint': 'Hint',
+  'openings.assistRevealMove': 'Reveal move',
+  'openings.assistRevealLine': 'Reveal full line',
+  'openings.assistHintTitle': 'Hint',
+  'openings.assistRevealMoveTitle': 'Expected move',
+  'openings.assistRevealLineTitle': 'Full continuation',
+  'openings.assistHintStatus': 'Hint: {{cue}}',
+  'openings.viewCourse': 'View course',
+  'openings.replayLine': 'Replay line',
+  'openings.finishReview': 'Finish review',
+  'openings.tryOtherVariant': 'Try another variation',
+  'openings.tryOtherOpenings': 'Try other opening lines',
+  'openings.quitExercise': 'Quit',
+  'openings.hideBoard': 'Hide board',
+  'openings.analyzeCourse': 'Analyze',
+  'openings.sessionLengthFreeNote': 'Free mode: you decide when to stop. No fixed line count.',
+  'records.opening.play': 'Play the opening',
+  'records.opening.recite': 'Recite the line',
+  'records.opening.ambiguous': 'Unattributable history',
   'openings.moveOr': ' or ',
   'openings.expectedMove': 'Expected move: {{move}}',
   'openings.theoryCompleteContinuing': 'Theory complete · Continuing vs Stockfish',

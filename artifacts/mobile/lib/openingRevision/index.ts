@@ -24,6 +24,12 @@ export * from './fragility.ts';
 export * from './sessionQueue.ts';
 export * from './buildCandidates.ts';
 export * from './aggregates.ts';
+export * from './familyBalance.ts';
+export * from './pickIntelligentLive.ts';
 export { planOpeningRevisionSession } from './OpeningRevisionService.ts';
 export { revisionPlanMessageKey, type RevisionPlanMessageKey } from './planNote.ts';
-export { resolveNextReviewPick, startQueuedOrRandomReview } from './pickNext.ts';
+export {
+  resolveNextReviewPick,
+  resolveNextReviewPickLive,
+  startQueuedOrRandomReview,
+} from './pickNext.ts';

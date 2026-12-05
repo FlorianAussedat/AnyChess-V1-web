@@ -1,10 +1,14 @@
 /**
- * Uniform draw among every complete line in the admissible pool.
- * One draw over the flat list, not a folder then a file then a branch.
- * A shared prefix is not its own line. Identical move sequences inside one
- * PGN collapse to one line; the same sequence stored in two files stays two
- * lines. Mastery, priority, file order and recent history never change the odds.
- * A repeat in a later draw is allowed and is not a bias.
+ * Review-line draws from the admissible pool.
+ *
+ * Historical behaviour was a flat uniform draw among every training path
+ * (1/N). That over-represented branch-dense families (e.g. Maróczy). Default
+ * draws now use family-balanced sampling (equal weight per folder/family,
+ * then uniform inside the family), with soft immediate-repeat avoidance.
+ *
+ * Identical move sequences inside one PGN still collapse to one line; the
+ * same sequence stored in two files stays two lines. Mastery / priority never
+ * change the odds in random mode.
  */
 import type { ContinueLinePath } from '../continueLine/types.ts';
 import { buildRepertoire } from './repertoireTree.ts';
@@ -18,6 +22,7 @@ import {
   type EphemeralOpeningSession,
 } from './ephemeralOpeningSession.ts';
 import { reviewLineDisplayName } from './reviewLineName.ts';
+import { pickFamilyBalancedLine } from '../openingRevision/familyBalance.ts';
 
 export type ReviewPoolEntry = {
   file: StoredPgnFile;
@@ -59,10 +64,15 @@ export type PickReviewLineOptions = {
   rng?: () => number;
   /** Session color. Omit on the first draw so every active side is eligible. */
   side?: RepertoireSide;
-  /** @deprecated Ignored — a repeat is allowed and is not a bias. */
+  /** Soft-avoid recent file ids (family diversity still primary). */
   recentFileIds?: string[];
-  /** @deprecated Ignored — a repeat is allowed and is not a bias. */
+  /** Soft-avoid recent path keys (`fileId:pathId`). */
   recentPathIds?: string[];
+  /**
+   * When true, restore the historical flat 1/N draw (tests / diagnostics).
+   * Product random mode leaves this unset / false.
+   */
+  uniformFlat?: boolean;
 };
 
 /** Index into a flat line list. `rng` of 0 picks the first, just under 1 the last. */
@@ -98,8 +108,8 @@ export function flattenReviewLines(entries: readonly ReviewPoolEntry[]): ReviewL
 }
 
 /**
- * Uniform draw among every line in the pool (1 / N).
- * Does not filter by mastery, priority, or recent history.
+ * Family-balanced draw among every line in the pool (default).
+ * Does not filter by mastery or priority. Soft-avoids the most recent path.
  */
 export function pickReviewLine(
   entries: readonly ReviewPoolEntry[],
@@ -108,7 +118,20 @@ export function pickReviewLine(
   const pool = eligibleReviewLines(entries, options);
   if (pool.length === 0) return null;
   const rng = options.rng ?? Math.random;
-  return pool[uniformLineIndex(pool.length, rng)] ?? null;
+  if (options.uniformFlat) {
+    return pool[uniformLineIndex(pool.length, rng)] ?? null;
+  }
+  const refs = pool.map((line) => ({
+    key: `${line.file.id}:${line.path.id}`,
+    familyId: line.folder.id || line.file.folderId || line.file.id,
+    line,
+  }));
+  const picked = pickFamilyBalancedLine(refs, {
+    rng,
+    recentKeys: options.recentPathIds,
+    avoidRecent: 1,
+  });
+  return picked?.line ?? null;
 }
 
 const recentFileIds: string[] = [];

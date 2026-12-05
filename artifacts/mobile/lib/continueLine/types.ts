@@ -24,7 +24,9 @@ export type ContinueLineAttemptKind =
   | 'wrong'
   | 'recognition-failure'
   | 'ambiguous'
-  | 'revealed';
+  | 'revealed'
+  | 'hinted'
+  | 'line-revealed';
 
 export interface ContinueLinePath {
   /** Unique-ish id for recent-history (sans joined). */
@@ -85,6 +87,10 @@ export interface ContinueLineSessionSnapshot {
   totalErrors: number;
   /** Times the user revealed the expected move. */
   revealedCount: number;
+  /** Times the user asked for a partial hint (never advances the line). */
+  hintsUsed: number;
+  /** True when the user requested the full remaining continuation. */
+  fullSolutionRequested: boolean;
   /** Last opponent SAN auto-played (or null at the very start for White). */
   lastOpponentSan: string | null;
   /** 1-based full-move number of the ply currently expected from the user. */
@@ -117,6 +123,8 @@ export interface ContinueLineResult {
   firstTryCorrect: number;
   totalErrors: number;
   revealedCount: number;
+  hintsUsed: number;
+  fullSolutionRequested: boolean;
   firstTryRatePercent: number | null;
   elapsedMs: number;
   events: readonly ReciteAttemptEvent[];

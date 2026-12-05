@@ -27,6 +27,7 @@ import { useCancelSpeechOnLeave } from '@/hooks/useCancelSpeechOnLeave';
 import { ChessMoveInput } from '@/components/game/ChessMoveInput';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { NumberedSanRows } from '@/components/moves/NumberedSanRows';
+import { ExpectedMoveAssistBlock } from '@/components/openings/ExpectedMoveAssistBlock';
 import { sideLabel } from '@/components/RepertoireSidePicker';
 import { useActiveSessionBack } from '@/hooks/useActiveSessionBack';
 import { repertoireService, mixedTrainingKey, pickMixedLine, filterEntriesByReviewSide, ephemeralSessionForOrigin, repertoireFromSans, leaveEphemeralOpeningExercise, applyReviewPick, pickReviewLineFromMemory, listReviewPoolEntries, recordOpeningRevisionResult } from '@/lib/repertoire';
@@ -98,6 +99,13 @@ export default function ContinueLineScreen() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [assistBlock, setAssistBlock] = useState<{
+    level: 'hint' | 'reveal-move' | 'reveal-line';
+    label: string;
+    cue: string | null;
+    comment: string | null;
+    remainingSans?: string[];
+  } | null>(null);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [bilanShown, setBilanShown] = useState(false);
   const [endFeeling, setEndFeeling] = useState<OpeningExerciseFeeling | null>(null);
@@ -233,6 +241,7 @@ export default function ContinueLineScreen() {
     setLoading(true);
     setLoadError(null);
     setFeedback(null);
+    setAssistBlock(null);
     setBilanShown(false);
     setBoardRevealed(false);
     setEndEvents([]);
@@ -451,6 +460,7 @@ export default function ContinueLineScreen() {
     if (mixedFolderIds.length === 0) return;
     setLoading(true);
     setFeedback(null);
+    setAssistBlock(null);
     setBilanShown(false);
     setBoardRevealed(false);
     setEndEvents([]);
@@ -817,28 +827,102 @@ export default function ContinueLineScreen() {
         </View>
       ) : null}
 
+      {!finished && snap.phase === 'reciting' ? (
+        <View style={{ gap: 8 }} testID="recite-assist-actions">
+          <Pressable
+            onPress={() => {
+              const result = sessionRef.current.hintExpectedMove();
+              setSnap(result.snapshot);
+              if (result.cue) {
+                setFeedback(t('openings.assistHintStatus', { cue: result.cue }));
+                setAssistBlock({
+                  level: 'hint',
+                  label: result.expectedSan ?? '',
+                  cue: result.cue,
+                  comment: null,
+                });
+              }
+            }}
+            testID="recite-hint"
+            style={({ pressed }) => [
+              styles.btn,
+              {
+                backgroundColor: colors.card,
+                borderColor: colors.border,
+                borderWidth: 1,
+                opacity: pressed ? 0.85 : 1,
+              },
+            ]}
+          >
+            <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}>
+              {t('openings.assistHint')}
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={onReveal}
+            testID="recite-reveal"
+            style={({ pressed }) => [
+              styles.btn,
+              {
+                backgroundColor: colors.card,
+                borderColor: colors.border,
+                borderWidth: 1,
+                opacity: pressed ? 0.85 : 1,
+              },
+            ]}
+          >
+            <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}>
+              {t('openings.assistRevealMove')}
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              const result = sessionRef.current.revealRestOfLine();
+              setSnap(result.snapshot);
+              setAssistBlock({
+                level: 'reveal-line',
+                label: result.remainingSans[0] ?? '',
+                cue: null,
+                comment: null,
+                remainingSans: result.remainingSans,
+              });
+              setFeedback(t('openings.assistRevealLineTitle'));
+            }}
+            testID="recite-reveal-line"
+            style={({ pressed }) => [
+              styles.btn,
+              {
+                backgroundColor: colors.card,
+                borderColor: colors.border,
+                borderWidth: 1,
+                opacity: pressed ? 0.85 : 1,
+              },
+            ]}
+          >
+            <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}>
+              {t('openings.assistRevealLine')}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {assistBlock ? (
+        <ExpectedMoveAssistBlock
+          level={assistBlock.level}
+          moveLabel={
+            assistBlock.label
+              ? formatSanForDisplay(assistBlock.label, chessNotation)
+              : null
+          }
+          hintCue={assistBlock.cue}
+          comment={assistBlock.comment}
+          remainingSans={assistBlock.remainingSans}
+          highlightIndex={0}
+        />
+      ) : null}
+
       {!finished && (
         <>
-          {snap.awaitingRetry ? (
-            <Pressable
-              onPress={onReveal}
-              testID="recite-reveal"
-              style={({ pressed }) => [
-                styles.btn,
-                {
-                  backgroundColor: colors.card,
-                  borderColor: colors.border,
-                  borderWidth: 1,
-                  opacity: pressed ? 0.85 : 1,
-                },
-              ]}
-            >
-              <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}>
-                {t('openings.reciteRevealAnswer')}
-              </Text>
-            </Pressable>
-          ) : null}
-
           <Text
             style={{ color: colors.mutedForeground, fontSize: 12, fontFamily: 'Inter_400Regular' }}
             testID="continue-pace-hint"

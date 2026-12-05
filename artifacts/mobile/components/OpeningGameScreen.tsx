@@ -33,6 +33,13 @@ import { BoardVisibilityToggle } from '@/components/BoardVisibilityToggle';
 import { TheoryContinuationViewer } from '@/components/TheoryContinuationViewer';
 import { StrengthBandSlider } from '@/components/ui/StrengthBandSlider';
 import { TheoryDecisionPanel } from '@/components/openings/TheoryDecisionPanel';
+import { ExpectedMoveAssistBlock } from '@/components/openings/ExpectedMoveAssistBlock';
+import { OpeningExerciseEndActions } from '@/components/openings/OpeningExerciseEndActions';
+import { buildAssistanceActions } from '@/lib/openingExerciseNav';
+import {
+  buildViewCourseHref,
+  parkOpeningExerciseAttempt,
+} from '@/lib/openingExerciseNav';
 import { GameActionRow } from '@/components/game/GameActionRow';
 import { GameStatusCard } from '@/components/game/GameStatusCard';
 import { GameMicButton } from '@/components/game/GameMicButton';
@@ -111,8 +118,10 @@ export function OpeningGameScreen() {
     retryOpponentMove,
     continueVsEngine,
     undoAndThinkAgain,
+    hintExpectedMove,
     showExpectedMove,
     markContinuationRevealed,
+    assistArrow,
     getFinalLineComment,
     restartLine,
     nextLine,
@@ -210,8 +219,11 @@ export function OpeningGameScreen() {
   }`;
 
   const [expectedHint, setExpectedHint] = useState<{
+    level: 'hint' | 'reveal-move' | 'reveal-line';
     label: string;
+    cue?: string | null;
     comment: string | null;
+    remainingSans?: string[] | null;
   } | null>(null);
   useEffect(() => { setExpectedHint(null); }, [history.length, trainingState]);
   const finalLineComment = trainingState === 'lineComplete' ? getFinalLineComment() : null;
@@ -403,6 +415,18 @@ export function OpeningGameScreen() {
               showCoordinates={showCoordinates}
               sizeMode="wide"
               size={boardSize}
+              arrows={
+                assistArrow
+                  ? [
+                      {
+                        from: assistArrow.from,
+                        to: assistArrow.to,
+                        color:
+                          assistArrow.kind === 'hint' ? '#F9A825' : '#2E7D32',
+                      },
+                    ]
+                  : []
+              }
             />
           ) : (
             <HiddenBoardPlaceholder
@@ -420,9 +444,90 @@ export function OpeningGameScreen() {
             testID="opening-session-strength"
           />
         ) : null}
+        {trainingState === 'playingTheory' ? (
+          <OpeningExerciseEndActions
+            testID="theory-mid-assist-actions"
+            actions={buildAssistanceActions({ boardVisible })}
+            onAction={(id) => {
+              if (id === 'hint') {
+                const hint = hintExpectedMove();
+                if (hint) {
+                  setExpectedHint({
+                    level: 'hint',
+                    label: hint.label,
+                    cue: hint.cue,
+                    comment: hint.comment,
+                  });
+                }
+                return;
+              }
+              if (id === 'reveal-move') {
+                const revealed = showExpectedMove();
+                if (revealed) {
+                  setExpectedHint({
+                    level: 'reveal-move',
+                    label: revealed.label,
+                    comment: revealed.comment,
+                  });
+                }
+                return;
+              }
+              if (id === 'reveal-line') {
+                markContinuationRevealed();
+                setTheoryOpen(true);
+                setExpectedHint({
+                  level: 'reveal-line',
+                  label: '',
+                  comment: null,
+                  remainingSans:
+                    getEphemeralOpeningSession()?.pathSans ?? history,
+                });
+                return;
+              }
+              if (id === 'view-course') {
+                const session = getEphemeralOpeningSession();
+                if (!session) return;
+                parkOpeningExerciseAttempt({
+                  attemptId: session.resumeAttemptId ?? session.pathId,
+                  mode: 'play',
+                  origin: session.origin,
+                  fileId: session.fileId,
+                  folderId: session.folderId,
+                  pathId: session.pathId,
+                  pathSans: session.pathSans,
+                  focusPly: history.length,
+                  side: session.side,
+                  attemptPersisted: false,
+                  hintsUsed: 0,
+                  revealedMoveCount: 0,
+                  fullSolutionRequested: false,
+                  boardHidden: !boardVisible,
+                  parkedAtMs: Date.now(),
+                });
+                router.push(
+                  buildViewCourseHref({
+                    fileId: session.fileId,
+                    folderId: session.folderId,
+                    pathId: session.pathId,
+                    ply: history.length,
+                    returnTo: 'play',
+                  }) as Href,
+                );
+              }
+            }}
+          />
+        ) : null}
+
         <TheoryDecisionPanel
           trainingState={trainingState}
           strengthBandLabel={strengthBandLabel}
+          launchContext={
+            getEphemeralOpeningSession()?.origin === 'study'
+              ? 'study'
+              : getEphemeralOpeningSession()?.origin === 'review'
+                ? 'review'
+                : 'unknown'
+          }
           onRestartLine={() => {
             if (history.length > 0) {
               confirmDiscardActivity('cours', () => restartLine());
@@ -443,15 +548,36 @@ export function OpeningGameScreen() {
           }}
           onContinueVsEngine={continueVsEngine}
           onUndoThinkAgain={undoAndThinkAgain}
-          onShowExpected={() => {
-            const hint = showExpectedMove();
+          onHint={() => {
+            const hint = hintExpectedMove();
             if (hint) {
-              setExpectedHint(hint);
+              setExpectedHint({
+                level: 'hint',
+                label: hint.label,
+                cue: hint.cue,
+                comment: hint.comment,
+              });
+            }
+          }}
+          onShowExpected={() => {
+            const revealed = showExpectedMove();
+            if (revealed) {
+              setExpectedHint({
+                level: 'reveal-move',
+                label: revealed.label,
+                comment: revealed.comment,
+              });
             }
           }}
           onShowFullLine={() => {
             markContinuationRevealed();
             setTheoryOpen(true);
+            setExpectedHint({
+              level: 'reveal-line',
+              label: '',
+              comment: null,
+              remainingSans: getEphemeralOpeningSession()?.pathSans ?? history,
+            });
           }}
           onShowFinalComment={
             finalLineComment
@@ -476,6 +602,36 @@ export function OpeningGameScreen() {
             leaveEphemeralOpeningExercise();
             router.push(opened.href);
           }}
+          onViewCourse={() => {
+            const session = getEphemeralOpeningSession();
+            if (!session) return;
+            parkOpeningExerciseAttempt({
+              attemptId: session.resumeAttemptId ?? session.pathId,
+              mode: 'play',
+              origin: session.origin,
+              fileId: session.fileId,
+              folderId: session.folderId,
+              pathId: session.pathId,
+              pathSans: session.pathSans,
+              focusPly: history.length,
+              side: session.side,
+              attemptPersisted: false,
+              hintsUsed: 0,
+              revealedMoveCount: 0,
+              fullSolutionRequested: false,
+              boardHidden: !boardVisible,
+              parkedAtMs: Date.now(),
+            });
+            router.push(
+              buildViewCourseHref({
+                fileId: session.fileId,
+                folderId: session.folderId,
+                pathId: session.pathId,
+                ply: history.length,
+                returnTo: 'play',
+              }) as Href,
+            );
+          }}
           onStudyOpening={() => {
             const session = getEphemeralOpeningSession();
             const id = session?.fileId;
@@ -485,6 +641,16 @@ export function OpeningGameScreen() {
             } else {
               goBack();
             }
+          }}
+          onReturnToCourse={() => {
+            const session = getEphemeralOpeningSession();
+            if (!session) {
+              goBack();
+              return;
+            }
+            router.push(
+              `/openings/study?fileId=${encodeURIComponent(session.fileId)}&from=exercise` as Href,
+            );
           }}
           onViewLineProgress={() => {
             const session = getEphemeralOpeningSession();
@@ -496,26 +662,24 @@ export function OpeningGameScreen() {
               `/openings/stats-line?fileId=${encodeURIComponent(id)}&pathId=${encodeURIComponent(pathId)}&from=play` as Href,
             );
           }}
+          onFinishReview={() => {
+            leaveEphemeralOpeningExercise();
+            goBack();
+          }}
         />
 
         {expectedHint ? (
-          <View style={styles.expectedHint} testID="opening-expected-hint">
-            <Text accessibilityLiveRegion="polite" style={{ color: colors.foreground }}>
-              {t('openings.expectedMove', { move: expectedHint.label })}
-            </Text>
-            {expectedHint.comment ? (
-              <View style={styles.pgnCommentBox} testID="opening-expected-pgn-comment">
-                <Text style={[styles.pgnCommentHeading, { color: colors.primary }]}>
-                  {t('openings.pgnCommentHeading')}
-                </Text>
-                <Text style={[styles.pgnCommentBody, { color: colors.foreground }]}>
-                  {expectedHint.comment}
-                </Text>
-              </View>
-            ) : null}
+          <View testID="opening-expected-hint">
+            <ExpectedMoveAssistBlock
+              level={expectedHint.level}
+              moveLabel={expectedHint.label || null}
+              hintCue={expectedHint.cue}
+              comment={expectedHint.comment}
+              remainingSans={expectedHint.remainingSans}
+              highlightIndex={0}
+            />
           </View>
         ) : null}
-
         {!deciding && (
           <>
             {keypadActive ? (
