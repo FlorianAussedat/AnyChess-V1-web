@@ -40,12 +40,21 @@ export type AttemptDetailModel = {
   firstTryDenominator: number;
   wrongLegal: number;
   hintsUsed: number;
-  revealedCount: number;
+  /**
+   * Revealed-move count for display.
+   * `0` = confirmed none; `null` = unavailable (never invent 0 from missing/invalid data).
+   */
+  revealedCount: number | null;
   fullSolutionRequested: boolean | null;
   feeling: OpeningTrainingSession['feeling'];
   errors: AttemptErrorPly[];
   legacyDetailLimited: boolean;
 };
+
+function finiteNonNegCount(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+  return Math.floor(value);
+}
 
 function fenBeforeFromSans(
   pathSans: readonly string[] | null | undefined,
@@ -148,9 +157,23 @@ export function buildAttemptDetail(input: {
   }
 
   const observedReveals = errors.filter((error) => error.revealed).length;
-  const includesFullSolution = session.fullSolutionRequested &&
+  const sessionReveals = finiteNonNegCount(session.revealedCount);
+  const attemptReveals = finiteNonNegCount(attempt.revealedCount);
+  // Strict boolean — never pass `undefined`/`null` through Number(...).
+  const includesFullSolution =
+    session.fullSolutionRequested === true &&
     (session.exerciseMode === 'play' || session.exerciseMode === 'review') &&
-    session.revealedCount > observedReveals;
+    (sessionReveals ?? 0) > observedReveals;
+
+  let revealedCount: number | null;
+  if (multiLine) {
+    revealedCount = attemptReveals ?? (lineEvents.length > 0 ? observedReveals : null);
+  } else if (sessionReveals == null) {
+    // Missing/invalid ledger field: prefer observed event reveals, else unavailable.
+    revealedCount = lineEvents.length > 0 ? observedReveals : null;
+  } else {
+    revealedCount = Math.max(0, sessionReveals - (includesFullSolution ? 1 : 0));
+  }
 
   return {
     sessionId: session.id,
@@ -173,7 +196,7 @@ export function buildAttemptDetail(input: {
         : errors.reduce((sum, error) => sum + error.wrongCountOnPly, 0))
       : session.wrongLegal,
     hintsUsed: multiLine ? attempt.hintsUsed : session.hintsUsed,
-    revealedCount: multiLine ? attempt.revealedCount : Math.max(0, session.revealedCount - Number(includesFullSolution)),
+    revealedCount,
     fullSolutionRequested:
       multiLine ? null : session.fullSolutionRequested === true
         ? true

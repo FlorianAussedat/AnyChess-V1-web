@@ -43,8 +43,8 @@ Les images sont prises dans Chromium à partir des routes de statistiques React 
 | Erreurs ponctuelles | [Avant](openings-stats-dashboard-captures/implementation/beginner-difficultes.png) | [Après](openings-stats-vc20-captures/beginner-difficultes.png) |
 | Difficultés récurrentes | [Avant](openings-stats-dashboard-captures/implementation/regular-difficultes.png) | [Après](openings-stats-vc20-captures/regular-difficultes.png) |
 | Fiche régulière | [Avant](openings-stats-dashboard-captures/implementation/regular-fiche.png) | [Après](openings-stats-vc20-captures/regular-fiche.png) |
-| Détail d’une tentative | — | [Coups et position](openings-stats-vc20-captures/beginner-detail-tentative.png) |
-| Ressenti | — | [Trois cavaliers](openings-stats-vc20-captures/beginner-ressenti.png) |
+| Détail d’une tentative (NaN Coups révélés) | [Avant · NaN](openings-stats-vc20-captures/beginner-detail-tentative-before.png) | [Après · 0](openings-stats-vc20-captures/beginner-detail-tentative-after.png) |
+| Ressenti (même compteur) | [Avant · NaN](openings-stats-vc20-captures/beginner-ressenti-before.png) | [Après · 0](openings-stats-vc20-captures/beginner-ressenti-after.png) |
 | Un seul point | — | [360 px](openings-stats-vc20-captures/point-isole-360.png) |
 
 Le [dossier des captures](openings-stats-vc20-captures/) contient aussi les vues des deux profils, le calendrier détaillé et les six combinaisons français/anglais × 320, 360 et 412 px. Les scripts de reproduction figurent dans [le rapport de la refonte](openings-stats-dashboard-0.0.8.md). Le mode `filters` du script de capture vérifie les quatre périodes en plus du mode `narrow` pour les largeurs et les langues.
@@ -67,7 +67,8 @@ Le [dossier des captures](openings-stats-vc20-captures/) contient aussi les vues
 - Premier contrôle renforcé après ouverture d’un store neuf. Le test a reproduit l’ancien ressenti qui restait enregistré. Après correction, la relance ciblée a réussi **185 tests sur 185**, puis la deuxième suite mobile complète **2 591 tests sur 2 591**.
 - Relance ciblée étendue après correction du collecteur Jouer et de la séparation entre coup révélé et solution complète. **230 tests réussis sur 230**.
 - Chromium. Les deux premières exécutions ont buté sur un attribut d’accessibilité DOM attendu par le script. La vérification a été reprise avec la valeur enregistrée et la sélection visible après rechargement. Les exécutions finales ont réussi sur les deux profils, les quatre périodes et les six combinaisons de largeur et de langue, avec **20 captures**.
-- Le typecheck a réussi. La dernière suite mobile complète locale a réussi **2 592 tests sur 2 592**  avec **0 échec**.
+- Le typecheck a réussi. Suite mobile après correctif NaN « Coups révélés » : **2 596 tests sur 2 596** avec **0 échec**.
+- Correctif Cursor (post-Codex) : `fullSolutionRequested` absent (`undefined`) passait dans `Number(...)` → **NaN** affiché. Distinction désormais **0** (aucune révélation confirmée) vs **—** (donnée indisponible). Captures avant/après ci-dessus.
 
 En Jouer, les anciens relevés ne permettent pas de reconstruire toutes les répétitions d’un mauvais coup. La recette native doit aussi vérifier les positions effectivement évaluées après une sortie puis un retour dans la théorie. Les projections gardent les positions observables.
 

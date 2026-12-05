@@ -116,6 +116,10 @@ try {
       assert.ok(await evaluate(`Boolean(${testId('stats-recent-errors')}) && Boolean(${testId('stats-difficulties-empty')})`));
       await click(`${testId('stats-recent-errors')}.querySelector('[role=button]')`);
       await waitFor(testId('stats-attempt-board'));
+      // Coups révélés must never render NaN (0 = confirmed none, — = unavailable).
+      const revealedBeforeFeeling = await evaluate(`${testId('stats-attempt-revealed-count')}.textContent`);
+      assert.ok(revealedBeforeFeeling === '0' || revealedBeforeFeeling === '—' || /^[0-9]+$/.test(revealedBeforeFeeling));
+      assert.notEqual(revealedBeforeFeeling, 'NaN');
       await shot('beginner-detail-tentative');
       await click(testId('feeling-hard'));
       assert.equal(await evaluate(`sessionStorage.getItem('fixture-feeling:' + new URLSearchParams(location.search).get('sessionId'))`), 'hard');
@@ -123,6 +127,9 @@ try {
       const attemptQuery = await evaluate('location.search');
       await navigate(attemptQuery, testId('feeling-picker'));
       assert.equal(await evaluate(`getComputedStyle(${testId('feeling-comfortable')}).backgroundColor !== getComputedStyle(${testId('feeling-hard')}).backgroundColor`), true);
+      const revealedAfterFeeling = await evaluate(`${testId('stats-attempt-revealed-count')}.textContent`);
+      assert.notEqual(revealedAfterFeeling, 'NaN');
+      assert.equal(revealedAfterFeeling, revealedBeforeFeeling);
       await shot('beginner-ressenti');
       await navigate('?profile=beginner', testId('stats-discovered-hero'));
       await click(testId('stats-section-overview'));

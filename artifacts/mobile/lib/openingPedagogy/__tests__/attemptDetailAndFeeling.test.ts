@@ -170,6 +170,140 @@ describe('attempt detail + feeling persistence', () => {
     assert.equal(detail!.resultCategory, 'revealed');
   });
 
+  it('does not show NaN when fullSolutionRequested is undefined (historical)', () => {
+    // Product bug vc20 review: Coups révélés → NaN via Number(undefined).
+    const s = session({
+      id: 'hist-nan',
+      exerciseMode: 'play',
+      wrongLegal: 1,
+      revealedCount: 0,
+      fullSolutionRequested: undefined,
+    });
+    const detail = buildAttemptDetail({
+      session: s,
+      events: [],
+      fileId: 'file-a',
+      pathId: 'path-a',
+    });
+    assert.ok(detail);
+    assert.equal(detail!.revealedCount, 0);
+    assert.equal(Number.isNaN(detail!.revealedCount as number), false);
+    assert.equal(detail!.fullSolutionRequested, null);
+  });
+
+  it('keeps revealedCount null when the ledger field is invalid and no events exist', () => {
+    const s = session({
+      id: 'invalid-reveals',
+      revealedCount: Number.NaN as unknown as number,
+      fullSolutionRequested: null,
+    });
+    const detail = buildAttemptDetail({
+      session: s,
+      events: [],
+      fileId: 'file-a',
+      pathId: 'path-a',
+    });
+    assert.ok(detail);
+    assert.equal(detail!.revealedCount, null);
+  });
+
+  it('uses observed event reveals when session.revealedCount is invalid', () => {
+    const s = session({
+      id: 'obs-reveals',
+      revealedCount: Number.NaN as unknown as number,
+      status: 'interrupted',
+      presentedUserMoves: 2,
+      resolvedUserMoves: 1,
+      wrongLegal: 0,
+    });
+    const events: OpeningMoveAttemptEvent[] = [
+      {
+        id: 'r1',
+        sessionId: 'obs-reveals',
+        line: {
+          fileId: 'file-a',
+          pathId: 'path-a',
+          contentRevision: 1,
+          chessFingerprint: null,
+          side: 'white',
+        },
+        exerciseMode: 'play',
+        trainingSide: 'white',
+        plyIndex: 0,
+        fenBefore: null,
+        expectedSan: 'e4',
+        proposedSan: null,
+        attemptsOnPly: 1,
+        wrongCountOnPly: 0,
+        firstTrySuccess: false,
+        autonomousSuccess: false,
+        assisted: false,
+        revealed: true,
+        hintUsed: false,
+        responseTimeMs: null,
+        outcome: 'revealed',
+        atMs: 1,
+        atIso: '2026-12-03T10:01:00.000Z',
+      },
+    ];
+    const detail = buildAttemptDetail({
+      session: s,
+      events,
+      fileId: 'file-a',
+      pathId: 'path-a',
+    });
+    assert.ok(detail);
+    assert.equal(detail!.revealedCount, 1);
+  });
+
+  it('subtracts full-solution only when explicitly requested on play/review', () => {
+    const s = session({
+      id: 'full-sol-play',
+      exerciseMode: 'play',
+      revealedCount: 2,
+      fullSolutionRequested: true,
+    });
+    const events: OpeningMoveAttemptEvent[] = [
+      {
+        id: 'rev',
+        sessionId: 'full-sol-play',
+        line: {
+          fileId: 'file-a',
+          pathId: 'path-a',
+          contentRevision: 1,
+          chessFingerprint: null,
+          side: 'white',
+        },
+        exerciseMode: 'play',
+        trainingSide: 'white',
+        plyIndex: 0,
+        fenBefore: null,
+        expectedSan: 'e4',
+        proposedSan: null,
+        attemptsOnPly: 1,
+        wrongCountOnPly: 0,
+        firstTrySuccess: false,
+        autonomousSuccess: false,
+        assisted: false,
+        revealed: true,
+        hintUsed: false,
+        responseTimeMs: null,
+        outcome: 'revealed',
+        atMs: 1,
+        atIso: '2026-12-03T10:01:00.000Z',
+      },
+    ];
+    const detail = buildAttemptDetail({
+      session: s,
+      events,
+      fileId: 'file-a',
+      pathId: 'path-a',
+    });
+    assert.ok(detail);
+    assert.equal(detail!.revealedCount, 1);
+    assert.equal(detail!.fullSolutionRequested, true);
+  });
+
   it('feeling patch does not change objective category', async () => {
     const storage = new MemoryKeyValueStorage();
     const store = new OpeningStatsStore(storage);

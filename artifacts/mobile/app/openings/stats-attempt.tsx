@@ -236,8 +236,11 @@ export default function OpeningsStatsAttemptScreen() {
               </Text>
             </View>
             <View style={styles.counter}>
-              <Text style={[styles.counterValue, { color: colors.foreground }]}>
-                {model.revealedCount}
+              <Text
+                style={[styles.counterValue, { color: colors.foreground }]}
+                testID="stats-attempt-revealed-count"
+              >
+                {model.revealedCount == null ? '—' : model.revealedCount}
               </Text>
               <Text style={[styles.counterLabel, { color: colors.mutedForeground }]}>
                 {t('openings.attemptRevealsLabel')}
