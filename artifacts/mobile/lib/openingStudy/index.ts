@@ -100,3 +100,8 @@ export {
   createOpeningStudySession,
 } from './openingEditorAnalyzer.ts';
 export { mainLinePlyForNode } from './mainLinePly.ts';
+export {
+  seekOpeningStudyState,
+  resolveStudyNodeIdAlongPath,
+  type SeekOpeningStudyInput,
+} from './seekStudyPosition.ts';

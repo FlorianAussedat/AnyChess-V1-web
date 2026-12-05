@@ -273,6 +273,84 @@ export class ContinueLineSession {
     return { kind: 'correct', snapshot: this.snapshot(), autoPlayedSans };
   }
 
+  /**
+   * Resume a parked mid-line attempt without emitting duplicate ply events.
+   * Call after `start()` while phase is `ready`. Advances along `playedSans`
+   * (both sides), then restores assist counters and leaves the user to move.
+   */
+  restoreParkedProgress(input: {
+    playedSans: readonly string[];
+    hintsUsed?: number;
+    revealedCount?: number;
+    fullSolutionRequested?: boolean;
+    totalErrors?: number;
+    courseConsulted?: boolean;
+  }): ContinueLineSessionSnapshot {
+    if (this.phase !== 'ready' && this.phase !== 'reciting') {
+      return this.snapshot();
+    }
+    // Reset board to the line start so we can replay the parked prefix cleanly.
+    this.branchTail = this.path?.sans.slice() ?? [];
+    this.board = new Chess(this.startFen);
+    this.correctCount = 0;
+    this.lastOpponentSan = null;
+    this.phase = 'reciting';
+    this.startedAtMs = this.startedAtMs ?? this.nowFn();
+
+    const pathSans = this.path?.sans ?? [];
+    const limit = Math.min(input.playedSans.length, pathSans.length);
+    const userIsWhite = this.trainingSide !== 'black';
+    for (let i = 0; i < limit; i += 1) {
+      const want = input.playedSans[i]!;
+      if (this.branchTail[0] !== want && this.branchTail[0] !== pathSans[i]) {
+        break;
+      }
+      const expected = this.branchTail[0] ?? pathSans[i]!;
+      const move = this.board.move(expected);
+      if (!move) break;
+      this.branchTail = this.branchTail.slice(1);
+      const plyWasUser = userIsWhite ? i % 2 === 0 : i % 2 === 1;
+      if (plyWasUser) {
+        this.correctCount += 1;
+        this.firstTryCorrect += 1;
+      } else {
+        this.lastOpponentSan = move.san;
+      }
+    }
+    this.autoPlayOpponentFromBranch();
+    this.hintsUsed = Math.max(0, Math.floor(input.hintsUsed ?? 0));
+    this.revealedCount = Math.max(0, Math.floor(input.revealedCount ?? 0));
+    this.totalErrors = Math.max(0, Math.floor(input.totalErrors ?? 0));
+    // firstTryCorrect was inflated above; clamp to remaining user moves found.
+    this.firstTryCorrect = Math.min(
+      this.correctCount,
+      Math.max(0, this.correctCount - this.totalErrors),
+    );
+    if (input.fullSolutionRequested || input.courseConsulted) {
+      this.fullSolutionRequested = true;
+    }
+    this.awaitingRetry = false;
+    this.incorrectSan = null;
+    this.resetPlyTracking();
+    return this.snapshot();
+  }
+
+  /** Mark course consultation as full-solution assistance without revealing SANs on the board. */
+  markCourseConsulted(): ContinueLineSessionSnapshot {
+    if (this.phase === 'reciting') {
+      this.fullSolutionRequested = true;
+      this.pushEvent('line-revealed', {
+        expectedSan: this.branchTail[0] ?? null,
+        revealedOnPly: true,
+        revealed: true,
+        firstTrySuccess: false,
+        assisted: false,
+        autonomousSuccess: false,
+      });
+    }
+    return this.snapshot();
+  }
+
   applyChessMove(move: Move): ContinueLineAttemptResult {
     if (this.phase !== 'reciting' || !this.rep) {
       return { kind: 'wrong', snapshot: this.snapshot() };

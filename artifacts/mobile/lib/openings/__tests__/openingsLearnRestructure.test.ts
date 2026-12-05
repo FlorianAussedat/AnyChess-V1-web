@@ -122,8 +122,11 @@ describe('ephemeral study training', () => {
     assert.match(screen, /leaveEphemeralOpeningExercise/);
     assert.match(screen, /router\.push\(opened\.href\)/);
     assert.match(screen, /\/openings\/study\?fileId=/);
-    assert.doesNotMatch(play, /getEphemeralOpeningSession\(\)/);
-    assert.doesNotMatch(continueLine, /getEphemeralOpeningSession\(\)/);
+    // Resume after “Voir le cours” / analyzer may read the parked attempt id.
+    assert.match(play, /resumeAttemptId|getEphemeralOpeningSession/);
+    assert.match(continueLine, /resumeAttemptId|getEphemeralOpeningSession|parkOpeningExerciseAttempt/);
+    assert.match(screen, /parkOpeningExerciseAttempt/);
+    assert.match(screen, /buildViewCourseHref/);
   });
 });
 

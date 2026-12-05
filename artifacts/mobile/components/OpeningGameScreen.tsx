@@ -8,7 +8,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useColors } from '@/hooks/useColors';
 import { useAppSafeInsets } from '@/hooks/useAppSafeInsets';
 import { useBoardCoordinates } from '@/hooks/useBoardCoordinates';
@@ -41,6 +41,8 @@ import { buildAssistanceActions } from '@/lib/openingExerciseNav';
 import {
   buildViewCourseHref,
   parkOpeningExerciseAttempt,
+  takeParkedOpeningExerciseAttempt,
+  peekParkedOpeningExerciseAttempt,
 } from '@/lib/openingExerciseNav';
 import { GameActionRow } from '@/components/game/GameActionRow';
 import { GameStatusCard } from '@/components/game/GameStatusCard';
@@ -58,7 +60,11 @@ import {
   fitBoardSizeToViewport,
 } from '@/lib/game/boardSize';
 import { openPgnInAnalyzer } from '@/lib/gameLibrary';
-import { leaveEphemeralOpeningExercise, getEphemeralOpeningSession } from '@/lib/repertoire';
+import {
+  leaveEphemeralOpeningExercise,
+  getEphemeralOpeningSession,
+  setEphemeralOpeningSession,
+} from '@/lib/repertoire';
 import { formatSanForDisplay } from '@/lib/chess/notation';
 import { useSpeechInput } from '@/services/SpeechRecognitionService';
 import { useOpeningIdentity } from '@/hooks/useOpeningIdentity';
@@ -125,15 +131,16 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
     undoAndThinkAgain,
     hintExpectedMove,
     showExpectedMove,
-    markContinuationRevealed,
-    assistArrow,
-    reviewStats,
-    getFinalLineComment,
-    restartLine,
-    nextLine,
-    exportPgn,
-    downloadPgn,
-  } = useOpeningGame();
+  markContinuationRevealed,
+  assistArrow,
+  reviewStats,
+  restoreReviewAttempt,
+  getFinalLineComment,
+  restartLine,
+  nextLine,
+  exportPgn,
+  downloadPgn,
+} = useOpeningGame();
 
   const playParams = useLocalSearchParams();
   const resumeSessionId =
@@ -277,21 +284,43 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
   const viewCourse = () => {
     const session = getEphemeralOpeningSession();
     if (!session) return;
+    const focusPly =
+      theoryExit?.kind === 'player-deviation' ? theoryExit.ply : history.length;
+    // Course shows the full annotated line → count as continuation reveal.
+    markContinuationRevealed();
+    const attemptId =
+      session.resumeAttemptId ??
+      peekParkedOpeningExerciseAttempt()?.attemptId ??
+      `play-${session.pathId}-${Date.now()}`;
+    setEphemeralOpeningSession({
+      ...session,
+      resumeAttemptId: attemptId,
+      focusPly,
+      focusNodeId: session.focusNodeId ?? null,
+    });
     parkOpeningExerciseAttempt({
-      attemptId: session.resumeAttemptId ?? session.pathId,
+      attemptId,
       mode: 'play',
       origin: session.origin,
       fileId: session.fileId,
       folderId: session.folderId,
       pathId: session.pathId,
-      pathSans: session.pathSans,
-      focusPly: history.length,
+      pathSans: session.pathSans.slice(),
+      playedSans: history.slice(),
+      focusPly,
+      nodeId: session.focusNodeId ?? null,
       side: session.side,
       attemptPersisted: false,
-      hintsUsed: 0,
-      revealedMoveCount: 0,
-      fullSolutionRequested: false,
+      hintsUsed: reviewStats.hintsUsed,
+      revealedMoveCount: Math.max(
+        reviewStats.revealedMoveCount,
+        reviewStats.revealedContinuation ? 1 : 0,
+      ),
+      fullSolutionRequested: true,
+      errorPlies: reviewStats.errorPlies.slice(),
+      errorProposedSans: { ...reviewStats.errorProposedSans },
       boardHidden: !boardVisible,
+      courseConsulted: true,
       parkedAtMs: Date.now(),
     });
     router.push(
@@ -299,11 +328,64 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
         fileId: session.fileId,
         folderId: session.folderId,
         pathId: session.pathId,
-        ply: history.length,
+        nodeId: session.focusNodeId,
+        ply: focusPly,
         returnTo: 'play',
       }) as Href,
     );
   };
+
+  // After course visit: clear park on focus. Remount restores counters.
+  useFocusEffect(
+    useCallback(() => {
+      const parked = peekParkedOpeningExerciseAttempt();
+      if (!parked || parked.mode !== 'play') return;
+      const session = getEphemeralOpeningSession();
+      if (!session || session.pathId !== parked.pathId) return;
+      const needsRestore =
+        reviewStats.hintsUsed === 0 &&
+        reviewStats.revealedMoveCount === 0 &&
+        !reviewStats.revealedContinuation &&
+        (parked.courseConsulted ||
+          parked.hintsUsed > 0 ||
+          parked.revealedMoveCount > 0 ||
+          (parked.errorPlies?.length ?? 0) > 0);
+      const taken = takeParkedOpeningExerciseAttempt(parked.pathId);
+      if (!taken) return;
+      if (needsRestore) {
+        restoreReviewAttempt({
+          revealedContinuation:
+            taken.fullSolutionRequested || taken.courseConsulted,
+          hintPlies:
+            taken.hintsUsed > 0
+              ? Array.from({ length: taken.hintsUsed }, () => taken.focusPly)
+              : [],
+          revealedPlies:
+            taken.revealedMoveCount > 0
+              ? Array.from({ length: taken.revealedMoveCount }, () => taken.focusPly)
+              : [],
+          errorPlies: taken.errorPlies ?? [],
+          errorProposedSans: taken.errorProposedSans ?? {},
+          wrongAttemptsByPly: Object.fromEntries(
+            (taken.errorPlies ?? []).map((ply) => [ply, 1]),
+          ),
+        });
+      } else if (taken.courseConsulted || taken.fullSolutionRequested) {
+        markContinuationRevealed();
+      }
+      setEphemeralOpeningSession({
+        ...session,
+        resumeAttemptId: taken.attemptId,
+        focusPly: taken.focusPly,
+      });
+    }, [
+      markContinuationRevealed,
+      restoreReviewAttempt,
+      reviewStats.hintsUsed,
+      reviewStats.revealedContinuation,
+      reviewStats.revealedMoveCount,
+    ]),
+  );
 
   const commitTypedMove = useCallback(
     (raw: string, source: 'text' | 'voice' = 'text'): boolean => {
@@ -636,6 +718,44 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
           }
           onAnalyzeGame={async () => {
             const pgn = exportPgn();
+            const session = getEphemeralOpeningSession();
+            if (session && trainingState !== 'lineComplete') {
+              const attemptId =
+                session.resumeAttemptId ??
+                peekParkedOpeningExerciseAttempt()?.attemptId ??
+                `play-${session.pathId}-${Date.now()}`;
+              setEphemeralOpeningSession({
+                ...session,
+                resumeAttemptId: attemptId,
+                focusPly: history.length,
+              });
+              parkOpeningExerciseAttempt({
+                attemptId,
+                mode: 'play',
+                origin: session.origin,
+                fileId: session.fileId,
+                folderId: session.folderId,
+                pathId: session.pathId,
+                pathSans: session.pathSans.slice(),
+                playedSans: history.slice(),
+                focusPly: history.length,
+                side: session.side,
+                attemptPersisted: false,
+                hintsUsed: reviewStats.hintsUsed,
+                revealedMoveCount: reviewStats.revealedMoveCount,
+                fullSolutionRequested:
+                  reviewStats.revealedContinuation ||
+                  reviewStats.revealedMoveCount > 0,
+                errorPlies: reviewStats.errorPlies.slice(),
+                errorProposedSans: { ...reviewStats.errorProposedSans },
+                boardHidden: !boardVisible,
+                courseConsulted: false,
+                parkedAtMs: Date.now(),
+                extras: { fromAnalyzer: true },
+              });
+            } else {
+              leaveEphemeralOpeningExercise();
+            }
             const opened = await openPgnInAnalyzer({
               pgnText: pgn,
               fileName: 'ouverture.pgn',
@@ -645,7 +765,6 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
               source: 'live',
             });
             if (!opened) return;
-            leaveEphemeralOpeningExercise();
             router.push(opened.href);
           }}
           onViewCourse={currentSession ? viewCourse : undefined}

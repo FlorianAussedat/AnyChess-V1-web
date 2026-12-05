@@ -15,14 +15,23 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { Chess } from 'chess.js';
 import type { Move } from 'chess.js';
 import * as Haptics from 'expo-haptics';
 import { Audio } from 'expo-av';
 import { DesignTokens } from '@/constants/designTokens';
 import { OpeningExerciseEndActions } from '@/components/openings/OpeningExerciseEndActions';
-import { buildAssistanceActions, buildViewCourseHref, hasOtherStudyVariant, pickOtherStudyVariant } from '@/lib/openingExerciseNav';
+import {
+  buildAssistanceActions,
+  buildViewCourseHref,
+  hasOtherStudyVariant,
+  isOpeningExerciseParkedForCourse,
+  parkOpeningExerciseAttempt,
+  peekParkedOpeningExerciseAttempt,
+  pickOtherStudyVariant,
+  takeParkedOpeningExerciseAttempt,
+} from '@/lib/openingExerciseNav';
 import { classifyExerciseResult } from '@/lib/openingPedagogy';
 import { resolvedCommentOnReviewedLinePly } from '@/lib/repertoire/reviewLineComment';
 import { useColors } from '@/hooks/useColors';
@@ -35,7 +44,7 @@ import { NumberedSanRows } from '@/components/moves/NumberedSanRows';
 import { ExpectedMoveAssistBlock } from '@/components/openings/ExpectedMoveAssistBlock';
 import { sideLabel } from '@/components/RepertoireSidePicker';
 import { useActiveSessionBack } from '@/hooks/useActiveSessionBack';
-import { repertoireService, mixedTrainingKey, pickMixedLine, filterEntriesByReviewSide, ephemeralSessionForOrigin, repertoireFromSans, leaveEphemeralOpeningExercise, applyReviewPick, pickReviewLineFromMemory, listReviewPoolEntries, recordOpeningRevisionResult, setEphemeralOpeningSession, trainingPathsForPgn } from '@/lib/repertoire';
+import { repertoireService, mixedTrainingKey, pickMixedLine, filterEntriesByReviewSide, ephemeralSessionForOrigin, getEphemeralOpeningSession, repertoireFromSans, leaveEphemeralOpeningExercise, applyReviewPick, pickReviewLineFromMemory, listReviewPoolEntries, recordOpeningRevisionResult, setEphemeralOpeningSession, trainingPathsForPgn } from '@/lib/repertoire';
 import { resolveNextReviewPick, requeueFailedOpeningLine } from '@/lib/openingRevision';
 import type { ReviewSideFilter } from '@/lib/repertoire';
 import { getOpeningDisplayName } from '@/lib/openings';
@@ -258,7 +267,13 @@ export default function ContinueLineScreen() {
       reviewLineRef.current = null;
       statsPersistedRef.current = false;
       statsStatusRef.current = null;
-      statsSessionIdRef.current = newOpeningStatsId('osess');
+      const parkedResume = peekParkedOpeningExerciseAttempt();
+      const resumeParked =
+        parkedResume?.mode === 'recite-line' ? parkedResume : null;
+      statsSessionIdRef.current =
+        resumeParked?.attemptId ??
+        getEphemeralOpeningSession()?.resumeAttemptId ??
+        newOpeningStatsId('osess');
       statsLineRef.current = null;
       const eph = ephemeralSessionForOrigin(fromOrigin);
       if (eph?.origin === 'study') {
@@ -283,6 +298,27 @@ export default function ContinueLineScreen() {
           setLoading(false);
           setSnap(next);
           return;
+        }
+        if (
+          resumeParked &&
+          resumeParked.pathId === (path?.id ?? eph.pathId)
+        ) {
+          const taken = takeParkedOpeningExerciseAttempt(resumeParked.pathId);
+          if (taken) {
+            const restored = session.restoreParkedProgress({
+              playedSans: taken.playedSans,
+              hintsUsed: taken.hintsUsed,
+              revealedCount: taken.revealedMoveCount,
+              fullSolutionRequested: taken.fullSolutionRequested,
+              totalErrors: taken.totalErrors,
+              courseConsulted: taken.courseConsulted,
+            });
+            setSnap(restored);
+            if (taken.boardHidden) setBoardRevealed(false);
+            setLoading(false);
+            setFeedback(null);
+            return;
+          }
         }
         const begun = session.beginRecitation();
         setSnap(begun.snapshot);
@@ -336,6 +372,26 @@ export default function ContinueLineScreen() {
             pathId: path?.id ?? sessionData.pathId,
           };
           statsLineRef.current = reviewLineRef.current;
+          if (
+            resumeParked &&
+            resumeParked.pathId === reviewLineRef.current.pathId
+          ) {
+            const taken = takeParkedOpeningExerciseAttempt(resumeParked.pathId);
+            if (taken) {
+              const restored = session.restoreParkedProgress({
+                playedSans: taken.playedSans,
+                hintsUsed: taken.hintsUsed,
+                revealedCount: taken.revealedMoveCount,
+                fullSolutionRequested: taken.fullSolutionRequested,
+                totalErrors: taken.totalErrors,
+                courseConsulted: taken.courseConsulted,
+              });
+              setSnap(restored);
+              if (taken.boardHidden) setBoardRevealed(false);
+              setLoading(false);
+              return;
+            }
+          }
           const begun = session.beginRecitation();
           setSnap(begun.snapshot);
           setLoading(false);
@@ -659,12 +715,57 @@ export default function ContinueLineScreen() {
   }, [courseLine, snap]);
 
   const viewCourse = courseLine && courseFile ? () => {
-    router.push(buildViewCourseHref({
+    const eph = getEphemeralOpeningSession();
+    const pathId = studySession?.pathId ?? courseLine.pathId;
+    const pathSans =
+      eph?.pathSans?.slice() ??
+      sessionRef.current.getPath()?.sans.slice() ??
+      [];
+    const attemptId =
+      eph?.resumeAttemptId ??
+      statsSessionIdRef.current ??
+      newOpeningStatsId('osess');
+    statsSessionIdRef.current = attemptId;
+    sessionRef.current.markCourseConsulted();
+    setSnap(sessionRef.current.snapshot());
+    if (eph) {
+      setEphemeralOpeningSession({
+        ...eph,
+        resumeAttemptId: attemptId,
+        focusPly: snap.progressHalfMoves,
+      });
+    }
+    parkOpeningExerciseAttempt({
+      attemptId,
+      mode: 'recite-line',
+      origin:
+        fromOrigin === 'review' || fromOrigin === 'study' ? fromOrigin : 'unknown',
       fileId: courseLine.fileId,
-      folderId: activeFolderIdRef.current ?? undefined,
-      pathId: studySession?.pathId ?? courseLine.pathId,
-      ply: snap.progressHalfMoves,
-    }) as Href);
+      folderId: activeFolderIdRef.current ?? eph?.folderId ?? '',
+      pathId,
+      pathSans,
+      playedSans: snap.recitedSans.slice(),
+      focusPly: snap.progressHalfMoves,
+      nodeId: eph?.focusNodeId ?? null,
+      side: snap.trainingSide === 'black' ? 'black' : 'white',
+      attemptPersisted: statsPersistedRef.current,
+      hintsUsed: snap.hintsUsed,
+      revealedMoveCount: snap.revealedCount,
+      fullSolutionRequested: true,
+      totalErrors: snap.totalErrors,
+      boardHidden: !boardRevealed,
+      courseConsulted: true,
+      parkedAtMs: Date.now(),
+    });
+    router.push(
+      buildViewCourseHref({
+        fileId: courseLine.fileId,
+        folderId: activeFolderIdRef.current ?? undefined,
+        pathId,
+        ply: snap.progressHalfMoves,
+        returnTo: 'continue',
+      }) as Href,
+    );
   } : undefined;
 
   const leaveContinue = useCallback(() => {
@@ -680,20 +781,45 @@ export default function ContinueLineScreen() {
 
   // Background / unmount: flush observed attempts as interrupted without mutating
   // the live session (markAbandoned is reserved for explicit leave).
+  // Skip when parked for “Voir le cours” so return reuses the same attempt.
   useEffect(() => {
     const onChange = (state: AppStateStatus) => {
       if (state !== 'background' && state !== 'inactive') return;
+      if (isOpeningExerciseParkedForCourse()) return;
       if (sessionRef.current.snapshot().phase !== 'reciting') return;
       persistCurrentStats('interrupted');
     };
     const sub = AppState.addEventListener('change', onChange);
     return () => {
       sub.remove();
+      if (isOpeningExerciseParkedForCourse()) return;
       if (sessionRef.current.snapshot().phase === 'reciting') {
         persistCurrentStats('interrupted');
       }
     };
   }, [persistCurrentStats]);
+
+  // Return from course while the screen stayed mounted: clear park, keep state.
+  useFocusEffect(
+    useCallback(() => {
+      const parked = peekParkedOpeningExerciseAttempt();
+      if (!parked || parked.mode !== 'recite-line') return;
+      if (sessionRef.current.snapshot().phase !== 'reciting') return;
+      const taken = takeParkedOpeningExerciseAttempt(parked.pathId);
+      if (!taken) return;
+      statsSessionIdRef.current = taken.attemptId;
+      if (taken.boardHidden) setBoardRevealed(false);
+      const eph = getEphemeralOpeningSession();
+      if (eph) {
+        setEphemeralOpeningSession({
+          ...eph,
+          resumeAttemptId: taken.attemptId,
+          focusPly: taken.focusPly,
+        });
+      }
+      setSnap(sessionRef.current.snapshot());
+    }, []),
+  );
   const onBack = useActiveSessionBack({
     sessionActive: !loading && snap.phase === 'reciting',
     kind: 'exercice',

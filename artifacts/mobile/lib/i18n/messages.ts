@@ -658,6 +658,7 @@ export type MessageKey =
   | 'openings.mainLine'
   | 'openings.variation'
   | 'openings.returnToCourse'
+  | 'openings.returnToExercise'
   | 'openings.playThisLine'
   | 'openings.continueThisLine'
   | 'openings.analyzeGame'
@@ -2751,6 +2752,7 @@ const fr: Dict = {
   'openings.mainLine': 'ligne principale',
   'openings.variation': 'variante',
   'openings.returnToCourse': '↩ Revenir au cours',
+  'openings.returnToExercise': '↩ Revenir à l’exercice',
   'openings.playThisLine': 'Jouer cette ligne',
   'openings.continueThisLine': 'Réciter cette ligne',
   'openings.analyzeGame': 'Analyser la partie',
@@ -4995,6 +4997,7 @@ const en: Dict = {
   'openings.mainLine': 'main line',
   'openings.variation': 'variation',
   'openings.returnToCourse': '↩ Back to the lesson',
+  'openings.returnToExercise': '↩ Back to the exercise',
   'openings.playThisLine': 'Play this line',
   'openings.continueThisLine': 'Recite this line',
   'openings.analyzeGame': 'Analyse the game',

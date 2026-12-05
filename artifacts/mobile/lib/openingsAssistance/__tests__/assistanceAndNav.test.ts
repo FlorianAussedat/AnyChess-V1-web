@@ -209,6 +209,7 @@ describe('course parking / href', () => {
       folderId: 'fold',
       pathId: 'p1',
       pathSans: ['e4'],
+      playedSans: ['e4'],
       focusPly: 2,
       side: 'white',
       attemptPersisted: false,
@@ -216,6 +217,7 @@ describe('course parking / href', () => {
       revealedMoveCount: 0,
       fullSolutionRequested: false,
       boardHidden: true,
+      courseConsulted: true,
       parkedAtMs: 1,
     });
     const href = buildViewCourseHref({

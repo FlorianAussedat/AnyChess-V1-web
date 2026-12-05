@@ -91,6 +91,20 @@ export class OpeningReviewAttempt {
     this.revealedContinuation = true;
   }
 
+  /** Restore counters after a parked course visit / remount (same attempt). */
+  restoreFromSnapshot(snap: Partial<OpeningReviewAttemptSnapshot>): void {
+    for (const ply of snap.errorPlies ?? []) {
+      const proposed = snap.errorProposedSans?.[ply];
+      const attempts = snap.wrongAttemptsByPly?.[ply] ?? 1;
+      for (let i = 0; i < attempts; i += 1) {
+        this.markError(ply, i === 0 ? proposed : null);
+      }
+    }
+    for (const ply of snap.hintPlies ?? []) this.markHint(ply);
+    for (const ply of snap.revealedPlies ?? []) this.markReveal(ply);
+    if (snap.revealedContinuation) this.markContinuationRevealed();
+  }
+
   snapshot(): OpeningReviewAttemptSnapshot {
     const errorMoveCount = this.wrongAttemptsByPly.size;
     const revealedMoveCount = this.revealedPlies.size;

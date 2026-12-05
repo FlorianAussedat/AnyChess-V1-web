@@ -16,6 +16,8 @@ export type ParkedOpeningExerciseAttempt = {
   folderId: string;
   pathId: string;
   pathSans: string[];
+  /** SAN moves already played successfully before the park (prefix of pathSans). */
+  playedSans: string[];
   /** 0-based ply of the expected / error move when leaving. */
   focusPly: number;
   /** Reader / study node id when known. */
@@ -28,8 +30,18 @@ export type ParkedOpeningExerciseAttempt = {
   hintsUsed: number;
   revealedMoveCount: number;
   fullSolutionRequested: boolean;
+  /** Distinct error plies recorded before parking (Play). */
+  errorPlies?: number[];
+  /** Proposed SAN at first error for a ply (Play). */
+  errorProposedSans?: Record<number, string>;
+  /** Recite: wrong attempts count. */
+  totalErrors?: number;
   /** Recite: board was still hidden. */
   boardHidden: boolean;
+  /** True when the player opened “Voir le cours” (counts as assistance). */
+  courseConsulted: boolean;
+  /** Opaque extras (menu state, feeling, …). */
+  extras?: Record<string, unknown>;
   parkedAtMs: number;
 };
 
@@ -45,10 +57,19 @@ export function peekParkedOpeningExerciseAttempt(): ParkedOpeningExerciseAttempt
   return parked;
 }
 
-export function takeParkedOpeningExerciseAttempt(): ParkedOpeningExerciseAttempt | null {
+export function takeParkedOpeningExerciseAttempt(
+  pathId?: string,
+): ParkedOpeningExerciseAttempt | null {
+  if (!parked) return null;
+  if (pathId != null && parked.pathId !== pathId) return null;
   const current = parked;
   parked = null;
   return current;
+}
+
+/** True while an exercise is parked for a course / analyzer visit (skip abandon flush). */
+export function isOpeningExerciseParkedForCourse(): boolean {
+  return parked != null;
 }
 
 export function clearParkedOpeningExerciseAttempt(): void {

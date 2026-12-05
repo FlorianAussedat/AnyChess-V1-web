@@ -15,6 +15,7 @@ import { ScreenHeader } from '@/components/ScreenHeader';
 import {
   applyReviewPick,
   ephemeralSessionForOrigin,
+  getEphemeralOpeningSession,
   leaveEphemeralOpeningExercise,
   listReviewPoolEntries,
   pickReviewLineFromMemory,
@@ -39,7 +40,12 @@ import {
 import { preferencesStore } from '@/lib/preferences';
 import { persistPlayOpeningStats, newOpeningStatsId } from '@/lib/openingStats';
 import { resolveNextReviewPick } from '@/lib/openingRevision';
-import { hasOtherStudyVariant, pickOtherStudyVariant } from '@/lib/openingExerciseNav';
+import {
+  hasOtherStudyVariant,
+  isOpeningExerciseParkedForCourse,
+  peekParkedOpeningExerciseAttempt,
+  pickOtherStudyVariant,
+} from '@/lib/openingExerciseNav';
 import { openingEnrichmentStore } from '@/lib/repertoire/OpeningEnrichmentStore';
 
 /**
@@ -358,7 +364,15 @@ function ReviewAttemptRecorder({
 
   useEffect(() => {
     statsPersistedRef.current = false;
-    statsSessionIdRef.current = newOpeningStatsId('osess');
+    const eph = getEphemeralOpeningSession();
+    const parked = peekParkedOpeningExerciseAttempt();
+    const resumeId =
+      eph?.resumeAttemptId ??
+      (parked && parked.pathId === pathId ? parked.attemptId : null);
+    statsSessionIdRef.current = resumeId ?? newOpeningStatsId('osess');
+    if (eph && resumeId && eph.resumeAttemptId !== resumeId) {
+      setEphemeralOpeningSession({ ...eph, resumeAttemptId: resumeId });
+    }
     startedAtIsoRef.current = new Date().toISOString();
   }, [pathId]);
 
@@ -415,10 +429,11 @@ function ReviewAttemptRecorder({
   trainingStateRef.current = trainingState;
 
   // Flush evaluated work on unmount (Android back / screen dispose) without
-  // inventing empty abandoned sessions.
+  // inventing empty abandoned sessions. Skip when parked for “Voir le cours”.
   useEffect(() => {
     return () => {
       if (trainingStateRef.current === 'lineComplete') return;
+      if (isOpeningExerciseParkedForCourse()) return;
       persistStats('abandoned');
     };
   }, [persistStats]);

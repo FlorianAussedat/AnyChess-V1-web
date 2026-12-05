@@ -1,3 +1,5 @@
+import { isOpeningExerciseParkedForCourse } from '../openingExerciseNav/parkedExercise.ts';
+
 /**
  * In-memory session for a single-line opening exercise.
  * Never written to the repertoire store.
@@ -74,13 +76,20 @@ function isCourseReturnPath(pathname: string | null | undefined): boolean {
   );
 }
 
+function isAnalyzerPath(pathname: string | null | undefined): boolean {
+  if (!pathname) return false;
+  const clean = pathname.split('?')[0]?.replace(/\/+$/, '') || '/';
+  return clean === '/parties/analyzer' || clean.startsWith('/parties/');
+}
+
 /**
  * Drop the parked line when leaving an exercise route (back, replace, hub,
  * analyser, learning, another mode, unmount). Staying on play/continue keeps it
  * so “ligne suivante” can replace the session in place.
  *
- * Visiting the course with `from=exercise` keeps the ephemeral session so the
- * user can return without spawning a duplicate attempt.
+ * Visiting the course with `from=exercise` (or Stockfish analyzer while an
+ * attempt is parked) keeps the ephemeral session so the user can return without
+ * spawning a duplicate attempt.
  */
 export function releaseEphemeralOpeningSessionIfLeaving(
   previousPathname: string | null | undefined,
@@ -89,6 +98,9 @@ export function releaseEphemeralOpeningSessionIfLeaving(
   if (!isOpeningExercisePath(previousPathname)) return false;
   if (isOpeningExercisePath(nextPathname)) return false;
   if (isCourseReturnPath(nextPathname)) return false;
+  if (isOpeningExerciseParkedForCourse() && isAnalyzerPath(nextPathname)) {
+    return false;
+  }
   leaveEphemeralOpeningExercise();
   return true;
 }

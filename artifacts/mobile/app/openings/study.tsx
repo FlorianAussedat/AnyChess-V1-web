@@ -43,6 +43,7 @@ import {
   shouldShowOpeningBoardAnnotations,
   shouldShowOpeningComments,
   stripBoardAnnotationDirectives,
+  trainingPathsForPgn,
 } from '@/lib/repertoire';
 import { CreateVariantAction } from '@/components/openings/CreateVariantAction';
 import { parseReaderPgn } from '@/lib/gameReader';
@@ -69,8 +70,10 @@ import {
   studyGoPrev,
   studyGoStart,
   tryPlaySanSequence,
+  seekOpeningStudyState,
   type OpeningStudyState,
 } from '@/lib/openingStudy';
+import { peekParkedOpeningExerciseAttempt } from '@/lib/openingExerciseNav';
 import { formatSanForDisplay } from '@/lib/chess/notation';
 import {
   computeBoardSize,
@@ -109,7 +112,33 @@ export default function OpeningStudyScreen() {
   const router = useRouter();
   const { showCoordinates } = useBoardCoordinates();
   const { chessNotation } = usePreferences();
-  const { fileId } = useLocalSearchParams<{ fileId: string }>();
+  const {
+    fileId,
+    pathId: pathIdParam,
+    nodeId: nodeIdParam,
+    ply: plyParam,
+    returnTo: returnToParam,
+    from: fromParam,
+  } = useLocalSearchParams<{
+    fileId: string;
+    pathId?: string;
+    nodeId?: string;
+    ply?: string;
+    returnTo?: string;
+    from?: string;
+  }>();
+  const pathId = Array.isArray(pathIdParam) ? pathIdParam[0] : pathIdParam;
+  const nodeId = Array.isArray(nodeIdParam) ? nodeIdParam[0] : nodeIdParam;
+  const plyRaw = Array.isArray(plyParam) ? plyParam[0] : plyParam;
+  const focusPly =
+    plyRaw != null && plyRaw !== '' && Number.isFinite(Number(plyRaw))
+      ? Math.max(0, Math.floor(Number(plyRaw)))
+      : null;
+  const returnTo = Array.isArray(returnToParam) ? returnToParam[0] : returnToParam;
+  const fromExercise =
+    (Array.isArray(fromParam) ? fromParam[0] : fromParam) === 'exercise' ||
+    returnTo === 'play' ||
+    returnTo === 'continue';
   usePgnCommentTranslations();
 
   const [loading, setLoading] = useState(true);
@@ -164,7 +193,38 @@ export default function OpeningStudyScreen() {
         setFolderId(file.folderId);
         setSide(folder?.side === 'black' ? 'black' : 'white');
         setSourcePgn(file.pgnText);
-        setState(createOpeningStudyState(parsed.game));
+
+        const parked = peekParkedOpeningExerciseAttempt();
+        const paths = trainingPathsForPgn(file.pgnText);
+        const pathFromId = pathId
+          ? paths.find((p) => p.id === pathId) ?? null
+          : null;
+        const parkedMatch = parked?.fileId === fileId ? parked : null;
+        const seekPathSans =
+          (parkedMatch && parkedMatch.pathSans.length > 0
+            ? parkedMatch.pathSans
+            : null) ??
+          pathFromId?.sans ??
+          null;
+        const seekNodeId =
+          (nodeId && parsed.game.nodesById[nodeId] ? nodeId : null) ??
+          parkedMatch?.nodeId ??
+          null;
+        const seekPly =
+          focusPly ?? parkedMatch?.focusPly ?? null;
+
+        let nextState = createOpeningStudyState(parsed.game);
+        if (seekNodeId || seekPathSans || seekPly != null) {
+          nextState = seekOpeningStudyState({
+            game: parsed.game,
+            nodeId: seekNodeId,
+            pathSans: seekPathSans,
+            ply: seekPly,
+          });
+        }
+        setState(nextState);
+        if (pathId) setSelectedPathId(pathId);
+        else if (parkedMatch?.pathId) setSelectedPathId(parkedMatch.pathId);
         setError(null);
         setLoading(false);
       } catch (err) {
@@ -178,7 +238,7 @@ export default function OpeningStudyScreen() {
     return () => {
       cancelled = true;
     };
-  }, [fileId, t]);
+  }, [fileId, focusPly, nodeId, pathId, t]);
 
   useEffect(() => {
     lastAutoTabNodeId.current = null;
@@ -404,6 +464,25 @@ export default function OpeningStudyScreen() {
       ]}
     >
       <ScreenHeader title={title} />
+
+      {fromExercise ? (
+        <Pressable
+          onPress={() => {
+            if (returnTo === 'play' || returnTo === 'continue') {
+              router.back();
+              return;
+            }
+            router.back();
+          }}
+          style={[styles.returnExerciseBtn, { backgroundColor: colors.primary }]}
+          accessibilityRole="button"
+          testID="opening-study-return-exercise"
+        >
+          <Text style={[styles.returnLabel, { color: colors.primaryForeground }]}>
+            {t('openings.returnToExercise')}
+          </Text>
+        </Pressable>
+      ) : null}
 
       <ScrollView
         style={styles.scroll}
@@ -668,6 +747,14 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 8,
+  },
+  returnExerciseBtn: {
+    marginHorizontal: 4,
+    marginBottom: 4,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    alignItems: 'center',
   },
   returnLabel: { fontSize: 13, fontFamily: 'Inter_600SemiBold' },
   tabs: { flexDirection: 'row', gap: 8 },

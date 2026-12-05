@@ -13,6 +13,7 @@ export {
   peekParkedOpeningExerciseAttempt,
   takeParkedOpeningExerciseAttempt,
   clearParkedOpeningExerciseAttempt,
+  isOpeningExerciseParkedForCourse,
   buildViewCourseHref,
   __resetParkedOpeningExerciseForTests,
   type ParkedOpeningExerciseAttempt,

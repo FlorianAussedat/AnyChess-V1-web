@@ -8,7 +8,14 @@ import { useColors } from '@/hooks/useColors';
 export default function OpeningsLayout() {
   const colors = useColors();
   return (
-    <Stack screenOptions={{ headerShown: false }}>
+    <Stack
+      screenOptions={{
+        headerShown: false,
+        // Keep nested routes on the active theme surface (Éclipse) so RN Web
+        // and Android do not flash a system white/gray behind screen content.
+        contentStyle: { backgroundColor: colors.background },
+      }}
+    >
       <Stack.Screen name="index" />
       <Stack.Screen name="review" />
       <Stack.Screen name="learn" />
@@ -21,7 +28,7 @@ export default function OpeningsLayout() {
       <Stack.Screen name="continue" />
       <Stack.Screen name="stats" />
       <Stack.Screen name="stats-line" />
-      <Stack.Screen name="stats-attempt" options={{ contentStyle: { backgroundColor: colors.background } }} />
+      <Stack.Screen name="stats-attempt" />
       <Stack.Screen name="tree" />
     </Stack>
   );

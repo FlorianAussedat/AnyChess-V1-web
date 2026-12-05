@@ -118,6 +118,8 @@ interface OpeningGameContextValue {
   } | null;
   /** Count show-full-line as a continuation reveal for Review success. */
   markContinuationRevealed: () => void;
+  /** Restore assist / error counters after a parked course remount. */
+  restoreReviewAttempt: (snap: Partial<OpeningReviewAttemptSnapshot>) => void;
   /** Last assist arrow for the board (hint / reveal-move). */
   assistArrow: { from: string; to: string; kind: 'hint' | 'reveal-move' } | null;
   reviewStats: OpeningReviewAttemptSnapshot;
@@ -918,6 +920,15 @@ export function OpeningGameProvider({
     bumpReviewStats();
   }, [bumpReviewStats, resetReviewAttempt]);
 
+  const restoreReviewAttempt = useCallback(
+    (snap: Partial<OpeningReviewAttemptSnapshot>) => {
+      if (!reviewAttemptRef.current) resetReviewAttempt();
+      reviewAttemptRef.current?.restoreFromSnapshot(snap);
+      bumpReviewStats();
+    },
+    [bumpReviewStats, resetReviewAttempt],
+  );
+
   const getFinalLineComment = useCallback((): string | null => {
     const pathSans = trainingPathRef.current;
     if (!pathSans?.length) return null;
@@ -1015,6 +1026,7 @@ export function OpeningGameProvider({
         hintExpectedMove,
         showExpectedMove,
         markContinuationRevealed,
+        restoreReviewAttempt,
         assistArrow,
         reviewStats,
         getFinalLineComment,
