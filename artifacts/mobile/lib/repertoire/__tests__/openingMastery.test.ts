@@ -221,7 +221,8 @@ describe('Review pool ignores mastery and priority', () => {
   it('flattenReviewLines keeps every training path', () => {
     const src = read('lib/repertoire/pickReviewLine.ts');
     assert.match(src, /flattenReviewLines/);
-    assert.match(src, /Uniform draw among every line/);
+    // Random mode is family-balanced (equal weight per family), not flat 1/N.
+    assert.match(src, /family-balanced/);
     assert.doesNotMatch(src, /isOpeningLineMastered/);
     assert.doesNotMatch(src, /file\.priority/);
     assert.doesNotMatch(src, /pickBalanced/);
