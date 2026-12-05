@@ -5,8 +5,8 @@
  * under the board (Play) or under blind notation (Réciter) without changing
  * the assistance contract.
  */
-import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useColors } from '@/hooks/useColors';
 import { useTranslation } from '@/hooks/useTranslation';
 import { DesignTokens } from '@/constants/designTokens';
@@ -54,7 +54,7 @@ export function ExpectedMoveAssistBlock({
         styles.wrap,
         {
           backgroundColor: colors.card,
-          borderColor: colors.border,
+          borderStartColor: colors.primary,
         },
       ]}
     >
@@ -79,7 +79,7 @@ export function ExpectedMoveAssistBlock({
           {hintCue}
         </Text>
       ) : null}
-      {moveLabel && level !== 'hint' ? (
+      {moveLabel && level === 'reveal-move' ? (
         <Text
           testID={`${testID}-move`}
           style={{
@@ -122,20 +122,52 @@ export function ExpectedMoveAssistBlock({
           })}
         </Text>
       ) : null}
-      {comment ? (
-        <View testID="opening-expected-pgn-comment">
-          <Text
-            testID={`${testID}-comment`}
-            style={{
-              color: colors.mutedForeground,
-              fontFamily: DesignTokens.typography.weightRegular,
-              fontSize: 13,
-              marginTop: 4,
-            }}
-          >
-            {comment}
+      {comment && level !== 'hint' ? (
+        <AssistComment key={comment} comment={comment} testID={testID} />
+      ) : null}
+    </View>
+  );
+}
+
+function AssistComment({
+  comment,
+  testID,
+}: {
+  comment: string;
+  testID: string;
+}) {
+  const colors = useColors();
+  const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
+  const [long, setLong] = useState(false);
+  return (
+    <View testID="opening-expected-pgn-comment">
+      <Text
+        testID={`${testID}-comment`}
+        numberOfLines={expanded ? undefined : 3}
+        onTextLayout={({ nativeEvent }) => {
+          if (nativeEvent.lines.length > 3) setLong(true);
+        }}
+        style={{ color: colors.foreground, fontSize: 13, lineHeight: 19 }}
+      >
+        {comment}
+      </Text>
+      {long || comment.length > 120 ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          onPress={() => setExpanded((value) => !value)}
+          style={{
+            minHeight: DesignTokens.minTouchTarget,
+            justifyContent: 'center',
+          }}
+        >
+          <Text style={{ color: colors.primary, fontSize: 13 }}>
+            {t(
+              expanded ? 'openings.commentCollapse' : 'openings.commentExpand',
+            )}
           </Text>
-        </View>
+        </Pressable>
       ) : null}
     </View>
   );
@@ -143,7 +175,7 @@ export function ExpectedMoveAssistBlock({
 
 const styles = StyleSheet.create({
   wrap: {
-    borderWidth: 1,
+    borderStartWidth: 3,
     borderRadius: DesignTokens.radius.md,
     paddingVertical: 10,
     paddingHorizontal: 12,

@@ -31,18 +31,17 @@ describe('Récite end menu — Play-aligned panel', () => {
     // ChessBoard may appear only via ReciteEndPanel after completion.
     assert.doesNotMatch(continueScreen, /<ChessBoard[\s\S]*phase === 'reciting'/);
     assert.match(continueScreen, /!finished &&/);
-    assert.match(panel, /HiddenBoardPlaceholder/);
+    assert.match(panel, /boardRevealed \? \(\s*<View[^>]+recite-end-board-block/);
     assert.match(panel, /recite-end-reveal-board/);
     assert.match(panel, /ChessBoard/);
   });
 
   it('exposes restart / next / quit like Play end intents', () => {
-    assert.match(panel, /openings\.replaySameLine/);
-    assert.match(panel, /openings\.newLine/);
-    assert.match(panel, /openings\.returnToRepertoire/);
-    assert.match(panel, /recite-end-restart/);
-    assert.match(panel, /recite-new-line/);
-    assert.match(panel, /recite-quit/);
+    assert.match(panel, /buildOpeningExerciseEndMenu/);
+    assert.match(panel, /'replay-line': onRestart/);
+    assert.match(panel, /'next-line': onNextLine/);
+    assert.match(panel, /'finish-review': onQuit/);
+    assert.match(panel, /<OpeningExerciseEndActions/);
   });
 
   it('wires view-line-progress from continue into ReciteEndPanel', () => {
@@ -54,8 +53,7 @@ describe('Récite end menu — Play-aligned panel', () => {
   });
 
   it('reuses Play board visibility primitives without changing TheoryDecisionPanel', () => {
-    assert.match(panel, /BoardVisibilityToggle/);
-    assert.match(panel, /HiddenBoardPlaceholder/);
+    assert.match(panel, /boardRevealed \? \(\s*<View[^>]+recite-end-board-block/);
     assert.match(playScreen, /TheoryDecisionPanel/);
     assert.match(theory, /theory-line-complete-actions/);
     // Recite must not pull Stockfish / analyzer end actions into the panel.

@@ -1,4 +1,3 @@
-import { FeelingPicker } from '@/components/openings/FeelingKnight';
 /**
  * Level-3 attempt detail: result category, counters, errors with board.
  */
@@ -17,6 +16,9 @@ import { useAppSafeInsets } from '@/hooks/useAppSafeInsets';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useRepertoireLibrary } from '@/hooks/useRepertoireLibrary';
 import { useBoardSize } from '@/hooks/useBoardSize';
+import { Ionicons } from '@expo/vector-icons';
+import { FeelingPicker } from '@/components/openings/FeelingKnight';
+import { OpeningExerciseResult } from '@/components/openings/OpeningExerciseResult';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { ChessBoard } from '@/components/ChessBoard';
 import { DesignTokens } from '@/constants/designTokens';
@@ -25,9 +27,7 @@ import { boardFromFen } from '@/lib/chessCulture';
 import { buildRepertoire } from '@/lib/repertoire';
 import {
   buildAttemptDetail,
-  exerciseResultColor,
   type AttemptDetailModel,
-  type ExerciseResultCategory,
 } from '@/lib/openingPedagogy';
 
 function formatPlyLabel(plyIndex: number, san: string | null | undefined): string {
@@ -42,28 +42,6 @@ function formatDuration(ms: number): string {
   const m = Math.floor(s / 60);
   if (m <= 0) return `${s}s`;
   return `${m}:${String(s % 60).padStart(2, '0')}`;
-}
-
-function resultKey(
-  c: ExerciseResultCategory | null,
-):
-  | 'openings.exerciseResultPerfect'
-  | 'openings.exerciseResultCorrected'
-  | 'openings.exerciseResultAssisted'
-  | 'openings.exerciseResultRevealed'
-  | 'openings.exerciseResultInsufficient' {
-  switch (c) {
-    case 'perfect':
-      return 'openings.exerciseResultPerfect';
-    case 'corrected':
-      return 'openings.exerciseResultCorrected';
-    case 'assisted':
-      return 'openings.exerciseResultAssisted';
-    case 'revealed':
-      return 'openings.exerciseResultRevealed';
-    default:
-      return 'openings.exerciseResultInsufficient';
-  }
 }
 
 export default function OpeningsStatsAttemptScreen() {
@@ -143,7 +121,7 @@ export default function OpeningsStatsAttemptScreen() {
   // boardFromFen returns the 8x8 grid directly.
 
   return (
-    <View style={[styles.root, { paddingTop: contentTop, paddingBottom: contentBottom }]}>
+    <View style={[styles.root, { backgroundColor: colors.background, paddingTop: contentTop, paddingBottom: contentBottom }]}>
       <ScreenHeader
         title={t('openings.attemptDetailTitle')}
         onBack={() => {
@@ -168,7 +146,7 @@ export default function OpeningsStatsAttemptScreen() {
         </Text>
       ) : (
         <ScrollView contentContainerStyle={styles.body} testID="stats-attempt-detail">
-          <Text style={{ color: colors.foreground, fontFamily: 'Inter_700Bold', fontSize: 18 }}>
+          <Text style={{ color: colors.foreground, fontFamily: DesignTokens.typography.weightBold, fontSize: 18 }}>
             {files.find((file) => file.id === model.fileId)?.displayName ?? files.find((file) => file.id === model.fileId)?.filename ?? model.fileId}
           </Text>
           <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
@@ -188,33 +166,18 @@ export default function OpeningsStatsAttemptScreen() {
             {model.activeDurationMs > 0 ? ` · ${formatDuration(model.activeDurationMs)}` : ''}
           </Text>
 
-          <View
-            style={[
-              styles.badge,
-              {
-                backgroundColor: `${exerciseResultColor(model.resultCategory ?? 'insufficient-data')}33`,
-              },
-            ]}
-          >
-            <Text
-              style={{
-                color: exerciseResultColor(model.resultCategory ?? 'insufficient-data'),
-                fontFamily: 'Inter_600SemiBold',
-              }}
-              testID="stats-attempt-result"
-            >
-              {t(resultKey(model.resultCategory))}
+          <OpeningExerciseResult category={model.resultCategory} testID="stats-attempt-result" />
+
+          <View style={[styles.accuracy, { borderColor: colors.border }]}>
+            <Text style={[styles.accuracyValue, { color: colors.foreground }]}>
+              {model.firstTryDenominator > 0
+                ? `${model.firstTryCorrect}/${model.firstTryDenominator}`
+                : '—'}
+            </Text>
+            <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>
+              {t('openings.exerciseFirstTryRate')}
             </Text>
           </View>
-
-          <Text style={{ color: colors.foreground, fontSize: 28, fontFamily: 'Inter_700Bold' }}>
-            {model.firstTryDenominator > 0
-              ? `${model.firstTryCorrect}/${model.firstTryDenominator}`
-              : '—'}
-          </Text>
-          <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
-            {t('openings.exerciseFirstTryRate')}
-          </Text>
 
           <View style={styles.counters}>
             <View style={styles.counter}>
@@ -247,31 +210,16 @@ export default function OpeningsStatsAttemptScreen() {
               </Text>
             </View>
           </View>
-          {model.hintsUsed > 0 ? (
-            <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
-              {t('openings.attemptHintsLabel')}: {model.hintsUsed}
-            </Text>
-          ) : null}
-          {model.fullSolutionRequested === true ? (
-            <Text style={{ color: colors.mutedForeground, fontSize: 13 }} testID="stats-attempt-full-solution">
-              {t('openings.attemptFullSolutionYes')}
-            </Text>
-          ) : model.fullSolutionRequested === false ? (
-            <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
-              {t('openings.attemptFullSolutionNo')}
-            </Text>
-          ) : null}
-
-          {model.evaluableCompleted && (
-            <FeelingPicker value={model.feeling ?? null}
-              onChange={(feeling) => {
-                setModel((previous) => previous ? { ...previous, feeling } : previous);
-                void openingStatsStore.patchSessionMeta(model.sessionId, { feeling }).then((saved) => { if (!saved) void load(); }).catch(() => void load());
-              }}
-              labels={{ hard: t('openings.feelingHard'), hesitant: t('openings.feelingHesitant'),
-                comfortable: t('openings.feelingComfortable') }}
-              prompt={t('openings.feelingPrompt')} hint={t('openings.feelingHint')} />
-          )}
+          <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
+            {t('openings.attemptHintsLabel')} · {model.hintsUsed}
+          </Text>
+          <Text style={{ color: colors.mutedForeground, fontSize: 13 }} testID="stats-attempt-full-solution">
+            {model.fullSolutionRequested === true
+              ? t('openings.attemptFullSolutionYes')
+              : model.fullSolutionRequested === false
+                ? t('openings.attemptFullSolutionNo')
+                : t('openings.attemptFullSolutionUnavailable')}
+          </Text>
 
           <Text style={[styles.section, { color: colors.mutedForeground }]}>
             {model.errors.length > 0
@@ -285,53 +233,78 @@ export default function OpeningsStatsAttemptScreen() {
             </Text>
           ) : null}
 
-          <Pressable accessibilityRole="button" onPress={() =>
+          {model.errors.map((err) => {
+            const selected = focusedError?.plyIndex === err.plyIndex;
+            return (
+              <View key={err.plyIndex} style={[styles.error, { borderColor: colors.border }]}>
+                <Text style={[styles.errorTitle, { color: colors.foreground }]}>
+                  {formatPlyLabel(err.plyIndex, err.expectedSan)}
+                </Text>
+                {err.incorrectSans.length > 0 ? (
+                  <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>
+                    {t('openings.attemptYourMove', { san: err.incorrectSans.join(', ') })}
+                  </Text>
+                ) : err.detailUnavailable ? (
+                  <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>
+                    {t('openings.attemptDetailUnavailable')}
+                  </Text>
+                ) : null}
+                <Text style={[styles.metricLabel, { color: colors.foreground }]}>
+                  {t('openings.attemptExpectedMove', { san: err.expectedSan ?? '—' })}
+                </Text>
+                {err.hintUsed || err.revealed ? (
+                  <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>
+                    {[err.hintUsed && t('openings.assistHintTitle'),
+                      err.revealed && t('openings.assistRevealMoveTitle')].filter(Boolean).join(' · ')}
+                  </Text>
+                ) : null}
+                {err.fenBefore ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: selected }}
+                    onPress={() => setFocusPly(selected ? null : err.plyIndex)}
+                    style={styles.positionToggle}
+                    testID={`stats-attempt-error-${err.plyIndex}`}
+                  >
+                    <Ionicons name={selected ? 'chevron-up' : 'chevron-down'} color={colors.primary} size={16} />
+                    <Text style={{ color: colors.primary }}>
+                      {t(selected ? 'openings.lineProgressHideBoard' : 'openings.positionView')}
+                    </Text>
+                  </Pressable>
+                ) : null}
+                {board && selected ? (
+                  <View style={styles.position} testID="stats-attempt-board">
+                    <ChessBoard
+                      board={board}
+                      lastMove={null}
+                      isFlipped={model.trainingSide === 'black'}
+                      selectedSquare={null}
+                      legalDots={[]}
+                      sizeMode="wide"
+                      size={boardSize}
+                    />
+                  </View>
+                ) : null}
+              </View>
+            );
+          })}
+
+          <Pressable style={styles.positionToggle} accessibilityRole="button" onPress={() =>
             router.push(`/openings/stats-line?fileId=${encodeURIComponent(model.fileId)}&pathId=${encodeURIComponent(model.pathId)}` as Href)}>
             <Text style={{ color: colors.primary }}>{t('openings.statsWorkDifficulty')}</Text>
           </Pressable>
 
-          {model.errors.map((err) => (
-            <Pressable
-              key={err.plyIndex}
-              onPress={() => setFocusPly(err.plyIndex)}
-              style={[styles.card, { borderColor: colors.border, backgroundColor: colors.card }]}
-              testID={`stats-attempt-error-${err.plyIndex}`}
-            >
-              <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}>
-                {formatPlyLabel(err.plyIndex, err.expectedSan)}
-              </Text>
-              {err.incorrectSans.length > 0 ? (
-                <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
-                  {t('openings.attemptYourMove', { san: err.incorrectSans.join(', ') })}
-                </Text>
-              ) : err.detailUnavailable ? (
-                <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
-                  {t('openings.attemptDetailUnavailable')}
-                </Text>
-              ) : null}
-              <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
-                {t('openings.attemptExpectedMove', { san: err.expectedSan ?? '—' })}
-              </Text>
-            </Pressable>
-          ))}
+          {model.evaluableCompleted && (
+            <FeelingPicker value={model.feeling ?? null}
+              onChange={(feeling) => {
+                setModel((previous) => previous ? { ...previous, feeling } : previous);
+                void openingStatsStore.patchSessionMeta(model.sessionId, { feeling }).then((saved) => { if (!saved) void load(); }).catch(() => void load());
+              }}
+              labels={{ hard: t('openings.feelingHard'), hesitant: t('openings.feelingHesitant'),
+                comfortable: t('openings.feelingComfortable') }}
+              prompt={t('openings.feelingPrompt')} hint={t('openings.feelingHint')} />
+          )}
 
-          {board && focusedError ? (
-            <View style={{ alignItems: 'center', gap: 8 }} testID="stats-attempt-board">
-              <ChessBoard
-                board={board}
-                lastMove={null}
-                isFlipped={model.trainingSide === 'black'}
-                selectedSquare={null}
-                legalDots={[]}
-                onSquarePress={() => {}}
-                sizeMode="wide"
-                size={boardSize}
-              />
-              <Pressable onPress={() => setFocusPly(null)}>
-                <Text style={{ color: colors.primary }}>{t('openings.lineProgressHideBoard')}</Text>
-              </Pressable>
-            </View>
-          ) : null}
         </ScrollView>
       )}
     </View>
@@ -344,20 +317,26 @@ const styles = StyleSheet.create({
   body: { gap: 10, paddingBottom: 32 },
   section: {
     fontSize: 11,
-    fontFamily: 'Inter_600SemiBold',
+    fontFamily: DesignTokens.typography.weightSemiBold,
     letterSpacing: 0.6,
     textTransform: 'uppercase',
     marginTop: 8,
   },
-  badge: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
+  accuracy: {
+    flexDirection: 'row', alignItems: 'baseline', gap: DesignTokens.spacing.md,
+    borderTopWidth: 1, paddingTop: DesignTokens.spacing.sm,
   },
+  accuracyValue: { fontSize: 28, fontFamily: DesignTokens.typography.weightBold },
+  metricLabel: { fontSize: 13, flexShrink: 1 },
+  error: { borderTopWidth: 1, paddingTop: DesignTokens.spacing.sm, gap: DesignTokens.spacing.xs },
+  errorTitle: { fontSize: 16, fontFamily: DesignTokens.typography.weightSemiBold },
+  positionToggle: {
+    minHeight: DesignTokens.minTouchTarget, flexDirection: 'row',
+    alignItems: 'center', alignSelf: 'flex-start', gap: DesignTokens.spacing.sm,
+  },
+  position: { alignItems: 'center' },
   counters: { flexDirection: 'row', justifyContent: 'space-around', marginVertical: 8 },
-  counter: { alignItems: 'center', gap: 2 },
-  counterValue: { fontSize: 22, fontFamily: 'Inter_700Bold', color: '#F5F7FA' },
-  counterLabel: { fontSize: 12 },
-  card: { borderWidth: 1, borderRadius: 10, padding: 12, gap: 4 },
+  counter: { flex: 1, alignItems: 'center', gap: 2, paddingHorizontal: DesignTokens.spacing.xs },
+  counterValue: { fontSize: 22, fontFamily: DesignTokens.typography.weightBold },
+  counterLabel: { fontSize: 12, textAlign: 'center' },
 });

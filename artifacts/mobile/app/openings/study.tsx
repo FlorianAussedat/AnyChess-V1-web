@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { Chess } from 'chess.js';
+import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useColors } from '@/hooks/useColors';
 import { useAppSafeInsets } from '@/hooks/useAppSafeInsets';
@@ -402,28 +403,7 @@ export default function OpeningStudyScreen() {
         },
       ]}
     >
-      <ScreenHeader
-        title={title}
-        trailing={
-          <Pressable
-            onPress={() => {
-              if (!fileId) return;
-              const nodeId = state.currentNodeId
-                ? `&nodeId=${encodeURIComponent(state.currentNodeId)}`
-                : '';
-              router.push(
-                `/openings/annotate?fileId=${encodeURIComponent(fileId)}${nodeId}` as Href,
-              );
-            }}
-            style={[styles.annotateBtn, { borderColor: colors.border, backgroundColor: colors.card }]}
-            testID="opening-study-annotate"
-          >
-            <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold', fontSize: 12 }}>
-              {t('openings.annotateThisPgn')}
-            </Text>
-          </Pressable>
-        }
-      />
+      <ScreenHeader title={title} />
 
       <ScrollView
         style={styles.scroll}
@@ -463,6 +443,76 @@ export default function OpeningStudyScreen() {
         }}
         testID="opening-study-nav"
       />
+
+      <View style={styles.actions}>
+        <Pressable
+          onPress={() => launchLine('play')}
+          style={styles.actionBtn}
+          accessibilityRole="button"
+          testID="opening-study-play-line"
+        >
+          <Ionicons name="play-outline" size={16} color={colors.primary} />
+          <Text style={[styles.actionLabel, { color: colors.primary }]}>
+            {t('openings.playThisLine')}
+          </Text>
+        </Pressable>
+        <Pressable
+          onPress={() => launchLine('continue')}
+          style={styles.actionBtn}
+          accessibilityRole="button"
+          testID="opening-study-continue-line"
+        >
+          <Ionicons name="mic-outline" size={16} color={colors.foreground} />
+          <Text style={[styles.actionLabel, { color: colors.foreground }]}>
+            {t('openings.continueThisLine')}
+          </Text>
+        </Pressable>
+        <Pressable
+          onPress={async () => {
+            if (!sourcePgn.trim()) return;
+            const { openCourseLineInAnalyzer } = await import(
+              '@/lib/openingExerciseNav'
+            );
+            const opened = await openCourseLineInAnalyzer({
+              pgnText: sourcePgn,
+              fileName: `${title || 'opening'}.pgn`,
+              displayName: title,
+              nodeId: state.currentNodeId,
+              flipped: side === 'black',
+            });
+            if (!opened) return;
+            router.push(opened.href);
+          }}
+          style={styles.actionBtn}
+          accessibilityRole="button"
+          testID="opening-study-analyze"
+        >
+          <Ionicons name="analytics-outline" size={16} color={colors.foreground} />
+          <Text style={[styles.actionLabel, { color: colors.foreground }]}>
+            {t('openings.analyzeCourse')}
+          </Text>
+        </Pressable>
+        {fileId ? (
+          <Pressable
+            onPress={() => {
+              const nodeId = state.currentNodeId
+                ? `&nodeId=${encodeURIComponent(state.currentNodeId)}`
+                : '';
+              router.push(
+                `/openings/annotate?fileId=${encodeURIComponent(fileId)}${nodeId}` as Href,
+              );
+            }}
+            style={styles.actionBtn}
+            accessibilityRole="button"
+            testID="opening-study-annotate"
+          >
+            <Ionicons name="create-outline" size={16} color={colors.foreground} />
+            <Text style={[styles.actionLabel, { color: colors.foreground }]}>
+              {t('openings.annotateThisPgn')}
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
 
       {fileId ? (
         <View style={styles.variantRow}>
@@ -592,49 +642,6 @@ export default function OpeningStudyScreen() {
         </View>
       ) : null}
 
-      <View style={styles.actions}>
-        <Pressable
-          onPress={() => launchLine('play')}
-          style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
-          testID="opening-study-play-line"
-        >
-          <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold', fontSize: 13 }}>
-            {t('openings.playThisLine')}
-          </Text>
-        </Pressable>
-        <Pressable
-          onPress={() => launchLine('continue')}
-          style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
-          testID="opening-study-continue-line"
-        >
-          <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold', fontSize: 13 }}>
-            {t('openings.continueThisLine')}
-          </Text>
-        </Pressable>
-        <Pressable
-          onPress={async () => {
-            if (!sourcePgn.trim()) return;
-            const { openCourseLineInAnalyzer } = await import(
-              '@/lib/openingExerciseNav'
-            );
-            const opened = await openCourseLineInAnalyzer({
-              pgnText: sourcePgn,
-              fileName: `${title || 'opening'}.pgn`,
-              displayName: title,
-              nodeId: state.currentNodeId,
-              flipped: side === 'black',
-            });
-            if (!opened) return;
-            router.push(opened.href);
-          }}
-          style={[styles.actionBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
-          testID="opening-study-analyze"
-        >
-          <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold', fontSize: 13 }}>
-            {t('openings.analyzeCourse')}
-          </Text>
-        </Pressable>
-      </View>
       </ScrollView>
 
       <OpeningStudyBranchPicker
@@ -671,7 +678,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     paddingVertical: 8,
   },
-  actions: { flexDirection: 'row', gap: 8 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' },
   lineList: { gap: 8, marginTop: 4 },
   trainBtn: {
     alignItems: 'center',
@@ -681,18 +688,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   actionBtn: {
-    flex: 1,
+    minHeight: DesignTokens.minTouchTarget,
+    flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingVertical: 10,
+    gap: DesignTokens.spacing.xs,
+    paddingHorizontal: DesignTokens.spacing.sm,
   },
+  actionLabel: { fontSize: 13, flexShrink: 1, fontFamily: DesignTokens.typography.weightSemiBold },
   variantRow: { flexDirection: 'row', justifyContent: 'center' },
-  annotateBtn: {
-    alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-  },
+
 });

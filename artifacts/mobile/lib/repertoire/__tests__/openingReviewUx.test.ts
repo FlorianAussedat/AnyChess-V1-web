@@ -325,7 +325,7 @@ describe('Review UI wiring', () => {
   it('play records only on line complete via the shared commit helper', () => {
     const play = read('app/openings/play.tsx');
     assert.match(play, /commitOpeningReviewAttempt/);
-    assert.match(play, /presentReviewLineBilan/);
+    assert.match(read('components/OpeningGameScreen.tsx'), /<OpeningExerciseResult/);
     assert.match(play, /trainingState !== 'lineComplete'/);
     assert.match(play, /origin !== 'review'/);
     assert.doesNotMatch(play, /theoryExit\.kind === 'player-deviation'/);

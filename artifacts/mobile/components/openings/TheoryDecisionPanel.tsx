@@ -1,5 +1,7 @@
 import React, { useMemo } from 'react';
 import { View } from 'react-native';
+import { AppButton } from '@/components/ui/AppButton';
+import { useTranslation } from '@/hooks/useTranslation';
 import type { OpeningTrainingState } from '@/lib/moves/OpeningOpponent';
 import {
   buildOpeningExerciseEndMenu,
@@ -10,7 +12,10 @@ import { OpeningExerciseEndActions } from '@/components/openings/OpeningExercise
 
 type Props = {
   trainingState: OpeningTrainingState;
-  strengthBandLabel: string;
+  engineSettings?: React.ReactNode;
+  courseProminent?: boolean;
+  canRevealLine?: boolean;
+  onAnnotate?: () => void;
   launchContext?: OpeningExerciseLaunchContext;
   hasOtherVariant?: boolean;
   hasCourse?: boolean;
@@ -38,7 +43,10 @@ type Props = {
  */
 export function TheoryDecisionPanel({
   trainingState,
-  strengthBandLabel,
+  engineSettings,
+  courseProminent,
+  canRevealLine,
+  onAnnotate,
   launchContext = 'unknown',
   hasOtherVariant = false,
   hasCourse = true,
@@ -59,10 +67,6 @@ export function TheoryDecisionPanel({
   onOtherVariant,
   onOtherOpenings,
 }: Props) {
-  void strengthBandLabel;
-  void onShowFinalComment;
-  void onStudyOpening;
-
   const phase =
     trainingState === 'lineComplete'
       ? ('line-complete' as const)
@@ -120,6 +124,7 @@ export function TheoryDecisionPanel({
       case 'view-line-progress':
         onViewLineProgress?.();
         break;
+      case 'quit':
       case 'finish-review':
         onFinishReview?.();
         break;
@@ -134,20 +139,65 @@ export function TheoryDecisionPanel({
     }
   };
 
-  // Mid-theory: also expose assistance row via a synthetic out-of-theory menu
-  // when still playing — handled by parent with AssistanceActionsBar.
   const panelTestId =
     phase === 'line-complete'
       ? 'theory-line-complete-actions'
       : 'theory-out-of-theory-actions';
 
   return (
-    <View testID={panelTestId}>
+    <View>
       <OpeningExerciseEndActions
         testID={panelTestId}
-        actions={menu.actions}
+        primaryId={phase === 'out-of-theory' ? 'undo-think-again' : undefined}
+        leading={
+          phase === 'out-of-theory'
+            ? [
+                'hint',
+                'reveal-move',
+                ...(courseProminent ? ['view-course' as const] : []),
+              ]
+            : []
+        }
+        actions={menu.actions.filter(({ id }) => {
+          if (id === 'reveal-line') return canRevealLine !== false;
+          if (id === 'other-variant') return !!onOtherVariant;
+          if (id === 'other-openings') return !!onOtherOpenings;
+          if (id === 'view-course')
+            return hasCourse && !!(onViewCourse ?? onStudyOpening);
+          return true;
+        })}
+        extra={
+          <>
+            {onAnnotate ? (
+              <CommentAction
+                labelKey="openings.annotateThisPgn"
+                onPress={onAnnotate}
+              />
+            ) : null}
+            {engineSettings}
+            {onShowFinalComment ? (
+              <CommentAction
+                labelKey="openings.finalCommentTitle"
+                onPress={onShowFinalComment}
+              />
+            ) : null}
+          </>
+        }
         onAction={handleAction}
       />
     </View>
+  );
+}
+
+function CommentAction({
+  labelKey,
+  onPress,
+}: {
+  labelKey: 'openings.finalCommentTitle' | 'openings.annotateThisPgn';
+  onPress: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <AppButton variant="secondary" label={t(labelKey)} onPress={onPress} />
   );
 }

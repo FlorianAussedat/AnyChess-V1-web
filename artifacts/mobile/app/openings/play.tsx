@@ -33,18 +33,13 @@ import {
   type OpeningReviewAttemptSnapshot,
 } from '@/lib/repertoire/openingReviewAttempt';
 import {
-  presentPgnCommentDialog,
-  presentReviewLineBilan,
-} from '@/lib/openings/presentReviewLineBilan';
-import { tMsg } from '@/lib/i18n';
-import {
   DEFAULT_STRENGTH_BAND_ID,
   getStrengthBand,
 } from '@/lib/difficulty/StockfishStrengthBands';
 import { preferencesStore } from '@/lib/preferences';
 import { persistPlayOpeningStats, newOpeningStatsId } from '@/lib/openingStats';
 import { resolveNextReviewPick } from '@/lib/openingRevision';
-import { pickOtherStudyVariant } from '@/lib/openingExerciseNav';
+import { hasOtherStudyVariant, pickOtherStudyVariant } from '@/lib/openingExerciseNav';
 import { openingEnrichmentStore } from '@/lib/repertoire/OpeningEnrichmentStore';
 
 /**
@@ -292,6 +287,13 @@ export default function OpeningPlayRoute() {
     );
   }
 
+  const activeStudy = originRef.current === 'study' ? parkedRef.current : null;
+  const studyFile = activeStudy ? repertoireService.getFile(activeStudy.fileId) : null;
+  const hasOtherVariant = !!(
+    activeStudy && studyFile &&
+    hasOtherStudyVariant(trainingPathsForPgn(studyFile.pgnText), activeStudy.pathId)
+  );
+
   return (
     <OpeningGameProvider
       key={lineKey}
@@ -330,7 +332,7 @@ export default function OpeningPlayRoute() {
           pathSans={trainingPathSans}
           trainingSide={playerColor === 'b' ? 'black' : 'white'}
         />
-        <OpeningGameScreen />
+        <OpeningGameScreen pathSans={trainingPathSans} hasOtherVariant={hasOtherVariant} />
       </ApplyInitialColor>
     </OpeningGameProvider>
   );
@@ -349,14 +351,12 @@ function ReviewAttemptRecorder({
   pathSans?: string[] | null;
   trainingSide: 'white' | 'black';
 }) {
-  const { trainingState, reviewStats, getFinalLineComment, openingLabel } = useOpeningGame();
-  const bilanKeyRef = useRef<string | null>(null);
+  const { trainingState, reviewStats } = useOpeningGame();
   const statsSessionIdRef = useRef(newOpeningStatsId('osess'));
   const statsPersistedRef = useRef(false);
   const startedAtIsoRef = useRef(new Date().toISOString());
 
   useEffect(() => {
-    bilanKeyRef.current = null;
     statsPersistedRef.current = false;
     statsSessionIdRef.current = newOpeningStatsId('osess');
     startedAtIsoRef.current = new Date().toISOString();
@@ -406,40 +406,10 @@ function ReviewAttemptRecorder({
     if (trainingState !== 'lineComplete' || !fileId || !pathId) {
       return;
     }
-    const key = `${fileId}:${pathId}`;
-    void (async () => {
-      persistStats('completed');
-      if (origin !== 'review') return;
-      const totals = await commitOpeningReviewAttempt(
-        'review',
-        fileId,
-        pathId,
-        reviewResultFromAttempt(reviewStats),
-      );
-      if (bilanKeyRef.current === key) return;
-      bilanKeyRef.current = key;
-      const finalComment = getFinalLineComment();
-      presentReviewLineBilan({
-        lineName: openingLabel ?? '',
-        stats: reviewStats,
-        totalAttempts: totals.totalAttempts,
-        totalSuccesses: totals.totalSuccesses,
-        hasFinalComment: Boolean(finalComment),
-        onShowFinalComment: finalComment
-          ? () => presentPgnCommentDialog(tMsg('openings.finalCommentTitle'), finalComment)
-          : undefined,
-      });
-    })();
-  }, [
-    fileId,
-    getFinalLineComment,
-    openingLabel,
-    origin,
-    pathId,
-    persistStats,
-    reviewStats,
-    trainingState,
-  ]);
+    persistStats('completed');
+    if (origin !== 'review') return;
+    void commitOpeningReviewAttempt('review', fileId, pathId, reviewResultFromAttempt(reviewStats));
+  }, [fileId, origin, pathId, persistStats, reviewStats, trainingState]);
 
   const trainingStateRef = useRef(trainingState);
   trainingStateRef.current = trainingState;

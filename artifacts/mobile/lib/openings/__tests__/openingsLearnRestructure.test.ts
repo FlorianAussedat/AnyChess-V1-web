@@ -155,7 +155,7 @@ describe('opening PGN editor', () => {
     assert.match(study, /openings\.annotateThisPgn/);
   });
 
-  it('study comments and notation share one page scroll with actions after the tab', () => {
+  it('study actions follow board navigation and share one scroll with comments and notation', () => {
     const study = read('app/openings/study.tsx');
     const comments = read('components/openings/OpeningStudyCommentText.tsx');
     const notation = read('components/openings/OpeningStudyNotation.tsx');
@@ -170,8 +170,8 @@ describe('opening PGN editor', () => {
     const playIdx = study.indexOf('opening-study-play-line');
     const continueIdx = study.indexOf('opening-study-continue-line');
     const scrollClose = study.lastIndexOf('</ScrollView>');
-    assert.ok(commentsIdx > 0 && commentsIdx < playIdx);
-    assert.ok(notationComp > 0 && notationComp < playIdx);
+    assert.ok(playIdx > 0 && playIdx < commentsIdx);
+    assert.ok(notationComp > playIdx && notationComp < scrollClose);
     assert.ok(playIdx < continueIdx);
     assert.ok(continueIdx < scrollClose);
     assert.doesNotMatch(comments, /numberOfLines/);

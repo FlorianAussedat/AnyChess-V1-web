@@ -77,8 +77,8 @@ describe('revision strategy copy keys', () => {
   it('exposes FR/EN strategy title and descriptions', () => {
     assert.equal(translate('fr', 'openings.strategyTitle'), 'Comment choisir les lignes ?');
     assert.equal(translate('en', 'openings.strategyTitle'), 'How to pick lines?');
-    assert.match(translate('fr', 'openings.strategyDescIntelligent'), /oublier/);
-    assert.match(translate('en', 'openings.strategyDescIntelligent'), /forgetting/i);
+    assert.match(translate('fr', 'openings.strategyDescIntelligent'), /lignes dues/);
+    assert.match(translate('en', 'openings.strategyDescIntelligent'), /due or fragile/i);
     assert.match(translate('fr', 'openings.revisionNoneDue'), /à jour/i);
     assert.match(translate('en', 'openings.revisionNoneDue'), /up to date/i);
   });

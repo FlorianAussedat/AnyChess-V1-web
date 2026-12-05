@@ -1,10 +1,12 @@
 import { Stack } from 'expo-router';
+import { useColors } from '@/hooks/useColors';
 
 /**
  * Nested navigator for the Openings mode:
  *   hub → review / learn / manage → play / continue / study.
  */
 export default function OpeningsLayout() {
+  const colors = useColors();
   return (
     <Stack screenOptions={{ headerShown: false }}>
       <Stack.Screen name="index" />
@@ -19,6 +21,7 @@ export default function OpeningsLayout() {
       <Stack.Screen name="continue" />
       <Stack.Screen name="stats" />
       <Stack.Screen name="stats-line" />
+      <Stack.Screen name="stats-attempt" options={{ contentStyle: { backgroundColor: colors.background } }} />
       <Stack.Screen name="tree" />
     </Stack>
   );
