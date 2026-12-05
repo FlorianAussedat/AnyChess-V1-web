@@ -78,6 +78,7 @@ export function VisualExerciseHistoryStrip({
       ['assisted', dist.assisted, 'openings.exerciseResultAssisted'] as const,
       ['revealed', dist.revealed, 'openings.exerciseResultRevealed'] as const,
       ['interrupted', dist.interrupted, 'openings.exerciseResultInterrupted'] as const,
+      ['insufficient-data', dist.insufficientData, 'openings.exerciseResultInsufficient'] as const,
     ] as const
   ).filter(([, count]) => count > 0);
 

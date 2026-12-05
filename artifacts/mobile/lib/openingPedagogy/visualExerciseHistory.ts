@@ -71,10 +71,10 @@ export function buildVisualExerciseHistory(input: {
     modes: input.modes,
     lineKeySet: input.lineKeySet,
   }).filter((a) => {
-    if (a.evaluableCompleted && a.resultCategory != null) return true;
+    if (a.status === 'completed') return a.evaluableCompleted || a.firstTryDenominator > 0;
     // Interrupted with real work → grey cell (not a finished exercise category).
     return (
-      a.status === 'interrupted' &&
+      (a.status === 'interrupted' || a.status === 'abandoned') &&
       (a.firstTryDenominator > 0 || a.wrongLegal > 0 || a.revealedCount > 0)
     );
   });
@@ -84,7 +84,7 @@ export function buildVisualExerciseHistory(input: {
     const outcome: VisualExerciseOutcome =
       a.evaluableCompleted && a.resultCategory != null
         ? a.resultCategory
-        : 'interrupted';
+        : a.status === 'completed' ? 'insufficient-data' : 'interrupted';
     return {
       sessionId: a.sessionId,
       attemptId: a.attemptId,

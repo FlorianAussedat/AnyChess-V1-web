@@ -21,9 +21,9 @@ export function PedagogicalDistributionBar({
   const colors = useColors();
   const total = Math.max(1, counts.total);
   const segments = [
-    { key: 'unworked', n: counts.unworked, color: colors.mutedForeground, label: labels.unworked },
+    { key: 'unworked', n: counts.unworked, color: '#52647B', label: labels.unworked },
     { key: 'learning', n: counts.learning, color: colors.primary, label: labels.learning },
-    { key: 'acquired', n: counts.acquired, color: '#3D9A6A', label: labels.acquired },
+    { key: 'acquired', n: counts.acquired, color: '#43B987', label: labels.acquired },
     { key: 'consolidate', n: counts.consolidate, color: colors.destructive, label: labels.consolidate },
   ] as const;
 
@@ -45,10 +45,10 @@ export function PedagogicalDistributionBar({
         )}
       </View>
       <View style={styles.legend}>
-        {segments.map((s) => (
+        {segments.filter((s) => s.n > 0).map((s) => (
           <Text key={s.key} style={[styles.item, { color: colors.foreground }]}>
             <Text style={{ color: s.color }}>● </Text>
-            {s.label}: {s.n}
+            {s.n} {s.label.toLowerCase()}
           </Text>
         ))}
       </View>
@@ -59,7 +59,7 @@ export function PedagogicalDistributionBar({
 const styles = StyleSheet.create({
   root: { gap: 6 },
   track: {
-    height: 10,
+    height: 13,
     borderRadius: 5,
     overflow: 'hidden',
     flexDirection: 'row',

@@ -1,0 +1,117 @@
+// Connect to a dedicated headless Chromium via its local debugging port.
+import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const [previewUrl = 'http://localhost:39829/', out = '/tmp/anychess-captures', port = '33341', mode = 'standard'] = process.argv.slice(2);
+const target = await (await fetch(`http://localhost:${port}/json/new?about:blank`, { method: 'PUT' })).json();
+const socket = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((resolve, reject) => {
+  socket.addEventListener('open', resolve, { once: true });
+  socket.addEventListener('error', reject, { once: true });
+});
+const pending = new Map();
+let seq = 0;
+let errors = [];
+socket.addEventListener('message', ({ data }) => {
+  const message = JSON.parse(data);
+  if (message.method === 'Runtime.exceptionThrown') errors.push(message.params.exceptionDetails);
+  if (!pending.has(message.id)) return;
+  const { resolve, reject } = pending.get(message.id);
+  pending.delete(message.id);
+  if (message.error) reject(new Error(JSON.stringify(message.error)));
+  else resolve(message.result);
+});
+const run = (method, params = {}) => new Promise((resolve, reject) => {
+  const id = ++seq;
+  const timeout = setTimeout(() => { pending.delete(id); reject(Error('CDP timeout: ' + method)); }, 12000);
+  pending.set(id, { resolve: (value) => { clearTimeout(timeout); resolve(value); },
+    reject: (error) => { clearTimeout(timeout); reject(error); } });
+  socket.send(JSON.stringify({ id, method, params }));
+});
+const evaluate = async (expression) => {
+  const response = await run('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+  if (response.exceptionDetails) throw Error(JSON.stringify(response.exceptionDetails));
+  return response.result.value;
+};
+const waitFor = async (expression) => {
+  for (let i = 0; i < 60; i += 1) {
+    if (errors.length) throw Error(JSON.stringify(errors));
+    if (await evaluate(`Boolean(${expression})`)) return;
+    await delay(100);
+  }
+  throw Error(`Timeout at ${expression}: ${await evaluate('document.body.innerText')}`);
+};
+const testId = (id) => `document.querySelector("[data-testid='${id}']")`;
+const click = async (query) => {
+  await waitFor(query);
+  await evaluate(`${query}.click()`);
+  await delay(180);
+};
+const shot = async (name) => {
+  console.log('Capture', name);
+  const { data } = await run('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+  await writeFile(join(out, `${name}.png`), Buffer.from(data, 'base64'));
+};
+
+try {
+  await mkdir(out, { recursive: true });
+  await run('Runtime.enable');
+  await run('Page.enable');
+  const resize = (width, height) => run('Emulation.setDeviceMetricsOverride', {
+    width, height, mobile: true, deviceScaleFactor: 1,
+  });
+  const url = previewUrl;
+  const navigate = async (query, selector) => {
+    errors = [];
+    await run('Page.navigate', { url: url + query });
+    await waitFor(`location.search.startsWith(${JSON.stringify(query)}) && Boolean(${selector})`);
+  };
+  for (const profile of (mode === 'narrow' ? [] : ['beginner', 'regular'])) {
+    await resize(412, 1260);
+    await navigate(`?profile=${profile}`, testId('stats-discovered-hero'));
+    if (profile === 'beginner') {
+      const text = await evaluate('document.body.innerText');
+      assert.match(text, /9\/108/);
+      assert.match(text, /54\/63/);
+      assert.match(text, /83\s*%/);
+      assert.match(text, /33 coups historiques/);
+      assert.equal(await evaluate(`${testId('stats-visual-history-grid')}.children.length`), 9);
+    }
+    await shot(`${profile}-resume`);
+    await click(testId('stats-section-progress'));
+    await waitFor('document.querySelectorAll("[data-testid=stats-multi-chart] svg").length === 3');
+    assert.equal(await evaluate('Array.from(document.querySelectorAll("[data-testid=stats-multi-chart] svg")).every(svg => svg.getBoundingClientRect().right <= innerWidth)'), true);
+    if (profile === 'beginner') {
+      assert.equal(await evaluate(`Boolean(${testId('stats-progress-quality')}.querySelector('rect[fill="#D9B543"]'))`), true);
+      const ticks = await evaluate(`[...${testId('stats-progress-quality')}.querySelectorAll('[dir=auto]')].map(node => node.textContent).filter(text => /^[0-9]+$/.test(text))`);
+      assert.deepEqual(ticks, ['0', '1']);
+    }
+    await waitFor(`!${testId('stats-refreshing')}`);
+    await shot(`${profile}-progression`);
+    const precisionPoint = `${testId('stats-progress-firstTry')}.querySelector('[data-testid^=stats-chart-bucket-]')`;
+    await click(precisionPoint);
+    assert.match(await evaluate(`${testId('stats-chart-detail')}.textContent`), /[0-9]+\/[0-9]+/);
+    await click(testId('stats-section-lines'));
+    await click(`${testId('stats-folder-dragon')}.querySelector('[role=button]')`);
+    await shot(`${profile}-ouvertures`);
+    await click(testId('stats-section-weak'));
+    await shot(`${profile}-difficultes`);
+    await navigate(`?profile=${profile}&screen=line`, testId('stats-line-detail'));
+    await shot(`${profile}-fiche`);
+  }
+  if (mode === 'narrow') {
+  await resize(320, 1050);
+  await navigate('?profile=regular&lang=en', testId('stats-discovered-hero'));
+  assert.match(await evaluate('document.body.innerText'), /Difficulties/);
+  await click(testId('stats-section-progress'));
+  await waitFor('document.querySelectorAll("[data-testid=stats-multi-chart] svg").length === 3');
+  assert.equal(await evaluate('Array.from(document.querySelectorAll("[data-testid=stats-multi-chart] svg")).every(svg => svg.getBoundingClientRect().right <= innerWidth)'), true);
+  await shot('regular-progress-320-en');
+  }
+  console.log('Capture checks passed:', mode);
+} finally {
+  socket.close();
+  await fetch(`http://localhost:${port}/json/close/${target.id}`);
+}

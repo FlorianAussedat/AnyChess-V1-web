@@ -68,6 +68,8 @@ export function OpeningStatsFilterChrome({
 }) {
   const colors = useColors();
   const [repertoireOpen, setRepertoireOpen] = useState(false);
+  const [periodOpen, setPeriodOpen] = useState(false);
+  const periods = { '7d': labels.period7, '30d': labels.period30, '90d': labels.period90, all: labels.periodAll };
   const [browseParentId, setBrowseParentId] = useState<string | null>(null);
   const [tagQuery, setTagQuery] = useState('');
 
@@ -112,14 +114,7 @@ export function OpeningStatsFilterChrome({
 
   return (
     <View style={styles.chrome} testID="stats-filter-chrome">
-      <Text style={[styles.zoneTitle, { color: colors.mutedForeground }]}>{labels.nav}</Text>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.hScroll}
-        contentContainerStyle={styles.filterRow}
-        testID="stats-section-tabs"
-      >
+      <View style={styles.tabs} accessibilityRole="tablist" testID="stats-section-tabs">
         {(
           [
             ['overview', labels.overview],
@@ -128,65 +123,41 @@ export function OpeningStatsFilterChrome({
             ['weak', labels.weak],
           ] as const
         ).map(([id, label]) => (
-          <OptionChip
-            preventClip
-            key={id}
-            label={label}
-            active={section === id}
-            onPress={() => onSectionChange(id)}
-            testID={`stats-section-${id}`}
-          />
+          <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: section === id }}
+            onPress={() => onSectionChange(id)} testID={`stats-section-${id}`}
+            style={[styles.tab, { backgroundColor: section === id ? colors.primary : 'transparent' }]}>
+            <Text style={{ color: section === id ? colors.primaryForeground : colors.foreground, fontSize: 11 }}>
+              {label}
+            </Text>
+          </Pressable>
         ))}
-      </ScrollView>
+      </View>
 
-      <Text style={[styles.zoneTitle, { color: colors.mutedForeground }]}>{labels.period}</Text>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.hScroll}
-        contentContainerStyle={styles.filterRow}
-        testID="stats-period-row"
-      >
-        {(
-          [
-            ['7d', labels.period7],
-            ['30d', labels.period30],
-            ['90d', labels.period90],
-            ['all', labels.periodAll],
-          ] as const
-        ).map(([id, label]) => (
-          <OptionChip
-            preventClip
-            key={id}
-            label={label}
-            active={filters.period === id}
-            onPress={() =>
-              onFiltersChange((f) => ({ ...f, period: id as OpeningStatsPeriodPreset }))
-            }
-            testID={`stats-period-${id}`}
-          />
-        ))}
-      </ScrollView>
-
-      <Pressable
-        onPress={() => setRepertoireOpen((v) => !v)}
-        style={[styles.sectionHeader, { borderColor: colors.border, backgroundColor: colors.card }]}
-        testID="stats-repertoire-toggle"
-        accessibilityState={{ expanded: repertoireOpen }}
-      >
-        <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}>
-          {labels.repertoire} {repertoireOpen ? '▾' : '▸'}
-        </Text>
-        {!repertoireOpen ? (
-          <Text
-            style={{ color: colors.mutedForeground, fontSize: 12, marginTop: 4 }}
-            numberOfLines={2}
-            testID="stats-repertoire-summary"
-          >
-            {summary}
+      <View style={styles.toolbar}>
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: repertoireOpen }}
+          onPress={() => { setPeriodOpen(false); setRepertoireOpen(!repertoireOpen); }}
+          style={[styles.sectionHeader, { flex: 1, borderColor: colors.border, backgroundColor: colors.card }]}
+          testID="stats-repertoire-toggle">
+          <Text style={{ color: colors.foreground }} testID="stats-repertoire-summary">
+            {filters.scope.kind === 'all' && filters.side === 'all' && !filters.favoritesOnly &&
+              !filters.tagIds?.length ? labels.allFolders : summary} ▾
           </Text>
-        ) : null}
-      </Pressable>
+        </Pressable>
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: periodOpen }}
+          onPress={() => { setRepertoireOpen(false); setPeriodOpen(!periodOpen); }}
+          style={[styles.sectionHeader, { borderColor: colors.border, backgroundColor: colors.card }]}>
+          <Text style={{ color: colors.foreground }}>{periods[filters.period]} ▾</Text>
+        </Pressable>
+      </View>
+      {periodOpen && (
+        <ScrollView horizontal style={styles.hScroll} contentContainerStyle={styles.filterRow} testID="stats-period-row">
+          {(Object.keys(periods) as OpeningStatsPeriodPreset[]).map((id) => (
+            <OptionChip key={id} label={periods[id]} preventClip active={filters.period === id}
+              onPress={() => { onFiltersChange((f) => ({ ...f, period: id })); setPeriodOpen(false); }}
+              testID={`stats-period-${id}`} />
+          ))}
+        </ScrollView>
+      )}
 
       {repertoireOpen ? (
         <View style={styles.repertoireBody} testID="stats-repertoire-body">
@@ -368,12 +339,9 @@ const styles = StyleSheet.create({
     flexShrink: 0,
     gap: 8,
   },
-  zoneTitle: {
-    fontSize: 11,
-    fontFamily: 'Inter_600SemiBold',
-    letterSpacing: 0.5,
-    textTransform: 'uppercase',
-  },
+  tabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
+  tab: { flexGrow: 1, minHeight: 44, paddingHorizontal: 5, justifyContent: 'center', alignItems: 'center', borderRadius: 9 },
+  toolbar: { flexDirection: 'row', alignItems: 'stretch', gap: 8 },
   hScroll: {
     flexGrow: 0,
     flexShrink: 0,

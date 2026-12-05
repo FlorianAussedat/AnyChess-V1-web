@@ -12,6 +12,7 @@ import { buildOpeningStatsOverview } from '../../openingStatsDashboard/overview.
 import { buildOpeningProgression } from '../../openingStatsDashboard/progression.ts';
 import { firstTryCountsFromEvents } from '../exerciseAttempts.ts';
 import { buildPedagogyPerformance } from '../performanceRates.ts';
+import { buildActivityMonth } from '../activityCalendar.ts';
 
 function session(
   partial: Partial<OpeningTrainingSession> & Pick<OpeningTrainingSession, 'id'>,
@@ -186,6 +187,44 @@ describe('stats contract consistency', () => {
     assert.equal(perf.perfectAttempts, 1);
     assert.equal(perf.interruptedSessions, 1);
     assert.equal(perf.firstTryRate.denominator, 8);
+  });
+
+  it('counts one multi-line session and two completed attempts in the calendar', () => {
+    const sessionRow = session({ id: 'multi', lineIds: ['path-a', 'path-b'], fileIds: ['file-a', 'file-b'] });
+    const a = plyEvent({ id: 'a', sessionId: 'multi', plyIndex: 0, firstTrySuccess: true });
+    const b = plyEvent({
+      id: 'b', sessionId: 'multi', plyIndex: 0, firstTrySuccess: true,
+      line: { ...a.line, fileId: 'file-b', pathId: 'path-b' },
+    });
+    const calendar = buildActivityMonth({
+      sessions: [sessionRow], events: [a, b], year: 2026, month: 12,
+      nowMs: Date.parse('2026-12-05T10:00:00Z'), timeZone: 'UTC',
+    });
+    assert.equal(calendar.days[0].activityCount, 1);
+    assert.equal(calendar.days[0].attempts, 2);
+    assert.equal(calendar.days[0].completedEvaluable, 2);
+    assert.equal(calendar.days[0].distinctLines, 2);
+    assert.equal(calendar.days[0].activeDurationMs, sessionRow.activeDurationMs);
+  });
+
+  it('assigns retries crossing midnight to the first presentation bucket', () => {
+    const before = new Date(2026, 11, 1, 23, 59).getTime();
+    const after = new Date(2026, 11, 2, 0, 1).getTime();
+    const base = plyEvent({
+      id: 'first', sessionId: 'cross', plyIndex: 0, firstTrySuccess: false,
+      atMs: before, atIso: new Date(before).toISOString(),
+    });
+    const timeline = buildOpeningProgression({
+      sessions: [], events: [base, {
+        ...base, id: 'retry', outcome: 'correct-after-error', atMs: after, atIso: new Date(after).toISOString(),
+      }],
+      period: { kind: 'lastDays', days: 7, nowMs: after + 1000 },
+      periodPreset: '7d', modes: ['recite-line'],
+      lineKeySet: new Set(['file-a:path-a']), nowMs: after + 1000,
+    });
+    assert.equal(timeline.reduce((count, point) => count + point.firstTryDenominator, 0), 1);
+    assert.equal(timeline.find((point) => point.label === '2026-12-01')?.firstTryRate, 0);
+    assert.equal(timeline.find((point) => point.label === '2026-12-02')?.firstTryRate, null);
   });
 
   it('progression first-try uses ply dedupe in local buckets', () => {

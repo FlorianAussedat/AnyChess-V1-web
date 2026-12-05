@@ -24,14 +24,13 @@ describe('visual history UX wiring', () => {
     assert.doesNotMatch(stats, /Perfect-attempt rate reuses autonomousRate/);
   });
 
-  it('overview wires discovery, soon-acquired, visual history and calendar', () => {
+  it('overview wires discovery, targeted recommendations, visual history and calendar', () => {
     const stats = read('app/openings/stats.tsx');
     assert.match(stats, /VisualExerciseHistoryStrip/);
     assert.match(stats, /ActivityCalendarSection/);
-    assert.match(stats, /model\.discovery/);
-    assert.match(stats, /model\.soonAcquired/);
-    assert.match(stats, /model\.periodComparison/);
-    assert.match(stats, /stats-work-soon|stats-soon-acquired|statsWhatToWorkNow/);
+    assert.match(stats, /discovery\.discovered/);
+    assert.match(stats, /openWork\(item.key\)/);
+    assert.match(stats, /statsWhatToWorkNow/);
   });
 
   it('recent lines and list use pedagogical labels, not fragile/mastered', () => {
@@ -39,7 +38,7 @@ describe('visual history UX wiring', () => {
     assert.match(recent, /pedagogicalState/);
     assert.doesNotMatch(recent, /masteryStatusFragile|masteryStatusMastered/);
     const stats = read('app/openings/stats.tsx');
-    assert.match(stats, /pedagogyLabelKey/);
+    assert.match(stats, /labels\[item.pedagogicalState\]/);
     assert.doesNotMatch(stats, /masteryStatusFragile/);
   });
 
@@ -66,12 +65,12 @@ describe('visual history UX wiring', () => {
   it('what-to-work unworked opens a concrete never-trained line', () => {
     const stats = read('app/openings/stats.tsx');
     assert.match(stats, /unworkedLineKeys\[0\]/);
-    assert.match(stats, /stats-line\?fileId=/);
+    assert.match(stats, /new URLSearchParams\(\{ fileId, pathId/);
   });
 
   it('FR/EN copy for new indicators', () => {
-    assert.match(translate('fr', 'openings.statsVisualHistoryTitle'), /derniers exercices/i);
-    assert.match(translate('en', 'openings.statsVisualHistoryTitle'), /recent exercises/i);
+    assert.match(translate('fr', 'openings.statsVisualHistoryTitle'), /dernières tentatives/i);
+    assert.match(translate('en', 'openings.statsVisualHistoryTitle'), /recent attempts/i);
     assert.match(translate('fr', 'openings.statsActivityCalendarTitle'), /activité/i);
     assert.match(translate('en', 'openings.statsSoonAcquiredTitle'), /nearly acquired/i);
     assert.match(translate('fr', 'openings.statsHelpDiscovered'), /découvert/i);
@@ -84,7 +83,7 @@ describe('visual history UX wiring', () => {
 
   it('by-opening section renders folder pedagogy bars', () => {
     const stats = read('app/openings/stats.tsx');
-    assert.match(stats, /stats-folder-pedagogy/);
+    assert.match(stats, /stats-folder-\$\{folder.folderId\}/);
     assert.match(stats, /folderPedagogy/);
     assert.match(stats, /PedagogicalDistributionBar/);
   });

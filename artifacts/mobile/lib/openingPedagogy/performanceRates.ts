@@ -75,12 +75,14 @@ export function buildPedagogyPerformance(input: {
   sessions: readonly OpeningTrainingSession[];
   events: readonly OpeningMoveAttemptEvent[];
   modes?: readonly OpeningExerciseModeId[];
+  lineKeySet?: ReadonlySet<string>;
 }): PedagogyPerformanceSnapshot {
   const modeSet = input.modes ? new Set(input.modes) : null;
   const attempts = expandExerciseAttempts({
     sessions: input.sessions,
     events: input.events,
     modes: input.modes,
+    lineKeySet: input.lineKeySet,
   });
 
   const lineKeys = new Set<string>();
@@ -91,11 +93,6 @@ export function buildPedagogyPerformance(input: {
   for (const s of input.sessions) {
     if (modeSet && !modeSet.has(s.exerciseMode)) continue;
     activeDurationMs += Math.max(0, s.activeDurationMs);
-    for (let i = 0; i < s.lineIds.length; i += 1) {
-      const fileId = s.fileIds[i] ?? s.fileIds[0];
-      const pathId = s.lineIds[i]!;
-      if (fileId) lineKeys.add(openingStatsLineKey(fileId, pathId));
-    }
     if (s.status === 'interrupted') interrupted += 1;
     if (s.status === 'abandoned') abandoned += 1;
   }
@@ -104,6 +101,9 @@ export function buildPedagogyPerformance(input: {
   let perfect = 0;
   let unaided = 0;
   for (const a of attempts) {
+    if (a.firstTryDenominator > 0 || a.wrongLegal > 0 || a.revealedCount > 0) {
+      lineKeys.add(openingStatsLineKey(a.fileId, a.pathId));
+    }
     if (a.evaluableCompleted) {
       completedEvaluable += 1;
       if (a.perfect) perfect += 1;

@@ -67,7 +67,7 @@ function resultKey(
 
 export default function OpeningsStatsAttemptScreen() {
   const colors = useColors();
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const { contentTop, contentBottom } = useAppSafeInsets();
   const router = useRouter();
   const boardSize = useBoardSize('wide');
@@ -167,7 +167,7 @@ export default function OpeningsStatsAttemptScreen() {
             {model.pathId}
           </Text>
           <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
-            {model.atIso.slice(0, 16).replace('T', ' ')}
+            {new Date(model.atIso).toLocaleString(language, { dateStyle: 'medium', timeStyle: 'short' })}
             {' · '}
             {model.trainingSide === 'white'
               ? t('openings.statsSide.white')
