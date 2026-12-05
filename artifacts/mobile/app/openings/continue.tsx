@@ -781,7 +781,7 @@ export default function ContinueLineScreen() {
         showSound
       />
 
-      {!!continueOpeningLabel && (
+      {!finished && !!continueOpeningLabel && continueOpeningLabel !== snap.repertoireName && (
         <Text
           testID="continue-opening-label"
           numberOfLines={2}
@@ -934,6 +934,7 @@ export default function ContinueLineScreen() {
           trainingSide={snap.trainingSide}
           startFen={snap.startFen}
           theorySans={theorySans}
+          recitedSans={snap.recitedSans}
           events={endEvents}
           totalErrors={snap.totalErrors}
           category={result?.category ?? null}

@@ -4,11 +4,12 @@
  * Board reveal is display-only — never writes stats / mastery / SRS.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useColors } from '@/hooks/useColors';
 import { useTranslation } from '@/hooks/useTranslation';
 import { DesignTokens } from '@/constants/designTokens';
 import { ChessBoard } from '@/components/ChessBoard';
+import { NumberedSanRows } from '@/components/moves/NumberedSanRows';
 import { useBoardSize } from '@/hooks/useBoardSize';
 import { boardFromFen } from '@/lib/chessCulture';
 import {
@@ -34,6 +35,7 @@ type Props = {
   trainingSide: 'white' | 'black' | undefined;
   startFen: string;
   theorySans: readonly string[];
+  recitedSans?: readonly string[];
   events: readonly ReciteAttemptEvent[];
   totalErrors: number;
   category: ExerciseResultCategory | null;
@@ -60,6 +62,7 @@ export function ReciteEndPanel({
   trainingSide,
   startFen,
   theorySans,
+  recitedSans,
   events,
   totalErrors,
   category,
@@ -191,18 +194,14 @@ export function ReciteEndPanel({
         onAction={(id) => handlers[id]?.()}
       />
 
-      {onFeelingChange ? (
-        <FeelingPicker
-          value={feeling}
-          onChange={onFeelingChange}
-          prompt={t('openings.feelingPrompt')}
-          hint={t('openings.feelingHint')}
-          labels={{
-            hard: t('openings.feelingHard'),
-            hesitant: t('openings.feelingHesitant'),
-            comfortable: t('openings.feelingComfortable'),
-          }}
-        />
+      {recitedSans?.length ? (
+        <ScrollView
+          nestedScrollEnabled
+          style={styles.transcript}
+          testID="recite-end-transcript"
+        >
+          <NumberedSanRows sans={recitedSans} playerSide={trainingSide} />
+        </ScrollView>
       ) : null}
 
       {boardRevealed ? (
@@ -261,6 +260,20 @@ export function ReciteEndPanel({
           </View>
         </View>
       ) : null}
+
+      {onFeelingChange ? (
+        <FeelingPicker
+          value={feeling}
+          onChange={onFeelingChange}
+          prompt={t('openings.feelingPrompt')}
+          hint={t('openings.feelingHint')}
+          labels={{
+            hard: t('openings.feelingHard'),
+            hesitant: t('openings.feelingHesitant'),
+            comfortable: t('openings.feelingComfortable'),
+          }}
+        />
+      ) : null}
     </View>
   );
 }
@@ -310,6 +323,7 @@ function ActionBtn({
 
 const styles = StyleSheet.create({
   wrap: { gap: 10 },
+  transcript: { maxHeight: 110, paddingHorizontal: DesignTokens.spacing.sm },
   summary: { gap: DesignTokens.spacing.sm },
   title: { fontSize: 17, fontFamily: DesignTokens.typography.weightSemiBold },
   boardBlock: { gap: DesignTokens.spacing.sm },
