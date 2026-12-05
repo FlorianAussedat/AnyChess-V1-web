@@ -93,6 +93,7 @@ export default function OpeningsStatsLineScreen() {
     ReturnType<typeof buildFrequentErrorCandidates>
   >([]);
   const hasModelRef = useRef(false);
+  const scrollRef = useRef<ScrollView>(null);
 
   const load = useCallback(async () => {
     if (!fileId || !pathId) return;
@@ -281,7 +282,7 @@ export default function OpeningsStatsLineScreen() {
           <Text style={{ color: colors.mutedForeground }}>{t('openings.statsLineMissing')}</Text>
         </View>
       ) : (
-        <ScrollView contentContainerStyle={styles.body} testID="stats-line-detail">
+        <ScrollView ref={scrollRef} contentContainerStyle={styles.body} testID="stats-line-detail">
           {/* A. Identification */}
           <View
             style={[
@@ -550,7 +551,8 @@ export default function OpeningsStatsLineScreen() {
           )}
 
           {weakBoard ? (
-            <View style={{ alignItems: 'center', gap: 8 }} testID="stats-line-weak-board">
+            <View style={{ alignItems: 'center', gap: 8 }} testID="stats-line-weak-board"
+              onLayout={(event) => scrollRef.current?.scrollTo({ y: event.nativeEvent.layout.y, animated: true })}>
               <ChessBoard
                 board={weakBoard.board}
                 lastMove={weakBoard.lastMove}

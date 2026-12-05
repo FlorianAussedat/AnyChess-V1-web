@@ -104,6 +104,7 @@ export default function OpeningsStatsScreen() {
   const [tagNames, setTagNames] = useState<{ id: string; name: string }[]>([]);
   const [stateFilter, setStateFilter] = useState<PedagogicalStateId | null>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [searchCollapsed, setSearchCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [difficultyLimit, setDifficultyLimit] = useState(20);
   const [folderLimits, setFolderLimits] = useState<Record<string, number>>({});
 
@@ -245,10 +246,11 @@ export default function OpeningsStatsScreen() {
       if (line) router.push(lineHref(line.fileId, line.pathId));
     };
     const learning = [...model.pedagogy.states].find(([, state]) => state.state === 'learning');
+    const difficultPosition = model.frequentErrors.find((position) => position.status === 'current');
     const work = [
       { id: 'due', key: todayWork.dueLineKeys[0], label: t('openings.statsWorkDue', { count: todayWork.dueLineKeys.length }) },
       { id: 'consolidate', key: todayWork.consolidateLineKeys[0], label: t('openings.statsWorkConsolidate', { count: todayWork.consolidateLineKeys.length }) },
-      { id: 'frequent', key: todayWork.frequentErrorKeys[0], label: t('openings.statsWorkDifficulty') },
+      { id: 'frequent', key: difficultPosition && `${difficultPosition.fileId}:${difficultPosition.pathId}`, label: t('openings.statsWorkDifficulty') },
       { id: 'learn', key: todayWork.dueLineKeys.length || todayWork.consolidateLineKeys.length ? undefined : learning?.[0], label: t('openings.statsWorkLearn') },
       { id: 'unworked', key: todayWork.unworkedLineKeys[0], label: t('openings.statsWorkDiscover') },
     ].filter((item) => item.key);
@@ -270,12 +272,13 @@ export default function OpeningsStatsScreen() {
         ancestor = folderById.get(ancestor)?.parentId;
       }
     }
+    const folderIsOpen = (id: string) => search.trim() ? !searchCollapsed.has(id) : expanded.has(id);
     const orderedFolders: { folder: OpeningStatsDashboardModel['folderPedagogy'][number]; depth: number }[] = [];
     const addFolder = (id: string, depth: number) => {
       const folder = folderById.get(id);
       if (!folder || !matchingFolders.has(id)) return;
       orderedFolders.push({ folder, depth });
-      if (expanded.has(id) || search.trim()) {
+      if (folderIsOpen(id)) {
         for (const child of folder.childFolderIds) addFolder(child, depth + 1);
       }
     };
@@ -346,7 +349,7 @@ export default function OpeningsStatsScreen() {
                   {work.map((item, index) => (
                     <Pressable key={item.id} accessibilityRole="button" testID={`stats-work-${item.id}`}
                       style={[styles.workButton, { backgroundColor: index === 0 ? colors.primary : colors.background }]}
-                      onPress={() => item.id === 'frequent' ? setSection('weak') : openWork(item.key)}>
+                      onPress={() => openWork(item.key)}>
                       <Text style={[title, { color: index === 0 ? colors.primaryForeground : colors.foreground }]}>
                         {item.label}
                       </Text>
@@ -502,7 +505,7 @@ export default function OpeningsStatsScreen() {
             <View style={styles.block}>
               <TextInput
                 value={search}
-                onChangeText={setSearch}
+                onChangeText={(text) => { setSearch(text); setSearchCollapsed(new Set()); }}
                 placeholder={t('openings.statsSearchPlaceholder')}
                 placeholderTextColor={colors.mutedForeground}
                 style={[
@@ -551,17 +554,17 @@ export default function OpeningsStatsScreen() {
               </ScrollView>
               {orderedFolders.map(({ folder, depth }) => {
                 const rows = rowsByFolder.get(folder.folderId) ?? [];
-                const isOpen = expanded.has(folder.folderId) || Boolean(search.trim());
+                const isOpen = folderIsOpen(folder.folderId);
                 const limit = folderLimits[folder.folderId] ?? 24;
                 const side = sidesByFolder.get(folder.folderId);
                 return (
                   <View key={folder.folderId} style={[card, { marginLeft: Math.min(depth, 3) * 9 }]} testID={`stats-folder-${folder.folderId}`}>
                     <Pressable accessibilityRole="button" accessibilityState={{ expanded: isOpen }}
                       style={styles.heading} onPress={() => {
-                        setSearch('');
-                        setExpanded((previous) => {
+                        const setFolders = search.trim() ? setSearchCollapsed : setExpanded;
+                        setFolders((previous) => {
                           const next = new Set(previous);
-                          if (isOpen) next.delete(folder.folderId);
+                          if (next.has(folder.folderId)) next.delete(folder.folderId);
                           else next.add(folder.folderId);
                           return next;
                         });

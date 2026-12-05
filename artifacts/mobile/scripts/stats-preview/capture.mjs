@@ -93,11 +93,35 @@ try {
     const precisionPoint = `${testId('stats-progress-firstTry')}.querySelector('[data-testid^=stats-chart-bucket-]')`;
     await click(precisionPoint);
     assert.match(await evaluate(`${testId('stats-chart-detail')}.textContent`), /[0-9]+\/[0-9]+/);
+    if (profile === 'beginner') {
+      const day = await evaluate(`[...window.statsFixture.sessions].reverse()[0].endedAtIso.slice(0, 10)`);
+      await click(testId(`stats-activity-day-${day}`));
+      assert.match(await evaluate(`${testId('stats-activity-day-detail')}.textContent`), /Sessions 3 · Tentatives 3 · Exercices terminés 1 · Interruptions 2/);
+      await evaluate(`${testId('stats-activity-day-detail')}.scrollIntoView({ block: 'end' })`);
+      await shot('beginner-calendrier-jour');
+      await click(testId('stats-activity-view-year'));
+      assert.ok(await evaluate(`Boolean(${testId('stats-activity-year-grid')})`));
+    }
     await click(testId('stats-section-lines'));
     await click(`${testId('stats-folder-dragon')}.querySelector('[role=button]')`);
     await shot(`${profile}-ouvertures`);
     await click(testId('stats-section-weak'));
     await shot(`${profile}-difficultes`);
+    if (profile === 'beginner') {
+      await click(testId('stats-section-overview'));
+      await click(testId('stats-work-unworked'));
+      await waitFor(testId('stats-line-detail'));
+      assert.equal(await evaluate(`(() => {
+        const query = new URLSearchParams(location.search);
+        const fileId = query.get('fileId');
+        return window.statsFixture.sessions.every(session => !session.fileIds.includes(fileId)) &&
+          !Object.keys(window.statsFixture.legacy).some(key => key.startsWith(fileId + ':'));
+      })()`), true);
+    }
+    if (profile === 'regular') {
+      await click(`[...document.querySelectorAll('[role=button]')].find(button => button.textContent === 'Voir la position')`);
+      await waitFor(testId('stats-line-weak-board'));
+    }
     await navigate(`?profile=${profile}&screen=line`, testId('stats-line-detail'));
     await shot(`${profile}-fiche`);
   }

@@ -38,7 +38,7 @@ Les deux profils utilisent les routes React Native `stats.tsx`, `stats-line.tsx`
 
 Comparaison à 412 px avec les composants du SHA vc19 et les mêmes profils. [Avant · Résumé](openings-stats-dashboard-captures/vc19/beginner-resume.png) · [Avant · Progression](openings-stats-dashboard-captures/vc19/beginner-progression.png) · [Avant · Régulier](openings-stats-dashboard-captures/vc19/regular-progression.png)
 
-La maquette a guidé les onglets courts, le fond bleu nuit, les cartes sans bordure systématique, l’orange d’AnyChess, la mise en avant des effectifs, les petits graphiques et les dossiers repliables. La recommandation est une carte à part, entre le répertoire et les performances. Le profil débutant reproduit 108 lignes, 9 découvertes dont 1 découverte ancienne non datée dans le jeu d’essai, 8 lignes travaillées dans la période, 54/63, 30 coups avec échiquier à 83 %, 33 historiques et 6 minutes. Les 9 sessions synthétiques ont chacune une tentative, dont 8 interruptions et 1 exercice après correction. Le cas multiligne est couvert séparément. Les captures vc19 fournies ici sont des reproductions Chromium du SHA ancien, les captures originales du Pixel n’étaient pas jointes.
+La maquette a guidé les onglets courts, le fond bleu nuit, les cartes sans bordure systématique, l’orange d’AnyChess, la mise en avant des effectifs, les petits graphiques et les dossiers repliables. La recommandation est une carte à part, entre le répertoire et les performances. Le profil débutant reproduit 108 lignes, 9 découvertes dont 1 découverte ancienne non datée dans le jeu d’essai, 8 lignes travaillées dans la période, 54/63, 30 coups avec échiquier à 83 %, 33 historiques et 6 minutes. Les 9 sessions synthétiques ont chacune une tentative, dont 8 interruptions et 1 exercice après correction. Le cas multiligne est couvert séparément. Dans un enregistrement historique sans identifiant de présentation par ligne, deux répétitions de la même ligne au sein d’une seule session ne peuvent pas être distinguées. Les captures vc19 fournies ici sont des reproductions Chromium du SHA ancien, les captures originales du Pixel n’étaient pas jointes.
 
 ### Reproduire les captures
 
@@ -62,14 +62,14 @@ node scripts/stats-preview/capture.mjs
 node scripts/stats-preview/capture.mjs http://localhost:39829/ /tmp/anychess-captures 33341 narrow
 ```
 
-La deuxième commande produit une [capture en anglais à 320 px](openings-stats-dashboard-captures/implementation/regular-progress-320-en.png). Les scripts vérifient les compteurs du profil débutant, l’existence de la barre jaune, les graduations 0 et 1, la largeur des SVG et le détail interactif de la précision. Les captures sont prises en navigateur, avec une taille d’écran émulée. Le banc n’inclut pas la barre de navigation globale.
+La deuxième commande produit une [capture en anglais à 320 px](openings-stats-dashboard-captures/implementation/regular-progress-320-en.png). Les scripts vérifient les compteurs du profil débutant, l’existence de la barre jaune, les graduations 0 et 1, la largeur des SVG et le détail interactif de la précision. Ils ouvrent aussi la vue annuelle, [le détail d’une journée](openings-stats-dashboard-captures/implementation/beginner-calendrier-jour.png), la fiche d’une ligne à découvrir et l’échiquier d’une position difficile. Les captures sont prises en navigateur, avec une taille d’écran émulée. Le banc n’inclut pas la barre de navigation globale.
 
 ## État des exigences
 
 | Exigence | État |
 | --- | --- |
 | Quatre onglets compacts et filtres période, couleur, dossier | Réalisée |
-| Résumé réordonné, effectifs, recommandations et historique par tentative | Réalisée. Les recommandations de lignes ciblent leurs fiches et leurs boutons Jouer/Réciter. La recommandation de difficulté mène à l’onglet dédié. |
+| Résumé réordonné, effectifs, recommandations et historique par tentative | Réalisée. Les recommandations de lignes ciblent leurs fiches et leurs boutons Jouer/Réciter. La recommandation de difficulté cible la fiche de la ligne concernée. |
 | Trois graphiques, dates locales, point isolé, barre jaune à 1 et comparaison vc19 | Réalisée et vérifiée avec React Native Web. |
 | Calendrier mensuel et annuel, unités, détail du jour et résultats | Réalisée. La durée exacte par ligne dans une session mixte reste indisponible. |
 | Ouvertures imbriquées, recherche, tri, état, variantes distinctes | Réalisée avec pagination par dossier de 24 lignes. Performance avec 1 000 variantes sur Pixel non vérifiable dans cet environnement. |
@@ -93,5 +93,5 @@ La deuxième commande produit une [capture en anglais à 320 px](openings-stats-
 
 - `npm run typecheck` a réussi.
 - Tests métier, libellés FR/EN et raccordements des écrans, **183 réussis, 0 échec**.
-- Chromium a généré **11 captures** de l’implémentation et **4 captures** comparatives vc19. Les contrôles du scénario débutant et les interactions sur la courbe de précision ont réussi.
-- La suite mobile complète standard a été lancée. Les tests isolés de confirmation web et Stockfish, relancés avec le réseau local disponible et sans contention de la suite, ont réussi **6 contrôles sur 6**, dont 50 positions de finales scorées. Voir le statut de la PR pour le résultat de la suite complète.
+- Chromium a généré **12 captures** de l’implémentation et **4 captures** comparatives vc19. Les contrôles du scénario débutant et les interactions sur la courbe de précision ont réussi.
+- La suite mobile complète standard a exécuté **269 fichiers de test, 266 réussis et 3 en échec**. Les fichiers en échec couvrent la confirmation web (serveur local refusé par le sandbox) et deux intégrations Stockfish. Ces trois fichiers, relancés séparément avec le réseau local disponible, ont réussi **6 tests sur 6**, dont le contrôle sur 50 positions de finales.
