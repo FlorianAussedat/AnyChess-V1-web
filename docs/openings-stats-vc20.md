@@ -29,7 +29,7 @@ La PR #184 conserve les quatre onglets et la présentation validée. Cette passe
 | Détail d’une tentative multiligne | Les mauvais coups et résultats sont attribués à la ligne ouverte. Une durée ou une demande de solution disponible seulement au niveau session n’est pas réattribuée à une ligne. |
 | Erreurs ponctuelles | La liste présente jusqu’à cinq positions récemment manquées, à raison d’une entrée par tentative et par position. Le seuil récurrent reste trois présentations distinctes. |
 
-Le seuil d’affichage « Peu de données » utilise le seuil visuel existant de 10 exercices terminés évaluables. Aucune couleur n’attribue une note de performance à un pourcentage arbitraire. Les couleurs catégorisent les résultats, les états et les actions. Elles n’entrent dans aucun calcul pédagogique.
+« Peu de données » utilise deux seuils visuels existants. En dessous de 10 exercices terminés évaluables, le volume d’exercices reste présenté en fractions. En dessous de 30 positions évaluables, la précision s’affiche également sous forme de fraction dans le résumé. Aucune couleur n’attribue une note de performance à un pourcentage arbitraire. Les couleurs catégorisent les résultats, les états et les actions. Elles n’entrent dans aucun calcul pédagogique.
 
 ## Captures avant/après
 
@@ -60,6 +60,16 @@ Le [dossier des captures](openings-stats-vc20-captures/) contient aussi les vues
 | Difficulté après trois présentations distinctes | Test automatisé qui oppose trois mauvais coups d’une même présentation à trois présentations manquées. |
 | Ressenti | Valeur initialement absente, sélection, modification et relecture testées avec les cavaliers en navigateur et le store sur stockage mémoire. |
 | Appareil, texte agrandi, exécution des exercices natifs, persistance SQLite après redémarrage, synchronisation réelle | Non vérifiés dans cet environnement. Aucun émulateur Android utilisable. |
+
+### Exécutions automatisées
+
+- Première suite mobile complète avec serveur local autorisé. **2 591 réussis, 0 échec** avant le renforcement du test de modification du ressenti et les corrections du collecteur Jouer.
+- Premier contrôle renforcé après ouverture d’un store neuf. Le test a reproduit l’ancien ressenti qui restait enregistré. Après correction, la relance ciblée a réussi **185 tests sur 185**, puis la deuxième suite mobile complète **2 591 tests sur 2 591**.
+- Relance ciblée étendue après correction du collecteur Jouer et de la séparation entre coup révélé et solution complète. **230 tests réussis sur 230**.
+- Chromium. Les deux premières exécutions ont buté sur un attribut d’accessibilité DOM attendu par le script. La vérification a été reprise avec la valeur enregistrée et la sélection visible après rechargement. Les exécutions finales ont réussi sur les deux profils, les quatre périodes et les six combinaisons de largeur et de langue, avec **20 captures**.
+- Le typecheck a réussi. La dernière suite mobile complète locale a réussi **2 592 tests sur 2 592**  avec **0 échec**.
+
+En Jouer, les anciens relevés ne permettent pas de reconstruire toutes les répétitions d’un mauvais coup. La recette native doit aussi vérifier les positions effectivement évaluées après une sortie puis un retour dans la théorie. Les projections gardent les positions observables.
 
 ### Recette Pixel 8 Pro
 

@@ -165,6 +165,7 @@ try {
   if (mode === 'standard') {
     await resize(360, 1050);
     await navigate('?profile=single', testId('stats-discovered-hero'));
+    assert.match(await evaluate('document.body.innerText'), /7\/8[\s\S]+Peu de données/);
     await click(testId('stats-section-progress'));
     const single = `${testId('stats-progress-firstTry')}.querySelectorAll('svg circle')`;
     await waitFor(`${single}.length === 1`);

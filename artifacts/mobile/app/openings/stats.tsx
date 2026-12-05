@@ -1,4 +1,4 @@
-import { isLowSamplePerfectAttempts } from '@/lib/openingPedagogy/uxThresholds';
+import { isLowSampleFirstTry, isLowSamplePerfectAttempts } from '@/lib/openingPedagogy/uxThresholds';
 /**
  * Openings statistics dashboard (PR07) — shared from Ouvertures hub and Records.
  *
@@ -307,6 +307,7 @@ export default function OpeningsStatsScreen() {
     const timeline = firstBucket < 0 ? [] : model.progression.slice(firstBucket, lastBucket);
     const lastAcquisition = model.acquisitionProgression.points.at(-1);
     const firstTry = performance.firstTryRate;
+    const lowFirstTrySample = isLowSampleFirstTry(firstTry.denominator);
     const unaided = performance.unaidedAttemptRate;
     const perfect = performance.perfectAttemptRate;
     const boardBlind = model.modalityPerformance;
@@ -388,12 +389,15 @@ export default function OpeningsStatsScreen() {
                 {cardTitle('stats-chart-outline', t('openings.statsPeriodPerformance'))}
                 {firstTry.denominator > 0 ? (
                   <View style={styles.heading}>
-                    <Text style={[styles.metricValue, { color: colors.foreground }]}>{formatRate(firstTry.rate)}</Text>
+                    <Text style={[styles.metricValue, { color: colors.foreground }]}>
+                      {lowFirstTrySample ? `${firstTry.numerator}/${firstTry.denominator}` : formatRate(firstTry.rate)}
+                    </Text>
                     <View style={{ flex: 1 }}>
                       <Text style={title}>{t('openings.statsMetricFirstTry')}</Text>
-                      <Text style={muted}>{t('openings.exerciseCountsMoves', {
-                        num: firstTry.numerator, den: firstTry.denominator,
-                      })}</Text>
+                      <Text style={muted}>{lowFirstTrySample
+                        ? t('openings.statsLowSample')
+                        : t('openings.exerciseCountsMoves', { num: firstTry.numerator, den: firstTry.denominator })}
+                      </Text>
                     </View>
                   </View>
                 ) : <Text style={muted}>{t('openings.statsNoDataYet')}</Text>}
@@ -411,7 +415,7 @@ export default function OpeningsStatsScreen() {
                     </View>
                   ))}
                 </View>
-                {isLowSamplePerfectAttempts(unaided.denominator) && <Text style={muted}>{t('openings.statsLowSample')}</Text>}
+                {!lowFirstTrySample && isLowSamplePerfectAttempts(unaided.denominator) && <Text style={muted}>{t('openings.statsLowSample')}</Text>}
               </View>
 
               <View style={card}>
