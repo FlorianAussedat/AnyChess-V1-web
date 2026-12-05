@@ -23,7 +23,7 @@ import { countMasteryStatuses } from '../openingRevision/aggregates.ts';
 import type { OpeningAdaptiveMasteryState } from '../openingRevision/types.ts';
 import {
   expandExerciseAttempts,
-  firstTryCountsFromEvents,
+  firstEvaluablePlyEvents,
 } from '../openingPedagogy/exerciseAttempts.ts';
 import type { OpeningStatsPeriodPreset } from './filters.ts';
 
@@ -110,11 +110,12 @@ function buildBucketStarts(
   period: StatsPeriod,
   kind: ProgressionBucketKind,
   nowMs: number,
+  earliestMs: number,
 ): number[] {
   let fromMs: number;
   let toMs = nowMs;
   if (period.kind === 'all') {
-    fromMs = nowMs - 365 * 86_400_000;
+    fromMs = earliestMs;
   } else if (period.kind === 'lastDays') {
     fromMs = (period.nowMs ?? nowMs) - period.days * 86_400_000;
     toMs = period.nowMs ?? nowMs;
@@ -165,7 +166,6 @@ export function buildOpeningProgression(input: {
   const nowMs = input.nowMs ?? Date.now();
   const kind = bucketKindForPreset(input.periodPreset);
   const modeSet = new Set(input.modes);
-  const starts = buildBucketStarts(input.period, kind, nowMs);
   const sampleEvery = Math.max(1, input.masterySampleEvery ?? 1);
 
   const scopedSessions = filterSessionsByPeriod(input.sessions, input.period).filter((s) => {
@@ -181,6 +181,20 @@ export function buildOpeningProgression(input: {
       input.lineKeySet.has(openingStatsLineKey(e.line.fileId, e.line.pathId)),
   );
 
+  let earliest = nowMs;
+  for (const session of scopedSessions) {
+    const at = Date.parse(session.endedAtIso || session.startedAtIso);
+    if (Number.isFinite(at)) earliest = Math.min(earliest, at);
+  }
+  for (const event of scopedEvents) earliest = Math.min(earliest, event.atMs);
+  const starts = buildBucketStarts(input.period, kind, nowMs, earliest);
+  const firstEvents = firstEvaluablePlyEvents(scopedEvents);
+  const attempts = expandExerciseAttempts({
+    sessions: scopedSessions,
+    events: scopedEvents,
+    modes: input.modes,
+    lineKeySet: input.lineKeySet,
+  });
   const points: OpeningProgressionPoint[] = [];
   for (let i = 0; i < starts.length; i += 1) {
     const start = starts[i]!;
@@ -189,7 +203,11 @@ export function buildOpeningProgression(input: {
     const endIso = new Date(end).toISOString();
 
     const bucketEvents = scopedEvents.filter((e) => e.atMs >= start && e.atMs <= end);
-    const firstTry = firstTryCountsFromEvents(bucketEvents);
+    const bucketFirstEvents = firstEvents.filter((event) => event.atMs >= start && event.atMs <= end);
+    const firstTry = {
+      numerator: bucketFirstEvents.reduce((count, event) => count + Number(event.firstTrySuccess), 0),
+      denominator: bucketFirstEvents.length,
+    };
     let autonomous = 0;
     let assisted = 0;
     let revealed = 0;
@@ -229,14 +247,9 @@ export function buildOpeningProgression(input: {
       if (s.status === 'interrupted') interruptedSessions += 1;
     }
 
-    const bucketAttempts = expandExerciseAttempts({
-      sessions: scopedSessions.filter((s) => {
-        const at = Date.parse(s.endedAtIso || s.startedAtIso);
-        return Number.isFinite(at) && at >= start && at <= end;
-      }),
-      events: bucketEvents,
-      modes: input.modes,
-      lineKeySet: input.lineKeySet,
+    const bucketAttempts = attempts.filter((attempt) => {
+      const at = Date.parse(attempt.atIso);
+      return at >= start && at <= end;
     });
     let completedEvaluableAttempts = 0;
     let perfectAttempts = 0;

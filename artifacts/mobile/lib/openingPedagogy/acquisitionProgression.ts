@@ -12,6 +12,7 @@ import {
   countPedagogicalStates,
   acquiredPercent,
 } from './derivePedagogicalState.ts';
+import { filterSessionsByPeriod, type StatsPeriod } from '../openingStats/aggregate.ts';
 import type { PedagogicalStateCounts } from './types.ts';
 
 export type AcquisitionProgressionPoint = {
@@ -34,8 +35,10 @@ export type AcquisitionProgressionResult = {
   limitations: string[];
 };
 
-function utcDayLabel(iso: string): string {
-  return iso.slice(0, 10);
+function localDayLabel(iso: string): string {
+  const date = new Date(iso);
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+    .map((part) => String(part).padStart(2, '0')).join('-');
 }
 
 /**
@@ -50,6 +53,8 @@ export function buildAcquisitionProgression(input: {
   legacyBinaryHistoryByLine?: ReadonlyMap<string, readonly unknown[]>;
   /** Cap samples for large histories (keep first + last + evenly spaced). */
   maxPoints?: number;
+  period?: StatsPeriod;
+  nowMs?: number;
 }): AcquisitionProgressionResult {
   const limitations: string[] = [
     'Past repertoire membership is not reconstructed — only currently scoped lines are projected.',
@@ -72,9 +77,16 @@ export function buildAcquisitionProgression(input: {
   }
 
   const dayEnds = new Map<string, string>();
-  for (const s of ordered) {
+  for (const s of (input.period ? filterSessionsByPeriod(ordered, input.period) : ordered)) {
     const at = s.endedAtIso || s.startedAtIso;
-    const day = utcDayLabel(at);
+    if (input.nowMs != null && Date.parse(at) > input.nowMs) continue;
+    const local = localDayLabel(at);
+    let day = input.period?.kind === 'all' ? local.slice(0, 7) : local;
+    if (input.period?.kind === 'lastDays' && input.period.days >= 90) {
+      const date = new Date(at);
+      date.setDate(date.getDate() - (date.getDay() + 6) % 7);
+      day = localDayLabel(date.toISOString());
+    }
     const prev = dayEnds.get(day);
     if (!prev || at > prev) dayEnds.set(day, at);
   }
@@ -100,13 +112,12 @@ export function buildAcquisitionProgression(input: {
       events: input.events,
       lines: input.lines,
       modes,
-      legacyBinaryHistoryByLine: input.legacyBinaryHistoryByLine,
       asOfIso,
     });
     const counts: PedagogicalStateCounts = countPedagogicalStates(states.values());
     points.push({
       atIso: asOfIso,
-      label: utcDayLabel(asOfIso),
+      label: localDayLabel(asOfIso),
       acquired: counts.acquired,
       learning: counts.learning,
       consolidate: counts.consolidate,

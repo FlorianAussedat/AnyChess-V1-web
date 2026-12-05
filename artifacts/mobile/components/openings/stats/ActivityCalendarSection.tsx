@@ -2,13 +2,16 @@
  * Monthly / yearly activity calendar — intensity by exercise volume.
  */
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useColors } from '@/hooks/useColors';
 import { useTranslation } from '@/hooks/useTranslation';
+import { VisualExerciseHistoryStrip } from './VisualExerciseHistoryStrip';
 import { DesignTokens } from '@/constants/designTokens';
 import {
   buildActivityMonth,
+  buildVisualExerciseHistory,
+  type VisualExerciseCell,
   buildActivityYear,
   type ActivityDayCell,
   type ActivityIntensity,
@@ -29,10 +32,10 @@ type Props = {
   modes?: readonly OpeningExerciseModeId[];
   lineKeySet?: ReadonlySet<string>;
   nowMs?: number;
-  onOpenDayHistory?: (dateKey: string) => void;
+  onOpenAttempt?: (cell: VisualExerciseCell) => void;
 };
 
-const WEEKDAYS_FR = ['L', 'M', 'M', 'J', 'V', 'S', 'D'] as const;
+const WEEKDAYS = { fr: ['L', 'M', 'M', 'J', 'V', 'S', 'D'], en: ['M', 'T', 'W', 'T', 'F', 'S', 'S'] } as const;
 
 function intensityColor(intensity: ActivityIntensity, colors: ReturnType<typeof useColors>): string {
   switch (intensity) {
@@ -67,14 +70,14 @@ export function ActivityCalendarSection({
   modes,
   lineKeySet,
   nowMs,
-  onOpenDayHistory,
+  onOpenAttempt,
 }: Props) {
   const colors = useColors();
   const { t, language } = useTranslation();
   const [view, setView] = useState<'month' | 'year'>('month');
   const [year, setYear] = useState(initialMonth.year);
   const [month, setMonth] = useState(initialMonth.month);
-  const [selected, setSelected] = useState<ActivityDayCell | null>(null);
+  const [selection, setSelected] = useState<ActivityDayCell | null>(null);
 
   const locale = language === 'en' ? 'en-GB' : 'fr-FR';
   const monthTitle = useMemo(
@@ -88,6 +91,13 @@ export function ActivityCalendarSection({
   const formatDayLabel = (dateKey: string): string => {
     const [y, m, d] = dateKey.split('-').map(Number);
     if (!y || !m || !d) return dateKey;
+    const local = new Date(nowMs ?? Date.now());
+    for (const delta of [0, 1]) {
+      const day = new Date(local.getFullYear(), local.getMonth(), local.getDate() - delta);
+      if (day.getFullYear() === y && day.getMonth() + 1 === m && day.getDate() === d) {
+        return t(delta === 0 ? 'openings.statsActivityToday' : 'openings.statsActivityYesterday');
+      }
+    }
     return new Intl.DateTimeFormat(locale, {
       weekday: 'short',
       day: 'numeric',
@@ -145,6 +155,8 @@ export function ActivityCalendarSection({
     });
   }, [events, initialYear, lineKeySet, modes, nowMs, sessions, view, year]);
 
+  const selected = (view === 'month' ? monthSummary.days : yearSummary.days)
+    .find((day) => day.dateKey === selection?.dateKey);
   const leadingBlank = mondayBasedWeekday(monthSummary.year, monthSummary.month, 1);
 
   const shiftMonth = (delta: number) => {
@@ -251,7 +263,7 @@ export function ActivityCalendarSection({
           </Text>
 
           <View style={styles.weekdayRow}>
-            {WEEKDAYS_FR.map((d, i) => (
+            {WEEKDAYS[language].map((d, i) => (
               <Text key={`${d}-${i}`} style={[styles.weekday, { color: colors.mutedForeground }]}>
                 {d}
               </Text>
@@ -264,6 +276,8 @@ export function ActivityCalendarSection({
             {monthSummary.days.map((day) => (
               <Pressable
                 key={day.dateKey}
+                accessibilityRole="button"
+                accessibilityLabel={`${formatDayLabel(day.dateKey)} · ${day.activityCount}`}
                 onPress={() => setSelected(day)}
                 style={[
                   styles.dayCell,
@@ -322,27 +336,35 @@ export function ActivityCalendarSection({
               exercises: yearSummary.totalActivity,
             })}
           </Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} testID="stats-activity-year-scroll">
-            <View style={styles.yearGrid}>
-              {yearSummary.days.map((day) => (
-                <Pressable
-                  key={day.dateKey}
-                  onPress={() => {
-                    setSelected(day);
-                    setMonth(day.month);
-                  }}
-                  style={[
-                    styles.yearCell,
-                    {
-                      backgroundColor: intensityColor(day.intensity, colors),
-                      opacity: day.future ? 0.3 : 1,
-                    },
-                  ]}
-                  testID={`stats-activity-yday-${day.dateKey}`}
-                />
-              ))}
-            </View>
-          </ScrollView>
+          <View style={styles.yearGrid} testID="stats-activity-year-grid">
+            {Array.from({ length: 12 }, (_, index) => {
+              const days = yearSummary.days.filter((day) => day.month === index + 1);
+              const blanks = mondayBasedWeekday(yearSummary.year, index + 1, 1);
+              return (
+                <View key={index} style={styles.yearMonth}>
+                  <Text style={[styles.weekday, { flex: 0, color: colors.mutedForeground }]}>
+                    {new Date(yearSummary.year, index, 1).toLocaleDateString(locale, { month: 'short' })}
+                  </Text>
+                  <View style={styles.monthGrid}>
+                    {Array.from({ length: blanks }, (_, i) => <View key={i} style={styles.yearCell} />)}
+                    {days.map((day) => (
+                      <Pressable key={day.dateKey} accessibilityRole="button"
+                        accessibilityLabel={`${formatDayLabel(day.dateKey)} · ${day.activityCount}`}
+                        accessibilityState={{ selected: selected?.dateKey === day.dateKey }}
+                        onPress={() => { setSelected(day); setMonth(day.month); }}
+                        style={styles.yearCell} testID={`stats-activity-yday-${day.dateKey}`}>
+                        <View style={[styles.yearSwatch, {
+                          backgroundColor: intensityColor(day.intensity, colors),
+                          borderColor: selected?.dateKey === day.dateKey ? colors.primary : 'transparent',
+                          opacity: day.future ? 0.35 : 1,
+                        }]} />
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              );
+            })}
+          </View>
         </>
       )}
 
@@ -389,6 +411,7 @@ export function ActivityCalendarSection({
               <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
                 {t('openings.statsActivityDayMeta', {
                   activity: selected.activityCount,
+                  attempts: selected.attempts,
                   completed: selected.completedEvaluable,
                   interrupted: selected.interrupted,
                   perfect: selected.perfect,
@@ -402,16 +425,19 @@ export function ActivityCalendarSection({
                   })}
                 </Text>
               ) : null}
-              {onOpenDayHistory ? (
-                <Pressable
-                  onPress={() => onOpenDayHistory(selected.dateKey)}
-                  testID="stats-activity-open-history"
-                >
-                  <Text style={{ color: colors.primary, fontSize: 13 }}>
-                    {t('openings.statsActivityOpenHistory')}
-                  </Text>
-                </Pressable>
-              ) : null}
+              {onOpenAttempt && (
+                <VisualExerciseHistoryStrip
+                  history={buildVisualExerciseHistory({
+                    sessions: sessions.filter((session) => {
+                      const date = new Date(session.endedAtIso || session.startedAtIso);
+                      return date.getFullYear() === selected.year && date.getMonth() + 1 === selected.month &&
+                        date.getDate() === selected.day;
+                    }),
+                    events, lineKeySet, modes, lineMeta: new Map(), limit: selected.attempts,
+                  })}
+                  onOpenAttempt={onOpenAttempt}
+                />
+              )}
             </>
           )}
         </View>
@@ -453,24 +479,17 @@ const styles = StyleSheet.create({
   monthGrid: { flexDirection: 'row', flexWrap: 'wrap' },
   dayCell: {
     width: '14.28%',
-    aspectRatio: 1,
+    minHeight: 28,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 8,
     marginBottom: 3,
     paddingHorizontal: 1,
   },
-  yearGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    width: 53 * 12,
-    gap: 2,
-  },
-  yearCell: {
-    width: 10,
-    height: 10,
-    borderRadius: 2,
-  },
+  yearGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 9 },
+  yearMonth: { width: '31%', gap: 4 },
+  yearCell: { width: '14.28%', aspectRatio: 1, padding: 1 },
+  yearSwatch: { flex: 1, borderRadius: 3, borderWidth: 1 },
   legend: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 2 },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   legendSwatch: { width: 12, height: 12, borderRadius: 3 },

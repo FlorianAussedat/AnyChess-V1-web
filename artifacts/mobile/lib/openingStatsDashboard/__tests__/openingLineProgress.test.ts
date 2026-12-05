@@ -285,23 +285,21 @@ describe('buildOpeningLineProgressModel', () => {
 });
 
 describe('individual progress UI wiring', () => {
-  it('exposes recent section, end-menu and repertoire deep links', () => {
+  it('exposes attempt history, end-menu and repertoire deep links', () => {
     const stats = read('app/openings/stats.tsx');
     const line = read('app/openings/stats-line.tsx');
     const theory = read('components/openings/TheoryDecisionPanel.tsx');
     const continueScreen = read('app/openings/continue.tsx');
     const study = read('app/openings/study.tsx');
     const row = read('components/openings/OpeningLineMasteryRow.tsx');
-    assert.match(stats, /RecentTrainedLinesSection/);
-    assert.match(stats, /selectRecentTrainedLines/);
+    assert.match(stats, /VisualExerciseHistoryStrip/);
     assert.match(stats, /last-trained/);
     assert.match(stats, /useFocusEffect/);
-    assert.match(stats, /filtersIdle/);
     assert.match(stats, /hasModelRef\.current/);
     assert.match(stats, /reloadRef/);
     assert.match(line, /buildOpeningLineProgressModel/);
     assert.match(line, /period: \{ kind: 'all' \}/);
-    assert.match(line, /stats-line-mastery/);
+    assert.match(line, /stats-line-identity/);
     assert.match(line, /stats-line-next-due|stats-line-no-due/);
     assert.match(line, /exerciseFirstTryRate|linePerfFirstTry|statsMetricFirstTry/);
     assert.match(line, /exerciseUnaidedRate|exerciseCountsPerfectLow|linePerfPerfect/);

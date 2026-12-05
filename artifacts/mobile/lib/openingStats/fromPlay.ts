@@ -114,8 +114,8 @@ export function playAttemptToStatsRecords(
         fenBefore: null,
         expectedSan: pathSans[ply] ?? null,
         proposedSan: proposed[ply] ?? null,
-        attemptsOnPly: 1,
-        wrongCountOnPly: hadError ? 1 : 0,
+        attemptsOnPly: Math.max(1, snap.wrongAttemptsByPly?.[ply] ?? 0),
+        wrongCountOnPly: hadError ? snap.wrongAttemptsByPly?.[ply] ?? 1 : 0,
         firstTrySuccess,
         autonomousSuccess,
         assisted: false,
@@ -134,8 +134,8 @@ export function playAttemptToStatsRecords(
     : snap.isSuccess && snap.userMovesToFind > 0
       ? snap.userMovesToFind
       : 0;
-  const wrongLegal = events.length
-    ? events.filter((e) => e.outcome === 'wrong-legal').length
+  const wrongLegal = snap.wrongAttemptsByPly
+    ? Object.values(snap.wrongAttemptsByPly).reduce((sum, count) => sum + count, 0)
     : Math.max(0, snap.errorMoveCount);
   const revealedCount = events.length
     ? events.filter((e) => e.revealed).length + (snap.revealedContinuation ? 1 : 0)

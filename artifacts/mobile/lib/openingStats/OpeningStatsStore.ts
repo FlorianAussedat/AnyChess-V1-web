@@ -820,14 +820,13 @@ export class OpeningStatsStore {
       };
       const month = monthKeyFromIso(next.endedAtIso || next.startedAtIso);
       const batch = await this.loadBatch(month);
-      const merged = mergeOpeningStatsBatches(batch, {
-        schemaVersion: OPENING_STATS_SCHEMA_VERSION,
-        month,
-        events: [],
-        sessions: [next],
+      // This is a local edit of an existing record. The sync merge resolves
+      // competing copies and may retain the old value on equal timestamps.
+      await this.saveBatch({
+        ...batch,
+        sessions: batch.sessions.map((session) => session.id === sessionId ? next : session),
         updatedAt: new Date().toISOString(),
       });
-      await this.saveBatch(merged);
       await this.ensureMonthIndexed(month);
       ok = true;
     };

@@ -25,6 +25,8 @@ export type OpeningReviewAttemptSnapshot = {
   revealedPlies: number[];
   /** Proposed SAN at first error for a ply, when captured. */
   errorProposedSans: Record<number, string>;
+  /** Raw wrong attempts by ply for statistics. Mastery still uses unique plies. */
+  wrongAttemptsByPly?: Record<number, number>;
 };
 
 export function countUserMovesToFind(
@@ -52,7 +54,7 @@ export function emptyReviewAttemptSnapshot(
 }
 
 export class OpeningReviewAttempt {
-  private readonly errorPlies = new Set<number>();
+  private readonly wrongAttemptsByPly = new Map<number, number>();
   private readonly revealedPlies = new Set<number>();
   private readonly errorProposedSans = new Map<number, string>();
   private revealedContinuation = false;
@@ -63,7 +65,7 @@ export class OpeningReviewAttempt {
   }
 
   markError(ply: number, proposedSan?: string | null): void {
-    this.errorPlies.add(ply);
+    this.wrongAttemptsByPly.set(ply, (this.wrongAttemptsByPly.get(ply) ?? 0) + 1);
     const san = proposedSan?.trim();
     if (san && !this.errorProposedSans.has(ply)) {
       this.errorProposedSans.set(ply, san);
@@ -79,7 +81,7 @@ export class OpeningReviewAttempt {
   }
 
   snapshot(): OpeningReviewAttemptSnapshot {
-    const errorMoveCount = this.errorPlies.size;
+    const errorMoveCount = this.wrongAttemptsByPly.size;
     const revealedMoveCount = this.revealedPlies.size;
     const errorProposedSans: Record<number, string> = {};
     for (const [ply, san] of this.errorProposedSans) {
@@ -94,9 +96,10 @@ export class OpeningReviewAttempt {
         errorMoveCount === 0 &&
         revealedMoveCount === 0 &&
         !this.revealedContinuation,
-      errorPlies: [...this.errorPlies].sort((a, b) => a - b),
+      errorPlies: [...this.wrongAttemptsByPly.keys()].sort((a, b) => a - b),
       revealedPlies: [...this.revealedPlies].sort((a, b) => a - b),
       errorProposedSans,
+      wrongAttemptsByPly: Object.fromEntries(this.wrongAttemptsByPly),
     };
   }
 }

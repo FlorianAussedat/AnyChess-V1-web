@@ -241,11 +241,12 @@ export async function buildOpeningStatsDashboard(input: {
     sessions: periodSessions,
     events: periodEvents,
     modes: unified.rates,
+    lineKeySet,
   });
 
   const modalityPerformance = buildModalityPerformance({
     sessions: periodSessions,
-    events: periodEvents,
+    events: periodEvents.filter((e) => unified.rates.includes(e.exerciseMode)),
   });
 
   const periodComparison = buildPeriodComparison({
@@ -304,9 +305,7 @@ export async function buildOpeningStatsDashboard(input: {
   });
 
   const frequentErrors = buildFrequentErrorCandidates({
-    events: periodEvents.length > 0 ? periodEvents : events.filter((e) =>
-      lineKeySet.has(openingStatsLineKey(e.line.fileId, e.line.pathId)),
-    ),
+    events: periodEvents.filter((e) => unified.rates.includes(e.exerciseMode)),
   });
 
   const todayWork = buildTodayWorkBuckets({
@@ -333,7 +332,7 @@ export async function buildOpeningStatsDashboard(input: {
   });
 
   const acquisitionProgression = buildAcquisitionProgression({
-    sessions,
+    sessions: sessions.filter((session) => sessionTouchesScope(session, lineKeySet)),
     events,
     lines: lines.map((l) => ({
       fileId: l.fileId,
@@ -341,8 +340,8 @@ export async function buildOpeningStatsDashboard(input: {
       contentRevision: l.contentRevision,
     })),
     modes: ['play', 'recite-line', 'review', 'learn'],
-    legacyBinaryHistoryByLine,
-    maxPoints: filters.period === 'all' ? 48 : 60,
+    period,
+    nowMs,
   });
 
   const progression = buildOpeningProgression({

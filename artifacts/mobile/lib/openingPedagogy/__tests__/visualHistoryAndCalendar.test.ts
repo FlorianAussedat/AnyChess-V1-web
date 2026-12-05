@@ -183,7 +183,7 @@ describe('visual exercise history', () => {
     assert.equal(hist.perfectRate, 0.1);
   });
 
-  it('voluntary interrupt / non-evaluable NOT shown as failure (excluded from strip)', () => {
+  it('legacy completion with known activity is displayed separately from interruptions', () => {
     const sessions = [
       perfectAt('ok1', T0),
       interruptVoluntary('int1', T0 + 1000),
@@ -212,15 +212,11 @@ describe('visual exercise history', () => {
       events: [],
       lineMeta: emptyLineMeta(),
     });
-    assert.equal(hist.total, 2);
-    assert.deepEqual(
-      hist.cells.map((c) => c.sessionId),
-      ['ok1', 'bad1'],
-    );
-    assert.ok(!hist.cells.some((c) => c.sessionId === 'int1'));
-    assert.ok(!hist.cells.some((c) => c.sessionId === 'empty1'));
-    assert.ok(!hist.cells.some((c) => c.sessionId === 'play-no-ply'));
-    assert.ok(hist.cells.every((c) => ['perfect','corrected','assisted','revealed'].includes(c.outcome)));
+    assert.equal(hist.total, 3);
+    assert.deepEqual(hist.cells.map((c) => c.sessionId), ['ok1', 'bad1', 'play-no-ply']);
+    assert.equal(hist.distribution.totalEvaluable, 2);
+    assert.equal(hist.distribution.insufficientData, 1);
+    assert.equal(hist.distribution.interrupted, 0);
   });
 
   it('perfect rate uses same helpers as performance (Q6=B)', () => {

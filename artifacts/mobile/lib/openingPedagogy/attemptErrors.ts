@@ -2,6 +2,7 @@
  * Reconstruct per-attempt error detail from ledger events.
  * Never invents missing proposed SAN / FEN — marks detailUnavailable instead.
  */
+import { expandExerciseAttempts } from './exerciseAttempts.ts';
 import { Chess } from 'chess.js';
 import type { OpeningMoveAttemptEvent, OpeningTrainingSession } from '../openingStats/types.ts';
 import { isTechnicalOutcome } from '../openingStats/rates.ts';
@@ -39,12 +40,21 @@ export type AttemptDetailModel = {
   firstTryDenominator: number;
   wrongLegal: number;
   hintsUsed: number;
-  revealedCount: number;
+  /**
+   * Revealed-move count for display.
+   * `0` = confirmed none; `null` = unavailable (never invent 0 from missing/invalid data).
+   */
+  revealedCount: number | null;
   fullSolutionRequested: boolean | null;
   feeling: OpeningTrainingSession['feeling'];
   errors: AttemptErrorPly[];
   legacyDetailLimited: boolean;
 };
+
+function finiteNonNegCount(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+  return Math.floor(value);
+}
 
 function fenBeforeFromSans(
   pathSans: readonly string[] | null | undefined,
@@ -75,7 +85,7 @@ export function buildAttemptDetail(input: {
   startFen?: string | null;
 }): AttemptDetailModel | null {
   const { session, fileId, pathId } = input;
-  if (!session.fileIds.includes(fileId) || !session.lineIds.includes(pathId)) {
+  if (!session.lineIds.some((id, i) => id === pathId && (session.fileIds[i] ?? session.fileIds[0]) === fileId)) {
     return null;
   }
   const lineEvents = input.events
@@ -88,10 +98,12 @@ export function buildAttemptDetail(input: {
     )
     .sort((a, b) => a.atMs - b.atMs || a.id.localeCompare(b.id));
 
+  const attempt = expandExerciseAttempts({ sessions: [session], events: lineEvents,
+    lineKeySet: new Set([`${fileId}:${pathId}`]) })[0];
+  if (!attempt) return null;
+  const multiLine = session.lineIds.length > 1;
   const classified = classifyExerciseResult({
-    session,
-    requirePlyDetail: session.exerciseMode === 'play',
-    hasPlyEvents: lineEvents.length > 0,
+    session, requirePlyDetail: session.exerciseMode === 'play', hasPlyEvents: lineEvents.length > 0,
   });
 
   const byPly = new Map<number, OpeningMoveAttemptEvent[]>();
@@ -112,7 +124,7 @@ export function buildAttemptDetail(input: {
     if (!hadWrong && !revealed && !hintUsed) continue;
 
     const incorrectSans = plyEvents
-      .filter((e) => e.outcome === 'wrong-legal' || (e.proposedSan && e.wrongCountOnPly > 0))
+      .filter((e) => e.outcome === 'wrong-legal' || (e.proposedSan && e.wrongCountOnPly > 0 && e.proposedSan !== e.expectedSan))
       .map((e) => e.proposedSan)
       .filter((s): s is string => Boolean(s && s.trim()));
 
@@ -134,6 +146,7 @@ export function buildAttemptDetail(input: {
       wrongCountOnPly: Math.max(
         0,
         ...plyEvents.map((e) => e.wrongCountOnPly),
+        plyEvents.filter((event) => event.outcome === 'wrong-legal').length,
         hadWrong ? 1 : 0,
       ),
       hintUsed,
@@ -143,26 +156,49 @@ export function buildAttemptDetail(input: {
     });
   }
 
-  const firstTryDenom = Math.max(session.presentedUserMoves, session.resolvedUserMoves, 0);
+  const observedReveals = errors.filter((error) => error.revealed).length;
+  const sessionReveals = finiteNonNegCount(session.revealedCount);
+  const attemptReveals = finiteNonNegCount(attempt.revealedCount);
+  // Strict boolean — never pass `undefined`/`null` through Number(...).
+  const includesFullSolution =
+    session.fullSolutionRequested === true &&
+    (session.exerciseMode === 'play' || session.exerciseMode === 'review') &&
+    (sessionReveals ?? 0) > observedReveals;
+
+  let revealedCount: number | null;
+  if (multiLine) {
+    revealedCount = attemptReveals ?? (lineEvents.length > 0 ? observedReveals : null);
+  } else if (sessionReveals == null) {
+    // Missing/invalid ledger field: prefer observed event reveals, else unavailable.
+    revealedCount = lineEvents.length > 0 ? observedReveals : null;
+  } else {
+    revealedCount = Math.max(0, sessionReveals - (includesFullSolution ? 1 : 0));
+  }
+
   return {
     sessionId: session.id,
     attemptId: `${session.id}:${fileId}:${pathId}`,
     fileId,
     pathId,
     atIso: session.endedAtIso || session.startedAtIso,
-    activeDurationMs: Math.max(0, session.activeDurationMs),
+    activeDurationMs: attempt.activeDurationMs,
     modality: boardPresenceForExerciseMode(session.exerciseMode),
     exerciseMode: session.exerciseMode,
     trainingSide: session.trainingSide,
-    resultCategory: classified.evaluableCompleted ? classified.category : classified.category,
-    evaluableCompleted: classified.evaluableCompleted,
-    firstTryCorrect: session.firstTryCorrect,
-    firstTryDenominator: firstTryDenom,
-    wrongLegal: session.wrongLegal,
-    hintsUsed: session.hintsUsed,
-    revealedCount: session.revealedCount,
+    resultCategory: attempt.resultCategory ?? (session.status === 'abandoned' || session.status === 'interrupted'
+      ? 'interrupted' : multiLine ? 'insufficient-data' : classified.category),
+    evaluableCompleted: attempt.evaluableCompleted,
+    firstTryCorrect: attempt.firstTryCorrect,
+    firstTryDenominator: attempt.firstTryDenominator,
+    wrongLegal: multiLine
+      ? (session.exerciseMode === 'recite-line'
+        ? lineEvents.filter((event) => event.outcome === 'wrong-legal').length
+        : errors.reduce((sum, error) => sum + error.wrongCountOnPly, 0))
+      : session.wrongLegal,
+    hintsUsed: multiLine ? attempt.hintsUsed : session.hintsUsed,
+    revealedCount,
     fullSolutionRequested:
-      session.fullSolutionRequested === true
+      multiLine ? null : session.fullSolutionRequested === true
         ? true
         : session.fullSolutionRequested === false
           ? false

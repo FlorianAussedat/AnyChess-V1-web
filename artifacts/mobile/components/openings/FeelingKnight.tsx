@@ -51,8 +51,8 @@ export function FeelingKnight({ feeling, label, selected, onPress, testID }: Pro
   return (
     <Pressable
       onPress={onPress}
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
+      accessibilityRole="radio"
+      accessibilityState={{ checked: selected }}
       accessibilityLabel={label}
       style={({ pressed }) => [
         styles.wrap,

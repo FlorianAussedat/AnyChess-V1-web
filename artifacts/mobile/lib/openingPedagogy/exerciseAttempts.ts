@@ -69,28 +69,34 @@ function eventsForLine(
   );
 }
 
-/** First-try rate using one count per presented user ply (earliest event wins). */
-export function firstTryCountsFromEvents(
+/** Select the first evaluable event for each presented user position. */
+export function firstEvaluablePlyEvents(
   events: readonly OpeningMoveAttemptEvent[],
-): { numerator: number; denominator: number } {
+): OpeningMoveAttemptEvent[] {
   const ordered = [...events].sort((a, b) => {
     if (a.atIso !== b.atIso) return a.atIso.localeCompare(b.atIso);
     if (a.atMs !== b.atMs) return a.atMs - b.atMs;
     return a.id.localeCompare(b.id);
   });
   const seen = new Set<string>();
-  let numerator = 0;
-  let denominator = 0;
-  for (const e of ordered) {
-    if (isTechnicalOutcome(e.outcome)) continue;
-    if (!isEvaluatedMoveOutcome(e.outcome) && e.outcome !== 'revealed') continue;
-    const plyKey = `${e.sessionId}:${e.line.fileId}:${e.line.pathId}:${e.plyIndex}`;
-    if (seen.has(plyKey)) continue;
-    seen.add(plyKey);
-    denominator += 1;
-    if (e.firstTrySuccess) numerator += 1;
-  }
-  return { numerator, denominator };
+  return ordered.filter((event) => {
+    if (isTechnicalOutcome(event.outcome)) return false;
+    if (!isEvaluatedMoveOutcome(event.outcome) && event.outcome !== 'revealed') return false;
+    const key = `${event.sessionId}:${event.line.fileId}:${event.line.pathId}:${event.plyIndex}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+export function firstTryCountsFromEvents(
+  events: readonly OpeningMoveAttemptEvent[],
+): { numerator: number; denominator: number } {
+  const presented = firstEvaluablePlyEvents(events);
+  return {
+    numerator: presented.reduce((count, event) => count + Number(event.firstTrySuccess), 0),
+    denominator: presented.length,
+  };
 }
 
 /**
@@ -144,7 +150,9 @@ export function expandExerciseAttempts(input: {
       });
       const hasPly = lineEvents.length > 0;
       const classified = classifyExerciseResult({
-        session: scoped,
+        session: !multiLine && session.fullSolutionRequested && scoped.revealedCount === 0
+          ? { ...scoped, revealedCount: 1 }
+          : scoped,
         requirePlyDetail: session.exerciseMode === 'play',
         hasPlyEvents: hasPly,
       });

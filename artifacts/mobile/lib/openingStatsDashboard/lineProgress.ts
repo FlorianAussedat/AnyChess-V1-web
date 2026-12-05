@@ -14,7 +14,8 @@ import type {
 import { adaptiveStateKey } from '../openingRevision/reconstruct.ts';
 import { buildOpeningLineDetail, type OpeningLineDetail } from './lineDetail.ts';
 import type { DashboardLineRef } from './scope.ts';
-import type { StatsPeriod } from '../openingStats/aggregate.ts';
+import { filterEventsByPeriod, filterSessionsByPeriod, type StatsPeriod } from '../openingStats/aggregate.ts';
+import { buildPedagogyPerformance, type PedagogyPerformanceSnapshot } from '../openingPedagogy/performanceRates.ts';
 import { UNIFIED_MASTERY_MODES, UNIFIED_RATE_MODES } from './unifiedModes.ts';
 import type { OpeningSessionHistoryRow } from './history.ts';
 import {
@@ -38,6 +39,7 @@ export type OpeningLineProgressModel = OpeningLineDetail & {
   pedagogy: PedagogicalLineState | null;
   validation: LineValidationProgress | null;
   visualHistory: VisualExerciseHistory;
+  performance: PedagogyPerformanceSnapshot;
   modalityPerformance: ModalityPerformanceComparison;
   firstTryRate: number | null;
   autonomousRate: number | null;
@@ -231,6 +233,12 @@ export function buildOpeningLineProgressModel(input: {
     pedagogy,
     validation,
     visualHistory,
+    performance: buildPedagogyPerformance({
+      sessions: filterSessionsByPeriod(lineSessions, period),
+      events: filterEventsByPeriod(lineEvents, period),
+      modes: UNIFIED_RATE_MODES,
+      lineKeySet: new Set([lineKey]),
+    }),
     modalityPerformance,
     firstTryRate: evaluated > 0 ? firstTry / evaluated : null,
     autonomousRate: evaluated > 0 ? autonomous / evaluated : null,
