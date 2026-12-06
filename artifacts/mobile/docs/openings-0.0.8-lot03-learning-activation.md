@@ -79,12 +79,19 @@ Pool vide → UI « Aucune ligne activée » + découvrir / activer — **jamais
 
 ```text
 typecheck OK
-openingReviewActivationLot03.test.ts → 9/9
+openingReviewActivationLot03.test.ts → 10/10
 reviewPool.test.ts OK
 openingFolderSheetsLot02.test.ts OK (SYNCABLE 22)
-i18nCoverage OK
 previewCompatibility OK
+reciteEndMenuUi OK
 ```
+
+## UX wiring (follow-up in same PR)
+
+- `OpeningGameScreen` / `ReciteEndPanel` : « Ajouter aux révisions » branché (jamais auto)
+- Écran révision : empty-state `noActivatedLines` + découvrir / gérer
+- Filtres dossier : partition connaissances × activation (compteurs non exclusifs)
+- Gestion : confirmation du nombre de lignes nouvellement activées
 
 ## Captures / inspiration
 

@@ -336,9 +336,25 @@ export default function OpeningsReviewScreen() {
               />
             </>
           ) : (
-            <Text style={[styles.empty, { color: colors.mutedForeground }]}>
-              {t('openings.noActivePgn')}
-            </Text>
+            <View style={styles.emptyBlock} testID="review-no-activated">
+              <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
+                {t('openings.noActivatedLines')}
+              </Text>
+              <Text style={[styles.empty, { color: colors.mutedForeground }]}>
+                {t('openings.noActivatedLinesBody')}
+              </Text>
+              <AppButton
+                label={t('openings.discoverRepertoire')}
+                variant="secondary"
+                onPress={() => router.push('/openings' as Href)}
+                testID="review-discover-repertoire"
+              />
+              <AppButton
+                label={t('openings.manageActivations')}
+                onPress={() => router.push('/openings/manage' as Href)}
+                testID="review-manage-activations"
+              />
+            </View>
           )}
 
           <Pressable
@@ -378,7 +394,7 @@ export default function OpeningsReviewScreen() {
             <View style={styles.poolList} testID="review-pool-list">
               {entries.length === 0 ? (
                 <Text style={[styles.empty, { color: colors.mutedForeground }]}>
-                  {t('openings.noActivePgn')}
+                  {t('openings.noActivatedLinesBody')}
                 </Text>
               ) : (
                 <>
@@ -503,6 +519,12 @@ const styles = StyleSheet.create({
     fontFamily: DesignTokens.typography.weightSemiBold,
   },
   poolList: { gap: 8 },
+  emptyBlock: { gap: 10 },
+  emptyTitle: {
+    fontSize: 16,
+    fontFamily: DesignTokens.typography.weightSemiBold,
+    lineHeight: 22,
+  },
   empty: { fontSize: 14, fontFamily: 'Inter_400Regular', lineHeight: 20 },
   listTitle: {
     fontSize: 11,

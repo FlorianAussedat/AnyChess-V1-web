@@ -54,6 +54,11 @@ type Props = {
   onQuit: () => void;
   feeling?: OpeningExerciseFeeling | null;
   onFeelingChange?: (feeling: OpeningExerciseFeeling) => void;
+  canAddToReview?: boolean;
+  highlightAddToReview?: boolean;
+  onAddToReview?: () => void;
+  onLearnAnother?: () => void;
+  onReturnToFolder?: () => void;
 };
 
 export function ReciteEndPanel({
@@ -80,6 +85,11 @@ export function ReciteEndPanel({
   onQuit,
   feeling = null,
   onFeelingChange,
+  canAddToReview,
+  highlightAddToReview,
+  onAddToReview,
+  onLearnAnother,
+  onReturnToFolder,
 }: Props) {
   const colors = useColors();
   const { t } = useTranslation();
@@ -133,6 +143,9 @@ export function ReciteEndPanel({
     'finish-review': onQuit,
     'reveal-board': onRevealBoard,
     'hide-board': onHideBoard,
+    'add-to-review': onAddToReview,
+    'learn-another': onLearnAnother ?? onNextLine,
+    'return-to-folder': onReturnToFolder ?? onQuit,
     quit: onQuit,
   };
   const { actions } = buildOpeningExerciseEndMenu({
@@ -142,6 +155,8 @@ export function ReciteEndPanel({
     hasCourse: !!onViewCourse,
     hasOtherVariant: !!onOtherVariant,
     boardRevealed,
+    canAddToReview,
+    highlightAddToReview,
   });
   const boardAction = boardRevealed ? 'hide-board' : 'reveal-board';
   // The generic menu has no recitation-only actions.

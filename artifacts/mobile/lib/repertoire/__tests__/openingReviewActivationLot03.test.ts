@@ -190,6 +190,32 @@ describe('lot 03 end menu + selection matrix', () => {
     );
   });
 
+  it('counts lines that still need activation for collective confirms', async () => {
+    const kv = new MemoryKeyValueStorage();
+    const svc = new RepertoireService(new AsyncStorageRepertoireStorage(kv));
+    const act = new OpeningReviewLineActivationStore(kv);
+    await svc.ensureLoaded();
+    const folder = await svc.createFolder('Y', 'white', true);
+    const file = await svc.importPgn(folder.id, 'b.pgn', PGN);
+    await act.migrateLegacyReviewActivation(svc.getFolders(), svc.getAllFiles());
+    const { countLinesNeedingActivation } = await import('../openingReviewLineActivation.ts');
+    const { cachedTrainingPathsForPgn } = await import('../trainingPathsCache.ts');
+    const before = countLinesNeedingActivation(
+      [file],
+      act.getSnapshot(),
+      cachedTrainingPathsForPgn,
+    );
+    assert.ok(before >= 1);
+    const paths = cachedTrainingPathsForPgn(file.pgnText);
+    await act.setLineActivated(file.id, paths[0]!.id, true);
+    const after = countLinesNeedingActivation(
+      [file],
+      act.getSnapshot(),
+      cachedTrainingPathsForPgn,
+    );
+    assert.equal(after, before - 1);
+  });
+
   it('empty activated pool yields zero review entries (no silent fallback)', async () => {
     const kv = new MemoryKeyValueStorage();
     const svc = new RepertoireService(new AsyncStorageRepertoireStorage(kv));

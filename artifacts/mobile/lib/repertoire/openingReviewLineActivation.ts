@@ -168,3 +168,20 @@ export function learningPartitionCounts(
 export function lineActivationTombstone(fileId: string, pathId: string): string {
   return `line:${openingLineKey(fileId, pathId)}`;
 }
+
+/**
+ * How many training paths would newly become activated (for collective confirms).
+ */
+export function countLinesNeedingActivation(
+  files: readonly { id: string; pgnText: string }[],
+  snap: OpeningReviewLineActivationSnapshot | null | undefined,
+  pathsForPgn: (pgnText: string) => readonly { id: string }[],
+): number {
+  let count = 0;
+  for (const file of files) {
+    for (const path of pathsForPgn(file.pgnText)) {
+      if (!isLineActivatedForReview(snap, file.id, path.id)) count += 1;
+    }
+  }
+  return count;
+}

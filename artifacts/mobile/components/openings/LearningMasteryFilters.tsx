@@ -2,31 +2,41 @@ import React from 'react';
 import { ScrollView, StyleSheet } from 'react-native';
 import { OptionChip } from '@/components/ui/OptionChip';
 import { DesignTokens } from '@/constants/designTokens';
-import type { OpeningLearningFilter } from '@/lib/repertoire';
+import type { OpeningProgressFilter } from '@/lib/repertoire';
 import { useTranslation } from '@/hooks/useTranslation';
 
-type Counts = Record<OpeningLearningFilter, number>;
+type Counts = Record<OpeningProgressFilter, number>;
 
-const FILTERS: OpeningLearningFilter[] = [
-  'unmastered',
-  'partial',
-  'mastered',
-  'priority',
+const FILTERS: OpeningProgressFilter[] = [
   'all',
+  'to-discover',
+  'in-learning',
+  'known',
+  'activated',
+  'not-activated',
 ];
 
-const LABEL: Record<OpeningLearningFilter, 'openings.filterUnmastered' | 'openings.filterPartial' | 'openings.filterMastered' | 'openings.filterPriority' | 'openings.filterAll'> = {
-  unmastered: 'openings.filterUnmastered',
-  partial: 'openings.filterPartial',
-  mastered: 'openings.filterMastered',
-  priority: 'openings.filterPriority',
-  all: 'openings.filterAll',
+const LABEL: Record<
+  OpeningProgressFilter,
+  | 'openings.filterAllLines'
+  | 'openings.filterToDiscover'
+  | 'openings.filterInLearning'
+  | 'openings.filterKnown'
+  | 'openings.filterActivated'
+  | 'openings.filterNotActivated'
+> = {
+  all: 'openings.filterAllLines',
+  'to-discover': 'openings.filterToDiscover',
+  'in-learning': 'openings.filterInLearning',
+  known: 'openings.filterKnown',
+  activated: 'openings.filterActivated',
+  'not-activated': 'openings.filterNotActivated',
 };
 
 type Props = {
-  value: OpeningLearningFilter;
+  value: OpeningProgressFilter;
   counts: Counts;
-  onChange: (filter: OpeningLearningFilter) => void;
+  onChange: (filter: OpeningProgressFilter) => void;
 };
 
 export function LearningMasteryFilters({ value, counts, onChange }: Props) {
@@ -52,17 +62,15 @@ export function LearningMasteryFilters({ value, counts, onChange }: Props) {
 }
 
 export function emptyFilterCopy(
-  filter: OpeningLearningFilter,
+  filter: OpeningProgressFilter,
 ):
+  | 'openings.emptyFilterAll'
   | 'openings.emptyFilterUnmastered'
   | 'openings.emptyFilterPartial'
-  | 'openings.emptyFilterMastered'
-  | 'openings.emptyFilterPriority'
-  | 'openings.emptyFilterAll' {
-  if (filter === 'unmastered') return 'openings.emptyFilterUnmastered';
-  if (filter === 'partial') return 'openings.emptyFilterPartial';
-  if (filter === 'mastered') return 'openings.emptyFilterMastered';
-  if (filter === 'priority') return 'openings.emptyFilterPriority';
+  | 'openings.emptyFilterMastered' {
+  if (filter === 'to-discover') return 'openings.emptyFilterUnmastered';
+  if (filter === 'in-learning') return 'openings.emptyFilterPartial';
+  if (filter === 'known') return 'openings.emptyFilterMastered';
   return 'openings.emptyFilterAll';
 }
 

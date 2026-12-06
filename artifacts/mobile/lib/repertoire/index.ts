@@ -63,6 +63,7 @@ export type {
   OpeningRevisionResult,
   OpeningLearningCategory,
   OpeningLearningFilter,
+  OpeningProgressFilter,
   OpeningPgnMastery,
   LearningPgnSortItem,
 } from './openingMastery';
@@ -300,6 +301,7 @@ export {
   activationTriState,
   learningPartitionCounts,
   lineActivationTombstone,
+  countLinesNeedingActivation,
 } from './openingReviewLineActivation';
 export type {
   OpeningReviewLineActivationSnapshot,

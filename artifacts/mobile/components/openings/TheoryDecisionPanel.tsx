@@ -192,6 +192,7 @@ export function TheoryDecisionPanel({
           if (id === 'other-openings') return !!onOtherOpenings;
           if (id === 'view-course')
             return hasCourse && !!(onViewCourse ?? onStudyOpening);
+          if (id === 'add-to-review') return !!onAddToReview;
           return true;
         })}
         extra={
