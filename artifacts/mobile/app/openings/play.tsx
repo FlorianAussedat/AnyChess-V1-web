@@ -56,7 +56,7 @@ import { openingEnrichmentStore } from '@/lib/repertoire/OpeningEnrichmentStore'
 export default function OpeningPlayRoute() {
   const colors = useColors();
   const { t } = useTranslation();
-  const { contentTop } = useAppSafeInsets();
+  const { contentTop, contentBottom } = useAppSafeInsets();
   const goBack = useSmartBack();
 
   const { folderId, color, band, fileId, gameIndex, from } = useLocalSearchParams<{
@@ -264,7 +264,16 @@ export default function OpeningPlayRoute() {
 
   if (loading) {
     return (
-      <View style={[styles.center, { backgroundColor: colors.background, paddingTop: contentTop }]}>
+      <View
+        style={[
+          styles.center,
+          {
+            backgroundColor: colors.background,
+            paddingTop: contentTop,
+            paddingBottom: contentBottom,
+          },
+        ]}
+      >
         <ActivityIndicator color={colors.primary} />
         <Text style={{ color: colors.mutedForeground, marginTop: 12 }}>
           {t('openings.preparingGame')}
@@ -278,7 +287,12 @@ export default function OpeningPlayRoute() {
       <View
         style={[
           styles.center,
-          { backgroundColor: colors.background, paddingTop: contentTop, paddingHorizontal: 20 },
+          {
+            backgroundColor: colors.background,
+            paddingTop: contentTop,
+            paddingBottom: contentBottom,
+            paddingHorizontal: 20,
+          },
         ]}
       >
         <ScreenHeader

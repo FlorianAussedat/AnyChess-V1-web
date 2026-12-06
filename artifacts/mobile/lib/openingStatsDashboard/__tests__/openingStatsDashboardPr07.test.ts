@@ -369,8 +369,8 @@ describe('UI wiring', () => {
   it('i18n FR/EN keys exist', () => {
     const msg = read('lib/i18n/messages.ts');
     assert.match(msg, /openings\.statsTitle/);
-    assert.match(msg, /Mes statistiques/);
-    assert.match(msg, /Opening stats/);
+    assert.match(msg, /Progression du répertoire/);
+    assert.match(msg, /Repertoire progress/);
   });
 
   it('does not add daily review card', () => {

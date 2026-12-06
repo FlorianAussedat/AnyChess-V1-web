@@ -5,8 +5,8 @@ import { openingStatsLineKey } from '../openingStats/identity.ts';
 import type { OpeningTrainingSide } from '../openingStats/types.ts';
 import type { RepertoireFolder, StoredPgnFile } from '../repertoire/storage/types.ts';
 import type { ContinueLinePath } from '../continueLine/types.ts';
-import { buildRepertoire } from '../repertoire/repertoireTree.ts';
 import { openingEnrichmentStore } from '../repertoire/OpeningEnrichmentStore.ts';
+import { cachedTrainingPathsForPgn } from '../repertoire/trainingPathsCache.ts';
 import { matchesDashboardTags, type OpeningStatsScopeFilter, type OpeningStatsSideFilter } from './filters.ts';
 
 export type DashboardLineRef = {
@@ -80,12 +80,7 @@ export function collectDashboardLines(input: {
     if (input.side !== 'all' && side !== input.side) continue;
 
     const contentRevision = openingEnrichmentStore.contentRevisionFor(file.id);
-    let paths: ContinueLinePath[] = [];
-    try {
-      paths = buildRepertoire(file.pgnText).trainingPaths ?? [];
-    } catch {
-      paths = [];
-    }
+    const paths: ContinueLinePath[] = cachedTrainingPathsForPgn(file.pgnText);
     for (const path of paths) {
       if (input.scope.kind === 'line') {
         if (file.id !== input.scope.fileId || path.id !== input.scope.pathId) continue;
@@ -124,6 +119,9 @@ export function currentRevisionMap(
 /**
  * Line keys (`fileId:pathId`) for every folder including descendants —
  * required so folder tombstones hide only their own subtree.
+ *
+ * O(lines + folders): collect once, then roll each line key up to ancestors
+ * (avoids O(folders × files) re-walks that dominated stats focus).
  */
 export function folderLineKeyIndex(input: {
   folders: readonly RepertoireFolder[];
@@ -131,13 +129,26 @@ export function folderLineKeyIndex(input: {
 }): Map<string, Set<string>> {
   const index = new Map<string, Set<string>>();
   for (const folder of input.folders) {
-    const lines = collectDashboardLines({
-      folders: input.folders,
-      files: input.files,
-      scope: { kind: 'folder', folderId: folder.id },
-      side: 'all',
-    });
-    index.set(folder.id, new Set(lines.map((l) => openingStatsLineKey(l.fileId, l.pathId))));
+    index.set(folder.id, new Set());
+  }
+  const byId = new Map(input.folders.map((f) => [f.id, f]));
+  const lines = collectDashboardLines({
+    folders: input.folders,
+    files: input.files,
+    scope: { kind: 'all' },
+    side: 'all',
+  });
+  for (const line of lines) {
+    const key = openingStatsLineKey(line.fileId, line.pathId);
+    let folderId: string | null | undefined = line.folderId;
+    const seen = new Set<string>();
+    while (folderId && !seen.has(folderId)) {
+      seen.add(folderId);
+      const set = index.get(folderId);
+      if (set) set.add(key);
+      else index.set(folderId, new Set([key]));
+      folderId = byId.get(folderId)?.parentId ?? null;
+    }
   }
   return index;
 }

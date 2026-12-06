@@ -7,8 +7,11 @@ import {
   createClockState,
   displayedRemainingMs,
   exportClockSnapshot,
+  onHumanMoveHumanOnly,
   onLegalMoveCommitted,
+  pauseClocks,
   restoreClockSnapshot,
+  resumeClock,
   startClocks,
   stopClocks,
   type ClockColor,
@@ -70,6 +73,29 @@ export class ClassicClockSession {
     this.stack.push(exportClockSnapshot(this.state, nowMs));
     this.emit();
     return this.state;
+  }
+
+  /**
+   * Human-only classic timing: settle the human clock then pause while
+   * Stockfish thinks (SF think time never drains the player).
+   */
+  afterHumanMovePause(human: ClockColor, nowMs = Date.now()): ClockEngineState {
+    this.state = onHumanMoveHumanOnly(this.state, human, nowMs);
+    this.stack.push(exportClockSnapshot(this.state, nowMs));
+    this.emit();
+    return this.state;
+  }
+
+  /** Pause without ending (before / during Stockfish search). */
+  pause(nowMs = Date.now()): void {
+    this.state = pauseClocks(this.state, nowMs);
+    this.emit();
+  }
+
+  /** Resume the human clock after Stockfish commits a move. */
+  resumeHuman(human: ClockColor, nowMs = Date.now()): void {
+    this.state = resumeClock(this.state, human, nowMs);
+    this.emit();
   }
 
   pollFlag(nowMs = Date.now()): ClockEngineState {

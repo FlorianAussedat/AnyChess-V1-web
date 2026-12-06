@@ -120,7 +120,11 @@ export default function ContinueLineScreen() {
     cue: string | null;
     comment: string | null;
     remainingSans?: string[];
+    lineSans?: string[];
+    expectedPlyIndex?: number;
   } | null>(null);
+  /** Display-only seek into a revealed line (does not mutate recite stats). */
+  const [lineSeekPly, setLineSeekPly] = useState<number | null>(null);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [bilanShown, setBilanShown] = useState(false);
   const [endFeeling, setEndFeeling] = useState<OpeningExerciseFeeling | null>(null);
@@ -257,6 +261,7 @@ export default function ContinueLineScreen() {
     setLoadError(null);
     setFeedback(null);
     setAssistBlock(null);
+    setLineSeekPly(null);
     setBilanShown(false);
     setBoardRevealed(false);
     setEndEvents([]);
@@ -523,6 +528,7 @@ export default function ContinueLineScreen() {
     setLoading(true);
     setFeedback(null);
     setAssistBlock(null);
+    setLineSeekPly(null);
     setBilanShown(false);
     setBoardRevealed(false);
     setEndEvents([]);
@@ -633,6 +639,7 @@ export default function ContinueLineScreen() {
 
       if (result.kind === 'correct') {
         setAssistBlock(null);
+    setLineSeekPly(null);
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         if (result.snapshot.phase === 'completed') {
           setFeedback(t('openings.lineComplete'));
@@ -977,6 +984,14 @@ export default function ContinueLineScreen() {
           hintCue={assistBlock.cue}
           comment={assistBlock.comment}
           remainingSans={assistBlock.remainingSans?.map((san) => formatSanForDisplay(san, chessNotation))}
+          lineSans={assistBlock.lineSans}
+          expectedPlyIndex={assistBlock.expectedPlyIndex ?? 0}
+          seekPly={lineSeekPly ?? assistBlock.expectedPlyIndex ?? 0}
+          onSeekPly={
+            assistBlock.level === 'reveal-line'
+              ? (ply) => setLineSeekPly(Math.max(0, ply))
+              : undefined
+          }
           highlightIndex={0}
         />
       ) : null}
@@ -1006,8 +1021,17 @@ export default function ContinueLineScreen() {
             if (id === 'reveal-line') {
               const result = sessionRef.current.revealRestOfLine();
               setSnap(result.snapshot);
+              const path = sessionRef.current.getPath()?.sans ?? [];
+              const expectedPly = result.snapshot.progressHalfMoves;
+              setLineSeekPly(expectedPly);
               setAssistBlock({
-                level: 'reveal-line', label: '', cue: null, comment: null, remainingSans: result.remainingSans,
+                level: 'reveal-line',
+                label: '',
+                cue: null,
+                comment: null,
+                remainingSans: result.remainingSans,
+                lineSans: path.slice(),
+                expectedPlyIndex: expectedPly,
               });
             }
             if (id === 'view-course') viewCourse?.();

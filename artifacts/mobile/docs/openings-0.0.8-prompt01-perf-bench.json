@@ -1,0 +1,36 @@
+{
+  "hardware": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v22.23.5",
+    "cpus": "Intel(R) Xeon(R) Processor"
+  },
+  "measuredAt": "2026-12-06T20:43:23.008Z",
+  "note": "Unit bench (Node). Warm = cachedTrainingPathsForPgn mean of 20 hits. Rebuild = buildRepertoire mean. Not device UI timings.",
+  "rows": [
+    {
+      "games": 200,
+      "paths": 200,
+      "coldMs": 60.21,
+      "warmMs": 0.001,
+      "rebuildMs": 54.14,
+      "speedup": 38479.7
+    },
+    {
+      "games": 1000,
+      "paths": 1000,
+      "coldMs": 261.44,
+      "warmMs": 0.001,
+      "rebuildMs": 250.91,
+      "speedup": 244311.2
+    },
+    {
+      "games": 5000,
+      "paths": 5000,
+      "coldMs": 1285.28,
+      "warmMs": 0.001,
+      "rebuildMs": 1291.58,
+      "speedup": 1291578.1
+    }
+  ]
+}

@@ -35,7 +35,7 @@ import { getStrengthBand } from '@/lib/difficulty/StockfishStrengthBands';
 import {
   sideToPlayerColor,
   applyReviewPick,
-  buildRepertoire,
+  cachedTrainingPathsForPgn,
   repertoireService,
 } from '@/lib/repertoire';
 import { openingEnrichmentStore } from '@/lib/repertoire/OpeningEnrichmentStore';
@@ -63,10 +63,7 @@ import { OpeningChoiceModal } from '@/components/openings/OpeningChoiceModal';
 
 function resolvePath(filePgn: string, pathId: string) {
   try {
-    return (
-      buildRepertoire(filePgn).trainingPaths?.find((p) => p.id === pathId) ??
-      null
-    );
+    return cachedTrainingPathsForPgn(filePgn).find((p) => p.id === pathId) ?? null;
   } catch {
     return null;
   }

@@ -11,7 +11,6 @@
  * change the odds in random mode.
  */
 import type { ContinueLinePath } from '../continueLine/types.ts';
-import { buildRepertoire } from './repertoireTree.ts';
 import { isFileEnabledForReview } from './reviewActivation.ts';
 import { hasAssignedRepertoireSide } from './folderSide.ts';
 import type { RepertoireFolder, StoredPgnFile } from './storage/types.ts';
@@ -23,6 +22,7 @@ import {
 } from './ephemeralOpeningSession.ts';
 import { reviewLineDisplayName } from './reviewLineName.ts';
 import { pickFamilyBalancedLine } from '../openingRevision/familyBalance.ts';
+import { cachedTrainingPathsForPgn } from './trainingPathsCache.ts';
 
 export type ReviewPoolEntry = {
   file: StoredPgnFile;
@@ -48,8 +48,8 @@ export function listReviewPoolEntries(
     const folder = byFolder.get(file.folderId);
     if (!folder || !hasAssignedRepertoireSide(folder.side)) continue;
     if (!isFileEnabledForReview(folder, file)) continue;
-    const rep = buildRepertoire(file.pgnText);
-    const paths = rep.trainingPaths ?? [];
+    // Reuse trainingPaths cache — revision pool is rebuilt on every hub → review entry.
+    const paths = cachedTrainingPathsForPgn(file.pgnText);
     if (paths.length === 0) continue;
     out.push({ file, folder, side: folder.side, paths });
   }

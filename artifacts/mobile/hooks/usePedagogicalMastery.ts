@@ -11,7 +11,7 @@ import {
   type PedagogicalLineState,
 } from '@/lib/openingPedagogy';
 import type { StoredPgnFile } from '@/lib/repertoire';
-import { buildRepertoire } from '@/lib/repertoire/repertoireTree';
+import { cachedTrainingPathsForPgn } from '@/lib/repertoire/trainingPathsCache';
 
 export function usePedagogicalMastery(files: readonly StoredPgnFile[]) {
   const [tick, setTick] = useState(0);
@@ -33,7 +33,7 @@ export function usePedagogicalMastery(files: readonly StoredPgnFile[]) {
       const legacy = new Map<string, readonly unknown[]>();
       const snap = openingMasteryStore.getSnapshot();
       for (const file of files) {
-        const paths = buildRepertoire(file.pgnText).trainingPaths ?? [];
+        const paths = cachedTrainingPathsForPgn(file.pgnText);
         const rev = openingEnrichmentStore.contentRevisionFor(file.id);
         for (const path of paths) {
           lines.push({

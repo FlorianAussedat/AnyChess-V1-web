@@ -122,6 +122,13 @@ interface OpeningGameContextValue {
   restoreReviewAttempt: (snap: Partial<OpeningReviewAttemptSnapshot>) => void;
   /** Last assist arrow for the board (hint / reveal-move). */
   assistArrow: { from: string; to: string; kind: 'hint' | 'reveal-move' } | null;
+  /**
+   * Theory FEN to present with a reveal-move arrow (pre-error position).
+   * Null means use the live game board (e.g. Stockfish exploration from the deviation).
+   */
+  assistBoardFen: string | null;
+  /** Clear pedagogical board override (e.g. before continue vs engine). */
+  clearAssistBoard: () => void;
   reviewStats: OpeningReviewAttemptSnapshot;
   getFinalLineComment: () => string | null;
   persistReviewResult: () => Promise<void>;
@@ -190,6 +197,11 @@ export function OpeningGameProvider({
     to: string;
     kind: 'hint' | 'reveal-move';
   } | null>(null);
+  const [assistBoardFen, setAssistBoardFen] = React.useState<string | null>(null);
+  const clearAssistBoard = useCallback(() => {
+    setAssistBoardFen(null);
+    setAssistArrow(null);
+  }, []);
   const [ready, setReady] = React.useState(false);
   const [playTurn, setPlayTurnState] = React.useState<PlayTurnState>('waitingForUser');
   const band = getStrengthBand(strengthBandId);
@@ -641,6 +653,7 @@ export function OpeningGameProvider({
       setTrainingState('playingTheory');
       setTheoryExit(null);
       setAssistArrow(null);
+      setAssistBoardFen(null);
       resetOpeningReviewRecordedFlag();
       resetReviewAttempt();
       syncState();
@@ -698,6 +711,9 @@ export function OpeningGameProvider({
   const continueVsEngine = useCallback(() => {
     const opp = opponentRef.current;
     if (!opp) return;
+    // Leave pedagogical theory board — explore from the real deviation.
+    setAssistBoardFen(null);
+    setAssistArrow(null);
     opp.continueVsEngine();
     syncTheoryUi();
     if (typeof __DEV__ !== 'undefined' && __DEV__) {
@@ -743,6 +759,8 @@ export function OpeningGameProvider({
     const result = undoPlayerTurn(gameRef.current, playerColorRef.current);
     if (result.kind === 'noop') return;
     opponentRef.current?.returnToTheory();
+    setAssistBoardFen(null);
+    setAssistArrow(null);
     syncTheoryUi();
     syncState();
     setHeardText('');
@@ -902,6 +920,18 @@ export function OpeningGameProvider({
       reviewFileId,
     );
     setAssistArrow({ from, to, kind: 'reveal-move' });
+    // Pedagogical board: always the theory position before the expected move
+    // (undo the off-book ply when the live board still holds the error).
+    try {
+      const probe = new Chess(gameRef.current.fen());
+      const exit = opponentRef.current?.getTheoryExit();
+      if (exit?.kind === 'player-deviation') {
+        probe.undo();
+      }
+      setAssistBoardFen(probe.fen());
+    } catch {
+      setAssistBoardFen(null);
+    }
     setStatus(tMsg('openings.expectedMove', { move: label }));
     return { label, from, to, comment };
   }, [
@@ -1028,6 +1058,8 @@ export function OpeningGameProvider({
         markContinuationRevealed,
         restoreReviewAttempt,
         assistArrow,
+        assistBoardFen,
+        clearAssistBoard,
         reviewStats,
         getFinalLineComment,
         persistReviewResult,

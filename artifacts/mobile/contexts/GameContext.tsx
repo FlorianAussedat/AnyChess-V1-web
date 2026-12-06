@@ -290,13 +290,15 @@ export function GameProvider({
       return;
     }
     setIsOpponentThinking(true);
+    // Human-only clock: freeze while Stockfish thinks so SF time never drains the player.
+    clocksRef.current.pause();
 
     const engine = ensureEngine();
     const base = humanEloSearchLimit(
       eloForBand(getStrengthBand(strengthBandIdRef.current)),
     ).movetimeMs;
-    const budget = clocksRef.current.thinkBudgetMs(base);
-    engine.setSearchBudgetMs?.(budget);
+    // Do not bind SF search to a phantom opponent clock — use the base band budget.
+    engine.setSearchBudgetMs?.(base);
 
     const outcome = await requestOpponentMove({
       engine,
@@ -308,6 +310,9 @@ export function GameProvider({
 
     if (myGen !== moveGenerationRef.current || outcome.kind === 'cancelled') {
       setIsOpponentThinking(false);
+      if (!game.isGameOver() && game.turn() === playerColorRef.current) {
+        clocksRef.current.resumeHuman(playerColorRef.current);
+      }
       return;
     }
 
@@ -323,6 +328,7 @@ export function GameProvider({
     if (outcome.kind === 'error') {
       setIsOpponentThinking(false);
       setWaitingForUser(true);
+      clocksRef.current.resumeHuman(playerColorRef.current);
       setStatus(tMsg('game.opponentFailed'));
       return;
     }
@@ -341,7 +347,10 @@ export function GameProvider({
         promotion: outcome.move.promotion || 'q',
       }) as Move;
 
-      clocksRef.current.afterLegalMove(played.color === 'w' ? 'w' : 'b');
+      // Resume only the human clock — Stockfish has no timed clock.
+      if (!game.isGameOver()) {
+        clocksRef.current.resumeHuman(playerColorRef.current);
+      }
       setLastMove({ from: played.from, to: played.to });
       syncState();
 
@@ -363,6 +372,7 @@ export function GameProvider({
     } catch {
       setIsOpponentThinking(false);
       setWaitingForUser(true);
+      clocksRef.current.resumeHuman(playerColorRef.current);
       setStatus(tMsg('game.opponentFailed'));
     }
   }, [
@@ -384,7 +394,7 @@ export function GameProvider({
     (played: Move, source: MoveInputSource) => {
       if (timeoutOver || clocksRef.current.snapshot.ended) return;
 
-      const afterClock = clocksRef.current.afterLegalMove(
+      const afterClock = clocksRef.current.afterHumanMovePause(
         played.color === 'w' ? 'w' : 'b',
       );
       if (afterClock.ended && afterClock.flagColor) {
@@ -612,6 +622,10 @@ export function GameProvider({
       resultRef.current = '*';
       clocksRef.current.reset(sessionConfigRef.current.timeControlId);
       clocksRef.current.beginGame();
+      if (color === 'b') {
+        // Player is Black: pause White/SF clock so only the human is timed.
+        clocksRef.current.pause();
+      }
 
       if (color === 'b') {
         setWaitingForUser(false);

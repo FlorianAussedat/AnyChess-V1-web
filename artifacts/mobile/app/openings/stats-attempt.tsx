@@ -24,7 +24,7 @@ import { ChessBoard } from '@/components/ChessBoard';
 import { DesignTokens } from '@/constants/designTokens';
 import { openingStatsStore } from '@/lib/openingStats';
 import { boardFromFen } from '@/lib/chessCulture';
-import { buildRepertoire } from '@/lib/repertoire';
+import { cachedTrainingPathsForPgn } from '@/lib/repertoire';
 import {
   buildAttemptDetail,
   type AttemptDetailModel,
@@ -71,7 +71,7 @@ export default function OpeningsStatsAttemptScreen() {
     const file = files.find((f) => f.id === fileId);
     if (!file) return null;
     try {
-      const paths = buildRepertoire(file.pgnText).trainingPaths ?? [];
+      const paths = cachedTrainingPathsForPgn(file.pgnText);
       return paths.find((p) => p.id === pathId) ?? null;
     } catch {
       return null;

@@ -28,7 +28,7 @@ import { confirmAction } from '@/lib/openings/confirmAction';
 import { openingStatsStore } from '@/lib/openingStats';
 import { preferencesStore } from '@/lib/preferences';
 import { getStrengthBand } from '@/lib/difficulty/StockfishStrengthBands';
-import { sideToPlayerColor, applyReviewPick, buildRepertoire } from '@/lib/repertoire';
+import { sideToPlayerColor, applyReviewPick, cachedTrainingPathsForPgn } from '@/lib/repertoire';
 import {
   buildOpeningLineProgressModel,
   collectDashboardLines,
@@ -47,8 +47,7 @@ import { isLowSampleFirstTry, isLowSamplePerfectAttempts } from '@/lib/openingPe
 
 function resolvePath(filePgn: string, pathId: string) {
   try {
-    const paths = buildRepertoire(filePgn).trainingPaths ?? [];
-    return paths.find((p) => p.id === pathId) ?? null;
+    return cachedTrainingPathsForPgn(filePgn).find((p) => p.id === pathId) ?? null;
   } catch {
     return null;
   }
