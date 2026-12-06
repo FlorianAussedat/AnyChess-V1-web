@@ -13,7 +13,7 @@ Package Preview : `com.anychess.preview` · Installable par-dessus vc21 (même c
 | Lot | PR | Fusion `major-update/0.0.8` | SHA intégré | APK |
 |-----|-----|------------------------------|-------------|-----|
 | 01 — Audit, stabilité, perf | #187 | ✅ `788a3ed` | `788a3eda27d6e72c14ef252756956d436f006239` | Différé → lot 13 |
-| 02 — Fiches pédagogiques | — | ☐ | — | Différé |
+| 02 — Fiches pédagogiques | (PR brouillon) | ☐ | — | Différé |
 | 03 — Apprendre avant de réviser | — | ☐ | — | Différé |
 | 04 — Variantes alternatives / indices communs | — | ☐ | — | Différé |
 | 05 — Mon entraînement intelligent | — | ☐ | — | Différé |
@@ -57,7 +57,35 @@ Package Preview : `com.anychess.preview` · Installable par-dessus vc21 (même c
 
 ---
 
-## Lots 02–12
+## Lot 02 — à vérifier sur Pixel (après APK lot 13)
+
+### Conservation
+
+- [ ] SQLite / répertoires / historique / stats intacts après mise à jour
+- [ ] Hors ligne : fiche créable / consultable sans Metro
+
+### Fiches pédagogiques
+
+- [ ] Accès compact en tête de dossier ; CTA « Créer une fiche pédagogique » si vide
+- [ ] Parent ≠ enfant (fiches distinctes)
+- [ ] Rename / move : association `folderId` stable
+- [ ] Delete dossier / PGN source : tombstone / lien soft-break ; FEN conservée
+- [ ] Lecture sans sections vides
+- [ ] Import texte / fichier / extraction PGN (original intact, PGN non modifié)
+- [ ] Study au coup sélectionné
+- [ ] Position FEN orientation Noirs
+- [ ] Export fiche
+- [ ] FR / EN ; safe areas ; clavier ; pas de flash blanc
+
+### Docs lot 02
+
+- `artifacts/mobile/docs/openings-0.0.8-lot02-folder-sheets.md`
+- `docs/openings-0.0.8-lot02-pixel-checklist.md`
+- `docs/openings-folder-sheets-captures/`
+
+---
+
+## Lots 03–12
 
 *(Sections à compléter à chaque lot — points natifs seulement.)*
 

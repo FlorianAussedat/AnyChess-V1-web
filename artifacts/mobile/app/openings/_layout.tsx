@@ -24,6 +24,7 @@ export default function OpeningsLayout() {
       <Stack.Screen name="study" />
       <Stack.Screen name="annotate" />
       <Stack.Screen name="[folderId]" />
+      <Stack.Screen name="folder-sheet" />
       <Stack.Screen name="play" />
       <Stack.Screen name="continue" />
       <Stack.Screen name="stats" />

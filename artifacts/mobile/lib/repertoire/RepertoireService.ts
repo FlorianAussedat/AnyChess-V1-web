@@ -44,6 +44,7 @@ import {
 } from './unfiledFolder';
 import { openingMasteryStore } from './OpeningMasteryStore';
 import { openingEnrichmentStore } from './OpeningEnrichmentStore.ts';
+import { openingFolderSheetStore } from './OpeningFolderSheetStore.ts';
 import { openingChessIdentityFromPgn } from './openingChessIdentity.ts';
 import {
   createVariantPgnFromPathSans,
@@ -388,6 +389,11 @@ export class RepertoireService {
     invalidateFolderRepertoireCache();
     invalidateTrainingPathsCache();
     await this.persist();
+    try {
+      await openingFolderSheetStore.pruneFolder(folderId);
+    } catch {
+      // Sheet tombstone is best-effort after folder delete.
+    }
   }
 
   /** Persist which color the user trains this repertoire as. */
@@ -809,6 +815,11 @@ export class RepertoireService {
       await openingEnrichmentStore.pruneFile(fileId);
     } catch {
       // Enrichment tombstone is best-effort.
+    }
+    try {
+      await openingFolderSheetStore.markMissingFiles([fileId]);
+    } catch {
+      // Sheet link soft-break is best-effort; positions stay.
     }
     await prunePgnCommentFile('repertoire', fileId);
   }

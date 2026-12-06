@@ -242,6 +242,50 @@ export {
   openingEnrichmentStore,
 } from './OpeningEnrichmentStore';
 export {
+  FOLDER_SHEET_SECTION_KINDS,
+  emptyOpeningFolderSheets,
+  emptyFolderSheet,
+  folderSheetTombstone,
+  validateOpeningFolderSheets,
+  pruneFolderSheet,
+  sheetHasContent,
+  sheetBlockCount,
+  sheetFingerprints,
+  folderSheetPreviewLines,
+  visibleFolderSheetSections,
+  blockHasVisibleContent,
+  sectionHasVisibleContent,
+  exportFolderSheetPlainText,
+  exportFolderSheetJson,
+  defaultFolderSheetSections,
+  deepCloneFolderSheet,
+  markBrokenFileLinks,
+} from './openingFolderSheet';
+export type {
+  FolderSheet,
+  FolderSheetBlock,
+  FolderSheetLink,
+  FolderSheetPosition,
+  FolderSheetReference,
+  FolderSheetReferenceKind,
+  FolderSheetOrientation,
+  FolderSheetSection,
+  FolderSheetSectionKind,
+  FolderSheetSourceKind,
+  OpeningFolderSheetsSnapshot,
+} from './openingFolderSheet';
+export {
+  OpeningFolderSheetStore,
+  openingFolderSheetStore,
+} from './OpeningFolderSheetStore';
+export {
+  candidatesFromPlainText,
+  collectFolderSheetPgnCandidates,
+  dedupeImportCandidates,
+  candidateFromManualFen,
+} from './folderSheetImport';
+export type { FolderSheetImportCandidate } from './folderSheetImport';
+export {
   openingChessIdentityFromPgn,
   sameOpeningChessContent,
   isStrictMainlinePrefix,

@@ -21,6 +21,7 @@ import { OpeningFolderBreadcrumb } from '@/components/openings/OpeningFolderBrea
 import { LearningMasteryFilters, emptyFilterCopy } from '@/components/openings/LearningMasteryFilters';
 import { LearningPgnCard } from '@/components/openings/LearningPgnCard';
 import { DesignTokens } from '@/constants/designTokens';
+import { FolderSheetCompactCard } from '@/components/openings/folderSheet/FolderSheetCompactCard';
 
 export default function LearnFolderScreen() {
   const colors = useColors();
@@ -93,6 +94,9 @@ export default function LearnFolderScreen() {
         <GuestLibraryLock />
       ) : (
         <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
+          {folderId && folder && !isUnfiledOpeningFolder(folder) ? (
+            <FolderSheetCompactCard folderId={folderId} />
+          ) : null}
           <LearningMasteryFilters value={filter} counts={counts} onChange={setFilter} />
           {visible.length === 0 ? (
             <Text

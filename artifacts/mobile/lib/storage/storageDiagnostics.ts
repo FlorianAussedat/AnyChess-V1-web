@@ -48,6 +48,7 @@ const labels = [
   'translationQueue',
   'openingMastery',
   'preferences',
+  'folderSheets',
   'profile',
   'openingQuizRecords',
   'moveNaming',

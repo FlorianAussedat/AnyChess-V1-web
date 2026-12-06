@@ -18,6 +18,7 @@ export const SYNCABLE_STORAGE_KEYS = [
   StorageKeys.pgnTranslationQueue.key,
   StorageKeys.openingLineMastery.key,
   StorageKeys.openingEnrichments.key,
+  StorageKeys.openingFolderSheets.key,
   StorageKeys.openingStatsMeta.key,
   StorageKeys.userPreferences.key,
   StorageKeys.userProfile.key,

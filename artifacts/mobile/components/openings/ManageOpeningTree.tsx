@@ -600,6 +600,19 @@ export function ManageOpeningTree({
                     <Ionicons name="arrow-forward" size={18} color={colors.mutedForeground} />
                   </Pressable>
                   <Pressable
+                    onPress={() =>
+                      router.push(
+                        `/openings/folder-sheet?folderId=${encodeURIComponent(folder.id)}&mode=view` as Href,
+                      )
+                    }
+                    hitSlop={8}
+                    style={styles.iconHit}
+                    testID={`folder-sheet-${folder.id}`}
+                    accessibilityLabel={t('openings.folderSheet')}
+                  >
+                    <Ionicons name="book-outline" size={18} color={colors.primary} />
+                  </Pressable>
+                  <Pressable
                     onPress={() => onRenameFolder(folder)}
                     hitSlop={8}
                     style={styles.iconHit}
