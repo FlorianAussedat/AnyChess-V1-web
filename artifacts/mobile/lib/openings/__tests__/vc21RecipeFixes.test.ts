@@ -74,4 +74,34 @@ describe('vc21 recipe fixes — contracts', () => {
     assert.match(list, /expectedPly/);
     assert.match(list, /whiteExpected/);
   });
+
+  it('hot navigation paths reuse trainingPaths cache (not raw buildRepertoire)', () => {
+    const review = read('lib/repertoire/pickReviewLine.ts');
+    assert.match(review, /cachedTrainingPathsForPgn/);
+    assert.doesNotMatch(review, /buildRepertoire\(/);
+
+    const mastery = read('hooks/usePedagogicalMastery.ts');
+    assert.match(mastery, /cachedTrainingPathsForPgn/);
+    assert.doesNotMatch(mastery, /buildRepertoire\(/);
+
+    const statsLine = read('app/openings/stats-line.tsx');
+    assert.match(statsLine, /cachedTrainingPathsForPgn/);
+    assert.doesNotMatch(statsLine, /buildRepertoire\(/);
+
+    const statsAttempt = read('app/openings/stats-attempt.tsx');
+    assert.match(statsAttempt, /cachedTrainingPathsForPgn/);
+    assert.doesNotMatch(statsAttempt, /buildRepertoire\(/);
+
+    const tree = read('app/openings/tree.tsx');
+    assert.match(tree, /cachedTrainingPathsForPgn/);
+    assert.doesNotMatch(tree, /buildRepertoire\(/);
+
+    const scope = read('lib/openingStatsDashboard/scope.ts');
+    assert.match(scope, /cachedTrainingPathsForPgn/);
+  });
+
+  it('openings stack keeps Eclipse contentStyle background', () => {
+    const layout = read('app/openings/_layout.tsx');
+    assert.match(layout, /contentStyle:\s*\{\s*backgroundColor:\s*colors\.background/);
+  });
 });
