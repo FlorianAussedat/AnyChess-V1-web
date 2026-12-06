@@ -115,9 +115,16 @@ export function OpeningTreeGraphic({
           />
         }
       />
-      <Modal visible={fullscreen} animationType="slide" onRequestClose={close}>
+      <Modal
+        visible={fullscreen}
+        transparent
+        animationType="slide"
+        onRequestClose={close}
+      >
         {fullscreen ? (
-          <GestureHandlerRootView style={styles.wrap}>
+          <GestureHandlerRootView
+            style={[styles.wrap, { backgroundColor: colors.background }]}
+          >
             <SafeAreaView
               style={[styles.fullRoot, { backgroundColor: colors.background }]}
               testID="opening-tree-graphic-fullscreen"

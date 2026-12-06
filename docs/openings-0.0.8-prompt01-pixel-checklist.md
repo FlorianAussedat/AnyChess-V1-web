@@ -37,3 +37,4 @@ Ne jamais déclarer la recette native réussie sans Pixel.
 ## Thème
 
 - [ ] Pas de flash blanc sur stack openings (clair / sombre système)
+- [ ] Arbre : plein écran graphique + panneau nœud sans flash blanc ; safe areas OK

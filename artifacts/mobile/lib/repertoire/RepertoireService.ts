@@ -108,6 +108,8 @@ export class RepertoireService {
     this.loadEpoch += 1;
     this.snapshot = null;
     this.loadPromise = null;
+    // Avoid cross-account fingerprint reuse in the process-local path cache.
+    invalidateTrainingPathsCache();
   }
 
   /** True when a repertoire snapshot is already in memory (warm navigation). */
@@ -565,6 +567,7 @@ export class RepertoireService {
     this.snapshot!.files.push(file);
     folder.updatedAt = mutationAt;
     invalidateFolderRepertoireCache(folderId);
+    invalidateTrainingPathsCache(text);
     try { await this.persist(); }
     catch (error) {
       // Roll back only this import; never discard a different concurrent file.
@@ -572,6 +575,7 @@ export class RepertoireService {
       if (index >= 0) this.snapshot!.files.splice(index, 1);
       if (folder.updatedAt === mutationAt) folder.updatedAt = previousUpdatedAt;
       invalidateFolderRepertoireCache(folderId);
+      invalidateTrainingPathsCache(text);
       throw error;
     }
     void scheduleImportedPgnComments(file.pgnText, 'repertoire', file.id);
@@ -641,6 +645,7 @@ export class RepertoireService {
     this.snapshot!.files.push(...prepared);
     folder.updatedAt = mutationAt;
     invalidateFolderRepertoireCache(folderId);
+    invalidateTrainingPathsCache();
     try {
       await this.persist();
     } catch (error) {
@@ -648,6 +653,7 @@ export class RepertoireService {
       this.snapshot!.files = this.snapshot!.files.filter((f) => !ids.has(f.id));
       if (folder.updatedAt === mutationAt) folder.updatedAt = previousUpdatedAt;
       invalidateFolderRepertoireCache(folderId);
+      invalidateTrainingPathsCache();
       throw error;
     }
 
@@ -796,6 +802,7 @@ export class RepertoireService {
     const folder = this.snapshot!.folders.find((f) => f.id === file.folderId);
     if (folder) folder.updatedAt = nowIso();
     invalidateFolderRepertoireCache(file.folderId);
+    invalidateTrainingPathsCache(file.pgnText);
     await this.persist();
     await openingMasteryStore.pruneFile(fileId);
     try {

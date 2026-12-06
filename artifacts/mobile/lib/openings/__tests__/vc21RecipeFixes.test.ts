@@ -104,4 +104,20 @@ describe('vc21 recipe fixes — contracts', () => {
     const layout = read('app/openings/_layout.tsx');
     assert.match(layout, /contentStyle:\s*\{\s*backgroundColor:\s*colors\.background/);
   });
+
+  it('tree modals are transparent and use app safe insets floors', () => {
+    const graphic = read('components/openings/tree/OpeningTreeGraphic.tsx');
+    assert.match(graphic, /Modal[\s\S]*transparent/);
+    const sheet = read('components/openings/tree/OpeningTreeNodeSheet.tsx');
+    assert.match(sheet, /transparent/);
+    assert.match(sheet, /useAppSafeInsets/);
+    assert.doesNotMatch(sheet, /useSafeAreaInsets/);
+  });
+
+  it('import/delete and account discard invalidate trainingPaths cache', () => {
+    const svc = read('lib/repertoire/RepertoireService.ts');
+    assert.match(svc, /discardCachedSnapshot[\s\S]*invalidateTrainingPathsCache\(\)/);
+    assert.match(svc, /async importPgn[\s\S]*invalidateTrainingPathsCache\(text\)/);
+    assert.match(svc, /async deletePgn[\s\S]*invalidateTrainingPathsCache\(file\.pgnText\)/);
+  });
 });

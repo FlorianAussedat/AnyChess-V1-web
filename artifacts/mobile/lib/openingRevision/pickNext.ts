@@ -42,11 +42,12 @@ export function resolveNextReviewPick(input: {
   rng?: () => number;
 }): ReviewLinePick | null {
   const strategy = openingSessionStrategy();
+  // One pool build per pick — warm trainingPaths cache makes this cheap.
+  const entries = listReviewPoolEntries(input.folders, input.files);
 
   if (input.preferQueue !== false) {
     const queued = peekOpeningSessionItem();
     if (queued) {
-      const entries = listReviewPoolEntries(input.folders, input.files);
       const match = findPick(entries, queued.candidate.fileId, queued.candidate.pathId);
       if (match) {
         consumeOpeningSessionItem();
@@ -59,18 +60,16 @@ export function resolveNextReviewPick(input: {
   }
 
   if (strategy === 'intelligent') {
-    return resolveIntelligentLivePick(input);
+    return resolveIntelligentLivePick({ ...input, entries });
   }
 
-  return pickReviewLineFromMemory(
-    listReviewPoolEntries(input.folders, input.files),
-    input.rng,
-  );
+  return pickReviewLineFromMemory(entries, input.rng);
 }
 
 function resolveIntelligentLivePick(input: {
   folders: readonly RepertoireFolder[];
   files: readonly StoredPgnFile[];
+  entries?: readonly ReviewPoolEntry[];
   candidates?: readonly OpeningRevisionCandidate[];
   exerciseMode?: OpeningExerciseModeId;
   rng?: () => number;
@@ -82,13 +81,16 @@ function resolveIntelligentLivePick(input: {
       ? plan.exerciseMode
       : 'recite-line');
 
+  const entries =
+    input.entries ?? listReviewPoolEntries(input.folders, input.files);
+
   let candidates = input.candidates ? [...input.candidates] : null;
   if (!candidates) {
     const fromPlan = plan?.items.map((i) => i.candidate) ?? [];
     if (fromPlan.length > 0) {
       candidates = fromPlan;
     } else {
-      const picks = flattenReviewLines(listReviewPoolEntries(input.folders, input.files));
+      const picks = flattenReviewLines(entries);
       candidates = buildRevisionCandidates(picks, new Map(), mode);
     }
   }
@@ -101,7 +103,6 @@ function resolveIntelligentLivePick(input: {
   });
   if (!item) return null;
 
-  const entries = listReviewPoolEntries(input.folders, input.files);
   const match = findPick(entries, item.candidate.fileId, item.candidate.pathId);
   if (match) {
     recordOpeningSessionUse(item.candidate.fileId, item.candidate.pathId);
@@ -120,10 +121,11 @@ export async function resolveNextReviewPickLive(input: {
   preferQueue?: boolean;
   rng?: () => number;
 }): Promise<ReviewLinePick | null> {
+  const entries = listReviewPoolEntries(input.folders, input.files);
+
   if (input.preferQueue !== false) {
     const queued = peekOpeningSessionItem();
     if (queued) {
-      const entries = listReviewPoolEntries(input.folders, input.files);
       const match = findPick(entries, queued.candidate.fileId, queued.candidate.pathId);
       if (match) {
         consumeOpeningSessionItem();
@@ -135,10 +137,7 @@ export async function resolveNextReviewPickLive(input: {
   }
 
   if (openingSessionStrategy() !== 'intelligent') {
-    return pickReviewLineFromMemory(
-      listReviewPoolEntries(input.folders, input.files),
-      input.rng,
-    );
+    return pickReviewLineFromMemory(entries, input.rng);
   }
 
   const { sessions, events } = await openingStatsStore.loadAll();
@@ -147,11 +146,12 @@ export async function resolveNextReviewPickLive(input: {
     events,
     modes: [input.exerciseMode, 'review'],
   });
-  const picks = flattenReviewLines(listReviewPoolEntries(input.folders, input.files));
+  const picks = flattenReviewLines(entries);
   const candidates = buildRevisionCandidates(picks, states, input.exerciseMode);
   return resolveIntelligentLivePick({
     folders: input.folders,
     files: input.files,
+    entries,
     candidates,
     exerciseMode: input.exerciseMode,
     rng: input.rng,

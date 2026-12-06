@@ -65,8 +65,14 @@ Ne pas fusionner, ne pas lancer EAS, ne pas modifier `versionCode` avant validat
 | Learn / pédagogie `usePedagogicalMastery` | `buildRepertoire` par fichier | cache |
 | `stats-line` / `stats-attempt` resolvePath | `buildRepertoire` | cache |
 | `tree` resolvePath | `buildRepertoire` | cache |
+| `resolveNextReviewPick` / Live | 2–3 rebuilds pool par pick | 1 `listReviewPoolEntries` |
+| `folderLineKeyIndex` (stats focus) | O(folders × files) | O(lines) roll-up ancêtres |
+| Import / delete / discard compte | invalidation manquante | `invalidateTrainingPathsCache` |
+| Tree Modals fullscreen / détails | pas `transparent` → flash blanc | `transparent` + fond Éclipse |
+| `OpeningTreeNodeSheet` insets | `useSafeAreaInsets` brut | `useAppSafeInsets` |
+| `openings.pgnEvent` / contrats i18n | « Ouvertures » / anciens libellés | terminologie répertoire alignée |
+| `play.tsx` shells | `contentTop` seul | + `contentBottom` |
 
-Invalidation déjà câblée dans `RepertoireService` (mutations PGN / clear).  
 `buildRepertoire` conservé pour import, identité chess, export combiné (besoin du DAG complet, pas seulement `trainingPaths`).
 
 ---

@@ -12,11 +12,9 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import {
-  SafeAreaView,
-  useSafeAreaInsets,
-} from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
+import { useAppSafeInsets } from '@/hooks/useAppSafeInsets';
 import { ChessBoard } from '@/components/ChessBoard';
 import { DesignTokens } from '@/constants/designTokens';
 import { boardFromFen } from '@/lib/chessCulture';
@@ -98,7 +96,7 @@ export function OpeningTreeNodeSheet({
   const [panel, setPanel] = useState<'board' | 'details' | null>(null);
   const close = () => setPanel(null);
   const { width, height } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
+  const insets = useAppSafeInsets();
   const boardSize = Math.max(
     1,
     Math.floor(
@@ -237,12 +235,20 @@ export function OpeningTreeNodeSheet({
       </View>
       <Modal
         visible={panel !== null}
+        transparent
         onRequestClose={close}
         animationType="none"
       >
         {panel ? (
           <SafeAreaView
-            style={[styles.panel, { backgroundColor: colors.background }]}
+            style={[
+              styles.panel,
+              {
+                backgroundColor: colors.background,
+                paddingTop: insets.contentTop,
+                paddingBottom: insets.contentBottom,
+              },
+            ]}
             testID={
               panel === 'board' ? 'tree-enlarged-board' : 'tree-node-details'
             }

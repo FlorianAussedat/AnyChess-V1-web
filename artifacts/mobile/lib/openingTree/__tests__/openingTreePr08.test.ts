@@ -452,8 +452,8 @@ describe('UI wiring', () => {
   it('i18n FR/EN keys exist', () => {
     const msg = read('lib/i18n/messages.ts');
     assert.match(msg, /openings\.treeTitle/);
-    assert.match(msg, /Arbre des ouvertures/);
-    assert.match(msg, /Openings tree/);
+    assert.match(msg, /Arbre du répertoire/);
+    assert.match(msg, /Repertoire tree/);
     assert.match(msg, /treeStrategyManual/);
     assert.match(msg, /treeWeakPlies/);
     assert.match(msg, /treePickContinuation/);
