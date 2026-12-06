@@ -18,6 +18,7 @@ import {
   applyReviewPick,
   countReviewLines,
   listReviewPoolEntries,
+  openingReviewLineActivationStore,
   pgnFileDisplayName,
   sideToPlayerColor,
 } from '@/lib/repertoire';
@@ -65,7 +66,7 @@ export default function OpeningsReviewScreen() {
 
   const files = useMemo(() => getAllFiles(), [getAllFiles, ready]);
   const entries = useMemo(
-    () => listReviewPoolEntries(folders, files),
+    () => listReviewPoolEntries(folders, files, { activation: openingReviewLineActivationStore.getSnapshot() }),
     [folders, files],
   );
   const lineCount = countReviewLines(entries);

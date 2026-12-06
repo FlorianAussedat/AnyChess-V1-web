@@ -181,6 +181,17 @@ export const StorageKeys = {
     documentVersion: 1,
   },
   /**
+   * Per-line review activation (lot 03) — opt-in eligibility, independent of knowledge/SRS.
+   * Keyed by `${fileId}:${pathId}` (openingLineKey).
+   */
+  openingReviewLineActivation: {
+    key: 'anychess.openingReviewLineActivation.v1',
+    feature: 'openings/review-activation',
+    shape:
+      'OpeningReviewLineActivationSnapshot { version: 1, migratedAt?, lines: Record<lineKey, { activated, updatedAt }>, syncDeletedIds? }',
+    documentVersion: 1,
+  },
+  /**
    * Opening training stats index + voluntary-reset tombstones.
    * Monthly event/session batches use `anychess.openingStats.batch.YYYY-MM.v1`
    * (discovered via meta.batchMonths — not fixed Syncable keys).

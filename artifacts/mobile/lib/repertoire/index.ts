@@ -292,6 +292,29 @@ export {
 export type { FolderSheetImportCandidate } from './folderSheetImport';
 export { blockIdentityFingerprint, remapFolderSheetFileIds } from './openingFolderSheet';
 export {
+  emptyOpeningReviewLineActivation,
+  validateOpeningReviewLineActivation,
+  isLineActivatedForReview,
+  isReviewActivationMigrated,
+  folderActivationCounts,
+  activationTriState,
+  learningPartitionCounts,
+  lineActivationTombstone,
+} from './openingReviewLineActivation';
+export type {
+  OpeningReviewLineActivationSnapshot,
+  OpeningReviewLineActivationEntry,
+  FolderActivationTriState,
+  FolderActivationCounts,
+  LearningPartitionId,
+  LearningPartitionCounts,
+  LearningPartitionInputLine,
+} from './openingReviewLineActivation';
+export {
+  OpeningReviewLineActivationStore,
+  openingReviewLineActivationStore,
+} from './OpeningReviewLineActivationStore';
+export {
   openingChessIdentityFromPgn,
   sameOpeningChessContent,
   isStrictMainlinePrefix,

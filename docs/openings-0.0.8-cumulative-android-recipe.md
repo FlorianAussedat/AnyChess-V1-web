@@ -91,7 +91,44 @@ PR [#188](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/188) (brouillo
 
 ---
 
-## Lots 03–12
+## Lot 02 — statut
+
+- [x] Fusionné (#188 → `major-update/0.0.8`, tip `cb21c9d`)
+- [ ] Recette Pixel différée (points ci-dessus § Lot 02)
+
+---
+
+## Lot 03 — à vérifier sur Pixel (après APK lot 13)
+
+PR brouillon · branche `cursor/openings-learning-activation-01-c3c4` · **pas** d’EAS / APK / versionCode.
+
+### Conservation / migration
+
+- [ ] Lignes déjà sélectionnées en révision avant lot 03 restent activées
+- [ ] Nouvel import / création : pas d’activation automatique
+- [ ] Stats / SRS / fiches pédagogiques non régressés
+- [ ] Isolation comptes
+
+### Apprentissage & activation
+
+- [ ] Séparation découverte / apprentissage / connaissances / activation / révision
+- [ ] Play & Réciter manuels hors activation
+- [ ] « Ajouter aux révisions » proposé, jamais auto
+- [ ] Stratégies intelligent / aléatoire / erreurs / ciblée respectent l’activation
+- [ ] Empty-state sans ligne activée
+- [ ] Cases 3 états + progression dossier
+- [ ] FR / EN ; safe areas
+
+### Docs lot 03
+
+- `artifacts/mobile/docs/openings-0.0.8-lot03-learning-activation.md`
+- `docs/openings-0.0.8-lot03-pixel-checklist.md`
+- `docs/openings-lot03-learning-activation-mock.png`
+- `docs/openings-lot03-learning-path.png`
+
+---
+
+## Lots 04–12
 
 *(Sections à compléter à chaque lot — points natifs seulement.)*
 

@@ -45,6 +45,7 @@ import {
 import { openingMasteryStore } from './OpeningMasteryStore';
 import { openingEnrichmentStore } from './OpeningEnrichmentStore.ts';
 import { openingFolderSheetStore } from './OpeningFolderSheetStore.ts';
+import { openingReviewLineActivationStore } from './OpeningReviewLineActivationStore.ts';
 import { openingChessIdentityFromPgn } from './openingChessIdentity.ts';
 import {
   createVariantPgnFromPathSans,
@@ -111,6 +112,15 @@ export class RepertoireService {
     this.loadPromise = null;
     // Avoid cross-account fingerprint reuse in the process-local path cache.
     invalidateTrainingPathsCache();
+  }
+
+  /** Lot 03: seed legacy review-enabled lines as activated (one-shot). */
+  async migrateReviewLineActivation(): Promise<{ migrated: boolean; seeded: number }> {
+    await this.ensureLoaded();
+    return openingReviewLineActivationStore.migrateLegacyReviewActivation(
+      this.snapshot!.folders,
+      this.snapshot!.files,
+    );
   }
 
   /** True when a repertoire snapshot is already in memory (warm navigation). */
@@ -429,6 +439,11 @@ export class RepertoireService {
     } catch {
       // Best-effort sheet cleanup.
     }
+    try {
+      await openingReviewLineActivationStore.pruneFileIds(removedFiles.map((f) => f.id));
+    } catch {
+      // Best-effort line-activation cleanup.
+    }
     for (const file of removedFiles) {
       try {
         await openingMasteryStore.pruneFile(file.id);
@@ -556,6 +571,11 @@ export class RepertoireService {
         // Sheet clone is best-effort per folder.
       }
     }
+    try {
+      await openingReviewLineActivationStore.remapFileIds(fileIdMap);
+    } catch {
+      // Activation remap is best-effort on duplicate.
+    }
 
     const created = this.snapshot!.folders.find((f) => f.id === folderIdMap.get(source.id));
     if (!created) throw new Error(tMsg('errors.folderNotFound'));
@@ -615,8 +635,19 @@ export class RepertoireService {
     }
     folder.enabled = enabled;
     folder.updatedAt = nowIso();
+    const subtreeFiles = this.getFilesInSubtree(folderId);
+    if (enabled) {
+      for (const file of subtreeFiles) {
+        if (file.enabled === false) file.enabled = true;
+      }
+    }
     await this.persist();
     invalidateFolderRepertoireCache(folderId);
+    try {
+      await openingReviewLineActivationStore.setFilesLinesActivated(subtreeFiles, enabled);
+    } catch {
+      // Best-effort collective line activation.
+    }
     return folder;
   }
 
@@ -731,7 +762,8 @@ export class RepertoireService {
       sortIndex: nextSiblingSortIndex(siblings),
       pgnText: text,
       summary: summariseParse(text),
-      enabled: true,
+      // Lot 03: new PGNs stay out of automatic revision until the user activates lines.
+      enabled: false,
     };
 
     const previousUpdatedAt = folder.updatedAt;
@@ -803,7 +835,8 @@ export class RepertoireService {
         sortIndex: nextSiblingSortIndex(siblings),
         pgnText: text,
         summary: summariseParse(text),
-        enabled: true,
+        // Lot 03: bulk imports are inactive for revision until explicit activation.
+        enabled: false,
       };
       if (!file.summary.parseSucceeded && file.summary.positionCount === 0) {
         continue;
@@ -933,6 +966,15 @@ export class RepertoireService {
     if (folder) folder.updatedAt = nowIso();
     invalidateFolderRepertoireCache(file.folderId);
     await this.persist();
+    // Lot 03: turning a file on activates its current lines; off leaves history
+    // and per-line flags intact for later reactivation / file-level gate.
+    if (enabled) {
+      try {
+        await openingReviewLineActivationStore.setFilesLinesActivated([file], true);
+      } catch {
+        // Best-effort activation seed.
+      }
+    }
     return file;
   }
 
@@ -986,6 +1028,11 @@ export class RepertoireService {
       await openingFolderSheetStore.markMissingFiles([fileId]);
     } catch {
       // Sheet link soft-break is best-effort; positions stay.
+    }
+    try {
+      await openingReviewLineActivationStore.pruneFileIds([fileId]);
+    } catch {
+      // Line-activation prune is best-effort.
     }
     await prunePgnCommentFile('repertoire', fileId);
   }

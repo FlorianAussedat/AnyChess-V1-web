@@ -32,6 +32,9 @@ export type OpeningExerciseEndActionId =
   | 'hint'
   | 'reveal-move'
   | 'reveal-line'
+  | 'add-to-review'
+  | 'learn-another'
+  | 'return-to-folder'
   | 'quit';
 
 export type OpeningExerciseEndAction = {
@@ -118,10 +121,27 @@ export function buildStudyEndActions(input: {
   mode: 'play' | 'recite-line';
   hasOtherVariant: boolean;
   boardRevealed?: boolean;
+  /** Lot 03: offer activation after autonomous success when not yet activated. */
+  canAddToReview?: boolean;
+  highlightAddToReview?: boolean;
 }): OpeningExerciseEndAction[] {
   const boardRevealed = input.boardRevealed === true;
   const actions: OpeningExerciseEndAction[] = [
-    action('restart-line', 'openings.restartLine', true, { primary: true }),
+    action('restart-line', 'openings.restartLine', true, {
+      primary: input.highlightAddToReview !== true,
+    }),
+    action(
+      'add-to-review',
+      'openings.addToReview',
+      input.canAddToReview === true,
+      {
+        primary: input.highlightAddToReview === true,
+        testID: 'theory-add-to-review',
+      },
+    ),
+    action('learn-another', 'openings.learnAnotherLine', true, {
+      testID: 'theory-learn-another',
+    }),
     action('other-variant', 'openings.tryOtherVariant', input.hasOtherVariant),
     action('other-openings', 'openings.tryOtherOpenings', true),
     action(
@@ -130,6 +150,9 @@ export function buildStudyEndActions(input: {
       input.mode === 'play',
     ),
     action('return-to-course', 'openings.returnToCourse', true),
+    action('return-to-folder', 'openings.returnToFolder', true, {
+      testID: 'theory-return-folder',
+    }),
   ];
   if (input.mode === 'recite-line') {
     actions.push(
@@ -176,6 +199,10 @@ export function buildOpeningExerciseEndMenu(input: {
   boardRevealed?: boolean;
   hasCourse?: boolean;
   boardVisible?: boolean;
+  /** Lot 03 learning activation offer (never auto-activates). */
+  canAddToReview?: boolean;
+  highlightAddToReview?: boolean;
+  lineAlreadyInReview?: boolean;
 }): OpeningExerciseEndMenuModel {
   if (input.phase === 'error-assist' || input.phase === 'out-of-theory') {
     const assist = buildAssistanceActions({
@@ -207,6 +234,8 @@ export function buildOpeningExerciseEndMenu(input: {
         mode: input.mode,
         hasOtherVariant: input.hasOtherVariant === true,
         boardRevealed: input.boardRevealed,
+        canAddToReview: input.canAddToReview,
+        highlightAddToReview: input.highlightAddToReview,
       }),
     };
   }
@@ -221,19 +250,30 @@ export function buildOpeningExerciseEndMenu(input: {
       }),
     };
   }
-  // folder / tree / stats / unknown — close to review without "finish review"
+  // folder / tree / stats / unknown — learning-oriented end menu
+  const highlight = input.highlightAddToReview === true && input.canAddToReview === true;
   return {
     context: input.context,
     phase: input.phase,
     actions: [
-      action('next-line', 'openings.nextLine', true, { primary: true }),
-      action('replay-line', 'openings.replayLine', true),
+      action('replay-line', 'openings.replayLine', true, {
+        primary: !highlight,
+        testID: 'theory-replay-line',
+      }),
+      action(
+        'add-to-review',
+        'openings.addToReview',
+        input.canAddToReview === true,
+        { primary: highlight, testID: 'theory-add-to-review' },
+      ),
+      action('learn-another', 'openings.learnAnotherLine', true),
       action('view-course', 'openings.viewCourse', input.hasCourse !== false),
       action(
         'continue-vs-stockfish',
         'openings.continueVsEngineShort',
         input.mode === 'play',
       ),
+      action('return-to-folder', 'openings.returnToFolder', true),
       action('quit', 'openings.quitExercise', true),
     ].filter((a) => a.available),
   };

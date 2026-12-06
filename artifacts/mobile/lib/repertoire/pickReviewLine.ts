@@ -23,6 +23,10 @@ import {
 import { reviewLineDisplayName } from './reviewLineName.ts';
 import { pickFamilyBalancedLine } from '../openingRevision/familyBalance.ts';
 import { cachedTrainingPathsForPgn } from './trainingPathsCache.ts';
+import {
+  isLineActivatedForReview,
+  type OpeningReviewLineActivationSnapshot,
+} from './openingReviewLineActivation.ts';
 
 export type ReviewPoolEntry = {
   file: StoredPgnFile;
@@ -38,18 +42,31 @@ export type ReviewLinePick = {
   path: ContinueLinePath;
 };
 
+export type ListReviewPoolOptions = {
+  /**
+   * Lot 03 line activation snapshot. When omitted, legacy behaviour (all paths
+   * of review-enabled files). After migration, only activated paths remain.
+   */
+  activation?: OpeningReviewLineActivationSnapshot | null;
+};
+
 export function listReviewPoolEntries(
   folders: readonly RepertoireFolder[],
   files: readonly StoredPgnFile[],
+  options?: ListReviewPoolOptions,
 ): ReviewPoolEntry[] {
   const byFolder = new Map(folders.map((f) => [f.id, f]));
+  const activation = options?.activation;
   const out: ReviewPoolEntry[] = [];
   for (const file of files) {
     const folder = byFolder.get(file.folderId);
     if (!folder || !hasAssignedRepertoireSide(folder.side)) continue;
     if (!isFileEnabledForReview(folder, file)) continue;
     // Reuse trainingPaths cache — revision pool is rebuilt on every hub → review entry.
-    const paths = cachedTrainingPathsForPgn(file.pgnText);
+    let paths = cachedTrainingPathsForPgn(file.pgnText);
+    if (activation !== undefined) {
+      paths = paths.filter((p) => isLineActivatedForReview(activation, file.id, p.id));
+    }
     if (paths.length === 0) continue;
     out.push({ file, folder, side: folder.side, paths });
   }

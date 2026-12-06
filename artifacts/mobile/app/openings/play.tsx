@@ -18,6 +18,7 @@ import {
   getEphemeralOpeningSession,
   leaveEphemeralOpeningExercise,
   listReviewPoolEntries,
+  openingReviewLineActivationStore,
   pickReviewLineFromMemory,
   pickUnmasteredLearningPath,
   repertoireFromSans,
@@ -144,6 +145,7 @@ export default function OpeningPlayRoute() {
               listReviewPoolEntries(
                 repertoireService.getFolders(),
                 repertoireService.getAllFiles(),
+                { activation: openingReviewLineActivationStore.getSnapshot() },
               ),
             );
           if (pick) {
@@ -245,6 +247,7 @@ export default function OpeningPlayRoute() {
     const entries = listReviewPoolEntries(
       repertoireService.getFolders(),
       repertoireService.getAllFiles(),
+      { activation: openingReviewLineActivationStore.getSnapshot() },
     );
     const pick =
       resolveNextReviewPick({

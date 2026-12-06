@@ -44,6 +44,11 @@ export function useRepertoireLibrary() {
     if (hadCache) setRefreshing(true);
     try {
       await repertoireService.ensureLoaded();
+      try {
+        await repertoireService.migrateReviewLineActivation();
+      } catch {
+        // Migration is best-effort; review still works with legacy semantics.
+      }
       setFolders(repertoireService.getFolders(sortMode));
       setError(null);
     } catch (err) {

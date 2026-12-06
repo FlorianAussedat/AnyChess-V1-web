@@ -187,7 +187,7 @@ describe('sync + corpus wiring', () => {
   it('registers folder sheets as syncable corpus document', () => {
     assert.ok(SYNCABLE_STORAGE_KEYS.includes(StorageKeys.openingFolderSheets.key));
     assert.equal(isOpeningsCorpusStorageKey(StorageKeys.openingFolderSheets.key), true);
-    assert.equal(SYNCABLE_STORAGE_KEYS.length, 21);
+    assert.equal(SYNCABLE_STORAGE_KEYS.length, 22);
   });
 
   it('merges with folder tombstones LWW', () => {
