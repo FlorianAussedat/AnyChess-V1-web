@@ -13,7 +13,7 @@ Package Preview : `com.anychess.preview` · Installable par-dessus vc21 (même c
 | Lot | PR | Fusion `major-update/0.0.8` | SHA intégré | APK |
 |-----|-----|------------------------------|-------------|-----|
 | 01 — Audit, stabilité, perf | #187 | ✅ `788a3ed` | `788a3eda27d6e72c14ef252756956d436f006239` | Différé → lot 13 |
-| 02 — Fiches pédagogiques | (PR brouillon) | ☐ | — | Différé |
+| 02 — Fiches pédagogiques | #188 (draft) | ☐ | — | Différé |
 | 03 — Apprendre avant de réviser | — | ☐ | — | Différé |
 | 04 — Variantes alternatives / indices communs | — | ☐ | — | Différé |
 | 05 — Mon entraînement intelligent | — | ☐ | — | Différé |
