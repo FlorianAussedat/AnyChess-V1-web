@@ -2,7 +2,6 @@
  * Opening PGN mastery views — trainingPaths from buildRepertoire as source of truth.
  */
 import type { ContinueLinePath } from '../continueLine/types.ts';
-import { buildRepertoire } from './repertoireTree.ts';
 import {
   getOpeningPgnMastery,
   isOpeningLineMastered,
@@ -16,6 +15,7 @@ import {
 import type { OpeningMasteryStore } from './OpeningMasteryStore.ts';
 import { isGenericReviewLineName } from './reviewLineName.ts';
 import { pgnFileDisplayName, type StoredPgnFile } from './storage/types.ts';
+import { cachedTrainingPathsForPgn } from './trainingPathsCache.ts';
 
 export type OpeningLineMasteryView = {
   path: ContinueLinePath;
@@ -41,7 +41,7 @@ function lineLabel(path: ContinueLinePath): string {
 }
 
 export function trainingPathsForPgn(pgnText: string): ContinueLinePath[] {
-  return buildRepertoire(pgnText).trainingPaths ?? [];
+  return cachedTrainingPathsForPgn(pgnText);
 }
 
 export function describeOpeningPgnMastery(

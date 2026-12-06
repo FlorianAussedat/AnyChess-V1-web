@@ -479,20 +479,7 @@ export function ClassicGameScreen() {
               />
             ) : null}
 
-            {clocksEnabled ? (
-              <View style={styles.clockRow} testID="classic-clock-opponent">
-                <Text style={[styles.clockLabel, { color: colors.mutedForeground }]}>
-                  {t('classic.opponent')}
-                </Text>
-                <PlayerClockBadge
-                  remainingMs={
-                    clockRemainingMs[playerColor === 'w' ? 'b' : 'w']
-                  }
-                  active={clockActive === (playerColor === 'w' ? 'b' : 'w')}
-                  testID="classic-clock-top"
-                />
-              </View>
-            ) : null}
+            {/* Stockfish has no visible clock: only the human side is timed/shown. */}
 
             <ChessBoardSection boardSize={boardSize} testID="classic-board-block">
               {boardVisible ? (

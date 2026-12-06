@@ -14,6 +14,11 @@ type Props = {
   /** Current ply cursor (0 = before first move). */
   currentPly: number;
   onSelectPly: (ply: number) => void;
+  /**
+   * Optional 1-based ply of the next expected move at the error — kept
+   * highlighted independently of the seek cursor.
+   */
+  expectedPly?: number | null;
   testID?: string;
 };
 
@@ -21,6 +26,7 @@ export function GameReaderMoveList({
   sans,
   currentPly,
   onSelectPly,
+  expectedPly = null,
   testID = 'game-reader-moves',
 }: Props) {
   const colors = useColors();
@@ -54,6 +60,8 @@ export function GameReaderMoveList({
         const blackPly = row.moveNumber * 2;
         const whiteActive = currentPly === whitePly;
         const blackActive = currentPly === blackPly;
+        const whiteExpected = expectedPly === whitePly;
+        const blackExpected = expectedPly === blackPly;
         return (
           <View key={row.moveNumber} style={styles.row}>
             <Text style={[styles.num, { color: colors.mutedForeground }]}>
@@ -66,12 +74,22 @@ export function GameReaderMoveList({
                 style={[
                   styles.sanBtn,
                   whiteActive && { backgroundColor: 'rgba(57, 138, 85, 0.28)' },
+                  whiteExpected && !whiteActive && {
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: colors.primary,
+                  },
                 ]}
               >
                 <Text
                   style={[
                     styles.san,
-                    { color: whiteActive ? colors.primary : colors.foreground },
+                    {
+                      color:
+                        whiteActive || whiteExpected
+                          ? colors.primary
+                          : colors.foreground,
+                      textDecorationLine: whiteExpected ? 'underline' : 'none',
+                    },
                   ]}
                 >
                   {row.white}
@@ -87,12 +105,22 @@ export function GameReaderMoveList({
                 style={[
                   styles.sanBtn,
                   blackActive && { backgroundColor: 'rgba(57, 138, 85, 0.28)' },
+                  blackExpected && !blackActive && {
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: colors.primary,
+                  },
                 ]}
               >
                 <Text
                   style={[
                     styles.san,
-                    { color: blackActive ? colors.primary : colors.foreground },
+                    {
+                      color:
+                        blackActive || blackExpected
+                          ? colors.primary
+                          : colors.foreground,
+                      textDecorationLine: blackExpected ? 'underline' : 'none',
+                    },
                   ]}
                 >
                   {row.black}

@@ -78,6 +78,10 @@ export {
   describeOpeningPgnMastery,
   trainingPathsForPgn,
 } from './openingMasteryViews';
+export {
+  cachedTrainingPathsForPgn,
+  invalidateTrainingPathsCache,
+} from './trainingPathsCache';
 export type {
   OpeningLineMasteryView,
   OpeningPgnMasteryView,

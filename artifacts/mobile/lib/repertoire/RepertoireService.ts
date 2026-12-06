@@ -27,6 +27,7 @@ import {
   repertoireCacheDevLog,
   setFolderRepertoireCache,
 } from './folderRepertoireCache';
+import { invalidateTrainingPathsCache } from './trainingPathsCache';
 import { hasAssignedRepertoireSide, requireRepertoireSide } from './folderSide';
 import {
   canMoveOpeningFolder,
@@ -292,6 +293,7 @@ export class RepertoireService {
       throw error;
     }
     invalidateFolderRepertoireCache();
+    invalidateTrainingPathsCache();
     return folder;
   }
 
@@ -382,6 +384,7 @@ export class RepertoireService {
       ...new Set([...(this.snapshot!.syncDeletedIds ?? []), folderId]),
     ];
     invalidateFolderRepertoireCache();
+    invalidateTrainingPathsCache();
     await this.persist();
   }
 
@@ -712,11 +715,15 @@ export class RepertoireService {
     if (folder) folder.updatedAt = mutationAt;
 
     invalidateFolderRepertoireCache(file.folderId);
+    invalidateTrainingPathsCache(previousPgn);
+    invalidateTrainingPathsCache(text);
     try { await this.persist(); }
     catch (error) {
       if (file.pgnText === text && file.importedAt === mutationAt) Object.assign(file, previousFile);
       if (folder && folder.updatedAt === mutationAt && previousUpdatedAt) folder.updatedAt = previousUpdatedAt;
       invalidateFolderRepertoireCache(file.folderId);
+      invalidateTrainingPathsCache(previousPgn);
+      invalidateTrainingPathsCache(text);
       throw error;
     }
     try {
@@ -826,6 +833,7 @@ export class RepertoireService {
 
     this.placeFileInFolder(file, targetFolderId);
     invalidateFolderRepertoireCache();
+    invalidateTrainingPathsCache();
     await this.persist();
     return file;
   }
@@ -844,6 +852,7 @@ export class RepertoireService {
       moved.push(file);
     }
     invalidateFolderRepertoireCache();
+    invalidateTrainingPathsCache();
     await this.persist();
     return moved;
   }
@@ -904,6 +913,7 @@ export class RepertoireService {
     if (hasAssignedRepertoireSide(nextSide)) this.applySideToSubtree(folder.id, nextSide);
     else folder.updatedAt = nowIso();
     invalidateFolderRepertoireCache();
+    invalidateTrainingPathsCache();
     await this.persist();
     return folder;
   }
@@ -1067,6 +1077,7 @@ export class RepertoireService {
     );
     if (!planned.ok) throw new Error(planned.error);
     invalidateFolderRepertoireCache();
+    invalidateTrainingPathsCache();
     await this.commitSnapshot(planned.snapshot, previous);
     return this.snapshot!;
   }

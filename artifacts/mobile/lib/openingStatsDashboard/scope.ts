@@ -5,8 +5,8 @@ import { openingStatsLineKey } from '../openingStats/identity.ts';
 import type { OpeningTrainingSide } from '../openingStats/types.ts';
 import type { RepertoireFolder, StoredPgnFile } from '../repertoire/storage/types.ts';
 import type { ContinueLinePath } from '../continueLine/types.ts';
-import { buildRepertoire } from '../repertoire/repertoireTree.ts';
 import { openingEnrichmentStore } from '../repertoire/OpeningEnrichmentStore.ts';
+import { cachedTrainingPathsForPgn } from '../repertoire/trainingPathsCache.ts';
 import { matchesDashboardTags, type OpeningStatsScopeFilter, type OpeningStatsSideFilter } from './filters.ts';
 
 export type DashboardLineRef = {
@@ -80,12 +80,7 @@ export function collectDashboardLines(input: {
     if (input.side !== 'all' && side !== input.side) continue;
 
     const contentRevision = openingEnrichmentStore.contentRevisionFor(file.id);
-    let paths: ContinueLinePath[] = [];
-    try {
-      paths = buildRepertoire(file.pgnText).trainingPaths ?? [];
-    } catch {
-      paths = [];
-    }
+    const paths: ContinueLinePath[] = cachedTrainingPathsForPgn(file.pgnText);
     for (const path of paths) {
       if (input.scope.kind === 'line') {
         if (file.id !== input.scope.fileId || path.id !== input.scope.pathId) continue;

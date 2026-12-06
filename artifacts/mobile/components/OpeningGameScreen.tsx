@@ -64,14 +64,18 @@ import {
   leaveEphemeralOpeningExercise,
   getEphemeralOpeningSession,
   setEphemeralOpeningSession,
+  repertoireService,
 } from '@/lib/repertoire';
 import { formatSanForDisplay } from '@/lib/chess/notation';
 import { useSpeechInput } from '@/services/SpeechRecognitionService';
 import { useOpeningIdentity } from '@/hooks/useOpeningIdentity';
 import { useChessInputMode } from '@/hooks/useChessInputMode';
+import { Chess } from 'chess.js';
 import { fenFromSanHistory } from '@/lib/moveInput/keypadPromotion';
+import { boardFromFen } from '@/lib/chessCulture';
 import { BrandAssets } from '@/constants/BrandAssets';
 import { DesignTokens } from '@/constants/designTokens';
+import { resolvedCommentOnReviewedLinePly } from '@/lib/repertoire/reviewLineComment';
 
 /** Same reserved chrome budget as Classic so board width/margins match. */
 const OPENING_BOARD_RESERVED_CHROME = 340;
@@ -133,6 +137,8 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
     showExpectedMove,
   markContinuationRevealed,
   assistArrow,
+  assistBoardFen,
+  clearAssistBoard,
   reviewStats,
   restoreReviewAttempt,
   getFinalLineComment,
@@ -236,9 +242,64 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
     cue?: string | null;
     comment: string | null;
     remainingSans?: string[] | null;
+    lineSans?: string[] | null;
+    expectedPlyIndex?: number;
   } | null>(null);
-  useEffect(() => { setExpectedHint(null); }, [history.length, trainingState]);
+  /** Seek cursor for interactive reveal-line (0 = start; N = after N moves). */
+  const [lineSeekPly, setLineSeekPly] = useState<number | null>(null);
+  useEffect(() => {
+    setExpectedHint(null);
+    setLineSeekPly(null);
+    clearAssistBoard();
+  }, [history.length, trainingState, clearAssistBoard]);
   const finalLineComment = trainingState === 'lineComplete' ? getFinalLineComment() : null;
+
+  const presentationFen = useMemo(() => {
+    if (lineSeekPly != null && pathSans?.length) {
+      return fenFromSanHistory(pathSans.slice(0, lineSeekPly));
+    }
+    if (assistBoardFen) return assistBoardFen;
+    return null;
+  }, [lineSeekPly, pathSans, assistBoardFen]);
+
+  const presentationBoard = useMemo(
+    () => (presentationFen ? boardFromFen(presentationFen) : board),
+    [presentationFen, board],
+  );
+
+  const presentationLastMove = useMemo(() => {
+    if (assistArrow?.kind === 'reveal-move' && presentationFen === assistBoardFen) {
+      return { from: assistArrow.from, to: assistArrow.to };
+    }
+    if (lineSeekPly != null && lineSeekPly > 0 && pathSans?.length) {
+      try {
+        const before = fenFromSanHistory(pathSans.slice(0, lineSeekPly - 1));
+        const probe = new Chess(before);
+        const played = probe.move(pathSans[lineSeekPly - 1]!);
+        if (played) return { from: played.from, to: played.to };
+      } catch {
+        /* ignore */
+      }
+    }
+    return lastMove;
+  }, [assistArrow, presentationFen, assistBoardFen, lineSeekPly, pathSans, lastMove]);
+
+  const seekComment = useMemo(() => {
+    if (lineSeekPly == null || lineSeekPly <= 0 || !pathSans?.length) {
+      return expectedHint?.comment ?? null;
+    }
+    const session = getEphemeralOpeningSession();
+    const fileId = session?.fileId ?? null;
+    const pgn = fileId != null ? repertoireService.getFile(fileId)?.pgnText : null;
+    return (
+      resolvedCommentOnReviewedLinePly(
+        pgn,
+        pathSans.slice(0, lineSeekPly),
+        lineSeekPly - 1,
+        fileId,
+      ) ?? expectedHint?.comment ?? null
+    );
+  }, [lineSeekPly, pathSans, expectedHint?.comment]);
 
   const statusText =
     trainingState === 'lineComplete'
@@ -271,15 +332,28 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
   const showFullLine = () => {
     markContinuationRevealed();
     const ply = theoryExit?.kind === 'player-deviation' ? theoryExit.ply : history.length;
-    const remaining = (pathSans?.length ? pathSans.slice(ply) : null) ??
-      theoryExit?.analysis?.continuation.map((move) => move.san) ?? [];
+    const fullLine = pathSans?.length
+      ? pathSans.slice()
+      : [
+          ...history.slice(0, ply),
+          ...(theoryExit?.analysis?.continuation.map((move) => move.san) ?? []),
+        ];
+    const remaining = fullLine.slice(ply);
+    setLineSeekPly(ply);
     setExpectedHint({
       level: 'reveal-line',
       label: '',
       comment: null,
       remainingSans: remaining.map((san) => formatSanForDisplay(san, chessNotation)),
+      lineSans: fullLine.slice(),
+      expectedPlyIndex: ply,
     });
   };
+
+  const onSeekRevealedPly = useCallback((ply: number) => {
+    // Display-only seek — never mutates repertoire / stats / attempt counters.
+    setLineSeekPly(Math.max(0, ply));
+  }, []);
 
   const viewCourse = () => {
     const session = getEphemeralOpeningSession();
@@ -556,18 +630,20 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
         <ChessBoardSection boardSize={boardSize} testID="opening-board-block">
           {boardVisible ? (
             <ChessBoard
-              board={board}
-              lastMove={lastMove}
+              board={presentationBoard}
+              lastMove={presentationLastMove}
               isFlipped={playerColor === 'b'}
-              selectedSquare={touchSelected}
-              legalDots={legalDests}
-              onSquarePress={onSquarePress}
+              selectedSquare={presentationFen ? null : touchSelected}
+              legalDots={presentationFen ? [] : legalDests}
+              onSquarePress={presentationFen ? () => undefined : onSquarePress}
               showCoordinates={showCoordinates}
               sizeMode="wide"
               size={boardSize}
               squareColors={assistArrow?.kind === 'hint' ? { [assistArrow.from]: colors.primary } : undefined}
               arrows={
-                assistArrow?.kind === 'reveal-move'
+                assistArrow?.kind === 'reveal-move' &&
+                (lineSeekPly == null ||
+                  lineSeekPly === (expectedHint?.expectedPlyIndex ?? lineSeekPly))
                   ? [
                       {
                         from: assistArrow.from,
@@ -593,8 +669,18 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
               level={expectedHint.level}
               moveLabel={expectedHint.label || null}
               hintCue={expectedHint.cue}
-              comment={expectedHint.comment}
+              comment={
+                expectedHint.level === 'reveal-line' && seekComment
+                  ? seekComment
+                  : expectedHint.comment
+              }
               remainingSans={expectedHint.remainingSans}
+              lineSans={expectedHint.lineSans}
+              expectedPlyIndex={expectedHint.expectedPlyIndex ?? 0}
+              seekPly={lineSeekPly ?? expectedHint.expectedPlyIndex ?? 0}
+              onSeekPly={
+                expectedHint.level === 'reveal-line' ? onSeekRevealedPly : undefined
+              }
               highlightIndex={0}
             />
           </View>
