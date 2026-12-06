@@ -48,6 +48,7 @@ type Props = {
   onRenameFolder: (folder: RepertoireFolder) => void;
   onMoveFolder: (folder: RepertoireFolder) => void;
   onDeleteFolder: (folder: RepertoireFolder) => void;
+  onDuplicateFolder?: (folder: RepertoireFolder) => void;
   onReorderFolder: (folder: RepertoireFolder, direction: 'up' | 'down') => void;
   onReorderFile: (file: StoredPgnFile, direction: 'up' | 'down') => void;
   onReorderFolderToIndex: (folder: RepertoireFolder, toIndex: number) => void;
@@ -86,6 +87,7 @@ export function ManageOpeningTree({
   onRenameFolder,
   onMoveFolder,
   onDeleteFolder,
+  onDuplicateFolder,
   onReorderFolder,
   onReorderFile,
   onReorderFolderToIndex,
@@ -612,6 +614,17 @@ export function ManageOpeningTree({
                   >
                     <Ionicons name="book-outline" size={18} color={colors.primary} />
                   </Pressable>
+                  {onDuplicateFolder ? (
+                    <Pressable
+                      onPress={() => onDuplicateFolder(folder)}
+                      hitSlop={8}
+                      style={styles.iconHit}
+                      testID={`duplicate-folder-${folder.id}`}
+                      accessibilityLabel={t('openings.duplicateFolder')}
+                    >
+                      <Ionicons name="copy-outline" size={18} color={colors.mutedForeground} />
+                    </Pressable>
+                  ) : null}
                   <Pressable
                     onPress={() => onRenameFolder(folder)}
                     hitSlop={8}

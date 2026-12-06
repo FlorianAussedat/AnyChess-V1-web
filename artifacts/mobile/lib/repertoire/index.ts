@@ -283,8 +283,14 @@ export {
   collectFolderSheetPgnCandidates,
   dedupeImportCandidates,
   candidateFromManualFen,
+  candidateFromStudyPosition,
+  studyHrefForLink,
+  startFenFromPgnHeaders,
+  tryFenAfterPath,
+  repertoireSideToOrientation,
 } from './folderSheetImport';
 export type { FolderSheetImportCandidate } from './folderSheetImport';
+export { blockIdentityFingerprint, remapFolderSheetFileIds } from './openingFolderSheet';
 export {
   openingChessIdentityFromPgn,
   sameOpeningChessContent,

@@ -59,21 +59,26 @@ Package Preview : `com.anychess.preview` · Installable par-dessus vc21 (même c
 
 ## Lot 02 — à vérifier sur Pixel (après APK lot 13)
 
+PR [#188](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/188) (brouillon) · branche `cursor/openings-folder-sheets-01-c3c4` · **pas** d’EAS / APK / versionCode pour ce lot.
+
 ### Conservation
 
 - [ ] SQLite / répertoires / historique / stats intacts après mise à jour
 - [ ] Hors ligne : fiche créable / consultable sans Metro
+- [ ] Isolation comptes : discard cache fiche au switch
 
 ### Fiches pédagogiques
 
 - [ ] Accès compact en tête de dossier ; CTA « Créer une fiche pédagogique » si vide
 - [ ] Parent ≠ enfant (fiches distinctes)
 - [ ] Rename / move : association `folderId` stable
-- [ ] Delete dossier / PGN source : tombstone / lien soft-break ; FEN conservée
-- [ ] Lecture sans sections vides
-- [ ] Import texte / fichier / extraction PGN (original intact, PGN non modifié)
-- [ ] Study au coup sélectionné
-- [ ] Position FEN orientation Noirs
+- [ ] Delete récursif / PGN source : tombstone / soft-break ; FEN conservée
+- [ ] Duplication : sous-dossiers + remap liens PGN sur la fiche clonée
+- [ ] Lecture sans sections vides ; rename / reorder sections & blocs
+- [ ] Import texte / fichier / extraction PGN (FEN initiale, before/after, original intact)
+- [ ] Study via `nodeId`/`ply` ; multi-partie gérée
+- [ ] Position depuis study sans commentaire ; orientation répertoire + flip
+- [ ] Partie modèle (bibliothèque) + refs URL/citation
 - [ ] Export fiche
 - [ ] FR / EN ; safe areas ; clavier ; pas de flash blanc
 
@@ -82,6 +87,7 @@ Package Preview : `com.anychess.preview` · Installable par-dessus vc21 (même c
 - `artifacts/mobile/docs/openings-0.0.8-lot02-folder-sheets.md`
 - `docs/openings-0.0.8-lot02-pixel-checklist.md`
 - `docs/openings-folder-sheets-captures/`
+- Verdict fiabilisation critère par critère : description PR #188
 
 ---
 

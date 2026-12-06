@@ -63,6 +63,7 @@ import {
 } from '@/lib/gameLibrary';
 import { parkExternalOpeningPgn } from '@/lib/openingStudy';
 import { confirmAction } from '@/lib/openings/confirmAction';
+import { presentAppDialog } from '@/lib/ui/appDialogStore';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { LibraryFolderFab } from '@/components/library/LibraryFolderFab';
 import { DesignTokens } from '@/constants/designTokens';
@@ -120,6 +121,8 @@ export default function OpeningsManageScreen() {
     createFolder,
     renameFolder,
     deleteFolder,
+    deleteFolderSubtree,
+    duplicateFolder,
     getFiles,
     getAllFiles,
     importPgn,
@@ -849,18 +852,71 @@ export default function OpeningsManageScreen() {
           ? t('openings.toClassify')
           : parent.name
         : '';
-      confirmAction(
-        t('openings.deleteFolderTitle'),
-        parent
+      presentAppDialog({
+        title: t('openings.deleteFolderTitle'),
+        message: parent
           ? t('openings.deleteFolderKeepBody', { name: folder.name, parent: parentName })
           : t('openings.deleteFolderKeepRootBody', { name: folder.name }),
+        variant: 'destructive',
+        actions: [
+          {
+            label: t('openings.keepContents'),
+            onPress: () => {
+              void deleteFolder(folder.id, { relocateContents: true });
+            },
+          },
+          {
+            label: t('openings.deleteFolderSubtree'),
+            variant: 'destructive',
+            onPress: () => {
+              presentAppDialog({
+                title: t('openings.deleteFolderSubtree'),
+                message: t('openings.deleteFolderSubtreeBody', { name: folder.name }),
+                variant: 'destructive',
+                actions: [
+                  {
+                    label: t('openings.deleteFolderSubtree'),
+                    variant: 'destructive',
+                    onPress: () => {
+                      void deleteFolderSubtree(folder.id);
+                    },
+                  },
+                  { label: t('common.cancel'), onPress: () => {} },
+                ],
+              });
+            },
+          },
+          { label: t('common.cancel'), onPress: () => {} },
+        ],
+      });
+    },
+    [deleteFolder, deleteFolderSubtree, folders, getFiles, t],
+  );
+
+  const askDuplicateFolder = useCallback(
+    (folder: RepertoireFolder) => {
+      confirmAction(
+        t('openings.duplicateFolder'),
+        t('openings.duplicateFolderBody'),
         () => {
-          void deleteFolder(folder.id, { relocateContents: true });
+          void (async () => {
+            try {
+              const created = await duplicateFolder(folder.id, { includeSubtree: true });
+              expandFolders([created.id]);
+            } catch (err) {
+              presentAppDialog({
+                title: t('openings.duplicateFolder'),
+                message: err instanceof Error ? err.message : String(err),
+                variant: 'destructive',
+                actions: [{ label: t('common.close'), onPress: () => {} }],
+              });
+            }
+          })();
         },
-        { confirmLabel: t('openings.keepContents') },
+        { confirmLabel: t('openings.duplicateFolder') },
       );
     },
-    [deleteFolder, folders, getFiles, t],
+    [duplicateFolder, expandFolders, t],
   );
 
   const treeProps = {
@@ -920,6 +976,7 @@ export default function OpeningsManageScreen() {
       setFolderPickOpen(true);
     },
     onDeleteFolder: askDeleteFolder,
+    onDuplicateFolder: askDuplicateFolder,
     onReorderFolder: (folder: RepertoireFolder, direction: 'up' | 'down') => {
       void reorderFolder(folder.id, direction);
     },

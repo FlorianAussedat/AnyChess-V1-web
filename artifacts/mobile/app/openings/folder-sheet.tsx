@@ -35,8 +35,10 @@ import {
   exportFolderSheetPlainText,
   isUnfiledOpeningFolder,
   openingFolderSheetStore,
+  repertoireSideToOrientation,
   sheetFingerprints,
   sheetHasContent,
+  studyHrefForLink,
   visibleFolderSheetSections,
   type FolderSheet,
   type FolderSheetBlock,
@@ -52,6 +54,7 @@ import {
 import { pickTextFile } from '@/lib/repertoire/pickTextFile';
 import { FolderSheetMarkdown } from '@/components/openings/folderSheet/FolderSheetMarkdown';
 import { FolderSheetPositionBoard } from '@/components/openings/folderSheet/FolderSheetPositionBoard';
+import { FolderSheetGamePickModal } from '@/components/openings/folderSheet/FolderSheetGamePickModal';
 
 type Mode = 'view' | 'edit';
 
@@ -88,6 +91,9 @@ export default function FolderSheetScreen() {
   const [refCitation, setRefCitation] = useState('');
   const [modelOpen, setModelOpen] = useState(false);
   const [refOpen, setRefOpen] = useState(false);
+  const [gamePickOpen, setGamePickOpen] = useState(false);
+  const [renameSectionId, setRenameSectionId] = useState<string | null>(null);
+  const [renameSectionTitle, setRenameSectionTitle] = useState('');
 
   const folder = folderId ? getFolder(folderId) : null;
   const folderName = folder
@@ -142,7 +148,7 @@ export default function FolderSheetScreen() {
 
   const openStudy = (block: FolderSheetBlock) => {
     if (!block.link?.fileId) return;
-    if (!knownFiles.has(block.link.fileId)) {
+    if (!knownFiles.has(block.link.fileId) || block.link.sourceMissing) {
       presentAppDialog({
         title: t('openings.folderSheet'),
         message: t('openings.folderSheetLinkBroken'),
@@ -151,10 +157,17 @@ export default function FolderSheetScreen() {
       });
       return;
     }
-    const q = new URLSearchParams({ fileId: block.link.fileId });
-    if (block.link.nodeId) q.set('nodeId', block.link.nodeId);
-    if (block.link.ply != null) q.set('focusPly', String(block.link.ply));
-    router.push(`/openings/study?${q.toString()}` as Href);
+    const href = studyHrefForLink(block.link);
+    if (!href) {
+      presentAppDialog({
+        title: t('openings.folderSheet'),
+        message: t('openings.folderSheetStudyGameUnsupported'),
+        variant: 'info',
+        actions: [{ label: t('common.close'), onPress: () => {} }],
+      });
+      return;
+    }
+    router.push(href as Href);
   };
 
   const ensureEditable = async () => {
@@ -272,7 +285,10 @@ export default function FolderSheetScreen() {
   const openPgnExtract = async () => {
     if (!folderId) return;
     const subtree = getSubtreeFiles(folderId);
-    const candidates = collectFolderSheetPgnCandidates(subtree);
+    const orientation = repertoireSideToOrientation(folder?.side);
+    const candidates = collectFolderSheetPgnCandidates(subtree, {
+      defaultOrientation: orientation,
+    });
     setImportCandidates(candidates);
     setSelectedImport(new Set());
     setPgnExtractOpen(true);
@@ -330,7 +346,9 @@ export default function FolderSheetScreen() {
     const candidate = candidateFromManualFen(
       fenDraft,
       fenNote,
-      fenOrientBlack ? 'black' : 'white',
+      fenOrientBlack
+        ? 'black'
+        : repertoireSideToOrientation(folder?.side),
     );
     if (!candidate) {
       presentAppDialog({
@@ -471,6 +489,54 @@ export default function FolderSheetScreen() {
           ) : null}
           {editable ? (
             <>
+              <Pressable
+                onPress={() => {
+                  const sec = sheet?.sections.find((s) => s.blockIds.includes(block.id));
+                  if (!sec || !folderId) return;
+                  const idx = sec.blockIds.indexOf(block.id);
+                  if (idx > 0)
+                    void openingFolderSheetStore
+                      .reorderBlocks(folderId, sec.id, idx, idx - 1)
+                      .then(reload);
+                }}
+                style={styles.chip}
+                accessibilityLabel={t('openings.folderSheetReorderUp')}
+              >
+                <Ionicons name="chevron-up" size={16} color={colors.mutedForeground} />
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  const sec = sheet?.sections.find((s) => s.blockIds.includes(block.id));
+                  if (!sec || !folderId) return;
+                  const idx = sec.blockIds.indexOf(block.id);
+                  if (idx >= 0 && idx < sec.blockIds.length - 1)
+                    void openingFolderSheetStore
+                      .reorderBlocks(folderId, sec.id, idx, idx + 1)
+                      .then(reload);
+                }}
+                style={styles.chip}
+                accessibilityLabel={t('openings.folderSheetReorderDown')}
+              >
+                <Ionicons name="chevron-down" size={16} color={colors.mutedForeground} />
+              </Pressable>
+              {block.position ? (
+                <Pressable
+                  onPress={() => {
+                    if (!folderId || !block.position) return;
+                    const next =
+                      block.position.orientation === 'black' ? 'white' : 'black';
+                    void openingFolderSheetStore
+                      .updateBlock(folderId, block.id, {
+                        position: { ...block.position, orientation: next },
+                      })
+                      .then(reload);
+                  }}
+                  style={styles.chip}
+                  accessibilityLabel={t('openings.folderSheetFlipOrientation')}
+                >
+                  <Ionicons name="swap-vertical-outline" size={16} color={colors.primary} />
+                </Pressable>
+              ) : null}
               <Pressable onPress={() => startEditBlock(block)} style={styles.chip}>
                 <Ionicons name="pencil-outline" size={16} color={colors.mutedForeground} />
               </Pressable>
@@ -496,9 +562,45 @@ export default function FolderSheetScreen() {
             {sectionTitle(section.kind, section.title)}
           </Text>
           {editable ? (
-            <Pressable onPress={() => void deleteSection(section.id)} hitSlop={8}>
-              <Ionicons name="trash-outline" size={18} color={colors.destructive} />
-            </Pressable>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <Pressable
+                onPress={() => {
+                  const idx = (sheet?.sections ?? []).findIndex((s) => s.id === section.id);
+                  if (idx > 0) void openingFolderSheetStore.reorderSections(folderId!, idx, idx - 1).then(reload);
+                }}
+                hitSlop={8}
+                style={styles.chip}
+                accessibilityLabel={t('openings.folderSheetReorderUp')}
+              >
+                <Ionicons name="chevron-up" size={18} color={colors.mutedForeground} />
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  const idx = (sheet?.sections ?? []).findIndex((s) => s.id === section.id);
+                  if (idx >= 0 && sheet && idx < sheet.sections.length - 1)
+                    void openingFolderSheetStore.reorderSections(folderId!, idx, idx + 1).then(reload);
+                }}
+                hitSlop={8}
+                style={styles.chip}
+                accessibilityLabel={t('openings.folderSheetReorderDown')}
+              >
+                <Ionicons name="chevron-down" size={18} color={colors.mutedForeground} />
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setRenameSectionId(section.id);
+                  setRenameSectionTitle(section.title ?? sectionTitle(section.kind, section.title));
+                }}
+                hitSlop={8}
+                style={styles.chip}
+                accessibilityLabel={t('openings.folderSheetRenameSection')}
+              >
+                <Ionicons name="text-outline" size={18} color={colors.mutedForeground} />
+              </Pressable>
+              <Pressable onPress={() => void deleteSection(section.id)} hitSlop={8}>
+                <Ionicons name="trash-outline" size={18} color={colors.destructive} />
+              </Pressable>
+            </View>
           ) : null}
         </View>
         {editable ? (
@@ -677,6 +779,15 @@ export default function FolderSheetScreen() {
                   >
                     <Text style={{ color: colors.foreground, fontSize: 13 }}>
                       {t('openings.folderSheetAddReference')}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setGamePickOpen(true)}
+                    style={[styles.chipBtn, { borderColor: colors.border }]}
+                    testID="folder-sheet-pick-game"
+                  >
+                    <Text style={{ color: colors.foreground, fontSize: 13 }}>
+                      {t('openings.folderSheetPickGame')}
                     </Text>
                   </Pressable>
                 </View>
@@ -864,12 +975,11 @@ export default function FolderSheetScreen() {
                     </Text>
                     <Text style={{ color: colors.foreground }}>{c.text}</Text>
                     {c.position ? <FolderSheetPositionBoard position={c.position} size={160} /> : null}
-                    {c.link?.fileId ? (
+                    {c.link?.fileId && studyHrefForLink(c.link) ? (
                       <Pressable
                         onPress={() => {
-                          const q = new URLSearchParams({ fileId: c.link!.fileId! });
-                          if (c.link?.nodeId) q.set('nodeId', c.link.nodeId);
-                          router.push(`/openings/study?${q.toString()}` as Href);
+                          const href = studyHrefForLink(c.link);
+                          if (href) router.push(href as Href);
                         }}
                         style={styles.chip}
                       >
@@ -998,6 +1108,90 @@ export default function FolderSheetScreen() {
           </Pressable>
         </Pressable>
       </Modal>
+
+      <FolderSheetGamePickModal
+        visible={gamePickOpen}
+        onClose={() => setGamePickOpen(false)}
+        onPick={(game) => {
+          void (async () => {
+            if (!folderId) return;
+            const current = await ensureEditable();
+            const sectionId =
+              targetSectionId ??
+              current?.sections.find((s) => s.kind === 'modelGames')?.id ??
+              (await openingFolderSheetStore.addSection(folderId, 'modelGames')).id;
+            setTargetSectionId(sectionId);
+            const title =
+              game.displayName ||
+              [game.headers.white, game.headers.black].filter(Boolean).join(' – ') ||
+              game.id;
+            await openingFolderSheetStore.addBlock(folderId, sectionId, {
+              text: title,
+              source: 'manual',
+              reference: {
+                kind: 'gameLibrary',
+                gameId: game.id,
+                gameTitle: title,
+              },
+              dedupe: false,
+            });
+            setGamePickOpen(false);
+            await reload();
+          })();
+        }}
+      />
+
+      <Modal
+        visible={renameSectionId != null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setRenameSectionId(null)}
+      >
+        <Pressable style={styles.modalBackdrop} onPress={() => setRenameSectionId(null)}>
+          <Pressable
+            style={[styles.modalCard, { backgroundColor: colors.card }]}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
+              {t('openings.folderSheetRenameSection')}
+            </Text>
+            <TextInput
+              value={renameSectionTitle}
+              onChangeText={setRenameSectionTitle}
+              style={[
+                styles.input,
+                {
+                  minHeight: 48,
+                  color: colors.foreground,
+                  borderColor: colors.border,
+                  backgroundColor: colors.secondary,
+                },
+              ]}
+              testID="folder-sheet-rename-section"
+            />
+            <Pressable
+              onPress={() => {
+                void (async () => {
+                  if (!folderId || !renameSectionId) return;
+                  await openingFolderSheetStore.renameSection(
+                    folderId,
+                    renameSectionId,
+                    renameSectionTitle,
+                  );
+                  setRenameSectionId(null);
+                  await reload();
+                })();
+              }}
+              style={[styles.toolBtn, { backgroundColor: colors.primary }]}
+            >
+              <Text style={{ color: colors.primaryForeground }}>
+                {t('openings.folderSheetSave')}
+              </Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
     </KeyboardAvoidingView>
   );
 }

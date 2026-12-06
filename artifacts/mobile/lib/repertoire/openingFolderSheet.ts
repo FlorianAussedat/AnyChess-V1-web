@@ -411,16 +411,101 @@ export function folderSheetPreviewLines(
   return out;
 }
 
-export function sheetFingerprints(sheet: FolderSheet): Set<string> {
-  return new Set(
-    Object.values(sheet.blocks)
-      .map((b) => b.fingerprint)
-      .filter(Boolean),
+/**
+ * Identity for dedupe: same prose at distinct pedagogical positions
+ * (different FEN / file / node / slot) must not collapse.
+ */
+export function blockIdentityFingerprint(input: {
+  text: string;
+  positionFen?: string;
+  link?: FolderSheetLink | null;
+  reference?: FolderSheetReference | null;
+}): string {
+  return fingerprintComment(
+    [
+      input.text,
+      input.positionFen ?? '',
+      input.link?.fileId ?? '',
+      input.link?.gameIndex ?? '',
+      input.link?.nodeId ?? '',
+      input.link?.slot ?? '',
+      input.link?.ply ?? '',
+      input.reference?.kind ?? '',
+      input.reference?.gameId ?? '',
+      input.reference?.fileId ?? '',
+      input.reference?.url ?? '',
+      input.reference?.citation ?? '',
+    ].join('\n'),
   );
 }
 
+export function sheetFingerprints(sheet: FolderSheet): Set<string> {
+  return new Set(
+    Object.values(sheet.blocks).map((b) =>
+      blockIdentityFingerprint({
+        text: b.text,
+        positionFen: b.position?.fen,
+        link: b.link,
+        reference: b.reference,
+      }),
+    ),
+  );
+}
+
+/** @deprecated Prefer blockIdentityFingerprint — kept for call-site compatibility. */
 export function makeBlockFingerprint(text: string): string {
-  return fingerprintComment(text);
+  return blockIdentityFingerprint({ text });
+}
+
+/** Remap repertoire file ids inside sheet links/references (folder duplication). */
+export function remapFolderSheetFileIds(
+  sheet: FolderSheet,
+  fileIdMap: ReadonlyMap<string, string>,
+): FolderSheet {
+  if (!fileIdMap.size) return sheet;
+  let changed = false;
+  const blocks: Record<string, FolderSheetBlock> = {};
+  for (const [id, block] of Object.entries(sheet.blocks)) {
+    let next = block;
+    if (block.link?.fileId && fileIdMap.has(block.link.fileId)) {
+      next = {
+        ...next,
+        link: {
+          ...next.link!,
+          fileId: fileIdMap.get(block.link.fileId)!,
+          sourceMissing: undefined,
+        },
+      };
+      changed = true;
+    }
+    if (
+      block.reference?.kind === 'repertoirePgn' &&
+      block.reference.fileId &&
+      fileIdMap.has(block.reference.fileId)
+    ) {
+      next = {
+        ...next,
+        reference: {
+          ...next.reference!,
+          fileId: fileIdMap.get(block.reference.fileId)!,
+        },
+      };
+      changed = true;
+    }
+    if (next !== block) {
+      next = {
+        ...next,
+        fingerprint: blockIdentityFingerprint({
+          text: next.text,
+          positionFen: next.position?.fen,
+          link: next.link,
+          reference: next.reference,
+        }),
+      };
+    }
+    blocks[id] = next;
+  }
+  return changed ? { ...sheet, blocks, updatedAt: new Date().toISOString() } : sheet;
 }
 
 export function deepCloneFolderSheet(sheet: FolderSheet, newFolderId: string): FolderSheet {

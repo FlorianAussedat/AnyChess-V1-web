@@ -7,14 +7,15 @@ import { StorageKeys } from '../storage/StorageKeys.ts';
 import { loadStoredJson } from '../storage/safeParse.ts';
 import { tMsg } from '@/lib/i18n';
 import {
+  blockIdentityFingerprint,
   deepCloneFolderSheet,
   emptyFolderSheet,
   emptyOpeningFolderSheets,
   folderSheetTombstone,
-  makeBlockFingerprint,
   markBrokenFileLinks,
   moveItem,
   pruneFolderSheet,
+  remapFolderSheetFileIds,
   validateOpeningFolderSheets,
   type FolderSheet,
   type FolderSheetBlock,
@@ -188,34 +189,36 @@ export class OpeningFolderSheetStore {
     await this.persist();
   }
 
-  async addBlock(
-    folderId: string,
+  private insertBlock(
+    sheet: FolderSheet,
     sectionId: string,
     input: AddFolderSheetBlockInput,
-  ): Promise<FolderSheetBlock | null> {
-    await this.ensureLoaded();
-    const sheet = this.touchSheet(folderId);
+  ): FolderSheetBlock | null {
     const section = sheet.sections.find((s) => s.id === sectionId);
     if (!section) throw new Error(tMsg('openings.folderSheetSectionMissing'));
-    const text = input.text;
-    const fingerprint = makeBlockFingerprint(
-      [
-        text,
-        input.position?.fen ?? '',
-        input.reference?.url ?? '',
-        input.reference?.citation ?? '',
-        input.link?.fileId ?? '',
-        input.link?.nodeId ?? '',
-      ].join('\n'),
-    );
+    const fingerprint = blockIdentityFingerprint({
+      text: input.text,
+      positionFen: input.position?.fen,
+      link: input.link,
+      reference: input.reference,
+    });
     if (input.dedupe !== false) {
-      const exists = Object.values(sheet.blocks).some((b) => b.fingerprint === fingerprint);
+      const exists = Object.values(sheet.blocks).some(
+        (b) =>
+          b.fingerprint === fingerprint ||
+          blockIdentityFingerprint({
+            text: b.text,
+            positionFen: b.position?.fen,
+            link: b.link,
+            reference: b.reference,
+          }) === fingerprint,
+      );
       if (exists) return null;
     }
     const stamp = nowIso();
     const block: FolderSheetBlock = {
       id: newId('blk'),
-      text,
+      text: input.text,
       fingerprint,
       source: input.source ?? 'manual',
       sourceLabel: input.sourceLabel,
@@ -228,22 +231,37 @@ export class OpeningFolderSheetStore {
     sheet.blocks[block.id] = block;
     section.blockIds = [...section.blockIds, block.id];
     sheet.updatedAt = stamp;
-    await this.persist();
     return block;
   }
 
+  async addBlock(
+    folderId: string,
+    sectionId: string,
+    input: AddFolderSheetBlockInput,
+  ): Promise<FolderSheetBlock | null> {
+    await this.ensureLoaded();
+    const sheet = this.touchSheet(folderId);
+    const block = this.insertBlock(sheet, sectionId, input);
+    if (block) await this.persist();
+    return block;
+  }
+
+  /** Single persist for bulk import (avoids N sidecar rewrites). */
   async addBlocks(
     folderId: string,
     sectionId: string,
     inputs: readonly AddFolderSheetBlockInput[],
   ): Promise<{ added: number; skipped: number }> {
+    await this.ensureLoaded();
+    const sheet = this.touchSheet(folderId);
     let added = 0;
     let skipped = 0;
     for (const input of inputs) {
-      const block = await this.addBlock(folderId, sectionId, input);
+      const block = this.insertBlock(sheet, sectionId, input);
       if (block) added += 1;
       else skipped += 1;
     }
+    if (added > 0) await this.persist();
     return { added, skipped };
   }
 
@@ -273,16 +291,12 @@ export class OpeningFolderSheetStore {
     else if (patch.reference) block.reference = patch.reference;
     if (patch.sourceLabel === null) block.sourceLabel = undefined;
     else if (typeof patch.sourceLabel === 'string') block.sourceLabel = patch.sourceLabel;
-    block.fingerprint = makeBlockFingerprint(
-      [
-        block.text,
-        block.position?.fen ?? '',
-        block.reference?.url ?? '',
-        block.reference?.citation ?? '',
-        block.link?.fileId ?? '',
-        block.link?.nodeId ?? '',
-      ].join('\n'),
-    );
+    block.fingerprint = blockIdentityFingerprint({
+      text: block.text,
+      positionFen: block.position?.fen,
+      link: block.link,
+      reference: block.reference,
+    });
     block.updatedAt = nowIso();
     sheet.updatedAt = block.updatedAt;
     await this.persist();
@@ -340,21 +354,39 @@ export class OpeningFolderSheetStore {
     await this.persist();
   }
 
-  /** Copy sheet content onto another folder id (folder duplication). */
+  /**
+   * Copy sheet content onto another folder id (folder duplication).
+   * Optional fileIdMap remaps repertoire PGN links to duplicated files.
+   */
   async cloneSheetToFolder(
     sourceFolderId: string,
     targetFolderId: string,
+    fileIdMap?: ReadonlyMap<string, string>,
   ): Promise<FolderSheet | null> {
     await this.ensureLoaded();
     const source = this.snapshot!.sheets[sourceFolderId];
     if (!source) return null;
-    const cloned = deepCloneFolderSheet(source, targetFolderId);
+    let cloned = deepCloneFolderSheet(source, targetFolderId);
+    if (fileIdMap?.size) cloned = remapFolderSheetFileIds(cloned, fileIdMap);
     this.snapshot!.sheets[targetFolderId] = cloned;
     this.snapshot!.syncDeletedIds = (this.snapshot!.syncDeletedIds ?? []).filter(
       (id) => id !== folderSheetTombstone(targetFolderId),
     );
     await this.persist();
     return cloned;
+  }
+
+  /** Tombstone several folder sheets in one persist (recursive delete). */
+  async pruneFolders(folderIds: readonly string[]): Promise<void> {
+    if (!folderIds.length) return;
+    await this.ensureLoaded();
+    const deleted = new Set(this.snapshot!.syncDeletedIds ?? []);
+    for (const folderId of folderIds) {
+      if (this.snapshot!.sheets[folderId]) delete this.snapshot!.sheets[folderId];
+      deleted.add(folderSheetTombstone(folderId));
+    }
+    this.snapshot!.syncDeletedIds = [...deleted];
+    await this.persist();
   }
 
   /** After PGN file deletions, mark broken source links without dropping positions. */

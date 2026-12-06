@@ -1782,6 +1782,20 @@ export type MessageKey =
   | 'openings.folderSheetOrientationWhite'
   | 'openings.folderSheetOrientationBlack'
   | 'openings.folderSheetMarkdownHint'
+  | 'openings.duplicateFolder'
+  | 'openings.duplicateFolderBody'
+  | 'openings.deleteFolderSubtree'
+  | 'openings.deleteFolderSubtreeBody'
+  | 'openings.folderSheetAddFromStudy'
+  | 'openings.folderSheetAddedFromStudy'
+  | 'openings.folderSheetPickGame'
+  | 'openings.folderSheetNoGames'
+  | 'openings.folderSheetRenameSection'
+  | 'openings.folderSheetStudyGameUnsupported'
+  | 'openings.folderSheetFlipOrientation'
+  | 'openings.folderSheetUnfiledBlocked'
+  | 'openings.folderSheetDuplicateSkipped'
+  | 'openings.folderSheetOpen'
   | 'openings.repertoireNotFound'
   | 'openings.noSideAssigned'
   | 'openings.noPlayablePositions'
@@ -4003,6 +4017,20 @@ const fr: Dict = {
   'openings.folderSheetOrientationWhite': 'Orientation Blancs',
   'openings.folderSheetOrientationBlack': 'Orientation Noirs',
   'openings.folderSheetMarkdownHint': 'Paragraphes, listes (- ), titres (# ) et **mise en valeur**.',
+  'openings.duplicateFolder': 'Dupliquer le dossier',
+  'openings.duplicateFolderBody': 'Copie le dossier, ses sous-dossiers, les PGN et la fiche pédagogique.',
+  'openings.deleteFolderSubtree': 'Supprimer tout le contenu',
+  'openings.deleteFolderSubtreeBody': 'Supprime définitivement « {{name}} », ses sous-dossiers, fichiers PGN et fiches.',
+  'openings.folderSheetAddFromStudy': 'Ajouter à la fiche du dossier',
+  'openings.folderSheetAddedFromStudy': 'Position ajoutée à la fiche pédagogique.',
+  'openings.folderSheetPickGame': 'Choisir une partie modèle',
+  'openings.folderSheetNoGames': 'Aucune partie dans la bibliothèque.',
+  'openings.folderSheetRenameSection': 'Renommer la section',
+  'openings.folderSheetStudyGameUnsupported': 'Le lecteur d’ouvertures n’ouvre que la première partie du fichier. La position FEN reste sur la fiche.',
+  'openings.folderSheetFlipOrientation': 'Inverser l’orientation',
+  'openings.folderSheetUnfiledBlocked': 'Choisissez un dossier de répertoire (pas « Non classés ») pour y ajouter une position.',
+  'openings.folderSheetDuplicateSkipped': 'Cette position est déjà sur la fiche.',
+  'openings.folderSheetOpen': 'Ouvrir la fiche',
   'openings.folderSheetSectionGeneral': 'Idée générale',
   'openings.folderSheetSectionWhite': 'Plans Blancs',
   'openings.folderSheetSectionBlack': 'Plans Noirs',
@@ -6315,6 +6343,20 @@ const en: Dict = {
   'openings.folderSheetOrientationWhite': 'White orientation',
   'openings.folderSheetOrientationBlack': 'Black orientation',
   'openings.folderSheetMarkdownHint': 'Paragraphs, lists (- ), headings (# ) and **emphasis**.',
+  'openings.duplicateFolder': 'Duplicate folder',
+  'openings.duplicateFolderBody': 'Copies the folder, subfolders, PGNs and pedagogical sheet.',
+  'openings.deleteFolderSubtree': 'Delete all contents',
+  'openings.deleteFolderSubtreeBody': 'Permanently deletes “{{name}}”, its subfolders, PGN files and sheets.',
+  'openings.folderSheetAddFromStudy': 'Add to folder sheet',
+  'openings.folderSheetAddedFromStudy': 'Position added to the pedagogical sheet.',
+  'openings.folderSheetPickGame': 'Choose a model game',
+  'openings.folderSheetNoGames': 'No games in the library.',
+  'openings.folderSheetRenameSection': 'Rename section',
+  'openings.folderSheetStudyGameUnsupported': 'The openings reader only opens the first game in the file. The FEN position remains on the sheet.',
+  'openings.folderSheetFlipOrientation': 'Flip orientation',
+  'openings.folderSheetUnfiledBlocked': 'Pick a repertoire folder (not Unfiled) to add a position.',
+  'openings.folderSheetDuplicateSkipped': 'This position is already on the sheet.',
+  'openings.folderSheetOpen': 'Open sheet',
   'openings.folderSheetSectionGeneral': 'General idea',
   'openings.folderSheetSectionWhite': 'White plans',
   'openings.folderSheetSectionBlack': 'Black plans',
