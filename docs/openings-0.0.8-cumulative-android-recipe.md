@@ -1,0 +1,74 @@
+# Checklist cumulative Android — AnyChess 0.0.8 (lots 01–13)
+
+Recette Pixel 8 Pro **différée** jusqu’au lot 13 (stratégie 6 déc. 2026).  
+Ne jamais déclarer la recette native réussie sans appareil.  
+Ne pas générer d’APK / EAS / bump `versionCode` avant le lot 13 (sauf ordre explicite).
+
+Package Preview : `com.anychess.preview` · Installable par-dessus vc21 (même certificat).
+
+---
+
+## État d’intégration
+
+| Lot | PR | Fusion `major-update/0.0.8` | SHA intégré | APK |
+|-----|-----|------------------------------|-------------|-----|
+| 01 — Audit, stabilité, perf | #187 | ☐ (en cours) | — | Différé → lot 13 |
+| 02 — Fiches pédagogiques | — | ☐ | — | Différé |
+| 03 — Apprendre avant de réviser | — | ☐ | — | Différé |
+| 04 — Variantes alternatives / indices communs | — | ☐ | — | Différé |
+| 05 — Mon entraînement intelligent | — | ☐ | — | Différé |
+| 06 — Connaissances et statistiques | — | ☐ | — | Différé |
+| 07 — Arbre pédagogique / santé répertoire | — | ☐ | — | Différé |
+| 08 — Mes parties : PGN, Chess.com, Lichess | — | ☐ | — | Différé |
+| 09 — Sauvegarde et restauration | — | ☐ | — | Différé |
+| 10 — Conception synchronisation | — | ☐ | — | N/A (étude) |
+| 11 — Conception bibliothèque communautaire | — | ☐ | — | N/A (étude) |
+| 12 — Codex : finitions ciblées | — | ☐ | — | Différé |
+| 13 — Intégration, APK, recette | — | ☐ | — | **Preview vc22+** |
+
+---
+
+## Lot 01 — à vérifier sur Pixel (après APK lot 13)
+
+### Conservation
+
+- [ ] SQLite / répertoires / historique / stats intacts après mise à jour
+- [ ] Hors ligne : démarrage sans Metro ; Vosk FR/EN
+
+### Retours vc21 / Prompt 01
+
+- [ ] Terminologie « Répertoire d’ouvertures » / révision / progression (FR+EN)
+- [ ] Partie classique : horloge humaine seule ; pause pendant Stockfish
+- [ ] Commentaire long : Lire la suite / Réduire change la hauteur ; court = pas de bouton
+- [ ] Safe areas StatusBar / nav
+- [ ] Révéler coup : flèche + commentaire sur position **avant** erreur
+- [ ] Continuer vs SF depuis la **déviation**
+- [ ] Ligne révélée Jouer : coups cliquables → échiquier
+- [ ] Réciter : liste cliquable, board reste aveugle
+- [ ] Voir le cours → retour = même tentative
+- [ ] Pas de flash blanc openings (stack / modales / tree)
+- [ ] Perf ressentie hub / nav / ligne suivante (indicatif)
+
+### Docs lot 01
+
+- `artifacts/mobile/docs/openings-0.0.8-prompt01-pr187-validation.md`
+- `artifacts/mobile/docs/openings-0.0.8-prompt01-audit-report.md`
+- `docs/openings-0.0.8-prompt01-pixel-checklist.md`
+
+---
+
+## Lots 02–12
+
+*(Sections à compléter à chaque lot — points natifs seulement.)*
+
+---
+
+## Lot 13 — publication & recette globale
+
+- [ ] Merge de tous les lots validés
+- [ ] Typecheck + tests agrégés
+- [ ] EAS Preview · versionCode **22+** (succède vc21)
+- [ ] Même package / certificat que vc21
+- [ ] Lien durable GitHub Release + SHA-256 APK / certificat
+- [ ] Assets : JS, Stockfish, Vosk FR/EN, `libexpo-sqlite.so`
+- [ ] Exécuter cette checklist cumulative sur Pixel 8 Pro
