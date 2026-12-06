@@ -170,6 +170,17 @@ export const StorageKeys = {
     documentVersion: 1,
   },
   /**
+   * Pedagogical folder sheets (lot 02) — sidecar keyed by stable folder id.
+   * Survives rename/move; never written into source PGNs.
+   */
+  openingFolderSheets: {
+    key: 'anychess.openingFolderSheets.v1',
+    feature: 'openings/folder-sheets',
+    shape:
+      'OpeningFolderSheetsSnapshot { version: 1, sheets: Record<folderId, FolderSheet>, syncDeletedIds? }',
+    documentVersion: 1,
+  },
+  /**
    * Opening training stats index + voluntary-reset tombstones.
    * Monthly event/session batches use `anychess.openingStats.batch.YYYY-MM.v1`
    * (discovered via meta.batchMonths — not fixed Syncable keys).

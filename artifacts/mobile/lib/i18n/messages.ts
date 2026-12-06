@@ -18,6 +18,7 @@ export type MessageKey =
   | "storage.queue"
   | "storage.mastery"
   | "storage.preferences"
+  | "storage.folderSheets"
   | "storage.profile"
   | "storage.openingQuiz"
   | "storage.moveNaming"
@@ -1710,6 +1711,91 @@ export type MessageKey =
   | 'openings.warningsLabel'
   | 'openings.movePlaceholder'
   | 'openings.folderIdMissing'
+  | 'openings.folderSheet'
+  | 'openings.folderSheetCreate'
+  | 'openings.folderSheetEdit'
+  | 'openings.folderSheetView'
+  | 'openings.folderSheetEmpty'
+  | 'openings.folderSheetEmptyHint'
+  | 'openings.folderSheetSectionPresentation'
+  | 'openings.folderSheetSectionObjectives'
+  | 'openings.folderSheetSectionGeneral'
+  | 'openings.folderSheetSectionPawnStructures'
+  | 'openings.folderSheetSectionPiecePlacement'
+  | 'openings.folderSheetSectionPawnBreaks'
+  | 'openings.folderSheetSectionTactical'
+  | 'openings.folderSheetSectionTraps'
+  | 'openings.folderSheetSectionEndgames'
+  | 'openings.folderSheetSectionKeyPositions'
+  | 'openings.folderSheetSectionModelGames'
+  | 'openings.folderSheetSectionFreeNotes'
+  | 'openings.folderSheetSectionWhite'
+  | 'openings.folderSheetSectionBlack'
+  | 'openings.folderSheetSectionVigilance'
+  | 'openings.folderSheetSectionModels'
+  | 'openings.folderSheetSectionCustom'
+  | 'openings.folderSheetAddSection'
+  | 'openings.folderSheetAddBlock'
+  | 'openings.folderSheetEditBlock'
+  | 'openings.folderSheetDeleteBlock'
+  | 'openings.folderSheetDeleteSection'
+  | 'openings.folderSheetImportText'
+  | 'openings.folderSheetImportFile'
+  | 'openings.folderSheetExtractPgn'
+  | 'openings.folderSheetPasteHint'
+  | 'openings.folderSheetPreview'
+  | 'openings.folderSheetSelectAll'
+  | 'openings.folderSheetSelectNone'
+  | 'openings.folderSheetAddSelected'
+  | 'openings.folderSheetDedupeSkipped'
+  | 'openings.folderSheetAddedCount'
+  | 'openings.folderSheetReorderUp'
+  | 'openings.folderSheetReorderDown'
+  | 'openings.folderSheetExport'
+  | 'openings.folderSheetExportJson'
+  | 'openings.folderSheetOpenStudy'
+  | 'openings.folderSheetModelFen'
+  | 'openings.folderSheetModelFenHint'
+  | 'openings.folderSheetModelNote'
+  | 'openings.folderSheetAddModel'
+  | 'openings.folderSheetInvalidFen'
+  | 'openings.folderSheetSourceManual'
+  | 'openings.folderSheetSourceText'
+  | 'openings.folderSheetSourceFile'
+  | 'openings.folderSheetSourcePgn'
+  | 'openings.folderSheetLinkBroken'
+  | 'openings.folderSheetSectionMissing'
+  | 'openings.folderSheetBlockMissing'
+  | 'openings.folderSheetFolderMismatch'
+  | 'openings.folderSheetCustomTitle'
+  | 'openings.folderSheetSave'
+  | 'openings.folderSheetCancel'
+  | 'openings.folderSheetNoPgnComments'
+  | 'openings.folderSheetTargetSection'
+  | 'openings.folderSheetDelete'
+  | 'openings.folderSheetCompactCreate'
+  | 'openings.folderSheetCompactOpen'
+  | 'openings.folderSheetAddReference'
+  | 'openings.folderSheetRefUrl'
+  | 'openings.folderSheetRefCitation'
+  | 'openings.folderSheetRefGame'
+  | 'openings.folderSheetOrientationWhite'
+  | 'openings.folderSheetOrientationBlack'
+  | 'openings.folderSheetMarkdownHint'
+  | 'openings.duplicateFolder'
+  | 'openings.duplicateFolderBody'
+  | 'openings.deleteFolderSubtree'
+  | 'openings.deleteFolderSubtreeBody'
+  | 'openings.folderSheetAddFromStudy'
+  | 'openings.folderSheetAddedFromStudy'
+  | 'openings.folderSheetPickGame'
+  | 'openings.folderSheetNoGames'
+  | 'openings.folderSheetRenameSection'
+  | 'openings.folderSheetStudyGameUnsupported'
+  | 'openings.folderSheetFlipOrientation'
+  | 'openings.folderSheetUnfiledBlocked'
+  | 'openings.folderSheetDuplicateSkipped'
+  | 'openings.folderSheetOpen'
   | 'openings.repertoireNotFound'
   | 'openings.noSideAssigned'
   | 'openings.noPlayablePositions'
@@ -2067,6 +2153,7 @@ const fr: Dict = {
   "storage.queue": "File de traduction",
   "storage.mastery": "Apprentissage des ouvertures",
   "storage.preferences": "Préférences",
+  "storage.folderSheets": "Fiches pédagogiques",
   "storage.profile": "Profil",
   "storage.openingQuiz": "Quiz d’ouvertures",
   "storage.moveNaming": "Nommage des coups",
@@ -3902,6 +3989,92 @@ const fr: Dict = {
   'openings.warningsLabel': 'Avertissements ({{count}})',
   'openings.movePlaceholder': 'Ex. e4, Cf3, petit roque…',
   'openings.folderIdMissing': 'Dossier manquant.',
+  'openings.folderSheet': 'Fiche pédagogique',
+  'openings.folderSheetCreate': 'Créer une fiche',
+  'openings.folderSheetEdit': 'Modifier la fiche',
+  'openings.folderSheetView': 'Voir la fiche',
+  'openings.folderSheetEmpty': 'Aucune fiche pour ce dossier.',
+  'openings.folderSheetEmptyHint':
+    'Rédigez librement, importez du texte ou extrayez des commentaires PGN. Aucune IA.',
+  'openings.folderSheetSectionPresentation': 'Présentation générale',
+  'openings.folderSheetSectionObjectives': 'Objectifs de l\'ouverture',
+  'openings.folderSheetSectionPawnStructures': 'Structures de pions caractéristiques',
+  'openings.folderSheetSectionPiecePlacement': 'Placement idéal des pièces',
+  'openings.folderSheetSectionPawnBreaks': 'Ruptures de pions importantes',
+  'openings.folderSheetSectionTactical': 'Thèmes tactiques',
+  'openings.folderSheetSectionTraps': 'Erreurs et pièges typiques',
+  'openings.folderSheetSectionEndgames': 'Finales caractéristiques',
+  'openings.folderSheetSectionKeyPositions': 'Positions clés',
+  'openings.folderSheetSectionModelGames': 'Parties modèles et références',
+  'openings.folderSheetSectionFreeNotes': 'Notes libres et sources',
+  'openings.folderSheetDelete': 'Supprimer la fiche',
+  'openings.folderSheetCompactCreate': 'Créer une fiche pédagogique',
+  'openings.folderSheetCompactOpen': 'Ouvrir la fiche pédagogique',
+  'openings.folderSheetAddReference': 'Ajouter une référence',
+  'openings.folderSheetRefUrl': 'Lien externe',
+  'openings.folderSheetRefCitation': 'Référence textuelle',
+  'openings.folderSheetRefGame': 'Partie / PGN',
+  'openings.folderSheetOrientationWhite': 'Orientation Blancs',
+  'openings.folderSheetOrientationBlack': 'Orientation Noirs',
+  'openings.folderSheetMarkdownHint': 'Paragraphes, listes (- ), titres (# ) et **mise en valeur**.',
+  'openings.duplicateFolder': 'Dupliquer le dossier',
+  'openings.duplicateFolderBody': 'Copie le dossier, ses sous-dossiers, les PGN et la fiche pédagogique.',
+  'openings.deleteFolderSubtree': 'Supprimer tout le contenu',
+  'openings.deleteFolderSubtreeBody': 'Supprime définitivement « {{name}} », ses sous-dossiers, fichiers PGN et fiches.',
+  'openings.folderSheetAddFromStudy': 'Ajouter à la fiche du dossier',
+  'openings.folderSheetAddedFromStudy': 'Position ajoutée à la fiche pédagogique.',
+  'openings.folderSheetPickGame': 'Choisir une partie modèle',
+  'openings.folderSheetNoGames': 'Aucune partie dans la bibliothèque.',
+  'openings.folderSheetRenameSection': 'Renommer la section',
+  'openings.folderSheetStudyGameUnsupported': 'Le lecteur d’ouvertures n’ouvre que la première partie du fichier. La position FEN reste sur la fiche.',
+  'openings.folderSheetFlipOrientation': 'Inverser l’orientation',
+  'openings.folderSheetUnfiledBlocked': 'Choisissez un dossier de répertoire (pas « Non classés ») pour y ajouter une position.',
+  'openings.folderSheetDuplicateSkipped': 'Cette position est déjà sur la fiche.',
+  'openings.folderSheetOpen': 'Ouvrir la fiche',
+  'openings.folderSheetSectionGeneral': 'Idée générale',
+  'openings.folderSheetSectionWhite': 'Plans Blancs',
+  'openings.folderSheetSectionBlack': 'Plans Noirs',
+  'openings.folderSheetSectionVigilance': 'Points de vigilance',
+  'openings.folderSheetSectionModels': 'Positions modèles',
+  'openings.folderSheetSectionCustom': 'Section libre',
+  'openings.folderSheetAddSection': 'Ajouter une section',
+  'openings.folderSheetAddBlock': 'Ajouter un paragraphe',
+  'openings.folderSheetEditBlock': 'Modifier le paragraphe',
+  'openings.folderSheetDeleteBlock': 'Supprimer le paragraphe',
+  'openings.folderSheetDeleteSection': 'Supprimer la section',
+  'openings.folderSheetImportText': 'Coller du texte',
+  'openings.folderSheetImportFile': 'Importer un fichier texte',
+  'openings.folderSheetExtractPgn': 'Extraire des commentaires PGN',
+  'openings.folderSheetPasteHint': 'Collez le texte à importer. Les paragraphes séparés par une ligne vide deviennent des blocs.',
+  'openings.folderSheetPreview': 'Prévisualisation',
+  'openings.folderSheetSelectAll': 'Tout sélectionner',
+  'openings.folderSheetSelectNone': 'Tout désélectionner',
+  'openings.folderSheetAddSelected': 'Ajouter la sélection',
+  'openings.folderSheetDedupeSkipped': '{{count}} doublon(s) ignoré(s)',
+  'openings.folderSheetAddedCount': '{{count}} bloc(s) ajouté(s)',
+  'openings.folderSheetReorderUp': 'Monter',
+  'openings.folderSheetReorderDown': 'Descendre',
+  'openings.folderSheetExport': 'Exporter la fiche',
+  'openings.folderSheetExportJson': 'Exporter JSON (sauvegarde)',
+  'openings.folderSheetOpenStudy': 'Ouvrir la variante',
+  'openings.folderSheetModelFen': 'FEN de la position',
+  'openings.folderSheetModelFenHint': 'Collez une FEN personnalisée (aucune génération automatique).',
+  'openings.folderSheetModelNote': 'Note (facultative)',
+  'openings.folderSheetAddModel': 'Ajouter la position',
+  'openings.folderSheetInvalidFen': 'FEN invalide.',
+  'openings.folderSheetSourceManual': 'Saisie manuelle',
+  'openings.folderSheetSourceText': 'Import texte',
+  'openings.folderSheetSourceFile': 'Fichier texte',
+  'openings.folderSheetSourcePgn': 'Commentaire PGN',
+  'openings.folderSheetLinkBroken': 'Source PGN indisponible (fichier modifié ou supprimé).',
+  'openings.folderSheetSectionMissing': 'Section introuvable.',
+  'openings.folderSheetBlockMissing': 'Paragraphe introuvable.',
+  'openings.folderSheetFolderMismatch': 'La fiche ne correspond pas à ce dossier.',
+  'openings.folderSheetCustomTitle': 'Titre de la section',
+  'openings.folderSheetSave': 'Enregistrer',
+  'openings.folderSheetCancel': 'Annuler',
+  'openings.folderSheetNoPgnComments': 'Aucun commentaire PGN dans ce dossier.',
+  'openings.folderSheetTargetSection': 'Section cible',
   'openings.repertoireNotFound': 'Répertoire introuvable.',
   'openings.noSideAssigned':
     '« {{name}} » n’a pas de côté enregistré. Ouvre le répertoire et indique Blancs ou Noirs.',
@@ -4314,6 +4487,7 @@ const en: Dict = {
   "storage.queue": "Translation queue",
   "storage.mastery": "Opening learning",
   "storage.preferences": "Preferences",
+  "storage.folderSheets": "Pedagogical sheets",
   "storage.profile": "Profile",
   "storage.openingQuiz": "Opening quizzes",
   "storage.moveNaming": "Move naming",
@@ -6141,6 +6315,93 @@ const en: Dict = {
   'openings.warningsLabel': 'Warnings ({{count}})',
   'openings.movePlaceholder': 'e.g. e4, Nf3, O-O…',
   'openings.folderIdMissing': 'Folder missing.',
+  'openings.folderSheet': 'Pedagogical sheet',
+  'openings.folderSheetCreate': 'Create sheet',
+  'openings.folderSheetEdit': 'Edit sheet',
+  'openings.folderSheetView': 'View sheet',
+  'openings.folderSheetEmpty': 'No sheet for this folder.',
+  'openings.folderSheetEmptyHint':
+    'Write freely, import text, or extract PGN comments. No AI.',
+  'openings.folderSheetSectionPresentation': 'General overview',
+  'openings.folderSheetSectionObjectives': 'Opening goals',
+  'openings.folderSheetSectionPawnStructures': 'Typical pawn structures',
+  'openings.folderSheetSectionPiecePlacement': 'Ideal piece placement',
+  'openings.folderSheetSectionPawnBreaks': 'Important pawn breaks',
+  'openings.folderSheetSectionTactical': 'Tactical themes',
+  'openings.folderSheetSectionTraps': 'Common mistakes and traps',
+  'openings.folderSheetSectionEndgames': 'Typical endgames',
+  'openings.folderSheetSectionKeyPositions': 'Key positions',
+  'openings.folderSheetSectionModelGames': 'Model games and references',
+  'openings.folderSheetSectionFreeNotes': 'Free notes and sources',
+  'openings.folderSheetDelete': 'Delete sheet',
+  'openings.folderSheetCompactCreate': 'Create a pedagogical sheet',
+  'openings.folderSheetCompactOpen': 'Open pedagogical sheet',
+  'openings.folderSheetAddReference': 'Add a reference',
+  'openings.folderSheetRefUrl': 'External link',
+  'openings.folderSheetRefCitation': 'Text citation',
+  'openings.folderSheetRefGame': 'Game / PGN',
+  'openings.folderSheetOrientationWhite': 'White orientation',
+  'openings.folderSheetOrientationBlack': 'Black orientation',
+  'openings.folderSheetMarkdownHint': 'Paragraphs, lists (- ), headings (# ) and **emphasis**.',
+  'openings.duplicateFolder': 'Duplicate folder',
+  'openings.duplicateFolderBody': 'Copies the folder, subfolders, PGNs and pedagogical sheet.',
+  'openings.deleteFolderSubtree': 'Delete all contents',
+  'openings.deleteFolderSubtreeBody': 'Permanently deletes “{{name}}”, its subfolders, PGN files and sheets.',
+  'openings.folderSheetAddFromStudy': 'Add to folder sheet',
+  'openings.folderSheetAddedFromStudy': 'Position added to the pedagogical sheet.',
+  'openings.folderSheetPickGame': 'Choose a model game',
+  'openings.folderSheetNoGames': 'No games in the library.',
+  'openings.folderSheetRenameSection': 'Rename section',
+  'openings.folderSheetStudyGameUnsupported': 'The openings reader only opens the first game in the file. The FEN position remains on the sheet.',
+  'openings.folderSheetFlipOrientation': 'Flip orientation',
+  'openings.folderSheetUnfiledBlocked': 'Pick a repertoire folder (not Unfiled) to add a position.',
+  'openings.folderSheetDuplicateSkipped': 'This position is already on the sheet.',
+  'openings.folderSheetOpen': 'Open sheet',
+  'openings.folderSheetSectionGeneral': 'General idea',
+  'openings.folderSheetSectionWhite': 'White plans',
+  'openings.folderSheetSectionBlack': 'Black plans',
+  'openings.folderSheetSectionVigilance': 'Watch points',
+  'openings.folderSheetSectionModels': 'Model positions',
+  'openings.folderSheetSectionCustom': 'Free section',
+  'openings.folderSheetAddSection': 'Add section',
+  'openings.folderSheetAddBlock': 'Add paragraph',
+  'openings.folderSheetEditBlock': 'Edit paragraph',
+  'openings.folderSheetDeleteBlock': 'Delete paragraph',
+  'openings.folderSheetDeleteSection': 'Delete section',
+  'openings.folderSheetImportText': 'Paste text',
+  'openings.folderSheetImportFile': 'Import text file',
+  'openings.folderSheetExtractPgn': 'Extract PGN comments',
+  'openings.folderSheetPasteHint':
+    'Paste text to import. Blank-line paragraphs become blocks.',
+  'openings.folderSheetPreview': 'Preview',
+  'openings.folderSheetSelectAll': 'Select all',
+  'openings.folderSheetSelectNone': 'Select none',
+  'openings.folderSheetAddSelected': 'Add selection',
+  'openings.folderSheetDedupeSkipped': '{{count}} duplicate(s) skipped',
+  'openings.folderSheetAddedCount': '{{count}} block(s) added',
+  'openings.folderSheetReorderUp': 'Move up',
+  'openings.folderSheetReorderDown': 'Move down',
+  'openings.folderSheetExport': 'Export sheet',
+  'openings.folderSheetExportJson': 'Export JSON (backup)',
+  'openings.folderSheetOpenStudy': 'Open variation',
+  'openings.folderSheetModelFen': 'Position FEN',
+  'openings.folderSheetModelFenHint': 'Paste a custom FEN (no automatic generation).',
+  'openings.folderSheetModelNote': 'Note (optional)',
+  'openings.folderSheetAddModel': 'Add position',
+  'openings.folderSheetInvalidFen': 'Invalid FEN.',
+  'openings.folderSheetSourceManual': 'Manual entry',
+  'openings.folderSheetSourceText': 'Text import',
+  'openings.folderSheetSourceFile': 'Text file',
+  'openings.folderSheetSourcePgn': 'PGN comment',
+  'openings.folderSheetLinkBroken': 'PGN source unavailable (file changed or deleted).',
+  'openings.folderSheetSectionMissing': 'Section not found.',
+  'openings.folderSheetBlockMissing': 'Paragraph not found.',
+  'openings.folderSheetFolderMismatch': 'Sheet does not match this folder.',
+  'openings.folderSheetCustomTitle': 'Section title',
+  'openings.folderSheetSave': 'Save',
+  'openings.folderSheetCancel': 'Cancel',
+  'openings.folderSheetNoPgnComments': 'No PGN comments in this folder.',
+  'openings.folderSheetTargetSection': 'Target section',
   'openings.repertoireNotFound': 'Repertoire not found.',
   'openings.noSideAssigned':
     '“{{name}}” has no side saved. Open the repertoire and set White or Black.',

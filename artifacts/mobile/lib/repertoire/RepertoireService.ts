@@ -44,6 +44,7 @@ import {
 } from './unfiledFolder';
 import { openingMasteryStore } from './OpeningMasteryStore';
 import { openingEnrichmentStore } from './OpeningEnrichmentStore.ts';
+import { openingFolderSheetStore } from './OpeningFolderSheetStore.ts';
 import { openingChessIdentityFromPgn } from './openingChessIdentity.ts';
 import {
   createVariantPgnFromPathSans,
@@ -388,6 +389,177 @@ export class RepertoireService {
     invalidateFolderRepertoireCache();
     invalidateTrainingPathsCache();
     await this.persist();
+    try {
+      await openingFolderSheetStore.pruneFolder(folderId);
+    } catch {
+      // Sheet tombstone is best-effort after folder delete.
+    }
+  }
+
+  /**
+   * Recursively delete a folder, all descendant folders, and their PGN files.
+   * Prunes every related pedagogical sheet. System unfiled folder is protected.
+   */
+  async deleteFolderSubtree(folderId: string): Promise<void> {
+    assertPersonalPgnWrite();
+    await this.ensureLoaded();
+    const target = this.snapshot!.folders.find((f) => f.id === folderId);
+    if (!target) return;
+    if (isUnfiledOpeningFolder(target)) {
+      throw new Error(tMsg('errors.systemFolderProtected'));
+    }
+    // Includes the root folder id.
+    const folderIds = collectDescendantFolderIds(this.snapshot!.folders, folderId);
+    const folderSet = new Set(folderIds);
+    const removedFiles = this.snapshot!.files.filter((f) => folderSet.has(f.folderId));
+    this.snapshot!.files = this.snapshot!.files.filter((f) => !folderSet.has(f.folderId));
+    this.snapshot!.folders = this.snapshot!.folders.filter((f) => !folderSet.has(f.id));
+    this.snapshot!.syncDeletedIds = [
+      ...new Set([
+        ...(this.snapshot!.syncDeletedIds ?? []),
+        ...folderIds,
+        ...removedFiles.map((f) => f.id),
+      ]),
+    ];
+    invalidateFolderRepertoireCache();
+    invalidateTrainingPathsCache();
+    await this.persist();
+    try {
+      await openingFolderSheetStore.pruneFolders(folderIds);
+    } catch {
+      // Best-effort sheet cleanup.
+    }
+    for (const file of removedFiles) {
+      try {
+        await openingMasteryStore.pruneFile(file.id);
+        await openingEnrichmentStore.pruneFile(file.id);
+        await openingFolderSheetStore.markMissingFiles([file.id]);
+        await prunePgnCommentFile('repertoire', file.id);
+      } catch {
+        // Best-effort sidecar cleanup.
+      }
+    }
+  }
+
+  /**
+   * Duplicate a folder (and optional subtree) with new ids, copy PGNs,
+   * clone pedagogical sheets, and remap sheet file links.
+   */
+  async duplicateFolder(
+    folderId: string,
+    options?: { includeSubtree?: boolean; nameSuffix?: string },
+  ): Promise<RepertoireFolder> {
+    assertPersonalPgnWrite();
+    await this.ensureLoaded();
+    const source = this.snapshot!.folders.find((f) => f.id === folderId);
+    if (!source) throw new Error(tMsg('errors.folderNotFound'));
+    if (isUnfiledOpeningFolder(source)) {
+      throw new Error(tMsg('errors.systemFolderProtected'));
+    }
+    const includeSubtree = options?.includeSubtree !== false;
+    const suffix = options?.nameSuffix?.trim() || ' (copie)';
+    const folderIdMap = new Map<string, string>();
+    const fileIdMap = new Map<string, string>();
+
+    const subtreeIds = new Set(
+      includeSubtree
+        ? collectDescendantFolderIds(this.snapshot!.folders, folderId)
+        : [folderId],
+    );
+    const sources = this.snapshot!.folders.filter((f) => subtreeIds.has(f.id));
+
+    // Parents before children for parentId remapping.
+    const ordered = [...sources].sort((a, b) => {
+      const depth = (f: RepertoireFolder) => {
+        let d = 0;
+        let cur: string | null | undefined = f.parentId;
+        while (cur) {
+          d += 1;
+          cur = this.snapshot!.folders.find((x) => x.id === cur)?.parentId ?? null;
+        }
+        return d;
+      };
+      return depth(a) - depth(b);
+    });
+
+    const stamp = nowIso();
+    for (const folder of ordered) {
+      const newFolderId = newId('folder');
+      folderIdMap.set(folder.id, newFolderId);
+      const parentMapped =
+        folder.id === source.id
+          ? folder.parentId ?? null
+          : folder.parentId
+            ? folderIdMap.get(folder.parentId) ?? folder.parentId
+            : null;
+      const baseName =
+        folder.id === source.id ? `${folder.name}${suffix}` : folder.name;
+      const name = uniqueSiblingFolderName(
+        this.snapshot!.folders,
+        {
+          id: newFolderId,
+          parentId: parentMapped,
+          side: folder.side,
+          systemKey: undefined,
+        },
+        baseName,
+      );
+      const siblings = siblingFoldersAtParent(
+        this.snapshot!.folders,
+        parentMapped,
+        folder.side,
+      );
+      this.snapshot!.folders.push({
+        id: newFolderId,
+        name,
+        parentId: parentMapped,
+        side: folder.side,
+        enabled: folder.enabled,
+        sortIndex: nextSiblingSortIndex(siblings),
+        createdAt: stamp,
+        updatedAt: stamp,
+      });
+    }
+
+    const sourceFolderIds = new Set(ordered.map((f) => f.id));
+    const filesToCopy = this.snapshot!.files.filter((f) => sourceFolderIds.has(f.folderId));
+    for (const file of filesToCopy) {
+      const newFileId = newId('pgn');
+      fileIdMap.set(file.id, newFileId);
+      const destFolderId = folderIdMap.get(file.folderId)!;
+      const siblingNames = this.snapshot!.files
+        .filter((f) => f.folderId === destFolderId)
+        .map((f) => f.filename);
+      this.snapshot!.files.push({
+        ...file,
+        id: newFileId,
+        folderId: destFolderId,
+        priority: false,
+        filename: uniquePgnFilename(file.filename, siblingNames),
+        importedAt: stamp,
+        updatedAt: stamp,
+      });
+    }
+
+    invalidateFolderRepertoireCache();
+    invalidateTrainingPathsCache();
+    await this.persist();
+
+    for (const [oldFolderId, newFolderId] of folderIdMap) {
+      try {
+        await openingFolderSheetStore.cloneSheetToFolder(
+          oldFolderId,
+          newFolderId,
+          fileIdMap,
+        );
+      } catch {
+        // Sheet clone is best-effort per folder.
+      }
+    }
+
+    const created = this.snapshot!.folders.find((f) => f.id === folderIdMap.get(source.id));
+    if (!created) throw new Error(tMsg('errors.folderNotFound'));
+    return created;
   }
 
   /** Persist which color the user trains this repertoire as. */
@@ -809,6 +981,11 @@ export class RepertoireService {
       await openingEnrichmentStore.pruneFile(fileId);
     } catch {
       // Enrichment tombstone is best-effort.
+    }
+    try {
+      await openingFolderSheetStore.markMissingFiles([fileId]);
+    } catch {
+      // Sheet link soft-break is best-effort; positions stay.
     }
     await prunePgnCommentFile('repertoire', fileId);
   }

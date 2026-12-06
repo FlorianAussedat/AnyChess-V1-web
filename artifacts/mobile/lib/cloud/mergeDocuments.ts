@@ -304,6 +304,29 @@ function mergeOpeningEnrichments(local: unknown, remote: unknown): unknown {
   };
 }
 
+/**
+ * Pedagogical folder sheets — keyed LWW with `folder:<id>` tombstones.
+ * Sheet content is never merged into source PGNs.
+ */
+function mergeOpeningFolderSheets(local: unknown, remote: unknown): unknown {
+  const a = asRecord(local);
+  const b = asRecord(remote);
+  if (!a) return b;
+  if (!b) return a;
+  const deleted = deletedIdSet(a, b);
+  const sheetsRaw = mergeEntries(a.sheets, b.sheets);
+  const sheets: Record<string, unknown> = {};
+  for (const [folderId, sheet] of Object.entries(sheetsRaw)) {
+    if (deleted.has(`folder:${folderId}`)) continue;
+    sheets[folderId] = sheet;
+  }
+  return {
+    version: 1,
+    sheets,
+    syncDeletedIds: [...deleted],
+  };
+}
+
 const PREFERENCE_META_KEYS = new Set(['preferencesOrigin', 'manualFields', 'updatedAt', 'version']);
 
 /**
@@ -402,6 +425,8 @@ export function mergeDocumentPayload(
   else if (docKey === StorageKeys.gameLibrary.key) merged = mergeGameLibrary(local, remote);
   else if (docKey === StorageKeys.openingEnrichments.key) {
     merged = mergeOpeningEnrichments(local, remote);
+  } else if (docKey === StorageKeys.openingFolderSheets.key) {
+    merged = mergeOpeningFolderSheets(local, remote);
   } else if (docKey === StorageKeys.openingLineMastery.key) {
     const keyed = mergeKeyedRecords(local, remote) as Record<string, unknown> | null;
     const a = asRecord(local);

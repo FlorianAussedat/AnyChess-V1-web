@@ -583,6 +583,14 @@ export class CloudSyncEngine {
     } catch {
       // Next openings screen reload reads enrichment storage again.
     }
+    try {
+      const { openingFolderSheetStore } = await import(
+        '../repertoire/OpeningFolderSheetStore.ts'
+      );
+      openingFolderSheetStore.discardCachedSnapshot();
+    } catch {
+      // Next folder-sheet screen reload reads sheet storage again.
+    }
   }
 
   /** Pull merged preferences into the in-memory store when it uses this storage. */

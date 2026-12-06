@@ -19,9 +19,10 @@ export function isOpeningsCorpusStorageKey(key: string): boolean {
   if (isRepertoireBodyKey(key)) return true;
   if (key === OPENING_STATS_META_KEY) return true;
   if (isOpeningStatsBatchKey(key)) return true;
-  // Keep mastery + enrichments out of AsyncStorage to avoid a second quota cliff.
+  // Keep mastery + enrichments + folder sheets out of AsyncStorage to avoid a second quota cliff.
   if (key === StorageKeys.openingLineMastery.key) return true;
   if (key === StorageKeys.openingEnrichments.key) return true;
+  if (key === StorageKeys.openingFolderSheets.key) return true;
   return false;
 }
 

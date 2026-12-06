@@ -8,6 +8,7 @@ const categories: MessageKey[] = [
   'storage.queue',
   'storage.mastery',
   'storage.preferences',
+  'storage.folderSheets',
   'storage.profile',
   'storage.openingQuiz',
   'storage.moveNaming',

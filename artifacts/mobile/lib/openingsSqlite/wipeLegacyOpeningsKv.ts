@@ -18,6 +18,7 @@ export function isLegacyOpeningsWipeKey(key: string): boolean {
   if (isOpeningStatsBatchKey(key)) return true;
   if (key === StorageKeys.openingLineMastery.key) return true;
   if (key === StorageKeys.openingEnrichments.key) return true;
+  if (key === StorageKeys.openingFolderSheets.key) return true;
   return false;
 }
 

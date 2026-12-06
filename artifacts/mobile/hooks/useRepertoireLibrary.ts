@@ -110,6 +110,26 @@ export function useRepertoireLibrary() {
     [bump],
   );
 
+  const deleteFolderSubtree = useCallback(
+    async (folderId: string) => {
+      await repertoireService.deleteFolderSubtree(folderId);
+      bump();
+    },
+    [bump],
+  );
+
+  const duplicateFolder = useCallback(
+    async (
+      folderId: string,
+      options?: { includeSubtree?: boolean; nameSuffix?: string },
+    ) => {
+      const folder = await repertoireService.duplicateFolder(folderId, options);
+      bump();
+      return folder;
+    },
+    [bump],
+  );
+
   const getFiles = useCallback((folderId: string): StoredPgnFile[] => {
     return repertoireService.getFiles(folderId, sortMode);
   }, [tick, sortMode]);
@@ -354,6 +374,8 @@ export function useRepertoireLibrary() {
     createFolder,
     renameFolder,
     deleteFolder,
+    deleteFolderSubtree,
+    duplicateFolder,
     getFolder,
     getFiles,
     getSubtreeFiles,

@@ -44,8 +44,13 @@ import {
   shouldShowOpeningComments,
   stripBoardAnnotationDirectives,
   trainingPathsForPgn,
+  openingFolderSheetStore,
+  candidateFromStudyPosition,
+  repertoireSideToOrientation,
+  isUnfiledOpeningFolder,
 } from '@/lib/repertoire';
 import { CreateVariantAction } from '@/components/openings/CreateVariantAction';
+import { presentAppDialog } from '@/lib/ui/appDialogStore';
 import { parseReaderPgn } from '@/lib/gameReader';
 import {
   annotatePlayableCommentTokens,
@@ -59,6 +64,7 @@ import {
   formatNags,
   lastMoveFromSans,
   lineSansToLeaf,
+  activeLineSans,
   mainLinePlyForNode,
   preferredStudyTab,
   returnToCourse,
@@ -434,6 +440,76 @@ export default function OpeningStudyScreen() {
     launchLine('play', { autoUnmastered: true, sans: pick.sans, pathId: pick.id });
   }, [fileId, launchLine, masteryView]);
 
+  const addPositionToFolderSheet = useCallback(() => {
+    if (!state || !fileId || !folderId) return;
+    const folder = repertoireService.getFolder(folderId);
+    if (!folder || isUnfiledOpeningFolder(folder)) {
+      presentAppDialog({
+        title: t('openings.folderSheet'),
+        message: t('openings.folderSheetUnfiledBlocked'),
+        variant: 'info',
+        actions: [{ label: t('common.close'), onPress: () => {} }],
+      });
+      return;
+    }
+    const fen = currentStudyFen(state);
+    const sans = activeLineSans(state);
+    const ply = state.exploringSans
+      ? sans.length
+      : mainLinePlyForNode(state.game, state.currentNodeId) ?? sans.length;
+    const node = currentStudyNode(state);
+    const candidate = candidateFromStudyPosition({
+      fileId,
+      fileName: title,
+      nodeId: state.exploringSans ? null : state.currentNodeId,
+      sanPath: sans,
+      ply,
+      fen,
+      orientation: repertoireSideToOrientation(side),
+      annotationComment: node?.comment,
+      note: comment.trim() || undefined,
+    });
+    if (!candidate) {
+      presentAppDialog({
+        title: t('openings.folderSheet'),
+        message: t('errors.invalidStartFen'),
+        variant: 'info',
+        actions: [{ label: t('common.close'), onPress: () => {} }],
+      });
+      return;
+    }
+    void (async () => {
+      await openingFolderSheetStore.ensureSheet(folderId);
+      const sheet = openingFolderSheetStore.getSheet(folderId)!;
+      const sectionId =
+        sheet.sections.find((s) => s.kind === 'keyPositions')?.id ??
+        (await openingFolderSheetStore.addSection(folderId, 'keyPositions')).id;
+      const added = await openingFolderSheetStore.addBlock(folderId, sectionId, {
+        text: candidate.text,
+        source: 'manual',
+        sourceLabel: candidate.sourceLabel,
+        link: candidate.link,
+        position: candidate.position,
+      });
+      presentAppDialog({
+        title: t('openings.folderSheet'),
+        message: added
+          ? t('openings.folderSheetAddedFromStudy')
+          : t('openings.folderSheetDuplicateSkipped'),
+        variant: 'info',
+        actions: [
+          {
+            label: t('openings.folderSheetOpen'),
+            onPress: () => {
+              router.push(`/openings/folder-sheet?folderId=${encodeURIComponent(folderId)}` as Href);
+            },
+          },
+          { label: t('common.close'), onPress: () => {} },
+        ],
+      });
+    })();
+  }, [comment, fileId, folderId, router, side, state, t, title]);
+
   if (loading) {
     return (
       <View style={[styles.center, { backgroundColor: colors.background, paddingTop: contentTop }]}>
@@ -588,6 +664,19 @@ export default function OpeningStudyScreen() {
             <Ionicons name="create-outline" size={16} color={colors.foreground} />
             <Text style={[styles.actionLabel, { color: colors.foreground }]}>
               {t('openings.annotateThisPgn')}
+            </Text>
+          </Pressable>
+        ) : null}
+        {fileId && folderId ? (
+          <Pressable
+            onPress={addPositionToFolderSheet}
+            style={styles.actionBtn}
+            accessibilityRole="button"
+            testID="opening-study-add-folder-sheet"
+          >
+            <Ionicons name="book-outline" size={16} color={colors.primary} />
+            <Text style={[styles.actionLabel, { color: colors.primary }]}>
+              {t('openings.folderSheetAddFromStudy')}
             </Text>
           </Pressable>
         ) : null}
