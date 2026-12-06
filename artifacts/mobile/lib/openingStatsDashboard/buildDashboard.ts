@@ -147,11 +147,14 @@ export async function buildOpeningStatsDashboard(input: {
   const t0 = Date.now();
   await openingEnrichmentStore.ensureLoaded().catch(() => {});
   await openingMasteryStore.ensureLoaded().catch(() => {});
+  // Yield so the openings hub / stats shell can paint before the heavy parse.
+  await Promise.resolve();
   const folderLineKeys = folderLineKeyIndex({
     folders: input.folders,
     files: input.files,
   });
   const { sessions, events } = await openingStatsStore.loadAll({ folderLineKeys });
+  await Promise.resolve();
   const nowMs = input.nowMs ?? Date.now();
   const period = periodPresetToStatsPeriod(input.filters.period, nowMs);
   const unified = unifiedDashboardModes();
@@ -166,6 +169,7 @@ export async function buildOpeningStatsDashboard(input: {
     tagIds: filters.tagIds,
     favoritesOnly: filters.favoritesOnly,
   });
+  await Promise.resolve();
   const lineKeys = dashboardLineKeys(lines);
   const lineKeySet = new Set(lineKeys);
   const revisionMap = currentRevisionMap(lines);

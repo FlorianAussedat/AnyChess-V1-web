@@ -2206,7 +2206,7 @@ const fr: Dict = {
   'openings.repertoireNamed': 'Répertoire : {{name}}',
   'openings.playModalHint':
     "L’échiquier s’oriente selon le côté enregistré pour ce répertoire.\n\nL’adversaire suit ton répertoire tant que tu restes dans la théorie. Dès que tu en sors, Stockfish prend le relais.",
-  'openings.review': 'Révision',
+  'openings.review': 'Réviser mon répertoire',
   'openings.reviewHint':
     'Récite la ligne sur un ou plusieurs répertoires — l’orientation suit le côté de chaque ligne.',
   'openings.reviewAll': 'Tout réviser',
@@ -2218,9 +2218,9 @@ const fr: Dict = {
   'openings.managePgn': 'Importer / gérer mes PGN',
   'openings.manageTitle': 'Mes PGN d’ouverture',
   'openings.hubLead':
-    'Découvre tes ouvertures, puis entraîne-toi à retrouver les bons coups.',
+    'Travaille ton répertoire d’ouvertures, puis entraîne-toi à retrouver les bons coups.',
   'openings.hubLibraryLoading': 'Chargement du répertoire…',
-  'openings.hubReviewHint': 'Retrouve les bons coups de tes ouvertures.',
+  'openings.hubReviewHint': 'Retrouve les bons coups de ton répertoire.',
   'openings.strategyTitle': 'Comment choisir les lignes ?',
   'openings.strategyRandom': 'Aléatoire',
   'openings.strategyIntelligent': 'Révision intelligente',
@@ -2256,7 +2256,7 @@ const fr: Dict = {
   'openings.masteryModeRecite': 'Récite',
   'openings.masteryModePlay': 'Jouer',
   'openings.masteryUnevaluated': '{{mode}} · Nouvelle',
-  'openings.statsTitle': 'Mes statistiques',
+  'openings.statsTitle': 'Progression du répertoire',
   'openings.statsSubtitle': 'Maîtrise, progression et points faibles',
   'openings.statsPeriod.7d': '7 jours',
   'openings.statsPeriod.30d': '30 jours',
@@ -2288,7 +2288,7 @@ const fr: Dict = {
   'openings.statsFiltersReset': 'Filtres par défaut',
   'openings.statsSectionOverview': 'Résumé',
   'openings.statsSectionProgress': 'Progression',
-  'openings.statsSectionLines': 'Ouvertures',
+  'openings.statsSectionLines': 'Lignes du répertoire',
   'openings.statsSectionWeak': 'Difficultés',
   'openings.statsMasteryModeHint': 'Maîtrise affichée pour : {{mode}}',
   'openings.statsMetricLines': 'Lignes',
@@ -2590,7 +2590,7 @@ const fr: Dict = {
   'openings.lineProgressDueNow': 'Révision intelligente due maintenant',
   'openings.lineProgressNoDue': 'Pas encore d’échéance de révision intelligente',
   'openings.hubStatsHint': 'Consulte ta maîtrise, ta progression et tes points faibles.',
-  'openings.treeTitle': 'Arbre des ouvertures',
+  'openings.treeTitle': 'Arbre du répertoire',
   'openings.treeSubtitle': 'Explorer, entraîner et prolonger le répertoire',
   'openings.hubTreeHint': 'Vue graphique et verticale de tes lignes.',
   'openings.treeViewVertical': 'Liste',
@@ -2645,7 +2645,7 @@ const fr: Dict = {
   'openings.treeFoldedContinuations': '{{count}} continuation(s) repliée(s)',
   'openings.treeCurrentMove': 'Coup actuel',
   'openings.treePickContinuation': 'Plusieurs continuations — choisis un coup',
-  'records.cat.openingTraining': 'Ouvertures (entraînement)',
+  'records.cat.openingTraining': 'Répertoire (entraînement)',
   'records.cat.openingTrainingDesc': 'Statistiques de Jouer, Récite et Réviser',
   'openings.hubLearnHint':
     'Parcours tes ouvertures à ton rythme, coup par coup.',
@@ -2959,7 +2959,7 @@ const fr: Dict = {
   'account.mascotConfirm': 'Utiliser cette mascotte',
   // Intentional line breaks keep picker labels readable in a 3-column grid.
   'account.mascotPicker.classic': 'Partie\nclassique',
-  'account.mascotPicker.openings': 'Apprends tes\nouvertures',
+  'account.mascotPicker.openings': 'Répertoire\nd’ouvertures',
   'account.mascotPicker.blind': 'Mémorisation',
   'account.mascotPicker.puzzles': 'Entraînement\ntactique',
   'account.mascotPicker.visualisation': 'Vision de\nl’échiquier',
@@ -3025,9 +3025,9 @@ const fr: Dict = {
   'modes.classic.title': 'Partie classique',
   'modes.classic.description':
     'Joue aux échecs sur l’échiquier ou à la voix.',
-  'modes.openings.title': 'Apprends tes ouvertures',
+  'modes.openings.title': 'Répertoire d’ouvertures',
   'modes.openings.description':
-    'Apprends tes ouvertures et entraîne-toi à les rejouer.',
+    'Travaille ton répertoire d’ouvertures et entraîne-toi à le rejouer.',
   'modes.blind.title': 'Mémorisation',
   'modes.blind.description':
     'Retiens des suites de coups en les écoutant ou en les regardant.',
@@ -3310,7 +3310,7 @@ const fr: Dict = {
   'errors.pgnNotFound': 'Fichier PGN introuvable.',
   'errors.filePgnNotFound': 'Fichier PGN introuvable.',
   'errors.systemFolderProtected': 'Ce dossier système ne peut pas être modifié.',
-  'openings.title': 'Ouvertures',
+  'openings.title': 'Répertoire d’ouvertures',
   'openings.repertoires': 'Répertoires PGN',
   'openings.new': 'Nouveau',
   'openings.deleteFolderTitle': 'Supprimer le dossier',
@@ -3379,8 +3379,8 @@ const fr: Dict = {
   'openings.wrongMoveShort': '{{move}} sort de la ligne',
   'openings.moveHistoryPlayer': 'Tes coups',
   'openings.moveHistoryOpponent': 'Réponses',
-  'openings.commentExpand': 'Lire le commentaire',
-  'openings.commentCollapse': 'Réduire le commentaire',
+  'openings.commentExpand': 'Lire la suite',
+  'openings.commentCollapse': 'Réduire',
   'openings.positionView': 'Voir la position',
   'openings.undoThinkAgain': 'Annuler mon dernier coup et réfléchir',
   'openings.showExpectedMove': 'Voir le coup attendu',
@@ -4035,7 +4035,7 @@ const fr: Dict = {
   'settings.engineStrength': 'NIVEAU MOTEUR',
   'settings.stockfishStrength': 'Niveau adversaire Stockfish',
   'settings.stockfishStrengthHint':
-    'Utilisé en Partie classique et lorsque tu sors du répertoire en Ouvertures.',
+    'Utilisé en Partie classique et lorsque tu sors du répertoire d’ouvertures.',
   'settings.syncWifiOnly': 'Synchroniser uniquement en Wi-Fi',
   'settings.translation': 'Traduction',
   'settings.translateExistingPgn':
@@ -4297,7 +4297,7 @@ const fr: Dict = {
   'game.exportYes': 'Oui',
   'blind.reciteSequence': 'Récite la séquence à voix haute, coup par coup.',
   'puzzle.illegalHere': 'Illégal ici ({{detail}}). Non compté comme erreur de coup.',
-  'activity.openingTraining': 'Entraînement d’ouverture',
+  'activity.openingTraining': 'Entraînement du répertoire',
 };
 
 const en: Dict = {
@@ -4453,7 +4453,7 @@ const en: Dict = {
   'openings.repertoireNamed': 'Repertoire: {{name}}',
   'openings.playModalHint':
     'The board orientation follows the side saved for this repertoire.\n\nThe opponent follows your repertoire while you stay in theory. When you leave it, Stockfish takes over.',
-  'openings.review': 'Review',
+  'openings.review': 'Review my repertoire',
   'openings.reviewHint':
     'Recite the line across one or more repertoires — orientation follows each line’s side.',
   'openings.reviewAll': 'Review all',
@@ -4465,9 +4465,9 @@ const en: Dict = {
   'openings.managePgn': 'Import / manage my PGNs',
   'openings.manageTitle': 'My opening PGNs',
   'openings.hubLead':
-    'Discover your openings, then practice finding the right moves.',
+    'Work your openings repertoire, then practice finding the right moves.',
   'openings.hubLibraryLoading': 'Loading repertoire…',
-  'openings.hubReviewHint': 'Find the right moves of your openings.',
+  'openings.hubReviewHint': 'Find the right moves from your repertoire.',
   'openings.strategyTitle': 'How to pick lines?',
   'openings.strategyRandom': 'Random',
   'openings.strategyIntelligent': 'Smart review',
@@ -4501,7 +4501,7 @@ const en: Dict = {
   'openings.masteryModeRecite': 'Recite',
   'openings.masteryModePlay': 'Play',
   'openings.masteryUnevaluated': '{{mode}} · New',
-  'openings.statsTitle': 'Opening stats',
+  'openings.statsTitle': 'Repertoire progress',
   'openings.statsSubtitle': 'Mastery, progress and weak spots',
   'openings.statsPeriod.7d': '7 days',
   'openings.statsPeriod.30d': '30 days',
@@ -4533,7 +4533,7 @@ const en: Dict = {
   'openings.statsFiltersReset': 'Default filters',
   'openings.statsSectionOverview': 'Overview',
   'openings.statsSectionProgress': 'Progress',
-  'openings.statsSectionLines': 'Openings',
+  'openings.statsSectionLines': 'Repertoire lines',
   'openings.statsSectionWeak': 'Difficulties',
   'openings.statsMasteryModeHint': 'Mastery shown for: {{mode}}',
   'openings.statsMetricLines': 'Lines',
@@ -4835,7 +4835,7 @@ const en: Dict = {
   'openings.lineProgressDueNow': 'Smart review due now',
   'openings.lineProgressNoDue': 'No smart review due date yet',
   'openings.hubStatsHint': 'Review mastery, progress and weak spots.',
-  'openings.treeTitle': 'Openings tree',
+  'openings.treeTitle': 'Repertoire tree',
   'openings.treeSubtitle': 'Explore, train and extend your repertoire',
   'openings.hubTreeHint': 'Graphic and vertical views of your lines.',
   'openings.treeViewVertical': 'List',
@@ -4890,7 +4890,7 @@ const en: Dict = {
   'openings.treeFoldedContinuations': '{{count}} folded continuation(s)',
   'openings.treeCurrentMove': 'Current move',
   'openings.treePickContinuation': 'Several continuations — pick a move',
-  'records.cat.openingTraining': 'Openings (training)',
+  'records.cat.openingTraining': 'Repertoire (training)',
   'records.cat.openingTrainingDesc': 'Play, Recite and Review statistics',
   'openings.hubLearnHint':
     'Browse your openings at your own pace, move by move.',
@@ -5203,7 +5203,7 @@ const en: Dict = {
   'account.mascotTitle': 'AnyChess mascots',
   'account.mascotConfirm': 'Use this mascot',
   'account.mascotPicker.classic': 'Classic\ngame',
-  'account.mascotPicker.openings': 'Learn your\nopenings',
+  'account.mascotPicker.openings': 'Openings\nrepertoire',
   'account.mascotPicker.blind': 'Memorization',
   'account.mascotPicker.puzzles': 'Tactical\ntraining',
   'account.mascotPicker.visualisation': 'Board\nvision',
@@ -5269,9 +5269,9 @@ const en: Dict = {
   'modes.classic.title': 'Classic game',
   'modes.classic.description':
     'Play chess on the board or by voice.',
-  'modes.openings.title': 'Learn your openings',
+  'modes.openings.title': 'Openings repertoire',
   'modes.openings.description':
-    'Learn your openings and practice replaying them.',
+    'Work your openings repertoire and practice replaying it.',
   'modes.blind.title': 'Memorization',
   'modes.blind.description':
     'Remember move sequences by listening or watching.',
@@ -5553,7 +5553,7 @@ const en: Dict = {
   'errors.pgnNotFound': 'PGN file not found.',
   'errors.filePgnNotFound': 'PGN file not found.',
   'errors.systemFolderProtected': 'This system folder cannot be changed.',
-  'openings.title': 'Openings',
+  'openings.title': 'Openings repertoire',
   'openings.repertoires': 'PGN repertoires',
   'openings.new': 'New',
   'openings.deleteFolderTitle': 'Delete folder',
@@ -5621,8 +5621,8 @@ const en: Dict = {
   'openings.wrongMoveShort': '{{move}} leaves the line',
   'openings.moveHistoryPlayer': 'Your moves',
   'openings.moveHistoryOpponent': 'Replies',
-  'openings.commentExpand': 'Read comment',
-  'openings.commentCollapse': 'Collapse comment',
+  'openings.commentExpand': 'Read more',
+  'openings.commentCollapse': 'Show less',
   'openings.positionView': 'View position',
   'openings.undoThinkAgain': 'Undo my last move and think again',
   'openings.showExpectedMove': 'Show expected move',
@@ -6273,7 +6273,7 @@ const en: Dict = {
   'settings.engineStrength': 'ENGINE STRENGTH',
   'settings.stockfishStrength': 'Stockfish opponent level',
   'settings.stockfishStrengthHint':
-    'Used in Classic play and when you leave the repertoire in Openings training.',
+    'Used in Classic play and when you leave the openings repertoire.',
   'settings.syncWifiOnly': 'Sync on Wi-Fi only',
   'settings.translation': 'Translation',
   'settings.translateExistingPgn':
@@ -6534,7 +6534,7 @@ const en: Dict = {
   'game.exportYes': 'Yes',
   'blind.reciteSequence': 'Recite the sequence aloud, move by move.',
   'puzzle.illegalHere': 'Illegal here ({{detail}}). Not counted as a move error.',
-  'activity.openingTraining': 'Opening training',
+  'activity.openingTraining': 'Repertoire training',
 };
 
 const DICTS: Record<AppLanguage, Dict> = { fr, en };

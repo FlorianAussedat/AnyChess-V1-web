@@ -8,7 +8,7 @@
  * NavigationShell lays out the bottom bar in normal flow on main routes only.
  * Do not reserve its height here or in individual screens.
  */
-import { Platform } from 'react-native';
+import { Platform, StatusBar } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DesignTokens } from '@/constants/designTokens';
 
@@ -32,6 +32,10 @@ export function useAppSafeInsets(): AppSafeInsets {
   let top: number;
   if (isWeb) {
     top = insets.top > 0 ? insets.top : 12;
+  } else if (isAndroid) {
+    // Edge-to-edge / misreported insets can yield 0 — fall back to StatusBar height.
+    const statusBar = StatusBar.currentHeight ?? 0;
+    top = Math.max(insets.top, statusBar);
   } else {
     top = insets.top;
   }
@@ -40,10 +44,10 @@ export function useAppSafeInsets(): AppSafeInsets {
     ? insets.bottom > 0
       ? insets.bottom
       : DesignTokens.webSafeArea.bottom
-    : insets.bottom;
+    : Math.max(insets.bottom, isAndroid ? 16 : 0);
 
-  const topExtra = isAndroid ? 2 : isWeb ? 4 : 6;
-  const bottomExtra = isAndroid ? 8 : 12;
+  const topExtra = isAndroid ? 6 : isWeb ? 4 : 6;
+  const bottomExtra = isAndroid ? 12 : 12;
 
   return {
     isWeb,

@@ -3,8 +3,8 @@
  * Legacy binary store is retained on disk but no longer defines acquisition.
  */
 import type { ContinueLinePath } from '../continueLine/types.ts';
-import { buildRepertoire } from '../repertoire/repertoireTree.ts';
 import { openingLineKey, isPgnPriority } from '../repertoire/openingMastery.ts';
+import { trainingPathsForPgn } from '../repertoire/openingMasteryViews.ts';
 import { isGenericReviewLineName } from '../repertoire/reviewLineName.ts';
 import { pgnFileDisplayName, type StoredPgnFile } from '../repertoire/storage/types.ts';
 import type { PedagogicalLineState, PedagogicalStateId } from './types.ts';
@@ -58,7 +58,7 @@ export function describeOpeningPgnPedagogy(
   file: StoredPgnFile,
   statesByLineKey: ReadonlyMap<string, PedagogicalLineState>,
 ): OpeningPgnPedagogyView {
-  const paths = buildRepertoire(file.pgnText).trainingPaths ?? [];
+  const paths = trainingPathsForPgn(file.pgnText);
   const lines: OpeningLinePedagogyView[] = paths.map((path) => {
     const key = openingLineKey(file.id, path.id);
     const st =

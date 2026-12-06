@@ -138,6 +138,68 @@ export function stopClocks(state: ClockEngineState, nowMs: number): ClockEngineS
 }
 
 /**
+ * Pause the active clock without ending the game (Stockfish thinking in
+ * human-only classic mode — SF think time must not drain the human clock).
+ */
+export function pauseClocks(
+  state: ClockEngineState,
+  nowMs: number,
+): ClockEngineState {
+  if (state.initialMs <= 0 || state.ended) return state;
+  const settled = settleActive(state, nowMs);
+  return {
+    ...settled,
+    active: null,
+    turnStartedAtMs: null,
+  };
+}
+
+/** Resume a specific side's clock after a pause (e.g. after Stockfish moves). */
+export function resumeClock(
+  state: ClockEngineState,
+  color: ClockColor,
+  nowMs: number,
+): ClockEngineState {
+  if (state.initialMs <= 0 || state.ended) return state;
+  return {
+    ...state,
+    active: color,
+    turnStartedAtMs: nowMs,
+  };
+}
+
+/**
+ * After the human commits a move in human-only classic mode: settle + increment
+ * the human, then pause (do not start Stockfish's clock).
+ */
+export function onHumanMoveHumanOnly(
+  state: ClockEngineState,
+  human: ClockColor,
+  nowMs: number,
+): ClockEngineState {
+  if (state.initialMs <= 0 || state.ended) return state;
+  let next = settleActive(state, nowMs);
+  if (next.remainingMs[human] <= 0) {
+    return {
+      ...next,
+      active: null,
+      turnStartedAtMs: null,
+      ended: true,
+      flagColor: human,
+    };
+  }
+  return {
+    ...next,
+    remainingMs: {
+      ...next.remainingMs,
+      [human]: next.remainingMs[human] + next.incrementMs,
+    },
+    active: null,
+    turnStartedAtMs: null,
+  };
+}
+
+/**
  * Check whether the active side has flagged at `nowMs`.
  * Returns the same state if not flagged.
  */
