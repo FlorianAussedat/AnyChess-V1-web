@@ -15,8 +15,10 @@ import type { ParsedRepertoire } from '../repertoire/types.ts';
 import {
   lookupAlternateContinuations,
   remainingSansAfterHit,
+  type AlternateContinuationHit,
   type AlternateMoveIndex,
 } from '../repertoire/alternateContinuations.ts';
+import { continuePathFromSans } from '../repertoire/pathFromSans.ts';
 import {
   fenAfterSans,
   sampleRandomPath,
@@ -46,6 +48,9 @@ export type ContinueLineAttemptResult = {
   /** Lot 04 — soft banner after accepting an alternate repertoire continuation. */
   variantBanner?: string | null;
   offReviewProgramme?: boolean;
+  leftTargetedScope?: boolean;
+  /** Full identity of the continuation after a bifurcation (Lot 04 reliability). */
+  alternateHit?: AlternateContinuationHit | null;
 };
 
 function countUserMoves(sans: readonly string[], side: ReciteTrainingSide): number {
@@ -94,8 +99,15 @@ export class ContinueLineSession {
   private alternateIndex: AlternateMoveIndex | null = null;
   private preferFileId: string | null = null;
   private preferFolderId: string | null = null;
+  private preferActivated = true;
+  private targetFileId: string | null = null;
+  private targetFolderId: string | null = null;
+  private activeFileId: string | null = null;
+  private activeFolderId: string | null = null;
   private lastVariantBanner: string | null = null;
   private lastOffReviewProgramme = false;
+  private lastLeftTargetedScope = false;
+  private lastAlternateHit: AlternateContinuationHit | null = null;
 
   /** Test hook for deterministic clocks. */
   setNow(now: () => number): void {
@@ -106,10 +118,22 @@ export class ContinueLineSession {
     index?: AlternateMoveIndex | null;
     preferFileId?: string | null;
     preferFolderId?: string | null;
+    preferActivated?: boolean;
+    targetFileId?: string | null;
+    targetFolderId?: string | null;
   }): void {
     this.alternateIndex = input.index ?? null;
-    if (input.preferFileId !== undefined) this.preferFileId = input.preferFileId;
-    if (input.preferFolderId !== undefined) this.preferFolderId = input.preferFolderId;
+    if (input.preferFileId !== undefined) {
+      this.preferFileId = input.preferFileId;
+      this.activeFileId = input.preferFileId;
+    }
+    if (input.preferFolderId !== undefined) {
+      this.preferFolderId = input.preferFolderId;
+      this.activeFolderId = input.preferFolderId;
+    }
+    if (input.preferActivated !== undefined) this.preferActivated = input.preferActivated;
+    if (input.targetFileId !== undefined) this.targetFileId = input.targetFileId;
+    if (input.targetFolderId !== undefined) this.targetFolderId = input.targetFolderId;
   }
 
   loadError(message: string): void {
@@ -392,6 +416,9 @@ export class ContinueLineSession {
         preferFileId: this.preferFileId,
         preferFolderId: this.preferFolderId,
         preferPathId: this.path.id,
+        preferActivated: this.preferActivated,
+        targetFileId: this.targetFileId,
+        targetFolderId: this.targetFolderId,
       },
     );
     if (lookup.kind !== 'hit') return null;
@@ -404,26 +431,20 @@ export class ContinueLineSession {
     if (!played) return null;
 
     const hit = lookup.selected;
-    const newPath: ContinueLinePath = {
-      id: hit.pathId,
-      sans: [...hit.sans],
-      fensBefore: [],
-      choices: [],
+    const newPath = continuePathFromSans({
+      pathId: hit.pathId,
+      sans: hit.sans,
+      startFen: hit.startFen,
       sourceLabel: hit.lineName ?? hit.displayName,
-    };
-    // Rebuild fensBefore for the new path from its start.
-    try {
-      const probe = new Chess(hit.startFen || DEFAULT_FEN);
-      for (const san of newPath.sans) {
-        newPath.fensBefore.push(probe.fen());
-        if (!probe.move(san)) break;
-      }
-    } catch {
-      // Keep empty fensBefore — branchTail still drives the exercise.
-    }
+    });
 
     this.path = newPath;
     this.sourceLabel = newPath.sourceLabel ?? this.sourceLabel;
+    this.folderId = hit.folderId || this.folderId;
+    this.activeFileId = hit.fileId;
+    this.activeFolderId = hit.folderId;
+    this.preferFileId = hit.fileId;
+    this.preferFolderId = hit.folderId;
     this.branchTail = remainingSansAfterHit(hit);
     this.correctCount += 1;
     this.awaitingRetry = false;
@@ -434,12 +455,17 @@ export class ContinueLineSession {
 
     const label = hit.lineName?.trim() || hit.displayName.trim() || hit.san;
     this.lastOffReviewProgramme = lookup.offReviewProgramme;
+    this.lastLeftTargetedScope = lookup.leftTargetedScope;
+    this.lastAlternateHit = hit;
     this.lastVariantBanner = lookup.offReviewProgramme
       ? tMsg('openings.variantOffReviewProgramme', { name: label })
-      : tMsg('openings.variantSwitchAccepted', { name: label });
+      : lookup.leftTargetedScope
+        ? tMsg('openings.variantLeftTargetedScope', { name: label })
+        : tMsg('openings.variantSwitchAccepted', { name: label });
 
     const firstTry = !this.plyHadError && !this.plyHadReveal && !this.plyHadHint;
     if (firstTry) this.firstTryCorrect += 1;
+    // Bifurcation is correct repertoire play — never count as revealed success.
     this.pushEvent(firstTry ? 'correct-first-try' : 'correct-after-error', {
       expectedSan: hit.san,
       playedSan: move.san,
@@ -450,26 +476,23 @@ export class ContinueLineSession {
       hintedOnPly: this.plyHadHint,
     });
 
-    if (this.branchTail.length === 0) {
-      this.phase = 'completed';
-      this.lineCompleted = true;
-      return {
-        kind: 'correct',
-        snapshot: this.snapshot(),
-        autoPlayedSans: [],
-        variantBanner: this.lastVariantBanner,
-        offReviewProgramme: this.lastOffReviewProgramme,
-      };
-    }
-
-    const autoPlayedSans = this.autoPlayOpponentFromBranch();
-    return {
+    const pack = (autoPlayedSans: string[]): ContinueLineAttemptResult => ({
       kind: 'correct',
       snapshot: this.snapshot(),
       autoPlayedSans,
       variantBanner: this.lastVariantBanner,
       offReviewProgramme: this.lastOffReviewProgramme,
-    };
+      leftTargetedScope: this.lastLeftTargetedScope,
+      alternateHit: hit,
+    });
+
+    if (this.branchTail.length === 0) {
+      this.phase = 'completed';
+      this.lineCompleted = true;
+      return pack([]);
+    }
+
+    return pack(this.autoPlayOpponentFromBranch());
   }
 
   applyChessMove(move: Move): ContinueLineAttemptResult {
@@ -483,6 +506,8 @@ export class ContinueLineSession {
 
     this.lastVariantBanner = null;
     this.lastOffReviewProgramme = false;
+    this.lastLeftTargetedScope = false;
+    this.lastAlternateHit = null;
 
     const expected = this.branchTail[0] ?? null;
     if (!expected || move.san !== expected) {

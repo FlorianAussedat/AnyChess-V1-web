@@ -15,7 +15,7 @@ Package Preview : `com.anychess.preview` · Installable par-dessus vc21 (même c
 | 01 — Audit, stabilité, perf | #187 | ✅ `788a3ed` | `788a3eda27d6e72c14ef252756956d436f006239` | Différé → lot 13 |
 | 02 — Fiches pédagogiques | #188 | ✅ `cb21c9d` | (via #188) | Différé → lot 13 |
 | 03 — Apprendre avant de réviser | #189 | ✅ `a828a0c` | `5bcd029` (HEAD PR) → merge `a828a0c` | Différé → lot 13 |
-| 04 — Variantes alternatives / indices communs | brouillon | ☐ | — | Différé → lot 13 |
+| 04 — Variantes alternatives / indices communs | #190 brouillon | ☐ | (passe fiabilisation en cours) | Différé → lot 13 |
 | 05 — Mon entraînement intelligent | — | ☐ | — | Différé |
 | 06 — Connaissances et statistiques | — | ☐ | — | Différé |
 | 07 — Arbre pédagogique / santé répertoire | — | ☐ | — | Différé |
@@ -148,9 +148,10 @@ Recette Pixel **non déclarée**.
 
 ### Docs lot 04
 
-- `artifacts/mobile/docs/openings-0.0.8-lot04-alt-variants-assist.md`
+- `artifacts/mobile/docs/openings-0.0.8-lot04-alt-variants-assist.md` (passe fiabilisation)
 - `docs/openings-0.0.8-lot04-pixel-checklist.md`
 - `docs/openings-lot04-alt-variants-assist.png`
+- `docs/openings-0.0.8-lot04-alternate-index-perf-bench.json` (généré par tests)
 
 ---
 

@@ -172,6 +172,8 @@ export function buildStudyEndActions(input: {
 export function buildAssistanceActions(input: {
   boardVisible: boolean;
   canRevealLine?: boolean;
+  /** Recite: offer show/hide board mid-exercise (Play already has a board). */
+  offerBoardToggle?: boolean;
 }): OpeningExerciseEndAction[] {
   return [
     action('hint', 'openings.assistHint', true, { testID: 'opening-assist-hint' }),
@@ -188,6 +190,12 @@ export function buildAssistanceActions(input: {
     action('view-course', 'openings.viewCourse', true, {
       testID: 'opening-assist-view-course',
     }),
+    action(
+      input.boardVisible ? 'hide-board' : 'reveal-board',
+      input.boardVisible ? 'openings.hideBoard' : 'openings.reciteRevealBoard',
+      input.offerBoardToggle === true,
+      { testID: input.boardVisible ? 'recite-assist-hide-board' : 'recite-assist-reveal-board' },
+    ),
     // Board visibility for Recite is separate; Play already has a board.
     action('undo-think-again', 'openings.undoThinkAgain', input.boardVisible, {
       testID: 'theory-undo-think',

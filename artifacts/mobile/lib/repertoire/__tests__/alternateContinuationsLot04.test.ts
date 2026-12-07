@@ -295,26 +295,46 @@ describe('Lot 04 alternate continuations', () => {
       attemptId: 'osess-1',
       pathId: 'path-dragon',
       fileId: 'f',
+      folderId: 'folder',
     });
     attr = recordBifurcation(attr, {
       ply: 9,
-      toPathId: 'path-najdorf',
-      toFileId: 'f',
+      hit: {
+        pathId: 'path-najdorf',
+        fileId: 'f',
+        folderId: 'folder',
+        plyIndex: 9,
+        commonPrefixLength: 9,
+        isTransposition: false,
+        lineName: 'Najdorf',
+        reviewEligible: true,
+        lineKey: 'f:path-najdorf',
+      },
       offReviewProgramme: false,
     });
     attr = recordBifurcation(attr, {
       ply: 11,
-      toPathId: 'path-najdorf-e6',
-      toFileId: 'f2',
+      hit: {
+        pathId: 'path-najdorf-e6',
+        fileId: 'f2',
+        folderId: 'folder-b',
+        plyIndex: 11,
+        commonPrefixLength: 9,
+        isTransposition: false,
+        lineName: 'Najdorf e6',
+        reviewEligible: true,
+        lineKey: 'f2:path-najdorf-e6',
+      },
       offReviewProgramme: false,
     });
     assert.equal(attr.attemptId, 'osess-1');
     assert.equal(attr.startedPathId, 'path-dragon');
     assert.equal(attr.activePathId, 'path-najdorf-e6');
+    assert.equal(attr.activeFileId, 'f2');
     assert.equal(attr.bifurcations.length, 2);
     assert.equal(attr.withholdStartedPathCredit, true);
     assert.equal(attr.creditPathId, 'path-najdorf-e6');
-    assert.ok(attr.partialPathIds.includes('path-dragon'));
+    assert.ok(attr.partialLineKeys.includes('f:path-dragon'));
   });
 
   it('10. custom FEN (black to move) indexes correctly', () => {
@@ -346,12 +366,58 @@ describe('Lot 04 alternate continuations', () => {
 
   it('11–12. stats rules: valid bifurcation is not an error; single attempt id', () => {
     const attr = recordBifurcation(
-      emptyBifurcationAttribution({ attemptId: 'one', pathId: 'a', fileId: 'f' }),
-      { ply: 3, toPathId: 'b', toFileId: 'f', offReviewProgramme: false },
+      emptyBifurcationAttribution({ attemptId: 'one', pathId: 'a', fileId: 'f', folderId: 'd' }),
+      {
+        ply: 3,
+        hit: {
+          pathId: 'b',
+          fileId: 'f',
+          folderId: 'd',
+          plyIndex: 3,
+          commonPrefixLength: 3,
+          isTransposition: false,
+          lineName: null,
+          reviewEligible: true,
+          lineKey: 'f:b',
+        },
+        offReviewProgramme: false,
+      },
     );
     assert.equal(attr.attemptId, 'one');
     assert.equal(attr.bifurcations[0]?.fromPathId, 'a');
-    // No error field — bifurcation is orthogonal to markError.
+    assert.equal(attr.bifurcations[0]?.fromFileId, 'f');
+  });
+
+  it('composite identity: same pathId in two files stays distinct', () => {
+    const sharedPathId = 'start|e4 e5';
+    const metas = [
+      {
+        pathId: sharedPathId,
+        fileId: 'file-a',
+        folderId: 'fa',
+        sans: ['e4', 'e5'] as const,
+        displayName: 'A',
+        reviewEligible: true as boolean | null,
+      },
+      {
+        pathId: sharedPathId,
+        fileId: 'file-b',
+        folderId: 'fb',
+        sans: ['e4', 'e5'] as const,
+        displayName: 'B',
+        reviewEligible: true as boolean | null,
+      },
+    ];
+    const index = buildAlternateMoveIndex(metas);
+    const fen = fenAfter(['e4']);
+    const result = lookupAlternateContinuations(index, fen, uciAt(fen, 'e5'), {
+      historySans: ['e4'],
+      preferFileId: 'file-b',
+    });
+    assert.equal(result.kind, 'hit');
+    if (result.kind !== 'hit') return;
+    assert.equal(result.selected.fileId, 'file-b');
+    assert.equal(result.candidates.length, 2);
   });
 
   it('selectAlternateContinuation prefers activated when scores otherwise tie', () => {

@@ -1265,8 +1265,15 @@ export type MessageKey =
   | 'openings.assistPieceBishop'
   | 'openings.assistPieceKnight'
   | 'openings.assistPiecePawn'
+  | 'openings.assistPieceNameKing'
+  | 'openings.assistPieceNameQueen'
+  | 'openings.assistPieceNameRook'
+  | 'openings.assistPieceNameBishop'
+  | 'openings.assistPieceNameKnight'
+  | 'openings.assistPieceNamePawn'
   | 'openings.variantSwitchAccepted'
   | 'openings.variantOffReviewProgramme'
+  | 'openings.variantLeftTargetedScope'
   | 'openings.viewCourse'
   | 'openings.replayLine'
   | 'openings.finishReview'
@@ -3521,8 +3528,15 @@ const fr: Dict = {
   'openings.assistPieceBishop': 'Tu dois jouer un fou.',
   'openings.assistPieceKnight': 'Tu dois jouer un cavalier.',
   'openings.assistPiecePawn': 'Tu dois jouer un pion.',
+  'openings.assistPieceNameKing': 'Roi',
+  'openings.assistPieceNameQueen': 'Dame',
+  'openings.assistPieceNameRook': 'Tour',
+  'openings.assistPieceNameBishop': 'Fou',
+  'openings.assistPieceNameKnight': 'Cavalier',
+  'openings.assistPieceNamePawn': 'Pion',
   'openings.variantSwitchAccepted': 'Coup présent dans ton répertoire. Continuation : {{name}}.',
   'openings.variantOffReviewProgramme': 'Variante hors programme de révision : {{name}}. Poursuite en apprentissage.',
+  'openings.variantLeftTargetedScope': 'Continuation hors du périmètre ciblé : {{name}}.',
   'openings.viewCourse': 'Voir le cours',
   'openings.replayLine': 'Rejouer la ligne',
   'openings.finishReview': 'Terminer la révision',
@@ -5884,8 +5898,15 @@ const en: Dict = {
   'openings.assistPieceBishop': 'You must move a bishop.',
   'openings.assistPieceKnight': 'You must move a knight.',
   'openings.assistPiecePawn': 'You must move a pawn.',
+  'openings.assistPieceNameKing': 'King',
+  'openings.assistPieceNameQueen': 'Queen',
+  'openings.assistPieceNameRook': 'Rook',
+  'openings.assistPieceNameBishop': 'Bishop',
+  'openings.assistPieceNameKnight': 'Knight',
+  'openings.assistPieceNamePawn': 'Pawn',
   'openings.variantSwitchAccepted': 'Move present in your repertoire. Continuing: {{name}}.',
   'openings.variantOffReviewProgramme': 'Variation outside the review programme: {{name}}. Continuing as learning.',
+  'openings.variantLeftTargetedScope': 'Continuation outside the targeted scope: {{name}}.',
   'openings.viewCourse': 'View course',
   'openings.replayLine': 'Replay line',
   'openings.finishReview': 'Finish review',

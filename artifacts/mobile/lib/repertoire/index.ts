@@ -203,6 +203,11 @@ export {
   recordBifurcation,
   remainingSansAfterHit,
   isMoveOnActivePath,
+  mayWriteFullReviewSuccess,
+  serializeBifurcationAttribution,
+  parseBifurcationAttribution,
+  lineKeyOf,
+  alternateLineKey,
 } from './alternateContinuations';
 export type {
   AlternatePathMeta,
@@ -210,12 +215,21 @@ export type {
   AlternateMoveIndex,
   AlternateLookupResult,
   BifurcationAttribution,
+  BifurcationEvent,
+  SrsCreditMode,
 } from './alternateContinuations';
-export { buildScopedExerciseRepertoire } from './buildScopedExerciseRepertoire';
+export {
+  buildScopedExerciseRepertoire,
+  collectSameSideExerciseSources,
+  effectiveReviewEligibility,
+  invalidateAlternateIndexCache,
+} from './buildScopedExerciseRepertoire';
 export type {
   ScopedExerciseSource,
   ScopedExerciseRepertoire,
 } from './buildScopedExerciseRepertoire';
+export { buildSameSideScopedExercise } from './sameSideExerciseScope';
+export { continuePathFromSans } from './pathFromSans';
 export { analyzeDeviation } from './RepertoireDeviationAnalyzer';
 export type { DeviationAnalysis, TheoryContinuationStep } from './RepertoireDeviationAnalyzer';
 export {

@@ -20,6 +20,7 @@ export {
 } from './qualifyAssistance.ts';
 export {
   assistPieceMessageKey,
+  assistPieceNameKey,
   pieceKindFromSan,
   buildLevel1Hint,
   buildLevel2PreciseHint,

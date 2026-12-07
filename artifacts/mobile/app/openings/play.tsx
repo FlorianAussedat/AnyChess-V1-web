@@ -26,17 +26,18 @@ import {
   openingMasteryStore,
   setEphemeralOpeningSession,
   trainingPathsForPgn,
-  buildScopedExerciseRepertoire,
-  isLineActivatedForReview,
   type EphemeralOpeningSession,
   type ParsedRepertoire,
 } from '@/lib/repertoire';
 import type { AlternateMoveIndex } from '@/lib/repertoire/alternateContinuations';
 import {
   emptyBifurcationAttribution,
+  mayWriteFullReviewSuccess,
   recordBifurcation,
+  serializeBifurcationAttribution,
   type BifurcationAttribution,
 } from '@/lib/repertoire/alternateContinuations';
+import { buildSameSideScopedExercise } from '@/lib/repertoire/sameSideExerciseScope';
 import type { AlternateVariantSwitch } from '@/lib/moves/OpeningOpponent';
 import {
   reviewResultFromAttempt,
@@ -104,12 +105,16 @@ export default function OpeningPlayRoute() {
   const [trainingPathId, setTrainingPathId] = useState<string | null>(null);
   const [alternateIndex, setAlternateIndex] = useState<AlternateMoveIndex | null>(null);
   const [preferFolderId, setPreferFolderId] = useState<string | null>(null);
+  const [eligiblePathIds, setEligiblePathIds] = useState<string[]>([]);
   const bifurcationRef = useRef<BifurcationAttribution | null>(null);
+  /** When true, attempt continues as learning (no review SRS writes). */
+  const learningContinuationRef = useRef(false);
 
   const rememberParked = useCallback((session: EphemeralOpeningSession) => {
     parkedRef.current = session;
     autoUnmasteredRef.current = session.autoUnmastered === true;
     originRef.current = session.origin;
+    learningContinuationRef.current = false;
     // Always keep ids for opening-stats; mastery writes stay review-gated.
     setRevisionIds({ fileId: session.fileId, pathId: session.pathId });
     setLineLabel(session.lineName?.trim() || session.displayName);
@@ -120,16 +125,28 @@ export default function OpeningPlayRoute() {
       attemptId: session.resumeAttemptId ?? `pending-${session.pathId}`,
       pathId: session.pathId,
       fileId: session.fileId,
+      folderId: session.folderId,
+      lineName: session.lineName?.trim() || session.displayName,
+      trainingSide: session.side,
+      originMode: session.origin,
     });
   }, []);
 
   const applyLine = useCallback(
-    (rep: ParsedRepertoire, name: string, pgn: string, nextColor: PlayerColor, index?: AlternateMoveIndex | null) => {
+    (
+      rep: ParsedRepertoire,
+      name: string,
+      pgn: string,
+      nextColor: PlayerColor,
+      index?: AlternateMoveIndex | null,
+      eligible?: string[],
+    ) => {
       setRepertoire(rep);
       setRepertoireName(name);
       setSourcePgn(pgn);
       setPlayerColor(nextColor);
       setAlternateIndex(index ?? null);
+      setEligiblePathIds(eligible ?? []);
       setError(null);
       setLoading(false);
       setLineKey((k) => k + 1);
@@ -137,60 +154,35 @@ export default function OpeningPlayRoute() {
     [],
   );
 
-  const activationLookup = useCallback((fileId: string, pathId: string): boolean | null => {
-    const snap = openingReviewLineActivationStore.getSnapshot();
-    if (!snap?.migratedAt) return null;
-    return isLineActivatedForReview(snap, fileId, pathId);
+  const scopedFromSession = useCallback((session: EphemeralOpeningSession) => {
+    return buildSameSideScopedExercise(session);
   }, []);
-
-  const scopedFromSession = useCallback(
-    (session: EphemeralOpeningSession) => {
-      const folder = repertoireService.getFolder(session.folderId);
-      const extras =
-        folder && folder.side === session.side
-          ? repertoireService
-              .getFiles(session.folderId)
-              .filter((f) => f.id !== session.fileId)
-              .map((f) => ({
-                fileId: f.id,
-                folderId: session.folderId,
-                pgnText: f.pgnText,
-                displayName: f.displayName?.trim() || f.filename,
-                reviewActivated: (pathId: string) => activationLookup(f.id, pathId),
-              }))
-          : [];
-      return buildScopedExerciseRepertoire(
-        {
-          fileId: session.fileId,
-          folderId: session.folderId,
-          pgnText: session.sourcePgn,
-          displayName: session.displayName,
-          reviewActivated: (pathId) => activationLookup(session.fileId, pathId),
-        },
-        extras,
-      );
-    },
-    [activationLookup],
-  );
 
   const onAlternateVariantSwitch = useCallback((sw: AlternateVariantSwitch) => {
     const hit = sw.hit;
     setTrainingPathSans([...hit.sans]);
     setTrainingPathId(hit.pathId);
     setLineLabel(hit.lineName?.trim() || hit.displayName || null);
-    setRevisionIds((prev) =>
-      prev
-        ? { fileId: hit.fileId || prev.fileId, pathId: hit.pathId }
-        : { fileId: hit.fileId, pathId: hit.pathId },
-    );
+    setRevisionIds({ fileId: hit.fileId, pathId: hit.pathId });
+    setPreferFolderId(hit.folderId);
+    if (sw.offReviewProgramme) {
+      learningContinuationRef.current = true;
+      // Review → learning: do not keep writing review mastery for this attempt.
+      if (originRef.current === 'review') {
+        originRef.current = 'study';
+      }
+    }
     const eph = parkedRef.current;
     if (eph) {
       const next: EphemeralOpeningSession = {
         ...eph,
         pathId: hit.pathId,
         pathSans: [...hit.sans],
-        fileId: hit.fileId || eph.fileId,
+        fileId: hit.fileId,
+        folderId: hit.folderId || eph.folderId,
         lineName: hit.lineName?.trim() || hit.displayName || eph.lineName,
+        origin: sw.offReviewProgramme ? 'study' : eph.origin,
+        autoUnmastered: sw.offReviewProgramme ? true : eph.autoUnmastered,
       };
       parkedRef.current = next;
       setEphemeralOpeningSession(next);
@@ -198,9 +190,9 @@ export default function OpeningPlayRoute() {
     if (bifurcationRef.current) {
       bifurcationRef.current = recordBifurcation(bifurcationRef.current, {
         ply: hit.plyIndex,
-        toPathId: hit.pathId,
-        toFileId: hit.fileId,
+        hit,
         offReviewProgramme: sw.offReviewProgramme,
+        leftTargetedScope: sw.leftTargetedScope,
       });
     }
   }, []);
@@ -225,6 +217,7 @@ export default function OpeningPlayRoute() {
             scoped.sourcePgn || eph.sourcePgn,
             eph.side === 'black' ? 'b' : 'w',
             scoped.alternateIndex,
+            scoped.eligiblePathIds,
           );
           return;
         }
@@ -253,6 +246,7 @@ export default function OpeningPlayRoute() {
               scoped.sourcePgn || session.sourcePgn,
               session.side === 'black' ? 'b' : 'w',
               scoped.alternateIndex,
+              scoped.eligiblePathIds,
             );
             return;
           }
@@ -337,6 +331,7 @@ export default function OpeningPlayRoute() {
         scoped.sourcePgn || eph.sourcePgn,
         eph.side === 'black' ? 'b' : 'w',
         scoped.alternateIndex,
+        scoped.eligiblePathIds,
       );
       return;
     }
@@ -361,6 +356,7 @@ export default function OpeningPlayRoute() {
       scoped.sourcePgn || session.sourcePgn,
       session.side === 'black' ? 'b' : 'w',
       scoped.alternateIndex,
+      scoped.eligiblePathIds,
     );
   }, [applyLine, rememberParked, scopedFromSession]);
 
@@ -428,32 +424,21 @@ export default function OpeningPlayRoute() {
       trainingPathId={trainingPathId}
       alternateIndex={alternateIndex}
       alternatePreferFolderId={preferFolderId}
+      eligiblePathIds={eligiblePathIds}
       onAlternateVariantSwitch={onAlternateVariantSwitch}
       reviewFileId={revisionIds?.fileId ?? parkedRef.current?.fileId ?? null}
       onPersistReviewResult={
-        originRef.current !== 'review'
+        originRef.current !== 'review' || learningContinuationRef.current
           ? undefined
           : async (stats: OpeningReviewAttemptSnapshot) => {
               const attr = bifurcationRef.current;
-              // Lot 04: never credit the abandoned start line after a bifurcation;
-              // credit only the path actually completed (and never auto-activate).
-              if (attr?.withholdStartedPathCredit && attr.creditPathId) {
-                if (attr.bifurcations.some((b) => b.offReviewProgramme)) {
-                  // Off-programme learning continuation — no revision success write.
-                  return;
-                }
-                await commitOpeningReviewAttempt(
-                  'review',
-                  attr.activeFileId || revisionIds?.fileId,
-                  attr.creditPathId,
-                  reviewResultFromAttempt(stats),
-                );
+              if (!attr || !mayWriteFullReviewSuccess(attr)) {
                 return;
               }
               await commitOpeningReviewAttempt(
                 'review',
-                revisionIds?.fileId,
-                revisionIds?.pathId,
+                attr.creditFileId || revisionIds?.fileId,
+                attr.creditPathId || revisionIds?.pathId,
                 reviewResultFromAttempt(stats),
               );
             }
@@ -545,16 +530,43 @@ function ReviewAttemptRecorder({
       }
       statsPersistedRef.current = true;
       const attr = bifurcationRef.current;
-      const creditFileId = attr?.activeFileId || fileId;
+      const creditFileId = attr?.creditFileId || attr?.activeFileId || fileId;
       const creditPathId = attr?.creditPathId || pathId;
+      // Partial / withheld credit: still persist the attempt, but only emit
+      // evaluated plies from the join point (handled via pathSans slice + counts).
+      const fromPly = attr?.creditMode === 'partial-from-join' ? attr.evaluatedFromPly : 0;
+      const creditSans =
+        pathSans && fromPly > 0 ? pathSans.slice(fromPly) : pathSans;
       const contentRevision =
         openingEnrichmentStore.getFileMeta(creditFileId)?.contentRevision ?? null;
       const endedAtIso = new Date().toISOString();
+      // Durable bifurcation ledger travels with the session via feeling=null slot
+      // is not used — store JSON in Async through parked extras; also stamp
+      // session lineIds with composite keys when bifurcations exist.
       void persistPlayOpeningStats({
-        snapshot: reviewStats,
+        snapshot:
+          attr?.creditMode === 'withheld'
+            ? {
+                ...reviewStats,
+                // Prevent perfect/success classification for off-programme / partial.
+                isSuccess: false,
+              }
+            : attr?.creditMode === 'partial-from-join'
+              ? {
+                  ...reviewStats,
+                  isSuccess: false,
+                  userMovesToFind: Math.max(
+                    0,
+                    (pathSans ?? []).filter((_, i) => {
+                      if (i < fromPly) return false;
+                      return trainingSide === 'white' ? i % 2 === 0 : i % 2 === 1;
+                    }).length,
+                  ),
+                }
+              : reviewStats,
         fileId: creditFileId,
         pathId: creditPathId,
-        pathSans,
+        pathSans: creditSans,
         trainingSide,
         contentRevision,
         sessionId: statsSessionIdRef.current,
@@ -565,8 +577,8 @@ function ReviewAttemptRecorder({
           0,
           Date.parse(endedAtIso) - Date.parse(startedAtIsoRef.current),
         ),
-        // Board presence follows modality (Play), not the Review selection strategy.
         exerciseMode: 'play',
+        bifurcation: attr ? serializeBifurcationAttribution(attr) : null,
       }).catch(() => {
         statsPersistedRef.current = false;
       });
@@ -581,16 +593,11 @@ function ReviewAttemptRecorder({
     persistStats('completed');
     if (origin !== 'review') return;
     const attr = bifurcationRef.current;
-    if (attr?.bifurcations.some((b) => b.offReviewProgramme)) {
-      // Learning continuation of a disabled line — do not mark review success.
-      return;
-    }
-    const creditFile = attr?.activeFileId || fileId;
-    const creditPath = attr?.creditPathId || pathId;
+    if (!attr || !mayWriteFullReviewSuccess(attr)) return;
     void commitOpeningReviewAttempt(
       'review',
-      creditFile,
-      creditPath,
+      attr.creditFileId || fileId,
+      attr.creditPathId || pathId,
       reviewResultFromAttempt(reviewStats),
     );
   }, [bifurcationRef, fileId, origin, pathId, persistStats, reviewStats, trainingState]);

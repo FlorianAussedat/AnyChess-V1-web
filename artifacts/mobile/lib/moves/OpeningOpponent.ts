@@ -12,11 +12,13 @@ import {
   type DeviationAnalysis,
 } from '@/lib/repertoire/RepertoireDeviationAnalyzer';
 import {
+  lineKeyOf,
   lookupAlternateContinuations,
   type AlternateContinuationHit,
   type AlternateMoveIndex,
 } from '@/lib/repertoire/alternateContinuations';
-import { movesForPosition } from '@/lib/repertoire/repertoireTree';
+import { continuePathFromSans } from '@/lib/repertoire/pathFromSans';
+import { movesForPosition, positionKey } from '@/lib/repertoire/repertoireTree';
 import { trainingPaths } from '@/lib/continueLine/RepertoireBranchSelector';
 import { tMsg } from '@/lib/i18n';
 import { formatNumberedSan } from './formatNumberedSan';
@@ -29,7 +31,9 @@ export { formatNumberedSan };
 export type AlternateVariantSwitch = {
   hit: AlternateContinuationHit;
   offReviewProgramme: boolean;
+  leftTargetedScope: boolean;
   previousPathId: string | null;
+  previousLineKey: string | null;
 };
 
 /** Explicit opening-training UI state. */
@@ -109,6 +113,10 @@ export class OpeningOpponent {
   private lastAlternateSwitch: AlternateVariantSwitch | null = null;
   private preferFileId: string | null = null;
   private preferFolderId: string | null = null;
+  private preferActivated = true;
+  private targetFileId: string | null = null;
+  private targetFolderId: string | null = null;
+  private eligiblePathIds: Set<string> | null = null;
 
   constructor(repertoire: ParsedRepertoire, stockfish: ChessEngine) {
     this.repertoire = repertoire;
@@ -125,10 +133,50 @@ export class OpeningOpponent {
     index?: AlternateMoveIndex | null;
     preferFileId?: string | null;
     preferFolderId?: string | null;
+    preferActivated?: boolean;
+    targetFileId?: string | null;
+    targetFolderId?: string | null;
+    /** Path ids in the live book that are review-eligible (opponent replies). */
+    eligiblePathIds?: Iterable<string> | null;
   }): void {
     this.alternateIndex = input.index ?? null;
     if (input.preferFileId !== undefined) this.preferFileId = input.preferFileId;
     if (input.preferFolderId !== undefined) this.preferFolderId = input.preferFolderId;
+    if (input.preferActivated !== undefined) this.preferActivated = input.preferActivated;
+    if (input.targetFileId !== undefined) this.targetFileId = input.targetFileId;
+    if (input.targetFolderId !== undefined) this.targetFolderId = input.targetFolderId;
+    if (input.eligiblePathIds !== undefined) {
+      this.eligiblePathIds = input.eligiblePathIds
+        ? new Set(input.eligiblePathIds)
+        : null;
+      this.book.setPathAllowed(
+        this.eligiblePathIds
+          ? (pathId) => this.eligiblePathIds!.has(pathId)
+          : null,
+      );
+    }
+  }
+
+  private bindStickyHit(hit: AlternateContinuationHit): void {
+    const synth = continuePathFromSans({
+      pathId: hit.pathId,
+      sans: hit.sans,
+      startFen: hit.startFen,
+      sourceLabel: hit.lineName ?? hit.displayName,
+    });
+    this.book.setPreferredPath(hit.pathId, synth, { stickyOnly: true });
+  }
+
+  private lookupOpts(historySansBefore: readonly string[]) {
+    return {
+      historySans: historySansBefore,
+      preferFileId: this.preferFileId,
+      preferFolderId: this.preferFolderId,
+      preferPathId: this.book.getPreferredPathId(),
+      preferActivated: this.preferActivated,
+      targetFileId: this.targetFileId,
+      targetFolderId: this.targetFolderId,
+    };
   }
 
   getLastAlternateSwitch(): AlternateVariantSwitch | null {
@@ -186,7 +234,14 @@ export class OpeningOpponent {
    * automatically after an error.
    */
   peekBookMoves(fen: string): ReturnType<typeof movesForPosition> {
-    return movesForPosition(this.repertoire, fen);
+    const fromIndex = movesForPosition(this.repertoire, fen);
+    const sticky = this.book.getSelectedPath();
+    if (!sticky) return fromIndex;
+    const ply = sticky.fensBefore.findIndex((f) => positionKey(f) === positionKey(fen));
+    if (ply < 0 || !sticky.choices[ply]) return fromIndex;
+    const choice = sticky.choices[ply]!;
+    if (fromIndex.some((m) => m.uci === choice.uci)) return fromIndex;
+    return [...fromIndex, choice];
   }
 
   /**
@@ -227,19 +282,27 @@ export class OpeningOpponent {
 
     // Cross-file / scoped repertoire move not yet in the live book index.
     if (this.alternateIndex) {
-      const lookup = lookupAlternateContinuations(this.alternateIndex, beforeFen, uci, {
-        historySans: historySansBefore,
-        preferFileId: this.preferFileId,
-        preferFolderId: this.preferFolderId,
-        preferPathId: this.book.getPreferredPathId(),
-      });
+      const lookup = lookupAlternateContinuations(
+        this.alternateIndex,
+        beforeFen,
+        uci,
+        this.lookupOpts(historySansBefore),
+      );
       if (lookup.kind === 'hit') {
         const previousPathId = this.book.getPreferredPathId();
-        this.book.setPreferredPath(lookup.selected.pathId);
+        const previousLineKey =
+          this.preferFileId && previousPathId
+            ? lineKeyOf(this.preferFileId, previousPathId)
+            : previousPathId;
+        this.bindStickyHit(lookup.selected);
+        this.preferFileId = lookup.selected.fileId || this.preferFileId;
+        this.preferFolderId = lookup.selected.folderId || this.preferFolderId;
         this.lastAlternateSwitch = {
           hit: lookup.selected,
           offReviewProgramme: lookup.offReviewProgramme,
+          leftTargetedScope: lookup.leftTargetedScope,
           previousPathId,
+          previousLineKey,
         };
         return null;
       }
@@ -270,16 +333,44 @@ export class OpeningOpponent {
     historySansBefore: readonly string[],
   ): void {
     const previousPathId = this.book.getPreferredPathId();
-    const historyLength = Math.max(0, plyAfterMove - 1);
-    const candidates = trainingPaths(this.repertoire).filter((path) => {
-      if (path.sans.length <= historyLength) return false;
-      if (path.sans[historyLength] !== played.san) return false;
-      const fenAt = path.fensBefore[historyLength];
-      if (!fenAt) return false;
-      return (
-        fenAt.split(' ').slice(0, 4).join(' ') ===
-        beforeFen.split(' ').slice(0, 4).join(' ')
+    const previousLineKey =
+      this.preferFileId && previousPathId
+        ? lineKeyOf(this.preferFileId, previousPathId)
+        : previousPathId;
+    const beforeKey = positionKey(beforeFen);
+
+    // Prefer alternate-index selection (activation-aware, composite identity).
+    if (this.alternateIndex) {
+      const lookup = lookupAlternateContinuations(
+        this.alternateIndex,
+        beforeFen,
+        uci,
+        this.lookupOpts(historySansBefore),
       );
+      if (lookup.kind === 'hit') {
+        const stillSame =
+          previousPathId &&
+          lookup.selected.pathId === previousPathId &&
+          (!this.preferFileId || lookup.selected.fileId === this.preferFileId);
+        if (stillSame && !lookup.offReviewProgramme) return;
+        this.bindStickyHit(lookup.selected);
+        this.preferFileId = lookup.selected.fileId || this.preferFileId;
+        this.preferFolderId = lookup.selected.folderId || this.preferFolderId;
+        this.lastAlternateSwitch = {
+          hit: lookup.selected,
+          offReviewProgramme: lookup.offReviewProgramme,
+          leftTargetedScope: lookup.leftTargetedScope,
+          previousPathId,
+          previousLineKey,
+        };
+        return;
+      }
+    }
+
+    const candidates = trainingPaths(this.repertoire).filter((path) => {
+      const ply = path.fensBefore.findIndex((f) => positionKey(f) === beforeKey);
+      if (ply < 0) return false;
+      return path.sans[ply] === played.san;
     });
     if (!candidates.length) return;
 
@@ -287,29 +378,20 @@ export class OpeningOpponent {
       previousPathId && candidates.some((p) => p.id === previousPathId);
     if (stillOnPreferred) return;
 
-    let selected = candidates[0]!;
-    if (this.alternateIndex) {
-      const lookup = lookupAlternateContinuations(this.alternateIndex, beforeFen, uci, {
-        historySans: historySansBefore,
-        preferFileId: this.preferFileId,
-        preferFolderId: this.preferFolderId,
-        preferPathId: previousPathId,
-      });
-      if (lookup.kind === 'hit') {
-        const match = candidates.find((c) => c.id === lookup.selected.pathId);
-        if (match) selected = match;
-        this.book.setPreferredPath(lookup.selected.pathId, match ?? undefined);
-        this.lastAlternateSwitch = {
-          hit: lookup.selected,
-          offReviewProgramme: lookup.offReviewProgramme,
-          previousPathId,
-        };
-        return;
-      }
+    // Never silently pick a disabled line for an automatic rebind.
+    const eligible = this.eligiblePathIds
+      ? candidates.filter((c) => this.eligiblePathIds!.has(c.id))
+      : candidates;
+    const pool = eligible.length ? eligible : [];
+    if (!pool.length) {
+      // Keep sticky path if player move was on-book but no eligible sibling —
+      // do not fall back to a disabled variant.
+      return;
     }
-
-    this.book.setPreferredPath(selected.id, selected);
+    const selected = pool[0]!;
+    this.book.setPreferredPath(selected.id, selected, { stickyOnly: true });
     if (previousPathId && previousPathId !== selected.id) {
+      const ply = selected.fensBefore.findIndex((f) => positionKey(f) === beforeKey);
       this.lastAlternateSwitch = {
         hit: {
           pathId: selected.id,
@@ -319,14 +401,23 @@ export class OpeningOpponent {
           startFen: selected.fensBefore[0],
           displayName: selected.sourceLabel ?? '',
           lineName: selected.sourceLabel ?? null,
-          reviewActivated: null,
-          plyIndex: historyLength,
+          reviewEligible: this.eligiblePathIds
+            ? this.eligiblePathIds.has(selected.id)
+            : null,
+          reviewActivated: this.eligiblePathIds
+            ? this.eligiblePathIds.has(selected.id)
+            : null,
+          plyIndex: ply >= 0 ? ply : Math.max(0, plyAfterMove - 1),
           uci,
           san: played.san,
           commonPrefixLength: historySansBefore.length,
+          isTransposition: false,
+          lineKey: lineKeyOf(this.preferFileId ?? '', selected.id),
         },
         offReviewProgramme: false,
+        leftTargetedScope: false,
         previousPathId,
+        previousLineKey,
       };
     }
   }

@@ -19,7 +19,7 @@ export function pieceKindFromSan(san: string): AssistPieceKind {
   return 'P';
 }
 
-/** i18n key fragment for piece labels (caller localises). */
+/** i18n key for L1 piece sentence (caller localises). */
 export function assistPieceMessageKey(kind: AssistPieceKind): string {
   switch (kind) {
     case 'K':
@@ -35,6 +35,25 @@ export function assistPieceMessageKey(kind: AssistPieceKind): string {
     case 'P':
     default:
       return 'openings.assistPiecePawn';
+  }
+}
+
+/** i18n key for L2 short piece name (never the full SAN). */
+export function assistPieceNameKey(kind: AssistPieceKind): string {
+  switch (kind) {
+    case 'K':
+      return 'openings.assistPieceNameKing';
+    case 'Q':
+      return 'openings.assistPieceNameQueen';
+    case 'R':
+      return 'openings.assistPieceNameRook';
+    case 'B':
+      return 'openings.assistPieceNameBishop';
+    case 'N':
+      return 'openings.assistPieceNameKnight';
+    case 'P':
+    default:
+      return 'openings.assistPieceNamePawn';
   }
 }
 

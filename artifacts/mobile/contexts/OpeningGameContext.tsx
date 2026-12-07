@@ -27,6 +27,7 @@ import type { ParsedRepertoire } from '@/lib/repertoire';
 import type { AlternateMoveIndex } from '@/lib/repertoire/alternateContinuations';
 import {
   assistPieceMessageKey,
+  assistPieceNameKey,
   pieceKindFromSan,
 } from '@/lib/openingsAssistance/assistLevels';
 import {
@@ -188,6 +189,8 @@ interface ProviderProps {
   /** Cross-file / activation-aware alternate index (Lot 04). */
   alternateIndex?: AlternateMoveIndex | null;
   alternatePreferFolderId?: string | null;
+  /** Live-book path ids that are review-eligible (opponent sticky filter). */
+  eligiblePathIds?: readonly string[] | null;
   /** Called when the player bifurcates onto another repertoire path. */
   onAlternateVariantSwitch?: (sw: AlternateVariantSwitch) => void;
   /** Repertoire file used to resolve translated PGN comments. */
@@ -215,6 +218,7 @@ export function OpeningGameProvider({
   trainingPathId = null,
   alternateIndex = null,
   alternatePreferFolderId = null,
+  eligiblePathIds = null,
   onAlternateVariantSwitch,
   reviewFileId = null,
   onPersistReviewResult,
@@ -307,6 +311,10 @@ export function OpeningGameProvider({
       index: alternateIndex,
       preferFileId: reviewFileId,
       preferFolderId: alternatePreferFolderId,
+      targetFileId: reviewFileId,
+      targetFolderId: alternatePreferFolderId,
+      preferActivated: true,
+      eligiblePathIds: eligiblePathIds ?? null,
     });
     opponentRef.current = opponent;
     setReady(false);
@@ -340,8 +348,18 @@ export function OpeningGameProvider({
       index: alternateIndex,
       preferFileId: reviewFileId,
       preferFolderId: alternatePreferFolderId,
+      targetFileId: reviewFileId,
+      targetFolderId: alternatePreferFolderId,
+      preferActivated: true,
+      eligiblePathIds: eligiblePathIds ?? null,
     });
-  }, [alternateIndex, alternatePreferFolderId, reviewFileId, trainingPathId]);
+  }, [
+    alternateIndex,
+    alternatePreferFolderId,
+    eligiblePathIds,
+    reviewFileId,
+    trainingPathId,
+  ]);
 
   React.useEffect(() => {
     opponentRef.current?.applyStrength(engineOptionsForBand(strengthBandId));
@@ -394,9 +412,11 @@ export function OpeningGameProvider({
       if (label) setActiveLineLabel(label);
       const banner = sw.offReviewProgramme
         ? tMsg('openings.variantOffReviewProgramme', { name: label ?? '' })
-        : tMsg('openings.variantSwitchAccepted', {
-            name: label ?? sw.hit.san,
-          });
+        : sw.leftTargetedScope
+          ? tMsg('openings.variantLeftTargetedScope', { name: label ?? '' })
+          : tMsg('openings.variantSwitchAccepted', {
+              name: label ?? sw.hit.san,
+            });
       setVariantSwitchBanner(banner);
       onAlternateSwitchRef.current?.(sw);
       return banner;
@@ -1025,11 +1045,12 @@ export function OpeningGameProvider({
       reviewFileId,
     );
     setAssistArrow({ from, to, kind: 'hint' });
-    const pieceKey = assistPieceMessageKey(pieceKindFromSan(san));
-    const piece = tMsg(pieceKey as 'openings.assistPiecePawn');
+    const pieceKey = assistPieceNameKey(pieceKindFromSan(san));
+    const piece = tMsg(pieceKey as 'openings.assistPieceNamePawn');
     const cue = tMsg('openings.assistPreciseHintStatus', { piece, square: to });
     setStatus(cue);
-    return { label, cue, from, to, comment };
+    // Lot 04 L2: never put the exact SAN in the label (that is L3).
+    return { label: '', cue, from, to, comment };
   }, [
     bumpReviewStats,
     gameRef,
