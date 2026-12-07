@@ -23,7 +23,7 @@ export const TREE_KNOWLEDGE_COLORS = KNOWLEDGE_STATE_COLORS;
  * Difficulty colors for a move/position performance band.
  *
  * Rules (documented for UI + tests):
- * - solid   → green  — regular first-try success with enough sample (≥3 presentations)
+ * - solid   → green  — ≥3 unaided clean presentations (assist/reveal ≠ solid)
  * - caution → amber  — occasional errors (1–2 distinct presentations with a miss, or mixed)
  * - frequent→ red    — ≥3 distinct presentations containing an error (same SoT as FE)
  * - unknown → grey   — never evaluated or insufficient data

@@ -20,6 +20,11 @@ export type OpeningSessionScope = {
   side?: 'white' | 'black' | 'all';
   /** Inclusive recursive folder id set; null/omit = no folder filter. */
   folderIds?: readonly string[] | null;
+  /**
+   * Explicit line keys (`fileId:pathId`). When set (including empty array),
+   * live next-line picks stay inside this set and never silently widen.
+   */
+  lineKeys?: readonly string[] | null;
 };
 
 let plan: OpeningSessionPlan | null = null;

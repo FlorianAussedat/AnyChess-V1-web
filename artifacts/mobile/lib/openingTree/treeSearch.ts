@@ -4,8 +4,11 @@
  * on every keystroke.
  */
 import { Chess } from 'chess.js';
+import { normalizeMoveInputToEnglish } from '../chess/notation.ts';
+import { openingStatsLineKey } from '../openingStats/identity.ts';
 import { chessPositionKey, normalizeStartFen } from './positionIdentity.ts';
 import type { OpeningTreeForest, OpeningTreeLineRef, OpeningTreeNode } from './types.ts';
+import type { TreeNodeComment } from './nodeComments.ts';
 
 export type TreeSearchHitKind =
   | 'opening-name'
@@ -22,6 +25,16 @@ export type TreeSearchHit = {
   nodeId: string | null;
   /** Matched snippet for UI. */
   label: string;
+  /** Composite identity for multiparty / shared path disambiguation. */
+  compositeId?: string;
+};
+
+export type TreeSearchResult = {
+  hits: TreeSearchHit[];
+  /** Total matches before the limit was applied. */
+  totalMatched: number;
+  /** Extra matches not shown because of the limit. */
+  truncatedCount: number;
 };
 
 function normalizeQuery(q: string): string {
@@ -29,17 +42,64 @@ function normalizeQuery(q: string): string {
 }
 
 function looksLikeFen(q: string): boolean {
-  return q.includes('/') && q.split(/\s+/).length >= 1 && q.split('/').length >= 6;
+  return q.includes('/') && q.split('/').length >= 6;
 }
 
-function tryPositionKey(raw: string): string | null {
+/** True when the query supplies enough FEN fields to avoid silent defaults. */
+function fenFieldsComplete(raw: string): boolean {
+  const parts = raw.trim().split(/\s+/);
+  // Require board + side + castling at minimum; do not invent castling rights.
+  return parts.length >= 3 && Boolean(parts[0]) && Boolean(parts[1]) && Boolean(parts[2]);
+}
+
+function tryPositionKeyStrict(raw: string): string | null {
+  if (!fenFieldsComplete(raw)) return null;
   try {
-    const fen = normalizeStartFen(raw.includes(' ') ? raw : `${raw} w - - 0 1`);
+    const parts = raw.trim().split(/\s+/);
+    const fen =
+      parts.length >= 6
+        ? parts.slice(0, 6).join(' ')
+        : parts.length >= 4
+          ? `${parts.slice(0, 4).join(' ')} 0 1`
+          : null;
+    if (!fen) return null;
     new Chess(fen);
     return chessPositionKey(fen);
   } catch {
     return null;
   }
+}
+
+function tokenizeSanQuery(q: string): string[] {
+  const stripped = q
+    .replace(/\d+\.+/g, ' ')
+    .replace(/[()]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!stripped) return [];
+  return stripped
+    .split(' ')
+    .map((tok) => normalizeMoveInputToEnglish(tok).toLowerCase())
+    .filter(Boolean);
+}
+
+function findSanSequenceEndPly(
+  pathSans: readonly string[],
+  tokens: readonly string[],
+): number | null {
+  if (tokens.length === 0) return null;
+  const path = pathSans.map((s) => s.toLowerCase());
+  for (let i = 0; i <= path.length - tokens.length; i += 1) {
+    let ok = true;
+    for (let j = 0; j < tokens.length; j += 1) {
+      if (path[i + j] !== tokens[j]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return i + tokens.length; // plyIndex after last matched move
+  }
+  return null;
 }
 
 function nodeForLinePrefix(
@@ -48,24 +108,21 @@ function nodeForLinePrefix(
   plyCount: number,
 ): string | null {
   const startKey = normalizeStartFen(line.startFen);
-  // Walk children by SAN.
   let node: OpeningTreeNode | undefined;
   for (const rootId of forest.roots) {
     const root = forest.nodes.get(rootId);
     if (!root) continue;
-    if (chessPositionKey(root.fen) === chessPositionKey(startKey) || root.fen === startKey) {
-      node = root;
-      break;
-    }
-  }
-  if (!node) {
-    // Fallback: match by lineKeysThrough on root with matching start.
-    for (const rootId of forest.roots) {
-      const root = forest.nodes.get(rootId)!;
-      if (root.lineKeysThrough.some((k) => k.startsWith(line.fileId))) {
+    if (
+      chessPositionKey(root.fen) === chessPositionKey(startKey) ||
+      root.fen === startKey
+    ) {
+      // Prefer a root that actually carries this line.
+      const lineKey = openingStatsLineKey(line.fileId, line.pathId);
+      if (root.lineKeysThrough.includes(lineKey) || forest.roots.length === 1) {
         node = root;
         break;
       }
+      if (!node) node = root;
     }
   }
   if (!node) return null;
@@ -87,28 +144,41 @@ function nodeForLinePrefix(
 }
 
 /**
- * Search forest lines. Optional `commentIndex` maps lineKey → comment texts.
+ * Search forest lines. Optional `commentIndex` maps lineKey → comment texts
+ * or detailed TreeNodeComment entries for precise node targeting.
  */
 export function searchOpeningTree(input: {
   forest: OpeningTreeForest;
   query: string;
   limit?: number;
-  commentIndex?: ReadonlyMap<string, readonly string[]>;
+  commentIndex?:
+    | ReadonlyMap<string, readonly string[]>
+    | ReadonlyMap<string, readonly TreeNodeComment[]>;
 }): TreeSearchHit[] {
+  return searchOpeningTreeDetailed(input).hits;
+}
+
+export function searchOpeningTreeDetailed(input: {
+  forest: OpeningTreeForest;
+  query: string;
+  limit?: number;
+  commentIndex?:
+    | ReadonlyMap<string, readonly string[]>
+    | ReadonlyMap<string, readonly TreeNodeComment[]>;
+}): TreeSearchResult {
   const q = normalizeQuery(input.query);
-  if (!q) return [];
+  if (!q) return { hits: [], totalMatched: 0, truncatedCount: 0 };
   const limit = input.limit ?? 40;
   const hits: TreeSearchHit[] = [];
 
   if (looksLikeFen(input.query.trim())) {
-    const key = tryPositionKey(input.query.trim());
+    const key = tryPositionKeyStrict(input.query.trim());
     if (key) {
       for (const node of input.forest.nodes.values()) {
         if (node.positionKey !== key) continue;
         for (const lineKey of node.lineKeysThrough) {
-          // lineKeysThrough uses openingStatsLineKey = fileId:pathId
           const match = input.forest.lines.find(
-            (l) => `${l.fileId}:${l.pathId}` === lineKey,
+            (l) => openingStatsLineKey(l.fileId, l.pathId) === lineKey,
           );
           if (!match) continue;
           hits.push({
@@ -117,20 +187,22 @@ export function searchOpeningTree(input: {
             line: match,
             nodeId: node.id,
             label: match.displayName,
+            compositeId: `${match.fileId}:${match.pathId}:${normalizeStartFen(match.startFen)}:${node.id}`,
           });
-          if (hits.length >= limit) return hits;
         }
       }
     }
+    // Incomplete FEN: do not invent side-to-move / castling defaults.
   }
 
-  const sanCompact = q.replace(/\d+\.+/g, '').replace(/\s+/g, ' ').trim();
+  // Preserve original casing so French piece letters (C/F/T/D/R) convert correctly.
+  const sanTokens = tokenizeSanQuery(input.query.trim());
 
   for (const line of input.forest.lines) {
     const name = line.displayName.toLowerCase();
     const folder = line.folderName.toLowerCase();
-    const sans = line.pathSans.join(' ').toLowerCase();
-    const sansJoined = line.pathSans.join('').toLowerCase();
+    const lineKey = openingStatsLineKey(line.fileId, line.pathId);
+    const compositeBase = `${line.fileId}:${line.pathId}:${normalizeStartFen(line.startFen)}`;
 
     if (name.includes(q)) {
       hits.push({
@@ -139,6 +211,7 @@ export function searchOpeningTree(input: {
         line,
         nodeId: nodeForLinePrefix(input.forest, line, 0),
         label: line.displayName,
+        compositeId: `${compositeBase}:name`,
       });
     } else if (folder.includes(q)) {
       hits.push({
@@ -147,52 +220,92 @@ export function searchOpeningTree(input: {
         line,
         nodeId: nodeForLinePrefix(input.forest, line, 0),
         label: `${line.folderName} · ${line.displayName}`,
+        compositeId: `${compositeBase}:folder`,
       });
-    } else if (
-      sanCompact.length >= 2 &&
-      (sans.includes(sanCompact) || sansJoined.includes(sanCompact.replace(/\s+/g, '')))
-    ) {
-      // Jump near the matched ply when possible.
-      const tokens = sanCompact.split(' ').filter(Boolean);
-      let ply = 0;
-      for (let i = 0; i < line.pathSans.length; i += 1) {
-        if (line.pathSans[i]!.toLowerCase() === tokens[0]) {
-          ply = i + 1;
-          break;
-        }
-      }
-      hits.push({
-        kind: 'san-sequence',
-        score: 80,
-        line,
-        nodeId: nodeForLinePrefix(input.forest, line, ply),
-        label: `${line.displayName} · ${line.pathSans.slice(0, 8).join(' ')}`,
-      });
-    } else if (input.commentIndex) {
-      const comments = input.commentIndex.get(`${line.fileId}:${line.pathId}`);
-      if (comments?.some((c) => c.toLowerCase().includes(q))) {
+    }
+
+    if (sanTokens.length >= 1) {
+      const endPly = findSanSequenceEndPly(line.pathSans, sanTokens);
+      if (endPly != null) {
         hits.push({
-          kind: 'comment',
-          score: 50,
+          kind: 'san-sequence',
+          score: 80 + Math.min(20, sanTokens.length),
           line,
-          nodeId: nodeForLinePrefix(input.forest, line, 0),
-          label: line.displayName,
+          nodeId: nodeForLinePrefix(input.forest, line, endPly),
+          label: `${line.displayName} · ${line.pathSans.slice(0, Math.max(8, endPly)).join(' ')}`,
+          compositeId: `${compositeBase}:san:${endPly}`,
         });
       }
     }
-    if (hits.length >= limit * 3) break;
+
+    if (input.commentIndex) {
+      const raw = input.commentIndex.get(lineKey);
+      if (raw && raw.length > 0) {
+        if (typeof raw[0] === 'string') {
+          const texts = raw as readonly string[];
+          if (texts.some((c) => c.toLowerCase().includes(q))) {
+            hits.push({
+              kind: 'comment',
+              score: 50,
+              line,
+              nodeId: nodeForLinePrefix(input.forest, line, 0),
+              label: line.displayName,
+              compositeId: `${compositeBase}:comment`,
+            });
+          }
+        } else {
+          const detailed = raw as readonly TreeNodeComment[];
+          for (const c of detailed) {
+            if (!c.text.toLowerCase().includes(q)) continue;
+            const targetPly = c.slot === 'before' ? c.ply : c.ply + 1;
+            hits.push({
+              kind: 'comment',
+              score: 55,
+              line,
+              nodeId: nodeForLinePrefix(input.forest, line, targetPly),
+              label: `${line.displayName} · ${c.text.slice(0, 80)}`,
+              compositeId: c.compositeId,
+            });
+          }
+        }
+      }
+    }
   }
 
   hits.sort((a, b) => b.score - a.score || a.label.localeCompare(b.label));
-  // Dedupe by fileId:pathId keeping best score.
   const seen = new Set<string>();
-  const out: TreeSearchHit[] = [];
+  const unique: TreeSearchHit[] = [];
   for (const hit of hits) {
-    const key = `${hit.line.fileId}:${hit.line.pathId}:${hit.kind}`;
+    const key =
+      hit.compositeId ??
+      `${hit.line.fileId}:${hit.line.pathId}:${hit.kind}:${hit.nodeId ?? ''}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push(hit);
-    if (out.length >= limit) break;
+    unique.push(hit);
   }
-  return out;
+  const totalMatched = unique.length;
+  const limited = unique.slice(0, limit);
+  return {
+    hits: limited,
+    totalMatched,
+    truncatedCount: Math.max(0, totalMatched - limited.length),
+  };
+}
+
+/** i18n key suffix for hit kinds (prefix with openings.treeSearchKind). */
+export function treeSearchHitKindMessageKey(kind: TreeSearchHitKind): string {
+  switch (kind) {
+    case 'opening-name':
+      return 'openings.treeSearchKindOpening';
+    case 'folder-name':
+      return 'openings.treeSearchKindFolder';
+    case 'san-sequence':
+      return 'openings.treeSearchKindSan';
+    case 'fen':
+      return 'openings.treeSearchKindFen';
+    case 'comment':
+      return 'openings.treeSearchKindComment';
+    default:
+      return 'openings.treeSearchKindOpening';
+  }
 }

@@ -23,15 +23,17 @@ import {
   layoutVisibleTree,
   type OpeningTreeForest,
   type OpeningTreeNodeId,
+  type TreeKnowledgeVisual,
 } from '@/lib/openingTree';
 import type { OpeningAdaptiveMasteryState } from '@/lib/openingRevision';
 import type { OpeningExerciseModeId } from '@/lib/openingStats';
 import { DesignTokens } from '@/constants/designTokens';
+import { TreeKnowledgeSegments } from '@/components/openings/tree/TreeKnowledgeSegments';
 
 const ACTIVE = '#E67A2E';
 const ACTIVE_TEXT = '#19130F';
 const NODE_WIDTH = 104;
-const NODE_HEIGHT = 56;
+const NODE_HEIGHT = 64;
 
 type Props = {
   forest: OpeningTreeForest;
@@ -42,8 +44,10 @@ type Props = {
   mode: OpeningExerciseModeId;
   unevaluatedLabel: string;
   position: React.ReactNode;
-  /** Lot 07 — optional fill color per node (knowledge / difficulty). */
+  /** Lot 07 — optional fill color per node (difficulty / uniform knowledge). */
   nodeColors?: ReadonlyMap<OpeningTreeNodeId, string>;
+  /** Lot 07 — knowledge segments for mixed branches. */
+  knowledgeVisuals?: ReadonlyMap<OpeningTreeNodeId, TreeKnowledgeVisual>;
   /** Lot 07 — nodes with PGN comments (discrete marker). */
   commentNodeIds?: ReadonlySet<OpeningTreeNodeId>;
   labels: {
@@ -56,6 +60,7 @@ type Props = {
     position: string;
     root: string;
     folded: (count: number) => string;
+    acquiredOfTotal?: (acquired: number, total: number) => string;
   };
 };
 
@@ -70,6 +75,7 @@ export function OpeningTreeGraphic({
   labels,
   position,
   nodeColors,
+  knowledgeVisuals,
   commentNodeIds,
 }: Props) {
   const colors = useColors();
@@ -114,6 +120,7 @@ export function OpeningTreeGraphic({
         onSelect={onSelect}
         masteryByNode={masteryByNode}
         nodeColors={nodeColors}
+        knowledgeVisuals={knowledgeVisuals}
         commentNodeIds={commentNodeIds}
         controls={
           <Tool
@@ -144,6 +151,7 @@ export function OpeningTreeGraphic({
                 onSelect={onSelect}
                 masteryByNode={masteryByNode}
                 nodeColors={nodeColors}
+                knowledgeVisuals={knowledgeVisuals}
                 commentNodeIds={commentNodeIds}
                 controls={
                   <>
@@ -178,6 +186,7 @@ function TreeCanvas({
   onSelect,
   masteryByNode,
   nodeColors,
+  knowledgeVisuals,
   commentNodeIds,
   controls,
 }: {
@@ -187,6 +196,7 @@ function TreeCanvas({
   onSelect: Props['onSelect'];
   masteryByNode: ReadonlyMap<OpeningTreeNodeId, string>;
   nodeColors?: ReadonlyMap<OpeningTreeNodeId, string>;
+  knowledgeVisuals?: ReadonlyMap<OpeningTreeNodeId, TreeKnowledgeVisual>;
   commentNodeIds?: ReadonlySet<OpeningTreeNodeId>;
   controls: React.ReactNode;
 }) {
@@ -366,8 +376,24 @@ function TreeCanvas({
                 ? `${node.movePrefix} ${node.label}`
                 : labels.root;
               const mastery = masteryByNode.get(node.id);
-              const tint = nodeColors?.get(node.id);
+              const knowledge = knowledgeVisuals?.get(node.id);
+              const tint =
+                knowledge && !knowledge.mixed && !knowledge.unavailable
+                  ? knowledge.color
+                  : nodeColors?.get(node.id);
+              const useLightText =
+                Boolean(tint) ||
+                Boolean(knowledge && (knowledge.mixed || knowledge.unavailable));
               const hasComment = commentNodeIds?.has(node.id) === true;
+              const acquiredCaption =
+                knowledge &&
+                !knowledge.unavailable &&
+                labels.acquiredOfTotal
+                  ? labels.acquiredOfTotal(
+                      knowledge.acquiredLabel.acquired,
+                      knowledge.acquiredLabel.total,
+                    )
+                  : undefined;
               return (
                 <Pressable
                   key={node.id}
@@ -389,7 +415,9 @@ function TreeCanvas({
                         ? ACTIVE
                         : tint
                           ? tint
-                          : colors.card,
+                          : knowledge
+                            ? '#2A3140'
+                            : colors.card,
                       borderColor: node.isActive
                         ? ACTIVE
                         : node.onActivePath
@@ -434,7 +462,7 @@ function TreeCanvas({
                         {
                           color: node.isActive
                             ? ACTIVE_TEXT
-                            : tint
+                            : useLightText
                               ? '#F5F7FA'
                               : colors.foreground,
                         },
@@ -453,7 +481,7 @@ function TreeCanvas({
                       {
                         color: node.isActive
                           ? ACTIVE_TEXT
-                          : tint
+                          : useLightText
                             ? '#F5F7FA'
                             : colors.foreground,
                       },
@@ -461,7 +489,17 @@ function TreeCanvas({
                   >
                     {node.movePrefix ? node.label : labels.root}
                   </Text>
-                  {mastery ? (
+                  {knowledge ? (
+                    <View style={styles.segmentSlot}>
+                      <TreeKnowledgeSegments
+                        visual={knowledge}
+                        compact
+                        caption={
+                          node.isActive ? undefined : acquiredCaption
+                        }
+                      />
+                    </View>
+                  ) : mastery ? (
                     <Text
                       numberOfLines={1}
                       style={[
@@ -469,7 +507,7 @@ function TreeCanvas({
                         {
                           color: node.isActive
                             ? ACTIVE_TEXT
-                            : tint
+                            : useLightText
                               ? 'rgba(245,247,250,0.85)'
                               : colors.mutedForeground,
                         },
@@ -539,6 +577,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     paddingHorizontal: 4,
   },
+  segmentSlot: { width: '92%', marginTop: 1 },
   foldedIcon: { position: 'absolute', top: 4, right: 5 },
   commentDot: {
     position: 'absolute',

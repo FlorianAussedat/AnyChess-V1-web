@@ -9,10 +9,12 @@ import {
   collectVisibleTreeRows,
   type OpeningTreeForest,
   type OpeningTreeNodeId,
+  type TreeKnowledgeVisual,
 } from '@/lib/openingTree';
 import type { OpeningAdaptiveMasteryState } from '@/lib/openingRevision';
 import type { OpeningExerciseModeId } from '@/lib/openingStats';
 import type { PedagogicalLineState } from '@/lib/openingPedagogy';
+import { TreeKnowledgeSegments } from '@/components/openings/tree/TreeKnowledgeSegments';
 
 import {
   deepSelectionScroll,
@@ -31,6 +33,7 @@ export function OpeningTreeVertical({
   onSelect,
   labels,
   nodeColors,
+  knowledgeVisuals,
   commentNodeIds,
 }: {
   forest: OpeningTreeForest;
@@ -40,8 +43,10 @@ export function OpeningTreeVertical({
   mode: OpeningExerciseModeId;
   selectedId: OpeningTreeNodeId | null;
   onSelect: (id: OpeningTreeNodeId) => void;
-  /** Lot 07 reading-mode tint. */
+  /** Lot 07 reading-mode tint (difficulty / uniform knowledge). */
   nodeColors?: ReadonlyMap<OpeningTreeNodeId, string>;
+  /** Lot 07 knowledge segments — preferred over solid tint when mixed. */
+  knowledgeVisuals?: ReadonlyMap<OpeningTreeNodeId, TreeKnowledgeVisual>;
   commentNodeIds?: ReadonlySet<OpeningTreeNodeId>;
   labels: {
     root: string;
@@ -50,6 +55,7 @@ export function OpeningTreeVertical({
     ending: string;
     transposition: string;
     unevaluated: string;
+    acquiredOfTotal?: (acquired: number, total: number) => string;
   };
 }) {
   const colors = useColors();
@@ -104,11 +110,17 @@ export function OpeningTreeVertical({
           node.san == null
             ? labels.root
             : `${node.moveNumber}${node.playedBy === 'white' ? '.' : '...'}${node.san}`;
-        const tint = nodeColors?.get(node.id);
+        const knowledge = knowledgeVisuals?.get(node.id);
+        const tint =
+          knowledge && !knowledge.mixed && !knowledge.unavailable
+            ? knowledge.color
+            : nodeColors?.get(node.id);
         const hasComment = commentNodeIds?.has(node.id) === true;
+        const useLightText =
+          Boolean(tint) || Boolean(knowledge && (knowledge.mixed || knowledge.unavailable));
         const detailColor = isActive
           ? ACTIVE_TEXT
-          : tint
+          : useLightText
             ? 'rgba(245,247,250,0.9)'
             : colors.mutedForeground;
         const border =
@@ -116,9 +128,20 @@ export function OpeningTreeVertical({
             ? ACTIVE_ORANGE
             : tint
               ? tint
-              : isContinuation || isAlternative
-                ? colors.primary
-                : colors.border;
+              : knowledge?.mixed
+                ? colors.border
+                : isContinuation || isAlternative
+                  ? colors.primary
+                  : colors.border;
+        const acquiredCaption =
+          knowledge &&
+          !knowledge.unavailable &&
+          labels.acquiredOfTotal
+            ? labels.acquiredOfTotal(
+                knowledge.acquiredLabel.acquired,
+                knowledge.acquiredLabel.total,
+              )
+            : undefined;
         return (
           <Pressable
             accessibilityRole="button"
@@ -134,7 +157,9 @@ export function OpeningTreeVertical({
                   ? ACTIVE_ORANGE
                   : tint
                     ? tint
-                    : colors.background,
+                    : knowledge
+                      ? '#2A3140'
+                      : colors.background,
                 borderWidth: isActive || onActivePath ? 2 : 1,
               },
             ]}
@@ -163,7 +188,7 @@ export function OpeningTreeVertical({
                   {
                     color: isActive
                       ? ACTIVE_TEXT
-                      : tint
+                      : useLightText
                         ? '#F5F7FA'
                         : colors.foreground,
                   },
@@ -174,6 +199,13 @@ export function OpeningTreeVertical({
                   ? ` · ${labels.transposition}`
                   : ''}
               </Text>
+              {knowledge ? (
+                <TreeKnowledgeSegments
+                  visual={knowledge}
+                  compact
+                  caption={acquiredCaption}
+                />
+              ) : null}
               <Text
                 numberOfLines={1}
                 style={[styles.meta, { color: detailColor }]}

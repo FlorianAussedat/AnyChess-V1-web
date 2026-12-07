@@ -271,7 +271,7 @@ describe('Lot 07 search & targeted training', () => {
     assert.equal(review.lines[0]!.fileId, 'f1');
   });
 
-  it('mid-line start marks partialCreditFromJoin', () => {
+  it('mid-line start is honest about beginning-of-line exercises', () => {
     const forest = buildOpeningTree({
       lines: [line({ fileId: 'f', pathId: 'p', pathSans: ['e4', 'e5', 'Nf3'] })],
     });
@@ -283,7 +283,8 @@ describe('Lot 07 search & targeted training', () => {
       selection: 'all-branch',
     });
     assert.ok(scope.startFromPly > 0);
-    assert.equal(scope.partialCreditFromJoin, true);
+    assert.equal(scope.exerciseStartsFromBeginning, true);
+    assert.equal(scope.partialCreditFromJoin, false);
   });
 });
 

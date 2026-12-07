@@ -1,10 +1,17 @@
 /**
  * Lot 07 — attach PGN comments to tree nodes without mutating sources.
- * Uses extractOpeningLinesFromPgn annotations (before/after) keyed by file+sans.
+ *
+ * before → node at the position *before* the move
+ * after  → node at the position *after* the move
+ *
+ * Exact path + startFen + gameIndex identity avoids multiparty / shared-prefix
+ * duplicates. Complexity: O(forest lines + extracted annotations), not
+ * O(annotations × nodes) linear scans.
  */
 import { extractOpeningLinesFromPgn } from '../repertoire/extractOpeningLinesFromPgn.ts';
 import type { StoredPgnFile } from '../repertoire/storage/types.ts';
 import { openingStatsLineKey } from '../openingStats/identity.ts';
+import { normalizeStartFen } from './positionIdentity.ts';
 import type { OpeningTreeForest, OpeningTreeNode } from './types.ts';
 
 export type TreeNodeComment = {
@@ -14,61 +21,67 @@ export type TreeNodeComment = {
   ply: number;
   slot: 'before' | 'after';
   text: string;
+  /** Start FEN of the source game (multiparty disambiguation). */
+  startFen: string;
+  /** 0-based game index inside the PGN file. */
+  gameIndex: number;
+  /** Composite identity for de-duplication. */
+  compositeId: string;
 };
 
 export type TreeCommentIndex = {
-  /** nodeId → comments at that ply (move that arrived at the node). */
+  /** nodeId → comments at that position. */
   byNodeId: Map<string, TreeNodeComment[]>;
   /** lineKey → all comment texts (for search). */
   byLineKey: Map<string, string[]>;
+  /** lineKey → comments with ply for precise search hits. */
+  byLineKeyDetailed: Map<string, TreeNodeComment[]>;
   /** nodeIds that have at least one comment. */
   nodeIdsWithComments: Set<string>;
 };
 
-function matchPathId(
-  forest: OpeningTreeForest,
-  fileId: string,
-  sans: readonly string[],
-): string | null {
-  const target = sans.join(' ');
-  for (const line of forest.lines) {
-    if (line.fileId !== fileId) continue;
-    if (line.pathSans.join(' ') === target) return line.pathId;
-  }
-  // Prefix match: longest line containing this sequence as prefix.
-  let best: string | null = null;
-  let bestLen = -1;
-  for (const line of forest.lines) {
-    if (line.fileId !== fileId) continue;
-    if (line.pathSans.length < sans.length) continue;
-    let ok = true;
-    for (let i = 0; i < sans.length; i += 1) {
-      if (line.pathSans[i] !== sans[i]) {
-        ok = false;
-        break;
-      }
-    }
-    if (ok && line.pathSans.length > bestLen) {
-      best = line.pathId;
-      bestLen = line.pathSans.length;
-    }
-  }
-  return best;
+function sansKey(sans: readonly string[]): string {
+  return sans.join(' ');
 }
 
-function findNodeId(
-  forest: OpeningTreeForest,
-  fileId: string,
-  pathId: string,
-  plyIndex: number,
-): string | null {
-  const lineKey = openingStatsLineKey(fileId, pathId);
-  for (const node of forest.nodes.values()) {
-    if (node.plyIndex !== plyIndex) continue;
-    if (!node.lineKeysThrough.includes(lineKey)) continue;
-    return node.id;
+function buildForestIndexes(forest: OpeningTreeForest): {
+  pathByFileSans: Map<string, { pathId: string; startFen: string; displayName: string }>;
+  nodeByLinePly: Map<string, string>;
+} {
+  const pathByFileSans = new Map<
+    string,
+    { pathId: string; startFen: string; displayName: string }
+  >();
+  for (const line of forest.lines) {
+    const key = `${line.fileId}\0${sansKey(line.pathSans)}\0${normalizeStartFen(line.startFen)}`;
+    // Prefer first exact registration; later identical paths share identity.
+    if (!pathByFileSans.has(key)) {
+      pathByFileSans.set(key, {
+        pathId: line.pathId,
+        startFen: normalizeStartFen(line.startFen),
+        displayName: line.displayName,
+      });
+    }
   }
-  return null;
+
+  const nodeByLinePly = new Map<string, string>();
+  for (const node of forest.nodes.values()) {
+    for (const lineKey of node.lineKeysThrough) {
+      nodeByLinePly.set(`${lineKey}\0${node.plyIndex}`, node.id);
+    }
+  }
+  return { pathByFileSans, nodeByLinePly };
+}
+
+function pushUnique(
+  map: Map<string, TreeNodeComment[]>,
+  key: string,
+  entry: TreeNodeComment,
+): void {
+  const list = map.get(key) ?? [];
+  if (list.some((c) => c.compositeId === entry.compositeId)) return;
+  list.push(entry);
+  map.set(key, list);
 }
 
 /**
@@ -81,9 +94,11 @@ export function buildTreeCommentIndex(input: {
 }): TreeCommentIndex {
   const byNodeId = new Map<string, TreeNodeComment[]>();
   const byLineKey = new Map<string, string[]>();
+  const byLineKeyDetailed = new Map<string, TreeNodeComment[]>();
   const nodeIdsWithComments = new Set<string>();
   const filesById = new Map(input.files.map((f) => [f.id, f]));
   const fileIds = new Set(input.forest.lines.map((l) => l.fileId));
+  const { pathByFileSans, nodeByLinePly } = buildForestIndexes(input.forest);
 
   for (const fileId of fileIds) {
     const file = filesById.get(fileId);
@@ -95,41 +110,55 @@ export function buildTreeCommentIndex(input: {
       continue;
     }
     for (const line of extracted.lines) {
-      const pathId = matchPathId(input.forest, fileId, line.sans);
-      if (!pathId) continue;
+      const startFen = normalizeStartFen(line.startFen);
+      const exactKey = `${fileId}\0${sansKey(line.sans)}\0${startFen}`;
+      const matched = pathByFileSans.get(exactKey);
+      if (!matched) {
+        // No exact forest line — skip to avoid shared-prefix duplicates.
+        continue;
+      }
+      const pathId = matched.pathId;
       const lineKey = openingStatsLineKey(fileId, pathId);
       const displayName =
-        input.forest.lines.find((l) => l.fileId === fileId && l.pathId === pathId)
-          ?.displayName ??
-        file.displayName ??
-        file.filename;
+        matched.displayName || file.displayName || file.filename;
+      const gameIndex = line.gameIndex ?? 0;
+
       for (const ann of line.plyAnnotations ?? []) {
-        const texts: { slot: 'before' | 'after'; text: string }[] = [];
+        const ply = ann.ply ?? 0;
+        const slots: { slot: 'before' | 'after'; text: string }[] = [];
         if (ann.commentBefore?.trim()) {
-          texts.push({ slot: 'before', text: ann.commentBefore.trim() });
+          slots.push({ slot: 'before', text: ann.commentBefore.trim() });
         }
         if (ann.comment?.trim()) {
-          texts.push({ slot: 'after', text: ann.comment.trim() });
+          slots.push({ slot: 'after', text: ann.comment.trim() });
         }
-        if (texts.length === 0) continue;
-        const plyIndex = (ann.ply ?? 0) + 1; // tree plyIndex after the move
-        const nodeId = findNodeId(input.forest, fileId, pathId, plyIndex);
-        for (const t of texts) {
+        for (const t of slots) {
+          const compositeId = `${fileId}:${pathId}:${startFen}:${gameIndex}:${ply}:${t.slot}:${t.text}`;
           const entry: TreeNodeComment = {
             fileId,
             pathId,
             displayName,
-            ply: ann.ply ?? 0,
+            ply,
             slot: t.slot,
             text: t.text,
+            startFen,
+            gameIndex,
+            compositeId,
           };
-          const list = byLineKey.get(lineKey) ?? [];
-          list.push(t.text);
-          byLineKey.set(lineKey, list);
+
+          const texts = byLineKey.get(lineKey) ?? [];
+          if (!texts.includes(t.text)) {
+            texts.push(t.text);
+            byLineKey.set(lineKey, texts);
+          }
+          pushUnique(byLineKeyDetailed, lineKey, entry);
+
+          // before → position before the move (plyIndex === ply)
+          // after  → position after the move  (plyIndex === ply + 1)
+          const targetPly = t.slot === 'before' ? ply : ply + 1;
+          const nodeId = nodeByLinePly.get(`${lineKey}\0${targetPly}`);
           if (nodeId) {
-            const atNode = byNodeId.get(nodeId) ?? [];
-            atNode.push(entry);
-            byNodeId.set(nodeId, atNode);
+            pushUnique(byNodeId, nodeId, entry);
             nodeIdsWithComments.add(nodeId);
           }
         }
@@ -137,7 +166,7 @@ export function buildTreeCommentIndex(input: {
     }
   }
 
-  return { byNodeId, byLineKey, nodeIdsWithComments };
+  return { byNodeId, byLineKey, byLineKeyDetailed, nodeIdsWithComments };
 }
 
 export function commentsForNode(

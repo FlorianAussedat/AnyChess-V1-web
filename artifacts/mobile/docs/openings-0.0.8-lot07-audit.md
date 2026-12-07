@@ -17,16 +17,16 @@ Ne pas confondre avec `ManageOpeningTree` (CRUD dossiers).
 |----------|--------|---------------|
 | Liste / Graphique | **EXISTS** | Conserver ; indépendant du mode de lecture |
 | Navigation / zoom / board | **EXISTS** | Préserver |
-| Indicateurs connaissances | **IMPROVE** | Peindre avec `visualTokens` ; agrégation explicite (pas « acquis » abusif) |
-| Agrégations nœud / branche | **EXISTS** / **IMPROVE** | Étendre difficulté + activation + comments |
-| Filtres camp / dossier / tags | **EXISTS** | Ajouter connaissances / difficultés / activation / commentaires / transpositions |
-| Fiche nœud | **EXISTS** / **IMPROVE** | Enrichir (pas de faux zéros) + CTAs |
+| Indicateurs connaissances | **DONE** (fiab.) | Barre segmentée + compteur ; pas de vert dominant abusif |
+| Agrégations nœud / branche | **DONE** (fiab.) | Index O(événements) ; SoT FE Lot 06 ; cache forêt |
+| Filtres camp / dossier / tags | **EXISTS** | Modes lecture + ciblage ; contrôles existants réutilisés |
+| Fiche nœud | **DONE** (fiab.) | Stats coup + commentaires consultables + CTAs |
 | Transpositions | **EXISTS** | Afficher clairement ; pas de fusion auto |
-| Recherche globale | **MISSING** → livrer | Nom, dossier, SAN, FEN (index, pas parse à chaque frappe) |
-| Commentaires PGN | **MISSING** sur arbre → livrer | Indicateur + consultation avant/après + multi-sources |
+| Recherche globale | **DONE** (fiab.) | SAN exact FR/EN, FEN strict, commentaires → bon nœud |
+| Commentaires PGN | **DONE** (fiab.) | before/after au bon nœud ; lien éditeur ; ids composites |
 | Lecteur PGN | **EXISTS** (handoff study) | Conserver historique vers analyseur |
-| Entraînement ciblé | **EXISTS** / **IMPROVE** | Apprentissage vs révision (activation) ; pas d’élargissement silencieux |
-| Santé répertoire | **MISSING** → livrer | Diagnostic objectif, aucune suggestion de variantes manquantes |
+| Entraînement ciblé | **DONE** (fiab.) | Sélections + Jouer/Réciter + `lineKeys` ; départ honnête |
+| Santé répertoire | **DONE** (fiab.) | UI arbre + diagnostic objectif, aucune suggestion manquante |
 | Bouton show/hide connaissances | **ABSENT** (volontaire) | Ne pas réintroduire |
 
 ## Réutilisation lots 01–06

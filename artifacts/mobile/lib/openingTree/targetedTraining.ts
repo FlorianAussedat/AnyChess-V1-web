@@ -4,6 +4,10 @@
  * Learning: all compatible lines (including deactivated).
  * Review: only effectively activated lines.
  * Never silently widen when the pool is exhausted.
+ *
+ * Mid-line honesty: Récite ignores startPly today, so scopes from a mid-tree
+ * node mark `exerciseStartsFromBeginning: true` and do not claim partial
+ * credit unless engines actually consume a start ply.
  */
 import type { PedagogicalLineState, PedagogicalStateId } from '../openingPedagogy/types.ts';
 import { openingStatsLineKey } from '../openingStats/identity.ts';
@@ -23,9 +27,12 @@ export type TargetedTrainingSelection =
   | 'unworked'
   | 'explicit';
 
+export type TargetedTrainingMode = 'play' | 'recite';
+
 export type TargetedTrainingScope = {
   kind: TargetedTrainingKind;
   selection: TargetedTrainingSelection;
+  mode: TargetedTrainingMode;
   /** Lines that will be trained — frozen for the free-session perimeter. */
   lines: OpeningTreeLineRef[];
   /** Count before launch (same as lines.length). */
@@ -34,10 +41,17 @@ export type TargetedTrainingScope = {
   /** Ply index of the selected node (0 = root / full lines). */
   startFromPly: number;
   /**
-   * When startFromPly > 0, hosts must not grant full SRS credit for unevaluated
-   * prefix plies (Lot 04 partial-from-join semantics).
+   * True when engines start at ply 0 even if the tree node is mid-line.
+   * Hosts must surface this to the user — do not claim mid-line join credit.
+   */
+  exerciseStartsFromBeginning: boolean;
+  /**
+   * Only true when a real mid-line start + ledger partial credit is wired.
+   * Currently always false (engines start from the beginning).
    */
   partialCreditFromJoin: boolean;
+  /** OpeningSessionScope.lineKeys freeze for next-line. */
+  lineKeys: string[];
 };
 
 function filterByPedagogy(
@@ -56,6 +70,7 @@ export function buildTargetedTrainingScope(input: {
   node: OpeningTreeNode;
   kind: TargetedTrainingKind;
   selection: TargetedTrainingSelection;
+  mode?: TargetedTrainingMode;
   pedagogicalStates?: ReadonlyMap<string, PedagogicalLineState>;
   /** lineKey → has frequent error somewhere on the line (or at this node). */
   frequentErrorLineKeys?: ReadonlySet<string>;
@@ -98,15 +113,44 @@ export function buildTargetedTrainingScope(input: {
   // learn: keep deactivated lines — do not gate on activation.
 
   const startFromPly = Math.max(0, input.node.plyIndex);
+  // Engines (Récite especially) start at ply 0 — be honest about it.
+  const exerciseStartsFromBeginning = true;
+  const lineKeys = lines.map((l) => openingStatsLineKey(l.fileId, l.pathId));
   return {
     kind: input.kind,
     selection: input.selection,
+    mode: input.mode ?? 'recite',
     lines,
     lineCount: lines.length,
     nodeId: input.node.id,
     startFromPly,
-    partialCreditFromJoin: startFromPly > 0,
+    exerciseStartsFromBeginning,
+    partialCreditFromJoin: false,
+    lineKeys,
   };
+}
+
+/** Eligible counts for the same node without launching. */
+export function countTargetedEligibles(input: {
+  forest: OpeningTreeForest;
+  node: OpeningTreeNode;
+  selection: TargetedTrainingSelection;
+  pedagogicalStates?: ReadonlyMap<string, PedagogicalLineState>;
+  frequentErrorLineKeys?: ReadonlySet<string>;
+  explicitLineKeys?: readonly string[];
+  foldersById?: ReadonlyMap<string, RepertoireFolder>;
+  filesById?: ReadonlyMap<string, StoredPgnFile>;
+  activationSnap?: OpeningReviewLineActivationSnapshot | null;
+}): { learn: number; review: number } {
+  const learn = buildTargetedTrainingScope({
+    ...input,
+    kind: 'learn',
+  }).lineCount;
+  const review = buildTargetedTrainingScope({
+    ...input,
+    kind: 'review',
+  }).lineCount;
+  return { learn, review };
 }
 
 /** Line keys with a frequent-error band at the given node performance map. */
@@ -116,4 +160,19 @@ export function frequentErrorLineKeysFromNodePerf(input: {
 }): Set<string> {
   if (!input.perf?.isFrequentError) return new Set();
   return new Set(input.node.lineKeysThrough);
+}
+
+/** Line keys that have frequent-error performance on any node of the forest. */
+export function frequentErrorLineKeysFromForestPerf(
+  perfByNode: ReadonlyMap<string, NodeMovePerformance>,
+  forest: OpeningTreeForest,
+): Set<string> {
+  const out = new Set<string>();
+  for (const [nodeId, perf] of perfByNode) {
+    if (!perf.isFrequentError) continue;
+    const node = forest.nodes.get(nodeId);
+    if (!node) continue;
+    for (const k of node.lineKeysThrough) out.add(k);
+  }
+  return out;
 }
