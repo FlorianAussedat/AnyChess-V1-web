@@ -127,6 +127,13 @@ export default function OpeningsHub() {
             onPress={() => router.push('/openings/tree' as Href)}
             testID="openings-hub-tree"
           />
+          <HubModeCard
+            title={t('community.title')}
+            description={t('community.hubHint')}
+            iconName="people-outline"
+            onPress={() => router.push('/openings/community' as Href)}
+            testID="openings-hub-community"
+          />
         </ScrollView>
       ) : (
         <View style={styles.centered} testID="openings-hub-fallback-loading">

@@ -32,6 +32,11 @@ export default function OpeningsLayout() {
       <Stack.Screen name="stats-line" />
       <Stack.Screen name="stats-attempt" />
       <Stack.Screen name="tree" />
+      <Stack.Screen name="community/index" />
+      <Stack.Screen name="community/[publicationId]" />
+      <Stack.Screen name="community/preview" />
+      <Stack.Screen name="community/publish" />
+      <Stack.Screen name="community/mine" />
     </Stack>
   );
 }

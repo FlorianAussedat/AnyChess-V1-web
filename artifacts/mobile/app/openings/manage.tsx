@@ -980,6 +980,11 @@ export default function OpeningsManageScreen() {
     },
     onDeleteFolder: askDeleteFolder,
     onDuplicateFolder: askDuplicateFolder,
+    onPublishFolder: (folder: RepertoireFolder) => {
+      router.push(
+        `/openings/community/publish?folderId=${encodeURIComponent(folder.id)}` as Href,
+      );
+    },
     onReorderFolder: (folder: RepertoireFolder, direction: 'up' | 'down') => {
       void reorderFolder(folder.id, direction);
     },

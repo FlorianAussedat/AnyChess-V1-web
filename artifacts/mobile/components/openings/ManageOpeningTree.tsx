@@ -49,6 +49,7 @@ type Props = {
   onMoveFolder: (folder: RepertoireFolder) => void;
   onDeleteFolder: (folder: RepertoireFolder) => void;
   onDuplicateFolder?: (folder: RepertoireFolder) => void;
+  onPublishFolder?: (folder: RepertoireFolder) => void;
   onReorderFolder: (folder: RepertoireFolder, direction: 'up' | 'down') => void;
   onReorderFile: (file: StoredPgnFile, direction: 'up' | 'down') => void;
   onReorderFolderToIndex: (folder: RepertoireFolder, toIndex: number) => void;
@@ -88,6 +89,7 @@ export function ManageOpeningTree({
   onMoveFolder,
   onDeleteFolder,
   onDuplicateFolder,
+  onPublishFolder,
   onReorderFolder,
   onReorderFile,
   onReorderFolderToIndex,
@@ -614,6 +616,17 @@ export function ManageOpeningTree({
                   >
                     <Ionicons name="book-outline" size={18} color={colors.primary} />
                   </Pressable>
+                  {onPublishFolder ? (
+                    <Pressable
+                      onPress={() => onPublishFolder(folder)}
+                      hitSlop={8}
+                      style={styles.iconHit}
+                      testID={`publish-folder-${folder.id}`}
+                      accessibilityLabel={t('community.publishAction')}
+                    >
+                      <Ionicons name="cloud-upload-outline" size={18} color={colors.primary} />
+                    </Pressable>
+                  ) : null}
                   {onDuplicateFolder ? (
                     <Pressable
                       onPress={() => onDuplicateFolder(folder)}

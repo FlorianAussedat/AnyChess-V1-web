@@ -1079,6 +1079,66 @@ export type MessageKey =
   | 'mesData.backupManual'
   | 'mesData.showAllBackups'
   | 'mesData.networkError'
+  | 'community.title'
+  | 'community.lead'
+  | 'community.hubHint'
+  | 'community.searchPlaceholder'
+  | 'community.filterAll'
+  | 'community.filterWhite'
+  | 'community.filterBlack'
+  | 'community.filterFrench'
+  | 'community.sortPopular'
+  | 'community.sortNewest'
+  | 'community.sortUpdated'
+  | 'community.myPublications'
+  | 'community.byAuthorSide'
+  | 'community.sideWhite'
+  | 'community.sideBlack'
+  | 'community.lineCount'
+  | 'community.tagComments'
+  | 'community.tagSheets'
+  | 'community.explore'
+  | 'community.mockNote'
+  | 'community.loadError'
+  | 'community.empty'
+  | 'community.missing'
+  | 'community.inventory'
+  | 'community.treePreview'
+  | 'community.sheetsPreview'
+  | 'community.sheetForFolder'
+  | 'community.download'
+  | 'community.downloadHint'
+  | 'community.downloadSuccess'
+  | 'community.downloadSuccessBody'
+  | 'community.downloadFailed'
+  | 'community.openLocal'
+  | 'community.signInToDownload'
+  | 'community.signInRequired'
+  | 'community.updatedSinceDownload'
+  | 'community.updatedSinceDownloadHint'
+  | 'community.previewTitle'
+  | 'community.previewReadonly'
+  | 'community.publishTitle'
+  | 'community.updatePublication'
+  | 'community.publishLead'
+  | 'community.fieldTitle'
+  | 'community.fieldDescription'
+  | 'community.fieldAuthor'
+  | 'community.fieldSide'
+  | 'community.fieldLanguage'
+  | 'community.publishPreviewStats'
+  | 'community.publishExclusions'
+  | 'community.rightsAttest'
+  | 'community.publishConfirm'
+  | 'community.publishSuccess'
+  | 'community.publishSuccessBody'
+  | 'community.publishFailed'
+  | 'community.viewPublication'
+  | 'community.mineEmpty'
+  | 'community.withdraw'
+  | 'community.withdrawConfirm'
+  | 'community.withdrawn'
+  | 'community.publishAction'
   | 'settings.levelDecrease'
   | 'settings.levelIncrease'
   | 'settings.title'
@@ -3640,6 +3700,76 @@ const fr: Dict = {
   'mesData.backupManual': 'Manuelle',
   'mesData.showAllBackups': 'Afficher toutes les sauvegardes ({count})',
   'mesData.networkError': 'Erreur réseau. Réessaie plus tard.',
+  'community.title': 'Répertoires de la communauté',
+  'community.lead': 'Trouvez votre prochain répertoire d’ouvertures.',
+  'community.hubHint': 'Explore et télécharge des répertoires partagés.',
+  'community.searchPlaceholder': 'Rechercher une ouverture…',
+  'community.filterAll': 'Tous',
+  'community.filterWhite': 'Blancs',
+  'community.filterBlack': 'Noirs',
+  'community.filterFrench': 'Français',
+  'community.sortPopular': 'Popularité',
+  'community.sortNewest': 'Nouveautés',
+  'community.sortUpdated': 'Mises à jour',
+  'community.myPublications': 'Mes publications',
+  'community.byAuthorSide': 'Par {author} · {side}',
+  'community.sideWhite': 'Blancs',
+  'community.sideBlack': 'Noirs',
+  'community.lineCount': '{count} lignes',
+  'community.tagComments': 'PGN commentés',
+  'community.tagSheets': 'Fiches',
+  'community.explore': 'Explorer le répertoire',
+  'community.mockNote':
+    'Catalogue démo — migration cloud préparée, design à finaliser au lot 12.',
+  'community.loadError': 'Impossible de charger le catalogue.',
+  'community.empty': 'Aucun répertoire ne correspond à ta recherche.',
+  'community.missing': 'Publication introuvable ou retirée.',
+  'community.inventory':
+    '{lines} lignes · {files} PGN · {sheets} fiches · {downloads} téléchargements · v{version}',
+  'community.treePreview': 'Arborescence',
+  'community.sheetsPreview': 'Fiches pédagogiques',
+  'community.sheetForFolder': 'Fiche ({folderId})',
+  'community.download': 'Télécharger une copie personnelle',
+  'community.downloadHint':
+    'La copie est indépendante, modifiable, et n’écrase jamais ton répertoire. Les lignes restent inactives en révision.',
+  'community.downloadSuccess': 'Téléchargement terminé',
+  'community.downloadSuccessBody':
+    'Une copie personnelle a été créée. Tes stats et connaissances restent inchangées.',
+  'community.downloadFailed': 'Téléchargement impossible',
+  'community.openLocal': 'Ouvrir la copie',
+  'community.signInToDownload': 'Connecte-toi pour télécharger',
+  'community.signInRequired': 'Connecte-toi pour gérer tes publications.',
+  'community.updatedSinceDownload': 'Mis à jour depuis votre téléchargement',
+  'community.updatedSinceDownloadHint':
+    'Consulte la nouvelle version puis importe manuellement ce dont tu as besoin. Aucune mise à jour automatique.',
+  'community.previewTitle': 'Aperçu PGN',
+  'community.previewReadonly': 'Consultation publique en lecture seule.',
+  'community.publishTitle': 'Publier mon répertoire',
+  'community.updatePublication': 'Mettre à jour la publication',
+  'community.publishLead':
+    'Seuls les dossiers, PGN et fiches sélectionnés sont partagés.',
+  'community.fieldTitle': 'Titre',
+  'community.fieldDescription': 'Description',
+  'community.fieldAuthor': 'Nom d’auteur public',
+  'community.fieldSide': 'Camp',
+  'community.fieldLanguage': 'Langue',
+  'community.publishPreviewStats':
+    'Aperçu : {folders} dossiers · {files} PGN · {sheets} fiches · ~{lines} lignes',
+  'community.publishExclusions':
+    'Exclus : stats, connaissances, activations, parties, préférences, sauvegardes.',
+  'community.rightsAttest':
+    'Je confirme disposer des droits nécessaires pour partager ce contenu.',
+  'community.publishConfirm': 'Publier',
+  'community.publishSuccess': 'Publication réussie',
+  'community.publishSuccessBody': 'Ton répertoire est visible dans le catalogue.',
+  'community.publishFailed': 'Publication impossible',
+  'community.viewPublication': 'Voir la fiche',
+  'community.mineEmpty': 'Tu n’as pas encore de publication.',
+  'community.withdraw': 'Retirer',
+  'community.withdrawConfirm':
+    'Retirer cette publication du catalogue ? Les copies déjà téléchargées restent chez leurs propriétaires.',
+  'community.withdrawn': 'retirée',
+  'community.publishAction': 'Publier mon répertoire',
   'settings.levelDecrease': 'Diminuer le niveau',
   'settings.levelIncrease': 'Augmenter le niveau',
   'settings.title': 'Paramètres',
@@ -6338,6 +6468,76 @@ const en: Dict = {
   'mesData.backupManual': 'Manual',
   'mesData.showAllBackups': 'Show all backups ({count})',
   'mesData.networkError': 'Network error. Try again later.',
+  'community.title': 'Community repertoires',
+  'community.lead': 'Find your next opening repertoire.',
+  'community.hubHint': 'Browse and download shared repertoires.',
+  'community.searchPlaceholder': 'Search an opening…',
+  'community.filterAll': 'All',
+  'community.filterWhite': 'White',
+  'community.filterBlack': 'Black',
+  'community.filterFrench': 'French',
+  'community.sortPopular': 'Popular',
+  'community.sortNewest': 'Newest',
+  'community.sortUpdated': 'Updated',
+  'community.myPublications': 'My publications',
+  'community.byAuthorSide': 'By {author} · {side}',
+  'community.sideWhite': 'White',
+  'community.sideBlack': 'Black',
+  'community.lineCount': '{count} lines',
+  'community.tagComments': 'Commented PGNs',
+  'community.tagSheets': 'Sheets',
+  'community.explore': 'Explore repertoire',
+  'community.mockNote':
+    'Demo catalog — cloud migration prepared; visual polish in lot 12.',
+  'community.loadError': 'Could not load the catalog.',
+  'community.empty': 'No repertoire matches your search.',
+  'community.missing': 'Publication missing or withdrawn.',
+  'community.inventory':
+    '{lines} lines · {files} PGNs · {sheets} sheets · {downloads} downloads · v{version}',
+  'community.treePreview': 'Tree',
+  'community.sheetsPreview': 'Pedagogical sheets',
+  'community.sheetForFolder': 'Sheet ({folderId})',
+  'community.download': 'Download a personal copy',
+  'community.downloadHint':
+    'The copy is independent and editable, and never overwrites your repertoire. Lines stay inactive for review.',
+  'community.downloadSuccess': 'Download complete',
+  'community.downloadSuccessBody':
+    'A personal copy was created. Your stats and knowledge stay unchanged.',
+  'community.downloadFailed': 'Download failed',
+  'community.openLocal': 'Open copy',
+  'community.signInToDownload': 'Sign in to download',
+  'community.signInRequired': 'Sign in to manage your publications.',
+  'community.updatedSinceDownload': 'Updated since your download',
+  'community.updatedSinceDownloadHint':
+    'Browse the new version, then manually import what you need. No automatic updates.',
+  'community.previewTitle': 'PGN preview',
+  'community.previewReadonly': 'Public read-only consultation.',
+  'community.publishTitle': 'Publish my repertoire',
+  'community.updatePublication': 'Update publication',
+  'community.publishLead':
+    'Only the selected folders, PGNs and sheets are shared.',
+  'community.fieldTitle': 'Title',
+  'community.fieldDescription': 'Description',
+  'community.fieldAuthor': 'Public author name',
+  'community.fieldSide': 'Side',
+  'community.fieldLanguage': 'Language',
+  'community.publishPreviewStats':
+    'Preview: {folders} folders · {files} PGNs · {sheets} sheets · ~{lines} lines',
+  'community.publishExclusions':
+    'Excluded: stats, knowledge, activations, games, preferences, backups.',
+  'community.rightsAttest':
+    'I confirm I have the rights required to share this content.',
+  'community.publishConfirm': 'Publish',
+  'community.publishSuccess': 'Published',
+  'community.publishSuccessBody': 'Your repertoire is visible in the catalog.',
+  'community.publishFailed': 'Publish failed',
+  'community.viewPublication': 'View publication',
+  'community.mineEmpty': 'You have no publications yet.',
+  'community.withdraw': 'Withdraw',
+  'community.withdrawConfirm':
+    'Withdraw this publication from the catalog? Copies already downloaded stay with their owners.',
+  'community.withdrawn': 'withdrawn',
+  'community.publishAction': 'Publish my repertoire',
   'settings.levelDecrease': 'Decrease level',
   'settings.levelIncrease': 'Increase level',
   'settings.title': 'Settings',
