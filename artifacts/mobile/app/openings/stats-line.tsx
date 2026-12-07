@@ -2,7 +2,7 @@ import { pedagogicalStateColors } from '@/components/openings/stats/PedagogicalD
 /**
  * Individual opening-line progress (stable fileId + pathId).
  * Local ledger only — never waits on remote sync.
- * Theme: AnyChess night-blue + orange via useColors / DesignTokens.
+ * Theme: Éclipse Focus via useColors / DesignTokens (Lot 12B).
  */
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
@@ -426,9 +426,7 @@ export default function OpeningsStatsLineScreen() {
             {t('openings.linePerfTitle')}
           </Text>
           <View style={styles.grid} testID="stats-line-perf">
-            <View
-              style={[styles.metric, { borderColor: colors.border, backgroundColor: colors.card }]}
-            >
+            <View style={styles.metric}>
               <Text style={[styles.metricValue, { color: colors.foreground }]}>
                 {formatRate(model.performance.firstTryRate.rate)}
               </Text>
@@ -446,9 +444,7 @@ export default function OpeningsStatsLineScreen() {
                 );
               })()}
             </View>
-            <View
-              style={[styles.metric, { borderColor: colors.border, backgroundColor: colors.card }]}
-            >
+            <View style={styles.metric}>
               <Text style={[styles.metricValue, { color: colors.masteryAcquired ?? '#53BA90' }]}>
                 {model.performance.unaidedAttemptRate.denominator > 0
                   ? `${model.performance.unaidedAttemptRate.numerator}/${model.performance.unaidedAttemptRate.denominator}`
@@ -632,18 +628,26 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     marginTop: 6,
   },
-  card: { borderRadius: 12, padding: 12, gap: 5 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  card: {
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 14,
+    gap: 5,
+  },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
   metric: {
     width: '47%',
     flexGrow: 1,
     borderWidth: 0,
-    borderRadius: 10,
-    padding: 10,
+    paddingVertical: 4,
     gap: 2,
   },
-  metricValue: { fontSize: 18, fontFamily: 'Inter_700Bold' },
-  metricLabel: { fontSize: 11 },
+  metricValue: {
+    fontSize: 28,
+    fontFamily: 'Inter_700Bold',
+    fontVariant: ['tabular-nums'],
+  },
+  metricLabel: { fontSize: 12 },
   actions: { gap: 8 },
   action: {
     borderRadius: 10,

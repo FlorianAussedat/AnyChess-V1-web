@@ -149,7 +149,7 @@ export function VisualExerciseHistoryStrip({
                   ]}
                   testID={`${testID}-cell-${index}`}
                 >
-                  <Ionicons name={icon} size={14} color={colors.primaryForeground} />
+                  <Ionicons name={icon} size={14} color={colors.foreground} />
                 </Pressable>
               );
             })}

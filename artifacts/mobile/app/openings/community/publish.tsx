@@ -311,7 +311,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: 8 },
   chip: {
     borderWidth: 1,
-    borderRadius: 999,
+    borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 8,
   },

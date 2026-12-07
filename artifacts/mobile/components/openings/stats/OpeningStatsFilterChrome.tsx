@@ -340,7 +340,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   tabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
-  tab: { flexGrow: 1, minHeight: 44, paddingHorizontal: 5, justifyContent: 'center', alignItems: 'center', borderRadius: 9 },
+  tab: { flexGrow: 1, minHeight: 44, paddingHorizontal: 5, justifyContent: 'center', alignItems: 'center', borderRadius: 10 },
   toolbar: { flexDirection: 'row', alignItems: 'stretch', gap: 8 },
   hScroll: {
     flexGrow: 0,

@@ -95,15 +95,23 @@ export default function CommunityMineScreen() {
           {t('community.mineEmpty')}
         </Text>
       ) : (
-        <ScrollView contentContainerStyle={{ gap: 10 }}>
+        <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
           {items.map((item) => (
             <View
               key={item.id}
-              style={[styles.card, { borderColor: colors.border, backgroundColor: colors.card }]}
+              style={[styles.row, { borderBottomColor: colors.border }]}
               testID={`community-mine-${item.id}`}
             >
-              <Text style={{ color: colors.foreground, fontWeight: '700' }}>{item.title}</Text>
-              <Text style={{ color: colors.mutedForeground, marginTop: 4 }}>
+              <Text
+                style={{
+                  color: colors.foreground,
+                  fontFamily: DesignTokens.typography.weightSemiBold,
+                  fontSize: 16,
+                }}
+              >
+                {item.title}
+              </Text>
+              <Text style={{ color: colors.mutedForeground, marginTop: 4, fontSize: 13 }}>
                 v{item.version}
                 {item.withdrawnAtIso ? ` · ${t('community.withdrawn')}` : ''}
                 {` · ${item.downloadCount} ↓`}
@@ -113,6 +121,7 @@ export default function CommunityMineScreen() {
                   onPress={() =>
                     router.push(`/openings/community/${item.id}` as Href)
                   }
+                  style={styles.actionHit}
                 >
                   <Text style={{ color: colors.primary }}>{t('community.viewPublication')}</Text>
                 </Pressable>
@@ -124,6 +133,7 @@ export default function CommunityMineScreen() {
                         `/openings/manage?communityPublicationId=${encodeURIComponent(item.id)}` as Href,
                       )
                     }
+                    style={styles.actionHit}
                   >
                     <Text style={{ color: colors.primary }}>
                       {t('community.updatePublication')}
@@ -131,7 +141,7 @@ export default function CommunityMineScreen() {
                   </Pressable>
                 ) : null}
                 {!item.withdrawnAtIso ? (
-                  <Pressable onPress={() => onWithdraw(item.id)}>
+                  <Pressable onPress={() => onWithdraw(item.id)} style={styles.actionHit}>
                     <Text style={{ color: colors.destructive }}>{t('community.withdraw')}</Text>
                   </Pressable>
                 ) : null}
@@ -154,14 +164,20 @@ const styles = StyleSheet.create({
     fontSize: 22,
     fontFamily: DesignTokens.typography.weightBold,
   },
-  card: {
-    borderWidth: 1,
-    borderRadius: 14,
-    padding: 12,
+  row: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 14,
+    gap: 2,
   },
   actions: {
     flexDirection: 'row',
-    gap: 16,
+    flexWrap: 'wrap',
+    gap: 8,
     marginTop: 10,
+  },
+  actionHit: {
+    minHeight: DesignTokens.minTouchTarget,
+    justifyContent: 'center',
+    paddingRight: 8,
   },
 });

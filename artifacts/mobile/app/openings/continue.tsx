@@ -1446,12 +1446,12 @@ export default function ContinueLineScreen() {
 const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   title: { fontSize: 22, fontFamily: 'Inter_700Bold' },
-  card: { borderWidth: 1, borderRadius: 14, padding: 14, gap: 4 },
+  card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 14, padding: 14, gap: 4 },
   turnRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: DesignTokens.spacing.xs },
   feedback: { fontSize: 14, lineHeight: 20, fontFamily: DesignTokens.typography.weightSemiBold },
   micBtn: {
     minHeight: DesignTokens.minTouchTarget,
-    borderRadius: 14,
+    borderRadius: 10,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1459,7 +1459,7 @@ const styles = StyleSheet.create({
   },
   btn: {
     minHeight: 48,
-    borderRadius: 12,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 16,
