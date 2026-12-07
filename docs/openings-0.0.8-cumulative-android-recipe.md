@@ -251,6 +251,8 @@ Recette Pixel **non déclarée**. Détail : `docs/openings-0.0.8-lot08-pixel-che
 - `docs/openings-0.0.8-lot08-pixel-checklist.md`
 - `docs/openings-lot08-import-classification-mock.png`
 - `docs/openings-lot08-analyse-repertoire-mock.png`
+- `docs/openings-lot08-analyse-repertoire-mock-v2.png` (fiabilisation)
+- Fiabilisation #194 : conformité sans pénalité fin prépa / adverse ; navigation réelle ; cache fingerprint
 
 ---
 

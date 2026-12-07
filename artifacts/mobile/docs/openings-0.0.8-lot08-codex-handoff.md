@@ -2,33 +2,33 @@
 
 ## Objectif
 
-Affiner `/parties/import` et `/parties/repertoire-analysis` (thème Éclipse) pour coller aux maquettes Lot 08, sans changer les règles métier de classification.
+Affiner `/parties/import` et `/parties/repertoire-analysis` (Éclipse) pour coller aux maquettes Lot 08 / fiabilisation, sans changer les règles métier.
 
 ## Références
 
-- `docs/openings-lot08-import-classification-mock.png` — import + pastilles de classification
-- `docs/openings-lot08-analyse-repertoire-mock.png` — rapport « Ma préparation en partie »
+- `docs/openings-lot08-import-classification-mock.png`
+- `docs/openings-lot08-analyse-repertoire-mock.png`
+- `docs/openings-lot08-analyse-repertoire-mock-v2.png` (fiabilisation — score X/Y, pastille sortie, point de divergence, grille d’actions)
+- `docs/openings-lot08-reliability-issues.png` (points corrigés côté moteur)
 
 ## Déjà livré (agent)
 
-- Écran import bibliothèque + liens Chess.com / Lichess + fetch Lichess public
-- Rapport : résumé / conformité / chronologie / divergence / actions
-- Couleurs distinctes : conforme (vert), sortie personnelle (orange), sortie adverse (bleu), fin de prépa (gris), transposition (bleu clair)
-- CTA Retravailler / Voir PGN / Analyser / Arbre / Cours
-- Sélection de camp
+- Rapport : résumé / conformité explicite / chronologie complète / divergence / actions
+- Couleurs : conforme vert, sortie perso orange, adverse bleu, fin gris, transposition bleu clair
+- Toutes les continuations préparées ; sélecteur de variante
+- CTA Retravailler (depuis début) / PGN / Analyser / Arbre / Cours / Fiche pédagogique
+- États uncovered / empty / invalid-fen ; libellés FR/EN
+- Message « ce n’est pas un mauvais coup »
 
 ## À peaufiner (Codex / lot 12)
 
-- Pastilles de classification alignées maquette (libellés FR)
-- Tuiles métriques densité / typo
-- Breadcrumb « MES PARTIES / ANALYSE DU RÉPERTOIRE »
-- Icônes check / branche / exclamation
-- Fonds résiduels clairs, modales, safe areas, transitions
-- Captures Pixel (après APK lot 13)
+- Densité typo score « 8 / 9 coups »
+- Pastille « Sortie personnelle »
+- Grille 2×2 d’actions secondaires + icônes
+- Breadcrumb MES PARTIES / ANALYSE
+- Safe areas / fonds hérités
+- Captures Pixel (APK lot 13)
 
 ## Contraintes
 
-Pas de rouge systématique pour hors répertoire.  
-Pas de score global arbitraire sans dénominateur.  
-Pas d’activation auto ni d’ajout auto de variantes.  
-Refonte globale → lot 12.
+Pas de rouge « faute ». Pas de score sans dénominateur. Pas d’activation / ajout auto. Refonte globale → lot 12.

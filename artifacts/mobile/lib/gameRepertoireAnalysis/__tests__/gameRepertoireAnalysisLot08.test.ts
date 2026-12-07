@@ -328,10 +328,20 @@ describe('Lot 08 import / platform / cache isolation', () => {
       userSide: 'white',
       index,
     });
-    const fp1 = repertoireFingerprint([{ fileId: 'f', pathId: 'p', contentRevision: 1 }]);
+    const fp1 = repertoireFingerprint({
+      gameId: game.id,
+      gameFingerprint: game.fingerprint,
+      userSide: 'white',
+      files: [{ fileId: 'f', contentRevision: 1 }],
+    });
     setCachedGameRepertoireReport(game.id, 'white', fp1, report);
     assert.ok(getCachedGameRepertoireReport(game.id, 'white', fp1));
-    const fp2 = repertoireFingerprint([{ fileId: 'f', pathId: 'p', contentRevision: 2 }]);
+    const fp2 = repertoireFingerprint({
+      gameId: game.id,
+      gameFingerprint: game.fingerprint,
+      userSide: 'white',
+      files: [{ fileId: 'f', contentRevision: 2 }],
+    });
     assert.equal(getCachedGameRepertoireReport(game.id, 'white', fp2), null);
   });
 

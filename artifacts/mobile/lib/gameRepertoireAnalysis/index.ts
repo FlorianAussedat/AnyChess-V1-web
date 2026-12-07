@@ -5,6 +5,8 @@
 export type {
   GameRepertoireMoveKind,
   GameRepertoireExitCause,
+  GameRepertoireCoverage,
+  GameRepertoireMatchedLine,
   GameRepertoireMoveAnnotation,
   GameRepertoireReport,
   AnalyzeGameInput,
@@ -34,8 +36,13 @@ export {
   setCachedGameRepertoireReport,
   invalidateGameRepertoireReports,
   invalidateAllGameRepertoireReports,
+  invalidateGameRepertoireReportsForAccount,
   repertoireFingerprint,
+  repertoireFingerprintFromLines,
+  type RepertoireFingerprintInput,
 } from './reportCache.ts';
+
+export { buildGameRepertoireCacheFingerprint } from './fingerprint.ts';
 
 export {
   PLATFORM_EXPORT_LINKS,
@@ -51,6 +58,27 @@ export {
   fetchChessComPublicGamesPgn,
   type PublicGamesFetchResult,
 } from './fetchPublicGames.ts';
+
+export {
+  hrefSeePgnAtMove,
+  hrefAnalyzeBeforeDivergence,
+  hrefFolderSheet,
+  hrefCourseAtLine,
+  hrefOpeningsTree,
+  pickPrimaryDivergenceLine,
+  readerNodeIdAfterPly,
+  readerNodeIdBeforePly,
+  resolveRetrainMode,
+  lineKeyOfMatched,
+  type RetrainMode,
+} from './navigation.ts';
+
+export {
+  setParkedTreeFocus,
+  takeParkedTreeFocus,
+  peekParkedTreeFocus,
+  type ParkedTreeFocus,
+} from './parkedTreeFocus.ts';
 
 /** Assert helpers — imported games must not write opening stats / SRS. */
 export const GAME_REPERTOIRE_ANALYSIS_ISOLATION = {

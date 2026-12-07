@@ -1068,6 +1068,14 @@ export type MessageKey =
   | 'parties.repertoireConformity'
   | 'parties.repertoireConformityUndefined'
   | 'parties.repertoireConformityExplained'
+  | 'parties.repertoirePlayed'
+  | 'parties.repertoireNotBad'
+  | 'parties.repertoireRetrainFromStart'
+  | 'parties.repertoireOpenCourse'
+  | 'parties.repertoireUncovered'
+  | 'parties.repertoireEmpty'
+  | 'parties.repertoireInvalidFen'
+  | 'parties.repertoirePickVariant'
   | 'parties.gameMissing'
   | 'parties.emptyFolder'
   | 'parties.moveGame'
@@ -3512,7 +3520,16 @@ const fr: Dict = {
   'parties.repertoireConformity': 'Taux de conformité',
   'parties.repertoireConformityUndefined': 'Pas assez de coups personnels en préparation pour un taux.',
   'parties.repertoireConformityExplained':
-    'Coups personnels conformes / coups personnels avant sortie (sortie adverse non pénalisante).',
+    'Coups personnels conformes / (conformes + sorties personnelles). Fin de préparation et sortie adverse n’entrent pas au dénominateur.',
+  'parties.repertoirePlayed': 'Coup joué :',
+  'parties.repertoireNotBad':
+    'Ce coup n’est pas présent dans ton répertoire. Cela ne signifie pas qu’il est mauvais.',
+  'parties.repertoireRetrainFromStart': 'Depuis le début de la ligne',
+  'parties.repertoireOpenCourse': 'Voir le cours',
+  'parties.repertoireUncovered': 'Non couvert par ton répertoire',
+  'parties.repertoireEmpty': 'Aucun répertoire pour ce camp.',
+  'parties.repertoireInvalidFen': 'FEN initiale invalide — analyse impossible.',
+  'parties.repertoirePickVariant': 'Variante à retravailler',
   'parties.gameMissing': 'Partie introuvable dans la bibliothèque.',
   'parties.emptyFolder': 'Aucune analyse dans ce dossier.',
   'parties.moveGame': 'Déplacer vers un dossier',
@@ -6077,7 +6094,16 @@ const en: Dict = {
   'parties.repertoireConformity': 'Conformity rate',
   'parties.repertoireConformityUndefined': 'Not enough personal moves in preparation for a rate.',
   'parties.repertoireConformityExplained':
-    'Matching personal moves / personal moves before exit (opponent exits are not penalized).',
+    'Matching personal moves / (matching + personal exits). End of preparation and opponent exits are not in the denominator.',
+  'parties.repertoirePlayed': 'Move played:',
+  'parties.repertoireNotBad':
+    'This move is not in your repertoire. That does not mean it is a bad move.',
+  'parties.repertoireRetrainFromStart': 'From the start of the line',
+  'parties.repertoireOpenCourse': 'Open the course',
+  'parties.repertoireUncovered': 'Not covered by your repertoire',
+  'parties.repertoireEmpty': 'No repertoire for this side.',
+  'parties.repertoireInvalidFen': 'Invalid initial FEN — analysis impossible.',
+  'parties.repertoirePickVariant': 'Variant to rework',
   'parties.gameMissing': 'Game not found in the library.',
   'parties.emptyFolder': 'No analyses in this folder.',
   'parties.moveGame': 'Move to a folder',

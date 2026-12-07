@@ -33,3 +33,15 @@ Cumulative avec lots 01–07.
 - `docs/openings-0.0.8-lot08-pixel-checklist.md`
 - `docs/openings-lot08-import-classification-mock.png`
 - `docs/openings-lot08-analyse-repertoire-mock.png`
+- `docs/openings-lot08-analyse-repertoire-mock-v2.png`
+- `docs/openings-lot08-reliability-issues.png`
+
+### Fiabilisation (après #194 reliability)
+
+- [ ] Fin de prépa = 100 % si tout conforme
+- [ ] Sortie adverse = 100 % si coups perso conformes
+- [ ] Uncovered / empty / FEN invalide sans faux %
+- [ ] Toutes les continuations préparées + choix de variante
+- [ ] Chronologie complète ; coups consultables
+- [ ] Navigation : PGN `n{ply}`, analyseur avant divergence, arbre, cours, fiche lot 02
+- [ ] Retravailler annonce « depuis le début » ; pas d’activation auto

@@ -84,6 +84,11 @@ import {
   setOpeningSessionScope,
 } from '@/lib/openingRevision';
 import { OpeningChoiceModal } from '@/components/openings/OpeningChoiceModal';
+import {
+  takeParkedTreeFocus,
+  type ParkedTreeFocus,
+} from '@/lib/gameRepertoireAnalysis';
+import { chessPositionKey } from '@/lib/openingTree/positionIdentity';
 
 function resolvePath(filePgn: string, pathId: string) {
   try {
@@ -154,13 +159,24 @@ export default function OpeningsTreeScreen() {
   const [variantFolderId, setVariantFolderId] = useState<string | null>(null);
   const [variantBusy, setVariantBusy] = useState(false);
   const [variantError, setVariantError] = useState<string | null>(null);
+  const [pendingFocus, setPendingFocus] = useState<ParkedTreeFocus | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       const prefs = await loadOpeningTreeUiPrefs();
       if (cancelled) return;
-      setSide(prefs.side);
+      const focus = takeParkedTreeFocus();
+      if (focus) {
+        setPendingFocus(focus);
+        setSide(focus.side);
+        if (focus.folderId) {
+          setScope({ kind: 'folder', folderId: focus.folderId });
+        }
+        void saveOpeningTreeUiPrefs({ side: focus.side }).catch(() => {});
+      } else {
+        setSide(prefs.side);
+      }
       setView(prefs.view);
       setReadingMode(prefs.readingMode ?? 'standard');
       setPrefsReady(true);
@@ -196,11 +212,39 @@ export default function OpeningsTreeScreen() {
             .getTags()
             .map(({ id, name }) => ({ id, name })),
         );
+        let focusedId: OpeningTreeNodeId | null = null;
+        const focus = pendingFocus;
+        if (focus?.fen) {
+          const hits = searchOpeningTreeDetailed({
+            forest: next.forest,
+            query: focus.fen,
+            limit: 8,
+          }).hits;
+          const preferred =
+            hits.find(
+              (h) =>
+                (!focus.fileId || h.line.fileId === focus.fileId) &&
+                (!focus.pathId || h.line.pathId === focus.pathId),
+            ) ?? hits[0];
+          if (preferred?.nodeId && next.forest.nodes.has(preferred.nodeId)) {
+            focusedId = preferred.nodeId;
+          } else {
+            const key = chessPositionKey(focus.fen);
+            for (const node of next.forest.nodes.values()) {
+              if (node.positionKey === key) {
+                focusedId = node.id;
+                break;
+              }
+            }
+          }
+        }
         setSelectedId((prev) =>
-          prev && next.forest.nodes.has(prev)
+          focusedId ??
+          (prev && next.forest.nodes.has(prev)
             ? prev
-            : (next.forest.roots[0] ?? null),
+            : (next.forest.roots[0] ?? null)),
         );
+        if (focus) setPendingFocus(null);
         setResult({ request, model: next });
       })
       .catch((error: unknown) => {
@@ -212,7 +256,16 @@ export default function OpeningsTreeScreen() {
         }
       });
     return requests.invalidate;
-  }, [access.locked, access.ready, mode, prefsReady, ready, request, requests]);
+  }, [
+    access.locked,
+    access.ready,
+    mode,
+    pendingFocus,
+    prefsReady,
+    ready,
+    request,
+    requests,
+  ]);
 
   const selectedNode =
     model && selectedId ? model.forest.nodes.get(selectedId) : undefined;

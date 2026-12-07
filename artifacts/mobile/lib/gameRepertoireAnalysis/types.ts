@@ -12,28 +12,52 @@ export type GameRepertoireMoveKind =
   | 'end-of-preparation'
   | 'transposition-return'
   | 'undetermined'
-  | 'out-of-book';
+  | 'out-of-book'
+  | 'uncovered';
 
 export type GameRepertoireExitCause =
   | 'personal'
   | 'opponent'
   | 'end-of-preparation'
-  | 'none';
+  | 'none'
+  | 'uncovered';
+
+/**
+ * Coverage of the game by the studied-side repertoire.
+ * - empty-repertoire: no lines for that side
+ * - uncovered: repertoire exists but never matched from the start / custom FEN
+ * - covered: at least one in-book hit before leaving (or stayed in book)
+ * - invalid-fen: game.initialFen cannot be loaded — analysis aborted
+ */
+export type GameRepertoireCoverage =
+  | 'covered'
+  | 'uncovered'
+  | 'empty-repertoire'
+  | 'invalid-fen';
+
+export type GameRepertoireMatchedLine = {
+  fileId: string;
+  pathId: string;
+  folderId: string;
+  displayName: string;
+  lineName: string | null;
+  reviewEligible: boolean | null;
+  /** Composite identity fileId:pathId */
+  lineKey: string;
+};
 
 export type GameRepertoireMoveAnnotation = {
   /** 1-based ply in the game main line. */
   ply: number;
+  /** Full-move number (1, 2, …) for display. */
+  moveNumber: number;
   san: string;
   fenBefore: string;
   fenAfter: string;
-  /** Side that played this move. */
   playedBy: 'white' | 'black';
   kind: GameRepertoireMoveKind;
-  /** Repertoire continuations known at fenBefore (SAN). */
   knownSans: string[];
-  /** Best matching line hit when conforming / alternate. */
   hit: AlternateContinuationHit | null;
-  /** True when this ply is the user's side. */
   isUserMove: boolean;
 };
 
@@ -41,45 +65,54 @@ export type GameRepertoireReport = {
   gameId: string;
   userSide: 'white' | 'black';
   sideSource: 'explicit' | 'username' | 'prompt-needed';
+  coverage: GameRepertoireCoverage;
   openingLabel: string | null;
-  matchedLines: {
-    fileId: string;
-    pathId: string;
-    folderId: string;
-    displayName: string;
-    lineName: string | null;
-    reviewEligible: boolean | null;
-  }[];
-  /** User moves that stayed in repertoire (conforming + alternate). */
+  /** All lines that matched at least one in-book ply. */
+  matchedLines: GameRepertoireMatchedLine[];
+  /**
+   * Lines that offered continuations at the first divergence position
+   * (fileId/pathId identities for pedagogical targeting).
+   */
+  divergenceLines: GameRepertoireMatchedLine[];
+  /**
+   * Conformity numerator — user moves that stayed in repertoire
+   * (conforming + alternate-conforming + transposition-return counted as success).
+   */
   conformingPersonalMoves: number;
-  /** Denominator: user moves while still in book (before first exit inclusive of exit move? → before exit only). */
+  /**
+   * Single denominator rule (see conformityRate docs):
+   * user success moves + personal-exit moves only.
+   * Never includes end-of-preparation, opponent-exit, uncovered, or out-of-book.
+   */
   conformingPersonalDenominator: number;
   firstExitPly: number | null;
   firstExitSan: string | null;
   exitCause: GameRepertoireExitCause;
-  preparedMoveAtExit: string | null;
+  /** All distinct prepared SANs at fenBeforeExit (not just the first). */
   preparedMovesAtExit: string[];
   fenBeforeExit: string | null;
+  /** Ply index into active line at fenBeforeExit when known. */
+  divergencePlyIndex: number | null;
   annotations: GameRepertoireMoveAnnotation[];
+  /** Count of out→in transitions (each return counted once). */
   transpositionReturns: number;
   repertoireLineCount: number;
   indexPlyCount: number;
   analyzedAtIso: string;
   durationMs: number;
+  /** Game fingerprint used for cache identity. */
+  gameFingerprint: string;
 };
 
 export type AnalyzeGameInput = {
   game: ImportedChessGame;
   userSide: 'white' | 'black';
-  /** Pre-built index for the user's repertoire side. */
   index: import('../repertoire/alternateContinuations.ts').AlternateMoveIndex;
   nowMs?: number;
 };
 
 export type ResolvePlayerSideInput = {
   game: ImportedChessGame;
-  /** Local profile / platform nicknames (case-insensitive). */
   usernames?: readonly string[] | null;
-  /** Explicit override from the user. */
   explicitSide?: 'white' | 'black' | null;
 };
