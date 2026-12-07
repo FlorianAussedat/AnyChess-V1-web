@@ -276,7 +276,12 @@ export default function MesDonneesScreen() {
         userId: cloud.user?.id ?? null,
       });
       if (!result.ok) {
-        setError(result.detail ?? result.reason);
+        const detail = result.detail ?? result.reason;
+        setError(
+          /keep_local_atomic_replace_unavailable/i.test(detail)
+            ? t('mesData.keepLocalUnavailable')
+            : detail,
+        );
         return;
       }
       await refresh();

@@ -1057,6 +1057,7 @@ export type MessageKey =
   | 'mesData.postRestoreTitle'
   | 'mesData.postRestoreBody'
   | 'mesData.keepLocal'
+  | 'mesData.keepLocalUnavailable'
   | 'mesData.takeRemote'
   | 'mesData.defer'
   | 'mesData.localSummary'
@@ -3616,6 +3617,8 @@ const fr: Dict = {
   'mesData.postRestoreBody':
     'Compare l’état local restauré et le cloud avant de reprendre la synchronisation.',
   'mesData.keepLocal': 'Conserver la version locale (nouvelle référence cloud)',
+  'mesData.keepLocalUnavailable':
+    'Remplacement cloud atomique indisponible tant que la migration serveur n’est pas appliquée. Utilise « Prendre le cloud » ou reporte.',
   'mesData.takeRemote': 'Récupérer la version cloud (copie de sécurité locale)',
   'mesData.defer': 'Reporter et rester hors ligne',
   'mesData.localSummary': 'Local — {folders} dossiers, {lines} lignes, {attempts} tentatives',
@@ -6312,6 +6315,8 @@ const en: Dict = {
   'mesData.postRestoreBody':
     'Compare the restored local state and the cloud before resuming sync.',
   'mesData.keepLocal': 'Keep local version (new cloud baseline)',
+  'mesData.keepLocalUnavailable':
+    'Atomic cloud replace is unavailable until the server migration is applied. Use “Take remote” or defer.',
   'mesData.takeRemote': 'Take cloud version (local safety copy)',
   'mesData.defer': 'Defer and stay offline',
   'mesData.localSummary': 'Local — {folders} folders, {lines} lines, {attempts} attempts',

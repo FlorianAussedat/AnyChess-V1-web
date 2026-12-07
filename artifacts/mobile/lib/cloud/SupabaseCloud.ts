@@ -554,6 +554,105 @@ export class SupabaseCloudRemote implements CloudRemote {
     );
   }
 
+  /**
+   * Atomic keep-local replace via prepared RPC.
+   * Sequential REST upserts are intentionally unsupported.
+   */
+  async replaceWorkspaceAtomic(
+    _userId: string,
+    input: {
+      documents: Array<{
+        docKey: string;
+        payload: string | null;
+        deletedAt: string | null;
+        updatedAt: string;
+      }>;
+      generationDocKey: string;
+      generationPayload: string;
+      newGeneration: number;
+    },
+  ): Promise<{ ok: true; generation: number; documentCount: number }> {
+    const url = resolveSupabaseUrl();
+    if (!url) {
+      throw new CloudOperationError('remote_service', 'remote.replace_workspace.config', 'remote');
+    }
+    let generationPayload: unknown;
+    try {
+      generationPayload = JSON.parse(input.generationPayload);
+    } catch {
+      throw new CloudOperationError(
+        'remote_service',
+        'remote.replace_workspace.invalid_generation',
+        'remote',
+      );
+    }
+    const documents = input.documents.map((doc) => {
+      let payload: unknown = null;
+      if (doc.payload != null) {
+        try {
+          payload = JSON.parse(doc.payload);
+        } catch {
+          payload = doc.payload;
+        }
+      }
+      return {
+        doc_key: doc.docKey,
+        payload,
+        deleted_at: doc.deletedAt,
+        updated_at: doc.updatedAt,
+      };
+    });
+    const response = await this.authorizedFetch(`${url}/rest/v1/rpc/replace_user_workspace_atomic`, {
+      method: 'POST',
+      body: JSON.stringify({
+        p_documents: documents,
+        p_generation_doc_key: input.generationDocKey,
+        p_generation_payload: generationPayload,
+        p_new_generation: input.newGeneration,
+      }),
+    });
+    const body = await authRequest(() => response.text());
+    if (response.status === 404 || response.status === 406) {
+      throw new CloudOperationError(
+        'schema_missing',
+        'remote.replace_workspace.migration_pending',
+        'remote',
+        response.status,
+      );
+    }
+    if (!response.ok) {
+      throw remoteHttpError(response.status, body, 'remote.replace_workspace');
+    }
+    let decoded: unknown;
+    try {
+      decoded = JSON.parse(body);
+    } catch {
+      throw new CloudOperationError(
+        'remote_service',
+        'remote.replace_workspace.invalid_json',
+        'remote',
+        response.status,
+      );
+    }
+    const row = decoded as {
+      ok?: boolean;
+      generation?: number;
+      document_count?: number;
+    };
+    if (!row || row.ok !== true || typeof row.generation !== 'number') {
+      throw new CloudOperationError(
+        'remote_service',
+        'remote.replace_workspace.invalid_response',
+        'remote',
+      );
+    }
+    return {
+      ok: true,
+      generation: row.generation,
+      documentCount: row.document_count ?? documents.length,
+    };
+  }
+
   async upsertDocument(userId: string, doc: CloudDocument): Promise<void> {
     const url = resolveSupabaseUrl();
     if (!url) throw new Error('unconfigured');

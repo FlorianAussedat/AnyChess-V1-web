@@ -180,53 +180,10 @@ export async function comparePostRestoreStates(input?: {
   };
 }
 
-async function upsertWithConflictRetry(
-  remote: CloudRemote,
-  userId: string,
-  docKey: string,
-  payload: string | null,
-  deletedAt: string | null,
-  expectedRevision: number,
-  assertOwner: () => Promise<void> | void,
-): Promise<number> {
-  await assertOwner();
-  try {
-    await remote.upsertDocument(userId, {
-      docKey,
-      payload,
-      updatedAt: new Date().toISOString(),
-      deletedAt,
-      revision: expectedRevision + 1,
-    });
-    return expectedRevision + 1;
-  } catch (error) {
-    const kind =
-      error instanceof CloudOperationError
-        ? error.kind
-        : error instanceof Error
-          ? error.message
-          : '';
-    if (kind !== 'sync_conflict') throw error;
-    // Concurrent writer — re-read revision and retry once with same payload.
-    await assertOwner();
-    const fresh = (await remote.listDocuments(userId)).find((d) => d.docKey === docKey);
-    const base = fresh?.revision ?? 0;
-    await assertOwner();
-    await remote.upsertDocument(userId, {
-      docKey,
-      payload,
-      updatedAt: new Date().toISOString(),
-      deletedAt,
-      revision: base + 1,
-    });
-    return base + 1;
-  }
-}
-
 /**
- * Push every local doc and tombstone remote-only keys so deleted local content
- * does not reappear from cloud. Bumps workspace generation afterward to
- * max(local, remote)+1 and publishes generation last.
+ * Atomic keep-local replace. Sequential upserts are intentionally refused —
+ * they are not atomic against concurrent writers on another device.
+ * Requires `CloudRemote.replaceWorkspaceAtomic` (prepared SQL RPC / MemoryCloud).
  */
 async function replaceRemoteWithLocal(input: {
   storage: KeyValueStorage;
@@ -237,7 +194,11 @@ async function replaceRemoteWithLocal(input: {
 }): Promise<{ workspaceGeneration: number; remoteSafetyBackupKey: string }> {
   const { storage, remote, userId, localDocs } = input;
   await input.assertOwner();
-  let remoteList = await remote.listDocuments(userId);
+  if (typeof remote.replaceWorkspaceAtomic !== 'function') {
+    throw new Error('keep_local_atomic_replace_unavailable');
+  }
+
+  const remoteList = await remote.listDocuments(userId);
   const remoteMap = new Map(remoteList.map((d) => [d.docKey, d]));
   const remoteDocs = remoteDocsMap(remoteList);
   // Verified safety copy of the remote state before destructive replace.
@@ -253,69 +214,62 @@ async function replaceRemoteWithLocal(input: {
     ...remoteList.map((d) => d.docKey),
   ]).then((list) => list.filter((k) => k !== WORKSPACE_GENERATION_DOC_KEY));
 
-  for (const key of keys) {
-    await input.assertOwner();
-    // Refresh revision map periodically so concurrent writers cannot silently win.
-    remoteList = await remote.listDocuments(userId);
-    for (const doc of remoteList) remoteMap.set(doc.docKey, doc);
-
+  const stamp = new Date().toISOString();
+  const documents = keys.map((key) => {
     const localPayload = localDocs[key] ?? null;
-    const existing = remoteMap.get(key);
     if (localPayload == null) {
-      if (!existing || existing.deletedAt) continue;
-      await upsertWithConflictRetry(
-        remote,
-        userId,
-        key,
-        null,
-        new Date().toISOString(),
-        existing.revision ?? 0,
-        input.assertOwner,
-      );
-      continue;
+      return {
+        docKey: key,
+        payload: null as string | null,
+        deletedAt: stamp,
+        updatedAt: stamp,
+      };
     }
-    if (existing && documentPayloadsEqual(existing.payload, localPayload) && !existing.deletedAt) {
-      continue;
-    }
-    await upsertWithConflictRetry(
-      remote,
-      userId,
-      key,
-      localPayload,
-      null,
-      existing?.revision ?? 0,
-      input.assertOwner,
-    );
-  }
+    return {
+      docKey: key,
+      payload: localPayload,
+      deletedAt: null as string | null,
+      updatedAt: stamp,
+    };
+  });
 
-  await input.assertOwner();
-  // Re-read remote gen in case another device bumped during the upsert storm.
-  remoteList = await remote.listDocuments(userId);
-  for (const doc of remoteList) remoteMap.set(doc.docKey, doc);
-  const remoteGenFresh = parseWorkspaceGeneration(
-    remoteMap.get(WORKSPACE_GENERATION_DOC_KEY)?.payload ?? null,
-  );
   const gen = await bumpWorkspaceGeneration(
     storage,
     userId,
     'post-restore-keep-local',
-    Math.max(remoteGen?.generation ?? 0, remoteGenFresh?.generation ?? 0),
+    remoteGen?.generation ?? 0,
   );
-  if (gen.generation <= (localGen?.generation ?? 0) ||
-      gen.generation <= (remoteGenFresh?.generation ?? 0)) {
+  if (
+    gen.generation <= (localGen?.generation ?? 0) ||
+    gen.generation <= (remoteGen?.generation ?? 0)
+  ) {
     throw new Error('keep_local_generation_not_strictly_greater');
   }
   const genPayload = JSON.stringify(gen);
-  const genRemote = remoteMap.get(WORKSPACE_GENERATION_DOC_KEY);
-  await upsertWithConflictRetry(
-    remote,
-    userId,
-    WORKSPACE_GENERATION_DOC_KEY,
-    genPayload,
-    null,
-    genRemote?.revision ?? 0,
-    input.assertOwner,
-  );
+
+  await input.assertOwner();
+  try {
+    await remote.replaceWorkspaceAtomic(userId, {
+      documents,
+      generationDocKey: WORKSPACE_GENERATION_DOC_KEY,
+      generationPayload: genPayload,
+      newGeneration: gen.generation,
+    });
+  } catch (error) {
+    const kind =
+      error instanceof CloudOperationError
+        ? error.kind
+        : error instanceof Error
+          ? error.message
+          : String(error);
+    if (
+      kind === 'schema_missing' ||
+      /migration_pending|schema_missing|PGRST202|42883/i.test(String(kind))
+    ) {
+      throw new Error('keep_local_atomic_replace_unavailable');
+    }
+    throw error;
+  }
 
   // Verify remote matches local for non-null docs (generation expected after bump).
   await input.assertOwner();

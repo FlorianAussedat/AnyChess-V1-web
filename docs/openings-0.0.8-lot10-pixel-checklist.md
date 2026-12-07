@@ -17,14 +17,17 @@ Cumulative avec lots 01–09.
 - [x] Disponibilité cloud distinguée (vide / migration / réseau / quota / accès)
 - [x] Typecheck + tests lot 09 / lot 10
 
-## À faire sur instance Supabase réelle (avant merge production)
+## À faire sur instance Supabase réelle (avant publication)
 
-- [ ] Appliquer migrations préparées **après validation explicite** (pas dans ce lot)
-- [ ] RLS 2 comptes indépendants sur `user_documents` + `user_private_backups`
-- [ ] Remplacement global concurrent (2 appareils) + contrôle génération / révision
-- [ ] RPC `publish_workspace_generation` (si appliquée) sous charge concurrente
-- [ ] Pagination 1 000 et 5 000 fichiers PGN distincts (documents + backups)
-- [ ] Quota HTTP réel (413) côté UI Mes données
+Voir `artifacts/mobile/docs/openings-0.0.8-lot10-supabase-required-tests.md`.
+
+- [ ] Appliquer migrations préparées **après validation explicite** (pas en production depuis ce lot)
+- [ ] RLS 2 comptes indépendants
+- [ ] Remplacement concurrent via RPC atomique (pas d’upserts séquentiels)
+- [ ] Appareil ancien reconnecté
+- [ ] Volumes 1 000 / 5 000 lignes
+- [ ] Restauration + récupération après interruption
+- [ ] Sans RPC replace : keep-local refusé côté app
 
 ## À vérifier sur Pixel 8 Pro (après APK lot 13)
 

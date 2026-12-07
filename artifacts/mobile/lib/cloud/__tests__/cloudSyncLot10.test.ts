@@ -1062,4 +1062,34 @@ describe('lot10 final validation — generation, take-remote, conflicts, locks',
     assert.equal(cmp.ok, false);
     if (!cmp.ok) assert.equal(cmp.reason, 'hold-owner-mismatch');
   });
+
+  it('refuses keep-local when atomic replace is unavailable', async () => {
+    const { storage, engine, user } = await pair();
+    const userId = user!.id;
+    await writePersistedCloudHold(storage, {
+      version: 1,
+      ownerId: userId,
+      reason: 'restore',
+      sinceIso: new Date().toISOString(),
+      safetyBackupKey: null,
+      backupId: 'no-atomic',
+    });
+    engine.beginPersonalBackupHold();
+    const remoteWithoutAtomic = {
+      listDocuments: async () => [],
+      upsertDocument: async () => {},
+      // replaceWorkspaceAtomic intentionally omitted
+    };
+    const kept = await resolvePostRestoreDecision({
+      decision: 'keep-local',
+      storage,
+      remote: remoteWithoutAtomic,
+      userId,
+    });
+    assert.equal(kept.ok, false);
+    if (!kept.ok) {
+      assert.match(kept.detail ?? '', /keep_local_atomic_replace_unavailable/);
+    }
+    assert.equal(engine.isPersonalBackupHold(), true);
+  });
 });

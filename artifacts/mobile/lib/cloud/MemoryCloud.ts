@@ -97,6 +97,79 @@ export class MemoryCloudRemote implements CloudRemote {
     this.bucket(userId).set(doc.docKey, { ...doc });
   }
 
+  /**
+   * In-memory atomic replace (Lot 10 tests). Mirrors the prepared SQL RPC:
+   * one synchronous bucket swap — never a sequential upsert storm.
+   */
+  async replaceWorkspaceAtomic(
+    userId: string,
+    input: {
+      documents: Array<{
+        docKey: string;
+        payload: string | null;
+        deletedAt: string | null;
+        updatedAt: string;
+      }>;
+      generationDocKey: string;
+      generationPayload: string;
+      newGeneration: number;
+    },
+  ): Promise<{ ok: true; generation: number; documentCount: number }> {
+    const bucket = this.bucket(userId);
+    const existingGen = bucket.get(input.generationDocKey);
+    let remoteGen = 0;
+    if (existingGen?.payload) {
+      try {
+        const parsed = JSON.parse(existingGen.payload) as { generation?: number };
+        if (typeof parsed.generation === 'number') remoteGen = parsed.generation;
+      } catch {
+        remoteGen = 0;
+      }
+    }
+    if (input.newGeneration <= remoteGen) {
+      throw new Error('generation_not_strictly_greater');
+    }
+    const next = new Map<string, CloudDocument>();
+    const stamp = new Date().toISOString();
+    for (const [key, doc] of bucket) {
+      if (!doc.deletedAt) {
+        next.set(key, {
+          ...doc,
+          payload: null,
+          deletedAt: stamp,
+          updatedAt: stamp,
+          revision: (doc.revision ?? 0) + 1,
+        });
+      } else {
+        next.set(key, { ...doc });
+      }
+    }
+    for (const doc of input.documents) {
+      const prev = next.get(doc.docKey);
+      next.set(doc.docKey, {
+        docKey: doc.docKey,
+        payload: doc.payload,
+        deletedAt: doc.deletedAt,
+        updatedAt: doc.updatedAt,
+        revision: (prev?.revision ?? 0) + 1,
+      });
+    }
+    const genPrev = next.get(input.generationDocKey);
+    next.set(input.generationDocKey, {
+      docKey: input.generationDocKey,
+      payload: input.generationPayload,
+      deletedAt: null,
+      updatedAt: stamp,
+      revision: (genPrev?.revision ?? 0) + 1,
+    });
+    this.docs.set(userId, next);
+    return {
+      ok: true,
+      generation: input.newGeneration,
+      documentCount: input.documents.length,
+    };
+  }
+
   peek(userId: string, docKey: string): CloudDocument | undefined {
     return this.docs.get(userId)?.get(docKey);
   }
