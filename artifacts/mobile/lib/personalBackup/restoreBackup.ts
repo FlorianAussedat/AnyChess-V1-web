@@ -12,6 +12,7 @@ import {
 } from '../cloud/accountSpace.ts';
 import { verifiedBackup } from '../cloud/verifiedBackup.ts';
 import { cloudSyncEngine } from '../cloud/cloudStore.ts';
+import { cloudOperationCoordinator } from '../cloud/operationCoordinator.ts';
 import { decodeAndValidateBackup } from './format.ts';
 import { docsIntegrityDigest, utf8ByteLength } from './integrity.ts';
 import { reloadStoresAfterPersonalRestore } from './reloadAfterRestore.ts';
@@ -46,12 +47,8 @@ export type PersonalBackupSyncControl = {
   isHeld?: () => boolean;
 };
 
-/** Single-flight restore — never allow overlapping restores. */
-let restoreMutex: Promise<void> = Promise.resolve();
-let restoreBusy = false;
-
 export function isPersonalRestoreInFlight(): boolean {
-  return restoreBusy;
+  return cloudOperationCoordinator.getLock()?.kind === 'personal-restore';
 }
 
 async function validateRawBackup(
@@ -136,7 +133,9 @@ async function writeDocsSequentially(
 async function assertSameOwner(
   syncControl: PersonalBackupSyncControl,
   expected: string,
+  assertCoordinatorOwner?: () => void | Promise<void>,
 ): Promise<void> {
+  await assertCoordinatorOwner?.();
   const now = await syncControl.currentOwnerId();
   if (now !== expected) {
     throw new Error('account_changed');
@@ -174,30 +173,63 @@ export async function restorePersonalBackup(input: {
   failAfterSafety?: boolean;
   /** Fail after N live key writes during commit (tests). */
   failAfterWrites?: number;
+  /**
+   * When the caller already holds cloudOperationCoordinator (e.g. cloud
+   * backup restore), skip the nested exclusive lock.
+   */
+  skipExclusiveLock?: boolean;
+  assertCoordinatorOwner?: () => void | Promise<void>;
 }): Promise<RestoreReport> {
-  if (restoreBusy) {
-    return {
-      ok: false,
-      reason: 'apply-failed',
-      detail: 'restore_already_in_flight',
-      rolledBack: false,
-      safetyBackupKey: null,
-    };
+  const storage = input.storage ?? defaultKeyValueStorage;
+  const ownerGuess =
+    input.expectedOwnerId ??
+    (await storage.getItem(CLOUD_ACTIVE_USER_KEY)) ??
+    GUEST_OWNER_ID;
+  if (input.skipExclusiveLock) {
+    return runRestore({
+      ...input,
+      expectedOwnerId: input.expectedOwnerId ?? ownerGuess,
+      assertCoordinatorOwner: input.assertCoordinatorOwner,
+    });
   }
-
-  let releaseMutex!: () => void;
-  const previous = restoreMutex;
-  restoreMutex = new Promise<void>((resolve) => {
-    releaseMutex = resolve;
-  });
-  await previous;
-  restoreBusy = true;
-
   try {
-    return await runRestore(input);
-  } finally {
-    restoreBusy = false;
-    releaseMutex();
+    return await cloudOperationCoordinator.runExclusive(
+      'personal-restore',
+      ownerGuess,
+      async (assertOwner) =>
+        runRestore({
+          ...input,
+          expectedOwnerId: input.expectedOwnerId ?? ownerGuess,
+          assertCoordinatorOwner: assertOwner,
+        }),
+      { liveStorage: storage },
+    );
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (msg.startsWith('cloud_op_blocked:')) {
+      if (
+        msg.includes('live-owner-mismatch') ||
+        msg.includes('owner-mismatch')
+      ) {
+        return {
+          ok: false,
+          reason: 'account-changed',
+          detail: msg,
+          rolledBack: false,
+          safetyBackupKey: null,
+        };
+      }
+      return {
+        ok: false,
+        reason: 'apply-failed',
+        detail: msg.includes('journal') || msg.includes('recovery')
+          ? msg
+          : 'restore_already_in_flight',
+        rolledBack: false,
+        safetyBackupKey: null,
+      };
+    }
+    throw e;
   }
 }
 
@@ -210,6 +242,7 @@ async function runRestore(input: {
   syncControl?: PersonalBackupSyncControl;
   failAfterSafety?: boolean;
   failAfterWrites?: number;
+  assertCoordinatorOwner?: () => void | Promise<void>;
 }): Promise<RestoreReport> {
   const storage = input.storage ?? defaultKeyValueStorage;
   const onProgress = input.onProgress;
@@ -225,6 +258,7 @@ async function runRestore(input: {
   };
 
   const ownerBefore = await syncControl.currentOwnerId();
+  input.assertCoordinatorOwner?.();
   if (
     input.expectedOwnerId != null &&
     input.expectedOwnerId !== ownerBefore
@@ -289,14 +323,22 @@ async function runRestore(input: {
 
   try {
     onProgress?.({ phase: 'safety', ratio: 0.25 });
-    await assertSameOwner(syncControl, ownerBefore);
+    await assertSameOwner(
+      syncControl,
+      ownerBefore,
+      input.assertCoordinatorOwner,
+    );
     previousDocs = await readSyncableDocs(storage);
-    await assertSameOwner(syncControl, ownerBefore);
+    await assertSameOwner(
+      syncControl,
+      ownerBefore,
+      input.assertCoordinatorOwner,
+    );
     const previousEmpty = docsAreEmpty(previousDocs);
 
     if (!previousEmpty) {
       try {
-        await assertSameOwner(syncControl, ownerBefore);
+        await assertSameOwner(syncControl, ownerBefore, input.assertCoordinatorOwner);
         safetyBackupKey = await verifiedBackup(
           storage,
           ownerBefore,
@@ -356,7 +398,7 @@ async function runRestore(input: {
     }
 
     try {
-      await assertSameOwner(syncControl, ownerBefore);
+      await assertSameOwner(syncControl, ownerBefore, input.assertCoordinatorOwner);
     } catch {
       await clearRestoreJournal(storage);
       await clearStagingDocs(storage);
@@ -382,6 +424,13 @@ async function runRestore(input: {
     journal = { ...journal, phase: 'committing' };
     await writeRestoreJournal(storage, journal);
 
+    // Capture live generation before apply — restore must never lower it.
+    const { parseWorkspaceGeneration, WORKSPACE_GENERATION_DOC_KEY, ensureWorkspaceGenerationAtLeast } =
+      await import('../cloud/workspaceGeneration.ts');
+    const preGen = parseWorkspaceGeneration(
+      (await storage.getItem(WORKSPACE_GENERATION_DOC_KEY)) ?? null,
+    );
+
     await writeDocsSequentially(storage, preview.envelope.docs, {
       failAfterWrites: input.failAfterWrites,
       assertOwner: () => assertSameOwner(syncControl, ownerBefore),
@@ -389,12 +438,20 @@ async function runRestore(input: {
 
     journal = { ...journal, phase: 'verifying' };
     await writeRestoreJournal(storage, journal);
-    await assertSameOwner(syncControl, ownerBefore);
+    await assertSameOwner(syncControl, ownerBefore, input.assertCoordinatorOwner);
 
     const live = await readSyncableDocs(storage);
     if (!docsEqual(live, preview.envelope.docs)) {
       throw new Error('post_apply_verify_failed');
     }
+
+    // Raise generation floor after verified apply (older backups cannot reduce it).
+    await ensureWorkspaceGenerationAtLeast(
+      storage,
+      ownerBefore,
+      preGen?.generation ?? 0,
+      'personal-restore-floor',
+    );
 
     onProgress?.({ phase: 'reload', ratio: 0.85 });
     journal = { ...journal, phase: 'reloading' };
@@ -434,7 +491,7 @@ async function runRestore(input: {
     }
 
     try {
-      await assertSameOwner(syncControl, ownerBefore);
+      await assertSameOwner(syncControl, ownerBefore, input.assertCoordinatorOwner);
     } catch {
       await persistHold('rollback-failed');
       return {
@@ -458,7 +515,7 @@ async function runRestore(input: {
 
     if (rollbackDocs) {
       try {
-        await assertSameOwner(syncControl, ownerBefore);
+        await assertSameOwner(syncControl, ownerBefore, input.assertCoordinatorOwner);
         await writeSyncableDocs(storage, rollbackDocs);
         const live = await readSyncableDocs(storage);
         if (!docsEqual(live, rollbackDocs)) {
@@ -509,14 +566,22 @@ async function runRestore(input: {
 }
 
 /**
- * Explicit resume after a successful restore (lot 10 will refine).
- * Refused while a journal or unresolved recovery is active.
+ * Blind hold release is refused after Lot 10 — guided A/B/C on Mes données
+ * must run. Callers should route the user to `/mes-donnees`.
  */
 export async function releasePersonalBackupSyncHold(
   storage: KeyValueStorage = defaultKeyValueStorage,
-): Promise<{ ok: true } | { ok: false; reason: 'recovery-unresolved' }> {
+): Promise<
+  | { ok: true }
+  | { ok: false; reason: 'recovery-unresolved' | 'guided-resume-required' }
+> {
   if (await hasUnresolvedPersonalBackupRecovery(storage)) {
     return { ok: false, reason: 'recovery-unresolved' };
+  }
+  const hold = await readPersistedCloudHold(storage);
+  if (hold || cloudSyncEngine.isPersonalBackupHold()) {
+    // Do not bypass post-restore A/B/C — even when recovery journals are clear.
+    return { ok: false, reason: 'guided-resume-required' };
   }
   cloudSyncEngine.releasePersonalBackupHold();
   await clearPersistedCloudHold(storage);

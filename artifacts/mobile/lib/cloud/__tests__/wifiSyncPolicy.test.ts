@@ -10,11 +10,13 @@ import { MemoryCloudAuth, MemoryCloudRemote } from '../MemoryCloud.ts';
 import { decideCloudTransfer, setCloudTransferReadersForTests } from '../syncTransport.ts';
 import { shouldDeferCloudTransfer, transportFromExpoState } from '../wifiSyncPolicy.ts';
 import { PreferencesStore, defaultUserPreferences } from '../../preferences/PreferencesStore.ts';
+import { __resetCloudOperationCoordinatorForTests } from '../operationCoordinator.ts';
 
 const engines: CloudSyncEngine[] = [];
 afterEach(async () => {
   for (const engine of engines.splice(0)) await engine.signOut();
   setCloudTransferReadersForTests({ transport: null, wifiOnly: null });
+  __resetCloudOperationCoordinatorForTests();
 });
 async function connected() {
   const storage = new MemoryKeyValueStorage();
@@ -26,42 +28,73 @@ async function connected() {
   return { storage, remote, engine, user: result.user };
 }
 
-describe('transfers on any Internet connection', () => {
-  it('never defers cellular data because of legacy preferences or overrides', async () => {
-    for (const transport of ['wifi', 'cellular', 'unknown', 'offline'] as const) {
-      for (const wifiOnly of [true, false]) {
-        assert.equal(shouldDeferCloudTransfer({ wifiOnly, transport }), false);
-        setCloudTransferReadersForTests({ transport: async () => transport, wifiOnly: async () => wifiOnly });
-        const decision = await decideCloudTransfer();
-        assert.equal(decision.defer, false);
-        assert.equal(decision.wifiOnly, false);
-        assert.equal(decision.offline, transport === 'offline');
-      }
-    }
+describe('wifi-only transfer policy (lot 10)', () => {
+  it('defers cellular when wifi-only is enabled unless allowCellular', async () => {
+    assert.equal(
+      shouldDeferCloudTransfer({ wifiOnly: true, transport: 'cellular' }),
+      true,
+    );
+    assert.equal(
+      shouldDeferCloudTransfer({
+        wifiOnly: true,
+        transport: 'cellular',
+        allowCellular: true,
+      }),
+      false,
+    );
+    assert.equal(
+      shouldDeferCloudTransfer({ wifiOnly: false, transport: 'cellular' }),
+      false,
+    );
+    assert.equal(
+      shouldDeferCloudTransfer({ wifiOnly: true, transport: 'wifi' }),
+      false,
+    );
+
+    setCloudTransferReadersForTests({
+      transport: async () => 'cellular',
+      wifiOnly: async () => true,
+    });
+    const deferred = await decideCloudTransfer(false);
+    assert.equal(deferred.defer, true);
+    assert.equal(deferred.wifiOnly, true);
+    assert.equal(deferred.offline, false);
+
+    const allowed = await decideCloudTransfer(true);
+    assert.equal(allowed.defer, false);
+
     assert.equal(transportFromExpoState({ type: 'CELLULAR', isConnected: true }), 'cellular');
     assert.equal(transportFromExpoState({ type: 'ETHERNET', isConnected: true }), 'wifi');
     assert.equal(transportFromExpoState({ type: 'NONE' }), 'offline');
     assert.equal(transportFromExpoState({ type: 'WIFI', isConnected: false }), 'offline');
   });
 
-  it('normalizes missing and old true values to false, including reset and restart', async () => {
+  it('persists syncOnWifiOnly as a device preference', async () => {
     assert.equal(defaultUserPreferences().syncOnWifiOnly, false);
-    for (const legacy of [{}, { syncOnWifiOnly: true }, { syncOnWifiOnly: false }]) {
-      const storage = new MemoryKeyValueStorage();
-      await storage.setItem(StorageKeys.userPreferences.key, JSON.stringify({ language: 'en', ...legacy }));
-      const store = new PreferencesStore(storage);
-      assert.equal((await store.ensureLoaded()).syncOnWifiOnly, false);
-      await store.update({ syncOnWifiOnly: true });
-      assert.equal((await store.resetPreferences()).syncOnWifiOnly, false);
-      assert.equal((await new PreferencesStore(storage).ensureLoaded()).syncOnWifiOnly, false);
-    }
+    const storage = new MemoryKeyValueStorage();
+    await storage.setItem(
+      StorageKeys.userPreferences.key,
+      JSON.stringify({ language: 'en', syncOnWifiOnly: true }),
+    );
+    const store = new PreferencesStore(storage);
+    assert.equal((await store.ensureLoaded()).syncOnWifiOnly, true);
+    await store.update({ syncOnWifiOnly: false });
+    assert.equal(store.getPreferences().syncOnWifiOnly, false);
+    await store.update({ syncOnWifiOnly: true });
+    assert.equal((await new PreferencesStore(storage).ensureLoaded()).syncOnWifiOnly, true);
   });
 
-  it('uploads documents and queues local changes on cellular with an old true preference', async () => {
-    setCloudTransferReadersForTests({ transport: async () => 'cellular', wifiOnly: async () => true });
+  it('uploads on cellular when wifi-only is off', async () => {
+    setCloudTransferReadersForTests({
+      transport: async () => 'cellular',
+      wifiOnly: async () => false,
+    });
     const { storage, remote, engine, user } = await connected();
     assert.equal(engine.getState().status, 'synced');
-    await storage.setItem(StorageKeys.repertoires.key, JSON.stringify({ version: 2, folders: [], files: [{ id: 'local-line' }] }));
+    await storage.setItem(
+      StorageKeys.repertoires.key,
+      JSON.stringify({ version: 2, folders: [], files: [{ id: 'local-line' }] }),
+    );
     engine.notifyLocalMutation();
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(engine.getState().status, 'pending');
@@ -70,18 +103,44 @@ describe('transfers on any Internet connection', () => {
     assert.match(remote.peek(user.id, StorageKeys.repertoires.key)?.payload ?? '', /local-line/);
   });
 
-  it('keeps offline data local until cellular returns and exposes transfer errors', async () => {
-    setCloudTransferReadersForTests({ transport: async () => 'offline', wifiOnly: async () => true });
+  it('waits for wifi on automatic sync when wifi-only is on', async () => {
+    setCloudTransferReadersForTests({
+      transport: async () => 'cellular',
+      wifiOnly: async () => true,
+    });
+    const { storage, engine } = await connected();
+    await storage.setItem(
+      StorageKeys.repertoires.key,
+      JSON.stringify({ version: 2, folders: [], files: [{ id: 'cell-line' }] }),
+    );
+    engine.notifyLocalMutation();
+    await engine.sync({ automatic: true });
+    assert.equal(engine.getState().status, 'waiting_wifi');
+    await engine.sync({ allowCellular: true });
+    assert.equal(engine.getState().status, 'synced');
+  });
+
+  it('keeps offline data local until network returns and exposes transfer errors', async () => {
+    setCloudTransferReadersForTests({
+      transport: async () => 'offline',
+      wifiOnly: async () => true,
+    });
     const { storage, remote, engine, user } = await connected();
-    const payload = JSON.stringify({ version: 2, folders: [], files: [{ id: 'offline-line' }] });
+    const payload = JSON.stringify({
+      version: 2,
+      folders: [],
+      files: [{ id: 'offline-line' }],
+    });
     await storage.setItem(StorageKeys.repertoires.key, payload);
     engine.notifyLocalMutation();
-    await engine.sync();
+    await engine.sync({ allowCellular: true });
     assert.equal(engine.getState().status, 'offline');
     assert.equal(remote.peek(user.id, StorageKeys.repertoires.key), undefined);
     assert.equal(await storage.getItem(StorageKeys.repertoires.key), payload);
-    setCloudTransferReadersForTests({ transport: async () => 'cellular' });
-    remote.upsertDocument = async () => { throw new Error('HTTP 503'); };
+    setCloudTransferReadersForTests({ transport: async () => 'wifi', wifiOnly: async () => true });
+    remote.upsertDocument = async () => {
+      throw new Error('HTTP 503');
+    };
     await engine.sync();
     assert.equal(engine.getState().status, 'error');
     assert.equal(engine.getState().lastError, 'sync_failed');
@@ -89,13 +148,25 @@ describe('transfers on any Internet connection', () => {
     delete (remote as Partial<MemoryCloudRemote>).upsertDocument;
     await engine.sync();
     assert.equal(engine.getState().status, 'synced');
-    assert.match(remote.peek(user.id, StorageKeys.repertoires.key)?.payload ?? '', /offline-line/);
+    assert.match(
+      remote.peek(user.id, StorageKeys.repertoires.key)?.payload ?? '',
+      /offline-line/,
+    );
   });
+
   it('resumes pending work on cellular as well as Wi-Fi, never on offline notifications', () => {
-    const getState = cloudSyncEngine.getState, sync = cloudSyncEngine.sync;
+    const getState = cloudSyncEngine.getState,
+      sync = cloudSyncEngine.sync;
     let calls = 0;
-    cloudSyncEngine.getState = () => ({ ...getState.call(cloudSyncEngine), status: 'offline', user: { id: 'a', email: 'a@example.com' } });
-    cloudSyncEngine.sync = async () => { calls++; return cloudSyncEngine.getState(); };
+    cloudSyncEngine.getState = () => ({
+      ...getState.call(cloudSyncEngine),
+      status: 'offline',
+      user: { id: 'a', email: 'a@example.com' },
+    });
+    cloudSyncEngine.sync = async () => {
+      calls++;
+      return cloudSyncEngine.getState();
+    };
     try {
       onSyncTransportChange('offline');
       assert.equal(calls, 0);
@@ -109,7 +180,10 @@ describe('transfers on any Internet connection', () => {
   });
 
   it('retains pending avatar transfers and exposes failure instead of reporting synced', async () => {
-    setCloudTransferReadersForTests({ transport: async () => 'cellular', wifiOnly: async () => true });
+    setCloudTransferReadersForTests({
+      transport: async () => 'cellular',
+      wifiOnly: async () => false,
+    });
     const { engine, storage, user } = await connected();
     await savePendingAvatar(storage, user.email, 'data:image/png;base64,bmV3', 'upload');
     await engine.sync(); // Memory auth has no owner token: transfer must fail, never clear intent.
@@ -117,5 +191,4 @@ describe('transfers on any Internet connection', () => {
     assert.equal(engine.getState().lastError, 'avatar_transfer_failed');
     assert.equal((await readPendingAvatar(storage))?.intent, 'upload');
   });
-
 });

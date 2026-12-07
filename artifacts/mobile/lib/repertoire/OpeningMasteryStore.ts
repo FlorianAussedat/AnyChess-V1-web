@@ -18,11 +18,20 @@ import {
 
 const KEY = StorageKeys.openingLineMastery.key;
 
+/** Durable multi-device attempt identity (Lot 10 sync). */
+export type OpeningMasteryAttemptLedgerEntry = {
+  id: string;
+  result: OpeningRevisionResult;
+  atIso: string;
+};
+
 export type OpeningLineMasteryRecord = {
   recent: OpeningRevisionResult[];
   totalAttempts: number;
   totalSuccesses: number;
   lastRevisionAt: string;
+  /** Optional durable attempts — required for correct multi-device merge. */
+  attemptLedger?: OpeningMasteryAttemptLedgerEntry[];
 };
 
 export type OpeningRetiredMasteryRecord = OpeningLineMasteryRecord & {
@@ -52,6 +61,22 @@ function isResult(value: unknown): value is OpeningRevisionResult {
   return value === 'success' || value === 'failure';
 }
 
+function validateLedger(raw: unknown): OpeningMasteryAttemptLedgerEntry[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: OpeningMasteryAttemptLedgerEntry[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const row = entry as Record<string, unknown>;
+    if (typeof row.id !== 'string' || !row.id || seen.has(row.id)) continue;
+    if (!isResult(row.result)) continue;
+    if (typeof row.atIso !== 'string' || !row.atIso) continue;
+    seen.add(row.id);
+    out.push({ id: row.id, result: row.result, atIso: row.atIso });
+  }
+  return out.length ? out : undefined;
+}
+
 function validateRecord(raw: unknown): OpeningLineMasteryRecord | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const row = raw as Record<string, unknown>;
@@ -59,11 +84,13 @@ function validateRecord(raw: unknown): OpeningLineMasteryRecord | null {
   if (typeof row.totalAttempts !== 'number' || !Number.isFinite(row.totalAttempts)) return null;
   if (typeof row.totalSuccesses !== 'number' || !Number.isFinite(row.totalSuccesses)) return null;
   if (typeof row.lastRevisionAt !== 'string') return null;
+  const attemptLedger = validateLedger(row.attemptLedger);
   return {
     recent: lastFiveRevisionResults(row.recent),
     totalAttempts: Math.max(0, Math.floor(row.totalAttempts)),
     totalSuccesses: Math.max(0, Math.floor(row.totalSuccesses)),
     lastRevisionAt: row.lastRevisionAt,
+    ...(attemptLedger ? { attemptLedger } : {}),
   };
 }
 
@@ -191,10 +218,19 @@ export class OpeningMasteryStore {
     pathId: string,
     result: OpeningRevisionResult,
     at: string = new Date().toISOString(),
+    attemptId?: string,
   ): Promise<OpeningLineMasteryRecord> {
     await this.ensureLoaded();
     const key = openingLineKey(fileId, pathId);
     const prev = this.snapshot!.lines[key];
+    const id =
+      attemptId ??
+      `mst-${key}-${at}-${(prev?.totalAttempts ?? 0) + 1}-${Math.random().toString(36).slice(2, 8)}`;
+    const priorLedger = prev?.attemptLedger ?? [];
+    if (priorLedger.some((entry) => entry.id === id)) {
+      return prev!;
+    }
+    const attemptLedger = [...priorLedger, { id, result, atIso: at }];
     const recent = lastFiveRevisionResults(
       appendRevisionResult(prev?.recent ?? [], result),
     );
@@ -203,6 +239,7 @@ export class OpeningMasteryStore {
       totalAttempts: (prev?.totalAttempts ?? 0) + 1,
       totalSuccesses: (prev?.totalSuccesses ?? 0) + (result === 'success' ? 1 : 0),
       lastRevisionAt: at,
+      attemptLedger,
     };
     // Clear tombstone so a re-trained line after chess reset can sync again.
     const clearedDeleted = (this.snapshot!.syncDeletedIds ?? []).filter((id) => id !== key);

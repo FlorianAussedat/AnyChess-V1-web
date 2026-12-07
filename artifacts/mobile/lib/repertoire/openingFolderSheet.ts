@@ -109,6 +109,20 @@ export type FolderSheet = {
   blocks: Record<string, FolderSheetBlock>;
   createdAt: string;
   updatedAt: string;
+  /** Lot 10 — incompatible concurrent edit parked for explicit resolution. */
+  syncConflict?: {
+    id: string;
+    /** Full alternate sheet snapshot (sections/blocks/FEN/refs). */
+    alternate: {
+      folderId: string;
+      sections: FolderSheetSection[];
+      blocks: Record<string, FolderSheetBlock>;
+      createdAt: string;
+      updatedAt: string;
+    };
+    unresolved: true;
+    preservedAt: string;
+  };
 };
 
 export type OpeningFolderSheetsSnapshot = {
@@ -307,12 +321,69 @@ export function validateOpeningFolderSheets(raw: unknown): OpeningFolderSheetsSn
       sec.blockIds = sec.blockIds.filter((id) => Boolean(blocks[id]));
       sections.push(sec);
     }
+    let preservedConflict: FolderSheet['syncConflict'];
+    if (
+      sheet.syncConflict &&
+      typeof sheet.syncConflict === 'object' &&
+      !Array.isArray(sheet.syncConflict)
+    ) {
+      const conflict = sheet.syncConflict as Record<string, unknown>;
+      const alternateRaw = conflict.alternate;
+      if (
+        conflict.unresolved === true &&
+        alternateRaw &&
+        typeof alternateRaw === 'object' &&
+        !Array.isArray(alternateRaw)
+      ) {
+        const alt = alternateRaw as Record<string, unknown>;
+        const altBlocks: Record<string, FolderSheetBlock> = {};
+        if (alt.blocks && typeof alt.blocks === 'object' && !Array.isArray(alt.blocks)) {
+          for (const [blockId, blockRaw] of Object.entries(
+            alt.blocks as Record<string, unknown>,
+          )) {
+            const block = validateBlock(blockId, blockRaw);
+            if (block) altBlocks[blockId] = block;
+          }
+        }
+        const altSections: FolderSheetSection[] = [];
+        if (Array.isArray(alt.sections)) {
+          for (const secRaw of alt.sections) {
+            const sec = validateSection(secRaw);
+            if (!sec) continue;
+            sec.blockIds = sec.blockIds.filter((id) => Boolean(altBlocks[id]));
+            altSections.push(sec);
+          }
+        }
+        if (
+          typeof alt.folderId === 'string' &&
+          typeof alt.createdAt === 'string' &&
+          typeof alt.updatedAt === 'string'
+        ) {
+          preservedConflict = {
+            id: typeof conflict.id === 'string' ? conflict.id : `sheet-${folderId}`,
+            alternate: {
+              folderId: alt.folderId,
+              sections: altSections,
+              blocks: altBlocks,
+              createdAt: alt.createdAt,
+              updatedAt: alt.updatedAt,
+            },
+            unresolved: true,
+            preservedAt:
+              typeof conflict.preservedAt === 'string'
+                ? conflict.preservedAt
+                : sheet.updatedAt,
+          };
+        }
+      }
+    }
     sheets[folderId] = {
       folderId,
       sections,
       blocks,
       createdAt: sheet.createdAt,
       updatedAt: sheet.updatedAt,
+      ...(preservedConflict ? { syncConflict: preservedConflict } : {}),
     };
   }
   const deleted = Array.isArray(row.syncDeletedIds)

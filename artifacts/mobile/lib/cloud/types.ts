@@ -75,9 +75,69 @@ export interface CloudAuth {
   recoverPassword(email: string): Promise<{ ok: boolean; error?: CloudAuthError }>;
 }
 
+/** Independent historical cloud backup — never merged into live sync docs. */
+export type CloudPrivateBackupMeta = {
+  id: string;
+  createdAtIso: string;
+  label?: string | null;
+  /** Manual backups are retained until the user deletes them; automatic follow retention. */
+  source?: 'manual' | 'automatic';
+  /** When true, never auto-prune (manual keep). */
+  keepForever?: boolean;
+  inventory: {
+    folderCount: number;
+    fileCount: number;
+    lineCount: number;
+    sheetCount: number;
+    attemptCount: number;
+    gameCount: number;
+    preferencesIncluded: boolean;
+    docKeyCount: number;
+  };
+  byteSize: number;
+  contentSha256: string;
+};
+
+export type CloudPrivateBackupRecord = CloudPrivateBackupMeta & {
+  /** Portable .anychess wire text (gzip or json). */
+  fileText: string;
+};
+
+/** Payload for an atomic full-workspace replace (Lot 10 keep-local). */
+export type CloudWorkspaceReplaceDocument = {
+  docKey: string;
+  payload: string | null;
+  deletedAt: string | null;
+  updatedAt: string;
+};
+
 export interface CloudRemote {
   listDocuments(userId: string): Promise<CloudDocument[]>;
   upsertDocument(userId: string, doc: CloudDocument): Promise<void>;
+  /**
+   * Lot 10 — atomic full replace of the caller's sync documents + generation.
+   * Required for keep-local. Sequential upserts are NOT a substitute.
+   */
+  replaceWorkspaceAtomic?(
+    userId: string,
+    input: {
+      documents: CloudWorkspaceReplaceDocument[];
+      generationDocKey: string;
+      generationPayload: string;
+      newGeneration: number;
+    },
+  ): Promise<{ ok: true; generation: number; documentCount: number }>;
+  /** Optional Lot 10 private historical backups (separate from user_documents). */
+  listPrivateBackups?(userId: string): Promise<CloudPrivateBackupMeta[]>;
+  putPrivateBackup?(
+    userId: string,
+    backup: CloudPrivateBackupRecord,
+  ): Promise<CloudPrivateBackupMeta>;
+  getPrivateBackup?(
+    userId: string,
+    backupId: string,
+  ): Promise<CloudPrivateBackupRecord | null>;
+  deletePrivateBackup?(userId: string, backupId: string): Promise<void>;
 }
 
 export type CloudSnapshot = {

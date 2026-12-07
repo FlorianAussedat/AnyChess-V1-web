@@ -1,4 +1,4 @@
-/** Transfer transport classification; Wi-Fi and mobile data are equally allowed. */
+/** Transfer transport classification and Wi-Fi-only deferral (Lot 10). */
 export type SyncTransport = 'wifi' | 'cellular' | 'offline' | 'unknown';
 
 export function transportFromExpoState(state: {
@@ -11,11 +11,17 @@ export function transportFromExpoState(state: {
   return 'unknown';
 }
 
-/** Legacy arguments remain accepted, but the removed Wi-Fi preference cannot defer transfers. */
-export function shouldDeferCloudTransfer(_input: {
+/**
+ * Automatic sync may defer on cellular when Wi-Fi-only is enabled.
+ * Manual sync can pass `allowCellular: true` to proceed explicitly.
+ */
+export function shouldDeferCloudTransfer(input: {
   wifiOnly: boolean;
   transport: SyncTransport;
   allowCellular?: boolean;
 }): boolean {
-  return false;
+  if (!input.wifiOnly) return false;
+  if (input.allowCellular) return false;
+  if (input.transport === 'offline') return false;
+  return input.transport === 'cellular';
 }

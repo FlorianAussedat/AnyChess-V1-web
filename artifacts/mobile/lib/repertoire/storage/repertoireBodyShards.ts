@@ -30,6 +30,14 @@ export type RepertoireBodyEnvelope = {
   version: 1;
   pgnText: string;
   updatedAt: string;
+  /** Lot 10 — alternate concurrent PGN preserved for explicit resolution. */
+  syncConflict?: {
+    id: string;
+    alternatePgnText: string;
+    alternateUpdatedAt: string | null;
+    unresolved: true;
+    preservedAt: string;
+  };
 };
 
 export type RepertoireBodyWrite = {
@@ -189,18 +197,30 @@ export async function writeRepertoireBodyShards(
   };
   for (const body of bodies) {
     const key = repertoireBodyKey(body.fileId);
+    let existing: string | null = null;
+    let existingConflict: RepertoireBodyEnvelope['syncConflict'];
+    try {
+      existing = await storage.getItem(key);
+      if (existing) {
+        try {
+          const parsed = JSON.parse(existing) as Partial<RepertoireBodyEnvelope>;
+          if (parsed.syncConflict?.unresolved === true) {
+            existingConflict = parsed.syncConflict;
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+    } catch {
+      existing = null;
+    }
     const envelope: RepertoireBodyEnvelope = {
       version: 1,
       pgnText: body.pgnText,
       updatedAt: body.updatedAt,
+      ...(existingConflict ? { syncConflict: existingConflict } : {}),
     };
     const encoded = JSON.stringify(envelope);
-    let existing: string | null = null;
-    try {
-      existing = await storage.getItem(key);
-    } catch {
-      existing = null;
-    }
     if (existing != null && readBodyPayload(existing) === body.pgnText) {
       report.skippedUnchanged += 1;
       report.durableFileIds.push(body.fileId);
