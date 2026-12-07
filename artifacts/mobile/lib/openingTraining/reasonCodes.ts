@@ -2,6 +2,9 @@
  * Lot 05 — structured, translatable recommendation reason codes.
  * Sourced from the real intelligent selection engine (OpeningSelectionReason)
  * plus a few programme-surface codes that never invent parallel ranking.
+ *
+ * Reasons must stay factual: never label a mere `fallback` fill as
+ * “needs consolidation” unless fragility / assisted / FE evidence exists.
  */
 import type { OpeningSelectionReason } from '../openingRevision/types.ts';
 
@@ -32,7 +35,13 @@ export type TrainingReasonPayload = {
 /** Map engine selection reason → display reason (without fabricating scores). */
 export function reasonFromSelection(
   reason: OpeningSelectionReason,
-  opts?: { daysOverdue?: number; recentAssisted?: boolean; errorCount?: number },
+  opts?: {
+    daysOverdue?: number;
+    recentAssisted?: boolean;
+    recentReveal?: boolean;
+    fragile?: boolean;
+    errorCount?: number;
+  },
 ): TrainingReasonPayload {
   switch (reason) {
     case 'overdue': {
@@ -54,9 +63,14 @@ export function reasonFromSelection(
     case 'manual':
       return { code: 'manual' };
     case 'fallback':
-      return opts?.recentAssisted
-        ? { code: 'recent-assisted' }
-        : { code: 'consolidate' };
+      // Factual only — do not invent a consolidate need for a fill pick.
+      if (opts?.errorCount && opts.errorCount > 0) {
+        return { code: 'frequent-errors', errorCount: opts.errorCount };
+      }
+      if (opts?.fragile) return { code: 'fragile' };
+      if (opts?.recentReveal) return { code: 'recent-reveal' };
+      if (opts?.recentAssisted) return { code: 'recent-assisted' };
+      return { code: 'fallback' };
     case 'random':
     default:
       return { code: 'fallback' };

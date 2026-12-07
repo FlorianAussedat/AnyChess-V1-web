@@ -53,7 +53,11 @@ import {
   serializeBifurcationAttribution,
   type BifurcationAttribution,
 } from '@/lib/repertoire/alternateContinuations';
-import { resolveNextReviewPick, requeueFailedOpeningLine } from '@/lib/openingRevision';
+import {
+  pickReviewLineRespectingSessionScope,
+  resolveNextReviewPick,
+  requeueFailedOpeningLine,
+} from '@/lib/openingRevision';
 import type { ReviewSideFilter } from '@/lib/repertoire';
 import { getOpeningDisplayName } from '@/lib/openings';
 import { formatSanForDisplay } from '@/lib/chess/notation';
@@ -422,13 +426,11 @@ export default function ContinueLineScreen() {
                 resolveNextReviewPick({
                   folders: repertoireService.getFolders(),
                   files: repertoireService.getAllFiles(),
+                  exerciseMode: 'recite-line',
                 }) ??
-                pickReviewLineFromMemory(
-                  listReviewPoolEntries(
-                    repertoireService.getFolders(),
-                    repertoireService.getAllFiles(),
-                    { activation: openingReviewLineActivationStore.getSnapshot() },
-                  ),
+                pickReviewLineRespectingSessionScope(
+                  repertoireService.getFolders(),
+                  repertoireService.getAllFiles(),
                   undefined,
                   reviewSideRef.current,
                 );

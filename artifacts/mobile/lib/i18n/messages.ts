@@ -1284,6 +1284,19 @@ export type MessageKey =
   | 'openings.trainCounter.frequentErrors'
   | 'openings.trainCounter.toLearnActivated'
   | 'openings.trainStartCta'
+  | 'openings.trainStartPlay'
+  | 'openings.trainStartRecite'
+  | 'openings.trainModePlay'
+  | 'openings.trainModeRecite'
+  | 'openings.trainModeHint'
+  | 'openings.trainFolderAll'
+  | 'openings.trainFolderRecursiveHint'
+  | 'openings.trainFrequentErrorUnits'
+  | 'openings.trainScheduleLegend'
+  | 'openings.trainScheduleOverdue'
+  | 'openings.trainLoadErrorTitle'
+  | 'openings.trainRetry'
+  | 'openings.trainOpenSheet'
   | 'openings.trainWhyTitle'
   | 'openings.trainScheduleTitle'
   | 'openings.trainLearningTitle'
@@ -3587,6 +3600,19 @@ const fr: Dict = {
   'openings.trainCounter.frequentErrors': 'Erreurs fréquentes',
   'openings.trainCounter.toLearnActivated': 'À apprendre',
   'openings.trainStartCta': 'Commencer la révision intelligente',
+  'openings.trainStartPlay': 'Jouer',
+  'openings.trainStartRecite': 'Réciter',
+  'openings.trainModePlay': 'Jouer',
+  'openings.trainModeRecite': 'Réciter',
+  'openings.trainModeHint': 'Les connaissances générales sont partagées ; les échéances SRS restent propres à chaque mode.',
+  'openings.trainFolderAll': 'Tous les dossiers',
+  'openings.trainFolderRecursiveHint': 'Inclut les sous-dossiers',
+  'openings.trainFrequentErrorUnits': '{{lines}} ligne(s) · {{positions}} position(s) problématique(s)',
+  'openings.trainScheduleLegend': 'Échéances actuellement connues (pas une prédiction certaine). Les retards sont inclus dans aujourd’hui.',
+  'openings.trainScheduleOverdue': '{{count}} révision(s) en retard intégrée(s) à aujourd’hui',
+  'openings.trainLoadErrorTitle': 'Impossible de charger le programme',
+  'openings.trainRetry': 'Réessayer',
+  'openings.trainOpenSheet': 'Fiche pédagogique',
   'openings.trainWhyTitle': 'Pourquoi ces lignes ?',
   'openings.trainScheduleTitle': 'Prochaines révisions',
   'openings.trainLearningTitle': 'Continuer à apprendre',
@@ -5997,6 +6023,19 @@ const en: Dict = {
   'openings.trainCounter.frequentErrors': 'Frequent errors',
   'openings.trainCounter.toLearnActivated': 'To learn',
   'openings.trainStartCta': 'Start smart review',
+  'openings.trainStartPlay': 'Play',
+  'openings.trainStartRecite': 'Recite',
+  'openings.trainModePlay': 'Play',
+  'openings.trainModeRecite': 'Recite',
+  'openings.trainModeHint': 'General knowledge is shared; SRS due dates stay mode-specific.',
+  'openings.trainFolderAll': 'All folders',
+  'openings.trainFolderRecursiveHint': 'Includes subfolders',
+  'openings.trainFrequentErrorUnits': '{{lines}} line(s) · {{positions}} problem position(s)',
+  'openings.trainScheduleLegend': 'Currently known due dates (not a hard prediction). Overdue items are included in today.',
+  'openings.trainScheduleOverdue': '{{count}} overdue review(s) included in today',
+  'openings.trainLoadErrorTitle': 'Could not load the programme',
+  'openings.trainRetry': 'Retry',
+  'openings.trainOpenSheet': 'Pedagogical sheet',
   'openings.trainWhyTitle': 'Why these lines?',
   'openings.trainScheduleTitle': 'Upcoming reviews',
   'openings.trainLearningTitle': 'Keep learning',

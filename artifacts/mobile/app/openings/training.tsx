@@ -2,7 +2,7 @@
  * Lot 05 — Mon entraînement intelligent.
  * Programme du jour + raisons + échéances + apprentissage (Éclipse).
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -24,23 +24,27 @@ import { DesignTokens } from '@/constants/designTokens';
 import {
   applyReviewPick,
   repertoireService,
+  sideToPlayerColor,
 } from '@/lib/repertoire';
+import { openingFolderDepth } from '@/lib/repertoire/folderTree';
 import {
   setOpeningSessionPlan,
+  setOpeningSessionScope,
   resolveNextReviewPick,
 } from '@/lib/openingRevision';
 import {
   loadIntelligentTrainingProgramme,
   trainingReasonMessageKey,
+  toSessionScope,
   type IntelligentTrainingProgramme,
+  type TrainingLaunchMode,
   type TrainingReasonCode,
   type TrainingScopeFilter,
 } from '@/lib/openingTraining';
-import { sideToPlayerColor } from '@/lib/repertoire';
 import { preferencesStore } from '@/lib/preferences';
 import { getStrengthBand } from '@/lib/difficulty/StockfishStrengthBands';
 
-const DAY_LABELS_FR = ['Auj.', 'Lun.', 'Mar.', 'Mer.', 'Jeu.', 'Ven.', 'Sam.'] as const;
+const DAY_LABELS_FR = ['Auj.', 'J+1', 'J+2', 'J+3', 'J+4', 'J+5', 'J+6'] as const;
 
 function reasonIcon(code: TrainingReasonCode): React.ComponentProps<typeof Ionicons>['name'] {
   switch (code) {
@@ -72,34 +76,72 @@ export default function OpeningsTrainingScreen() {
   const { activationTick } = useRepertoireLibrary();
   const access = usePersonalPgnAccess();
   const [scope, setScope] = useState<TrainingScopeFilter>({ side: 'all' });
+  const [exerciseMode, setExerciseMode] = useState<TrainingLaunchMode>('play');
   const [programme, setProgramme] = useState<IntelligentTrainingProgramme | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
+  const [folderPickerOpen, setFolderPickerOpen] = useState(false);
+  const loadGen = useRef(0);
+  const dayKeyRef = useRef(
+    (() => {
+      const d = new Date();
+      return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+    })(),
+  );
+
+  const folders = useMemo(() => repertoireService.getFolders(), [activationTick, programme?.nowMs]);
+
+  const folderOptions = useMemo(() => {
+    return folders
+      .filter((f) => {
+        if (scope.side !== 'all' && f.side !== scope.side) return false;
+        return true;
+      })
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [folders, scope.side]);
 
   const reload = useCallback(async () => {
+    const gen = ++loadGen.current;
     setLoading(true);
     setError(null);
     try {
-      const next = await loadIntelligentTrainingProgramme({ scope });
+      const next = await loadIntelligentTrainingProgramme({
+        scope,
+        exerciseMode,
+        preferFolderId: scope.folderId,
+      });
+      if (gen !== loadGen.current) return; // stale
       setProgramme(next);
+      if (next.loadError) {
+        setError(next.loadError);
+      }
     } catch (e) {
+      if (gen !== loadGen.current) return;
       setError(e instanceof Error ? e.message : String(e));
       setProgramme(null);
     } finally {
-      setLoading(false);
+      if (gen === loadGen.current) setLoading(false);
     }
-  }, [scope]);
+  }, [scope, exerciseMode]);
 
+  // Focus + day change: one reload path. Generation counter drops stale results.
   useFocusEffect(
     useCallback(() => {
+      const d = new Date();
+      const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+      if (key !== dayKeyRef.current) dayKeyRef.current = key;
       void reload();
     }, [reload]),
   );
 
+  // Activation / import / enable-disable: refresh without racing focus if the
+  // same generation is already in flight (reload bumps loadGen).
   useEffect(() => {
+    if (activationTick === 0) return;
     void reload();
-  }, [reload, activationTick]);
+  }, [activationTick, reload]);
 
   const reasonLabel = useCallback(
     (code: TrainingReasonCode, days?: number, errorCount?: number) => {
@@ -116,19 +158,39 @@ export default function OpeningsTrainingScreen() {
   );
 
   const startIntelligent = useCallback(
-    async (mode: 'play' | 'continue') => {
-      if (!programme || programme.emptyPool || launching) return;
+    async (mode: TrainingLaunchMode) => {
+      if (launching) return;
       setLaunching(true);
+      setError(null);
       try {
-        setOpeningSessionPlan(programme.plan);
+        // Rebuild for the chosen mode so the plan matches the launch engine.
+        const fresh = await loadIntelligentTrainingProgramme({
+          scope,
+          exerciseMode: mode,
+          preferFolderId: scope.folderId,
+        });
+        setProgramme(fresh);
+        setExerciseMode(mode);
+        if (fresh.loadError) {
+          setError(fresh.loadError);
+          return;
+        }
+        if (fresh.emptyPool) {
+          setError(t('openings.trainNoPick'));
+          return;
+        }
+        setOpeningSessionPlan(fresh.plan);
+        setOpeningSessionScope(toSessionScope(scope, repertoireService.getFolders()));
         const pick = resolveNextReviewPick({
           folders: repertoireService.getFolders(),
           files: repertoireService.getAllFiles(),
+          exerciseMode: mode,
         });
         if (!pick) {
           setError(t('openings.trainNoPick'));
           return;
         }
+        // Concordance: first recommendation should match the plan head when present.
         applyReviewPick(pick, 'review');
         if (mode === 'play') {
           const color = sideToPlayerColor(pick.side);
@@ -143,11 +205,13 @@ export default function OpeningsTrainingScreen() {
             `/openings/continue?folderId=${encodeURIComponent(pick.folder.id)}&fileId=${encodeURIComponent(pick.file.id)}&from=review` as Href,
           );
         }
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
       } finally {
         setLaunching(false);
       }
     },
-    [launching, programme, router, t],
+    [launching, router, scope, t],
   );
 
   const openRecommendation = useCallback(
@@ -158,6 +222,25 @@ export default function OpeningsTrainingScreen() {
     },
     [router],
   );
+
+  const openLearningSuggestion = useCallback(
+    (s: IntelligentTrainingProgramme['learning'][number]) => {
+      if (s.kind === 'recent-folder' || !s.fileId) {
+        router.push(`/openings/${encodeURIComponent(s.folderId)}` as Href);
+        return;
+      }
+      const pathQ = s.pathId ? `&pathId=${encodeURIComponent(s.pathId)}` : '';
+      router.push(
+        `/openings/study?folderId=${encodeURIComponent(s.folderId)}&fileId=${encodeURIComponent(s.fileId)}${pathQ}` as Href,
+      );
+    },
+    [router],
+  );
+
+  const selectedFolderName = useMemo(() => {
+    if (!scope.folderId) return t('openings.trainFolderAll');
+    return folders.find((f) => f.id === scope.folderId)?.name ?? t('openings.trainFolderAll');
+  }, [folders, scope.folderId, t]);
 
   if (access.ready && access.locked) {
     return (
@@ -174,7 +257,11 @@ export default function OpeningsTrainingScreen() {
   }
 
   const exclusive = programme?.exclusive;
-  const maxBar = Math.max(1, ...(programme?.schedule.map((d) => d.count) ?? [1]));
+  const maxBar = Math.max(
+    1,
+    ...(programme?.schedule.map((d) => d.count) ?? [1]),
+  );
+  const overdueToday = programme?.schedule[0]?.overdueCount ?? programme?.overlap.overdue ?? 0;
 
   return (
     <View
@@ -206,7 +293,19 @@ export default function OpeningsTrainingScreen() {
             return (
               <Pressable
                 key={side}
-                onPress={() => setScope((s) => ({ ...s, side }))}
+                onPress={() =>
+                  setScope((s) => ({
+                    ...s,
+                    side,
+                    // Drop folder if it no longer matches the side.
+                    folderId:
+                      side === 'all' || !s.folderId
+                        ? s.folderId
+                        : folders.find((f) => f.id === s.folderId)?.side === side
+                          ? s.folderId
+                          : null,
+                  }))
+                }
                 style={[
                   styles.scopeChip,
                   {
@@ -234,14 +333,126 @@ export default function OpeningsTrainingScreen() {
           })}
         </View>
 
+        {/* Recursive folder / family selector */}
+        <Pressable
+          onPress={() => setFolderPickerOpen((o) => !o)}
+          style={[styles.folderBtn, { borderColor: colors.border, backgroundColor: colors.card }]}
+          testID="openings-training-folder"
+        >
+          <Ionicons name="folder-outline" size={18} color={colors.primary} />
+          <Text style={{ color: colors.foreground, flex: 1, marginLeft: 8 }}>
+            {selectedFolderName}
+          </Text>
+          <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
+            {t('openings.trainFolderRecursiveHint')}
+          </Text>
+        </Pressable>
+        {folderPickerOpen ? (
+          <View
+            style={[styles.folderList, { borderColor: colors.border, backgroundColor: colors.card }]}
+            testID="openings-training-folder-list"
+          >
+            <Pressable
+              onPress={() => {
+                setScope((s) => ({ ...s, folderId: null }));
+                setFolderPickerOpen(false);
+              }}
+              style={styles.folderRow}
+            >
+              <Text style={{ color: colors.foreground }}>{t('openings.trainFolderAll')}</Text>
+            </Pressable>
+            {folderOptions.map((f) => {
+              const depth = openingFolderDepth(folders, f.id);
+              return (
+                <Pressable
+                  key={f.id}
+                  onPress={() => {
+                    setScope((s) => ({ ...s, folderId: f.id }));
+                    setFolderPickerOpen(false);
+                  }}
+                  style={styles.folderRow}
+                  testID={`openings-training-folder-${f.id}`}
+                >
+                  <Text
+                    style={{
+                      color: scope.folderId === f.id ? colors.primary : colors.foreground,
+                      paddingLeft: Math.min(depth, 4) * 12,
+                    }}
+                  >
+                    {f.name}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null}
+
+        {/* Mode: Play / Récite — shared programme model, mode-pure SRS */}
+        <View style={styles.scopeRow} testID="openings-training-mode">
+          {([
+            ['play', 'openings.trainModePlay'],
+            ['recite-line', 'openings.trainModeRecite'],
+          ] as const).map(([mode, labelKey]) => {
+            const active = exerciseMode === mode;
+            return (
+              <Pressable
+                key={mode}
+                onPress={() => setExerciseMode(mode)}
+                style={[
+                  styles.scopeChip,
+                  {
+                    backgroundColor: active ? colors.primary : colors.card,
+                    borderColor: colors.border,
+                  },
+                ]}
+                testID={`openings-training-mode-${mode}`}
+              >
+                <Text
+                  style={{
+                    color: active ? colors.primaryForeground : colors.foreground,
+                    fontFamily: DesignTokens.typography.weightSemiBold,
+                    fontSize: 13,
+                  }}
+                >
+                  {t(labelKey)}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <Text style={[styles.hint, { color: colors.mutedForeground }]}>
+          {t('openings.trainModeHint')}
+        </Text>
+
         {loading && !programme ? (
           <View style={styles.centered} testID="openings-training-loading">
             <ActivityIndicator color={colors.primary} />
           </View>
-        ) : error ? (
-          <Text style={{ color: colors.destructive }} testID="openings-training-error">
-            {error}
-          </Text>
+        ) : error && !programme ? (
+          <View testID="openings-training-error">
+            <Text style={{ color: colors.destructive }}>{error}</Text>
+            <Pressable
+              onPress={() => void reload()}
+              style={[styles.secondaryBtn, { borderColor: colors.border }]}
+            >
+              <Text style={{ color: colors.primary }}>{t('openings.trainRetry')}</Text>
+            </Pressable>
+          </View>
+        ) : programme?.loadError && programme.emptyPool ? (
+          <View style={styles.emptyCard} testID="openings-training-load-error">
+            <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
+              {t('openings.trainLoadErrorTitle')}
+            </Text>
+            <Text style={{ color: colors.mutedForeground, marginTop: 8 }}>
+              {programme.loadError}
+            </Text>
+            <Pressable
+              onPress={() => void reload()}
+              style={[styles.secondaryBtn, { borderColor: colors.border }]}
+            >
+              <Text style={{ color: colors.primary }}>{t('openings.trainRetry')}</Text>
+            </Pressable>
+          </View>
         ) : programme?.noActivation ? (
           <View style={styles.emptyCard} testID="openings-training-no-activation">
             <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
@@ -261,6 +472,12 @@ export default function OpeningsTrainingScreen() {
           </View>
         ) : (
           <>
+            {error ? (
+              <Text style={{ color: colors.destructive, marginBottom: 8 }} testID="openings-training-warn">
+                {error}
+              </Text>
+            ) : null}
+
             {/* Programme du jour */}
             <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
               {t('openings.trainProgrammeTitle')}
@@ -289,31 +506,70 @@ export default function OpeningsTrainingScreen() {
                 </View>
               ))}
             </View>
-
-            <Pressable
-              onPress={() => void startIntelligent('play')}
-              disabled={launching || programme?.emptyPool}
-              style={[
-                styles.primaryBtn,
-                {
-                  backgroundColor: colors.primary,
-                  opacity: launching || programme?.emptyPool ? 0.6 : 1,
-                },
-              ]}
-              testID="openings-training-start"
-            >
-              <Ionicons name="play" size={20} color={colors.primaryForeground} />
+            {programme?.overlap ? (
               <Text
-                style={{
-                  color: colors.primaryForeground,
-                  fontFamily: DesignTokens.typography.weightBold,
-                  fontSize: 16,
-                  marginLeft: 8,
-                }}
+                style={[styles.hint, { color: colors.mutedForeground }]}
+                testID="openings-training-fe-units"
               >
-                {t('openings.trainStartCta')}
+                {t('openings.trainFrequentErrorUnits', {
+                  lines: programme.overlap.frequentErrorLines,
+                  positions: programme.overlap.frequentErrorPositions,
+                })}
               </Text>
-            </Pressable>
+            ) : null}
+
+            <View style={styles.ctaRow}>
+              <Pressable
+                onPress={() => void startIntelligent('play')}
+                disabled={launching || programme?.emptyPool}
+                style={[
+                  styles.primaryBtn,
+                  styles.ctaHalf,
+                  {
+                    backgroundColor: colors.primary,
+                    opacity: launching || programme?.emptyPool ? 0.6 : 1,
+                  },
+                ]}
+                testID="openings-training-start-play"
+              >
+                <Ionicons name="play" size={18} color={colors.primaryForeground} />
+                <Text
+                  style={{
+                    color: colors.primaryForeground,
+                    fontFamily: DesignTokens.typography.weightBold,
+                    fontSize: 15,
+                    marginLeft: 6,
+                  }}
+                >
+                  {t('openings.trainStartPlay')}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void startIntelligent('recite-line')}
+                disabled={launching || programme?.emptyPool}
+                style={[
+                  styles.primaryBtn,
+                  styles.ctaHalf,
+                  {
+                    backgroundColor: '#1C3558',
+                    opacity: launching || programme?.emptyPool ? 0.6 : 1,
+                  },
+                ]}
+                testID="openings-training-start-recite"
+              >
+                <Ionicons name="mic-outline" size={18} color="#5B8DEF" />
+                <Text
+                  style={{
+                    color: '#E8F0FF',
+                    fontFamily: DesignTokens.typography.weightBold,
+                    fontSize: 15,
+                    marginLeft: 6,
+                  }}
+                >
+                  {t('openings.trainStartRecite')}
+                </Text>
+              </Pressable>
+            </View>
             <Text style={[styles.freeNote, { color: colors.mutedForeground }]}>
               {t('openings.sessionLengthFreeNote')}
             </Text>
@@ -398,6 +654,17 @@ export default function OpeningsTrainingScreen() {
             <Text style={[styles.sectionTitle, { color: colors.foreground, marginTop: 28 }]}>
               {t('openings.trainScheduleTitle')}
             </Text>
+            <Text style={[styles.hint, { color: colors.mutedForeground }]}>
+              {t('openings.trainScheduleLegend')}
+            </Text>
+            {overdueToday > 0 ? (
+              <Text
+                style={{ color: colors.primary, marginBottom: 8, fontSize: 13 }}
+                testID="openings-training-overdue"
+              >
+                {t('openings.trainScheduleOverdue', { count: overdueToday })}
+              </Text>
+            ) : null}
             <View
               style={[styles.chart, { backgroundColor: colors.card, borderColor: colors.border }]}
               testID="openings-training-schedule"
@@ -446,23 +713,25 @@ export default function OpeningsTrainingScreen() {
             <Text style={[styles.hint, { color: colors.mutedForeground }]}>
               {t('openings.trainLearningBody')}
             </Text>
-            <Pressable
-              onPress={() => router.push('/openings/learn' as Href)}
-              testID="openings-training-learn-link"
-            >
-              <Text style={{ color: '#5B8DEF', fontFamily: DesignTokens.typography.weightSemiBold, marginTop: 8 }}>
-                {t('openings.trainLearningCta')}
-              </Text>
-            </Pressable>
-            {(programme?.learning ?? []).slice(0, 3).map((s) => (
+            <View style={styles.learnLinks}>
               <Pressable
-                key={`${s.kind}:${s.fileId}:${s.pathId ?? ''}`}
-                onPress={() =>
-                  router.push(
-                    `/openings/study?folderId=${encodeURIComponent(s.folderId)}&fileId=${encodeURIComponent(s.fileId)}` as Href,
-                  )
-                }
+                onPress={() => router.push('/openings/learn' as Href)}
+                testID="openings-training-learn-link"
+              >
+                <Text style={{ color: '#5B8DEF', fontFamily: DesignTokens.typography.weightSemiBold }}>
+                  {t('openings.trainLearningCta')}
+                </Text>
+              </Pressable>
+              <Pressable onPress={() => router.push('/openings/manage' as Href)}>
+                <Text style={{ color: colors.primary }}>{t('openings.manageTitle')}</Text>
+              </Pressable>
+            </View>
+            {(programme?.learning ?? []).slice(0, 4).map((s) => (
+              <Pressable
+                key={`${s.kind}:${s.folderId}:${s.fileId}:${s.pathId ?? ''}`}
+                onPress={() => openLearningSuggestion(s)}
                 style={[styles.learnRow, { borderColor: colors.border }]}
+                testID="openings-training-learn-suggestion"
               >
                 <Text style={{ color: colors.foreground, flex: 1 }}>{s.displayName}</Text>
                 <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
@@ -476,8 +745,16 @@ export default function OpeningsTrainingScreen() {
               <Pressable onPress={() => router.push('/openings/stats' as Href)}>
                 <Text style={{ color: colors.primary }}>{t('openings.statsTitle')}</Text>
               </Pressable>
-              <Pressable onPress={() => router.push('/openings/manage' as Href)}>
-                <Text style={{ color: colors.primary }}>{t('openings.manageTitle')}</Text>
+              <Pressable
+                onPress={() =>
+                  router.push(
+                    (scope.folderId
+                      ? `/openings/folder-sheet?folderId=${encodeURIComponent(scope.folderId)}`
+                      : '/openings/manage') as Href,
+                  )
+                }
+              >
+                <Text style={{ color: colors.primary }}>{t('openings.trainOpenSheet')}</Text>
               </Pressable>
               <Pressable onPress={() => router.push('/openings/review' as Href)}>
                 <Text style={{ color: colors.mutedForeground }}>{t('openings.review')}</Text>
@@ -500,18 +777,38 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   hint: { fontSize: 12, marginBottom: 10 },
-  scopeRow: { flexDirection: 'row', gap: 8, marginBottom: 16 },
+  scopeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
   scopeChip: {
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: DesignTokens.radius.control,
     borderWidth: 1,
   },
+  folderBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: DesignTokens.radius.control,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 8,
+  },
+  folderList: {
+    borderWidth: 1,
+    borderRadius: DesignTokens.radius.md,
+    marginBottom: 12,
+    maxHeight: 220,
+    overflow: 'hidden',
+  },
+  folderRow: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 10,
-    marginBottom: 16,
+    marginBottom: 12,
   },
   statCard: {
     width: '47%',
@@ -522,6 +819,8 @@ const styles = StyleSheet.create({
   },
   statNum: { fontSize: 28, fontFamily: DesignTokens.typography.weightBold },
   statLabel: { fontSize: 12, marginTop: 4 },
+  ctaRow: { flexDirection: 'row', gap: 10 },
+  ctaHalf: { flex: 1 },
   primaryBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -559,6 +858,7 @@ const styles = StyleSheet.create({
     height: 120,
   },
   barCol: { alignItems: 'center', justifyContent: 'flex-end', flex: 1 },
+  learnLinks: { flexDirection: 'row', gap: 16, marginBottom: 8, marginTop: 4 },
   learnRow: {
     flexDirection: 'row',
     alignItems: 'center',
