@@ -2,6 +2,7 @@
  * Compare a live publication against previously downloaded fingerprints.
  */
 import { sha256Hex } from '../personalBackup/integrity.ts';
+import { canonicalSha256 } from './canonicalJson.ts';
 import type {
   CommunityContentDiff,
   CommunityContentDiffItem,
@@ -15,7 +16,7 @@ export async function fingerprintFile(pgnText: string): Promise<string> {
 }
 
 export async function fingerprintSheet(sheet: Record<string, unknown>): Promise<string> {
-  return sha256Hex(JSON.stringify(sheet));
+  return canonicalSha256(sheet);
 }
 
 export async function fingerprintFolder(name: string, side: string): Promise<string> {

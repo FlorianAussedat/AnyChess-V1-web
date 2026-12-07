@@ -30,15 +30,24 @@ Contenu publié : dossiers, PGN, fiches pédagogiques uniquement (allowlist stri
 - `MemoryCommunityRemote` — **tests** et démos **explicitement** activées seulement (`useMemoryCommunityRemoteForDemo`).
 - SQL préparé : `supabase/migrations-prepared/0.0.8-community-repertoires.sql` (**non appliqué**).
 
-## Compteur `record_community_download`
+## Empreintes
 
-- `SECURITY DEFINER`, `ROW_COUNT` typé `integer`, version publiée vérifiée, idempotent `(publication, user, version)`.
-- Champs calculés protégés par trigger (`download_count`, `report_count`).
-- Limite inhérente : confirmation client après import local réussi (pas de CDN serveur).
+`canonicalJson` / `canonicalSha256` (clés objets triées, tableaux stables) pour contenu et fiches — résistant au réordonnancement JSONB.
+
+## Compteur / publication serveur
+
+- `publish_community_publication` — version serveur + CAS `expected_version` + `validate_community_content`.
+- `record_community_download` / `report_*` — seuls writers des tables d’événements.
+- Limite inhérente : confirmation client **après** provenance durable.
+
+## Import
+
+Journal `anychess.community.downloadJournal.v1` : rollback orphelins si interruption avant provenance.
 
 ## Sync lots 09/10
 
-`anychess.community.downloads.v1` et `anychess.community.pendingDownloadCounts.v1` sont syncables avec le workspace.
+`anychess.community.downloads.v1` merge union des entrées (2 appareils).  
+`pendingDownloadCounts` syncable ; retries droppés si version/retrait.
 
 ## UI (Éclipse, polish lot 12)
 

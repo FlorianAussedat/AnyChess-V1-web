@@ -19,6 +19,10 @@ import {
   lastFiveRevisionResults,
   type OpeningRevisionResult,
 } from '../repertoire/openingMastery.ts';
+import {
+  COMMUNITY_DOWNLOADS_KEY,
+  mergeCommunityDownloadsPayload,
+} from '../communityRepertoires/provenance.ts';
 
 function compareText(a: string, b: string): number { return a < b ? -1 : a > b ? 1 : 0; }
 
@@ -832,6 +836,8 @@ export function mergeDocumentPayload(
     });
   } else if (docKey === StorageKeys.theoreticalEndgameV2.key) {
     merged = mergeTheoreticalDocuments(local, remote);
+  } else if (docKey === COMMUNITY_DOWNLOADS_KEY) {
+    return mergeCommunityDownloadsPayload(localRaw, remoteRaw);
   } else {
     merged = lastWriteWins(local, remote);
   }

@@ -164,6 +164,9 @@ export class MemoryCommunityRemote implements CommunityRemote {
     if (!pub || pub.withdrawnAtIso || !pub.publishedAtIso) {
       throw new Error('publication_unavailable');
     }
+    if (pub.version !== publicationVersion) {
+      throw new Error('publication version mismatch');
+    }
     const key = `${publicationId}:${userId}:${publicationVersion}`;
     if (this.downloads.has(key)) {
       return { counted: false, downloadCount: pub.downloadCount };

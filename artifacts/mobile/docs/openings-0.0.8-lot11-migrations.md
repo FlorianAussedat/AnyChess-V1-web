@@ -4,33 +4,35 @@
 
 `supabase/migrations-prepared/0.0.8-community-repertoires.sql`
 
+**Ne jamais appliquer en production sans autorisation explicite.**
+
 ### Tables
 
-- `community_publications` — payload sanitizé + métadonnées + `comment_coverage`
-- `community_download_events` — unique `(publication_id, user_id, publication_version)`
-- `community_publication_reports` — unique `(publication_id, reporter_id)`
+- `community_publications`
+- `community_download_events` — écriture **uniquement** via RPC DEFINER
+- `community_publication_reports` — écriture **uniquement** via RPC DEFINER
 
-### Vues / RPC
+### RPC
 
-- Vue méta `community_publication_catalog` (pas de `content` jsonb)
-- `record_community_download(uuid, integer)` — **SECURITY DEFINER**, `ROW_COUNT` en `integer`, vérifie auth + version publiée, idempotent
-- `report_community_publication(uuid, text)` — SECURITY DEFINER, incrémente `report_count`
-- Trigger `community_publications_protect_computed` — bloque écritures client sur `download_count` / `report_count`
+| Fonction | Rôle |
+|----------|------|
+| `publish_community_publication(payload, expected_version)` | Insert/update avec CAS, version serveur, validation structure/taille |
+| `withdraw_community_publication(id)` | Retrait auteur |
+| `record_community_download(id, version)` | Compteur atomique + event |
+| `report_community_publication(id, reason)` | Signalement |
+| `validate_community_content(content, byte_size)` | Arbre / orphelins / taille jsonb réelle |
 
-### Limite documentée (compteur)
+### Permissions
 
-La confirmation de téléchargement est émise par le client **après** import local réussi. Un échec réseau après import est repris via `flushPendingDownloadCounts`. Les consultations et imports échoués ne comptent pas. Un client malveillant pourrait revendiquer un download sans importer — limite V1 sans pipeline de livraison serveur.
+- Clients : `SELECT` catalogue + pubs ; **pas** d’INSERT direct sur events/reports.
+- Writes publications : RPC uniquement (trigger refuse les UPDATE hors `anychess.community_rpc`).
 
-## Application
+### Empreintes
 
-Uniquement après validation explicite sur staging (recette conjointe lot 10). **Pas en production depuis ce lot.**
+Le client calcule `content_sha256` via JSON canonique (clés objets triées, tableaux stables).  
+La validation serveur porte sur structure + `pg_column_size(content)`, indépendamment de la métadonnée déclarée.
 
-## Avant / après migration
+## Recette staging (lots 10 + 11)
 
-| Avant | Après |
-|-------|--------|
-| Pas de tables community_* | Catalogue Supabase live |
-| Memory tests / démo explicite | `SupabaseCommunityRemote` |
-| Compteur mémoire | RPC DEFINER atomique |
-
-Aucun service payant créé.
+Voir `docs/openings-0.0.8-lot11-pixel-checklist.md` § Recette Supabase.  
+Volumes 1k/5k et Android → **lot 13**.

@@ -175,13 +175,132 @@ export function hasUpdateAvailable(
   remoteFingerprints?: Record<string, string> | null,
 ): boolean {
   if (!provenance || remoteVersion == null) return false;
-  if (remoteVersion > provenance.latestDownloadedVersion) return true;
+  // Ignore entries whose local root was deleted — they no longer block the banner.
+  const live = provenance.entries.filter((e) => !e.localRootDeleted);
+  if (live.length === 0) return true;
+  const latest = Math.max(...live.map((e) => e.downloadedVersion));
+  if (remoteVersion > latest) return true;
   if (!remoteFingerprints) return false;
-  for (const [id, fp] of Object.entries(remoteFingerprints)) {
-    if (provenance.knownItemFingerprints[id] !== fp) return true;
+  const known: Record<string, string> = {};
+  for (const entry of live) {
+    Object.assign(known, entry.itemFingerprints);
   }
-  for (const id of Object.keys(provenance.knownItemFingerprints)) {
+  for (const [id, fp] of Object.entries(remoteFingerprints)) {
+    if (known[id] !== fp) return true;
+  }
+  for (const id of Object.keys(known)) {
     if (!(id in remoteFingerprints)) return true;
   }
   return false;
+}
+
+function rebuildKnown(
+  entries: CommunityDownloadEntry[],
+): Record<string, string> {
+  const known: Record<string, string> = {};
+  for (const entry of entries) {
+    if (entry.localRootDeleted) continue;
+    Object.assign(known, entry.itemFingerprints);
+  }
+  return known;
+}
+
+function mergePublicationProvenance(
+  a: CommunityDownloadProvenance,
+  b: CommunityDownloadProvenance,
+): CommunityDownloadProvenance {
+  const byId = new Map<string, CommunityDownloadEntry>();
+  for (const entry of [...a.entries, ...b.entries]) {
+    const prev = byId.get(entry.id);
+    if (!prev) {
+      byId.set(entry.id, entry);
+      continue;
+    }
+    const score = (e: CommunityDownloadEntry) =>
+      (e.localRootDeleted ? 0 : 10) + Object.keys(e.itemFingerprints).length;
+    const prefer = score(entry) >= score(prev) ? entry : prev;
+    byId.set(entry.id, {
+      ...prefer,
+      localRootDeleted: Boolean(prev.localRootDeleted && entry.localRootDeleted),
+      itemFingerprints: {
+        ...prev.itemFingerprints,
+        ...entry.itemFingerprints,
+      },
+      importedContentIds: [
+        ...new Set([...prev.importedContentIds, ...entry.importedContentIds]),
+      ],
+    });
+  }
+  const entries = [...byId.values()].sort((x, y) =>
+    x.downloadedAtIso < y.downloadedAtIso ? -1 : 1,
+  );
+  return {
+    publicationId: a.publicationId || b.publicationId,
+    title: a.title || b.title,
+    publicAuthorName: a.publicAuthorName || b.publicAuthorName,
+    latestDownloadedVersion: Math.max(
+      a.latestDownloadedVersion,
+      b.latestDownloadedVersion,
+      ...entries.map((e) => e.downloadedVersion),
+    ),
+    knownItemFingerprints: rebuildKnown(entries),
+    entries,
+  };
+}
+
+/** Sync merge: union download entries across devices; never drop history. */
+export function mergeCommunityDownloadsPayload(
+  localRaw: string | null,
+  remoteRaw: string | null,
+): string | null {
+  if (!localRaw) return remoteRaw;
+  if (!remoteRaw) return localRaw;
+  let localDoc: ProvenanceDocV2;
+  let remoteDoc: ProvenanceDocV2;
+  try {
+    const l = JSON.parse(localRaw) as ProvenanceDocV1 | ProvenanceDocV2;
+    localDoc = l.version === 2 ? (l as ProvenanceDocV2) : migrateV1(l as ProvenanceDocV1);
+  } catch {
+    return remoteRaw;
+  }
+  try {
+    const r = JSON.parse(remoteRaw) as ProvenanceDocV1 | ProvenanceDocV2;
+    remoteDoc =
+      r.version === 2 ? (r as ProvenanceDocV2) : migrateV1(r as ProvenanceDocV1);
+  } catch {
+    return localRaw;
+  }
+  const ids = new Set([
+    ...Object.keys(localDoc.byPublicationId),
+    ...Object.keys(remoteDoc.byPublicationId),
+  ]);
+  const byPublicationId: Record<string, CommunityDownloadProvenance> = {};
+  for (const id of ids) {
+    const a = localDoc.byPublicationId[id];
+    const b = remoteDoc.byPublicationId[id];
+    if (a && b) byPublicationId[id] = mergePublicationProvenance(a, b);
+    else byPublicationId[id] = (a ?? b)!;
+  }
+  return JSON.stringify({ version: 2, byPublicationId });
+}
+
+/** Mark local roots that no longer exist so banners stay accurate. */
+export async function markProvenanceLocalRootDeleted(
+  localRootFolderId: string,
+  storage: KeyValueStorage = defaultKeyValueStorage,
+): Promise<void> {
+  const doc = await readDoc(storage);
+  let changed = false;
+  for (const prov of Object.values(doc.byPublicationId)) {
+    for (const entry of prov.entries) {
+      if (entry.localRootFolderId === localRootFolderId && !entry.localRootDeleted) {
+        entry.localRootDeleted = true;
+        changed = true;
+      }
+    }
+    if (changed) {
+      prov.knownItemFingerprints = rebuildKnown(prov.entries);
+    }
+  }
+  if (changed) await writeDoc(storage, doc);
 }

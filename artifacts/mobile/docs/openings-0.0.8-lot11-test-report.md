@@ -1,53 +1,29 @@
-# Lot 11 — Rapport de tests (finalisation fonctionnelle)
+# Lot 11 — Rapport de tests (clôture technique)
 
-## Automatisés
+## Automatisés (agent)
 
-- `lib/communityRepertoires/__tests__/communityRepertoiresLot11.test.ts`
-  - sanitization allowlist + exclusion gameLibrary / mastery
-  - commentaires ≠ headers PGN ; lignes via `trainingPathsForPgn`
-  - octets UTF-8 réels
-  - catalogue Memory + états
-  - téléchargement auteur/lecteur, remap, lignes inactives
-  - compteur idempotent + file d’attente de reprise
-  - provenance multi-entrées + téléchargement partiel (copie supplémentaire, edits perso conservés)
-  - retrait catalogue / copie locale
-  - isolation comptes (storages distincts)
-  - parse multi-parties / variantes / FEN / commentaires
-  - volume ~25 fichiers (échelle lignes)
-- `lib/i18n/__tests__/i18nCoverage.test.ts` — clés `community.*` FR/EN
-- `lib/cloud/__tests__/previewCompatibility.test.ts` — `SYNCABLE_STORAGE_KEYS` (+ provenance)
-- `pnpm run typecheck` (ciblé CI)
+- `communityRepertoiresLot11.test.ts` — 15 tests
+  - sanitization / UTF-8 canonique / commentaires ≠ headers
+  - download + lignes inactives + partiel + provenance multi-entrées
+  - JSONB reorder / accents / annotations → même SHA-256
+  - merge provenance 2 appareils
+  - journal d’import + rollback orphelins
+  - catalogue `unconfigured` (pas de Memory silencieux)
+- i18n FR/EN, previewCompatibility (sync keys), lots 09/10 — OK
+- `pnpm run typecheck` — OK
 
-## Migration SQL préparée (non appliquée)
+## Recette réelle (obligatoire lot 13)
 
-`supabase/migrations-prepared/0.0.8-community-repertoires.sql`
+- Supabase staging, 2 comptes, RLS/compteur
+- Volumes 1k / 5k
+- Pixel / APK Android
+- Migration **non** appliquée en prod sans autorisation
 
-- `record_community_download` SECURITY DEFINER + `integer` ROW_COUNT
-- protection champs calculés
-- vue méta `community_publication_catalog`
-- `report_community_publication` DEFINER
+## Limitations résiduelles
 
-## Recette Supabase réelle (avant publication — avec lot 10)
-
-1. Appliquer **uniquement** en environnement de staging dédié (jamais prod sans validation) les migrations lots 10 + 11.
-2. Deux comptes : auteur / lecteur.
-3. Publier un arbre multi-niveaux + fiches ; vérifier RLS (lecteur lit catalogue, n’UPDATE pas la pub d’autrui).
-4. Consultation complète avant download (variantes, annotations, FEN, fiches).
-5. Download complet → provenance ; publish v2 → bandeau ; download partiel → copies multiples.
-6. Retry compteur (couper réseau après import) → `flushPendingDownloadCounts`.
-7. Signaler ; retirer ; vérifier copies locales.
-8. Sync/restore lots 09/10 : clé provenance présente après restore.
-9. Non-régression lots 02/03 (fiches / activation) et 09/10 (backup/sync).
-
-## Limitations assumées
-
-| Sujet | Statut |
-|-------|--------|
-| RLS réel | Recette staging ci-dessus — **pas** appliqué en prod |
-| Compteur | Confirmation client (documentée dans le SQL) |
-| Volumes 5k lignes | Parsing metadata OK ; perf UI catalogue → lot 12 |
-| Pixel APK | Différé lot 13 |
-
-## Pixel
-
-Checklist : `docs/openings-0.0.8-lot11-pixel-checklist.md` — **non déclarée exécutée**.
+| Sujet | Note |
+|-------|------|
+| Compteur | Confirmation client après provenance (documentée) |
+| SHA serveur | Validation structure/`pg_column_size` ; digest canonique côté client |
+| Lot 12 | Non démarré — Codex graphique |
+| APK / EAS / versionCode | Lot 13 |

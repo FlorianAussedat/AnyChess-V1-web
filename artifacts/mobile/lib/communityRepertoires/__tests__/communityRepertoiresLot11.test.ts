@@ -29,7 +29,20 @@ import {
 } from '../downloadCounterRetry.ts';
 import { parseCommunityPgnGame, listCommunityPgnGames } from '../parseCommunityPgn.ts';
 import { setCommunityRemoteForTests } from '../communityStore.ts';
-import { utf8ByteLength } from '../../personalBackup/integrity.ts';
+import {
+  canonicalJson,
+  canonicalSha256,
+  canonicalUtf8ByteLength,
+  jsonbReorderSimulation,
+} from '../canonicalJson.ts';
+import { mergeCommunityDownloadsPayload } from '../provenance.ts';
+import { UnconfiguredCommunityRemote } from '../UnconfiguredCommunityRemote.ts';
+import { recoverInterruptedCommunityDownload } from '../downloadRepertoire.ts';
+import {
+  beginDownloadJournal,
+  recordJournalCreatedIds,
+} from '../downloadJournal.ts';
+import { CommunityRemoteError } from '../types.ts';
 
 afterEach(() => {
   setCommunityRemoteForTests(null);
@@ -72,7 +85,7 @@ describe('lot11 publish sanitization', () => {
     assert.ok(built.sheetCount >= 1);
     assert.equal(built.hasPgnComments, true);
     assert.ok(built.commentCoverage > 0);
-    assert.equal(built.byteSize, utf8ByteLength(JSON.stringify(built.content)));
+    assert.equal(built.byteSize, canonicalUtf8ByteLength(built.content));
     assert.ok(!JSON.stringify(built.content).includes('secret'));
     assert.ok(!JSON.stringify(built.content).includes('openingLineMastery'));
     assert.ok(!JSON.stringify(built.content).includes('syncConflict'));
@@ -458,6 +471,139 @@ describe('lot11 large repertoire metadata', () => {
     assert.equal(built.fileCount, 25);
     // Parser-based count: at least one training path per file (not paragraph estimates).
     assert.ok(built.lineCount >= 25);
-    assert.equal(built.byteSize, utf8ByteLength(JSON.stringify(built.content)));
+    assert.equal(built.byteSize, canonicalUtf8ByteLength(built.content));
+  });
+});
+
+describe('lot11 canonical jsonb integrity', () => {
+  it('keeps sha256 stable across key reorder, accents and PGN annotations', async () => {
+    const content = {
+      version: 1 as const,
+      rootFolderId: 'root',
+      folders: [
+        { id: 'root', name: 'Défense française', parentId: null, side: 'black' as const },
+        { id: 'child', name: 'Tarrasch', parentId: 'root', side: 'black' as const },
+      ],
+      files: [
+        {
+          id: 'f1',
+          folderId: 'child',
+          filename: 'fr.pgn',
+          pgnText:
+            '[Event "Étude"]\n\n1. e4 e6 2. d4 d5 {idée clé} (2... c5) 3. Nd2 [%cal Ge4e5] *',
+        },
+      ],
+      sheets: [
+        {
+          folderId: 'child',
+          sheet: {
+            folderId: 'child',
+            sections: [{ id: 's1', kind: 'custom', title: 'Idées', blockIds: ['b1'] }],
+            blocks: {
+              b1: {
+                id: 'b1',
+                text: 'Pression sur é4',
+                fingerprint: 'x',
+                source: 'manual',
+                createdAt: '2026-01-01T00:00:00.000Z',
+                updatedAt: '2026-01-01T00:00:00.000Z',
+              },
+            },
+            createdAt: '2026-01-01T00:00:00.000Z',
+            updatedAt: '2026-01-01T00:00:00.000Z',
+          },
+        },
+      ],
+    };
+    const a = await canonicalSha256(content);
+    const reordered = jsonbReorderSimulation(content);
+    const b = await canonicalSha256(reordered);
+    assert.equal(a, b);
+    assert.notEqual(JSON.stringify(content), JSON.stringify(reordered));
+    assert.equal(canonicalJson(content), canonicalJson(reordered));
+  });
+});
+
+describe('lot11 provenance merge + journal recovery', () => {
+  it('merges download entries from two devices without dropping history', () => {
+    const deviceA = JSON.stringify({
+      version: 2,
+      byPublicationId: {
+        pub1: {
+          publicationId: 'pub1',
+          title: 'T',
+          publicAuthorName: 'A',
+          latestDownloadedVersion: 1,
+          knownItemFingerprints: { 'file:1': 'aaa' },
+          entries: [
+            {
+              id: 'dl_a',
+              downloadedVersion: 1,
+              downloadedAtIso: '2026-01-01T00:00:00.000Z',
+              localRootFolderId: 'local_a',
+              importedContentIds: ['file:1'],
+              itemFingerprints: { 'file:1': 'aaa' },
+              contentSha256: 'sha',
+            },
+          ],
+        },
+      },
+    });
+    const deviceB = JSON.stringify({
+      version: 2,
+      byPublicationId: {
+        pub1: {
+          publicationId: 'pub1',
+          title: 'T',
+          publicAuthorName: 'A',
+          latestDownloadedVersion: 2,
+          knownItemFingerprints: { 'file:2': 'bbb' },
+          entries: [
+            {
+              id: 'dl_b',
+              downloadedVersion: 2,
+              downloadedAtIso: '2026-01-02T00:00:00.000Z',
+              localRootFolderId: 'local_b',
+              importedContentIds: ['file:2'],
+              itemFingerprints: { 'file:2': 'bbb' },
+              contentSha256: 'sha2',
+            },
+          ],
+        },
+      },
+    });
+    const merged = JSON.parse(mergeCommunityDownloadsPayload(deviceA, deviceB)!);
+    assert.equal(merged.byPublicationId.pub1.entries.length, 2);
+    assert.equal(merged.byPublicationId.pub1.latestDownloadedVersion, 2);
+    assert.equal(merged.byPublicationId.pub1.knownItemFingerprints['file:1'], 'aaa');
+    assert.equal(merged.byPublicationId.pub1.knownItemFingerprints['file:2'], 'bbb');
+  });
+
+  it('rolls back orphan folders from an interrupted import journal', async () => {
+    const storage = new MemoryKeyValueStorage();
+    await storage.setItem(CLOUD_ACTIVE_USER_KEY, 'reader-1');
+    const svc = new RepertoireService(new AsyncStorageRepertoireStorage(storage));
+    const root = await svc.createFolder('Orphan', 'white', true);
+    await beginDownloadJournal(
+      { userId: 'reader-1', publicationId: 'pub', publicationVersion: 1 },
+      storage,
+    );
+    await recordJournalCreatedIds({ localRootFolderId: root.id, folderIds: [root.id] }, storage);
+    const result = await recoverInterruptedCommunityDownload(storage);
+    assert.equal(result.recovered, true);
+    assert.equal(result.rolledBackRootId, root.id);
+    const svc2 = new RepertoireService(new AsyncStorageRepertoireStorage(storage));
+    await svc2.ensureLoaded();
+    assert.equal(svc2.getFolder(root.id), null);
+  });
+
+  it('exposes unconfigured catalog state instead of a silent Memory catalog', async () => {
+    const remote = new UnconfiguredCommunityRemote();
+    const state = await remote.loadCatalog({});
+    assert.equal(state.kind, 'unconfigured');
+    await assert.rejects(
+      () => remote.listCatalog({}),
+      (err: unknown) => err instanceof CommunityRemoteError && err.code === 'unconfigured',
+    );
   });
 });

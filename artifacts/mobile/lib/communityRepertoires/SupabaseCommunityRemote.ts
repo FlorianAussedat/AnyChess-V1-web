@@ -63,21 +63,25 @@ function mapMeta(row: Record<string, unknown>): CommunityPublicationMeta {
   };
 }
 
+function isMigrationMissingBody(body: string): boolean {
+  return /relation .* does not exist|Could not find the (table|function)|PGRST205|PGRST202|function .* does not exist|schema cache/i.test(
+    body,
+  );
+}
+
 function classifyHttpError(status: number, body: string): CommunityRemoteError {
-  if (status === 401 || status === 403) {
+  // Migration missing must win over generic 404 (PostgREST uses 404 for absent relations).
+  if (isMigrationMissingBody(body)) {
+    return new CommunityRemoteError('migration-unavailable', body);
+  }
+  if (status === 401) {
     return new CommunityRemoteError('not-signed-in', body);
+  }
+  if (status === 403) {
+    return new CommunityRemoteError('forbidden', body);
   }
   if (status === 404) {
     return new CommunityRemoteError('not-found', body);
-  }
-  // PostgREST / Postgres: undefined table or function → migration not applied.
-  if (
-    status === 404 ||
-    /relation .* does not exist|Could not find the table|PGRST205|PGRST202|function .* does not exist/i.test(
-      body,
-    )
-  ) {
-    return new CommunityRemoteError('migration-unavailable', body);
   }
   if (status === 0 || status >= 500) {
     return new CommunityRemoteError('server-error', body);
@@ -305,58 +309,22 @@ export class SupabaseCommunityRemote implements CommunityRemote {
       id?: string;
     },
   ): Promise<CommunityPublicationMeta> {
+    // Server-owned version + CAS + content validation via SECURITY DEFINER RPC.
+    let expectedVersion: number | null = null;
     if (input.id) {
-      // Update existing: bump version, replace content. download_count protected by trigger.
       const existing = await this.getPublication(input.id);
       if (!existing || existing.authorId !== authorId) {
         throw new CommunityRemoteError('forbidden', 'publication_not_owned');
       }
-      const patch = {
-        title: input.title,
-        description: input.description,
-        public_author_name: input.publicAuthorName,
-        side: input.side,
-        language: input.language,
-        version: existing.version + 1,
-        line_count: input.lineCount,
-        file_count: input.fileCount,
-        sheet_count: input.sheetCount,
-        has_pgn_comments: input.hasPgnComments,
-        has_folder_sheets: input.hasFolderSheets,
-        comment_coverage: input.commentCoverage ?? null,
-        content_sha256: input.contentSha256,
-        byte_size: input.byteSize,
-        content: input.content,
-        rights_attested_at: input.rightsAttestedAtIso,
-        updated_at: new Date().toISOString(),
-        published_at: existing.publishedAtIso ?? new Date().toISOString(),
-        withdrawn_at: null,
-      };
-      const response = await this.authorizedFetch(
-        `/rest/v1/community_publications?id=eq.${encodeURIComponent(input.id)}&author_id=eq.${encodeURIComponent(authorId)}`,
-        {
-          method: 'PATCH',
-          headers: { Prefer: 'return=representation' },
-          body: JSON.stringify(patch),
-        },
-      );
-      const body = await response.text();
-      if (!response.ok) throw classifyHttpError(response.status, body);
-      const rows = JSON.parse(body) as Record<string, unknown>[];
-      if (!rows[0]) throw new CommunityRemoteError('server-error', 'empty_update');
-      return mapMeta(rows[0]);
+      expectedVersion = existing.version;
     }
-
-    const insert = {
-      author_id: authorId,
+    const payload = {
+      id: input.id ?? null,
       title: input.title,
       description: input.description,
       public_author_name: input.publicAuthorName,
       side: input.side,
       language: input.language,
-      version: 1,
-      download_count: 0,
-      report_count: 0,
       line_count: input.lineCount,
       file_count: input.fileCount,
       sheet_count: input.sheetCount,
@@ -367,35 +335,30 @@ export class SupabaseCommunityRemote implements CommunityRemote {
       byte_size: input.byteSize,
       content: input.content,
       rights_attested_at: input.rightsAttestedAtIso,
-      published_at: input.publishedAtIso ?? new Date().toISOString(),
-      withdrawn_at: null,
     };
-    const response = await this.authorizedFetch(`/rest/v1/community_publications`, {
-      method: 'POST',
-      headers: { Prefer: 'return=representation' },
-      body: JSON.stringify(insert),
-    });
+    const response = await this.authorizedFetch(
+      `/rest/v1/rpc/publish_community_publication`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          p_payload: payload,
+          p_expected_version: expectedVersion,
+        }),
+      },
+    );
     const body = await response.text();
-    if (!response.ok) {
-      if (/does not exist|PGRST205/i.test(body)) {
-        throw new CommunityRemoteError('migration-unavailable', body);
-      }
-      throw classifyHttpError(response.status, body);
-    }
-    const rows = JSON.parse(body) as Record<string, unknown>[];
-    if (!rows[0]) throw new CommunityRemoteError('server-error', 'empty_insert');
-    return mapMeta(rows[0]);
+    if (!response.ok) throw classifyHttpError(response.status, body);
+    const row = JSON.parse(body) as Record<string, unknown>;
+    if (!row?.id) throw new CommunityRemoteError('server-error', 'empty_publish');
+    return mapMeta(row);
   }
 
-  async withdraw(authorId: string, publicationId: string): Promise<void> {
+  async withdraw(_authorId: string, publicationId: string): Promise<void> {
     const response = await this.authorizedFetch(
-      `/rest/v1/community_publications?id=eq.${encodeURIComponent(publicationId)}&author_id=eq.${encodeURIComponent(authorId)}`,
+      `/rest/v1/rpc/withdraw_community_publication`,
       {
-        method: 'PATCH',
-        body: JSON.stringify({
-          withdrawn_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        }),
+        method: 'POST',
+        body: JSON.stringify({ p_publication_id: publicationId }),
       },
     );
     const body = await response.text();

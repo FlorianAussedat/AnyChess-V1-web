@@ -18,7 +18,6 @@ import type {
 import { repertoireBodyKey } from '../repertoire/storage/repertoireBodyShards.ts';
 import { trainingPathsForPgn } from '../repertoire/openingMasteryViews.ts';
 import { parsePgn, type PgnMoveNode } from '../repertoire/pgnParser.ts';
-import { sha256Hex, utf8ByteLength } from '../personalBackup/integrity.ts';
 import type {
   CommunityFileNode,
   CommunityFolderNode,
@@ -26,6 +25,7 @@ import type {
   CommunitySide,
   CommunitySheetNode,
 } from './types.ts';
+import { canonicalSha256, canonicalUtf8ByteLength } from './canonicalJson.ts';
 
 const FORBIDDEN_CONTENT_KEYS = [
   StorageKeys.openingLineMastery.key,
@@ -366,8 +366,7 @@ export async function buildPublishContent(input: {
     StorageKeys.openingFolderSheets.key,
   ]);
 
-  const serialized = JSON.stringify(content);
-  const contentSha256 = await sha256Hex(serialized);
+  const contentSha256 = await canonicalSha256(content);
   const commentCoverage =
     communityFiles.length === 0 ? 0 : filesWithComments / communityFiles.length;
   return {
@@ -379,6 +378,6 @@ export async function buildPublishContent(input: {
     hasFolderSheets: communitySheets.length > 0,
     commentCoverage,
     contentSha256,
-    byteSize: utf8ByteLength(serialized),
+    byteSize: canonicalUtf8ByteLength(content),
   };
 }

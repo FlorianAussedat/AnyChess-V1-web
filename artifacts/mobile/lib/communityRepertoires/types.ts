@@ -106,6 +106,8 @@ export type CommunityDownloadEntry = {
   downloadedVersion: number;
   downloadedAtIso: string;
   localRootFolderId: string;
+  /** True when the user deleted this local copy; entry kept for history. */
+  localRootDeleted?: boolean;
   /** Publication content ids (folders/files/sheets) imported in this entry. */
   importedContentIds: string[];
   /** Fingerprints of imported files at download time (contentId → sha256). */

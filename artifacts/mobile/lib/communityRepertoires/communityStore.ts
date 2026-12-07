@@ -3,19 +3,25 @@ import { getActiveCloudEngine } from '../cloud/cloudStore.ts';
 import type { CommunityRemote } from './types.ts';
 import { MemoryCommunityRemote } from './MemoryCommunityRemote.ts';
 import { SupabaseCommunityRemote } from './SupabaseCommunityRemote.ts';
+import { UnconfiguredCommunityRemote } from './UnconfiguredCommunityRemote.ts';
 
 let remote: CommunityRemote | null = null;
 let forceMemory = false;
 
 /**
  * Active community remote.
- * - Production with Supabase configured → SupabaseCommunityRemote (never seeds fake pubs).
- * - Tests / explicit demos → MemoryCommunityRemote only.
+ * - Supabase configured → SupabaseCommunityRemote (never seeds fake pubs).
+ * - Supabase missing → UnconfiguredCommunityRemote (explicit unavailable).
+ * - Tests / explicit demos only → MemoryCommunityRemote.
  */
 export function getCommunityRemote(): CommunityRemote {
   if (remote) return remote;
-  if (forceMemory || !isSupabaseConfigured()) {
+  if (forceMemory) {
     remote = new MemoryCommunityRemote();
+    return remote;
+  }
+  if (!isSupabaseConfigured()) {
+    remote = new UnconfiguredCommunityRemote();
     return remote;
   }
   const engine = getActiveCloudEngine();
@@ -49,7 +55,5 @@ export function resetCommunityRemote(): void {
  * Kept for explicit demo tooling / tests that call seedDemoCommunityCatalog.
  */
 export function ensureDemoCommunityCatalog(): MemoryCommunityRemote {
-  const current = getCommunityRemote();
-  if (current instanceof MemoryCommunityRemote) return current;
   return useMemoryCommunityRemoteForDemo();
 }

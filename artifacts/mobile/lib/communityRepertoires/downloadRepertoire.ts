@@ -1,18 +1,30 @@
 /**
  * Download a community publication into an independent personal copy.
- * Supports partial updates: never silently overwrites personal files.
- * New ids, remapped sheets, lines stay inactive (lot 03).
+ * Journaled import: provenance before counter; orphan recovery on interrupt.
  */
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import { AsyncStorageRepertoireStorage } from '../repertoire/storage/AsyncStorageRepertoireStorage.ts';
-import { RepertoireService } from '../repertoire/RepertoireService.ts';
-import { OpeningFolderSheetStore } from '../repertoire/OpeningFolderSheetStore.ts';
+import { RepertoireService, repertoireService } from '../repertoire/RepertoireService.ts';
+import {
+  OpeningFolderSheetStore,
+  openingFolderSheetStore,
+} from '../repertoire/OpeningFolderSheetStore.ts';
 import type { FolderSheet } from '../repertoire/openingFolderSheet.ts';
-import { sha256Hex } from '../personalBackup/integrity.ts';
+import { CLOUD_ACTIVE_USER_KEY } from '../cloud/syncableKeys.ts';
 import { appendDownloadProvenance } from './provenance.ts';
 import { enqueuePendingDownloadCount } from './downloadCounterRetry.ts';
 import { buildPublicationFingerprints } from './contentDiff.ts';
+import { canonicalSha256 } from './canonicalJson.ts';
+import { assertValidPublicationContent } from './buildPublishContent.ts';
+import {
+  abandonDownloadJournal,
+  beginDownloadJournal,
+  clearDownloadJournal,
+  markDownloadJournalPhase,
+  readDownloadJournal,
+  recordJournalCreatedIds,
+} from './downloadJournal.ts';
 import type { CommunityPublication, CommunityRemote } from './types.ts';
 
 export type DownloadCommunityResult =
@@ -34,6 +46,8 @@ export type DownloadCommunityResult =
         | 'import-failed'
         | 'nothing-selected'
         | 'integrity-mismatch'
+        | 'invalid-content'
+        | 'account-changed'
         | 'error';
       detail?: string;
     };
@@ -51,9 +65,54 @@ function contentIdForSheet(folderId: string): string {
 export async function verifyPublicationIntegrity(
   publication: CommunityPublication,
 ): Promise<boolean> {
-  const serialized = JSON.stringify(publication.content);
-  const digest = await sha256Hex(serialized);
+  const digest = await canonicalSha256(publication.content);
   return digest === publication.contentSha256;
+}
+
+/**
+ * Roll back an interrupted import that never reached provenance.
+ * Safe across account switches: only deletes when journal user matches active user.
+ */
+export async function recoverInterruptedCommunityDownload(
+  storage: KeyValueStorage = defaultKeyValueStorage,
+): Promise<{ recovered: boolean; rolledBackRootId: string | null }> {
+  const journal = await readDownloadJournal(storage);
+  if (!journal) return { recovered: false, rolledBackRootId: null };
+  if (journal.phase === 'done' || journal.phase === 'counting' || journal.phase === 'provenance') {
+    // Provenance may already be written — leave tree; clear stale journal.
+    await clearDownloadJournal(storage);
+    return { recovered: true, rolledBackRootId: null };
+  }
+  const activeUser = await storage.getItem(CLOUD_ACTIVE_USER_KEY);
+  if (activeUser && activeUser !== journal.userId) {
+    // Different account: do not delete another user's local tree; drop journal only.
+    await clearDownloadJournal(storage);
+    return { recovered: true, rolledBackRootId: null };
+  }
+  const svc = new RepertoireService(new AsyncStorageRepertoireStorage(storage));
+  await svc.ensureLoaded();
+  let rolledBackRootId: string | null = null;
+  if (journal.localRootFolderId) {
+    try {
+      await svc.deleteFolderSubtree(journal.localRootFolderId);
+      rolledBackRootId = journal.localRootFolderId;
+    } catch {
+      /* best effort */
+    }
+  }
+  await clearDownloadJournal(storage);
+  return { recovered: true, rolledBackRootId };
+}
+
+function refreshLiveStores(storage: KeyValueStorage): void {
+  // Only refresh singletons when writing the default shared storage.
+  if (storage !== defaultKeyValueStorage) return;
+  try {
+    repertoireService.discardCachedSnapshot();
+    openingFolderSheetStore.discardCachedSnapshot();
+  } catch {
+    /* tests / early boot */
+  }
 }
 
 export async function downloadCommunityRepertoire(input: {
@@ -61,27 +120,37 @@ export async function downloadCommunityRepertoire(input: {
   publicationId: string;
   remote: CommunityRemote | null | undefined;
   storage?: KeyValueStorage;
-  /** Optional preloaded publication (preview → download). */
   publication?: CommunityPublication | null;
-  /** Import under this parent folder id (optional). */
   parentFolderId?: string | null;
-  /**
-   * Content ids to import (`file:…`, `folder:…`, `sheet:…`).
-   * When omitted, imports the full publication tree (first download).
-   * Modified author files always create an additional personal copy.
-   */
   selectedContentIds?: string[] | null;
-  /** Skip integrity check only in controlled tests. */
   skipIntegrityCheck?: boolean;
 }): Promise<DownloadCommunityResult> {
   if (!input.userId) return { ok: false, reason: 'not-signed-in' };
   if (!input.remote) return { ok: false, reason: 'remote-unavailable' };
   const storage = input.storage ?? defaultKeyValueStorage;
 
+  const activeUser = await storage.getItem(CLOUD_ACTIVE_USER_KEY);
+  if (activeUser && activeUser !== input.userId) {
+    return { ok: false, reason: 'account-changed' };
+  }
+
+  // Clear any prior interrupted import before starting a new one.
+  await recoverInterruptedCommunityDownload(storage);
+
   const publication =
     input.publication ?? (await input.remote.getPublication(input.publicationId));
   if (!publication || publication.withdrawnAtIso) {
     return { ok: false, reason: 'publication-missing' };
+  }
+
+  try {
+    assertValidPublicationContent(publication.content);
+  } catch (e) {
+    return {
+      ok: false,
+      reason: 'invalid-content',
+      detail: e instanceof Error ? e.message : String(e),
+    };
   }
 
   if (!input.skipIntegrityCheck) {
@@ -104,10 +173,10 @@ export async function downloadCommunityRepertoire(input: {
   const wantsSheet = (folderId: string) =>
     !selected || selected.has(contentIdForSheet(folderId));
 
-  // Always include ancestor folders for selected files/sheets.
   const requiredFolders = new Set<string>();
   const content = publication.content;
   const folderById = new Map(content.folders.map((f) => [f.id, f]));
+  const publishedFileIds = new Set(content.files.map((f) => f.id));
 
   const addAncestors = (folderId: string) => {
     let cur: string | null | undefined = folderId;
@@ -127,8 +196,16 @@ export async function downloadCommunityRepertoire(input: {
   for (const sheet of content.sheets) {
     if (wantsSheet(sheet.folderId)) addAncestors(sheet.folderId);
   }
-  // Full download always needs the root.
   if (!selected) addAncestors(content.rootFolderId);
+
+  await beginDownloadJournal(
+    {
+      userId: input.userId,
+      publicationId: publication.id,
+      publicationVersion: publication.version,
+    },
+    storage,
+  );
 
   const svc = new RepertoireService(new AsyncStorageRepertoireStorage(storage));
   const sheetStore = new OpeningFolderSheetStore(storage);
@@ -150,11 +227,20 @@ export async function downloadCommunityRepertoire(input: {
 
   let localRootFolderId = '';
   const createdFileIds: string[] = [];
+  const createdFolderIds: string[] = [];
   const importedContentIds: string[] = [];
   const importedFingerprints: Record<string, string> = {};
 
+  const stillSameAccount = async () => {
+    const now = await storage.getItem(CLOUD_ACTIVE_USER_KEY);
+    return !now || now === input.userId;
+  };
+
   try {
     for (const folder of orderedFolders) {
+      if (!(await stillSameAccount())) {
+        throw new Error('account-changed');
+      }
       const parentMapped =
         folder.id === content.rootFolderId
           ? input.parentFolderId ?? null
@@ -165,7 +251,6 @@ export async function downloadCommunityRepertoire(input: {
         folder.id === content.rootFolderId
           ? `${folder.name} · ${publication.publicAuthorName}`
           : folder.name;
-      // Never overwrite an existing personal folder — pick a free sibling name.
       let name = baseName;
       let suffix = 2;
       while (
@@ -189,34 +274,42 @@ export async function downloadCommunityRepertoire(input: {
         parentMapped,
       );
       folderIdMap.set(folder.id, created.id);
+      createdFolderIds.push(created.id);
       if (folder.id === content.rootFolderId) localRootFolderId = created.id;
       const key = contentIdForFolder(folder.id);
       importedContentIds.push(key);
       if (fingerprints[key]) importedFingerprints[key] = fingerprints[key]!;
+      await recordJournalCreatedIds(
+        {
+          localRootFolderId: localRootFolderId || null,
+          folderIds: [created.id],
+        },
+        storage,
+      );
     }
 
-    // If root was not part of selection (partial under existing tree), use first created folder.
     if (!localRootFolderId && folderIdMap.size > 0) {
       localRootFolderId = [...folderIdMap.values()][0]!;
+      await recordJournalCreatedIds({ localRootFolderId }, storage);
     }
 
     for (const file of content.files) {
       if (!wantsFile(file.id)) continue;
+      if (!(await stillSameAccount())) throw new Error('account-changed');
       const destFolderId = folderIdMap.get(file.folderId);
       if (!destFolderId) continue;
-      // Always import as a new personal copy — never replace an existing file.
       const imported = await svc.importPgn(
         destFolderId,
         file.filename,
         file.pgnText,
         file.displayName,
       );
-      // Lot 03: importPgn leaves enabled:false — do not activate.
       fileIdMap.set(file.id, imported.id);
       createdFileIds.push(imported.id);
       const key = contentIdForFile(file.id);
       importedContentIds.push(key);
       if (fingerprints[key]) importedFingerprints[key] = fingerprints[key]!;
+      await recordJournalCreatedIds({ fileIds: [imported.id] }, storage);
     }
 
     await sheetStore.ensureLoaded();
@@ -229,18 +322,26 @@ export async function downloadCommunityRepertoire(input: {
       for (const [blockId, block] of Object.entries(raw.blocks ?? {})) {
         const link = block.link;
         let nextLink = link;
-        if (link?.fileId && fileIdMap.has(link.fileId)) {
-          nextLink = { ...link, fileId: fileIdMap.get(link.fileId)! };
-        } else if (link?.fileId && !fileIdMap.has(link.fileId)) {
-          // Out-of-scope link left dangling intentionally rather than pointing at personal files.
-          nextLink = undefined;
+        // Never invent private / out-of-scope file ids on partial sheet download.
+        if (link?.fileId) {
+          if (fileIdMap.has(link.fileId)) {
+            nextLink = { ...link, fileId: fileIdMap.get(link.fileId)! };
+          } else if (publishedFileIds.has(link.fileId) && !wantsFile(link.fileId)) {
+            nextLink = undefined;
+          } else {
+            nextLink = undefined;
+          }
         }
         const reference = block.reference;
         let nextRef = reference;
-        if (reference?.fileId && fileIdMap.has(reference.fileId)) {
-          nextRef = { ...reference, fileId: fileIdMap.get(reference.fileId)! };
-        } else if (reference?.kind === 'gameLibrary' || reference?.gameId) {
+        if (reference?.kind === 'gameLibrary' || reference?.gameId) {
           nextRef = undefined;
+        } else if (reference?.fileId) {
+          if (fileIdMap.has(reference.fileId)) {
+            nextRef = { ...reference, fileId: fileIdMap.get(reference.fileId)! };
+          } else {
+            nextRef = undefined;
+          }
         }
         remappedBlocks[blockId] = {
           ...block,
@@ -248,8 +349,6 @@ export async function downloadCommunityRepertoire(input: {
           reference: nextRef,
         };
       }
-      // Additional copy: if a sheet already exists, keep personal edits and store under
-      // the newly created folder from this download (never overwrite).
       await sheetStore.replaceSheet(destFolderId, {
         ...raw,
         folderId: destFolderId,
@@ -265,44 +364,37 @@ export async function downloadCommunityRepertoire(input: {
       try {
         await svc.deleteFolderSubtree(localRootFolderId);
       } catch {
-        /* keep partial for recovery inspection */
+        /* keep for inspection */
       }
     }
+    await abandonDownloadJournal(storage);
+    const detail = e instanceof Error ? e.message : String(e);
     return {
       ok: false,
-      reason: 'import-failed',
-      detail: e instanceof Error ? e.message : String(e),
+      reason: detail === 'account-changed' ? 'account-changed' : 'import-failed',
+      detail,
     };
   }
 
   if (importedContentIds.length === 0) {
+    await abandonDownloadJournal(storage);
     return { ok: false, reason: 'nothing-selected' };
   }
 
-  let countedDownload = false;
-  let downloadCount = publication.downloadCount;
-  let pendingCountRetry = false;
-  try {
-    const recorded = await input.remote.recordDownload(
-      input.userId,
-      publication.id,
-      publication.version,
-    );
-    countedDownload = recorded.counted;
-    downloadCount = recorded.downloadCount;
-  } catch {
-    // Local copy succeeded — enqueue counter retry; do not roll back the import.
-    pendingCountRetry = true;
-    await enqueuePendingDownloadCount(
-      {
-        publicationId: publication.id,
-        publicationVersion: publication.version,
-        userId: input.userId,
-      },
-      storage,
-    );
+  if (!(await stillSameAccount())) {
+    if (localRootFolderId) {
+      try {
+        await svc.deleteFolderSubtree(localRootFolderId);
+      } catch {
+        /* ignore */
+      }
+    }
+    await abandonDownloadJournal(storage);
+    return { ok: false, reason: 'account-changed' };
   }
 
+  // Persist provenance BEFORE confirming success to the server counter.
+  await markDownloadJournalPhase('provenance', storage);
   await appendDownloadProvenance(
     {
       publicationId: publication.id,
@@ -320,6 +412,34 @@ export async function downloadCommunityRepertoire(input: {
     },
     storage,
   );
+
+  await markDownloadJournalPhase('counting', storage);
+  let countedDownload = false;
+  let downloadCount = publication.downloadCount;
+  let pendingCountRetry = false;
+  try {
+    const recorded = await input.remote.recordDownload(
+      input.userId,
+      publication.id,
+      publication.version,
+    );
+    countedDownload = recorded.counted;
+    downloadCount = recorded.downloadCount;
+  } catch {
+    pendingCountRetry = true;
+    await enqueuePendingDownloadCount(
+      {
+        publicationId: publication.id,
+        publicationVersion: publication.version,
+        userId: input.userId,
+      },
+      storage,
+    );
+  }
+
+  await markDownloadJournalPhase('done', storage);
+  await clearDownloadJournal(storage);
+  refreshLiveStores(storage);
 
   return {
     ok: true,

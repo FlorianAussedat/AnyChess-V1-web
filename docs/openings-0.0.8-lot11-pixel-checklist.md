@@ -1,39 +1,44 @@
-# Lot 11 — Checklist cumulative Pixel (différée → lot 13)
+# Lot 11 — Checklist cumulative Pixel + recette Supabase
 
-Ne **pas** cocher avant APK lot 13.  
-PR brouillon lot 11 · branche `cursor/community-repertoires-01-c3c4` · pas d’EAS / APK / versionCode / migration prod / lot 12.  
-Cumulative avec lots 01–10.
+PR #197 · branche `cursor/community-repertoires-01-c3c4`  
+Pas d’EAS / APK / versionCode / migration prod depuis ce lot.  
+Lot 12 non démarré (Codex). Pixel + volumes + 2 comptes → **lot 13**.
 
-## Agent (fonctionnel finalisé)
+## Agent (clôture technique)
 
-- [x] `SupabaseCommunityRemote` + états catalogue (pas de fausses pubs)
-- [x] Memory réservé tests / démo explicite
-- [x] Consultation PGN/fiches complète (study read-only)
-- [x] Téléchargement partiel + provenance multi-entrées
-- [x] Compteur DEFINER + reprise pending
-- [x] Sanitization allowlist + UTF-8 + métadonnées parseur
-- [x] Signalement / publier / màj / retirer
-- [x] Provenance syncable (lots 09/10)
-- [x] Tests lot 11 + i18n FR/EN
-- [x] Migration SQL préparée (non appliquée)
+- [x] Empreintes JSON canoniques (JSONB reorder / accents / annotations)
+- [x] RPC-only events/reports ; version serveur + CAS ; validation contenu
+- [x] Journal d’import + rollback orphelins ; provenance avant compteur
+- [x] Merge provenance multi-appareils ; retries compteur sans boucle
+- [x] Catalogue `unconfigured` explicite (pas de Memory silencieux)
+- [x] Tests + typecheck + non-régression 09/10
+- [x] Migration SQL préparée (**non appliquée**)
 
-## Pixel 8 Pro (après APK lot 13)
+## Recette Supabase staging (avant prod — lot 13)
 
-- [ ] Hub → Répertoires de la communauté
-- [ ] Recherche / Blancs / Noirs / langue / tris
-- [ ] États : vide / hors ligne / non connecté / migration
-- [ ] Explorer avant téléchargement (variantes, commentaires, flèches, FEN, multi-parties, fiches)
-- [ ] Téléchargement → copie indépendante visible dans Gérer
-- [ ] Mise à jour partielle (sélection) sans écrasement
-- [ ] Publier / mettre à jour / retirer / signaler
-- [ ] Bannière nouvelle version après download partiel
-- [ ] Safe areas ; Éclipse ; FR/EN ; non-régression 02/03/09/10
+- [ ] Appliquer migrations lots 10 + 11 **sur staging uniquement**
+- [ ] Deux comptes : auteur / lecteur
+- [ ] Publier arbre multi-niveaux + fiches ; CAS conflit version
+- [ ] Refus INSERT direct sur `community_download_events` / reports
+- [ ] Consultation complète puis download ; provenance puis compteur
+- [ ] Interruption réseau mid-import → pas d’orphelins ; retry compteur
+- [ ] Nouvelle version auteur → pending stale droppé
+- [ ] Sync 2 appareils : entrées de provenance fusionnées
+- [ ] Volumes 1k / 5k lignes
+- [ ] Non-régression lots 02 / 03 / 09 / 10
 
-### Docs / maquettes
+## Pixel 8 Pro (APK lot 13)
+
+- [ ] Hub → catalogue ; états vide / offline / unconfigured / migration
+- [ ] Consultation variantes / commentaires / flèches / FEN / fiches
+- [ ] Download partiel sans écrasement ; bandeau update
+- [ ] Publier / màj / retirer / signaler
+- [ ] Safe areas ; Éclipse ; FR/EN
+
+### Docs
 
 - `artifacts/mobile/docs/openings-0.0.8-lot11-architecture.md`
-- `artifacts/mobile/docs/openings-0.0.8-lot11-codex-handoff.md`
 - `artifacts/mobile/docs/openings-0.0.8-lot11-test-report.md`
 - `artifacts/mobile/docs/openings-0.0.8-lot11-migrations.md`
-- `artifacts/mobile/docs/openings-lot11-community-catalog-mock.png`
+- `artifacts/mobile/docs/openings-0.0.8-lot11-codex-handoff.md`
 - `supabase/migrations-prepared/0.0.8-community-repertoires.sql`
