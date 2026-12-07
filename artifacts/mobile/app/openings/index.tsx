@@ -93,6 +93,13 @@ export default function OpeningsHub() {
             </View>
           ) : null}
           <HubModeCard
+            title={t('openings.trainTitle')}
+            description={t('openings.hubTrainHint')}
+            iconName="fitness-outline"
+            onPress={() => router.push('/openings/training' as Href)}
+            testID="openings-hub-training"
+          />
+          <HubModeCard
             title={t('openings.review')}
             description={t('openings.hubReviewHint')}
             iconName="refresh"
