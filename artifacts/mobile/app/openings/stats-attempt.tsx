@@ -78,6 +78,22 @@ export default function OpeningsStatsAttemptScreen() {
     }
   }, [fileId, files, pathId]);
 
+  const resolveLineName = useCallback(
+    ({ fileId: fid, pathId: pid }: { fileId: string; pathId: string }) => {
+      const file = files.find((f) => f.id === fid);
+      if (!file) return null;
+      try {
+        const paths = cachedTrainingPathsForPgn(file.pgnText);
+        const match = paths.find((p) => p.id === pid);
+        if (match?.sourceLabel?.trim()) return match.sourceLabel.trim();
+      } catch {
+        // PGN may have been deleted or changed — fall through to file name.
+      }
+      return file.displayName?.trim() || file.filename?.trim() || null;
+    },
+    [files],
+  );
+
   const load = useCallback(async () => {
     if (!sessionId || !fileId || !pathId) return;
     setLoading(true);
@@ -96,12 +112,13 @@ export default function OpeningsStatsAttemptScreen() {
           pathId,
           pathSans: path?.sans,
           startFen: path?.fensBefore[0],
+          resolveLineName,
         }),
       );
     } finally {
       setLoading(false);
     }
-  }, [fileId, pathId, path, sessionId]);
+  }, [fileId, pathId, path, resolveLineName, sessionId]);
 
   useFocusEffect(
     useCallback(() => {
@@ -170,28 +187,62 @@ export default function OpeningsStatsAttemptScreen() {
 
           {model.bifurcation ? (
             <View
-              style={[styles.bifurcationCard, { borderColor: colors.border, backgroundColor: colors.card }]}
+              style={[
+                styles.bifurcationCard,
+                { borderColor: colors.border, backgroundColor: colors.background },
+              ]}
               testID="stats-attempt-bifurcation"
             >
               <Text style={[styles.section, { color: colors.foreground, marginTop: 0 }]}>
                 {t('openings.attemptBifurcationTitle')}
               </Text>
-              {model.bifurcation.creditMode ? (
+              <Text
+                style={[styles.metricLabel, { color: colors.mutedForeground }]}
+                testID="stats-attempt-credit"
+              >
+                {model.bifurcation.creditMode === 'full'
+                  ? t('openings.attemptCreditFull')
+                  : model.bifurcation.creditMode === 'partial-from-join'
+                    ? t('openings.attemptCreditPartial')
+                    : t('openings.attemptCreditWithheld')}
+              </Text>
+              {model.bifurcation.creditMode === 'partial-from-join' &&
+              model.bifurcation.evaluatedFromPly > 0 ? (
                 <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>
-                  {t('openings.attemptCreditMode', { mode: model.bifurcation.creditMode })}
+                  {t('openings.attemptCreditPartialFromPly', {
+                    ply: model.bifurcation.evaluatedFromPly,
+                  })}
                 </Text>
               ) : null}
-              {model.bifurcation.switchedVariant ? (
-                <>
-                  <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>
-                    {t('openings.attemptStartLine')}:{' '}
-                    {model.bifurcation.startPathId ?? '—'}
+              <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>
+                {t('openings.attemptStartLine')}: {model.bifurcation.startDisplayName}
+              </Text>
+              {model.bifurcation.workedDisplayName ? (
+                <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>
+                  {t('openings.attemptWorkedLine')}: {model.bifurcation.workedDisplayName}
+                </Text>
+              ) : null}
+              {model.bifurcation.switches.length > 0 ? (
+                <View style={{ gap: 4 }} testID="stats-attempt-switches">
+                  <Text style={[styles.section, { color: colors.foreground }]}>
+                    {t('openings.attemptVariantSwitches')}
                   </Text>
-                  <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>
-                    {t('openings.attemptWorkedLine')}:{' '}
-                    {model.bifurcation.workedPathId ?? model.pathId}
-                  </Text>
-                </>
+                  {model.bifurcation.switches.map((sw, index) => (
+                    <Text
+                      key={`${sw.ply}-${index}`}
+                      style={[styles.metricLabel, { color: colors.mutedForeground }]}
+                    >
+                      {t('openings.attemptVariantSwitchRow', {
+                        ply: sw.ply,
+                        from: sw.fromDisplayName,
+                        to: sw.toDisplayName,
+                        via: sw.isTransposition
+                          ? t('openings.attemptViaTransposition')
+                          : t('openings.attemptViaContinuation'),
+                      })}
+                    </Text>
+                  ))}
+                </View>
               ) : null}
             </View>
           ) : null}

@@ -9,7 +9,8 @@ import type { RepertoireFolder, StoredPgnFile } from '../repertoire/storage/type
 import { openingEnrichmentStore } from '../repertoire/OpeningEnrichmentStore.ts';
 import { openingMasteryStore } from '../repertoire/OpeningMasteryStore.ts';
 import { openingReviewLineActivationStore } from '../repertoire/OpeningReviewLineActivationStore.ts';
-import { isLineActivatedForReview } from '../repertoire/openingReviewLineActivation.ts';
+import { isReviewActivationReady } from '../repertoire/openingReviewLineActivation.ts';
+import { isLineEffectivelyActivatedForReview } from '../repertoire/effectiveReviewActivation.ts';
 import { openingLineKey } from '../repertoire/openingMastery.ts';
 import {
   filterEventsByPeriod,
@@ -100,11 +101,15 @@ export type OpeningStatsDashboardModel = {
   };
   /**
    * Review activation (Lot 03) — orthogonal to pedagogical knowledge.
-   * `activatedLines` / `totalLines` for the current dashboard perimeter.
+   * Effective eligibility = folder+file enabled AND per-line activation
+   * (same SoT as Mon entraînement / `listReviewPoolEntries`).
+   * When the store is unloaded or not migrated, `available` is false and
+   * counts stay at 0 so the UI never invents a false “all activated” state.
    */
   reviewActivation: {
     activatedLines: number;
     totalLines: number;
+    available: boolean;
   };
   discovery: RepertoireDiscovery;
   soonAcquired: SoonAcquiredInsight;
@@ -342,11 +347,21 @@ export async function buildOpeningStatsDashboard(input: {
   const activationSnap = openingReviewLineActivationStore.isReady()
     ? openingReviewLineActivationStore.getSnapshot()
     : null;
+  const activationAvailable = isReviewActivationReady(activationSnap);
+  const foldersById = new Map(input.folders.map((folder) => [folder.id, folder]));
+  const filesById = new Map(input.files.map((file) => [file.id, file]));
   const activatedByLineKey = new Map<string, boolean>();
   let activatedLines = 0;
   for (const line of lines) {
     const key = openingStatsLineKey(line.fileId, line.pathId);
-    const on = isLineActivatedForReview(activationSnap, line.fileId, line.pathId);
+    const on = activationAvailable
+      ? isLineEffectivelyActivatedForReview(
+          activationSnap,
+          foldersById.get(line.folderId),
+          filesById.get(line.fileId),
+          line.pathId,
+        )
+      : false;
     activatedByLineKey.set(key, on);
     if (on) activatedLines += 1;
   }
@@ -474,6 +489,7 @@ export async function buildOpeningStatsDashboard(input: {
     reviewActivation: {
       activatedLines,
       totalLines: lines.length,
+      available: activationAvailable,
     },
     discovery,
     soonAcquired,

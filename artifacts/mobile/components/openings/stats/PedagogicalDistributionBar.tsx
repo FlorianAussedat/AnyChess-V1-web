@@ -2,14 +2,11 @@ import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { useColors } from '@/hooks/useColors';
 import type { PedagogicalStateCounts } from '@/lib/openingPedagogy';
+import { KNOWLEDGE_STATE_COLORS } from '@/lib/openingStatsDashboard/visualTokens';
 
-export function pedagogicalStateColors(colors: ReturnType<typeof useColors>) {
-  return {
-    unworked: '#6B7C90',
-    learning: '#5B8DEF',
-    acquired: '#43B987',
-    consolidate: '#E08A3A',
-  };
+/** Shared Lot 06/07 palette — prefer `KNOWLEDGE_STATE_COLORS` for new call sites. */
+export function pedagogicalStateColors(_colors?: ReturnType<typeof useColors>) {
+  return { ...KNOWLEDGE_STATE_COLORS };
 }
 
 /**
@@ -31,7 +28,7 @@ export function PedagogicalDistributionBar({
   const stateColors = pedagogicalStateColors(colors);
   const total = Math.max(1, counts.total);
   const segments = [
-    { key: 'unworked', n: counts.unworked, color: '#52647B', label: labels.unworked },
+    { key: 'unworked', n: counts.unworked, color: stateColors.unworked, label: labels.unworked },
     { key: 'learning', n: counts.learning, color: stateColors.learning, label: labels.learning },
     { key: 'acquired', n: counts.acquired, color: stateColors.acquired, label: labels.acquired },
     { key: 'consolidate', n: counts.consolidate, color: stateColors.consolidate, label: labels.consolidate },

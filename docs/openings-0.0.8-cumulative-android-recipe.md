@@ -186,11 +186,11 @@ Recette Pixel **non déclarée**. Détail : `docs/openings-0.0.8-lot06-pixel-che
 
 ### Connaissances & performances
 
-- [ ] Donut exclusif + activation séparée
-- [ ] Par ouverture (barres + % acquises)
-- [ ] KPIs avec dénominateurs ; Jouer ≠ Récite
-- [ ] Tentatives / bifurcation / FE ≥3
-- [ ] Terminologie « connaissances » ; lien Mon entraînement
+- [ ] Donut exclusif + activation **effective** (SoT Mon entraînement ; pas de faux compte si store non migré)
+- [ ] Par ouverture : arbre complet (pas slice 8) + % acquises + activées
+- [ ] KPIs avec dénominateurs ; temps / lignes / exercices / dernière activité ; Jouer ≠ Récite
+- [ ] Tentatives : noms lisibles + crédit FR/EN (pas d’enums bruts) ; FE ≥3
+- [ ] Terminologie « connaissances » ; lien Mon entraînement ; tokens couleurs Lot 07
 - [ ] Non-régression lots 01–05
 
 ### Docs lot 06

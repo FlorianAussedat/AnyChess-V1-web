@@ -8,9 +8,13 @@ import Svg, { Circle, G, Path } from 'react-native-svg';
 import { useColors } from '@/hooks/useColors';
 import { DesignTokens } from '@/constants/designTokens';
 import type { PedagogicalStateCounts, PedagogicalStateId } from '@/lib/openingPedagogy';
+import {
+  KNOWLEDGE_STATE_COLORS,
+  KNOWLEDGE_STATE_ORDER,
+} from '@/lib/openingStatsDashboard/visualTokens';
 import { pedagogicalStateColors } from './PedagogicalDistributionBar';
 
-const ORDER: PedagogicalStateId[] = ['acquired', 'consolidate', 'learning', 'unworked'];
+const ORDER: PedagogicalStateId[] = [...KNOWLEDGE_STATE_ORDER];
 
 function polar(cx: number, cy: number, r: number, angleDeg: number) {
   const a = ((angleDeg - 90) * Math.PI) / 180;
@@ -53,10 +57,10 @@ export function PedagogicalKnowledgeDonut({
   const colors = useColors();
   const stateColors = pedagogicalStateColors(colors);
   const palette: Record<PedagogicalStateId, string> = {
-    acquired: stateColors.acquired,
-    consolidate: '#E08A3A',
-    learning: '#5B8DEF',
-    unworked: '#6B7C90',
+    acquired: stateColors.acquired ?? KNOWLEDGE_STATE_COLORS.acquired,
+    consolidate: stateColors.consolidate ?? KNOWLEDGE_STATE_COLORS.consolidate,
+    learning: stateColors.learning ?? KNOWLEDGE_STATE_COLORS.learning,
+    unworked: stateColors.unworked ?? KNOWLEDGE_STATE_COLORS.unworked,
   };
   const total = counts.total;
   const cx = size / 2;

@@ -362,25 +362,38 @@ export default function OpeningsStatsScreen() {
                 <View style={{ marginTop: 12 }} testID="stats-activation-separate">
                   <View style={styles.heading}>
                     <Text style={[title, { flex: 1 }]}>{t('openings.statsActivatedReview')}</Text>
-                    <Text style={{ color: colors.primary, fontFamily: 'Inter_700Bold' }}>
-                      {model.reviewActivation.activatedLines} / {model.reviewActivation.totalLines}
+                    <Text
+                      style={{ color: colors.primary, fontFamily: 'Inter_700Bold' }}
+                      testID="stats-activation-count"
+                    >
+                      {model.reviewActivation.available
+                        ? `${model.reviewActivation.activatedLines} / ${model.reviewActivation.totalLines}`
+                        : '—'}
                     </Text>
                   </View>
-                  <View style={[styles.activationTrack, { backgroundColor: colors.border }]}>
-                    <View
-                      style={{
-                        width: `${Math.min(
-                          100,
-                          model.reviewActivation.totalLines > 0
-                            ? (model.reviewActivation.activatedLines / model.reviewActivation.totalLines) * 100
-                            : 0,
-                        )}%`,
-                        backgroundColor: colors.primary,
-                        height: 8,
-                        borderRadius: 4,
-                      }}
-                    />
-                  </View>
+                  {model.reviewActivation.available ? (
+                    <View style={[styles.activationTrack, { backgroundColor: colors.border }]}>
+                      <View
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            model.reviewActivation.totalLines > 0
+                              ? (model.reviewActivation.activatedLines /
+                                  model.reviewActivation.totalLines) *
+                                100
+                              : 0,
+                          )}%`,
+                          backgroundColor: colors.primary,
+                          height: 8,
+                          borderRadius: 4,
+                        }}
+                      />
+                    </View>
+                  ) : (
+                    <Text style={muted} testID="stats-activation-unavailable">
+                      {t('openings.statsActivationUnavailable')}
+                    </Text>
+                  )}
                   <Text style={muted}>{t('openings.statsActivationVsKnowledge')}</Text>
                 </View>
                 {discovery.acquired === 0 && discovery.discovered > 0 ? (
@@ -390,54 +403,130 @@ export default function OpeningsStatsScreen() {
 
               <View style={card} testID="stats-by-opening">
                 {cardTitle('folder-outline', t('openings.statsByOpening'))}
-                {model.folderPedagogy
-                  .filter((folder) => !folder.parentId || !model.folderPedagogy.some((f) => f.folderId === folder.parentId))
-                  .filter((folder) => folder.counts.total > 0)
-                  .slice(0, 8)
-                  .map((folder) => {
+                <Text style={muted}>{t('openings.statsByOpeningHint')}</Text>
+                {(() => {
+                  const openOpeningFolder = (folderId: string) => {
+                    setStateFilter(null);
+                    setFilters((prev) => ({
+                      ...prev,
+                      scope: { kind: 'folder', folderId },
+                    }));
+                    setSection('lines');
+                  };
+                  const toggleOpeningExpand = (folderId: string) => {
+                    setExpanded((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(folderId)) next.delete(folderId);
+                      else next.add(folderId);
+                      return next;
+                    });
+                  };
+                  const renderOpeningFolder = (folderId: string, depth: number): React.ReactNode => {
+                    const folder = folderById.get(folderId);
+                    if (!folder || folder.counts.total <= 0) return null;
+                    const childIds = folder.childFolderIds.filter((id) => {
+                      const child = folderById.get(id);
+                      return child != null && child.counts.total > 0;
+                    });
+                    const isOpen = expanded.has(folder.folderId);
                     const acquiredPct =
                       folder.counts.total > 0
                         ? Math.round((folder.counts.acquired / folder.counts.total) * 100)
                         : 0;
+                    const activatedLabel = model.reviewActivation.available
+                      ? t('openings.statsOpeningActivated', {
+                          count: folder.activatedLines,
+                          total: folder.counts.total,
+                        })
+                      : t('openings.statsActivationUnavailableShort');
                     return (
+                      <View key={folder.folderId}>
+                        <View
+                          style={[styles.openingRow, { paddingLeft: Math.min(24, depth * 12) }]}
+                          testID={`stats-opening-${folder.folderId}`}
+                        >
+                          {childIds.length > 0 ? (
+                            <Pressable
+                              accessibilityRole="button"
+                              onPress={() => toggleOpeningExpand(folder.folderId)}
+                              hitSlop={8}
+                              testID={`stats-opening-expand-${folder.folderId}`}
+                              style={{ paddingRight: 4, justifyContent: 'center' }}
+                            >
+                              <Ionicons
+                                name={isOpen ? 'chevron-down' : 'chevron-forward'}
+                                size={16}
+                                color={colors.mutedForeground}
+                              />
+                            </Pressable>
+                          ) : (
+                            <View style={{ width: 20 }} />
+                          )}
+                          <Pressable
+                            style={{ flex: 1, gap: 6 }}
+                            onPress={() => openOpeningFolder(folder.folderId)}
+                          >
+                            <View style={styles.heading}>
+                              <Text style={[title, { flex: 1 }]} numberOfLines={1}>
+                                {folder.folderName}
+                              </Text>
+                              <Text style={muted}>
+                                {t('openings.statsOpeningLineCount', {
+                                  count: folder.counts.total,
+                                })}
+                              </Text>
+                              <Ionicons
+                                name="chevron-forward"
+                                size={16}
+                                color={colors.mutedForeground}
+                              />
+                            </View>
+                            <PedagogicalDistributionBar counts={folder.counts} labels={labels} />
+                            <Text style={muted}>
+                              {t('openings.statsOpeningAcquired', {
+                                count: folder.counts.acquired,
+                                percent: acquiredPct,
+                              })}
+                              {' · '}
+                              {activatedLabel}
+                            </Text>
+                          </Pressable>
+                        </View>
+                        {isOpen
+                          ? childIds.map((childId) => renderOpeningFolder(childId, depth + 1))
+                          : null}
+                      </View>
+                    );
+                  };
+                  const roots = model.folderPedagogy.filter(
+                    (folder) =>
+                      folder.counts.total > 0 &&
+                      (!folder.parentId || !folderById.has(folder.parentId)),
+                  );
+                  return (
+                    <>
+                      {roots.map((folder) => renderOpeningFolder(folder.folderId, 0))}
                       <Pressable
-                        key={folder.folderId}
-                        style={styles.openingRow}
+                        accessibilityRole="button"
                         onPress={() => {
+                          setStateFilter(null);
                           setFilters((prev) => ({
                             ...prev,
-                            scope: { kind: 'folder', folderId: folder.folderId },
+                            scope: { kind: 'all' },
                           }));
                           setSection('lines');
                         }}
-                        testID={`stats-opening-${folder.folderId}`}
+                        style={styles.openingRow}
+                        testID="stats-by-opening-see-all"
                       >
-                        <View style={{ flex: 1, gap: 6 }}>
-                          <View style={styles.heading}>
-                            <Text style={[title, { flex: 1 }]} numberOfLines={1}>
-                              {folder.folderName}
-                            </Text>
-                            <Text style={muted}>
-                              {t('openings.statsOpeningLineCount', { count: folder.counts.total })}
-                            </Text>
-                            <Ionicons name="chevron-forward" size={16} color={colors.mutedForeground} />
-                          </View>
-                          <PedagogicalDistributionBar counts={folder.counts} labels={labels} />
-                          <Text style={muted}>
-                            {t('openings.statsOpeningAcquired', {
-                              count: folder.counts.acquired,
-                              percent: acquiredPct,
-                            })}
-                            {' · '}
-                            {t('openings.statsOpeningActivated', {
-                              count: folder.activatedLines,
-                              total: folder.counts.total,
-                            })}
-                          </Text>
-                        </View>
+                        <Text style={[title, { flex: 1, color: colors.primary }]}>
+                          {t('openings.statsByOpeningSeeAll')}
+                        </Text>
+                        <Ionicons name="chevron-forward" size={16} color={colors.primary} />
                       </Pressable>
-                    );
-                  })}
+                    </>
+                  );
+                })()}
               </View>
 
               <Pressable
@@ -523,6 +612,54 @@ export default function OpeningsStatsScreen() {
                 {(lowFirstTrySample || isLowSamplePerfectAttempts(unaided.denominator)) && (
                   <Text style={muted}>{t('openings.statsLowSample')}</Text>
                 )}
+                <View style={styles.grid} testID="stats-activity-metrics">
+                  <View style={styles.metric} testID="stats-kpi-time">
+                    <Text style={[styles.metricValue, { color: colors.foreground }]}>
+                      {performance.activeDurationMs > 0
+                        ? formatDuration(performance.activeDurationMs)
+                        : '—'}
+                    </Text>
+                    <Text style={title}>{t('openings.statsMetricTime')}</Text>
+                  </View>
+                  <View style={styles.metric} testID="stats-kpi-distinct-lines">
+                    <Text style={[styles.metricValue, { color: colors.foreground }]}>
+                      {performance.distinctLinesWorked > 0
+                        ? String(performance.distinctLinesWorked)
+                        : '—'}
+                    </Text>
+                    <Text style={title}>{t('openings.statsMetricDistinctLines')}</Text>
+                  </View>
+                  <View style={styles.metric} testID="stats-kpi-completed">
+                    <Text style={[styles.metricValue, { color: colors.foreground }]}>
+                      {performance.completedEvaluableAttempts > 0
+                        ? String(performance.completedEvaluableAttempts)
+                        : '—'}
+                    </Text>
+                    <Text style={title}>{t('openings.statsMetricCompletedExercises')}</Text>
+                  </View>
+                </View>
+                {(() => {
+                  let lastAt: string | null = null;
+                  for (const folder of model.folderPedagogy) {
+                    if (
+                      folder.lastActivityAtIso &&
+                      (!lastAt || folder.lastActivityAtIso > lastAt)
+                    ) {
+                      lastAt = folder.lastActivityAtIso;
+                    }
+                  }
+                  if (!lastAt) return null;
+                  return (
+                    <Text style={muted} testID="stats-last-activity">
+                      {t('openings.statsLastActivity', {
+                        when: new Date(lastAt).toLocaleString(language, {
+                          dateStyle: 'medium',
+                          timeStyle: 'short',
+                        }),
+                      })}
+                    </Text>
+                  );
+                })()}
               </View>
 
               {model.modeComparison.some((row) => row.evaluatedMoves > 0) ? (
@@ -883,7 +1020,24 @@ export default function OpeningsStatsScreen() {
             section={section}
             onSectionChange={setSection}
             filters={filters}
-            onFiltersChange={setFilters}
+            onFiltersChange={(updater) => {
+              setFilters((prev) => {
+                const next = updater(prev);
+                const prevScope = prev.scope;
+                const nextScope = next.scope;
+                const scopeChanged =
+                  prevScope.kind !== nextScope.kind ||
+                  (prevScope.kind === 'folder' &&
+                    nextScope.kind === 'folder' &&
+                    prevScope.folderId !== nextScope.folderId) ||
+                  (prevScope.kind === 'line' &&
+                    nextScope.kind === 'line' &&
+                    (prevScope.fileId !== nextScope.fileId ||
+                      prevScope.pathId !== nextScope.pathId));
+                if (scopeChanged) setStateFilter(null);
+                return next;
+              });
+            }}
             folders={folders}
             tagNames={tagNames}
             labels={{
@@ -992,6 +1146,8 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   openingRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
     paddingVertical: 8,
     gap: 4,
   },

@@ -295,10 +295,15 @@ export type MessageKey =
   | 'openings.statsKnowledgeHint'
   | 'openings.statsActivatedReview'
   | 'openings.statsActivationVsKnowledge'
+  | 'openings.statsActivationUnavailable'
+  | 'openings.statsActivationUnavailableShort'
   | 'openings.statsByOpening'
+  | 'openings.statsByOpeningHint'
+  | 'openings.statsByOpeningSeeAll'
   | 'openings.statsOpeningLineCount'
   | 'openings.statsOpeningAcquired'
   | 'openings.statsOpeningActivated'
+  | 'openings.statsLastActivity'
   | 'openings.statsLinkTraining'
   | 'openings.statsWhatToWorkHint'
   | 'openings.statsPerformancesTitle'
@@ -307,8 +312,16 @@ export type MessageKey =
   | 'openings.statsModeComparisonHint'
   | 'openings.attemptBifurcationTitle'
   | 'openings.attemptCreditMode'
+  | 'openings.attemptCreditFull'
+  | 'openings.attemptCreditPartial'
+  | 'openings.attemptCreditPartialFromPly'
+  | 'openings.attemptCreditWithheld'
   | 'openings.attemptStartLine'
   | 'openings.attemptWorkedLine'
+  | 'openings.attemptVariantSwitches'
+  | 'openings.attemptVariantSwitchRow'
+  | 'openings.attemptViaTransposition'
+  | 'openings.attemptViaContinuation'
   | 'openings.statsAcquiredHero'
   | 'openings.statsMetricAcquired'
   | 'openings.statsMetricConsolidate'
@@ -2553,10 +2566,17 @@ const fr: Dict = {
   'openings.statsKnowledgeHint': 'Répartition exclusive de toutes les lignes du périmètre — y compris désactivées en révision.',
   'openings.statsActivatedReview': 'Activées en révision',
   'openings.statsActivationVsKnowledge': 'L’activation en révision est indépendante des connaissances.',
+  'openings.statsActivationUnavailable':
+    'Activation indisponible — magasin non chargé ou non migré. Aucune ligne n’est comptée comme activée.',
+  'openings.statsActivationUnavailableShort': 'activation indisponible',
   'openings.statsByOpening': 'Par ouverture',
+  'openings.statsByOpeningHint':
+    'Tous les dossiers et sous-dossiers du périmètre — déplie pour naviguer, touche pour filtrer les lignes.',
+  'openings.statsByOpeningSeeAll': 'Voir toutes les lignes du répertoire',
   'openings.statsOpeningLineCount': '{{count}} lignes',
   'openings.statsOpeningAcquired': '{{count}} lignes acquises · {{percent}} %',
   'openings.statsOpeningActivated': '{{count}}/{{total}} activées',
+  'openings.statsLastActivity': 'Dernière activité · {{when}}',
   'openings.statsLinkTraining': 'Voir Mon entraînement',
   'openings.statsWhatToWorkHint': 'Raccourcis vers des lignes à travailler — les recommandations détaillées restent dans Mon entraînement.',
   'openings.statsPerformancesTitle': 'Mes performances',
@@ -2565,8 +2585,16 @@ const fr: Dict = {
   'openings.statsModeComparisonHint': 'Réussite au premier essai par mode — les échéances SRS restent propres à chaque mode.',
   'openings.attemptBifurcationTitle': 'Variante et crédit',
   'openings.attemptCreditMode': 'Crédit pédagogique : {{mode}}',
+  'openings.attemptCreditFull': 'Ligne entièrement évaluée.',
+  'openings.attemptCreditPartial': 'Évaluation partielle après transposition.',
+  'openings.attemptCreditPartialFromPly': 'Crédit à partir du demi-coup {{ply}}.',
+  'openings.attemptCreditWithheld': 'Aucun crédit de révision.',
   'openings.attemptStartLine': 'Ligne de départ',
   'openings.attemptWorkedLine': 'Ligne effectivement travaillée',
+  'openings.attemptVariantSwitches': 'Changements de variante',
+  'openings.attemptVariantSwitchRow': 'Demi-coup {{ply}} · {{from}} → {{to}} ({{via}})',
+  'openings.attemptViaTransposition': 'transposition',
+  'openings.attemptViaContinuation': 'continuation',
   'openings.statsAcquiredHero': 'Répertoire acquis — {{acquired}}/{{total}} lignes',
   'openings.statsMetricAcquired': 'Acquises',
   'openings.statsMetricConsolidate': 'À consolider',
@@ -4997,10 +5025,17 @@ const en: Dict = {
   'openings.statsKnowledgeHint': 'Exclusive partition of every line in scope — including lines inactive for review.',
   'openings.statsActivatedReview': 'Activated for review',
   'openings.statsActivationVsKnowledge': 'Review activation is independent from knowledge.',
+  'openings.statsActivationUnavailable':
+    'Activation unavailable — store not loaded or not migrated. No line is counted as activated.',
+  'openings.statsActivationUnavailableShort': 'activation unavailable',
   'openings.statsByOpening': 'By opening',
+  'openings.statsByOpeningHint':
+    'Every folder and subfolder in scope — expand to browse, tap to filter lines.',
+  'openings.statsByOpeningSeeAll': 'See every repertoire line',
   'openings.statsOpeningLineCount': '{{count}} lines',
   'openings.statsOpeningAcquired': '{{count}} acquired lines · {{percent}} %',
   'openings.statsOpeningActivated': '{{count}}/{{total}} activated',
+  'openings.statsLastActivity': 'Last activity · {{when}}',
   'openings.statsLinkTraining': 'Open My training',
   'openings.statsWhatToWorkHint': 'Shortcuts to lines to work — detailed recommendations stay in My training.',
   'openings.statsPerformancesTitle': 'My performances',
@@ -5009,8 +5044,16 @@ const en: Dict = {
   'openings.statsModeComparisonHint': 'First-try success by mode — SRS due dates stay mode-specific.',
   'openings.attemptBifurcationTitle': 'Variant and credit',
   'openings.attemptCreditMode': 'Pedagogical credit: {{mode}}',
+  'openings.attemptCreditFull': 'Line fully evaluated.',
+  'openings.attemptCreditPartial': 'Partial evaluation after transposition.',
+  'openings.attemptCreditPartialFromPly': 'Credit from half-move {{ply}}.',
+  'openings.attemptCreditWithheld': 'No review credit.',
   'openings.attemptStartLine': 'Starting line',
   'openings.attemptWorkedLine': 'Line actually worked',
+  'openings.attemptVariantSwitches': 'Variant changes',
+  'openings.attemptVariantSwitchRow': 'Half-move {{ply}} · {{from}} → {{to}} ({{via}})',
+  'openings.attemptViaTransposition': 'transposition',
+  'openings.attemptViaContinuation': 'continuation',
   'openings.statsAcquiredHero': 'Acquired repertoire — {{acquired}}/{{total}} lines',
   'openings.statsMetricAcquired': 'Acquired',
   'openings.statsMetricConsolidate': 'Needs consolidation',

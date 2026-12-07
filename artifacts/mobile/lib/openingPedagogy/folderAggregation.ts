@@ -1,6 +1,9 @@
 /**
  * Recursive folder / opening aggregation of pedagogical states (no double-count).
  * A line is a distinct learning unit identified by stable fileId+pathId.
+ *
+ * Performance: each line walks its ancestor chain once (O(lines × depth)),
+ * not O(folders × lines).
  */
 import type { RepertoireFolder, StoredPgnFile } from '../repertoire/storage/types.ts';
 import { openingStatsLineKey } from '../openingStats/identity.ts';
@@ -26,28 +29,10 @@ export type FolderPedagogyRow = {
   childFolderIds: string[];
 };
 
-function collectDescendantFolderIds(
-  folders: readonly RepertoireFolder[],
-  rootId: string,
-): Set<string> {
-  const byParent = new Map<string | null, string[]>();
-  for (const f of folders) {
-    const parent = f.parentId ?? null;
-    const list = byParent.get(parent) ?? [];
-    list.push(f.id);
-    byParent.set(parent, list);
-  }
-  const out = new Set<string>([rootId]);
-  const stack = [rootId];
-  while (stack.length) {
-    const id = stack.pop()!;
-    for (const child of byParent.get(id) ?? []) {
-      if (out.has(child)) continue;
-      out.add(child);
-      stack.push(child);
-    }
-  }
-  return out;
+function folderParentId(folder: { parentId?: string | null }): string | null {
+  return typeof folder.parentId === 'string' && folder.parentId.length > 0
+    ? folder.parentId
+    : null;
 }
 
 export function aggregateFolderPedagogy(input: {
@@ -62,38 +47,59 @@ export function aggregateFolderPedagogy(input: {
   /** lineKey → last activity ISO */
   lastActivityByLineKey?: ReadonlyMap<string, string>;
 }): FolderPedagogyRow[] {
+  const byId = new Map(input.folders.map((f) => [f.id, f]));
+  const statesByFolder = new Map<string, PedagogicalLineState[]>();
+  const dueByFolder = new Map<string, number>();
+  const activatedByFolder = new Map<string, number>();
+  const activityByFolder = new Map<string, string>();
+
+  const bump = (folderId: string, lineKey: string) => {
+    const st = input.states.get(lineKey);
+    if (st) {
+      const list = statesByFolder.get(folderId) ?? [];
+      list.push(st);
+      statesByFolder.set(folderId, list);
+    }
+    if (input.dueByLineKey?.get(lineKey)) {
+      dueByFolder.set(folderId, (dueByFolder.get(folderId) ?? 0) + 1);
+    }
+    if (input.activatedByLineKey?.get(lineKey)) {
+      activatedByFolder.set(folderId, (activatedByFolder.get(folderId) ?? 0) + 1);
+    }
+    const at = input.lastActivityByLineKey?.get(lineKey);
+    if (at) {
+      const prev = activityByFolder.get(folderId);
+      if (!prev || at > prev) activityByFolder.set(folderId, at);
+    }
+  };
+
+  for (const [lineKey, ownerFolderId] of input.lineFolderByKey) {
+    let current: string | null = ownerFolderId;
+    const seen = new Set<string>();
+    while (current && !seen.has(current)) {
+      seen.add(current);
+      bump(current, lineKey);
+      const folder = byId.get(current);
+      current = folder ? folderParentId(folder) : null;
+    }
+  }
+
   const rows: FolderPedagogyRow[] = [];
   for (const folder of input.folders) {
-    const descendants = collectDescendantFolderIds(input.folders, folder.id);
-    const states: PedagogicalLineState[] = [];
-    let linesDue = 0;
-    let activatedLines = 0;
-    let lastActivityAtIso: string | null = null;
-    const seen = new Set<string>();
-    for (const [lineKey, folderId] of input.lineFolderByKey) {
-      if (!descendants.has(folderId)) continue;
-      if (seen.has(lineKey)) continue;
-      seen.add(lineKey);
-      const st = input.states.get(lineKey);
-      if (st) states.push(st);
-      if (input.dueByLineKey?.get(lineKey)) linesDue += 1;
-      if (input.activatedByLineKey?.get(lineKey)) activatedLines += 1;
-      const at = input.lastActivityByLineKey?.get(lineKey);
-      if (at && (!lastActivityAtIso || at > lastActivityAtIso)) lastActivityAtIso = at;
-    }
+    const states = statesByFolder.get(folder.id) ?? [];
     const counts = countPedagogicalStates(states);
     const childFolderIds = input.folders
-      .filter((f) => f.parentId === folder.id)
+      .filter((f) => folderParentId(f) === folder.id)
       .map((f) => f.id);
     rows.push({
       folderId: folder.id,
       folderName: folder.name,
-      parentId: folder.parentId ?? null,
+      parentId: folderParentId(folder),
       counts,
       acquiredPercent: acquiredPercent(counts),
-      linesDue,
-      activatedLines,
-      lastActivityAtIso,
+      linesDue: dueByFolder.get(folder.id) ?? 0,
+      activatedLines: activatedByFolder.get(folder.id) ?? 0,
+      lastActivityAtIso: activityByFolder.get(folder.id) ?? null,
       childFolderIds,
     });
   }

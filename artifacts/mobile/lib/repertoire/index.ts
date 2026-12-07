@@ -354,6 +354,7 @@ export {
   OpeningReviewLineActivationStore,
   openingReviewLineActivationStore,
 } from './OpeningReviewLineActivationStore';
+export { isLineEffectivelyActivatedForReview } from './effectiveReviewActivation';
 export {
   openingChessIdentityFromPgn,
   sameOpeningChessContent,
