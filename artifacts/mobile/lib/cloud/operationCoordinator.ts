@@ -296,25 +296,17 @@ export class CloudOperationCoordinator {
   }
 
   /**
-   * Release only when the token matches the current lock.
-   * An older operation must never clear a newer acquisition.
+   * @deprecated Kind-only release is removed — use `endByToken`.
+   * Kept as a no-op alias that only accepts an acquisition token.
    */
-  end(tokenOrKind: string | CloudOperationKind): void {
-    if (!this.lock) return;
-    if (this.lock.token === tokenOrKind || this.lock.kind === tokenOrKind) {
-      // Prefer token equality; kind-only end is legacy for sync finally blocks
-      // that still pass kind — only clear when kind matches AND caller did not
-      // pass a foreign token-shaped id. Token always starts with "op-".
-      if (typeof tokenOrKind === 'string' && tokenOrKind.startsWith('op-')) {
-        if (this.lock.token === tokenOrKind) this.lock = null;
-        return;
-      }
-      if (this.lock.kind === tokenOrKind) this.lock = null;
-    }
+  end(token: string): void {
+    this.endByToken(token);
   }
 
+  /** Release only when the token matches the current lock. */
   endByToken(token: string): void {
-    if (this.lock?.token === token) this.lock = null;
+    if (!token || !this.lock) return;
+    if (this.lock.token === token) this.lock = null;
   }
 
   /**

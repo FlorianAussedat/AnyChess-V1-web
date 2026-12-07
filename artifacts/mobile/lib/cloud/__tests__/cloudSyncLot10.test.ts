@@ -184,7 +184,6 @@ describe('lot10 inter-op coordinator', () => {
     );
     // Persist a recovery-required hold with missing safety to force unresolved if applicable;
     // otherwise simulate by starting restore while journal-active via coordinator busy path.
-    cloudOperationCoordinator.end('sync');
     const ok = await hasUnresolvedPersonalBackupRecovery(storage);
     // Even without unresolved recovery, concurrent restores serialize:
     await cloudOperationCoordinator.runExclusive('personal-restore', 'user-a', async () => {
@@ -740,5 +739,327 @@ describe('lot10 release hold bypass', () => {
     assert.equal(release.ok, false);
     if (!release.ok) assert.equal(release.reason, 'guided-resume-required');
     assert.equal(engine.isPersonalBackupHold(), true);
+  });
+});
+
+describe('lot10 final validation — generation, take-remote, conflicts, locks', () => {
+  it('never releases a lock by kind alone', async () => {
+    const storage = new MemoryKeyValueStorage();
+    await storage.setItem(CLOUD_ACTIVE_USER_KEY, 'user-a');
+    __resetCloudOperationCoordinatorForTests(storage);
+    const began = await cloudOperationCoordinator.tryBegin('sync', 'user-a');
+    assert.equal(began.ok, true);
+    cloudOperationCoordinator.end('sync');
+    assert.ok(cloudOperationCoordinator.getLock(), 'kind-only end must not clear lock');
+    if (began.ok) cloudOperationCoordinator.endByToken(began.lock.token);
+    assert.equal(cloudOperationCoordinator.getLock(), null);
+  });
+
+  it('bumps generation strictly above local and remote floors', async () => {
+    const { nextWorkspaceGeneration, bumpWorkspaceGeneration } = await import(
+      '../workspaceGeneration.ts'
+    );
+    assert.equal(nextWorkspaceGeneration(3, 7, null), 8);
+    const storage = new MemoryKeyValueStorage();
+    await storage.setItem(CLOUD_ACTIVE_USER_KEY, 'owner');
+    const bumped = await bumpWorkspaceGeneration(storage, 'owner', 'test', 4);
+    assert.equal(bumped.generation, 5);
+    const again = await bumpWorkspaceGeneration(storage, 'owner', 'test', 2);
+    assert.equal(again.generation, 6);
+  });
+
+  it('take-remote uses journaled restore and floors generation', async () => {
+    const { storage, engine, remote, user } = await pair();
+    const userId = user!.id;
+    await storage.setItem(CLOUD_ACTIVE_USER_KEY, userId);
+    const { WORKSPACE_GENERATION_DOC_KEY: genKey } = await import(
+      '../workspaceGeneration.ts'
+    );
+    await storage.setItem(
+      genKey,
+      JSON.stringify({
+        version: 1,
+        generation: 5,
+        updatedAtIso: '2026-12-07T00:00:00.000Z',
+        ownerId: userId,
+        reason: 'local-high',
+      }),
+    );
+    await storage.setItem(
+      StorageKeys.repertoires.key,
+      repertoireDoc([{ id: 'local-only', filename: 'l.pgn', pgnText: '1. a4 *' }]),
+    );
+    await remote.upsertDocument(userId, {
+      docKey: StorageKeys.repertoires.key,
+      payload: repertoireDoc([
+        { id: 'remote-only', filename: 'r.pgn', pgnText: '1. h4 *' },
+      ]),
+      updatedAt: new Date().toISOString(),
+      deletedAt: null,
+      revision: 1,
+    });
+    await remote.upsertDocument(userId, {
+      docKey: genKey,
+      payload: JSON.stringify({
+        version: 1,
+        generation: 2,
+        updatedAtIso: '2026-01-01T00:00:00.000Z',
+        ownerId: userId,
+        reason: 'old-remote',
+      }),
+      updatedAt: new Date().toISOString(),
+      deletedAt: null,
+      revision: 1,
+    });
+    await writePersistedCloudHold(storage, {
+      version: 1,
+      ownerId: userId,
+      reason: 'restore',
+      sinceIso: new Date().toISOString(),
+      safetyBackupKey: null,
+      backupId: 'take-remote-1',
+    });
+    engine.beginPersonalBackupHold();
+    const taken = await resolvePostRestoreDecision({
+      decision: 'take-remote',
+      storage,
+      remote,
+      userId,
+    });
+    assert.equal(taken.ok, true, taken.ok === false ? taken.detail : '');
+    assert.equal(taken.ok && taken.syncReleased, true);
+    const live = JSON.parse(
+      (await storage.getItem(StorageKeys.repertoires.key)) ?? '{}',
+    ) as { files: { id: string }[] };
+    assert.ok(live.files.some((f) => f.id === 'remote-only'));
+    assert.ok(!live.files.some((f) => f.id === 'local-only'));
+    const gen = JSON.parse((await storage.getItem(genKey))!) as {
+      generation: number;
+    };
+    assert.ok(gen.generation >= 5, 'restore must not lower local generation');
+  });
+
+  it('keep-both creates a real repertoire file via importPgn', async () => {
+    const storage = new MemoryKeyValueStorage();
+    await storage.setItem(CLOUD_ACTIVE_USER_KEY, 'owner');
+    const { RepertoireService } = await import('../../repertoire/RepertoireService.ts');
+    const { AsyncStorageRepertoireStorage } = await import(
+      '../../repertoire/storage/AsyncStorageRepertoireStorage.ts'
+    );
+    const svc = new RepertoireService(new AsyncStorageRepertoireStorage(storage));
+    const folder = await svc.createFolder('Sicilienne', 'black', true);
+    const file = await svc.importPgn(
+      folder.id,
+      'najdorf.pgn',
+      '1. e4 c5 2. Nf3 d6 *',
+      'Najdorf',
+    );
+    const bodyKey = repertoireBodyKey(file.id);
+    // Force a body shard with conflict (even if still inline).
+    await storage.setItem(
+      bodyKey,
+      JSON.stringify({
+        version: 1,
+        pgnText: '1. e4 c5 2. Nf3 d6 *',
+        updatedAt: '2026-12-07T10:00:00.000Z',
+        syncConflict: {
+          id: 'c-keep-both',
+          alternatePgnText: '1. e4 c5 2. Nc3 d6 *',
+          alternateUpdatedAt: '2026-12-07T09:00:00.000Z',
+          unresolved: true,
+          preservedAt: '2026-12-07T10:00:00.000Z',
+        },
+      }),
+    );
+    const { listUnresolvedSyncConflicts, resolveSyncConflict } = await import(
+      '../syncConflicts.ts'
+    );
+    const entries = await listUnresolvedSyncConflicts(storage);
+    assert.equal(entries.length, 1);
+    assert.ok(entries[0]!.currentFull.includes('Nf3'));
+    assert.ok(entries[0]!.alternateFull.includes('Nc3'));
+    const resolved = await resolveSyncConflict({
+      entry: entries[0]!,
+      choice: 'keep-both',
+      storage,
+    });
+    assert.equal(resolved.ok, true, resolved.ok === false ? resolved.reason : '');
+    const after = await listUnresolvedSyncConflicts(storage);
+    assert.equal(after.length, 0);
+    const reloaded = new RepertoireService(new AsyncStorageRepertoireStorage(storage));
+    await reloaded.ensureLoaded();
+    const files = reloaded.getFiles(folder.id);
+    assert.ok(files.length >= 2);
+    assert.ok(files.some((f) => (f.pgnText ?? '').includes('Nc3')));
+  });
+
+  it('keep-both sheet creates a real folder, not an orphan sheet key', async () => {
+    const storage = new MemoryKeyValueStorage();
+    await storage.setItem(CLOUD_ACTIVE_USER_KEY, 'owner');
+    const { RepertoireService } = await import('../../repertoire/RepertoireService.ts');
+    const { AsyncStorageRepertoireStorage } = await import(
+      '../../repertoire/storage/AsyncStorageRepertoireStorage.ts'
+    );
+    const { OpeningFolderSheetStore } = await import(
+      '../../repertoire/OpeningFolderSheetStore.ts'
+    );
+    const svc = new RepertoireService(new AsyncStorageRepertoireStorage(storage));
+    const folder = await svc.createFolder('Notes', 'white', true);
+    const sheets = new OpeningFolderSheetStore(storage);
+    const sheet = await sheets.ensureSheet(folder.id);
+    const longLocal =
+      'Local sheet body with enough content to exceed one hundred sixty characters when duplicated in previews so full content must remain available for consultation after resolution.';
+    await sheets.addBlock(folder.id, sheet.sections[0]!.id, {
+      text: longLocal,
+      source: 'manual',
+    });
+    const current = sheets.getSheet(folder.id)!;
+    const alternateText =
+      'Alternate sheet body that must become a consultable folder sheet on a real folder id after keep-both.';
+    const alternate = {
+      folderId: folder.id,
+      sections: current.sections.map((s) => ({ ...s, blockIds: ['alt1'] })),
+      blocks: {
+        alt1: {
+          id: 'alt1',
+          text: alternateText,
+          fingerprint: 'alt-fp',
+          source: 'manual' as const,
+          createdAt: '2026-12-07T10:00:00.000Z',
+          updatedAt: '2026-12-07T10:00:00.000Z',
+        },
+      },
+      createdAt: '2026-12-07T10:00:00.000Z',
+      updatedAt: '2026-12-07T10:00:00.000Z',
+    };
+    await sheets.replaceSheet(folder.id, {
+      ...current,
+      syncConflict: {
+        id: 'sheet-c1',
+        alternate,
+        unresolved: true,
+        preservedAt: '2026-12-07T11:00:00.000Z',
+      },
+    });
+    const { listUnresolvedSyncConflicts, resolveSyncConflict } = await import(
+      '../syncConflicts.ts'
+    );
+    const entries = await listUnresolvedSyncConflicts(storage);
+    assert.equal(entries.length, 1);
+    assert.ok(entries[0]!.currentFull.length > 160);
+    const resolved = await resolveSyncConflict({
+      entry: entries[0]!,
+      choice: 'keep-both',
+      storage,
+    });
+    assert.equal(resolved.ok, true, resolved.ok === false ? resolved.reason : '');
+    assert.ok(resolved.ok && resolved.createdId);
+    const created = resolved.ok ? resolved.createdId! : '';
+    const folders = new RepertoireService(
+      new AsyncStorageRepertoireStorage(storage),
+    );
+    await folders.ensureLoaded();
+    assert.ok(folders.getFolder(created));
+    const sheetStore = new OpeningFolderSheetStore(storage);
+    const snap = await sheetStore.ensureLoaded();
+    assert.ok(snap.sheets[created]);
+    const texts = Object.values(snap.sheets[created]!.blocks).map((b) => b.text);
+    assert.ok(texts.some((t) => /Alternate sheet/.test(t)));
+    assert.equal(await listUnresolvedSyncConflicts(storage).then((e) => e.length), 0);
+  });
+
+  it('includes tombstones from memory remotes for revision floors', async () => {
+    const remote = new MemoryCloudRemote();
+    await remote.upsertDocument('u1', {
+      docKey: 'doc-a',
+      payload: 'alive',
+      updatedAt: '2026-12-07T00:00:00.000Z',
+      deletedAt: null,
+      revision: 2,
+    });
+    await remote.upsertDocument('u1', {
+      docKey: 'doc-b',
+      payload: null,
+      updatedAt: '2026-12-07T00:01:00.000Z',
+      deletedAt: '2026-12-07T00:01:00.000Z',
+      revision: 3,
+    });
+    const listed = await remote.listDocuments('u1');
+    assert.equal(listed.length, 2);
+    const tomb = listed.find((d) => d.docKey === 'doc-b');
+    assert.ok(tomb?.deletedAt);
+    assert.equal(tomb?.revision, 3);
+  });
+
+  it('classifies private backup availability distinctly', async () => {
+    const { CloudOperationError } = await import('../diagnostics.ts');
+    const { listPrivateCloudBackups } = await import('../privateCloudBackups.ts');
+    const migrationRemote = {
+      async listDocuments() {
+        return [];
+      },
+      async upsertDocument() {},
+      async listPrivateBackups() {
+        throw new CloudOperationError(
+          'schema_missing',
+          'remote.private_backups.migration_pending',
+          'remote',
+          404,
+        );
+      },
+    };
+    const mig = await listPrivateCloudBackups({
+      remote: migrationRemote,
+      userId: 'u1',
+    });
+    assert.equal(mig.ok, false);
+    if (!mig.ok) assert.equal(mig.availability, 'migration-pending');
+
+    const deniedRemote = {
+      async listDocuments() {
+        return [];
+      },
+      async upsertDocument() {},
+      async listPrivateBackups() {
+        throw new CloudOperationError(
+          'remote_permission',
+          'remote.private_backups.list',
+          'remote',
+          403,
+        );
+      },
+    };
+    const denied = await listPrivateCloudBackups({
+      remote: deniedRemote,
+      userId: 'u1',
+    });
+    assert.equal(denied.ok, false);
+    if (!denied.ok) assert.equal(denied.availability, 'access-denied');
+
+    const empty = await listPrivateCloudBackups({
+      remote: new MemoryCloudRemote(),
+      userId: 'u1',
+    });
+    assert.equal(empty.ok, true);
+    if (empty.ok) assert.equal(empty.availability, 'empty');
+  });
+
+  it('hold-owner mismatch blocks guided resume for another account', async () => {
+    const { storage, remote, user } = await pair();
+    await writePersistedCloudHold(storage, {
+      version: 1,
+      ownerId: 'other-owner',
+      reason: 'restore',
+      sinceIso: new Date().toISOString(),
+      safetyBackupKey: null,
+      backupId: 'hold-owner',
+    });
+    const cmp = await comparePostRestoreStates({
+      storage,
+      remote,
+      userId: user!.id,
+    });
+    assert.equal(cmp.ok, false);
+    if (!cmp.ok) assert.equal(cmp.reason, 'hold-owner-mismatch');
   });
 });

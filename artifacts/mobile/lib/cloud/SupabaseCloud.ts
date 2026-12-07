@@ -433,11 +433,16 @@ function remoteHttpError(status: number, body: string, stage: string): CloudOper
   try { const parsed = JSON.parse(body); code = ['42703','42P01','42501','23505','PGRST204','PGRST205'].includes(parsed.code) ? parsed.code : undefined; message = typeof parsed.message === 'string' ? parsed.message : ''; } catch { /* no raw response in diagnostic */ }
   const kind = status === 401 ? 'session_expired'
     : ((code === '42703' || code === 'PGRST204') && /revision/i.test(message)) ? 'schema_revision_missing'
-    : code === '42P01' || code === 'PGRST205' || (status === 404 && /user_documents/i.test(body)) ? 'schema_missing'
+    : code === '42P01' || code === 'PGRST205' || (status === 404 && /user_(documents|private_backups)/i.test(body)) ? 'schema_missing'
     : status === 403 || code === '42501' ? 'remote_permission'
-    : status === 409 || code === '23505' ? 'sync_conflict' : 'remote_service';
+    : status === 409 || code === '23505' ? 'sync_conflict'
+    : status === 413 || status === 507 ? 'local_quota'
+    : 'remote_service';
   return new CloudOperationError(kind, stage, 'remote', status, code);
 }
+
+/** PostgREST page size. Never treat a single partial page as a full inventory. */
+export const SUPABASE_LIST_PAGE_SIZE = 1000;
 
 export class SupabaseCloudRemote implements CloudRemote {
   private readonly auth: SupabaseCloudAuth;
@@ -469,36 +474,84 @@ export class SupabaseCloudRemote implements CloudRemote {
     return response;
   }
 
+  private async fetchAllPages<T>(
+    buildUrl: (offset: number) => string,
+    stage: string,
+    mapRow: (row: unknown) => T,
+  ): Promise<T[]> {
+    const out: T[] = [];
+    let offset = 0;
+    for (;;) {
+      const to = offset + SUPABASE_LIST_PAGE_SIZE - 1;
+      const response = await this.authorizedFetch(buildUrl(offset), {
+        method: 'GET',
+        headers: {
+          Range: `${offset}-${to}`,
+          Prefer: 'count=exact',
+        },
+      });
+      const body = await authRequest(() => response.text());
+      if (!response.ok && response.status !== 206) {
+        throw remoteHttpError(response.status, body, stage);
+      }
+      let decoded: unknown;
+      try {
+        decoded = JSON.parse(body);
+      } catch {
+        throw new CloudOperationError('remote_service', `${stage}.invalid_json`, 'remote', response.status);
+      }
+      if (!Array.isArray(decoded)) {
+        throw new CloudOperationError('remote_service', `${stage}.invalid_response`, 'remote');
+      }
+      for (const row of decoded) out.push(mapRow(row));
+      // A short page ends the inventory. A full page is never treated as complete.
+      if (decoded.length < SUPABASE_LIST_PAGE_SIZE) break;
+      offset += SUPABASE_LIST_PAGE_SIZE;
+      if (offset > 500_000) {
+        throw new CloudOperationError('remote_service', `${stage}.pagination_overflow`, 'remote');
+      }
+    }
+    return out;
+  }
+
   async listDocuments(userId: string): Promise<CloudDocument[]> {
     const url = resolveSupabaseUrl();
     if (!url) throw new CloudOperationError('remote_service', 'remote.list.config', 'remote');
-    const response = await this.authorizedFetch(
-      `${url}/rest/v1/user_documents?user_id=eq.${encodeURIComponent(userId)}&select=doc_key,payload,updated_at,deleted_at,revision`,
-      { method: 'GET' },
+    const base = `${url}/rest/v1/user_documents?user_id=eq.${encodeURIComponent(userId)}&select=doc_key,payload,updated_at,deleted_at,revision&order=doc_key.asc`;
+    return this.fetchAllPages(
+      (from) => `${base}&limit=${SUPABASE_LIST_PAGE_SIZE}&offset=${from}`,
+      'remote.list',
+      (raw) => {
+        const row = raw as {
+          doc_key: string;
+          payload: unknown;
+          updated_at: string;
+          deleted_at: string | null;
+          revision: number;
+        };
+        if (
+          !row ||
+          typeof row.doc_key !== 'string' ||
+          !Number.isSafeInteger(row.revision) ||
+          row.revision < 1
+        ) {
+          throw new CloudOperationError('remote_service', 'remote.list.invalid_response', 'remote');
+        }
+        // Keep tombstones — deletes and revision floors depend on them.
+        return {
+          docKey: row.doc_key,
+          payload:
+            row.payload == null
+              ? null
+              : typeof row.payload === 'string'
+                ? row.payload
+                : JSON.stringify(row.payload),
+          updatedAt: row.updated_at,
+          deletedAt: row.deleted_at,
+          revision: row.revision ?? 1,
+        };
+      },
     );
-    const body = await authRequest(() => response.text());
-    if (!response.ok) {
-      throw remoteHttpError(response.status, body, 'remote.list');
-    }
-    let decoded: unknown;
-    try { decoded = JSON.parse(body); } catch { throw new CloudOperationError('remote_service', 'remote.list.invalid_json', 'remote', response.status); }
-    const rows = decoded as {
-      doc_key: string;
-      payload: unknown;
-      updated_at: string;
-      deleted_at: string | null;
-      revision: number;
-    }[];
-    if (!Array.isArray(rows) || rows.some(row => !row || typeof row.doc_key !== 'string' || !Number.isSafeInteger(row.revision) || row.revision < 1)) throw new CloudOperationError('remote_service', 'remote.list.invalid_response', 'remote');
-    return rows
-      .filter((row) => !row.deleted_at)
-      .map((row) => ({
-        docKey: row.doc_key,
-        payload: typeof row.payload === 'string' ? row.payload : JSON.stringify(row.payload),
-        updatedAt: row.updated_at,
-        deletedAt: row.deleted_at,
-        revision: row.revision ?? 1,
-      }));
   }
 
   async upsertDocument(userId: string, doc: CloudDocument): Promise<void> {
@@ -541,64 +594,73 @@ export class SupabaseCloudRemote implements CloudRemote {
   async listPrivateBackups(userId: string): Promise<CloudPrivateBackupMeta[]> {
     const url = resolveSupabaseUrl();
     if (!url) throw new CloudOperationError('remote_service', 'remote.private_backups.config', 'remote');
-    const response = await this.authorizedFetch(
-      `${url}/rest/v1/user_private_backups?user_id=eq.${encodeURIComponent(userId)}&select=id,created_at,label,source,keep_forever,inventory,content_sha256,byte_size&order=created_at.desc`,
+    const probe = await this.authorizedFetch(
+      `${url}/rest/v1/user_private_backups?user_id=eq.${encodeURIComponent(userId)}&select=id&limit=1`,
       { method: 'GET' },
     );
-    const body = await authRequest(() => response.text());
-    if (response.status === 404 || response.status === 406) {
-      // Table not applied yet — treat as empty (migration prepared, not applied).
-      return [];
+    if (probe.status === 404 || probe.status === 406) {
+      throw new CloudOperationError(
+        'schema_missing',
+        'remote.private_backups.migration_pending',
+        'remote',
+        probe.status,
+      );
     }
-    if (!response.ok) {
-      throw remoteHttpError(response.status, body, 'remote.private_backups.list');
+    if (probe.status === 401) {
+      throw new CloudOperationError('session_expired', 'remote.private_backups.list', 'remote', 401);
     }
-    let decoded: unknown;
-    try {
-      decoded = JSON.parse(body);
-    } catch {
-      throw new CloudOperationError('remote_service', 'remote.private_backups.invalid_json', 'remote', response.status);
+    if (probe.status === 403) {
+      throw new CloudOperationError('remote_permission', 'remote.private_backups.list', 'remote', 403);
     }
-    if (!Array.isArray(decoded)) {
-      throw new CloudOperationError('remote_service', 'remote.private_backups.invalid_response', 'remote');
-    }
-    return decoded.map((row) => {
-      const r = row as {
-        id: string;
-        created_at: string;
-        label?: string | null;
-        source?: string | null;
-        keep_forever?: boolean | null;
-        inventory?: CloudPrivateBackupMeta['inventory'];
-        content_sha256: string;
-        byte_size: number;
-      };
-      const source =
-        r.source === 'automatic' || r.source === 'manual'
-          ? r.source
-          : r.label?.startsWith('auto')
-            ? 'automatic'
-            : 'manual';
-      return {
-        id: r.id,
-        createdAtIso: r.created_at,
-        label: r.label ?? null,
-        source,
-        keepForever: r.keep_forever === true || source === 'manual',
-        inventory: r.inventory ?? {
-          folderCount: 0,
-          fileCount: 0,
-          lineCount: 0,
-          sheetCount: 0,
-          attemptCount: 0,
-          gameCount: 0,
-          preferencesIncluded: false,
-          docKeyCount: 0,
-        },
-        byteSize: r.byte_size,
-        contentSha256: r.content_sha256,
-      };
-    });
+    const base = `${url}/rest/v1/user_private_backups?user_id=eq.${encodeURIComponent(userId)}&select=id,created_at,label,source,keep_forever,inventory,content_sha256,byte_size&order=created_at.desc`;
+    return this.fetchAllPages(
+      (from) => `${base}&limit=${SUPABASE_LIST_PAGE_SIZE}&offset=${from}`,
+      'remote.private_backups.list',
+      (raw) => {
+        const r = raw as {
+          id: string;
+          created_at: string;
+          label?: string | null;
+          source?: string | null;
+          keep_forever?: boolean | null;
+          inventory?: CloudPrivateBackupMeta['inventory'];
+          content_sha256: string;
+          byte_size: number;
+        };
+        if (!r || typeof r.id !== 'string') {
+          throw new CloudOperationError(
+            'remote_service',
+            'remote.private_backups.invalid_response',
+            'remote',
+          );
+        }
+        const source =
+          r.source === 'automatic' || r.source === 'manual'
+            ? r.source
+            : r.label?.startsWith('auto')
+              ? 'automatic'
+              : 'manual';
+        return {
+          id: r.id,
+          createdAtIso: r.created_at,
+          label: r.label ?? null,
+          source,
+          keepForever: r.keep_forever === true || source === 'manual',
+          inventory: r.inventory ?? {
+            folderCount: 0,
+            fileCount: 0,
+            lineCount: 0,
+            sheetCount: 0,
+            attemptCount: 0,
+            gameCount: 0,
+            preferencesIncluded: false,
+            docKeyCount: 0,
+          },
+          byteSize: r.byte_size,
+          contentSha256: r.content_sha256,
+        };
+      },
+    );
   }
 
   async putPrivateBackup(

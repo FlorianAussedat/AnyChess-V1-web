@@ -3,25 +3,21 @@
  * Sync stays suspended until the user chooses A / B / C.
  *
  * A — explicit verified remote replace from local (+ workspace generation bump).
- * B — verified local safety, then journaled pull of remote; rollback to that safety.
+ * B — verified local safety, then journaled lot-09 apply of remote; rollback under lock.
  * C — defer; keep hold; stay offline-capable.
  */
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
-import {
-  docsEqual,
-  readSyncableDocs,
-  writeSyncableDocs,
-} from './accountSpace.ts';
+import { docsEqual, readSyncableDocs } from './accountSpace.ts';
 import { buildBackupInventory } from '../personalBackup/inventory.ts';
 import { docsIntegrityDigest } from '../personalBackup/integrity.ts';
 import {
   clearPersistedCloudHold,
   hasUnresolvedPersonalBackupRecovery,
   readPersistedCloudHold,
-  readSafetyBackupDocs,
 } from '../personalBackup/restoreJournal.ts';
-import { reloadStoresAfterPersonalRestore } from '../personalBackup/reloadAfterRestore.ts';
+import { restorePersonalBackup } from '../personalBackup/restoreBackup.ts';
+import { buildEnvelope, encodeBackupFile } from '../personalBackup/format.ts';
 import { verifiedBackup } from './verifiedBackup.ts';
 import type { BackupInventory } from '../personalBackup/types.ts';
 import type { CloudDocument, CloudRemote } from './types.ts';
@@ -34,10 +30,12 @@ import {
 } from './syncableKeys.ts';
 import {
   bumpWorkspaceGeneration,
+  ensureWorkspaceGenerationAtLeast,
   parseWorkspaceGeneration,
   WORKSPACE_GENERATION_DOC_KEY,
 } from './workspaceGeneration.ts';
 import { documentPayloadsEqual } from './documentEquality.ts';
+import { CloudOperationError } from './diagnostics.ts';
 
 export type PostRestoreSideSummary = {
   ownerId: string;
@@ -56,7 +54,11 @@ export type PostRestoreCompareResult =
       remote: PostRestoreSideSummary | null;
       identical: boolean;
     }
-  | { ok: false; reason: 'no-hold' | 'recovery-unresolved' | 'not-signed-in' };
+  | {
+      ok: false;
+      reason: 'no-hold' | 'recovery-unresolved' | 'not-signed-in' | 'hold-owner-mismatch';
+      detail?: string;
+    };
 
 export type PostRestoreDecision = 'keep-local' | 'take-remote' | 'defer';
 
@@ -67,6 +69,7 @@ export type PostRestoreDecisionResult =
       syncReleased: boolean;
       workspaceGeneration?: number;
       safetyBackupKey?: string | null;
+      remoteSafetyBackupKey?: string | null;
     }
   | {
       ok: false;
@@ -79,7 +82,8 @@ function remoteDocsMap(
 ): Record<string, string | null> {
   const out: Record<string, string | null> = {};
   for (const doc of docs) {
-    out[doc.docKey] = doc.payload;
+    // Include tombstones as null payloads so deletes reconcile.
+    out[doc.docKey] = doc.deletedAt ? null : doc.payload;
   }
   return out;
 }
@@ -117,6 +121,13 @@ export async function comparePostRestoreStates(input?: {
   const localDocs = await readSyncableDocs(storage);
   const localOwner =
     (await storage.getItem(CLOUD_ACTIVE_USER_KEY)) ?? GUEST_OWNER_ID;
+  if (hold.ownerId && hold.ownerId !== localOwner) {
+    return {
+      ok: false,
+      reason: 'hold-owner-mismatch',
+      detail: `${hold.ownerId}->${localOwner}`,
+    };
+  }
   const localDigest = await docsIntegrityDigest(localDocs);
   const local = sideSummary(
     localOwner,
@@ -169,9 +180,53 @@ export async function comparePostRestoreStates(input?: {
   };
 }
 
+async function upsertWithConflictRetry(
+  remote: CloudRemote,
+  userId: string,
+  docKey: string,
+  payload: string | null,
+  deletedAt: string | null,
+  expectedRevision: number,
+  assertOwner: () => Promise<void> | void,
+): Promise<number> {
+  await assertOwner();
+  try {
+    await remote.upsertDocument(userId, {
+      docKey,
+      payload,
+      updatedAt: new Date().toISOString(),
+      deletedAt,
+      revision: expectedRevision + 1,
+    });
+    return expectedRevision + 1;
+  } catch (error) {
+    const kind =
+      error instanceof CloudOperationError
+        ? error.kind
+        : error instanceof Error
+          ? error.message
+          : '';
+    if (kind !== 'sync_conflict') throw error;
+    // Concurrent writer — re-read revision and retry once with same payload.
+    await assertOwner();
+    const fresh = (await remote.listDocuments(userId)).find((d) => d.docKey === docKey);
+    const base = fresh?.revision ?? 0;
+    await assertOwner();
+    await remote.upsertDocument(userId, {
+      docKey,
+      payload,
+      updatedAt: new Date().toISOString(),
+      deletedAt,
+      revision: base + 1,
+    });
+    return base + 1;
+  }
+}
+
 /**
  * Push every local doc and tombstone remote-only keys so deleted local content
- * does not reappear from cloud. Bumps workspace generation afterward.
+ * does not reappear from cloud. Bumps workspace generation afterward to
+ * max(local, remote)+1 and publishes generation last.
  */
 async function replaceRemoteWithLocal(input: {
   storage: KeyValueStorage;
@@ -179,59 +234,90 @@ async function replaceRemoteWithLocal(input: {
   userId: string;
   localDocs: Record<string, string | null>;
   assertOwner: () => Promise<void> | void;
-}): Promise<{ workspaceGeneration: number }> {
+}): Promise<{ workspaceGeneration: number; remoteSafetyBackupKey: string }> {
   const { storage, remote, userId, localDocs } = input;
   await input.assertOwner();
-  const remoteList = await remote.listDocuments(userId);
+  let remoteList = await remote.listDocuments(userId);
   const remoteMap = new Map(remoteList.map((d) => [d.docKey, d]));
+  const remoteDocs = remoteDocsMap(remoteList);
+  // Verified safety copy of the remote state before destructive replace.
+  const remoteSafetyBackupKey = await verifiedBackup(storage, userId, remoteDocs);
+
+  const localGen = parseWorkspaceGeneration(localDocs[WORKSPACE_GENERATION_DOC_KEY] ?? null);
+  const remoteGen = parseWorkspaceGeneration(
+    remoteMap.get(WORKSPACE_GENERATION_DOC_KEY)?.payload ?? null,
+  );
+
   const keys = await listExtendedSyncableStorageKeys(storage, [
     ...Object.keys(localDocs),
     ...remoteList.map((d) => d.docKey),
-  ]);
+  ]).then((list) => list.filter((k) => k !== WORKSPACE_GENERATION_DOC_KEY));
 
   for (const key of keys) {
     await input.assertOwner();
+    // Refresh revision map periodically so concurrent writers cannot silently win.
+    remoteList = await remote.listDocuments(userId);
+    for (const doc of remoteList) remoteMap.set(doc.docKey, doc);
+
     const localPayload = localDocs[key] ?? null;
     const existing = remoteMap.get(key);
     if (localPayload == null) {
       if (!existing || existing.deletedAt) continue;
-      // Tombstone remote-only / locally deleted docs.
-      const nextRev = (existing.revision ?? 0) + 1;
-      await remote.upsertDocument(userId, {
-        docKey: key,
-        payload: null,
-        updatedAt: new Date().toISOString(),
-        deletedAt: new Date().toISOString(),
-        revision: nextRev,
-      });
+      await upsertWithConflictRetry(
+        remote,
+        userId,
+        key,
+        null,
+        new Date().toISOString(),
+        existing.revision ?? 0,
+        input.assertOwner,
+      );
       continue;
     }
     if (existing && documentPayloadsEqual(existing.payload, localPayload) && !existing.deletedAt) {
       continue;
     }
-    const nextRev = (existing?.revision ?? 0) + 1;
-    await remote.upsertDocument(userId, {
-      docKey: key,
-      payload: localPayload,
-      updatedAt: new Date().toISOString(),
-      deletedAt: null,
-      revision: nextRev,
-    });
+    await upsertWithConflictRetry(
+      remote,
+      userId,
+      key,
+      localPayload,
+      null,
+      existing?.revision ?? 0,
+      input.assertOwner,
+    );
   }
 
   await input.assertOwner();
-  const gen = await bumpWorkspaceGeneration(storage, userId, 'post-restore-keep-local');
+  // Re-read remote gen in case another device bumped during the upsert storm.
+  remoteList = await remote.listDocuments(userId);
+  for (const doc of remoteList) remoteMap.set(doc.docKey, doc);
+  const remoteGenFresh = parseWorkspaceGeneration(
+    remoteMap.get(WORKSPACE_GENERATION_DOC_KEY)?.payload ?? null,
+  );
+  const gen = await bumpWorkspaceGeneration(
+    storage,
+    userId,
+    'post-restore-keep-local',
+    Math.max(remoteGen?.generation ?? 0, remoteGenFresh?.generation ?? 0),
+  );
+  if (gen.generation <= (localGen?.generation ?? 0) ||
+      gen.generation <= (remoteGenFresh?.generation ?? 0)) {
+    throw new Error('keep_local_generation_not_strictly_greater');
+  }
   const genPayload = JSON.stringify(gen);
   const genRemote = remoteMap.get(WORKSPACE_GENERATION_DOC_KEY);
-  await remote.upsertDocument(userId, {
-    docKey: WORKSPACE_GENERATION_DOC_KEY,
-    payload: genPayload,
-    updatedAt: gen.updatedAtIso,
-    deletedAt: null,
-    revision: (genRemote?.revision ?? 0) + 1,
-  });
+  await upsertWithConflictRetry(
+    remote,
+    userId,
+    WORKSPACE_GENERATION_DOC_KEY,
+    genPayload,
+    null,
+    genRemote?.revision ?? 0,
+    input.assertOwner,
+  );
 
-  // Verify remote matches local for non-null docs (generation is expected after bump).
+  // Verify remote matches local for non-null docs (generation expected after bump).
   await input.assertOwner();
   const confirmed = await remote.listDocuments(userId);
   const confirmedMap = new Map(confirmed.map((d) => [d.docKey, d]));
@@ -258,12 +344,12 @@ async function replaceRemoteWithLocal(input: {
     }
   }
 
-  return { workspaceGeneration: gen.generation };
+  return { workspaceGeneration: gen.generation, remoteSafetyBackupKey };
 }
 
 /**
  * A — keep restored local as new remote baseline (verified replace + gen bump).
- * B — take remote; safety-copy *current* local first; replace live; release hold.
+ * B — take remote via lot-09 journaled restore; rollback under the same lock.
  * C — defer; keep hold; stay offline-capable.
  */
 export async function resolvePostRestoreDecision(input: {
@@ -281,6 +367,13 @@ export async function resolvePostRestoreDecision(input: {
 
   const ownerId =
     (await storage.getItem(CLOUD_ACTIVE_USER_KEY)) ?? GUEST_OWNER_ID;
+  if (hold.ownerId && hold.ownerId !== ownerId) {
+    return {
+      ok: false,
+      reason: 'hold-owner-mismatch',
+      detail: `${hold.ownerId}->${ownerId}`,
+    };
+  }
 
   if (input.decision === 'defer') {
     return { ok: true, decision: 'defer', syncReleased: false };
@@ -305,20 +398,15 @@ export async function resolvePostRestoreDecision(input: {
           await assertOwner();
           const localDocs = await readSyncableDocs(storage);
           await assertOwner();
-          // Safety of current local before mutating remote.
           safetyKey = await verifiedBackup(storage, ownerId, localDocs);
           await assertOwner();
           const replaced = await replaceRemoteWithLocal({
             storage,
             remote: remoteApi,
             userId,
-            localDocs: {
-              ...localDocs,
-              // Include bumped generation after replaceRemote writes it locally.
-            },
+            localDocs,
             assertOwner,
           });
-          // Re-read local after generation bump for consistency.
           const after = await readSyncableDocs(storage);
           if (!after[WORKSPACE_GENERATION_DOC_KEY]) {
             throw new Error('keep_local_generation_missing');
@@ -336,6 +424,7 @@ export async function resolvePostRestoreDecision(input: {
         syncReleased: true,
         workspaceGeneration: result.workspaceGeneration,
         safetyBackupKey: safetyKey,
+        remoteSafetyBackupKey: result.remoteSafetyBackupKey,
       };
     } catch (e) {
       return {
@@ -346,18 +435,17 @@ export async function resolvePostRestoreDecision(input: {
     }
   }
 
-  // take-remote (B)
-  let operationSafetyKey: string | null = null;
+  // take-remote (B) — journaled lot-09 path; rollback stays under the lock.
   try {
-    await cloudOperationCoordinator.runExclusive(
+    const result = await cloudOperationCoordinator.runExclusive(
       'account-switch',
       ownerId,
       async (assertOwner) => {
         await assertOwner();
-        const localDocs = await readSyncableDocs(storage);
-        // Safety of the state *immediately before* this operation (not the
-        // original restore safety from the hold).
-        operationSafetyKey = await verifiedBackup(storage, ownerId, localDocs);
+        const localBefore = await readSyncableDocs(storage);
+        const localGen = parseWorkspaceGeneration(
+          localBefore[WORKSPACE_GENERATION_DOC_KEY] ?? null,
+        );
         await assertOwner();
         const remoteList = await remoteApi.listDocuments(userId);
         const keys = await listExtendedSyncableStorageKeys(
@@ -368,16 +456,65 @@ export async function resolvePostRestoreDecision(input: {
         for (const key of keys) {
           if (!(key in remoteDocs)) remoteDocs[key] = null;
         }
-        await assertOwner();
-        await writeSyncableDocs(storage, remoteDocs);
-        const live = await readSyncableDocs(storage);
-        if (!docsEqual(live, remoteDocs)) {
-          throw new Error('take_remote_verify_failed');
+        const remoteGen = parseWorkspaceGeneration(
+          remoteDocs[WORKSPACE_GENERATION_DOC_KEY] ?? null,
+        );
+        const floor = Math.max(
+          localGen?.generation ?? 0,
+          remoteGen?.generation ?? 0,
+        );
+        // Never apply a lower generation from an older remote snapshot.
+        if ((remoteGen?.generation ?? 0) < floor) {
+          remoteDocs[WORKSPACE_GENERATION_DOC_KEY] = JSON.stringify({
+            version: 1,
+            generation: floor,
+            updatedAtIso: new Date().toISOString(),
+            ownerId,
+            reason: 'take-remote-floor',
+          });
         }
-        await reloadStoresAfterPersonalRestore(storage);
+
+        await assertOwner();
+        const envelope = await buildEnvelope({
+          docs: remoteDocs,
+          inventory: buildBackupInventory(remoteDocs),
+          accountScope: { ownerId },
+          compression: 'none',
+          backupId: `take-remote-${Date.now().toString(36)}`,
+        });
+        const fileText = encodeBackupFile(envelope);
+        const report = await restorePersonalBackup({
+          raw: fileText,
+          storage,
+          expectedOwnerId: ownerId,
+          skipExclusiveLock: true,
+          assertCoordinatorOwner: assertOwner,
+        });
+        if (!report.ok) {
+          throw new Error(
+            `take_remote_journal_failed:${report.reason}:${report.detail ?? ''}`,
+          );
+        }
+        await assertOwner();
+        await ensureWorkspaceGenerationAtLeast(
+          storage,
+          ownerId,
+          floor,
+          'post-restore-take-remote',
+        );
+        const live = await readSyncableDocs(storage);
+        // Critical keys from remote must be present (generation may have been raised).
+        for (const key of Object.keys(remoteDocs)) {
+          if (key === WORKSPACE_GENERATION_DOC_KEY) continue;
+          if (remoteDocs[key] == null) continue;
+          if (!documentPayloadsEqual(live[key] ?? null, remoteDocs[key])) {
+            throw new Error(`take_remote_verify_failed:${key}`);
+          }
+        }
         await assertOwner();
         await clearPersistedCloudHold(storage);
         getActiveCloudEngine().releasePersonalBackupHold();
+        return { safetyBackupKey: report.safetyBackupKey };
       },
       { liveStorage: storage },
     );
@@ -385,24 +522,11 @@ export async function resolvePostRestoreDecision(input: {
       ok: true,
       decision: 'take-remote',
       syncReleased: true,
-      safetyBackupKey: operationSafetyKey,
+      safetyBackupKey: result.safetyBackupKey,
     };
   } catch (e) {
-    // Roll back to the safety created for *this* operation.
-    if (operationSafetyKey) {
-      const safety = await readSafetyBackupDocs(storage, operationSafetyKey, {
-        expectedOwnerId: ownerId,
-      });
-      if (safety.ok) {
-        try {
-          await writeSyncableDocs(storage, safety.docs);
-          await reloadStoresAfterPersonalRestore(storage);
-        } catch {
-          /* keep hold */
-        }
-      }
-    }
-    // Hold remains — decision is not complete.
+    // Rollback already ran inside restorePersonalBackup under the coordinator
+    // lock when journal apply failed. Hold remains until a successful decision.
     return {
       ok: false,
       reason: 'take-remote-failed',

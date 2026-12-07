@@ -1042,6 +1042,8 @@ export type MessageKey =
   | 'mesData.createCloudBackup'
   | 'mesData.cloudBackupEmpty'
   | 'mesData.cloudBackupUnavailable'
+  | 'mesData.cloudBackupMigrationPending'
+  | 'mesData.cloudBackupAccessDenied'
   | 'mesData.cloudBackupCreated'
   | 'mesData.cloudBackupFailed'
   | 'mesData.cloudBackupDeduped'
@@ -1068,6 +1070,8 @@ export type MessageKey =
   | 'mesData.conflictKeepAlternate'
   | 'mesData.conflictKeepBoth'
   | 'mesData.conflictConfirm'
+  | 'mesData.conflictShowFull'
+  | 'mesData.conflictHideFull'
   | 'mesData.lastAutoBackup'
   | 'mesData.lastManualBackup'
   | 'mesData.backupAutomatic'
@@ -3594,6 +3598,10 @@ const fr: Dict = {
   'mesData.cloudBackupEmpty': 'Aucune sauvegarde cloud pour l’instant',
   'mesData.cloudBackupUnavailable':
     'Sauvegardes cloud indisponibles (migration distante non appliquée ou hors ligne).',
+  'mesData.cloudBackupMigrationPending':
+    'Migration cloud non appliquée. Les sauvegardes privées restent indisponibles.',
+  'mesData.cloudBackupAccessDenied':
+    'Accès cloud refusé. Vérifie la session ou les droits du compte.',
   'mesData.cloudBackupCreated': 'Sauvegarde cloud créée.',
   'mesData.cloudBackupFailed': 'Impossible de créer la sauvegarde cloud.',
   'mesData.cloudBackupDeduped': 'Une sauvegarde identique existe déjà.',
@@ -3621,6 +3629,8 @@ const fr: Dict = {
   'mesData.conflictKeepAlternate': 'Conserver la version alternative',
   'mesData.conflictKeepBoth': 'Conserver les deux',
   'mesData.conflictConfirm': 'Confirmer ce choix',
+  'mesData.conflictShowFull': 'Voir le contenu complet',
+  'mesData.conflictHideFull': 'Réduire l’aperçu',
   'mesData.lastAutoBackup': 'Dernière sauvegarde auto : {when}',
   'mesData.lastManualBackup': 'Dernière sauvegarde manuelle : {when}',
   'mesData.backupAutomatic': 'Automatique',
@@ -6284,6 +6294,10 @@ const en: Dict = {
   'mesData.cloudBackupEmpty': 'No cloud backup yet',
   'mesData.cloudBackupUnavailable':
     'Cloud backups unavailable (remote migration not applied or offline).',
+  'mesData.cloudBackupMigrationPending':
+    'Cloud migration not applied. Private backups stay unavailable.',
+  'mesData.cloudBackupAccessDenied':
+    'Cloud access denied. Check the session or account permissions.',
   'mesData.cloudBackupCreated': 'Cloud backup created.',
   'mesData.cloudBackupFailed': 'Could not create the cloud backup.',
   'mesData.cloudBackupDeduped': 'An identical backup already exists.',
@@ -6311,6 +6325,8 @@ const en: Dict = {
   'mesData.conflictKeepAlternate': 'Keep alternate version',
   'mesData.conflictKeepBoth': 'Keep both',
   'mesData.conflictConfirm': 'Confirm this choice',
+  'mesData.conflictShowFull': 'Show full content',
+  'mesData.conflictHideFull': 'Collapse preview',
   'mesData.lastAutoBackup': 'Last automatic backup: {when}',
   'mesData.lastManualBackup': 'Last manual backup: {when}',
   'mesData.backupAutomatic': 'Automatic',

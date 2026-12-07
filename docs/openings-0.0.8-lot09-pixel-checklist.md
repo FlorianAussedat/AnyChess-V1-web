@@ -2,7 +2,7 @@
 
 Ne **pas** cocher comme exécutée avant APK lot 13.  
 PR brouillon lot 09 · branche `cursor/backup-restore-01-c3c4` · pas d’EAS / APK / versionCode.  
-Cumulative avec lots 01–08.
+Cumulative avec lots 01–08. Suite lot 10 : `docs/openings-0.0.8-lot10-pixel-checklist.md`.
 
 ## À vérifier sur Pixel 8 Pro (après APK lot 13)
 

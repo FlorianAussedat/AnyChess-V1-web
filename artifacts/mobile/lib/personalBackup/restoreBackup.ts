@@ -133,9 +133,9 @@ async function writeDocsSequentially(
 async function assertSameOwner(
   syncControl: PersonalBackupSyncControl,
   expected: string,
-  assertCoordinatorOwner?: () => void,
+  assertCoordinatorOwner?: () => void | Promise<void>,
 ): Promise<void> {
-  assertCoordinatorOwner?.();
+  await assertCoordinatorOwner?.();
   const now = await syncControl.currentOwnerId();
   if (now !== expected) {
     throw new Error('account_changed');
@@ -178,7 +178,7 @@ export async function restorePersonalBackup(input: {
    * backup restore), skip the nested exclusive lock.
    */
   skipExclusiveLock?: boolean;
-  assertCoordinatorOwner?: () => void;
+  assertCoordinatorOwner?: () => void | Promise<void>;
 }): Promise<RestoreReport> {
   const storage = input.storage ?? defaultKeyValueStorage;
   const ownerGuess =
@@ -242,7 +242,7 @@ async function runRestore(input: {
   syncControl?: PersonalBackupSyncControl;
   failAfterSafety?: boolean;
   failAfterWrites?: number;
-  assertCoordinatorOwner?: () => void;
+  assertCoordinatorOwner?: () => void | Promise<void>;
 }): Promise<RestoreReport> {
   const storage = input.storage ?? defaultKeyValueStorage;
   const onProgress = input.onProgress;
@@ -424,6 +424,13 @@ async function runRestore(input: {
     journal = { ...journal, phase: 'committing' };
     await writeRestoreJournal(storage, journal);
 
+    // Capture live generation before apply — restore must never lower it.
+    const { parseWorkspaceGeneration, WORKSPACE_GENERATION_DOC_KEY, ensureWorkspaceGenerationAtLeast } =
+      await import('../cloud/workspaceGeneration.ts');
+    const preGen = parseWorkspaceGeneration(
+      (await storage.getItem(WORKSPACE_GENERATION_DOC_KEY)) ?? null,
+    );
+
     await writeDocsSequentially(storage, preview.envelope.docs, {
       failAfterWrites: input.failAfterWrites,
       assertOwner: () => assertSameOwner(syncControl, ownerBefore),
@@ -437,6 +444,14 @@ async function runRestore(input: {
     if (!docsEqual(live, preview.envelope.docs)) {
       throw new Error('post_apply_verify_failed');
     }
+
+    // Raise generation floor after verified apply (older backups cannot reduce it).
+    await ensureWorkspaceGenerationAtLeast(
+      storage,
+      ownerBefore,
+      preGen?.generation ?? 0,
+      'personal-restore-floor',
+    );
 
     onProgress?.({ phase: 'reload', ratio: 0.85 });
     journal = { ...journal, phase: 'reloading' };

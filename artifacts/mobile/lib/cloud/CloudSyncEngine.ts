@@ -787,6 +787,7 @@ export class CloudSyncEngine {
     if (!began.ok) {
       return { ok: false, error: 'unexpected', reason: 'unexpected' };
     }
+    const signOutToken = began.lock.token;
     try {
       const epoch = this.bumpSession();
       let parkedOwner = accountId;
@@ -842,7 +843,7 @@ export class CloudSyncEngine {
       this.setState({ ...signedOut, lastError: null });
       return { ok: true };
     } finally {
-      cloudOperationCoordinator.end('sign-out');
+      cloudOperationCoordinator.endByToken(signOutToken);
     }
   }
 
@@ -888,6 +889,7 @@ export class CloudSyncEngine {
     if (!began.ok) {
       return { ok: false as const, error: 'unexpected' as const };
     }
+    const authToken = began.lock.token;
     let releaseAuthLock = true;
     try {
       const epoch = this.bumpSession();
@@ -960,13 +962,13 @@ export class CloudSyncEngine {
       await this.mirrorProfile();
       if (!this.sessionIsCurrent(epoch)) return { ok: false as const, error: 'unexpected' as const };
       // Release before sync — performSync also takes the inter-op lock.
-      cloudOperationCoordinator.end(lockKind);
+      cloudOperationCoordinator.endByToken(authToken);
       releaseAuthLock = false;
       await authRequest(() => this.sync(), 2000).catch(() => undefined);
       if (this.state.user?.id !== result.user.id) return { ok: false as const, error: 'session_expired' as const };
       return result;
     } finally {
-      if (releaseAuthLock) cloudOperationCoordinator.end(lockKind);
+      if (releaseAuthLock) cloudOperationCoordinator.endByToken(authToken);
     }
   }
 
@@ -1182,13 +1184,15 @@ export class CloudSyncEngine {
         });
         return true;
       };
+      const remotePayloadOf = (doc: CloudDocument | undefined): string | null =>
+        !doc || doc.deletedAt ? null : doc.payload;
       for (const key of syncKeys) {
         if (stale()) return this.getState();
         const local = localDocs[key] ?? null;
-        const remote = remoteMap.get(key)?.payload ?? null;
+        const remote = remotePayloadOf(remoteMap.get(key));
         const next = mergeDocumentPayload(key, local, remote);
         merged[key] = next;
-        if (next == null || documentPayloadsEqual(next, remoteMap.get(key)?.payload)) continue;
+        if (next == null || documentPayloadsEqual(next, remote)) continue;
         if (!(await push(key, next))) return this.getState();
       }
       if (stale()) return this.getState();
@@ -1205,11 +1209,19 @@ export class CloudSyncEngine {
       if (this.mutationEpoch !== seen) this.requireFollowUp('local_mutation');
       if (stale()) return this.getState();
       this.syncAudit.reads++;
-      const confirmed = new Map((await cloudStep('sync.verify_remote', 'remote', () => this.remote.listDocuments(ownerId))).map(doc => [doc.docKey, doc.payload]));
+      const confirmed = new Map(
+        (await cloudStep('sync.verify_remote', 'remote', () => this.remote.listDocuments(ownerId))).map(
+          (doc) =>
+            [
+              doc.docKey,
+              doc.deletedAt ? null : doc.payload,
+            ] as const,
+        ),
+      );
       if (stale()) return this.getState();
       for (const key of syncKeys) {
         const combined = mergeDocumentPayload(key, merged[key] ?? null, confirmed.get(key) ?? null);
-        if (!documentPayloadsEqual(combined, confirmed.get(key))) this.requireFollowUp('remote_differs', key);
+        if (!documentPayloadsEqual(combined, confirmed.get(key) ?? null)) this.requireFollowUp('remote_differs', key);
         merged[key] = combined;
       }
       for (const key of syncKeys) {

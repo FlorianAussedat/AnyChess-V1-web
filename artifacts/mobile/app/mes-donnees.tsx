@@ -75,7 +75,9 @@ export default function MesDonneesScreen() {
   const [backups, setBackups] = useState<CloudPrivateBackupMeta[]>([]);
   const [showAllBackups, setShowAllBackups] = useState(false);
   const [remoteAvailable, setRemoteAvailable] = useState(true);
+  const [cloudAvailability, setCloudAvailability] = useState<string>('available');
   const [conflicts, setConflicts] = useState<SyncConflictEntry[]>([]);
+  const [expandedConflictId, setExpandedConflictId] = useState<string | null>(null);
   const [pendingConflictChoice, setPendingConflictChoice] = useState<{
     entry: SyncConflictEntry;
     choice: ResolveSyncConflictChoice;
@@ -105,11 +107,24 @@ export default function MesDonneesScreen() {
     if (listed.ok) {
       setBackups(listed.backups);
       setRemoteAvailable(listed.remoteAvailable);
+      setCloudAvailability(listed.availability);
+      setError(null);
     } else {
       setBackups([]);
-      setRemoteAvailable(listed.reason !== 'not-signed-in');
-      if (listed.reason === 'error') {
+      setRemoteAvailable(false);
+      setCloudAvailability(listed.availability);
+      if (listed.reason === 'migration-pending') {
+        setError(t('mesData.cloudBackupMigrationPending'));
+      } else if (listed.reason === 'access-denied') {
+        setError(t('mesData.cloudBackupAccessDenied'));
+      } else if (listed.reason === 'quota') {
+        setError(t('mesData.quotaReached'));
+      } else if (listed.reason === 'network' || listed.reason === 'error') {
         setError(t('mesData.networkError'));
+      } else if (listed.reason === 'remote-unsupported') {
+        setError(t('mesData.cloudBackupUnavailable'));
+      } else {
+        setError(null);
       }
     }
     setConflicts(await listUnresolvedSyncConflicts(defaultKeyValueStorage));
@@ -432,12 +447,29 @@ export default function MesDonneesScreen() {
                 <Text style={{ color: colors.foreground, fontWeight: '600' }}>
                   {entry.title}
                 </Text>
-                <Text style={{ color: colors.mutedForeground, marginTop: 4, fontSize: 13 }}>
-                  {entry.currentPreview}
-                </Text>
-                <Text style={{ color: colors.mutedForeground, marginTop: 2, fontSize: 13 }}>
-                  ↔ {entry.alternatePreview}
-                </Text>
+                <Pressable
+                  testID={`mes-donnees-conflict-${entry.id}-toggle-full`}
+                  onPress={() =>
+                    setExpandedConflictId((id) => (id === entry.id ? null : entry.id))
+                  }
+                >
+                  <Text style={{ color: colors.mutedForeground, marginTop: 4, fontSize: 13 }}>
+                    {expandedConflictId === entry.id
+                      ? entry.currentFull
+                      : entry.currentPreview}
+                  </Text>
+                  <Text style={{ color: colors.mutedForeground, marginTop: 2, fontSize: 13 }}>
+                    ↔{' '}
+                    {expandedConflictId === entry.id
+                      ? entry.alternateFull
+                      : entry.alternatePreview}
+                  </Text>
+                  <Text style={{ color: colors.primary, marginTop: 4, fontSize: 12 }}>
+                    {expandedConflictId === entry.id
+                      ? t('mesData.conflictHideFull')
+                      : t('mesData.conflictShowFull')}
+                  </Text>
+                </Pressable>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
                   {(
                     [
@@ -501,8 +533,27 @@ export default function MesDonneesScreen() {
           {t('mesData.cloudBackupsHint')}
         </Text>
         {!remoteAvailable ? (
-          <Text style={{ color: colors.mutedForeground, marginTop: 8 }}>
-            {t('mesData.cloudBackupUnavailable')}
+          <Text
+            style={{ color: colors.mutedForeground, marginTop: 8 }}
+            testID="mes-donnees-cloud-availability"
+          >
+            {cloudAvailability === 'migration-pending'
+              ? t('mesData.cloudBackupMigrationPending')
+              : cloudAvailability === 'access-denied'
+                ? t('mesData.cloudBackupAccessDenied')
+                : cloudAvailability === 'quota'
+                  ? t('mesData.quotaReached')
+                  : cloudAvailability === 'network'
+                    ? t('mesData.networkError')
+                    : t('mesData.cloudBackupUnavailable')}
+          </Text>
+        ) : null}
+        {remoteAvailable && backups.length === 0 ? (
+          <Text
+            style={{ color: colors.mutedForeground, marginTop: 8 }}
+            testID="mes-donnees-cloud-empty"
+          >
+            {t('mesData.cloudBackupEmpty')}
           </Text>
         ) : null}
         {lastAuto ? (
@@ -519,11 +570,7 @@ export default function MesDonneesScreen() {
             })}
           </Text>
         ) : null}
-        {backups.length === 0 ? (
-          <Text style={{ color: colors.mutedForeground, marginTop: 8 }}>
-            {t('mesData.cloudBackupEmpty')}
-          </Text>
-        ) : (
+        {backups.length === 0 ? null : (
           visibleBackups.map((b) => (
             <View key={b.id} style={styles.backupRow}>
               <View style={{ flex: 1 }}>

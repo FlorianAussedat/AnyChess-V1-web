@@ -29,9 +29,39 @@ export const PRIVATE_CLOUD_BACKUP_RETENTION = {
 export const PRIVATE_CLOUD_AUTO_BACKUP_DAY_KEY =
   'anychess.cloud.privateAutoBackupDay.v1';
 
+export type PrivateCloudAvailability =
+  | 'available'
+  | 'empty'
+  | 'migration-pending'
+  | 'network'
+  | 'quota'
+  | 'access-denied'
+  | 'remote-unsupported'
+  | 'not-signed-in';
+
 export type PrivateCloudBackupListResult =
-  | { ok: true; backups: CloudPrivateBackupMeta[]; remoteAvailable: boolean }
-  | { ok: false; reason: 'not-signed-in' | 'remote-unsupported' | 'error'; detail?: string };
+  | {
+      ok: true;
+      backups: CloudPrivateBackupMeta[];
+      remoteAvailable: boolean;
+      availability: Exclude<
+        PrivateCloudAvailability,
+        'network' | 'quota' | 'access-denied' | 'migration-pending' | 'not-signed-in' | 'remote-unsupported'
+      >;
+    }
+  | {
+      ok: false;
+      reason:
+        | 'not-signed-in'
+        | 'remote-unsupported'
+        | 'migration-pending'
+        | 'network'
+        | 'quota'
+        | 'access-denied'
+        | 'error';
+      availability: PrivateCloudAvailability;
+      detail?: string;
+    };
 
 export type CreatePrivateCloudBackupResult =
   | { ok: true; meta: CloudPrivateBackupMeta; deduped: boolean }
@@ -135,30 +165,76 @@ export function planPrivateBackupRetention(
   };
 }
 
+function classifyPrivateBackupListError(e: unknown): {
+  reason: Exclude<PrivateCloudBackupListResult, { ok: true }>['reason'];
+  availability: PrivateCloudAvailability;
+  detail: string;
+} {
+  const detail = e instanceof Error ? e.message : String(e);
+  const kind =
+    e && typeof e === 'object' && 'kind' in e
+      ? String((e as { kind?: string }).kind)
+      : detail;
+  if (
+    kind === 'schema_missing' ||
+    /migration_pending|schema_missing|PGRST205|42P01/i.test(detail)
+  ) {
+    return { reason: 'migration-pending', availability: 'migration-pending', detail };
+  }
+  if (
+    kind === 'remote_permission' ||
+    kind === 'session_expired' ||
+    /remote_permission|42501|access.?denied|401|403/i.test(detail)
+  ) {
+    return { reason: 'access-denied', availability: 'access-denied', detail };
+  }
+  if (kind === 'local_quota' || /quota|413|507|storage/i.test(detail)) {
+    return { reason: 'quota', availability: 'quota', detail };
+  }
+  if (kind === 'offline' || /network|fetch|offline|timeout/i.test(detail)) {
+    return { reason: 'network', availability: 'network', detail };
+  }
+  return { reason: 'error', availability: 'network', detail };
+}
+
 export async function listPrivateCloudBackups(input?: {
   remote?: CloudRemote;
   userId?: string | null;
 }): Promise<PrivateCloudBackupListResult> {
   const userId = input?.userId ?? getActiveCloudEngine().getState().user?.id ?? null;
-  if (!userId) return { ok: false, reason: 'not-signed-in' };
+  if (!userId) {
+    return {
+      ok: false,
+      reason: 'not-signed-in',
+      availability: 'not-signed-in',
+    };
+  }
   const remote = input?.remote;
   if (!remote?.listPrivateBackups) {
-    return { ok: true, backups: [], remoteAvailable: false };
+    return {
+      ok: false,
+      reason: 'remote-unsupported',
+      availability: 'remote-unsupported',
+    };
   }
   try {
     const backups = await remote.listPrivateBackups(userId);
+    const sorted = [...backups].sort((a, b) =>
+      a.createdAtIso < b.createdAtIso ? 1 : -1,
+    );
     return {
       ok: true,
-      backups: [...backups].sort((a, b) =>
-        a.createdAtIso < b.createdAtIso ? 1 : -1,
-      ),
+      backups: sorted,
       remoteAvailable: true,
+      availability: sorted.length === 0 ? 'empty' : 'available',
     };
   } catch (e) {
+    const classified = classifyPrivateBackupListError(e);
     return {
       ok: false,
-      reason: 'error',
-      detail: e instanceof Error ? e.message : String(e),
+      reason: classified.reason,
+      availability: classified.availability,
+      detail: classified.detail,
     };
   }
 }

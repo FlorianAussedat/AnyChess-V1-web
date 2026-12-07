@@ -2,6 +2,9 @@
  * Lot 10 — workspace generation barrier.
  * After keep-local (choice A), bump generation so an older device cannot
  * silently re-populate cloud with a pre-replace snapshot.
+ *
+ * A bump is always strictly greater than BOTH local and known remote generations.
+ * Restoring an older backup must never lower the live generation.
  */
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
@@ -51,15 +54,65 @@ export async function readWorkspaceGeneration(
   return parseWorkspaceGeneration(await storage.getItem(WORKSPACE_GENERATION_DOC_KEY));
 }
 
+/** Next generation strictly above every known generation (local + remotes). */
+export function nextWorkspaceGeneration(
+  ...sources: Array<WorkspaceGenerationDoc | null | undefined | number>
+): number {
+  let max = 0;
+  for (const source of sources) {
+    if (source == null) continue;
+    const value =
+      typeof source === 'number' ? source : source.generation;
+    if (Number.isFinite(value) && value > max) max = Math.floor(value);
+  }
+  return max + 1;
+}
+
+/**
+ * Raise local generation to at least `floor` without ever decreasing it.
+ * Used when applying a restored backup that may carry an older generation.
+ */
+export async function ensureWorkspaceGenerationAtLeast(
+  storage: KeyValueStorage,
+  ownerId: string,
+  floor: number,
+  reason: string,
+): Promise<WorkspaceGenerationDoc> {
+  const prev = await readWorkspaceGeneration(storage);
+  const target = Math.max(prev?.generation ?? 0, Math.max(0, Math.floor(floor)));
+  // Already at/above floor — do not rewrite (avoids inventing a gen doc on empty restores).
+  if ((prev?.generation ?? 0) >= target) {
+    return (
+      prev ?? {
+        version: 1,
+        generation: 0,
+        updatedAtIso: new Date().toISOString(),
+        ownerId,
+        reason,
+      }
+    );
+  }
+  const next: WorkspaceGenerationDoc = {
+    version: 1,
+    generation: target,
+    updatedAtIso: new Date().toISOString(),
+    ownerId,
+    reason,
+  };
+  await storage.setItem(WORKSPACE_GENERATION_DOC_KEY, JSON.stringify(next));
+  return next;
+}
+
 export async function bumpWorkspaceGeneration(
   storage: KeyValueStorage,
   ownerId: string,
   reason: string,
+  remoteFloor?: number | null,
 ): Promise<WorkspaceGenerationDoc> {
   const prev = await readWorkspaceGeneration(storage);
   const next: WorkspaceGenerationDoc = {
     version: 1,
-    generation: (prev?.generation ?? 0) + 1,
+    generation: nextWorkspaceGeneration(prev, remoteFloor ?? 0),
     updatedAtIso: new Date().toISOString(),
     ownerId,
     reason,

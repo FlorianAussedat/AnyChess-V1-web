@@ -89,7 +89,8 @@ export class MemoryCloudRemote implements CloudRemote {
   }
 
   async listDocuments(userId: string): Promise<CloudDocument[]> {
-    return [...this.bucket(userId).values()].filter((doc) => !doc.deletedAt);
+    // Include tombstones so deletes reconcile and revision floors stay accurate.
+    return [...this.bucket(userId).values()].map((doc) => ({ ...doc }));
   }
 
   async upsertDocument(userId: string, doc: CloudDocument): Promise<void> {
