@@ -290,7 +290,10 @@ export function selectAlternateContinuation(
     if (options.preferFolderId && hit.folderId === options.preferFolderId) score += 10_000;
     const eligible = normalizeEligible(hit);
     if (preferActivated && eligible === true) score += 5_000;
-    if (eligible === false) score -= 2_000;
+    // Malus only when activation preference is on (Lot 04 exercises).
+    // Lot 08 passes preferActivated: false — chess correspondence must not
+    // demote deactivated lines.
+    if (preferActivated && eligible === false) score -= 2_000;
     score += hit.commonPrefixLength * 10;
     // Prefer non-transposition joins when scores otherwise tie.
     if (!hit.isTransposition) score += 5;

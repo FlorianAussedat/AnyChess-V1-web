@@ -462,6 +462,19 @@ export default function PartiesLibraryScreen() {
                 <Ionicons name="folder-outline" size={18} color={colors.foreground} />
               </Pressable>
               <Pressable
+                testID={`parties-repertoire-${game.id}`}
+                onPress={() =>
+                  router.push({
+                    pathname: '/parties/repertoire-analysis',
+                    params: { gameId: game.id },
+                  } as Href)
+                }
+                style={styles.deleteBtn}
+                accessibilityLabel={t('parties.repertoireAnalysisTitle')}
+              >
+                <Ionicons name="git-branch-outline" size={18} color={colors.primary} />
+              </Pressable>
+              <Pressable
                 testID={`parties-add-openings-${game.id}`}
                 onPress={() => {
                   void openAddToOpenings(game);

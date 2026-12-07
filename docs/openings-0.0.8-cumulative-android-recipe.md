@@ -227,7 +227,36 @@ Recette Pixel **non déclarée**. Détail : `docs/openings-0.0.8-lot07-pixel-che
 
 ---
 
-## Lots 08–12
+## Lot 08 — à vérifier sur Pixel (après APK lot 13)
+
+PR brouillon · branche `cursor/games-repertoire-analysis-01-c3c4` · **pas** d’EAS / APK / versionCode.  
+Recette Pixel **non déclarée**. Détail : `docs/openings-0.0.8-lot08-pixel-checklist.md`.
+
+### Parties vs répertoire
+
+- [ ] Import PGN bibliothèque (fichier / collage / multi) ≠ import ouvertures
+- [ ] Liens Chess.com / Lichess + fetch Lichess public ponctuel ; pas de sync auto
+- [ ] Camp utilisateur explicite / pseudo / prompt ; jamais camp adverse silencieux
+- [ ] Classification : conforme / alt / sortie perso / adverse / fin prépa / transposition
+- [ ] Rapport + actions pédagogiques ; pas d’activation ni d’ajout auto
+- [ ] Isolation SRS / stats exercices / FE / records
+- [ ] Hors ligne après import ; FR/EN ; non-régression 01–07
+
+### Docs lot 08
+
+- `artifacts/mobile/docs/openings-0.0.8-lot08-games-repertoire.md`
+- `artifacts/mobile/docs/openings-0.0.8-lot08-audit.md`
+- `artifacts/mobile/docs/openings-0.0.8-lot08-platform-feasibility.md`
+- `artifacts/mobile/docs/openings-0.0.8-lot08-codex-handoff.md`
+- `docs/openings-0.0.8-lot08-pixel-checklist.md`
+- `docs/openings-lot08-import-classification-mock.png`
+- `docs/openings-lot08-analyse-repertoire-mock.png`
+- `docs/openings-lot08-analyse-repertoire-mock-v2.png` (fiabilisation)
+- Fiabilisation #194 : conformité sans pénalité fin prépa / adverse ; navigation réelle ; cache fingerprint
+
+---
+
+## Lots 09–12
 
 *(Sections à compléter à chaque lot — points natifs seulement.)*
 

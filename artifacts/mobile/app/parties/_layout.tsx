@@ -7,6 +7,7 @@ export default function PartiesLayout() {
       <Stack.Screen name="[gameId]" />
       <Stack.Screen name="analyzer" />
       <Stack.Screen name="import" />
+      <Stack.Screen name="repertoire-analysis" />
     </Stack>
   );
 }

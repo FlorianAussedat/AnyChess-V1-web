@@ -1015,6 +1015,68 @@ export type MessageKey =
   | 'parties.savedToUnfiled'
   | 'parties.alreadySaved'
   | 'parties.importTitle'
+  | 'parties.importLibraryNotice'
+  | 'parties.fenNotForLibrary'
+  | 'parties.libraryImportResult'
+  | 'parties.platformSection'
+  | 'parties.platformChessCom'
+  | 'parties.platformChessComBody'
+  | 'parties.platformLichess'
+  | 'parties.platformLichessBody'
+  | 'parties.platformOpen'
+  | 'parties.platformOpenFailed'
+  | 'parties.platformLichessApiNote'
+  | 'parties.platformChessComApiNote'
+  | 'parties.lichessFetchTitle'
+  | 'parties.lichessFetchHint'
+  | 'parties.lichessUsernamePlaceholder'
+  | 'parties.lichessFetchAction'
+  | 'parties.lichessFetch.network'
+  | 'parties.lichessFetch.not-found'
+  | 'parties.lichessFetch.rate-limit'
+  | 'parties.lichessFetch.unsupported'
+  | 'parties.lichessFetch.invalid-username'
+  | 'parties.repertoireAnalysisTitle'
+  | 'parties.repertoireStudiedSide'
+  | 'parties.repertoireChooseSide'
+  | 'parties.repertoireChooseSideBody'
+  | 'parties.repertoireSummary'
+  | 'parties.repertoireCorrespondence'
+  | 'parties.repertoireTimeline'
+  | 'parties.repertoireDivergence'
+  | 'parties.repertoireActions'
+  | 'parties.repertoireConformingMoves'
+  | 'parties.repertoireFirstExit'
+  | 'parties.repertoireExitPersonal'
+  | 'parties.repertoireExitOpponent'
+  | 'parties.repertoireExitEnd'
+  | 'parties.repertoireExitNone'
+  | 'parties.repertoirePrepared'
+  | 'parties.repertoireConsultCourse'
+  | 'parties.repertoireRetrain'
+  | 'parties.repertoireSeePgn'
+  | 'parties.repertoireAnalyze'
+  | 'parties.repertoireOpenTree'
+  | 'parties.repertoireFolderSheet'
+  | 'parties.repertoirePresent'
+  | 'parties.repertoireAlternate'
+  | 'parties.repertoireYouLeft'
+  | 'parties.repertoireOpponentLeft'
+  | 'parties.repertoireEndPrep'
+  | 'parties.repertoireTranspose'
+  | 'parties.repertoireOutOfBook'
+  | 'parties.repertoireConformity'
+  | 'parties.repertoireConformityUndefined'
+  | 'parties.repertoireConformityExplained'
+  | 'parties.repertoirePlayed'
+  | 'parties.repertoireNotBad'
+  | 'parties.repertoireRetrainFromStart'
+  | 'parties.repertoireOpenCourse'
+  | 'parties.repertoireUncovered'
+  | 'parties.repertoireEmpty'
+  | 'parties.repertoireInvalidFen'
+  | 'parties.repertoirePickVariant'
+  | 'parties.gameMissing'
   | 'parties.emptyFolder'
   | 'parties.moveGame'
   | 'parties.folderLocked'
@@ -3397,7 +3459,78 @@ const fr: Dict = {
   'parties.saveAnalysis': 'Sauvegarder',
   'parties.savedToUnfiled': 'Enregistrée dans « À classer ».',
   'parties.alreadySaved': 'Cette analyse est déjà enregistrée.',
-  'parties.importTitle': 'Importer un PGN / FEN',
+  'parties.importTitle': 'Importer mes parties',
+  'parties.importLibraryNotice':
+    'Les parties importées rejoignent ta bibliothèque de parties — jamais le répertoire d’ouvertures.',
+  'parties.fenNotForLibrary': 'Une FEN seule s’ouvre dans l’analyseur, pas dans la bibliothèque.',
+  'parties.libraryImportResult':
+    '{{imported}} importée(s) · {{duplicates}} doublon(s) · {{invalid}} invalide(s)',
+  'parties.platformSection': 'Récupérer mes parties',
+  'parties.platformChessCom': 'Chess.com',
+  'parties.platformChessComBody': 'Exporter mes parties en PGN',
+  'parties.platformLichess': 'Lichess',
+  'parties.platformLichessBody': 'Exporter mes parties en PGN',
+  'parties.platformOpen': 'Ouvrir',
+  'parties.platformOpenFailed': 'Impossible d’ouvrir le lien.',
+  'parties.platformLichessApiNote':
+    'API publique Lichess (PGN, sans OAuth) — import ponctuel possible ; pas de sync auto.',
+  'parties.platformChessComApiNote':
+    'API publique Chess.com (archives mensuelles JSON+PGN) — reportée ; export manuel recommandé.',
+  'parties.lichessFetchTitle': 'Lichess — import public ponctuel',
+  'parties.lichessFetchHint':
+    'Récupère jusqu’à 20 parties publiques (API officielle, sans compte lié). Pas de synchronisation automatique.',
+  'parties.lichessUsernamePlaceholder': 'Pseudo Lichess public',
+  'parties.lichessFetchAction': 'Importer depuis Lichess',
+  'parties.lichessFetch.network': 'Réseau indisponible ou erreur Lichess.',
+  'parties.lichessFetch.not-found': 'Pseudo introuvable ou aucune partie publique.',
+  'parties.lichessFetch.rate-limit': 'Limite Lichess atteinte — réessaie plus tard.',
+  'parties.lichessFetch.unsupported': 'Non supporté.',
+  'parties.lichessFetch.invalid-username': 'Pseudo invalide.',
+  'parties.repertoireAnalysisTitle': 'Analyse du répertoire',
+  'parties.repertoireStudiedSide': 'Camp étudié',
+  'parties.repertoireChooseSide': 'Quel camp as-tu joué ?',
+  'parties.repertoireChooseSideBody':
+    'Choisis ton camp pour comparer la partie à ton répertoire — jamais celui de l’adversaire.',
+  'parties.repertoireSummary': 'Résumé',
+  'parties.repertoireCorrespondence': 'Correspondance avec ton répertoire',
+  'parties.repertoireTimeline': 'Déroulement de l’ouverture',
+  'parties.repertoireDivergence': 'À retenir de cette partie',
+  'parties.repertoireActions': 'Actions',
+  'parties.repertoireConformingMoves': 'Coups personnels conformes',
+  'parties.repertoireFirstExit': 'Premier coup hors répertoire',
+  'parties.repertoireExitPersonal': 'Sortie personnelle',
+  'parties.repertoireExitOpponent': 'Sortie adverse',
+  'parties.repertoireExitEnd': 'Fin de préparation',
+  'parties.repertoireExitNone': 'Toujours dans la préparation',
+  'parties.repertoirePrepared': 'Dans cette position, ton répertoire prévoyait :',
+  'parties.repertoireConsultCourse':
+    'Consulte ton cours pour comparer la continuation préparée et celle que tu as jouée.',
+  'parties.repertoireRetrain': 'Retravailler cette variante',
+  'parties.repertoireSeePgn': 'Voir mon PGN',
+  'parties.repertoireAnalyze': 'Analyser la position',
+  'parties.repertoireOpenTree': 'Voir dans l’arbre',
+  'parties.repertoireFolderSheet': 'Voir le cours',
+  'parties.repertoirePresent': 'Présent dans ton répertoire',
+  'parties.repertoireAlternate': 'Variante alternative reconnue',
+  'parties.repertoireYouLeft': 'Tu es sorti de ta préparation',
+  'parties.repertoireOpponentLeft': 'Sortie provoquée par l’adversaire',
+  'parties.repertoireEndPrep': 'Fin de préparation',
+  'parties.repertoireTranspose': 'Transposition / retour connu',
+  'parties.repertoireOutOfBook': 'Hors préparation',
+  'parties.repertoireConformity': 'Taux de conformité',
+  'parties.repertoireConformityUndefined': 'Pas assez de coups personnels en préparation pour un taux.',
+  'parties.repertoireConformityExplained':
+    'Coups personnels conformes / (conformes + sorties personnelles). Fin de préparation et sortie adverse n’entrent pas au dénominateur.',
+  'parties.repertoirePlayed': 'Coup joué :',
+  'parties.repertoireNotBad':
+    'Ce coup n’est pas présent dans ton répertoire. Cela ne signifie pas qu’il est mauvais.',
+  'parties.repertoireRetrainFromStart': 'Depuis le début de la ligne',
+  'parties.repertoireOpenCourse': 'Voir le cours',
+  'parties.repertoireUncovered': 'Non couvert par ton répertoire',
+  'parties.repertoireEmpty': 'Aucun répertoire pour ce camp.',
+  'parties.repertoireInvalidFen': 'FEN initiale invalide — analyse impossible.',
+  'parties.repertoirePickVariant': 'Variante à retravailler',
+  'parties.gameMissing': 'Partie introuvable dans la bibliothèque.',
   'parties.emptyFolder': 'Aucune analyse dans ce dossier.',
   'parties.moveGame': 'Déplacer vers un dossier',
   'parties.folderLocked': 'Dossier système — non supprimable',
@@ -5900,7 +6033,78 @@ const en: Dict = {
   'parties.saveAnalysis': 'Save',
   'parties.savedToUnfiled': 'Saved to “Unsorted”.',
   'parties.alreadySaved': 'This analysis is already saved.',
-  'parties.importTitle': 'Import a PGN / FEN',
+  'parties.importTitle': 'Import my games',
+  'parties.importLibraryNotice':
+    'Imported games join your game library — never the openings repertoire.',
+  'parties.fenNotForLibrary': 'A lone FEN opens in the analyzer, not the library.',
+  'parties.libraryImportResult':
+    '{{imported}} imported · {{duplicates}} duplicate(s) · {{invalid}} invalid',
+  'parties.platformSection': 'Get my games',
+  'parties.platformChessCom': 'Chess.com',
+  'parties.platformChessComBody': 'Export my games as PGN',
+  'parties.platformLichess': 'Lichess',
+  'parties.platformLichessBody': 'Export my games as PGN',
+  'parties.platformOpen': 'Open',
+  'parties.platformOpenFailed': 'Could not open the link.',
+  'parties.platformLichessApiNote':
+    'Lichess public API (PGN, no OAuth) — one-shot import OK; no auto-sync.',
+  'parties.platformChessComApiNote':
+    'Chess.com public API (monthly JSON+PGN archives) — deferred; manual export recommended.',
+  'parties.lichessFetchTitle': 'Lichess — one-shot public import',
+  'parties.lichessFetchHint':
+    'Fetches up to 20 public games (official API, no linked account). No automatic sync.',
+  'parties.lichessUsernamePlaceholder': 'Public Lichess username',
+  'parties.lichessFetchAction': 'Import from Lichess',
+  'parties.lichessFetch.network': 'Network unavailable or Lichess error.',
+  'parties.lichessFetch.not-found': 'Username not found or no public games.',
+  'parties.lichessFetch.rate-limit': 'Lichess rate limit — try again later.',
+  'parties.lichessFetch.unsupported': 'Unsupported.',
+  'parties.lichessFetch.invalid-username': 'Invalid username.',
+  'parties.repertoireAnalysisTitle': 'Repertoire analysis',
+  'parties.repertoireStudiedSide': 'Studied side',
+  'parties.repertoireChooseSide': 'Which side did you play?',
+  'parties.repertoireChooseSideBody':
+    'Pick your side to compare the game with your repertoire — never the opponent’s.',
+  'parties.repertoireSummary': 'Summary',
+  'parties.repertoireCorrespondence': 'Match with your repertoire',
+  'parties.repertoireTimeline': 'Opening sequence',
+  'parties.repertoireDivergence': 'Takeaways from this game',
+  'parties.repertoireActions': 'Actions',
+  'parties.repertoireConformingMoves': 'Matching personal moves',
+  'parties.repertoireFirstExit': 'First move out of repertoire',
+  'parties.repertoireExitPersonal': 'Personal exit',
+  'parties.repertoireExitOpponent': 'Opponent exit',
+  'parties.repertoireExitEnd': 'End of preparation',
+  'parties.repertoireExitNone': 'Still in preparation',
+  'parties.repertoirePrepared': 'In this position, your repertoire planned:',
+  'parties.repertoireConsultCourse':
+    'Open your course to compare the prepared continuation with what you played.',
+  'parties.repertoireRetrain': 'Rework this variation',
+  'parties.repertoireSeePgn': 'See my PGN',
+  'parties.repertoireAnalyze': 'Analyze the position',
+  'parties.repertoireOpenTree': 'Open in the tree',
+  'parties.repertoireFolderSheet': 'Open the course',
+  'parties.repertoirePresent': 'Present in your repertoire',
+  'parties.repertoireAlternate': 'Recognized alternate variation',
+  'parties.repertoireYouLeft': 'You left your preparation',
+  'parties.repertoireOpponentLeft': 'Exit caused by the opponent',
+  'parties.repertoireEndPrep': 'End of preparation',
+  'parties.repertoireTranspose': 'Transposition / known return',
+  'parties.repertoireOutOfBook': 'Out of preparation',
+  'parties.repertoireConformity': 'Conformity rate',
+  'parties.repertoireConformityUndefined': 'Not enough personal moves in preparation for a rate.',
+  'parties.repertoireConformityExplained':
+    'Matching personal moves / (matching + personal exits). End of preparation and opponent exits are not in the denominator.',
+  'parties.repertoirePlayed': 'Move played:',
+  'parties.repertoireNotBad':
+    'This move is not in your repertoire. That does not mean it is a bad move.',
+  'parties.repertoireRetrainFromStart': 'From the start of the line',
+  'parties.repertoireOpenCourse': 'Open the course',
+  'parties.repertoireUncovered': 'Not covered by your repertoire',
+  'parties.repertoireEmpty': 'No repertoire for this side.',
+  'parties.repertoireInvalidFen': 'Invalid initial FEN — analysis impossible.',
+  'parties.repertoirePickVariant': 'Variant to rework',
+  'parties.gameMissing': 'Game not found in the library.',
   'parties.emptyFolder': 'No analyses in this folder.',
   'parties.moveGame': 'Move to a folder',
   'parties.folderLocked': 'System folder — cannot be deleted',
