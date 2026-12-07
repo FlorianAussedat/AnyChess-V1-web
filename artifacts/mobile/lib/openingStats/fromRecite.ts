@@ -28,6 +28,7 @@ export type ReciteStatsPersistInput = {
    * Defaults to recite-line.
    */
   exerciseMode?: 'recite-line' | 'review';
+  bifurcation?: Record<string, unknown> | null;
 };
 
 export function reciteSummaryToStatsRecords(
@@ -141,6 +142,7 @@ export function reciteSummaryToStatsRecords(
   revealedCount = Math.max(revealedCount, summary.revealedCount);
   assistedCorrect = Math.max(assistedCorrect, summary.hintsUsed ?? 0);
 
+  const bif = input.bifurcation ?? null;
   const session: OpeningTrainingSession = {
     id: sessionId,
     exerciseMode,
@@ -168,6 +170,7 @@ export function reciteSummaryToStatsRecords(
           ? false
           : null,
     feeling: null,
+    bifurcation: bif,
     eventIds: events.map((e) => e.id),
   };
 

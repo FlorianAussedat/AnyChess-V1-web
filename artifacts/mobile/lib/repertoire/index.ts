@@ -193,6 +193,43 @@ export {
   resolvedFinalLineComment,
 } from './reviewLineComment';
 export { repertoireFromSans } from './repertoireFromSans';
+export {
+  buildAlternateMoveIndex,
+  lookupAlternateContinuations,
+  selectAlternateContinuation,
+  mergeAlternateMoveIndexes,
+  alternateMetasFromTrainingPaths,
+  emptyBifurcationAttribution,
+  recordBifurcation,
+  remainingSansAfterHit,
+  isMoveOnActivePath,
+  mayWriteFullReviewSuccess,
+  serializeBifurcationAttribution,
+  parseBifurcationAttribution,
+  lineKeyOf,
+  alternateLineKey,
+} from './alternateContinuations';
+export type {
+  AlternatePathMeta,
+  AlternateContinuationHit,
+  AlternateMoveIndex,
+  AlternateLookupResult,
+  BifurcationAttribution,
+  BifurcationEvent,
+  SrsCreditMode,
+} from './alternateContinuations';
+export {
+  buildScopedExerciseRepertoire,
+  collectSameSideExerciseSources,
+  effectiveReviewEligibility,
+  invalidateAlternateIndexCache,
+} from './buildScopedExerciseRepertoire';
+export type {
+  ScopedExerciseSource,
+  ScopedExerciseRepertoire,
+} from './buildScopedExerciseRepertoire';
+export { buildSameSideScopedExercise } from './sameSideExerciseScope';
+export { continuePathFromSans } from './pathFromSans';
 export { analyzeDeviation } from './RepertoireDeviationAnalyzer';
 export type { DeviationAnalysis, TheoryContinuationStep } from './RepertoireDeviationAnalyzer';
 export {

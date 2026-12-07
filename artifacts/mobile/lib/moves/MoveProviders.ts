@@ -13,6 +13,7 @@ import type { ChessEngine } from '@/lib/engine';
 import {
   chooseRepertoireMove,
   movesForPosition,
+  positionKey,
   type ParsedRepertoire,
   type RepertoireMoveChoice,
   type RepertoireSelectionSettings,
@@ -26,11 +27,49 @@ export interface MoveProvider {
   destroy?(): void;
 }
 
+function fenKey(fen: string): string {
+  return positionKey(fen);
+}
+
+/** Ply on a path whose before-FEN matches `fen`, or -1. */
+export function plyOnPathForFen(path: ContinueLinePath, fen: string): number {
+  const key = fenKey(fen);
+  for (let i = 0; i < path.fensBefore.length; i += 1) {
+    if (fenKey(path.fensBefore[i]!) === key) return i;
+  }
+  return -1;
+}
+
+/** Paths that reach `fen` as a to-move position (transposition-safe). */
+export function pathsMatchingFen(
+  paths: readonly ContinueLinePath[],
+  fen: string,
+): Array<{ path: ContinueLinePath; ply: number }> {
+  const out: Array<{ path: ContinueLinePath; ply: number }> = [];
+  for (const path of paths) {
+    const ply = plyOnPathForFen(path, fen);
+    if (ply >= 0 && ply < path.sans.length) out.push({ path, ply });
+  }
+  return out;
+}
+
 /** Selects opponent moves from a merged repertoire tree. */
 export class OpeningMoveProvider implements MoveProvider {
   private selectedPath: ContinueLinePath | null = null;
+  /** Preferred training path id (Lot 04 — stick until a repertoire bifurcation). */
+  private preferredPathId: string | null = null;
+  /**
+   * When set, opponent replies only from this synthetic / sticky path using
+   * FEN matching — even if SAN history diverges (transpositions).
+   */
+  private stickyOnly = false;
+  /** Optional filter: refuse auto-picking paths failing this predicate. */
+  private pathAllowed: ((pathId: string) => boolean) | null = null;
 
-  newGame(): void { this.selectedPath = null; }
+  newGame(): void {
+    this.selectedPath = null;
+    this.stickyOnly = false;
+  }
 
   constructor(
     private repertoire: ParsedRepertoire,
@@ -40,6 +79,40 @@ export class OpeningMoveProvider implements MoveProvider {
   setRepertoire(repertoire: ParsedRepertoire): void {
     this.repertoire = repertoire;
     this.selectedPath = null;
+    this.stickyOnly = false;
+  }
+
+  setPathAllowed(fn: ((pathId: string) => boolean) | null): void {
+    this.pathAllowed = fn;
+  }
+
+  /**
+   * Seed / rebind the sticky book path (e.g. after an alternate-variant switch).
+   * `path` may be synthetic (cross-file) and need not live in `repertoire.trainingPaths`.
+   */
+  setPreferredPath(
+    pathId: string | null,
+    path?: ContinueLinePath | null,
+    opts?: { stickyOnly?: boolean },
+  ): void {
+    this.preferredPathId = pathId;
+    this.stickyOnly = opts?.stickyOnly === true;
+    if (path) this.selectedPath = path;
+    else if (pathId) {
+      this.selectedPath =
+        trainingPaths(this.repertoire).find((p) => p.id === pathId) ?? this.selectedPath;
+    } else {
+      this.selectedPath = null;
+      this.stickyOnly = false;
+    }
+  }
+
+  getSelectedPath(): ContinueLinePath | null {
+    return this.selectedPath;
+  }
+
+  getPreferredPathId(): string | null {
+    return this.preferredPathId;
   }
 
   /** All book moves for a FEN, or empty when out of book. */
@@ -52,19 +125,70 @@ export class OpeningMoveProvider implements MoveProvider {
     return this.choices(fen).some((m) => m.uci === uci);
   }
 
+  private choiceAt(path: ContinueLinePath, ply: number): RepertoireMoveChoice | null {
+    return path.choices[ply] ?? null;
+  }
+
   async pickMove(game: Chess): Promise<Move | null> {
     const fen = game.fen();
-    const history = game.history();
-    const candidates = trainingPaths(this.repertoire).filter(path =>
-      path.sans.length > history.length && history.every((san, index) => path.sans[index] === san) &&
-      path.fensBefore[history.length]?.split(' ').slice(0, 4).join(' ') === fen.split(' ').slice(0, 4).join(' '));
-    if (this.settings.mode === 'uniform-random' && !candidates.some(p => p.id === this.selectedPath?.id)) {
-      const index = uniformLineIndex(candidates.length, this.settings.rng ?? Math.random);
-      this.selectedPath = candidates[index] ?? null;
+
+    // 1) Sticky preferred path via FEN (handles transpositions / cross-file synth).
+    if (this.selectedPath) {
+      const ply = plyOnPathForFen(this.selectedPath, fen);
+      if (ply >= 0) {
+        const choice = this.choiceAt(this.selectedPath, ply);
+        if (choice) {
+          const legal = game.moves({ verbose: true }) as Move[];
+          const found = legal.find(
+            (m) =>
+              m.from === choice.from &&
+              m.to === choice.to &&
+              (m.promotion ?? undefined) === (choice.promotion ?? undefined),
+          );
+          if (found) return found;
+        }
+      } else if (this.stickyOnly) {
+        // End of sticky theory at this node.
+        return null;
+      }
     }
-    const choice = this.settings.mode === 'uniform-random' && this.selectedPath && candidates.some(p => p.id === this.selectedPath!.id)
-      ? this.selectedPath.choices[history.length]
-      : chooseRepertoireMove(this.repertoire, fen, this.settings);
+
+    // 2) FEN-matching candidates from the live book (never SAN-prefix-only).
+    let matches = pathsMatchingFen(trainingPaths(this.repertoire), fen);
+    if (this.pathAllowed) {
+      const allowed = matches.filter((m) => this.pathAllowed!(m.path.id));
+      // Do not silently fall into a disabled line for an opponent reply.
+      if (allowed.length) matches = allowed;
+      else if (matches.length && this.preferredPathId) {
+        matches = matches.filter((m) => m.path.id === this.preferredPathId);
+      }
+    }
+
+    if (!matches.length) {
+      return null;
+    }
+
+    if (
+      this.preferredPathId &&
+      matches.some((m) => m.path.id === this.preferredPathId)
+    ) {
+      this.selectedPath =
+        matches.find((m) => m.path.id === this.preferredPathId)!.path;
+    } else if (
+      this.settings.mode === 'uniform-random' &&
+      !matches.some((m) => m.path.id === this.selectedPath?.id)
+    ) {
+      const index = uniformLineIndex(matches.length, this.settings.rng ?? Math.random);
+      this.selectedPath = matches[index]!.path;
+      this.preferredPathId = this.selectedPath.id;
+    } else if (!this.selectedPath || !matches.some((m) => m.path.id === this.selectedPath!.id)) {
+      this.selectedPath = matches[0]!.path;
+    }
+
+    const match = matches.find((m) => m.path.id === this.selectedPath!.id) ?? matches[0]!;
+    const choice =
+      this.choiceAt(match.path, match.ply) ??
+      chooseRepertoireMove(this.repertoire, fen, this.settings);
     if (!choice) return null;
 
     const legal = game.moves({ verbose: true }) as Move[];
@@ -107,4 +231,3 @@ export class StockfishMoveProvider implements MoveProvider {
     this.engine.destroy?.();
   }
 }
-

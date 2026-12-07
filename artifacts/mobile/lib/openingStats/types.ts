@@ -103,6 +103,11 @@ export type OpeningTrainingSession = {
    * Distinct from per-ply `revealed` events. null/omitted = unknown for historical rows.
    */
   fullSolutionRequested?: boolean | null;
+  /**
+   * Lot 04 — durable bifurcation attribution (composite line keys, credit mode).
+   * Opaque JSON; never invent when absent on historical rows.
+   */
+  bifurcation?: Record<string, unknown> | null;
   /** Event ids belonging to this session (dedupe-friendly). */
   eventIds: string[];
 };

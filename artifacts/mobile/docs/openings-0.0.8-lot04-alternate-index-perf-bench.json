@@ -1,0 +1,42 @@
+{
+  "hardware": {
+    "platform": "linux",
+    "arch": "x64",
+    "node": "v22.23.5",
+    "cpus": "Intel(R) Xeon(R) Processor"
+  },
+  "measuredAt": "2026-12-07T01:30:23.870Z",
+  "note": "Unit bench (Node). Cold = buildAlternateMoveIndex. Warm = mean rebuild same metas. Lookup = mean O(1) position→uci. Launch/nextLine = buildScopedExerciseRepertoire (per-file cache). Not device UI timings.",
+  "rows": [
+    {
+      "lines": 200,
+      "coldBuildMs": 51.62,
+      "warmBuildMs": 46.198,
+      "lookupMs": 0.106,
+      "launchMs": 116.24,
+      "nextLineMs": 105.77,
+      "heapMbAfter": 43.3,
+      "plyCount": 1200
+    },
+    {
+      "lines": 1000,
+      "coldBuildMs": 230.73,
+      "warmBuildMs": 230.774,
+      "lookupMs": 0.037,
+      "launchMs": 580.81,
+      "nextLineMs": 521.56,
+      "heapMbAfter": 59.1,
+      "plyCount": 6000
+    },
+    {
+      "lines": 5000,
+      "coldBuildMs": 1219.25,
+      "warmBuildMs": 1212.136,
+      "lookupMs": 0.158,
+      "launchMs": 2599.43,
+      "nextLineMs": 2579.42,
+      "heapMbAfter": 280.9,
+      "plyCount": 30000
+    }
+  ]
+}

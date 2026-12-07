@@ -45,6 +45,14 @@ import { ExpectedMoveAssistBlock } from '@/components/openings/ExpectedMoveAssis
 import { sideLabel } from '@/components/RepertoireSidePicker';
 import { useActiveSessionBack } from '@/hooks/useActiveSessionBack';
 import { repertoireService, mixedTrainingKey, pickMixedLine, filterEntriesByReviewSide, ephemeralSessionForOrigin, getEphemeralOpeningSession, repertoireFromSans, leaveEphemeralOpeningExercise, applyReviewPick, pickReviewLineFromMemory, listReviewPoolEntries, openingReviewLineActivationStore, recordOpeningRevisionResult, setEphemeralOpeningSession, trainingPathsForPgn } from '@/lib/repertoire';
+import { buildSameSideScopedExercise } from '@/lib/repertoire/sameSideExerciseScope';
+import {
+  emptyBifurcationAttribution,
+  mayWriteFullReviewSuccess,
+  recordBifurcation,
+  serializeBifurcationAttribution,
+  type BifurcationAttribution,
+} from '@/lib/repertoire/alternateContinuations';
 import { resolveNextReviewPick, requeueFailedOpeningLine } from '@/lib/openingRevision';
 import type { ReviewSideFilter } from '@/lib/repertoire';
 import { getOpeningDisplayName } from '@/lib/openings';
@@ -63,8 +71,15 @@ import { useSpeechInput } from '@/services/SpeechRecognitionService';
 import { speechService } from '@/services/SpeechService';
 import { useAudioSettings } from '@/hooks/useAudioSettings';
 import { ReciteEndPanel } from '@/components/openings/ReciteEndPanel';
+import { ChessBoard } from '@/components/ChessBoard';
+import { boardFromFen } from '@/lib/chessCulture';
 import type { OpeningExerciseFeeling } from '@/lib/openingStats/types';
 import { presentAppDialog } from '@/lib/ui/appDialogStore';
+import {
+  assistPieceNameKey,
+  pieceKindFromSan,
+  resolveExpectedMoveInfo,
+} from '@/lib/openingsAssistance';
 
 function openingLabelFromRepertoire(rep: {
   headers: Array<Record<string, string>>;
@@ -131,17 +146,34 @@ export default function ContinueLineScreen() {
   const [endFeeling, setEndFeeling] = useState<OpeningExerciseFeeling | null>(null);
   /** Post-end board reveal only — never feeds stats / mastery. */
   const [boardRevealed, setBoardRevealed] = useState(false);
+  /** Mid-exercise board on demand (L2/L3 arrows); display-only. */
+  const [assistBoardVisible, setAssistBoardVisible] = useState(false);
+  const [assistArrow, setAssistArrow] = useState<{ from: string; to: string } | null>(null);
   const [endEvents, setEndEvents] = useState<
     ReturnType<ContinueLineSession['getSummary']>['events']
   >([]);
   const [theorySans, setTheorySans] = useState<string[]>([]);
   const folderIdRef = useRef(mixedFolderIds[0]);
   const activeFolderIdRef = useRef<string | null>(null);
-  const reviewLineRef = useRef<{ fileId: string; pathId: string } | null>(null);
+  const reviewLineRef = useRef<{
+    fileId: string;
+    pathId: string;
+    folderId?: string;
+    lineName?: string | null;
+    side?: 'white' | 'black';
+  } | null>(null);
+  const bifurcationRef = useRef<BifurcationAttribution | null>(null);
+  const learningContinuationRef = useRef(false);
   const reviewSideRef = useRef<'white' | 'black' | undefined>(undefined);
   const reviewRecordedRef = useRef(false);
   const statsSessionIdRef = useRef<string | null>(null);
-  const statsLineRef = useRef<{ fileId: string; pathId: string } | null>(null);
+  const statsLineRef = useRef<{
+    fileId: string;
+    pathId: string;
+    folderId?: string;
+    lineName?: string | null;
+    side?: 'white' | 'black';
+  } | null>(null);
   const statsPersistedRef = useRef(false);
 
   useEffect(() => {
@@ -212,6 +244,10 @@ export default function ContinueLineScreen() {
       statsStatusRef.current = status;
       const contentRevision =
         openingEnrichmentStore.getFileMeta(line.fileId)?.contentRevision ?? null;
+      const attr = bifurcationRef.current;
+      if (attr) {
+        attr.attemptId = sessionId;
+      }
       void persistReciteOpeningStats({
         summary,
         fileId: line.fileId,
@@ -221,6 +257,7 @@ export default function ContinueLineScreen() {
         status,
         // Board presence follows modality (Recite), not the Review selection strategy.
         exerciseMode: 'recite-line',
+        bifurcation: attr ? serializeBifurcationAttribution(attr) : null,
       }).catch(() => {
         statsPersistedRef.current = false;
         statsStatusRef.current = null;
@@ -286,18 +323,50 @@ export default function ContinueLineScreen() {
       statsLineRef.current = null;
       const eph = ephemeralSessionForOrigin(fromOrigin);
       if (eph?.origin === 'study') {
-        const rep = repertoireFromSans(eph.pathSans);
-        const path = rep.trainingPaths?.[0];
+        const scoped = buildSameSideScopedExercise(eph);
+        const rep = scoped.repertoire;
+        const path =
+          rep.trainingPaths?.find((p) => p.id === eph.pathId) ??
+          rep.trainingPaths?.find(
+            (p) => p.sans.join(' ') === eph.pathSans.join(' '),
+          ) ??
+          null;
+        if (!path) {
+          setLoadError(t('openings.startFailed'));
+          setLoading(false);
+          return;
+        }
         const session = sessionRef.current;
+        session.setAlternateScope({
+          index: scoped.alternateIndex,
+          preferFileId: eph.fileId,
+          preferFolderId: eph.folderId,
+          targetFileId: eph.fileId,
+          targetFolderId: eph.folderId,
+          preferActivated: false,
+        });
         activeFolderIdRef.current = eph.folderId;
+        learningContinuationRef.current = false;
+        bifurcationRef.current = emptyBifurcationAttribution({
+          attemptId: statsSessionIdRef.current,
+          fileId: eph.fileId,
+          pathId: path.id,
+          folderId: eph.folderId,
+          lineName: eph.lineName ?? eph.displayName,
+          trainingSide: eph.side,
+          originMode: 'study',
+        });
         statsLineRef.current = {
           fileId: eph.fileId,
-          pathId: path?.id ?? eph.pathId,
+          pathId: path.id,
+          folderId: eph.folderId,
+          lineName: eph.lineName ?? eph.displayName,
+          side: eph.side,
         };
         session.start(rep, eph.displayName, {
           recentPathIds: [],
-          sourceLabel: eph.displayName,
-          path: path ?? undefined,
+          sourceLabel: eph.lineName ?? eph.displayName,
+          path,
           folderId: eph.folderId,
           trainingSide: eph.side,
         });
@@ -367,21 +436,53 @@ export default function ContinueLineScreen() {
             })();
         if (sessionData) {
           reviewSideRef.current = sessionData.side;
-          const rep = repertoireFromSans(sessionData.pathSans);
-          const path = rep.trainingPaths?.[0];
+          const scoped = buildSameSideScopedExercise(sessionData);
+          const rep = scoped.repertoire;
+          const path =
+            rep.trainingPaths?.find((p) => p.id === sessionData.pathId) ??
+            rep.trainingPaths?.find(
+              (p) => p.sans.join(' ') === sessionData.pathSans.join(' '),
+            ) ??
+            null;
+          if (!path) {
+            setLoadError(t('openings.startFailed'));
+            setLoading(false);
+            return;
+          }
           const session = sessionRef.current;
+          session.setAlternateScope({
+            index: scoped.alternateIndex,
+            preferFileId: sessionData.fileId,
+            preferFolderId: sessionData.folderId,
+            targetFileId: sessionData.fileId,
+            targetFolderId: sessionData.folderId,
+            preferActivated: true,
+          });
           activeFolderIdRef.current = sessionData.folderId;
+          learningContinuationRef.current = false;
+          bifurcationRef.current = emptyBifurcationAttribution({
+            attemptId: statsSessionIdRef.current,
+            fileId: sessionData.fileId,
+            pathId: path.id,
+            folderId: sessionData.folderId,
+            lineName: sessionData.lineName ?? sessionData.displayName,
+            trainingSide: sessionData.side,
+            originMode: 'review',
+          });
           session.start(rep, sessionData.displayName, {
-            path: path ?? undefined,
+            path,
             folderId: sessionData.folderId,
             trainingSide: sessionData.side,
-            sourceLabel: sessionData.displayName,
+            sourceLabel: sessionData.lineName ?? sessionData.displayName,
           });
           reviewLineRef.current = {
             fileId: sessionData.fileId,
-            pathId: path?.id ?? sessionData.pathId,
+            pathId: path.id,
+            folderId: sessionData.folderId,
+            lineName: sessionData.lineName ?? sessionData.displayName,
+            side: sessionData.side,
           };
-          statsLineRef.current = reviewLineRef.current;
+          statsLineRef.current = { ...reviewLineRef.current };
           if (
             resumeParked &&
             resumeParked.pathId === reviewLineRef.current.pathId
@@ -590,21 +691,28 @@ export default function ContinueLineScreen() {
     (next: ContinueLineSessionSnapshot) => {
       if (
         fromOrigin !== 'review' ||
+        learningContinuationRef.current ||
         reviewRecordedRef.current ||
         !reviewLineRef.current ||
         next.phase !== 'completed'
       ) {
         return;
       }
+      const attr = bifurcationRef.current;
+      if (attr && !mayWriteFullReviewSuccess(attr)) {
+        reviewRecordedRef.current = true;
+        return;
+      }
       reviewRecordedRef.current = true;
       const perfect =
         next.totalErrors === 0 &&
         next.revealedCount === 0 &&
-        next.lineCompleted;
+        next.lineCompleted &&
+        (!attr || attr.creditMode === 'full');
       void recordOpeningRevisionResult(
         'review',
-        reviewLineRef.current.fileId,
-        reviewLineRef.current.pathId,
+        attr?.creditFileId || reviewLineRef.current.fileId,
+        attr?.creditPathId || reviewLineRef.current.pathId,
         perfect ? 'success' : 'failure',
       );
     },
@@ -640,23 +748,71 @@ export default function ContinueLineScreen() {
       const move = parsed.move as Move;
       const result = session.applyChessMove(move);
       setSnap(result.snapshot);
+
+      // Lot 04 reliability: refresh full continuation identity BEFORE bilan/stats.
+      if (result.kind === 'correct' && result.alternateHit) {
+        const hit = result.alternateHit;
+        const identity = {
+          fileId: hit.fileId,
+          pathId: hit.pathId,
+          folderId: hit.folderId,
+          lineName: hit.lineName ?? hit.displayName,
+          side: hit.trainingSide ?? statsLineRef.current?.side,
+        };
+        statsLineRef.current = identity;
+        reviewLineRef.current = identity;
+        activeFolderIdRef.current = hit.folderId || activeFolderIdRef.current;
+        if (result.offReviewProgramme) {
+          learningContinuationRef.current = true;
+        }
+        if (bifurcationRef.current) {
+          bifurcationRef.current = recordBifurcation(bifurcationRef.current, {
+            ply: hit.plyIndex,
+            hit,
+            offReviewProgramme: result.offReviewProgramme === true,
+            leftTargetedScope: result.leftTargetedScope === true,
+          });
+        }
+        const eph = getEphemeralOpeningSession();
+        if (eph) {
+          setEphemeralOpeningSession({
+            ...eph,
+            fileId: hit.fileId,
+            folderId: hit.folderId || eph.folderId,
+            pathId: hit.pathId,
+            pathSans: [...hit.sans],
+            lineName: hit.lineName ?? hit.displayName,
+            origin: result.offReviewProgramme ? 'study' : eph.origin,
+            autoUnmastered: result.offReviewProgramme ? true : eph.autoUnmastered,
+          });
+        }
+      } else if (
+        result.kind === 'correct' &&
+        result.snapshot.lineId &&
+        statsLineRef.current
+      ) {
+        statsLineRef.current = {
+          ...statsLineRef.current,
+          pathId: result.snapshot.lineId,
+        };
+      }
+
       maybeRecordReview(result.snapshot);
 
       if (result.kind === 'correct') {
         setAssistBlock(null);
-    setLineSeekPly(null);
+        setLineSeekPly(null);
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         if (result.snapshot.phase === 'completed') {
-          setFeedback(t('openings.lineComplete'));
+          setFeedback(result.variantBanner ?? t('openings.lineComplete'));
           speak(t('openings.lineComplete'));
           showBilanIfNeeded(result.snapshot);
         } else {
           const opponent = result.autoPlayedSans?.[result.autoPlayedSans.length - 1];
-          setFeedback(
-            opponent
-              ? `${t('openings.okMove', { san: formatSanForDisplay(move.san, chessNotation) })} · ${t('openings.reciteLastOpponent', { move: formatSanForDisplay(opponent, chessNotation) })}`
-              : t('openings.okMove', { san: formatSanForDisplay(move.san, chessNotation) }),
-          );
+          const ok = opponent
+            ? `${t('openings.okMove', { san: formatSanForDisplay(move.san, chessNotation) })} · ${t('openings.reciteLastOpponent', { move: formatSanForDisplay(opponent, chessNotation) })}`
+            : t('openings.okMove', { san: formatSanForDisplay(move.san, chessNotation) });
+          setFeedback(result.variantBanner ? `${result.variantBanner} · ${ok}` : ok);
         }
         return;
       }
@@ -1017,16 +1173,41 @@ export default function ContinueLineScreen() {
         />
       ) : null}
 
+      {!finished && snap.phase === 'reciting' && assistBoardVisible ? (
+        <View style={{ alignItems: 'center', marginBottom: 8 }} testID="recite-assist-board">
+          <ChessBoard
+            board={boardFromFen(snap.currentFen)}
+            lastMove={null}
+            isFlipped={snap.trainingSide === 'black'}
+            selectedSquare={null}
+            legalDots={[]}
+            onSquarePress={() => {}}
+            sizeMode="wide"
+            arrows={assistArrow ? [{ from: assistArrow.from, to: assistArrow.to }] : []}
+          />
+        </View>
+      ) : null}
+
       {!finished && snap.phase === 'reciting' ? (
         <OpeningExerciseEndActions
           testID="recite-assist-actions"
           primaryId={null}
-          leading={['hint', 'reveal-move', ...(assistBlock?.level === 'reveal-line' ? ['view-course' as const] : [])]}
-          actions={buildAssistanceActions({ boardVisible: false })
+          leading={[
+            'hint',
+            'precise-hint',
+            'reveal-move',
+            assistBoardVisible ? 'hide-board' : 'reveal-board',
+            ...(assistBlock?.level === 'reveal-line' ? ['view-course' as const] : []),
+          ]}
+          actions={buildAssistanceActions({
+            boardVisible: assistBoardVisible,
+            offerBoardToggle: true,
+          })
             .filter(({ id }) => id !== 'view-course' || !!viewCourse)
             .map((action) => ({
               ...action,
               testID: action.id === 'hint' ? 'recite-hint'
+                : action.id === 'precise-hint' ? 'recite-precise-hint'
                 : action.id === 'reveal-move' ? 'recite-reveal'
                 : action.id === 'reveal-line' ? 'recite-reveal-line' : action.testID,
             }))}
@@ -1034,17 +1215,61 @@ export default function ContinueLineScreen() {
             if (id === 'hint') {
               const result = sessionRef.current.hintExpectedMove();
               setSnap(result.snapshot);
+              setAssistArrow(null);
               if (result.cue) {
                 setAssistBlock({ level: 'hint', label: '', cue: result.cue, comment: null });
               }
             }
-            if (id === 'reveal-move') onReveal();
+            if (id === 'precise-hint') {
+              const result = sessionRef.current.hintExpectedMove();
+              setSnap(result.snapshot);
+              const expected = result.expectedSan;
+              if (expected) {
+                const info = resolveExpectedMoveInfo({
+                  fen: result.snapshot.currentFen,
+                  san: expected,
+                });
+                if (info) {
+                  // Lot 04 L2: short piece name + destination — never the full SAN.
+                  const piece = t(
+                    assistPieceNameKey(pieceKindFromSan(expected)) as 'openings.assistPieceNamePawn',
+                  );
+                  setAssistArrow({ from: info.from, to: info.to });
+                  setAssistBlock({
+                    level: 'hint',
+                    label: '',
+                    cue: t('openings.assistPreciseHintStatus', {
+                      piece,
+                      square: info.to,
+                    }),
+                    comment: null,
+                  });
+                } else if (result.cue) {
+                  setAssistArrow(null);
+                  setAssistBlock({ level: 'hint', label: '', cue: result.cue, comment: null });
+                }
+              }
+            }
+            if (id === 'reveal-move') {
+              const expectedSan =
+                sessionRef.current.snapshot().availableSans[0] ??
+                sessionRef.current.snapshot().validAlternatives[0];
+              if (expectedSan) {
+                const info = resolveExpectedMoveInfo({
+                  fen: sessionRef.current.snapshot().currentFen,
+                  san: expectedSan,
+                });
+                if (info) setAssistArrow({ from: info.from, to: info.to });
+              }
+              onReveal();
+            }
             if (id === 'reveal-line') {
               const result = sessionRef.current.revealRestOfLine();
               setSnap(result.snapshot);
               const path = sessionRef.current.getPath()?.sans ?? [];
               const expectedPly = result.snapshot.progressHalfMoves;
               setLineSeekPly(expectedPly);
+              setAssistArrow(null);
               setAssistBlock({
                 level: 'reveal-line',
                 label: '',
@@ -1055,6 +1280,8 @@ export default function ContinueLineScreen() {
                 expectedPlyIndex: expectedPly,
               });
             }
+            if (id === 'reveal-board') setAssistBoardVisible(true);
+            if (id === 'hide-board') setAssistBoardVisible(false);
             if (id === 'view-course') viewCourse?.();
           }}
         />

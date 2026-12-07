@@ -13,9 +13,9 @@ Package Preview : `com.anychess.preview` · Installable par-dessus vc21 (même c
 | Lot | PR | Fusion `major-update/0.0.8` | SHA intégré | APK |
 |-----|-----|------------------------------|-------------|-----|
 | 01 — Audit, stabilité, perf | #187 | ✅ `788a3ed` | `788a3eda27d6e72c14ef252756956d436f006239` | Différé → lot 13 |
-| 02 — Fiches pédagogiques | #188 (draft) | ☐ | — | Différé |
-| 03 — Apprendre avant de réviser | — | ☐ | — | Différé |
-| 04 — Variantes alternatives / indices communs | — | ☐ | — | Différé |
+| 02 — Fiches pédagogiques | #188 | ✅ `cb21c9d` | (via #188) | Différé → lot 13 |
+| 03 — Apprendre avant de réviser | #189 | ✅ `a828a0c` | `5bcd029` (HEAD PR) → merge `a828a0c` | Différé → lot 13 |
+| 04 — Variantes alternatives / indices communs | #190 brouillon | ☐ | (passe fiabilisation en cours) | Différé → lot 13 |
 | 05 — Mon entraînement intelligent | — | ☐ | — | Différé |
 | 06 — Connaissances et statistiques | — | ☐ | — | Différé |
 | 07 — Arbre pédagogique / santé répertoire | — | ☐ | — | Différé |
@@ -130,7 +130,32 @@ Recette Pixel **non déclarée**. Passe de fiabilisation : activation individuel
 
 ---
 
-## Lots 04–12
+## Lot 04 — à vérifier sur Pixel (après APK lot 13)
+
+PR brouillon · branche `cursor/openings-alt-variants-assist-01-c3c4` · **pas** d’EAS / APK / versionCode.  
+Recette Pixel **non déclarée**.
+
+### Variantes & assistance
+
+- [ ] Bifurcation Dragon → Najdorf (même PGN) sans erreur ; label variante à jour
+- [ ] Alternative autre PGN / autre dossier même camp
+- [ ] Transposition réelle vs coup hors répertoire
+- [ ] Ligne désactivée : hors programme, pas d’activation auto, pas de crédit révision départ
+- [ ] Un attemptId ; pas de double tentative ; aides non reset
+- [ ] L1 / L2 / L3 Jouer et Réciter ; reveal ligne distinct ; board Réciter à la demande
+- [ ] Commentaires PGN ; Voir le cours → reprise même tentative après changement de variante
+- [ ] Non-régression lots 01–03 ; perf ressentie OK
+
+### Docs lot 04
+
+- `artifacts/mobile/docs/openings-0.0.8-lot04-alt-variants-assist.md` (passe fiabilisation)
+- `docs/openings-0.0.8-lot04-pixel-checklist.md`
+- `docs/openings-lot04-alt-variants-assist.png`
+- `artifacts/mobile/docs/openings-0.0.8-lot04-alternate-index-perf-bench.json` (généré par tests)
+
+---
+
+## Lots 05–12
 
 *(Sections à compléter à chaque lot — points natifs seulement.)*
 

@@ -21,7 +21,6 @@ import {
   openingReviewLineActivationStore,
   pickReviewLineFromMemory,
   pickUnmasteredLearningPath,
-  repertoireFromSans,
   repertoireService,
   commitOpeningReviewAttempt,
   openingMasteryStore,
@@ -30,6 +29,16 @@ import {
   type EphemeralOpeningSession,
   type ParsedRepertoire,
 } from '@/lib/repertoire';
+import type { AlternateMoveIndex } from '@/lib/repertoire/alternateContinuations';
+import {
+  emptyBifurcationAttribution,
+  mayWriteFullReviewSuccess,
+  recordBifurcation,
+  serializeBifurcationAttribution,
+  type BifurcationAttribution,
+} from '@/lib/repertoire/alternateContinuations';
+import { buildSameSideScopedExercise } from '@/lib/repertoire/sameSideExerciseScope';
+import type { AlternateVariantSwitch } from '@/lib/moves/OpeningOpponent';
 import {
   reviewResultFromAttempt,
   type OpeningReviewAttemptSnapshot,
@@ -93,29 +102,100 @@ export default function OpeningPlayRoute() {
   const [revisionIds, setRevisionIds] = useState<{ fileId: string; pathId: string } | null>(null);
   const [lineLabel, setLineLabel] = useState<string | null>(null);
   const [trainingPathSans, setTrainingPathSans] = useState<string[] | null>(null);
+  const [trainingPathId, setTrainingPathId] = useState<string | null>(null);
+  const [alternateIndex, setAlternateIndex] = useState<AlternateMoveIndex | null>(null);
+  const [preferFolderId, setPreferFolderId] = useState<string | null>(null);
+  const [eligiblePathIds, setEligiblePathIds] = useState<string[]>([]);
+  const bifurcationRef = useRef<BifurcationAttribution | null>(null);
+  /** When true, attempt continues as learning (no review SRS writes). */
+  const learningContinuationRef = useRef(false);
 
   const rememberParked = useCallback((session: EphemeralOpeningSession) => {
     parkedRef.current = session;
     autoUnmasteredRef.current = session.autoUnmastered === true;
     originRef.current = session.origin;
+    learningContinuationRef.current = false;
     // Always keep ids for opening-stats; mastery writes stay review-gated.
     setRevisionIds({ fileId: session.fileId, pathId: session.pathId });
     setLineLabel(session.lineName?.trim() || session.displayName);
     setTrainingPathSans(session.pathSans);
+    setTrainingPathId(session.pathId);
+    setPreferFolderId(session.folderId);
+    bifurcationRef.current = emptyBifurcationAttribution({
+      attemptId: session.resumeAttemptId ?? `pending-${session.pathId}`,
+      pathId: session.pathId,
+      fileId: session.fileId,
+      folderId: session.folderId,
+      lineName: session.lineName?.trim() || session.displayName,
+      trainingSide: session.side,
+      originMode: session.origin,
+    });
   }, []);
 
   const applyLine = useCallback(
-    (rep: ParsedRepertoire, name: string, pgn: string, nextColor: PlayerColor) => {
+    (
+      rep: ParsedRepertoire,
+      name: string,
+      pgn: string,
+      nextColor: PlayerColor,
+      index?: AlternateMoveIndex | null,
+      eligible?: string[],
+    ) => {
       setRepertoire(rep);
       setRepertoireName(name);
       setSourcePgn(pgn);
       setPlayerColor(nextColor);
+      setAlternateIndex(index ?? null);
+      setEligiblePathIds(eligible ?? []);
       setError(null);
       setLoading(false);
       setLineKey((k) => k + 1);
     },
     [],
   );
+
+  const scopedFromSession = useCallback((session: EphemeralOpeningSession) => {
+    return buildSameSideScopedExercise(session);
+  }, []);
+
+  const onAlternateVariantSwitch = useCallback((sw: AlternateVariantSwitch) => {
+    const hit = sw.hit;
+    setTrainingPathSans([...hit.sans]);
+    setTrainingPathId(hit.pathId);
+    setLineLabel(hit.lineName?.trim() || hit.displayName || null);
+    setRevisionIds({ fileId: hit.fileId, pathId: hit.pathId });
+    setPreferFolderId(hit.folderId);
+    if (sw.offReviewProgramme) {
+      learningContinuationRef.current = true;
+      // Review → learning: do not keep writing review mastery for this attempt.
+      if (originRef.current === 'review') {
+        originRef.current = 'study';
+      }
+    }
+    const eph = parkedRef.current;
+    if (eph) {
+      const next: EphemeralOpeningSession = {
+        ...eph,
+        pathId: hit.pathId,
+        pathSans: [...hit.sans],
+        fileId: hit.fileId,
+        folderId: hit.folderId || eph.folderId,
+        lineName: hit.lineName?.trim() || hit.displayName || eph.lineName,
+        origin: sw.offReviewProgramme ? 'study' : eph.origin,
+        autoUnmastered: sw.offReviewProgramme ? true : eph.autoUnmastered,
+      };
+      parkedRef.current = next;
+      setEphemeralOpeningSession(next);
+    }
+    if (bifurcationRef.current) {
+      bifurcationRef.current = recordBifurcation(bifurcationRef.current, {
+        ply: hit.plyIndex,
+        hit,
+        offReviewProgramme: sw.offReviewProgramme,
+        leftTargetedScope: sw.leftTargetedScope,
+      });
+    }
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -130,11 +210,14 @@ export default function OpeningPlayRoute() {
           originRef.current = eph.origin;
           rememberParked(eph);
           if (cancelled) return;
+          const scoped = scopedFromSession(eph);
           applyLine(
-            repertoireFromSans(eph.pathSans),
+            scoped.repertoire,
             eph.displayName,
-            eph.sourcePgn,
+            scoped.sourcePgn || eph.sourcePgn,
             eph.side === 'black' ? 'b' : 'w',
+            scoped.alternateIndex,
+            scoped.eligiblePathIds,
           );
           return;
         }
@@ -156,11 +239,14 @@ export default function OpeningPlayRoute() {
             rememberParked(session);
             originRef.current = 'review';
             if (cancelled) return;
+            const scoped = scopedFromSession(session);
             applyLine(
-              repertoireFromSans(session.pathSans),
+              scoped.repertoire,
               session.displayName,
-              session.sourcePgn,
+              scoped.sourcePgn || session.sourcePgn,
               session.side === 'black' ? 'b' : 'w',
+              scoped.alternateIndex,
+              scoped.eligiblePathIds,
             );
             return;
           }
@@ -212,7 +298,7 @@ export default function OpeningPlayRoute() {
     return () => {
       cancelled = true;
     };
-  }, [applyLine, color, fileId, folderId, fromOrigin, gameIndex, rememberParked, t]);
+  }, [applyLine, color, fileId, folderId, fromOrigin, gameIndex, rememberParked, scopedFromSession, t]);
 
   const requestNextLine = useCallback(() => {
     const eph = parkedRef.current;
@@ -238,11 +324,14 @@ export default function OpeningPlayRoute() {
       };
       setEphemeralOpeningSession(next);
       rememberParked(next);
+      const scoped = scopedFromSession(next);
       applyLine(
-        repertoireFromSans(pick.sans),
+        scoped.repertoire,
         eph.displayName,
-        eph.sourcePgn,
+        scoped.sourcePgn || eph.sourcePgn,
         eph.side === 'black' ? 'b' : 'w',
+        scoped.alternateIndex,
+        scoped.eligiblePathIds,
       );
       return;
     }
@@ -260,13 +349,16 @@ export default function OpeningPlayRoute() {
     if (!pick) return;
     const session = applyReviewPick(pick, 'review');
     rememberParked(session);
+    const scoped = scopedFromSession(session);
     applyLine(
-      repertoireFromSans(session.pathSans),
+      scoped.repertoire,
       session.displayName,
-      session.sourcePgn,
+      scoped.sourcePgn || session.sourcePgn,
       session.side === 'black' ? 'b' : 'w',
+      scoped.alternateIndex,
+      scoped.eligiblePathIds,
     );
-  }, [applyLine, rememberParked]);
+  }, [applyLine, rememberParked, scopedFromSession]);
 
   if (loading) {
     return (
@@ -329,15 +421,24 @@ export default function OpeningPlayRoute() {
       strengthBandId={strengthBandId}
       lineLabel={lineLabel}
       trainingPathSans={trainingPathSans}
+      trainingPathId={trainingPathId}
+      alternateIndex={alternateIndex}
+      alternatePreferFolderId={preferFolderId}
+      eligiblePathIds={eligiblePathIds}
+      onAlternateVariantSwitch={onAlternateVariantSwitch}
       reviewFileId={revisionIds?.fileId ?? parkedRef.current?.fileId ?? null}
       onPersistReviewResult={
-        originRef.current !== 'review'
+        originRef.current !== 'review' || learningContinuationRef.current
           ? undefined
           : async (stats: OpeningReviewAttemptSnapshot) => {
+              const attr = bifurcationRef.current;
+              if (!attr || !mayWriteFullReviewSuccess(attr)) {
+                return;
+              }
               await commitOpeningReviewAttempt(
                 'review',
-                revisionIds?.fileId,
-                revisionIds?.pathId,
+                attr.creditFileId || revisionIds?.fileId,
+                attr.creditPathId || revisionIds?.pathId,
                 reviewResultFromAttempt(stats),
               );
             }
@@ -357,6 +458,7 @@ export default function OpeningPlayRoute() {
           pathId={revisionIds?.pathId}
           pathSans={trainingPathSans}
           trainingSide={playerColor === 'b' ? 'black' : 'white'}
+          bifurcationRef={bifurcationRef}
         />
         <OpeningGameScreen pathSans={trainingPathSans} hasOtherVariant={hasOtherVariant} />
       </ApplyInitialColor>
@@ -370,19 +472,30 @@ function ReviewAttemptRecorder({
   pathId,
   pathSans,
   trainingSide,
+  bifurcationRef,
 }: {
   origin: 'review' | 'study' | null;
   fileId?: string;
   pathId?: string;
   pathSans?: string[] | null;
   trainingSide: 'white' | 'black';
+  bifurcationRef: React.MutableRefObject<BifurcationAttribution | null>;
 }) {
   const { trainingState, reviewStats } = useOpeningGame();
   const statsSessionIdRef = useRef(newOpeningStatsId('osess'));
   const statsPersistedRef = useRef(false);
   const startedAtIsoRef = useRef(new Date().toISOString());
+  const startedPathIdRef = useRef(pathId);
 
   useEffect(() => {
+    // Mid-exercise Lot 04 path switches update `pathId` without remounting the
+    // recorder's parent key — never mint a second attemptId / clear persisted.
+    if (bifurcationRef.current?.bifurcations.length) {
+      if (bifurcationRef.current.attemptId) {
+        statsSessionIdRef.current = bifurcationRef.current.attemptId;
+      }
+      return;
+    }
     statsPersistedRef.current = false;
     const eph = getEphemeralOpeningSession();
     const parked = peekParkedOpeningExerciseAttempt();
@@ -393,8 +506,15 @@ function ReviewAttemptRecorder({
     if (eph && resumeId && eph.resumeAttemptId !== resumeId) {
       setEphemeralOpeningSession({ ...eph, resumeAttemptId: resumeId });
     }
+    if (bifurcationRef.current) {
+      bifurcationRef.current = {
+        ...bifurcationRef.current,
+        attemptId: statsSessionIdRef.current,
+      };
+    }
     startedAtIsoRef.current = new Date().toISOString();
-  }, [pathId]);
+    startedPathIdRef.current = pathId;
+  }, [bifurcationRef, pathId]);
 
   const persistStats = useCallback(
     (status: 'completed' | 'abandoned' | 'interrupted') => {
@@ -409,14 +529,44 @@ function ReviewAttemptRecorder({
         return;
       }
       statsPersistedRef.current = true;
+      const attr = bifurcationRef.current;
+      const creditFileId = attr?.creditFileId || attr?.activeFileId || fileId;
+      const creditPathId = attr?.creditPathId || pathId;
+      // Partial / withheld credit: still persist the attempt, but only emit
+      // evaluated plies from the join point (handled via pathSans slice + counts).
+      const fromPly = attr?.creditMode === 'partial-from-join' ? attr.evaluatedFromPly : 0;
+      const creditSans =
+        pathSans && fromPly > 0 ? pathSans.slice(fromPly) : pathSans;
       const contentRevision =
-        openingEnrichmentStore.getFileMeta(fileId)?.contentRevision ?? null;
+        openingEnrichmentStore.getFileMeta(creditFileId)?.contentRevision ?? null;
       const endedAtIso = new Date().toISOString();
+      // Durable bifurcation ledger travels with the session via feeling=null slot
+      // is not used — store JSON in Async through parked extras; also stamp
+      // session lineIds with composite keys when bifurcations exist.
       void persistPlayOpeningStats({
-        snapshot: reviewStats,
-        fileId,
-        pathId,
-        pathSans,
+        snapshot:
+          attr?.creditMode === 'withheld'
+            ? {
+                ...reviewStats,
+                // Prevent perfect/success classification for off-programme / partial.
+                isSuccess: false,
+              }
+            : attr?.creditMode === 'partial-from-join'
+              ? {
+                  ...reviewStats,
+                  isSuccess: false,
+                  userMovesToFind: Math.max(
+                    0,
+                    (pathSans ?? []).filter((_, i) => {
+                      if (i < fromPly) return false;
+                      return trainingSide === 'white' ? i % 2 === 0 : i % 2 === 1;
+                    }).length,
+                  ),
+                }
+              : reviewStats,
+        fileId: creditFileId,
+        pathId: creditPathId,
+        pathSans: creditSans,
         trainingSide,
         contentRevision,
         sessionId: statsSessionIdRef.current,
@@ -427,13 +577,13 @@ function ReviewAttemptRecorder({
           0,
           Date.parse(endedAtIso) - Date.parse(startedAtIsoRef.current),
         ),
-        // Board presence follows modality (Play), not the Review selection strategy.
         exerciseMode: 'play',
+        bifurcation: attr ? serializeBifurcationAttribution(attr) : null,
       }).catch(() => {
         statsPersistedRef.current = false;
       });
     },
-    [fileId, pathId, pathSans, reviewStats, trainingSide],
+    [bifurcationRef, fileId, pathId, pathSans, reviewStats, trainingSide],
   );
 
   useEffect(() => {
@@ -442,8 +592,15 @@ function ReviewAttemptRecorder({
     }
     persistStats('completed');
     if (origin !== 'review') return;
-    void commitOpeningReviewAttempt('review', fileId, pathId, reviewResultFromAttempt(reviewStats));
-  }, [fileId, origin, pathId, persistStats, reviewStats, trainingState]);
+    const attr = bifurcationRef.current;
+    if (!attr || !mayWriteFullReviewSuccess(attr)) return;
+    void commitOpeningReviewAttempt(
+      'review',
+      attr.creditFileId || fileId,
+      attr.creditPathId || pathId,
+      reviewResultFromAttempt(reviewStats),
+    );
+  }, [bifurcationRef, fileId, origin, pathId, persistStats, reviewStats, trainingState]);
 
   const trainingStateRef = useRef(trainingState);
   trainingStateRef.current = trainingState;

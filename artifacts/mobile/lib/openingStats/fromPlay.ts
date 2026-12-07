@@ -34,6 +34,8 @@ export type PlayStatsPersistInput = {
   status?: OpeningSessionStatus;
   sessionId?: string;
   activeDurationMs?: number;
+  /** Lot 04 durable bifurcation ledger (persisted on the session row). */
+  bifurcation?: Record<string, unknown> | null;
 };
 
 function userPlyIndices(pathSans: readonly string[], side: OpeningTrainingSide | null): number[] {
@@ -144,6 +146,15 @@ export function playAttemptToStatsRecords(
     ? events.filter((e) => e.autonomousSuccess).length
     : firstTryCorrect;
 
+  const bif = input.bifurcation ?? null;
+  const bifLineIds =
+    bif && Array.isArray((bif as { partialLineKeys?: string[] }).partialLineKeys)
+      ? [
+          String((bif as { startedLineKey?: string }).startedLineKey ?? ''),
+          ...((bif as { partialLineKeys: string[] }).partialLineKeys ?? []),
+          String((bif as { activeLineKey?: string }).activeLineKey ?? ''),
+        ].filter(Boolean)
+      : [];
   const session: OpeningTrainingSession = {
     id: sessionId,
     exerciseMode,
@@ -152,7 +163,7 @@ export function playAttemptToStatsRecords(
     startedAtIso,
     endedAtIso,
     activeDurationMs: Math.max(0, input.activeDurationMs ?? 0),
-    lineIds: [pathId],
+    lineIds: bifLineIds.length ? [...new Set([...bifLineIds, pathId])] : [pathId],
     fileIds: [fileId],
     expectedUserMoves: Math.max(0, snap.userMovesToFind),
     presentedUserMoves: events.length
@@ -180,6 +191,7 @@ export function playAttemptToStatsRecords(
     revealedCount,
     fullSolutionRequested: Boolean(snap.revealedContinuation),
     feeling: null,
+    bifurcation: bif,
     eventIds: events.map((e) => e.id),
   };
 
