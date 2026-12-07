@@ -1796,6 +1796,30 @@ export type MessageKey =
   | 'openings.folderSheetUnfiledBlocked'
   | 'openings.folderSheetDuplicateSkipped'
   | 'openings.folderSheetOpen'
+  | 'openings.addToReview'
+  | 'openings.learnAnotherLine'
+  | 'openings.returnToFolder'
+  | 'openings.activatedInReview'
+  | 'openings.activateInReview'
+  | 'openings.deactivateFromReview'
+  | 'openings.noActivatedLines'
+  | 'openings.noActivatedLinesBody'
+  | 'openings.discoverRepertoire'
+  | 'openings.learningProgressTitle'
+  | 'openings.linesActivatedCount'
+  | 'openings.partitionToDiscover'
+  | 'openings.partitionInLearning'
+  | 'openings.partitionKnownInactive'
+  | 'openings.partitionActivatedReview'
+  | 'openings.filterAllLines'
+  | 'openings.filterToDiscover'
+  | 'openings.filterInLearning'
+  | 'openings.filterKnown'
+  | 'openings.filterActivated'
+  | 'openings.filterNotActivated'
+  | 'openings.continueLearning'
+  | 'openings.manageActivations'
+  | 'openings.activateLinesConfirm'
   | 'openings.repertoireNotFound'
   | 'openings.noSideAssigned'
   | 'openings.noPlayablePositions'
@@ -4031,6 +4055,30 @@ const fr: Dict = {
   'openings.folderSheetUnfiledBlocked': 'Choisissez un dossier de répertoire (pas « Non classés ») pour y ajouter une position.',
   'openings.folderSheetDuplicateSkipped': 'Cette position est déjà sur la fiche.',
   'openings.folderSheetOpen': 'Ouvrir la fiche',
+  'openings.addToReview': 'Ajouter aux révisions',
+  'openings.learnAnotherLine': 'Apprendre une autre ligne',
+  'openings.returnToFolder': 'Retour au dossier',
+  'openings.activatedInReview': 'Activée en révision',
+  'openings.activateInReview': 'Activer en révision',
+  'openings.deactivateFromReview': 'Retirer des révisions',
+  'openings.noActivatedLines': 'Aucune ligne activée en révision',
+  'openings.noActivatedLinesBody': 'Activez volontairement des lignes pour alimenter la révision automatique. Vous pouvez aussi découvrir le répertoire et apprendre manuellement.',
+  'openings.discoverRepertoire': 'Découvrir le répertoire',
+  'openings.learningProgressTitle': 'Mon apprentissage',
+  'openings.linesActivatedCount': '{{activated}} activées en révision',
+  'openings.partitionToDiscover': 'À découvrir',
+  'openings.partitionInLearning': 'En apprentissage',
+  'openings.partitionKnownInactive': 'Connues, non activées',
+  'openings.partitionActivatedReview': 'Activées en révision',
+  'openings.filterAllLines': 'Toutes',
+  'openings.filterToDiscover': 'À découvrir',
+  'openings.filterInLearning': 'En apprentissage',
+  'openings.filterKnown': 'Connues',
+  'openings.filterActivated': 'Activées',
+  'openings.filterNotActivated': 'Non activées',
+  'openings.continueLearning': 'Continuer mon apprentissage',
+  'openings.manageActivations': 'Gérer les activations',
+  'openings.activateLinesConfirm': '{{count}} nouvelle(s) ligne(s) seront activées.',
   'openings.folderSheetSectionGeneral': 'Idée générale',
   'openings.folderSheetSectionWhite': 'Plans Blancs',
   'openings.folderSheetSectionBlack': 'Plans Noirs',
@@ -6357,6 +6405,30 @@ const en: Dict = {
   'openings.folderSheetUnfiledBlocked': 'Pick a repertoire folder (not Unfiled) to add a position.',
   'openings.folderSheetDuplicateSkipped': 'This position is already on the sheet.',
   'openings.folderSheetOpen': 'Open sheet',
+  'openings.addToReview': 'Add to review',
+  'openings.learnAnotherLine': 'Learn another line',
+  'openings.returnToFolder': 'Back to folder',
+  'openings.activatedInReview': 'Activated in review',
+  'openings.activateInReview': 'Activate for review',
+  'openings.deactivateFromReview': 'Remove from review',
+  'openings.noActivatedLines': 'No lines activated for review',
+  'openings.noActivatedLinesBody': 'Voluntarily activate lines to feed automatic review. You can still browse the repertoire and learn manually.',
+  'openings.discoverRepertoire': 'Browse repertoire',
+  'openings.learningProgressTitle': 'My learning',
+  'openings.linesActivatedCount': '{{activated}} activated in review',
+  'openings.partitionToDiscover': 'To discover',
+  'openings.partitionInLearning': 'In learning',
+  'openings.partitionKnownInactive': 'Known, not activated',
+  'openings.partitionActivatedReview': 'Activated in review',
+  'openings.filterAllLines': 'All',
+  'openings.filterToDiscover': 'To discover',
+  'openings.filterInLearning': 'In learning',
+  'openings.filterKnown': 'Known',
+  'openings.filterActivated': 'Activated',
+  'openings.filterNotActivated': 'Not activated',
+  'openings.continueLearning': 'Continue my learning',
+  'openings.manageActivations': 'Manage activations',
+  'openings.activateLinesConfirm': '{{count}} new line(s) will be activated.',
   'openings.folderSheetSectionGeneral': 'General idea',
   'openings.folderSheetSectionWhite': 'White plans',
   'openings.folderSheetSectionBlack': 'Black plans',

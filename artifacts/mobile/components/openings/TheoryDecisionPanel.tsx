@@ -35,6 +35,11 @@ type Props = {
   onReturnToCourse?: () => void;
   onOtherVariant?: () => void;
   onOtherOpenings?: () => void;
+  canAddToReview?: boolean;
+  highlightAddToReview?: boolean;
+  onAddToReview?: () => void;
+  onLearnAnother?: () => void;
+  onReturnToFolder?: () => void;
 };
 
 /**
@@ -66,6 +71,11 @@ export function TheoryDecisionPanel({
   onReturnToCourse,
   onOtherVariant,
   onOtherOpenings,
+  canAddToReview,
+  highlightAddToReview,
+  onAddToReview,
+  onLearnAnother,
+  onReturnToFolder,
 }: Props) {
   const phase =
     trainingState === 'lineComplete'
@@ -83,8 +93,17 @@ export function TheoryDecisionPanel({
       hasOtherVariant,
       hasCourse,
       boardVisible: true,
+      canAddToReview,
+      highlightAddToReview,
     });
-  }, [phase, launchContext, hasOtherVariant, hasCourse]);
+  }, [
+    phase,
+    launchContext,
+    hasOtherVariant,
+    hasCourse,
+    canAddToReview,
+    highlightAddToReview,
+  ]);
 
   if (!menu) return null;
 
@@ -134,6 +153,15 @@ export function TheoryDecisionPanel({
       case 'other-openings':
         onOtherOpenings?.();
         break;
+      case 'add-to-review':
+        onAddToReview?.();
+        break;
+      case 'learn-another':
+        onLearnAnother?.();
+        break;
+      case 'return-to-folder':
+        onReturnToFolder?.();
+        break;
       default:
         break;
     }
@@ -164,6 +192,7 @@ export function TheoryDecisionPanel({
           if (id === 'other-openings') return !!onOtherOpenings;
           if (id === 'view-course')
             return hasCourse && !!(onViewCourse ?? onStudyOpening);
+          if (id === 'add-to-review') return !!onAddToReview;
           return true;
         })}
         extra={

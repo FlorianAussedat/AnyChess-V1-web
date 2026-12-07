@@ -44,7 +44,7 @@ import { NumberedSanRows } from '@/components/moves/NumberedSanRows';
 import { ExpectedMoveAssistBlock } from '@/components/openings/ExpectedMoveAssistBlock';
 import { sideLabel } from '@/components/RepertoireSidePicker';
 import { useActiveSessionBack } from '@/hooks/useActiveSessionBack';
-import { repertoireService, mixedTrainingKey, pickMixedLine, filterEntriesByReviewSide, ephemeralSessionForOrigin, getEphemeralOpeningSession, repertoireFromSans, leaveEphemeralOpeningExercise, applyReviewPick, pickReviewLineFromMemory, listReviewPoolEntries, recordOpeningRevisionResult, setEphemeralOpeningSession, trainingPathsForPgn } from '@/lib/repertoire';
+import { repertoireService, mixedTrainingKey, pickMixedLine, filterEntriesByReviewSide, ephemeralSessionForOrigin, getEphemeralOpeningSession, repertoireFromSans, leaveEphemeralOpeningExercise, applyReviewPick, pickReviewLineFromMemory, listReviewPoolEntries, openingReviewLineActivationStore, recordOpeningRevisionResult, setEphemeralOpeningSession, trainingPathsForPgn } from '@/lib/repertoire';
 import { resolveNextReviewPick, requeueFailedOpeningLine } from '@/lib/openingRevision';
 import type { ReviewSideFilter } from '@/lib/repertoire';
 import { getOpeningDisplayName } from '@/lib/openings';
@@ -64,6 +64,7 @@ import { speechService } from '@/services/SpeechService';
 import { useAudioSettings } from '@/hooks/useAudioSettings';
 import { ReciteEndPanel } from '@/components/openings/ReciteEndPanel';
 import type { OpeningExerciseFeeling } from '@/lib/openingStats/types';
+import { presentAppDialog } from '@/lib/ui/appDialogStore';
 
 function openingLabelFromRepertoire(rep: {
   headers: Array<Record<string, string>>;
@@ -268,6 +269,9 @@ export default function ContinueLineScreen() {
     setTheorySans([]);
     try {
       await repertoireService.ensureLoaded();
+      await repertoireService.migrateReviewLineActivation().catch(() => {
+        // Cold review stays empty until migration succeeds — never full legacy pool.
+      });
       reviewRecordedRef.current = false;
       reviewLineRef.current = null;
       statsPersistedRef.current = false;
@@ -354,6 +358,7 @@ export default function ContinueLineScreen() {
                   listReviewPoolEntries(
                     repertoireService.getFolders(),
                     repertoireService.getAllFiles(),
+                    { activation: openingReviewLineActivationStore.getSnapshot() },
                   ),
                   undefined,
                   reviewSideRef.current,
@@ -720,6 +725,22 @@ export default function ContinueLineScreen() {
       session: records.session, requirePlyDetail: false, hasPlyEvents: records.events.length > 0,
     }) : null;
   }, [courseLine, snap]);
+  const [activationTick, setActivationTick] = useState(0);
+  useEffect(() => {
+    void openingReviewLineActivationStore.ensureLoaded().then(() => {
+      setActivationTick((n) => n + 1);
+    });
+  }, [courseLine?.fileId, courseLine?.pathId]);
+  const lineActivated = useMemo(() => {
+    void activationTick;
+    if (!courseLine?.fileId || !courseLine?.pathId) return false;
+    return openingReviewLineActivationStore.isActivated(courseLine.fileId, courseLine.pathId);
+  }, [activationTick, courseLine?.fileId, courseLine?.pathId]);
+  const canAddToReview =
+    !!courseLine && fromOrigin !== 'review' && !lineActivated;
+  const highlightAddToReview =
+    canAddToReview &&
+    (result?.category === 'perfect' || result?.category === 'corrected');
 
   const viewCourse = courseLine && courseFile ? () => {
     const eph = getEphemeralOpeningSession();
@@ -1111,6 +1132,65 @@ export default function ContinueLineScreen() {
             setBilanShown(false);
             setBoardRevealed(false);
             void startExercise();
+          }}
+          canAddToReview={canAddToReview}
+          highlightAddToReview={highlightAddToReview}
+          onAddToReview={() => {
+            const line = statsLineRef.current ?? reviewLineRef.current;
+            if (!line) return;
+            void (async () => {
+              try {
+                await repertoireService.setReviewLineActivated(
+                  line.fileId,
+                  line.pathId,
+                  true,
+                );
+                setActivationTick((n) => n + 1);
+                presentAppDialog({
+                  title: t('openings.activatedInReview'),
+                  message: t('openings.addToReview'),
+                  variant: 'info',
+                  confirmLabel: t('common.confirm'),
+                });
+              } catch (err) {
+                presentAppDialog({
+                  title: t('openings.addToReview'),
+                  message:
+                    err instanceof Error ? err.message : t('cloud.errorLocalStorage'),
+                  variant: 'info',
+                  confirmLabel: t('common.confirm'),
+                });
+              }
+            })();
+          }}
+          onLearnAnother={() => {
+            if (fromOrigin === 'study' && studySession) {
+              const other = pickOtherStudyVariant(coursePaths, studySession.pathId);
+              if (other) {
+                setEphemeralOpeningSession({
+                  ...studySession,
+                  pathId: other.id,
+                  pathSans: other.sans,
+                });
+              }
+            }
+            setBilanShown(false);
+            setBoardRevealed(false);
+            void startExercise();
+          }}
+          onReturnToFolder={() => {
+            const eph = getEphemeralOpeningSession();
+            const targetFolderId =
+              eph?.folderId ??
+              (typeof folderId === 'string' ? folderId : undefined);
+            leaveEphemeralOpeningExercise();
+            if (targetFolderId) {
+              router.replace(
+                `/openings/${encodeURIComponent(targetFolderId)}` as Href,
+              );
+              return;
+            }
+            quitToRepertoire();
           }}
           feeling={endFeeling}
           onFeelingChange={(feeling) => {

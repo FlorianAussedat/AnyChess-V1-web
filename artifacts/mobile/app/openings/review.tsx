@@ -18,6 +18,7 @@ import {
   applyReviewPick,
   countReviewLines,
   listReviewPoolEntries,
+  openingReviewLineActivationStore,
   pgnFileDisplayName,
   sideToPlayerColor,
 } from '@/lib/repertoire';
@@ -52,7 +53,14 @@ export default function OpeningsReviewScreen() {
   const { t } = useTranslation();
   const { contentTop, contentBottom } = useAppSafeInsets();
   const router = useRouter();
-  const { ready, folders, getAllFiles } = useRepertoireLibrary();
+  const {
+    ready,
+    folders,
+    getAllFiles,
+    activationReady,
+    activationError,
+    activationTick,
+  } = useRepertoireLibrary();
   const access = usePersonalPgnAccess();
   const [poolOpen, setPoolOpen] = useState(false);
   const [strategy, setStrategy] = useState<OpeningRevisionSelectionStrategyId>('intelligent');
@@ -63,13 +71,18 @@ export default function OpeningsReviewScreen() {
     Record<string, OpeningAdaptiveMasteryState | null>
   >({});
 
-  const files = useMemo(() => getAllFiles(), [getAllFiles, ready]);
+  const files = useMemo(() => getAllFiles(), [getAllFiles, ready, activationTick]);
   const entries = useMemo(
-    () => listReviewPoolEntries(folders, files),
-    [folders, files],
+    () =>
+      activationReady
+        ? listReviewPoolEntries(folders, files, {
+            activation: openingReviewLineActivationStore.getSnapshot(),
+          })
+        : [],
+    [folders, files, activationReady, activationTick],
   );
   const lineCount = countReviewLines(entries);
-  const canTrain = entries.length > 0;
+  const canTrain = activationReady && entries.length > 0;
 
   const loadPoolMastery = useCallback(async () => {
     try {
@@ -335,9 +348,25 @@ export default function OpeningsReviewScreen() {
               />
             </>
           ) : (
-            <Text style={[styles.empty, { color: colors.mutedForeground }]}>
-              {t('openings.noActivePgn')}
-            </Text>
+            <View style={styles.emptyBlock} testID="review-no-activated">
+              <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
+                {t('openings.noActivatedLines')}
+              </Text>
+              <Text style={[styles.empty, { color: colors.mutedForeground }]}>
+                {activationError ?? t('openings.noActivatedLinesBody')}
+              </Text>
+              <AppButton
+                label={t('openings.discoverRepertoire')}
+                variant="secondary"
+                onPress={() => router.push('/openings' as Href)}
+                testID="review-discover-repertoire"
+              />
+              <AppButton
+                label={t('openings.manageActivations')}
+                onPress={() => router.push('/openings/manage' as Href)}
+                testID="review-manage-activations"
+              />
+            </View>
           )}
 
           <Pressable
@@ -377,7 +406,7 @@ export default function OpeningsReviewScreen() {
             <View style={styles.poolList} testID="review-pool-list">
               {entries.length === 0 ? (
                 <Text style={[styles.empty, { color: colors.mutedForeground }]}>
-                  {t('openings.noActivePgn')}
+                  {t('openings.noActivatedLinesBody')}
                 </Text>
               ) : (
                 <>
@@ -502,6 +531,12 @@ const styles = StyleSheet.create({
     fontFamily: DesignTokens.typography.weightSemiBold,
   },
   poolList: { gap: 8 },
+  emptyBlock: { gap: 10 },
+  emptyTitle: {
+    fontSize: 16,
+    fontFamily: DesignTokens.typography.weightSemiBold,
+    lineHeight: 22,
+  },
   empty: { fontSize: 14, fontFamily: 'Inter_400Regular', lineHeight: 20 },
   listTitle: {
     fontSize: 11,

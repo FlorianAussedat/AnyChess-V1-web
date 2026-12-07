@@ -7,6 +7,7 @@ import { getActiveCloudEngine } from '@/lib/cloud';
 import {
   DEFAULT_OPENING_LIBRARY_SORT_MODE,
   loadOpeningLibrarySortMode,
+  openingReviewLineActivationStore,
   repertoireService,
   saveOpeningLibrarySortMode,
   type OpeningLibrarySortMode,
@@ -38,12 +39,28 @@ export function useRepertoireLibrary() {
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [tick, setTick] = useState(0);
+  const [activationReady, setActivationReady] = useState(
+    openingReviewLineActivationStore.isReady(),
+  );
+  const [activationError, setActivationError] = useState<string | null>(null);
+  const [activationTick, setActivationTick] = useState(0);
 
   const refresh = useCallback(async () => {
     const hadCache = repertoireService.hasCachedSnapshot();
     if (hadCache) setRefreshing(true);
     try {
       await repertoireService.ensureLoaded();
+      try {
+        await repertoireService.migrateReviewLineActivation();
+        setActivationReady(openingReviewLineActivationStore.isReady());
+        setActivationError(null);
+      } catch (migrationErr) {
+        // Do not fall back to the legacy full pool — keep review empty until fixed.
+        setActivationReady(false);
+        setActivationError(
+          migrationErr instanceof Error ? migrationErr.message : String(migrationErr),
+        );
+      }
       setFolders(repertoireService.getFolders(sortMode));
       setError(null);
     } catch (err) {
@@ -64,6 +81,14 @@ export function useRepertoireLibrary() {
 
   const bump = useCallback(() => setTick((t) => t + 1), []);
 
+  useEffect(() => {
+    return openingReviewLineActivationStore.subscribe(() => {
+      setActivationReady(openingReviewLineActivationStore.isReady());
+      setActivationTick((n) => n + 1);
+      bump();
+    });
+  }, [bump]);
+
   const accountId = useRef<string | null>(getActiveCloudEngine().getState().user?.id ?? null);
   const libraryRevision = useRef(getActiveCloudEngine().getState().libraryRevision ?? 0);
   useEffect(() => {
@@ -75,6 +100,8 @@ export function useRepertoireLibrary() {
       libraryRevision.current = revision;
       accountId.current = next;
       repertoireService.discardCachedSnapshot();
+      openingReviewLineActivationStore.discardCachedSnapshot();
+      setActivationReady(false);
       bump();
     });
   }, [bump]);
@@ -283,10 +310,22 @@ export function useRepertoireLibrary() {
   );
 
   const setFileEnabled = useCallback(
-    async (fileId: string, enabled: boolean) => {
-      const file = await repertoireService.setFileEnabled(fileId, enabled);
+    async (
+      fileId: string,
+      enabled: boolean,
+      options?: { syncLineActivations?: boolean },
+    ) => {
+      const file = await repertoireService.setFileEnabled(fileId, enabled, options);
       bump();
       return file;
+    },
+    [bump],
+  );
+
+  const setReviewLineActivated = useCallback(
+    async (fileId: string, pathId: string, activated: boolean) => {
+      await repertoireService.setReviewLineActivated(fileId, pathId, activated);
+      bump();
     },
     [bump],
   );
@@ -371,6 +410,9 @@ export function useRepertoireLibrary() {
     refresh,
     sortMode,
     setSortMode,
+    activationReady,
+    activationError,
+    activationTick,
     createFolder,
     renameFolder,
     deleteFolder,
@@ -394,6 +436,7 @@ export function useRepertoireLibrary() {
     movePgn,
     copyPgnToFolder,
     setFileEnabled,
+    setReviewLineActivated,
     setFilePriority,
     duplicateOpening,
     createVariantFromPly,

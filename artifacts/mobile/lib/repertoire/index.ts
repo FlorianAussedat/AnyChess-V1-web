@@ -63,6 +63,7 @@ export type {
   OpeningRevisionResult,
   OpeningLearningCategory,
   OpeningLearningFilter,
+  OpeningProgressFilter,
   OpeningPgnMastery,
   LearningPgnSortItem,
 } from './openingMastery';
@@ -291,6 +292,31 @@ export {
 } from './folderSheetImport';
 export type { FolderSheetImportCandidate } from './folderSheetImport';
 export { blockIdentityFingerprint, remapFolderSheetFileIds } from './openingFolderSheet';
+export {
+  emptyOpeningReviewLineActivation,
+  validateOpeningReviewLineActivation,
+  isLineActivatedForReview,
+  isReviewActivationMigrated,
+  isReviewActivationReady,
+  folderActivationCounts,
+  activationTriState,
+  learningPartitionCounts,
+  lineActivationTombstone,
+  countLinesNeedingActivation,
+} from './openingReviewLineActivation';
+export type {
+  OpeningReviewLineActivationSnapshot,
+  OpeningReviewLineActivationEntry,
+  FolderActivationTriState,
+  FolderActivationCounts,
+  LearningPartitionId,
+  LearningPartitionCounts,
+  LearningPartitionInputLine,
+} from './openingReviewLineActivation';
+export {
+  OpeningReviewLineActivationStore,
+  openingReviewLineActivationStore,
+} from './OpeningReviewLineActivationStore';
 export {
   openingChessIdentityFromPgn,
   sameOpeningChessContent,

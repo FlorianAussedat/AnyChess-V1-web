@@ -16,6 +16,15 @@ export type OpeningLearningCategory = 'unmastered' | 'partial' | 'mastered';
 
 export type OpeningLearningFilter = OpeningLearningCategory | 'priority' | 'all';
 
+/** Lot 03 learn-folder filters (knowledge × activation; counts may overlap). */
+export type OpeningProgressFilter =
+  | 'all'
+  | 'to-discover'
+  | 'in-learning'
+  | 'known'
+  | 'activated'
+  | 'not-activated';
+
 /** Stable key: file id + ContinueLinePath.id (`${startFen}|${sans}`). */
 export function openingLineKey(fileId: string, pathId: string): string {
   return `${fileId}:${pathId}`;

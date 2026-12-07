@@ -327,6 +327,34 @@ function mergeOpeningFolderSheets(local: unknown, remote: unknown): unknown {
   };
 }
 
+/**
+ * Per-line review activation — keyed LWW on line entries + tombstones.
+ * Does not merge knowledge / SRS; eligibility only.
+ */
+function mergeOpeningReviewLineActivation(local: unknown, remote: unknown): unknown {
+  const a = asRecord(local);
+  const b = asRecord(remote);
+  if (!a) return b;
+  if (!b) return a;
+  const deleted = deletedIdSet(a, b);
+  const linesRaw = mergeEntries(a.lines, b.lines);
+  const lines: Record<string, unknown> = {};
+  for (const [lineKey, entry] of Object.entries(linesRaw)) {
+    if (deleted.has(`line:${lineKey}`)) continue;
+    lines[lineKey] = entry;
+  }
+  const migratedAt = newerIso(
+    typeof a.migratedAt === 'string' ? a.migratedAt : '',
+    typeof b.migratedAt === 'string' ? b.migratedAt : '',
+  );
+  return {
+    version: 1,
+    ...(migratedAt ? { migratedAt } : {}),
+    lines,
+    syncDeletedIds: [...deleted],
+  };
+}
+
 const PREFERENCE_META_KEYS = new Set(['preferencesOrigin', 'manualFields', 'updatedAt', 'version']);
 
 /**
@@ -427,6 +455,8 @@ export function mergeDocumentPayload(
     merged = mergeOpeningEnrichments(local, remote);
   } else if (docKey === StorageKeys.openingFolderSheets.key) {
     merged = mergeOpeningFolderSheets(local, remote);
+  } else if (docKey === StorageKeys.openingReviewLineActivation.key) {
+    merged = mergeOpeningReviewLineActivation(local, remote);
   } else if (docKey === StorageKeys.openingLineMastery.key) {
     const keyed = mergeKeyedRecords(local, remote) as Record<string, unknown> | null;
     const a = asRecord(local);

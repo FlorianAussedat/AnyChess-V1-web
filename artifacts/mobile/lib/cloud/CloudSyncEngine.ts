@@ -591,6 +591,14 @@ export class CloudSyncEngine {
     } catch {
       // Next folder-sheet screen reload reads sheet storage again.
     }
+    try {
+      const { openingReviewLineActivationStore } = await import(
+        '../repertoire/OpeningReviewLineActivationStore.ts'
+      );
+      openingReviewLineActivationStore.discardCachedSnapshot();
+    } catch {
+      // Next review entry reloads line-activation storage.
+    }
   }
 
   /** Pull merged preferences into the in-memory store when it uses this storage. */

@@ -15,7 +15,18 @@ import {
   type ReviewLinePick,
   type ReviewPoolEntry,
 } from '../repertoire/pickReviewLine.ts';
+import { openingReviewLineActivationStore } from '../repertoire/OpeningReviewLineActivationStore.ts';
 import type { RepertoireFolder, StoredPgnFile } from '../repertoire/storage/types.ts';
+
+function reviewPool(
+  folders: readonly RepertoireFolder[],
+  files: readonly StoredPgnFile[],
+): ReviewPoolEntry[] {
+  if (!openingReviewLineActivationStore.isReady()) return [];
+  return listReviewPoolEntries(folders, files, {
+    activation: openingReviewLineActivationStore.getSnapshot(),
+  });
+}
 import {
   consumeOpeningSessionItem,
   getOpeningSessionPlan,
@@ -43,7 +54,7 @@ export function resolveNextReviewPick(input: {
 }): ReviewLinePick | null {
   const strategy = openingSessionStrategy();
   // One pool build per pick — warm trainingPaths cache makes this cheap.
-  const entries = listReviewPoolEntries(input.folders, input.files);
+  const entries = reviewPool(input.folders, input.files);
 
   if (input.preferQueue !== false) {
     const queued = peekOpeningSessionItem();
@@ -81,8 +92,7 @@ function resolveIntelligentLivePick(input: {
       ? plan.exerciseMode
       : 'recite-line');
 
-  const entries =
-    input.entries ?? listReviewPoolEntries(input.folders, input.files);
+  const entries = input.entries ?? reviewPool(input.folders, input.files);
 
   let candidates = input.candidates ? [...input.candidates] : null;
   if (!candidates) {
@@ -121,7 +131,7 @@ export async function resolveNextReviewPickLive(input: {
   preferQueue?: boolean;
   rng?: () => number;
 }): Promise<ReviewLinePick | null> {
-  const entries = listReviewPoolEntries(input.folders, input.files);
+  const entries = reviewPool(input.folders, input.files);
 
   if (input.preferQueue !== false) {
     const queued = peekOpeningSessionItem();

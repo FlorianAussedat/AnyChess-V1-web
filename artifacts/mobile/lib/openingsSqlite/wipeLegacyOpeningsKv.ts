@@ -19,6 +19,7 @@ export function isLegacyOpeningsWipeKey(key: string): boolean {
   if (key === StorageKeys.openingLineMastery.key) return true;
   if (key === StorageKeys.openingEnrichments.key) return true;
   if (key === StorageKeys.openingFolderSheets.key) return true;
+  if (key === StorageKeys.openingReviewLineActivation.key) return true;
   return false;
 }
 

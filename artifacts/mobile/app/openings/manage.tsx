@@ -46,6 +46,9 @@ import {
   selectLinesForImport,
   selectedPgnImports,
   selectionTotalCount,
+  cachedTrainingPathsForPgn,
+  countLinesNeedingActivation,
+  openingReviewLineActivationStore,
   type OpeningExportFormat,
   type OpeningExportSource,
   type OpeningFilterableFile,
@@ -995,10 +998,60 @@ export default function OpeningsManageScreen() {
       void setFolderSide(folderId, side);
     },
     onSetFolderEnabled: (folderId: string, enabled: boolean) => {
-      void setFolderEnabled(folderId, enabled);
+      if (!enabled) {
+        void setFolderEnabled(folderId, enabled);
+        return;
+      }
+      void (async () => {
+        await openingReviewLineActivationStore.ensureLoaded();
+        const subtree = repertoireService.getFilesInSubtree(folderId);
+        const count = countLinesNeedingActivation(
+          subtree,
+          openingReviewLineActivationStore.getSnapshot(),
+          cachedTrainingPathsForPgn,
+        );
+        if (count <= 0) {
+          void setFolderEnabled(folderId, enabled);
+          return;
+        }
+        confirmAction(
+          t('openings.activateInReview'),
+          t('openings.activateLinesConfirm', { count }),
+          () => {
+            void setFolderEnabled(folderId, enabled);
+          },
+        );
+      })();
     },
     onSetFileEnabled: (fileId: string, enabled: boolean) => {
-      void setFileEnabled(fileId, enabled);
+      if (!enabled) {
+        void setFileEnabled(fileId, enabled);
+        return;
+      }
+      void (async () => {
+        await openingReviewLineActivationStore.ensureLoaded();
+        const file = repertoireService.getFile(fileId);
+        if (!file) {
+          void setFileEnabled(fileId, enabled);
+          return;
+        }
+        const count = countLinesNeedingActivation(
+          [file],
+          openingReviewLineActivationStore.getSnapshot(),
+          cachedTrainingPathsForPgn,
+        );
+        if (count <= 0) {
+          void setFileEnabled(fileId, enabled);
+          return;
+        }
+        confirmAction(
+          t('openings.activateInReview'),
+          t('openings.activateLinesConfirm', { count }),
+          () => {
+            void setFileEnabled(fileId, enabled);
+          },
+        );
+      })();
     },
     onRenameFile: (file: StoredPgnFile) => {
       setRenameFile(file);

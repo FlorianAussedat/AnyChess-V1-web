@@ -18,6 +18,7 @@ import {
   getEphemeralOpeningSession,
   leaveEphemeralOpeningExercise,
   listReviewPoolEntries,
+  openingReviewLineActivationStore,
   pickReviewLineFromMemory,
   pickUnmasteredLearningPath,
   repertoireFromSans,
@@ -121,6 +122,9 @@ export default function OpeningPlayRoute() {
     async function load() {
       try {
         await repertoireService.ensureLoaded();
+        await repertoireService.migrateReviewLineActivation().catch(() => {
+          // Cold review stays empty until migration succeeds — never full legacy pool.
+        });
         const eph = ephemeralSessionForOrigin(fromOrigin);
         if (eph) {
           originRef.current = eph.origin;
@@ -144,6 +148,7 @@ export default function OpeningPlayRoute() {
               listReviewPoolEntries(
                 repertoireService.getFolders(),
                 repertoireService.getAllFiles(),
+                { activation: openingReviewLineActivationStore.getSnapshot() },
               ),
             );
           if (pick) {
@@ -245,6 +250,7 @@ export default function OpeningPlayRoute() {
     const entries = listReviewPoolEntries(
       repertoireService.getFolders(),
       repertoireService.getAllFiles(),
+      { activation: openingReviewLineActivationStore.getSnapshot() },
     );
     const pick =
       resolveNextReviewPick({

@@ -48,6 +48,9 @@ import {
   candidateFromStudyPosition,
   repertoireSideToOrientation,
   isUnfiledOpeningFolder,
+  isLineActivatedForReview,
+  openingReviewLineActivationStore,
+  sideToPlayerColor,
 } from '@/lib/repertoire';
 import { CreateVariantAction } from '@/components/openings/CreateVariantAction';
 import { presentAppDialog } from '@/lib/ui/appDialogStore';
@@ -87,7 +90,6 @@ import {
 } from '@/lib/game/boardSize';
 import { preferencesStore } from '@/lib/preferences';
 import { getStrengthBand } from '@/lib/difficulty/StockfishStrengthBands';
-import { sideToPlayerColor } from '@/lib/repertoire';
 import type { BoardPiece, LastMove } from '@/contexts/GameContext';
 import { DesignTokens } from '@/constants/designTokens';
 import {
@@ -425,6 +427,42 @@ export default function OpeningStudyScreen() {
     [fileId, folderId, masteryView, router, selectedPathId, side, sourcePgn, state, title],
   );
 
+  const [activationTick, setActivationTick] = useState(0);
+  useEffect(() => {
+    void openingReviewLineActivationStore.ensureLoaded().then(() => {
+      setActivationTick((n) => n + 1);
+    });
+    return openingReviewLineActivationStore.subscribe(() => {
+      setActivationTick((n) => n + 1);
+    });
+  }, []);
+  const selectedLineActivated = useMemo(() => {
+    void activationTick;
+    if (!fileId || !selectedPathId) return false;
+    return isLineActivatedForReview(
+      openingReviewLineActivationStore.getSnapshot(),
+      fileId,
+      selectedPathId,
+    );
+  }, [activationTick, fileId, selectedPathId]);
+  const toggleSelectedLineReview = useCallback(() => {
+    if (!fileId || !selectedPathId) return;
+    const next = !selectedLineActivated;
+    void (async () => {
+      try {
+        await repertoireService.setReviewLineActivated(fileId, selectedPathId, next);
+        setActivationTick((n) => n + 1);
+      } catch (err) {
+        presentAppDialog({
+          title: next ? t('openings.activateInReview') : t('openings.deactivateFromReview'),
+          message: err instanceof Error ? err.message : t('cloud.errorLocalStorage'),
+          variant: 'info',
+          confirmLabel: t('common.confirm'),
+        });
+      }
+    })();
+  }, [fileId, selectedLineActivated, selectedPathId, t]);
+
   const launchUnmastered = useCallback(() => {
     if (!fileId || !masteryView) return;
     // Q5=C: treat non-acquired pedagogical lines as the Learning queue.
@@ -620,6 +658,23 @@ export default function OpeningStudyScreen() {
           <Ionicons name="mic-outline" size={16} color={colors.foreground} />
           <Text style={[styles.actionLabel, { color: colors.foreground }]}>
             {t('openings.continueThisLine')}
+          </Text>
+        </Pressable>
+        <Pressable
+          onPress={toggleSelectedLineReview}
+          style={styles.actionBtn}
+          accessibilityRole="button"
+          testID="opening-study-toggle-review-activation"
+        >
+          <Ionicons
+            name={selectedLineActivated ? 'checkbox' : 'square-outline'}
+            size={16}
+            color={selectedLineActivated ? '#2F9E44' : colors.foreground}
+          />
+          <Text style={[styles.actionLabel, { color: colors.foreground }]}>
+            {selectedLineActivated
+              ? t('openings.activatedInReview')
+              : t('openings.activateInReview')}
           </Text>
         </Pressable>
         <Pressable

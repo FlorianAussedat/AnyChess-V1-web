@@ -22,6 +22,8 @@ import { LearningMasteryFilters, emptyFilterCopy } from '@/components/openings/L
 import { LearningPgnCard } from '@/components/openings/LearningPgnCard';
 import { DesignTokens } from '@/constants/designTokens';
 import { FolderSheetCompactCard } from '@/components/openings/folderSheet/FolderSheetCompactCard';
+import { FolderLearningProgressCard } from '@/components/openings/FolderLearningProgressCard';
+import { useFolderLearningProgress } from '@/hooks/useFolderLearningProgress';
 
 export default function LearnFolderScreen() {
   const colors = useColors();
@@ -32,6 +34,7 @@ export default function LearnFolderScreen() {
   const { ready, getFolder, getSubtreeFiles, folders, setFilePriority } = useRepertoireLibrary();
   const access = usePersonalPgnAccess();
   const mastery = useOpeningMastery();
+  const learningProgress = useFolderLearningProgress(folderId);
 
   const folder = folderId ? getFolder(folderId) : null;
   const files = useMemo(
@@ -96,6 +99,32 @@ export default function LearnFolderScreen() {
         <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
           {folderId && folder && !isUnfiledOpeningFolder(folder) ? (
             <FolderSheetCompactCard folderId={folderId} />
+          ) : null}
+          {folderId && folder && !isUnfiledOpeningFolder(folder) ? (
+            <FolderLearningProgressCard
+              folderName={folder.name}
+              lineCount={learningProgress.lineCount}
+              partition={learningProgress.partition}
+              childFolders={learningProgress.children}
+              onOpenChild={(id) =>
+                router.push(`/openings/${encodeURIComponent(id)}` as Href)
+              }
+              onManageActivations={() =>
+                router.push(
+                  `/openings/manage?folderId=${encodeURIComponent(folderId)}` as Href,
+                )
+              }
+              onContinueLearning={() =>
+                router.push(
+                  `/openings/continue?folderId=${encodeURIComponent(folderId)}&from=learn` as Href,
+                )
+              }
+              onOpenSheet={() =>
+                router.push(
+                  `/openings/folder-sheet?folderId=${encodeURIComponent(folderId)}` as Href,
+                )
+              }
+            />
           ) : null}
           <LearningMasteryFilters value={filter} counts={counts} onChange={setFilter} />
           {visible.length === 0 ? (

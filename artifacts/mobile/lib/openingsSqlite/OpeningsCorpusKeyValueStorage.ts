@@ -103,6 +103,7 @@ export class OpeningsCorpusKeyValueStorage implements KeyValueStorage {
       StorageKeys.openingLineMastery.key,
       StorageKeys.openingEnrichments.key,
       StorageKeys.openingFolderSheets.key,
+      StorageKeys.openingReviewLineActivation.key,
       OPENING_STATS_META_KEY,
       ...(await listKvKeysByPrefix(db, 'anychess.repertoire.body.')),
       ...(await listKvKeysByPrefix(db, 'anychess.openingStats.')),

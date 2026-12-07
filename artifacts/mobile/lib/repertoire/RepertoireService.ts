@@ -45,6 +45,7 @@ import {
 import { openingMasteryStore } from './OpeningMasteryStore';
 import { openingEnrichmentStore } from './OpeningEnrichmentStore.ts';
 import { openingFolderSheetStore } from './OpeningFolderSheetStore.ts';
+import { openingReviewLineActivationStore } from './OpeningReviewLineActivationStore.ts';
 import { openingChessIdentityFromPgn } from './openingChessIdentity.ts';
 import {
   createVariantPgnFromPathSans,
@@ -111,6 +112,67 @@ export class RepertoireService {
     this.loadPromise = null;
     // Avoid cross-account fingerprint reuse in the process-local path cache.
     invalidateTrainingPathsCache();
+  }
+
+  /** Lot 03: seed legacy review-enabled lines as activated (one-shot). */
+  async migrateReviewLineActivation(): Promise<{ migrated: boolean; seeded: number }> {
+    await this.ensureLoaded();
+    return openingReviewLineActivationStore.migrateLegacyReviewActivation(
+      this.snapshot!.folders,
+      this.snapshot!.files,
+    );
+  }
+
+  /**
+   * Lift folder/file `enabled` gates for a file without activating sibling lines.
+   * Used by individual line activation so `isFileEnabledForReview` passes.
+   */
+  async ensureReviewGatesForFile(fileId: string): Promise<void> {
+    assertPersonalPgnWrite();
+    await this.ensureLoaded();
+    const file = this.snapshot!.files.find((f) => f.id === fileId);
+    if (!file) throw new Error(tMsg('errors.pgnNotFound'));
+    let changed = false;
+    if (file.enabled === false) {
+      file.enabled = true;
+      changed = true;
+    }
+    let folder = this.snapshot!.folders.find((f) => f.id === file.folderId) ?? null;
+    const stamp = nowIso();
+    while (folder) {
+      if (!isUnfiledOpeningFolder(folder) && folder.enabled === false) {
+        folder.enabled = true;
+        folder.updatedAt = stamp;
+        changed = true;
+      }
+      const parentId = folder.parentId ?? null;
+      folder = parentId
+        ? this.snapshot!.folders.find((f) => f.id === parentId) ?? null
+        : null;
+    }
+    if (changed) {
+      invalidateFolderRepertoireCache(file.folderId);
+      await this.persist();
+    }
+  }
+
+  /**
+   * Public individual activation API (same path as end-menu CTA).
+   * Migrates first, flips one line, then lifts ancestor gates without
+   * activating other variants of the file.
+   */
+  async setReviewLineActivated(
+    fileId: string,
+    pathId: string,
+    activated: boolean,
+  ): Promise<void> {
+    assertPersonalPgnWrite();
+    await this.ensureLoaded();
+    await this.migrateReviewLineActivation();
+    await openingReviewLineActivationStore.setLineActivated(fileId, pathId, activated);
+    if (activated) {
+      await this.ensureReviewGatesForFile(fileId);
+    }
   }
 
   /** True when a repertoire snapshot is already in memory (warm navigation). */
@@ -429,6 +491,11 @@ export class RepertoireService {
     } catch {
       // Best-effort sheet cleanup.
     }
+    try {
+      await openingReviewLineActivationStore.pruneFileIds(removedFiles.map((f) => f.id));
+    } catch {
+      // Best-effort line-activation cleanup.
+    }
     for (const file of removedFiles) {
       try {
         await openingMasteryStore.pruneFile(file.id);
@@ -556,6 +623,11 @@ export class RepertoireService {
         // Sheet clone is best-effort per folder.
       }
     }
+    try {
+      await openingReviewLineActivationStore.remapFileIds(fileIdMap);
+    } catch {
+      // Activation remap is best-effort on duplicate.
+    }
 
     const created = this.snapshot!.folders.find((f) => f.id === folderIdMap.get(source.id));
     if (!created) throw new Error(tMsg('errors.folderNotFound'));
@@ -608,15 +680,30 @@ export class RepertoireService {
   async setFolderEnabled(folderId: string, enabled: boolean): Promise<RepertoireFolder> {
     assertPersonalPgnWrite();
     await this.ensureLoaded();
+    await this.migrateReviewLineActivation();
     const folder = this.snapshot!.folders.find((f) => f.id === folderId);
     if (!folder) throw new Error(tMsg('errors.folderNotFound'));
     if (isUnfiledOpeningFolder(folder)) {
       throw new Error(tMsg('errors.systemFolderProtected'));
     }
-    folder.enabled = enabled;
-    folder.updatedAt = nowIso();
+    const stamp = nowIso();
+    // Recursive: include previously disabled child folders when enabling.
+    const subtreeIds = collectDescendantFolderIds(this.snapshot!.folders, folderId);
+    for (const id of subtreeIds) {
+      const node = this.snapshot!.folders.find((f) => f.id === id);
+      if (!node || isUnfiledOpeningFolder(node)) continue;
+      node.enabled = enabled;
+      node.updatedAt = stamp;
+    }
+    const subtreeFiles = this.getFilesInSubtree(folderId);
+    if (enabled) {
+      for (const file of subtreeFiles) {
+        if (file.enabled === false) file.enabled = true;
+      }
+    }
     await this.persist();
     invalidateFolderRepertoireCache(folderId);
+    await openingReviewLineActivationStore.setFilesLinesActivated(subtreeFiles, enabled);
     return folder;
   }
 
@@ -731,7 +818,8 @@ export class RepertoireService {
       sortIndex: nextSiblingSortIndex(siblings),
       pgnText: text,
       summary: summariseParse(text),
-      enabled: true,
+      // Lot 03: new PGNs stay out of automatic revision until the user activates lines.
+      enabled: false,
     };
 
     const previousUpdatedAt = folder.updatedAt;
@@ -803,7 +891,8 @@ export class RepertoireService {
         sortIndex: nextSiblingSortIndex(siblings),
         pgnText: text,
         summary: summariseParse(text),
-        enabled: true,
+        // Lot 03: bulk imports are inactive for revision until explicit activation.
+        enabled: false,
       };
       if (!file.summary.parseSucceeded && file.summary.positionCount === 0) {
         continue;
@@ -922,10 +1011,21 @@ export class RepertoireService {
     return file;
   }
 
-  /** Enable/disable a PGN for training without deleting it. */
-  async setFileEnabled(fileId: string, enabled: boolean): Promise<StoredPgnFile> {
+  /**
+   * Enable/disable a PGN for training without deleting it.
+   * When `syncLineActivations` (default true for Manage toggles), enabling
+   * activates every current path; disabling clears line activations for the
+   * file (history/knowledge elsewhere untouched). Pass `syncLineActivations:
+   * false` only for gate-only updates (prefer `ensureReviewGatesForFile`).
+   */
+  async setFileEnabled(
+    fileId: string,
+    enabled: boolean,
+    options?: { syncLineActivations?: boolean },
+  ): Promise<StoredPgnFile> {
     assertPersonalPgnWrite();
     await this.ensureLoaded();
+    await this.migrateReviewLineActivation();
     const file = this.snapshot!.files.find((f) => f.id === fileId);
     if (!file) throw new Error(tMsg('errors.pgnNotFound'));
     file.enabled = enabled;
@@ -933,6 +1033,10 @@ export class RepertoireService {
     if (folder) folder.updatedAt = nowIso();
     invalidateFolderRepertoireCache(file.folderId);
     await this.persist();
+    const syncLines = options?.syncLineActivations !== false;
+    if (syncLines) {
+      await openingReviewLineActivationStore.setFilesLinesActivated([file], enabled);
+    }
     return file;
   }
 
@@ -986,6 +1090,11 @@ export class RepertoireService {
       await openingFolderSheetStore.markMissingFiles([fileId]);
     } catch {
       // Sheet link soft-break is best-effort; positions stay.
+    }
+    try {
+      await openingReviewLineActivationStore.pruneFileIds([fileId]);
+    } catch {
+      // Line-activation prune is best-effort.
     }
     await prunePgnCommentFile('repertoire', fileId);
   }

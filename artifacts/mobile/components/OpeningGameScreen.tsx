@@ -65,7 +65,9 @@ import {
   getEphemeralOpeningSession,
   setEphemeralOpeningSession,
   repertoireService,
+  openingReviewLineActivationStore,
 } from '@/lib/repertoire';
+import { presentAppDialog } from '@/lib/ui/appDialogStore';
 import { formatSanForDisplay } from '@/lib/chess/notation';
 import { useSpeechInput } from '@/services/SpeechRecognitionService';
 import { useOpeningIdentity } from '@/hooks/useOpeningIdentity';
@@ -314,6 +316,20 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
 
   const currentSession = getEphemeralOpeningSession();
   const canRevealLine = !!(pathSans?.length || theoryExit?.analysis?.continuation.length);
+  const [activationTick, setActivationTick] = useState(0);
+  useEffect(() => {
+    void openingReviewLineActivationStore.ensureLoaded().then(() => {
+      setActivationTick((n) => n + 1);
+    });
+  }, [currentSession?.fileId, currentSession?.pathId]);
+  const lineActivated = useMemo(() => {
+    void activationTick;
+    if (!currentSession?.fileId || !currentSession?.pathId) return false;
+    return openingReviewLineActivationStore.isActivated(
+      currentSession.fileId,
+      currentSession.pathId,
+    );
+  }, [activationTick, currentSession?.fileId, currentSession?.pathId]);
   const result = useMemo(() => {
     if (trainingState !== 'lineComplete') return null;
     const records = playAttemptToStatsRecords({
@@ -328,6 +344,14 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
       session: records.session, requirePlyDetail: true, hasPlyEvents: records.events.length > 0,
     }) : null;
   }, [currentSession?.fileId, currentSession?.pathId, pathSans, playerColor, reviewStats, trainingState]);
+  const canAddToReview =
+    !!currentSession?.fileId &&
+    !!currentSession?.pathId &&
+    currentSession.origin !== 'review' &&
+    !lineActivated;
+  const highlightAddToReview =
+    canAddToReview &&
+    (result?.category === 'perfect' || result?.category === 'corrected');
 
   const showFullLine = () => {
     markContinuationRevealed();
@@ -751,6 +775,53 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
                 ? 'review'
                 : 'unknown'
           }
+          canAddToReview={canAddToReview}
+          highlightAddToReview={highlightAddToReview}
+          onAddToReview={() => {
+            const session = getEphemeralOpeningSession();
+            if (!session?.fileId || !session.pathId) return;
+            void (async () => {
+              try {
+                await repertoireService.setReviewLineActivated(
+                  session.fileId,
+                  session.pathId,
+                  true,
+                );
+                setActivationTick((n) => n + 1);
+                presentAppDialog({
+                  title: t('openings.activatedInReview'),
+                  message: t('openings.addToReview'),
+                  variant: 'info',
+                  confirmLabel: t('common.confirm'),
+                });
+              } catch (err) {
+                presentAppDialog({
+                  title: t('openings.addToReview'),
+                  message:
+                    err instanceof Error ? err.message : t('cloud.errorLocalStorage'),
+                  variant: 'info',
+                  confirmLabel: t('common.confirm'),
+                });
+              }
+            })();
+          }}
+          onLearnAnother={() => {
+            if (trainingState === 'lineComplete') {
+              nextLine();
+              return;
+            }
+            nextLine();
+          }}
+          onReturnToFolder={() => {
+            const session = getEphemeralOpeningSession();
+            const folderId = session?.folderId;
+            leaveEphemeralOpeningExercise();
+            if (folderId) {
+              router.replace(`/openings/${encodeURIComponent(folderId)}` as Href);
+              return;
+            }
+            goBack();
+          }}
           onRestartLine={() => {
             if (history.length > 0) {
               confirmDiscardActivity('cours', () => restartLine());
