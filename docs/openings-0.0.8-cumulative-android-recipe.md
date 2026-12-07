@@ -151,7 +151,7 @@ Recette Pixel **non déclarée**.
 - `artifacts/mobile/docs/openings-0.0.8-lot04-alt-variants-assist.md` (passe fiabilisation)
 - `docs/openings-0.0.8-lot04-pixel-checklist.md`
 - `docs/openings-lot04-alt-variants-assist.png`
-- `docs/openings-0.0.8-lot04-alternate-index-perf-bench.json` (généré par tests)
+- `artifacts/mobile/docs/openings-0.0.8-lot04-alternate-index-perf-bench.json` (généré par tests)
 
 ---
 

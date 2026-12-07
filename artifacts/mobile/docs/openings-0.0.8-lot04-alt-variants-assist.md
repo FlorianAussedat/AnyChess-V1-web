@@ -79,7 +79,7 @@ alternateIndexPerfBenchLot04.test.ts (1k / 5k)
 assistanceAndNav / continueLine / lot03 activation / parkedResume / trainingPathsPerfBench
 ```
 
-Perf : index par fichier + invalidation lot 01 ; `buildScopedExerciseRepertoire` réutilise le cache à la ligne suivante. Bench dédié : `docs/openings-0.0.8-lot04-alternate-index-perf-bench.json`.
+Perf : index par fichier + invalidation lot 01 ; `buildScopedExerciseRepertoire` réutilise le cache à la ligne suivante. Bench dédié : `artifacts/mobile/docs/openings-0.0.8-lot04-alternate-index-perf-bench.json`.
 
 ## 5bis. Passe de fiabilisation (#190)
 
