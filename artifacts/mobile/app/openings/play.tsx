@@ -49,7 +49,10 @@ import {
 } from '@/lib/difficulty/StockfishStrengthBands';
 import { preferencesStore } from '@/lib/preferences';
 import { persistPlayOpeningStats, newOpeningStatsId } from '@/lib/openingStats';
-import { resolveNextReviewPick } from '@/lib/openingRevision';
+import {
+  pickReviewLineRespectingSessionScope,
+  resolveNextReviewPick,
+} from '@/lib/openingRevision';
 import {
   hasOtherStudyVariant,
   isOpeningExerciseParkedForCourse,
@@ -227,12 +230,9 @@ export default function OpeningPlayRoute() {
               folders: repertoireService.getFolders(),
               files: repertoireService.getAllFiles(),
             }) ??
-            pickReviewLineFromMemory(
-              listReviewPoolEntries(
-                repertoireService.getFolders(),
-                repertoireService.getAllFiles(),
-                { activation: openingReviewLineActivationStore.getSnapshot() },
-              ),
+            pickReviewLineRespectingSessionScope(
+              repertoireService.getFolders(),
+              repertoireService.getAllFiles(),
             );
           if (pick) {
             const session = applyReviewPick(pick, 'review');
@@ -336,16 +336,18 @@ export default function OpeningPlayRoute() {
       return;
     }
     if (originRef.current !== 'review') return;
-    const entries = listReviewPoolEntries(
-      repertoireService.getFolders(),
-      repertoireService.getAllFiles(),
-      { activation: openingReviewLineActivationStore.getSnapshot() },
-    );
     const pick =
       resolveNextReviewPick({
         folders: repertoireService.getFolders(),
         files: repertoireService.getAllFiles(),
-      }) ?? pickReviewLineFromMemory(entries, undefined, parkedRef.current?.side);
+        exerciseMode: 'play',
+      }) ??
+      pickReviewLineRespectingSessionScope(
+        repertoireService.getFolders(),
+        repertoireService.getAllFiles(),
+        undefined,
+        parkedRef.current?.side,
+      );
     if (!pick) return;
     const session = applyReviewPick(pick, 'review');
     rememberParked(session);

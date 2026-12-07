@@ -4,16 +4,30 @@
  *
  * Free-length sessions keep a soft plan for the first wave, then live picks
  * (see pickNext / pickIntelligentLive) use `usedKeys` for diversity.
+ *
+ * Lot 05 reliability: optional session scope (side + recursive folder ids)
+ * is retained for the whole free session, including live recalculation and
+ * next-line transitions. An empty scoped pool never expands to the full
+ * repertoire.
  */
 import type { OpeningRevisionSelectionStrategyId } from './config.ts';
 import type { OpeningSessionPlan, OpeningSessionPlanItem } from './types.ts';
 import { canRequeueFailedLine } from './select.ts';
+
+/** Active training perimeter for the current free session. */
+export type OpeningSessionScope = {
+  /** Prefer white / black folders; `all` or omit = no side filter. */
+  side?: 'white' | 'black' | 'all';
+  /** Inclusive recursive folder id set; null/omit = no folder filter. */
+  folderIds?: readonly string[] | null;
+};
 
 let plan: OpeningSessionPlan | null = null;
 let cursor = 0;
 const retryCounts = new Map<string, number>();
 const usedKeys: string[] = [];
 let lastKey: string | null = null;
+let sessionScope: OpeningSessionScope | null = null;
 
 export function setOpeningSessionPlan(next: OpeningSessionPlan | null): void {
   plan = next;
@@ -21,6 +35,16 @@ export function setOpeningSessionPlan(next: OpeningSessionPlan | null): void {
   retryCounts.clear();
   usedKeys.length = 0;
   lastKey = null;
+  if (next == null) sessionScope = null;
+}
+
+/** Bind or clear the free-session perimeter (does not clear the plan). */
+export function setOpeningSessionScope(next: OpeningSessionScope | null): void {
+  sessionScope = next;
+}
+
+export function getOpeningSessionScope(): OpeningSessionScope | null {
+  return sessionScope;
 }
 
 export function getOpeningSessionPlan(): OpeningSessionPlan | null {
@@ -77,10 +101,19 @@ export function openingSessionStrategy(): OpeningRevisionSelectionStrategyId | n
   return plan?.strategy ?? null;
 }
 
+/** True when a non-trivial perimeter is bound (side and/or folder family). */
+export function openingSessionHasScope(): boolean {
+  if (!sessionScope) return false;
+  if (sessionScope.side && sessionScope.side !== 'all') return true;
+  if (sessionScope.folderIds && sessionScope.folderIds.length > 0) return true;
+  return false;
+}
+
 export function __resetOpeningSessionQueueForTests(): void {
   plan = null;
   cursor = 0;
   retryCounts.clear();
   usedKeys.length = 0;
   lastKey = null;
+  sessionScope = null;
 }

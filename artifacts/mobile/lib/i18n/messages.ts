@@ -1274,6 +1274,59 @@ export type MessageKey =
   | 'openings.variantSwitchAccepted'
   | 'openings.variantOffReviewProgramme'
   | 'openings.variantLeftTargetedScope'
+  | 'openings.trainTitle'
+  | 'openings.hubTrainHint'
+  | 'openings.trainLead'
+  | 'openings.trainProgrammeTitle'
+  | 'openings.trainExclusiveHint'
+  | 'openings.trainCounter.toReview'
+  | 'openings.trainCounter.toConsolidate'
+  | 'openings.trainCounter.frequentErrors'
+  | 'openings.trainCounter.toLearnActivated'
+  | 'openings.trainStartCta'
+  | 'openings.trainStartPlay'
+  | 'openings.trainStartRecite'
+  | 'openings.trainModePlay'
+  | 'openings.trainModeRecite'
+  | 'openings.trainModeHint'
+  | 'openings.trainFolderAll'
+  | 'openings.trainFolderRecursiveHint'
+  | 'openings.trainFrequentErrorUnits'
+  | 'openings.trainScheduleLegend'
+  | 'openings.trainScheduleOverdue'
+  | 'openings.trainLoadErrorTitle'
+  | 'openings.trainRetry'
+  | 'openings.trainOpenSheet'
+  | 'openings.trainWhyTitle'
+  | 'openings.trainScheduleTitle'
+  | 'openings.trainLearningTitle'
+  | 'openings.trainLearningBody'
+  | 'openings.trainLearningCta'
+  | 'openings.trainScopeAll'
+  | 'openings.trainScopeWhite'
+  | 'openings.trainScopeBlack'
+  | 'openings.trainNoActivationTitle'
+  | 'openings.trainNoActivationBody'
+  | 'openings.trainNoDue'
+  | 'openings.trainNoRecommendations'
+  | 'openings.trainNoPick'
+  | 'openings.trainReason.due-today'
+  | 'openings.trainReason.overdue-days'
+  | 'openings.trainReason.near-due'
+  | 'openings.trainReason.fragile'
+  | 'openings.trainReason.frequent-errors'
+  | 'openings.trainReason.recent-reveal'
+  | 'openings.trainReason.recent-assisted'
+  | 'openings.trainReason.consolidate'
+  | 'openings.trainReason.activated-never-evaluated'
+  | 'openings.trainReason.new-line'
+  | 'openings.trainReason.manual'
+  | 'openings.trainReason.no-due-consolidate'
+  | 'openings.trainReason.fallback'
+  | 'openings.trainLearnKind.recent-folder'
+  | 'openings.trainLearnKind.started-unacquired'
+  | 'openings.trainLearnKind.unworked-in-folder'
+  | 'openings.trainLearnKind.known-not-activated'
   | 'openings.viewCourse'
   | 'openings.replayLine'
   | 'openings.finishReview'
@@ -3537,6 +3590,59 @@ const fr: Dict = {
   'openings.variantSwitchAccepted': 'Coup présent dans ton répertoire. Continuation : {{name}}.',
   'openings.variantOffReviewProgramme': 'Variante hors programme de révision : {{name}}. Poursuite en apprentissage.',
   'openings.variantLeftTargetedScope': 'Continuation hors du périmètre ciblé : {{name}}.',
+  'openings.trainTitle': 'Mon entraînement',
+  'openings.hubTrainHint': 'Programme du jour, raisons et prochaines échéances.',
+  'openings.trainLead': 'Travaille les bonnes lignes au bon moment.',
+  'openings.trainProgrammeTitle': 'Programme du jour',
+  'openings.trainExclusiveHint': 'Compteurs exclusifs — ne les additionnez pas aux indicateurs qui se chevauchent.',
+  'openings.trainCounter.toReview': 'À réviser',
+  'openings.trainCounter.toConsolidate': 'À consolider',
+  'openings.trainCounter.frequentErrors': 'Erreurs fréquentes',
+  'openings.trainCounter.toLearnActivated': 'À apprendre',
+  'openings.trainStartCta': 'Commencer la révision intelligente',
+  'openings.trainStartPlay': 'Jouer',
+  'openings.trainStartRecite': 'Réciter',
+  'openings.trainModePlay': 'Jouer',
+  'openings.trainModeRecite': 'Réciter',
+  'openings.trainModeHint': 'Les connaissances générales sont partagées ; les échéances SRS restent propres à chaque mode.',
+  'openings.trainFolderAll': 'Tous les dossiers',
+  'openings.trainFolderRecursiveHint': 'Inclut les sous-dossiers',
+  'openings.trainFrequentErrorUnits': '{{lines}} ligne(s) · {{positions}} position(s) problématique(s)',
+  'openings.trainScheduleLegend': 'Échéances actuellement connues (pas une prédiction certaine). Les retards sont inclus dans aujourd’hui.',
+  'openings.trainScheduleOverdue': '{{count}} révision(s) en retard intégrée(s) à aujourd’hui',
+  'openings.trainLoadErrorTitle': 'Impossible de charger le programme',
+  'openings.trainRetry': 'Réessayer',
+  'openings.trainOpenSheet': 'Fiche pédagogique',
+  'openings.trainWhyTitle': 'Pourquoi ces lignes ?',
+  'openings.trainScheduleTitle': 'Prochaines révisions',
+  'openings.trainLearningTitle': 'Continuer à apprendre',
+  'openings.trainLearningBody': 'Tu peux enrichir ton programme en apprenant progressivement les lignes de ton répertoire.',
+  'openings.trainLearningCta': 'Découvrir mes prochaines lignes',
+  'openings.trainScopeAll': 'Tout',
+  'openings.trainScopeWhite': 'Blancs',
+  'openings.trainScopeBlack': 'Noirs',
+  'openings.trainNoActivationTitle': 'Aucune ligne activée',
+  'openings.trainNoActivationBody': 'Active des lignes dans Apprendre pour constituer ton programme de révision. Rien n’est activé automatiquement.',
+  'openings.trainNoDue': 'Aucune révision due pour l’instant — consolidation ou apprentissage volontaire possibles.',
+  'openings.trainNoRecommendations': 'Pas encore de recommandation dans ce périmètre.',
+  'openings.trainNoPick': 'Impossible de lancer une ligne dans ce périmètre.',
+  'openings.trainReason.due-today': 'Révision prévue aujourd’hui',
+  'openings.trainReason.overdue-days': 'Révision en retard de {{days}} jour(s)',
+  'openings.trainReason.near-due': 'Révision proche',
+  'openings.trainReason.fragile': 'Ligne fragile à consolider',
+  'openings.trainReason.frequent-errors': '{{count}} erreurs sur le même coup',
+  'openings.trainReason.recent-reveal': 'Dernière tentative avec révélation',
+  'openings.trainReason.recent-assisted': 'Dernière tentative avec assistance',
+  'openings.trainReason.consolidate': 'Connaissances à consolider',
+  'openings.trainReason.activated-never-evaluated': 'Ligne activée jamais évaluée',
+  'openings.trainReason.new-line': 'Nouvelle ligne du programme',
+  'openings.trainReason.manual': 'Sélection manuelle',
+  'openings.trainReason.no-due-consolidate': 'Pas de révision due — consolidation proposée',
+  'openings.trainReason.fallback': 'Complément du programme intelligent',
+  'openings.trainLearnKind.recent-folder': 'Dossier récent',
+  'openings.trainLearnKind.started-unacquired': 'Commencée, non acquise',
+  'openings.trainLearnKind.unworked-in-folder': 'Pas encore travaillée',
+  'openings.trainLearnKind.known-not-activated': 'Connue, non activée',
   'openings.viewCourse': 'Voir le cours',
   'openings.replayLine': 'Rejouer la ligne',
   'openings.finishReview': 'Terminer la révision',
@@ -5907,6 +6013,59 @@ const en: Dict = {
   'openings.variantSwitchAccepted': 'Move present in your repertoire. Continuing: {{name}}.',
   'openings.variantOffReviewProgramme': 'Variation outside the review programme: {{name}}. Continuing as learning.',
   'openings.variantLeftTargetedScope': 'Continuation outside the targeted scope: {{name}}.',
+  'openings.trainTitle': 'My training',
+  'openings.hubTrainHint': 'Today’s programme, reasons, and upcoming reviews.',
+  'openings.trainLead': 'Work the right lines at the right time.',
+  'openings.trainProgrammeTitle': 'Today’s programme',
+  'openings.trainExclusiveHint': 'Exclusive counters — do not add them to overlapping indicators.',
+  'openings.trainCounter.toReview': 'To review',
+  'openings.trainCounter.toConsolidate': 'To consolidate',
+  'openings.trainCounter.frequentErrors': 'Frequent errors',
+  'openings.trainCounter.toLearnActivated': 'To learn',
+  'openings.trainStartCta': 'Start smart review',
+  'openings.trainStartPlay': 'Play',
+  'openings.trainStartRecite': 'Recite',
+  'openings.trainModePlay': 'Play',
+  'openings.trainModeRecite': 'Recite',
+  'openings.trainModeHint': 'General knowledge is shared; SRS due dates stay mode-specific.',
+  'openings.trainFolderAll': 'All folders',
+  'openings.trainFolderRecursiveHint': 'Includes subfolders',
+  'openings.trainFrequentErrorUnits': '{{lines}} line(s) · {{positions}} problem position(s)',
+  'openings.trainScheduleLegend': 'Currently known due dates (not a hard prediction). Overdue items are included in today.',
+  'openings.trainScheduleOverdue': '{{count}} overdue review(s) included in today',
+  'openings.trainLoadErrorTitle': 'Could not load the programme',
+  'openings.trainRetry': 'Retry',
+  'openings.trainOpenSheet': 'Pedagogical sheet',
+  'openings.trainWhyTitle': 'Why these lines?',
+  'openings.trainScheduleTitle': 'Upcoming reviews',
+  'openings.trainLearningTitle': 'Keep learning',
+  'openings.trainLearningBody': 'You can enrich your programme by gradually learning lines from your repertoire.',
+  'openings.trainLearningCta': 'Discover my next lines',
+  'openings.trainScopeAll': 'All',
+  'openings.trainScopeWhite': 'White',
+  'openings.trainScopeBlack': 'Black',
+  'openings.trainNoActivationTitle': 'No lines activated',
+  'openings.trainNoActivationBody': 'Activate lines in Learn to build your review programme. Nothing is activated automatically.',
+  'openings.trainNoDue': 'No reviews due right now — consolidation or voluntary learning are available.',
+  'openings.trainNoRecommendations': 'No recommendation in this scope yet.',
+  'openings.trainNoPick': 'Could not start a line in this scope.',
+  'openings.trainReason.due-today': 'Review scheduled today',
+  'openings.trainReason.overdue-days': 'Review overdue by {{days}} day(s)',
+  'openings.trainReason.near-due': 'Review coming soon',
+  'openings.trainReason.fragile': 'Fragile line to consolidate',
+  'openings.trainReason.frequent-errors': '{{count}} errors on the same move',
+  'openings.trainReason.recent-reveal': 'Last attempt used a reveal',
+  'openings.trainReason.recent-assisted': 'Last attempt used assistance',
+  'openings.trainReason.consolidate': 'Knowledge to consolidate',
+  'openings.trainReason.activated-never-evaluated': 'Activated line never evaluated',
+  'openings.trainReason.new-line': 'New programme line',
+  'openings.trainReason.manual': 'Manual selection',
+  'openings.trainReason.no-due-consolidate': 'No review due — consolidation offered',
+  'openings.trainReason.fallback': 'Smart programme fill',
+  'openings.trainLearnKind.recent-folder': 'Recent folder',
+  'openings.trainLearnKind.started-unacquired': 'Started, not acquired',
+  'openings.trainLearnKind.unworked-in-folder': 'Not worked yet',
+  'openings.trainLearnKind.known-not-activated': 'Known, not activated',
   'openings.viewCourse': 'View course',
   'openings.replayLine': 'Replay line',
   'openings.finishReview': 'Finish review',

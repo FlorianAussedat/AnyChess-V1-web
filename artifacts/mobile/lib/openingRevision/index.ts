@@ -32,4 +32,6 @@ export {
   resolveNextReviewPick,
   resolveNextReviewPickLive,
   startQueuedOrRandomReview,
+  filterEntriesBySessionScope,
+  pickReviewLineRespectingSessionScope,
 } from './pickNext.ts';

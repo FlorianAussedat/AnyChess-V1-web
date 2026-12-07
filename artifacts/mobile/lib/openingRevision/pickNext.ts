@@ -6,6 +6,10 @@
  * - Random / frequent-errors / manual: family-balanced pool draw after drain.
  * - Queue miss still advances the cursor, then falls through to the strategy
  *   fallback (does not invent a Maróczy preference).
+ *
+ * Lot 05 reliability: when an OpeningSessionScope is bound, every pool build
+ * (queue resolve, live rebuild, random fallback) stays inside that perimeter.
+ * An empty scoped pool never expands to the full repertoire.
  */
 import {
   applyReviewPick,
@@ -17,6 +21,24 @@ import {
 } from '../repertoire/pickReviewLine.ts';
 import { openingReviewLineActivationStore } from '../repertoire/OpeningReviewLineActivationStore.ts';
 import type { RepertoireFolder, StoredPgnFile } from '../repertoire/storage/types.ts';
+import {
+  consumeOpeningSessionItem,
+  getOpeningSessionPlan,
+  getOpeningSessionScope,
+  openingSessionHasScope,
+  openingSessionStrategy,
+  peekOpeningSessionItem,
+  recordOpeningSessionUse,
+  openingSessionUsedKeys,
+  openingSessionLastKey,
+  type OpeningSessionScope,
+} from './sessionQueue.ts';
+import { buildRevisionCandidates } from './buildCandidates.ts';
+import { pickNextIntelligentLive } from './pickIntelligentLive.ts';
+import { reconstructAdaptiveMastery } from './reconstruct.ts';
+import { openingStatsStore } from '../openingStats/index.ts';
+import type { OpeningExerciseModeId } from '../openingStats/types.ts';
+import type { OpeningRevisionCandidate } from './types.ts';
 
 function reviewPool(
   folders: readonly RepertoireFolder[],
@@ -27,21 +49,29 @@ function reviewPool(
     activation: openingReviewLineActivationStore.getSnapshot(),
   });
 }
-import {
-  consumeOpeningSessionItem,
-  getOpeningSessionPlan,
-  openingSessionStrategy,
-  peekOpeningSessionItem,
-  recordOpeningSessionUse,
-  openingSessionUsedKeys,
-  openingSessionLastKey,
-} from './sessionQueue.ts';
-import { buildRevisionCandidates } from './buildCandidates.ts';
-import { pickNextIntelligentLive } from './pickIntelligentLive.ts';
-import { reconstructAdaptiveMastery } from './reconstruct.ts';
-import { openingStatsStore } from '../openingStats/index.ts';
-import type { OpeningExerciseModeId } from '../openingStats/types.ts';
-import type { OpeningRevisionCandidate } from './types.ts';
+
+/** Apply the free-session perimeter to review pool entries. */
+export function filterEntriesBySessionScope(
+  entries: readonly ReviewPoolEntry[],
+  scope: OpeningSessionScope | null | undefined,
+): ReviewPoolEntry[] {
+  if (!scope) return [...entries];
+  const folderSet =
+    scope.folderIds && scope.folderIds.length > 0 ? new Set(scope.folderIds) : null;
+  const side = scope.side && scope.side !== 'all' ? scope.side : null;
+  return entries.filter((entry) => {
+    if (side && entry.side !== side) return false;
+    if (folderSet && !folderSet.has(entry.folder.id)) return false;
+    return true;
+  });
+}
+
+function scopedPool(
+  folders: readonly RepertoireFolder[],
+  files: readonly StoredPgnFile[],
+): ReviewPoolEntry[] {
+  return filterEntriesBySessionScope(reviewPool(folders, files), getOpeningSessionScope());
+}
 
 export function resolveNextReviewPick(input: {
   folders: readonly RepertoireFolder[];
@@ -53,8 +83,7 @@ export function resolveNextReviewPick(input: {
   rng?: () => number;
 }): ReviewLinePick | null {
   const strategy = openingSessionStrategy();
-  // One pool build per pick — warm trainingPaths cache makes this cheap.
-  const entries = reviewPool(input.folders, input.files);
+  const entries = scopedPool(input.folders, input.files);
 
   if (input.preferQueue !== false) {
     const queued = peekOpeningSessionItem();
@@ -74,6 +103,7 @@ export function resolveNextReviewPick(input: {
     return resolveIntelligentLivePick({ ...input, entries });
   }
 
+  // Scoped random / other strategies — never expand beyond perimeter.
   return pickReviewLineFromMemory(entries, input.rng);
 }
 
@@ -92,17 +122,14 @@ function resolveIntelligentLivePick(input: {
       ? plan.exerciseMode
       : 'recite-line');
 
-  const entries = input.entries ?? reviewPool(input.folders, input.files);
+  const entries = input.entries ?? scopedPool(input.folders, input.files);
 
   let candidates = input.candidates ? [...input.candidates] : null;
   if (!candidates) {
-    const fromPlan = plan?.items.map((i) => i.candidate) ?? [];
-    if (fromPlan.length > 0) {
-      candidates = fromPlan;
-    } else {
-      const picks = flattenReviewLines(entries);
-      candidates = buildRevisionCandidates(picks, new Map(), mode);
-    }
+    // After soft-plan drain: rebuild from the scoped activated pool (not the
+    // original soft-wave items alone, and never the unscoped repertoire).
+    const picks = flattenReviewLines(entries);
+    candidates = buildRevisionCandidates(picks, new Map(), mode);
   }
 
   const item = pickNextIntelligentLive({
@@ -131,7 +158,7 @@ export async function resolveNextReviewPickLive(input: {
   preferQueue?: boolean;
   rng?: () => number;
 }): Promise<ReviewLinePick | null> {
-  const entries = reviewPool(input.folders, input.files);
+  const entries = scopedPool(input.folders, input.files);
 
   if (input.preferQueue !== false) {
     const queued = peekOpeningSessionItem();
@@ -176,6 +203,22 @@ export function startQueuedOrRandomReview(
   const pick = resolveNextReviewPick({ folders, files });
   if (!pick) return null;
   return applyReviewPick(pick, origin);
+}
+
+/**
+ * Memory fallback for play/continue — respects the bound session perimeter.
+ * Returns null when a scope is active and the scoped pool is empty (never
+ * expands to the full repertoire).
+ */
+export function pickReviewLineRespectingSessionScope(
+  folders: readonly RepertoireFolder[],
+  files: readonly StoredPgnFile[],
+  rng?: () => number,
+  side?: 'white' | 'black',
+): ReviewLinePick | null {
+  const entries = scopedPool(folders, files);
+  if (openingSessionHasScope() && entries.length === 0) return null;
+  return pickReviewLineFromMemory(entries, rng, side);
 }
 
 function findPick(
