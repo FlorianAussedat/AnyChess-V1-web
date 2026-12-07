@@ -297,6 +297,7 @@ export {
   validateOpeningReviewLineActivation,
   isLineActivatedForReview,
   isReviewActivationMigrated,
+  isReviewActivationReady,
   folderActivationCounts,
   activationTriState,
   learningPartitionCounts,

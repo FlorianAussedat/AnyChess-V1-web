@@ -122,6 +122,9 @@ export default function OpeningPlayRoute() {
     async function load() {
       try {
         await repertoireService.ensureLoaded();
+        await repertoireService.migrateReviewLineActivation().catch(() => {
+          // Cold review stays empty until migration succeeds — never full legacy pool.
+        });
         const eph = ephemeralSessionForOrigin(fromOrigin);
         if (eph) {
           originRef.current = eph.origin;

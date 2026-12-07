@@ -22,6 +22,7 @@ function reviewPool(
   folders: readonly RepertoireFolder[],
   files: readonly StoredPgnFile[],
 ): ReviewPoolEntry[] {
+  if (!openingReviewLineActivationStore.isReady()) return [];
   return listReviewPoolEntries(folders, files, {
     activation: openingReviewLineActivationStore.getSnapshot(),
   });

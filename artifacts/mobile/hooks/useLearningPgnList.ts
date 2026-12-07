@@ -51,8 +51,12 @@ export function useLearningPgnList(
     void openingReviewLineActivationStore.ensureLoaded().then(() => {
       if (!cancelled) setActivationTick((n) => n + 1);
     });
+    const unsub = openingReviewLineActivationStore.subscribe(() => {
+      if (!cancelled) setActivationTick((n) => n + 1);
+    });
     return () => {
       cancelled = true;
+      unsub();
     };
   }, [files]);
 

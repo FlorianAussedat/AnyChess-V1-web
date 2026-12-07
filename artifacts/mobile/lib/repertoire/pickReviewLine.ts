@@ -25,6 +25,7 @@ import { pickFamilyBalancedLine } from '../openingRevision/familyBalance.ts';
 import { cachedTrainingPathsForPgn } from './trainingPathsCache.ts';
 import {
   isLineActivatedForReview,
+  isReviewActivationReady,
   type OpeningReviewLineActivationSnapshot,
 } from './openingReviewLineActivation.ts';
 
@@ -44,12 +45,21 @@ export type ReviewLinePick = {
 
 export type ListReviewPoolOptions = {
   /**
-   * Lot 03 line activation snapshot. When omitted, legacy behaviour (all paths
-   * of review-enabled files). After migration, only activated paths remain.
+   * Lot 03 line-activation snapshot.
+   * - `undefined` (omitted): legacy tests — all paths of review-enabled files.
+   * - `null` / not migrated: **empty pool** (cold start / failed load — never
+   *   silently restore the pre-lot-03 full pool).
+   * - migrated: folder/file `enabled` gates **and** per-line activation (SoT).
    */
   activation?: OpeningReviewLineActivationSnapshot | null;
 };
 
+/**
+ * Effective automatic-review eligibility after lot 03:
+ * parse + folder side + folder/file enabled gates + per-line activation.
+ * Individual activation must call `ensureReviewGatesForFile` so gates lift
+ * without activating sibling lines.
+ */
 export function listReviewPoolEntries(
   folders: readonly RepertoireFolder[],
   files: readonly StoredPgnFile[],
@@ -57,6 +67,10 @@ export function listReviewPoolEntries(
 ): ReviewPoolEntry[] {
   const byFolder = new Map(folders.map((f) => [f.id, f]));
   const activation = options?.activation;
+  const enforceLineActivation = activation !== undefined;
+  if (enforceLineActivation && !isReviewActivationReady(activation)) {
+    return [];
+  }
   const out: ReviewPoolEntry[] = [];
   for (const file of files) {
     const folder = byFolder.get(file.folderId);
@@ -64,8 +78,10 @@ export function listReviewPoolEntries(
     if (!isFileEnabledForReview(folder, file)) continue;
     // Reuse trainingPaths cache — revision pool is rebuilt on every hub → review entry.
     let paths = cachedTrainingPathsForPgn(file.pgnText);
-    if (activation !== undefined) {
-      paths = paths.filter((p) => isLineActivatedForReview(activation, file.id, p.id));
+    if (enforceLineActivation) {
+      paths = paths.filter((p) =>
+        isLineActivatedForReview(activation, file.id, p.id),
+      );
     }
     if (paths.length === 0) continue;
     out.push({ file, folder, side: folder.side, paths });

@@ -781,18 +781,28 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
             const session = getEphemeralOpeningSession();
             if (!session?.fileId || !session.pathId) return;
             void (async () => {
-              await openingReviewLineActivationStore.setLineActivated(
-                session.fileId,
-                session.pathId,
-                true,
-              );
-              setActivationTick((n) => n + 1);
-              presentAppDialog({
-                title: t('openings.activatedInReview'),
-                message: t('openings.addToReview'),
-                variant: 'info',
-                confirmLabel: t('common.confirm'),
-              });
+              try {
+                await repertoireService.setReviewLineActivated(
+                  session.fileId,
+                  session.pathId,
+                  true,
+                );
+                setActivationTick((n) => n + 1);
+                presentAppDialog({
+                  title: t('openings.activatedInReview'),
+                  message: t('openings.addToReview'),
+                  variant: 'info',
+                  confirmLabel: t('common.confirm'),
+                });
+              } catch (err) {
+                presentAppDialog({
+                  title: t('openings.addToReview'),
+                  message:
+                    err instanceof Error ? err.message : t('cloud.errorLocalStorage'),
+                  variant: 'info',
+                  confirmLabel: t('common.confirm'),
+                });
+              }
             })();
           }}
           onLearnAnother={() => {

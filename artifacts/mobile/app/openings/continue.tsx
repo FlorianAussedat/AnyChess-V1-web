@@ -269,6 +269,9 @@ export default function ContinueLineScreen() {
     setTheorySans([]);
     try {
       await repertoireService.ensureLoaded();
+      await repertoireService.migrateReviewLineActivation().catch(() => {
+        // Cold review stays empty until migration succeeds — never full legacy pool.
+      });
       reviewRecordedRef.current = false;
       reviewLineRef.current = null;
       statsPersistedRef.current = false;
@@ -1136,21 +1139,41 @@ export default function ContinueLineScreen() {
             const line = statsLineRef.current ?? reviewLineRef.current;
             if (!line) return;
             void (async () => {
-              await openingReviewLineActivationStore.setLineActivated(
-                line.fileId,
-                line.pathId,
-                true,
-              );
-              setActivationTick((n) => n + 1);
-              presentAppDialog({
-                title: t('openings.activatedInReview'),
-                message: t('openings.addToReview'),
-                variant: 'info',
-                confirmLabel: t('common.confirm'),
-              });
+              try {
+                await repertoireService.setReviewLineActivated(
+                  line.fileId,
+                  line.pathId,
+                  true,
+                );
+                setActivationTick((n) => n + 1);
+                presentAppDialog({
+                  title: t('openings.activatedInReview'),
+                  message: t('openings.addToReview'),
+                  variant: 'info',
+                  confirmLabel: t('common.confirm'),
+                });
+              } catch (err) {
+                presentAppDialog({
+                  title: t('openings.addToReview'),
+                  message:
+                    err instanceof Error ? err.message : t('cloud.errorLocalStorage'),
+                  variant: 'info',
+                  confirmLabel: t('common.confirm'),
+                });
+              }
             })();
           }}
           onLearnAnother={() => {
+            if (fromOrigin === 'study' && studySession) {
+              const other = pickOtherStudyVariant(coursePaths, studySession.pathId);
+              if (other) {
+                setEphemeralOpeningSession({
+                  ...studySession,
+                  pathId: other.id,
+                  pathSans: other.sans,
+                });
+              }
+            }
             setBilanShown(false);
             setBoardRevealed(false);
             void startExercise();

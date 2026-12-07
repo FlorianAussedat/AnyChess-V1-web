@@ -58,13 +58,16 @@ export async function planOpeningRevisionSession(input: {
     currentRevisionByLine.set(openingStatsLineKey(state.fileId, state.pathId), cur);
   }
 
+  const { repertoireService } = await import('../repertoire/RepertoireService.ts');
   const { openingReviewLineActivationStore } = await import(
     '../repertoire/OpeningReviewLineActivationStore.ts'
   );
-  await openingReviewLineActivationStore.ensureLoaded();
-  const entries: ReviewPoolEntry[] = listReviewPoolEntries(input.folders, input.files, {
-    activation: openingReviewLineActivationStore.getSnapshot(),
-  });
+  await repertoireService.migrateReviewLineActivation();
+  const entries: ReviewPoolEntry[] = openingReviewLineActivationStore.isReady()
+    ? listReviewPoolEntries(input.folders, input.files, {
+        activation: openingReviewLineActivationStore.getSnapshot(),
+      })
+    : [];
   const picks: ReviewLinePick[] = eligibleReviewLines(entries, { side: input.side });
   const candidates = buildRevisionCandidates(picks, reconstructed, input.exerciseMode);
 

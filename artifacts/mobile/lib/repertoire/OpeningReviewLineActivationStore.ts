@@ -13,6 +13,7 @@ import {
   emptyOpeningReviewLineActivation,
   isLineActivatedForReview,
   isReviewActivationMigrated,
+  isReviewActivationReady,
   lineActivationTombstone,
   validateOpeningReviewLineActivation,
   type OpeningReviewLineActivationSnapshot,
@@ -28,19 +29,49 @@ export class OpeningReviewLineActivationStore {
   private snapshot: OpeningReviewLineActivationSnapshot | null = null;
   private loadPromise: Promise<OpeningReviewLineActivationSnapshot> | null = null;
   private writeChain: Promise<void> = Promise.resolve();
-  private readonly storage: KeyValueStorage;
+  private storage: KeyValueStorage;
+  private readonly listeners = new Set<() => void>();
 
   constructor(storage: KeyValueStorage = defaultKeyValueStorage) {
     this.storage = storage;
   }
 
-  discardCachedSnapshot(): void {
+  /** Test helper: point the singleton at an in-memory KV and drop cache. */
+  installStorageForTests(storage: KeyValueStorage): void {
+    this.storage = storage;
     this.snapshot = null;
     this.loadPromise = null;
   }
 
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private emit(): void {
+    for (const listener of this.listeners) {
+      try {
+        listener();
+      } catch {
+        // Listeners must not break persistence.
+      }
+    }
+  }
+
+  discardCachedSnapshot(): void {
+    this.snapshot = null;
+    this.loadPromise = null;
+    this.emit();
+  }
+
   getSnapshot(): OpeningReviewLineActivationSnapshot | null {
     return this.snapshot;
+  }
+
+  isReady(): boolean {
+    return isReviewActivationReady(this.snapshot);
   }
 
   async ensureLoaded(): Promise<OpeningReviewLineActivationSnapshot> {
@@ -54,6 +85,7 @@ export class OpeningReviewLineActivationStore {
       ).then((loaded) => {
         this.snapshot = loaded.value;
         this.loadPromise = null;
+        this.emit();
         return this.snapshot!;
       });
     }
@@ -62,12 +94,13 @@ export class OpeningReviewLineActivationStore {
 
   private async persist(): Promise<void> {
     const snap = this.snapshot;
-    if (!snap) return;
+    if (!snap) throw new Error('opening_review_activation_not_loaded');
     const run = async () => {
       await this.storage.setItem(KEY, JSON.stringify(snap));
     };
     this.writeChain = this.writeChain.then(run, run);
     await this.writeChain;
+    this.emit();
   }
 
   isActivated(fileId: string, pathId: string): boolean {
@@ -76,7 +109,8 @@ export class OpeningReviewLineActivationStore {
 
   /**
    * One-shot migration: every path currently in the review-enabled pool becomes
-   * explicitly activated. After this, new paths default to inactive.
+   * explicitly activated. Preserves any lines already marked activated (e.g. an
+   * early manual CTA before migration finished). After this, missing keys = off.
    */
   async migrateLegacyReviewActivation(
     folders: readonly RepertoireFolder[],
@@ -108,12 +142,20 @@ export class OpeningReviewLineActivationStore {
     return { migrated: true, seeded };
   }
 
+  /**
+   * Flip one line. Does **not** set `migratedAt` — callers must migrate first
+   * via RepertoireService.setReviewLineActivated so the rest of the library
+   * is still seeded from legacy enabled gates.
+   */
   async setLineActivated(
     fileId: string,
     pathId: string,
     activated: boolean,
   ): Promise<void> {
     await this.ensureLoaded();
+    if (!isReviewActivationMigrated(this.snapshot)) {
+      throw new Error('opening_review_activation_not_migrated');
+    }
     const key = openingLineKey(fileId, pathId);
     const stamp = nowIso();
     this.snapshot!.lines[key] = { activated, updatedAt: stamp };
@@ -121,7 +163,6 @@ export class OpeningReviewLineActivationStore {
     this.snapshot!.syncDeletedIds = (this.snapshot!.syncDeletedIds ?? []).filter(
       (id) => id !== tomb,
     );
-    if (!this.snapshot!.migratedAt) this.snapshot!.migratedAt = stamp;
     await this.persist();
   }
 
@@ -130,6 +171,9 @@ export class OpeningReviewLineActivationStore {
     activated: boolean,
   ): Promise<number> {
     await this.ensureLoaded();
+    if (!isReviewActivationMigrated(this.snapshot)) {
+      throw new Error('opening_review_activation_not_migrated');
+    }
     if (!entries.length) return 0;
     const stamp = nowIso();
     let changed = 0;
@@ -143,7 +187,6 @@ export class OpeningReviewLineActivationStore {
       changed += 1;
     }
     this.snapshot!.syncDeletedIds = [...deleted];
-    if (!this.snapshot!.migratedAt) this.snapshot!.migratedAt = stamp;
     if (changed > 0) await this.persist();
     return changed;
   }
@@ -192,8 +235,8 @@ export class OpeningReviewLineActivationStore {
   }
 
   /**
-   * Remap activations when duplicating PGN files (folder duplicate).
-   * Copies activation flags onto new file ids; does not clear source.
+   * Remap activations when duplicating a folder tree (voluntary copy).
+   * Single-file `duplicateOpening` / import must NOT call this — new lines stay inactive.
    */
   async remapFileIds(fileIdMap: ReadonlyMap<string, string>): Promise<number> {
     if (!fileIdMap.size) return 0;

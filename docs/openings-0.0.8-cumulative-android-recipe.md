@@ -100,23 +100,25 @@ PR [#188](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/188) (brouillo
 
 ## Lot 03 — à vérifier sur Pixel (après APK lot 13)
 
-PR brouillon · branche `cursor/openings-learning-activation-01-c3c4` · **pas** d’EAS / APK / versionCode.
+PR brouillon **#189** · branche `cursor/openings-learning-activation-01-c3c4` · **pas** d’EAS / APK / versionCode.  
+Recette Pixel **non déclarée**. Passe de fiabilisation : activation individuelle → pool sans activer les sœurs ; migration avant CTA ; pool vide si non prêt.
 
 ### Conservation / migration
 
 - [ ] Lignes déjà sélectionnées en révision avant lot 03 restent activées
 - [ ] Nouvel import / création : pas d’activation automatique
+- [ ] Activation d’une seule variante d’un PGN multi-lignes → pool = 1
 - [ ] Stats / SRS / fiches pédagogiques non régressés
-- [ ] Isolation comptes
+- [ ] Isolation comptes ; cold start sans pool legacy silencieux
 
 ### Apprentissage & activation
 
 - [ ] Séparation découverte / apprentissage / connaissances / activation / révision
-- [ ] Play & Réciter manuels hors activation
-- [ ] « Ajouter aux révisions » proposé, jamais auto
+- [ ] Play & Réciter manuels hors activation (PGN `enabled: false` jouable)
+- [ ] « Ajouter aux révisions » / toggle study → même service ; jamais auto
 - [ ] Stratégies intelligent / aléatoire / erreurs / ciblée respectent l’activation
 - [ ] Empty-state sans ligne activée
-- [ ] Cases 3 états + progression dossier
+- [ ] Cases 3 états + progression dossier ; refresh immédiat après toggle
 - [ ] FR / EN ; safe areas
 
 ### Docs lot 03

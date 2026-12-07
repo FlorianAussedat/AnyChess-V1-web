@@ -53,7 +53,14 @@ export default function OpeningsReviewScreen() {
   const { t } = useTranslation();
   const { contentTop, contentBottom } = useAppSafeInsets();
   const router = useRouter();
-  const { ready, folders, getAllFiles } = useRepertoireLibrary();
+  const {
+    ready,
+    folders,
+    getAllFiles,
+    activationReady,
+    activationError,
+    activationTick,
+  } = useRepertoireLibrary();
   const access = usePersonalPgnAccess();
   const [poolOpen, setPoolOpen] = useState(false);
   const [strategy, setStrategy] = useState<OpeningRevisionSelectionStrategyId>('intelligent');
@@ -64,13 +71,18 @@ export default function OpeningsReviewScreen() {
     Record<string, OpeningAdaptiveMasteryState | null>
   >({});
 
-  const files = useMemo(() => getAllFiles(), [getAllFiles, ready]);
+  const files = useMemo(() => getAllFiles(), [getAllFiles, ready, activationTick]);
   const entries = useMemo(
-    () => listReviewPoolEntries(folders, files, { activation: openingReviewLineActivationStore.getSnapshot() }),
-    [folders, files],
+    () =>
+      activationReady
+        ? listReviewPoolEntries(folders, files, {
+            activation: openingReviewLineActivationStore.getSnapshot(),
+          })
+        : [],
+    [folders, files, activationReady, activationTick],
   );
   const lineCount = countReviewLines(entries);
-  const canTrain = entries.length > 0;
+  const canTrain = activationReady && entries.length > 0;
 
   const loadPoolMastery = useCallback(async () => {
     try {
@@ -341,7 +353,7 @@ export default function OpeningsReviewScreen() {
                 {t('openings.noActivatedLines')}
               </Text>
               <Text style={[styles.empty, { color: colors.mutedForeground }]}>
-                {t('openings.noActivatedLinesBody')}
+                {activationError ?? t('openings.noActivatedLinesBody')}
               </Text>
               <AppButton
                 label={t('openings.discoverRepertoire')}

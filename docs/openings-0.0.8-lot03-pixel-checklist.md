@@ -15,13 +15,15 @@ Package Preview : `com.anychess.preview` · par-dessus vc21 · **pas** de build 
 
 - [ ] Découvrir / apprendre / activer / réviser bien séparés
 - [ ] Play & Réciter manuels sur ligne désactivée
+- [ ] Activation individuelle (CTA / study) → exactement cette variante dans le pool
 - [ ] Proposition « Ajouter aux révisions » après réussite autonome (jamais auto)
 - [ ] Pas d’activation sur révélation / consultation / sortie
 - [ ] Cases dossier 3 états ; compteur de nouvelles lignes à l’activation collective
+- [ ] Enable dossier récursif (sous-dossiers déjà off)
 - [ ] Désactivation puis réactivation sans perte d’historique
 - [ ] Intelligent / aléatoire / erreurs / ciblée : uniquement lignes activées
 - [ ] Aucune ligne activée → message clair, pas de lancement silencieux
-- [ ] Carte progression dossier + filtres
+- [ ] Carte / filtres / pool se rafraîchissent sans redémarrage
 - [ ] FR / EN ; safe areas ; pas de flash blanc
 
 ## Captures de référence

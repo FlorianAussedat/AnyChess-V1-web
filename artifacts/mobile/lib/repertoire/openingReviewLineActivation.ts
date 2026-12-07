@@ -73,16 +73,28 @@ export function isReviewActivationMigrated(
 }
 
 /**
- * Line eligibility for automatic revision (not knowledge).
- * Before migration: every path is treated as activated (preserves pre-lot-03
- * selection at file/folder grain). After migration: explicit opt-in only.
+ * Pool / UI readiness: snapshot must be loaded **and** migrated.
+ * Null / unloaded / pre-migration → not ready (never treat as “all lines on”).
+ */
+export function isReviewActivationReady(
+  snap: OpeningReviewLineActivationSnapshot | null | undefined,
+): boolean {
+  return snap != null && isReviewActivationMigrated(snap);
+}
+
+/**
+ * Explicit per-line activation flag (lot 03 SoT after migration).
+ *
+ * Returns **false** when the snapshot is missing or not yet migrated so cold
+ * callers cannot silently rebuild the legacy full pool. Migration seeding uses
+ * folder/file `enabled` gates separately — not this helper.
  */
 export function isLineActivatedForReview(
   snap: OpeningReviewLineActivationSnapshot | null | undefined,
   fileId: string,
   pathId: string,
 ): boolean {
-  if (!isReviewActivationMigrated(snap)) return true;
+  if (!isReviewActivationReady(snap)) return false;
   const key = openingLineKey(fileId, pathId);
   return snap!.lines[key]?.activated === true;
 }

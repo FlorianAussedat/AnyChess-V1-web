@@ -39,8 +39,12 @@ export function useFolderLearningProgress(folderId: string | null | undefined) {
       await repertoireService.migrateReviewLineActivation();
       if (!cancelled) setActivationTick((t) => t + 1);
     })();
+    const unsub = openingReviewLineActivationStore.subscribe(() => {
+      if (!cancelled) setActivationTick((t) => t + 1);
+    });
     return () => {
       cancelled = true;
+      unsub();
     };
   }, [folderId]);
 

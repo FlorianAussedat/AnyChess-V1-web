@@ -2,7 +2,7 @@
 
 Branche : `cursor/openings-learning-activation-01-c3c4`  
 Base : `major-update/0.0.8` (après merge #188 / lot 02, tip `cb21c9d`)  
-Pas d’APK / EAS / bump `versionCode`. Recette Pixel **non déclarée**. Lot 04 **non démarré**.
+PR brouillon **#189** · Pas d’APK / EAS / bump `versionCode`. Recette Pixel **non déclarée**. Lot 04 **non démarré**.
 
 ## 0. Intégration lot 02
 
@@ -10,99 +10,51 @@ Pas d’APK / EAS / bump `versionCode`. Recette Pixel **non déclarée**. Lot 04
 - Fusionné dans `major-update/0.0.8` → `cb21c9d`
 - Limitations LWW fiches + checklist Pixel différée conservées
 
-## Audit de l’existant
+## Source de vérité (après fiabilisation)
 
-| Besoin | Existant | Écart lot 03 |
-|--------|----------|--------------|
-| Activation révision | `folder.enabled` ∧ `file.enabled` (`reviewActivation.ts`) | Grain **fichier/dossier** seulement |
-| Connaissances | États pédagogiques `unworked/learning/acquired/consolidate` | OK — ne pas recalculer |
-| SRS / due | `openingRevision/*` adaptive + ledger stats | OK — filtrer le pool |
-| Sélection | `listReviewPoolEntries` → intelligent / random / errors | Ne filtrait pas les lignes |
-| Import | `enabled: true` par défaut | Activait tout le fichier en révision |
-| Identifiants | `openingLineKey(fileId, pathId)` | Réutilisés |
-| Menus fin | `buildOpeningExerciseEndMenu` | Pas d’« Ajouter aux révisions » |
+Après migration (`migratedAt` posé) :
 
-**Décision :** étendre l’existant (pas de système parallèle). Garde-fous dossier/fichier conservés ; **opt-in ligne** en sidecar SQLite.
+| Couche | Rôle |
+|--------|------|
+| **Sidecar ligne** `anychess.openingReviewLineActivation.v1` | **SoT** d’éligibilité automatique (`activated` par `fileId:pathId`) |
+| `folder.enabled` / `file.enabled` | **Portes** Manage / `isFileEnabledForReview` — levées sans activer les sœurs via `ensureReviewGatesForFile` |
+| Parse + côté dossier | Prérequis inchangés |
 
-## Architecture
+Pool (`listReviewPoolEntries` avec `activation`) =
+`isReviewActivationReady` ∧ portes enabled ∧ ligne activée.
 
-- Document syncable `anychess.openingReviewLineActivation.v1` (corpus SQLite `kv_docs`)
-- Clé ligne = `fileId:pathId` (= `openingLineKey`)
-- Dimensions distinctes :
-  - **A.** Connaissances (pédagogie / ledger) — inchangées
-  - **B.** Éligibilité révision (`activated: boolean`) — volontaire
-- Merge LWW par entrée + tombstones `line:…` (préparation sync)
+- Snapshot `null` / non migré → **pool vide** (jamais l’ancien pool complet).
+- API publique individuelle : `repertoireService.setReviewLineActivated` (même chemin que le CTA fin d’exercice).
+- `setFileEnabled(true)` (Manage) synchronise **toutes** les paths ; `setFileEnabled(..., { syncLineActivations: false })` ne sert qu’aux portes.
 
-### Migration
+## Migration
 
-1. Premier chargement : pour chaque fichier **déjà** `isFileEnabledForReview`, toutes ses paths actuelles → `activated: true`
-2. `migratedAt` posé → mode opt-in (clé absente = **non** activée)
-3. Nouveaux imports : `enabled: false` + aucune activation ligne
-4. Pas d’activation massive silencieuse des lignes historiquement inconnues hors pool déjà sélectionné
-5. Désactivation ne touche jamais historique / connaissances / annotations
+1. Premier chargement : paths des fichiers déjà `isFileEnabledForReview` → `activated: true`, puis `migratedAt`.
+2. Une activation manuelle **ne pose plus** `migratedAt` toute seule : `setReviewLineActivated` migre d’abord, donc le reste du répertoire legacy est encore seedé.
+3. Nouveaux imports : `enabled: false`, aucune activation ligne.
+4. Échec de migration → `activationReady=false`, révision vide (pas de fallback silencieux).
 
-## Règles d’activation
+## Duplication / variantes
 
-| Action | Effet |
-|--------|-------|
-| Activer ligne | `activated=true` ; n’efface pas le SRS |
-| Désactiver ligne | hors pool auto ; historique conservé |
-| Réactiver | retrouve l’état ; éligibilité via règles SRS existantes |
-| `setFileEnabled(true)` | active toutes les paths courantes du fichier |
-| `setFolderEnabled(true)` | active les paths du sous-arbre (+ files enabled) |
-| Import / création | hors révision jusqu’à activation volontaire |
-| Doublon / duplicate folder | remap des activations sur nouveaux `fileId` |
-
-Proposition après réussite autonome : menu fin **« Ajouter aux révisions »** (jamais auto).  
-Pas d’activation sur consultation PGN, révélation ou sortie d’exercice.
-
-## Matrice des stratégies
-
-| Stratégie | Respecte activation ligne | Notes |
-|-----------|---------------------------|-------|
-| Intelligent | **Oui** (`pickNext` / `planOpeningRevisionSession`) | Pool filtré ; pas de fallback désactivé |
-| Aléatoire | **Oui** | Idem |
-| Erreurs | **Oui** | Idem |
-| Ciblée dossier/variante | **Oui** (via même pool) | |
-| Apprentissage manuel / study Play-Réciter | **Indépendant** | Ligne désactivée toujours jouable |
-
-Pool vide → UI « Aucune ligne activée » + découvrir / activer — **jamais** lancer une ligne inconnue silencieusement.
-
-## UX
-
-- Carte `FolderLearningProgressCard` (partition exclusive donut + légende + sous-dossiers 3 états)
-- Menus fin enrichis (`add-to-review`, `learn-another`, `return-to-folder`)
-- Terminologie UI : **connaissances** (pas « maîtrise » dans les nouvelles chaînes)
-- Thème Éclipse ; pas de dashboard intelligent complet (lots 05/06)
+| Action | Activations |
+|--------|-------------|
+| `duplicateOpening` / import / `createVariant*` | **Inactives** (nouvel `fileId`) |
+| Duplication de **dossier** (`remapFileIds`) | Copie volontaire des flags |
+| `replacePgn` / nouvelles paths | Nouvelles clés absentes = inactives (pas d’héritage pathId) |
 
 ## Tests
 
 ```text
 typecheck OK
-openingReviewActivationLot03.test.ts → 10/10
-reviewPool.test.ts OK
-openingFolderSheetsLot02.test.ts OK (SYNCABLE 22)
-previewCompatibility OK
-reciteEndMenuUi OK
+openingReviewActivationLot03.test.ts OK
+openingReviewActivationReliability.test.ts OK
+  — scénario 25 variantes / 1 ligne via CTA
+  — migration malgré activation précoce
+  — enable dossier récursif
+  — duplicateOpening sans copie d’activation
+  — perf ≥800 lignes < 2s
+reviewPool / lot02 sheets / previewCompatibility OK
 ```
-
-## UX wiring (follow-up in same PR)
-
-- `OpeningGameScreen` / `ReciteEndPanel` : « Ajouter aux révisions » branché (jamais auto)
-- Écran révision : empty-state `noActivatedLines` + découvrir / gérer
-- Filtres dossier : partition connaissances × activation (compteurs non exclusifs)
-- Gestion : confirmation du nombre de lignes nouvellement activées
-
-## Captures / inspiration
-
-- `docs/openings-lot03-learning-activation-mock.png`
-- `docs/openings-lot03-learning-path.png`
-
-## Passation graphique Codex (éventuelle)
-
-- Affiner donut SVG vs barre segmentée
-- Cases 3 états alignées maquette (carré / moins / plein)
-- Empty-state révision sans ligne activée
 
 ## Checklist Pixel
 
