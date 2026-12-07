@@ -115,7 +115,9 @@ export function mergePreferencesDocument(
   // Keep aliases in the document for older clients, with one coherent value.
   next.chessNotation = next.language;
   next.dictationLanguage = next.language;
-  next.syncOnWifiOnly = false;
+  // Device-local preference (Lot 10). Keep boolean when present; default false.
+  next.syncOnWifiOnly =
+    typeof o.syncOnWifiOnly === 'boolean' ? o.syncOnWifiOnly : false;
 
   if (typeof o.voiceEnabled === 'boolean') next.voiceEnabled = o.voiceEnabled;
   if (typeof o.coordinatesEnabled === 'boolean') {
@@ -364,6 +366,27 @@ export class PreferencesStore {
 
   private async writeDocument(prefs: UserPreferences): Promise<void> {
     await this.storage.setItem(StorageKeys.userPreferences.key, JSON.stringify(prefs));
+    // Mirror Wi-Fi-only onto the device-local bag so account swaps keep the phone setting.
+    try {
+      const { DEVICE_PREFERENCES_KEY } = await import('../cloud/syncableKeys.ts');
+      let device: Record<string, unknown> = {};
+      const raw = await this.storage.getItem(DEVICE_PREFERENCES_KEY);
+      if (raw) {
+        try {
+          device = JSON.parse(raw) as Record<string, unknown>;
+        } catch {
+          device = {};
+        }
+      }
+      if (device.syncOnWifiOnly !== prefs.syncOnWifiOnly) {
+        await this.storage.setItem(
+          DEVICE_PREFERENCES_KEY,
+          JSON.stringify({ ...device, syncOnWifiOnly: prefs.syncOnWifiOnly }),
+        );
+      }
+    } catch {
+      /* non-critical */
+    }
   }
 
   /** Keep legacy keys in sync for older helpers / tests during transition. */
@@ -466,7 +489,10 @@ export class PreferencesStore {
         patch.translateImportedPgnComments !== undefined
           ? Boolean(patch.translateImportedPgnComments)
           : current.translateImportedPgnComments,
-      syncOnWifiOnly: false,
+      syncOnWifiOnly:
+        patch.syncOnWifiOnly !== undefined
+          ? Boolean(patch.syncOnWifiOnly)
+          : current.syncOnWifiOnly,
       updatedAt: nowIso(),
       version: USER_PREFERENCES_DOCUMENT_VERSION,
     };

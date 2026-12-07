@@ -21,6 +21,8 @@ import type {
   CloudAuthError,
   CloudAuthResult,
   CloudDocument,
+  CloudPrivateBackupMeta,
+  CloudPrivateBackupRecord,
   CloudRemote,
   CloudSession,
   CloudUser,
@@ -534,5 +536,179 @@ export class SupabaseCloudRemote implements CloudRemote {
       throw error;
     }
     if (!Array.isArray(rows) || rows.length !== 1) throw new CloudOperationError('sync_conflict', 'remote.upsert.compare_revision', 'remote', response.status);
+  }
+
+  async listPrivateBackups(userId: string): Promise<CloudPrivateBackupMeta[]> {
+    const url = resolveSupabaseUrl();
+    if (!url) throw new CloudOperationError('remote_service', 'remote.private_backups.config', 'remote');
+    const response = await this.authorizedFetch(
+      `${url}/rest/v1/user_private_backups?user_id=eq.${encodeURIComponent(userId)}&select=id,created_at,label,inventory,content_sha256,byte_size&order=created_at.desc`,
+      { method: 'GET' },
+    );
+    const body = await authRequest(() => response.text());
+    if (response.status === 404 || response.status === 406) {
+      // Table not applied yet — treat as empty (migration prepared, not applied).
+      return [];
+    }
+    if (!response.ok) {
+      throw remoteHttpError(response.status, body, 'remote.private_backups.list');
+    }
+    let decoded: unknown;
+    try {
+      decoded = JSON.parse(body);
+    } catch {
+      throw new CloudOperationError('remote_service', 'remote.private_backups.invalid_json', 'remote', response.status);
+    }
+    if (!Array.isArray(decoded)) {
+      throw new CloudOperationError('remote_service', 'remote.private_backups.invalid_response', 'remote');
+    }
+    return decoded.map((row) => {
+      const r = row as {
+        id: string;
+        created_at: string;
+        label?: string | null;
+        inventory?: CloudPrivateBackupMeta['inventory'];
+        content_sha256: string;
+        byte_size: number;
+      };
+      return {
+        id: r.id,
+        createdAtIso: r.created_at,
+        label: r.label ?? null,
+        inventory: r.inventory ?? {
+          folderCount: 0,
+          fileCount: 0,
+          lineCount: 0,
+          sheetCount: 0,
+          attemptCount: 0,
+          gameCount: 0,
+          preferencesIncluded: false,
+          docKeyCount: 0,
+        },
+        byteSize: r.byte_size,
+        contentSha256: r.content_sha256,
+      };
+    });
+  }
+
+  async putPrivateBackup(
+    userId: string,
+    backup: CloudPrivateBackupRecord,
+  ): Promise<CloudPrivateBackupMeta> {
+    const url = resolveSupabaseUrl();
+    if (!url) throw new CloudOperationError('remote_service', 'remote.private_backups.config', 'remote');
+    const response = await this.authorizedFetch(
+      `${url}/rest/v1/user_private_backups?on_conflict=user_id,content_sha256`,
+      {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+        body: JSON.stringify({
+          id: backup.id,
+          user_id: userId,
+          created_at: backup.createdAtIso,
+          label: backup.label ?? null,
+          inventory: backup.inventory,
+          content_sha256: backup.contentSha256,
+          byte_size: backup.byteSize,
+          file_text: backup.fileText,
+        }),
+      },
+    );
+    const body = await authRequest(() => response.text());
+    if (!response.ok) {
+      throw remoteHttpError(response.status, body, 'remote.private_backups.put');
+    }
+    let rows: unknown;
+    try {
+      rows = JSON.parse(body);
+    } catch {
+      throw new CloudOperationError('remote_service', 'remote.private_backups.invalid_json', 'remote', response.status);
+    }
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (!row || typeof row !== 'object') {
+      throw new CloudOperationError('remote_service', 'remote.private_backups.invalid_response', 'remote');
+    }
+    const r = row as {
+      id: string;
+      created_at: string;
+      label?: string | null;
+      inventory?: CloudPrivateBackupMeta['inventory'];
+      content_sha256: string;
+      byte_size: number;
+    };
+    return {
+      id: r.id,
+      createdAtIso: r.created_at,
+      label: r.label ?? null,
+      inventory: r.inventory ?? backup.inventory,
+      byteSize: r.byte_size,
+      contentSha256: r.content_sha256,
+    };
+  }
+
+  async getPrivateBackup(
+    userId: string,
+    backupId: string,
+  ): Promise<CloudPrivateBackupRecord | null> {
+    const url = resolveSupabaseUrl();
+    if (!url) throw new CloudOperationError('remote_service', 'remote.private_backups.config', 'remote');
+    const response = await this.authorizedFetch(
+      `${url}/rest/v1/user_private_backups?user_id=eq.${encodeURIComponent(userId)}&id=eq.${encodeURIComponent(backupId)}&select=id,created_at,label,inventory,content_sha256,byte_size,file_text`,
+      { method: 'GET' },
+    );
+    const body = await authRequest(() => response.text());
+    if (response.status === 404 || response.status === 406) return null;
+    if (!response.ok) {
+      throw remoteHttpError(response.status, body, 'remote.private_backups.get');
+    }
+    let decoded: unknown;
+    try {
+      decoded = JSON.parse(body);
+    } catch {
+      throw new CloudOperationError('remote_service', 'remote.private_backups.invalid_json', 'remote', response.status);
+    }
+    const row = Array.isArray(decoded) ? decoded[0] : null;
+    if (!row || typeof row !== 'object') return null;
+    const r = row as {
+      id: string;
+      created_at: string;
+      label?: string | null;
+      inventory?: CloudPrivateBackupMeta['inventory'];
+      content_sha256: string;
+      byte_size: number;
+      file_text: string;
+    };
+    return {
+      id: r.id,
+      createdAtIso: r.created_at,
+      label: r.label ?? null,
+      inventory: r.inventory ?? {
+        folderCount: 0,
+        fileCount: 0,
+        lineCount: 0,
+        sheetCount: 0,
+        attemptCount: 0,
+        gameCount: 0,
+        preferencesIncluded: false,
+        docKeyCount: 0,
+      },
+      byteSize: r.byte_size,
+      contentSha256: r.content_sha256,
+      fileText: r.file_text,
+    };
+  }
+
+  async deletePrivateBackup(userId: string, backupId: string): Promise<void> {
+    const url = resolveSupabaseUrl();
+    if (!url) throw new CloudOperationError('remote_service', 'remote.private_backups.config', 'remote');
+    const response = await this.authorizedFetch(
+      `${url}/rest/v1/user_private_backups?user_id=eq.${encodeURIComponent(userId)}&id=eq.${encodeURIComponent(backupId)}`,
+      { method: 'DELETE' },
+    );
+    if (response.status === 404 || response.status === 406) return;
+    if (!response.ok) {
+      const body = await authRequest(() => response.text());
+      throw remoteHttpError(response.status, body, 'remote.private_backups.delete');
+    }
   }
 }

@@ -86,7 +86,7 @@ describe('single language and legacy/cloud restoration', () => {
     }
     assert.equal(prefs.chessNotation, 'en');
     assert.equal(prefs.dictationLanguage, 'en');
-    assert.equal(prefs.syncOnWifiOnly, false);
+    assert.equal(prefs.syncOnWifiOnly, true);
     assert.equal(
       JSON.parse((await storage.getItem(StorageKeys.userPreferences.key))!)
         .dictationLanguage,
@@ -99,7 +99,7 @@ describe('single language and legacy/cloud restoration', () => {
     });
     assert.equal(store.getPreferences().dictationLanguage, 'en');
     assert.equal(store.getPreferences().chessNotation, 'en');
-    assert.equal(store.getPreferences().syncOnWifiOnly, false);
+    assert.equal(store.getPreferences().syncOnWifiOnly, true);
   });
 
   it('normalizes restored cloud documents and preserves a guest’s explicit language in a field merge', async () => {

@@ -306,7 +306,8 @@ function mergeOpeningEnrichments(local: unknown, remote: unknown): unknown {
 
 /**
  * Pedagogical folder sheets — keyed LWW with `folder:<id>` tombstones.
- * Sheet content is never merged into source PGNs.
+ * Incompatible same-folder edits keep the newer sheet and park the older
+ * content under `syncConflict` for explicit resolution (Lot 10).
  */
 function mergeOpeningFolderSheets(local: unknown, remote: unknown): unknown {
   const a = asRecord(local);
@@ -314,11 +315,40 @@ function mergeOpeningFolderSheets(local: unknown, remote: unknown): unknown {
   if (!a) return b;
   if (!b) return a;
   const deleted = deletedIdSet(a, b);
-  const sheetsRaw = mergeEntries(a.sheets, b.sheets);
+  const left = asRecord(a.sheets) ?? {};
+  const right = asRecord(b.sheets) ?? {};
   const sheets: Record<string, unknown> = {};
-  for (const [folderId, sheet] of Object.entries(sheetsRaw)) {
+  for (const folderId of [...new Set([...Object.keys(left), ...Object.keys(right)])].sort()) {
     if (deleted.has(`folder:${folderId}`)) continue;
-    sheets[folderId] = sheet;
+    const x = asRecord(left[folderId]);
+    const y = asRecord(right[folderId]);
+    if (!x || !y) {
+      sheets[folderId] = left[folderId] ?? right[folderId];
+      continue;
+    }
+    if (stableJson(x) === stableJson(y)) {
+      sheets[folderId] = x;
+      continue;
+    }
+    const at = String(x.updatedAt ?? x.lastRevisionAt ?? '');
+    const bt = String(y.updatedAt ?? y.lastRevisionAt ?? '');
+    const winner = at > bt || (at === bt && stableJson(x) >= stableJson(y)) ? x : y;
+    const loser = winner === x ? y : x;
+    const bodyA = String(x.body ?? x.content ?? x.markdown ?? '');
+    const bodyB = String(y.body ?? y.content ?? y.markdown ?? '');
+    if (bodyA && bodyB && bodyA !== bodyB) {
+      sheets[folderId] = {
+        ...winner,
+        syncConflict: {
+          id: `sheet-${folderId}-${contentHash(bodyA + bodyB).slice(0, 12)}`,
+          alternate: loser,
+          unresolved: true,
+          preservedAt: newerIso(at, bt),
+        },
+      };
+    } else {
+      sheets[folderId] = winner;
+    }
   }
   return {
     version: 1,
@@ -368,7 +398,18 @@ export function mergeUserPreferences(local: unknown, remote: unknown): unknown {
   const b = asRecord(remote);
   if (!a) return b;
   if (!b) return a;
-  if (a.preferencesOrigin !== 'device') return lastWriteWins(local, remote);
+  const preferLocalWifi = (row: Record<string, unknown>) => {
+    const next = { ...row };
+    // Device-local Wi-Fi-only flag must not be overwritten by cloud LWW (Lot 10).
+    if ('syncOnWifiOnly' in a) next.syncOnWifiOnly = a.syncOnWifiOnly;
+    else delete next.syncOnWifiOnly;
+    return next;
+  };
+  if (a.preferencesOrigin !== 'device') {
+    const merged = lastWriteWins(local, remote);
+    const record = asRecord(merged);
+    return record ? preferLocalWifi(record) : merged;
+  }
 
   const manual = Array.isArray(a.manualFields)
     ? a.manualFields.filter(
@@ -376,7 +417,7 @@ export function mergeUserPreferences(local: unknown, remote: unknown): unknown {
           typeof key === 'string' && key.length > 0 && !PREFERENCE_META_KEYS.has(key),
       )
     : [];
-  if (manual.length === 0) return b;
+  if (manual.length === 0) return preferLocalWifi({ ...b });
 
   const out: Record<string, unknown> = { ...b };
   for (const key of manual) {
@@ -393,7 +434,7 @@ export function mergeUserPreferences(local: unknown, remote: unknown): unknown {
     typeof a.updatedAt === 'string' ? a.updatedAt : '',
     typeof b.updatedAt === 'string' ? b.updatedAt : '',
   );
-  return out;
+  return preferLocalWifi(out);
 }
 
 function lastWriteWins(local: unknown, remote: unknown): unknown {
@@ -478,8 +519,36 @@ export function mergeDocumentPayload(
     const month = mid.match(/^(\d{4}-\d{2})/)?.[1] ?? '1970-01';
     return mergeOpeningStatsBatchPayload(localRaw, remoteRaw, month);
   } else if (isRepertoireBodyKey(docKey)) {
-    // Opaque PGN body envelopes — last-write-wins on updatedAt / payload length.
-    merged = lastWriteWins(local, remote);
+    // Opaque PGN body envelopes — keep both incompatible versions (Lot 10).
+    const a = asRecord(local);
+    const b = asRecord(remote);
+    if (!a) merged = b;
+    else if (!b) merged = a;
+    else {
+      const localPgn = String(a.pgnText ?? '');
+      const remotePgn = String(b.pgnText ?? '');
+      if (localPgn === remotePgn) {
+        merged = lastWriteWins(local, remote);
+      } else {
+        const at = typeof a.updatedAt === 'string' ? a.updatedAt : '';
+        const bt = typeof b.updatedAt === 'string' ? b.updatedAt : '';
+        const preferLocal =
+          at > bt || (at === bt && localPgn.length >= remotePgn.length);
+        const winner = preferLocal ? a : b;
+        const loser = preferLocal ? b : a;
+        merged = {
+          ...winner,
+          syncConflict: {
+            id: `pgn-${contentHash(localPgn + remotePgn).slice(0, 12)}`,
+            alternatePgnText: String(loser.pgnText ?? ''),
+            alternateUpdatedAt:
+              typeof loser.updatedAt === 'string' ? loser.updatedAt : null,
+            unresolved: true,
+            preservedAt: newerIso(at, bt),
+          },
+        };
+      }
+    }
     if (merged == null) {
       const localText = typeof localRaw === 'string' ? localRaw : '';
       const remoteText = typeof remoteRaw === 'string' ? remoteRaw : '';

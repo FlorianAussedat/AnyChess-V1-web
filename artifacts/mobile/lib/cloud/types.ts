@@ -75,9 +75,44 @@ export interface CloudAuth {
   recoverPassword(email: string): Promise<{ ok: boolean; error?: CloudAuthError }>;
 }
 
+/** Independent historical cloud backup — never merged into live sync docs. */
+export type CloudPrivateBackupMeta = {
+  id: string;
+  createdAtIso: string;
+  label?: string | null;
+  inventory: {
+    folderCount: number;
+    fileCount: number;
+    lineCount: number;
+    sheetCount: number;
+    attemptCount: number;
+    gameCount: number;
+    preferencesIncluded: boolean;
+    docKeyCount: number;
+  };
+  byteSize: number;
+  contentSha256: string;
+};
+
+export type CloudPrivateBackupRecord = CloudPrivateBackupMeta & {
+  /** Portable .anychess wire text (gzip or json). */
+  fileText: string;
+};
+
 export interface CloudRemote {
   listDocuments(userId: string): Promise<CloudDocument[]>;
   upsertDocument(userId: string, doc: CloudDocument): Promise<void>;
+  /** Optional Lot 10 private historical backups (separate from user_documents). */
+  listPrivateBackups?(userId: string): Promise<CloudPrivateBackupMeta[]>;
+  putPrivateBackup?(
+    userId: string,
+    backup: CloudPrivateBackupRecord,
+  ): Promise<CloudPrivateBackupMeta>;
+  getPrivateBackup?(
+    userId: string,
+    backupId: string,
+  ): Promise<CloudPrivateBackupRecord | null>;
+  deletePrivateBackup?(userId: string, backupId: string): Promise<void>;
 }
 
 export type CloudSnapshot = {

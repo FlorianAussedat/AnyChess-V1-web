@@ -1023,6 +1023,43 @@ export type MessageKey =
   | 'backup.sheetCount'
   | 'backup.attemptCount'
   | 'backup.gameCount'
+  | 'mesData.title'
+  | 'mesData.subtitle'
+  | 'mesData.syncSection'
+  | 'mesData.synced'
+  | 'mesData.pending'
+  | 'mesData.offline'
+  | 'mesData.syncing'
+  | 'mesData.error'
+  | 'mesData.waitingWifi'
+  | 'mesData.hold'
+  | 'mesData.lastSync'
+  | 'mesData.lastSyncNever'
+  | 'mesData.syncNow'
+  | 'mesData.cloudBackups'
+  | 'mesData.cloudBackupsHint'
+  | 'mesData.createCloudBackup'
+  | 'mesData.cloudBackupEmpty'
+  | 'mesData.cloudBackupUnavailable'
+  | 'mesData.cloudBackupCreated'
+  | 'mesData.cloudBackupFailed'
+  | 'mesData.cloudBackupDeduped'
+  | 'mesData.restoreCloud'
+  | 'mesData.localBackupsLink'
+  | 'mesData.prefsSection'
+  | 'mesData.autoSync'
+  | 'mesData.wifiOnly'
+  | 'mesData.enabled'
+  | 'mesData.disabled'
+  | 'mesData.postRestoreTitle'
+  | 'mesData.postRestoreBody'
+  | 'mesData.keepLocal'
+  | 'mesData.takeRemote'
+  | 'mesData.defer'
+  | 'mesData.localSummary'
+  | 'mesData.remoteSummary'
+  | 'mesData.identical'
+  | 'mesData.quotaReached'
   | 'settings.levelDecrease'
   | 'settings.levelIncrease'
   | 'settings.title'
@@ -3501,7 +3538,7 @@ const fr: Dict = {
   'backup.syncHoldNote':
     'La synchronisation cloud est en pause après restauration (stratégie lot 10).',
   'backup.syncHoldSuspended':
-    'Synchronisation suspendue après restauration. Une reprise guidée arrivera au lot 10.',
+    'Synchronisation suspendue après restauration. Ouvre Mes données pour choisir local, cloud ou reporter.',
   'backup.releaseSyncHold': 'Autoriser à nouveau la sync cloud',
   'backup.releaseSyncHoldBlocked':
     'Impossible de reprendre la sync tant qu’une récupération de sauvegarde n’est pas résolue.',
@@ -3523,6 +3560,45 @@ const fr: Dict = {
   'backup.sheetCount': '{count} fiches',
   'backup.attemptCount': '{count} tentatives',
   'backup.gameCount': '{count} parties',
+  'mesData.title': 'Mes données',
+  'mesData.subtitle': 'Synchronisation et sauvegardes',
+  'mesData.syncSection': 'Synchronisation',
+  'mesData.synced': 'Tout est synchronisé',
+  'mesData.pending': 'Modifications en attente',
+  'mesData.offline': 'Hors ligne — les changements restent sur cet appareil',
+  'mesData.syncing': 'Synchronisation en cours…',
+  'mesData.error': 'Erreur récupérable — réessaie la synchronisation',
+  'mesData.waitingWifi': 'En attente du Wi‑Fi',
+  'mesData.hold': 'Synchronisation suspendue après restauration',
+  'mesData.lastSync': 'Dernière synchronisation : {when}',
+  'mesData.lastSyncNever': 'Aucune synchronisation réussie pour l’instant',
+  'mesData.syncNow': 'Synchroniser maintenant',
+  'mesData.cloudBackups': 'Sauvegardes cloud',
+  'mesData.cloudBackupsHint': 'Copies indépendantes de tes données',
+  'mesData.createCloudBackup': 'Créer une sauvegarde maintenant',
+  'mesData.cloudBackupEmpty': 'Aucune sauvegarde cloud pour l’instant',
+  'mesData.cloudBackupUnavailable':
+    'Sauvegardes cloud indisponibles (migration distante non appliquée ou hors ligne).',
+  'mesData.cloudBackupCreated': 'Sauvegarde cloud créée.',
+  'mesData.cloudBackupFailed': 'Impossible de créer la sauvegarde cloud.',
+  'mesData.cloudBackupDeduped': 'Une sauvegarde identique existe déjà.',
+  'mesData.restoreCloud': 'Restaurer',
+  'mesData.localBackupsLink': 'Sauvegardes fichier (appareil)',
+  'mesData.prefsSection': 'Préférences',
+  'mesData.autoSync': 'Synchronisation automatique',
+  'mesData.wifiOnly': 'Synchronisation automatique en Wi‑Fi uniquement',
+  'mesData.enabled': 'Activée',
+  'mesData.disabled': 'Désactivée',
+  'mesData.postRestoreTitle': 'Reprise après restauration',
+  'mesData.postRestoreBody':
+    'Compare l’état local restauré et le cloud avant de reprendre la synchronisation.',
+  'mesData.keepLocal': 'Conserver la version locale (nouvelle référence cloud)',
+  'mesData.takeRemote': 'Récupérer la version cloud (copie de sécurité locale)',
+  'mesData.defer': 'Reporter et rester hors ligne',
+  'mesData.localSummary': 'Local — {folders} dossiers, {lines} lignes, {attempts} tentatives',
+  'mesData.remoteSummary': 'Cloud — {folders} dossiers, {lines} lignes, {attempts} tentatives',
+  'mesData.identical': 'Local et cloud sont identiques.',
+  'mesData.quotaReached': 'Quota cloud atteint. Libère de l’espace ou reporte.',
   'settings.levelDecrease': 'Diminuer le niveau',
   'settings.levelIncrease': 'Augmenter le niveau',
   'settings.title': 'Paramètres',
@@ -6136,9 +6212,9 @@ const en: Dict = {
   'backup.notEncrypted':
     'This file is not encrypted: it contains your personal data in clear text.',
   'backup.syncHoldNote':
-    'Cloud sync is paused after restore (lot 10 will refine resume).',
+    'Cloud sync is paused after restore (lot 10 guided resume).',
   'backup.syncHoldSuspended':
-    'Sync suspended after restore. Guided resume arrives in lot 10.',
+    'Sync suspended after restore. Open My data to keep local, take cloud, or defer.',
   'backup.releaseSyncHold': 'Allow cloud sync again',
   'backup.releaseSyncHoldBlocked':
     'Cannot resume sync while backup recovery is unresolved.',
@@ -6160,6 +6236,45 @@ const en: Dict = {
   'backup.sheetCount': '{count} sheets',
   'backup.attemptCount': '{count} attempts',
   'backup.gameCount': '{count} games',
+  'mesData.title': 'My data',
+  'mesData.subtitle': 'Sync and backups',
+  'mesData.syncSection': 'Synchronization',
+  'mesData.synced': 'Everything is synced',
+  'mesData.pending': 'Pending changes',
+  'mesData.offline': 'Offline — changes stay on this device',
+  'mesData.syncing': 'Syncing…',
+  'mesData.error': 'Recoverable error — try syncing again',
+  'mesData.waitingWifi': 'Waiting for Wi‑Fi',
+  'mesData.hold': 'Sync paused after restore',
+  'mesData.lastSync': 'Last sync: {when}',
+  'mesData.lastSyncNever': 'No successful sync yet',
+  'mesData.syncNow': 'Sync now',
+  'mesData.cloudBackups': 'Cloud backups',
+  'mesData.cloudBackupsHint': 'Independent copies of your data',
+  'mesData.createCloudBackup': 'Create a backup now',
+  'mesData.cloudBackupEmpty': 'No cloud backup yet',
+  'mesData.cloudBackupUnavailable':
+    'Cloud backups unavailable (remote migration not applied or offline).',
+  'mesData.cloudBackupCreated': 'Cloud backup created.',
+  'mesData.cloudBackupFailed': 'Could not create the cloud backup.',
+  'mesData.cloudBackupDeduped': 'An identical backup already exists.',
+  'mesData.restoreCloud': 'Restore',
+  'mesData.localBackupsLink': 'File backups (this device)',
+  'mesData.prefsSection': 'Preferences',
+  'mesData.autoSync': 'Automatic sync',
+  'mesData.wifiOnly': 'Automatic sync on Wi‑Fi only',
+  'mesData.enabled': 'On',
+  'mesData.disabled': 'Off',
+  'mesData.postRestoreTitle': 'Resume after restore',
+  'mesData.postRestoreBody':
+    'Compare the restored local state and the cloud before resuming sync.',
+  'mesData.keepLocal': 'Keep local version (new cloud baseline)',
+  'mesData.takeRemote': 'Take cloud version (local safety copy)',
+  'mesData.defer': 'Defer and stay offline',
+  'mesData.localSummary': 'Local — {folders} folders, {lines} lines, {attempts} attempts',
+  'mesData.remoteSummary': 'Cloud — {folders} folders, {lines} lines, {attempts} attempts',
+  'mesData.identical': 'Local and cloud are identical.',
+  'mesData.quotaReached': 'Cloud quota reached. Free space or defer.',
   'settings.levelDecrease': 'Decrease level',
   'settings.levelIncrease': 'Increase level',
   'settings.title': 'Settings',

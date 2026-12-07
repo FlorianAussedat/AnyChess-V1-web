@@ -1,7 +1,11 @@
 import {
+  shouldDeferCloudTransfer,
   transportFromExpoState,
   type SyncTransport,
 } from './wifiSyncPolicy.ts';
+import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
+import { StorageKeys } from '../storage/StorageKeys.ts';
+import { DEVICE_PREFERENCES_KEY } from './syncableKeys.ts';
 
 export type CloudTransferDecision = {
   defer: boolean;
@@ -14,6 +18,7 @@ type TransportReader = () => Promise<SyncTransport>;
 type WifiOnlyReader = () => Promise<boolean>;
 
 let transportReader: TransportReader | null = null;
+let wifiOnlyReader: WifiOnlyReader | null = null;
 let loggedMissingNetworkModule = false;
 
 export function setCloudTransferReadersForTests(readers: {
@@ -21,6 +26,7 @@ export function setCloudTransferReadersForTests(readers: {
   wifiOnly?: WifiOnlyReader | null;
 }): void {
   if ('transport' in readers) transportReader = readers.transport ?? null;
+  if ('wifiOnly' in readers) wifiOnlyReader = readers.wifiOnly ?? null;
 }
 
 /** Reads Expo Network when that native module is in the installed client. */
@@ -45,19 +51,51 @@ export async function readSyncTransport(): Promise<SyncTransport> {
     };
     const state = await Network.getNetworkStateAsync();
     return transportFromExpoState(state);
-  } catch (error) {
+  } catch {
     console.warn('[AnyChess] network type unavailable; transfer errors remain authoritative.');
     return 'unknown';
   }
 }
 
-export async function decideCloudTransfer(_allowCellular = false): Promise<CloudTransferDecision> {
+/**
+ * Device-local Wi-Fi-only preference.
+ * Prefer DEVICE_PREFERENCES_KEY, then mirror in user preferences.
+ */
+export async function readWifiOnlyPreference(): Promise<boolean> {
+  if (wifiOnlyReader) return wifiOnlyReader();
+  try {
+    const deviceRaw = await defaultKeyValueStorage.getItem(DEVICE_PREFERENCES_KEY);
+    if (deviceRaw) {
+      const parsed = JSON.parse(deviceRaw) as { syncOnWifiOnly?: unknown };
+      if (typeof parsed.syncOnWifiOnly === 'boolean') return parsed.syncOnWifiOnly;
+    }
+    const prefsRaw = await defaultKeyValueStorage.getItem(StorageKeys.userPreferences.key);
+    if (prefsRaw) {
+      const parsed = JSON.parse(prefsRaw) as { syncOnWifiOnly?: unknown };
+      if (typeof parsed.syncOnWifiOnly === 'boolean') return parsed.syncOnWifiOnly;
+    }
+  } catch {
+    /* default false */
+  }
+  return false;
+}
+
+export async function decideCloudTransfer(allowCellular = false): Promise<CloudTransferDecision> {
   const transport = await readSyncTransport();
+  const wifiOnly = await readWifiOnlyPreference();
+  const offline = transport === 'offline';
+  const defer =
+    !offline &&
+    shouldDeferCloudTransfer({
+      wifiOnly,
+      transport,
+      allowCellular,
+    });
   return {
-    wifiOnly: false,
+    wifiOnly,
     transport,
-    offline: transport === 'offline',
-    defer: false,
+    offline,
+    defer,
   };
 }
 
@@ -79,7 +117,7 @@ export function subscribeSyncTransport(onChange: (transport: SyncTransport) => v
       subscription = Network.addNetworkStateListener((state) => {
         onChange(transportFromExpoState(state));
       });
-    } catch (error) {
+    } catch {
       console.warn('[AnyChess] network watch unavailable.');
     }
   })();

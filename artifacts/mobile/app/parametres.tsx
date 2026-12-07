@@ -330,6 +330,11 @@ export default function ParametresScreen() {
       </Text>
       <View style={styles.section}>
         <ProfilNavRow
+          label={t('mesData.subtitle')}
+          onPress={() => router.push('/mes-donnees')}
+          testID="parametres-mes-donnees"
+        />
+        <ProfilNavRow
           label={t('backup.subtitle')}
           onPress={() => router.push('/sauvegardes')}
           testID="parametres-sauvegardes"

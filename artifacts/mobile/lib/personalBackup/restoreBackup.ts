@@ -12,6 +12,7 @@ import {
 } from '../cloud/accountSpace.ts';
 import { verifiedBackup } from '../cloud/verifiedBackup.ts';
 import { cloudSyncEngine } from '../cloud/cloudStore.ts';
+import { cloudOperationCoordinator } from '../cloud/operationCoordinator.ts';
 import { decodeAndValidateBackup } from './format.ts';
 import { docsIntegrityDigest, utf8ByteLength } from './integrity.ts';
 import { reloadStoresAfterPersonalRestore } from './reloadAfterRestore.ts';
@@ -46,12 +47,8 @@ export type PersonalBackupSyncControl = {
   isHeld?: () => boolean;
 };
 
-/** Single-flight restore — never allow overlapping restores. */
-let restoreMutex: Promise<void> = Promise.resolve();
-let restoreBusy = false;
-
 export function isPersonalRestoreInFlight(): boolean {
-  return restoreBusy;
+  return cloudOperationCoordinator.getLock()?.kind === 'personal-restore';
 }
 
 async function validateRawBackup(
@@ -136,7 +133,9 @@ async function writeDocsSequentially(
 async function assertSameOwner(
   syncControl: PersonalBackupSyncControl,
   expected: string,
+  assertCoordinatorOwner?: () => void,
 ): Promise<void> {
+  assertCoordinatorOwner?.();
   const now = await syncControl.currentOwnerId();
   if (now !== expected) {
     throw new Error('account_changed');
@@ -174,30 +173,50 @@ export async function restorePersonalBackup(input: {
   failAfterSafety?: boolean;
   /** Fail after N live key writes during commit (tests). */
   failAfterWrites?: number;
+  /**
+   * When the caller already holds cloudOperationCoordinator (e.g. cloud
+   * backup restore), skip the nested exclusive lock.
+   */
+  skipExclusiveLock?: boolean;
+  assertCoordinatorOwner?: () => void;
 }): Promise<RestoreReport> {
-  if (restoreBusy) {
-    return {
-      ok: false,
-      reason: 'apply-failed',
-      detail: 'restore_already_in_flight',
-      rolledBack: false,
-      safetyBackupKey: null,
-    };
+  const storage = input.storage ?? defaultKeyValueStorage;
+  const ownerGuess =
+    input.expectedOwnerId ??
+    (await storage.getItem(CLOUD_ACTIVE_USER_KEY)) ??
+    GUEST_OWNER_ID;
+  if (input.skipExclusiveLock) {
+    return runRestore({
+      ...input,
+      expectedOwnerId: input.expectedOwnerId ?? ownerGuess,
+      assertCoordinatorOwner: input.assertCoordinatorOwner,
+    });
   }
-
-  let releaseMutex!: () => void;
-  const previous = restoreMutex;
-  restoreMutex = new Promise<void>((resolve) => {
-    releaseMutex = resolve;
-  });
-  await previous;
-  restoreBusy = true;
-
   try {
-    return await runRestore(input);
-  } finally {
-    restoreBusy = false;
-    releaseMutex();
+    return await cloudOperationCoordinator.runExclusive(
+      'personal-restore',
+      ownerGuess,
+      async (assertOwner) =>
+        runRestore({
+          ...input,
+          expectedOwnerId: input.expectedOwnerId ?? ownerGuess,
+          assertCoordinatorOwner: assertOwner,
+        }),
+    );
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (msg.startsWith('cloud_op_blocked:')) {
+      return {
+        ok: false,
+        reason: 'apply-failed',
+        detail: msg.includes('journal') || msg.includes('recovery')
+          ? msg
+          : 'restore_already_in_flight',
+        rolledBack: false,
+        safetyBackupKey: null,
+      };
+    }
+    throw e;
   }
 }
 
@@ -210,6 +229,7 @@ async function runRestore(input: {
   syncControl?: PersonalBackupSyncControl;
   failAfterSafety?: boolean;
   failAfterWrites?: number;
+  assertCoordinatorOwner?: () => void;
 }): Promise<RestoreReport> {
   const storage = input.storage ?? defaultKeyValueStorage;
   const onProgress = input.onProgress;
@@ -225,6 +245,7 @@ async function runRestore(input: {
   };
 
   const ownerBefore = await syncControl.currentOwnerId();
+  input.assertCoordinatorOwner?.();
   if (
     input.expectedOwnerId != null &&
     input.expectedOwnerId !== ownerBefore
@@ -289,14 +310,22 @@ async function runRestore(input: {
 
   try {
     onProgress?.({ phase: 'safety', ratio: 0.25 });
-    await assertSameOwner(syncControl, ownerBefore);
+    await assertSameOwner(
+      syncControl,
+      ownerBefore,
+      input.assertCoordinatorOwner,
+    );
     previousDocs = await readSyncableDocs(storage);
-    await assertSameOwner(syncControl, ownerBefore);
+    await assertSameOwner(
+      syncControl,
+      ownerBefore,
+      input.assertCoordinatorOwner,
+    );
     const previousEmpty = docsAreEmpty(previousDocs);
 
     if (!previousEmpty) {
       try {
-        await assertSameOwner(syncControl, ownerBefore);
+        await assertSameOwner(syncControl, ownerBefore, input.assertCoordinatorOwner);
         safetyBackupKey = await verifiedBackup(
           storage,
           ownerBefore,
@@ -356,7 +385,7 @@ async function runRestore(input: {
     }
 
     try {
-      await assertSameOwner(syncControl, ownerBefore);
+      await assertSameOwner(syncControl, ownerBefore, input.assertCoordinatorOwner);
     } catch {
       await clearRestoreJournal(storage);
       await clearStagingDocs(storage);
@@ -389,7 +418,7 @@ async function runRestore(input: {
 
     journal = { ...journal, phase: 'verifying' };
     await writeRestoreJournal(storage, journal);
-    await assertSameOwner(syncControl, ownerBefore);
+    await assertSameOwner(syncControl, ownerBefore, input.assertCoordinatorOwner);
 
     const live = await readSyncableDocs(storage);
     if (!docsEqual(live, preview.envelope.docs)) {
@@ -434,7 +463,7 @@ async function runRestore(input: {
     }
 
     try {
-      await assertSameOwner(syncControl, ownerBefore);
+      await assertSameOwner(syncControl, ownerBefore, input.assertCoordinatorOwner);
     } catch {
       await persistHold('rollback-failed');
       return {
@@ -458,7 +487,7 @@ async function runRestore(input: {
 
     if (rollbackDocs) {
       try {
-        await assertSameOwner(syncControl, ownerBefore);
+        await assertSameOwner(syncControl, ownerBefore, input.assertCoordinatorOwner);
         await writeSyncableDocs(storage, rollbackDocs);
         const live = await readSyncableDocs(storage);
         if (!docsEqual(live, rollbackDocs)) {

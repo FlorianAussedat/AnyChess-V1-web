@@ -5,6 +5,7 @@
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { cloudSyncEngine } from '../cloud/cloudStore.ts';
+import { cloudOperationCoordinator } from '../cloud/operationCoordinator.ts';
 import { reloadStoresAfterPersonalRestore } from './reloadAfterRestore.ts';
 import {
   hasUnresolvedPersonalBackupRecovery,
@@ -68,45 +69,51 @@ export async function runPersonalBackupBootGate(
     emit();
 
     try {
-      // Apply hold immediately if durable markers exist — before any store load.
-      const [hold, journal] = await Promise.all([
-        readPersistedCloudHold(storage),
-        readRestoreJournal(storage),
-      ]);
-      if (hold || journal) {
-        cloudSyncEngine.beginPersonalBackupHold();
-      }
+      return await cloudOperationCoordinator.runExclusive(
+        'boot-recovery',
+        null,
+        async () => {
+          // Apply hold immediately if durable markers exist — before any store load.
+          const [hold, journal] = await Promise.all([
+            readPersistedCloudHold(storage),
+            readRestoreJournal(storage),
+          ]);
+          if (hold || journal) {
+            cloudSyncEngine.beginPersonalBackupHold();
+          }
 
-      const result = await resumeInterruptedPersonalRestore(storage, {
-        applyHold: () => cloudSyncEngine.beginPersonalBackupHold(),
-        releaseHold: () => cloudSyncEngine.releasePersonalBackupHold(),
-        reload: async (s) => {
-          await reloadStoresAfterPersonalRestore(s);
+          const result = await resumeInterruptedPersonalRestore(storage, {
+            applyHold: () => cloudSyncEngine.beginPersonalBackupHold(),
+            releaseHold: () => cloudSyncEngine.releasePersonalBackupHold(),
+            reload: async (s) => {
+              await reloadStoresAfterPersonalRestore(s);
+            },
+          });
+
+          if (
+            result.action === 'rollback-failed' ||
+            result.action === 'owner-mismatch'
+          ) {
+            cloudSyncEngine.beginPersonalBackupHold();
+            gateState = {
+              status: 'failed',
+              error: result.action,
+              canRetry: true,
+              safetyBackupKey: result.safetyBackupKey,
+            };
+            emit();
+            return gateState;
+          }
+
+          if (result.holdKept || (await hasUnresolvedPersonalBackupRecovery(storage))) {
+            cloudSyncEngine.beginPersonalBackupHold();
+          }
+
+          gateState = { status: 'ready', result };
+          emit();
+          return gateState;
         },
-      });
-
-      if (
-        result.action === 'rollback-failed' ||
-        result.action === 'owner-mismatch'
-      ) {
-        cloudSyncEngine.beginPersonalBackupHold();
-        gateState = {
-          status: 'failed',
-          error: result.action,
-          canRetry: true,
-          safetyBackupKey: result.safetyBackupKey,
-        };
-        emit();
-        return gateState;
-      }
-
-      if (result.holdKept || (await hasUnresolvedPersonalBackupRecovery(storage))) {
-        cloudSyncEngine.beginPersonalBackupHold();
-      }
-
-      gateState = { status: 'ready', result };
-      emit();
-      return gateState;
+      );
     } catch (e) {
       try {
         cloudSyncEngine.beginPersonalBackupHold();

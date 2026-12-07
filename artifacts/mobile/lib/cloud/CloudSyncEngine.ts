@@ -45,6 +45,7 @@ import {
   listExtendedSyncableStorageKeys,
 } from './syncableKeys.ts';
 import { decideCloudTransfer } from './syncTransport.ts';
+import { cloudOperationCoordinator } from './operationCoordinator.ts';
 import type {
   CloudAuth,
   CloudAuthResult,
@@ -176,6 +177,11 @@ export class CloudSyncEngine {
 
   storageHandle(): KeyValueStorage {
     return this.storage;
+  }
+
+  /** Live sync + optional private-backup remote (Lot 10). */
+  remoteHandle(): CloudRemote {
+    return this.remote;
   }
 
   isAccountDeletionLocked(): boolean {
@@ -768,60 +774,68 @@ export class CloudSyncEngine {
 
   async signOut(): Promise<{ ok: true } | { ok: false; error: 'unexpected'; reason?: CloudErrorKind }> {
     this.releaseAccountDeletion();
-    const epoch = this.bumpSession();
     const accountId = this.state.user?.id ?? null;
-    let parkedOwner = accountId;
-    try {
-      if (accountId) await this.parkWorkspace(accountId);
-      else { await this.parkCurrentOwner(); parkedOwner = await this.activeOwnerId(); }
-    } catch (error) {
-      const diagnostic = reportCloudError('signout.park_workspace', 'local', error);
-      if (!this.sessionIsCurrent(epoch)) return { ok: true };
-      // Parking failed: keep the account session. Clearing the user first would
-      // show guest mode while the account studies are still in the live store.
-      this.setState({ lastError: diagnostic.kind, sessionReady: true });
-      return { ok: false, error: 'unexpected', reason: diagnostic.kind };
+    const began = await cloudOperationCoordinator.tryBegin('sign-out', accountId);
+    if (!began.ok) {
+      return { ok: false, error: 'unexpected', reason: 'unexpected' };
     }
-    const parked = { ownerId: parkedOwner ?? GUEST_OWNER_ID, mutation: this.mutationEpoch };
-    setAuthDraftEmail('');
-    const signedOut = {
-      user: null,
-      lastSyncedAt: null,
-      status: this.auth.configured ? ('signed_out' as const) : ('unconfigured' as const),
-      pendingConfirmationEmail: null,
-      pendingConfirmationReason: null,
-      sessionReady: true,
-    };
-    // The account copy is parked. Hide it before the auth round-trip finishes.
-    this.setState({ ...signedOut, lastError: null });
-    await this.discardRepertoireCache();
     try {
-      await cloudStep('signout.end_auth_session', 'local', () => this.endAuthSession());
-      if (!this.sessionIsCurrent(epoch)) return { ok: true };
-      await cloudStep('signout.remove_session', 'local', () => this.storage.removeItem(CLOUD_SESSION_KEY));
-      await cloudStep('signout.restore_guest', 'local', () => this.showOwner(GUEST_OWNER_ID, parked));
-    } catch (error) {
-      const diagnostic = reportCloudError('signout.finish', 'local', error);
-      if (!this.sessionIsCurrent(epoch)) return { ok: true };
-      if (parked.mutation !== this.mutationEpoch) {
-        // Auth cleanup may have completed, but a newer local edit has not been
-        // parked. Never clear it merely to display the guest workspace.
-        this.setState({ status: 'error', lastError: diagnostic.kind, sessionReady: false });
+      const epoch = this.bumpSession();
+      let parkedOwner = accountId;
+      try {
+        if (accountId) await this.parkWorkspace(accountId);
+        else { await this.parkCurrentOwner(); parkedOwner = await this.activeOwnerId(); }
+      } catch (error) {
+        const diagnostic = reportCloudError('signout.park_workspace', 'local', error);
+        if (!this.sessionIsCurrent(epoch)) return { ok: true };
+        // Parking failed: keep the account session. Clearing the user first would
+        // show guest mode while the account studies are still in the live store.
+        this.setState({ lastError: diagnostic.kind, sessionReady: true });
         return { ok: false, error: 'unexpected', reason: diagnostic.kind };
       }
-      await this.storage.removeItem(CLOUD_SESSION_KEY).catch(error => { reportCloudError('signout.retry_remove_session', 'local', error); });
-      await this.showOwner(GUEST_OWNER_ID, parked).catch(async error => {
-        reportCloudError('signout.retry_restore_guest', 'local', error);
-        if (parked.mutation !== this.mutationEpoch) throw reportCloudError('signout.unparked_edit', 'local', new Error('workspace_changed_during_signout'));
-        await this.withSilentWrites(() => writeDocs(this.storage, emptySyncableDocs()));
-        await this.storage.setItem(CLOUD_ACTIVE_USER_KEY, GUEST_OWNER_ID);
-      });
-      this.setState({ ...signedOut, lastError: 'sign_out_failed' });
-      return { ok: false, error: 'unexpected' };
+      const parked = { ownerId: parkedOwner ?? GUEST_OWNER_ID, mutation: this.mutationEpoch };
+      setAuthDraftEmail('');
+      const signedOut = {
+        user: null,
+        lastSyncedAt: null,
+        status: this.auth.configured ? ('signed_out' as const) : ('unconfigured' as const),
+        pendingConfirmationEmail: null,
+        pendingConfirmationReason: null,
+        sessionReady: true,
+      };
+      // The account copy is parked. Hide it before the auth round-trip finishes.
+      this.setState({ ...signedOut, lastError: null });
+      await this.discardRepertoireCache();
+      try {
+        await cloudStep('signout.end_auth_session', 'local', () => this.endAuthSession());
+        if (!this.sessionIsCurrent(epoch)) return { ok: true };
+        await cloudStep('signout.remove_session', 'local', () => this.storage.removeItem(CLOUD_SESSION_KEY));
+        await cloudStep('signout.restore_guest', 'local', () => this.showOwner(GUEST_OWNER_ID, parked));
+      } catch (error) {
+        const diagnostic = reportCloudError('signout.finish', 'local', error);
+        if (!this.sessionIsCurrent(epoch)) return { ok: true };
+        if (parked.mutation !== this.mutationEpoch) {
+          // Auth cleanup may have completed, but a newer local edit has not been
+          // parked. Never clear it merely to display the guest workspace.
+          this.setState({ status: 'error', lastError: diagnostic.kind, sessionReady: false });
+          return { ok: false, error: 'unexpected', reason: diagnostic.kind };
+        }
+        await this.storage.removeItem(CLOUD_SESSION_KEY).catch(error => { reportCloudError('signout.retry_remove_session', 'local', error); });
+        await this.showOwner(GUEST_OWNER_ID, parked).catch(async error => {
+          reportCloudError('signout.retry_restore_guest', 'local', error);
+          if (parked.mutation !== this.mutationEpoch) throw reportCloudError('signout.unparked_edit', 'local', new Error('workspace_changed_during_signout'));
+          await this.withSilentWrites(() => writeDocs(this.storage, emptySyncableDocs()));
+          await this.storage.setItem(CLOUD_ACTIVE_USER_KEY, GUEST_OWNER_ID);
+        });
+        this.setState({ ...signedOut, lastError: 'sign_out_failed' });
+        return { ok: false, error: 'unexpected' };
+      }
+      if (!this.sessionIsCurrent(epoch)) return { ok: true };
+      this.setState({ ...signedOut, lastError: null });
+      return { ok: true };
+    } finally {
+      cloudOperationCoordinator.end('sign-out');
     }
-    if (!this.sessionIsCurrent(epoch)) return { ok: true };
-    this.setState({ ...signedOut, lastError: null });
-    return { ok: true };
   }
 
   /** Memory auth has no access token. Supabase must not sync on the anon key. */
@@ -861,78 +875,91 @@ export class CloudSyncEngine {
       this.setState({ status: 'unconfigured' });
       return { ok: false as const, error: 'unconfigured' as const };
     }
-    const epoch = this.bumpSession();
-    await this.backupLocal();
-    if (!this.sessionIsCurrent(epoch)) {
+    const lockKind = source === 'signin' ? 'sign-in' : 'account-switch';
+    const began = await cloudOperationCoordinator.tryBegin(lockKind, null, source);
+    if (!began.ok) {
       return { ok: false as const, error: 'unexpected' as const };
     }
-    await this.parkCurrentOwner();
-    if (!this.sessionIsCurrent(epoch) || options?.abandoned?.()) return { ok: false as const, error: 'unexpected' as const };
-    const result = await action();
-    if (!this.sessionIsCurrent(epoch)) return { ok: false as const, error: 'unexpected' as const };
-    if (options?.abandoned?.()) {
-      await this.endAuthSession();
-      await this.storage.removeItem(CLOUD_SESSION_KEY);
+    let releaseAuthLock = true;
+    try {
+      const epoch = this.bumpSession();
+      await this.backupLocal();
+      if (!this.sessionIsCurrent(epoch)) {
+        return { ok: false as const, error: 'unexpected' as const };
+      }
+      await this.parkCurrentOwner();
+      if (!this.sessionIsCurrent(epoch) || options?.abandoned?.()) return { ok: false as const, error: 'unexpected' as const };
+      const result = await action();
       if (!this.sessionIsCurrent(epoch)) return { ok: false as const, error: 'unexpected' as const };
+      if (options?.abandoned?.()) {
+        await this.endAuthSession();
+        await this.storage.removeItem(CLOUD_SESSION_KEY);
+        if (!this.sessionIsCurrent(epoch)) return { ok: false as const, error: 'unexpected' as const };
+        this.setState({
+          user: null,
+          status: this.auth.configured ? 'signed_out' : 'unconfigured',
+          pendingConfirmationEmail: null,
+          pendingConfirmationReason: null,
+          lastError: null,
+          sessionReady: true,
+        });
+        return { ok: false as const, error: 'unexpected' as const };
+      }
+      if (!this.sessionIsCurrent(epoch)) {
+        return result.ok ? { ok: false as const, error: 'unexpected' as const } : result;
+      }
+      const needsConfirm =
+        !result.ok && (result.error === 'confirm_email' || result.error === 'email_not_confirmed');
+      if (!result.ok) {
+        if (result.error === 'confirm_email') markConfirmationEmailSent();
+        this.setState({
+          status: this.auth.configured ? 'signed_out' : 'unconfigured',
+          user: null,
+          lastError: null,
+          pendingConfirmationEmail: needsConfirm ? email.trim() : null,
+          pendingConfirmationReason: needsConfirm ? source : null,
+          sessionReady: true,
+        });
+        return result;
+      }
+      if (!this.hasAuthenticatedSession()) {
+        markConfirmationEmailSent();
+        this.setState({
+          status: 'signed_out',
+          user: null,
+          lastError: null,
+          pendingConfirmationEmail: email.trim(),
+          pendingConfirmationReason: 'signup',
+          sessionReady: true,
+        });
+        return { ok: false as const, error: 'confirm_email' as const, email: email.trim() };
+      }
+      await this.showOwner(result.user.id);
+      if (!this.sessionIsCurrent(epoch)) {
+        return { ok: false as const, error: 'unexpected' as const };
+      }
+      setAuthDraftEmail('');
       this.setState({
-        user: null,
-        status: this.auth.configured ? 'signed_out' : 'unconfigured',
+        user: result.user,
+        lastSyncedAt: null,
+        status: 'pending',
+        lastError: null,
         pendingConfirmationEmail: null,
         pendingConfirmationReason: null,
-        lastError: null,
         sessionReady: true,
       });
-      return { ok: false as const, error: 'unexpected' as const };
-    }
-    if (!this.sessionIsCurrent(epoch)) {
-      return result.ok ? { ok: false as const, error: 'unexpected' as const } : result;
-    }
-    const needsConfirm =
-      !result.ok && (result.error === 'confirm_email' || result.error === 'email_not_confirmed');
-    if (!result.ok) {
-      if (result.error === 'confirm_email') markConfirmationEmailSent();
-      this.setState({
-        status: this.auth.configured ? 'signed_out' : 'unconfigured',
-        user: null,
-        lastError: null,
-        pendingConfirmationEmail: needsConfirm ? email.trim() : null,
-        pendingConfirmationReason: needsConfirm ? source : null,
-        sessionReady: true,
-      });
+      await applySignupProfile(this.storage, result.user, () => this.sessionIsCurrent(epoch));
+      await this.mirrorProfile();
+      if (!this.sessionIsCurrent(epoch)) return { ok: false as const, error: 'unexpected' as const };
+      // Release before sync — performSync also takes the inter-op lock.
+      cloudOperationCoordinator.end(lockKind);
+      releaseAuthLock = false;
+      await authRequest(() => this.sync(), 2000).catch(() => undefined);
+      if (this.state.user?.id !== result.user.id) return { ok: false as const, error: 'session_expired' as const };
       return result;
+    } finally {
+      if (releaseAuthLock) cloudOperationCoordinator.end(lockKind);
     }
-    if (!this.hasAuthenticatedSession()) {
-      markConfirmationEmailSent();
-      this.setState({
-        status: 'signed_out',
-        user: null,
-        lastError: null,
-        pendingConfirmationEmail: email.trim(),
-        pendingConfirmationReason: 'signup',
-        sessionReady: true,
-      });
-      return { ok: false as const, error: 'confirm_email' as const, email: email.trim() };
-    }
-    await this.showOwner(result.user.id);
-    if (!this.sessionIsCurrent(epoch)) {
-      return { ok: false as const, error: 'unexpected' as const };
-    }
-    setAuthDraftEmail('');
-    this.setState({
-      user: result.user,
-      lastSyncedAt: null,
-      status: 'pending',
-      lastError: null,
-      pendingConfirmationEmail: null,
-      pendingConfirmationReason: null,
-      sessionReady: true,
-    });
-    await applySignupProfile(this.storage, result.user, () => this.sessionIsCurrent(epoch));
-    await this.mirrorProfile();
-    if (!this.sessionIsCurrent(epoch)) return { ok: false as const, error: 'unexpected' as const };
-    await authRequest(() => this.sync(), 2000).catch(() => undefined);
-    if (this.state.user?.id !== result.user.id) return { ok: false as const, error: 'session_expired' as const };
-    return result;
   }
 
   noteBackgroundFailure(stage: string,error:unknown):void {
@@ -1017,7 +1044,21 @@ export class CloudSyncEngine {
       this.setState({ user, status: 'offline', lastError: null });
       return this.getState();
     }
+    if (decision.defer) {
+      this.setState({ user, status: 'waiting_wifi', lastError: null });
+      return this.getState();
+    }
     this.setState({ user, status: 'syncing', lastError: null });
+    // Serialize against restore / account switch (Lot 10 inter-op lock).
+    const began = await cloudOperationCoordinator.tryBegin('sync', ownerId);
+    if (!began.ok) {
+      this.setState({
+        user,
+        status: 'pending',
+        lastError: null,
+      });
+      return this.getState();
+    }
     try {
       this.syncAudit.reads++;
       const remoteDocs = await cloudStep('sync.list_documents', 'remote', () => this.remote.listDocuments(user.id));
@@ -1127,6 +1168,7 @@ export class CloudSyncEngine {
         lastError: this.state.lastError === 'local_save_failed' ? 'local_save_failed' : ['unexpected', 'offline'].includes(diagnostic.kind) ? 'sync_failed' : diagnostic.kind,
       });
     } finally {
+      cloudOperationCoordinator.end('sync');
       if (!stale() && this.quotaBlocked) {
         this.followUpSync = false;
         if(this.syncTimer){clearTimeout(this.syncTimer);this.syncTimer=null;}

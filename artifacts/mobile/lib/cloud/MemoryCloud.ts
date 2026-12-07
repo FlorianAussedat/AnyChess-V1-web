@@ -2,6 +2,8 @@ import type {
   CloudAuth,
   CloudAuthResult,
   CloudDocument,
+  CloudPrivateBackupMeta,
+  CloudPrivateBackupRecord,
   CloudRemote,
   CloudUser,
 } from './types.ts';
@@ -63,12 +65,25 @@ export class MemoryCloudAuth implements CloudAuth {
 
 export class MemoryCloudRemote implements CloudRemote {
   private readonly docs = new Map<string, Map<string, CloudDocument>>();
+  private readonly privateBackups = new Map<
+    string,
+    Map<string, CloudPrivateBackupRecord>
+  >();
 
   private bucket(userId: string): Map<string, CloudDocument> {
     let row = this.docs.get(userId);
     if (!row) {
       row = new Map();
       this.docs.set(userId, row);
+    }
+    return row;
+  }
+
+  private backupBucket(userId: string): Map<string, CloudPrivateBackupRecord> {
+    let row = this.privateBackups.get(userId);
+    if (!row) {
+      row = new Map();
+      this.privateBackups.set(userId, row);
     }
     return row;
   }
@@ -83,5 +98,38 @@ export class MemoryCloudRemote implements CloudRemote {
 
   peek(userId: string, docKey: string): CloudDocument | undefined {
     return this.docs.get(userId)?.get(docKey);
+  }
+
+  async listPrivateBackups(userId: string): Promise<CloudPrivateBackupMeta[]> {
+    return [...this.backupBucket(userId).values()].map(
+      ({ fileText: _f, ...meta }) => meta,
+    );
+  }
+
+  async putPrivateBackup(
+    userId: string,
+    backup: CloudPrivateBackupRecord,
+  ): Promise<CloudPrivateBackupMeta> {
+    const bucket = this.backupBucket(userId);
+    for (const existing of bucket.values()) {
+      if (existing.contentSha256 === backup.contentSha256) {
+        const { fileText: _f, ...meta } = existing;
+        return meta;
+      }
+    }
+    bucket.set(backup.id, { ...backup });
+    const { fileText: _f, ...meta } = backup;
+    return meta;
+  }
+
+  async getPrivateBackup(
+    userId: string,
+    backupId: string,
+  ): Promise<CloudPrivateBackupRecord | null> {
+    return this.backupBucket(userId).get(backupId) ?? null;
+  }
+
+  async deletePrivateBackup(userId: string, backupId: string): Promise<void> {
+    this.backupBucket(userId).delete(backupId);
   }
 }
