@@ -16,7 +16,7 @@ Package Preview : `com.anychess.preview` · Installable par-dessus vc21 (même c
 | 02 — Fiches pédagogiques | #188 | ✅ `cb21c9d` | (via #188) | Différé → lot 13 |
 | 03 — Apprendre avant de réviser | #189 | ✅ `a828a0c` | `5bcd029` (HEAD PR) → merge `a828a0c` | Différé → lot 13 |
 | 04 — Variantes alternatives / indices communs | #190 | ✅ `c509f45` | `b8a6afd` (HEAD PR) → merge `c509f45` | Différé → lot 13 |
-| 05 — Mon entraînement intelligent | brouillon | ☐ | — | Différé → lot 13 |
+| 05 — Mon entraînement intelligent | #191 brouillon | ☐ | `bdd148d` (fiabilisation) | Différé → lot 13 |
 | 06 — Connaissances et statistiques | — | ☐ | — | Différé |
 | 07 — Arbre pédagogique / santé répertoire | — | ☐ | — | Différé |
 | 08 — Mes parties : PGN, Chess.com, Lichess | — | ☐ | — | Différé |
@@ -157,20 +157,23 @@ Recette Pixel **non déclarée**.
 
 ## Lot 05 — à vérifier sur Pixel (après APK lot 13)
 
-PR brouillon · branche `cursor/openings-intelligent-training-01-c3c4` · **pas** d’EAS / APK / versionCode.  
-Recette Pixel **non déclarée**.
+PR brouillon #191 · branche `cursor/openings-intelligent-training-01-c3c4` · HEAD `bdd148d` · **pas** d’EAS / APK / versionCode.  
+Recette Pixel **non déclarée**. Détail : `docs/openings-0.0.8-lot05-pixel-checklist.md`.
 
 ### Mon entraînement
 
-- [ ] Programme du jour + CTA révision intelligente (mode libre)
-- [ ] Raisons alignées sur le moteur ; échéances 7 jours
-- [ ] Apprentissage séparé sans activation auto
-- [ ] Filtres camp / états vides
+- [ ] Programme du jour + CTA **Jouer** / **Réciter** (mode libre)
+- [ ] Périmètre camp + dossier/famille conservé jusqu’à la ligne suivante
+- [ ] Raisons alignées sur le moteur ; échéances 7 jours (retards inclus)
+- [ ] Apprentissage séparé sans activation auto ; navigation variante / dossier
+- [ ] FE : lignes ≠ positions ; hors périmètre exclues
+- [ ] Erreur de chargement distincte d’un répertoire vide
 - [ ] Non-régression lots 01–04
 
 ### Docs lot 05
 
 - `artifacts/mobile/docs/openings-0.0.8-lot05-intelligent-training.md`
+- `artifacts/mobile/docs/openings-0.0.8-lot05-algorithm.md`
 - `docs/openings-0.0.8-lot05-pixel-checklist.md`
 - `docs/openings-lot05-mon-entrainement-mock.png`
 
