@@ -65,6 +65,7 @@ export async function publishCommunityRepertoire(input: {
       sheetCount: built.sheetCount,
       hasPgnComments: built.hasPgnComments,
       hasFolderSheets: built.hasFolderSheets,
+      commentCoverage: built.commentCoverage,
       contentSha256: built.contentSha256,
       byteSize: built.byteSize,
       content: built.content,

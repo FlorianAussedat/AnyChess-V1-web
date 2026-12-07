@@ -4,6 +4,8 @@ import { isOpeningStatsBatchKey } from '../openingStats/types.ts';
 import { listOpeningStatsBatchKeysFromStorage } from '../openingStats/batchKeys.ts';
 import { isRepertoireBodyKey } from '../repertoire/storage/repertoireBodyShards.ts';
 import { WORKSPACE_GENERATION_DOC_KEY } from './workspaceGeneration.ts';
+import { COMMUNITY_DOWNLOADS_KEY } from '../communityRepertoires/provenance.ts';
+import { COMMUNITY_PENDING_DOWNLOAD_COUNTS_KEY } from '../communityRepertoires/downloadCounterRetry.ts';
 
 /**
  * User-owned documents that follow a device across sign-in.
@@ -35,6 +37,8 @@ export const SYNCABLE_STORAGE_KEYS = [
   StorageKeys.endgameTrainingV2.key,
   StorageKeys.theoreticalEndgameV2.key,
   StorageKeys.continueLineRecent.key,
+  COMMUNITY_DOWNLOADS_KEY,
+  COMMUNITY_PENDING_DOWNLOAD_COUNTS_KEY,
 ] as const;
 
 export type SyncableStorageKey = (typeof SYNCABLE_STORAGE_KEYS)[number];

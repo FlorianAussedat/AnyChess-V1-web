@@ -1139,6 +1139,28 @@ export type MessageKey =
   | 'community.withdrawConfirm'
   | 'community.withdrawn'
   | 'community.publishAction'
+  | 'community.catalogNotSignedIn'
+  | 'community.catalogUnconfigured'
+  | 'community.catalogMigrationUnavailable'
+  | 'community.catalogOffline'
+  | 'community.metaUpdated'
+  | 'community.commentCoverage'
+  | 'community.selectItems'
+  | 'community.selectItemsHint'
+  | 'community.diffNew'
+  | 'community.diffModified'
+  | 'community.diffUnchanged'
+  | 'community.diffRemoved'
+  | 'community.removedItemsNote'
+  | 'community.downloadSelected'
+  | 'community.downloadSuccessPendingCount'
+  | 'community.reportTitle'
+  | 'community.reportConfirm'
+  | 'community.reportReasonPlaceholder'
+  | 'community.reportSubmit'
+  | 'community.reportSent'
+  | 'community.reportSentBody'
+  | 'community.reportFailed'
   | 'settings.levelDecrease'
   | 'settings.levelIncrease'
   | 'settings.title'
@@ -3720,7 +3742,7 @@ const fr: Dict = {
   'community.tagSheets': 'Fiches',
   'community.explore': 'Explorer le répertoire',
   'community.mockNote':
-    'Catalogue démo — migration cloud préparée, design à finaliser au lot 12.',
+    'Design catalogue à finaliser au lot 12.',
   'community.loadError': 'Impossible de charger le catalogue.',
   'community.empty': 'Aucun répertoire ne correspond à ta recherche.',
   'community.missing': 'Publication introuvable ou retirée.',
@@ -3754,7 +3776,7 @@ const fr: Dict = {
   'community.fieldSide': 'Camp',
   'community.fieldLanguage': 'Langue',
   'community.publishPreviewStats':
-    'Aperçu : {folders} dossiers · {files} PGN · {sheets} fiches · ~{lines} lignes',
+    'Aperçu exact : {folders} dossiers · {files} PGN · {sheets} fiches · {lines} lignes · commentaires {comments}% · {bytes} octets UTF-8',
   'community.publishExclusions':
     'Exclus : stats, connaissances, activations, parties, préférences, sauvegardes.',
   'community.rightsAttest':
@@ -3770,6 +3792,28 @@ const fr: Dict = {
     'Retirer cette publication du catalogue ? Les copies déjà téléchargées restent chez leurs propriétaires.',
   'community.withdrawn': 'retirée',
   'community.publishAction': 'Publier mon répertoire',
+  'community.catalogNotSignedIn': 'Connecte-toi pour parcourir le catalogue communautaire.',
+  'community.catalogUnconfigured': 'Cloud non configuré sur cet appareil.',
+  'community.catalogMigrationUnavailable': 'Catalogue cloud indisponible (migration non appliquée).',
+  'community.catalogOffline': 'Hors ligne — impossible de charger le catalogue.',
+  'community.metaUpdated': 'v{version} · maj {date}',
+  'community.commentCoverage': 'commentaires ~{pct}%',
+  'community.selectItems': 'Éléments à récupérer',
+  'community.selectItemsHint': 'Les fichiers déjà présents chez toi ne sont jamais écrasés : une copie supplémentaire est créée.',
+  'community.diffNew': 'Nouveau',
+  'community.diffModified': 'Modifié par l’auteur',
+  'community.diffUnchanged': 'Déjà téléchargé',
+  'community.diffRemoved': 'Retiré de la publication',
+  'community.removedItemsNote': '{count} élément(s) retirés côté auteur — tes copies locales sont conservées.',
+  'community.downloadSelected': 'Télécharger la sélection',
+  'community.downloadSuccessPendingCount': 'Copie créée. Le compteur de téléchargements sera confirmé dès que le réseau le permettra.',
+  'community.reportTitle': 'Signaler cette publication',
+  'community.reportConfirm': 'Envoyer ce signalement aux modérateurs ?',
+  'community.reportReasonPlaceholder': 'Motif (spam, droits, contenu inapproprié…)',
+  'community.reportSubmit': 'Envoyer le signalement',
+  'community.reportSent': 'Signalement envoyé',
+  'community.reportSentBody': 'Merci. L’équipe examinera cette publication.',
+  'community.reportFailed': 'Signalement impossible',
   'settings.levelDecrease': 'Diminuer le niveau',
   'settings.levelIncrease': 'Augmenter le niveau',
   'settings.title': 'Paramètres',
@@ -6488,7 +6532,7 @@ const en: Dict = {
   'community.tagSheets': 'Sheets',
   'community.explore': 'Explore repertoire',
   'community.mockNote':
-    'Demo catalog — cloud migration prepared; visual polish in lot 12.',
+    'Catalog visual polish lands in lot 12.',
   'community.loadError': 'Could not load the catalog.',
   'community.empty': 'No repertoire matches your search.',
   'community.missing': 'Publication missing or withdrawn.',
@@ -6522,7 +6566,7 @@ const en: Dict = {
   'community.fieldSide': 'Side',
   'community.fieldLanguage': 'Language',
   'community.publishPreviewStats':
-    'Preview: {folders} folders · {files} PGNs · {sheets} sheets · ~{lines} lines',
+    'Exact preview: {folders} folders · {files} PGN · {sheets} sheets · {lines} lines · comments {comments}% · {bytes} UTF-8 bytes',
   'community.publishExclusions':
     'Excluded: stats, knowledge, activations, games, preferences, backups.',
   'community.rightsAttest':
@@ -6538,6 +6582,28 @@ const en: Dict = {
     'Withdraw this publication from the catalog? Copies already downloaded stay with their owners.',
   'community.withdrawn': 'withdrawn',
   'community.publishAction': 'Publish my repertoire',
+  'community.catalogNotSignedIn': 'Sign in to browse the community catalog.',
+  'community.catalogUnconfigured': 'Cloud is not configured on this device.',
+  'community.catalogMigrationUnavailable': 'Cloud catalog unavailable (migration not applied).',
+  'community.catalogOffline': 'Offline — cannot load the catalog.',
+  'community.metaUpdated': 'v{version} · updated {date}',
+  'community.commentCoverage': 'comments ~{pct}%',
+  'community.selectItems': 'Items to download',
+  'community.selectItemsHint': 'Files already on your device are never overwritten: an extra copy is created.',
+  'community.diffNew': 'New',
+  'community.diffModified': 'Changed by author',
+  'community.diffUnchanged': 'Already downloaded',
+  'community.diffRemoved': 'Removed from publication',
+  'community.removedItemsNote': '{count} item(s) removed by the author — your local copies are kept.',
+  'community.downloadSelected': 'Download selection',
+  'community.downloadSuccessPendingCount': 'Copy created. The download counter will confirm once the network allows it.',
+  'community.reportTitle': 'Report this publication',
+  'community.reportConfirm': 'Send this report to moderators?',
+  'community.reportReasonPlaceholder': 'Reason (spam, copyright, inappropriate…)',
+  'community.reportSubmit': 'Send report',
+  'community.reportSent': 'Report sent',
+  'community.reportSentBody': 'Thanks. The team will review this publication.',
+  'community.reportFailed': 'Could not send report',
   'settings.levelDecrease': 'Decrease level',
   'settings.levelIncrease': 'Increase level',
   'settings.title': 'Settings',

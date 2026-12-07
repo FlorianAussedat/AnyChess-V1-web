@@ -178,6 +178,17 @@ export class CloudSyncEngine {
     return token?.trim() || null;
   }
 
+  /** Best-effort session refresh for community / REST adapters sharing this engine. */
+  async refreshAccessToken(): Promise<boolean> {
+    const auth = this.auth as { refreshSession?: () => Promise<boolean> };
+    if (typeof auth.refreshSession !== 'function') return false;
+    try {
+      return Boolean(await auth.refreshSession());
+    } catch {
+      return false;
+    }
+  }
+
   sessionGuard(): () => boolean {
     const epoch = this.sessionEpoch;
     return () => this.sessionEpoch === epoch;

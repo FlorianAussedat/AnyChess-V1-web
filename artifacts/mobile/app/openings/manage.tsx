@@ -12,7 +12,7 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter, type Href } from 'expo-router';
+import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useColors } from '@/hooks/useColors';
 import { useAppSafeInsets } from '@/hooks/useAppSafeInsets';
 import { useTranslation } from '@/hooks/useTranslation';
@@ -113,6 +113,9 @@ export default function OpeningsManageScreen() {
   const { t } = useTranslation();
   const { contentTop, contentBottom } = useAppSafeInsets();
   const router = useRouter();
+  const { communityPublicationId } = useLocalSearchParams<{
+    communityPublicationId?: string;
+  }>();
   const access = usePersonalPgnAccess();
 
   const {
@@ -981,8 +984,11 @@ export default function OpeningsManageScreen() {
     onDeleteFolder: askDeleteFolder,
     onDuplicateFolder: askDuplicateFolder,
     onPublishFolder: (folder: RepertoireFolder) => {
+      const pubQuery = communityPublicationId
+        ? `&publicationId=${encodeURIComponent(String(communityPublicationId))}`
+        : '';
       router.push(
-        `/openings/community/publish?folderId=${encodeURIComponent(folder.id)}` as Href,
+        `/openings/community/publish?folderId=${encodeURIComponent(folder.id)}${pubQuery}` as Href,
       );
     },
     onReorderFolder: (folder: RepertoireFolder, direction: 'up' | 'down') => {

@@ -1,13 +1,14 @@
 /**
- * Lot 11 — publication detail + read-only explore + download.
+ * Lot 11 — publication detail + read-only explore + download / partial update / report.
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
@@ -18,16 +19,34 @@ import { useCloudAccount } from '@/hooks/useCloudAccount';
 import { useTranslation } from '@/hooks/useTranslation';
 import { DesignTokens } from '@/constants/designTokens';
 import { presentAppDialog } from '@/lib/ui/appDialogStore';
+import { confirmAction } from '@/lib/openings/confirmAction';
+import { repertoireService } from '@/lib/repertoire';
 import {
+  buildPublicationFingerprints,
+  comparePublicationContent,
   downloadCommunityRepertoire,
   getCommunityRemote,
   getDownloadProvenance,
   hasUpdateAvailable,
-  seedDemoCommunityCatalog,
+  type CommunityContentDiffItem,
   type CommunityPublication,
-  MemoryCommunityRemote,
 } from '@/lib/communityRepertoires';
 import { defaultKeyValueStorage } from '@/lib/storage/AsyncKeyValueStorage';
+
+function folderDepth(
+  folders: CommunityPublication['content']['folders'],
+  id: string,
+): number {
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  let depth = 0;
+  let cur = byId.get(id);
+  let guard = 0;
+  while (cur?.parentId && guard++ < 64) {
+    depth += 1;
+    cur = byId.get(cur.parentId);
+  }
+  return depth;
+}
 
 export default function CommunityPublicationDetailScreen() {
   const { publicationId } = useLocalSearchParams<{ publicationId?: string }>();
@@ -42,6 +61,10 @@ export default function CommunityPublicationDetailScreen() {
   const [busy, setBusy] = useState(false);
   const [updateBanner, setUpdateBanner] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [diffItems, setDiffItems] = useState<CommunityContentDiffItem[]>([]);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [showReport, setShowReport] = useState(false);
+  const [reportReason, setReportReason] = useState('');
 
   const load = useCallback(async () => {
     if (!publicationId) return;
@@ -49,14 +72,33 @@ export default function CommunityPublicationDetailScreen() {
     setError(null);
     try {
       const remote = getCommunityRemote();
-      if (remote instanceof MemoryCommunityRemote) {
-        seedDemoCommunityCatalog(remote);
-      }
       const next = await remote.getPublication(publicationId);
       setPub(next);
       if (next) {
         const prov = await getDownloadProvenance(next.id, defaultKeyValueStorage);
-        setUpdateBanner(hasUpdateAvailable(prov, next.version));
+        const fingerprints = await buildPublicationFingerprints(next.content);
+        setUpdateBanner(hasUpdateAvailable(prov, next.version, fingerprints));
+        const diff = await comparePublicationContent({
+          publication: next,
+          provenance: prov,
+        });
+        setDiffItems(diff.items);
+        const initial = new Set(
+          diff.items
+            .filter((i) => i.kind === 'new' || i.kind === 'modified' || !prov)
+            .filter((i) => i.kind !== 'removed')
+            .map((i) => i.contentId),
+        );
+        // First download: select everything importable.
+        if (!prov) {
+          setSelected(
+            new Set(
+              diff.items.filter((i) => i.kind !== 'removed').map((i) => i.contentId),
+            ),
+          );
+        } else {
+          setSelected(initial);
+        }
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -69,6 +111,25 @@ export default function CommunityPublicationDetailScreen() {
     void load();
   }, [load]);
 
+  const orderedFolders = useMemo(() => {
+    if (!pub) return [];
+    return [...pub.content.folders].sort((a, b) => {
+      const da = folderDepth(pub.content.folders, a.id);
+      const db = folderDepth(pub.content.folders, b.id);
+      if (da !== db) return da - db;
+      return (a.sortIndex ?? 0) - (b.sortIndex ?? 0);
+    });
+  }, [pub]);
+
+  const toggle = (contentId: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(contentId)) next.delete(contentId);
+      else next.add(contentId);
+      return next;
+    });
+  };
+
   const onDownload = async () => {
     if (!pub || busy) return;
     setBusy(true);
@@ -79,6 +140,7 @@ export default function CommunityPublicationDetailScreen() {
         remote: getCommunityRemote(),
         publication: pub,
         storage: defaultKeyValueStorage,
+        selectedContentIds: [...selected],
       });
       if (!result.ok) {
         presentAppDialog({
@@ -89,9 +151,12 @@ export default function CommunityPublicationDetailScreen() {
         });
         return;
       }
+      await repertoireService.ensureLoaded();
       presentAppDialog({
         title: t('community.downloadSuccess'),
-        message: t('community.downloadSuccessBody'),
+        message: result.pendingCountRetry
+          ? t('community.downloadSuccessPendingCount')
+          : t('community.downloadSuccessBody'),
         variant: 'info',
         actions: [
           {
@@ -105,6 +170,54 @@ export default function CommunityPublicationDetailScreen() {
       await load();
     } finally {
       setBusy(false);
+    }
+  };
+
+  const onReport = () => {
+    if (!pub || !cloud.user || !reportReason.trim()) return;
+    confirmAction(
+      t('community.reportTitle'),
+      t('community.reportConfirm'),
+      () => {
+        void (async () => {
+          try {
+            await getCommunityRemote().reportPublication(
+              cloud.user!.id,
+              pub.id,
+              reportReason.trim(),
+            );
+            setShowReport(false);
+            setReportReason('');
+            presentAppDialog({
+              title: t('community.reportSent'),
+              message: t('community.reportSentBody'),
+              variant: 'info',
+              actions: [{ label: t('common.close'), onPress: () => {} }],
+            });
+          } catch (e) {
+            presentAppDialog({
+              title: t('community.reportFailed'),
+              message: e instanceof Error ? e.message : String(e),
+              variant: 'info',
+              actions: [{ label: t('common.close'), onPress: () => {} }],
+            });
+          }
+        })();
+      },
+      { confirmLabel: t('community.reportSubmit') },
+    );
+  };
+
+  const diffLabel = (kind: CommunityContentDiffItem['kind']) => {
+    switch (kind) {
+      case 'new':
+        return t('community.diffNew');
+      case 'modified':
+        return t('community.diffModified');
+      case 'unchanged':
+        return t('community.diffUnchanged');
+      case 'removed':
+        return t('community.diffRemoved');
     }
   };
 
@@ -164,73 +277,172 @@ export default function CommunityPublicationDetailScreen() {
               version: pub.version,
             })}
           </Text>
+          <Text style={{ color: colors.mutedForeground, fontSize: 12, marginTop: 4 }}>
+            {t('community.metaUpdated', {
+              date: (pub.updatedAtIso || '').slice(0, 10),
+              version: pub.version,
+            })}
+            {pub.hasPgnComments && typeof pub.commentCoverage === 'number'
+              ? ` · ${t('community.commentCoverage', {
+                  pct: Math.round(pub.commentCoverage * 100),
+                })}`
+              : ''}
+          </Text>
 
           <Text style={[styles.section, { color: colors.foreground }]}>
             {t('community.treePreview')}
           </Text>
-          {pub.content.folders.map((folder) => (
-            <View key={folder.id} style={styles.treeRow}>
-              <Text style={{ color: colors.foreground, fontWeight: '600' }}>
-                {folder.name}
-              </Text>
-              {pub.content.files
-                .filter((f) => f.folderId === folder.id)
-                .map((file) => (
-                  <Pressable
-                    key={file.id}
-                    testID={`community-preview-file-${file.id}`}
-                    onPress={() =>
-                      router.push(
-                        `/openings/community/preview?publicationId=${pub.id}&fileId=${file.id}` as Href,
-                      )
-                    }
-                    style={{ marginTop: 6, marginLeft: 12 }}
-                  >
-                    <Text style={{ color: colors.primary }}>
-                      {file.displayName ?? file.filename}
-                    </Text>
-                  </Pressable>
-                ))}
-            </View>
-          ))}
-
-          {pub.content.sheets.length > 0 ? (
-            <>
-              <Text style={[styles.section, { color: colors.foreground }]}>
-                {t('community.sheetsPreview')}
-              </Text>
-              {pub.content.sheets.map((sheet) => (
-                <Text
-                  key={sheet.folderId}
-                  style={{ color: colors.mutedForeground, marginTop: 4 }}
-                >
-                  • {t('community.sheetForFolder', { folderId: sheet.folderId })}
+          {orderedFolders.map((folder) => {
+            const depth = folderDepth(pub.content.folders, folder.id);
+            return (
+              <View
+                key={folder.id}
+                style={[styles.treeRow, { marginLeft: depth * 14 }]}
+                testID={`community-folder-${folder.id}`}
+              >
+                <Text style={{ color: colors.foreground, fontWeight: '600' }}>
+                  {folder.name}
                 </Text>
-              ))}
-            </>
+                {pub.content.files
+                  .filter((f) => f.folderId === folder.id)
+                  .map((file) => (
+                    <Pressable
+                      key={file.id}
+                      testID={`community-preview-file-${file.id}`}
+                      onPress={() =>
+                        router.push(
+                          `/openings/community/preview?publicationId=${pub.id}&fileId=${file.id}` as Href,
+                        )
+                      }
+                      style={{ marginTop: 6, marginLeft: 12 }}
+                    >
+                      <Text style={{ color: colors.primary }}>
+                        {file.displayName ?? file.filename}
+                      </Text>
+                    </Pressable>
+                  ))}
+                {pub.content.sheets
+                  .filter((s) => s.folderId === folder.id)
+                  .map((sheet) => (
+                    <Pressable
+                      key={`sheet-${sheet.folderId}`}
+                      testID={`community-preview-sheet-${sheet.folderId}`}
+                      onPress={() =>
+                        router.push(
+                          `/openings/community/preview?publicationId=${pub.id}&sheetFolderId=${sheet.folderId}` as Href,
+                        )
+                      }
+                      style={{ marginTop: 6, marginLeft: 12 }}
+                    >
+                      <Text style={{ color: colors.primary }}>
+                        {t('community.sheetForFolder', { folderId: folder.name })}
+                      </Text>
+                    </Pressable>
+                  ))}
+              </View>
+            );
+          })}
+
+          <Text style={[styles.section, { color: colors.foreground }]}>
+            {t('community.selectItems')}
+          </Text>
+          <Text style={{ color: colors.mutedForeground, fontSize: 12, marginBottom: 6 }}>
+            {t('community.selectItemsHint')}
+          </Text>
+          {diffItems
+            .filter((item) => item.kind !== 'removed' && item.entity !== 'folder')
+            .map((item) => {
+              const checked = selected.has(item.contentId);
+              return (
+                <Pressable
+                  key={item.contentId}
+                  testID={`community-diff-${item.contentId}`}
+                  onPress={() => toggle(item.contentId)}
+                  style={[
+                    styles.diffRow,
+                    { borderColor: colors.border, backgroundColor: colors.card },
+                  ]}
+                >
+                  <Text style={{ color: colors.foreground, flex: 1 }}>
+                    {checked ? '☑' : '☐'} {item.label}
+                  </Text>
+                  <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
+                    {diffLabel(item.kind)}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          {diffItems.some((i) => i.kind === 'removed') ? (
+            <Text style={{ color: colors.mutedForeground, marginTop: 8, fontSize: 12 }}>
+              {t('community.removedItemsNote', {
+                count: diffItems.filter((i) => i.kind === 'removed').length,
+              })}
+            </Text>
           ) : null}
 
           <Pressable
             testID="community-download"
-            disabled={busy || !cloud.user}
+            disabled={busy || !cloud.user || selected.size === 0}
             onPress={() => void onDownload()}
             style={[
               styles.cta,
               {
                 backgroundColor: colors.primary,
-                opacity: busy || !cloud.user ? 0.5 : 1,
+                opacity: busy || !cloud.user || selected.size === 0 ? 0.5 : 1,
               },
             ]}
           >
             <Text style={{ color: colors.primaryForeground, fontWeight: '700' }}>
               {cloud.user
-                ? t('community.download')
+                ? updateBanner
+                  ? t('community.downloadSelected')
+                  : t('community.download')
                 : t('community.signInToDownload')}
             </Text>
           </Pressable>
           <Text style={{ color: colors.mutedForeground, fontSize: 12, marginTop: 8 }}>
             {t('community.downloadHint')}
           </Text>
+
+          <Pressable
+            testID="community-report-toggle"
+            onPress={() => setShowReport((v) => !v)}
+            style={{ marginTop: 20 }}
+          >
+            <Text style={{ color: colors.destructive }}>{t('community.reportTitle')}</Text>
+          </Pressable>
+          {showReport ? (
+            <View style={{ marginTop: 8, gap: 8 }} testID="community-report-form">
+              <TextInput
+                testID="community-report-reason"
+                value={reportReason}
+                onChangeText={setReportReason}
+                placeholder={t('community.reportReasonPlaceholder')}
+                placeholderTextColor={colors.mutedForeground}
+                style={[
+                  styles.reportInput,
+                  { color: colors.foreground, borderColor: colors.border },
+                ]}
+                multiline
+              />
+              <Pressable
+                testID="community-report-submit"
+                disabled={!cloud.user || !reportReason.trim()}
+                onPress={onReport}
+                style={[
+                  styles.cta,
+                  {
+                    backgroundColor: colors.destructive,
+                    opacity: !cloud.user || !reportReason.trim() ? 0.5 : 1,
+                  },
+                ]}
+              >
+                <Text style={{ color: '#fff', fontWeight: '700' }}>
+                  {t('community.reportSubmit')}
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
         </ScrollView>
       )}
     </View>
@@ -265,5 +477,21 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 12,
     marginBottom: 8,
+  },
+  diffRow: {
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 10,
+    marginTop: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  reportInput: {
+    borderWidth: 1,
+    borderRadius: 10,
+    minHeight: 80,
+    padding: 10,
+    textAlignVertical: 'top',
   },
 });

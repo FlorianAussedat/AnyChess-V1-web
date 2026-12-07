@@ -65,9 +65,7 @@ export default function CommunityPublishScreen() {
         setTitle(folder.name);
         setSide(folder.side === 'black' ? 'black' : 'white');
       }
-      if (cloud.user?.email) {
-        setAuthor(cloud.user.email.split('@')[0] ?? 'Joueur');
-      }
+      // Never auto-fill the account email as the public author name.
       try {
         const built = await buildPublishContent({
           rootFolderId: folderId,
@@ -82,13 +80,17 @@ export default function CommunityPublishScreen() {
             files: built.fileCount,
             sheets: built.sheetCount,
             lines: built.lineCount,
+            comments: built.hasPgnComments
+              ? Math.round(built.commentCoverage * 100)
+              : 0,
+            bytes: built.byteSize,
           }),
         );
       } catch (e) {
         setPreview(e instanceof Error ? e.message : String(e));
       }
     })();
-  }, [folderId, cloud.user?.email, t]);
+  }, [folderId, t]);
 
   const onPublish = async () => {
     if (!folderId || busy) return;

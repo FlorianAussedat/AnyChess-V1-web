@@ -4,6 +4,7 @@
 import type {
   CommunityCatalogPage,
   CommunityCatalogQuery,
+  CommunityCatalogState,
   CommunityPublication,
   CommunityPublicationMeta,
   CommunityRemote,
@@ -77,6 +78,17 @@ export class MemoryCommunityRemote implements CommunityRemote {
       limit,
       hasMore: offset + items.length < filtered.length,
     };
+  }
+
+  async loadCatalog(query: CommunityCatalogQuery): Promise<CommunityCatalogState> {
+    const page = await this.listCatalog(query);
+    if (page.total === 0 || page.items.length === 0) return { kind: 'empty', page };
+    return { kind: 'ok', page };
+  }
+
+  async getPublicationMeta(id: string): Promise<CommunityPublicationMeta | null> {
+    const pub = await this.getPublication(id);
+    return pub ? metaOf(pub) : null;
   }
 
   async getPublication(id: string): Promise<CommunityPublication | null> {

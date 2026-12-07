@@ -117,6 +117,20 @@ export default function CommunityMineScreen() {
                   <Text style={{ color: colors.primary }}>{t('community.viewPublication')}</Text>
                 </Pressable>
                 {!item.withdrawnAtIso ? (
+                  <Pressable
+                    testID={`community-mine-update-${item.id}`}
+                    onPress={() =>
+                      router.push(
+                        `/openings/manage?communityPublicationId=${encodeURIComponent(item.id)}` as Href,
+                      )
+                    }
+                  >
+                    <Text style={{ color: colors.primary }}>
+                      {t('community.updatePublication')}
+                    </Text>
+                  </Pressable>
+                ) : null}
+                {!item.withdrawnAtIso ? (
                   <Pressable onPress={() => onWithdraw(item.id)}>
                     <Text style={{ color: colors.destructive }}>{t('community.withdraw')}</Text>
                   </Pressable>

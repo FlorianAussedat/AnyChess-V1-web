@@ -1,8 +1,8 @@
 /**
- * Lot 11 — read-only PGN consultation before download.
- * Does not touch personal repertoire / stats.
+ * Lot 11 — full read-only PGN / sheet consultation before download.
+ * Uses the real opening-study engine. No personal side effects.
  */
-import React, { useMemo } from 'react';
+import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { ScreenHeader } from '@/components/ScreenHeader';
@@ -10,64 +10,49 @@ import { useAppSafeInsets } from '@/hooks/useAppSafeInsets';
 import { useColors } from '@/hooks/useColors';
 import { useTranslation } from '@/hooks/useTranslation';
 import { DesignTokens } from '@/constants/designTokens';
-import { ChessBoard } from '@/components/ChessBoard';
-import { boardFromFen } from '@/lib/chessCulture';
-import { Chess } from 'chess.js';
-import {
-  getCommunityRemote,
-  seedDemoCommunityCatalog,
-  MemoryCommunityRemote,
-} from '@/lib/communityRepertoires';
-
-function firstFenFromPgn(pgn: string): { fen: string; sans: string[] } {
-  try {
-    const chess = new Chess();
-    chess.loadPgn(pgn, { strict: false });
-    const history = chess.history();
-    const replay = new Chess();
-    const sans: string[] = [];
-    for (const san of history.slice(0, 12)) {
-      const move = replay.move(san);
-      if (!move) break;
-      sans.push(move.san);
-    }
-    return { fen: replay.fen(), sans };
-  } catch {
-    return {
-      fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
-      sans: [],
-    };
-  }
-}
+import { CommunityReadOnlyPgnView } from '@/components/community/CommunityReadOnlyPgnView';
+import { CommunityReadOnlySheetView } from '@/components/community/CommunityReadOnlySheetView';
+import { getCommunityRemote } from '@/lib/communityRepertoires';
+import type { CommunitySide } from '@/lib/communityRepertoires';
 
 export default function CommunityPreviewScreen() {
-  const { publicationId, fileId } = useLocalSearchParams<{
+  const { publicationId, fileId, sheetFolderId } = useLocalSearchParams<{
     publicationId?: string;
     fileId?: string;
+    sheetFolderId?: string;
   }>();
   const { t } = useTranslation();
   const colors = useColors();
   const insets = useAppSafeInsets();
 
   const remote = getCommunityRemote();
-  if (remote instanceof MemoryCommunityRemote) {
-    seedDemoCommunityCatalog(remote);
-  }
-
-  const [pgn, setPgn] = React.useState<string>('');
+  const [pgn, setPgn] = React.useState('');
   const [title, setTitle] = React.useState('');
+  const [side, setSide] = React.useState<CommunitySide>('white');
+  const [sheet, setSheet] = React.useState<Record<string, unknown> | null>(null);
 
   React.useEffect(() => {
     void (async () => {
-      if (!publicationId || !fileId) return;
+      if (!publicationId) return;
       const pub = await remote.getPublication(publicationId);
-      const file = pub?.content.files.find((f) => f.id === fileId);
-      setPgn(file?.pgnText ?? '');
-      setTitle(file?.displayName ?? file?.filename ?? '');
+      if (!pub) return;
+      setSide(pub.side);
+      if (fileId) {
+        const file = pub.content.files.find((f) => f.id === fileId);
+        setPgn(file?.pgnText ?? '');
+        setTitle(file?.displayName ?? file?.filename ?? '');
+        setSheet(null);
+        return;
+      }
+      if (sheetFolderId) {
+        const node = pub.content.sheets.find((s) => s.folderId === sheetFolderId);
+        setSheet(node?.sheet ?? null);
+        const folder = pub.content.folders.find((f) => f.id === sheetFolderId);
+        setTitle(folder?.name ?? t('community.sheetsPreview'));
+        setPgn('');
+      }
     })();
-  }, [publicationId, fileId, remote]);
-
-  const preview = useMemo(() => firstFenFromPgn(pgn), [pgn]);
+  }, [publicationId, fileId, sheetFolderId, remote, t]);
 
   return (
     <View
@@ -88,19 +73,12 @@ export default function CommunityPreviewScreen() {
       <Text style={{ color: colors.mutedForeground, marginBottom: 10 }}>
         {t('community.previewReadonly')}
       </Text>
-      <View style={styles.boardWrap} testID="community-preview-board">
-        <ChessBoard board={boardFromFen(preview.fen)} lastMove={null} />
-      </View>
-      <Text style={{ color: colors.mutedForeground, marginTop: 8 }}>
-        {preview.sans.join(' ')}
-      </Text>
-      <ScrollView style={styles.pgnBox}>
-        <Text
-          style={{ color: colors.foreground, fontFamily: 'monospace', fontSize: 13 }}
-          testID="community-preview-pgn"
-        >
-          {pgn}
-        </Text>
+      <ScrollView contentContainerStyle={styles.body}>
+        {sheet ? (
+          <CommunityReadOnlySheetView sheet={sheet} />
+        ) : (
+          <CommunityReadOnlyPgnView pgnText={pgn} side={side} />
+        )}
       </ScrollView>
     </View>
   );
@@ -115,9 +93,8 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontFamily: DesignTokens.typography.weightSemiBold,
   },
-  boardWrap: { alignItems: 'center', marginVertical: 8 },
-  pgnBox: {
-    marginTop: 12,
-    flex: 1,
+  body: {
+    paddingBottom: 32,
+    gap: 12,
   },
 });

@@ -1,6 +1,7 @@
 /**
  * Lot 11 — Community repertoire catalog (functional Éclipse shell).
  * Visual polish deferred to lot 12 / Codex.
+ * Never seeds fake publications into the real catalog.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -21,13 +22,14 @@ import { useTranslation } from '@/hooks/useTranslation';
 import { DesignTokens } from '@/constants/designTokens';
 import {
   getCommunityRemote,
-  seedDemoCommunityCatalog,
+  type CommunityCatalogState,
   type CommunityLanguage,
   type CommunityPublicationMeta,
   type CommunitySide,
   type CommunitySort,
-  MemoryCommunityRemote,
 } from '@/lib/communityRepertoires';
+import { flushPendingDownloadCounts } from '@/lib/communityRepertoires';
+import { useCloudAccount } from '@/hooks/useCloudAccount';
 
 type SideFilter = CommunitySide | 'all';
 
@@ -36,6 +38,7 @@ export default function CommunityCatalogScreen() {
   const colors = useColors();
   const insets = useAppSafeInsets();
   const router = useRouter();
+  const cloud = useCloudAccount();
 
   const [search, setSearch] = useState('');
   const [side, setSide] = useState<SideFilter>('all');
@@ -43,34 +46,45 @@ export default function CommunityCatalogScreen() {
   const [sort, setSort] = useState<CommunitySort>('popular');
   const [items, setItems] = useState<CommunityPublicationMeta[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [empty, setEmpty] = useState(false);
+  const [catalogState, setCatalogState] = useState<CommunityCatalogState | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
-    setError(null);
     try {
-      const remote = getCommunityRemote();
-      if (remote instanceof MemoryCommunityRemote) {
-        seedDemoCommunityCatalog(remote);
+      if (cloud.user?.id) {
+        void flushPendingDownloadCounts({
+          remote: getCommunityRemote(),
+          userId: cloud.user.id,
+        });
       }
-      const page = await remote.listCatalog({
-        search,
-        side,
-        language,
-        sort,
-        offset: 0,
-        limit: 30,
-      });
-      setItems(page.items);
-      setEmpty(page.items.length === 0);
+      const remote = getCommunityRemote();
+      const query = { search, side, language, sort, offset: 0, limit: 30 };
+      const state = remote.loadCatalog
+        ? await remote.loadCatalog(query)
+        : (() => {
+            return remote.listCatalog(query).then((page) =>
+              page.items.length === 0
+                ? ({ kind: 'empty', page } as CommunityCatalogState)
+                : ({ kind: 'ok', page } as CommunityCatalogState),
+            );
+          })();
+      const resolved = state instanceof Promise ? await state : state;
+      setCatalogState(resolved);
+      if (resolved.kind === 'ok' || resolved.kind === 'empty') {
+        setItems(resolved.page.items);
+      } else {
+        setItems([]);
+      }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setCatalogState({
+        kind: 'server-error',
+        detail: e instanceof Error ? e.message : String(e),
+      });
       setItems([]);
     } finally {
       setLoading(false);
     }
-  }, [search, side, language, sort]);
+  }, [search, side, language, sort, cloud.user?.id]);
 
   useEffect(() => {
     void load();
@@ -85,6 +99,26 @@ export default function CommunityCatalogScreen() {
       ] as const,
     [t],
   );
+
+  const statusMessage = (() => {
+    if (!catalogState) return null;
+    switch (catalogState.kind) {
+      case 'not-signed-in':
+        return t('community.catalogNotSignedIn');
+      case 'unconfigured':
+        return t('community.catalogUnconfigured');
+      case 'migration-unavailable':
+        return t('community.catalogMigrationUnavailable');
+      case 'offline':
+        return t('community.catalogOffline');
+      case 'server-error':
+        return t('community.loadError');
+      case 'empty':
+        return t('community.empty');
+      default:
+        return null;
+    }
+  })();
 
   return (
     <View
@@ -213,14 +247,40 @@ export default function CommunityCatalogScreen() {
         <View style={styles.centered} testID="community-loading">
           <ActivityIndicator color={colors.primary} />
         </View>
-      ) : error ? (
-        <View style={styles.centered} testID="community-error">
-          <Text style={{ color: colors.destructive }}>{t('community.loadError')}</Text>
-          <Text style={{ color: colors.mutedForeground, marginTop: 6 }}>{error}</Text>
-        </View>
-      ) : empty ? (
-        <View style={styles.centered} testID="community-empty">
-          <Text style={{ color: colors.mutedForeground }}>{t('community.empty')}</Text>
+      ) : statusMessage && items.length === 0 ? (
+        <View
+          style={styles.centered}
+          testID={
+            catalogState?.kind === 'empty'
+              ? 'community-empty'
+              : catalogState?.kind === 'migration-unavailable'
+                ? 'community-migration-unavailable'
+                : catalogState?.kind === 'not-signed-in'
+                  ? 'community-not-signed-in'
+                  : catalogState?.kind === 'offline'
+                    ? 'community-offline'
+                    : 'community-error'
+          }
+        >
+          <Text
+            style={{
+              color:
+                catalogState?.kind === 'empty'
+                  ? colors.mutedForeground
+                  : colors.destructive,
+            }}
+          >
+            {statusMessage}
+          </Text>
+          {catalogState &&
+          (catalogState.kind === 'offline' ||
+            catalogState.kind === 'migration-unavailable' ||
+            catalogState.kind === 'server-error') &&
+          catalogState.detail ? (
+            <Text style={{ color: colors.mutedForeground, marginTop: 6, fontSize: 12 }}>
+              {catalogState.detail}
+            </Text>
+          ) : null}
         </View>
       ) : (
         <ScrollView
@@ -285,9 +345,18 @@ export default function CommunityCatalogScreen() {
                 <Text style={[styles.tag, { color: colors.mutedForeground }]}>
                   {t('community.lineCount', { count: item.lineCount })}
                 </Text>
+                <Text style={[styles.tag, { color: colors.mutedForeground }]}>
+                  {t('community.metaUpdated', {
+                    date: (item.updatedAtIso || '').slice(0, 10),
+                    version: item.version,
+                  })}
+                </Text>
                 {item.hasPgnComments ? (
                   <Text style={[styles.tag, { color: '#34D399' }]}>
                     {t('community.tagComments')}
+                    {typeof item.commentCoverage === 'number'
+                      ? ` (${Math.round(item.commentCoverage * 100)}%)`
+                      : ''}
                   </Text>
                 ) : null}
                 {item.hasFolderSheets ? (
@@ -309,9 +378,6 @@ export default function CommunityCatalogScreen() {
               </Pressable>
             </View>
           ))}
-          <Text style={[styles.mockNote, { color: colors.mutedForeground }]}>
-            {t('community.mockNote')}
-          </Text>
         </ScrollView>
       )}
     </View>
@@ -322,43 +388,48 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     paddingHorizontal: DesignTokens.spacing.xl - 2,
-    gap: 10,
   },
   title: {
     fontSize: 24,
     fontFamily: DesignTokens.typography.weightBold,
   },
-  lead: { fontSize: 14, marginBottom: 4 },
+  lead: {
+    marginTop: 4,
+    marginBottom: 12,
+    fontSize: 14,
+  },
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
     borderWidth: 1,
-    borderRadius: 14,
+    borderRadius: 12,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    gap: 8,
+    height: 44,
   },
-  searchInput: { flex: 1, fontSize: 15, padding: 0 },
-  filters: { gap: 8, paddingVertical: 4 },
+  searchInput: { flex: 1, fontSize: 15 },
+  filters: { gap: 8, paddingVertical: 12 },
   pill: {
     borderWidth: 1,
     borderRadius: 999,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
   },
   sortRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 12,
+    gap: 14,
+    marginBottom: 8,
     alignItems: 'center',
   },
-  list: { gap: 12, paddingBottom: 24 },
+  centered: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  list: { gap: 12, paddingBottom: 32 },
   card: {
     borderWidth: 1,
-    borderRadius: 16,
+    borderRadius: 14,
     padding: 14,
   },
-  cardHeader: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
+  cardHeader: { flexDirection: 'row', gap: 12, alignItems: 'center' },
   icon: {
     width: 44,
     height: 44,
@@ -372,21 +443,11 @@ const styles = StyleSheet.create({
   },
   downloads: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
-  tag: {
-    fontSize: 12,
-    fontWeight: '600',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-    overflow: 'hidden',
-    backgroundColor: 'rgba(255,255,255,0.06)',
-  },
+  tag: { fontSize: 12 },
   cta: {
     marginTop: 12,
-    borderRadius: 12,
-    paddingVertical: 12,
+    borderRadius: 10,
+    paddingVertical: 11,
     alignItems: 'center',
   },
-  centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  mockNote: { fontSize: 11, textAlign: 'center', marginTop: 8 },
 });
