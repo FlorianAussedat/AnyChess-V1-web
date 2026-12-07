@@ -18,9 +18,9 @@ Package Preview : `com.anychess.preview` · Installable par-dessus vc21 (même c
 | 04 — Variantes alternatives / indices communs | #190 | ✅ `c509f45` | `b8a6afd` (HEAD PR) → merge `c509f45` | Différé → lot 13 |
 | 05 — Mon entraînement intelligent | #191 ✅ | ☐ | `a242095` → merge `ff7411f` | Différé → lot 13 |
 | 06 — Connaissances et statistiques | #192 ✅ | ✅ `59a48ac` | `5fb5887` → merge `59a48ac` | Différé → lot 13 |
-| 07 — Arbre pédagogique / santé répertoire | #193 brouillon | ☐ | `cursor/openings-interactive-tree-01-c3c4` | Différé → lot 13 |
-| 08 — Mes parties : PGN, Chess.com, Lichess | — | ☐ | — | Différé |
-| 09 — Sauvegarde et restauration | — | ☐ | — | Différé |
+| 07 — Arbre pédagogique / santé répertoire | #193 ✅ | ✅ `ea11d3f` | `1bf8951` → merge `ea11d3f` | Différé → lot 13 |
+| 08 — Mes parties vs répertoire | #194 ✅ | ✅ `990f648` | `a759cf4` → merge `990f648` | Différé → lot 13 |
+| 09 — Sauvegarde et restauration | brouillon | ☐ | `cursor/backup-restore-01-c3c4` | Différé → lot 13 |
 | 10 — Conception synchronisation | — | ☐ | — | N/A (étude) |
 | 11 — Conception bibliothèque communautaire | — | ☐ | — | N/A (étude) |
 | 12 — Codex : finitions ciblées | — | ☐ | — | Différé |
@@ -256,7 +256,33 @@ Recette Pixel **non déclarée**. Détail : `docs/openings-0.0.8-lot08-pixel-che
 
 ---
 
-## Lots 09–12
+## Lot 09 — à vérifier sur Pixel (après APK lot 13)
+
+PR brouillon · branche `cursor/backup-restore-01-c3c4` · **pas** d’EAS / APK / versionCode.  
+Recette Pixel **non déclarée**. Détail : `docs/openings-0.0.8-lot09-pixel-checklist.md`.
+
+### Sauvegarde / restauration
+
+- [ ] Créer `.anychess` via SAF / partage ; nom daté ; meta seulement après succès fichier
+- [ ] Inventaire dossiers / lignes / fiches / tentatives / parties / préférences
+- [ ] Restaurer : aperçu → confirmation → remplacement ; annulation sans écriture
+- [ ] Rollback si échec ; pas d’état partiel
+- [ ] Mismatch compte → confirmation explicite
+- [ ] Sync cloud en pause après restore ; reprise manuelle
+- [ ] Gros répertoire (1k–5k) sans ANR ; taille fichier raisonnable
+- [ ] Avertissement non-chiffrement ; FR/EN ; non-régression 01–08
+
+### Docs lot 09
+
+- `artifacts/mobile/docs/openings-0.0.8-lot09-personal-backup.md`
+- `artifacts/mobile/docs/openings-0.0.8-lot09-audit.md`
+- `artifacts/mobile/docs/openings-0.0.8-lot09-codex-handoff.md`
+- `docs/openings-0.0.8-lot09-pixel-checklist.md`
+- `docs/openings-lot09-mes-sauvegardes-mock.png`
+
+---
+
+## Lots 10–12
 
 *(Sections à compléter à chaque lot — points natifs seulement.)*
 

@@ -969,6 +969,53 @@ export type MessageKey =
   | 'settings.defaultDifficulties'
   | 'settings.sessionDifficultyHint'
   | 'settings.resetSection'
+  | 'settings.backupSection'
+  | 'backup.title'
+  | 'backup.subtitle'
+  | 'backup.statusOk'
+  | 'backup.statusNone'
+  | 'backup.lastBackup'
+  | 'backup.lastBackupNever'
+  | 'backup.contentTitle'
+  | 'backup.folders'
+  | 'backup.lines'
+  | 'backup.sheets'
+  | 'backup.attempts'
+  | 'backup.games'
+  | 'backup.preferences'
+  | 'backup.preferencesIncluded'
+  | 'backup.fileSize'
+  | 'backup.create'
+  | 'backup.restore'
+  | 'backup.creating'
+  | 'backup.restoring'
+  | 'backup.createSuccess'
+  | 'backup.createFailed'
+  | 'backup.restorePreviewTitle'
+  | 'backup.restoreWarning'
+  | 'backup.restoreConfirm'
+  | 'backup.restoreCancel'
+  | 'backup.restoreSuccess'
+  | 'backup.restoreFailed'
+  | 'backup.accountMismatch'
+  | 'backup.acceptMismatch'
+  | 'backup.privacyNote'
+  | 'backup.notEncrypted'
+  | 'backup.syncHoldNote'
+  | 'backup.releaseSyncHold'
+  | 'backup.invalidFile'
+  | 'backup.progressCollect'
+  | 'backup.progressEncode'
+  | 'backup.progressWrite'
+  | 'backup.progressValidate'
+  | 'backup.progressSafety'
+  | 'backup.progressApply'
+  | 'backup.progressReload'
+  | 'backup.folderCount'
+  | 'backup.lineCount'
+  | 'backup.sheetCount'
+  | 'backup.attemptCount'
+  | 'backup.gameCount'
   | 'settings.levelDecrease'
   | 'settings.levelIncrease'
   | 'settings.title'
@@ -3406,6 +3453,58 @@ const fr: Dict = {
   'settings.defaultDifficulties': 'Difficultés par défaut',
   'settings.sessionDifficultyHint': 'Ces niveaux sont proposés pour les nouvelles activités. Un choix ponctuel ne change pas vos préférences ni une session en cours.',
   'settings.resetSection': 'Réinitialisation des préférences',
+  'settings.backupSection': 'Sauvegardes et restauration',
+  'backup.title': 'Mes sauvegardes',
+  'backup.subtitle': 'Sauvegardes et restauration',
+  'backup.statusOk': 'Tes données sont sauvegardées',
+  'backup.statusNone': 'Aucune sauvegarde fichier pour l’instant',
+  'backup.lastBackup': 'Dernière sauvegarde : {when}',
+  'backup.lastBackupNever': 'Crée une sauvegarde pour protéger ton travail.',
+  'backup.contentTitle': 'CONTENU DE TA SAUVEGARDE',
+  'backup.folders': 'Répertoires',
+  'backup.lines': 'Variantes d’ouverture',
+  'backup.sheets': 'Fiches pédagogiques',
+  'backup.attempts': 'Historique d’entraînement',
+  'backup.games': 'Parties personnelles',
+  'backup.preferences': 'Préférences',
+  'backup.preferencesIncluded': 'Incluses',
+  'backup.fileSize': 'Taille du fichier : {size}',
+  'backup.create': 'Créer une sauvegarde',
+  'backup.restore': 'Restaurer une sauvegarde',
+  'backup.creating': 'Création de la sauvegarde…',
+  'backup.restoring': 'Restauration en cours…',
+  'backup.createSuccess': 'Sauvegarde créée : {filename}',
+  'backup.createFailed': 'La sauvegarde n’a pas pu être créée.',
+  'backup.restorePreviewTitle': 'Aperçu de la sauvegarde',
+  'backup.restoreWarning':
+    'La restauration remplace les données locales de ce compte. Les historiques et SRS ne seront pas fusionnés. Continuer ?',
+  'backup.restoreConfirm': 'Remplacer mes données',
+  'backup.restoreCancel': 'Annuler',
+  'backup.restoreSuccess': 'Restauration terminée.',
+  'backup.restoreFailed': 'Restauration impossible. Tes données précédentes ont été conservées ou restaurées.',
+  'backup.accountMismatch':
+    'Cette sauvegarde appartient à un autre espace compte. Confirme explicitement pour l’appliquer ici.',
+  'backup.acceptMismatch': 'Restaurer dans mon espace actuel',
+  'backup.privacyNote':
+    'Une sauvegarde contient tes répertoires, tes connaissances, tes statistiques et tes préférences. Conserve-la dans un endroit sûr.',
+  'backup.notEncrypted':
+    'Ce fichier n’est pas chiffré : il contient tes données personnelles en clair.',
+  'backup.syncHoldNote':
+    'La synchronisation cloud est en pause après restauration (stratégie lot 10).',
+  'backup.releaseSyncHold': 'Autoriser à nouveau la sync cloud',
+  'backup.invalidFile': 'Fichier de sauvegarde invalide ou incompatible.',
+  'backup.progressCollect': 'Collecte des données…',
+  'backup.progressEncode': 'Encodage…',
+  'backup.progressWrite': 'Écriture du fichier…',
+  'backup.progressValidate': 'Validation…',
+  'backup.progressSafety': 'Copie de sécurité…',
+  'backup.progressApply': 'Application…',
+  'backup.progressReload': 'Rechargement…',
+  'backup.folderCount': '{count} dossiers',
+  'backup.lineCount': '{count} lignes',
+  'backup.sheetCount': '{count} fiches',
+  'backup.attemptCount': '{count} tentatives',
+  'backup.gameCount': '{count} parties',
   'settings.levelDecrease': 'Diminuer le niveau',
   'settings.levelIncrease': 'Augmenter le niveau',
   'settings.title': 'Paramètres',
@@ -5980,6 +6079,58 @@ const en: Dict = {
   'settings.defaultDifficulties': 'Default difficulties',
   'settings.sessionDifficultyHint': 'These levels are suggested for new activities. A session choice does not change your defaults or an existing session.',
   'settings.resetSection': 'Reset preferences',
+  'settings.backupSection': 'Backup and restore',
+  'backup.title': 'My backups',
+  'backup.subtitle': 'Backup and restore',
+  'backup.statusOk': 'Your data is backed up',
+  'backup.statusNone': 'No file backup yet',
+  'backup.lastBackup': 'Last backup: {when}',
+  'backup.lastBackupNever': 'Create a backup to protect your work.',
+  'backup.contentTitle': 'BACKUP CONTENTS',
+  'backup.folders': 'Repertoires',
+  'backup.lines': 'Opening lines',
+  'backup.sheets': 'Pedagogical sheets',
+  'backup.attempts': 'Training history',
+  'backup.games': 'Personal games',
+  'backup.preferences': 'Preferences',
+  'backup.preferencesIncluded': 'Included',
+  'backup.fileSize': 'File size: {size}',
+  'backup.create': 'Create a backup',
+  'backup.restore': 'Restore a backup',
+  'backup.creating': 'Creating backup…',
+  'backup.restoring': 'Restoring…',
+  'backup.createSuccess': 'Backup created: {filename}',
+  'backup.createFailed': 'Could not create the backup.',
+  'backup.restorePreviewTitle': 'Backup preview',
+  'backup.restoreWarning':
+    'Restore replaces local data for this account. Histories and SRS are not merged. Continue?',
+  'backup.restoreConfirm': 'Replace my data',
+  'backup.restoreCancel': 'Cancel',
+  'backup.restoreSuccess': 'Restore complete.',
+  'backup.restoreFailed': 'Restore failed. Your previous data was kept or rolled back.',
+  'backup.accountMismatch':
+    'This backup belongs to another account space. Confirm explicitly to apply it here.',
+  'backup.acceptMismatch': 'Restore into my current space',
+  'backup.privacyNote':
+    'A backup contains your repertoires, knowledge, statistics and preferences. Keep it in a safe place.',
+  'backup.notEncrypted':
+    'This file is not encrypted: it contains your personal data in clear text.',
+  'backup.syncHoldNote':
+    'Cloud sync is paused after restore (lot 10 will refine resume).',
+  'backup.releaseSyncHold': 'Allow cloud sync again',
+  'backup.invalidFile': 'Invalid or incompatible backup file.',
+  'backup.progressCollect': 'Collecting data…',
+  'backup.progressEncode': 'Encoding…',
+  'backup.progressWrite': 'Writing file…',
+  'backup.progressValidate': 'Validating…',
+  'backup.progressSafety': 'Safety copy…',
+  'backup.progressApply': 'Applying…',
+  'backup.progressReload': 'Reloading…',
+  'backup.folderCount': '{count} folders',
+  'backup.lineCount': '{count} lines',
+  'backup.sheetCount': '{count} sheets',
+  'backup.attemptCount': '{count} attempts',
+  'backup.gameCount': '{count} games',
   'settings.levelDecrease': 'Decrease level',
   'settings.levelIncrease': 'Increase level',
   'settings.title': 'Settings',

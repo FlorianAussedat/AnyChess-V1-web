@@ -113,6 +113,13 @@ export class CloudSyncEngine {
   private disposed = false;
   private flightEpoch = 0;
   private deletionLocked = false;
+  /**
+   * Lot 09 — personal .anychess restore hold.
+   * Blocks automatic/manual sync so restore cannot race with push/pull.
+   * Remains set after a successful restore until `releasePersonalBackupHold`
+   * (lot 10 will refine resume UX).
+   */
+  private personalBackupHold = false;
   /** Bumped on sign-out and account switch so a late sync cannot write the previous account. */
   private sessionEpoch = 0;
   /** Bumped on each local change so an in-flight sync can re-read before it writes. */
@@ -175,6 +182,23 @@ export class CloudSyncEngine {
     return this.deletionLocked;
   }
 
+  isPersonalBackupHold(): boolean {
+    return this.personalBackupHold;
+  }
+
+  beginPersonalBackupHold(): void {
+    this.personalBackupHold = true;
+    if (this.syncTimer) {
+      clearTimeout(this.syncTimer);
+      this.syncTimer = null;
+    }
+    if (this.state.user) this.setState({ status: 'pending', lastError: null });
+  }
+
+  releasePersonalBackupHold(): void {
+    this.personalBackupHold = false;
+  }
+
   beginAccountDeletion(): void {
     this.deletionLocked = true;
     this.bumpSession();
@@ -197,6 +221,7 @@ export class CloudSyncEngine {
 
   private bumpSession(): number {
     this.quotaBlocked=false;
+    this.personalBackupHold = false;
     this.sessionEpoch += 1;
     this.syncAudit = { passes: 0, reads: 0, pushes: 0, applies: 0, pending: [] };
     this.failedLocalKeys.clear();
@@ -905,6 +930,7 @@ export class CloudSyncEngine {
 
   sync(options?: { allowCellular?: boolean; automatic?: boolean }): Promise<CloudEngineState> {
     if(this.disposed)return Promise.resolve(this.getState());
+    if (this.personalBackupHold) return Promise.resolve(this.getState());
     if (options?.automatic && this.quotaBlocked) return Promise.resolve(this.getState());
     // A manual/network request replaces a scheduled retry, rather than leaving
     // another transfer to fire after this one has completed.
@@ -935,7 +961,7 @@ export class CloudSyncEngine {
   }
 
   private async performSync(options?: { allowCellular?: boolean }): Promise<CloudEngineState> {
-    if (this.deletionLocked) return this.getState();
+    if (this.deletionLocked || this.personalBackupHold) return this.getState();
     const deletion = await readDeletionPending(this.storage);
     if (deletion && deletion.userId === this.state.user?.id) {
       const { resumePendingAccountDeletion } = await import('./accountLifecycle.ts');
@@ -1121,7 +1147,7 @@ export class CloudSyncEngine {
     this.mutationEpoch += 1;
     this.failedLocalKeys.delete(key);
     if (!this.failedLocalKeys.size && this.state.lastError === 'local_save_failed') this.setState({ lastError: null });
-    if (this.deletionLocked || !this.state.user) return;
+    if (this.deletionLocked || this.personalBackupHold || !this.state.user) return;
     if(this.quotaBlocked)return;
     if (this.syncing) {
       this.requireFollowUp('local_mutation', key);
@@ -1137,7 +1163,7 @@ export class CloudSyncEngine {
   private async queueLocalMutation(): Promise<void> {
     const epoch = this.sessionEpoch;
     const decision = await decideCloudTransfer(false);
-    if (!this.sessionIsCurrent(epoch) || !this.state.user || this.deletionLocked || this.syncing || this.quotaBlocked) return;
+    if (!this.sessionIsCurrent(epoch) || !this.state.user || this.deletionLocked || this.personalBackupHold || this.syncing || this.quotaBlocked) return;
     if (decision.offline) {
       this.setState({ status: 'offline', lastError: null });
       return;
@@ -1147,7 +1173,7 @@ export class CloudSyncEngine {
   }
 
   scheduleSync(delayMs = 800): void {
-    if (this.deletionLocked || this.quotaBlocked || this.disposed) return;
+    if (this.deletionLocked || this.personalBackupHold || this.quotaBlocked || this.disposed) return;
     if (this.syncTimer) clearTimeout(this.syncTimer);
     this.syncTimer = setTimeout(() => {
       this.syncTimer = null;

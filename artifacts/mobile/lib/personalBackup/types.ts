@@ -1,0 +1,118 @@
+/**
+ * Lot 09 — portable personal backup (.anychess) types.
+ * Distinct from cloud sync (lot 10) and community share (lot 11).
+ */
+
+export const ANYCHESS_BACKUP_MAGIC = 'anychess.personal-backup' as const;
+export const ANYCHESS_BACKUP_FORMAT_VERSION = 1 as const;
+export const ANYCHESS_BACKUP_EXTENSION = '.anychess';
+
+/** Soft limits to reject hostile / absurd payloads before touching live storage. */
+export const ANYCHESS_BACKUP_LIMITS = {
+  maxDocs: 2_000,
+  maxUncompressedBytes: 48 * 1024 * 1024,
+  maxSingleDocBytes: 16 * 1024 * 1024,
+  maxInventoryFolders: 50_000,
+  maxInventoryLines: 500_000,
+  maxInventoryGames: 200_000,
+  maxInventoryAttempts: 2_000_000,
+} as const;
+
+export type BackupInventory = {
+  folderCount: number;
+  fileCount: number;
+  lineCount: number;
+  sheetCount: number;
+  attemptCount: number;
+  gameCount: number;
+  preferencesIncluded: boolean;
+  docKeyCount: number;
+};
+
+export type BackupAccountScope = {
+  /** Cloud owner id or `guest`. Never an auth token. */
+  ownerId: string;
+  username?: string | null;
+};
+
+export type BackupIntegrity = {
+  algorithm: 'fnv1a32';
+  /** Digest of the canonical docs JSON (sorted keys). */
+  digest: string;
+};
+
+/**
+ * Logical envelope after decode/validate.
+ * On disk the file may be gzip-wrapped; see encode/decode.
+ */
+export type AnyChessBackupEnvelope = {
+  magic: typeof ANYCHESS_BACKUP_MAGIC;
+  formatVersion: typeof ANYCHESS_BACKUP_FORMAT_VERSION;
+  appVersion: string;
+  createdAtIso: string;
+  backupId: string;
+  compression: 'none' | 'gzip';
+  encrypted: false;
+  accountScope: BackupAccountScope;
+  inventory: BackupInventory;
+  integrity: BackupIntegrity;
+  /** Extended syncable workspace documents (same model as cloud workspace). */
+  docs: Record<string, string | null>;
+};
+
+export type BackupCreateProgress =
+  | { phase: 'collect'; ratio: number }
+  | { phase: 'encode'; ratio: number }
+  | { phase: 'write'; ratio: number }
+  | { phase: 'done'; ratio: 1 };
+
+export type BackupRestoreProgress =
+  | { phase: 'validate'; ratio: number }
+  | { phase: 'preview'; ratio: number }
+  | { phase: 'safety'; ratio: number }
+  | { phase: 'apply'; ratio: number }
+  | { phase: 'reload'; ratio: number }
+  | { phase: 'done'; ratio: 1 };
+
+export type BackupValidationIssue =
+  | 'corrupt'
+  | 'incomplete'
+  | 'incompatible-version'
+  | 'bad-integrity'
+  | 'incoherent-ids'
+  | 'too-large'
+  | 'unsupported-encryption'
+  | 'account-mismatch'
+  | 'read-error';
+
+export type BackupPreview = {
+  envelope: AnyChessBackupEnvelope;
+  byteSize: number;
+  accountMismatch: boolean;
+  currentOwnerId: string;
+};
+
+export type LastPersonalBackupMeta = {
+  version: 1;
+  backupId: string;
+  createdAtIso: string;
+  filename: string;
+  byteSize: number;
+  inventory: BackupInventory;
+  ownerId: string;
+};
+
+export type RestoreReport = {
+  ok: true;
+  backupId: string;
+  safetyBackupKey: string | null;
+  inventory: BackupInventory;
+  restoredDocKeys: number;
+  rolledBack: false;
+} | {
+  ok: false;
+  reason: BackupValidationIssue | 'cancelled' | 'account-changed' | 'apply-failed' | 'rollback-failed';
+  detail?: string;
+  rolledBack: boolean;
+  safetyBackupKey: string | null;
+};

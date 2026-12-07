@@ -1,0 +1,545 @@
+/**
+ * Lot 09 — Sauvegardes et restauration (personal .anychess file).
+ */
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { ScreenHeader } from '@/components/ScreenHeader';
+import { OpeningChoiceModal } from '@/components/openings/OpeningChoiceModal';
+import { useAppSafeInsets } from '@/hooks/useAppSafeInsets';
+import { useColors } from '@/hooks/useColors';
+import { useTranslation } from '@/hooks/useTranslation';
+import { DesignTokens } from '@/constants/designTokens';
+import { defaultKeyValueStorage } from '@/lib/storage/AsyncKeyValueStorage';
+import { presentAppDialog } from '@/lib/ui/appDialogStore';
+import { cloudSyncEngine } from '@/lib/cloud/cloudStore';
+import {
+  CLOUD_ACTIVE_USER_KEY,
+  GUEST_OWNER_ID,
+} from '@/lib/cloud/syncableKeys';
+import {
+  createPersonalBackup,
+  pickPersonalBackupFile,
+  previewPersonalBackup,
+  readLastPersonalBackupMeta,
+  releasePersonalBackupSyncHold,
+  restorePersonalBackup,
+  transferPersonalBackupFile,
+  writeLastPersonalBackupMeta,
+  type BackupInventory,
+  type BackupPreview,
+  type LastPersonalBackupMeta,
+} from '@/lib/personalBackup';
+import { buildBackupInventory } from '@/lib/personalBackup/inventory';
+import { readSyncableDocs } from '@/lib/cloud/accountSpace';
+
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} o`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} Ko`;
+  return `${(n / (1024 * 1024)).toFixed(1)} Mo`;
+}
+
+function formatWhen(iso: string, language: string): string {
+  try {
+    const d = new Date(iso);
+    return d.toLocaleString(language === 'fr' ? 'fr-FR' : 'en-GB', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    });
+  } catch {
+    return iso;
+  }
+}
+
+export default function SauvegardesScreen() {
+  const { t, language } = useTranslation();
+  const colors = useColors();
+  const insets = useAppSafeInsets();
+  const [meta, setMeta] = useState<LastPersonalBackupMeta | null>(null);
+  const [liveInventory, setLiveInventory] = useState<BackupInventory | null>(
+    null,
+  );
+  const [busy, setBusy] = useState(false);
+  const [progressLabel, setProgressLabel] = useState<string | null>(null);
+  const [lastFileSize, setLastFileSize] = useState<number | null>(null);
+  const [preview, setPreview] = useState<BackupPreview | null>(null);
+  const [previewRaw, setPreviewRaw] = useState<string | null>(null);
+  const [syncHeld, setSyncHeld] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    const last = await readLastPersonalBackupMeta(defaultKeyValueStorage);
+    setMeta(last);
+    setLastFileSize(last?.byteSize ?? null);
+    const docs = await readSyncableDocs(defaultKeyValueStorage);
+    setLiveInventory(buildBackupInventory(docs));
+    setSyncHeld(cloudSyncEngine.isPersonalBackupHold());
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const inventory = liveInventory;
+  const hasSuccessfulBackup = meta != null;
+
+  const statusTitle = hasSuccessfulBackup
+    ? t('backup.statusOk')
+    : t('backup.statusNone');
+  const statusSub = hasSuccessfulBackup
+    ? t('backup.lastBackup', {
+        when: formatWhen(meta!.createdAtIso, language),
+      })
+    : t('backup.lastBackupNever');
+
+  const onCreate = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setProgressLabel(t('backup.progressCollect'));
+    try {
+      const created = await createPersonalBackup({
+        onProgress: (p) => {
+          if (p.phase === 'collect') setProgressLabel(t('backup.progressCollect'));
+          if (p.phase === 'encode') setProgressLabel(t('backup.progressEncode'));
+          if (p.phase === 'write') setProgressLabel(t('backup.progressWrite'));
+        },
+      });
+      setProgressLabel(t('files.export'));
+      const transfer = await transferPersonalBackupFile(
+        'file',
+        created.filename,
+        created.fileText,
+      );
+      let delivered = false;
+      if (
+        transfer.kind === 'saved' ||
+        transfer.kind === 'downloadStarted' ||
+        transfer.kind === 'sharedText' ||
+        transfer.kind === 'copied'
+      ) {
+        delivered = true;
+      } else if (transfer.kind === 'unavailable' || transfer.kind === 'failed') {
+        const shared = await transferPersonalBackupFile(
+          'share',
+          created.filename,
+          created.fileText,
+        );
+        delivered = shared.kind === 'sharedText' || shared.kind === 'copied';
+      } else if (transfer.kind === 'cancelled') {
+        return;
+      }
+      if (!delivered) {
+        setError(t('backup.createFailed'));
+        return;
+      }
+      // Only stamp "last backup" after the file was actually delivered.
+      await writeLastPersonalBackupMeta(defaultKeyValueStorage, created.meta);
+      setMeta(created.meta);
+      setLastFileSize(created.byteSize);
+      setLiveInventory(created.meta.inventory);
+      presentAppDialog({
+        title: t('backup.title'),
+        message: t('backup.createSuccess', { filename: created.filename }),
+        variant: 'info',
+        actions: [{ label: t('common.close'), onPress: () => {} }],
+      });
+    } catch {
+      setError(t('backup.createFailed'));
+    } finally {
+      setBusy(false);
+      setProgressLabel(null);
+      await refresh();
+    }
+  };
+
+  const onPickRestore = async () => {
+    if (busy) return;
+    setError(null);
+    const picked = await pickPersonalBackupFile();
+    if (!picked.ok) {
+      if (picked.reason !== 'cancelled') setError(t('backup.invalidFile'));
+      return;
+    }
+    const owner =
+      (await defaultKeyValueStorage.getItem(CLOUD_ACTIVE_USER_KEY)) ??
+      GUEST_OWNER_ID;
+    const previewed = previewPersonalBackup(picked.text, owner);
+    if (!previewed.ok) {
+      setError(t('backup.invalidFile'));
+      return;
+    }
+    setPreview(previewed.preview);
+    setPreviewRaw(picked.text);
+  };
+
+  const runRestore = async (acceptMismatch: boolean) => {
+    if (!previewRaw || !preview || busy) return;
+    setBusy(true);
+    setProgressLabel(t('backup.progressValidate'));
+    setError(null);
+    try {
+      const owner =
+        (await defaultKeyValueStorage.getItem(CLOUD_ACTIVE_USER_KEY)) ??
+        GUEST_OWNER_ID;
+      const report = await restorePersonalBackup({
+        raw: previewRaw,
+        expectedOwnerId: owner,
+        acceptAccountMismatch: acceptMismatch,
+        onProgress: (p) => {
+          if (p.phase === 'validate')
+            setProgressLabel(t('backup.progressValidate'));
+          if (p.phase === 'safety') setProgressLabel(t('backup.progressSafety'));
+          if (p.phase === 'apply') setProgressLabel(t('backup.progressApply'));
+          if (p.phase === 'reload') setProgressLabel(t('backup.progressReload'));
+        },
+      });
+      setPreview(null);
+      setPreviewRaw(null);
+      if (!report.ok) {
+        setError(t('backup.restoreFailed'));
+        return;
+      }
+      setSyncHeld(true);
+      presentAppDialog({
+        title: t('backup.title'),
+        message: t('backup.restoreSuccess'),
+        variant: 'info',
+        actions: [{ label: t('common.close'), onPress: () => {} }],
+      });
+      await refresh();
+    } catch {
+      setError(t('backup.restoreFailed'));
+    } finally {
+      setBusy(false);
+      setProgressLabel(null);
+    }
+  };
+
+  const rows = useMemo(() => {
+    if (!inventory) return [];
+    return [
+      {
+        key: 'folders',
+        label: t('backup.folders'),
+        value: t('backup.folderCount', { count: inventory.folderCount }),
+      },
+      {
+        key: 'lines',
+        label: t('backup.lines'),
+        value: t('backup.lineCount', { count: inventory.lineCount }),
+      },
+      {
+        key: 'sheets',
+        label: t('backup.sheets'),
+        value: t('backup.sheetCount', { count: inventory.sheetCount }),
+      },
+      {
+        key: 'attempts',
+        label: t('backup.attempts'),
+        value: t('backup.attemptCount', { count: inventory.attemptCount }),
+      },
+      {
+        key: 'games',
+        label: t('backup.games'),
+        value: t('backup.gameCount', { count: inventory.gameCount }),
+      },
+      {
+        key: 'prefs',
+        label: t('backup.preferences'),
+        value: inventory.preferencesIncluded
+          ? t('backup.preferencesIncluded')
+          : '—',
+      },
+    ];
+  }, [inventory, t]);
+
+  return (
+    <ScrollView
+      style={{ backgroundColor: colors.background }}
+      contentContainerStyle={[
+        styles.page,
+        {
+          paddingTop: insets.contentTop,
+          paddingBottom: insets.contentBottom + 24,
+        },
+      ]}
+      testID="sauvegardes-screen"
+    >
+      <ScreenHeader
+        title={t('backup.title')}
+        subtitle={t('backup.subtitle')}
+        backTestID="sauvegardes-back"
+      />
+
+      <View
+        style={[
+          styles.statusCard,
+          { backgroundColor: colors.card, borderColor: colors.border },
+        ]}
+        testID="sauvegardes-status"
+      >
+        <View
+          style={[
+            styles.statusDot,
+            {
+              backgroundColor: hasSuccessfulBackup
+                ? '#2F9E6B'
+                : colors.mutedForeground,
+            },
+          ]}
+        />
+        <View style={{ flex: 1, gap: 4 }}>
+          <Text
+            style={{
+              color: colors.foreground,
+              fontFamily: DesignTokens.typography.weightSemiBold,
+            }}
+          >
+            {statusTitle}
+          </Text>
+          <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
+            {statusSub}
+          </Text>
+        </View>
+      </View>
+
+      <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
+        {t('backup.contentTitle')}
+      </Text>
+      <View style={styles.inventory}>
+        {rows.map((row) => (
+          <View key={row.key} style={styles.invRow} testID={`sauvegardes-inv-${row.key}`}>
+            <Text style={{ color: colors.foreground }}>{row.label}</Text>
+            <Text style={{ color: colors.mutedForeground }}>{row.value}</Text>
+          </View>
+        ))}
+        {lastFileSize != null ? (
+          <Text
+            style={{ color: colors.mutedForeground, marginTop: 4 }}
+            testID="sauvegardes-file-size"
+          >
+            {t('backup.fileSize', { size: formatBytes(lastFileSize) })}
+          </Text>
+        ) : null}
+      </View>
+
+      {busy ? (
+        <View style={styles.busyRow}>
+          <ActivityIndicator color={colors.primary} />
+          <Text style={{ color: colors.mutedForeground }}>
+            {progressLabel ?? t('backup.creating')}
+          </Text>
+        </View>
+      ) : null}
+
+      {error ? (
+        <Text style={{ color: colors.destructive }} testID="sauvegardes-error">
+          {error}
+        </Text>
+      ) : null}
+
+      <Pressable
+        onPress={() => void onCreate()}
+        disabled={busy}
+        style={({ pressed }) => [
+          styles.primaryBtn,
+          {
+            backgroundColor: colors.primary,
+            opacity: busy ? 0.5 : pressed ? 0.85 : 1,
+          },
+        ]}
+        testID="sauvegardes-create"
+      >
+        <Text
+          style={{
+            color: colors.primaryForeground,
+            fontFamily: DesignTokens.typography.weightSemiBold,
+            textAlign: 'center',
+          }}
+        >
+          {t('backup.create')}
+        </Text>
+      </Pressable>
+
+      <Pressable
+        onPress={() => void onPickRestore()}
+        disabled={busy}
+        style={({ pressed }) => [
+          styles.secondaryBtn,
+          {
+            borderColor: colors.border,
+            opacity: busy ? 0.5 : pressed ? 0.85 : 1,
+          },
+        ]}
+        testID="sauvegardes-restore"
+      >
+        <Text
+          style={{
+            color: colors.foreground,
+            fontFamily: DesignTokens.typography.weightSemiBold,
+            textAlign: 'center',
+          }}
+        >
+          {t('backup.restore')}
+        </Text>
+      </Pressable>
+
+      {syncHeld ? (
+        <View
+          style={[
+            styles.note,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}
+        >
+          <Text style={{ color: colors.mutedForeground }}>
+            {t('backup.syncHoldNote')}
+          </Text>
+          <Pressable
+            onPress={() => {
+              releasePersonalBackupSyncHold();
+              setSyncHeld(false);
+            }}
+            testID="sauvegardes-release-sync"
+          >
+            <Text style={{ color: colors.primary }}>
+              {t('backup.releaseSyncHold')}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      <View
+        style={[
+          styles.note,
+          { backgroundColor: colors.card, borderColor: colors.border },
+        ]}
+      >
+        <Text style={{ color: colors.mutedForeground }}>
+          {t('backup.privacyNote')}
+        </Text>
+        <Text style={{ color: colors.mutedForeground, marginTop: 6 }}>
+          {t('backup.notEncrypted')}
+        </Text>
+      </View>
+
+      <OpeningChoiceModal
+        visible={preview != null}
+        title={t('backup.restorePreviewTitle')}
+        body={
+          preview
+            ? [
+                t('backup.folderCount', {
+                  count: preview.envelope.inventory.folderCount,
+                }),
+                t('backup.lineCount', {
+                  count: preview.envelope.inventory.lineCount,
+                }),
+                t('backup.gameCount', {
+                  count: preview.envelope.inventory.gameCount,
+                }),
+                t('backup.restoreWarning'),
+                preview.accountMismatch ? t('backup.accountMismatch') : '',
+              ]
+                .filter(Boolean)
+                .join('\n\n')
+            : ''
+        }
+        testID="sauvegardes-restore-modal"
+        actions={[
+          ...(preview?.accountMismatch
+            ? [
+                {
+                  label: t('backup.acceptMismatch'),
+                  primary: true as const,
+                  testID: 'sauvegardes-restore-accept-mismatch',
+                  onPress: () => {
+                    void runRestore(true);
+                  },
+                },
+              ]
+            : [
+                {
+                  label: t('backup.restoreConfirm'),
+                  primary: true as const,
+                  testID: 'sauvegardes-restore-confirm',
+                  onPress: () => {
+                    void runRestore(false);
+                  },
+                },
+              ]),
+          {
+            label: t('backup.restoreCancel'),
+            testID: 'sauvegardes-restore-cancel',
+            onPress: () => {
+              setPreview(null);
+              setPreviewRaw(null);
+            },
+          },
+        ]}
+      />
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  page: {
+    paddingHorizontal: DesignTokens.spacing.screenX,
+    gap: 12,
+  },
+  statusCard: {
+    borderWidth: 1,
+    borderRadius: DesignTokens.radius.md,
+    padding: 14,
+    flexDirection: 'row',
+    gap: 12,
+    alignItems: 'center',
+  },
+  statusDot: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+  },
+  sectionLabel: {
+    marginTop: 8,
+    fontSize: 11,
+    letterSpacing: 0.6,
+    fontFamily: DesignTokens.typography.weightSemiBold,
+  },
+  inventory: { gap: 8 },
+  invRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  primaryBtn: {
+    borderRadius: DesignTokens.radius.md,
+    paddingVertical: 14,
+    minHeight: DesignTokens.minTouchTarget,
+    justifyContent: 'center',
+  },
+  secondaryBtn: {
+    borderRadius: DesignTokens.radius.md,
+    borderWidth: 1,
+    paddingVertical: 14,
+    minHeight: DesignTokens.minTouchTarget,
+    justifyContent: 'center',
+  },
+  note: {
+    borderWidth: 1,
+    borderRadius: DesignTokens.radius.md,
+    padding: 12,
+    gap: 8,
+  },
+  busyRow: {
+    flexDirection: 'row',
+    gap: 10,
+    alignItems: 'center',
+  },
+});
