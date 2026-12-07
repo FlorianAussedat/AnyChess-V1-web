@@ -586,6 +586,24 @@ export type MessageKey =
   | 'openings.treeAllFoldersSide'
   | 'openings.treeTags'
   | 'openings.treeTagSearch'
+  | 'openings.treeReadingStandard'
+  | 'openings.treeReadingKnowledge'
+  | 'openings.treeReadingDifficulty'
+  | 'openings.treeDifficultySolid'
+  | 'openings.treeDifficultyCaution'
+  | 'openings.treeDifficultyFrequent'
+  | 'openings.treeDifficultyUnknown'
+  | 'openings.treeWorkBranch'
+  | 'openings.treeWorkBranchBody'
+  | 'openings.treeTargetedLearn'
+  | 'openings.treeTargetedReview'
+  | 'openings.treeSearchPlaceholder'
+  | 'openings.treeHealthMissingFolder'
+  | 'openings.treeHealthEmptyPgn'
+  | 'openings.treeHealthUnreadablePgn'
+  | 'openings.treeHealthExactDuplicate'
+  | 'openings.treeHealthInvalidFen'
+  | 'openings.treeHealthIllegalMove'
   | 'openings.treeFit'
   | 'openings.treeRecenter'
   | 'openings.treeFullscreen'
@@ -2875,6 +2893,24 @@ const fr: Dict = {
   'openings.treeAllFoldersSide': 'Tous les dossiers du camp',
   'openings.treeTags': 'Tags',
   'openings.treeTagSearch': 'Rechercher un tag…',
+  'openings.treeReadingStandard': 'Standard',
+  'openings.treeReadingKnowledge': 'Connaissances',
+  'openings.treeReadingDifficulty': 'Difficultés',
+  'openings.treeDifficultySolid': 'Réussites régulières',
+  'openings.treeDifficultyCaution': 'Erreurs occasionnelles',
+  'openings.treeDifficultyFrequent': 'Erreurs fréquentes',
+  'openings.treeDifficultyUnknown': 'Jamais évaluée',
+  'openings.treeWorkBranch': 'Travailler cette branche',
+  'openings.treeWorkBranchBody': '{{count}} ligne(s) dans le périmètre sélectionné.',
+  'openings.treeTargetedLearn': 'Apprentissage ciblé (toutes les lignes)',
+  'openings.treeTargetedReview': 'Révision ciblée (activées seulement)',
+  'openings.treeSearchPlaceholder': 'Position, coups, variante ou FEN',
+  'openings.treeHealthMissingFolder': 'Fichier orphelin — dossier introuvable.',
+  'openings.treeHealthEmptyPgn': 'PGN vide.',
+  'openings.treeHealthUnreadablePgn': 'PGN illisible ou invalide.',
+  'openings.treeHealthExactDuplicate': 'Doublon exact d’un autre PGN.',
+  'openings.treeHealthInvalidFen': 'FEN de départ invalide.',
+  'openings.treeHealthIllegalMove': 'Coup illégal dans une variante.',
   'openings.treeFit': 'Ajuster',
   'openings.treeRecenter': 'Recentrer',
   'openings.treeFullscreen': 'Plein écran',
@@ -5334,6 +5370,24 @@ const en: Dict = {
   'openings.treeAllFoldersSide': 'All folders for this side',
   'openings.treeTags': 'Tags',
   'openings.treeTagSearch': 'Search tags…',
+  'openings.treeReadingStandard': 'Standard',
+  'openings.treeReadingKnowledge': 'Knowledge',
+  'openings.treeReadingDifficulty': 'Difficulties',
+  'openings.treeDifficultySolid': 'Consistent success',
+  'openings.treeDifficultyCaution': 'Occasional errors',
+  'openings.treeDifficultyFrequent': 'Frequent errors',
+  'openings.treeDifficultyUnknown': 'Never evaluated',
+  'openings.treeWorkBranch': 'Work this branch',
+  'openings.treeWorkBranchBody': '{{count}} line(s) in the selected perimeter.',
+  'openings.treeTargetedLearn': 'Targeted learning (all lines)',
+  'openings.treeTargetedReview': 'Targeted review (activated only)',
+  'openings.treeSearchPlaceholder': 'Position, moves, variant or FEN',
+  'openings.treeHealthMissingFolder': 'Orphan file — folder missing.',
+  'openings.treeHealthEmptyPgn': 'Empty PGN.',
+  'openings.treeHealthUnreadablePgn': 'Unreadable or invalid PGN.',
+  'openings.treeHealthExactDuplicate': 'Exact duplicate of another PGN.',
+  'openings.treeHealthInvalidFen': 'Invalid start FEN.',
+  'openings.treeHealthIllegalMove': 'Illegal move in a variation.',
   'openings.treeFit': 'Fit',
   'openings.treeRecenter': 'Recenter',
   'openings.treeFullscreen': 'Fullscreen',

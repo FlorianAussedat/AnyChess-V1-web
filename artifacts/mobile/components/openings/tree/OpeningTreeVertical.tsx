@@ -30,6 +30,8 @@ export function OpeningTreeVertical({
   selectedId,
   onSelect,
   labels,
+  nodeColors,
+  commentNodeIds,
 }: {
   forest: OpeningTreeForest;
   expanded: ReadonlySet<OpeningTreeNodeId>;
@@ -38,6 +40,9 @@ export function OpeningTreeVertical({
   mode: OpeningExerciseModeId;
   selectedId: OpeningTreeNodeId | null;
   onSelect: (id: OpeningTreeNodeId) => void;
+  /** Lot 07 reading-mode tint. */
+  nodeColors?: ReadonlyMap<OpeningTreeNodeId, string>;
+  commentNodeIds?: ReadonlySet<OpeningTreeNodeId>;
   labels: {
     root: string;
     lines: string;
@@ -99,13 +104,21 @@ export function OpeningTreeVertical({
           node.san == null
             ? labels.root
             : `${node.moveNumber}${node.playedBy === 'white' ? '.' : '...'}${node.san}`;
-        const detailColor = isActive ? ACTIVE_TEXT : colors.mutedForeground;
+        const tint = nodeColors?.get(node.id);
+        const hasComment = commentNodeIds?.has(node.id) === true;
+        const detailColor = isActive
+          ? ACTIVE_TEXT
+          : tint
+            ? 'rgba(245,247,250,0.9)'
+            : colors.mutedForeground;
         const border =
           isActive || onActivePath
             ? ACTIVE_ORANGE
-            : isContinuation || isAlternative
-              ? colors.primary
-              : colors.border;
+            : tint
+              ? tint
+              : isContinuation || isAlternative
+                ? colors.primary
+                : colors.border;
         return (
           <Pressable
             accessibilityRole="button"
@@ -117,12 +130,22 @@ export function OpeningTreeVertical({
               {
                 marginLeft: Math.min(depth, 6) * 12,
                 borderColor: border,
-                backgroundColor: isActive ? ACTIVE_ORANGE : colors.background,
+                backgroundColor: isActive
+                  ? ACTIVE_ORANGE
+                  : tint
+                    ? tint
+                    : colors.background,
                 borderWidth: isActive || onActivePath ? 2 : 1,
               },
             ]}
             testID={`tree-node-${node.plyIndex}-${node.san ?? 'root'}`}
           >
+            {hasComment ? (
+              <View
+                style={styles.commentDot}
+                testID={`tree-list-comment-${node.san ?? 'root'}`}
+              />
+            ) : null}
             <Text style={{ color: detailColor, width: 18 }}>
               {hasChildren
                 ? open
@@ -138,7 +161,11 @@ export function OpeningTreeVertical({
                 style={[
                   styles.san,
                   {
-                    color: isActive ? ACTIVE_TEXT : colors.foreground,
+                    color: isActive
+                      ? ACTIVE_TEXT
+                      : tint
+                        ? '#F5F7FA'
+                        : colors.foreground,
                   },
                 ]}
               >
@@ -181,6 +208,13 @@ const styles = StyleSheet.create({
     padding: 10,
     marginBottom: 6,
     height: OPENING_TREE_ROW_HEIGHT - 6,
+  },
+  commentDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    marginTop: 6,
+    backgroundColor: '#8FB7FF',
   },
   body: { flex: 1, gap: 2 },
   san: { fontSize: 14, fontFamily: 'Inter_600SemiBold' },

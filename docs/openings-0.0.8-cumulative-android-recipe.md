@@ -201,7 +201,30 @@ Recette Pixel **non déclarée**. Détail : `docs/openings-0.0.8-lot06-pixel-che
 
 ---
 
-## Lots 07–12
+## Lot 07 — à vérifier sur Pixel (après APK lot 13)
+
+PR brouillon · branche `cursor/openings-interactive-tree-01-c3c4` · **pas** d’EAS / APK / versionCode.  
+Recette Pixel **non déclarée**. Détail : `docs/openings-0.0.8-lot07-pixel-checklist.md`.
+
+### Arbre interactif
+
+- [ ] Liste / Graphique + 3 modes de lecture + légendes
+- [ ] Agrégation connaissances (pas d’acquis abusif) ; difficultés ≥3
+- [ ] Recherche / transpositions / commentaires
+- [ ] Entraînement ciblé learn vs review ; crédit partiel milieu de ligne
+- [ ] Santé répertoire sans suggestion de variantes manquantes
+- [ ] Non-régression lots 01–06
+
+### Docs lot 07
+
+- `artifacts/mobile/docs/openings-0.0.8-lot07-interactive-tree.md`
+- `artifacts/mobile/docs/openings-0.0.8-lot07-audit.md`
+- `docs/openings-0.0.8-lot07-pixel-checklist.md`
+- `docs/openings-lot07-arbre-connaissances-mock.png`
+
+---
+
+## Lots 08–12
 
 *(Sections à compléter à chaque lot — points natifs seulement.)*
 
