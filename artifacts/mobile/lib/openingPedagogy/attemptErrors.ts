@@ -11,6 +11,10 @@ import {
   type ExerciseResultCategory,
 } from './exerciseOutcome.ts';
 import { boardPresenceForExerciseMode } from '../openingStats/boardPresence.ts';
+import {
+  parseBifurcationAttribution,
+  type SrsCreditMode,
+} from '../repertoire/alternateContinuations.ts';
 
 export type AttemptErrorPly = {
   plyIndex: number;
@@ -23,6 +27,36 @@ export type AttemptErrorPly = {
   fenBefore: string | null;
   detailUnavailable: boolean;
 };
+
+export type AttemptBifurcationSwitch = {
+  ply: number;
+  fromDisplayName: string;
+  toDisplayName: string;
+  isTransposition: boolean;
+};
+
+export type AttemptBifurcationSummary = {
+  /** Starting line identity when recorded (Lot 04 started*). */
+  startFileId: string;
+  startPathId: string;
+  startDisplayName: string;
+  /** Line actually credited / finished when recorded (credit* / active*). */
+  workedFileId: string | null;
+  workedPathId: string | null;
+  workedDisplayName: string | null;
+  /** Lot 04 credit mode — map to FR/EN copy in UI; never show raw enum. */
+  creditMode: SrsCreditMode;
+  switchedVariant: boolean;
+  /** Successive variant changes in chronological order. */
+  switches: AttemptBifurcationSwitch[];
+  evaluatedFromPly: number;
+};
+
+/** Optional resolver for human-readable opening / variant names (historical safe). */
+export type AttemptLineNameResolver = (input: {
+  fileId: string;
+  pathId: string;
+}) => string | null | undefined;
 
 export type AttemptDetailModel = {
   sessionId: string;
@@ -49,7 +83,98 @@ export type AttemptDetailModel = {
   feeling: OpeningTrainingSession['feeling'];
   errors: AttemptErrorPly[];
   legacyDetailLimited: boolean;
+  /** Lot 04 bifurcation attribution when present on the session ledger. */
+  bifurcation: AttemptBifurcationSummary | null;
 };
+
+function resolveLineLabel(
+  resolveName: AttemptLineNameResolver | undefined,
+  fileId: string,
+  pathId: string,
+  fallback: string | null | undefined,
+): string {
+  const resolved = resolveName?.({ fileId, pathId });
+  if (resolved && resolved.trim()) return resolved.trim();
+  if (fallback && fallback.trim()) return fallback.trim();
+  // Historical consultation when the source PGN was deleted/renamed:
+  // prefer a durable recorded name over raw pathId when nothing else remains.
+  return pathId;
+}
+
+function readBifurcation(
+  session: OpeningTrainingSession,
+  resolveName?: AttemptLineNameResolver,
+): AttemptBifurcationSummary | null {
+  // Exact Lot 04 decode — do not guess alternate field names.
+  const attr = parseBifurcationAttribution(session.bifurcation);
+  if (!attr) return null;
+
+  // After switches, `activeLineName` is the final variant — only use it as a
+  // start-name fallback when there was no bifurcation.
+  const startDisplayName = resolveLineLabel(
+    resolveName,
+    attr.startedFileId,
+    attr.startedPathId,
+    attr.bifurcations.length === 0 ? attr.activeLineName : null,
+  );
+  const workedFileId = attr.creditFileId;
+  const workedPathId = attr.creditPathId;
+  const workedDisplayName =
+    workedFileId && workedPathId
+      ? resolveLineLabel(
+          resolveName,
+          workedFileId,
+          workedPathId,
+          attr.activeLineName,
+        )
+      : null;
+
+  const switches: AttemptBifurcationSwitch[] = [];
+  let previousName = startDisplayName;
+  let previousFileId = attr.startedFileId;
+  let previousPathId = attr.startedPathId;
+  for (const event of attr.bifurcations) {
+    const fromDisplayName = resolveLineLabel(
+      resolveName,
+      event.fromFileId || previousFileId,
+      event.fromPathId || previousPathId,
+      previousName,
+    );
+    const toDisplayName = resolveLineLabel(
+      resolveName,
+      event.toFileId,
+      event.toPathId,
+      event.lineName,
+    );
+    switches.push({
+      ply: event.ply,
+      fromDisplayName,
+      toDisplayName,
+      isTransposition: event.isTransposition === true,
+    });
+    previousName = toDisplayName;
+    previousFileId = event.toFileId;
+    previousPathId = event.toPathId;
+  }
+
+  const switchedVariant =
+    switches.length > 0 ||
+    attr.startedFileId !== (workedFileId ?? attr.startedFileId) ||
+    attr.startedPathId !== (workedPathId ?? attr.startedPathId);
+
+  return {
+    startFileId: attr.startedFileId,
+    startPathId: attr.startedPathId,
+    startDisplayName,
+    workedFileId,
+    workedPathId,
+    workedDisplayName,
+    creditMode: attr.creditMode,
+    switchedVariant,
+    switches,
+    evaluatedFromPly: attr.evaluatedFromPly,
+  };
+}
 
 function finiteNonNegCount(value: unknown): number | null {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
@@ -83,6 +208,8 @@ export function buildAttemptDetail(input: {
   pathId: string;
   pathSans?: readonly string[] | null;
   startFen?: string | null;
+  /** Resolve opening / variant display names (optional; historical-safe). */
+  resolveLineName?: AttemptLineNameResolver;
 }): AttemptDetailModel | null {
   const { session, fileId, pathId } = input;
   if (!session.lineIds.some((id, i) => id === pathId && (session.fileIds[i] ?? session.fileIds[0]) === fileId)) {
@@ -206,5 +333,6 @@ export function buildAttemptDetail(input: {
     feeling: session.feeling ?? null,
     errors,
     legacyDetailLimited,
+    bifurcation: readBifurcation(session, input.resolveLineName),
   };
 }

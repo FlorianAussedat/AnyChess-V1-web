@@ -25,3 +25,9 @@ export * from './unifiedModes.ts';
 export * from './fenBeforePly.ts';
 export { buildOpeningStatsDashboard } from './buildDashboard.ts';
 export type { OpeningStatsDashboardModel } from './buildDashboard.ts';
+export {
+  ATTEMPT_CATEGORY_COLORS,
+  ATTEMPT_CATEGORY_ORDER,
+  KNOWLEDGE_STATE_COLORS,
+  KNOWLEDGE_STATE_ORDER,
+} from './visualTokens.ts';

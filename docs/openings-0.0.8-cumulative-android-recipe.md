@@ -16,8 +16,8 @@ Package Preview : `com.anychess.preview` · Installable par-dessus vc21 (même c
 | 02 — Fiches pédagogiques | #188 | ✅ `cb21c9d` | (via #188) | Différé → lot 13 |
 | 03 — Apprendre avant de réviser | #189 | ✅ `a828a0c` | `5bcd029` (HEAD PR) → merge `a828a0c` | Différé → lot 13 |
 | 04 — Variantes alternatives / indices communs | #190 | ✅ `c509f45` | `b8a6afd` (HEAD PR) → merge `c509f45` | Différé → lot 13 |
-| 05 — Mon entraînement intelligent | #191 brouillon | ☐ | `bdd148d` (fiabilisation) | Différé → lot 13 |
-| 06 — Connaissances et statistiques | — | ☐ | — | Différé |
+| 05 — Mon entraînement intelligent | #191 ✅ | ☐ | `a242095` → merge `ff7411f` | Différé → lot 13 |
+| 06 — Connaissances et statistiques | brouillon | ☐ | `cursor/openings-knowledge-stats-01-c3c4` | Différé → lot 13 |
 | 07 — Arbre pédagogique / santé répertoire | — | ☐ | — | Différé |
 | 08 — Mes parties : PGN, Chess.com, Lichess | — | ☐ | — | Différé |
 | 09 — Sauvegarde et restauration | — | ☐ | — | Différé |
@@ -179,7 +179,29 @@ Recette Pixel **non déclarée**. Détail : `docs/openings-0.0.8-lot05-pixel-che
 
 ---
 
-## Lots 06–12
+## Lot 06 — à vérifier sur Pixel (après APK lot 13)
+
+PR brouillon · branche `cursor/openings-knowledge-stats-01-c3c4` · **pas** d’EAS / APK / versionCode.  
+Recette Pixel **non déclarée**. Détail : `docs/openings-0.0.8-lot06-pixel-checklist.md`.
+
+### Connaissances & performances
+
+- [ ] Donut exclusif + activation **effective** (SoT Mon entraînement ; pas de faux compte si store non migré)
+- [ ] Par ouverture : arbre complet (pas slice 8) + % acquises + activées
+- [ ] KPIs avec dénominateurs ; temps / lignes / exercices / dernière activité ; Jouer ≠ Récite
+- [ ] Tentatives : noms lisibles + crédit FR/EN (pas d’enums bruts) ; FE ≥3
+- [ ] Terminologie « connaissances » ; lien Mon entraînement ; tokens couleurs Lot 07
+- [ ] Non-régression lots 01–05
+
+### Docs lot 06
+
+- `artifacts/mobile/docs/openings-0.0.8-lot06-knowledge-stats.md`
+- `docs/openings-0.0.8-lot06-pixel-checklist.md`
+- `docs/openings-lot06-connaissances-performances-mock.png`
+
+---
+
+## Lots 07–12
 
 *(Sections à compléter à chaque lot — points natifs seulement.)*
 
