@@ -24,8 +24,11 @@ Voir `openings-0.0.8-lot08-audit.md`.
 | Rapport | Chronologie complète ; états uncovered / empty / invalid-fen ; FR |
 | Pédagogie | `n{ply}` analyseur ; arbre focus FEN ; cours `pathId`+`ply` ; fiche lot 02 |
 | Variantes | `divergenceLines` + toutes SAN préparées + choix UI |
-| Cache | Fingerprint account + game + contentRevision + activation ; LRU 32 |
-| Isolation | Pas SRS / stats / FE / records / activation auto |
+| Cache | Fingerprint account + game + contentRevision + activation **structurelle** (statut, move, rename, portes folder/file, PGN) ; LRU 32 |
+| Isolation | Pas SRS / stats / FE / records / activation auto ; invalidation compte / partie |
+| Chronologie | `moveNumber` / camp au trait issus de la FEN (y compris départ custom) |
+| Cours | Ancre = `line.divergencePlyIndex` par variante (transpositions incluses) |
+| Retravail | Éligibilité **recalculée** live avant lancement (pas le flag du rapport) |
 
 ## 3. Règle de conformité (unique)
 
@@ -52,12 +55,15 @@ Répertoire Noir Najdorf/Dragon ; partie jusqu’à `… Nc3 h6` :
 | 1 000 | ~260 ms | ~7 ms |
 | 5 000 | ~1,4 s | ~5 ms |
 
-Index différé (`setTimeout(0)`) ; fingerprint **avant** rebuild index.
+Index différé via `setTimeout(0)` : décale le démarrage **après** le tick de rendu, mais le travail d’index/analyse reste **synchrone et bloquant** une fois lancé (pas de chunking / worker). Fingerprint calculé **avant** rebuild index.
+
+**Recette Pixel (lot 13)** : vérifier jank / ANR sur appareil réel avec gros répertoire ; ne pas déclarer la perf mobile OK dans ce lot.
 
 ## 6. Tests
 
 - `gameRepertoireAnalysisLot08.test.ts`
 - `gameRepertoireAnalysisLot08Reliability.test.ts`
+- `gameRepertoireAnalysisLot08Validation.test.ts` (sortie→retour→conformes, FEN, ply par variante, fingerprint structurel, éligibilité live)
 - Typecheck OK ; non-régression lots 04 / 07 / i18n / analysesLibraryUi
 
 ## 7. Maquettes / Codex
@@ -66,10 +72,12 @@ Index différé (`setTimeout(0)`) ; fingerprint **avant** rebuild index.
 - `docs/openings-lot08-reliability-issues.png`
 - Passation : `openings-0.0.8-lot08-codex-handoff.md`
 
-## 8. Limitations restantes
+## 8. Limitations restantes (acceptées 0.0.8)
 
-- Chess.com fetch public toujours reporté
-- Captures Pixel / APK → lot 13
-- Retravail depuis le **début** de ligne (annoncé clairement)
+- Import Chess.com **manuel** (fetch public reporté)
+- Retravail depuis le **début** de la variante
+- Graphisme définitif → lot 12
+- Recette Android / captures Pixel → lot 13
 - Focus arbre dépend du modèle reconstruit avec le bon camp/dossier
 - Pas de sync cloud des rapports (fingerprint local)
+- `setTimeout(0)` ≠ calcul non bloquant (voir §5)

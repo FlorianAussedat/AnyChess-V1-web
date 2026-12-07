@@ -29,6 +29,7 @@ export {
 export {
   analyzeGameAgainstRepertoire,
   conformityRate,
+  moveNumberFromFen,
 } from './analyzeGame.ts';
 
 export {
@@ -64,6 +65,7 @@ export {
   hrefAnalyzeBeforeDivergence,
   hrefFolderSheet,
   hrefCourseAtLine,
+  coursePlyForLine,
   hrefOpeningsTree,
   pickPrimaryDivergenceLine,
   readerNodeIdAfterPly,

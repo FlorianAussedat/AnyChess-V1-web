@@ -45,3 +45,12 @@ Cumulative avec lots 01–07.
 - [ ] Chronologie complète ; coups consultables
 - [ ] Navigation : PGN `n{ply}`, analyseur avant divergence, arbre, cours, fiche lot 02
 - [ ] Retravailler annonce « depuis le début » ; pas d’activation auto
+
+### Validation finale (passe #194)
+
+- [ ] Transposition réelle : sortie → **un** retour → coups conformes ; compteurs OK
+- [ ] Chronologie : n° de coup / camp au trait issus de la FEN initiale (départ custom)
+- [ ] Cours ancré sur `divergencePlyIndex` de la variante sélectionnée (y compris sans divergence)
+- [ ] Changement compte / partie : pas de mélange de rapports ; invalidation cache
+- [ ] Retravailler : éligibilité live recalculée (pas le flag stale du rapport)
+- [ ] **Perf** : `setTimeout(0)` ne rend pas l’index/analyse non bloquants — mesurer jank / ANR sur gros répertoire (ne pas déclarer OK sans cet essai)

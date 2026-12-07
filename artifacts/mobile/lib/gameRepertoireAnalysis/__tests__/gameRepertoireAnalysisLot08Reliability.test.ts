@@ -176,9 +176,7 @@ describe('Lot 08 reliability — conformity', () => {
 });
 
 describe('Lot 08 reliability — transposition & variants', () => {
-  it('counts a single return then conforming moves', () => {
-    // Line: e4 c5 Nf3 Nc6 Bb5 g6 — stay, opponent exits with a3, then we never return
-    // Better: play into book, leave, return via known move.
+  it('does not spam returns while switching lines in book', () => {
     const index = buildAlternateMoveIndex([
       meta({
         fileId: 'f1',
@@ -195,9 +193,6 @@ describe('Lot 08 reliability — transposition & variants', () => {
         reviewEligible: true,
       }),
     ]);
-    // In book via Nc6, opponent Bb5 (in book), black g6 (in book / alternate).
-    // Then leave with a5 personal, then somehow — hard to return without white help.
-    // Simpler assertion: while in book, line switch is alternate not transposition-return spam.
     const game = gameFromPgn(
       '[White "Opp"]\n[Black "Me"]\n\n1. e4 c5 2. Nf3 Nc6 3. Bb5 g6 *',
     );
@@ -207,7 +202,7 @@ describe('Lot 08 reliability — transposition & variants', () => {
       index,
     });
     const returns = report.annotations.filter((a) => a.kind === 'transposition-return');
-    assert.ok(returns.length <= 1, String(returns.map((r) => r.san)));
+    assert.equal(returns.length, 0);
     assert.ok(
       report.annotations.some(
         (a) => a.kind === 'alternate-conforming' || a.kind === 'conforming',
@@ -300,6 +295,7 @@ describe('Lot 08 reliability — navigation & cache', () => {
           lineName: 'X',
           reviewEligible: false,
           lineKey: 'f1:p1',
+          divergencePlyIndex: null,
         },
         8,
       ),

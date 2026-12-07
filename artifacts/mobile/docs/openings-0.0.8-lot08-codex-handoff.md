@@ -28,7 +28,8 @@ Affiner `/parties/import` et `/parties/repertoire-analysis` (Éclipse) pour coll
 - Breadcrumb MES PARTIES / ANALYSE
 - Safe areas / fonds hérités
 - Captures Pixel (APK lot 13)
+- Perf réelle sur Pixel avec gros répertoire (le `setTimeout(0)` du lot 08 ne rend pas l’index/analyse non bloquants)
 
 ## Contraintes
 
-Pas de rouge « faute ». Pas de score sans dénominateur. Pas d’activation / ajout auto. Refonte globale → lot 12.
+Pas de rouge « faute ». Pas de score sans dénominateur. Pas d’activation / ajout auto. Refonte globale → lot 12. Recette Android → lot 13.

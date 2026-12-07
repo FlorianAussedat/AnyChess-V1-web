@@ -224,43 +224,51 @@ describe('Lot 08 classification', () => {
   });
 
   it('detects transposition-return after leaving book', () => {
-    // Line A: e4 c5 Nf3 Nc6
-    // Line B: e4 e5 Nf3 Nc6 — shares Nc6 position only via different history;
-    // Force leave then return: play known Sicilian, opponent exits, then later hit known move.
+    const rejoinFen =
+      'rnbqkb1r/1p2ppp1/p2p1n2/7p/4P3/2N1BN2/PPP2PPP/R2QKB1R b KQkq - 1 7';
     const rep = buildAlternateMoveIndex([
       meta({
         fileId: 'f1',
-        pathId: 'sic',
-        sans: ['e4', 'c5', 'Nf3', 'Nc6', 'd4', 'cxd4', 'Nxd4', 'g6'],
-        displayName: 'Sic',
+        pathId: 'main',
+        sans: [
+          'e4',
+          'c5',
+          'Nf3',
+          'd6',
+          'd4',
+          'cxd4',
+          'Nxd4',
+          'Nf6',
+          'Nc3',
+          'a6',
+          'Be3',
+          'e5',
+        ],
+        displayName: 'Main',
         trainingSide: 'black',
         reviewEligible: true,
       }),
       meta({
-        fileId: 'f2',
-        pathId: 'accel',
-        sans: ['e4', 'c5', 'Nf3', 'Nc6', 'Bb5', 'g6'],
-        displayName: 'Accel',
+        fileId: 'f1',
+        pathId: 'rejoin',
+        startFen: rejoinFen,
+        sans: ['e5', 'a4', 'Be6'],
+        displayName: 'Rejoin',
         trainingSide: 'black',
         reviewEligible: true,
       }),
     ]);
-    // Stay in book with Nc6, then opponent plays a3 (exit), then if we somehow get back —
-    // simpler: play alt Bb5 line after being on main — actually alternate-conforming first.
     const game = gameFromPgn(
-      '[White "Opp"]\n[Black "Me"]\n\n1. e4 c5 2. Nf3 Nc6 3. Bb5 g6 *',
+      '[White "Opp"]\n[Black "Me"]\n\n1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 6. Be3 h5 7. Nf3 e5 8. a4 Be6 *',
     );
     const report = analyzeGameAgainstRepertoire({
       game,
       userSide: 'black',
       index: rep,
     });
-    const kinds = report.annotations.map((a) => a.kind);
+    assert.equal(report.transpositionReturns, 1);
     assert.ok(
-      kinds.includes('alternate-conforming') ||
-        kinds.includes('conforming') ||
-        kinds.includes('transposition-return'),
-      String(kinds),
+      report.annotations.some((a) => a.kind === 'transposition-return'),
     );
     assert.ok(report.matchedLines.length >= 1);
   });

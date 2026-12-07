@@ -58,15 +58,37 @@ export function hrefFolderSheet(folderId: string): Href {
   return `/openings/folder-sheet?folderId=${encodeURIComponent(folderId)}` as Href;
 }
 
+/**
+ * Open the course on the selected variant's own anchor ply.
+ * Prefers `line.divergencePlyIndex` (per-variant); optional report fallback
+ * only when the line has no index of its own.
+ */
 export function hrefCourseAtLine(
   line: GameRepertoireMatchedLine,
-  divergencePlyIndex: number | null,
+  fallbackPlyIndex?: number | null,
 ): Href {
-  const ply =
-    divergencePlyIndex != null && Number.isFinite(divergencePlyIndex)
-      ? Math.max(0, Math.floor(divergencePlyIndex))
-      : 0;
+  const raw =
+    line.divergencePlyIndex != null && Number.isFinite(line.divergencePlyIndex)
+      ? line.divergencePlyIndex
+      : fallbackPlyIndex != null && Number.isFinite(fallbackPlyIndex)
+        ? fallbackPlyIndex
+        : 0;
+  const ply = Math.max(0, Math.floor(raw));
   return `/openings/study?fileId=${encodeURIComponent(line.fileId)}&pathId=${encodeURIComponent(line.pathId)}&ply=${ply}` as Href;
+}
+
+/** Resolve course ply for tests / callers when no divergence exists. */
+export function coursePlyForLine(
+  line: GameRepertoireMatchedLine,
+  fallbackPlyIndex?: number | null,
+): number {
+  if (line.divergencePlyIndex != null && Number.isFinite(line.divergencePlyIndex)) {
+    return Math.max(0, Math.floor(line.divergencePlyIndex));
+  }
+  if (fallbackPlyIndex != null && Number.isFinite(fallbackPlyIndex)) {
+    return Math.max(0, Math.floor(fallbackPlyIndex));
+  }
+  return 0;
 }
 
 export function hrefOpeningsTree(): Href {

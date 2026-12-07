@@ -33,6 +33,13 @@ function sideToMove(fen: string): 'white' | 'black' {
   return part === 'b' ? 'black' : 'white';
 }
 
+/** Full-move number from FEN field 6 (respects custom starts / black to move). */
+export function moveNumberFromFen(fen: string): number {
+  const parts = fen.trim().split(/\s+/);
+  const n = Number(parts[5]);
+  return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 1;
+}
+
 function uciFromMove(move: { from: string; to: string; promotion?: string | null }): string {
   return `${move.from}${move.to}${move.promotion ?? ''}`;
 }
@@ -51,7 +58,10 @@ function openingLabel(
   return named?.lineName || named?.displayName || null;
 }
 
-function toMatchedLine(hit: AlternateContinuationHit): GameRepertoireMatchedLine {
+function toMatchedLine(
+  hit: AlternateContinuationHit,
+  divergencePlyIndex?: number | null,
+): GameRepertoireMatchedLine {
   return {
     fileId: hit.fileId,
     pathId: hit.pathId,
@@ -60,7 +70,30 @@ function toMatchedLine(hit: AlternateContinuationHit): GameRepertoireMatchedLine
     lineName: hit.lineName ?? null,
     reviewEligible: hit.reviewEligible,
     lineKey: hit.lineKey || lineKey(hit.fileId, hit.pathId),
+    divergencePlyIndex:
+      divergencePlyIndex !== undefined ? divergencePlyIndex : hit.plyIndex,
   };
+}
+
+function rememberMatched(
+  map: Map<string, GameRepertoireMatchedLine>,
+  hit: AlternateContinuationHit,
+  divergencePlyIndex?: number | null,
+): void {
+  const next = toMatchedLine(hit, divergencePlyIndex);
+  const prev = map.get(next.lineKey);
+  if (!prev) {
+    map.set(next.lineKey, next);
+    return;
+  }
+  // Keep the latest ply index seen for this line (course anchor without divergence).
+  const ply =
+    next.divergencePlyIndex != null &&
+    (prev.divergencePlyIndex == null ||
+      next.divergencePlyIndex >= prev.divergencePlyIndex)
+      ? next.divergencePlyIndex
+      : prev.divergencePlyIndex;
+  map.set(next.lineKey, { ...prev, ...next, divergencePlyIndex: ply });
 }
 
 function linesFromHits(
@@ -68,7 +101,8 @@ function linesFromHits(
 ): GameRepertoireMatchedLine[] {
   const map = new Map<string, GameRepertoireMatchedLine>();
   for (const h of hits) {
-    const m = toMatchedLine(h);
+    // Each variant keeps its own plyIndex at the divergence FEN.
+    const m = toMatchedLine(h, h.plyIndex);
     if (!map.has(m.lineKey)) map.set(m.lineKey, m);
   }
   return [...map.values()];
@@ -151,7 +185,7 @@ export function analyzeGameAgainstRepertoire(
     const playedBy = sideToMove(fenBefore);
     const isUserMove = playedBy === userSide;
     const known = knownSansAtPosition(index, fenBefore, positionKey);
-    const moveNumber = Math.ceil(move.ply / 2);
+    const moveNumber = moveNumberFromFen(fenBefore);
 
     let played;
     try {
@@ -193,12 +227,9 @@ export function analyzeGameAgainstRepertoire(
           hit = lookup.selected;
           everInBook = true;
           inBook = true;
-          kind =
-            hit.isTransposition && hit.commonPrefixLength < historySans.length
-              ? 'transposition-return'
-              : 'conforming';
-          if (kind === 'transposition-return') transpositionReturns += 1;
-          matchedLineKeys.set(toMatchedLine(hit).lineKey, toMatchedLine(hit));
+          // First contact is never an out→in "return" (return requires a prior exit).
+          kind = 'conforming';
+          rememberMatched(matchedLineKeys, hit);
           activeLineKey = hit.lineKey;
           preferFileId = hit.fileId;
           preferPathId = hit.pathId;
@@ -258,7 +289,7 @@ export function analyzeGameAgainstRepertoire(
         });
         if (lookup.kind === 'hit') {
           hit = lookup.selected;
-          matchedLineKeys.set(toMatchedLine(hit).lineKey, toMatchedLine(hit));
+          rememberMatched(matchedLineKeys, hit);
           const sameLine = activeLineKey != null && hit.lineKey === activeLineKey;
           // While already in book, a line change is an alternate — not a new "return".
           // True out→in transposition is counted only in the !inBook branch.
@@ -304,7 +335,7 @@ export function analyzeGameAgainstRepertoire(
           kind = 'transposition-return';
           transpositionReturns += 1;
           inBook = true;
-          matchedLineKeys.set(toMatchedLine(hit).lineKey, toMatchedLine(hit));
+          rememberMatched(matchedLineKeys, hit);
           activeLineKey = hit.lineKey;
           preferFileId = hit.fileId;
           preferPathId = hit.pathId;

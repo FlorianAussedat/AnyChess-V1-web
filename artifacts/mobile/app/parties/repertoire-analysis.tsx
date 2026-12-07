@@ -10,7 +10,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { GameRepertoireReportView } from '@/components/parties/GameRepertoireReportView';
 import { useAppSafeInsets } from '@/hooks/useAppSafeInsets';
@@ -33,6 +33,8 @@ import {
   hrefFolderSheet,
   hrefOpeningsTree,
   hrefSeePgnAtMove,
+  invalidateAllGameRepertoireReports,
+  invalidateGameRepertoireReports,
   pickPrimaryDivergenceLine,
   resolvePlayerSide,
   resolveRetrainMode,
@@ -47,6 +49,7 @@ import { profileStore } from '@/lib/profile/ProfileStore';
 import {
   applyReviewPick,
   cachedTrainingPathsForPgn,
+  isLineEffectivelyActivatedForReview,
 } from '@/lib/repertoire';
 import { setOpeningSessionScope } from '@/lib/openingRevision';
 import { openingStatsLineKey } from '@/lib/openingStats/identity';
@@ -73,33 +76,76 @@ export default function GameRepertoireAnalysisScreen() {
   );
   const [selectedLineKey, setSelectedLineKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [accountId, setAccountId] = useState<string | null>(
+    () => cloudSyncEngine.getState().user?.id ?? null,
+  );
+  const [storeEpoch, setStoreEpoch] = useState(0);
 
-  const accountId = cloudSyncEngine.getState().user?.id ?? null;
+  const reloadGame = useCallback(async () => {
+    const snap = await gameLibraryStore.getSnapshot();
+    return snap.games.find((g) => g.id === gameId) ?? null;
+  }, [gameId]);
 
   useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      setLoading(true);
-      try {
-        await Promise.all([
-          openingReviewLineActivationStore.ensureLoaded().catch(() => {}),
-          openingEnrichmentStore.ensureLoaded().catch(() => {}),
-        ]);
-        const snap = await gameLibraryStore.getSnapshot();
-        const found = snap.games.find((g) => g.id === gameId) ?? null;
-        if (!cancelled) setGame(found);
-      } catch (e) {
-        if (!cancelled) {
-          setError(e instanceof Error ? e.message : String(e));
+    return cloudSyncEngine.subscribe(() => {
+      const next = cloudSyncEngine.getState().user?.id ?? null;
+      setAccountId((prev) => {
+        if (prev !== next) {
+          invalidateAllGameRepertoireReports();
+          setReport(null);
         }
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [gameId]);
+        return next;
+      });
+      setStoreEpoch((n) => n + 1);
+    });
+  }, []);
+
+  useEffect(() => {
+    return openingReviewLineActivationStore.subscribe(() => {
+      setStoreEpoch((n) => n + 1);
+    });
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      let cancelled = false;
+      void (async () => {
+        setLoading(true);
+        try {
+          await Promise.all([
+            openingReviewLineActivationStore.ensureLoaded().catch(() => {}),
+            openingEnrichmentStore.ensureLoaded().catch(() => {}),
+          ]);
+          const found = await reloadGame();
+          if (!cancelled) {
+            setGame((prev) => {
+              if (
+                prev &&
+                found &&
+                prev.fingerprint === found.fingerprint &&
+                (prev.updatedAt ?? 0) === (found.updatedAt ?? 0)
+              ) {
+                return prev;
+              }
+              if (prev && found && prev.fingerprint !== found.fingerprint) {
+                invalidateGameRepertoireReports(gameId);
+              }
+              return found;
+            });
+          }
+        } catch (e) {
+          if (!cancelled) {
+            setError(e instanceof Error ? e.message : String(e));
+          }
+        } finally {
+          if (!cancelled) setLoading(false);
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }, [gameId, reloadGame, storeEpoch]),
+  );
 
   useEffect(() => {
     if (!game || !ready) return;
@@ -141,7 +187,8 @@ export default function GameRepertoireAnalysisScreen() {
 
     setAnalyzing(true);
     setReport(null);
-    // Defer heavy index build off the current render tick.
+    // Defer past the current render tick only — work remains synchronous/blocking
+    // once started (see docs; Pixel check in lot 13).
     const handle = setTimeout(() => {
       try {
         const built = buildGameRepertoireIndex({
@@ -171,7 +218,7 @@ export default function GameRepertoireAnalysisScreen() {
       }
     }, 0);
     return () => clearTimeout(handle);
-  }, [accountId, files, folders, game, ready, userSide]);
+  }, [accountId, files, folders, game, ready, storeEpoch, userSide]);
 
   const launchRetrain = useCallback(
     (line: GameRepertoireMatchedLine) => {
@@ -188,7 +235,14 @@ export default function GameRepertoireAnalysisScreen() {
       ) {
         return;
       }
-      const mode = resolveRetrainMode(line);
+      // Recalculate live eligibility — never trust a stale report flag.
+      const eligible = isLineEffectivelyActivatedForReview(
+        openingReviewLineActivationStore.getSnapshot(),
+        folder,
+        file,
+        line.pathId,
+      );
+      const mode = resolveRetrainMode({ ...line, reviewEligible: eligible });
       setOpeningSessionScope({
         side: folder.side,
         lineKeys: [openingStatsLineKey(line.fileId, line.pathId)],
@@ -339,7 +393,8 @@ export default function GameRepertoireAnalysisScreen() {
           }}
           onRetrain={launchRetrain}
           onOpenCourse={(line) => {
-            router.push(hrefCourseAtLine(line, report.divergencePlyIndex));
+            // Per-variant plyIndex (transpositions / multi-line divergence).
+            router.push(hrefCourseAtLine(line));
           }}
           onOpenFolderSheet={(line) => {
             router.push(hrefFolderSheet(line.folderId));

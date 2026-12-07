@@ -44,6 +44,11 @@ export type GameRepertoireMatchedLine = {
   reviewEligible: boolean | null;
   /** Composite identity fileId:pathId */
   lineKey: string;
+  /**
+   * Path ply index for course / tree anchoring for this line
+   * (divergence node, or last matched ply when still in book).
+   */
+  divergencePlyIndex: number | null;
 };
 
 export type GameRepertoireMoveAnnotation = {
