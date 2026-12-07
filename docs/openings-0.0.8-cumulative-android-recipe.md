@@ -17,8 +17,8 @@ Package Preview : `com.anychess.preview` · Installable par-dessus vc21 (même c
 | 03 — Apprendre avant de réviser | #189 | ✅ `a828a0c` | `5bcd029` (HEAD PR) → merge `a828a0c` | Différé → lot 13 |
 | 04 — Variantes alternatives / indices communs | #190 | ✅ `c509f45` | `b8a6afd` (HEAD PR) → merge `c509f45` | Différé → lot 13 |
 | 05 — Mon entraînement intelligent | #191 ✅ | ☐ | `a242095` → merge `ff7411f` | Différé → lot 13 |
-| 06 — Connaissances et statistiques | brouillon | ☐ | `cursor/openings-knowledge-stats-01-c3c4` | Différé → lot 13 |
-| 07 — Arbre pédagogique / santé répertoire | — | ☐ | — | Différé |
+| 06 — Connaissances et statistiques | #192 ✅ | ✅ `59a48ac` | `5fb5887` → merge `59a48ac` | Différé → lot 13 |
+| 07 — Arbre pédagogique / santé répertoire | #193 brouillon | ☐ | `cursor/openings-interactive-tree-01-c3c4` | Différé → lot 13 |
 | 08 — Mes parties : PGN, Chess.com, Lichess | — | ☐ | — | Différé |
 | 09 — Sauvegarde et restauration | — | ☐ | — | Différé |
 | 10 — Conception synchronisation | — | ☐ | — | N/A (étude) |
@@ -201,7 +201,33 @@ Recette Pixel **non déclarée**. Détail : `docs/openings-0.0.8-lot06-pixel-che
 
 ---
 
-## Lots 07–12
+## Lot 07 — à vérifier sur Pixel (après APK lot 13)
+
+PR brouillon · branche `cursor/openings-interactive-tree-01-c3c4` · **pas** d’EAS / APK / versionCode.  
+Recette Pixel **non déclarée**. Détail : `docs/openings-0.0.8-lot07-pixel-checklist.md`.
+
+### Arbre interactif (fiabilisation #193)
+
+- [ ] Liste / Graphique + 3 modes de lecture + légendes
+- [ ] Branches mixtes : barre segmentée (pas de vert dominant abusif)
+- [ ] Difficultés SoT Lot 06 ; assist ≠ solid ; ≥3 présentations distinctes
+- [ ] Recherche SAN/FEN/commentaire → bon nœud ; FR/EN
+- [ ] Commentaires consultables + before/after + lien PGN
+- [ ] Entraînement ciblé : sélections + Jouer/Réciter ; comptes learn≠review ; `lineKeys`
+- [ ] Milieu de branche : exercice depuis le début (message honnête)
+- [ ] Santé répertoire accessible, sans suggestion de variantes manquantes
+- [ ] Non-régression lots 01–06
+
+### Docs lot 07
+
+- `artifacts/mobile/docs/openings-0.0.8-lot07-interactive-tree.md` (mesures perf fiabilisation)
+- `artifacts/mobile/docs/openings-0.0.8-lot07-audit.md`
+- `docs/openings-0.0.8-lot07-pixel-checklist.md`
+- `docs/openings-lot07-arbre-connaissances-mock.png`
+
+---
+
+## Lots 08–12
 
 *(Sections à compléter à chaque lot — points natifs seulement.)*
 

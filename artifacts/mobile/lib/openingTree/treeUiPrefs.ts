@@ -7,15 +7,19 @@ import { serializedUpdate } from '../storage/serializedUpdate.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import type { OpeningTrainingSide } from '../openingStats/types.ts';
 import type { OpeningTreeViewMode } from './types.ts';
+import type { OpeningTreeReadingMode } from './readingMode.ts';
 
 export type OpeningTreeUiPrefs = {
   side: OpeningTrainingSide;
   view: OpeningTreeViewMode;
+  /** Lot 07 — independent of List/Graphic representation. */
+  readingMode: OpeningTreeReadingMode;
 };
 
 export const DEFAULT_OPENING_TREE_UI_PREFS: OpeningTreeUiPrefs = {
   side: 'white',
   view: 'graphic',
+  readingMode: 'standard',
 };
 
 const KEY = StorageKeys.openingsTreeUiPrefs.key;
@@ -26,7 +30,11 @@ function parsePrefs(raw: string | null): OpeningTreeUiPrefs {
     const parsed = JSON.parse(raw) as Partial<OpeningTreeUiPrefs>;
     const side = parsed.side === 'black' ? 'black' : 'white';
     const view = parsed.view === 'vertical' ? 'vertical' : 'graphic';
-    return { side, view };
+    const readingMode =
+      parsed.readingMode === 'knowledge' || parsed.readingMode === 'difficulty'
+        ? parsed.readingMode
+        : 'standard';
+    return { side, view, readingMode };
   } catch {
     return { ...DEFAULT_OPENING_TREE_UI_PREFS };
   }

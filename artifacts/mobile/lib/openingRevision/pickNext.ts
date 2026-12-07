@@ -59,11 +59,23 @@ export function filterEntriesBySessionScope(
   const folderSet =
     scope.folderIds && scope.folderIds.length > 0 ? new Set(scope.folderIds) : null;
   const side = scope.side && scope.side !== 'all' ? scope.side : null;
-  return entries.filter((entry) => {
-    if (side && entry.side !== side) return false;
-    if (folderSet && !folderSet.has(entry.folder.id)) return false;
-    return true;
-  });
+  const lineKeySet =
+    scope.lineKeys != null ? new Set(scope.lineKeys) : null;
+  const out: ReviewPoolEntry[] = [];
+  for (const entry of entries) {
+    if (side && entry.side !== side) continue;
+    if (folderSet && !folderSet.has(entry.folder.id)) continue;
+    if (lineKeySet) {
+      const paths = entry.paths.filter((path) =>
+        lineKeySet.has(`${entry.file.id}:${path.id}`),
+      );
+      if (paths.length === 0) continue;
+      out.push({ ...entry, paths });
+      continue;
+    }
+    out.push(entry);
+  }
+  return out;
 }
 
 function scopedPool(

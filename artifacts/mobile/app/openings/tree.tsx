@@ -4,9 +4,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { useRouter, type Href } from 'expo-router';
@@ -24,6 +27,7 @@ import {
   OpeningTreeNodeSheet,
 } from '@/components/openings/tree/OpeningTreeNodeSheet';
 import { OpeningTreeScopePanel } from '@/components/openings/tree/OpeningTreeScopePanel';
+import { OpeningTreeReadingModeBar } from '@/components/openings/tree/OpeningTreeReadingModeBar';
 import {
   OpeningTreeLinePicker,
   type TreeLinePickerMode,
@@ -39,26 +43,46 @@ import {
   repertoireService,
 } from '@/lib/repertoire';
 import { openingEnrichmentStore } from '@/lib/repertoire/OpeningEnrichmentStore';
+import { openingReviewLineActivationStore } from '@/lib/repertoire/OpeningReviewLineActivationStore';
 import {
+  buildForestMovePerformance,
   buildOpeningTreeModel,
+  buildRepertoireHealthReport,
+  buildTargetedTrainingScope,
+  buildTreeCommentIndex,
+  commentsForNode,
   computeExpandedForActivePath,
+  countTargetedEligibles,
+  difficultyVisualFromPerformance,
+  frequentErrorLineKeysFromForestPerf,
+  knowledgeVisualForNode,
   linesForNode,
   loadOpeningTreeUiPrefs,
   openingTreePathToRoot,
   openingTreeSansToNode,
   pickTrainingLineFromNode,
   saveOpeningTreeUiPrefs,
+  searchOpeningTreeDetailed,
+  treeSearchHitKindMessageKey,
   type OpeningTreeLineRef,
   type OpeningTreeModel,
   type OpeningTreeNodeId,
+  type OpeningTreeReadingMode,
   type OpeningTreeViewMode,
+  type TargetedTrainingMode,
+  type TargetedTrainingSelection,
+  type TreeKnowledgeVisual,
+  type TreeNodeComment,
 } from '@/lib/openingTree';
 import { openingTreeRequestGate } from '@/lib/openingTree/modelRequest';
 import type { OpeningExerciseModeId } from '@/lib/openingStats';
 import { openingStatsLineKey } from '@/lib/openingStats/identity';
 import type { OpeningStatsScopeFilter } from '@/lib/openingStatsDashboard';
 import type { OpeningTrainingSide } from '@/lib/openingStats/types';
-import { planOpeningRevisionSession } from '@/lib/openingRevision';
+import {
+  planOpeningRevisionSession,
+  setOpeningSessionScope,
+} from '@/lib/openingRevision';
 import { OpeningChoiceModal } from '@/components/openings/OpeningChoiceModal';
 
 function resolvePath(filePgn: string, pathId: string) {
@@ -91,8 +115,18 @@ export default function OpeningsTreeScreen() {
   /** Fixed projection mode for always-on node mastery (no UI toggle). */
   const mode: OpeningExerciseModeId = 'recite-line';
   const [view, setView] = useState<OpeningTreeViewMode>('graphic');
+  /** Lot 07 — independent of Liste/Graphique. */
+  const [readingMode, setReadingMode] =
+    useState<OpeningTreeReadingMode>('standard');
   const [repertoireOpen, setRepertoireOpen] = useState(false);
   const [prefsReady, setPrefsReady] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [targetKindOpen, setTargetKindOpen] = useState(false);
+  const [targetSelection, setTargetSelection] =
+    useState<TargetedTrainingSelection>('all-branch');
+  const [targetMode, setTargetMode] = useState<TargetedTrainingMode>('recite');
+  const [healthOpen, setHealthOpen] = useState(false);
 
   const request = useMemo(
     () => ({ folders, files, scope, side, favoritesOnly, tagIds }),
@@ -128,6 +162,7 @@ export default function OpeningsTreeScreen() {
       if (cancelled) return;
       setSide(prefs.side);
       setView(prefs.view);
+      setReadingMode(prefs.readingMode ?? 'standard');
       setPrefsReady(true);
     })();
     return () => {
@@ -143,6 +178,11 @@ export default function OpeningsTreeScreen() {
   const persistView = useCallback((next: OpeningTreeViewMode) => {
     setView(next);
     void saveOpeningTreeUiPrefs({ view: next }).catch(() => {});
+  }, []);
+
+  const persistReadingMode = useCallback((next: OpeningTreeReadingMode) => {
+    setReadingMode(next);
+    void saveOpeningTreeUiPrefs({ readingMode: next }).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -197,6 +237,133 @@ export default function OpeningsTreeScreen() {
     if (!model || !selectedNode) return [] as OpeningTreeLineRef[];
     return linesForNode(model.forest, selectedNode);
   }, [model, selectedNode]);
+
+  const commentIndex = useMemo(() => {
+    if (!model) return null;
+    return buildTreeCommentIndex({ forest: model.forest, files });
+  }, [files, model]);
+
+  /** Single O(events) pass — never O(nodes × events). */
+  const forestMovePerf = useMemo(() => {
+    if (!model) return null;
+    return buildForestMovePerformance({
+      forest: model.forest,
+      events: model.events,
+    });
+  }, [model]);
+
+  const knowledgeVisuals = useMemo(() => {
+    const map = new Map<OpeningTreeNodeId, TreeKnowledgeVisual>();
+    if (!model || readingMode !== 'knowledge') return map;
+    for (const node of model.forest.nodes.values()) {
+      map.set(
+        node.id,
+        knowledgeVisualForNode({
+          node,
+          pedagogicalStates: model.pedagogicalStates,
+        }),
+      );
+    }
+    return map;
+  }, [model, readingMode]);
+
+  const nodeColors = useMemo(() => {
+    const map = new Map<OpeningTreeNodeId, string>();
+    if (!model || readingMode !== 'difficulty' || !forestMovePerf) return map;
+    for (const node of model.forest.nodes.values()) {
+      const perf = forestMovePerf.get(node.id);
+      map.set(node.id, difficultyVisualFromPerformance(perf).color);
+    }
+    return map;
+  }, [forestMovePerf, model, readingMode]);
+
+  const searchResult = useMemo(() => {
+    if (!model || !searchQuery.trim()) {
+      return { hits: [], totalMatched: 0, truncatedCount: 0 };
+    }
+    return searchOpeningTreeDetailed({
+      forest: model.forest,
+      query: searchQuery,
+      commentIndex: commentIndex?.byLineKeyDetailed ?? commentIndex?.byLineKey,
+      limit: 30,
+    });
+  }, [commentIndex, model, searchQuery]);
+  const searchHits = searchResult.hits;
+
+  const selectedComments = useMemo(() => {
+    if (!selectedNode || !commentIndex) return [] as TreeNodeComment[];
+    return commentsForNode(commentIndex, selectedNode);
+  }, [commentIndex, selectedNode]);
+
+  const frequentErrorLineKeys = useMemo(() => {
+    if (!model || !forestMovePerf) return new Set<string>();
+    return frequentErrorLineKeysFromForestPerf(forestMovePerf, model.forest);
+  }, [forestMovePerf, model]);
+
+  const targetEligibles = useMemo(() => {
+    if (!model || !selectedNode) return { learn: 0, review: 0 };
+    const foldersById = new Map(folders.map((f) => [f.id, f]));
+    const filesById = new Map(files.map((f) => [f.id, f]));
+    return countTargetedEligibles({
+      forest: model.forest,
+      node: selectedNode,
+      selection: targetSelection,
+      pedagogicalStates: model.pedagogicalStates,
+      frequentErrorLineKeys,
+      foldersById,
+      filesById,
+      activationSnap: openingReviewLineActivationStore.getSnapshot(),
+    });
+  }, [
+    files,
+    folders,
+    frequentErrorLineKeys,
+    model,
+    selectedNode,
+    targetSelection,
+  ]);
+
+  const healthReport = useMemo(() => {
+    if (!healthOpen || !model) return null;
+    return buildRepertoireHealthReport({
+      folders,
+      files,
+      skippedTreeLines: model.forest.skippedLines,
+    });
+  }, [files, folders, healthOpen, model]);
+
+  const launchTargetedBranch = async (kind: 'learn' | 'review') => {
+    if (!model || !selectedNode) return;
+    await openingReviewLineActivationStore.ensureLoaded().catch(() => {});
+    const foldersById = new Map(folders.map((f) => [f.id, f]));
+    const filesById = new Map(files.map((f) => [f.id, f]));
+    const scope = buildTargetedTrainingScope({
+      forest: model.forest,
+      node: selectedNode,
+      kind,
+      selection: targetSelection,
+      mode: targetMode,
+      pedagogicalStates: model.pedagogicalStates,
+      frequentErrorLineKeys,
+      foldersById,
+      filesById,
+      activationSnap: openingReviewLineActivationStore.getSnapshot(),
+    });
+    setTargetKindOpen(false);
+    if (scope.lineCount === 0) return;
+    // Freeze perimeter so next-line never silently widens.
+    setOpeningSessionScope({
+      side,
+      lineKeys: scope.lineKeys,
+    });
+    const launchKind =
+      kind === 'review'
+        ? 'review'
+        : targetMode === 'play'
+          ? 'play'
+          : 'recite';
+    void launchResolvedLines(launchKind, scope.lines);
+  };
 
   const launchResolvedLines = async (
     kind: PendingTrain['kind'],
@@ -379,6 +546,28 @@ export default function OpeningsTreeScreen() {
         subtitle={t('openings.treeSubtitle')}
         onBack={() => router.replace('/openings' as Href)}
         backTestID="openings-tree-back"
+        trailing={
+          <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setHealthOpen(true)}
+              testID="tree-health-open"
+              hitSlop={8}
+            >
+              <Text style={{ color: colors.primary, fontSize: 13 }}>
+                {t('openings.treeHealthOpen')}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setSearchOpen(true)}
+              testID="tree-search-open"
+              hitSlop={8}
+            >
+              <Text style={{ color: colors.primary, fontSize: 16 }}>⌕</Text>
+            </Pressable>
+          </View>
+        }
       />
 
       {!access.ready || !ready || !prefsReady ? (
@@ -419,6 +608,28 @@ export default function OpeningsTreeScreen() {
             }}
           />
 
+          <OpeningTreeReadingModeBar
+            mode={readingMode}
+            onChange={persistReadingMode}
+            labels={{
+              standard: t('openings.treeReadingStandard'),
+              knowledge: t('openings.treeReadingKnowledge'),
+              difficulty: t('openings.treeReadingDifficulty'),
+              knowledgeLegend: {
+                acquired: t('openings.statsMetricAcquired'),
+                consolidate: t('openings.statsMetricConsolidate'),
+                learning: t('openings.statsMetricLearning'),
+                unworked: t('openings.statsMetricUnworked'),
+              },
+              difficultyLegend: {
+                solid: t('openings.treeDifficultySolid'),
+                caution: t('openings.treeDifficultyCaution'),
+                frequent: t('openings.treeDifficultyFrequent'),
+                unknown: t('openings.treeDifficultyUnknown'),
+              },
+            }}
+          />
+
           {result?.request !== request ? (
             <View style={styles.centered}>
               <ActivityIndicator color={colors.primary} />
@@ -452,6 +663,11 @@ export default function OpeningsTreeScreen() {
                     mode={mode}
                     selectedId={selectedId}
                     onSelect={selectNode}
+                    nodeColors={nodeColors}
+                    knowledgeVisuals={
+                      readingMode === 'knowledge' ? knowledgeVisuals : undefined
+                    }
+                    commentNodeIds={commentIndex?.nodeIdsWithComments}
                     labels={{
                       root: t('openings.treeRoot'),
                       lines: t('openings.treeLines'),
@@ -459,6 +675,8 @@ export default function OpeningsTreeScreen() {
                       ending: t('openings.treeEnding'),
                       transposition: t('openings.treeTransposition'),
                       unevaluated: t('openings.treeUnevaluated'),
+                      acquiredOfTotal: (acquired, total) =>
+                        t('openings.treeAcquiredOfTotal', { acquired, total }),
                     }}
                   />
                 ) : (
@@ -470,6 +688,11 @@ export default function OpeningsTreeScreen() {
                     masteryStates={model.masteryStates}
                     mode={mode}
                     unevaluatedLabel={t('openings.treeUnevaluated')}
+                    nodeColors={nodeColors}
+                    knowledgeVisuals={
+                      readingMode === 'knowledge' ? knowledgeVisuals : undefined
+                    }
+                    commentNodeIds={commentIndex?.nodeIdsWithComments}
                     position={
                       selectedNode ? (
                         <OpeningTreeBoard
@@ -490,53 +713,91 @@ export default function OpeningsTreeScreen() {
                       root: t('openings.treeRoot'),
                       folded: (count) =>
                         t('openings.treeFoldedContinuations', { count }),
+                      acquiredOfTotal: (acquired, total) =>
+                        t('openings.treeAcquiredOfTotal', { acquired, total }),
                     }}
                   />
                 )}
               </View>
               {selectedNode ? (
-                <OpeningTreeNodeSheet
-                  forest={model.forest}
-                  node={selectedNode}
-                  masteryStates={model.masteryStates}
-                  pedagogicalStates={model.pedagogicalStates}
-                  events={model.events}
-                  mode={mode}
-                  boardFlipped={request.side === 'black'}
-                  labels={{
-                    sequence: t('openings.treeSequence'),
-                    lines: t('openings.treeLines'),
-                    stats: t('openings.treeStats'),
-                    continuations: t('openings.treeContinuations'),
-                    transpositions: t('openings.treeTranspositions'),
-                    weak: t('openings.treeWeakPlies'),
-                    study: t('openings.statsShortcutStudy'),
-                    play: t('openings.statsShortcutPlay'),
-                    recite: t('openings.statsShortcutRecite'),
-                    review: t('openings.review'),
-                    variant: t('openings.treeCreateVariant'),
-                    edit: t('openings.treeEditLine'),
-                    unevaluated: t('openings.treeUnevaluated'),
-                    gotoPath: t('openings.treeGotoPath'),
-                    prev: t('openings.treePrevNode'),
-                    goRoot: t('openings.treeGoRoot'),
-                    currentMove: t('openings.treeCurrentMove'),
-                    root: t('openings.treeRoot'),
-                    details: t('openings.treeNodeDetails'),
-                    expandBoard: t('openings.treeExpandBoard'),
-                    position: t('openings.treePosition'),
-                    close: t('common.close'),
-                    shortPrev: t('openings.treeShortPrev'),
-                    shortRoot: t('openings.treeShortRoot'),
-                    pickContinuation: t('openings.treePickContinuation'),
-                  }}
-                  onTrain={(k) => beginTrain(k)}
-                  onStudy={() => beginTrain('study')}
-                  onCreateVariant={() => beginEditOrVariant('variant')}
-                  onEdit={() => beginEditOrVariant('edit')}
-                  onGotoNode={selectNode}
-                  onGotoRoot={gotoRoot}
-                />
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => setTargetKindOpen(true)}
+                    style={[
+                      styles.workBranch,
+                      { backgroundColor: colors.primary },
+                    ]}
+                    testID="tree-work-branch"
+                  >
+                    <Text
+                      style={{
+                        color: colors.primaryForeground,
+                        fontFamily: DesignTokens.typography.weightSemiBold,
+                      }}
+                    >
+                      {t('openings.treeWorkBranch')}
+                    </Text>
+                  </Pressable>
+                  <OpeningTreeNodeSheet
+                    forest={model.forest}
+                    node={selectedNode}
+                    masteryStates={model.masteryStates}
+                    pedagogicalStates={model.pedagogicalStates}
+                    events={model.events}
+                    mode={mode}
+                    boardFlipped={request.side === 'black'}
+                    comments={selectedComments}
+                    movePerformance={forestMovePerf?.get(selectedNode.id)}
+                    labels={{
+                      sequence: t('openings.treeSequence'),
+                      lines: t('openings.treeLines'),
+                      stats: t('openings.treeStats'),
+                      continuations: t('openings.treeContinuations'),
+                      transpositions: t('openings.treeTranspositions'),
+                      weak: t('openings.treeWeakPlies'),
+                      study: t('openings.statsShortcutStudy'),
+                      play: t('openings.statsShortcutPlay'),
+                      recite: t('openings.statsShortcutRecite'),
+                      review: t('openings.review'),
+                      variant: t('openings.treeCreateVariant'),
+                      edit: t('openings.treeEditLine'),
+                      unevaluated: t('openings.treeUnevaluated'),
+                      gotoPath: t('openings.treeGotoPath'),
+                      prev: t('openings.treePrevNode'),
+                      goRoot: t('openings.treeGoRoot'),
+                      currentMove: t('openings.treeCurrentMove'),
+                      root: t('openings.treeRoot'),
+                      details: t('openings.treeNodeDetails'),
+                      expandBoard: t('openings.treeExpandBoard'),
+                      position: t('openings.treePosition'),
+                      close: t('common.close'),
+                      shortPrev: t('openings.treeShortPrev'),
+                      shortRoot: t('openings.treeShortRoot'),
+                      pickContinuation: t('openings.treePickContinuation'),
+                      comments: t('openings.treeComments'),
+                      commentBefore: t('openings.treeCommentBefore'),
+                      commentAfter: t('openings.treeCommentAfter'),
+                      openInEditor: t('openings.treeOpenCommentSource'),
+                      moveStats: t('openings.treeMoveStats'),
+                      presentations: t('openings.treePresentations'),
+                      firstTry: t('openings.treeFirstTry'),
+                    }}
+                    onTrain={(k) => beginTrain(k)}
+                    onStudy={() => beginTrain('study')}
+                    onCreateVariant={() => beginEditOrVariant('variant')}
+                    onEdit={() => beginEditOrVariant('edit')}
+                    onOpenCommentSource={(c) => {
+                      router.push(
+                        `/openings/annotate?folderId=${encodeURIComponent(
+                          files.find((f) => f.id === c.fileId)?.folderId ?? '',
+                        )}&fileId=${encodeURIComponent(c.fileId)}&ply=${c.ply}` as Href,
+                      );
+                    }}
+                    onGotoNode={selectNode}
+                    onGotoRoot={gotoRoot}
+                  />
+                </>
               ) : null}
             </View>
           )}
@@ -671,6 +932,267 @@ export default function OpeningsTreeScreen() {
           ))}
         </View>
       ) : null}
+
+      <Modal
+        visible={targetKindOpen}
+        animationType="slide"
+        onRequestClose={() => setTargetKindOpen(false)}
+      >
+        <View
+          style={[
+            styles.searchRoot,
+            { backgroundColor: colors.background, paddingTop: contentTop },
+          ]}
+          testID="tree-work-branch-modal"
+        >
+          <Text
+            style={{
+              color: colors.foreground,
+              fontFamily: 'Inter_600SemiBold',
+              fontSize: 18,
+            }}
+          >
+            {t('openings.treeWorkBranch')}
+          </Text>
+          <Text style={{ color: colors.mutedForeground, marginBottom: 8 }}>
+            {t('openings.treeWorkBranchEligible', {
+              learn: targetEligibles.learn,
+              review: targetEligibles.review,
+            })}
+          </Text>
+          {selectedNode && selectedNode.plyIndex > 0 ? (
+            <Text
+              style={{ color: colors.mutedForeground, fontSize: 12, marginBottom: 8 }}
+              testID="tree-target-from-start-note"
+            >
+              {t('openings.treeTargetStartsFromBeginning')}
+            </Text>
+          ) : null}
+          <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
+            {t('openings.treeTargetSelectionLabel')}
+          </Text>
+          {(
+            [
+              ['all-branch', 'openings.treeTargetSelectionAll'],
+              ['consolidate', 'openings.treeTargetSelectionConsolidate'],
+              ['frequent-errors', 'openings.treeTargetSelectionFrequent'],
+              ['unworked', 'openings.treeTargetSelectionUnworked'],
+            ] as const
+          ).map(([id, key]) => (
+            <Pressable
+              key={id}
+              onPress={() => setTargetSelection(id)}
+              style={[
+                styles.searchHit,
+                {
+                  borderColor:
+                    targetSelection === id ? colors.primary : colors.border,
+                  backgroundColor: colors.card,
+                },
+              ]}
+              testID={`tree-target-sel-${id}`}
+            >
+              <Text style={{ color: colors.foreground }}>{t(key)}</Text>
+            </Pressable>
+          ))}
+          <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
+            {t('openings.treeTargetModeLabel')}
+          </Text>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            {(['play', 'recite'] as const).map((modeId) => (
+              <Pressable
+                key={modeId}
+                onPress={() => setTargetMode(modeId)}
+                style={[
+                  styles.searchHit,
+                  {
+                    flex: 1,
+                    borderColor:
+                      targetMode === modeId ? colors.primary : colors.border,
+                    backgroundColor: colors.card,
+                  },
+                ]}
+                testID={`tree-target-mode-${modeId}`}
+              >
+                <Text style={{ color: colors.foreground, textAlign: 'center' }}>
+                  {modeId === 'play'
+                    ? t('openings.treeTargetModePlay')
+                    : t('openings.treeTargetModeRecite')}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+          <Pressable
+            onPress={() => void launchTargetedBranch('learn')}
+            style={[styles.searchHit, { backgroundColor: colors.primary }]}
+            testID="tree-targeted-learn"
+          >
+            <Text style={{ color: colors.primaryForeground, textAlign: 'center' }}>
+              {t('openings.treeTargetedLearn')} ({targetEligibles.learn})
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => void launchTargetedBranch('review')}
+            style={[
+              styles.searchHit,
+              { borderColor: colors.border, backgroundColor: colors.card },
+            ]}
+            testID="tree-targeted-review"
+          >
+            <Text style={{ color: colors.foreground, textAlign: 'center' }}>
+              {t('openings.treeTargetedReview')} ({targetEligibles.review})
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setTargetKindOpen(false)}
+            style={[styles.searchClose, { borderColor: colors.border }]}
+            testID="tree-targeted-cancel"
+          >
+            <Text style={{ color: colors.foreground }}>{t('common.close')}</Text>
+          </Pressable>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={searchOpen}
+        animationType="slide"
+        onRequestClose={() => setSearchOpen(false)}
+      >
+        <View
+          style={[
+            styles.searchRoot,
+            { backgroundColor: colors.background, paddingTop: contentTop },
+          ]}
+          testID="tree-search-modal"
+        >
+          <TextInput
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder={t('openings.treeSearchPlaceholder')}
+            placeholderTextColor={colors.mutedForeground}
+            autoFocus
+            style={[
+              styles.searchInput,
+              {
+                color: colors.foreground,
+                borderColor: colors.border,
+                backgroundColor: colors.card,
+              },
+            ]}
+            testID="tree-search-input"
+          />
+          <ScrollView contentContainerStyle={{ gap: 8, paddingBottom: 32 }}>
+            {searchHits.map((hit) => (
+              <Pressable
+                key={
+                  hit.compositeId ??
+                  `${hit.kind}:${hit.line.fileId}:${hit.line.pathId}:${hit.nodeId}`
+                }
+                onPress={() => {
+                  if (hit.nodeId) selectNode(hit.nodeId);
+                  setSearchOpen(false);
+                  setSearchQuery('');
+                }}
+                style={[
+                  styles.searchHit,
+                  { borderColor: colors.border, backgroundColor: colors.card },
+                ]}
+                testID={`tree-search-hit-${hit.kind}`}
+              >
+                <Text style={{ color: colors.foreground, fontFamily: 'Inter_600SemiBold' }}>
+                  {hit.label}
+                </Text>
+                <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
+                  {t(treeSearchHitKindMessageKey(hit.kind) as never)}
+                </Text>
+              </Pressable>
+            ))}
+            {searchResult.truncatedCount > 0 ? (
+              <Text
+                style={{ color: colors.mutedForeground, fontSize: 12, padding: 8 }}
+                testID="tree-search-truncated"
+              >
+                {t('openings.treeSearchAndMore', {
+                  count: searchResult.truncatedCount,
+                })}
+              </Text>
+            ) : null}
+          </ScrollView>
+          <Pressable
+            onPress={() => setSearchOpen(false)}
+            style={[styles.searchClose, { borderColor: colors.border }]}
+          >
+            <Text style={{ color: colors.foreground }}>{t('common.close')}</Text>
+          </Pressable>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={healthOpen}
+        animationType="slide"
+        onRequestClose={() => setHealthOpen(false)}
+      >
+        <View
+          style={[
+            styles.searchRoot,
+            { backgroundColor: colors.background, paddingTop: contentTop },
+          ]}
+          testID="tree-health-modal"
+        >
+          <Text
+            style={{
+              color: colors.foreground,
+              fontFamily: 'Inter_600SemiBold',
+              fontSize: 18,
+              marginBottom: 8,
+            }}
+          >
+            {t('openings.treeHealthTitle')}
+          </Text>
+          <ScrollView contentContainerStyle={{ gap: 8, paddingBottom: 32 }}>
+            {(healthReport?.issues ?? []).length === 0 ? (
+              <Text style={{ color: colors.mutedForeground }}>
+                {t('openings.treeHealthOk')}
+              </Text>
+            ) : (
+              (healthReport?.issues ?? []).map((issue) => (
+                <Pressable
+                  key={issue.id}
+                  onPress={() => {
+                    if (!issue.fileId) return;
+                    const file = files.find((f) => f.id === issue.fileId);
+                    if (!file) return;
+                    setHealthOpen(false);
+                    router.push(
+                      `/openings/annotate?folderId=${encodeURIComponent(file.folderId)}&fileId=${encodeURIComponent(file.id)}` as Href,
+                    );
+                  }}
+                  style={[
+                    styles.searchHit,
+                    { borderColor: colors.border, backgroundColor: colors.card },
+                  ]}
+                  testID={`tree-health-issue-${issue.code}`}
+                >
+                  <Text style={{ color: colors.foreground }}>
+                    {t(issue.messageKey as never)}
+                  </Text>
+                  {issue.detail ? (
+                    <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
+                      {issue.detail}
+                    </Text>
+                  ) : null}
+                </Pressable>
+              ))
+            )}
+          </ScrollView>
+          <Pressable
+            onPress={() => setHealthOpen(false)}
+            style={[styles.searchClose, { borderColor: colors.border }]}
+          >
+            <Text style={{ color: colors.foreground }}>{t('common.close')}</Text>
+          </Pressable>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -686,6 +1208,13 @@ const styles = StyleSheet.create({
   body: { flex: 1, gap: 4 },
   treePane: { flex: 1, minHeight: 0 },
   empty: { fontSize: 16, fontFamily: 'Inter_600SemiBold', textAlign: 'center' },
+  workBranch: {
+    minHeight: DesignTokens.minTouchTarget,
+    borderRadius: DesignTokens.radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
   folderPick: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -700,5 +1229,33 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     minHeight: DesignTokens.minTouchTarget,
     justifyContent: 'center',
+  },
+  searchRoot: { flex: 1, paddingHorizontal: 16, gap: 12 },
+  sectionLabel: {
+    fontSize: 11,
+    fontFamily: 'Inter_600SemiBold',
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+    marginTop: 4,
+  },
+  searchInput: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    minHeight: DesignTokens.minTouchTarget,
+  },
+  searchHit: {
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 12,
+    gap: 4,
+  },
+  searchClose: {
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 12,
+    alignItems: 'center',
+    marginBottom: 16,
   },
 });

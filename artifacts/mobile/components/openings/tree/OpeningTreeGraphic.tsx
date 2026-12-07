@@ -23,15 +23,17 @@ import {
   layoutVisibleTree,
   type OpeningTreeForest,
   type OpeningTreeNodeId,
+  type TreeKnowledgeVisual,
 } from '@/lib/openingTree';
 import type { OpeningAdaptiveMasteryState } from '@/lib/openingRevision';
 import type { OpeningExerciseModeId } from '@/lib/openingStats';
 import { DesignTokens } from '@/constants/designTokens';
+import { TreeKnowledgeSegments } from '@/components/openings/tree/TreeKnowledgeSegments';
 
 const ACTIVE = '#E67A2E';
 const ACTIVE_TEXT = '#19130F';
 const NODE_WIDTH = 104;
-const NODE_HEIGHT = 56;
+const NODE_HEIGHT = 64;
 
 type Props = {
   forest: OpeningTreeForest;
@@ -42,6 +44,12 @@ type Props = {
   mode: OpeningExerciseModeId;
   unevaluatedLabel: string;
   position: React.ReactNode;
+  /** Lot 07 — optional fill color per node (difficulty / uniform knowledge). */
+  nodeColors?: ReadonlyMap<OpeningTreeNodeId, string>;
+  /** Lot 07 — knowledge segments for mixed branches. */
+  knowledgeVisuals?: ReadonlyMap<OpeningTreeNodeId, TreeKnowledgeVisual>;
+  /** Lot 07 — nodes with PGN comments (discrete marker). */
+  commentNodeIds?: ReadonlySet<OpeningTreeNodeId>;
   labels: {
     fit: string;
     recenter: string;
@@ -52,6 +60,7 @@ type Props = {
     position: string;
     root: string;
     folded: (count: number) => string;
+    acquiredOfTotal?: (acquired: number, total: number) => string;
   };
 };
 
@@ -65,6 +74,9 @@ export function OpeningTreeGraphic({
   unevaluatedLabel,
   labels,
   position,
+  nodeColors,
+  knowledgeVisuals,
+  commentNodeIds,
 }: Props) {
   const colors = useColors();
   const [fullscreen, setFullscreen] = useState(false);
@@ -107,6 +119,9 @@ export function OpeningTreeGraphic({
         labels={labels}
         onSelect={onSelect}
         masteryByNode={masteryByNode}
+        nodeColors={nodeColors}
+        knowledgeVisuals={knowledgeVisuals}
+        commentNodeIds={commentNodeIds}
         controls={
           <Tool
             label={labels.fullscreen}
@@ -135,6 +150,9 @@ export function OpeningTreeGraphic({
                 labels={labels}
                 onSelect={onSelect}
                 masteryByNode={masteryByNode}
+                nodeColors={nodeColors}
+                knowledgeVisuals={knowledgeVisuals}
+                commentNodeIds={commentNodeIds}
                 controls={
                   <>
                     <Tool
@@ -167,6 +185,9 @@ function TreeCanvas({
   labels,
   onSelect,
   masteryByNode,
+  nodeColors,
+  knowledgeVisuals,
+  commentNodeIds,
   controls,
 }: {
   nodes: ReturnType<typeof layoutVisibleTree>;
@@ -174,6 +195,9 @@ function TreeCanvas({
   labels: Props['labels'];
   onSelect: Props['onSelect'];
   masteryByNode: ReadonlyMap<OpeningTreeNodeId, string>;
+  nodeColors?: ReadonlyMap<OpeningTreeNodeId, string>;
+  knowledgeVisuals?: ReadonlyMap<OpeningTreeNodeId, TreeKnowledgeVisual>;
+  commentNodeIds?: ReadonlySet<OpeningTreeNodeId>;
   controls: React.ReactNode;
 }) {
   const colors = useColors();
@@ -352,6 +376,24 @@ function TreeCanvas({
                 ? `${node.movePrefix} ${node.label}`
                 : labels.root;
               const mastery = masteryByNode.get(node.id);
+              const knowledge = knowledgeVisuals?.get(node.id);
+              const tint =
+                knowledge && !knowledge.mixed && !knowledge.unavailable
+                  ? knowledge.color
+                  : nodeColors?.get(node.id);
+              const useLightText =
+                Boolean(tint) ||
+                Boolean(knowledge && (knowledge.mixed || knowledge.unavailable));
+              const hasComment = commentNodeIds?.has(node.id) === true;
+              const acquiredCaption =
+                knowledge &&
+                !knowledge.unavailable &&
+                labels.acquiredOfTotal
+                  ? labels.acquiredOfTotal(
+                      knowledge.acquiredLabel.acquired,
+                      knowledge.acquiredLabel.total,
+                    )
+                  : undefined;
               return (
                 <Pressable
                   key={node.id}
@@ -369,16 +411,33 @@ function TreeCanvas({
                     {
                       left: node.x - minX - NODE_WIDTH / 2,
                       top: node.y - minY - NODE_HEIGHT / 2,
-                      backgroundColor: node.isActive ? ACTIVE : colors.card,
-                      borderColor: node.onActivePath
+                      backgroundColor: node.isActive
                         ? ACTIVE
-                        : node.isContinuation
-                          ? colors.primary
-                          : colors.border,
-                      borderWidth: node.onActivePath ? 3 : 1,
+                        : tint
+                          ? tint
+                          : knowledge
+                            ? '#2A3140'
+                            : colors.card,
+                      borderColor: node.isActive
+                        ? ACTIVE
+                        : node.onActivePath
+                          ? ACTIVE
+                          : tint
+                            ? tint
+                            : node.isContinuation
+                              ? colors.primary
+                              : colors.border,
+                      borderWidth: node.isActive || node.onActivePath ? 3 : 1,
                     },
                   ]}
                 >
+                  {hasComment ? (
+                    <View
+                      style={styles.commentDot}
+                      pointerEvents="none"
+                      testID={`tree-graph-comment-${node.label}`}
+                    />
+                  ) : null}
                   {node.collapsedChildren > 0 ? (
                     <View
                       style={styles.foldedIcon}
@@ -403,7 +462,9 @@ function TreeCanvas({
                         {
                           color: node.isActive
                             ? ACTIVE_TEXT
-                            : colors.foreground,
+                            : useLightText
+                              ? '#F5F7FA'
+                              : colors.foreground,
                         },
                       ]}
                     >
@@ -418,13 +479,27 @@ function TreeCanvas({
                     style={[
                       styles.san,
                       {
-                        color: node.isActive ? ACTIVE_TEXT : colors.foreground,
+                        color: node.isActive
+                          ? ACTIVE_TEXT
+                          : useLightText
+                            ? '#F5F7FA'
+                            : colors.foreground,
                       },
                     ]}
                   >
                     {node.movePrefix ? node.label : labels.root}
                   </Text>
-                  {mastery ? (
+                  {knowledge ? (
+                    <View style={styles.segmentSlot}>
+                      <TreeKnowledgeSegments
+                        visual={knowledge}
+                        compact
+                        caption={
+                          node.isActive ? undefined : acquiredCaption
+                        }
+                      />
+                    </View>
+                  ) : mastery ? (
                     <Text
                       numberOfLines={1}
                       style={[
@@ -432,7 +507,9 @@ function TreeCanvas({
                         {
                           color: node.isActive
                             ? ACTIVE_TEXT
-                            : colors.mutedForeground,
+                            : useLightText
+                              ? 'rgba(245,247,250,0.85)'
+                              : colors.mutedForeground,
                         },
                       ]}
                       testID={`tree-graph-mastery-${node.label}`}
@@ -500,7 +577,17 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     paddingHorizontal: 4,
   },
+  segmentSlot: { width: '92%', marginTop: 1 },
   foldedIcon: { position: 'absolute', top: 4, right: 5 },
+  commentDot: {
+    position: 'absolute',
+    top: 5,
+    left: 6,
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#8FB7FF',
+  },
   san: { fontSize: 15, fontFamily: 'Inter_600SemiBold' },
   moveNumber: { fontSize: 11, fontFamily: 'Inter_400Regular' },
   mastery: { fontSize: 10, fontFamily: 'Inter_500Medium', marginTop: 1 },

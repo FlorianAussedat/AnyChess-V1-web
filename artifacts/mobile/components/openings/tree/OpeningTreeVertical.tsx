@@ -9,10 +9,12 @@ import {
   collectVisibleTreeRows,
   type OpeningTreeForest,
   type OpeningTreeNodeId,
+  type TreeKnowledgeVisual,
 } from '@/lib/openingTree';
 import type { OpeningAdaptiveMasteryState } from '@/lib/openingRevision';
 import type { OpeningExerciseModeId } from '@/lib/openingStats';
 import type { PedagogicalLineState } from '@/lib/openingPedagogy';
+import { TreeKnowledgeSegments } from '@/components/openings/tree/TreeKnowledgeSegments';
 
 import {
   deepSelectionScroll,
@@ -30,6 +32,9 @@ export function OpeningTreeVertical({
   selectedId,
   onSelect,
   labels,
+  nodeColors,
+  knowledgeVisuals,
+  commentNodeIds,
 }: {
   forest: OpeningTreeForest;
   expanded: ReadonlySet<OpeningTreeNodeId>;
@@ -38,6 +43,11 @@ export function OpeningTreeVertical({
   mode: OpeningExerciseModeId;
   selectedId: OpeningTreeNodeId | null;
   onSelect: (id: OpeningTreeNodeId) => void;
+  /** Lot 07 reading-mode tint (difficulty / uniform knowledge). */
+  nodeColors?: ReadonlyMap<OpeningTreeNodeId, string>;
+  /** Lot 07 knowledge segments — preferred over solid tint when mixed. */
+  knowledgeVisuals?: ReadonlyMap<OpeningTreeNodeId, TreeKnowledgeVisual>;
+  commentNodeIds?: ReadonlySet<OpeningTreeNodeId>;
   labels: {
     root: string;
     lines: string;
@@ -45,6 +55,7 @@ export function OpeningTreeVertical({
     ending: string;
     transposition: string;
     unevaluated: string;
+    acquiredOfTotal?: (acquired: number, total: number) => string;
   };
 }) {
   const colors = useColors();
@@ -99,13 +110,38 @@ export function OpeningTreeVertical({
           node.san == null
             ? labels.root
             : `${node.moveNumber}${node.playedBy === 'white' ? '.' : '...'}${node.san}`;
-        const detailColor = isActive ? ACTIVE_TEXT : colors.mutedForeground;
+        const knowledge = knowledgeVisuals?.get(node.id);
+        const tint =
+          knowledge && !knowledge.mixed && !knowledge.unavailable
+            ? knowledge.color
+            : nodeColors?.get(node.id);
+        const hasComment = commentNodeIds?.has(node.id) === true;
+        const useLightText =
+          Boolean(tint) || Boolean(knowledge && (knowledge.mixed || knowledge.unavailable));
+        const detailColor = isActive
+          ? ACTIVE_TEXT
+          : useLightText
+            ? 'rgba(245,247,250,0.9)'
+            : colors.mutedForeground;
         const border =
           isActive || onActivePath
             ? ACTIVE_ORANGE
-            : isContinuation || isAlternative
-              ? colors.primary
-              : colors.border;
+            : tint
+              ? tint
+              : knowledge?.mixed
+                ? colors.border
+                : isContinuation || isAlternative
+                  ? colors.primary
+                  : colors.border;
+        const acquiredCaption =
+          knowledge &&
+          !knowledge.unavailable &&
+          labels.acquiredOfTotal
+            ? labels.acquiredOfTotal(
+                knowledge.acquiredLabel.acquired,
+                knowledge.acquiredLabel.total,
+              )
+            : undefined;
         return (
           <Pressable
             accessibilityRole="button"
@@ -117,12 +153,24 @@ export function OpeningTreeVertical({
               {
                 marginLeft: Math.min(depth, 6) * 12,
                 borderColor: border,
-                backgroundColor: isActive ? ACTIVE_ORANGE : colors.background,
+                backgroundColor: isActive
+                  ? ACTIVE_ORANGE
+                  : tint
+                    ? tint
+                    : knowledge
+                      ? '#2A3140'
+                      : colors.background,
                 borderWidth: isActive || onActivePath ? 2 : 1,
               },
             ]}
             testID={`tree-node-${node.plyIndex}-${node.san ?? 'root'}`}
           >
+            {hasComment ? (
+              <View
+                style={styles.commentDot}
+                testID={`tree-list-comment-${node.san ?? 'root'}`}
+              />
+            ) : null}
             <Text style={{ color: detailColor, width: 18 }}>
               {hasChildren
                 ? open
@@ -138,7 +186,11 @@ export function OpeningTreeVertical({
                 style={[
                   styles.san,
                   {
-                    color: isActive ? ACTIVE_TEXT : colors.foreground,
+                    color: isActive
+                      ? ACTIVE_TEXT
+                      : useLightText
+                        ? '#F5F7FA'
+                        : colors.foreground,
                   },
                 ]}
               >
@@ -147,6 +199,13 @@ export function OpeningTreeVertical({
                   ? ` · ${labels.transposition}`
                   : ''}
               </Text>
+              {knowledge ? (
+                <TreeKnowledgeSegments
+                  visual={knowledge}
+                  compact
+                  caption={acquiredCaption}
+                />
+              ) : null}
               <Text
                 numberOfLines={1}
                 style={[styles.meta, { color: detailColor }]}
@@ -181,6 +240,13 @@ const styles = StyleSheet.create({
     padding: 10,
     marginBottom: 6,
     height: OPENING_TREE_ROW_HEIGHT - 6,
+  },
+  commentDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    marginTop: 6,
+    backgroundColor: '#8FB7FF',
   },
   body: { flex: 1, gap: 2 },
   san: { fontSize: 14, fontFamily: 'Inter_600SemiBold' },

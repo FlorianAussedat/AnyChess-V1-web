@@ -24,9 +24,11 @@ import {
   linesForNode,
   openingTreeSansToNode,
   openingTreePathToRoot,
+  type NodeMovePerformance,
   type OpeningTreeForest,
   type OpeningTreeNode,
   type OpeningTreeNodeId,
+  type TreeNodeComment,
 } from '@/lib/openingTree';
 import type { OpeningAdaptiveMasteryState } from '@/lib/openingRevision';
 import type {
@@ -44,10 +46,13 @@ export function OpeningTreeNodeSheet({
   mode,
   boardFlipped,
   labels,
+  comments,
+  movePerformance,
   onTrain,
   onStudy,
   onCreateVariant,
   onEdit,
+  onOpenCommentSource,
   onGotoNode,
   onGotoRoot,
 }: {
@@ -58,6 +63,8 @@ export function OpeningTreeNodeSheet({
   events: readonly OpeningMoveAttemptEvent[];
   mode: OpeningExerciseModeId;
   boardFlipped: boolean;
+  comments?: readonly TreeNodeComment[];
+  movePerformance?: NodeMovePerformance | null;
   labels: {
     sequence: string;
     lines: string;
@@ -84,11 +91,19 @@ export function OpeningTreeNodeSheet({
     shortPrev: string;
     shortRoot: string;
     pickContinuation: string;
+    comments?: string;
+    commentBefore?: string;
+    commentAfter?: string;
+    openInEditor?: string;
+    moveStats?: string;
+    presentations?: string;
+    firstTry?: string;
   };
   onTrain: (kind: 'play' | 'recite' | 'review') => void;
   onStudy: () => void;
   onCreateVariant: () => void;
   onEdit: () => void;
+  onOpenCommentSource?: (comment: TreeNodeComment) => void;
   onGotoNode: (id: OpeningTreeNodeId) => void;
   onGotoRoot: () => void;
 }) {
@@ -323,6 +338,38 @@ export function OpeningTreeNodeSheet({
                       due {stats.due}
                     </Text>
 
+                    {movePerformance && movePerformance.presentations > 0 ? (
+                      <>
+                        <Text
+                          style={[
+                            styles.section,
+                            { color: colors.mutedForeground },
+                          ]}
+                        >
+                          {labels.moveStats ?? labels.stats}
+                        </Text>
+                        <Text
+                          style={{ color: colors.foreground, fontSize: 13 }}
+                          testID="tree-node-sheet-move-perf"
+                        >
+                          {labels.presentations ?? 'Presentations'}:{' '}
+                          {movePerformance.presentations}
+                          {' · '}
+                          {labels.firstTry ?? 'First try'}:{' '}
+                          {movePerformance.firstTryCorrect}/
+                          {movePerformance.firstTryDenominator}
+                          {' · '}
+                          err {movePerformance.presentationsWithError}
+                          {' · '}
+                          assist {movePerformance.presentationsWithAssist}
+                          {' · '}
+                          reveal {movePerformance.presentationsWithReveal}
+                          {' · '}
+                          {movePerformance.band}
+                        </Text>
+                      </>
+                    ) : null}
+
                     <Text
                       style={[
                         styles.section,
@@ -348,6 +395,63 @@ export function OpeningTreeNodeSheet({
                         </Text>
                       ))
                     )}
+                  </>
+                ) : null}
+
+                {comments && comments.length > 0 ? (
+                  <>
+                    <Text
+                      style={[
+                        styles.section,
+                        { color: colors.mutedForeground },
+                      ]}
+                    >
+                      {labels.comments ?? 'Comments'}
+                    </Text>
+                    {comments.map((c) => (
+                      <Pressable
+                        key={c.compositeId}
+                        accessibilityRole="button"
+                        onPress={() => onOpenCommentSource?.(c)}
+                        style={[
+                          styles.commentCard,
+                          { borderColor: colors.border },
+                        ]}
+                        testID={`tree-node-comment-${c.slot}-${c.ply}`}
+                      >
+                        <Text
+                          style={{
+                            color: colors.mutedForeground,
+                            fontSize: 11,
+                            marginBottom: 2,
+                          }}
+                        >
+                          {c.slot === 'before'
+                            ? (labels.commentBefore ?? 'Before')
+                            : (labels.commentAfter ?? 'After')}
+                          {' · '}
+                          {c.displayName}
+                          {' · '}
+                          ply {c.ply}
+                        </Text>
+                        <Text
+                          style={{ color: colors.foreground, fontSize: 13 }}
+                        >
+                          {c.text}
+                        </Text>
+                        {onOpenCommentSource ? (
+                          <Text
+                            style={{
+                              color: colors.primary,
+                              fontSize: 12,
+                              marginTop: 4,
+                            }}
+                          >
+                            {labels.openInEditor ?? 'Open in editor'}
+                          </Text>
+                        ) : null}
+                      </Pressable>
+                    ))}
                   </>
                 ) : null}
 
@@ -614,6 +718,12 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     marginTop: 10,
     marginBottom: 4,
+  },
+  commentCard: {
+    borderWidth: 1,
+    borderRadius: 8,
+    padding: 8,
+    marginBottom: 6,
   },
   contRow: { flexDirection: 'row', gap: 8 },
   contBtn: {
