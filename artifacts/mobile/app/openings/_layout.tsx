@@ -3,7 +3,7 @@ import { useColors } from '@/hooks/useColors';
 
 /**
  * Nested navigator for the Openings mode:
- *   hub → review / learn / manage → play / continue / study.
+ *   hub → training / review / learn / manage → play / continue / study.
  */
 export default function OpeningsLayout() {
   const colors = useColors();
@@ -17,6 +17,7 @@ export default function OpeningsLayout() {
       }}
     >
       <Stack.Screen name="index" />
+      <Stack.Screen name="training" />
       <Stack.Screen name="review" />
       <Stack.Screen name="learn" />
       <Stack.Screen name="manage" />
