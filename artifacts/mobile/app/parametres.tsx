@@ -326,6 +326,17 @@ export default function ParametresScreen() {
       <PgnTranslationSettingsSection />
 
       <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
+        {t('settings.backupSection')}
+      </Text>
+      <View style={styles.section}>
+        <ProfilNavRow
+          label={t('backup.subtitle')}
+          onPress={() => router.push('/sauvegardes')}
+          testID="parametres-sauvegardes"
+        />
+      </View>
+
+      <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
         {t('settings.resetSection')}
       </Text>
       <View style={styles.dangerZone}>

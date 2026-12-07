@@ -147,6 +147,26 @@ export function __setActivitySessionsStorageForTests(next: KeyValueStorage): voi
   endedIds.clear();
 }
 
+/**
+ * After a personal restore, drop in-progress exercise sessions so they cannot
+ * reference pre-restore repertoire / stats identities.
+ */
+export async function discardAllActivitySessionsAfterRestore(): Promise<void> {
+  endedIds.clear();
+  memory = EMPTY;
+  loadPromise = null;
+  writeTail = writeTail
+    .catch(() => {})
+    .then(async () => {
+      await storage.setItem(
+        StorageKeys.activitySessions.key,
+        JSON.stringify(EMPTY),
+      );
+    });
+  await writeTail;
+  emit();
+}
+
 /** Drop the in-memory snapshot and reload disk, keeping the ended-id registry. */
 export async function __hydrateActivitySessionsFromStorageForTests(): Promise<ActivitySessionsDocument> {
   memory = null;

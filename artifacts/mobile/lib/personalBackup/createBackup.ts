@@ -1,0 +1,130 @@
+import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
+import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
+import {
+  CLOUD_ACTIVE_USER_KEY,
+  GUEST_OWNER_ID,
+} from '../cloud/syncableKeys.ts';
+import { docsEqual, readSyncableDocs } from '../cloud/accountSpace.ts';
+import { profileStore } from '../profile/ProfileStore.ts';
+import { buildBackupInventory } from './inventory.ts';
+import { backupFilename, buildEnvelope, encodeBackupFile } from './format.ts';
+import { canonicalDocsJson, utf8ByteLength } from './integrity.ts';
+import { validateBackupBusinessDocs } from './validateBusiness.ts';
+import type {
+  AnyChessBackupEnvelope,
+  BackupCreateProgress,
+  LastPersonalBackupMeta,
+} from './types.ts';
+
+export type CreatePersonalBackupResult = {
+  envelope: AnyChessBackupEnvelope;
+  fileText: string;
+  filename: string;
+  byteSize: number;
+  meta: LastPersonalBackupMeta;
+};
+
+export class PersonalBackupConcurrentMutationError extends Error {
+  readonly code = 'concurrent-mutation' as const;
+  constructor(message = 'concurrent_mutation_during_export') {
+    super(message);
+    this.name = 'PersonalBackupConcurrentMutationError';
+  }
+}
+
+async function collectCoherentDocs(
+  storage: KeyValueStorage,
+  onProgress?: (p: BackupCreateProgress) => void,
+): Promise<{
+  ownerId: string;
+  docs: Record<string, string | null>;
+}> {
+  const maxAttempts = 3;
+  let lastError: Error | null = null;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    onProgress?.({
+      phase: 'collect',
+      ratio: 0.05 + attempt * 0.15,
+    });
+    const ownerA =
+      (await storage.getItem(CLOUD_ACTIVE_USER_KEY)) ?? GUEST_OWNER_ID;
+    const docsA = await readSyncableDocs(storage);
+    const fingerprintA = canonicalDocsJson(docsA);
+
+    // Second pass detects concurrent PGN/stats/account mutations mid-collect.
+    const ownerB =
+      (await storage.getItem(CLOUD_ACTIVE_USER_KEY)) ?? GUEST_OWNER_ID;
+    const docsB = await readSyncableDocs(storage);
+    const fingerprintB = canonicalDocsJson(docsB);
+
+    if (ownerA !== ownerB) {
+      lastError = new PersonalBackupConcurrentMutationError('account_changed');
+      continue;
+    }
+    if (fingerprintA !== fingerprintB || !docsEqual(docsA, docsB)) {
+      lastError = new PersonalBackupConcurrentMutationError(
+        'docs_changed_during_collect',
+      );
+      continue;
+    }
+    return { ownerId: ownerA, docs: docsB };
+  }
+  throw lastError ?? new PersonalBackupConcurrentMutationError();
+}
+
+export async function createPersonalBackup(input?: {
+  storage?: KeyValueStorage;
+  onProgress?: (p: BackupCreateProgress) => void;
+  compression?: 'none' | 'gzip';
+  now?: Date;
+}): Promise<CreatePersonalBackupResult> {
+  const storage = input?.storage ?? defaultKeyValueStorage;
+  const onProgress = input?.onProgress;
+
+  const { ownerId, docs } = await collectCoherentDocs(storage, onProgress);
+
+  let username: string | null = null;
+  try {
+    username = profileStore.getProfile()?.username ?? null;
+  } catch {
+    username = null;
+  }
+
+  onProgress?.({ phase: 'collect', ratio: 0.55 });
+  const inventory = buildBackupInventory(docs);
+  onProgress?.({ phase: 'encode', ratio: 0.7 });
+
+  const now = input?.now ?? new Date();
+  const envelope = await buildEnvelope({
+    docs,
+    inventory,
+    accountScope: { ownerId, username },
+    createdAtIso: now.toISOString(),
+    compression: input?.compression ?? 'gzip',
+  });
+  // An AnyChess export must pass its own business validation (restorable).
+  const selfCheck = validateBackupBusinessDocs(envelope);
+  if (!selfCheck.ok) {
+    throw new Error(
+      `export_self_invalid:${selfCheck.issue}:${selfCheck.detail ?? ''}`,
+    );
+  }
+  const fileText = encodeBackupFile(envelope);
+  const filename = backupFilename(now);
+  const byteSize = utf8ByteLength(fileText);
+  onProgress?.({ phase: 'write', ratio: 0.9 });
+
+  // Meta is written only after the file is successfully saved/shared (UI).
+  const meta: LastPersonalBackupMeta = {
+    version: 1,
+    backupId: envelope.backupId,
+    createdAtIso: envelope.createdAtIso,
+    filename,
+    byteSize,
+    inventory,
+    ownerId,
+  };
+  onProgress?.({ phase: 'done', ratio: 1 });
+
+  return { envelope, fileText, filename, byteSize, meta };
+}
