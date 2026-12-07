@@ -23,6 +23,8 @@ import { createPersonalBackup } from '../createBackup.ts';
 import {
   previewPersonalBackup,
   restorePersonalBackup,
+  isPersonalRestoreInFlight,
+  releasePersonalBackupSyncHold,
 } from '../restoreBackup.ts';
 import {
   resumeInterruptedPersonalRestore,
@@ -30,13 +32,22 @@ import {
   writeRestoreJournal,
   writeStagingDocs,
   readSafetyBackupDocs,
+  hasUnresolvedPersonalBackupRecovery,
   PERSONAL_CLOUD_HOLD_KEY,
 } from '../restoreJournal.ts';
+import {
+  __resetPersonalBackupBootGateForTests,
+  getPersonalBackupBootGateState,
+  isPersonalBackupBootGateBlocking,
+  runPersonalBackupBootGate,
+} from '../bootResume.ts';
 import { validateBackupBusinessDocs } from '../validateBusiness.ts';
 import {
   ANYCHESS_BACKUP_FORMAT_VERSION,
   ANYCHESS_BACKUP_MAGIC,
 } from '../types.ts';
+import { cloudSyncEngine } from '../../cloud/cloudStore.ts';
+import { openingStatsBatchPartKey } from '../../openingStats/softLimits.ts';
 
 function syncControl(storage: MemoryKeyValueStorage) {
   let hold = false;
@@ -500,11 +511,14 @@ describe('Lot 09 restore safety', () => {
     });
     assert.equal(first.ok, true);
     if (!first.ok || !first.safetyBackupKey) return;
-    const safetyDocs = await readSafetyBackupDocs(
+    const safety = await readSafetyBackupDocs(
       storage,
       first.safetyBackupKey,
+      { expectedOwnerId: 'alice' },
     );
-    assert.ok(safetyDocs);
+    assert.equal(safety.ok, true);
+    if (!safety.ok) return;
+    const previousDocsDigest = await docsIntegrityDigest(safety.docs);
 
     // Simulate crash mid-commit: journal + partial live mutation.
     await writeRestoreJournal(storage, {
@@ -513,7 +527,7 @@ describe('Lot 09 restore safety', () => {
       ownerId: 'alice',
       backupId: created.envelope.backupId,
       safetyBackupKey: first.safetyBackupKey,
-      previousDocsDigest: 'x',
+      previousDocsDigest,
       targetDocsDigest: 'y',
       startedAtIso: new Date().toISOString(),
       holdPersisted: true,
@@ -536,7 +550,7 @@ describe('Lot 09 restore safety', () => {
     assert.equal(hold, true);
     assert.equal(resumed.holdKept, true);
     const live = await readSyncableDocs(storage);
-    assert.equal(docsEqual(live, safetyDocs!), true);
+    assert.equal(docsEqual(live, safety.docs), true);
     assert.ok(await storage.getItem(PERSONAL_CLOUD_HOLD_KEY));
   });
 
@@ -766,5 +780,345 @@ describe('Lot 09 restore safety', () => {
     });
     assert.equal(resumed.action, 'hold-only');
     assert.equal(hold, true);
+  });
+});
+
+describe('Lot 09 final validation', () => {
+  it('boot gate recovers journal before reporting ready and keeps sync held', async () => {
+    const storage = new MemoryKeyValueStorage();
+    await seedWorkspace(storage, { ownerId: 'alice' });
+    const created = await createPersonalBackup({
+      storage,
+      compression: 'none',
+    });
+    const ctrl = syncControl(storage);
+    const first = await restorePersonalBackup({
+      raw: created.fileText,
+      storage,
+      syncControl: ctrl,
+    });
+    assert.equal(first.ok, true);
+    if (!first.ok || !first.safetyBackupKey) return;
+    const safety = await readSafetyBackupDocs(storage, first.safetyBackupKey, {
+      expectedOwnerId: 'alice',
+    });
+    assert.equal(safety.ok, true);
+    if (!safety.ok) return;
+    const digest = await docsIntegrityDigest(safety.docs);
+    await writeRestoreJournal(storage, {
+      version: 1,
+      phase: 'committing',
+      ownerId: 'alice',
+      backupId: created.envelope.backupId,
+      safetyBackupKey: first.safetyBackupKey,
+      previousDocsDigest: digest,
+      targetDocsDigest: 'target',
+      startedAtIso: new Date().toISOString(),
+      holdPersisted: true,
+    });
+    await storage.setItem(
+      StorageKeys.repertoires.key,
+      JSON.stringify({ version: 2, folders: [], files: [] }),
+    );
+
+    __resetPersonalBackupBootGateForTests();
+    assert.equal(isPersonalBackupBootGateBlocking(), true);
+    const gate = await runPersonalBackupBootGate(storage);
+    assert.equal(gate.status, 'ready');
+    if (gate.status !== 'ready') return;
+    assert.equal(gate.result.action, 'rolled-back-to-safety');
+    assert.equal(isPersonalBackupBootGateBlocking(), false);
+    assert.equal(cloudSyncEngine.isPersonalBackupHold(), true);
+    assert.equal(await hasUnresolvedPersonalBackupRecovery(storage), false);
+  });
+
+  it('boot gate fails closed on unresolved rollback and blocks hold release', async () => {
+    const storage = new MemoryKeyValueStorage();
+    await storage.setItem(CLOUD_ACTIVE_USER_KEY, 'alice');
+    await writeRestoreJournal(storage, {
+      version: 1,
+      phase: 'committing',
+      ownerId: 'alice',
+      backupId: 'b-fail',
+      safetyBackupKey: 'anychess.cloud.backup.missing.v1',
+      previousDocsDigest: 'x',
+      targetDocsDigest: 'y',
+      startedAtIso: new Date().toISOString(),
+      holdPersisted: true,
+    });
+    __resetPersonalBackupBootGateForTests();
+    const gate = await runPersonalBackupBootGate(storage);
+    assert.equal(gate.status, 'failed');
+    assert.equal(getPersonalBackupBootGateState().status, 'failed');
+    assert.equal(cloudSyncEngine.isPersonalBackupHold(), true);
+    assert.equal(await hasUnresolvedPersonalBackupRecovery(storage), true);
+    const release = await releasePersonalBackupSyncHold(storage);
+    assert.equal(release.ok, false);
+  });
+
+  it('rejects safety backup owner mismatch', async () => {
+    const storage = new MemoryKeyValueStorage();
+    await storage.setItem(
+      'anychess.cloud.backup.other.v1',
+      JSON.stringify({
+        version: 2,
+        ownerId: 'alice',
+        docs: { [StorageKeys.repertoires.key]: null },
+      }),
+    );
+    const result = await readSafetyBackupDocs(
+      storage,
+      'anychess.cloud.backup.other.v1',
+      { expectedOwnerId: 'bob' },
+    );
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.equal(result.reason, 'owner-mismatch');
+  });
+
+  it('preserves pre-existing hold when restore aborts before commit', async () => {
+    const storage = new MemoryKeyValueStorage();
+    await seedWorkspace(storage);
+    const prior = {
+      version: 1 as const,
+      ownerId: GUEST_OWNER_ID,
+      reason: 'restore' as const,
+      sinceIso: '2024-01-01T00:00:00.000Z',
+      safetyBackupKey: 'anychess.cloud.backup.prior.v1',
+      backupId: 'prior',
+    };
+    await writePersistedCloudHold(storage, prior);
+    const created = await createPersonalBackup({
+      storage,
+      compression: 'none',
+    });
+    const ctrl = syncControl(storage);
+    const report = await restorePersonalBackup({
+      raw: created.fileText,
+      storage,
+      syncControl: ctrl,
+      failAfterSafety: true,
+    });
+    assert.equal(report.ok, false);
+    // After apply-failed with rollback we keep restore-interrupted hold,
+    // which is intentional; priorHold is used when aborting pre-commit without mutation.
+    // Force pre-commit abort via resume path:
+    await writeRestoreJournal(storage, {
+      version: 1,
+      phase: 'staged',
+      ownerId: GUEST_OWNER_ID,
+      backupId: 'abort',
+      safetyBackupKey: null,
+      previousDocsDigest: 'a',
+      targetDocsDigest: 'b',
+      startedAtIso: new Date().toISOString(),
+      holdPersisted: true,
+      priorHold: prior,
+    });
+    const resumed = await resumeInterruptedPersonalRestore(storage, {
+      applyHold: () => ctrl.beginHold(),
+      releaseHold: () => ctrl.releaseHold(),
+    });
+    assert.equal(resumed.action, 'aborted-pre-commit');
+    assert.equal(resumed.holdKept, true);
+    const hold = JSON.parse((await storage.getItem(PERSONAL_CLOUD_HOLD_KEY))!);
+    assert.equal(hold.backupId, 'prior');
+  });
+
+  it('rejects concurrent restores', async () => {
+    const storage = new MemoryKeyValueStorage();
+    await seedWorkspace(storage);
+    const created = await createPersonalBackup({
+      storage,
+      compression: 'none',
+    });
+    const ctrl = syncControl(storage);
+    let releaseBlock!: () => void;
+    const block = new Promise<void>((resolve) => {
+      releaseBlock = resolve;
+    });
+    // Stall first restore during safety by wrapping verified path via failAfterSafety after hold.
+    const first = restorePersonalBackup({
+      raw: created.fileText,
+      storage,
+      syncControl: {
+        ...ctrl,
+        quiesce: async () => {
+          ctrl.beginHold();
+          await block;
+        },
+      },
+    });
+    // Give the first restore time to acquire the mutex.
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(isPersonalRestoreInFlight(), true);
+    const second = await restorePersonalBackup({
+      raw: created.fileText,
+      storage,
+      syncControl: ctrl,
+    });
+    assert.equal(second.ok, false);
+    if (!second.ok) assert.match(second.detail ?? '', /already_in_flight/);
+    releaseBlock();
+    const firstResult = await first;
+    assert.equal(firstResult.ok, true);
+  });
+
+  it('round-trips empty account and empty repertoire', async () => {
+    const storage = new MemoryKeyValueStorage();
+    await storage.setItem(CLOUD_ACTIVE_USER_KEY, 'fresh');
+    const created = await createPersonalBackup({
+      storage,
+      compression: 'none',
+    });
+    assert.equal(created.meta.inventory.folderCount, 0);
+    const ctrl = syncControl(storage);
+    const report = await restorePersonalBackup({
+      raw: created.fileText,
+      storage,
+      syncControl: ctrl,
+    });
+    assert.equal(report.ok, true);
+
+    await storage.setItem(
+      StorageKeys.repertoires.key,
+      JSON.stringify({ version: 2, folders: [], files: [] }),
+    );
+    const emptyRep = await createPersonalBackup({
+      storage,
+      compression: 'none',
+    });
+    const report2 = await restorePersonalBackup({
+      raw: emptyRep.fileText,
+      storage,
+      syncControl: ctrl,
+    });
+    assert.equal(report2.ok, true);
+  });
+
+  it('round-trips repertoire body shards and partitioned stats batches', async () => {
+    const storage = new MemoryKeyValueStorage();
+    await storage.setItem(CLOUD_ACTIVE_USER_KEY, 'shard-user');
+    await storage.setItem(
+      StorageKeys.repertoires.key,
+      JSON.stringify({
+        version: 2,
+        folders: [
+          {
+            id: 'f1',
+            name: 'Root',
+            parentId: null,
+            side: 'white',
+            enabled: true,
+            createdAt: '2024-01-01T00:00:00.000Z',
+            updatedAt: '2024-01-01T00:00:00.000Z',
+          },
+        ],
+        files: [
+          {
+            id: 'file-shard',
+            folderId: 'f1',
+            filename: 'a.pgn',
+            importedAt: '2024-01-01T00:00:00.000Z',
+            pgnText: '',
+            summary: {
+              gameCount: 1,
+              positionCount: 1,
+              branchCount: 1,
+              parseSucceeded: true,
+              errors: [],
+              warnings: [],
+            },
+            enabled: true,
+          },
+        ],
+      }),
+    );
+    await storage.setItem(
+      'anychess.repertoire.body.file-shard.v1',
+      JSON.stringify({ pgnText: '[White "W"]\n[Black "B"]\n\n1. e4 e5 *' }),
+    );
+    await storage.setItem(
+      StorageKeys.openingStatsMeta.key,
+      JSON.stringify({
+        schemaVersion: 1,
+        batchMonths: ['2024-06'],
+        batchParts: { '2024-06': 2 },
+        tombstones: [],
+        updatedAt: '2024-06-01T00:00:00.000Z',
+      }),
+    );
+    await storage.setItem(
+      openingStatsBatchPartKey('2024-06', 0),
+      JSON.stringify({
+        schemaVersion: 1,
+        month: '2024-06',
+        events: [{ id: 'e1', at: '2024-06-01T00:00:00.000Z', type: 'attempt' }],
+        sessions: [],
+        updatedAt: '2024-06-01T00:00:00.000Z',
+      }),
+    );
+    await storage.setItem(
+      openingStatsBatchPartKey('2024-06', 1),
+      JSON.stringify({
+        schemaVersion: 1,
+        month: '2024-06',
+        events: [{ id: 'e2', at: '2024-06-02T00:00:00.000Z', type: 'attempt' }],
+        sessions: [],
+        updatedAt: '2024-06-02T00:00:00.000Z',
+      }),
+    );
+    const created = await createPersonalBackup({
+      storage,
+      compression: 'none',
+    });
+    assert.ok(created.meta.inventory.attemptCount >= 2);
+    await storage.removeItem(openingStatsBatchPartKey('2024-06', 1));
+    const ctrl = syncControl(storage);
+    const report = await restorePersonalBackup({
+      raw: created.fileText,
+      storage,
+      syncControl: ctrl,
+    });
+    assert.equal(report.ok, true);
+    assert.ok(await storage.getItem(openingStatsBatchPartKey('2024-06', 1)));
+    assert.ok(
+      await storage.getItem('anychess.repertoire.body.file-shard.v1'),
+    );
+  });
+
+  it('rejects missing partitioned stats batch referenced by meta', async () => {
+    const storage = new MemoryKeyValueStorage();
+    await seedWorkspace(storage);
+    const created = await createPersonalBackup({
+      storage,
+      compression: 'none',
+    });
+    const decoded = await decodeAndValidateBackup(created.fileText);
+    assert.equal(decoded.ok, true);
+    if (!decoded.ok) return;
+    const docs = { ...decoded.envelope.docs };
+    docs[StorageKeys.openingStatsMeta.key] = JSON.stringify({
+      schemaVersion: 1,
+      batchMonths: ['2024-06'],
+      batchParts: { '2024-06': 1 },
+      tombstones: [],
+      updatedAt: '2024-06-01T00:00:00.000Z',
+    });
+    // Intentionally omit the part document.
+    const envelope = {
+      ...decoded.envelope,
+      docs,
+      integrity: {
+        algorithm: 'sha256' as const,
+        digest: await docsIntegrityDigest(docs),
+      },
+      inventory: {
+        ...decoded.envelope.inventory,
+        docKeyCount: Object.keys(docs).length,
+      },
+    };
+    // Inventory will mismatch too — either incomplete or inventory-mismatch is fine.
+    const business = validateBackupBusinessDocs(envelope);
+    assert.equal(business.ok, false);
   });
 });

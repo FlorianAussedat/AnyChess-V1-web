@@ -403,12 +403,18 @@ export default function SauvegardesScreen() {
           ]}
         >
           <Text style={{ color: colors.mutedForeground }}>
-            {t('backup.syncHoldNote')}
+            {t('backup.syncHoldSuspended')}
           </Text>
           <Pressable
             onPress={() => {
               void releasePersonalBackupSyncHold(defaultKeyValueStorage).then(
-                () => setSyncHeld(false),
+                (result) => {
+                  if (result.ok) {
+                    setSyncHeld(false);
+                  } else {
+                    setError(t('backup.releaseSyncHoldBlocked'));
+                  }
+                },
               );
             }}
             testID="sauvegardes-release-sync"

@@ -1003,7 +1003,13 @@ export type MessageKey =
   | 'backup.privacyNote'
   | 'backup.notEncrypted'
   | 'backup.syncHoldNote'
+  | 'backup.syncHoldSuspended'
   | 'backup.releaseSyncHold'
+  | 'backup.releaseSyncHoldBlocked'
+  | 'backup.recoveryTitle'
+  | 'backup.recoveryBody'
+  | 'backup.recoveryRetry'
+  | 'backup.recoveryBusy'
   | 'backup.invalidFile'
   | 'backup.progressCollect'
   | 'backup.progressEncode'
@@ -3494,7 +3500,16 @@ const fr: Dict = {
     'Ce fichier n’est pas chiffré : il contient tes données personnelles en clair.',
   'backup.syncHoldNote':
     'La synchronisation cloud est en pause après restauration (stratégie lot 10).',
+  'backup.syncHoldSuspended':
+    'Synchronisation suspendue après restauration. Une reprise guidée arrivera au lot 10.',
   'backup.releaseSyncHold': 'Autoriser à nouveau la sync cloud',
+  'backup.releaseSyncHoldBlocked':
+    'Impossible de reprendre la sync tant qu’une récupération de sauvegarde n’est pas résolue.',
+  'backup.recoveryTitle': 'Récupération de sauvegarde',
+  'backup.recoveryBody':
+    'Une restauration a été interrompue. Tes protections et la copie de sécurité sont conservées. Réessaie la récupération avant d’utiliser l’application.',
+  'backup.recoveryRetry': 'Réessayer la récupération',
+  'backup.recoveryBusy': 'Récupération…',
   'backup.invalidFile': 'Fichier de sauvegarde invalide ou incompatible.',
   'backup.progressCollect': 'Collecte des données…',
   'backup.progressEncode': 'Encodage…',
@@ -6122,7 +6137,16 @@ const en: Dict = {
     'This file is not encrypted: it contains your personal data in clear text.',
   'backup.syncHoldNote':
     'Cloud sync is paused after restore (lot 10 will refine resume).',
+  'backup.syncHoldSuspended':
+    'Sync suspended after restore. Guided resume arrives in lot 10.',
   'backup.releaseSyncHold': 'Allow cloud sync again',
+  'backup.releaseSyncHoldBlocked':
+    'Cannot resume sync while backup recovery is unresolved.',
+  'backup.recoveryTitle': 'Backup recovery',
+  'backup.recoveryBody':
+    'A restore was interrupted. Protections and the safety copy are kept. Retry recovery before using the app.',
+  'backup.recoveryRetry': 'Retry recovery',
+  'backup.recoveryBusy': 'Recovering…',
   'backup.invalidFile': 'Invalid or incompatible backup file.',
   'backup.progressCollect': 'Collecting data…',
   'backup.progressEncode': 'Encoding…',

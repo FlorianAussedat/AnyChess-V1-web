@@ -44,6 +44,7 @@ export {
   previewPersonalBackup,
   restorePersonalBackup,
   releasePersonalBackupSyncHold,
+  isPersonalRestoreInFlight,
 } from './restoreBackup.ts';
 export {
   readLastPersonalBackupMeta,
@@ -65,8 +66,16 @@ export {
   readPersistedCloudHold,
   readRestoreJournal,
   readSafetyBackupDocs,
+  hasUnresolvedPersonalBackupRecovery,
   PERSONAL_RESTORE_JOURNAL_KEY,
   PERSONAL_CLOUD_HOLD_KEY,
   PERSONAL_RESTORE_STAGING_KEY,
 } from './restoreJournal.ts';
+export {
+  runPersonalBackupBootGate,
+  retryPersonalBackupBootGate,
+  getPersonalBackupBootGateState,
+  isPersonalBackupBootGateBlocking,
+  __resetPersonalBackupBootGateForTests,
+} from './bootResume.ts';
 export { validateBackupBusinessDocs } from './validateBusiness.ts';

@@ -20,6 +20,8 @@ import {
   clearPersistedCloudHold,
   clearRestoreJournal,
   clearStagingDocs,
+  hasUnresolvedPersonalBackupRecovery,
+  readPersistedCloudHold,
   readSafetyBackupDocs,
   readStagingDocs,
   writePersistedCloudHold,
@@ -30,6 +32,7 @@ import type {
   BackupPreview,
   BackupRestoreProgress,
   BackupValidationIssue,
+  PersonalCloudHoldRecord,
   PersonalRestoreJournal,
   RestoreReport,
 } from './types.ts';
@@ -42,6 +45,14 @@ export type PersonalBackupSyncControl = {
   currentOwnerId: () => Promise<string>;
   isHeld?: () => boolean;
 };
+
+/** Single-flight restore — never allow overlapping restores. */
+let restoreMutex: Promise<void> = Promise.resolve();
+let restoreBusy = false;
+
+export function isPersonalRestoreInFlight(): boolean {
+  return restoreBusy;
+}
 
 async function validateRawBackup(
   raw: string,
@@ -91,10 +102,15 @@ export async function previewPersonalBackup(
 async function writeDocsSequentially(
   storage: KeyValueStorage,
   docs: Record<string, string | null>,
-  opts?: { failAfterWrites?: number },
+  opts?: {
+    failAfterWrites?: number;
+    assertOwner?: () => Promise<void>;
+  },
 ): Promise<void> {
   if (opts?.failAfterWrites == null) {
+    await opts?.assertOwner?.();
     await writeSyncableDocs(storage, docs);
+    await opts?.assertOwner?.();
     return;
   }
   const keys = Object.keys(docs).sort();
@@ -103,6 +119,7 @@ async function writeDocsSequentially(
     if (written >= opts.failAfterWrites) {
       throw new Error('simulated_partial_write_failure');
     }
+    await opts?.assertOwner?.();
     const value = docs[key];
     if (storage.updateItem) {
       await storage.updateItem(key, () => value ?? null, 'cloud');
@@ -113,8 +130,31 @@ async function writeDocsSequentially(
     }
     written += 1;
   }
-  // Also clear extended keys present locally but absent from docs — mirror writeSyncableDocs.
   await writeSyncableDocs(storage, docs);
+}
+
+async function assertSameOwner(
+  syncControl: PersonalBackupSyncControl,
+  expected: string,
+): Promise<void> {
+  const now = await syncControl.currentOwnerId();
+  if (now !== expected) {
+    throw new Error('account_changed');
+  }
+}
+
+async function restorePriorHold(
+  storage: KeyValueStorage,
+  syncControl: PersonalBackupSyncControl,
+  priorHold: PersonalCloudHoldRecord | null | undefined,
+): Promise<void> {
+  if (priorHold) {
+    await writePersistedCloudHold(storage, priorHold);
+    syncControl.beginHold();
+  } else {
+    await clearPersistedCloudHold(storage);
+    syncControl.releaseHold();
+  }
 }
 
 /**
@@ -133,6 +173,42 @@ export async function restorePersonalBackup(input: {
   /** Simulate apply failure after safety backup (tests). */
   failAfterSafety?: boolean;
   /** Fail after N live key writes during commit (tests). */
+  failAfterWrites?: number;
+}): Promise<RestoreReport> {
+  if (restoreBusy) {
+    return {
+      ok: false,
+      reason: 'apply-failed',
+      detail: 'restore_already_in_flight',
+      rolledBack: false,
+      safetyBackupKey: null,
+    };
+  }
+
+  let releaseMutex!: () => void;
+  const previous = restoreMutex;
+  restoreMutex = new Promise<void>((resolve) => {
+    releaseMutex = resolve;
+  });
+  await previous;
+  restoreBusy = true;
+
+  try {
+    return await runRestore(input);
+  } finally {
+    restoreBusy = false;
+    releaseMutex();
+  }
+}
+
+async function runRestore(input: {
+  raw: string;
+  storage?: KeyValueStorage;
+  acceptAccountMismatch?: boolean;
+  expectedOwnerId?: string;
+  onProgress?: (p: BackupRestoreProgress) => void;
+  syncControl?: PersonalBackupSyncControl;
+  failAfterSafety?: boolean;
   failAfterWrites?: number;
 }): Promise<RestoreReport> {
   const storage = input.storage ?? defaultKeyValueStorage;
@@ -183,7 +259,8 @@ export async function restorePersonalBackup(input: {
     };
   }
 
-  // Quiesce in-flight sync before mutating anything.
+  const priorHold = await readPersistedCloudHold(storage);
+
   if (syncControl.quiesce) {
     await syncControl.quiesce();
   } else {
@@ -212,23 +289,29 @@ export async function restorePersonalBackup(input: {
 
   try {
     onProgress?.({ phase: 'safety', ratio: 0.25 });
+    await assertSameOwner(syncControl, ownerBefore);
     previousDocs = await readSyncableDocs(storage);
+    await assertSameOwner(syncControl, ownerBefore);
     const previousEmpty = docsAreEmpty(previousDocs);
 
     if (!previousEmpty) {
       try {
+        await assertSameOwner(syncControl, ownerBefore);
         safetyBackupKey = await verifiedBackup(
           storage,
           ownerBefore,
           previousDocs,
         );
-        const roundTrip = await readSafetyBackupDocs(storage, safetyBackupKey);
-        if (!roundTrip || !docsEqual(roundTrip, previousDocs)) {
+        const previousDocsDigest = await docsIntegrityDigest(previousDocs);
+        const roundTrip = await readSafetyBackupDocs(storage, safetyBackupKey, {
+          expectedOwnerId: ownerBefore,
+          expectedDocsDigest: previousDocsDigest,
+        });
+        if (!roundTrip.ok || !docsEqual(roundTrip.docs, previousDocs)) {
           throw new Error('safety_verify_failed');
         }
       } catch (e) {
-        await clearPersistedCloudHold(storage);
-        syncControl.releaseHold();
+        await restorePriorHold(storage, syncControl, priorHold);
         return {
           ok: false,
           reason: 'safety-failed',
@@ -238,8 +321,6 @@ export async function restorePersonalBackup(input: {
         };
       }
     } else {
-      // Empty workspace: still try a verified empty copy when possible, but
-      // do not block restore if there is nothing to lose.
       try {
         safetyBackupKey = await verifiedBackup(
           storage,
@@ -266,6 +347,7 @@ export async function restorePersonalBackup(input: {
       targetDocsDigest,
       startedAtIso: new Date().toISOString(),
       holdPersisted: true,
+      priorHold: priorHold ?? null,
     };
     await writeRestoreJournal(storage, journal);
 
@@ -273,12 +355,12 @@ export async function restorePersonalBackup(input: {
       throw new Error('simulated_apply_failure');
     }
 
-    const ownerMid = await syncControl.currentOwnerId();
-    if (ownerMid !== ownerBefore) {
+    try {
+      await assertSameOwner(syncControl, ownerBefore);
+    } catch {
       await clearRestoreJournal(storage);
       await clearStagingDocs(storage);
-      await clearPersistedCloudHold(storage);
-      syncControl.releaseHold();
+      await restorePriorHold(storage, syncControl, priorHold);
       return {
         ok: false,
         reason: 'account-changed',
@@ -302,10 +384,12 @@ export async function restorePersonalBackup(input: {
 
     await writeDocsSequentially(storage, preview.envelope.docs, {
       failAfterWrites: input.failAfterWrites,
+      assertOwner: () => assertSameOwner(syncControl, ownerBefore),
     });
 
     journal = { ...journal, phase: 'verifying' };
     await writeRestoreJournal(storage, journal);
+    await assertSameOwner(syncControl, ownerBefore);
 
     const live = await readSyncableDocs(storage);
     if (!docsEqual(live, preview.envelope.docs)) {
@@ -323,7 +407,6 @@ export async function restorePersonalBackup(input: {
     await writeRestoreJournal(storage, journal);
     await clearRestoreJournal(storage);
 
-    // Keep cloud hold until explicit user action (lot 10 guided resume).
     await persistHold('restore');
     keepHoldForever = true;
     succeeded = true;
@@ -338,6 +421,8 @@ export async function restorePersonalBackup(input: {
       rolledBack: false,
     };
   } catch (e) {
+    const accountChanged =
+      e instanceof Error && e.message === 'account_changed';
     let rolledBack = false;
     keepHoldForever = true;
     if (journal) {
@@ -348,13 +433,32 @@ export async function restorePersonalBackup(input: {
       });
     }
 
-    const rollbackDocs =
-      (safetyBackupKey
-        ? await readSafetyBackupDocs(storage, safetyBackupKey)
-        : null) ?? previousDocs;
+    try {
+      await assertSameOwner(syncControl, ownerBefore);
+    } catch {
+      await persistHold('rollback-failed');
+      return {
+        ok: false,
+        reason: 'account-changed',
+        detail: e instanceof Error ? e.message : String(e),
+        rolledBack: false,
+        safetyBackupKey,
+      };
+    }
+
+    let rollbackDocs: Record<string, string | null> | null = null;
+    if (safetyBackupKey) {
+      const safety = await readSafetyBackupDocs(storage, safetyBackupKey, {
+        expectedOwnerId: ownerBefore,
+        expectedDocsDigest: journal?.previousDocsDigest,
+      });
+      if (safety.ok) rollbackDocs = safety.docs;
+    }
+    if (!rollbackDocs && previousDocs) rollbackDocs = previousDocs;
 
     if (rollbackDocs) {
       try {
+        await assertSameOwner(syncControl, ownerBefore);
         await writeSyncableDocs(storage, rollbackDocs);
         const live = await readSyncableDocs(storage);
         if (!docsEqual(live, rollbackDocs)) {
@@ -392,25 +496,29 @@ export async function restorePersonalBackup(input: {
 
     return {
       ok: false,
-      reason: 'apply-failed',
+      reason: accountChanged ? 'account-changed' : 'apply-failed',
       detail: e instanceof Error ? e.message : String(e),
       rolledBack,
       safetyBackupKey,
     };
   } finally {
-    // Success or failed-with-rollback: hold stays until explicit release
-    // (or rollback-failed). Only pre-mutation aborts release earlier.
     if (!succeeded && !keepHoldForever) {
-      syncControl.releaseHold();
-      await clearPersistedCloudHold(storage);
+      await restorePriorHold(storage, syncControl, priorHold);
     }
   }
 }
 
-/** Explicit resume after a successful restore (lot 10 will refine). */
+/**
+ * Explicit resume after a successful restore (lot 10 will refine).
+ * Refused while a journal or unresolved recovery is active.
+ */
 export async function releasePersonalBackupSyncHold(
   storage: KeyValueStorage = defaultKeyValueStorage,
-): Promise<void> {
+): Promise<{ ok: true } | { ok: false; reason: 'recovery-unresolved' }> {
+  if (await hasUnresolvedPersonalBackupRecovery(storage)) {
+    return { ok: false, reason: 'recovery-unresolved' };
+  }
   cloudSyncEngine.releasePersonalBackupHold();
   await clearPersistedCloudHold(storage);
+  return { ok: true };
 }

@@ -36,14 +36,17 @@ Rejet : corrupt / incomplete / incompatible-version / bad-integrity / incoherent
 
 KV multi-clés n’offre pas de transaction globale → journal durable + staging + `verifiedBackup` obligatoire :
 
-1. Validation structurelle + métier (schémas, graphe dossiers, shards PGN, inventaire recalculé).
-2. `quiesceForPersonalBackup` (attend sync en vol) + hold persisté.
-3. Si données non vides : `verifiedBackup` **doit** réussir et être relu ; sinon **abort** avant mutation.
-4. Journal `safety` → staging docs → vérif staging → `committing` → `writeSyncableDocs` → vérif live `docsEqual` (union clés fixes + dynamiques) → reload stores → `completed`.
-5. Crash mid-commit : au boot, `resumeInterruptedPersonalRestore` restaure depuis la safety copy et **conserve** le hold cloud.
-6. Rollback échoué → hold conservé (`rollback-failed`), pas de reprise sync aveugle.
+1. Validation structurelle + métier (schémas, graphe dossiers, shards PGN, batches `.pN`, SRS, inventaire recalculé).
+2. `quiesceForPersonalBackup` (attend sync en vol) + hold persisté (`priorHold` conservé si abort).
+3. Si données non vides : `verifiedBackup` **doit** réussir (owner + digest) ; sinon **abort** avant mutation.
+4. Journal `safety` → staging → `committing` → apply (mutex mono-restauration, contrôles owner) → vérif `docsEqual` → reload → `completed`.
+5. **Boot barrier** : migrations → `runPersonalBackupBootGate` → stores → cloud. Échec → écran recovery, pas d’UI métier.
+6. Rollback échoué / owner mismatch → hold `rollback-failed` ; release sync **refusée**.
+7. `bumpSession` (auth/logout/switch) **ne lève pas** le hold.
 
-Récupération manuelle de la safety : clé `safetyBackupKey` dans le rapport / hold (`anychess.cloud.backup.*`).
+Récupération manuelle de la safety : clé `safetyBackupKey` (`anychess.cloud.backup.*`) avec vérif owner/digest.
+
+Voir aussi `openings-0.0.8-lot09-reliability-report.md`.
 
 ## Flux
 

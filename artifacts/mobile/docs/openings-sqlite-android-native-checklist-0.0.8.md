@@ -42,8 +42,12 @@ Recette Pixel **non déclarée** ici ; cases à cocher après Preview validé (l
 - [ ] Avertissement non-chiffrement visible
 - [ ] Restaurer → aperçu → confirmation → données remplacées ; stats / arbre / Mon entraînement à jour immédiatement
 - [ ] Restaurer avec safety impossible (espace) → **aucune** mutation
-- [ ] Kill app pendant restore → cold start : état cohérent (safety) + sync cloud toujours en pause
-- [ ] Hold cloud post-restore : aucun push/pull jusqu’à reprise explicite
-- [ ] Changement de compte pendant export / restore → abort propre
+- [ ] Kill app pendant restore → cold start : **barrière recovery** avant écrans métier ; état cohérent (safety) + sync cloud toujours en pause
+- [ ] Échec recovery au boot → écran « Récupération de sauvegarde » + retry (pas de démarrage normal)
+- [ ] Message « Synchronisation suspendue après restauration » ; reprise impossible si journal/recovery non résolu
+- [ ] Logout / login / switch compte : hold **non** contourné
+- [ ] Hold cloud post-restore : aucun push/pull jusqu’à reprise explicite autorisée
+- [ ] Changement de compte pendant export / restore / rollback → abort propre
 - [ ] Préférences **appareil** (`device.preferences`) inchangées après restore
+- [ ] Compte neuf / répertoire vide / shards PGN / batches `.pN` : export → restore OK
 - [ ] Web (si testé) : download ≠ enregistrement disque vérifié

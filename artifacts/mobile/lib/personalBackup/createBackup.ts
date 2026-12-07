@@ -9,6 +9,7 @@ import { profileStore } from '../profile/ProfileStore.ts';
 import { buildBackupInventory } from './inventory.ts';
 import { backupFilename, buildEnvelope, encodeBackupFile } from './format.ts';
 import { canonicalDocsJson, utf8ByteLength } from './integrity.ts';
+import { validateBackupBusinessDocs } from './validateBusiness.ts';
 import type {
   AnyChessBackupEnvelope,
   BackupCreateProgress,
@@ -101,6 +102,13 @@ export async function createPersonalBackup(input?: {
     createdAtIso: now.toISOString(),
     compression: input?.compression ?? 'gzip',
   });
+  // An AnyChess export must pass its own business validation (restorable).
+  const selfCheck = validateBackupBusinessDocs(envelope);
+  if (!selfCheck.ok) {
+    throw new Error(
+      `export_self_invalid:${selfCheck.issue}:${selfCheck.detail ?? ''}`,
+    );
+  }
   const fileText = encodeBackupFile(envelope);
   const filename = backupFilename(now);
   const byteSize = utf8ByteLength(fileText);

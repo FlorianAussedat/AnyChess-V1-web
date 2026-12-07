@@ -4,6 +4,10 @@
  */
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import {
+  CLOUD_ACTIVE_USER_KEY,
+  GUEST_OWNER_ID,
+} from '../cloud/syncableKeys.ts';
+import {
   docsEqual,
   readSyncableDocs,
   writeSyncableDocs,
@@ -115,35 +119,74 @@ export async function clearPersistedCloudHold(
   await storage.removeItem(PERSONAL_CLOUD_HOLD_KEY);
 }
 
-/** Load docs from a verifiedBackup key (`{ version, ownerId, docs }`). */
+/** True when journal/recovery must block hold release and normal sync resume. */
+export async function hasUnresolvedPersonalBackupRecovery(
+  storage: KeyValueStorage,
+): Promise<boolean> {
+  const journal = await readRestoreJournal(storage);
+  if (journal && journal.phase !== 'completed') return true;
+  const hold = await readPersistedCloudHold(storage);
+  return hold?.reason === 'rollback-failed';
+}
+
+export type SafetyBackupReadResult =
+  | {
+      ok: true;
+      ownerId: string;
+      docs: Record<string, string | null>;
+    }
+  | { ok: false; reason: 'missing' | 'corrupt' | 'owner-mismatch' | 'digest-mismatch' };
+
+/**
+ * Load docs from a verifiedBackup key with owner + optional digest checks.
+ * Never apply a safety copy belonging to another account onto the active space.
+ */
 export async function readSafetyBackupDocs(
   storage: KeyValueStorage,
   safetyBackupKey: string,
-): Promise<Record<string, string | null> | null> {
+  opts?: {
+    expectedOwnerId?: string;
+    expectedDocsDigest?: string;
+  },
+): Promise<SafetyBackupReadResult> {
   const raw = await storage.getItem(safetyBackupKey);
-  if (!raw) return null;
+  if (!raw) return { ok: false, reason: 'missing' };
   try {
     const copy = JSON.parse(raw) as {
       ownerId?: string;
       docs?: Record<string, string | null>;
     };
     if (
+      typeof copy.ownerId !== 'string' ||
+      !copy.ownerId ||
       !copy.docs ||
       typeof copy.docs !== 'object' ||
       Array.isArray(copy.docs)
     ) {
-      return null;
+      return { ok: false, reason: 'corrupt' };
     }
     if (
       Object.values(copy.docs).some(
         (value) => value !== null && typeof value !== 'string',
       )
     ) {
-      return null;
+      return { ok: false, reason: 'corrupt' };
     }
-    return copy.docs;
+    if (
+      opts?.expectedOwnerId != null &&
+      copy.ownerId !== opts.expectedOwnerId
+    ) {
+      return { ok: false, reason: 'owner-mismatch' };
+    }
+    if (opts?.expectedDocsDigest != null) {
+      const digest = await docsIntegrityDigest(copy.docs);
+      if (digest !== opts.expectedDocsDigest) {
+        return { ok: false, reason: 'digest-mismatch' };
+      }
+    }
+    return { ok: true, ownerId: copy.ownerId, docs: copy.docs };
   } catch {
-    return null;
+    return { ok: false, reason: 'corrupt' };
   }
 }
 
@@ -156,10 +199,29 @@ export type ResumeRestoreResult = {
     | 'aborted-pre-commit'
     | 'rolled-back-to-safety'
     | 'finished-reload'
-    | 'rollback-failed';
+    | 'rollback-failed'
+    | 'owner-mismatch';
   safetyBackupKey: string | null;
   holdKept: boolean;
 };
+
+async function currentOwnerId(storage: KeyValueStorage): Promise<string> {
+  return (await storage.getItem(CLOUD_ACTIVE_USER_KEY)) ?? GUEST_OWNER_ID;
+}
+
+async function restorePriorOrKeepHold(
+  storage: KeyValueStorage,
+  journal: PersonalRestoreJournal,
+  applyHold?: () => void,
+): Promise<boolean> {
+  if (journal.priorHold) {
+    await writePersistedCloudHold(storage, journal.priorHold);
+    applyHold?.();
+    return true;
+  }
+  await clearPersistedCloudHold(storage);
+  return false;
+}
 
 /**
  * Recover after an interrupted restore. Never exposes a half-applied state
@@ -169,10 +231,12 @@ export async function resumeInterruptedPersonalRestore(
   storage: KeyValueStorage,
   opts?: {
     applyHold?: () => void;
+    releaseHold?: () => void;
     reload?: (storage: KeyValueStorage) => Promise<void>;
   },
 ): Promise<ResumeRestoreResult> {
   const applyHold = opts?.applyHold;
+  const releaseHold = opts?.releaseHold;
   const hold = await readPersistedCloudHold(storage);
   const journal = await readRestoreJournal(storage);
 
@@ -191,6 +255,26 @@ export async function resumeInterruptedPersonalRestore(
 
   applyHold?.();
 
+  const activeOwner = await currentOwnerId(storage);
+  if (activeOwner !== journal.ownerId) {
+    // Never apply another account's safety onto the active space.
+    await writePersistedCloudHold(storage, {
+      version: 1,
+      ownerId: journal.ownerId,
+      reason: 'rollback-failed',
+      sinceIso: new Date().toISOString(),
+      safetyBackupKey: journal.safetyBackupKey,
+      backupId: journal.backupId,
+    });
+    applyHold?.();
+    return {
+      recovered: true,
+      action: 'owner-mismatch',
+      safetyBackupKey: journal.safetyBackupKey,
+      holdKept: true,
+    };
+  }
+
   if (journal.phase === 'completed') {
     await clearStagingDocs(storage);
     await clearRestoreJournal(storage);
@@ -203,24 +287,22 @@ export async function resumeInterruptedPersonalRestore(
   }
 
   if (journal.phase === 'safety' || journal.phase === 'staged') {
-    // Live docs were never mutated (or only staging was written).
     await clearStagingDocs(storage);
     await clearRestoreJournal(storage);
-    await clearPersistedCloudHold(storage);
+    const kept = await restorePriorOrKeepHold(storage, journal, applyHold);
+    if (!kept) releaseHold?.();
     return {
       recovered: true,
       action: 'aborted-pre-commit',
       safetyBackupKey: journal.safetyBackupKey,
-      holdKept: false,
+      holdKept: kept,
     };
   }
 
   if (journal.phase === 'reloading') {
     const live = await readSyncableDocs(storage);
     const liveDigest = await docsIntegrityDigest(live);
-    if (liveDigest !== journal.targetDocsDigest) {
-      // Target apply did not stick — fall through to safety rollback.
-    } else {
+    if (liveDigest === journal.targetDocsDigest) {
       try {
         if (opts?.reload) await opts.reload(storage);
         await clearStagingDocs(storage);
@@ -236,7 +318,6 @@ export async function resumeInterruptedPersonalRestore(
           holdKept: true,
         };
       } catch {
-        // Keep journal + hold for another boot.
         return {
           recovered: true,
           action: 'finished-reload',
@@ -267,11 +348,30 @@ export async function resumeInterruptedPersonalRestore(
     };
   }
 
-  const safetyDocs = await readSafetyBackupDocs(
-    storage,
-    journal.safetyBackupKey,
-  );
-  if (!safetyDocs) {
+  const ownerAgain = await currentOwnerId(storage);
+  if (ownerAgain !== journal.ownerId) {
+    await writePersistedCloudHold(storage, {
+      version: 1,
+      ownerId: journal.ownerId,
+      reason: 'rollback-failed',
+      sinceIso: new Date().toISOString(),
+      safetyBackupKey: journal.safetyBackupKey,
+      backupId: journal.backupId,
+    });
+    applyHold?.();
+    return {
+      recovered: true,
+      action: 'owner-mismatch',
+      safetyBackupKey: journal.safetyBackupKey,
+      holdKept: true,
+    };
+  }
+
+  const safety = await readSafetyBackupDocs(storage, journal.safetyBackupKey, {
+    expectedOwnerId: journal.ownerId,
+    expectedDocsDigest: journal.previousDocsDigest,
+  });
+  if (!safety.ok) {
     await writePersistedCloudHold(storage, {
       version: 1,
       ownerId: journal.ownerId,
@@ -290,9 +390,9 @@ export async function resumeInterruptedPersonalRestore(
   }
 
   try {
-    await writeSyncableDocs(storage, safetyDocs);
+    await writeSyncableDocs(storage, safety.docs);
     const live = await readSyncableDocs(storage);
-    if (!docsEqual(live, safetyDocs)) {
+    if (!docsEqual(live, safety.docs)) {
       throw new Error('rollback_verify_failed');
     }
     if (opts?.reload) await opts.reload(storage);

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
@@ -37,6 +37,12 @@ import {
   reconcilePgnTranslationAfterBoot,
 } from '@/lib/pgnComments';
 import { useReleaseEphemeralOpeningSession } from '@/hooks/useReleaseEphemeralOpeningSession';
+import {
+  getPersonalBackupBootGateState,
+  retryPersonalBackupBootGate,
+  runPersonalBackupBootGate,
+  subscribePersonalBackupBootGate,
+} from '@/lib/personalBackup/bootResume';
 
 holdNativeSplash();
 
@@ -85,6 +91,35 @@ function RootLayoutNav() {
   );
 }
 
+function PersonalBackupRecoveryScreen({
+  onRetry,
+  busy,
+}: {
+  onRetry: () => void;
+  busy: boolean;
+}) {
+  return (
+    <View style={styles.recovery} testID="personal-backup-recovery-screen">
+      <Text style={styles.recoveryTitle}>
+        {tMsg('backup.recoveryTitle')}
+      </Text>
+      <Text style={styles.recoveryBody}>
+        {tMsg('backup.recoveryBody')}
+      </Text>
+      <Pressable
+        onPress={onRetry}
+        disabled={busy}
+        style={[styles.recoveryButton, busy ? { opacity: 0.6 } : null]}
+        testID="personal-backup-recovery-retry"
+      >
+        <Text style={styles.recoveryButtonText}>
+          {busy ? tMsg('backup.recoveryBusy') : tMsg('backup.recoveryRetry')}
+        </Text>
+      </Pressable>
+    </View>
+  );
+}
+
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
     Inter_400Regular,
@@ -98,8 +133,17 @@ export default function RootLayout() {
   const [prefsHydrated, setPrefsHydrated] = useState(() =>
     preferencesStore.isHydrated(),
   );
-  const appReady = Boolean(fontsLoaded || fontError) && prefsHydrated;
+  const [bootGateReady, setBootGateReady] = useState(
+    () => getPersonalBackupBootGateState().status === 'ready',
+  );
+  const [bootGateFailed, setBootGateFailed] = useState(
+    () => getPersonalBackupBootGateState().status === 'failed',
+  );
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [introDone, setIntroDone] = useState(false);
+
+  const appReady =
+    Boolean(fontsLoaded || fontError) && prefsHydrated && bootGateReady;
 
   useEffect(() => {
     installPersonalPgnGuard(() => {
@@ -111,32 +155,98 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
-    runStorageMigrations()
-      .catch(() => {})
-      .finally(() => {
+    return subscribePersonalBackupBootGate(() => {
+      const gate = getPersonalBackupBootGateState();
+      setBootGateReady(gate.status === 'ready');
+      setBootGateFailed(gate.status === 'failed');
+    });
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      // 1) Storage + migrations
+      await runStorageMigrations().catch(() => {});
+      if (cancelled) return;
+
+      // 2–3) Journal/hold + recovery (blocks stores/cloud until ready)
+      const gate = await runPersonalBackupBootGate();
+      if (cancelled) return;
+      if (gate.status === 'failed') {
+        setBootGateFailed(true);
+        setBootGateReady(false);
+        // Keep splash/bridge; do not hydrate business stores or open cloud sync.
+        return;
+      }
+
+      setBootGateReady(true);
+      setBootGateFailed(false);
+
+      // 4) Load stores only after recovery completed
+      await loadActivitySessions().catch(() => {});
+      try {
+        await preferencesStore.ensureLoaded();
+      } catch {
+        /* continue */
+      }
+      if (cancelled) return;
+      setPrefsHydrated(true);
+
+      // 5) Cloud init — sync remains blocked while personalBackupHold is set
+      bindCloudLifecycle();
+      void hydrateCloudSession()
+        .catch((error) =>
+          getActiveCloudEngine().noteBackgroundFailure(
+            'boot.cloud_hydrate',
+            error,
+          ),
+        )
+        .finally(() => {
+          bindPgnTranslationLifecycle();
+          void reconcilePgnTranslationAfterBoot().catch((error) =>
+            getActiveCloudEngine().noteBackgroundFailure(
+              'boot.translation_reconcile',
+              error,
+            ),
+          );
+        })
+        .catch((error) =>
+          getActiveCloudEngine().noteBackgroundFailure(
+            'boot.cloud_finally',
+            error,
+          ),
+        );
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const onRetryRecovery = useCallback(() => {
+    if (recoveryBusy) return;
+    setRecoveryBusy(true);
+    void retryPersonalBackupBootGate()
+      .then(async (gate) => {
+        if (gate.status !== 'ready') return;
+        setBootGateReady(true);
+        setBootGateFailed(false);
+        await loadActivitySessions().catch(() => {});
         try {
-          const { schedulePersonalBackupBootResume } =
-            require('@/lib/personalBackup/bootResume') as {
-              schedulePersonalBackupBootResume: () => void;
-            };
-          schedulePersonalBackupBootResume();
+          await preferencesStore.ensureLoaded();
         } catch {
-          /* backup resume must not block boot */
+          /* continue */
         }
-      });
-    void loadActivitySessions().catch(() => {});
-    preferencesStore
-      .ensureLoaded()
-      .then(() => {
         setPrefsHydrated(true);
         bindCloudLifecycle();
-        void hydrateCloudSession().catch(error=>getActiveCloudEngine().noteBackgroundFailure('boot.cloud_hydrate',error)).finally(() => {
-          bindPgnTranslationLifecycle();
-          void reconcilePgnTranslationAfterBoot().catch(error=>getActiveCloudEngine().noteBackgroundFailure('boot.translation_reconcile',error));
-        }).catch(error=>getActiveCloudEngine().noteBackgroundFailure('boot.cloud_finally',error));
+        void hydrateCloudSession().catch((error) =>
+          getActiveCloudEngine().noteBackgroundFailure(
+            'boot.cloud_hydrate',
+            error,
+          ),
+        );
       })
-      .catch(() => setPrefsHydrated(true));
-  }, []);
+      .finally(() => setRecoveryBusy(false));
+  }, [recoveryBusy]);
 
   const hideNativeSplash = useCallback(() => {
     SplashScreen.hideAsync().catch(() => {});
@@ -154,19 +264,26 @@ export default function RootLayout() {
             <KeyboardProvider>
               <View style={styles.root}>
                 <StatusBar style="light" backgroundColor={ANYCHESS_NAVY} />
-                {appReady ? (
+                {bootGateFailed ? (
+                  <PersonalBackupRecoveryScreen
+                    onRetry={onRetryRecovery}
+                    busy={recoveryBusy}
+                  />
+                ) : appReady ? (
                   <NavigationShell introDone={introDone}>
                     <RootLayoutNav />
                   </NavigationShell>
                 ) : (
-                  <View style={styles.bootBridge} testID="anychess-boot-bridge" />
+                  <View
+                    style={styles.bootBridge}
+                    testID="anychess-boot-bridge"
+                  />
                 )}
 
-                {/* The shell shows navigation only after the intro finishes. */}
                 {appReady ? <OfflineModelBanner /> : null}
                 {appReady ? <AppDialogHost /> : null}
 
-                {!introDone ? (
+                {!introDone && !bootGateFailed ? (
                   <AnyChessSplashScreen
                     appReady={appReady}
                     onPainted={hideNativeSplash}
@@ -194,5 +311,35 @@ const styles = StyleSheet.create({
   bootBridge: {
     flex: 1,
     backgroundColor: ANYCHESS_NAVY,
+  },
+  recovery: {
+    flex: 1,
+    backgroundColor: ANYCHESS_NAVY,
+    paddingHorizontal: 24,
+    justifyContent: 'center',
+    gap: 16,
+  },
+  recoveryTitle: {
+    color: '#FFFFFF',
+    fontSize: 22,
+    fontWeight: '600',
+  },
+  recoveryBody: {
+    color: 'rgba(255,255,255,0.82)',
+    fontSize: 15,
+    lineHeight: 22,
+  },
+  recoveryButton: {
+    marginTop: 8,
+    backgroundColor: '#E8B84A',
+    borderRadius: 10,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+  },
+  recoveryButtonText: {
+    color: ANYCHESS_NAVY,
+    fontSize: 16,
+    fontWeight: '700',
   },
 });

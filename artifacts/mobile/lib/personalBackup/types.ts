@@ -138,6 +138,15 @@ export type RestoreReport = {
   safetyBackupKey: string | null;
 };
 
+export type PersonalCloudHoldRecord = {
+  version: 1;
+  ownerId: string;
+  reason: 'restore' | 'restore-interrupted' | 'rollback-failed';
+  sinceIso: string;
+  safetyBackupKey?: string | null;
+  backupId?: string | null;
+};
+
 /** Durable restore journal (survives process death). */
 export type PersonalRestoreJournal = {
   version: 1;
@@ -156,13 +165,6 @@ export type PersonalRestoreJournal = {
   targetDocsDigest: string;
   startedAtIso: string;
   holdPersisted: true;
-};
-
-export type PersonalCloudHoldRecord = {
-  version: 1;
-  ownerId: string;
-  reason: 'restore' | 'restore-interrupted' | 'rollback-failed';
-  sinceIso: string;
-  safetyBackupKey?: string | null;
-  backupId?: string | null;
+  /** Hold that existed before this restore attempt (must be restored on abort). */
+  priorHold?: PersonalCloudHoldRecord | null;
 };

@@ -4,7 +4,10 @@
  */
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import { SYNCABLE_STORAGE_KEYS } from '../cloud/syncableKeys.ts';
-import { coerceRepertoireStore } from '../repertoire/storage/types.ts';
+import {
+  coerceRepertoireStore,
+  emptyRepertoireStore,
+} from '../repertoire/storage/types.ts';
 import { isRepertoireBodyKey } from '../repertoire/storage/repertoireBodyShards.ts';
 import { validateOpeningFolderSheets } from '../repertoire/openingFolderSheet.ts';
 import { validateOpeningReviewLineActivation } from '../repertoire/openingReviewLineActivation.ts';
@@ -12,9 +15,14 @@ import { validateOpeningEnrichment } from '../repertoire/openingEnrichment.ts';
 import { validateGameLibrarySnapshot } from '../gameLibrary/GameLibraryStore.ts';
 import {
   isOpeningStatsBatchKey,
+  openingStatsBatchKey,
   type OpeningStatsBatchDocument,
   type OpeningStatsMetaDocument,
 } from '../openingStats/types.ts';
+import {
+  isOpeningStatsBatchPartKey,
+  openingStatsBatchPartKey,
+} from '../openingStats/softLimits.ts';
 import { mergePreferencesDocument } from '../preferences/PreferencesStore.ts';
 import { buildBackupInventory } from './inventory.ts';
 import type {
@@ -98,7 +106,11 @@ export function validateBackupBusinessDocs(
   if (repRaw === undefined) {
     return { ok: false, issue: 'corrupt', detail: 'repertoires-json' };
   }
-  const rep = coerceRepertoireStore(repRaw);
+  // Null / absent repertoire is a valid empty workspace (new account).
+  const rep =
+    repRaw == null
+      ? emptyRepertoireStore()
+      : coerceRepertoireStore(repRaw);
   if (!rep) {
     return { ok: false, issue: 'business-invalid', detail: 'repertoires-schema' };
   }
@@ -246,9 +258,35 @@ export function validateBackupBusinessDocs(
         detail: 'mastery-schema',
       };
     }
-    for (const lineKey of Object.keys(
+    for (const [lineKey, rec] of Object.entries(
       (masteryRaw as { lines: Record<string, unknown> }).lines,
     )) {
+      if (!rec || typeof rec !== 'object' || Array.isArray(rec)) {
+        return {
+          ok: false,
+          issue: 'business-invalid',
+          detail: `mastery-line:${lineKey}`,
+        };
+      }
+      const row = rec as Record<string, unknown>;
+      if (!Array.isArray(row.recent)) {
+        return {
+          ok: false,
+          issue: 'business-invalid',
+          detail: `mastery-srs:${lineKey}`,
+        };
+      }
+      if (
+        typeof row.totalAttempts !== 'number' ||
+        typeof row.totalSuccesses !== 'number' ||
+        typeof row.lastRevisionAt !== 'string'
+      ) {
+        return {
+          ok: false,
+          issue: 'business-invalid',
+          detail: `mastery-srs-fields:${lineKey}`,
+        };
+      }
       const fileId = lineKey.split(':')[0] ?? '';
       if (fileId && !fileIds.has(fileId)) {
         orphanWarnings.push(`orphan-mastery:${lineKey}`);
@@ -272,12 +310,61 @@ export function validateBackupBusinessDocs(
         detail: 'stats-meta-schema',
       };
     }
+    // Every referenced month (and soft-sharded parts) must be present in docs.
+    for (const month of statsMeta.batchMonths) {
+      if (typeof month !== 'string' || !/^\d{4}-\d{2}$/.test(month)) {
+        return {
+          ok: false,
+          issue: 'business-invalid',
+          detail: `stats-month:${String(month)}`,
+        };
+      }
+      const partCount = statsMeta.batchParts?.[month];
+      if (typeof partCount === 'number' && partCount > 0) {
+        for (let i = 0; i < Math.floor(partCount); i += 1) {
+          const partKey = openingStatsBatchPartKey(month, i);
+          if (docs[partKey] == null) {
+            return {
+              ok: false,
+              issue: 'incomplete',
+              detail: `missing-batch-part:${partKey}`,
+            };
+          }
+        }
+      } else {
+        const baseKey = openingStatsBatchKey(month);
+        const hasBase = docs[baseKey] != null;
+        const hasPart = Object.keys(docs).some(
+          (k) =>
+            isOpeningStatsBatchPartKey(k) &&
+            k.includes(`.${month}.p`) &&
+            docs[k] != null,
+        );
+        if (!hasBase && !hasPart) {
+          return {
+            ok: false,
+            issue: 'incomplete',
+            detail: `missing-batch:${month}`,
+          };
+        }
+      }
+    }
   }
   const attemptIds = new Set<string>();
   for (const key of Object.keys(docs)) {
     if (!isOpeningStatsBatchKey(key)) continue;
+    // Null placeholders appear when listExtended includes a monthly key that
+    // was superseded by soft-sharded parts — skip empty slots.
+    if (docs[key] == null) continue;
     const batch = parseJson(docs[key]) as OpeningStatsBatchDocument | null | undefined;
-    if (!batch || typeof batch !== 'object' || !Array.isArray(batch.events)) {
+    if (
+      !batch ||
+      typeof batch !== 'object' ||
+      batch.schemaVersion !== 1 ||
+      typeof batch.month !== 'string' ||
+      !Array.isArray(batch.events) ||
+      !Array.isArray(batch.sessions)
+    ) {
       return {
         ok: false,
         issue: 'business-invalid',
@@ -286,11 +373,19 @@ export function validateBackupBusinessDocs(
     }
     for (const event of batch.events) {
       const id = (event as { id?: unknown })?.id;
+      const at = (event as { at?: unknown })?.at;
       if (typeof id !== 'string' || !id) {
         return {
           ok: false,
           issue: 'incoherent-ids',
           detail: `attempt-id:${key}`,
+        };
+      }
+      if (typeof at !== 'string' || !at) {
+        return {
+          ok: false,
+          issue: 'business-invalid',
+          detail: `attempt-at:${key}:${id}`,
         };
       }
       if (attemptIds.has(id)) {

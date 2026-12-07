@@ -237,7 +237,8 @@ export class CloudSyncEngine {
 
   private bumpSession(): number {
     this.quotaBlocked=false;
-    this.personalBackupHold = false;
+    // personalBackupHold must survive auth / sign-out / account switch.
+    // Only releasePersonalBackupHold (after journal/recovery checks) may clear it.
     this.sessionEpoch += 1;
     this.syncAudit = { passes: 0, reads: 0, pushes: 0, applies: 0, pending: [] };
     this.failedLocalKeys.clear();
