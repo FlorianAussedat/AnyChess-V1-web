@@ -10,9 +10,9 @@ import { useColors } from '@/hooks/useColors';
 import { DesignTokens } from '@/constants/designTokens';
 
 const COLORS: Record<OpeningExerciseFeeling, string> = {
-  hard: '#C45C5C',
-  hesitant: '#D4A017',
-  comfortable: '#3D9A6A',
+  hard: '#E18579',
+  hesitant: '#DDA047',
+  comfortable: '#53BA90',
 };
 
 type Props = {

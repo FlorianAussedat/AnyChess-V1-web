@@ -20,8 +20,8 @@ import {
   deepSelectionScroll,
   OPENING_TREE_ROW_HEIGHT,
 } from '@/lib/openingTree/deepSelectionScroll';
-const ACTIVE_ORANGE = '#E67A2E';
-const ACTIVE_TEXT = '#19130F';
+/** Selection text on amber fill — Éclipse primaryForeground. */
+const ACTIVE_TEXT = '#10141D';
 
 export function OpeningTreeVertical({
   forest,
@@ -121,11 +121,11 @@ export function OpeningTreeVertical({
         const detailColor = isActive
           ? ACTIVE_TEXT
           : useLightText
-            ? 'rgba(245,247,250,0.9)'
+            ? colors.foreground
             : colors.mutedForeground;
         const border =
           isActive || onActivePath
-            ? ACTIVE_ORANGE
+            ? colors.primary
             : tint
               ? tint
               : knowledge?.mixed
@@ -154,11 +154,11 @@ export function OpeningTreeVertical({
                 marginLeft: Math.min(depth, 6) * 12,
                 borderColor: border,
                 backgroundColor: isActive
-                  ? ACTIVE_ORANGE
+                  ? colors.primary
                   : tint
                     ? tint
                     : knowledge
-                      ? '#2A3140'
+                      ? (colors.surfaceElevated ?? colors.secondary)
                       : colors.background,
                 borderWidth: isActive || onActivePath ? 2 : 1,
               },
@@ -186,11 +186,7 @@ export function OpeningTreeVertical({
                 style={[
                   styles.san,
                   {
-                    color: isActive
-                      ? ACTIVE_TEXT
-                      : useLightText
-                        ? '#F5F7FA'
-                        : colors.foreground,
+                    color: isActive ? ACTIVE_TEXT : colors.foreground,
                   },
                 ]}
               >
@@ -246,7 +242,7 @@ const styles = StyleSheet.create({
     height: 6,
     borderRadius: 3,
     marginTop: 6,
-    backgroundColor: '#8FB7FF',
+    backgroundColor: '#79A7DC',
   },
   body: { flex: 1, gap: 2 },
   san: { fontSize: 14, fontFamily: 'Inter_600SemiBold' },

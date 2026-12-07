@@ -1,7 +1,7 @@
 import React from 'react';
 import { ScrollView, StyleSheet } from 'react-native';
-import { OptionChip } from '@/components/ui/OptionChip';
-import { DesignTokens } from '@/constants/designTokens';
+import { EclipseChip } from '@/components/openings/eclipse';
+import { EclipseFocusTokens } from '@/constants/eclipseFocusTokens';
 import type { OpeningProgressFilter } from '@/lib/repertoire';
 import { useTranslation } from '@/hooks/useTranslation';
 
@@ -49,7 +49,7 @@ export function LearningMasteryFilters({ value, counts, onChange }: Props) {
       testID="learn-mastery-filters"
     >
       {FILTERS.map((filter) => (
-        <OptionChip
+        <EclipseChip
           key={filter}
           label={`${t(LABEL[filter])} ${counts[filter]}`}
           active={value === filter}
@@ -76,7 +76,7 @@ export function emptyFilterCopy(
 
 const styles = StyleSheet.create({
   row: {
-    gap: DesignTokens.spacing.sm,
+    gap: EclipseFocusTokens.spacing.sm,
     paddingVertical: 2,
   },
 });

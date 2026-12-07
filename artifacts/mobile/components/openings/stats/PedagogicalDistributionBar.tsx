@@ -4,8 +4,19 @@ import { useColors } from '@/hooks/useColors';
 import type { PedagogicalStateCounts } from '@/lib/openingPedagogy';
 import { KNOWLEDGE_STATE_COLORS } from '@/lib/openingStatsDashboard/visualTokens';
 
-/** Shared Lot 06/07 palette — prefer `KNOWLEDGE_STATE_COLORS` for new call sites. */
-export function pedagogicalStateColors(_colors?: ReturnType<typeof useColors>) {
+/**
+ * Shared Lot 06/07 palette. Prefer live `useColors()` mastery keys under Éclipse Focus;
+ * fall back to `KNOWLEDGE_STATE_COLORS` outside the openings theme.
+ */
+export function pedagogicalStateColors(colors?: ReturnType<typeof useColors>) {
+  if (colors?.masteryAcquired) {
+    return {
+      acquired: colors.masteryAcquired,
+      consolidate: colors.masteryFragile ?? colors.destructive,
+      learning: colors.masteryLearning ?? colors.primary,
+      unworked: colors.masteryNeutral ?? colors.mutedForeground,
+    } as typeof KNOWLEDGE_STATE_COLORS;
+  }
   return { ...KNOWLEDGE_STATE_COLORS };
 }
 

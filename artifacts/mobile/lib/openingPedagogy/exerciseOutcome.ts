@@ -25,13 +25,14 @@ export type ExerciseResultCategory =
   | 'interrupted'
   | 'insufficient-data';
 
+/** Éclipse Focus attempt colors (Lot 12B) — pair with icon/label, never color alone. */
 export const EXERCISE_RESULT_CATEGORY_COLORS: Record<ExerciseResultCategory, string> = {
-  perfect: '#3D9A6A',
-  corrected: '#D4A017',
-  assisted: '#E08A3A',
-  revealed: '#C45C5C',
-  interrupted: '#6B7C93',
-  'insufficient-data': '#6B7C93',
+  perfect: '#53BA90',
+  corrected: '#DDA047',
+  assisted: '#79A7DC',
+  revealed: '#E18579',
+  interrupted: '#8995A5',
+  'insufficient-data': '#8995A5',
 };
 
 export type ExerciseResultIconName =

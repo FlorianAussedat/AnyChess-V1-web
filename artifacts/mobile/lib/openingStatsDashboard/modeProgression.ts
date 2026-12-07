@@ -21,10 +21,11 @@ export type ModeProgressionSeries = {
   available: boolean;
 };
 
+/** Mode overlay series — Éclipse Focus (Lot 12B). */
 export const MODE_COMPARE_COLORS: Record<'play' | 'recite-line' | 'review', string> = {
-  play: '#2F6FED',
-  'recite-line': '#E67A2E',
-  review: '#3D9A6A',
+  play: '#79A7DC',
+  'recite-line': '#DDA047',
+  review: '#53BA90',
 };
 
 export function buildModeProgressionSeries(input: {

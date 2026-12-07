@@ -35,11 +35,11 @@ import {
 import { openingStatsStore } from '@/lib/openingStats';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { GuestLibraryLock } from '@/components/openings/GuestLibraryLock';
-import { AppButton } from '@/components/ui/AppButton';
+import { EclipseButton, EclipseSectionHeader } from '@/components/openings/eclipse';
 import { sideLabel } from '@/components/RepertoireSidePicker';
 import { preferencesStore } from '@/lib/preferences';
 import { getStrengthBand } from '@/lib/difficulty/StockfishStrengthBands';
-import { DesignTokens } from '@/constants/designTokens';
+import { EclipseFocusTokens } from '@/constants/eclipseFocusTokens';
 
 const STRATEGIES: OpeningRevisionSelectionStrategyId[] = [
   'intelligent',
@@ -177,9 +177,11 @@ export default function OpeningsReviewScreen() {
   const masteryAccent = useCallback(
     (fileId: string) => {
       const status = masteryByFile[fileId]?.status;
-      if (status === 'due' || status === 'mastered') return colors.primary;
-      if (status === 'fragile') return colors.destructive;
-      return colors.mutedForeground;
+      if (status === 'mastered') return colors.masteryAcquired ?? colors.primary;
+      if (status === 'due') return colors.primary;
+      if (status === 'fragile') return colors.masteryFragile ?? colors.destructive;
+      if (status === 'learning') return colors.masteryLearning ?? colors.mutedForeground;
+      return colors.masteryNeutral ?? colors.mutedForeground;
     },
     [colors, masteryByFile],
   );
@@ -282,9 +284,7 @@ export default function OpeningsReviewScreen() {
       ) : (
         <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
           <View style={styles.strategySection}>
-            <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
-              {t('openings.strategyTitle')}
-            </Text>
+            <EclipseSectionHeader title={t('openings.strategyTitle')} />
             <View style={styles.chipRow} accessibilityRole="radiogroup">
               {STRATEGIES.map((id) => {
                 const selected = strategy === id;
@@ -298,7 +298,7 @@ export default function OpeningsReviewScreen() {
                       styles.chip,
                       {
                         borderColor: selected ? colors.primary : colors.border,
-                        backgroundColor: selected ? colors.primary + '22' : colors.card,
+                        backgroundColor: selected ? colors.primary : colors.card,
                         opacity: pressed ? 0.85 : 1,
                       },
                     ]}
@@ -307,7 +307,9 @@ export default function OpeningsReviewScreen() {
                     <Text
                       style={[
                         styles.chipText,
-                        { color: selected ? colors.primary : colors.foreground },
+                        {
+                          color: selected ? colors.primaryForeground : colors.foreground,
+                        },
                       ]}
                     >
                       {strategyLabel(id)}
@@ -333,17 +335,21 @@ export default function OpeningsReviewScreen() {
 
           {canTrain ? (
             <>
-              <AppButton
+              <EclipseButton
                 label={t('openings.playVsRepertoire')}
                 disabled={planning}
-                onPress={() => { void startPlay(); }}
+                onPress={() => {
+                  void startPlay();
+                }}
                 testID="review-play-btn"
               />
-              <AppButton
+              <EclipseButton
                 label={t('openings.continueLine')}
                 variant="secondary"
                 disabled={planning}
-                onPress={() => { void startContinue(); }}
+                onPress={() => {
+                  void startContinue();
+                }}
                 testID="review-continue-btn"
               />
             </>
@@ -355,13 +361,13 @@ export default function OpeningsReviewScreen() {
               <Text style={[styles.empty, { color: colors.mutedForeground }]}>
                 {activationError ?? t('openings.noActivatedLinesBody')}
               </Text>
-              <AppButton
+              <EclipseButton
                 label={t('openings.discoverRepertoire')}
                 variant="secondary"
                 onPress={() => router.push('/openings' as Href)}
                 testID="review-discover-repertoire"
               />
-              <AppButton
+              <EclipseButton
                 label={t('openings.manageActivations')}
                 onPress={() => router.push('/openings/manage' as Href)}
                 testID="review-manage-activations"
@@ -429,13 +435,23 @@ export default function OpeningsReviewScreen() {
                             entry.paths.map((p) => p.id),
                           )
                         }
+                        accessibilityRole={strategy === 'manual' ? 'checkbox' : undefined}
+                        accessibilityState={
+                          strategy === 'manual' ? { checked: selected } : undefined
+                        }
                         style={({ pressed }) => [
-                          styles.pgnChip,
+                          styles.pgnRow,
                           {
-                            borderColor: selected ? colors.primary : colors.border,
-                            backgroundColor: colors.card,
+                            borderBottomColor: colors.border,
                             opacity: pressed && strategy === 'manual' ? 0.85 : 1,
                           },
+                          selected
+                            ? {
+                                borderLeftWidth: 3,
+                                borderLeftColor: colors.primary,
+                                paddingLeft: 9,
+                              }
+                            : null,
                         ]}
                         testID={`review-pool-file-${entry.file.id}`}
                       >
@@ -483,44 +499,50 @@ export default function OpeningsReviewScreen() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, paddingHorizontal: 14, gap: 12 },
-  list: { gap: 12, paddingBottom: 16 },
+  root: {
+    flex: 1,
+    paddingHorizontal: EclipseFocusTokens.spacing.screenX,
+    gap: EclipseFocusTokens.spacing.md,
+  },
+  list: { gap: EclipseFocusTokens.spacing.md, paddingBottom: EclipseFocusTokens.spacing.lg },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  sectionLabel: {
-    fontSize: 11,
-    fontFamily: 'Inter_600SemiBold',
-    letterSpacing: 0.6,
-    marginTop: 2,
-  },
-  strategySection: { gap: 8 },
+  strategySection: { gap: EclipseFocusTokens.spacing.sm },
   strategyDesc: {
-    fontSize: 13,
+    fontSize: EclipseFocusTokens.typography.secondary,
     lineHeight: 18,
-    fontFamily: 'Inter_400Regular',
-    paddingHorizontal: DesignTokens.spacing.xs,
+    fontFamily: EclipseFocusTokens.typography.weightRegular,
+    paddingHorizontal: EclipseFocusTokens.spacing.xs,
   },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: EclipseFocusTokens.spacing.sm },
   chip: {
-    borderWidth: 1,
-    borderRadius: DesignTokens.radius.sm,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: EclipseFocusTokens.radius.control,
     flexBasis: '47%',
     flexGrow: 1,
-    paddingHorizontal: DesignTokens.spacing.md,
-    paddingVertical: 8,
-    minHeight: DesignTokens.minTouchTarget,
+    paddingHorizontal: EclipseFocusTokens.spacing.md,
+    minHeight: EclipseFocusTokens.minTouchTarget,
     justifyContent: 'center',
+    alignItems: 'center',
   },
-  chipText: { fontSize: 13, lineHeight: 16, fontFamily: 'Inter_600SemiBold' },
-  planNote: { fontSize: 13, lineHeight: 18, fontFamily: 'Inter_400Regular' },
+  chipText: {
+    fontSize: EclipseFocusTokens.typography.secondary,
+    lineHeight: 16,
+    fontFamily: EclipseFocusTokens.typography.weightSemiBold,
+  },
+  planNote: {
+    fontSize: EclipseFocusTokens.typography.secondary,
+    lineHeight: 18,
+    fontFamily: EclipseFocusTokens.typography.weightRegular,
+  },
   disclosure: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    borderWidth: 1,
-    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: EclipseFocusTokens.radius.card,
     paddingHorizontal: 14,
     paddingVertical: 12,
-    minHeight: DesignTokens.minTouchTarget,
+    minHeight: EclipseFocusTokens.minTouchTarget,
     marginTop: 4,
   },
   disclosureText: {
@@ -528,42 +550,60 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     fontSize: 15,
     lineHeight: 20,
-    fontFamily: DesignTokens.typography.weightSemiBold,
+    fontFamily: EclipseFocusTokens.typography.weightSemiBold,
   },
-  poolList: { gap: 8 },
+  poolList: { gap: 0 },
   emptyBlock: { gap: 10 },
   emptyTitle: {
-    fontSize: 16,
-    fontFamily: DesignTokens.typography.weightSemiBold,
+    fontSize: EclipseFocusTokens.typography.itemTitle,
+    fontFamily: EclipseFocusTokens.typography.weightSemiBold,
     lineHeight: 22,
   },
-  empty: { fontSize: 14, fontFamily: 'Inter_400Regular', lineHeight: 20 },
+  empty: {
+    fontSize: EclipseFocusTokens.typography.body,
+    fontFamily: EclipseFocusTokens.typography.weightRegular,
+    lineHeight: 20,
+  },
   listTitle: {
     fontSize: 11,
-    fontFamily: 'Inter_600SemiBold',
+    fontFamily: EclipseFocusTokens.typography.weightSemiBold,
     letterSpacing: 0.6,
     marginTop: 4,
+    marginBottom: 4,
   },
-  pgnChip: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+  pgnRow: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 12,
+    minHeight: EclipseFocusTokens.minTouchTarget,
     gap: 2,
+    justifyContent: 'center',
   },
-  pgnName: { fontSize: 14, lineHeight: 18, fontFamily: 'Inter_600SemiBold' },
-  pgnMeta: { fontSize: 12, lineHeight: 16, fontFamily: 'Inter_400Regular' },
-  pgnMastery: { fontSize: 12, lineHeight: 16, fontFamily: 'Inter_500Medium', marginTop: 2 },
+  pgnName: {
+    fontSize: 14,
+    lineHeight: 18,
+    fontFamily: EclipseFocusTokens.typography.weightSemiBold,
+  },
+  pgnMeta: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: EclipseFocusTokens.typography.weightRegular,
+  },
+  pgnMastery: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: EclipseFocusTokens.typography.weightRegular,
+    marginTop: 2,
+  },
   manageLink: {
-    minHeight: DesignTokens.minTouchTarget,
+    minHeight: EclipseFocusTokens.minTouchTarget,
     paddingVertical: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   manageLabel: {
-    fontSize: 14,
+    fontSize: EclipseFocusTokens.typography.body,
     lineHeight: 18,
-    fontFamily: 'Inter_600SemiBold',
+    fontFamily: EclipseFocusTokens.typography.weightSemiBold,
     textAlign: 'center',
   },
 });

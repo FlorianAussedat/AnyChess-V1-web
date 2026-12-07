@@ -257,10 +257,6 @@ export default function OpeningsTrainingScreen() {
   }
 
   const exclusive = programme?.exclusive;
-  const maxBar = Math.max(
-    1,
-    ...(programme?.schedule.map((d) => d.count) ?? [1]),
-  );
   const overdueToday = programme?.schedule[0]?.overdueCount ?? programme?.overlap.overdue ?? 0;
 
   return (
@@ -478,55 +474,84 @@ export default function OpeningsTrainingScreen() {
               </Text>
             ) : null}
 
-            {/* Programme du jour */}
-            <Text style={[styles.sectionTitle, { color: colors.foreground }]}>
-              {t('openings.trainProgrammeTitle')}
-            </Text>
-            <Text style={[styles.hint, { color: colors.mutedForeground }]}>
-              {t('openings.trainExclusiveHint')}
-            </Text>
-            <View style={styles.grid} testID="openings-training-counters">
-              {(
-                [
-                  ['toReview', exclusive?.toReview ?? 0, colors.primary],
-                  ['toConsolidate', exclusive?.toConsolidate ?? 0, '#5B8DEF'],
-                  ['frequentErrors', exclusive?.frequentErrors ?? 0, colors.primary],
-                  ['toLearnActivated', exclusive?.toLearnActivated ?? 0, '#5B8DEF'],
-                ] as const
-              ).map(([id, count, accent]) => (
-                <View
-                  key={id}
-                  style={[styles.statCard, { backgroundColor: colors.card, borderColor: colors.border }]}
-                  testID={`openings-training-counter-${id}`}
-                >
-                  <Text style={[styles.statNum, { color: accent }]}>{count}</Text>
-                  <Text style={[styles.statLabel, { color: colors.mutedForeground }]}>
-                    {t(`openings.trainCounter.${id}` as 'openings.trainCounter.toReview')}
-                  </Text>
-                </View>
-              ))}
-            </View>
-            {programme?.overlap ? (
-              <Text
-                style={[styles.hint, { color: colors.mutedForeground }]}
-                testID="openings-training-fe-units"
-              >
-                {t('openings.trainFrequentErrorUnits', {
-                  lines: programme.overlap.frequentErrorLines,
-                  positions: programme.overlap.frequentErrorPositions,
-                })}
+            {/* Programme du jour — Focus B: one card, counters as rows */}
+            <View
+              style={[styles.programmeCard, { backgroundColor: colors.card, borderColor: colors.border }]}
+              testID="openings-training-programme-card"
+            >
+              <Text style={[styles.sectionTitle, { color: colors.foreground, marginBottom: 4 }]}>
+                {t('openings.trainProgrammeTitle')}
               </Text>
-            ) : null}
+              <Text style={[styles.hint, { color: colors.mutedForeground }]}>
+                {t('openings.trainExclusiveHint')}
+              </Text>
+              <View testID="openings-training-counters">
+                {(
+                  [
+                    [
+                      'toReview',
+                      exclusive?.toReview ?? 0,
+                      colors.primary,
+                      'calendar-outline' as const,
+                    ],
+                    [
+                      'toConsolidate',
+                      exclusive?.toConsolidate ?? 0,
+                      colors.masteryFragile ?? colors.destructive,
+                      'sync-outline' as const,
+                    ],
+                    [
+                      'frequentErrors',
+                      exclusive?.frequentErrors ?? 0,
+                      colors.masteryFragile ?? colors.destructive,
+                      'locate-outline' as const,
+                    ],
+                    [
+                      'toLearnActivated',
+                      exclusive?.toLearnActivated ?? 0,
+                      colors.masteryLearning ?? '#79A7DC',
+                      'book-outline' as const,
+                    ],
+                  ] as const
+                ).map(([id, count, accent, icon], idx, arr) => (
+                  <View
+                    key={id}
+                    style={[
+                      styles.statRow,
+                      idx < arr.length - 1
+                        ? { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border }
+                        : null,
+                    ]}
+                    testID={`openings-training-counter-${id}`}
+                  >
+                    <Ionicons name={icon} size={18} color={accent} />
+                    <Text style={[styles.statLabel, { color: colors.foreground, flex: 1 }]}>
+                      {t(`openings.trainCounter.${id}` as 'openings.trainCounter.toReview')}
+                    </Text>
+                    <Text style={[styles.statNum, { color: accent }]}>{count}</Text>
+                  </View>
+                ))}
+              </View>
+              {programme?.overlap ? (
+                <Text
+                  style={[styles.hint, { color: colors.mutedForeground, marginTop: 8 }]}
+                  testID="openings-training-fe-units"
+                >
+                  {t('openings.trainFrequentErrorUnits', {
+                    lines: programme.overlap.frequentErrorLines,
+                    positions: programme.overlap.frequentErrorPositions,
+                  })}
+                </Text>
+              ) : null}
 
-            <View style={styles.ctaRow}>
               <Pressable
                 onPress={() => void startIntelligent('play')}
                 disabled={launching || programme?.emptyPool}
                 style={[
                   styles.primaryBtn,
-                  styles.ctaHalf,
                   {
                     backgroundColor: colors.primary,
+                    marginTop: 14,
                     opacity: launching || programme?.emptyPool ? 0.6 : 1,
                   },
                 ]}
@@ -541,38 +566,38 @@ export default function OpeningsTrainingScreen() {
                     marginLeft: 6,
                   }}
                 >
-                  {t('openings.trainStartPlay')}
+                  {t('openings.trainBeginPlay')}
                 </Text>
               </Pressable>
               <Pressable
                 onPress={() => void startIntelligent('recite-line')}
                 disabled={launching || programme?.emptyPool}
                 style={[
-                  styles.primaryBtn,
-                  styles.ctaHalf,
+                  styles.secondaryFullBtn,
                   {
-                    backgroundColor: '#1C3558',
+                    borderColor: colors.border,
+                    marginTop: 10,
                     opacity: launching || programme?.emptyPool ? 0.6 : 1,
                   },
                 ]}
                 testID="openings-training-start-recite"
               >
-                <Ionicons name="mic-outline" size={18} color="#5B8DEF" />
+                <Ionicons name="mic-outline" size={18} color={colors.foreground} />
                 <Text
                   style={{
-                    color: '#E8F0FF',
+                    color: colors.foreground,
                     fontFamily: DesignTokens.typography.weightBold,
                     fontSize: 15,
                     marginLeft: 6,
                   }}
                 >
-                  {t('openings.trainStartRecite')}
+                  {t('openings.trainBeginRecite')}
                 </Text>
               </Pressable>
+              <Text style={[styles.freeNote, { color: colors.mutedForeground }]}>
+                {t('openings.sessionLengthFreeNote')}
+              </Text>
             </View>
-            <Text style={[styles.freeNote, { color: colors.mutedForeground }]}>
-              {t('openings.sessionLengthFreeNote')}
-            </Text>
 
             {programme?.noDue ? (
               <Text
@@ -583,74 +608,58 @@ export default function OpeningsTrainingScreen() {
               </Text>
             ) : null}
 
-            {/* Why these lines */}
+            {/* Why these lines — compact list with accent bars */}
             <Text style={[styles.sectionTitle, { color: colors.foreground, marginTop: 28 }]}>
               {t('openings.trainWhyTitle')}
             </Text>
             <View testID="openings-training-recommendations">
-              {(programme?.recommendations ?? []).map((rec) => (
-                <Pressable
-                  key={`${rec.fileId}:${rec.pathId}`}
-                  onPress={() => openRecommendation(rec.fileId, rec.pathId, rec.folderId)}
-                  style={[
-                    styles.recCard,
-                    { backgroundColor: colors.card, borderColor: colors.border },
-                  ]}
-                  testID="openings-training-rec"
-                >
-                  <View
-                    style={[
-                      styles.recIcon,
-                      {
-                        backgroundColor:
-                          rec.reason.code === 'consolidate' ||
-                          rec.reason.code === 'activated-never-evaluated'
-                            ? '#1C3558'
-                            : '#3A2A12',
-                      },
-                    ]}
+              {(programme?.recommendations ?? []).map((rec) => {
+                const consolidating =
+                  rec.reason.code === 'consolidate' ||
+                  rec.reason.code === 'activated-never-evaluated';
+                const accent = consolidating
+                  ? colors.masteryLearning ?? '#79A7DC'
+                  : rec.reason.code === 'frequent-errors' || rec.reason.code === 'fragile'
+                    ? colors.masteryFragile ?? colors.destructive
+                    : colors.primary;
+                return (
+                  <Pressable
+                    key={`${rec.fileId}:${rec.pathId}`}
+                    onPress={() => openRecommendation(rec.fileId, rec.pathId, rec.folderId)}
+                    style={[styles.recRow, { borderBottomColor: colors.border }]}
+                    testID="openings-training-rec"
                   >
-                    <Ionicons
-                      name={reasonIcon(rec.reason.code)}
-                      size={18}
-                      color={
-                        rec.reason.code === 'consolidate' ||
-                        rec.reason.code === 'activated-never-evaluated'
-                          ? '#5B8DEF'
-                          : colors.primary
-                      }
-                    />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ color: colors.foreground, fontFamily: DesignTokens.typography.weightSemiBold }}>
-                      {rec.displayName}
-                    </Text>
-                    <Text style={{ color: colors.mutedForeground, fontSize: 12, marginTop: 2 }}>
-                      {rec.subtitle}
-                    </Text>
-                    <Text
-                      style={{
-                        color:
-                          rec.reason.code === 'consolidate' ||
-                          rec.reason.code === 'activated-never-evaluated'
-                            ? '#5B8DEF'
-                            : colors.primary,
-                        fontSize: 12,
-                        marginTop: 4,
-                      }}
-                    >
-                      {reasonLabel(rec.reason.code, rec.reason.days, rec.reason.errorCount)}
-                    </Text>
-                  </View>
-                  <Ionicons name="chevron-forward" size={18} color={colors.mutedForeground} />
-                </Pressable>
-              ))}
+                    <View style={[styles.recAccent, { backgroundColor: accent }]} />
+                    <View style={{ flex: 1 }}>
+                      <Text
+                        style={{
+                          color: colors.foreground,
+                          fontFamily: DesignTokens.typography.weightSemiBold,
+                        }}
+                      >
+                        {rec.displayName}
+                      </Text>
+                      {rec.subtitle ? (
+                        <Text style={{ color: colors.mutedForeground, fontSize: 12, marginTop: 2 }}>
+                          {rec.subtitle}
+                        </Text>
+                      ) : null}
+                      <Text style={{ color: accent, fontSize: 12, marginTop: 4 }}>
+                        {reasonLabel(rec.reason.code, rec.reason.days, rec.reason.errorCount)}
+                      </Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={18} color={colors.mutedForeground} />
+                  </Pressable>
+                );
+              })}
               {!programme?.recommendations.length ? (
-                <Text style={{ color: colors.mutedForeground }}>{t('openings.trainNoRecommendations')}</Text>
+                <Text style={{ color: colors.mutedForeground }}>
+                  {t('openings.trainNoRecommendations')}
+                </Text>
               ) : null}
             </View>
 
-            {/* Schedule */}
+            {/* Schedule — compact 7-day counts */}
             <Text style={[styles.sectionTitle, { color: colors.foreground, marginTop: 28 }]}>
               {t('openings.trainScheduleTitle')}
             </Text>
@@ -666,44 +675,35 @@ export default function OpeningsTrainingScreen() {
               </Text>
             ) : null}
             <View
-              style={[styles.chart, { backgroundColor: colors.card, borderColor: colors.border }]}
+              style={[styles.scheduleRow, { borderColor: colors.border }]}
               testID="openings-training-schedule"
             >
-              <View style={styles.chartBars}>
-                {(programme?.schedule ?? []).map((day, idx) => {
-                  const h = Math.max(4, Math.round((day.count / maxBar) * 100));
-                  const isToday = day.offset === 0;
-                  return (
-                    <View key={day.dayKey} style={styles.barCol}>
-                      {day.count > 0 ? (
-                        <Text style={{ color: isToday ? colors.primary : colors.mutedForeground, fontSize: 11 }}>
-                          {day.count}
-                        </Text>
-                      ) : (
-                        <Text style={{ color: 'transparent', fontSize: 11 }}>0</Text>
-                      )}
-                      <View
-                        style={{
-                          height: h,
-                          width: 18,
-                          borderRadius: 4,
-                          backgroundColor: isToday ? colors.primary : '#3A6BC5',
-                          marginTop: 4,
-                        }}
-                      />
-                      <Text
-                        style={{
-                          color: isToday ? colors.primary : colors.mutedForeground,
-                          fontSize: 10,
-                          marginTop: 6,
-                        }}
-                      >
-                        {DAY_LABELS_FR[idx] ?? day.dayKey.slice(5)}
-                      </Text>
-                    </View>
-                  );
-                })}
-              </View>
+              {(programme?.schedule ?? []).map((day, idx) => {
+                const isToday = day.offset === 0;
+                return (
+                  <View key={day.dayKey} style={styles.scheduleCol}>
+                    <Text
+                      style={{
+                        color: isToday ? colors.primary : colors.mutedForeground,
+                        fontSize: 11,
+                        fontFamily: DesignTokens.typography.weightSemiBold,
+                      }}
+                    >
+                      {DAY_LABELS_FR[idx] ?? day.dayKey.slice(5)}
+                    </Text>
+                    <Text
+                      style={{
+                        color: isToday ? colors.primary : colors.foreground,
+                        fontSize: isToday ? 18 : 15,
+                        fontFamily: DesignTokens.typography.weightBold,
+                        marginTop: 6,
+                      }}
+                    >
+                      {day.count}
+                    </Text>
+                  </View>
+                );
+              })}
             </View>
 
             {/* Learning */}
@@ -718,7 +718,12 @@ export default function OpeningsTrainingScreen() {
                 onPress={() => router.push('/openings/learn' as Href)}
                 testID="openings-training-learn-link"
               >
-                <Text style={{ color: '#5B8DEF', fontFamily: DesignTokens.typography.weightSemiBold }}>
+                <Text
+                  style={{
+                    color: colors.masteryLearning ?? colors.primary,
+                    fontFamily: DesignTokens.typography.weightSemiBold,
+                  }}
+                >
                   {t('openings.trainLearningCta')}
                 </Text>
               </Pressable>
@@ -804,60 +809,60 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
   },
-  grid: {
+  programmeCard: {
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 16,
+  },
+  statRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    alignItems: 'center',
     gap: 10,
-    marginBottom: 12,
+    minHeight: 44,
+    paddingVertical: 10,
   },
-  statCard: {
-    width: '47%',
-    borderRadius: DesignTokens.radius.md,
-    borderWidth: 1,
-    padding: 14,
-    minHeight: 78,
-  },
-  statNum: { fontSize: 28, fontFamily: DesignTokens.typography.weightBold },
-  statLabel: { fontSize: 12, marginTop: 4 },
-  ctaRow: { flexDirection: 'row', gap: 10 },
-  ctaHalf: { flex: 1 },
+  statNum: { fontSize: 22, fontFamily: DesignTokens.typography.weightBold },
+  statLabel: { fontSize: 14 },
   primaryBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: DesignTokens.radius.md,
+    borderRadius: 10,
     paddingVertical: 14,
+    minHeight: 48,
   },
-  freeNote: { textAlign: 'center', fontSize: 12, marginTop: 8 },
-  recCard: {
+  secondaryFullBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingVertical: 14,
+    minHeight: 48,
+  },
+  freeNote: { textAlign: 'center', fontSize: 12, marginTop: 10 },
+  recRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    borderWidth: 1,
-    borderRadius: DesignTokens.radius.md,
-    padding: 12,
-    marginBottom: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 12,
+    minHeight: 44,
   },
-  recIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
+  recAccent: {
+    width: 3,
+    alignSelf: 'stretch',
+    borderRadius: 2,
   },
-  chart: {
-    borderWidth: 1,
-    borderRadius: DesignTokens.radius.md,
-    padding: 16,
-    minHeight: 160,
-  },
-  chartBars: {
+  scheduleRow: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
     justifyContent: 'space-between',
-    height: 120,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 14,
+    paddingVertical: 14,
+    paddingHorizontal: 8,
   },
-  barCol: { alignItems: 'center', justifyContent: 'flex-end', flex: 1 },
+  scheduleCol: { alignItems: 'center', flex: 1 },
   learnLinks: { flexDirection: 'row', gap: 16, marginBottom: 8, marginTop: 4 },
   learnRow: {
     flexDirection: 'row',

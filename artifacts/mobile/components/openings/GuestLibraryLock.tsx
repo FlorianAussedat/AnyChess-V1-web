@@ -8,7 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useColors } from '@/hooks/useColors';
 import { useTranslation } from '@/hooks/useTranslation';
 import { AppButton } from '@/components/ui/AppButton';
-import { DesignTokens } from '@/constants/designTokens';
+import { EclipseFocusTokens } from '@/constants/eclipseFocusTokens';
 
 export function GuestLibraryLock() {
   const colors = useColors();
@@ -45,25 +45,26 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: DesignTokens.spacing.sm,
-    paddingHorizontal: DesignTokens.spacing.xl,
-    paddingVertical: DesignTokens.spacing.lg,
+    gap: EclipseFocusTokens.spacing.sm,
+    paddingHorizontal: EclipseFocusTokens.spacing.xxl,
+    paddingVertical: EclipseFocusTokens.spacing.lg,
   },
   title: {
-    fontSize: DesignTokens.typography.modeTitle,
-    fontFamily: DesignTokens.typography.weightBold,
+    fontSize: EclipseFocusTokens.typography.sectionTitle + 2,
+    fontFamily: EclipseFocusTokens.typography.weightBold,
     textAlign: 'center',
-    marginTop: DesignTokens.spacing.xs,
+    marginTop: EclipseFocusTokens.spacing.xs,
   },
   body: {
-    fontSize: 13,
-    fontFamily: DesignTokens.typography.weightRegular,
+    fontSize: EclipseFocusTokens.typography.secondary,
+    fontFamily: EclipseFocusTokens.typography.weightRegular,
     textAlign: 'center',
     lineHeight: 19,
   },
   cta: {
     alignSelf: 'stretch',
-    marginTop: DesignTokens.spacing.sm,
+    marginTop: EclipseFocusTokens.spacing.sm,
     maxWidth: 360,
+    borderRadius: EclipseFocusTokens.radius.button,
   },
 });

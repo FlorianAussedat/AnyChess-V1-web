@@ -180,9 +180,13 @@ export default function OpeningsStatsScreen() {
     acquired: t('openings.statsMetricAcquired'),
     consolidate: t('openings.statsMetricConsolidate'),
   };
-  const card = [styles.card, { backgroundColor: colors.card }];
+  const card = [
+    styles.card,
+    { backgroundColor: colors.card, borderColor: colors.border },
+  ];
   const title = [styles.chartTitle, { color: colors.foreground }];
   const muted = [styles.modeHint, { color: colors.mutedForeground }];
+  const sectionSep = [styles.sectionSep, { backgroundColor: colors.border }];
   const cardTitle = (icon: keyof typeof Ionicons.glyphMap, label: string) => (
     <View style={styles.heading}>
       <Ionicons name={icon} color={colors.primary} size={17} />
@@ -558,7 +562,9 @@ export default function OpeningsStatsScreen() {
                 </View>
               )}
 
-              <View style={card} testID="stats-period-performance">
+              <View style={sectionSep} />
+              {/* Focus B: open key metrics — no card chrome around the KPI strip */}
+              <View testID="stats-period-performance" style={styles.openSection}>
                 {cardTitle('stats-chart-outline', t('openings.statsPerformancesTitle'))}
                 <Text style={muted}>{t('openings.statsPerformancesHint')}</Text>
                 <View style={styles.grid}>
@@ -612,7 +618,7 @@ export default function OpeningsStatsScreen() {
                 {(lowFirstTrySample || isLowSamplePerfectAttempts(unaided.denominator)) && (
                   <Text style={muted}>{t('openings.statsLowSample')}</Text>
                 )}
-                <View style={styles.grid} testID="stats-activity-metrics">
+                <View style={[styles.grid, { marginTop: 4 }]} testID="stats-activity-metrics">
                   <View style={styles.metric} testID="stats-kpi-time">
                     <Text style={[styles.metricValue, { color: colors.foreground }]}>
                       {performance.activeDurationMs > 0
@@ -756,9 +762,9 @@ export default function OpeningsStatsScreen() {
                   <StatsMultiSeriesChart
                     labels={model.acquisitionProgression.points.map((point) => dateLabel(point.atIso, filters.period === 'all'))}
                     series={[
-                      { id: 'discovered', label: t('openings.statsMetricDiscoveredShort'), color: '#F5A623',
+                      { id: 'discovered', label: t('openings.statsMetricDiscoveredShort'), color: colors.primary,
                         values: model.acquisitionProgression.points.map((point) => point.total - point.unworked) },
-                      { id: 'acquired', label: labels.acquired, color: '#43B987',
+                      { id: 'acquired', label: labels.acquired, color: colors.masteryAcquired ?? '#53BA90',
                         values: model.acquisitionProgression.points.map((point) => point.acquired) },
                     ]}
                   />
@@ -770,7 +776,7 @@ export default function OpeningsStatsScreen() {
                 {progressionHasEnoughData(timeline, (point) => point.firstTryRate) ? (
                   <StatsMultiSeriesChart
                     labels={timeline.map((point) => dateLabel(point.bucketStartIso, point.kind === 'month'))}
-                    series={[{ id: 'firstTry', label: t('openings.statsChartFirstTry'), color: '#F5A623',
+                    series={[{ id: 'firstTry', label: t('openings.statsChartFirstTry'), color: colors.primary,
                       values: timeline.map((point) => point.firstTryRate == null ? null : 100 * point.firstTryRate) }]}
                     valueSuffix="%" yMax={100}
                     detailFormatter={(i, _id, value) => {
@@ -786,10 +792,10 @@ export default function OpeningsStatsScreen() {
                   <StatsMultiSeriesChart variant="stacked"
                     labels={timeline.map((point) => dateLabel(point.bucketStartIso, point.kind === 'month'))}
                     series={([
-                      ['perfect', 'perfectAttempts', 'openings.exerciseResultPerfect', '#43B987'],
-                      ['corrected', 'correctedAttempts', 'openings.exerciseResultCorrected', '#D9B543'],
-                      ['assisted', 'assistedAttempts', 'openings.exerciseResultAssisted', '#F5A623'],
-                      ['revealed', 'revealedAttempts', 'openings.exerciseResultRevealed', '#E16464'],
+                      ['perfect', 'perfectAttempts', 'openings.exerciseResultPerfect', colors.masteryAcquired ?? '#53BA90'],
+                      ['corrected', 'correctedAttempts', 'openings.exerciseResultCorrected', colors.resultCorrected ?? colors.primary],
+                      ['assisted', 'assistedAttempts', 'openings.exerciseResultAssisted', colors.masteryLearning ?? colors.primary],
+                      ['revealed', 'revealedAttempts', 'openings.exerciseResultRevealed', colors.masteryFragile ?? colors.destructive],
                     ] as const).map(([id, field, key, color]) => ({
                       id, label: t(key), color, values: timeline.map((point) => point[field] || null),
                     }))}
@@ -914,7 +920,11 @@ export default function OpeningsStatsScreen() {
                   style={[styles.compactEmptySoft, { backgroundColor: colors.card }]}
                   testID="stats-difficulties-empty"
                 >
-                  <Ionicons name="checkmark-circle-outline" size={30} color="#43B987" />
+                  <Ionicons
+                    name="checkmark-circle-outline"
+                    size={30}
+                    color={colors.masteryAcquired ?? '#53BA90'}
+                  />
                   <Text style={title}>
                     {t('openings.statsNoDifficultiesTitle')}
                   </Text>
@@ -950,7 +960,13 @@ export default function OpeningsStatsScreen() {
                         errors: p.presentationsWithError, presentations: p.distinctPresentations,
                       })}</Text>
                       <View style={{ height: 8, backgroundColor: colors.border, borderRadius: 4, overflow: 'hidden' }}>
-                        <View style={{ width: `${errorRate ?? 0}%`, height: 8, backgroundColor: '#E16464' }} />
+                        <View
+                          style={{
+                            width: `${errorRate ?? 0}%`,
+                            height: 8,
+                            backgroundColor: colors.masteryFragile ?? colors.destructive,
+                          }}
+                        />
                       </View>
                       <View style={styles.grid}>
                         <OptionChip active={false} label={t('openings.statsWorkDifficulty')}
@@ -1090,16 +1106,23 @@ const styles = StyleSheet.create({
     flexGrow: 0,
     flexShrink: 0,
   },
-  body: { gap: 10, paddingBottom: 40 },
-  block: { gap: 10 },
+  body: { gap: 12, paddingBottom: 40 },
+  block: { gap: 12 },
+  openSection: { gap: 10, paddingVertical: 4 },
+  sectionSep: { height: StyleSheet.hairlineWidth, marginVertical: 4 },
   modeHint: { fontSize: 12, fontFamily: 'Inter_400Regular' },
-  card: { padding: 12, borderRadius: 14, gap: 10 },
+  card: {
+    padding: 14,
+    borderRadius: 14,
+    gap: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
   heading: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   workButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    gap: 8, padding: 10, borderRadius: 9, minHeight: 44 },
+    gap: 8, padding: 10, borderRadius: 10, minHeight: 44 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   metric: { flexGrow: 1, flexBasis: 100, gap: 2 },
-  metricValue: { fontSize: 27, fontFamily: 'Inter_700Bold' },
+  metricValue: { fontSize: 30, fontFamily: 'Inter_700Bold', fontVariant: ['tabular-nums'] },
   chartTitle: { fontSize: 14, fontFamily: 'Inter_600SemiBold', flexShrink: 1 },
   search: {
     borderWidth: 1,

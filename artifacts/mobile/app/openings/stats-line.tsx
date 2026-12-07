@@ -351,7 +351,7 @@ export default function OpeningsStatsLineScreen() {
                         borderRadius: 4,
                         backgroundColor:
                           slot === 'filled'
-                            ? '#3D9A6A'
+                            ? colors.masteryAcquired ?? '#53BA90'
                             : slot === 'waiting'
                               ? colors.primary
                               : colors.border,
@@ -449,7 +449,7 @@ export default function OpeningsStatsLineScreen() {
             <View
               style={[styles.metric, { borderColor: colors.border, backgroundColor: colors.card }]}
             >
-              <Text style={[styles.metricValue, { color: '#3D9A6A' }]}>
+              <Text style={[styles.metricValue, { color: colors.masteryAcquired ?? '#53BA90' }]}>
                 {model.performance.unaidedAttemptRate.denominator > 0
                   ? `${model.performance.unaidedAttemptRate.numerator}/${model.performance.unaidedAttemptRate.denominator}`
                   : '—'}

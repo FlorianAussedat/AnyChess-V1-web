@@ -2,6 +2,7 @@ import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { useColors } from '@/hooks/useColors';
+import { useIsEclipseFocusActive } from '@/contexts/EclipseFocusTheme';
 import { useAppSafeInsets } from '@/hooks/useAppSafeInsets';
 import { DesignTokens } from '@/constants/designTokens';
 
@@ -16,9 +17,18 @@ type IntroProps = {
  */
 export function HubIntro({ title, subtitle }: IntroProps) {
   const colors = useColors();
+  const eclipse = useIsEclipseFocusActive();
   return (
     <View style={styles.intro}>
-      <Text style={[styles.title, { color: colors.foreground }]}>{title}</Text>
+      <Text
+        style={[
+          styles.title,
+          eclipse ? styles.titleEclipse : null,
+          { color: colors.foreground },
+        ]}
+      >
+        {title}
+      </Text>
       {subtitle ? (
         <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>{subtitle}</Text>
       ) : null}
@@ -66,6 +76,10 @@ const styles = StyleSheet.create({
     fontSize: DesignTokens.typography.title,
     fontFamily: DesignTokens.typography.weightBold,
     lineHeight: 30,
+  },
+  titleEclipse: {
+    fontSize: 26,
+    lineHeight: 32,
   },
   subtitle: {
     fontSize: 15,

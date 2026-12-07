@@ -1,6 +1,5 @@
 /**
- * Lot 11 — Community repertoire catalog (functional Éclipse shell).
- * Visual polish deferred to lot 12 / Codex.
+ * Lot 11 / 12B — Community repertoire catalog (Éclipse Focus).
  * Never seeds fake publications into the real catalog.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -303,14 +302,16 @@ export default function CommunityCatalogScreen() {
                     styles.icon,
                     {
                       backgroundColor:
-                        item.side === 'white' ? '#3B82F6' : '#D97706',
+                        item.side === 'white'
+                          ? colors.masteryLearning ?? '#79A7DC'
+                          : colors.primary,
                     },
                   ]}
                 >
                   <Ionicons
                     name={item.side === 'white' ? 'shield-outline' : 'flash-outline'}
                     size={22}
-                    color="#fff"
+                    color={colors.primaryForeground}
                   />
                 </View>
                 <View style={{ flex: 1 }}>
@@ -352,7 +353,12 @@ export default function CommunityCatalogScreen() {
                   })}
                 </Text>
                 {item.hasPgnComments ? (
-                  <Text style={[styles.tag, { color: '#34D399' }]}>
+                  <Text
+                    style={[
+                      styles.tag,
+                      { color: colors.masteryAcquired ?? '#53BA90' },
+                    ]}
+                  >
                     {t('community.tagComments')}
                     {typeof item.commentCoverage === 'number'
                       ? ` (${Math.round(item.commentCoverage * 100)}%)`
@@ -360,7 +366,12 @@ export default function CommunityCatalogScreen() {
                   </Text>
                 ) : null}
                 {item.hasFolderSheets ? (
-                  <Text style={[styles.tag, { color: '#60A5FA' }]}>
+                  <Text
+                    style={[
+                      styles.tag,
+                      { color: colors.masteryLearning ?? '#79A7DC' },
+                    ]}
+                  >
                     {t('community.tagSheets')}
                   </Text>
                 ) : null}
@@ -411,9 +422,11 @@ const styles = StyleSheet.create({
   filters: { gap: 8, paddingVertical: 12 },
   pill: {
     borderWidth: 1,
-    borderRadius: 999,
+    borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 7,
+    minHeight: 36,
+    justifyContent: 'center',
   },
   sortRow: {
     flexDirection: 'row',

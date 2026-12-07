@@ -34,7 +34,7 @@ export type TreeDifficultyBand = 'solid' | 'caution' | 'frequent' | 'unknown';
 
 export const TREE_DIFFICULTY_COLORS: Record<TreeDifficultyBand, string> = {
   solid: ATTEMPT_CATEGORY_COLORS.perfect,
-  caution: '#E08A3A',
+  caution: ATTEMPT_CATEGORY_COLORS.corrected,
   frequent: ATTEMPT_CATEGORY_COLORS.revealed,
   unknown: KNOWLEDGE_STATE_COLORS.unworked,
 };

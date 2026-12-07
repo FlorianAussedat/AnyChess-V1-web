@@ -5,6 +5,7 @@ import { useColors } from '@/hooks/useColors';
 import { useTranslation } from '@/hooks/useTranslation';
 import type { RepertoireFolder } from '@/lib/repertoire';
 import { sideLabel } from '@/components/RepertoireSidePicker';
+import { EclipseFocusTokens } from '@/constants/eclipseFocusTokens';
 
 type Props = {
   folder: RepertoireFolder;
@@ -21,18 +22,15 @@ export function FolderListRow({ folder, fileCount, onOpen, onRename, onDelete }:
     <Pressable
       onPress={onOpen}
       style={({ pressed }) => [
-        styles.card,
+        styles.row,
         {
-          backgroundColor: colors.card,
-          borderColor: colors.border,
+          borderBottomColor: colors.border,
           opacity: pressed ? 0.75 : 1,
         },
       ]}
       testID={`folder-${folder.id}`}
     >
-      <View style={[styles.folderIcon, { backgroundColor: colors.primary }]}>
-        <Ionicons name="folder" size={22} color={colors.primaryForeground} />
-      </View>
+      <Ionicons name="folder-outline" size={20} color={colors.primary} />
       <View style={styles.cardBody}>
         <Text style={[styles.cardTitle, { color: colors.foreground }]}>{folder.name}</Text>
         <Text style={[styles.cardMeta, { color: colors.mutedForeground }]}>
@@ -64,23 +62,27 @@ export function FolderListRow({ folder, fileCount, onOpen, onRename, onDelete }:
 }
 
 const styles = StyleSheet.create({
-  card: {
+  row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    padding: 14,
-    borderRadius: 14,
-    borderWidth: 1,
+    paddingVertical: 12,
+    minHeight: EclipseFocusTokens.minTouchTarget,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  folderIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
+  cardBody: { flex: 1, gap: 2, minWidth: 0 },
+  cardTitle: {
+    fontSize: 15,
+    fontFamily: EclipseFocusTokens.typography.weightSemiBold,
+  },
+  cardMeta: {
+    fontSize: 12,
+    fontFamily: EclipseFocusTokens.typography.weightRegular,
+  },
+  iconOnly: {
+    minWidth: EclipseFocusTokens.minTouchTarget,
+    minHeight: EclipseFocusTokens.minTouchTarget,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  cardBody: { flex: 1, gap: 2 },
-  cardTitle: { fontSize: 15, fontFamily: 'Inter_600SemiBold' },
-  cardMeta: { fontSize: 12, fontFamily: 'Inter_400Regular' },
-  iconOnly: { padding: 4 },
 });

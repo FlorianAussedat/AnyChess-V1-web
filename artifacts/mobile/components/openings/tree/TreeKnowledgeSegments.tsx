@@ -5,6 +5,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import type { TreeKnowledgeVisual } from '@/lib/openingTree';
+import { useColors } from '@/hooks/useColors';
 
 export function TreeKnowledgeSegments({
   visual,
@@ -16,13 +17,19 @@ export function TreeKnowledgeSegments({
   /** Optional « 11 / 20 acquises » caption. */
   caption?: string;
 }) {
+  const colors = useColors();
   if (visual.unavailable) {
     return (
       <View
         style={[styles.wrap, compact && styles.wrapCompact]}
         testID="tree-knowledge-unavailable"
       >
-        <View style={[styles.track, { backgroundColor: '#9AA3AF' }]} />
+        <View
+          style={[
+            styles.track,
+            { backgroundColor: colors.masteryNeutral ?? '#8995A5' },
+          ]}
+        />
       </View>
     );
   }
@@ -81,7 +88,7 @@ const styles = StyleSheet.create({
   },
   caption: {
     fontSize: 10,
-    color: 'rgba(245,247,250,0.92)',
+    color: '#F2F0EA',
     fontFamily: 'Inter_500Medium',
   },
 });

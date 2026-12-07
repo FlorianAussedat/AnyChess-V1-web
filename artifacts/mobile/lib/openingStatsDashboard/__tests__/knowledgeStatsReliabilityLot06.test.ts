@@ -457,12 +457,12 @@ describe('Lot 06 reliability — by-opening navigation & aggregation', () => {
 
 describe('Lot 06 reliability — visual tokens & empty states', () => {
   it('exports shared knowledge + attempt palettes for Lot 07', () => {
-    assert.equal(KNOWLEDGE_STATE_COLORS.acquired, '#43B987');
-    assert.equal(KNOWLEDGE_STATE_COLORS.consolidate, '#E08A3A');
-    assert.equal(KNOWLEDGE_STATE_COLORS.learning, '#5B8DEF');
-    assert.equal(KNOWLEDGE_STATE_COLORS.unworked, '#6B7C90');
-    assert.equal(ATTEMPT_CATEGORY_COLORS.perfect, '#3D9A6A');
-    assert.equal(ATTEMPT_CATEGORY_COLORS.revealed, '#C45C5C');
+    assert.equal(KNOWLEDGE_STATE_COLORS.acquired, '#53BA90');
+    assert.equal(KNOWLEDGE_STATE_COLORS.consolidate, '#E18579');
+    assert.equal(KNOWLEDGE_STATE_COLORS.learning, '#79A7DC');
+    assert.equal(KNOWLEDGE_STATE_COLORS.unworked, '#8995A5');
+    assert.equal(ATTEMPT_CATEGORY_COLORS.perfect, '#53BA90');
+    assert.equal(ATTEMPT_CATEGORY_COLORS.revealed, '#E18579');
   });
 
   it('empty aggregation and missing bifurcation stay safe', () => {

@@ -86,7 +86,7 @@ export function PgnFileDetailModal({ file, onClose }: Props) {
 
                 {file.summary.warnings.length > 0 && (
                   <View style={{ marginTop: 12, gap: 4 }}>
-                    <Text style={[styles.fieldLabel, { color: '#F5A623' }]}>
+                    <Text style={[styles.fieldLabel, { color: colors.primary }]}>
                       {t('openings.warningsLabel', { count: file.summary.warnings.length })}
                     </Text>
                     {file.summary.warnings.map((w, i) => (

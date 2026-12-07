@@ -1606,6 +1606,13 @@ export type MessageKey =
   | 'openings.variantLeftTargetedScope'
   | 'openings.trainTitle'
   | 'openings.hubTrainHint'
+  | 'openings.hubMyOpenings'
+  | 'openings.hubManageShort'
+  | 'openings.hubManageHint'
+  | 'openings.hubSummaryFolders'
+  | 'openings.hubSummaryFiles'
+  | 'openings.hubSummaryWhite'
+  | 'openings.hubSummaryBlack'
   | 'openings.trainLead'
   | 'openings.trainProgrammeTitle'
   | 'openings.trainExclusiveHint'
@@ -1614,6 +1621,8 @@ export type MessageKey =
   | 'openings.trainCounter.frequentErrors'
   | 'openings.trainCounter.toLearnActivated'
   | 'openings.trainStartCta'
+  | 'openings.trainBeginPlay'
+  | 'openings.trainBeginRecite'
   | 'openings.trainStartPlay'
   | 'openings.trainStartRecite'
   | 'openings.trainModePlay'
@@ -2731,6 +2740,13 @@ const fr: Dict = {
   'openings.hubLead':
     'Travaille ton répertoire d’ouvertures, puis entraîne-toi à retrouver les bons coups.',
   'openings.hubLibraryLoading': 'Chargement du répertoire…',
+  'openings.hubMyOpenings': 'Mes ouvertures',
+  'openings.hubManageShort': 'Mes PGN',
+  'openings.hubManageHint': 'Importe et organise',
+  'openings.hubSummaryFolders': '{{count}} dossiers',
+  'openings.hubSummaryFiles': '{{count}} fichiers',
+  'openings.hubSummaryWhite': 'Blancs : {{count}}',
+  'openings.hubSummaryBlack': 'Noirs : {{count}}',
   'openings.hubReviewHint': 'Retrouve les bons coups de ton répertoire.',
   'openings.strategyTitle': 'Comment choisir les lignes ?',
   'openings.strategyRandom': 'Aléatoire',
@@ -4295,6 +4311,8 @@ const fr: Dict = {
   'openings.trainCounter.frequentErrors': 'Erreurs fréquentes',
   'openings.trainCounter.toLearnActivated': 'À apprendre',
   'openings.trainStartCta': 'Commencer la révision intelligente',
+  'openings.trainBeginPlay': 'Commencer — Jouer',
+  'openings.trainBeginRecite': 'Commencer — Réciter',
   'openings.trainStartPlay': 'Jouer',
   'openings.trainStartRecite': 'Réciter',
   'openings.trainModePlay': 'Jouer',
@@ -5524,6 +5542,13 @@ const en: Dict = {
   'openings.hubLead':
     'Work your openings repertoire, then practice finding the right moves.',
   'openings.hubLibraryLoading': 'Loading repertoire…',
+  'openings.hubMyOpenings': 'My openings',
+  'openings.hubManageShort': 'My PGNs',
+  'openings.hubManageHint': 'Import and organize',
+  'openings.hubSummaryFolders': '{{count}} folders',
+  'openings.hubSummaryFiles': '{{count}} files',
+  'openings.hubSummaryWhite': 'White: {{count}}',
+  'openings.hubSummaryBlack': 'Black: {{count}}',
   'openings.hubReviewHint': 'Find the right moves from your repertoire.',
   'openings.strategyTitle': 'How to pick lines?',
   'openings.strategyRandom': 'Random',
@@ -7083,6 +7108,8 @@ const en: Dict = {
   'openings.trainCounter.frequentErrors': 'Frequent errors',
   'openings.trainCounter.toLearnActivated': 'To learn',
   'openings.trainStartCta': 'Start smart review',
+  'openings.trainBeginPlay': 'Start — Play',
+  'openings.trainBeginRecite': 'Start — Recite',
   'openings.trainStartPlay': 'Play',
   'openings.trainStartRecite': 'Recite',
   'openings.trainModePlay': 'Play',
