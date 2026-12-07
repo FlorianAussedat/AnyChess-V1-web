@@ -2,7 +2,7 @@
 
 ## Objectif
 
-Affiner `/sauvegardes` (Éclipse) pour coller à la maquette « Mes sauvegardes », sans changer les règles métier backup/restore.
+Affiner `/sauvegardes` (Éclipse) pour coller à la maquette « Mes sauvegardes », sans changer les règles métier backup/restore (fiabilisation livrée côté agent).
 
 ## Référence
 
@@ -10,13 +10,14 @@ Affiner `/sauvegardes` (Éclipse) pour coller à la maquette « Mes sauvegardes 
 
 ## Déjà livré (agent)
 
-- Statut dernière sauvegarde fichier (jamais avant succès fichier)
+- Statut dernière sauvegarde fichier **par compte** (jamais avant `saved` / `sharedFile`)
 - Inventaire dossiers / lignes / fiches / tentatives / parties / préférences
 - CTA Créer / Restaurer
 - Note confidentialité + non-chiffrement
-- Pause sync cloud après restore + reprise explicite
+- Pause sync cloud après restore + reprise explicite (hold persisté)
 - Modale aperçu + confirmation destructive
 - Safe areas / thème existant
+- Web download : message distinct (« pas une confirmation disque »)
 
 ## À peaufiner (Codex / lot 12)
 
@@ -29,4 +30,4 @@ Affiner `/sauvegardes` (Éclipse) pour coller à la maquette « Mes sauvegardes 
 
 ## Contraintes
 
-Pas de fusion lot 09. Pas d’APK. Pas de lot 10. Recette Android → lot 13.
+Pas de fusion lot 09 (#195 reste brouillon). Pas d’APK. Pas de lot 10. Recette Android → lot 13.

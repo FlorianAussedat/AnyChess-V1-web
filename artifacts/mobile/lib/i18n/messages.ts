@@ -990,6 +990,7 @@ export type MessageKey =
   | 'backup.creating'
   | 'backup.restoring'
   | 'backup.createSuccess'
+  | 'backup.downloadStarted'
   | 'backup.createFailed'
   | 'backup.restorePreviewTitle'
   | 'backup.restoreWarning'
@@ -3474,6 +3475,8 @@ const fr: Dict = {
   'backup.creating': 'Création de la sauvegarde…',
   'backup.restoring': 'Restauration en cours…',
   'backup.createSuccess': 'Sauvegarde créée : {filename}',
+  'backup.downloadStarted':
+    'Téléchargement démarré ({filename}). Ce n’est pas une confirmation d’enregistrement sur le disque.',
   'backup.createFailed': 'La sauvegarde n’a pas pu être créée.',
   'backup.restorePreviewTitle': 'Aperçu de la sauvegarde',
   'backup.restoreWarning':
@@ -6100,6 +6103,8 @@ const en: Dict = {
   'backup.creating': 'Creating backup…',
   'backup.restoring': 'Restoring…',
   'backup.createSuccess': 'Backup created: {filename}',
+  'backup.downloadStarted':
+    'Download started ({filename}). This is not a verified on-disk save.',
   'backup.createFailed': 'Could not create the backup.',
   'backup.restorePreviewTitle': 'Backup preview',
   'backup.restoreWarning':

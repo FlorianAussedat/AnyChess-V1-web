@@ -112,44 +112,48 @@ export default function SauvegardesScreen() {
         },
       });
       setProgressLabel(t('files.export'));
-      const transfer = await transferPersonalBackupFile(
+      let transfer = await transferPersonalBackupFile(
         'file',
         created.filename,
         created.fileText,
       );
-      let delivered = false;
-      if (
-        transfer.kind === 'saved' ||
-        transfer.kind === 'downloadStarted' ||
-        transfer.kind === 'sharedText' ||
-        transfer.kind === 'copied'
-      ) {
-        delivered = true;
-      } else if (transfer.kind === 'unavailable' || transfer.kind === 'failed') {
-        const shared = await transferPersonalBackupFile(
+      if (transfer.kind === 'unavailable' || transfer.kind === 'failed') {
+        transfer = await transferPersonalBackupFile(
           'share',
           created.filename,
           created.fileText,
         );
-        delivered = shared.kind === 'sharedText' || shared.kind === 'copied';
-      } else if (transfer.kind === 'cancelled') {
+      }
+      if (transfer.kind === 'cancelled') {
         return;
       }
-      if (!delivered) {
+      // Verified on-disk / file-attachment delivery only — not web download or raw text share.
+      const verifiedSave =
+        transfer.kind === 'saved' || transfer.kind === 'sharedFile';
+      if (verifiedSave) {
+        await writeLastPersonalBackupMeta(defaultKeyValueStorage, created.meta);
+        setMeta(created.meta);
+        setLastFileSize(created.byteSize);
+        setLiveInventory(created.meta.inventory);
+        presentAppDialog({
+          title: t('backup.title'),
+          message: t('backup.createSuccess', { filename: created.filename }),
+          variant: 'info',
+          actions: [{ label: t('common.close'), onPress: () => {} }],
+        });
+      } else if (transfer.kind === 'downloadStarted') {
+        presentAppDialog({
+          title: t('backup.title'),
+          message: t('backup.downloadStarted', {
+            filename: created.filename,
+          }),
+          variant: 'info',
+          actions: [{ label: t('common.close'), onPress: () => {} }],
+        });
+      } else {
         setError(t('backup.createFailed'));
         return;
       }
-      // Only stamp "last backup" after the file was actually delivered.
-      await writeLastPersonalBackupMeta(defaultKeyValueStorage, created.meta);
-      setMeta(created.meta);
-      setLastFileSize(created.byteSize);
-      setLiveInventory(created.meta.inventory);
-      presentAppDialog({
-        title: t('backup.title'),
-        message: t('backup.createSuccess', { filename: created.filename }),
-        variant: 'info',
-        actions: [{ label: t('common.close'), onPress: () => {} }],
-      });
     } catch {
       setError(t('backup.createFailed'));
     } finally {
@@ -170,7 +174,7 @@ export default function SauvegardesScreen() {
     const owner =
       (await defaultKeyValueStorage.getItem(CLOUD_ACTIVE_USER_KEY)) ??
       GUEST_OWNER_ID;
-    const previewed = previewPersonalBackup(picked.text, owner);
+    const previewed = await previewPersonalBackup(picked.text, owner);
     if (!previewed.ok) {
       setError(t('backup.invalidFile'));
       return;
@@ -403,8 +407,9 @@ export default function SauvegardesScreen() {
           </Text>
           <Pressable
             onPress={() => {
-              releasePersonalBackupSyncHold();
-              setSyncHeld(false);
+              void releasePersonalBackupSyncHold(defaultKeyValueStorage).then(
+                () => setSyncHeld(false),
+              );
             }}
             testID="sauvegardes-release-sync"
           >

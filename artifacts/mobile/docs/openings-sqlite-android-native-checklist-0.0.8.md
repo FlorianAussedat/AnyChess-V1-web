@@ -29,3 +29,21 @@
 
 - [ ] Import ~1000 lignes sans `local_quota`
 - [ ] Sessions stats après plusieurs exercices
+
+## Lot 09 — Sauvegarde / restauration `.anychess` (cumulatif)
+
+Recette Pixel **non déclarée** ici ; cases à cocher après Preview validé (lot 13).
+
+- [ ] Paramètres → Mes sauvegardes : inventaire live cohérent (dossiers, lignes, fiches, tentatives, parties, prefs)
+- [ ] Créer → SAF : fichier réel `*.anychess` (pas texte gzip dans le message)
+- [ ] Annulation SAF : **pas** de statut « sauvegarde réussie » / meta inchangée
+- [ ] Partage : pièce jointe fichier `.anychess` (pas corps compressé en clair)
+- [ ] Meta dernière sauvegarde isolée par compte (taille + date exactes)
+- [ ] Avertissement non-chiffrement visible
+- [ ] Restaurer → aperçu → confirmation → données remplacées ; stats / arbre / Mon entraînement à jour immédiatement
+- [ ] Restaurer avec safety impossible (espace) → **aucune** mutation
+- [ ] Kill app pendant restore → cold start : état cohérent (safety) + sync cloud toujours en pause
+- [ ] Hold cloud post-restore : aucun push/pull jusqu’à reprise explicite
+- [ ] Changement de compte pendant export / restore → abort propre
+- [ ] Préférences **appareil** (`device.preferences`) inchangées après restore
+- [ ] Web (si testé) : download ≠ enregistrement disque vérifié

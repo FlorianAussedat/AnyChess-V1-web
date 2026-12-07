@@ -2,16 +2,20 @@
  * Encode / decode / validate portable .anychess backups.
  * Wire format: UTF-8 text beginning with `ANYCHESS1\n` then either:
  *   - `json:` + envelope JSON (tests / small)
- *   - `gzip:` + base64(deflate(envelope JSON without docs duplication))
+ *   - `gzip:` + base64(real gzip of envelope JSON)
  *
- * The envelope itself always carries `docs` as plain strings (not nested gzip)
- * so integrity is independent of transport compression.
+ * Integrity digests the canonical docs JSON (SHA-256 preferred).
+ * Integrity is corruption detection — not authentication or encryption.
  */
 import pako from 'pako';
 import { APP_VERSION } from '../app/version.ts';
 import { isExtendedSyncableStorageKey } from '../cloud/syncableKeys.ts';
 import { isExcludedBackupKey } from './excluded.ts';
-import { docsIntegrityDigest, verifyDocsIntegrity } from './integrity.ts';
+import {
+  docsIntegrityDigest,
+  utf8ByteLength,
+  verifyDocsIntegrity,
+} from './integrity.ts';
 import {
   ANYCHESS_BACKUP_FORMAT_VERSION,
   ANYCHESS_BACKUP_LIMITS,
@@ -31,7 +35,7 @@ function newBackupId(): string {
   return rand;
 }
 
-export function buildEnvelope(input: {
+export async function buildEnvelope(input: {
   docs: Record<string, string | null>;
   inventory: BackupInventory;
   accountScope: { ownerId: string; username?: string | null };
@@ -39,7 +43,7 @@ export function buildEnvelope(input: {
   backupId?: string;
   appVersion?: string;
   compression?: 'none' | 'gzip';
-}): AnyChessBackupEnvelope {
+}): Promise<AnyChessBackupEnvelope> {
   const docs: Record<string, string | null> = {};
   for (const [key, value] of Object.entries(input.docs)) {
     if (isExcludedBackupKey(key)) continue;
@@ -59,8 +63,8 @@ export function buildEnvelope(input: {
     },
     inventory: input.inventory,
     integrity: {
-      algorithm: 'fnv1a32',
-      digest: docsIntegrityDigest(docs),
+      algorithm: 'sha256',
+      digest: await docsIntegrityDigest(docs),
     },
     docs,
   };
@@ -71,15 +75,18 @@ export function encodeBackupFile(envelope: AnyChessBackupEnvelope): string {
   if (envelope.compression === 'none') {
     return `${WIRE_PREFIX}json:${json}`;
   }
-  const compressed = pako.deflate(json);
-  let binary = '';
-  for (let i = 0; i < compressed.length; i += 1) {
-    binary += String.fromCharCode(compressed[i]!);
-  }
+  // Real gzip (RFC 1952), matching the `gzip:` wire label.
+  const compressed = pako.gzip(json);
   const b64 =
-    typeof btoa === 'function'
-      ? btoa(binary)
-      : Buffer.from(compressed).toString('base64');
+    typeof Buffer !== 'undefined'
+      ? Buffer.from(compressed).toString('base64')
+      : (() => {
+          let binary = '';
+          for (let i = 0; i < compressed.length; i += 1) {
+            binary += String.fromCharCode(compressed[i]!);
+          }
+          return btoa(binary);
+        })();
   return `${WIRE_PREFIX}gzip:${b64}`;
 }
 
@@ -87,7 +94,85 @@ export type DecodeBackupResult =
   | { ok: true; envelope: AnyChessBackupEnvelope; uncompressedBytes: number }
   | { ok: false; issue: BackupValidationIssue; detail?: string };
 
+function decodeBase64ToBytes(b64: string): Uint8Array {
+  if (typeof Buffer !== 'undefined') {
+    return new Uint8Array(Buffer.from(b64, 'base64'));
+  }
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+/**
+ * Gunzip with a hard cap checked during inflation (not only after).
+ * Accepts legacy zlib-wrapped payloads from early lot-09 builds (deflate).
+ */
+/** Exported for reliability tests (decompression bomb / stream cap). */
+export function inflateGzipWithLimit(
+  bytes: Uint8Array,
+  maxBytes: number,
+): { ok: true; json: string } | { ok: false; issue: BackupValidationIssue; detail?: string } {
+  if (bytes.byteLength > ANYCHESS_BACKUP_LIMITS.maxCompressedBytes) {
+    return { ok: false, issue: 'too-large', detail: 'compressed' };
+  }
+  // windowBits 15+32: auto-detect gzip/zlib. Raw deflate uses -15.
+  const attempts: number[] = [15 + 32, -15];
+  for (const windowBits of attempts) {
+    try {
+      const inflater = new pako.Inflate({ chunkSize: 16384, windowBits });
+      let total = 0;
+      const parts: Uint8Array[] = [];
+      let overflow = false;
+      inflater.onData = (chunk: string | Uint8Array) => {
+        const part =
+          typeof chunk === 'string'
+            ? new TextEncoder().encode(chunk)
+            : chunk;
+        total += part.byteLength;
+        if (total > maxBytes) {
+          overflow = true;
+          return;
+        }
+        parts.push(part);
+      };
+      inflater.push(bytes, true);
+      if (overflow) {
+        return { ok: false, issue: 'too-large', detail: 'uncompressed-stream' };
+      }
+      if (inflater.err) {
+        continue;
+      }
+      let length = 0;
+      for (const p of parts) length += p.byteLength;
+      const merged = new Uint8Array(length);
+      let offset = 0;
+      for (const p of parts) {
+        merged.set(p, offset);
+        offset += p.byteLength;
+      }
+      if (merged.byteLength > maxBytes) {
+        return { ok: false, issue: 'too-large', detail: 'uncompressed' };
+      }
+      const json = new TextDecoder('utf-8', { fatal: false }).decode(merged);
+      return { ok: true, json };
+    } catch (e) {
+      if (e instanceof Error && /too-large/i.test(e.message)) {
+        return { ok: false, issue: 'too-large', detail: 'uncompressed-stream' };
+      }
+      // try next windowBits
+    }
+  }
+  return { ok: false, issue: 'corrupt', detail: 'inflate err' };
+}
+
 function decodeWire(raw: string): DecodeBackupResult {
+  const wireBytes = utf8ByteLength(raw);
+  if (wireBytes > ANYCHESS_BACKUP_LIMITS.maxWireBytes) {
+    return { ok: false, issue: 'too-large', detail: 'wire' };
+  }
   if (!raw.startsWith(WIRE_PREFIX)) {
     // Accept raw JSON envelope for older prototypes / tests.
     try {
@@ -95,7 +180,7 @@ function decodeWire(raw: string): DecodeBackupResult {
       return {
         ok: true,
         envelope: parsed,
-        uncompressedBytes: raw.length,
+        uncompressedBytes: wireBytes,
       };
     } catch {
       return { ok: false, issue: 'corrupt', detail: 'missing ANYCHESS1 header' };
@@ -104,11 +189,15 @@ function decodeWire(raw: string): DecodeBackupResult {
   const body = raw.slice(WIRE_PREFIX.length);
   if (body.startsWith('json:')) {
     const json = body.slice('json:'.length);
+    const uncompressedBytes = utf8ByteLength(json);
+    if (uncompressedBytes > ANYCHESS_BACKUP_LIMITS.maxUncompressedBytes) {
+      return { ok: false, issue: 'too-large', detail: 'uncompressed' };
+    }
     try {
       return {
         ok: true,
         envelope: JSON.parse(json) as AnyChessBackupEnvelope,
-        uncompressedBytes: json.length,
+        uncompressedBytes,
       };
     } catch {
       return { ok: false, issue: 'corrupt', detail: 'json parse' };
@@ -117,26 +206,27 @@ function decodeWire(raw: string): DecodeBackupResult {
   if (body.startsWith('gzip:')) {
     const b64 = body.slice('gzip:'.length);
     try {
-      const binary =
-        typeof atob === 'function'
-          ? atob(b64)
-          : Buffer.from(b64, 'base64').toString('binary');
-      const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
-      const inflater = new pako.Inflate({ to: 'string', chunkSize: 16384 });
-      const chunks: string[] = [];
-      inflater.onData = (s: string) => {
-        chunks.push(s);
-      };
-      inflater.push(bytes, true);
-      if (inflater.err) {
-        return { ok: false, issue: 'corrupt', detail: 'inflate err' };
+      const bytes = decodeBase64ToBytes(b64);
+      if (bytes.byteLength === 0) {
+        return { ok: false, issue: 'corrupt', detail: 'empty-gzip' };
       }
-      const json = chunks.join('');
-      return {
-        ok: true,
-        envelope: JSON.parse(json) as AnyChessBackupEnvelope,
-        uncompressedBytes: json.length,
-      };
+      if (bytes.byteLength > ANYCHESS_BACKUP_LIMITS.maxCompressedBytes) {
+        return { ok: false, issue: 'too-large', detail: 'compressed' };
+      }
+      const inflated = inflateGzipWithLimit(
+        bytes,
+        ANYCHESS_BACKUP_LIMITS.maxUncompressedBytes,
+      );
+      if (!inflated.ok) return inflated;
+      try {
+        return {
+          ok: true,
+          envelope: JSON.parse(inflated.json) as AnyChessBackupEnvelope,
+          uncompressedBytes: utf8ByteLength(inflated.json),
+        };
+      } catch {
+        return { ok: false, issue: 'corrupt', detail: 'json parse' };
+      }
     } catch (e) {
       return {
         ok: false,
@@ -170,12 +260,12 @@ function inventoryLooksSane(inv: BackupInventory): boolean {
 }
 
 /**
- * Full structural validation before any live write.
+ * Structural validation before any live write (schemas → validateBusiness).
  */
-export function validateBackupEnvelope(
+export async function validateBackupEnvelope(
   envelope: AnyChessBackupEnvelope,
   opts?: { uncompressedBytes?: number },
-): DecodeBackupResult {
+): Promise<DecodeBackupResult> {
   if (!envelope || typeof envelope !== 'object') {
     return { ok: false, issue: 'corrupt' };
   }
@@ -234,7 +324,6 @@ export function validateBackupEnvelope(
     if (isExcludedBackupKey(key)) {
       return { ok: false, issue: 'incoherent-ids', detail: `excluded:${key}` };
     }
-    // Extended syncable keys only (fixed + batches + repertoire bodies).
     if (!isExtendedSyncableStorageKey(key)) {
       return { ok: false, issue: 'incoherent-ids', detail: key };
     }
@@ -244,19 +333,26 @@ export function validateBackupEnvelope(
     }
     if (
       typeof value === 'string' &&
-      value.length > ANYCHESS_BACKUP_LIMITS.maxSingleDocBytes
+      utf8ByteLength(value) > ANYCHESS_BACKUP_LIMITS.maxSingleDocBytes
     ) {
       return { ok: false, issue: 'too-large', detail: key };
     }
   }
   if (
     !envelope.integrity ||
-    envelope.integrity.algorithm !== 'fnv1a32' ||
+    (envelope.integrity.algorithm !== 'sha256' &&
+      envelope.integrity.algorithm !== 'fnv1a32') ||
     typeof envelope.integrity.digest !== 'string'
   ) {
     return { ok: false, issue: 'bad-integrity' };
   }
-  if (!verifyDocsIntegrity(envelope.docs, envelope.integrity.digest)) {
+  if (
+    !(await verifyDocsIntegrity(
+      envelope.docs,
+      envelope.integrity.digest,
+      envelope.integrity.algorithm,
+    ))
+  ) {
     return { ok: false, issue: 'bad-integrity' };
   }
   return {
@@ -266,7 +362,9 @@ export function validateBackupEnvelope(
   };
 }
 
-export function decodeAndValidateBackup(raw: string): DecodeBackupResult {
+export async function decodeAndValidateBackup(
+  raw: string,
+): Promise<DecodeBackupResult> {
   const decoded = decodeWire(raw);
   if (!decoded.ok) return decoded;
   return validateBackupEnvelope(decoded.envelope, {

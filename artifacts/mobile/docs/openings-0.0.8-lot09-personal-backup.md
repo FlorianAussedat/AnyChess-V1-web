@@ -2,7 +2,7 @@
 
 Branche : `cursor/backup-restore-01-c3c4`  
 Base : `major-update/0.0.8` @ `990f648` (lot 08 `a759cf4`)  
-PR brouillon · Pas d’APK / EAS / bump `versionCode`. Recette Pixel **non déclarée**. Lot 10 **non démarré**.
+PR brouillon #195 · Pas d’APK / EAS / bump `versionCode`. Recette Pixel **non déclarée**. Lot 10 **non démarré**.
 
 ## Objectif
 
@@ -12,8 +12,10 @@ Fichier portable `.anychess` offline, indépendant de Supabase — distinct de l
 
 ```
 ANYCHESS1
-gzip:<base64 deflate of JSON envelope>
+gzip:<base64 of real gzip (RFC 1952) JSON envelope>
 ```
+
+Legacy early builds that used zlib/`deflate` under the `gzip:` label are still accepted on read (auto-detect). New exports always write real gzip magic `1f 8b`.
 
 Envelope (version 1) :
 
@@ -22,36 +24,53 @@ Envelope (version 1) :
 - `appVersion`, `createdAtIso`, `backupId`
 - `compression`, `encrypted: false`
 - `accountScope.ownerId` (+ username hint)
-- `inventory` (dossiers, lignes, fiches, tentatives, parties, prefs)
-- `integrity` FNV-1a 32 sur docs canoniques (clés triées)
-- `docs`: map clé → JSON string|null (documents syncables étendus)
+- `inventory` (recalculé à l’export ; doit coller au contenu docs)
+- `integrity` **SHA-256** sur docs canoniques (clés triées) — détection de corruption **uniquement** (pas d’auth / chiffrement). Lecture : `fnv1a32` legacy accepté.
+- `docs`: map clé → JSON string|null (documents syncables étendus, y compris shards PGN et batches stats)
 
-Rejet propre : corrupt / incomplete / incompatible-version / bad-integrity / incoherent-ids / too-large / unsupported-encryption / account-mismatch.
+Limites : taille wire / gzip / décompressée (contrôle **pendant** l’inflate) / doc unique / inventaire.
+
+Rejet : corrupt / incomplete / incompatible-version / bad-integrity / incoherent-ids / too-large / unsupported-encryption / account-mismatch / business-invalid / inventory-mismatch.
+
+## Stratégie de restauration (fiabilisation)
+
+KV multi-clés n’offre pas de transaction globale → journal durable + staging + `verifiedBackup` obligatoire :
+
+1. Validation structurelle + métier (schémas, graphe dossiers, shards PGN, inventaire recalculé).
+2. `quiesceForPersonalBackup` (attend sync en vol) + hold persisté.
+3. Si données non vides : `verifiedBackup` **doit** réussir et être relu ; sinon **abort** avant mutation.
+4. Journal `safety` → staging docs → vérif staging → `committing` → `writeSyncableDocs` → vérif live `docsEqual` (union clés fixes + dynamiques) → reload stores → `completed`.
+5. Crash mid-commit : au boot, `resumeInterruptedPersonalRestore` restaure depuis la safety copy et **conserve** le hold cloud.
+6. Rollback échoué → hold conservé (`rollback-failed`), pas de reprise sync aveugle.
+
+Récupération manuelle de la safety : clé `safetyBackupKey` dans le rapport / hold (`anychess.cloud.backup.*`).
 
 ## Flux
 
 ### Création
 
-`/sauvegardes` ← Paramètres · inventaire live · Créer → collect → encode → SAF/share · **meta « dernière sauvegarde » seulement après livraison fichier**.
+`/sauvegardes` ← Paramètres · inventaire live · Créer → collect cohérent (double lecture, abort si mutation / changement de compte) → encode → SAF (Android `.anychess`) / partage fichier URI · **meta « dernière sauvegarde » par compte seulement après `saved` / `sharedFile`**. Un `downloadStarted` Web n’est **pas** une sauvegarde disque vérifiée.
 
 ### Restauration
 
-Pick fichier → validate → aperçu → confirmation (explicite si autre compte) → `verifiedBackup` sécurité → `writeSyncableDocs` → reload caches/stores → bilan. Échec → rollback mémoire + release hold.
+Pick → validate → aperçu → confirmation → safety obligatoire → journal/staging/apply/verify/reload → bilan. Hold cloud jusqu’à action explicite (lot 10).
 
 ## Perf (bench local)
 
-Mesuré dans `personalBackupLot09Perf.test.ts` (100 / 1k / 5k fichiers). Limites Pixel 8 Pro à vérifier au lot 13 (mémoire / jank UI pendant encode).
+`personalBackupLot09Perf.test.ts` — 100 / 1k / 5k fichiers. Limites Pixel 8 Pro → lot 13.
 
 ## Tests
 
-- `personalBackupLot09.test.ts` — égalité sémantique, anti-duplication, rollback, mismatch compte, format
+- `personalBackupLot09.test.ts` — égalité sémantique, anti-duplication, safety obligatoire, écriture partielle, journal/crash, rollback échoué, shards/batches, archive incomplète, cycles, sync hold, mutation concurrente export
 - `personalBackupLot09Perf.test.ts` — benches
-- Typecheck + i18n + settings
+- Typecheck
 
-## Limitations
+## Limitations restantes
 
 - Pas de chiffrement (avertissement UI)
-- Pas de fusion d’historiques
-- Sync cloud en pause post-restore jusqu’à action explicite (lot 10)
+- Pas de fusion d’historiques ; résolution guidée local↔cloud → **lot 10**
+- Pas de transaction SQLite multi-documents hors corpus openings (journal + staging)
+- Partage iOS / web : chemins dégradés documentés (download ≠ verified save)
 - Graphisme définitif → lot 12
 - Recette Android → lot 13
+- Ne **pas** fusionner #195 avant validation

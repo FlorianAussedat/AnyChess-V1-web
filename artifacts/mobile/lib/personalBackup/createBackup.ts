@@ -4,10 +4,11 @@ import {
   CLOUD_ACTIVE_USER_KEY,
   GUEST_OWNER_ID,
 } from '../cloud/syncableKeys.ts';
-import { readSyncableDocs } from '../cloud/accountSpace.ts';
+import { docsEqual, readSyncableDocs } from '../cloud/accountSpace.ts';
 import { profileStore } from '../profile/ProfileStore.ts';
 import { buildBackupInventory } from './inventory.ts';
 import { backupFilename, buildEnvelope, encodeBackupFile } from './format.ts';
+import { canonicalDocsJson, utf8ByteLength } from './integrity.ts';
 import type {
   AnyChessBackupEnvelope,
   BackupCreateProgress,
@@ -22,6 +23,54 @@ export type CreatePersonalBackupResult = {
   meta: LastPersonalBackupMeta;
 };
 
+export class PersonalBackupConcurrentMutationError extends Error {
+  readonly code = 'concurrent-mutation' as const;
+  constructor(message = 'concurrent_mutation_during_export') {
+    super(message);
+    this.name = 'PersonalBackupConcurrentMutationError';
+  }
+}
+
+async function collectCoherentDocs(
+  storage: KeyValueStorage,
+  onProgress?: (p: BackupCreateProgress) => void,
+): Promise<{
+  ownerId: string;
+  docs: Record<string, string | null>;
+}> {
+  const maxAttempts = 3;
+  let lastError: Error | null = null;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    onProgress?.({
+      phase: 'collect',
+      ratio: 0.05 + attempt * 0.15,
+    });
+    const ownerA =
+      (await storage.getItem(CLOUD_ACTIVE_USER_KEY)) ?? GUEST_OWNER_ID;
+    const docsA = await readSyncableDocs(storage);
+    const fingerprintA = canonicalDocsJson(docsA);
+
+    // Second pass detects concurrent PGN/stats/account mutations mid-collect.
+    const ownerB =
+      (await storage.getItem(CLOUD_ACTIVE_USER_KEY)) ?? GUEST_OWNER_ID;
+    const docsB = await readSyncableDocs(storage);
+    const fingerprintB = canonicalDocsJson(docsB);
+
+    if (ownerA !== ownerB) {
+      lastError = new PersonalBackupConcurrentMutationError('account_changed');
+      continue;
+    }
+    if (fingerprintA !== fingerprintB || !docsEqual(docsA, docsB)) {
+      lastError = new PersonalBackupConcurrentMutationError(
+        'docs_changed_during_collect',
+      );
+      continue;
+    }
+    return { ownerId: ownerA, docs: docsB };
+  }
+  throw lastError ?? new PersonalBackupConcurrentMutationError();
+}
+
 export async function createPersonalBackup(input?: {
   storage?: KeyValueStorage;
   onProgress?: (p: BackupCreateProgress) => void;
@@ -30,10 +79,9 @@ export async function createPersonalBackup(input?: {
 }): Promise<CreatePersonalBackupResult> {
   const storage = input?.storage ?? defaultKeyValueStorage;
   const onProgress = input?.onProgress;
-  onProgress?.({ phase: 'collect', ratio: 0.05 });
 
-  const ownerId =
-    (await storage.getItem(CLOUD_ACTIVE_USER_KEY)) ?? GUEST_OWNER_ID;
+  const { ownerId, docs } = await collectCoherentDocs(storage, onProgress);
+
   let username: string | null = null;
   try {
     username = profileStore.getProfile()?.username ?? null;
@@ -41,13 +89,12 @@ export async function createPersonalBackup(input?: {
     username = null;
   }
 
-  const docs = await readSyncableDocs(storage);
   onProgress?.({ phase: 'collect', ratio: 0.55 });
   const inventory = buildBackupInventory(docs);
   onProgress?.({ phase: 'encode', ratio: 0.7 });
 
   const now = input?.now ?? new Date();
-  const envelope = buildEnvelope({
+  const envelope = await buildEnvelope({
     docs,
     inventory,
     accountScope: { ownerId, username },
@@ -56,7 +103,7 @@ export async function createPersonalBackup(input?: {
   });
   const fileText = encodeBackupFile(envelope);
   const filename = backupFilename(now);
-  const byteSize = fileText.length;
+  const byteSize = utf8ByteLength(fileText);
   onProgress?.({ phase: 'write', ratio: 0.9 });
 
   // Meta is written only after the file is successfully saved/shared (UI).

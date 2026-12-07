@@ -97,6 +97,13 @@ export class GameLibraryStore {
     return this.loadError != null;
   }
 
+  /** Drop cached snapshot so the next getSnapshot() re-reads storage. */
+  discardCachedSnapshot(): void {
+    this.cache = null;
+    this.baseline = null;
+    this.loadError = null;
+  }
+
   async getSnapshot(): Promise<GameLibrarySnapshot> {
     if (this.cache && !this.loadError && (await this.storage.getItem(GAME_LIBRARY_STORAGE_KEY)) === this.baseline) return this.cache;
 

@@ -293,6 +293,12 @@ export class OpeningMasteryStore {
     this.emit();
   }
 
+  /** Drop in-memory snapshot so the next ensureLoaded() re-reads storage. */
+  discardCachedSnapshot(): void {
+    this.snapshot = null;
+    this.emit();
+  }
+
   /** Test helper. */
   resetForTests(): void {
     this.snapshot = emptySnapshot();

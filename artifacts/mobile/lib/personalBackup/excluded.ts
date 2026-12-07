@@ -25,6 +25,14 @@ export const PERSONAL_BACKUP_EXCLUDED = {
     'anychess.openings.librarySortMode.v1',
     'anychess.openings.treeUiPrefs.v1',
   ],
+  /** Phone-local prefs that must not follow account backup/restore. */
+  devicePreferences: ['anychess.device.preferences.v1'],
+  personalBackupControl: [
+    'anychess.personalBackup.restoreJournal.v1',
+    'anychess.personalBackup.stagingDocs.v1',
+    'anychess.personalBackup.cloudHold.v1',
+    'anychess.personalBackup.lastExport.*',
+  ],
   enginesAndEmbedded: [
     'Stockfish WASM/native binaries',
     'Openings SQLite corpus (read-only catalogue)',
@@ -47,6 +55,10 @@ export function isExcludedBackupKey(key: string): boolean {
   if (PERSONAL_BACKUP_EXCLUDED.deviceUiOnly.includes(key as never)) {
     return true;
   }
+  if (PERSONAL_BACKUP_EXCLUDED.devicePreferences.includes(key as never)) {
+    return true;
+  }
+  if (key.startsWith('anychess.personalBackup.')) return true;
   if (key.startsWith('anychess.cloud.workspace.')) return true;
   if (key.startsWith('anychess.cloud.backup.')) return true;
   if (key === 'anychess.cloud.lastBackup.v1') return true;

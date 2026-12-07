@@ -195,6 +195,22 @@ export class CloudSyncEngine {
     if (this.state.user) this.setState({ status: 'pending', lastError: null });
   }
 
+  /**
+   * Cancel scheduled sync, await any in-flight transfer, then hold.
+   * Does not release on its own — caller persists hold across restarts.
+   */
+  async quiesceForPersonalBackup(): Promise<void> {
+    const inFlight = this.syncFlight;
+    this.beginPersonalBackupHold();
+    if (inFlight) {
+      try {
+        await inFlight;
+      } catch {
+        /* hold remains; in-flight failure must not unblock restore */
+      }
+    }
+  }
+
   releasePersonalBackupHold(): void {
     this.personalBackupHold = false;
   }

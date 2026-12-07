@@ -85,7 +85,7 @@ describe('Lot 09 performance benches', () => {
         compression: 'gzip',
       });
       const createMs = performance.now() - t0;
-      const decoded = decodeAndValidateBackup(created.fileText);
+      const decoded = await decodeAndValidateBackup(created.fileText);
       assert.equal(decoded.ok, true);
       const t1 = performance.now();
       const ctrl = {

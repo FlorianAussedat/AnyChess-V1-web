@@ -111,7 +111,19 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
-    runStorageMigrations().catch(() => {});
+    runStorageMigrations()
+      .catch(() => {})
+      .finally(() => {
+        try {
+          const { schedulePersonalBackupBootResume } =
+            require('@/lib/personalBackup/bootResume') as {
+              schedulePersonalBackupBootResume: () => void;
+            };
+          schedulePersonalBackupBootResume();
+        } catch {
+          /* backup resume must not block boot */
+        }
+      });
     void loadActivitySessions().catch(() => {});
     preferencesStore
       .ensureLoaded()

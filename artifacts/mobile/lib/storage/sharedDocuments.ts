@@ -102,7 +102,8 @@ function decode(raw: string, expected: Part): string {
     const inflater = new pako.Inflate({ to: 'string', chunkSize: 16384 });
     let total = 0;
     const chunks: string[] = [];
-    inflater.onData = (s: string) => {
+    inflater.onData = (chunk: string | Uint8Array) => {
+      const s = typeof chunk === 'string' ? chunk : new TextDecoder().decode(chunk);
       total += s.length;
       if (total > expected.length) throw new Error('shared_inflate_limit');
       chunks.push(s);

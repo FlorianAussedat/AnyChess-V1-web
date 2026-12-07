@@ -52,14 +52,31 @@ export function emptySyncableDocs(): Record<string, string | null> {
 
 export function docsAreEmpty(docs: Record<string, string | null> | null | undefined): boolean {
   if (!docs) return true;
-  return SYNCABLE_STORAGE_KEYS.every((key) => docs[key] == null);
+  const keys = new Set<string>([
+    ...SYNCABLE_STORAGE_KEYS,
+    ...Object.keys(docs),
+  ]);
+  for (const key of keys) {
+    if ((docs[key] ?? null) != null) return false;
+  }
+  return true;
 }
 
+/**
+ * Semantic equality over the union of fixed syncable keys and any dynamic
+ * documents present on either side (PGN body shards, stats batches, …).
+ * Missing key and explicit null are treated as equal.
+ */
 export function docsEqual(
   left: Record<string, string | null> | null | undefined,
   right: Record<string, string | null> | null | undefined,
 ): boolean {
-  for (const key of SYNCABLE_STORAGE_KEYS) {
+  const keys = new Set<string>([
+    ...SYNCABLE_STORAGE_KEYS,
+    ...Object.keys(left ?? {}),
+    ...Object.keys(right ?? {}),
+  ]);
+  for (const key of keys) {
     if ((left?.[key] ?? null) !== (right?.[key] ?? null)) return false;
   }
   return true;

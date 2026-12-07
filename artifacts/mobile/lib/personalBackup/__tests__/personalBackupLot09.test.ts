@@ -3,23 +3,36 @@
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import pako from 'pako';
 import { MemoryKeyValueStorage } from '../../storage/KeyValueStorage.ts';
 import { StorageKeys } from '../../storage/StorageKeys.ts';
 import {
   CLOUD_ACTIVE_USER_KEY,
   GUEST_OWNER_ID,
+  SYNCABLE_STORAGE_KEYS,
 } from '../../cloud/syncableKeys.ts';
+import { docsEqual, readSyncableDocs } from '../../cloud/accountSpace.ts';
 import {
   buildEnvelope,
   encodeBackupFile,
   decodeAndValidateBackup,
+  inflateGzipWithLimit,
 } from '../format.ts';
-import { docsIntegrityDigest } from '../integrity.ts';
+import { docsIntegrityDigest, utf8ByteLength } from '../integrity.ts';
 import { createPersonalBackup } from '../createBackup.ts';
 import {
   previewPersonalBackup,
   restorePersonalBackup,
 } from '../restoreBackup.ts';
+import {
+  resumeInterruptedPersonalRestore,
+  writePersistedCloudHold,
+  writeRestoreJournal,
+  writeStagingDocs,
+  readSafetyBackupDocs,
+  PERSONAL_CLOUD_HOLD_KEY,
+} from '../restoreJournal.ts';
+import { validateBackupBusinessDocs } from '../validateBusiness.ts';
 import {
   ANYCHESS_BACKUP_FORMAT_VERSION,
   ANYCHESS_BACKUP_MAGIC,
@@ -29,6 +42,9 @@ function syncControl(storage: MemoryKeyValueStorage) {
   let hold = false;
   return {
     beginHold: () => {
+      hold = true;
+    },
+    quiesce: async () => {
       hold = true;
     },
     releaseHold: () => {
@@ -189,16 +205,19 @@ async function seedWorkspace(
 }
 
 describe('Lot 09 format encode/decode', () => {
-  it('round-trips gzip wire format with integrity', () => {
-    const docs = {
-      [StorageKeys.userPreferences.key]: '{"version":1}',
+  it('round-trips real gzip wire format with sha256 integrity', async () => {
+    const docs: Record<string, string | null> = {
+      [StorageKeys.userPreferences.key]: '{"version":1,"language":"fr"}',
       [StorageKeys.repertoires.key]: JSON.stringify({
         version: 2,
         folders: [],
         files: [],
       }),
     };
-    const envelope = buildEnvelope({
+    for (const key of SYNCABLE_STORAGE_KEYS) {
+      if (!(key in docs)) docs[key] = null;
+    }
+    const envelope = await buildEnvelope({
       docs,
       inventory: {
         folderCount: 0,
@@ -208,14 +227,15 @@ describe('Lot 09 format encode/decode', () => {
         attemptCount: 0,
         gameCount: 0,
         preferencesIncluded: true,
-        docKeyCount: 2,
+        docKeyCount: Object.keys(docs).length,
       },
       accountScope: { ownerId: 'guest' },
       compression: 'gzip',
     });
+    assert.equal(envelope.integrity.algorithm, 'sha256');
     const file = encodeBackupFile(envelope);
     assert.match(file, /^ANYCHESS1\ngzip:/);
-    const decoded = decodeAndValidateBackup(file);
+    const decoded = await decodeAndValidateBackup(file);
     assert.equal(decoded.ok, true);
     if (!decoded.ok) return;
     assert.equal(decoded.envelope.magic, ANYCHESS_BACKUP_MAGIC);
@@ -223,16 +243,24 @@ describe('Lot 09 format encode/decode', () => {
     assert.equal(decoded.envelope.encrypted, false);
     assert.equal(
       decoded.envelope.integrity.digest,
-      docsIntegrityDigest(decoded.envelope.docs),
+      await docsIntegrityDigest(decoded.envelope.docs),
     );
+    // gzip magic bytes 1f 8b
+    const b64 = file.slice('ANYCHESS1\ngzip:'.length);
+    const bytes = Buffer.from(b64, 'base64');
+    assert.equal(bytes[0], 0x1f);
+    assert.equal(bytes[1], 0x8b);
   });
 
-  it('rejects corrupt, incompatible and tampered payloads', () => {
-    assert.equal(decodeAndValidateBackup('not-a-backup').ok, false);
-    const docs = {
+  it('rejects corrupt, incompatible and tampered payloads', async () => {
+    assert.equal((await decodeAndValidateBackup('not-a-backup')).ok, false);
+    const docs: Record<string, string | null> = {
       [StorageKeys.repertoires.key]: '{"version":2,"folders":[],"files":[]}',
     };
-    const env = buildEnvelope({
+    for (const key of SYNCABLE_STORAGE_KEYS) {
+      if (!(key in docs)) docs[key] = null;
+    }
+    const env = await buildEnvelope({
       docs,
       inventory: {
         folderCount: 0,
@@ -242,7 +270,7 @@ describe('Lot 09 format encode/decode', () => {
         attemptCount: 0,
         gameCount: 0,
         preferencesIncluded: false,
-        docKeyCount: 1,
+        docKeyCount: Object.keys(docs).length,
       },
       accountScope: { ownerId: 'guest' },
       compression: 'none',
@@ -252,19 +280,29 @@ describe('Lot 09 format encode/decode', () => {
       formatVersion: 99 as never,
     };
     assert.equal(
-      decodeAndValidateBackup(encodeBackupFile(badVersion as never)).ok,
+      (await decodeAndValidateBackup(encodeBackupFile(badVersion as never)))
+        .ok,
       false,
     );
     const tampered = {
       ...env,
       docs: {
         ...env.docs,
-        [StorageKeys.repertoires.key]: '{"version":2,"folders":[{"id":"x"}],"files":[]}',
+        [StorageKeys.repertoires.key]:
+          '{"version":2,"folders":[{"id":"x"}],"files":[]}',
       },
     };
     const wire = encodeBackupFile(tampered);
-    const decoded = decodeAndValidateBackup(wire);
+    const decoded = await decodeAndValidateBackup(wire);
     assert.equal(decoded.ok, false);
+  });
+
+  it('rejects decompression past the stream limit', () => {
+    const payload = 'x'.repeat(64 * 1024);
+    const gz = pako.gzip(payload);
+    const limited = inflateGzipWithLimit(gz, 1024);
+    assert.equal(limited.ok, false);
+    if (!limited.ok) assert.equal(limited.issue, 'too-large');
   });
 });
 
@@ -272,17 +310,18 @@ describe('Lot 09 create → restore semantic equality', () => {
   it('exports and restores repertoire, sheets, activation, stats, games, prefs', async () => {
     const storage = new MemoryKeyValueStorage();
     await seedWorkspace(storage, { ownerId: 'user-a' });
+    const before = await readSyncableDocs(storage);
     const created = await createPersonalBackup({
       storage,
       compression: 'none',
     });
     assert.ok(created.byteSize > 0);
+    assert.equal(created.byteSize, utf8ByteLength(created.fileText));
     assert.ok(created.meta.inventory.folderCount >= 2);
     assert.ok(created.meta.inventory.fileCount >= 1);
     assert.ok(created.meta.inventory.gameCount >= 1);
     assert.equal(created.meta.inventory.preferencesIncluded, true);
 
-    // Wipe live data then restore.
     await storage.setItem(
       StorageKeys.repertoires.key,
       JSON.stringify({ version: 2, folders: [], files: [] }),
@@ -301,6 +340,10 @@ describe('Lot 09 create → restore semantic equality', () => {
     assert.equal(report.ok, true);
     if (!report.ok) return;
     assert.equal(ctrl.isHeld(), true);
+    assert.ok(report.safetyBackupKey);
+
+    const after = await readSyncableDocs(storage);
+    assert.equal(docsEqual(before, after), true);
 
     const rep = JSON.parse(
       (await storage.getItem(StorageKeys.repertoires.key))!,
@@ -357,17 +400,16 @@ describe('Lot 09 create → restore semantic equality', () => {
 });
 
 describe('Lot 09 restore safety', () => {
-  it('rolls back on simulated apply failure', async () => {
+  it('rolls back on simulated apply failure and keeps hold', async () => {
     const storage = new MemoryKeyValueStorage();
     await seedWorkspace(storage);
     const created = await createPersonalBackup({
       storage,
       compression: 'none',
     });
-    // Change live data so restore would overwrite — rollback must restore THIS.
     const liveBeforeApply = JSON.stringify({
       version: 2,
-      folders: [{ id: 'other' }],
+      folders: [{ id: 'other', name: 'X', parentId: null, side: 'white', enabled: true, createdAt: '2024-01-01T00:00:00.000Z', updatedAt: '2024-01-01T00:00:00.000Z' }],
       files: [],
     });
     await storage.setItem(StorageKeys.repertoires.key, liveBeforeApply);
@@ -382,8 +424,257 @@ describe('Lot 09 restore safety', () => {
     if (report.ok) return;
     assert.equal(report.reason, 'apply-failed');
     assert.equal(report.rolledBack, true);
-    assert.equal(ctrl.isHeld(), false);
+    assert.equal(ctrl.isHeld(), true);
     assert.equal(await storage.getItem(StorageKeys.repertoires.key), liveBeforeApply);
+  });
+
+  it('aborts when verified safety backup cannot be created', async () => {
+    const storage = new MemoryKeyValueStorage();
+    await seedWorkspace(storage);
+    const created = await createPersonalBackup({
+      storage,
+      compression: 'none',
+    });
+    // Force verifiedBackup failure: MemoryKV routes setItem → updateItem.
+    const originalUpdate = storage.updateItem.bind(storage);
+    storage.updateItem = async (key, update, source) => {
+      if (key.startsWith('anychess.cloud.backup.')) {
+        throw new Error('ENOSPC');
+      }
+      return originalUpdate(key, update, source);
+    };
+    const ctrl = syncControl(storage);
+    const report = await restorePersonalBackup({
+      raw: created.fileText,
+      storage,
+      syncControl: ctrl,
+    });
+    assert.equal(report.ok, false);
+    if (!report.ok) assert.equal(report.reason, 'safety-failed');
+    assert.equal(ctrl.isHeld(), false);
+  });
+
+  it('rolls back after partial live writes', async () => {
+    const storage = new MemoryKeyValueStorage();
+    await seedWorkspace(storage);
+    const before = await readSyncableDocs(storage);
+    const created = await createPersonalBackup({
+      storage,
+      compression: 'none',
+    });
+    await storage.setItem(
+      StorageKeys.repertoires.key,
+      JSON.stringify({ version: 2, folders: [], files: [] }),
+    );
+    const mid = await readSyncableDocs(storage);
+    const ctrl = syncControl(storage);
+    const report = await restorePersonalBackup({
+      raw: created.fileText,
+      storage,
+      syncControl: ctrl,
+      failAfterWrites: 3,
+    });
+    assert.equal(report.ok, false);
+    if (!report.ok) {
+      assert.equal(report.reason, 'apply-failed');
+      assert.equal(report.rolledBack, true);
+    }
+    const after = await readSyncableDocs(storage);
+    assert.equal(docsEqual(after, mid), true);
+    assert.equal(docsEqual(after, before), false);
+  });
+
+  it('recovers from committing journal on restart via safety backup', async () => {
+    const storage = new MemoryKeyValueStorage();
+    await seedWorkspace(storage, { ownerId: 'alice' });
+    const created = await createPersonalBackup({
+      storage,
+      compression: 'none',
+    });
+    // Establish a safety copy of the seeded state, then corrupt live.
+    const ctrl = syncControl(storage);
+    const first = await restorePersonalBackup({
+      raw: created.fileText,
+      storage,
+      syncControl: ctrl,
+    });
+    assert.equal(first.ok, true);
+    if (!first.ok || !first.safetyBackupKey) return;
+    const safetyDocs = await readSafetyBackupDocs(
+      storage,
+      first.safetyBackupKey,
+    );
+    assert.ok(safetyDocs);
+
+    // Simulate crash mid-commit: journal + partial live mutation.
+    await writeRestoreJournal(storage, {
+      version: 1,
+      phase: 'committing',
+      ownerId: 'alice',
+      backupId: created.envelope.backupId,
+      safetyBackupKey: first.safetyBackupKey,
+      previousDocsDigest: 'x',
+      targetDocsDigest: 'y',
+      startedAtIso: new Date().toISOString(),
+      holdPersisted: true,
+    });
+    await writeStagingDocs(storage, created.envelope.docs);
+    await storage.setItem(
+      StorageKeys.repertoires.key,
+      JSON.stringify({ version: 2, folders: [], files: [] }),
+    );
+
+    let hold = false;
+    const resumed = await resumeInterruptedPersonalRestore(storage, {
+      applyHold: () => {
+        hold = true;
+      },
+      reload: async () => {},
+    });
+    assert.equal(resumed.recovered, true);
+    assert.equal(resumed.action, 'rolled-back-to-safety');
+    assert.equal(hold, true);
+    assert.equal(resumed.holdKept, true);
+    const live = await readSyncableDocs(storage);
+    assert.equal(docsEqual(live, safetyDocs!), true);
+    assert.ok(await storage.getItem(PERSONAL_CLOUD_HOLD_KEY));
+  });
+
+  it('keeps hold after failed rollback', async () => {
+    const storage = new MemoryKeyValueStorage();
+    await seedWorkspace(storage);
+    await writeRestoreJournal(storage, {
+      version: 1,
+      phase: 'committing',
+      ownerId: GUEST_OWNER_ID,
+      backupId: 'b1',
+      safetyBackupKey: 'anychess.cloud.backup.missing.v1',
+      previousDocsDigest: 'x',
+      targetDocsDigest: 'y',
+      startedAtIso: new Date().toISOString(),
+      holdPersisted: true,
+    });
+    let hold = false;
+    const resumed = await resumeInterruptedPersonalRestore(storage, {
+      applyHold: () => {
+        hold = true;
+      },
+    });
+    assert.equal(resumed.action, 'rollback-failed');
+    assert.equal(hold, true);
+    assert.equal(resumed.holdKept, true);
+  });
+
+  it('docsEqual detects PGN shard-only and stats-batch-only differences', () => {
+    const base: Record<string, string | null> = {
+      [StorageKeys.repertoires.key]: '{"version":2,"folders":[],"files":[]}',
+    };
+    const withShard = {
+      ...base,
+      'anychess.repertoire.body.file-1.v1': '{"pgnText":"1. e4 *"}',
+    };
+    const otherShard = {
+      ...base,
+      'anychess.repertoire.body.file-1.v1': '{"pgnText":"1. d4 *"}',
+    };
+    assert.equal(docsEqual(withShard, otherShard), false);
+    const batchA = {
+      ...base,
+      'anychess.openingStats.batch.2024-02.v1':
+        '{"schemaVersion":1,"month":"2024-02","events":[{"id":"a"}],"sessions":[]}',
+    };
+    const batchB = {
+      ...base,
+      'anychess.openingStats.batch.2024-02.v1':
+        '{"schemaVersion":1,"month":"2024-02","events":[{"id":"b"}],"sessions":[]}',
+    };
+    assert.equal(docsEqual(batchA, batchB), false);
+  });
+
+  it('rejects incomplete archive even with valid integrity digest', async () => {
+    const storage = new MemoryKeyValueStorage();
+    await seedWorkspace(storage);
+    const created = await createPersonalBackup({
+      storage,
+      compression: 'none',
+    });
+    const decoded = await decodeAndValidateBackup(created.fileText);
+    assert.equal(decoded.ok, true);
+    if (!decoded.ok) return;
+    const incompleteDocs = { ...decoded.envelope.docs };
+    delete incompleteDocs[StorageKeys.gameLibrary.key];
+    const digest = await docsIntegrityDigest(incompleteDocs);
+    const incomplete = {
+      ...decoded.envelope,
+      docs: incompleteDocs,
+      integrity: { algorithm: 'sha256' as const, digest },
+      inventory: {
+        ...decoded.envelope.inventory,
+        docKeyCount: Object.keys(incompleteDocs).length,
+      },
+    };
+    // Structural integrity OK…
+    const structural = await decodeAndValidateBackup(
+      encodeBackupFile(incomplete),
+    );
+    assert.equal(structural.ok, true);
+    // …but business validation rejects missing mandatory key.
+    const business = validateBackupBusinessDocs(incomplete);
+    assert.equal(business.ok, false);
+    if (!business.ok) assert.equal(business.issue, 'incomplete');
+    const preview = await previewPersonalBackup(encodeBackupFile(incomplete), GUEST_OWNER_ID);
+    assert.equal(preview.ok, false);
+  });
+
+  it('rejects folder cycles and missing PGN shards', async () => {
+    const storage = new MemoryKeyValueStorage();
+    await seedWorkspace(storage);
+    const created = await createPersonalBackup({
+      storage,
+      compression: 'none',
+    });
+    const decoded = await decodeAndValidateBackup(created.fileText);
+    assert.equal(decoded.ok, true);
+    if (!decoded.ok) return;
+    const cyclic = JSON.parse(
+      decoded.envelope.docs[StorageKeys.repertoires.key]!,
+    );
+    cyclic.folders[0].parentId = 'fold-child';
+    cyclic.folders[1].parentId = 'fold-root';
+    const docs = {
+      ...decoded.envelope.docs,
+      [StorageKeys.repertoires.key]: JSON.stringify(cyclic),
+    };
+    const env = {
+      ...decoded.envelope,
+      docs,
+      integrity: {
+        algorithm: 'sha256' as const,
+        digest: await docsIntegrityDigest(docs),
+      },
+    };
+    const business = validateBackupBusinessDocs(env);
+    assert.equal(business.ok, false);
+    if (!business.ok) assert.equal(business.issue, 'incoherent-ids');
+
+    const noPgn = JSON.parse(
+      decoded.envelope.docs[StorageKeys.repertoires.key]!,
+    );
+    noPgn.files[0].pgnText = '';
+    const docs2 = {
+      ...decoded.envelope.docs,
+      [StorageKeys.repertoires.key]: JSON.stringify(noPgn),
+    };
+    const env2 = {
+      ...decoded.envelope,
+      docs: docs2,
+      integrity: {
+        algorithm: 'sha256' as const,
+        digest: await docsIntegrityDigest(docs2),
+      },
+    };
+    const business2 = validateBackupBusinessDocs(env2);
+    assert.equal(business2.ok, false);
   });
 
   it('requires explicit accept on account mismatch', async () => {
@@ -394,7 +685,7 @@ describe('Lot 09 restore safety', () => {
       compression: 'none',
     });
     await storage.setItem(CLOUD_ACTIVE_USER_KEY, 'bob');
-    const preview = previewPersonalBackup(created.fileText, 'bob');
+    const preview = await previewPersonalBackup(created.fileText, 'bob');
     assert.equal(preview.ok, true);
     if (!preview.ok) return;
     assert.equal(preview.preview.accountMismatch, true);
@@ -430,5 +721,50 @@ describe('Lot 09 restore safety', () => {
     });
     assert.equal(report.ok, false);
     if (!report.ok) assert.equal(report.reason, 'account-changed');
+  });
+
+  it('aborts export collect when account changes mid-flight', async () => {
+    const storage = new MemoryKeyValueStorage();
+    await seedWorkspace(storage, { ownerId: 'alice' });
+    let flips = 0;
+    const originalGet = storage.getItem.bind(storage);
+    storage.getItem = async (key: string) => {
+      if (key === CLOUD_ACTIVE_USER_KEY) {
+        flips += 1;
+        // Alternating owner on every read forces ownerA !== ownerB each attempt.
+        return flips % 2 === 1 ? 'alice' : 'bob';
+      }
+      return originalGet(key);
+    };
+    await assert.rejects(
+      () => createPersonalBackup({ storage, compression: 'none' }),
+      (err: unknown) =>
+        err instanceof Error && /account_changed|concurrent/i.test(err.message),
+    );
+  });
+
+  it('persists cloud hold across resume after successful restore', async () => {
+    const storage = new MemoryKeyValueStorage();
+    await seedWorkspace(storage);
+    const created = await createPersonalBackup({
+      storage,
+      compression: 'none',
+    });
+    const ctrl = syncControl(storage);
+    const report = await restorePersonalBackup({
+      raw: created.fileText,
+      storage,
+      syncControl: ctrl,
+    });
+    assert.equal(report.ok, true);
+    assert.ok(await storage.getItem(PERSONAL_CLOUD_HOLD_KEY));
+    let hold = false;
+    const resumed = await resumeInterruptedPersonalRestore(storage, {
+      applyHold: () => {
+        hold = true;
+      },
+    });
+    assert.equal(resumed.action, 'hold-only');
+    assert.equal(hold, true);
   });
 });

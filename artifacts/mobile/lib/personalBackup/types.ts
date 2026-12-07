@@ -10,6 +10,10 @@ export const ANYCHESS_BACKUP_EXTENSION = '.anychess';
 /** Soft limits to reject hostile / absurd payloads before touching live storage. */
 export const ANYCHESS_BACKUP_LIMITS = {
   maxDocs: 2_000,
+  /** Compressed payload (gzip bytes) before inflation. */
+  maxCompressedBytes: 32 * 1024 * 1024,
+  /** Wire file UTF-8 size (header + encoding) before full decode. */
+  maxWireBytes: 48 * 1024 * 1024,
   maxUncompressedBytes: 48 * 1024 * 1024,
   maxSingleDocBytes: 16 * 1024 * 1024,
   maxInventoryFolders: 50_000,
@@ -36,7 +40,12 @@ export type BackupAccountScope = {
 };
 
 export type BackupIntegrity = {
-  algorithm: 'fnv1a32';
+  /**
+   * Preferred: sha256 of canonical docs JSON.
+   * Legacy fnv1a32 accepted on read only (not written by new exports).
+   * Integrity is corruption detection, not authentication or encryption.
+   */
+  algorithm: 'sha256' | 'fnv1a32';
   /** Digest of the canonical docs JSON (sorted keys). */
   digest: string;
 };
@@ -70,6 +79,7 @@ export type BackupRestoreProgress =
   | { phase: 'validate'; ratio: number }
   | { phase: 'preview'; ratio: number }
   | { phase: 'safety'; ratio: number }
+  | { phase: 'stage'; ratio: number }
   | { phase: 'apply'; ratio: number }
   | { phase: 'reload'; ratio: number }
   | { phase: 'done'; ratio: 1 };
@@ -83,7 +93,9 @@ export type BackupValidationIssue =
   | 'too-large'
   | 'unsupported-encryption'
   | 'account-mismatch'
-  | 'read-error';
+  | 'read-error'
+  | 'business-invalid'
+  | 'inventory-mismatch';
 
 export type BackupPreview = {
   envelope: AnyChessBackupEnvelope;
@@ -105,14 +117,52 @@ export type LastPersonalBackupMeta = {
 export type RestoreReport = {
   ok: true;
   backupId: string;
+  /** Durable verifiedBackup key for pre-restore state (null only if workspace was empty). */
   safetyBackupKey: string | null;
   inventory: BackupInventory;
   restoredDocKeys: number;
   rolledBack: false;
 } | {
   ok: false;
-  reason: BackupValidationIssue | 'cancelled' | 'account-changed' | 'apply-failed' | 'rollback-failed';
+  reason:
+    | BackupValidationIssue
+    | 'cancelled'
+    | 'account-changed'
+    | 'apply-failed'
+    | 'rollback-failed'
+    | 'safety-failed'
+    | 'concurrent-mutation'
+    | 'verify-failed';
   detail?: string;
   rolledBack: boolean;
   safetyBackupKey: string | null;
+};
+
+/** Durable restore journal (survives process death). */
+export type PersonalRestoreJournal = {
+  version: 1;
+  phase:
+    | 'safety'
+    | 'staged'
+    | 'committing'
+    | 'verifying'
+    | 'reloading'
+    | 'completed'
+    | 'rolling_back';
+  ownerId: string;
+  backupId: string;
+  safetyBackupKey: string | null;
+  previousDocsDigest: string;
+  targetDocsDigest: string;
+  startedAtIso: string;
+  holdPersisted: true;
+};
+
+export type PersonalCloudHoldRecord = {
+  version: 1;
+  ownerId: string;
+  reason: 'restore' | 'restore-interrupted' | 'rollback-failed';
+  sinceIso: string;
+  safetyBackupKey?: string | null;
+  backupId?: string | null;
 };

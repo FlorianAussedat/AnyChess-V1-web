@@ -13,10 +13,19 @@ export {
   type BackupPreview,
   type LastPersonalBackupMeta,
   type RestoreReport,
+  type PersonalRestoreJournal,
+  type PersonalCloudHoldRecord,
 } from './types.ts';
 
 export { PERSONAL_BACKUP_EXCLUDED, isExcludedBackupKey } from './excluded.ts';
-export { docsIntegrityDigest, verifyDocsIntegrity, canonicalDocsJson } from './integrity.ts';
+export {
+  docsIntegrityDigest,
+  docsIntegrityDigestFnv1a32,
+  verifyDocsIntegrity,
+  canonicalDocsJson,
+  sha256Hex,
+  utf8ByteLength,
+} from './integrity.ts';
 export { buildBackupInventory } from './inventory.ts';
 export {
   buildEnvelope,
@@ -24,9 +33,11 @@ export {
   decodeAndValidateBackup,
   validateBackupEnvelope,
   backupFilename,
+  inflateGzipWithLimit,
 } from './format.ts';
 export {
   createPersonalBackup,
+  PersonalBackupConcurrentMutationError,
   type CreatePersonalBackupResult,
 } from './createBackup.ts';
 export {
@@ -38,10 +49,24 @@ export {
   readLastPersonalBackupMeta,
   writeLastPersonalBackupMeta,
   PERSONAL_BACKUP_LAST_EXPORT_KEY,
+  personalBackupLastExportKey,
 } from './lastBackupMeta.ts';
 export {
   transferPersonalBackupFile,
   pickPersonalBackupFile,
   type PersonalBackupFileResult,
 } from './fileIo.ts';
-export { reloadStoresAfterPersonalRestore } from './reloadAfterRestore.ts';
+export {
+  reloadStoresAfterPersonalRestore,
+  type StoreReloadReport,
+} from './reloadAfterRestore.ts';
+export {
+  resumeInterruptedPersonalRestore,
+  readPersistedCloudHold,
+  readRestoreJournal,
+  readSafetyBackupDocs,
+  PERSONAL_RESTORE_JOURNAL_KEY,
+  PERSONAL_CLOUD_HOLD_KEY,
+  PERSONAL_RESTORE_STAGING_KEY,
+} from './restoreJournal.ts';
+export { validateBackupBusinessDocs } from './validateBusiness.ts';
