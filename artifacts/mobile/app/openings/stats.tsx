@@ -27,6 +27,7 @@ import { GuestLibraryLock } from '@/components/openings/GuestLibraryLock';
 import { OptionChip } from '@/components/ui/OptionChip';
 import { ActivityCalendarSection } from '@/components/openings/stats/ActivityCalendarSection';
 import { PedagogicalDistributionBar, pedagogicalStateColors } from '@/components/openings/stats/PedagogicalDistributionBar';
+import { PedagogicalKnowledgeDonut } from '@/components/openings/stats/PedagogicalKnowledgeDonut';
 import { StatsHelpPanel } from '@/components/openings/stats/StatsHelpPanel';
 import { StatsMultiSeriesChart } from '@/components/openings/stats/StatsMultiSeriesChart';
 import { VisualExerciseHistoryStrip } from '@/components/openings/stats/VisualExerciseHistoryStrip';
@@ -347,30 +348,113 @@ export default function OpeningsStatsScreen() {
         >
           {section === 'overview' ? (
             <View style={styles.block}>
-              <View style={card}>
-                {cardTitle('folder-outline', t('openings.statsMyRepertoire'))}
-                <View style={styles.grid}>
-                  {([
-                    ['discovered', discovery.discovered, discovery.discoveredPercent, t('openings.statsMetricDiscoveredShort'), colors.primary],
-                    ['acquired', discovery.acquired, discovery.acquiredPercent, labels.acquired, '#43B987'],
-                  ] as const).map(([id, count, percent, label, color]) => (
-                    <View key={id} style={styles.metric} testID={`stats-${id}-hero`}>
-                      <Text style={[styles.metricValue, { color }]}>{Math.round(percent ?? 0)} %</Text>
-                      <Text style={muted}>
-                        {count}/{discovery.total} {label}
-                      </Text>
-                    </View>
-                  ))}
+              <View style={card} testID="stats-knowledge-overview">
+                {cardTitle('pie-chart-outline', t('openings.statsKnowledgeTitle'))}
+                <Text style={muted}>{t('openings.statsKnowledgeHint')}</Text>
+                <PedagogicalKnowledgeDonut
+                  counts={model.pedagogy.counts}
+                  labels={labels}
+                  onSelectState={(state) => {
+                    setStateFilter(state);
+                    setSection('lines');
+                  }}
+                />
+                <View style={{ marginTop: 12 }} testID="stats-activation-separate">
+                  <View style={styles.heading}>
+                    <Text style={[title, { flex: 1 }]}>{t('openings.statsActivatedReview')}</Text>
+                    <Text style={{ color: colors.primary, fontFamily: 'Inter_700Bold' }}>
+                      {model.reviewActivation.activatedLines} / {model.reviewActivation.totalLines}
+                    </Text>
+                  </View>
+                  <View style={[styles.activationTrack, { backgroundColor: colors.border }]}>
+                    <View
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          model.reviewActivation.totalLines > 0
+                            ? (model.reviewActivation.activatedLines / model.reviewActivation.totalLines) * 100
+                            : 0,
+                        )}%`,
+                        backgroundColor: colors.primary,
+                        height: 8,
+                        borderRadius: 4,
+                      }}
+                    />
+                  </View>
+                  <Text style={muted}>{t('openings.statsActivationVsKnowledge')}</Text>
                 </View>
-                <PedagogicalDistributionBar counts={model.pedagogy.counts} labels={labels} />
                 {discovery.acquired === 0 && discovery.discovered > 0 ? (
                   <Text style={muted} testID="stats-beginner-hint">{t('openings.statsBeginnerAcquisitionHint')}</Text>
                 ) : null}
               </View>
 
+              <View style={card} testID="stats-by-opening">
+                {cardTitle('folder-outline', t('openings.statsByOpening'))}
+                {model.folderPedagogy
+                  .filter((folder) => !folder.parentId || !model.folderPedagogy.some((f) => f.folderId === folder.parentId))
+                  .filter((folder) => folder.counts.total > 0)
+                  .slice(0, 8)
+                  .map((folder) => {
+                    const acquiredPct =
+                      folder.counts.total > 0
+                        ? Math.round((folder.counts.acquired / folder.counts.total) * 100)
+                        : 0;
+                    return (
+                      <Pressable
+                        key={folder.folderId}
+                        style={styles.openingRow}
+                        onPress={() => {
+                          setFilters((prev) => ({
+                            ...prev,
+                            scope: { kind: 'folder', folderId: folder.folderId },
+                          }));
+                          setSection('lines');
+                        }}
+                        testID={`stats-opening-${folder.folderId}`}
+                      >
+                        <View style={{ flex: 1, gap: 6 }}>
+                          <View style={styles.heading}>
+                            <Text style={[title, { flex: 1 }]} numberOfLines={1}>
+                              {folder.folderName}
+                            </Text>
+                            <Text style={muted}>
+                              {t('openings.statsOpeningLineCount', { count: folder.counts.total })}
+                            </Text>
+                            <Ionicons name="chevron-forward" size={16} color={colors.mutedForeground} />
+                          </View>
+                          <PedagogicalDistributionBar counts={folder.counts} labels={labels} />
+                          <Text style={muted}>
+                            {t('openings.statsOpeningAcquired', {
+                              count: folder.counts.acquired,
+                              percent: acquiredPct,
+                            })}
+                            {' · '}
+                            {t('openings.statsOpeningActivated', {
+                              count: folder.activatedLines,
+                              total: folder.counts.total,
+                            })}
+                          </Text>
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+              </View>
+
+              <Pressable
+                onPress={() => router.push('/openings/training' as Href)}
+                style={[styles.workButton, { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }]}
+                testID="stats-link-training"
+              >
+                <Text style={[title, { color: colors.foreground, flex: 1 }]}>
+                  {t('openings.statsLinkTraining')}
+                </Text>
+                <Ionicons name="chevron-forward" size={16} color={colors.primary} />
+              </Pressable>
+
               {work.length > 0 && (
                 <View style={card} testID="stats-what-to-work">
                   {cardTitle('flash-outline', t('openings.statsWhatToWorkNow'))}
+                  <Text style={muted}>{t('openings.statsWhatToWorkHint')}</Text>
                   {work.map((item, index) => (
                     <Pressable key={item.id} accessibilityRole="button" testID={`stats-work-${item.id}`}
                       style={[styles.workButton, { backgroundColor: index === 0 ? colors.primary : colors.background }]}
@@ -385,38 +469,85 @@ export default function OpeningsStatsScreen() {
                 </View>
               )}
 
-              <View style={card}>
-                {cardTitle('stats-chart-outline', t('openings.statsPeriodPerformance'))}
-                {firstTry.denominator > 0 ? (
-                  <View style={styles.heading}>
-                    <Text style={[styles.metricValue, { color: colors.foreground }]}>
-                      {lowFirstTrySample ? `${firstTry.numerator}/${firstTry.denominator}` : formatRate(firstTry.rate)}
-                    </Text>
-                    <View style={{ flex: 1 }}>
-                      <Text style={title}>{t('openings.statsMetricFirstTry')}</Text>
-                      <Text style={muted}>{lowFirstTrySample
-                        ? t('openings.statsLowSample')
-                        : t('openings.exerciseCountsMoves', { num: firstTry.numerator, den: firstTry.denominator })}
-                      </Text>
-                    </View>
-                  </View>
-                ) : <Text style={muted}>{t('openings.statsNoDataYet')}</Text>}
+              <View style={card} testID="stats-period-performance">
+                {cardTitle('stats-chart-outline', t('openings.statsPerformancesTitle'))}
+                <Text style={muted}>{t('openings.statsPerformancesHint')}</Text>
                 <View style={styles.grid}>
-                  {[
-                    [formatDuration(performance.activeDurationMs), t('openings.statsMetricTime')],
-                    [performance.distinctLinesWorked, t('openings.statsMetricDistinctLines')],
-                    [performance.completedEvaluableAttempts, t('openings.statsMetricCompletedExercises')],
-                    ...(unaided.denominator ? [[`${unaided.numerator}/${unaided.denominator}`, t('openings.exerciseUnaidedRate')]] : []),
-                    ...(perfect.denominator ? [[`${perfect.numerator}/${perfect.denominator}`, t('openings.exerciseResultPerfect')]] : []),
-                  ].map(([value, label]) => (
-                    <View style={styles.metric} key={label}>
-                      <Text style={[styles.metricValue, { color: colors.foreground, fontSize: 20 }]}>{value}</Text>
-                      <Text style={muted}>{label}</Text>
-                    </View>
-                  ))}
+                  <View style={styles.metric} testID="stats-kpi-first-try">
+                    <Text style={[styles.metricValue, { color: colors.foreground }]}>
+                      {firstTry.denominator > 0
+                        ? lowFirstTrySample
+                          ? `${firstTry.numerator}/${firstTry.denominator}`
+                          : formatRate(firstTry.rate)
+                        : '—'}
+                    </Text>
+                    <Text style={title}>{t('openings.statsMetricFirstTry')}</Text>
+                    <Text style={muted}>
+                      {firstTry.denominator > 0
+                        ? t('openings.exerciseCountsMoves', {
+                            num: firstTry.numerator,
+                            den: firstTry.denominator,
+                          })
+                        : t('openings.statsNoDataYet')}
+                    </Text>
+                  </View>
+                  <View style={styles.metric} testID="stats-kpi-unaided">
+                    <Text style={[styles.metricValue, { color: colors.foreground }]}>
+                      {unaided.denominator > 0 ? formatRate(unaided.rate) : '—'}
+                    </Text>
+                    <Text style={title}>{t('openings.exerciseUnaidedRate')}</Text>
+                    <Text style={muted}>
+                      {unaided.denominator > 0
+                        ? t('openings.exerciseCountsExercises', {
+                            num: unaided.numerator,
+                            den: unaided.denominator,
+                          })
+                        : t('openings.statsNoDataYet')}
+                    </Text>
+                  </View>
+                  <View style={styles.metric} testID="stats-kpi-perfect">
+                    <Text style={[styles.metricValue, { color: colors.foreground }]}>
+                      {perfect.denominator > 0 ? formatRate(perfect.rate) : '—'}
+                    </Text>
+                    <Text style={title}>{t('openings.exerciseResultPerfect')}</Text>
+                    <Text style={muted}>
+                      {perfect.denominator > 0
+                        ? t('openings.exerciseCountsExercises', {
+                            num: perfect.numerator,
+                            den: perfect.denominator,
+                          })
+                        : t('openings.statsNoDataYet')}
+                    </Text>
+                  </View>
                 </View>
-                {!lowFirstTrySample && isLowSamplePerfectAttempts(unaided.denominator) && <Text style={muted}>{t('openings.statsLowSample')}</Text>}
+                {(lowFirstTrySample || isLowSamplePerfectAttempts(unaided.denominator)) && (
+                  <Text style={muted}>{t('openings.statsLowSample')}</Text>
+                )}
               </View>
+
+              {model.modeComparison.some((row) => row.evaluatedMoves > 0) ? (
+                <View style={card} testID="stats-mode-comparison">
+                  {cardTitle('swap-horizontal-outline', t('openings.statsModeComparison'))}
+                  <Text style={muted}>{t('openings.statsModeComparisonHint')}</Text>
+                  {model.modeComparison
+                    .filter((row) => row.exerciseMode === 'play' || row.exerciseMode === 'recite-line')
+                    .map((row) => (
+                      <View key={row.exerciseMode} style={styles.heading}>
+                        <Text style={[title, { flex: 1 }]}>
+                          {row.exerciseMode === 'play'
+                            ? t('openings.trainModePlay')
+                            : t('openings.trainModeRecite')}
+                        </Text>
+                        <Text style={muted}>
+                          {row.evaluatedMoves > 0 ? formatRate(row.firstTryRate) : '—'}
+                          {row.evaluatedMoves > 0
+                            ? ` · ${t('openings.statsBoardBlindVolume', { count: row.evaluatedMoves })}`
+                            : ''}
+                        </Text>
+                      </View>
+                    ))}
+                </View>
+              ) : null}
 
               <View style={card}>
                 <VisualExerciseHistoryStrip history={model.visualHistory} onOpenAttempt={openAttempt} />
@@ -853,6 +984,15 @@ const styles = StyleSheet.create({
     borderWidth: 0,
     borderRadius: 12,
     padding: 14,
+    gap: 4,
+  },
+  activationTrack: {
+    height: 8,
+    borderRadius: 4,
+    overflow: 'hidden',
+  },
+  openingRow: {
+    paddingVertical: 8,
     gap: 4,
   },
 });

@@ -4,8 +4,12 @@ import { useColors } from '@/hooks/useColors';
 import type { PedagogicalStateCounts } from '@/lib/openingPedagogy';
 
 export function pedagogicalStateColors(colors: ReturnType<typeof useColors>) {
-  return { unworked: colors.mutedForeground, learning: colors.primary,
-    acquired: '#43B987', consolidate: '#D9B543' };
+  return {
+    unworked: '#6B7C90',
+    learning: '#5B8DEF',
+    acquired: '#43B987',
+    consolidate: '#E08A3A',
+  };
 }
 
 /**

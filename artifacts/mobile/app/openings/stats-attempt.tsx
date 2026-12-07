@@ -168,7 +168,35 @@ export default function OpeningsStatsAttemptScreen() {
 
           <OpeningExerciseResult category={model.resultCategory} testID="stats-attempt-result" />
 
-          <View style={[styles.accuracy, { borderColor: colors.border }]}>
+          {model.bifurcation ? (
+            <View
+              style={[styles.bifurcationCard, { borderColor: colors.border, backgroundColor: colors.card }]}
+              testID="stats-attempt-bifurcation"
+            >
+              <Text style={[styles.section, { color: colors.foreground, marginTop: 0 }]}>
+                {t('openings.attemptBifurcationTitle')}
+              </Text>
+              {model.bifurcation.creditMode ? (
+                <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>
+                  {t('openings.attemptCreditMode', { mode: model.bifurcation.creditMode })}
+                </Text>
+              ) : null}
+              {model.bifurcation.switchedVariant ? (
+                <>
+                  <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>
+                    {t('openings.attemptStartLine')}:{' '}
+                    {model.bifurcation.startPathId ?? '—'}
+                  </Text>
+                  <Text style={[styles.metricLabel, { color: colors.mutedForeground }]}>
+                    {t('openings.attemptWorkedLine')}:{' '}
+                    {model.bifurcation.workedPathId ?? model.pathId}
+                  </Text>
+                </>
+              ) : null}
+            </View>
+          ) : null}
+
+          <View style={styles.accuracy}>
             <Text style={[styles.accuracyValue, { color: colors.foreground }]}>
               {model.firstTryDenominator > 0
                 ? `${model.firstTryCorrect}/${model.firstTryDenominator}`
@@ -325,6 +353,12 @@ const styles = StyleSheet.create({
   accuracy: {
     flexDirection: 'row', alignItems: 'baseline', gap: DesignTokens.spacing.md,
     borderTopWidth: 1, paddingTop: DesignTokens.spacing.sm,
+  },
+  bifurcationCard: {
+    borderWidth: 1,
+    borderRadius: DesignTokens.radius.md,
+    padding: DesignTokens.spacing.md,
+    gap: DesignTokens.spacing.xs,
   },
   accuracyValue: { fontSize: 28, fontFamily: DesignTokens.typography.weightBold },
   metricLabel: { fontSize: 13, flexShrink: 1 },

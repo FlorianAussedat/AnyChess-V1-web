@@ -18,6 +18,10 @@ export type FolderPedagogyRow = {
   acquiredPercent: number | null;
   /** Lines currently due for SRS review (orthogonal). */
   linesDue: number;
+  /** Activated for review within this folder family (Lot 06 — distinct from knowledge). */
+  activatedLines: number;
+  /** Latest session activity touching a line in this folder family (ISO), if known. */
+  lastActivityAtIso: string | null;
   /** Child folder ids (direct). */
   childFolderIds: string[];
 };
@@ -53,12 +57,18 @@ export function aggregateFolderPedagogy(input: {
   states: ReadonlyMap<string, PedagogicalLineState>;
   /** lineKey → due? */
   dueByLineKey?: ReadonlyMap<string, boolean>;
+  /** lineKey → activated for review */
+  activatedByLineKey?: ReadonlyMap<string, boolean>;
+  /** lineKey → last activity ISO */
+  lastActivityByLineKey?: ReadonlyMap<string, string>;
 }): FolderPedagogyRow[] {
   const rows: FolderPedagogyRow[] = [];
   for (const folder of input.folders) {
     const descendants = collectDescendantFolderIds(input.folders, folder.id);
     const states: PedagogicalLineState[] = [];
     let linesDue = 0;
+    let activatedLines = 0;
+    let lastActivityAtIso: string | null = null;
     const seen = new Set<string>();
     for (const [lineKey, folderId] of input.lineFolderByKey) {
       if (!descendants.has(folderId)) continue;
@@ -67,6 +77,9 @@ export function aggregateFolderPedagogy(input: {
       const st = input.states.get(lineKey);
       if (st) states.push(st);
       if (input.dueByLineKey?.get(lineKey)) linesDue += 1;
+      if (input.activatedByLineKey?.get(lineKey)) activatedLines += 1;
+      const at = input.lastActivityByLineKey?.get(lineKey);
+      if (at && (!lastActivityAtIso || at > lastActivityAtIso)) lastActivityAtIso = at;
     }
     const counts = countPedagogicalStates(states);
     const childFolderIds = input.folders
@@ -79,6 +92,8 @@ export function aggregateFolderPedagogy(input: {
       counts,
       acquiredPercent: acquiredPercent(counts),
       linesDue,
+      activatedLines,
+      lastActivityAtIso,
       childFolderIds,
     });
   }

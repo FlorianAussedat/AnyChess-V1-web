@@ -291,6 +291,24 @@ export type MessageKey =
   | 'openings.statsBoardBlindBoardHigher'
   | 'openings.statsBoardBlindBlindHigher'
   | 'openings.statsMyRepertoire'
+  | 'openings.statsKnowledgeTitle'
+  | 'openings.statsKnowledgeHint'
+  | 'openings.statsActivatedReview'
+  | 'openings.statsActivationVsKnowledge'
+  | 'openings.statsByOpening'
+  | 'openings.statsOpeningLineCount'
+  | 'openings.statsOpeningAcquired'
+  | 'openings.statsOpeningActivated'
+  | 'openings.statsLinkTraining'
+  | 'openings.statsWhatToWorkHint'
+  | 'openings.statsPerformancesTitle'
+  | 'openings.statsPerformancesHint'
+  | 'openings.statsModeComparison'
+  | 'openings.statsModeComparisonHint'
+  | 'openings.attemptBifurcationTitle'
+  | 'openings.attemptCreditMode'
+  | 'openings.attemptStartLine'
+  | 'openings.attemptWorkedLine'
   | 'openings.statsAcquiredHero'
   | 'openings.statsMetricAcquired'
   | 'openings.statsMetricConsolidate'
@@ -2438,7 +2456,7 @@ const fr: Dict = {
   'openings.masteryModePlay': 'Jouer',
   'openings.masteryUnevaluated': '{{mode}} · Nouvelle',
   'openings.statsTitle': 'Progression du répertoire',
-  'openings.statsSubtitle': 'Maîtrise, progression et points faibles',
+  'openings.statsSubtitle': 'Connaissances, progression et points faibles',
   'openings.statsPeriod.7d': '7 jours',
   'openings.statsPeriod.30d': '30 jours',
   'openings.statsPeriod.90d': '90 jours',
@@ -2471,7 +2489,7 @@ const fr: Dict = {
   'openings.statsSectionProgress': 'Progression',
   'openings.statsSectionLines': 'Lignes du répertoire',
   'openings.statsSectionWeak': 'Difficultés',
-  'openings.statsMasteryModeHint': 'Maîtrise affichée pour : {{mode}}',
+  'openings.statsMasteryModeHint': 'Connaissances affichées pour : {{mode}}',
   'openings.statsMetricLines': 'Lignes',
   'openings.statsMetricWorked': 'Lignes distinctes travaillées',
   'openings.statsMetricNew': 'Jamais évaluées',
@@ -2506,7 +2524,7 @@ const fr: Dict = {
   'openings.statsNavSection': 'Navigation',
   'openings.statsPeriodSection': 'Période analysée',
   'openings.statsRepertoireSection': 'Filtres du répertoire',
-  'openings.statsMasteryCurrent': 'Maîtrise actuelle',
+  'openings.statsMasteryCurrent': 'Connaissances actuelles',
   'openings.statsPeriodPerformance': 'Performances sur la période',
   'openings.statsAllFolders': 'Tous les dossiers',
   'openings.statsTagsLabel': 'Tags',
@@ -2531,10 +2549,28 @@ const fr: Dict = {
   'openings.statsBoardBlindBoardHigher': 'Ton taux de réussite est supérieur de {{points}} points avec échiquier.',
   'openings.statsBoardBlindBlindHigher': 'Ton taux de réussite est supérieur de {{points}} points sans échiquier.',
   'openings.statsMyRepertoire': 'Mon répertoire',
+  'openings.statsKnowledgeTitle': 'État de mes connaissances',
+  'openings.statsKnowledgeHint': 'Répartition exclusive de toutes les lignes du périmètre — y compris désactivées en révision.',
+  'openings.statsActivatedReview': 'Activées en révision',
+  'openings.statsActivationVsKnowledge': 'L’activation en révision est indépendante des connaissances.',
+  'openings.statsByOpening': 'Par ouverture',
+  'openings.statsOpeningLineCount': '{{count}} lignes',
+  'openings.statsOpeningAcquired': '{{count}} lignes acquises · {{percent}} %',
+  'openings.statsOpeningActivated': '{{count}}/{{total}} activées',
+  'openings.statsLinkTraining': 'Voir Mon entraînement',
+  'openings.statsWhatToWorkHint': 'Raccourcis vers des lignes à travailler — les recommandations détaillées restent dans Mon entraînement.',
+  'openings.statsPerformancesTitle': 'Mes performances',
+  'openings.statsPerformancesHint': 'Indicateurs de la période sélectionnée (numérateurs / dénominateurs).',
+  'openings.statsModeComparison': 'Jouer et Réciter',
+  'openings.statsModeComparisonHint': 'Réussite au premier essai par mode — les échéances SRS restent propres à chaque mode.',
+  'openings.attemptBifurcationTitle': 'Variante et crédit',
+  'openings.attemptCreditMode': 'Crédit pédagogique : {{mode}}',
+  'openings.attemptStartLine': 'Ligne de départ',
+  'openings.attemptWorkedLine': 'Ligne effectivement travaillée',
   'openings.statsAcquiredHero': 'Répertoire acquis — {{acquired}}/{{total}} lignes',
   'openings.statsMetricAcquired': 'Acquises',
   'openings.statsMetricConsolidate': 'À consolider',
-  'openings.statsMetricUnworked': 'Non travaillées',
+  'openings.statsMetricUnworked': 'Jamais travaillées',
   'openings.statsMetricPerfectAttempts': 'Exercices réussis sans erreur',
   'openings.statsNoDataYet': 'Pas encore de données',
   'openings.statsTodayWork': 'Que travailler maintenant ?',
@@ -2718,7 +2754,7 @@ const fr: Dict = {
   'openings.statsBuiltIn': 'Calculé en {{ms}} ms',
   'openings.statsLineTitle': 'Détail de ligne',
   'openings.statsLineMissing': 'Ligne introuvable.',
-  'openings.statsMasteryByMode': 'Maîtrise par mode',
+  'openings.statsMasteryByMode': 'Connaissances par mode',
   'openings.statsForgottenPlies': 'Coups régulièrement oubliés',
   'openings.statsShortcuts': 'Raccourcis',
   'openings.statsShortcutStudy': 'Étudier cette ligne',
@@ -2770,7 +2806,7 @@ const fr: Dict = {
   'openings.lineProgressErrorsAvg': 'Moyenne / session',
   'openings.lineProgressDueNow': 'Révision intelligente due maintenant',
   'openings.lineProgressNoDue': 'Pas encore d’échéance de révision intelligente',
-  'openings.hubStatsHint': 'Consulte ta maîtrise, ta progression et tes points faibles.',
+  'openings.hubStatsHint': 'Consulte tes connaissances, ta progression et tes difficultés.',
   'openings.treeTitle': 'Arbre du répertoire',
   'openings.treeSubtitle': 'Explorer, entraîner et prolonger le répertoire',
   'openings.hubTreeHint': 'Vue graphique et verticale de tes lignes.',
@@ -4864,7 +4900,7 @@ const en: Dict = {
   'openings.masteryModePlay': 'Play',
   'openings.masteryUnevaluated': '{{mode}} · New',
   'openings.statsTitle': 'Repertoire progress',
-  'openings.statsSubtitle': 'Mastery, progress and weak spots',
+  'openings.statsSubtitle': 'Knowledge, progress and weak spots',
   'openings.statsPeriod.7d': '7 days',
   'openings.statsPeriod.30d': '30 days',
   'openings.statsPeriod.90d': '90 days',
@@ -4897,7 +4933,7 @@ const en: Dict = {
   'openings.statsSectionProgress': 'Progress',
   'openings.statsSectionLines': 'Repertoire lines',
   'openings.statsSectionWeak': 'Difficulties',
-  'openings.statsMasteryModeHint': 'Mastery shown for: {{mode}}',
+  'openings.statsMasteryModeHint': 'Knowledge shown for: {{mode}}',
   'openings.statsMetricLines': 'Lines',
   'openings.statsMetricWorked': 'Distinct lines trained',
   'openings.statsMetricNew': 'Never evaluated',
@@ -4932,7 +4968,7 @@ const en: Dict = {
   'openings.statsNavSection': 'Navigation',
   'openings.statsPeriodSection': 'Analysed period',
   'openings.statsRepertoireSection': 'Repertoire filters',
-  'openings.statsMasteryCurrent': 'Current mastery',
+  'openings.statsMasteryCurrent': 'Current knowledge',
   'openings.statsPeriodPerformance': 'Performance in period',
   'openings.statsAllFolders': 'All folders',
   'openings.statsTagsLabel': 'Tags',
@@ -4957,10 +4993,28 @@ const en: Dict = {
   'openings.statsBoardBlindBoardHigher': 'Your success rate is {{points}} points higher with a board.',
   'openings.statsBoardBlindBlindHigher': 'Your success rate is {{points}} points higher without a board.',
   'openings.statsMyRepertoire': 'My repertoire',
+  'openings.statsKnowledgeTitle': 'My knowledge state',
+  'openings.statsKnowledgeHint': 'Exclusive partition of every line in scope — including lines inactive for review.',
+  'openings.statsActivatedReview': 'Activated for review',
+  'openings.statsActivationVsKnowledge': 'Review activation is independent from knowledge.',
+  'openings.statsByOpening': 'By opening',
+  'openings.statsOpeningLineCount': '{{count}} lines',
+  'openings.statsOpeningAcquired': '{{count}} acquired lines · {{percent}} %',
+  'openings.statsOpeningActivated': '{{count}}/{{total}} activated',
+  'openings.statsLinkTraining': 'Open My training',
+  'openings.statsWhatToWorkHint': 'Shortcuts to lines to work — detailed recommendations stay in My training.',
+  'openings.statsPerformancesTitle': 'My performances',
+  'openings.statsPerformancesHint': 'Indicators for the selected period (numerators / denominators).',
+  'openings.statsModeComparison': 'Play and Recite',
+  'openings.statsModeComparisonHint': 'First-try success by mode — SRS due dates stay mode-specific.',
+  'openings.attemptBifurcationTitle': 'Variant and credit',
+  'openings.attemptCreditMode': 'Pedagogical credit: {{mode}}',
+  'openings.attemptStartLine': 'Starting line',
+  'openings.attemptWorkedLine': 'Line actually worked',
   'openings.statsAcquiredHero': 'Acquired repertoire — {{acquired}}/{{total}} lines',
   'openings.statsMetricAcquired': 'Acquired',
   'openings.statsMetricConsolidate': 'Needs consolidation',
-  'openings.statsMetricUnworked': 'Unworked',
+  'openings.statsMetricUnworked': 'Never worked',
   'openings.statsMetricPerfectAttempts': 'Error-free completed exercises',
   'openings.statsNoDataYet': 'No data yet',
   'openings.statsTodayWork': 'What to work on now?',
@@ -5144,7 +5198,7 @@ const en: Dict = {
   'openings.statsBuiltIn': 'Built in {{ms}} ms',
   'openings.statsLineTitle': 'Line detail',
   'openings.statsLineMissing': 'Line not found.',
-  'openings.statsMasteryByMode': 'Mastery by mode',
+  'openings.statsMasteryByMode': 'Knowledge by mode',
   'openings.statsForgottenPlies': 'Frequently forgotten moves',
   'openings.statsShortcuts': 'Shortcuts',
   'openings.statsShortcutStudy': 'Study this line',
@@ -5196,7 +5250,7 @@ const en: Dict = {
   'openings.lineProgressErrorsAvg': 'Average / session',
   'openings.lineProgressDueNow': 'Smart review due now',
   'openings.lineProgressNoDue': 'No smart review due date yet',
-  'openings.hubStatsHint': 'Review mastery, progress and weak spots.',
+  'openings.hubStatsHint': 'Review knowledge, progress and difficulties.',
   'openings.treeTitle': 'Repertoire tree',
   'openings.treeSubtitle': 'Explore, train and extend your repertoire',
   'openings.hubTreeHint': 'Graphic and vertical views of your lines.',

@@ -24,6 +24,18 @@ export type AttemptErrorPly = {
   detailUnavailable: boolean;
 };
 
+export type AttemptBifurcationSummary = {
+  /** Starting line identity when recorded. */
+  startFileId: string | null;
+  startPathId: string | null;
+  /** Line actually credited / finished when recorded. */
+  workedFileId: string | null;
+  workedPathId: string | null;
+  /** Lot 04 credit mode when present on the session. */
+  creditMode: 'full' | 'partial-from-join' | 'withheld' | string | null;
+  switchedVariant: boolean;
+};
+
 export type AttemptDetailModel = {
   sessionId: string;
   attemptId: string;
@@ -49,7 +61,62 @@ export type AttemptDetailModel = {
   feeling: OpeningTrainingSession['feeling'];
   errors: AttemptErrorPly[];
   legacyDetailLimited: boolean;
+  /** Lot 04 bifurcation attribution when present on the session ledger. */
+  bifurcation: AttemptBifurcationSummary | null;
 };
+
+function readBifurcation(
+  session: OpeningTrainingSession,
+  fileId: string,
+  pathId: string,
+): AttemptBifurcationSummary | null {
+  const raw = session.bifurcation;
+  if (!raw || typeof raw !== 'object') return null;
+  const row = raw as Record<string, unknown>;
+  const startFileId =
+    typeof row.startFileId === 'string'
+      ? row.startFileId
+      : typeof row.originFileId === 'string'
+        ? row.originFileId
+        : null;
+  const startPathId =
+    typeof row.startPathId === 'string'
+      ? row.startPathId
+      : typeof row.originPathId === 'string'
+        ? row.originPathId
+        : null;
+  const workedFileId =
+    typeof row.workedFileId === 'string'
+      ? row.workedFileId
+      : typeof row.finalFileId === 'string'
+        ? row.finalFileId
+        : fileId;
+  const workedPathId =
+    typeof row.workedPathId === 'string'
+      ? row.workedPathId
+      : typeof row.finalPathId === 'string'
+        ? row.finalPathId
+        : pathId;
+  const creditMode =
+    typeof row.creditMode === 'string'
+      ? row.creditMode
+      : typeof row.credit === 'string'
+        ? row.credit
+        : null;
+  const switchedVariant =
+    Boolean(row.switchedVariant) ||
+    (startFileId != null &&
+      startPathId != null &&
+      (startFileId !== workedFileId || startPathId !== workedPathId));
+  return {
+    startFileId,
+    startPathId,
+    workedFileId,
+    workedPathId,
+    creditMode,
+    switchedVariant,
+  };
+}
 
 function finiteNonNegCount(value: unknown): number | null {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
@@ -206,5 +273,6 @@ export function buildAttemptDetail(input: {
     feeling: session.feeling ?? null,
     errors,
     legacyDetailLimited,
+    bifurcation: readBifurcation(session, fileId, pathId),
   };
 }

@@ -8,6 +8,8 @@ import type { OpeningAdaptiveMasteryState } from '../openingRevision/types.ts';
 import type { RepertoireFolder, StoredPgnFile } from '../repertoire/storage/types.ts';
 import { openingEnrichmentStore } from '../repertoire/OpeningEnrichmentStore.ts';
 import { openingMasteryStore } from '../repertoire/OpeningMasteryStore.ts';
+import { openingReviewLineActivationStore } from '../repertoire/OpeningReviewLineActivationStore.ts';
+import { isLineActivatedForReview } from '../repertoire/openingReviewLineActivation.ts';
 import { openingLineKey } from '../repertoire/openingMastery.ts';
 import {
   filterEventsByPeriod,
@@ -95,6 +97,14 @@ export type OpeningStatsDashboardModel = {
     counts: PedagogicalStateCounts;
     acquiredPercent: number | null;
     states: Map<string, PedagogicalLineState>;
+  };
+  /**
+   * Review activation (Lot 03) — orthogonal to pedagogical knowledge.
+   * `activatedLines` / `totalLines` for the current dashboard perimeter.
+   */
+  reviewActivation: {
+    activatedLines: number;
+    totalLines: number;
   };
   discovery: RepertoireDiscovery;
   soonAcquired: SoonAcquiredInsight;
@@ -328,11 +338,39 @@ export async function buildOpeningStatsDashboard(input: {
       dueByLineKey.set(openingStatsLineKey(s.fileId, s.pathId), true);
     }
   }
+  await openingReviewLineActivationStore.ensureLoaded().catch(() => {});
+  const activationSnap = openingReviewLineActivationStore.isReady()
+    ? openingReviewLineActivationStore.getSnapshot()
+    : null;
+  const activatedByLineKey = new Map<string, boolean>();
+  let activatedLines = 0;
+  for (const line of lines) {
+    const key = openingStatsLineKey(line.fileId, line.pathId);
+    const on = isLineActivatedForReview(activationSnap, line.fileId, line.pathId);
+    activatedByLineKey.set(key, on);
+    if (on) activatedLines += 1;
+  }
+  const lastActivityByLineKey = new Map<string, string>();
+  for (const session of sessions) {
+    const at = session.endedAtIso || session.startedAtIso;
+    if (!at) continue;
+    for (let i = 0; i < session.lineIds.length; i += 1) {
+      const fileId = session.fileIds[i] ?? session.fileIds[0];
+      const pathId = session.lineIds[i];
+      if (!fileId || !pathId) continue;
+      const key = openingStatsLineKey(fileId, pathId);
+      if (!lineKeySet.has(key)) continue;
+      const prev = lastActivityByLineKey.get(key);
+      if (!prev || at > prev) lastActivityByLineKey.set(key, at);
+    }
+  }
   const folderPedagogy = aggregateFolderPedagogy({
     folders: input.folders,
     lineFolderByKey,
     states: pedagogicalStates,
     dueByLineKey,
+    activatedByLineKey,
+    lastActivityByLineKey,
   });
 
   const acquisitionProgression = buildAcquisitionProgression({
@@ -432,6 +470,10 @@ export async function buildOpeningStatsDashboard(input: {
       counts: pedagogyCounts,
       acquiredPercent: acquiredPercent(pedagogyCounts),
       states: pedagogicalStates,
+    },
+    reviewActivation: {
+      activatedLines,
+      totalLines: lines.length,
     },
     discovery,
     soonAcquired,
