@@ -16,8 +16,19 @@ import {
   eloForBand,
   getStrengthBand,
 } from '@/lib/difficulty/StockfishStrengthBands';
-import { OpeningOpponent, type TheoryExit, type OpeningTrainingState, type OpeningPhase } from '@/lib/moves/OpeningOpponent';
+import {
+  OpeningOpponent,
+  type TheoryExit,
+  type OpeningTrainingState,
+  type OpeningPhase,
+  type AlternateVariantSwitch,
+} from '@/lib/moves/OpeningOpponent';
 import type { ParsedRepertoire } from '@/lib/repertoire';
+import type { AlternateMoveIndex } from '@/lib/repertoire/alternateContinuations';
+import {
+  assistPieceMessageKey,
+  pieceKindFromSan,
+} from '@/lib/openingsAssistance/assistLevels';
 import {
   anyChessPgnFilename,
   resultFromGame,
@@ -80,6 +91,9 @@ interface OpeningGameContextValue {
   theoryExit: TheoryExit | null;
   repertoireName: string;
   openingLabel: string | null;
+  /** Soft banner after a repertoire bifurcation (Lot 04). */
+  variantSwitchBanner: string | null;
+  clearVariantSwitchBanner: () => void;
   strengthBandId: string;
   setStrengthBandId: (id: string) => void;
   strengthBandLabel: string;
@@ -99,7 +113,7 @@ interface OpeningGameContextValue {
   /** Undo off-book move and return to theory without revealing. */
   undoAndThinkAgain: () => void;
   /**
-   * Partial hint (from-square) — available before any error while in theory.
+   * Level 1 hint — piece to move (no destination). Available before any error.
    * Never advances the board.
    */
   hintExpectedMove: () => {
@@ -109,7 +123,18 @@ interface OpeningGameContextValue {
     to: string;
     comment: string | null;
   } | null;
-  /** Show expected book move without changing board or turn state. */
+  /**
+   * Level 2 precise hint — piece + destination arrow (board visible).
+   * Does not apply the move in Play.
+   */
+  showPreciseHint: () => {
+    label: string;
+    cue: string;
+    from: string;
+    to: string;
+    comment: string | null;
+  } | null;
+  /** Level 3 — show expected book move without changing board or turn state. */
   showExpectedMove: () => {
     label: string;
     from: string;
@@ -158,6 +183,13 @@ interface ProviderProps {
   lineLabel?: string | null;
   /** SAN path of the selected line (the branch the computer will play). */
   trainingPathSans?: readonly string[] | null;
+  /** Preferred training path id for sticky opponent replies (Lot 04). */
+  trainingPathId?: string | null;
+  /** Cross-file / activation-aware alternate index (Lot 04). */
+  alternateIndex?: AlternateMoveIndex | null;
+  alternatePreferFolderId?: string | null;
+  /** Called when the player bifurcates onto another repertoire path. */
+  onAlternateVariantSwitch?: (sw: AlternateVariantSwitch) => void;
   /** Repertoire file used to resolve translated PGN comments. */
   reviewFileId?: string | null;
   /** Persist a finished Review attempt (idempotent). */
@@ -180,6 +212,10 @@ export function OpeningGameProvider({
   sourcePgn = null,
   lineLabel = null,
   trainingPathSans = null,
+  trainingPathId = null,
+  alternateIndex = null,
+  alternatePreferFolderId = null,
+  onAlternateVariantSwitch,
   reviewFileId = null,
   onPersistReviewResult,
   onRequestNextLine,
@@ -202,6 +238,12 @@ export function OpeningGameProvider({
     setAssistBoardFen(null);
     setAssistArrow(null);
   }, []);
+  const [variantSwitchBanner, setVariantSwitchBanner] = React.useState<string | null>(null);
+  const clearVariantSwitchBanner = useCallback(() => setVariantSwitchBanner(null), []);
+  const [activeLineLabel, setActiveLineLabel] = React.useState<string | null>(lineLabel ?? null);
+  React.useEffect(() => {
+    setActiveLineLabel(lineLabel ?? null);
+  }, [lineLabel]);
   const [ready, setReady] = React.useState(false);
   const [playTurn, setPlayTurnState] = React.useState<PlayTurnState>('waitingForUser');
   const band = getStrengthBand(strengthBandId);
@@ -260,6 +302,12 @@ export function OpeningGameProvider({
 
     const engine = createOpponentEngine(engineOptionsForBand(bandRef.current));
     const opponent = new OpeningOpponent(repertoire, engine);
+    if (trainingPathId) opponent.setPreferredPath(trainingPathId);
+    opponent.setAlternateScope({
+      index: alternateIndex,
+      preferFileId: reviewFileId,
+      preferFolderId: alternatePreferFolderId,
+    });
     opponentRef.current = opponent;
     setReady(false);
 
@@ -279,11 +327,28 @@ export function OpeningGameProvider({
       if (opponentRef.current === opponent) opponentRef.current = null;
       setReady(false);
     };
+    // trainingPathId / alternateIndex are applied in a follow-up effect so a
+    // path switch mid-exercise does not remount Stockfish.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- remount on repertoire only
   }, [repertoire, cancelPendingOpponent]);
+
+  React.useEffect(() => {
+    const opp = opponentRef.current;
+    if (!opp) return;
+    if (trainingPathId) opp.setPreferredPath(trainingPathId);
+    opp.setAlternateScope({
+      index: alternateIndex,
+      preferFileId: reviewFileId,
+      preferFolderId: alternatePreferFolderId,
+    });
+  }, [alternateIndex, alternatePreferFolderId, reviewFileId, trainingPathId]);
 
   React.useEffect(() => {
     opponentRef.current?.applyStrength(engineOptionsForBand(strengthBandId));
   }, [strengthBandId]);
+
+  const onAlternateSwitchRef = useRef(onAlternateVariantSwitch);
+  onAlternateSwitchRef.current = onAlternateVariantSwitch;
 
   const syncTheoryUi = useCallback(() => {
     const opp = opponentRef.current;
@@ -299,7 +364,9 @@ export function OpeningGameProvider({
   const trainingStateRef = useRef(trainingState);
   trainingStateRef.current = trainingState;
   const trainingPathRef = useRef(trainingPathSans);
-  trainingPathRef.current = trainingPathSans;
+  React.useEffect(() => {
+    trainingPathRef.current = trainingPathSans;
+  }, [trainingPathSans]);
   const persistRef = useRef(onPersistReviewResult);
   persistRef.current = onPersistReviewResult;
 
@@ -316,15 +383,36 @@ export function OpeningGameProvider({
     if (attempt) setReviewStats(attempt.snapshot());
   }, []);
 
+  const applyAlternateSwitch = useCallback(
+    (sw: AlternateVariantSwitch): string => {
+      const nextSans = [...sw.hit.sans];
+      trainingPathRef.current = nextSans;
+      const label =
+        (sw.hit.lineName && sw.hit.lineName.trim()) ||
+        (sw.hit.displayName && sw.hit.displayName.trim()) ||
+        null;
+      if (label) setActiveLineLabel(label);
+      const banner = sw.offReviewProgramme
+        ? tMsg('openings.variantOffReviewProgramme', { name: label ?? '' })
+        : tMsg('openings.variantSwitchAccepted', {
+            name: label ?? sw.hit.san,
+          });
+      setVariantSwitchBanner(banner);
+      onAlternateSwitchRef.current?.(sw);
+      return banner;
+    },
+    [],
+  );
+
   const openingLabel = React.useMemo(() => {
-    const stable = lineLabel?.trim();
+    const stable = activeLineLabel?.trim() || lineLabel?.trim();
     if (stable) return stable;
     const eco = identifyOpeningFromSans(history);
     return getOpeningDisplayName({
       headersList: repertoire?.headers ?? null,
       ecoName: eco?.name ?? null,
     });
-  }, [history, lineLabel, repertoire]);
+  }, [activeLineLabel, history, lineLabel, repertoire]);
 
   const summarizeGameHistory = useCallback(() => {
     const moves = gameRef.current.history();
@@ -446,9 +534,20 @@ export function OpeningGameProvider({
       }
 
       const game = gameRef.current;
-      const plyAfter = game.history().length;
-      const theoryMsg = opponentRef.current?.onPlayerMove(beforeFen, played, plyAfter) ?? null;
+      const fullHistory = game.history();
+      const plyAfter = fullHistory.length;
+      const historyBefore = fullHistory.slice(0, -1);
+      const theoryMsg =
+        opponentRef.current?.onPlayerMove(beforeFen, played, plyAfter, historyBefore) ?? null;
       syncTheoryUi();
+      const altSwitch = opponentRef.current?.getLastAlternateSwitch() ?? null;
+      // Valid repertoire bifurcation: never markError; keep one attempt.
+      let switchBanner: string | null = null;
+      if (altSwitch) {
+        switchBanner = applyAlternateSwitch(altSwitch);
+        opponentRef.current?.clearLastAlternateSwitch();
+        clearAssistBoard();
+      }
       const exit = opponentRef.current?.getTheoryExit();
       // Count the deviation once when leaving theory — never during Stockfish exploration.
       if (theoryMsg && exit?.kind === 'player-deviation') {
@@ -470,7 +569,7 @@ export function OpeningGameProvider({
       }
 
       speak(playerAnnouncement);
-      setStatus(playerAnnouncement);
+      setStatus(switchBanner ?? playerAnnouncement);
 
       if (game.isGameOver()) {
         setPlayTurn('finished', true);
@@ -496,6 +595,8 @@ export function OpeningGameProvider({
       opponentMoveRef,
       resetReviewAttempt,
       bumpReviewStats,
+      applyAlternateSwitch,
+      clearAssistBoard,
     ],
   );
 
@@ -876,15 +977,59 @@ export function OpeningGameProvider({
       ply,
       reviewFileId,
     );
-    setAssistArrow({ from, to, kind: 'hint' });
-    setStatus(tMsg('openings.assistHintStatus', { cue: from }));
+    // Lot 04 level 1: piece only — no destination arrow.
+    setAssistArrow(null);
+    const pieceKey = assistPieceMessageKey(pieceKindFromSan(san));
+    const cue = tMsg(pieceKey as 'openings.assistPiecePawn');
+    setStatus(tMsg('openings.assistHintStatus', { cue }));
     return {
       label,
-      cue: from,
+      cue,
       from,
       to,
       comment,
     };
+  }, [
+    bumpReviewStats,
+    gameRef,
+    resetReviewAttempt,
+    resolveBookExpected,
+    reviewFileId,
+    setStatus,
+    sourcePgn,
+  ]);
+
+  const showPreciseHint = useCallback((): {
+    label: string;
+    cue: string;
+    from: string;
+    to: string;
+    comment: string | null;
+  } | null => {
+    const resolved = resolveBookExpected();
+    if (!resolved) return null;
+    const { san, from, to, ply, pathSans } = resolved;
+    const notation = preferencesStore.getPreferences().chessNotation;
+    const label = formatSanForDisplay(san, notation);
+    if (!reviewAttemptRef.current) resetReviewAttempt();
+    reviewAttemptRef.current?.markHint(ply);
+    bumpReviewStats();
+    const commentLine =
+      pathSans && pathSans.length > ply
+        ? pathSans.slice(0, ply + 1)
+        : [...gameRef.current.history().slice(0, ply), san];
+    const comment = resolvedCommentOnReviewedLinePly(
+      sourcePgn,
+      commentLine,
+      ply,
+      reviewFileId,
+    );
+    setAssistArrow({ from, to, kind: 'hint' });
+    const pieceKey = assistPieceMessageKey(pieceKindFromSan(san));
+    const piece = tMsg(pieceKey as 'openings.assistPiecePawn');
+    const cue = tMsg('openings.assistPreciseHintStatus', { piece, square: to });
+    setStatus(cue);
+    return { label, cue, from, to, comment };
   }, [
     bumpReviewStats,
     gameRef,
@@ -1037,6 +1182,8 @@ export function OpeningGameProvider({
         theoryExit,
         repertoireName,
         openingLabel,
+        variantSwitchBanner,
+        clearVariantSwitchBanner,
         strengthBandId,
         setStrengthBandId,
         strengthBandLabel,
@@ -1054,6 +1201,7 @@ export function OpeningGameProvider({
         continueVsEngine,
         undoAndThinkAgain,
         hintExpectedMove,
+        showPreciseHint,
         showExpectedMove,
         markContinuationRevealed,
         restoreReviewAttempt,

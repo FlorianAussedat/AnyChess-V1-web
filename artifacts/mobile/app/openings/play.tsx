@@ -21,15 +21,23 @@ import {
   openingReviewLineActivationStore,
   pickReviewLineFromMemory,
   pickUnmasteredLearningPath,
-  repertoireFromSans,
   repertoireService,
   commitOpeningReviewAttempt,
   openingMasteryStore,
   setEphemeralOpeningSession,
   trainingPathsForPgn,
+  buildScopedExerciseRepertoire,
+  isLineActivatedForReview,
   type EphemeralOpeningSession,
   type ParsedRepertoire,
 } from '@/lib/repertoire';
+import type { AlternateMoveIndex } from '@/lib/repertoire/alternateContinuations';
+import {
+  emptyBifurcationAttribution,
+  recordBifurcation,
+  type BifurcationAttribution,
+} from '@/lib/repertoire/alternateContinuations';
+import type { AlternateVariantSwitch } from '@/lib/moves/OpeningOpponent';
 import {
   reviewResultFromAttempt,
   type OpeningReviewAttemptSnapshot,
@@ -93,6 +101,10 @@ export default function OpeningPlayRoute() {
   const [revisionIds, setRevisionIds] = useState<{ fileId: string; pathId: string } | null>(null);
   const [lineLabel, setLineLabel] = useState<string | null>(null);
   const [trainingPathSans, setTrainingPathSans] = useState<string[] | null>(null);
+  const [trainingPathId, setTrainingPathId] = useState<string | null>(null);
+  const [alternateIndex, setAlternateIndex] = useState<AlternateMoveIndex | null>(null);
+  const [preferFolderId, setPreferFolderId] = useState<string | null>(null);
+  const bifurcationRef = useRef<BifurcationAttribution | null>(null);
 
   const rememberParked = useCallback((session: EphemeralOpeningSession) => {
     parkedRef.current = session;
@@ -102,20 +114,96 @@ export default function OpeningPlayRoute() {
     setRevisionIds({ fileId: session.fileId, pathId: session.pathId });
     setLineLabel(session.lineName?.trim() || session.displayName);
     setTrainingPathSans(session.pathSans);
+    setTrainingPathId(session.pathId);
+    setPreferFolderId(session.folderId);
+    bifurcationRef.current = emptyBifurcationAttribution({
+      attemptId: session.resumeAttemptId ?? `pending-${session.pathId}`,
+      pathId: session.pathId,
+      fileId: session.fileId,
+    });
   }, []);
 
   const applyLine = useCallback(
-    (rep: ParsedRepertoire, name: string, pgn: string, nextColor: PlayerColor) => {
+    (rep: ParsedRepertoire, name: string, pgn: string, nextColor: PlayerColor, index?: AlternateMoveIndex | null) => {
       setRepertoire(rep);
       setRepertoireName(name);
       setSourcePgn(pgn);
       setPlayerColor(nextColor);
+      setAlternateIndex(index ?? null);
       setError(null);
       setLoading(false);
       setLineKey((k) => k + 1);
     },
     [],
   );
+
+  const activationLookup = useCallback((fileId: string, pathId: string): boolean | null => {
+    const snap = openingReviewLineActivationStore.getSnapshot();
+    if (!snap?.migratedAt) return null;
+    return isLineActivatedForReview(snap, fileId, pathId);
+  }, []);
+
+  const scopedFromSession = useCallback(
+    (session: EphemeralOpeningSession) => {
+      const folder = repertoireService.getFolder(session.folderId);
+      const extras =
+        folder && folder.side === session.side
+          ? repertoireService
+              .getFiles(session.folderId)
+              .filter((f) => f.id !== session.fileId)
+              .map((f) => ({
+                fileId: f.id,
+                folderId: session.folderId,
+                pgnText: f.pgnText,
+                displayName: f.displayName?.trim() || f.filename,
+                reviewActivated: (pathId: string) => activationLookup(f.id, pathId),
+              }))
+          : [];
+      return buildScopedExerciseRepertoire(
+        {
+          fileId: session.fileId,
+          folderId: session.folderId,
+          pgnText: session.sourcePgn,
+          displayName: session.displayName,
+          reviewActivated: (pathId) => activationLookup(session.fileId, pathId),
+        },
+        extras,
+      );
+    },
+    [activationLookup],
+  );
+
+  const onAlternateVariantSwitch = useCallback((sw: AlternateVariantSwitch) => {
+    const hit = sw.hit;
+    setTrainingPathSans([...hit.sans]);
+    setTrainingPathId(hit.pathId);
+    setLineLabel(hit.lineName?.trim() || hit.displayName || null);
+    setRevisionIds((prev) =>
+      prev
+        ? { fileId: hit.fileId || prev.fileId, pathId: hit.pathId }
+        : { fileId: hit.fileId, pathId: hit.pathId },
+    );
+    const eph = parkedRef.current;
+    if (eph) {
+      const next: EphemeralOpeningSession = {
+        ...eph,
+        pathId: hit.pathId,
+        pathSans: [...hit.sans],
+        fileId: hit.fileId || eph.fileId,
+        lineName: hit.lineName?.trim() || hit.displayName || eph.lineName,
+      };
+      parkedRef.current = next;
+      setEphemeralOpeningSession(next);
+    }
+    if (bifurcationRef.current) {
+      bifurcationRef.current = recordBifurcation(bifurcationRef.current, {
+        ply: hit.plyIndex,
+        toPathId: hit.pathId,
+        toFileId: hit.fileId,
+        offReviewProgramme: sw.offReviewProgramme,
+      });
+    }
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -130,11 +218,13 @@ export default function OpeningPlayRoute() {
           originRef.current = eph.origin;
           rememberParked(eph);
           if (cancelled) return;
+          const scoped = scopedFromSession(eph);
           applyLine(
-            repertoireFromSans(eph.pathSans),
+            scoped.repertoire,
             eph.displayName,
-            eph.sourcePgn,
+            scoped.sourcePgn || eph.sourcePgn,
             eph.side === 'black' ? 'b' : 'w',
+            scoped.alternateIndex,
           );
           return;
         }
@@ -156,11 +246,13 @@ export default function OpeningPlayRoute() {
             rememberParked(session);
             originRef.current = 'review';
             if (cancelled) return;
+            const scoped = scopedFromSession(session);
             applyLine(
-              repertoireFromSans(session.pathSans),
+              scoped.repertoire,
               session.displayName,
-              session.sourcePgn,
+              scoped.sourcePgn || session.sourcePgn,
               session.side === 'black' ? 'b' : 'w',
+              scoped.alternateIndex,
             );
             return;
           }
@@ -212,7 +304,7 @@ export default function OpeningPlayRoute() {
     return () => {
       cancelled = true;
     };
-  }, [applyLine, color, fileId, folderId, fromOrigin, gameIndex, rememberParked, t]);
+  }, [applyLine, color, fileId, folderId, fromOrigin, gameIndex, rememberParked, scopedFromSession, t]);
 
   const requestNextLine = useCallback(() => {
     const eph = parkedRef.current;
@@ -238,11 +330,13 @@ export default function OpeningPlayRoute() {
       };
       setEphemeralOpeningSession(next);
       rememberParked(next);
+      const scoped = scopedFromSession(next);
       applyLine(
-        repertoireFromSans(pick.sans),
+        scoped.repertoire,
         eph.displayName,
-        eph.sourcePgn,
+        scoped.sourcePgn || eph.sourcePgn,
         eph.side === 'black' ? 'b' : 'w',
+        scoped.alternateIndex,
       );
       return;
     }
@@ -260,13 +354,15 @@ export default function OpeningPlayRoute() {
     if (!pick) return;
     const session = applyReviewPick(pick, 'review');
     rememberParked(session);
+    const scoped = scopedFromSession(session);
     applyLine(
-      repertoireFromSans(session.pathSans),
+      scoped.repertoire,
       session.displayName,
-      session.sourcePgn,
+      scoped.sourcePgn || session.sourcePgn,
       session.side === 'black' ? 'b' : 'w',
+      scoped.alternateIndex,
     );
-  }, [applyLine, rememberParked]);
+  }, [applyLine, rememberParked, scopedFromSession]);
 
   if (loading) {
     return (
@@ -329,11 +425,31 @@ export default function OpeningPlayRoute() {
       strengthBandId={strengthBandId}
       lineLabel={lineLabel}
       trainingPathSans={trainingPathSans}
+      trainingPathId={trainingPathId}
+      alternateIndex={alternateIndex}
+      alternatePreferFolderId={preferFolderId}
+      onAlternateVariantSwitch={onAlternateVariantSwitch}
       reviewFileId={revisionIds?.fileId ?? parkedRef.current?.fileId ?? null}
       onPersistReviewResult={
         originRef.current !== 'review'
           ? undefined
           : async (stats: OpeningReviewAttemptSnapshot) => {
+              const attr = bifurcationRef.current;
+              // Lot 04: never credit the abandoned start line after a bifurcation;
+              // credit only the path actually completed (and never auto-activate).
+              if (attr?.withholdStartedPathCredit && attr.creditPathId) {
+                if (attr.bifurcations.some((b) => b.offReviewProgramme)) {
+                  // Off-programme learning continuation — no revision success write.
+                  return;
+                }
+                await commitOpeningReviewAttempt(
+                  'review',
+                  attr.activeFileId || revisionIds?.fileId,
+                  attr.creditPathId,
+                  reviewResultFromAttempt(stats),
+                );
+                return;
+              }
               await commitOpeningReviewAttempt(
                 'review',
                 revisionIds?.fileId,
@@ -357,6 +473,7 @@ export default function OpeningPlayRoute() {
           pathId={revisionIds?.pathId}
           pathSans={trainingPathSans}
           trainingSide={playerColor === 'b' ? 'black' : 'white'}
+          bifurcationRef={bifurcationRef}
         />
         <OpeningGameScreen pathSans={trainingPathSans} hasOtherVariant={hasOtherVariant} />
       </ApplyInitialColor>
@@ -370,19 +487,30 @@ function ReviewAttemptRecorder({
   pathId,
   pathSans,
   trainingSide,
+  bifurcationRef,
 }: {
   origin: 'review' | 'study' | null;
   fileId?: string;
   pathId?: string;
   pathSans?: string[] | null;
   trainingSide: 'white' | 'black';
+  bifurcationRef: React.MutableRefObject<BifurcationAttribution | null>;
 }) {
   const { trainingState, reviewStats } = useOpeningGame();
   const statsSessionIdRef = useRef(newOpeningStatsId('osess'));
   const statsPersistedRef = useRef(false);
   const startedAtIsoRef = useRef(new Date().toISOString());
+  const startedPathIdRef = useRef(pathId);
 
   useEffect(() => {
+    // Mid-exercise Lot 04 path switches update `pathId` without remounting the
+    // recorder's parent key — never mint a second attemptId / clear persisted.
+    if (bifurcationRef.current?.bifurcations.length) {
+      if (bifurcationRef.current.attemptId) {
+        statsSessionIdRef.current = bifurcationRef.current.attemptId;
+      }
+      return;
+    }
     statsPersistedRef.current = false;
     const eph = getEphemeralOpeningSession();
     const parked = peekParkedOpeningExerciseAttempt();
@@ -393,8 +521,15 @@ function ReviewAttemptRecorder({
     if (eph && resumeId && eph.resumeAttemptId !== resumeId) {
       setEphemeralOpeningSession({ ...eph, resumeAttemptId: resumeId });
     }
+    if (bifurcationRef.current) {
+      bifurcationRef.current = {
+        ...bifurcationRef.current,
+        attemptId: statsSessionIdRef.current,
+      };
+    }
     startedAtIsoRef.current = new Date().toISOString();
-  }, [pathId]);
+    startedPathIdRef.current = pathId;
+  }, [bifurcationRef, pathId]);
 
   const persistStats = useCallback(
     (status: 'completed' | 'abandoned' | 'interrupted') => {
@@ -409,13 +544,16 @@ function ReviewAttemptRecorder({
         return;
       }
       statsPersistedRef.current = true;
+      const attr = bifurcationRef.current;
+      const creditFileId = attr?.activeFileId || fileId;
+      const creditPathId = attr?.creditPathId || pathId;
       const contentRevision =
-        openingEnrichmentStore.getFileMeta(fileId)?.contentRevision ?? null;
+        openingEnrichmentStore.getFileMeta(creditFileId)?.contentRevision ?? null;
       const endedAtIso = new Date().toISOString();
       void persistPlayOpeningStats({
         snapshot: reviewStats,
-        fileId,
-        pathId,
+        fileId: creditFileId,
+        pathId: creditPathId,
         pathSans,
         trainingSide,
         contentRevision,
@@ -433,7 +571,7 @@ function ReviewAttemptRecorder({
         statsPersistedRef.current = false;
       });
     },
-    [fileId, pathId, pathSans, reviewStats, trainingSide],
+    [bifurcationRef, fileId, pathId, pathSans, reviewStats, trainingSide],
   );
 
   useEffect(() => {
@@ -442,8 +580,20 @@ function ReviewAttemptRecorder({
     }
     persistStats('completed');
     if (origin !== 'review') return;
-    void commitOpeningReviewAttempt('review', fileId, pathId, reviewResultFromAttempt(reviewStats));
-  }, [fileId, origin, pathId, persistStats, reviewStats, trainingState]);
+    const attr = bifurcationRef.current;
+    if (attr?.bifurcations.some((b) => b.offReviewProgramme)) {
+      // Learning continuation of a disabled line — do not mark review success.
+      return;
+    }
+    const creditFile = attr?.activeFileId || fileId;
+    const creditPath = attr?.creditPathId || pathId;
+    void commitOpeningReviewAttempt(
+      'review',
+      creditFile,
+      creditPath,
+      reviewResultFromAttempt(reviewStats),
+    );
+  }, [bifurcationRef, fileId, origin, pathId, persistStats, reviewStats, trainingState]);
 
   const trainingStateRef = useRef(trainingState);
   trainingStateRef.current = trainingState;

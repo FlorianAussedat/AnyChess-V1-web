@@ -18,3 +18,12 @@ export {
   type OpeningAssistanceCounters,
   type OpeningAssistanceStatsPatch,
 } from './qualifyAssistance.ts';
+export {
+  assistPieceMessageKey,
+  pieceKindFromSan,
+  buildLevel1Hint,
+  buildLevel2PreciseHint,
+  buildLevel3RevealMove,
+  preciseHintDestination,
+  type AssistPieceKind,
+} from './assistLevels.ts';

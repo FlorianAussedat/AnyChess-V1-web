@@ -78,7 +78,8 @@ describe('assistance before any error (Réciter)', () => {
 
     const hint = session.hintExpectedMove();
     assert.equal(hint.kind, 'hinted');
-    assert.equal(hint.cue, 'P');
+    // Lot 04: level-1 cue is a localised piece sentence (pawn for 1.e4).
+    assert.match(String(hint.cue ?? ''), /pion|pawn|P/i);
     assert.equal(session.snapshot().hintsUsed, 1);
     assert.equal(session.snapshot().correctCount, 0); // did not advance
 

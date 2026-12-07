@@ -44,7 +44,7 @@ import { NumberedSanRows } from '@/components/moves/NumberedSanRows';
 import { ExpectedMoveAssistBlock } from '@/components/openings/ExpectedMoveAssistBlock';
 import { sideLabel } from '@/components/RepertoireSidePicker';
 import { useActiveSessionBack } from '@/hooks/useActiveSessionBack';
-import { repertoireService, mixedTrainingKey, pickMixedLine, filterEntriesByReviewSide, ephemeralSessionForOrigin, getEphemeralOpeningSession, repertoireFromSans, leaveEphemeralOpeningExercise, applyReviewPick, pickReviewLineFromMemory, listReviewPoolEntries, openingReviewLineActivationStore, recordOpeningRevisionResult, setEphemeralOpeningSession, trainingPathsForPgn } from '@/lib/repertoire';
+import { repertoireService, mixedTrainingKey, pickMixedLine, filterEntriesByReviewSide, ephemeralSessionForOrigin, getEphemeralOpeningSession, repertoireFromSans, leaveEphemeralOpeningExercise, applyReviewPick, pickReviewLineFromMemory, listReviewPoolEntries, openingReviewLineActivationStore, recordOpeningRevisionResult, setEphemeralOpeningSession, trainingPathsForPgn, buildScopedExerciseRepertoire, isLineActivatedForReview } from '@/lib/repertoire';
 import { resolveNextReviewPick, requeueFailedOpeningLine } from '@/lib/openingRevision';
 import type { ReviewSideFilter } from '@/lib/repertoire';
 import { getOpeningDisplayName } from '@/lib/openings';
@@ -65,6 +65,7 @@ import { useAudioSettings } from '@/hooks/useAudioSettings';
 import { ReciteEndPanel } from '@/components/openings/ReciteEndPanel';
 import type { OpeningExerciseFeeling } from '@/lib/openingStats/types';
 import { presentAppDialog } from '@/lib/ui/appDialogStore';
+import { resolveExpectedMoveInfo } from '@/lib/openingsAssistance';
 
 function openingLabelFromRepertoire(rep: {
   headers: Array<Record<string, string>>;
@@ -286,9 +287,30 @@ export default function ContinueLineScreen() {
       statsLineRef.current = null;
       const eph = ephemeralSessionForOrigin(fromOrigin);
       if (eph?.origin === 'study') {
-        const rep = repertoireFromSans(eph.pathSans);
-        const path = rep.trainingPaths?.[0];
+        const snapAct = openingReviewLineActivationStore.getSnapshot();
+        const scoped = buildScopedExerciseRepertoire({
+          fileId: eph.fileId,
+          folderId: eph.folderId,
+          pgnText: eph.sourcePgn,
+          displayName: eph.displayName,
+          reviewActivated: (pathId) =>
+            snapAct?.migratedAt
+              ? isLineActivatedForReview(snapAct, eph.fileId, pathId)
+              : null,
+        });
+        const rep = scoped.repertoire;
+        const path =
+          rep.trainingPaths?.find((p) => p.id === eph.pathId) ??
+          rep.trainingPaths?.find(
+            (p) => p.sans.join(' ') === eph.pathSans.join(' '),
+          ) ??
+          rep.trainingPaths?.[0];
         const session = sessionRef.current;
+        session.setAlternateScope({
+          index: scoped.alternateIndex,
+          preferFileId: eph.fileId,
+          preferFolderId: eph.folderId,
+        });
         activeFolderIdRef.current = eph.folderId;
         statsLineRef.current = {
           fileId: eph.fileId,
@@ -367,9 +389,50 @@ export default function ContinueLineScreen() {
             })();
         if (sessionData) {
           reviewSideRef.current = sessionData.side;
-          const rep = repertoireFromSans(sessionData.pathSans);
-          const path = rep.trainingPaths?.[0];
+          const snapAct = openingReviewLineActivationStore.getSnapshot();
+          const folder = repertoireService.getFolder(sessionData.folderId);
+          const extras =
+            folder && folder.side === sessionData.side
+              ? repertoireService
+                  .getFiles(sessionData.folderId)
+                  .filter((f) => f.id !== sessionData.fileId)
+                  .map((f) => ({
+                    fileId: f.id,
+                    folderId: sessionData.folderId,
+                    pgnText: f.pgnText,
+                    displayName: f.displayName?.trim() || f.filename,
+                    reviewActivated: (pathId: string) =>
+                      snapAct?.migratedAt
+                        ? isLineActivatedForReview(snapAct, f.id, pathId)
+                        : null,
+                  }))
+              : [];
+          const scoped = buildScopedExerciseRepertoire(
+            {
+              fileId: sessionData.fileId,
+              folderId: sessionData.folderId,
+              pgnText: sessionData.sourcePgn,
+              displayName: sessionData.displayName,
+              reviewActivated: (pathId) =>
+                snapAct?.migratedAt
+                  ? isLineActivatedForReview(snapAct, sessionData.fileId, pathId)
+                  : null,
+            },
+            extras,
+          );
+          const rep = scoped.repertoire;
+          const path =
+            rep.trainingPaths?.find((p) => p.id === sessionData.pathId) ??
+            rep.trainingPaths?.find(
+              (p) => p.sans.join(' ') === sessionData.pathSans.join(' '),
+            ) ??
+            rep.trainingPaths?.[0];
           const session = sessionRef.current;
+          session.setAlternateScope({
+            index: scoped.alternateIndex,
+            preferFileId: sessionData.fileId,
+            preferFolderId: sessionData.folderId,
+          });
           activeFolderIdRef.current = sessionData.folderId;
           session.start(rep, sessionData.displayName, {
             path: path ?? undefined,
@@ -647,16 +710,27 @@ export default function ContinueLineScreen() {
     setLineSeekPly(null);
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         if (result.snapshot.phase === 'completed') {
-          setFeedback(t('openings.lineComplete'));
+          setFeedback(result.variantBanner ?? t('openings.lineComplete'));
           speak(t('openings.lineComplete'));
           showBilanIfNeeded(result.snapshot);
         } else {
           const opponent = result.autoPlayedSans?.[result.autoPlayedSans.length - 1];
-          setFeedback(
-            opponent
-              ? `${t('openings.okMove', { san: formatSanForDisplay(move.san, chessNotation) })} · ${t('openings.reciteLastOpponent', { move: formatSanForDisplay(opponent, chessNotation) })}`
-              : t('openings.okMove', { san: formatSanForDisplay(move.san, chessNotation) }),
-          );
+          const ok = opponent
+            ? `${t('openings.okMove', { san: formatSanForDisplay(move.san, chessNotation) })} · ${t('openings.reciteLastOpponent', { move: formatSanForDisplay(opponent, chessNotation) })}`
+            : t('openings.okMove', { san: formatSanForDisplay(move.san, chessNotation) });
+          setFeedback(result.variantBanner ? `${result.variantBanner} · ${ok}` : ok);
+        }
+        if (result.snapshot.lineId) {
+          statsLineRef.current = {
+            fileId: statsLineRef.current?.fileId ?? reviewLineRef.current?.fileId ?? '',
+            pathId: result.snapshot.lineId,
+          };
+          if (reviewLineRef.current) {
+            reviewLineRef.current = {
+              ...reviewLineRef.current,
+              pathId: result.snapshot.lineId,
+            };
+          }
         }
         return;
       }
@@ -1021,12 +1095,13 @@ export default function ContinueLineScreen() {
         <OpeningExerciseEndActions
           testID="recite-assist-actions"
           primaryId={null}
-          leading={['hint', 'reveal-move', ...(assistBlock?.level === 'reveal-line' ? ['view-course' as const] : [])]}
+          leading={['hint', 'precise-hint', 'reveal-move', ...(assistBlock?.level === 'reveal-line' ? ['view-course' as const] : [])]}
           actions={buildAssistanceActions({ boardVisible: false })
             .filter(({ id }) => id !== 'view-course' || !!viewCourse)
             .map((action) => ({
               ...action,
               testID: action.id === 'hint' ? 'recite-hint'
+                : action.id === 'precise-hint' ? 'recite-precise-hint'
                 : action.id === 'reveal-move' ? 'recite-reveal'
                 : action.id === 'reveal-line' ? 'recite-reveal-line' : action.testID,
             }))}
@@ -1036,6 +1111,30 @@ export default function ContinueLineScreen() {
               setSnap(result.snapshot);
               if (result.cue) {
                 setAssistBlock({ level: 'hint', label: '', cue: result.cue, comment: null });
+              }
+            }
+            if (id === 'precise-hint') {
+              const result = sessionRef.current.hintExpectedMove();
+              setSnap(result.snapshot);
+              const expected = result.expectedSan;
+              if (expected) {
+                const info = resolveExpectedMoveInfo({
+                  fen: result.snapshot.currentFen,
+                  san: expected,
+                });
+                if (info) {
+                  setAssistBlock({
+                    level: 'hint',
+                    label: info.san,
+                    cue: t('openings.assistPreciseHintStatus', {
+                      piece: result.cue ?? '',
+                      square: info.to,
+                    }),
+                    comment: null,
+                  });
+                } else if (result.cue) {
+                  setAssistBlock({ level: 'hint', label: '', cue: result.cue, comment: null });
+                }
               }
             }
             if (id === 'reveal-move') onReveal();

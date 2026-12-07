@@ -193,6 +193,29 @@ export {
   resolvedFinalLineComment,
 } from './reviewLineComment';
 export { repertoireFromSans } from './repertoireFromSans';
+export {
+  buildAlternateMoveIndex,
+  lookupAlternateContinuations,
+  selectAlternateContinuation,
+  mergeAlternateMoveIndexes,
+  alternateMetasFromTrainingPaths,
+  emptyBifurcationAttribution,
+  recordBifurcation,
+  remainingSansAfterHit,
+  isMoveOnActivePath,
+} from './alternateContinuations';
+export type {
+  AlternatePathMeta,
+  AlternateContinuationHit,
+  AlternateMoveIndex,
+  AlternateLookupResult,
+  BifurcationAttribution,
+} from './alternateContinuations';
+export { buildScopedExerciseRepertoire } from './buildScopedExerciseRepertoire';
+export type {
+  ScopedExerciseSource,
+  ScopedExerciseRepertoire,
+} from './buildScopedExerciseRepertoire';
 export { analyzeDeviation } from './RepertoireDeviationAnalyzer';
 export type { DeviationAnalysis, TheoryContinuationStep } from './RepertoireDeviationAnalyzer';
 export {

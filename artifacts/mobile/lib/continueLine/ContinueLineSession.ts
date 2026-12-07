@@ -13,6 +13,11 @@ import type { Move } from 'chess.js';
 import { DEFAULT_FEN } from '../repertoire/repertoireTree.ts';
 import type { ParsedRepertoire } from '../repertoire/types.ts';
 import {
+  lookupAlternateContinuations,
+  remainingSansAfterHit,
+  type AlternateMoveIndex,
+} from '../repertoire/alternateContinuations.ts';
+import {
   fenAfterSans,
   sampleRandomPath,
 } from './RepertoireBranchSelector.ts';
@@ -38,6 +43,9 @@ export type ContinueLineAttemptResult = {
   snapshot: ContinueLineSessionSnapshot;
   /** Opponent SANs auto-played after a correct user move (or at session start). */
   autoPlayedSans?: string[];
+  /** Lot 04 — soft banner after accepting an alternate repertoire continuation. */
+  variantBanner?: string | null;
+  offReviewProgramme?: boolean;
 };
 
 function countUserMoves(sans: readonly string[], side: ReciteTrainingSide): number {
@@ -82,10 +90,26 @@ export class ContinueLineSession {
   private attemptsOnPly = 0;
   private plyStartedAtMs: number | null = null;
   private nowFn: () => number = () => Date.now();
+  /** Lot 04 — position→uci index of repertoire alternatives (same camp). */
+  private alternateIndex: AlternateMoveIndex | null = null;
+  private preferFileId: string | null = null;
+  private preferFolderId: string | null = null;
+  private lastVariantBanner: string | null = null;
+  private lastOffReviewProgramme = false;
 
   /** Test hook for deterministic clocks. */
   setNow(now: () => number): void {
     this.nowFn = now;
+  }
+
+  setAlternateScope(input: {
+    index?: AlternateMoveIndex | null;
+    preferFileId?: string | null;
+    preferFolderId?: string | null;
+  }): void {
+    this.alternateIndex = input.index ?? null;
+    if (input.preferFileId !== undefined) this.preferFileId = input.preferFileId;
+    if (input.preferFolderId !== undefined) this.preferFolderId = input.preferFolderId;
   }
 
   loadError(message: string): void {
@@ -351,6 +375,103 @@ export class ContinueLineSession {
     return this.snapshot();
   }
 
+  /**
+   * Lot 04 — if `move` exists in the alternate repertoire index, rebind the
+   * active path / branchTail and accept without counting an error.
+   */
+  private tryAcceptAlternate(move: Move): ContinueLineAttemptResult | null {
+    if (!this.alternateIndex || !this.path) return null;
+    const uci = `${move.from}${move.to}${move.promotion ?? ''}`;
+    const historyBefore = this.board.history();
+    const lookup = lookupAlternateContinuations(
+      this.alternateIndex,
+      this.board.fen(),
+      uci,
+      {
+        historySans: historyBefore,
+        preferFileId: this.preferFileId,
+        preferFolderId: this.preferFolderId,
+        preferPathId: this.path.id,
+      },
+    );
+    if (lookup.kind !== 'hit') return null;
+
+    const played = this.board.move({
+      from: move.from,
+      to: move.to,
+      promotion: move.promotion || 'q',
+    });
+    if (!played) return null;
+
+    const hit = lookup.selected;
+    const newPath: ContinueLinePath = {
+      id: hit.pathId,
+      sans: [...hit.sans],
+      fensBefore: [],
+      choices: [],
+      sourceLabel: hit.lineName ?? hit.displayName,
+    };
+    // Rebuild fensBefore for the new path from its start.
+    try {
+      const probe = new Chess(hit.startFen || DEFAULT_FEN);
+      for (const san of newPath.sans) {
+        newPath.fensBefore.push(probe.fen());
+        if (!probe.move(san)) break;
+      }
+    } catch {
+      // Keep empty fensBefore — branchTail still drives the exercise.
+    }
+
+    this.path = newPath;
+    this.sourceLabel = newPath.sourceLabel ?? this.sourceLabel;
+    this.branchTail = remainingSansAfterHit(hit);
+    this.correctCount += 1;
+    this.awaitingRetry = false;
+    this.incorrectSan = null;
+    this.validAlternatives = [];
+    this.proposedContinuation = [];
+    this.attemptsOnPly += 1;
+
+    const label = hit.lineName?.trim() || hit.displayName.trim() || hit.san;
+    this.lastOffReviewProgramme = lookup.offReviewProgramme;
+    this.lastVariantBanner = lookup.offReviewProgramme
+      ? tMsg('openings.variantOffReviewProgramme', { name: label })
+      : tMsg('openings.variantSwitchAccepted', { name: label });
+
+    const firstTry = !this.plyHadError && !this.plyHadReveal && !this.plyHadHint;
+    if (firstTry) this.firstTryCorrect += 1;
+    this.pushEvent(firstTry ? 'correct-first-try' : 'correct-after-error', {
+      expectedSan: hit.san,
+      playedSan: move.san,
+      firstTrySuccess: firstTry,
+      assisted: false,
+      autonomousSuccess: firstTry,
+      revealed: false,
+      hintedOnPly: this.plyHadHint,
+    });
+
+    if (this.branchTail.length === 0) {
+      this.phase = 'completed';
+      this.lineCompleted = true;
+      return {
+        kind: 'correct',
+        snapshot: this.snapshot(),
+        autoPlayedSans: [],
+        variantBanner: this.lastVariantBanner,
+        offReviewProgramme: this.lastOffReviewProgramme,
+      };
+    }
+
+    const autoPlayedSans = this.autoPlayOpponentFromBranch();
+    return {
+      kind: 'correct',
+      snapshot: this.snapshot(),
+      autoPlayedSans,
+      variantBanner: this.lastVariantBanner,
+      offReviewProgramme: this.lastOffReviewProgramme,
+    };
+  }
+
   applyChessMove(move: Move): ContinueLineAttemptResult {
     if (this.phase !== 'reciting' || !this.rep) {
       return { kind: 'wrong', snapshot: this.snapshot() };
@@ -360,8 +481,14 @@ export class ContinueLineSession {
       return { kind: 'wrong', snapshot: this.snapshot() };
     }
 
+    this.lastVariantBanner = null;
+    this.lastOffReviewProgramme = false;
+
     const expected = this.branchTail[0] ?? null;
     if (!expected || move.san !== expected) {
+      const alt = this.tryAcceptAlternate(move);
+      if (alt) return alt;
+
       this.awaitingRetry = true;
       this.incorrectSan = move.san;
       this.validAlternatives = expected ? [expected] : [];
@@ -384,6 +511,8 @@ export class ContinueLineSession {
     });
     if (!played || played.san !== expected) {
       if (played) this.board.undo();
+      const alt = this.tryAcceptAlternate(move);
+      if (alt) return alt;
       this.awaitingRetry = true;
       this.incorrectSan = move.san;
       this.validAlternatives = [expected];
@@ -473,7 +602,21 @@ export class ContinueLineSession {
     this.hintsUsed += 1;
     this.plyHadHint = true;
     this.attemptsOnPly += 1;
-    const cue = /^[KQRBN]/.test(expected) ? expected[0]! : 'P';
+    // Lot 04 level 1: localised piece sentence (no destination).
+    const pieceLetter = /^[KQRBN]/.test(expected) ? expected[0]! : 'P';
+    const pieceKey =
+      pieceLetter === 'K'
+        ? 'openings.assistPieceKing'
+        : pieceLetter === 'Q'
+          ? 'openings.assistPieceQueen'
+          : pieceLetter === 'R'
+            ? 'openings.assistPieceRook'
+            : pieceLetter === 'B'
+              ? 'openings.assistPieceBishop'
+              : pieceLetter === 'N'
+                ? 'openings.assistPieceKnight'
+                : 'openings.assistPiecePawn';
+    const cue = tMsg(pieceKey);
     this.pushEvent('hinted', {
       expectedSan: expected,
       hintedOnPly: true,

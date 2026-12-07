@@ -29,8 +29,13 @@ export interface MoveProvider {
 /** Selects opponent moves from a merged repertoire tree. */
 export class OpeningMoveProvider implements MoveProvider {
   private selectedPath: ContinueLinePath | null = null;
+  /** Preferred training path id (Lot 04 — stick until a repertoire bifurcation). */
+  private preferredPathId: string | null = null;
 
-  newGame(): void { this.selectedPath = null; }
+  newGame(): void {
+    this.selectedPath = null;
+    // Keep preferredPathId across newGame so remounts can re-seed from host.
+  }
 
   constructor(
     private repertoire: ParsedRepertoire,
@@ -40,6 +45,29 @@ export class OpeningMoveProvider implements MoveProvider {
   setRepertoire(repertoire: ParsedRepertoire): void {
     this.repertoire = repertoire;
     this.selectedPath = null;
+  }
+
+  /**
+   * Seed / rebind the sticky book path (e.g. after an alternate-variant switch).
+   * When `pathId` is null, clears preference so the next pick samples freely.
+   */
+  setPreferredPath(pathId: string | null, path?: ContinueLinePath | null): void {
+    this.preferredPathId = pathId;
+    if (path) this.selectedPath = path;
+    else if (pathId) {
+      this.selectedPath =
+        trainingPaths(this.repertoire).find((p) => p.id === pathId) ?? this.selectedPath;
+    } else {
+      this.selectedPath = null;
+    }
+  }
+
+  getSelectedPath(): ContinueLinePath | null {
+    return this.selectedPath;
+  }
+
+  getPreferredPathId(): string | null {
+    return this.preferredPathId;
   }
 
   /** All book moves for a FEN, or empty when out of book. */
@@ -58,9 +86,41 @@ export class OpeningMoveProvider implements MoveProvider {
     const candidates = trainingPaths(this.repertoire).filter(path =>
       path.sans.length > history.length && history.every((san, index) => path.sans[index] === san) &&
       path.fensBefore[history.length]?.split(' ').slice(0, 4).join(' ') === fen.split(' ').slice(0, 4).join(' '));
+    // Prefer the seeded training path when it still matches history (Lot 04).
+    if (
+      this.preferredPathId &&
+      candidates.some((p) => p.id === this.preferredPathId) &&
+      this.selectedPath?.id !== this.preferredPathId
+    ) {
+      this.selectedPath =
+        candidates.find((p) => p.id === this.preferredPathId) ?? this.selectedPath;
+    }
     if (this.settings.mode === 'uniform-random' && !candidates.some(p => p.id === this.selectedPath?.id)) {
-      const index = uniformLineIndex(candidates.length, this.settings.rng ?? Math.random);
-      this.selectedPath = candidates[index] ?? null;
+      const preferred = this.preferredPathId
+        ? candidates.find((p) => p.id === this.preferredPathId)
+        : null;
+      if (preferred) {
+        this.selectedPath = preferred;
+      } else {
+        const index = uniformLineIndex(candidates.length, this.settings.rng ?? Math.random);
+        this.selectedPath = candidates[index] ?? null;
+      }
+    }
+    // Player bifurcation: sticky path no longer matches — adopt the unique candidate
+    // or sample among remaining compatible paths (never ask the user).
+    if (
+      this.selectedPath &&
+      !candidates.some((p) => p.id === this.selectedPath!.id) &&
+      candidates.length > 0
+    ) {
+      const preferred = this.preferredPathId
+        ? candidates.find((p) => p.id === this.preferredPathId)
+        : null;
+      this.selectedPath =
+        preferred ??
+        candidates[uniformLineIndex(candidates.length, this.settings.rng ?? Math.random)] ??
+        null;
+      if (this.selectedPath) this.preferredPathId = this.selectedPath.id;
     }
     const choice = this.settings.mode === 'uniform-random' && this.selectedPath && candidates.some(p => p.id === this.selectedPath!.id)
       ? this.selectedPath.choices[history.length]

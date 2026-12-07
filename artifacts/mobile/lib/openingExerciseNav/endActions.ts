@@ -30,6 +30,7 @@ export type OpeningExerciseEndActionId =
   | 'view-line-progress'
   | 'undo-think-again'
   | 'hint'
+  | 'precise-hint'
   | 'reveal-move'
   | 'reveal-line'
   | 'add-to-review'
@@ -174,6 +175,9 @@ export function buildAssistanceActions(input: {
 }): OpeningExerciseEndAction[] {
   return [
     action('hint', 'openings.assistHint', true, { testID: 'opening-assist-hint' }),
+    action('precise-hint', 'openings.assistPreciseHint', true, {
+      testID: 'opening-assist-precise-hint',
+    }),
     action('reveal-move', 'openings.assistRevealMove', true, {
       testID: 'theory-show-expected',
       primary: true,

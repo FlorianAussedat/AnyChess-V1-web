@@ -120,6 +120,8 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
     theoryExit,
     repertoireName,
     openingLabel,
+    variantSwitchBanner,
+    clearVariantSwitchBanner,
     strengthBandLabel,
     strengthBandId,
     setStrengthBandId,
@@ -136,6 +138,7 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
     continueVsEngine,
     undoAndThinkAgain,
     hintExpectedMove,
+    showPreciseHint,
     showExpectedMove,
   markContinuationRevealed,
   assistArrow,
@@ -618,6 +621,22 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
         )}
 
         <OpeningVariationLabel label={openingLabel} />
+        {variantSwitchBanner ? (
+          <Text
+            testID="opening-variant-switch-banner"
+            onPress={clearVariantSwitchBanner}
+            style={{
+              color: colors.primary,
+              fontFamily: 'Inter_400Regular',
+              fontSize: 13,
+              lineHeight: 18,
+              marginHorizontal: 16,
+              marginBottom: 8,
+            }}
+          >
+            {variantSwitchBanner}
+          </Text>
+        ) : null}
 
         <View style={styles.statusRow} testID="opening-status-row">
           <View style={styles.statusGrow}>
@@ -714,7 +733,12 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
           <OpeningExerciseEndActions
             testID="theory-mid-assist-actions"
             primaryId={null}
-            leading={['hint', 'reveal-move', ...(expectedHint?.level === 'reveal-line' ? ['view-course' as const] : [])]}
+            leading={[
+              'hint',
+              'precise-hint',
+              'reveal-move',
+              ...(expectedHint?.level === 'reveal-line' ? ['view-course' as const] : []),
+            ]}
             actions={buildAssistanceActions({ boardVisible, canRevealLine }).filter(({ id }) =>
               id !== 'undo-think-again' && (id !== 'view-course' || !!currentSession))}
             onAction={(id) => {
@@ -726,6 +750,18 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
                     label: hint.label,
                     cue: hint.cue,
                     comment: hint.comment,
+                  });
+                }
+                return;
+              }
+              if (id === 'precise-hint') {
+                const precise = showPreciseHint();
+                if (precise) {
+                  setExpectedHint({
+                    level: 'hint',
+                    label: precise.label,
+                    cue: precise.cue,
+                    comment: precise.comment,
                   });
                 }
                 return;
