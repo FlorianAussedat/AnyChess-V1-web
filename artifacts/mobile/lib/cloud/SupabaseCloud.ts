@@ -542,7 +542,7 @@ export class SupabaseCloudRemote implements CloudRemote {
     const url = resolveSupabaseUrl();
     if (!url) throw new CloudOperationError('remote_service', 'remote.private_backups.config', 'remote');
     const response = await this.authorizedFetch(
-      `${url}/rest/v1/user_private_backups?user_id=eq.${encodeURIComponent(userId)}&select=id,created_at,label,inventory,content_sha256,byte_size&order=created_at.desc`,
+      `${url}/rest/v1/user_private_backups?user_id=eq.${encodeURIComponent(userId)}&select=id,created_at,label,source,keep_forever,inventory,content_sha256,byte_size&order=created_at.desc`,
       { method: 'GET' },
     );
     const body = await authRequest(() => response.text());
@@ -567,14 +567,24 @@ export class SupabaseCloudRemote implements CloudRemote {
         id: string;
         created_at: string;
         label?: string | null;
+        source?: string | null;
+        keep_forever?: boolean | null;
         inventory?: CloudPrivateBackupMeta['inventory'];
         content_sha256: string;
         byte_size: number;
       };
+      const source =
+        r.source === 'automatic' || r.source === 'manual'
+          ? r.source
+          : r.label?.startsWith('auto')
+            ? 'automatic'
+            : 'manual';
       return {
         id: r.id,
         createdAtIso: r.created_at,
         label: r.label ?? null,
+        source,
+        keepForever: r.keep_forever === true || source === 'manual',
         inventory: r.inventory ?? {
           folderCount: 0,
           fileCount: 0,
@@ -607,6 +617,8 @@ export class SupabaseCloudRemote implements CloudRemote {
           user_id: userId,
           created_at: backup.createdAtIso,
           label: backup.label ?? null,
+          source: backup.source ?? 'manual',
+          keep_forever: backup.keepForever === true || backup.source === 'manual',
           inventory: backup.inventory,
           content_sha256: backup.contentSha256,
           byte_size: backup.byteSize,
@@ -632,14 +644,22 @@ export class SupabaseCloudRemote implements CloudRemote {
       id: string;
       created_at: string;
       label?: string | null;
+      source?: string | null;
+      keep_forever?: boolean | null;
       inventory?: CloudPrivateBackupMeta['inventory'];
       content_sha256: string;
       byte_size: number;
     };
+    const source =
+      r.source === 'automatic' || r.source === 'manual'
+        ? r.source
+        : backup.source ?? 'manual';
     return {
       id: r.id,
       createdAtIso: r.created_at,
       label: r.label ?? null,
+      source,
+      keepForever: r.keep_forever === true || source === 'manual',
       inventory: r.inventory ?? backup.inventory,
       byteSize: r.byte_size,
       contentSha256: r.content_sha256,

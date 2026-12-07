@@ -46,10 +46,18 @@ import {
 } from './syncableKeys.ts';
 import { decideCloudTransfer } from './syncTransport.ts';
 import { cloudOperationCoordinator } from './operationCoordinator.ts';
+import {
+  parseWorkspaceGeneration,
+  remoteGenerationBlocksPush,
+  WORKSPACE_GENERATION_DOC_KEY,
+} from './workspaceGeneration.ts';
+import { CloudOperationError } from './diagnostics.ts';
+import { readCloudAutoSyncEnabled } from './autoSyncPreference.ts';
 import type {
   CloudAuth,
   CloudAuthResult,
   AuthAttemptOptions,
+  CloudDocument,
   CloudRemote,
   CloudSyncStatus,
   CloudUser,
@@ -1050,7 +1058,12 @@ export class CloudSyncEngine {
     }
     this.setState({ user, status: 'syncing', lastError: null });
     // Serialize against restore / account switch (Lot 10 inter-op lock).
-    const began = await cloudOperationCoordinator.tryBegin('sync', ownerId);
+    const began = await cloudOperationCoordinator.tryBegin(
+      'sync',
+      ownerId,
+      undefined,
+      this.storage,
+    );
     if (!began.ok) {
       this.setState({
         user,
@@ -1059,6 +1072,7 @@ export class CloudSyncEngine {
       });
       return this.getState();
     }
+    const syncToken = began.lock.token;
     try {
       this.syncAudit.reads++;
       const remoteDocs = await cloudStep('sync.list_documents', 'remote', () => this.remote.listDocuments(user.id));
@@ -1070,24 +1084,102 @@ export class CloudSyncEngine {
       );
       const localDocs = await cloudStep('sync.read_documents', 'local', () => readDocs(this.storage));
       if (stale()) return this.getState();
+      const localGen = parseWorkspaceGeneration(localDocs[WORKSPACE_GENERATION_DOC_KEY] ?? null);
+      const remoteGen = parseWorkspaceGeneration(
+        remoteMap.get(WORKSPACE_GENERATION_DOC_KEY)?.payload ?? null,
+      );
+      // Stale device after keep-local replace: pull/merge only — never push older corpus.
+      const blockPush = remoteGenerationBlocksPush(localGen, remoteGen);
       if (syncKeys.some(key => remoteMap.get(key)?.payload != null && !documentPayloadsEqual(remoteMap.get(key)?.payload, localDocs[key]))) {
         await cloudStep('sync.backup', 'local', () => this.backupLocal(false));
       }
       const merged: Record<string, string | null> = { ...localDocs };
-      const push = async (key: string, payload: string) => {
+      const refreshRemoteRow = async (key: string): Promise<CloudDocument | undefined> => {
+        const latest = await this.remote.listDocuments(ownerId);
+        for (const doc of latest) remoteMap.set(doc.docKey, doc);
+        return remoteMap.get(key);
+      };
+      const push = async (key: string, payload: string): Promise<boolean> => {
+        if (blockPush) return true;
         const sessionUser = await this.auth.getUser();
         if (stale() || !sessionUser || sessionUser.id !== ownerId) return false;
-        await cloudStep('sync.upsert_document', 'remote', () => this.remote.upsertDocument(ownerId, {
+        const attemptUpsert = async (expectedRevision: number) => {
+          await this.remote.upsertDocument(ownerId, {
+            docKey: key,
+            payload,
+            updatedAt: new Date().toISOString(),
+            deletedAt: null,
+            revision: expectedRevision + 1,
+          });
+        };
+        try {
+          await cloudStep('sync.upsert_document', 'remote', () =>
+            attemptUpsert(remoteMap.get(key)?.revision ?? 0),
+          );
+        } catch (error) {
+          const kind =
+            error instanceof CloudOperationError
+              ? error.kind
+              : error instanceof Error
+                ? error.message
+                : '';
+          if (kind !== 'sync_conflict') throw error;
+          // Concurrent remote writer — re-read, reconcile, retry once.
+          const freshRemote = await refreshRemoteRow(key);
+          if (stale()) return false;
+          const reconciled = mergeDocumentPayload(
+            key,
+            payload,
+            freshRemote?.payload ?? null,
+          );
+          if (reconciled == null) return true;
+          merged[key] = reconciled;
+          if (documentPayloadsEqual(reconciled, freshRemote?.payload ?? null)) {
+            return true;
+          }
+          try {
+            await cloudStep('sync.upsert_document_retry', 'remote', async () => {
+              await this.remote.upsertDocument(ownerId, {
+                docKey: key,
+                payload: reconciled,
+                updatedAt: new Date().toISOString(),
+                deletedAt: null,
+                revision: (freshRemote?.revision ?? 0) + 1,
+              });
+            });
+            remoteMap.set(key, {
+              docKey: key,
+              payload: reconciled,
+              updatedAt: new Date().toISOString(),
+              deletedAt: null,
+              revision: (freshRemote?.revision ?? 0) + 1,
+            });
+            this.syncAudit.pushes++;
+            return true;
+          } catch (retryError) {
+            const retryKind =
+              retryError instanceof CloudOperationError
+                ? retryError.kind
+                : retryError instanceof Error
+                  ? retryError.message
+                  : '';
+            if (retryKind === 'sync_conflict') {
+              this.requireFollowUp('remote_differs', key);
+              return true;
+            }
+            throw retryError;
+          }
+        }
+        if (stale()) return false;
+        this.syncAudit.pushes++;
+        const previous = remoteMap.get(key);
+        remoteMap.set(key, {
           docKey: key,
           payload,
           updatedAt: new Date().toISOString(),
           deletedAt: null,
-          revision: (remoteMap.get(key)?.revision ?? 0) + 1,
-        }));
-        if (stale()) return false;
-        this.syncAudit.pushes++;
-        const previous = remoteMap.get(key);
-        remoteMap.set(key, { docKey: key, payload, updatedAt: new Date().toISOString(), deletedAt: null, revision: (previous?.revision ?? 0) + 1 });
+          revision: (previous?.revision ?? 0) + 1,
+        });
         return true;
       };
       for (const key of syncKeys) {
@@ -1168,7 +1260,7 @@ export class CloudSyncEngine {
         lastError: this.state.lastError === 'local_save_failed' ? 'local_save_failed' : ['unexpected', 'offline'].includes(diagnostic.kind) ? 'sync_failed' : diagnostic.kind,
       });
     } finally {
-      cloudOperationCoordinator.end('sync');
+      cloudOperationCoordinator.endByToken(syncToken);
       if (!stale() && this.quotaBlocked) {
         this.followUpSync = false;
         if(this.syncTimer){clearTimeout(this.syncTimer);this.syncTimer=null;}
@@ -1221,6 +1313,11 @@ export class CloudSyncEngine {
 
   private async queueLocalMutation(): Promise<void> {
     const epoch = this.sessionEpoch;
+    const auto = await readCloudAutoSyncEnabled(this.storage);
+    if (!auto) {
+      this.markPending();
+      return;
+    }
     const decision = await decideCloudTransfer(false);
     if (!this.sessionIsCurrent(epoch) || !this.state.user || this.deletionLocked || this.personalBackupHold || this.syncing || this.quotaBlocked) return;
     if (decision.offline) {
@@ -1236,7 +1333,24 @@ export class CloudSyncEngine {
     if (this.syncTimer) clearTimeout(this.syncTimer);
     this.syncTimer = setTimeout(() => {
       this.syncTimer = null;
-      void this.sync({automatic:true}).catch(error=>this.noteBackgroundFailure('sync.timer',error));
+      void (async () => {
+        try {
+          if (!(await readCloudAutoSyncEnabled(this.storage))) return;
+          await this.sync({ automatic: true });
+          if (this.state.status === 'synced' && this.state.user) {
+            const { maybeCreateAutomaticPrivateCloudBackup } = await import(
+              './privateCloudBackups.ts'
+            );
+            await maybeCreateAutomaticPrivateCloudBackup({
+              storage: this.storage,
+              remote: this.remote,
+              userId: this.state.user.id,
+            });
+          }
+        } catch (error) {
+          this.noteBackgroundFailure('sync.timer', error);
+        }
+      })();
     }, delayMs);
     (this.syncTimer as unknown as { unref?: () => void }).unref?.();
   }

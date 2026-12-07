@@ -10,6 +10,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useRouter } from 'expo-router';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { OpeningChoiceModal } from '@/components/openings/OpeningChoiceModal';
 import { useAppSafeInsets } from '@/hooks/useAppSafeInsets';
@@ -28,7 +29,6 @@ import {
   pickPersonalBackupFile,
   previewPersonalBackup,
   readLastPersonalBackupMeta,
-  releasePersonalBackupSyncHold,
   restorePersonalBackup,
   transferPersonalBackupFile,
   writeLastPersonalBackupMeta,
@@ -61,6 +61,7 @@ export default function SauvegardesScreen() {
   const { t, language } = useTranslation();
   const colors = useColors();
   const insets = useAppSafeInsets();
+  const router = useRouter();
   const [meta, setMeta] = useState<LastPersonalBackupMeta | null>(null);
   const [liveInventory, setLiveInventory] = useState<BackupInventory | null>(
     null,
@@ -407,20 +408,13 @@ export default function SauvegardesScreen() {
           </Text>
           <Pressable
             onPress={() => {
-              void releasePersonalBackupSyncHold(defaultKeyValueStorage).then(
-                (result) => {
-                  if (result.ok) {
-                    setSyncHeld(false);
-                  } else {
-                    setError(t('backup.releaseSyncHoldBlocked'));
-                  }
-                },
-              );
+              // Lot 10 — no blind hold release; guided A/B/C lives on Mes données.
+              router.push('/mes-donnees');
             }}
             testID="sauvegardes-release-sync"
           >
             <Text style={{ color: colors.primary }}>
-              {t('backup.releaseSyncHold')}
+              {t('backup.resumeOnMesDonnees')}
             </Text>
           </Pressable>
         </View>

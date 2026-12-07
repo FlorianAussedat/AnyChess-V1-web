@@ -49,6 +49,11 @@ afterEach(async () => {
 
 async function pair() {
   const storage = new MemoryKeyValueStorage();
+  __resetCloudOperationCoordinatorForTests(storage);
+  setCloudTransferReadersForTests({
+    transport: async () => 'wifi',
+    wifiOnly: async () => false,
+  });
   const auth = new MemoryCloudAuth();
   const remote = new MemoryCloudRemote();
   const engine = new CloudSyncEngine(storage, auth, remote);
@@ -108,11 +113,11 @@ describe('lot10 wifi-only policy', () => {
   });
 
   it('engine reports waiting_wifi instead of fake synced on cellular', async () => {
+    const { engine, storage } = await pair();
     setCloudTransferReadersForTests({
       transport: async () => 'cellular',
       wifiOnly: async () => true,
     });
-    const { engine, storage } = await pair();
     await storage.setItem(
       StorageKeys.repertoires.key,
       JSON.stringify({ version: 2, folders: [], files: [{ id: 'a' }] }),
@@ -124,8 +129,30 @@ describe('lot10 wifi-only policy', () => {
 });
 
 describe('lot10 inter-op coordinator', () => {
+  it('acquires atomically for two concurrent tryBegin calls', async () => {
+    const storage = new MemoryKeyValueStorage();
+    await storage.setItem(CLOUD_ACTIVE_USER_KEY, 'user-a');
+    __resetCloudOperationCoordinatorForTests(storage);
+    const [a, b] = await Promise.all([
+      cloudOperationCoordinator.tryBegin('sync', 'user-a'),
+      cloudOperationCoordinator.tryBegin('sync', 'user-a'),
+    ]);
+    const wins = [a, b].filter((r) => r.ok);
+    const losses = [a, b].filter((r) => !r.ok);
+    assert.equal(wins.length, 1);
+    assert.equal(losses.length, 1);
+    if (wins[0]?.ok) {
+      const token = wins[0].lock.token;
+      cloudOperationCoordinator.endByToken('op-stale-other');
+      assert.ok(cloudOperationCoordinator.getLock());
+      cloudOperationCoordinator.endByToken(token);
+      assert.equal(cloudOperationCoordinator.getLock(), null);
+    }
+  });
+
   it('blocks personal restore while sync lock is held and vice versa', async () => {
     const storage = new MemoryKeyValueStorage();
+    await storage.setItem(CLOUD_ACTIVE_USER_KEY, 'user-a');
     __resetCloudOperationCoordinatorForTests(storage);
     const began = await cloudOperationCoordinator.tryBegin('sync', 'user-a');
     assert.equal(began.ok, true);
@@ -135,11 +162,12 @@ describe('lot10 inter-op coordinator', () => {
     );
     assert.equal(blocked.ok, false);
     if (!blocked.ok) assert.equal(blocked.reason, 'busy');
-    cloudOperationCoordinator.end('sync');
+    if (began.ok) cloudOperationCoordinator.endByToken(began.lock.token);
   });
 
   it('blocks a new restore when unresolved recovery markers exist', async () => {
     const storage = new MemoryKeyValueStorage();
+    await storage.setItem(CLOUD_ACTIVE_USER_KEY, 'user-a');
     __resetCloudOperationCoordinatorForTests(storage);
     await writePersistedCloudHold(storage, {
       version: 1,
@@ -200,34 +228,83 @@ describe('lot10 conflict preservation', () => {
     assert.equal(merged.syncConflict?.alternatePgnText, '1. e4 e5 *');
   });
 
-  it('parks incompatible folder sheet bodies under syncConflict', () => {
-    const local = JSON.stringify({
-      version: 1,
-      sheets: {
-        f1: {
-          body: 'Local notes',
-          updatedAt: '2026-12-07T11:00:00.000Z',
+  it('parks incompatible folder sheet blocks under syncConflict', () => {
+    const sheet = (
+      text: string,
+      updatedAt: string,
+    ) => ({
+      folderId: 'f1',
+      sections: [{ id: 'sec1', kind: 'custom', title: 'Notes', blockIds: ['b1'] }],
+      blocks: {
+        b1: {
+          id: 'b1',
+          type: 'text',
+          text,
+          createdAt: updatedAt,
+          updatedAt,
         },
       },
+      createdAt: updatedAt,
+      updatedAt,
+    });
+    const local = JSON.stringify({
+      version: 1,
+      sheets: { f1: sheet('Local notes', '2026-12-07T11:00:00.000Z') },
       syncDeletedIds: [],
     });
     const remote = JSON.stringify({
       version: 1,
-      sheets: {
-        f1: {
-          body: 'Remote notes',
-          updatedAt: '2026-12-07T11:01:00.000Z',
-        },
-      },
+      sheets: { f1: sheet('Remote notes', '2026-12-07T11:01:00.000Z') },
       syncDeletedIds: [],
     });
     const merged = JSON.parse(
       mergeDocumentPayload(StorageKeys.openingFolderSheets.key, local, remote)!,
     ) as {
-      sheets: Record<string, { body: string; syncConflict?: { unresolved: boolean } }>;
+      sheets: Record<
+        string,
+        {
+          blocks: Record<string, { text?: string }>;
+          syncConflict?: { unresolved: boolean; alternate?: { blocks: Record<string, { text?: string }> } };
+        }
+      >;
     };
-    assert.equal(merged.sheets.f1.body, 'Remote notes');
+    assert.equal(merged.sheets.f1.blocks.b1?.text, 'Remote notes');
     assert.equal(merged.sheets.f1.syncConflict?.unresolved, true);
+    assert.equal(
+      merged.sheets.f1.syncConflict?.alternate?.blocks.b1?.text,
+      'Local notes',
+    );
+  });
+
+  it('preserves syncConflict on body shard after a same-text rewrite', async () => {
+    const storage = new MemoryKeyValueStorage();
+    const key = repertoireBodyKey('file-keep');
+    await storage.setItem(
+      key,
+      JSON.stringify({
+        version: 1,
+        pgnText: '1. e4 *',
+        updatedAt: '2026-12-07T10:00:00.000Z',
+        syncConflict: {
+          id: 'c1',
+          alternatePgnText: '1. d4 *',
+          alternateUpdatedAt: '2026-12-07T09:00:00.000Z',
+          unresolved: true,
+          preservedAt: '2026-12-07T10:00:00.000Z',
+        },
+      }),
+    );
+    const { writeRepertoireBodyShards } = await import(
+      '../../repertoire/storage/repertoireBodyShards.ts'
+    );
+    await writeRepertoireBodyShards(storage, [
+      { fileId: 'file-keep', pgnText: '1. e4 *', updatedAt: '2026-12-07T10:05:00.000Z' },
+    ]);
+    const raw = JSON.parse((await storage.getItem(key))!) as {
+      syncConflict?: { unresolved: boolean; alternatePgnText: string };
+    };
+    assert.equal(raw.syncConflict?.unresolved, true);
+    assert.equal(raw.syncConflict?.alternatePgnText, '1. d4 *');
   });
 });
 
@@ -264,9 +341,14 @@ function repertoireDoc(
 
 describe('lot10 multi-device memory sync', () => {
   it('merges independent repertoire edits from two devices', async () => {
+    setCloudTransferReadersForTests({
+      transport: async () => 'wifi',
+      wifiOnly: async () => false,
+    });
     const auth = new MemoryCloudAuth();
     const remote = new MemoryCloudRemote();
     const aStorage = new MemoryKeyValueStorage();
+    __resetCloudOperationCoordinatorForTests(aStorage);
     const a = new CloudSyncEngine(aStorage, auth, remote);
     engines.push(a);
     const created = await a.signUp('lot10-multi@example.com', 'secret1');
@@ -444,5 +526,219 @@ describe('lot10 private cloud backups', () => {
     const created = await createPersonalBackup({ storage, compression: 'none' });
     assert.ok(created.fileText.includes('anychess') || created.fileText.length > 10);
     assert.ok(created.envelope.inventory.docKeyCount >= 1);
+  });
+
+  it('automatic backup dedupes and skips a second run the same day', async () => {
+    const { storage, remote, user } = await pair();
+    await storage.setItem(CLOUD_ACTIVE_USER_KEY, user!.id);
+    await storage.setItem(
+      StorageKeys.repertoires.key,
+      repertoireDoc([{ id: 'auto1', filename: 'a.pgn', pgnText: '1. c4 *' }]),
+    );
+    const { maybeCreateAutomaticPrivateCloudBackup } = await import(
+      '../privateCloudBackups.ts'
+    );
+    setCloudTransferReadersForTests({
+      transport: async () => 'wifi',
+      wifiOnly: async () => false,
+    });
+    const first = await maybeCreateAutomaticPrivateCloudBackup({
+      storage,
+      remote,
+      userId: user!.id,
+    });
+    assert.equal(first.ok, true);
+    const second = await maybeCreateAutomaticPrivateCloudBackup({
+      storage,
+      remote,
+      userId: user!.id,
+    });
+    assert.equal(second.ok, false);
+    if (!second.ok) assert.equal(second.reason, 'unchanged');
+  });
+});
+
+describe('lot10 mastery + stats multi-device merge', () => {
+  it('sums independent mastery attempts via attemptLedger ids', () => {
+    const key = StorageKeys.openingLineMastery.key;
+    const local = JSON.stringify({
+      version: 1,
+      lines: {
+        'f:p': {
+          recent: ['success'],
+          totalAttempts: 1,
+          totalSuccesses: 1,
+          lastRevisionAt: '2026-12-07T10:00:00.000Z',
+          attemptLedger: [
+            { id: 'att-a', result: 'success', atIso: '2026-12-07T10:00:00.000Z' },
+          ],
+        },
+      },
+    });
+    const remote = JSON.stringify({
+      version: 1,
+      lines: {
+        'f:p': {
+          recent: ['failure'],
+          totalAttempts: 1,
+          totalSuccesses: 0,
+          lastRevisionAt: '2026-12-07T10:01:00.000Z',
+          attemptLedger: [
+            { id: 'att-b', result: 'failure', atIso: '2026-12-07T10:01:00.000Z' },
+          ],
+        },
+      },
+    });
+    const merged = JSON.parse(mergeDocumentPayload(key, local, remote)!) as {
+      lines: Record<string, { totalAttempts: number; attemptLedger: { id: string }[] }>;
+    };
+    assert.equal(merged.lines['f:p']?.totalAttempts, 2);
+    assert.equal(merged.lines['f:p']?.attemptLedger.length, 2);
+  });
+
+  it('dedupes identical event ids across stats batches', async () => {
+    const { mergeOpeningStatsBatches } = await import(
+      '../../openingStats/OpeningStatsStore.ts'
+    );
+    const event = (id: string, atMs: number) =>
+      ({
+        id,
+        sessionId: 's1',
+        line: {
+          fileId: 'f',
+          pathId: 'p',
+          contentRevision: 1,
+          chessFingerprint: null,
+          side: 'white' as const,
+        },
+        exerciseMode: 'play' as const,
+        trainingSide: 'white' as const,
+        plyIndex: 0,
+        fenBefore: null,
+        expectedSan: 'e4',
+        proposedSan: 'e4',
+        attemptsOnPly: 1,
+        wrongCountOnPly: 0,
+        firstTrySuccess: true,
+        autonomousSuccess: true,
+        assisted: false,
+        revealed: false,
+        hintUsed: false,
+        responseTimeMs: null,
+        outcome: 'correct-first-try' as const,
+        atMs,
+        atIso: new Date(atMs).toISOString(),
+      });
+    const batch = (ids: string[]) => ({
+      schemaVersion: 1 as const,
+      month: '2026-12',
+      events: ids.map((id, i) => event(id, 1_000 + i)),
+      sessions: [],
+      updatedAt: '2026-12-07T00:00:00.000Z',
+    });
+    const merged = mergeOpeningStatsBatches(batch(['e1', 'e2']), batch(['e2', 'e3']));
+    assert.deepEqual(
+      merged.events.map((e) => e.id).sort(),
+      ['e1', 'e2', 'e3'],
+    );
+  });
+});
+
+describe('lot10 post-restore A replace + stale device', () => {
+  it('bumps workspace generation and blocks stale device push', async () => {
+    setCloudTransferReadersForTests({
+      transport: async () => 'wifi',
+      wifiOnly: async () => false,
+    });
+    const auth = new MemoryCloudAuth();
+    const remote = new MemoryCloudRemote();
+    const aStorage = new MemoryKeyValueStorage();
+    __resetCloudOperationCoordinatorForTests(aStorage);
+    const a = new CloudSyncEngine(aStorage, auth, remote);
+    engines.push(a);
+    const signed = await a.signUp('lot10-gen@example.com', 'secret1');
+    assert.equal(signed.ok, true);
+    const userId = signed.ok ? signed.user.id : '';
+    await aStorage.setItem(CLOUD_ACTIVE_USER_KEY, userId);
+    await aStorage.setItem(
+      StorageKeys.repertoires.key,
+      repertoireDoc([{ id: 'kept', filename: 'k.pgn', pgnText: '1. e4 *' }]),
+    );
+    assert.equal((await a.sync()).status, 'synced');
+
+    await writePersistedCloudHold(aStorage, {
+      version: 1,
+      ownerId: userId,
+      reason: 'restore',
+      sinceIso: new Date().toISOString(),
+      safetyBackupKey: null,
+      backupId: 'r-gen',
+    });
+    a.beginPersonalBackupHold();
+    const kept = await resolvePostRestoreDecision({
+      decision: 'keep-local',
+      storage: aStorage,
+      remote,
+      userId,
+    });
+    assert.equal(kept.ok, true);
+    assert.ok(kept.ok && (kept.workspaceGeneration ?? 0) >= 1);
+
+    // Stale device reconnects with an older generation + older corpus.
+    // It must pull/merge but never push-overwrite the post-A remote.
+    const staleStorage = new MemoryKeyValueStorage();
+    await staleStorage.setItem(CLOUD_ACTIVE_USER_KEY, userId);
+    await staleStorage.setItem(
+      StorageKeys.repertoires.key,
+      repertoireDoc([{ id: 'stale-only', filename: 's.pgn', pgnText: '1. a3 *' }]),
+    );
+    const stale = new CloudSyncEngine(staleStorage, auth, remote);
+    engines.push(stale);
+    assert.equal((await stale.signIn('lot10-gen@example.com', 'secret1')).ok, true);
+    // Force an older generation after sign-in pulled the new one, simulating a
+    // device that still holds a pre-replace snapshot when it next syncs.
+    const { WORKSPACE_GENERATION_DOC_KEY: genKey } = await import(
+      '../workspaceGeneration.ts'
+    );
+    await staleStorage.setItem(
+      genKey,
+      JSON.stringify({
+        version: 1,
+        generation: 0,
+        updatedAtIso: '2026-01-01T00:00:00.000Z',
+        ownerId: userId,
+        reason: 'stale-device',
+      }),
+    );
+    await staleStorage.setItem(
+      StorageKeys.repertoires.key,
+      repertoireDoc([{ id: 'stale-only', filename: 's.pgn', pgnText: '1. a3 *' }]),
+    );
+    await stale.sync({ allowCellular: true });
+    const remoteRep = remote.peek(userId, StorageKeys.repertoires.key)?.payload ?? '';
+    assert.match(remoteRep, /kept/);
+    assert.doesNotMatch(remoteRep, /stale-only/);
+  });
+});
+
+describe('lot10 release hold bypass', () => {
+  it('refuses blind hold release when a guided resume is required', async () => {
+    const { storage, engine, user } = await pair();
+    await writePersistedCloudHold(storage, {
+      version: 1,
+      ownerId: user!.id,
+      reason: 'restore',
+      sinceIso: new Date().toISOString(),
+      safetyBackupKey: null,
+      backupId: 'hold-1',
+    });
+    engine.beginPersonalBackupHold();
+    const { releasePersonalBackupSyncHold } = await import(
+      '../../personalBackup/restoreBackup.ts'
+    );
+    const release = await releasePersonalBackupSyncHold(storage);
+    assert.equal(release.ok, false);
+    if (!release.ok) assert.equal(release.reason, 'guided-resume-required');
+    assert.equal(engine.isPersonalBackupHold(), true);
   });
 });

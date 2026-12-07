@@ -64,9 +64,14 @@ Recette Pixel **non déclarée** ; cases après Preview (lot 13). Migration `use
 - [ ] Conflit même PGN / même fiche : les deux versions accessibles (pas de perte silencieuse)
 - [ ] Stats / SRS : pas de doublon de tentatives après sync croisé
 - [ ] Après restore lot 09 : hold actif + écran A/B/C ; pas de sync auto avant décision
-- [ ] A keep-local / B take-remote / C defer se comportent comme documenté
-- [ ] Créer sauvegarde cloud (après migration) : entrée datée indépendante de `user_documents`
+- [ ] A keep-local = replace distant vérifié + génération workspace ; B = safety courante + pull ; C = hold conservé
+- [ ] Sauvegardes fichier : **pas** de raccourci « relâcher hold » (redirige vers Mes données)
+- [ ] Conflits non résolus listés sur Mes données ; choix + confirmation explicite
+- [ ] Sync auto (appareil) + Wi‑Fi only (appareil) : pas de réécriture permanente distante de la préférence Wi‑Fi
+- [ ] Créer sauvegarde cloud manuelle / auto (après migration) : entrée datée indépendante de `user_documents`
+- [ ] Liste complète des backups (pas plafonnée à 8 sans « afficher tout »)
 - [ ] Suppression accidentelle locale **n’efface pas** les snapshots cloud
 - [ ] Restauration cloud → safety locale + hold
 - [ ] Isolation RLS : compte B ne voit pas les backups de A
-- [ ] Changement de compte pendant sync : pas d’écriture croisée
+- [ ] Changement de compte pendant sync / backup : pas d’écriture croisée
+- [ ] Ancien appareil après choix A : ne republie pas l’ancien corpus (génération)

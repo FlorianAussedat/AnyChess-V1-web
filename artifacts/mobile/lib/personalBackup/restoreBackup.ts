@@ -202,10 +202,23 @@ export async function restorePersonalBackup(input: {
           expectedOwnerId: input.expectedOwnerId ?? ownerGuess,
           assertCoordinatorOwner: assertOwner,
         }),
+      { liveStorage: storage },
     );
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     if (msg.startsWith('cloud_op_blocked:')) {
+      if (
+        msg.includes('live-owner-mismatch') ||
+        msg.includes('owner-mismatch')
+      ) {
+        return {
+          ok: false,
+          reason: 'account-changed',
+          detail: msg,
+          rolledBack: false,
+          safetyBackupKey: null,
+        };
+      }
       return {
         ok: false,
         reason: 'apply-failed',
@@ -538,14 +551,22 @@ async function runRestore(input: {
 }
 
 /**
- * Explicit resume after a successful restore (lot 10 will refine).
- * Refused while a journal or unresolved recovery is active.
+ * Blind hold release is refused after Lot 10 — guided A/B/C on Mes données
+ * must run. Callers should route the user to `/mes-donnees`.
  */
 export async function releasePersonalBackupSyncHold(
   storage: KeyValueStorage = defaultKeyValueStorage,
-): Promise<{ ok: true } | { ok: false; reason: 'recovery-unresolved' }> {
+): Promise<
+  | { ok: true }
+  | { ok: false; reason: 'recovery-unresolved' | 'guided-resume-required' }
+> {
   if (await hasUnresolvedPersonalBackupRecovery(storage)) {
     return { ok: false, reason: 'recovery-unresolved' };
+  }
+  const hold = await readPersistedCloudHold(storage);
+  if (hold || cloudSyncEngine.isPersonalBackupHold()) {
+    // Do not bypass post-restore A/B/C — even when recovery journals are clear.
+    return { ok: false, reason: 'guided-resume-required' };
   }
   cloudSyncEngine.releasePersonalBackupHold();
   await clearPersistedCloudHold(storage);

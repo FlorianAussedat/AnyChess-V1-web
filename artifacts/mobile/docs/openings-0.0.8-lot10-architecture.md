@@ -11,7 +11,9 @@
 
 `CloudOperationCoordinator` sérialise ou refuse :
 
-- `personal-restore`, `cloud-backup-restore` → **refus immédiat** si busy (pas de file d’attente).
+- Acquisition sous `acquireGate` + **token** unique ; `endByToken` seulement (pas de libération stale).
+- `liveStorage` pour vérifier le propriétaire réel (`CLOUD_ACTIVE_USER_KEY`).
+- `personal-restore`, `cloud-backup-restore`, `cloud-backup-create` → **refus immédiat** si busy.
 - `boot-recovery`, `sign-in`, `sign-out`, `account-switch`, `sync`.
 - Auth/logout **préempte** un sync en cours (le `bumpSession` invalide le transfert).
 - Journal / recovery non résolu bloque restore et changements de compte.
@@ -22,20 +24,23 @@
 |--------|-----------|
 | Dossiers / fichiers distincts | Union par id + tombstones |
 | Même PGN (index) | Recovery id `~recovery-…` si contenu différent |
-| Body shard PGN | Winner + `syncConflict.alternatePgnText` |
-| Fiches pédagogiques | Winner + `syncConflict.alternate` si corps incompatible |
+| Body shard PGN | Winner + `syncConflict.alternatePgnText` (conservé au rewrite) |
+| Fiches pédagogiques | Union de blocs indépendants ; sinon `syncConflict.alternate` (sections/blocks) |
 | Activations de lignes | LWW par clé + tombstones |
 | Stats / tentatives | Merge par id d’événement (pas de doublon) |
-| Knowledge / SRS | Merge keyed records |
-| Prefs compte | Merge sémantique ; **Wi‑Fi only** reste device-local |
+| Mastery / knowledge | `attemptLedger` par id ; legacy : somme si timestamps distincts (pas `Math.max`) |
+| SRS | Reconstruit depuis le ledger stats (play/recite séparés) |
+| Prefs compte | Merge sémantique ; **Wi‑Fi only** + auto-sync restent device-local |
+| Workspace generation | Prefer higher `generation` |
 
 ## Reprise post-restore (A/B/C)
 
-Hold lot 09 conservé jusqu’à décision :
+Hold lot 09 conservé jusqu’à décision **vérifiée** :
 
-- **A** `keep-local` — clear hold, push local comme nouvelle référence distante.
-- **B** `take-remote` — safety locale, remplace par cloud, clear hold.
+- **A** `keep-local` — safety + replace distant vérifié + bump `workspaceGeneration` ; hold levé après succès.
+- **B** `take-remote` — safety de l’état *courant* + pull ; rollback vers cette safety ; hold levé après succès.
 - **C** `defer` — hold inchangé, usage hors ligne.
+- Génération distante > locale → sync pull-only (ancien appareil).
 
 ## Sauvegardes cloud privées
 

@@ -15,6 +15,8 @@ import type {
 } from './types.ts';
 import { cloudOperationCoordinator } from './operationCoordinator.ts';
 import { getActiveCloudEngine } from './cloudStore.ts';
+import { CLOUD_ACTIVE_USER_KEY, GUEST_OWNER_ID } from './syncableKeys.ts';
+import { decideCloudTransfer } from './syncTransport.ts';
 
 /** Soft retention: keep recent dailies + weeklies without paid tiers. */
 export const PRIVATE_CLOUD_BACKUP_RETENTION = {
@@ -22,6 +24,10 @@ export const PRIVATE_CLOUD_BACKUP_RETENTION = {
   keepWeekly: 4,
   maxSnapshots: 14,
 } as const;
+
+/** Local marker: last successful automatic cloud backup day (YYYY-MM-DD). */
+export const PRIVATE_CLOUD_AUTO_BACKUP_DAY_KEY =
+  'anychess.cloud.privateAutoBackupDay.v1';
 
 export type PrivateCloudBackupListResult =
   | { ok: true; backups: CloudPrivateBackupMeta[]; remoteAvailable: boolean }
@@ -36,9 +42,24 @@ export type CreatePrivateCloudBackupResult =
         | 'remote-unsupported'
         | 'quota'
         | 'error'
-        | 'busy';
+        | 'busy'
+        | 'owner-mismatch'
+        | 'deferred'
+        | 'unchanged'
+        | 'exercise-active';
       detail?: string;
     };
+
+async function assertLiveOwner(
+  storage: KeyValueStorage,
+  userId: string,
+): Promise<true | { ok: false; reason: 'owner-mismatch'; detail: string }> {
+  const live = (await storage.getItem(CLOUD_ACTIVE_USER_KEY)) ?? GUEST_OWNER_ID;
+  if (live !== userId) {
+    return { ok: false, reason: 'owner-mismatch', detail: `${live}->${userId}` };
+  }
+  return true;
+}
 
 function inventoryFromBackup(inv: BackupInventory): CloudPrivateBackupMeta['inventory'] {
   return {
@@ -64,7 +85,14 @@ export function planPrivateBackupRetention(
   const byDay = new Map<string, CloudPrivateBackupMeta>();
   const byWeek = new Map<string, CloudPrivateBackupMeta>();
 
+  // Manual / keepForever backups are never auto-pruned.
   for (const meta of sorted) {
+    if (meta.keepForever || meta.source === 'manual') keep.add(meta.id);
+  }
+
+  const automatic = sorted.filter((m) => m.source !== 'manual' && !m.keepForever);
+
+  for (const meta of automatic) {
     const d = new Date(meta.createdAtIso);
     if (Number.isNaN(d.getTime())) continue;
     const dayKey = d.toISOString().slice(0, 10);
@@ -81,19 +109,25 @@ export function planPrivateBackupRetention(
   const weekly = [...byWeek.values()]
     .sort((a, b) => (a.createdAtIso < b.createdAtIso ? 1 : -1))
     .slice(0, PRIVATE_CLOUD_BACKUP_RETENTION.keepWeekly);
-  for (const m of [...daily, ...weekly, ...sorted.slice(0, 1)]) keep.add(m.id);
+  for (const m of [...daily, ...weekly, ...automatic.slice(0, 1)]) keep.add(m.id);
 
-  // Soft cap.
-  for (const m of sorted) {
-    if (keep.size >= PRIVATE_CLOUD_BACKUP_RETENTION.maxSnapshots) break;
+  // Soft cap on automatic only.
+  for (const m of automatic) {
+    const autoKept = [...keep].filter((id) =>
+      automatic.some((row) => row.id === id),
+    ).length;
+    if (autoKept >= PRIVATE_CLOUD_BACKUP_RETENTION.maxSnapshots) break;
     keep.add(m.id);
   }
 
-  // Never prune anything younger than 24h when under the soft cap.
+  // Never prune anything younger than 24h.
   const dayMs = 24 * 60 * 60 * 1000;
   for (const m of sorted) {
     if (now.getTime() - new Date(m.createdAtIso).getTime() < dayMs) keep.add(m.id);
   }
+
+  // Never delete the sole remaining backup of any kind.
+  if (sorted.length === 1) keep.add(sorted[0]!.id);
 
   return {
     keep: sorted.filter((m) => keep.has(m.id)),
@@ -135,6 +169,8 @@ export async function createPrivateCloudBackup(input?: {
   userId?: string | null;
   label?: string | null;
   applyRetention?: boolean;
+  source?: 'manual' | 'automatic';
+  keepForever?: boolean;
 }): Promise<CreatePrivateCloudBackupResult> {
   const storage = input?.storage ?? defaultKeyValueStorage;
   const userId = input?.userId ?? getActiveCloudEngine().getState().user?.id ?? null;
@@ -143,70 +179,135 @@ export async function createPrivateCloudBackup(input?: {
   if (!remote?.putPrivateBackup || !remote.listPrivateBackups) {
     return { ok: false, reason: 'remote-unsupported' };
   }
+  const putPrivateBackup = remote.putPrivateBackup.bind(remote);
+  const listPrivateBackups = remote.listPrivateBackups.bind(remote);
+  const deletePrivateBackup = remote.deletePrivateBackup?.bind(remote);
+  const source = input?.source ?? 'manual';
 
   try {
-    // Creation is a coherent local snapshot + remote insert. Avoid taking the
-    // sync lock so an in-flight transfer cannot block a manual backup.
-    if (cloudOperationCoordinator.getLock()?.kind === 'personal-restore' ||
-      cloudOperationCoordinator.getLock()?.kind === 'cloud-backup-restore' ||
-      cloudOperationCoordinator.getLock()?.kind === 'boot-recovery') {
-      return {
-        ok: false,
-        reason: 'busy',
-        detail: cloudOperationCoordinator.getLock()?.kind,
-      };
-    }
+    return await cloudOperationCoordinator.runExclusive(
+      'cloud-backup-create',
+      userId,
+      async (assertOwner) => {
+        await assertOwner();
+        const ownerBefore = await assertLiveOwner(storage, userId);
+        if (ownerBefore !== true) return ownerBefore;
 
-    const created = await createPersonalBackup({ storage });
-    // Dedup on docs payload, not wire text (timestamps/backupId change every export).
-    const contentSha256 =
-      (created.envelope.integrity?.algorithm === 'sha256'
-        ? created.envelope.integrity.digest
-        : null) ?? (await docsIntegrityDigest(created.envelope.docs));
-    const existing = await remote.listPrivateBackups(userId);
-    const dup = existing.find((row) => row.contentSha256 === contentSha256);
-    if (dup) {
-      return { ok: true, meta: dup, deduped: true };
-    }
+        const created = await createPersonalBackup({ storage });
+        await assertOwner();
+        const ownerAfterCollect = await assertLiveOwner(storage, userId);
+        if (ownerAfterCollect !== true) return ownerAfterCollect;
 
-    const record: CloudPrivateBackupRecord = {
-      id: created.envelope.backupId,
-      createdAtIso: created.envelope.createdAtIso,
-      label: input?.label ?? null,
-      inventory: inventoryFromBackup(created.envelope.inventory),
-      byteSize: created.byteSize,
-      contentSha256,
-      fileText: created.fileText,
-    };
-
-    let meta: CloudPrivateBackupMeta;
-    try {
-      meta = await remote.putPrivateBackup(userId, record);
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      if (/quota|413|507|storage/i.test(msg)) {
-        return { ok: false, reason: 'quota', detail: msg };
-      }
-      throw e;
-    }
-
-    if (input?.applyRetention !== false && remote.deletePrivateBackup) {
-      const listed = await remote.listPrivateBackups(userId);
-      const { prune } = planPrivateBackupRetention(listed);
-      for (const row of prune) {
-        try {
-          await remote.deletePrivateBackup(userId, row.id);
-        } catch {
-          /* best-effort retention */
+        // Dedup on docs payload, not wire text (timestamps/backupId change every export).
+        const contentSha256 =
+          (created.envelope.integrity?.algorithm === 'sha256'
+            ? created.envelope.integrity.digest
+            : null) ?? (await docsIntegrityDigest(created.envelope.docs));
+        const existing = await listPrivateBackups(userId);
+        const dup = existing.find((row) => row.contentSha256 === contentSha256);
+        if (dup) {
+          return { ok: true as const, meta: dup, deduped: true };
         }
-      }
-    }
 
-    return { ok: true, meta, deduped: false };
+        await assertOwner();
+        const ownerBeforeUpload = await assertLiveOwner(storage, userId);
+        if (ownerBeforeUpload !== true) return ownerBeforeUpload;
+
+        const record: CloudPrivateBackupRecord = {
+          id: created.envelope.backupId,
+          createdAtIso: created.envelope.createdAtIso,
+          label: input?.label ?? (source === 'automatic' ? 'auto' : null),
+          source,
+          keepForever: input?.keepForever === true || source === 'manual',
+          inventory: inventoryFromBackup(created.envelope.inventory),
+          byteSize: created.byteSize,
+          contentSha256,
+          fileText: created.fileText,
+        };
+
+        let meta: CloudPrivateBackupMeta;
+        try {
+          meta = await putPrivateBackup(userId, record);
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          if (/quota|413|507|storage/i.test(msg)) {
+            return { ok: false as const, reason: 'quota' as const, detail: msg };
+          }
+          throw e;
+        }
+
+        // Only prune after the new copy exists remotely. Never remove the sole backup.
+        if (input?.applyRetention !== false && deletePrivateBackup) {
+          const listed = await listPrivateBackups(userId);
+          if (listed.some((row) => row.id === meta.id || row.contentSha256 === contentSha256)) {
+            const { prune } = planPrivateBackupRetention(listed);
+            for (const row of prune) {
+              if (row.id === meta.id) continue;
+              try {
+                await deletePrivateBackup(userId, row.id);
+              } catch {
+                /* best-effort retention */
+              }
+            }
+          }
+        }
+
+        return { ok: true as const, meta, deduped: false };
+      },
+      { queue: false, liveStorage: storage },
+    );
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
+    if (msg.startsWith('cloud_op_blocked:')) {
+      return { ok: false, reason: 'busy', detail: msg };
+    }
     return { ok: false, reason: 'error', detail: msg };
   }
+}
+
+/**
+ * At most one automatic private cloud backup per UTC day when data changed.
+ * Respects Wi-Fi preference, skips during exercises / space switches.
+ */
+export async function maybeCreateAutomaticPrivateCloudBackup(input?: {
+  storage?: KeyValueStorage;
+  remote?: CloudRemote;
+  userId?: string | null;
+  /** When true, an exercise / training session is active — skip. */
+  exerciseActive?: boolean;
+  allowCellular?: boolean;
+}): Promise<CreatePrivateCloudBackupResult> {
+  const storage = input?.storage ?? defaultKeyValueStorage;
+  if (input?.exerciseActive) {
+    return { ok: false, reason: 'exercise-active' };
+  }
+  const transfer = await decideCloudTransfer(input?.allowCellular === true);
+  if (transfer.offline) return { ok: false, reason: 'deferred', detail: 'offline' };
+  if (transfer.defer) return { ok: false, reason: 'deferred', detail: 'waiting_wifi' };
+
+  const day = new Date().toISOString().slice(0, 10);
+  const lastDay = await storage.getItem(PRIVATE_CLOUD_AUTO_BACKUP_DAY_KEY);
+  if (lastDay === day) {
+    return { ok: false, reason: 'unchanged', detail: 'already-today' };
+  }
+
+  const result = await createPrivateCloudBackup({
+    storage,
+    remote: input?.remote,
+    userId: input?.userId,
+    source: 'automatic',
+    keepForever: false,
+    label: `auto-${day}`,
+  });
+  if (result.ok) {
+    if (result.deduped) {
+      // Identical snapshot — still mark the day so we do not retry endlessly.
+      await storage.setItem(PRIVATE_CLOUD_AUTO_BACKUP_DAY_KEY, day);
+      return { ok: false, reason: 'unchanged', detail: 'deduped' };
+    }
+    await storage.setItem(PRIVATE_CLOUD_AUTO_BACKUP_DAY_KEY, day);
+  }
+  return result;
 }
 
 export async function restorePrivateCloudBackup(input: {
@@ -243,7 +344,7 @@ export async function restorePrivateCloudBackup(input: {
       'cloud-backup-restore',
       userId,
       async (assertOwner) => {
-        assertOwner();
+        await assertOwner();
         const record = await remote.getPrivateBackup!(userId, input.backupId);
         if (!record?.fileText) {
           return {
@@ -254,7 +355,7 @@ export async function restorePrivateCloudBackup(input: {
             safetyBackupKey: null,
           };
         }
-        assertOwner();
+        await assertOwner();
         return restorePersonalBackup({
           raw: record.fileText,
           storage,
@@ -264,6 +365,7 @@ export async function restorePrivateCloudBackup(input: {
           assertCoordinatorOwner: assertOwner,
         });
       },
+      { liveStorage: storage },
     );
   } catch (e) {
     return {

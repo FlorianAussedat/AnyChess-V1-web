@@ -1006,6 +1006,7 @@ export type MessageKey =
   | 'backup.syncHoldSuspended'
   | 'backup.releaseSyncHold'
   | 'backup.releaseSyncHoldBlocked'
+  | 'backup.resumeOnMesDonnees'
   | 'backup.recoveryTitle'
   | 'backup.recoveryBody'
   | 'backup.recoveryRetry'
@@ -1060,6 +1061,19 @@ export type MessageKey =
   | 'mesData.remoteSummary'
   | 'mesData.identical'
   | 'mesData.quotaReached'
+  | 'mesData.conflictsSection'
+  | 'mesData.conflictsCount'
+  | 'mesData.conflictsEmpty'
+  | 'mesData.conflictKeepCurrent'
+  | 'mesData.conflictKeepAlternate'
+  | 'mesData.conflictKeepBoth'
+  | 'mesData.conflictConfirm'
+  | 'mesData.lastAutoBackup'
+  | 'mesData.lastManualBackup'
+  | 'mesData.backupAutomatic'
+  | 'mesData.backupManual'
+  | 'mesData.showAllBackups'
+  | 'mesData.networkError'
   | 'settings.levelDecrease'
   | 'settings.levelIncrease'
   | 'settings.title'
@@ -3542,6 +3556,7 @@ const fr: Dict = {
   'backup.releaseSyncHold': 'Autoriser à nouveau la sync cloud',
   'backup.releaseSyncHoldBlocked':
     'Impossible de reprendre la sync tant qu’une récupération de sauvegarde n’est pas résolue.',
+  'backup.resumeOnMesDonnees': 'Ouvrir Mes données (choix A / B / C)',
   'backup.recoveryTitle': 'Récupération de sauvegarde',
   'backup.recoveryBody':
     'Une restauration a été interrompue. Tes protections et la copie de sécurité sont conservées. Réessaie la récupération avant d’utiliser l’application.',
@@ -3599,6 +3614,19 @@ const fr: Dict = {
   'mesData.remoteSummary': 'Cloud — {folders} dossiers, {lines} lignes, {attempts} tentatives',
   'mesData.identical': 'Local et cloud sont identiques.',
   'mesData.quotaReached': 'Quota cloud atteint. Libère de l’espace ou reporte.',
+  'mesData.conflictsSection': 'Conflits de synchronisation',
+  'mesData.conflictsCount': '{count} conflit(s) non résolu(s)',
+  'mesData.conflictsEmpty': 'Aucun conflit en attente.',
+  'mesData.conflictKeepCurrent': 'Conserver la version actuelle',
+  'mesData.conflictKeepAlternate': 'Conserver la version alternative',
+  'mesData.conflictKeepBoth': 'Conserver les deux',
+  'mesData.conflictConfirm': 'Confirmer ce choix',
+  'mesData.lastAutoBackup': 'Dernière sauvegarde auto : {when}',
+  'mesData.lastManualBackup': 'Dernière sauvegarde manuelle : {when}',
+  'mesData.backupAutomatic': 'Automatique',
+  'mesData.backupManual': 'Manuelle',
+  'mesData.showAllBackups': 'Afficher toutes les sauvegardes ({count})',
+  'mesData.networkError': 'Erreur réseau. Réessaie plus tard.',
   'settings.levelDecrease': 'Diminuer le niveau',
   'settings.levelIncrease': 'Augmenter le niveau',
   'settings.title': 'Paramètres',
@@ -6218,6 +6246,7 @@ const en: Dict = {
   'backup.releaseSyncHold': 'Allow cloud sync again',
   'backup.releaseSyncHoldBlocked':
     'Cannot resume sync while backup recovery is unresolved.',
+  'backup.resumeOnMesDonnees': 'Open My data (A / B / C choice)',
   'backup.recoveryTitle': 'Backup recovery',
   'backup.recoveryBody':
     'A restore was interrupted. Protections and the safety copy are kept. Retry recovery before using the app.',
@@ -6275,6 +6304,19 @@ const en: Dict = {
   'mesData.remoteSummary': 'Cloud — {folders} folders, {lines} lines, {attempts} attempts',
   'mesData.identical': 'Local and cloud are identical.',
   'mesData.quotaReached': 'Cloud quota reached. Free space or defer.',
+  'mesData.conflictsSection': 'Sync conflicts',
+  'mesData.conflictsCount': '{count} unresolved conflict(s)',
+  'mesData.conflictsEmpty': 'No pending conflicts.',
+  'mesData.conflictKeepCurrent': 'Keep current version',
+  'mesData.conflictKeepAlternate': 'Keep alternate version',
+  'mesData.conflictKeepBoth': 'Keep both',
+  'mesData.conflictConfirm': 'Confirm this choice',
+  'mesData.lastAutoBackup': 'Last automatic backup: {when}',
+  'mesData.lastManualBackup': 'Last manual backup: {when}',
+  'mesData.backupAutomatic': 'Automatic',
+  'mesData.backupManual': 'Manual',
+  'mesData.showAllBackups': 'Show all backups ({count})',
+  'mesData.networkError': 'Network error. Try again later.',
   'settings.levelDecrease': 'Decrease level',
   'settings.levelIncrease': 'Increase level',
   'settings.title': 'Settings',

@@ -3,6 +3,7 @@ import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { isOpeningStatsBatchKey } from '../openingStats/types.ts';
 import { listOpeningStatsBatchKeysFromStorage } from '../openingStats/batchKeys.ts';
 import { isRepertoireBodyKey } from '../repertoire/storage/repertoireBodyShards.ts';
+import { WORKSPACE_GENERATION_DOC_KEY } from './workspaceGeneration.ts';
 
 /**
  * User-owned documents that follow a device across sign-in.
@@ -46,7 +47,8 @@ export function isExtendedSyncableStorageKey(key: string): boolean {
   return (
     isSyncableStorageKey(key) ||
     isOpeningStatsBatchKey(key) ||
-    isRepertoireBodyKey(key)
+    isRepertoireBodyKey(key) ||
+    key === WORKSPACE_GENERATION_DOC_KEY
   );
 }
 
@@ -74,13 +76,18 @@ export async function listExtendedSyncableStorageKeys(
   const remoteBatches = remoteDocKeys.filter(isOpeningStatsBatchKey);
   const bodyKeys = await listRepertoireBodyKeysFromStorage(storage);
   const remoteBodies = remoteDocKeys.filter(isRepertoireBodyKey);
+  const remoteGeneration = remoteDocKeys.filter(
+    (key) => key === WORKSPACE_GENERATION_DOC_KEY,
+  );
   return [
     ...new Set([
       ...SYNCABLE_STORAGE_KEYS,
+      WORKSPACE_GENERATION_DOC_KEY,
       ...batchKeys,
       ...remoteBatches,
       ...bodyKeys,
       ...remoteBodies,
+      ...remoteGeneration,
     ]),
   ];
 }

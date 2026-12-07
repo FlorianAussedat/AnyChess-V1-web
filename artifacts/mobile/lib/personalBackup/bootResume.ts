@@ -90,6 +90,7 @@ export async function runPersonalBackupBootGate(
             },
           });
 
+
           if (
             result.action === 'rollback-failed' ||
             result.action === 'owner-mismatch'
@@ -113,6 +114,7 @@ export async function runPersonalBackupBootGate(
           emit();
           return gateState;
         },
+        { liveStorage: storage },
       );
     } catch (e) {
       try {

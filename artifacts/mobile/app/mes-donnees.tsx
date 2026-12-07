@@ -35,6 +35,16 @@ import {
   restorePrivateCloudBackup,
 } from '@/lib/cloud/privateCloudBackups';
 import type { CloudPrivateBackupMeta } from '@/lib/cloud/types';
+import {
+  listUnresolvedSyncConflicts,
+  resolveSyncConflict,
+  type ResolveSyncConflictChoice,
+  type SyncConflictEntry,
+} from '@/lib/cloud/syncConflicts';
+import {
+  readCloudAutoSyncEnabled,
+  writeCloudAutoSyncEnabled,
+} from '@/lib/cloud/autoSyncPreference';
 import { readPersistedCloudHold } from '@/lib/personalBackup/restoreJournal';
 import { defaultKeyValueStorage } from '@/lib/storage/AsyncKeyValueStorage';
 import { decideCloudTransfer } from '@/lib/cloud/syncTransport';
@@ -63,7 +73,14 @@ export default function MesDonneesScreen() {
   const [hold, setHold] = useState(false);
   const [compare, setCompare] = useState<PostRestoreCompareResult | null>(null);
   const [backups, setBackups] = useState<CloudPrivateBackupMeta[]>([]);
+  const [showAllBackups, setShowAllBackups] = useState(false);
   const [remoteAvailable, setRemoteAvailable] = useState(true);
+  const [conflicts, setConflicts] = useState<SyncConflictEntry[]>([]);
+  const [pendingConflictChoice, setPendingConflictChoice] = useState<{
+    entry: SyncConflictEntry;
+    choice: ResolveSyncConflictChoice;
+  } | null>(null);
+  const [autoSync, setAutoSync] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
@@ -91,8 +108,13 @@ export default function MesDonneesScreen() {
     } else {
       setBackups([]);
       setRemoteAvailable(listed.reason !== 'not-signed-in');
+      if (listed.reason === 'error') {
+        setError(t('mesData.networkError'));
+      }
     }
-  }, []);
+    setConflicts(await listUnresolvedSyncConflicts(defaultKeyValueStorage));
+    setAutoSync(await readCloudAutoSyncEnabled(defaultKeyValueStorage));
+  }, [t]);
 
   useEffect(() => {
     void refresh();
@@ -100,21 +122,33 @@ export default function MesDonneesScreen() {
 
   const statusLabel = useMemo(() => {
     if (hold) return t('mesData.hold');
+    if (conflicts.length > 0) {
+      return t('mesData.conflictsCount', { count: conflicts.length });
+    }
     if (cloud.status === 'synced') return t('mesData.synced');
     if (cloud.status === 'pending') return t('mesData.pending');
     if (cloud.status === 'offline') return t('mesData.offline');
     if (cloud.status === 'syncing') return t('mesData.syncing');
-    if (cloud.status === 'error') return t('mesData.error');
+    if (cloud.status === 'error') {
+      return cloud.lastError === 'offline' || cloud.lastError === 'sync_failed'
+        ? t('mesData.networkError')
+        : t('mesData.error');
+    }
     if (cloud.status === 'waiting_wifi') return t('mesData.waitingWifi');
     return t('mesData.pending');
-  }, [hold, cloud.status, t]);
+  }, [hold, conflicts.length, cloud.status, cloud.lastError, t]);
 
   const statusTone =
-    hold || cloud.status === 'error'
+    hold || cloud.status === 'error' || conflicts.length > 0
       ? colors.destructive
       : cloud.status === 'synced' && !hold
         ? '#3D9A5F'
         : colors.mutedForeground;
+
+  const visibleBackups = showAllBackups ? backups : backups.slice(0, 8);
+  const lastAuto = backups.find((b) => b.source === 'automatic') ?? null;
+  const lastManual =
+    backups.find((b) => b.source !== 'automatic') ?? backups[0] ?? null;
 
   const lastSyncLabel = cloud.lastSyncedAt
     ? t('mesData.lastSync', {
@@ -236,8 +270,33 @@ export default function MesDonneesScreen() {
     }
   };
 
+  const onConfirmConflict = async () => {
+    if (!pendingConflictChoice || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await resolveSyncConflict({
+        entry: pendingConflictChoice.entry,
+        choice: pendingConflictChoice.choice,
+        storage: defaultKeyValueStorage,
+      });
+      if (!result.ok) {
+        setError(result.reason);
+        return;
+      }
+      setPendingConflictChoice(null);
+      getActiveCloudEngine().markPending();
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const showSyncedClaim =
-    !hold && cloud.status === 'synced' && !cloud.lastError;
+    !hold &&
+    conflicts.length === 0 &&
+    cloud.status === 'synced' &&
+    !cloud.lastError;
 
   return (
     <ScrollView
@@ -350,6 +409,88 @@ export default function MesDonneesScreen() {
       ) : null}
 
       <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
+        {t('mesData.conflictsSection')}
+      </Text>
+      <View
+        style={[styles.card, { borderColor: colors.border }]}
+        testID="mes-donnees-conflicts"
+      >
+        {conflicts.length === 0 ? (
+          <Text style={{ color: colors.mutedForeground }}>
+            {t('mesData.conflictsEmpty')}
+          </Text>
+        ) : (
+          <>
+            <Text
+              style={{ color: colors.destructive, fontWeight: '600' }}
+              testID="mes-donnees-conflicts-count"
+            >
+              {t('mesData.conflictsCount', { count: conflicts.length })}
+            </Text>
+            {conflicts.map((entry) => (
+              <View key={entry.id} style={{ marginTop: 10 }} testID={`mes-donnees-conflict-${entry.id}`}>
+                <Text style={{ color: colors.foreground, fontWeight: '600' }}>
+                  {entry.title}
+                </Text>
+                <Text style={{ color: colors.mutedForeground, marginTop: 4, fontSize: 13 }}>
+                  {entry.currentPreview}
+                </Text>
+                <Text style={{ color: colors.mutedForeground, marginTop: 2, fontSize: 13 }}>
+                  ↔ {entry.alternatePreview}
+                </Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+                  {(
+                    [
+                      ['keep-current', 'mesData.conflictKeepCurrent'],
+                      ['keep-alternate', 'mesData.conflictKeepAlternate'],
+                      ['keep-both', 'mesData.conflictKeepBoth'],
+                    ] as const
+                  ).map(([choice, labelKey]) => (
+                    <Pressable
+                      key={choice}
+                      testID={`mes-donnees-conflict-${entry.id}-${choice}`}
+                      disabled={busy}
+                      onPress={() =>
+                        setPendingConflictChoice({ entry, choice })
+                      }
+                      style={[
+                        styles.secondaryBtn,
+                        {
+                          borderColor: colors.border,
+                          marginTop: 0,
+                          opacity:
+                            pendingConflictChoice?.entry.id === entry.id &&
+                            pendingConflictChoice.choice === choice
+                              ? 1
+                              : 0.85,
+                        },
+                      ]}
+                    >
+                      <Text style={{ color: colors.primary, fontSize: 13 }}>
+                        {t(labelKey)}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+                {pendingConflictChoice?.entry.id === entry.id ? (
+                  <Pressable
+                    testID={`mes-donnees-conflict-${entry.id}-confirm`}
+                    disabled={busy}
+                    onPress={() => void onConfirmConflict()}
+                    style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
+                  >
+                    <Text style={{ color: colors.primaryForeground, fontWeight: '700' }}>
+                      {t('mesData.conflictConfirm')}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ))}
+          </>
+        )}
+      </View>
+
+      <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
         {t('mesData.cloudBackups')}
       </Text>
       <View
@@ -364,16 +505,34 @@ export default function MesDonneesScreen() {
             {t('mesData.cloudBackupUnavailable')}
           </Text>
         ) : null}
+        {lastAuto ? (
+          <Text style={{ color: colors.mutedForeground, marginTop: 6 }} testID="mes-donnees-last-auto">
+            {t('mesData.lastAutoBackup', {
+              when: formatWhen(lastAuto.createdAtIso, language),
+            })}
+          </Text>
+        ) : null}
+        {lastManual ? (
+          <Text style={{ color: colors.mutedForeground, marginTop: 4 }} testID="mes-donnees-last-manual">
+            {t('mesData.lastManualBackup', {
+              when: formatWhen(lastManual.createdAtIso, language),
+            })}
+          </Text>
+        ) : null}
         {backups.length === 0 ? (
           <Text style={{ color: colors.mutedForeground, marginTop: 8 }}>
             {t('mesData.cloudBackupEmpty')}
           </Text>
         ) : (
-          backups.slice(0, 8).map((b) => (
+          visibleBackups.map((b) => (
             <View key={b.id} style={styles.backupRow}>
               <View style={{ flex: 1 }}>
                 <Text style={{ color: colors.foreground, fontWeight: '600' }}>
                   {formatWhen(b.createdAtIso, language)}
+                  {' · '}
+                  {b.source === 'automatic'
+                    ? t('mesData.backupAutomatic')
+                    : t('mesData.backupManual')}
                 </Text>
                 <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
                   {t('backup.lineCount', { count: b.inventory.lineCount })}
@@ -391,6 +550,17 @@ export default function MesDonneesScreen() {
             </View>
           ))
         )}
+        {!showAllBackups && backups.length > 8 ? (
+          <Pressable
+            testID="mes-donnees-show-all-backups"
+            onPress={() => setShowAllBackups(true)}
+            style={[styles.secondaryBtn, { borderColor: colors.border }]}
+          >
+            <Text style={{ color: colors.primary }}>
+              {t('mesData.showAllBackups', { count: backups.length })}
+            </Text>
+          </Pressable>
+        ) : null}
         <Pressable
           testID="mes-donnees-create-cloud-backup"
           disabled={busy || !cloud.user}
@@ -417,19 +587,17 @@ export default function MesDonneesScreen() {
         {t('mesData.prefsSection')}
       </Text>
       <View style={[styles.card, { borderColor: colors.border }]}>
-        <View style={styles.prefRow}>
-          <Text style={{ color: colors.foreground, flex: 1 }}>
-            {t('mesData.autoSync')}
-          </Text>
-          <Text
-            style={{
-              color: cloud.user ? '#3D9A5F' : colors.mutedForeground,
-              fontWeight: '600',
-            }}
-          >
-            {cloud.user ? t('mesData.enabled') : t('mesData.disabled')}
-          </Text>
-        </View>
+        <BooleanSettingRow
+          label={t('mesData.autoSync')}
+          value={autoSync && !!cloud.user}
+          onToggle={() => {
+            if (!cloud.user) return;
+            const next = !autoSync;
+            setAutoSync(next);
+            void writeCloudAutoSyncEnabled(next, defaultKeyValueStorage);
+          }}
+          testID="mes-donnees-auto-sync"
+        />
         <BooleanSettingRow
           label={t('mesData.wifiOnly')}
           value={syncOnWifiOnly}

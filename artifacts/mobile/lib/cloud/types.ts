@@ -80,6 +80,10 @@ export type CloudPrivateBackupMeta = {
   id: string;
   createdAtIso: string;
   label?: string | null;
+  /** Manual backups are retained until the user deletes them; automatic follow retention. */
+  source?: 'manual' | 'automatic';
+  /** When true, never auto-prune (manual keep). */
+  keepForever?: boolean;
   inventory: {
     folderCount: number;
     fileCount: number;

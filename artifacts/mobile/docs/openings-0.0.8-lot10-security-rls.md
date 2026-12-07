@@ -26,9 +26,11 @@
 2. Compte B `list` / `get` → vide / 0 row.
 3. Compte B tente `PATCH`/`GET` avec id A → RLS deny.
 
-## Protections versions
+## Protections versions (fiabilisation)
 
-- Upsert `user_documents` reste conditionné par `revision`.
-- Remplacement global post-restore A : push local après clear hold.
-- Remplacement B : safety locale avant pull.
-- Ancien appareil : hold / décision empêche de republier un état obsolète sans choix.
+- Upsert `user_documents` reste conditionné par `revision` ; conflit → relecture + reconcile + un retry.
+- Remplacement A : safety + replace distant vérifié + bump `workspaceGeneration` ; hold levé seulement après verify.
+- Remplacement B : safety de l’état *courant* puis pull journalisé ; rollback vers cette safety, pas l’ancienne restore.
+- Ancien appareil : si `remote.generation > local.generation`, push bloqué (pull/merge seulement).
+- Sauvegardes auto : contrôles propriétaire avant/après collecte et avant upload ; rétention n’efface pas les manuelles / `keep_forever`.
+- Bypass hold depuis Sauvegardes retiré → Mes données A/B/C.

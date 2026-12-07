@@ -11,6 +11,14 @@ import {
   mergeOpeningStatsBatchPayload,
   mergeOpeningStatsMetaPayload,
 } from '../openingStats/OpeningStatsStore.ts';
+import {
+  parseWorkspaceGeneration,
+  WORKSPACE_GENERATION_DOC_KEY,
+} from './workspaceGeneration.ts';
+import {
+  lastFiveRevisionResults,
+  type OpeningRevisionResult,
+} from '../repertoire/openingMastery.ts';
 
 function compareText(a: string, b: string): number { return a < b ? -1 : a > b ? 1 : 0; }
 
@@ -214,6 +222,102 @@ function dropDeletedKeys(
   return next;
 }
 
+type MasteryAttemptLedgerEntry = {
+  id: string;
+  result: OpeningRevisionResult;
+  atIso: string;
+};
+
+function isMasteryResult(value: unknown): value is OpeningRevisionResult {
+  return value === 'success' || value === 'failure';
+}
+
+function readMasteryLedger(row: Record<string, unknown>): MasteryAttemptLedgerEntry[] {
+  const raw = row.attemptLedger;
+  if (!Array.isArray(raw)) return [];
+  const out: MasteryAttemptLedgerEntry[] = [];
+  for (const entry of raw) {
+    const rec = asRecord(entry);
+    if (!rec) continue;
+    if (typeof rec.id !== 'string' || !rec.id) continue;
+    if (!isMasteryResult(rec.result)) continue;
+    if (typeof rec.atIso !== 'string' || !rec.atIso) continue;
+    out.push({ id: rec.id, result: rec.result, atIso: rec.atIso });
+  }
+  return out;
+}
+
+/**
+ * Merge opening-line mastery without Math.max(totalAttempts).
+ * Prefer durable attemptLedger ids; fall back to concatenating distinct recent windows.
+ */
+function mergeMasteryLineRecords(
+  left: Record<string, unknown>,
+  right: Record<string, unknown>,
+): Record<string, unknown> {
+  const leftLedger = readMasteryLedger(left);
+  const rightLedger = readMasteryLedger(right);
+  if (leftLedger.length > 0 || rightLedger.length > 0) {
+    const byId = new Map<string, MasteryAttemptLedgerEntry>();
+    for (const entry of [...leftLedger, ...rightLedger]) {
+      if (!byId.has(entry.id)) byId.set(entry.id, entry);
+    }
+    const attemptLedger = [...byId.values()].sort((a, b) =>
+      a.atIso < b.atIso ? -1 : a.atIso > b.atIso ? 1 : a.id.localeCompare(b.id),
+    );
+    const recent = lastFiveRevisionResults(attemptLedger.map((e) => e.result));
+    const totalAttempts = attemptLedger.length;
+    const totalSuccesses = attemptLedger.filter((e) => e.result === 'success').length;
+    const lastRevisionAt =
+      attemptLedger[attemptLedger.length - 1]?.atIso ??
+      newerIso(
+        typeof left.lastRevisionAt === 'string' ? left.lastRevisionAt : '',
+        typeof right.lastRevisionAt === 'string' ? right.lastRevisionAt : '',
+      );
+    return {
+      ...left,
+      ...right,
+      recent,
+      totalAttempts,
+      totalSuccesses,
+      lastRevisionAt,
+      attemptLedger,
+    };
+  }
+
+  // Legacy rows without ledger: if both sides advanced independently (different
+  // lastRevisionAt), sum counters and concatenate recent histories.
+  const at = typeof left.lastRevisionAt === 'string' ? left.lastRevisionAt : '';
+  const bt = typeof right.lastRevisionAt === 'string' ? right.lastRevisionAt : '';
+  const leftRecent = Array.isArray(left.recent)
+    ? left.recent.filter(isMasteryResult)
+    : [];
+  const rightRecent = Array.isArray(right.recent)
+    ? right.recent.filter(isMasteryResult)
+    : [];
+  if (at && bt && at !== bt) {
+    const combinedRecent = lastFiveRevisionResults([...leftRecent, ...rightRecent]);
+    const leftAttempts =
+      typeof left.totalAttempts === 'number' ? Math.max(0, Math.floor(left.totalAttempts)) : 0;
+    const rightAttempts =
+      typeof right.totalAttempts === 'number' ? Math.max(0, Math.floor(right.totalAttempts)) : 0;
+    const leftSuccesses =
+      typeof left.totalSuccesses === 'number' ? Math.max(0, Math.floor(left.totalSuccesses)) : 0;
+    const rightSuccesses =
+      typeof right.totalSuccesses === 'number' ? Math.max(0, Math.floor(right.totalSuccesses)) : 0;
+    return {
+      ...(at > bt ? right : left),
+      ...(at > bt ? left : right),
+      recent: combinedRecent,
+      totalAttempts: leftAttempts + rightAttempts,
+      totalSuccesses: leftSuccesses + rightSuccesses,
+      lastRevisionAt: newerIso(at, bt),
+    };
+  }
+  const winner = at > bt || (at === bt && stableJson(left) >= stableJson(right)) ? left : right;
+  return { ...winner };
+}
+
 function mergeEntries(left: unknown, right: unknown): Record<string, unknown> {
   const a = asRecord(left) ?? {}, b = asRecord(right) ?? {};
   const out: Record<string, unknown> = {};
@@ -223,12 +327,60 @@ function mergeEntries(left: unknown, right: unknown): Record<string, unknown> {
     const at = String(x.lastRevisionAt ?? x.updatedAt ?? ''), bt = String(y.lastRevisionAt ?? y.updatedAt ?? '');
     const winner = at > bt || (at === bt && stableJson(x) >= stableJson(y)) ? x : y;
     const merged = { ...winner };
-    for (const field of ['totalAttempts', 'totalSuccesses']) {
-      if (typeof x[field] === 'number' && typeof y[field] === 'number') merged[field] = Math.max(x[field] as number, y[field] as number);
-    }
+    // Generic keyed docs: never Math.max attempts — LWW on the winner's counters.
+    // openingLineMastery uses mergeMasteryLineRecords instead.
     out[key] = merged;
   }
   return out;
+}
+
+function mergeOpeningLineMastery(local: unknown, remote: unknown): unknown {
+  const a = asRecord(local);
+  const b = asRecord(remote);
+  if (!a) return b;
+  if (!b) return a;
+  const deleted = deletedIdSet(a, b);
+  const leftLines = asRecord(a.lines) ?? {};
+  const rightLines = asRecord(b.lines) ?? {};
+  const lines: Record<string, unknown> = {};
+  for (const key of [...new Set([...Object.keys(leftLines), ...Object.keys(rightLines)])].sort()) {
+    if (deleted.has(key)) continue;
+    const x = asRecord(leftLines[key]);
+    const y = asRecord(rightLines[key]);
+    if (!x || !y) {
+      lines[key] = leftLines[key] ?? rightLines[key];
+      continue;
+    }
+    lines[key] = mergeMasteryLineRecords(x, y);
+  }
+  const retired = dropDeletedKeys(mergeEntries(a.retired, b.retired), deleted);
+  return {
+    version: 1,
+    lines,
+    ...(Object.keys(retired).length ? { retired } : {}),
+    syncDeletedIds: [...deleted],
+  };
+}
+
+function mergeWorkspaceGeneration(local: unknown, remote: unknown): unknown {
+  const a = parseWorkspaceGeneration(local == null ? null : JSON.stringify(local));
+  const b = parseWorkspaceGeneration(remote == null ? null : JSON.stringify(remote));
+  // Prefer parsed docs; when inputs are already objects, re-parse from records.
+  const left =
+    a ??
+    (asRecord(local)
+      ? parseWorkspaceGeneration(JSON.stringify(local))
+      : null);
+  const right =
+    b ??
+    (asRecord(remote)
+      ? parseWorkspaceGeneration(JSON.stringify(remote))
+      : null);
+  if (!left) return right ?? remote ?? local;
+  if (!right) return left;
+  if (right.generation > left.generation) return right;
+  if (left.generation > right.generation) return left;
+  return left.updatedAtIso >= right.updatedAtIso ? left : right;
 }
 
 function mergeKeyedRecords(local: unknown, remote: unknown): unknown {
@@ -305,10 +457,149 @@ function mergeOpeningEnrichments(local: unknown, remote: unknown): unknown {
 }
 
 /**
- * Pedagogical folder sheets — keyed LWW with `folder:<id>` tombstones.
- * Incompatible same-folder edits keep the newer sheet and park the older
- * content under `syncConflict` for explicit resolution (Lot 10).
+ * Pedagogical folder sheets — merge independent blocks when safe; otherwise
+ * keep both full sheet versions under `syncConflict` (Lot 10).
+ * Sheets use sections/blockIds/blocks — never a flat `body` field.
  */
+function sheetContentFingerprint(sheet: Record<string, unknown>): string {
+  const blocks = asRecord(sheet.blocks) ?? {};
+  const sections = Array.isArray(sheet.sections) ? sheet.sections : [];
+  const blockIds = Object.keys(blocks).sort();
+  const parts: string[] = [];
+  for (const id of blockIds) {
+    const b = asRecord(blocks[id]);
+    if (!b) continue;
+    parts.push(
+      [
+        id,
+        String(b.text ?? ''),
+        String(asRecord(b.position)?.fen ?? ''),
+        stableJson(b.reference ?? null),
+        stableJson(b.link ?? null),
+        String(b.updatedAt ?? ''),
+      ].join('|'),
+    );
+  }
+  for (const sec of sections) {
+    const s = asRecord(sec);
+    if (!s) continue;
+    parts.push(
+      `sec:${String(s.id)}:${String(s.kind)}:${JSON.stringify(s.blockIds ?? [])}`,
+    );
+  }
+  return contentHash(parts.join('\n'));
+}
+
+function mergeFolderSheetPair(
+  folderId: string,
+  x: Record<string, unknown>,
+  y: Record<string, unknown>,
+): Record<string, unknown> {
+  const stripConflict = (row: Record<string, unknown>) => {
+    const { syncConflict: _c, ...rest } = row;
+    return rest;
+  };
+  const left = stripConflict(x);
+  const right = stripConflict(y);
+  if (stableJson(left) === stableJson(right)) {
+    return { ...left, ...(x.syncConflict ? { syncConflict: x.syncConflict } : {}) };
+  }
+
+  const leftBlocks = asRecord(left.blocks) ?? {};
+  const rightBlocks = asRecord(right.blocks) ?? {};
+  const leftIds = new Set(Object.keys(leftBlocks));
+  const rightIds = new Set(Object.keys(rightBlocks));
+  const overlap = [...leftIds].filter((id) => rightIds.has(id));
+  let incompatibleOverlap = false;
+  for (const id of overlap) {
+    const a = asRecord(leftBlocks[id]);
+    const b = asRecord(rightBlocks[id]);
+    if (!a || !b) continue;
+    if (stableJson(a) !== stableJson(b)) {
+      // Same block id, different content → conflict unless timestamps allow LWW
+      // on an identical fingerprint of pedagogical payload.
+      const aCore = {
+        text: a.text,
+        position: a.position,
+        reference: a.reference,
+        link: a.link,
+      };
+      const bCore = {
+        text: b.text,
+        position: b.position,
+        reference: b.reference,
+        link: b.link,
+      };
+      if (stableJson(aCore) !== stableJson(bCore)) {
+        incompatibleOverlap = true;
+        break;
+      }
+    }
+  }
+
+  const at = String(left.updatedAt ?? '');
+  const bt = String(right.updatedAt ?? '');
+  const preferLeft = at > bt || (at === bt && stableJson(left) >= stableJson(right));
+
+  if (!incompatibleOverlap) {
+    // Independent blocks: union blocks + sections (LWW section order by updatedAt sheet).
+    const blocks: Record<string, unknown> = { ...rightBlocks, ...leftBlocks };
+    for (const id of overlap) {
+      const a = asRecord(leftBlocks[id])!;
+      const b = asRecord(rightBlocks[id])!;
+      const aAt = String(a.updatedAt ?? '');
+      const bAt = String(b.updatedAt ?? '');
+      blocks[id] = aAt >= bAt ? a : b;
+    }
+    const base = preferLeft ? left : right;
+    const other = preferLeft ? right : left;
+    const baseSections = Array.isArray(base.sections) ? [...base.sections] : [];
+    const otherSections = Array.isArray(other.sections) ? other.sections : [];
+    const sectionById = new Map<string, Record<string, unknown>>();
+    for (const sec of [...otherSections, ...baseSections]) {
+      const s = asRecord(sec);
+      if (!s || typeof s.id !== 'string') continue;
+      const prev = sectionById.get(s.id);
+      if (!prev) {
+        sectionById.set(s.id, s);
+        continue;
+      }
+      const ids = [
+        ...new Set([
+          ...(Array.isArray(prev.blockIds) ? prev.blockIds : []),
+          ...(Array.isArray(s.blockIds) ? s.blockIds : []),
+        ]),
+      ].filter((id): id is string => typeof id === 'string' && id in blocks);
+      sectionById.set(s.id, { ...prev, ...s, blockIds: ids });
+    }
+    return {
+      ...base,
+      folderId,
+      blocks,
+      sections: [...sectionById.values()],
+      updatedAt: newerIso(at, bt),
+    };
+  }
+
+  const winner = preferLeft ? left : right;
+  const loser = preferLeft ? right : left;
+  const prior = asRecord(x.syncConflict) ?? asRecord(y.syncConflict);
+  return {
+    ...winner,
+    folderId,
+    updatedAt: newerIso(at, bt),
+    syncConflict: {
+      id:
+        typeof prior?.id === 'string'
+          ? prior.id
+          : `sheet-${folderId}-${sheetContentFingerprint(left).slice(0, 8)}${sheetContentFingerprint(right).slice(0, 8)}`,
+      alternate: loser,
+      unresolved: true,
+      preservedAt: newerIso(at, bt),
+    },
+  };
+}
+
 function mergeOpeningFolderSheets(local: unknown, remote: unknown): unknown {
   const a = asRecord(local);
   const b = asRecord(remote);
@@ -326,29 +617,7 @@ function mergeOpeningFolderSheets(local: unknown, remote: unknown): unknown {
       sheets[folderId] = left[folderId] ?? right[folderId];
       continue;
     }
-    if (stableJson(x) === stableJson(y)) {
-      sheets[folderId] = x;
-      continue;
-    }
-    const at = String(x.updatedAt ?? x.lastRevisionAt ?? '');
-    const bt = String(y.updatedAt ?? y.lastRevisionAt ?? '');
-    const winner = at > bt || (at === bt && stableJson(x) >= stableJson(y)) ? x : y;
-    const loser = winner === x ? y : x;
-    const bodyA = String(x.body ?? x.content ?? x.markdown ?? '');
-    const bodyB = String(y.body ?? y.content ?? y.markdown ?? '');
-    if (bodyA && bodyB && bodyA !== bodyB) {
-      sheets[folderId] = {
-        ...winner,
-        syncConflict: {
-          id: `sheet-${folderId}-${contentHash(bodyA + bodyB).slice(0, 12)}`,
-          alternate: loser,
-          unresolved: true,
-          preservedAt: newerIso(at, bt),
-        },
-      };
-    } else {
-      sheets[folderId] = winner;
-    }
+    sheets[folderId] = mergeFolderSheetPair(folderId, x, y);
   }
   return {
     version: 1,
@@ -499,19 +768,9 @@ export function mergeDocumentPayload(
   } else if (docKey === StorageKeys.openingReviewLineActivation.key) {
     merged = mergeOpeningReviewLineActivation(local, remote);
   } else if (docKey === StorageKeys.openingLineMastery.key) {
-    const keyed = mergeKeyedRecords(local, remote) as Record<string, unknown> | null;
-    const a = asRecord(local);
-    const b = asRecord(remote);
-    const retired = dropDeletedKeys(
-      mergeEntries(a?.retired, b?.retired),
-      deletedIdSet(a, b),
-    );
-    merged = keyed
-      ? {
-          ...keyed,
-          ...(Object.keys(retired).length ? { retired } : {}),
-        }
-      : keyed;
+    merged = mergeOpeningLineMastery(local, remote);
+  } else if (docKey === WORKSPACE_GENERATION_DOC_KEY) {
+    merged = mergeWorkspaceGeneration(local, remote);
   } else if (docKey === StorageKeys.openingStatsMeta.key) {
     return mergeOpeningStatsMetaPayload(localRaw, remoteRaw);
   } else if (isOpeningStatsBatchKey(docKey)) {
