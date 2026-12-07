@@ -69,11 +69,12 @@ describe('shared PGN import panel', () => {
     assert.match(panel, /pgn-import-load/);
   });
 
-  it('analyses import allows FEN and parks a draft without saving', () => {
+  it('Lot 08 parties import saves to library (importPgnText) and keeps FEN→analyzer draft', () => {
     assert.match(partiesImport, /allowFen/);
     assert.match(partiesImport, /setParkedAnalyzerDraft/);
-    assert.doesNotMatch(partiesImport, /importPgnText/);
+    assert.match(partiesImport, /importPgnText/);
     assert.match(partiesImport, /parseReaderPgn/);
+    assert.match(partiesImport, /PLATFORM_EXPORT_LINKS/);
   });
 
   it('openings import has no FEN source and saves to À classer', () => {
