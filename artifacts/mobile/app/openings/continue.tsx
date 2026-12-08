@@ -55,7 +55,7 @@ import {
 } from '@/lib/repertoire/alternateContinuations';
 import {
   pickReviewLineRespectingSessionScope,
-  resolveNextReviewPick,
+  resolveNextReviewPickLive,
   requeueFailedOpeningLine,
 } from '@/lib/openingRevision';
 import type { ReviewSideFilter } from '@/lib/repertoire';
@@ -421,13 +421,13 @@ export default function ContinueLineScreen() {
         if (existing?.side) reviewSideRef.current = existing.side;
         const sessionData = existing
           ? eph!
-          : (() => {
+          : await (async () => {
               const pick =
-                resolveNextReviewPick({
+                (await resolveNextReviewPickLive({
                   folders: repertoireService.getFolders(),
                   files: repertoireService.getAllFiles(),
                   exerciseMode: 'recite-line',
-                }) ??
+                }).catch(() => null)) ??
                 pickReviewLineRespectingSessionScope(
                   repertoireService.getFolders(),
                   repertoireService.getAllFiles(),

@@ -75,6 +75,20 @@ export function TreeKnowledgeSegments({
   );
 }
 
+/** Fill mixed nodes using the actual branch ratios. Preserve the enclosing selection border. */
+export function TreeKnowledgeFill({ visual }: { visual?: TreeKnowledgeVisual }) {
+  if (!visual?.mixed) return null;
+  return (
+    <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no"
+      style={[StyleSheet.absoluteFill, { flexDirection: 'row', overflow: 'hidden', borderRadius: 7 }]}
+      testID="tree-knowledge-fill">
+      {visual.segments.map(({ state, ratio, color }) => (
+        <View key={state} style={{ flex: ratio, backgroundColor: color }} />
+      ))}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   wrap: { gap: 2, width: '100%' },
   wrapCompact: { marginTop: 2 },

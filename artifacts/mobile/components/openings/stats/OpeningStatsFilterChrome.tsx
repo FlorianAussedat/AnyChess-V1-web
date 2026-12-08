@@ -4,7 +4,9 @@
  * that was the Pixel crash of period/mode chips during loading.
  */
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useTranslation } from '@/hooks/useTranslation';
+import { useAppSafeInsets } from '@/hooks/useAppSafeInsets';
 import { useColors } from '@/hooks/useColors';
 import { OptionChip } from '@/components/ui/OptionChip';
 import { OpeningFolderBreadcrumb } from '@/components/openings/OpeningFolderBreadcrumb';
@@ -55,6 +57,8 @@ export function OpeningStatsFilterChrome({
   folders,
   tagNames,
   labels,
+  lineOptions,
+  onResetLineOptions,
 }: {
   section: StatsSectionId;
   onSectionChange: (id: StatsSectionId) => void;
@@ -65,8 +69,13 @@ export function OpeningStatsFilterChrome({
   folders: readonly RepertoireFolder[];
   tagNames: readonly { id: string; name: string }[];
   labels: Labels;
+  lineOptions?: React.ReactNode;
+  onResetLineOptions?: () => void;
 }) {
   const colors = useColors();
+  const { t } = useTranslation();
+  const insets = useAppSafeInsets();
+  const isLines = section === 'lines';
   const [repertoireOpen, setRepertoireOpen] = useState(false);
   const [periodOpen, setPeriodOpen] = useState(false);
   const periods = { '7d': labels.period7, '30d': labels.period30, '90d': labels.period90, all: labels.periodAll };
@@ -112,54 +121,7 @@ export function OpeningStatsFilterChrome({
     return tagNames.filter((t) => t.name.toLowerCase().includes(q));
   }, [tagNames, tagQuery]);
 
-  return (
-    <View style={styles.chrome} testID="stats-filter-chrome">
-      <View style={styles.tabs} accessibilityRole="tablist" testID="stats-section-tabs">
-        {(
-          [
-            ['overview', labels.overview],
-            ['progress', labels.progress],
-            ['lines', labels.lines],
-            ['weak', labels.weak],
-          ] as const
-        ).map(([id, label]) => (
-          <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: section === id }}
-            onPress={() => onSectionChange(id)} testID={`stats-section-${id}`}
-            style={[styles.tab, { backgroundColor: section === id ? colors.primary : 'transparent' }]}>
-            <Text style={{ color: section === id ? colors.primaryForeground : colors.foreground, fontSize: 11 }}>
-              {label}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
-
-      <View style={styles.toolbar}>
-        <Pressable accessibilityRole="button" accessibilityState={{ expanded: repertoireOpen }}
-          onPress={() => { setPeriodOpen(false); setRepertoireOpen(!repertoireOpen); }}
-          style={[styles.sectionHeader, { flex: 1, borderColor: colors.border, backgroundColor: colors.card }]}
-          testID="stats-repertoire-toggle">
-          <Text style={{ color: colors.foreground }} testID="stats-repertoire-summary">
-            {filters.scope.kind === 'all' && filters.side === 'all' && !filters.favoritesOnly &&
-              !filters.tagIds?.length ? labels.allFolders : summary} ▾
-          </Text>
-        </Pressable>
-        <Pressable accessibilityRole="button" accessibilityState={{ expanded: periodOpen }}
-          onPress={() => { setRepertoireOpen(false); setPeriodOpen(!periodOpen); }}
-          style={[styles.sectionHeader, { borderColor: colors.border, backgroundColor: colors.card }]}>
-          <Text style={{ color: colors.foreground }}>{periods[filters.period]} ▾</Text>
-        </Pressable>
-      </View>
-      {periodOpen && (
-        <ScrollView horizontal style={styles.hScroll} contentContainerStyle={styles.filterRow} testID="stats-period-row">
-          {(Object.keys(periods) as OpeningStatsPeriodPreset[]).map((id) => (
-            <OptionChip key={id} label={periods[id]} preventClip active={filters.period === id}
-              onPress={() => { onFiltersChange((f) => ({ ...f, period: id })); setPeriodOpen(false); }}
-              testID={`stats-period-${id}`} />
-          ))}
-        </ScrollView>
-      )}
-
-      {repertoireOpen ? (
+  const repertoireControls = (
         <View style={styles.repertoireBody} testID="stats-repertoire-body">
           <ScrollView
             horizontal
@@ -320,15 +282,81 @@ export function OpeningStatsFilterChrome({
             ))}
           </ScrollView>
 
+          {isLines ? lineOptions : null}
           <OptionChip
             preventClip
             label={labels.reset}
             active={false}
-            onPress={() => onFiltersChange(() => resetOpeningStatsFilters())}
+            onPress={() => {
+              onFiltersChange(() => resetOpeningStatsFilters());
+              if (isLines) onResetLineOptions?.();
+            }}
             testID="stats-filters-reset"
           />
         </View>
-      ) : null}
+  );
+
+  return (
+    <View style={styles.chrome} testID="stats-filter-chrome">
+      <View style={styles.tabs} accessibilityRole="tablist" testID="stats-section-tabs">
+        {(
+          [
+            ['overview', labels.overview],
+            ['progress', labels.progress],
+            ['lines', labels.lines],
+            ['weak', labels.weak],
+          ] as const
+        ).map(([id, label]) => (
+          <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: section === id }}
+            onPress={() => { setRepertoireOpen(false); setPeriodOpen(false); onSectionChange(id); }} testID={`stats-section-${id}`}
+            style={[styles.tab, { backgroundColor: section === id ? colors.primary : 'transparent' }]}>
+            <Text style={{ color: section === id ? colors.primaryForeground : colors.foreground, fontSize: 11 }}>
+              {label}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+
+      <View style={styles.toolbar}>
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: repertoireOpen }}
+          onPress={() => { setPeriodOpen(false); setRepertoireOpen(!repertoireOpen); }}
+          style={[styles.sectionHeader, { flex: 1, borderColor: colors.border, backgroundColor: colors.card }]}
+          testID="stats-repertoire-toggle">
+          {isLines ? <Text style={{ color: colors.primary }}>{t('openings.lot12dFilter')}</Text> : null}
+          <Text style={{ color: colors.foreground }} testID="stats-repertoire-summary">
+            {filters.scope.kind === 'all' && filters.side === 'all' && !filters.favoritesOnly &&
+              !filters.tagIds?.length ? labels.allFolders : summary} {isLines ? '' : '▾'}
+          </Text>
+        </Pressable>
+        {!isLines ? <Pressable accessibilityRole="button" accessibilityState={{ expanded: periodOpen }}
+          onPress={() => { setRepertoireOpen(false); setPeriodOpen(!periodOpen); }}
+          style={[styles.sectionHeader, { borderColor: colors.border, backgroundColor: colors.card }]}>
+          <Text style={{ color: colors.foreground }}>{periods[filters.period]} ▾</Text>
+        </Pressable> : null}
+      </View>
+      {periodOpen && !isLines && (
+        <ScrollView horizontal style={styles.hScroll} contentContainerStyle={styles.filterRow} testID="stats-period-row">
+          {(Object.keys(periods) as OpeningStatsPeriodPreset[]).map((id) => (
+            <OptionChip key={id} label={periods[id]} preventClip active={filters.period === id}
+              onPress={() => { onFiltersChange((f) => ({ ...f, period: id })); setPeriodOpen(false); }}
+              testID={`stats-period-${id}`} />
+          ))}
+        </ScrollView>
+      )}
+
+      {repertoireOpen && !isLines ? repertoireControls : null}
+      <Modal visible={repertoireOpen && isLines} animationType="slide" onRequestClose={() => setRepertoireOpen(false)}>
+        <View style={{ flex: 1, backgroundColor: colors.background, paddingTop: insets.contentTop, paddingBottom: insets.contentBottom }}>
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 12 }}>
+            <Text style={{ fontSize: 22, color: colors.foreground }}>{t('openings.lot12dFilter')}</Text>
+            {repertoireControls}
+            <Pressable accessibilityRole="button" onPress={() => setRepertoireOpen(false)}
+              style={[styles.sectionHeader, { backgroundColor: colors.primary, borderColor: colors.primary }]}>
+              <Text style={{ color: colors.primaryForeground }}>{t('common.confirm')}</Text>
+            </Pressable>
+          </ScrollView>
+        </View>
+      </Modal>
     </View>
   );
 }

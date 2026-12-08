@@ -1,3 +1,5 @@
+import { subscribeKeyValueWrites } from '@/lib/storage/AsyncKeyValueStorage';
+import { RepertoireDuplicateGroups } from '@/components/openings/tree/RepertoireDuplicateGroups';
 /**
  * Openings interactive tree (PR08) — graphic + list views with shared active path.
  */
@@ -108,7 +110,7 @@ export default function OpeningsTreeScreen() {
   const { t } = useTranslation();
   const { contentTop, contentBottom } = useAppSafeInsets();
   const router = useRouter();
-  const { ready, folders, getAllFiles, refresh } = useRepertoireLibrary();
+  const { ready, folders, getAllFiles, refresh, renamePgnDisplayName, deletePgn } = useRepertoireLibrary();
   const access = usePersonalPgnAccess();
   const files = useMemo(() => getAllFiles(), [folders, getAllFiles, ready]);
 
@@ -118,7 +120,7 @@ export default function OpeningsTreeScreen() {
   const [tagIds, setTagIds] = useState<string[]>([]);
   const [tagNames, setTagNames] = useState<{ id: string; name: string }[]>([]);
   /** Fixed projection mode for always-on node mastery (no UI toggle). */
-  const mode: OpeningExerciseModeId = 'recite-line';
+  const mode: OpeningExerciseModeId = 'review';
   const [view, setView] = useState<OpeningTreeViewMode>('graphic');
   /** Lot 07 — independent of Liste/Graphique. */
   const [readingMode, setReadingMode] =
@@ -138,6 +140,17 @@ export default function OpeningsTreeScreen() {
     [folders, files, scope, side, favoritesOnly, tagIds],
   );
   const [requests] = useState(openingTreeRequestGate);
+  const [ledgerTick, setLedgerTick] = useState(0);
+  const latestForest = React.useRef<{ request: typeof request; forest: OpeningTreeModel['forest'] } | null>(null);
+  useEffect(() => {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribe = subscribeKeyValueWrites((key) => {
+      if (!key.startsWith('anychess.openingStats.')) return;
+      clearTimeout(timeout);
+      timeout = setTimeout(() => setLedgerTick((value) => value + 1), 200);
+    });
+    return () => { unsubscribe(); clearTimeout(timeout); };
+  }, []);
   const [result, setResult] = useState<{
     request: typeof request;
     model?: OpeningTreeModel;
@@ -204,7 +217,10 @@ export default function OpeningsTreeScreen() {
   useEffect(() => {
     if (!ready || !access.ready || access.locked || !prefsReady) return;
     const id = requests.start();
-    void buildOpeningTreeModel({ ...request, mode })
+    void buildOpeningTreeModel({
+      ...request, mode,
+      reuseForest: latestForest.current?.request === request ? latestForest.current.forest : undefined,
+    })
       .then((next) => {
         if (!requests.isCurrent(id)) return;
         setTagNames(
@@ -245,6 +261,7 @@ export default function OpeningsTreeScreen() {
             : (next.forest.roots[0] ?? null)),
         );
         if (focus) setPendingFocus(null);
+        latestForest.current = { request, forest: next.forest };
         setResult({ request, model: next });
       })
       .catch((error: unknown) => {
@@ -260,6 +277,7 @@ export default function OpeningsTreeScreen() {
     access.locked,
     access.ready,
     mode,
+    ledgerTick,
     pendingFocus,
     prefsReady,
     ready,
@@ -322,13 +340,18 @@ export default function OpeningsTreeScreen() {
 
   const nodeColors = useMemo(() => {
     const map = new Map<OpeningTreeNodeId, string>();
-    if (!model || readingMode !== 'difficulty' || !forestMovePerf) return map;
+    if (!model || readingMode === 'standard') return map;
     for (const node of model.forest.nodes.values()) {
-      const perf = forestMovePerf.get(node.id);
-      map.set(node.id, difficultyVisualFromPerformance(perf).color);
+      if (readingMode === 'knowledge') {
+        const knowledge = knowledgeVisuals.get(node.id);
+        if (knowledge?.color) map.set(node.id, knowledge.color);
+      } else {
+        const perf = forestMovePerf?.get(node.id);
+        map.set(node.id, difficultyVisualFromPerformance(perf).color);
+      }
     }
     return map;
-  }, [forestMovePerf, model, readingMode]);
+  }, [forestMovePerf, knowledgeVisuals, model, readingMode]);
 
   const searchResult = useMemo(() => {
     if (!model || !searchQuery.trim()) {
@@ -1203,12 +1226,14 @@ export default function OpeningsTreeScreen() {
             {t('openings.treeHealthTitle')}
           </Text>
           <ScrollView contentContainerStyle={{ gap: 8, paddingBottom: 32 }}>
+            <RepertoireDuplicateGroups files={files} folders={folders}
+              onOpen={() => setHealthOpen(false)} onRename={renamePgnDisplayName} onDelete={deletePgn} />
             {(healthReport?.issues ?? []).length === 0 ? (
               <Text style={{ color: colors.mutedForeground }}>
                 {t('openings.treeHealthOk')}
               </Text>
             ) : (
-              (healthReport?.issues ?? []).map((issue) => (
+              (healthReport?.issues ?? []).filter((issue) => issue.code !== 'exact-duplicate').map((issue) => (
                 <Pressable
                   key={issue.id}
                   onPress={() => {
@@ -1229,6 +1254,11 @@ export default function OpeningsTreeScreen() {
                   <Text style={{ color: colors.foreground }}>
                     {t(issue.messageKey as never)}
                   </Text>
+                  {issue.fileId && files.find((file) => file.id === issue.fileId) ? (
+                    <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
+                      {files.find((file) => file.id === issue.fileId)?.displayName ?? files.find((file) => file.id === issue.fileId)?.filename}
+                    </Text>
+                  ) : null}
                   {issue.detail ? (
                     <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
                       {issue.detail}

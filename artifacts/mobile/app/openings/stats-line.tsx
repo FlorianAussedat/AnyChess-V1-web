@@ -35,14 +35,14 @@ import {
   type OpeningLineProgressModel,
 } from '@/lib/openingStatsDashboard';
 import { buildFrequentErrorCandidates } from '@/lib/openingStatsDashboard/frequentErrorCandidates';
-import { reconstructAdaptiveMastery } from '@/lib/openingRevision';
+import { reconstructSharedOpeningMastery } from '@/lib/openingRevision';
 import { openingEnrichmentStore } from '@/lib/repertoire/OpeningEnrichmentStore';
 import { openingStatsLineKey } from '@/lib/openingStats';
 import { boardFromFen } from '@/lib/chessCulture';
 import { fenBeforePlyFromSans } from '@/lib/openingStatsDashboard/fenBeforePly';
 import { filterEventsByPeriod } from '@/lib/openingStats/aggregate';
 import { periodPresetToStatsPeriod } from '@/lib/openingStatsDashboard/filters';
-import { UNIFIED_RATE_MODES, UNIFIED_MASTERY_MODES } from '@/lib/openingStatsDashboard/unifiedModes';
+import { UNIFIED_RATE_MODES } from '@/lib/openingStatsDashboard/unifiedModes';
 import { isLowSampleFirstTry, isLowSamplePerfectAttempts } from '@/lib/openingPedagogy';
 
 function resolvePath(filePgn: string, pathId: string) {
@@ -119,13 +119,12 @@ export default function OpeningsStatsLineScreen() {
         hasModelRef.current = false;
         return;
       }
-      const masteryStates = reconstructAdaptiveMastery({
+      const masteryStates = reconstructSharedOpeningMastery({
         sessions,
         events,
         currentRevisionByLine: new Map([
           [openingStatsLineKey(fileId, pathId), line.contentRevision],
         ]),
-        modes: [...UNIFIED_MASTERY_MODES],
       });
       setModel(
         buildOpeningLineProgressModel({

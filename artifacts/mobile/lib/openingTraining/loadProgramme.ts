@@ -1,13 +1,6 @@
-/**
- * Lot 05 — load Mon entraînement programme from live stores.
- *
- * Mode purity: candidates / plan / due dates use exactly one exercise mode
- * (`play` or `recite-line`). Pedagogical knowledge for learning suggestions
- * is shared across modes and includes deactivated lines in the scoped
- * repertoire. SRS due dates remain mode-specific.
- */
+import { openingMasteryStore } from '../repertoire/OpeningMasteryStore.ts';
+import { legacyOpeningHistoryForLines } from '../openingPedagogy/legacyOpeningHistory.ts';
 import { openingStatsStore } from '../openingStats/OpeningStatsStore.ts';
-import type { OpeningExerciseModeId } from '../openingStats/types.ts';
 import { openingEnrichmentStore } from '../repertoire/OpeningEnrichmentStore.ts';
 import {
   eligibleReviewLines,
@@ -17,7 +10,7 @@ import { openingReviewLineActivationStore } from '../repertoire/OpeningReviewLin
 import { repertoireService } from '../repertoire/RepertoireService.ts';
 import { cachedTrainingPathsForPgn } from '../repertoire/trainingPathsCache.ts';
 import {
-  reconstructAdaptiveMastery,
+  reconstructSharedOpeningMastery,
   buildRevisionCandidates,
 } from '../openingRevision/index.ts';
 import { derivePedagogicalStates } from '../openingPedagogy/derivePedagogicalState.ts';
@@ -29,7 +22,7 @@ import type { IntelligentTrainingProgramme, TrainingScopeFilter } from './types.
 export type LoadIntelligentTrainingInput = {
   scope?: TrainingScopeFilter;
   preferFolderId?: string | null;
-  /** Dashboard / launch mode — defaults to play. */
+  /** @deprecated Launch modality no longer affects the programme. */
   exerciseMode?: 'play' | 'recite-line';
 };
 
@@ -63,7 +56,6 @@ export async function loadIntelligentTrainingProgramme(
   input?: LoadIntelligentTrainingInput,
 ): Promise<IntelligentTrainingProgramme> {
   const scope = input?.scope ?? { side: 'all' as const };
-  const exerciseMode: OpeningExerciseModeId = input?.exerciseMode ?? 'play';
   let loadError: string | null = null;
 
   try {
@@ -100,11 +92,10 @@ export async function loadIntelligentTrainingProgramme(
     loadError = loadError ? `${loadError}; ${msg}` : msg;
   }
 
-  // Mode-pure SRS reconstruction — do not graft recite/review states onto play.
-  const reconstructed = reconstructAdaptiveMastery({
+  // Both exercise modalities replay the same pedagogical ledger.
+  const reconstructed = reconstructSharedOpeningMastery({
     sessions,
     events,
-    modes: [exerciseMode],
   });
 
   const entries = activation
@@ -113,15 +104,17 @@ export async function loadIntelligentTrainingProgramme(
   const sideFilter =
     scope.side === 'all' ? undefined : (scope.side as 'white' | 'black');
   const picks = eligibleReviewLines(entries, { side: sideFilter });
-  const candidates = buildRevisionCandidates(picks, reconstructed, exerciseMode);
+  const candidates = buildRevisionCandidates(picks, reconstructed, 'review');
 
   // Full-repertoire pedagogy (includes deactivated lines in scope).
   const allLines = collectAllScopedLines(folders, files, scope);
+  await openingMasteryStore.ensureLoaded().catch(() => {});
   const pedagogicalStates = derivePedagogicalStates({
     sessions,
     events,
     lines: allLines,
     modes: ['play', 'recite-line', 'review', 'learn'],
+    legacyBinaryHistoryByLine: legacyOpeningHistoryForLines(allLines),
   });
 
   const folderNames = new Map(folders.map((f) => [f.id, f.name]));
@@ -149,7 +142,7 @@ export async function loadIntelligentTrainingProgramme(
     folderNames,
     learningSuggestions: learning,
     noActivation,
-    exerciseMode,
+    exerciseMode: 'review',
     loadError,
   });
 }

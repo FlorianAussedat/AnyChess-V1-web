@@ -28,7 +28,7 @@ import {
 import type { OpeningAdaptiveMasteryState } from '@/lib/openingRevision';
 import type { OpeningExerciseModeId } from '@/lib/openingStats';
 import { DesignTokens } from '@/constants/designTokens';
-import { TreeKnowledgeSegments } from '@/components/openings/tree/TreeKnowledgeSegments';
+import { TreeKnowledgeSegments, TreeKnowledgeFill } from '@/components/openings/tree/TreeKnowledgeSegments';
 
 /** Selection text on amber fill — Éclipse primaryForeground. */
 const ACTIVE_TEXT = '#10141D';
@@ -408,10 +408,10 @@ function TreeCanvas({
                     {
                       left: node.x - minX - NODE_WIDTH / 2,
                       top: node.y - minY - NODE_HEIGHT / 2,
-                      backgroundColor: node.isActive
-                        ? colors.primary
-                        : tint
-                          ? tint
+                      backgroundColor: tint
+                        ? tint
+                        : node.isActive
+                          ? colors.primary
                           : knowledge
                             ? (colors.surfaceElevated ?? colors.secondary)
                             : colors.card,
@@ -428,6 +428,7 @@ function TreeCanvas({
                     },
                   ]}
                 >
+                  <TreeKnowledgeFill visual={knowledge} />
                   {hasComment ? (
                     <View
                       style={styles.commentDot}
@@ -457,7 +458,7 @@ function TreeCanvas({
                       style={[
                         styles.moveNumber,
                         {
-                          color: node.isActive ? ACTIVE_TEXT : colors.foreground,
+                          color: node.isActive || tint || knowledge?.mixed ? ACTIVE_TEXT : colors.foreground,
                         },
                       ]}
                     >
@@ -472,7 +473,7 @@ function TreeCanvas({
                     style={[
                       styles.san,
                       {
-                        color: node.isActive ? ACTIVE_TEXT : colors.foreground,
+                        color: node.isActive || tint || knowledge?.mixed ? ACTIVE_TEXT : colors.foreground,
                       },
                     ]}
                   >
@@ -494,7 +495,7 @@ function TreeCanvas({
                       style={[
                         styles.mastery,
                         {
-                          color: node.isActive
+                          color: node.isActive || tint
                             ? ACTIVE_TEXT
                             : colors.mutedForeground,
                         },

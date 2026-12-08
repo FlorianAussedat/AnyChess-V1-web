@@ -1,3 +1,4 @@
+import { EclipseMenuTile } from '@/components/openings/eclipse/EclipseMenuTile';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -25,7 +26,7 @@ import {
 import {
   planOpeningRevisionSession,
   resolveNextReviewPick,
-  reconstructAdaptiveMastery,
+  reconstructSharedOpeningMastery,
   pickRepresentativeFileMastery,
   revisionPlanMessageKey,
   type OpeningRevisionSelectionStrategyId,
@@ -89,17 +90,14 @@ export default function OpeningsReviewScreen() {
       const { sessions, events } = await openingStatsStore.loadAll();
       // Post-#173 Review launches persist as play / recite-line — pool mastery
       // must read those modes (legacy `review` rows remain for old history).
-      const reconstructed = reconstructAdaptiveMastery({
+      const reconstructed = reconstructSharedOpeningMastery({
         sessions,
         events,
-        modes: ['play', 'recite-line', 'review'],
       });
       const states = [...reconstructed.values()];
       const next: Record<string, OpeningAdaptiveMasteryState | null> = {};
       for (const entry of entries) {
         next[entry.file.id] =
-          pickRepresentativeFileMastery(states, entry.file.id, 'play') ??
-          pickRepresentativeFileMastery(states, entry.file.id, 'recite-line') ??
           pickRepresentativeFileMastery(states, entry.file.id, 'review');
       }
       setMasteryByFile(next);
@@ -292,13 +290,13 @@ export default function OpeningsReviewScreen() {
                   <Pressable
                     key={id}
                     onPress={() => setStrategy(id)}
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: selected }}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
                     style={({ pressed }) => [
                       styles.chip,
                       {
                         borderColor: selected ? colors.primary : colors.border,
-                        backgroundColor: selected ? colors.primary : colors.card,
+                        backgroundColor: selected ? colors.secondary : colors.card,
                         opacity: pressed ? 0.85 : 1,
                       },
                     ]}
@@ -308,23 +306,17 @@ export default function OpeningsReviewScreen() {
                       style={[
                         styles.chipText,
                         {
-                          color: selected ? colors.primaryForeground : colors.foreground,
+                          color: selected ? colors.primary : colors.foreground,
                         },
                       ]}
                     >
                       {strategyLabel(id)}
                     </Text>
+                    <Text testID={selected ? "review-strategy-desc" : undefined} style={{ color: colors.mutedForeground, fontSize: 12 }}>{strategyDescription(id)}</Text>
                   </Pressable>
                 );
               })}
             </View>
-            <Text
-              style={[styles.strategyDesc, { color: colors.mutedForeground }]}
-              testID="review-strategy-desc"
-              accessibilityLabel={strategyDescription(strategy)}
-            >
-              {strategyDescription(strategy)}
-            </Text>
           </View>
 
           {planNote ? (
@@ -334,25 +326,12 @@ export default function OpeningsReviewScreen() {
           ) : null}
 
           {canTrain ? (
-            <>
-              <EclipseButton
-                label={t('openings.playVsRepertoire')}
-                disabled={planning}
-                onPress={() => {
-                  void startPlay();
-                }}
-                testID="review-play-btn"
-              />
-              <EclipseButton
-                label={t('openings.continueLine')}
-                variant="secondary"
-                disabled={planning}
-                onPress={() => {
-                  void startContinue();
-                }}
-                testID="review-continue-btn"
-              />
-            </>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <EclipseMenuTile title={t('openings.trainModePlay')} iconName="grid-outline"
+                disabled={planning} onPress={() => void startPlay()} testID="review-play-btn" />
+              <EclipseMenuTile title={t('openings.trainModeRecite')} iconName="mic-outline"
+                disabled={planning} onPress={() => void startContinue()} testID="review-continue-btn" />
+            </View>
           ) : (
             <View style={styles.emptyBlock} testID="review-no-activated">
               <Text style={[styles.emptyTitle, { color: colors.foreground }]}>

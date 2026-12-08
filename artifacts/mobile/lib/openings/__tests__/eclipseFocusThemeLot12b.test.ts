@@ -17,18 +17,18 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '../../..');
 
 describe('Lot 12B Éclipse Focus tokens', () => {
   it('matches validated charte hex values', () => {
-    assert.equal(EclipseFocusTokens.color.background, '#10141D');
-    assert.equal(EclipseFocusTokens.color.card, '#1D2635');
-    assert.equal(EclipseFocusTokens.color.surfaceElevated, '#28364A');
-    assert.equal(EclipseFocusTokens.color.border, '#303B4C');
-    assert.equal(EclipseFocusTokens.color.primary, '#DDA047');
-    assert.equal(EclipseFocusTokens.color.foreground, '#F2F0EA');
-    assert.equal(EclipseFocusTokens.color.mutedForeground, '#A7B4C7');
-    assert.equal(EclipseFocusTokens.color.masteryAcquired, '#53BA90');
-    assert.equal(EclipseFocusTokens.color.masteryLearning, '#79A7DC');
-    assert.equal(EclipseFocusTokens.color.masteryFragile, '#E18579');
-    assert.equal(EclipseFocusTokens.color.masteryNeutral, '#8995A5');
-    assert.equal(EclipseFocusTokens.color.primaryForeground, '#10141D');
+    assert.equal(EclipseFocusTokens.color.background, '#1C3045');
+    assert.equal(EclipseFocusTokens.color.card, '#2A425B');
+    assert.equal(EclipseFocusTokens.color.surfaceElevated, '#243B51');
+    assert.equal(EclipseFocusTokens.color.border, '#405A72');
+    assert.equal(EclipseFocusTokens.color.primary, '#E4B360');
+    assert.equal(EclipseFocusTokens.color.foreground, '#F4F6F9');
+    assert.equal(EclipseFocusTokens.color.mutedForeground, '#B7CADC');
+    assert.equal(EclipseFocusTokens.color.masteryAcquired, '#55BA97');
+    assert.equal(EclipseFocusTokens.color.masteryLearning, '#7DADE0');
+    assert.equal(EclipseFocusTokens.color.masteryFragile, '#E58D80');
+    assert.equal(EclipseFocusTokens.color.masteryNeutral, '#95A4B5');
+    assert.equal(EclipseFocusTokens.color.primaryForeground, '#1C3045');
   });
 
   it('does not overwrite the global DesignTokens / colors palette', () => {

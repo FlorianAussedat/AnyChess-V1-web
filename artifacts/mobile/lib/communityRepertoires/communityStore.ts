@@ -24,10 +24,10 @@ export function getCommunityRemote(): CommunityRemote {
     remote = new UnconfiguredCommunityRemote();
     return remote;
   }
-  const engine = getActiveCloudEngine();
   remote = new SupabaseCommunityRemote({
-    token: () => engine.getAccessToken(),
-    refreshSession: () => engine.refreshAccessToken(),
+    token: () => getActiveCloudEngine().getAccessToken(),
+    ownerId: () => getActiveCloudEngine().getState().user?.id ?? null,
+    refreshSession: () => getActiveCloudEngine().refreshAccessToken(),
   });
   return remote;
 }

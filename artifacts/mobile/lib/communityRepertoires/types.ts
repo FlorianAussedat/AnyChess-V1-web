@@ -95,6 +95,7 @@ export type CommunityCatalogState =
   | { kind: 'ok'; page: CommunityCatalogPage }
   | { kind: 'empty'; page: CommunityCatalogPage }
   | { kind: 'not-signed-in' }
+  | { kind: 'session-expired' }
   | { kind: 'unconfigured' }
   | { kind: 'migration-unavailable'; detail?: string }
   | { kind: 'offline'; detail?: string }
@@ -210,6 +211,7 @@ export interface CommunityRemote {
 /** Client-side error codes for remote operations. */
 export type CommunityRemoteErrorCode =
   | 'not-signed-in'
+  | 'session-expired'
   | 'unconfigured'
   | 'migration-unavailable'
   | 'offline'

@@ -68,6 +68,65 @@ try {
     await run('Page.navigate', { url: url + query });
     await waitFor(`location.search.startsWith(${JSON.stringify(query)}) && Boolean(${selector})`);
   };
+  if (mode === 'lot12d') {
+    await resize(412, 860);
+    await navigate('?profile=regular&screen=hub', testId('openings-hub-training'));
+    await waitFor(`${testId('openings-hub-training')}.innerText.includes('Lignes à réviser')`);
+    assert.equal(await evaluate("document.querySelectorAll('[data-testid=openings-hub-personal-games]').length"), 1);
+    await shot('01-mes-ouvertures-web');
+    await click(testId('openings-hub-training'));
+    await waitFor(testId('openings-training-programme-card'));
+    await shot('02-mon-entrainement-web');
+    await click(testId('openings-training-start'));
+    await waitFor(testId('openings-training-start-recite'));
+    await shot('03-choix-mode-web');
+    await navigate('?profile=regular&screen=review', testId('review-play-btn'));
+    await click(testId('review-strategy-manual'));
+    await shot('04-revision-personnalisee-web');
+    for (const [id, name] of [
+      ['tree-knowledge', '09-arbre-connaissances-web'],
+      ['tree-difficulty', '10-arbre-difficultes-web'],
+      ['tree-list', '11-arbre-liste-web'],
+    ]) {
+      await navigate(`?profile=regular&screen=${id}`, testId('lot12d-tree-fixture'));
+      await shot(name);
+    }
+    await navigate('?screen=duplicates', testId('repertoire-duplicate-groups'));
+    await shot('12-sante-repertoire-web');
+    await click(`[...document.querySelectorAll('[role="button"]')].find(button => button.textContent === 'Comparer')`);
+    await waitFor(`document.body.innerText.includes('Commentaires · Différent')`);
+    await shot('13-comparer-doublons-web');
+    await navigate('?screen=personal-games', testId('openings-personal-game-library'));
+    await waitFor(testId('parties-lichess-fetch'));
+    await shot('14-analyser-parties-web');
+    await navigate('?screen=community', testId('community-migration-unavailable'));
+    await click(testId('community-retry'));
+    await waitFor(testId('community-migration-unavailable'));
+    await shot('15-communaute-indisponible-web');
+
+    await navigate('?profile=regular', testId('stats-knowledge-overview'));
+    await shot('05-progression-resume-web');
+    await click(testId('stats-section-progress'));
+    await waitFor(testId('stats-mode-comparison'));
+    await shot('06-progression-historique-web');
+    await click(testId('stats-section-lines'));
+    await waitFor(testId('stats-search'));
+    await shot('07-progression-lignes-web');
+    await click(testId('stats-repertoire-toggle'));
+    await waitFor(testId('stats-filters-reset'));
+    await shot('08-options-filtrage-web');
+    await resize(360, 720);
+    await navigate('?profile=regular&lang=en', testId('stats-knowledge-overview'));
+    await click(testId('stats-section-progress'));
+    await waitFor(testId('stats-mode-comparison'));
+    await shot('06-progression-historique-360-en-web');
+    await navigate('?profile=beginner', testId('stats-knowledge-overview'));
+    await click(testId('stats-section-weak'));
+    await shot('18-progression-difficultes-web');
+    await click(`${testId('stats-recent-errors')}.querySelector('[role=button]')`);
+    await waitFor(testId('stats-attempt-detail'));
+    await shot('19-detail-tentative-web');
+  }
   for (const profile of (mode === 'standard' ? ['beginner', 'regular'] : [])) {
     await resize(412, 1260);
     await navigate(`?profile=${profile}`, testId('stats-discovered-hero'));

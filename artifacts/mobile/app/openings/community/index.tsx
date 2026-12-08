@@ -2,7 +2,7 @@
  * Lot 11 / 12B — Community repertoire catalog (Éclipse Focus).
  * Never seeds fake publications into the real catalog.
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -43,17 +43,21 @@ export default function CommunityCatalogScreen() {
   const [side, setSide] = useState<SideFilter>('all');
   const [language, setLanguage] = useState<CommunityLanguage | 'all'>('all');
   const [sort, setSort] = useState<CommunitySort>('popular');
+  const request = useRef(0);
+  const [resolvedOwner, setResolvedOwner] = useState<string | null>(null);
+  const owner = cloud.user?.id ?? null;
   const [items, setItems] = useState<CommunityPublicationMeta[]>([]);
   const [loading, setLoading] = useState(true);
   const [catalogState, setCatalogState] = useState<CommunityCatalogState | null>(null);
 
   const load = useCallback(async () => {
+    const id = ++request.current;
     setLoading(true);
     try {
-      if (cloud.user?.id) {
+      if (owner) {
         void flushPendingDownloadCounts({
           remote: getCommunityRemote(),
-          userId: cloud.user.id,
+          userId: owner,
         });
       }
       const remote = getCommunityRemote();
@@ -68,26 +72,32 @@ export default function CommunityCatalogScreen() {
             );
           })();
       const resolved = state instanceof Promise ? await state : state;
-      setCatalogState(resolved);
+      if (id !== request.current) return;
+      setResolvedOwner(owner);
+      setCatalogState(resolved.kind === 'not-signed-in' && owner ? { kind: 'session-expired' } : resolved);
       if (resolved.kind === 'ok' || resolved.kind === 'empty') {
         setItems(resolved.page.items);
       } else {
         setItems([]);
       }
     } catch (e) {
+      if (id !== request.current) return;
+      setResolvedOwner(owner);
       setCatalogState({
         kind: 'server-error',
         detail: e instanceof Error ? e.message : String(e),
       });
       setItems([]);
     } finally {
-      setLoading(false);
+      if (id === request.current) setLoading(false);
     }
-  }, [search, side, language, sort, cloud.user?.id]);
+  }, [search, side, language, sort, owner]);
 
   useEffect(() => {
+    if (!cloud.sessionReady) return;
     void load();
-  }, [load]);
+    return () => { request.current += 1; };
+  }, [cloud.sessionReady, load]);
 
   const filters = useMemo(
     () =>
@@ -104,6 +114,8 @@ export default function CommunityCatalogScreen() {
     switch (catalogState.kind) {
       case 'not-signed-in':
         return t('community.catalogNotSignedIn');
+      case 'session-expired':
+        return t('community.catalogExpired');
       case 'unconfigured':
         return t('community.catalogUnconfigured');
       case 'migration-unavailable':
@@ -159,6 +171,7 @@ export default function CommunityCatalogScreen() {
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
+        style={{ flexGrow: 0 }}
         contentContainerStyle={styles.filters}
       >
         {filters.map((f) => {
@@ -242,7 +255,8 @@ export default function CommunityCatalogScreen() {
         </Pressable>
       </View>
 
-      {loading ? (
+      {owner ? <Text style={{ color: colors.masteryAcquired ?? colors.foreground }}>{t('community.catalogAccount')}</Text> : null}
+      {!cloud.sessionReady || loading || resolvedOwner !== owner ? (
         <View style={styles.centered} testID="community-loading">
           <ActivityIndicator color={colors.primary} />
         </View>
@@ -271,14 +285,12 @@ export default function CommunityCatalogScreen() {
           >
             {statusMessage}
           </Text>
-          {catalogState &&
-          (catalogState.kind === 'offline' ||
-            catalogState.kind === 'migration-unavailable' ||
-            catalogState.kind === 'server-error') &&
-          catalogState.detail ? (
-            <Text style={{ color: colors.mutedForeground, marginTop: 6, fontSize: 12 }}>
-              {catalogState.detail}
-            </Text>
+          {catalogState?.kind !== 'empty' && catalogState?.kind !== 'not-signed-in' ? (
+            <Pressable accessibilityRole="button" onPress={() => void load()}
+              style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 16 }}
+              testID="community-retry">
+              <Text style={{ color: colors.primary }}>{t('common.retry')}</Text>
+            </Pressable>
           ) : null}
         </View>
       ) : (

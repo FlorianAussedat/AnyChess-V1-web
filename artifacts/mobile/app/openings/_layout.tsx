@@ -28,6 +28,7 @@ function OpeningsStack() {
         <Stack.Screen name="learn" />
         <Stack.Screen name="manage" />
         <Stack.Screen name="import" />
+        <Stack.Screen name="personal-games" />
         <Stack.Screen name="study" />
         <Stack.Screen name="annotate" />
         <Stack.Screen name="[folderId]" />

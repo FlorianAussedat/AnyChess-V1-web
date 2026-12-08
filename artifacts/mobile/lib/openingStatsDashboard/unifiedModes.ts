@@ -24,8 +24,7 @@ export const UNIFIED_ACTIVITY_MODES: readonly OpeningExerciseModeId[] = [
 ];
 
 /**
- * Modes considered when picking the single displayed mastery state per line.
- * SRS remains keyed by mode in the ledger; the dashboard collapses to one score/line.
+ * Historical sources eligible for the single reconstructed SRS state per line.
  */
 export const UNIFIED_MASTERY_MODES: readonly OpeningExerciseModeId[] = [
   'play',

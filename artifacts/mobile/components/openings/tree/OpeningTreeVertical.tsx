@@ -14,7 +14,7 @@ import {
 import type { OpeningAdaptiveMasteryState } from '@/lib/openingRevision';
 import type { OpeningExerciseModeId } from '@/lib/openingStats';
 import type { PedagogicalLineState } from '@/lib/openingPedagogy';
-import { TreeKnowledgeSegments } from '@/components/openings/tree/TreeKnowledgeSegments';
+import { TreeKnowledgeSegments, TreeKnowledgeFill } from '@/components/openings/tree/TreeKnowledgeSegments';
 
 import {
   deepSelectionScroll,
@@ -118,7 +118,7 @@ export function OpeningTreeVertical({
         const hasComment = commentNodeIds?.has(node.id) === true;
         const useLightText =
           Boolean(tint) || Boolean(knowledge && (knowledge.mixed || knowledge.unavailable));
-        const detailColor = isActive
+        const detailColor = isActive || tint || knowledge?.mixed
           ? ACTIVE_TEXT
           : useLightText
             ? colors.foreground
@@ -153,10 +153,10 @@ export function OpeningTreeVertical({
               {
                 marginLeft: Math.min(depth, 6) * 12,
                 borderColor: border,
-                backgroundColor: isActive
-                  ? colors.primary
-                  : tint
-                    ? tint
+                backgroundColor: tint
+                        ? tint
+                        : isActive
+                          ? colors.primary
                     : knowledge
                       ? (colors.surfaceElevated ?? colors.secondary)
                       : colors.background,
@@ -165,6 +165,7 @@ export function OpeningTreeVertical({
             ]}
             testID={`tree-node-${node.plyIndex}-${node.san ?? 'root'}`}
           >
+            <TreeKnowledgeFill visual={knowledge} />
             {hasComment ? (
               <View
                 style={styles.commentDot}
@@ -186,7 +187,7 @@ export function OpeningTreeVertical({
                 style={[
                   styles.san,
                   {
-                    color: isActive ? ACTIVE_TEXT : colors.foreground,
+                    color: isActive || tint || knowledge?.mixed ? ACTIVE_TEXT : colors.foreground,
                   },
                 ]}
               >

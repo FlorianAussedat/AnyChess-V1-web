@@ -35,7 +35,7 @@ import {
 } from './sessionQueue.ts';
 import { buildRevisionCandidates } from './buildCandidates.ts';
 import { pickNextIntelligentLive } from './pickIntelligentLive.ts';
-import { reconstructAdaptiveMastery } from './reconstruct.ts';
+import { reconstructSharedOpeningMastery } from './reconstruct.ts';
 import { openingStatsStore } from '../openingStats/index.ts';
 import type { OpeningExerciseModeId } from '../openingStats/types.ts';
 import type { OpeningRevisionCandidate } from './types.ts';
@@ -190,13 +190,12 @@ export async function resolveNextReviewPickLive(input: {
   }
 
   const { sessions, events } = await openingStatsStore.loadAll();
-  const states = reconstructAdaptiveMastery({
+  const states = reconstructSharedOpeningMastery({
     sessions,
     events,
-    modes: [input.exerciseMode, 'review'],
   });
   const picks = flattenReviewLines(entries);
-  const candidates = buildRevisionCandidates(picks, states, input.exerciseMode);
+  const candidates = buildRevisionCandidates(picks, states, 'review');
   return resolveIntelligentLivePick({
     folders: input.folders,
     files: input.files,

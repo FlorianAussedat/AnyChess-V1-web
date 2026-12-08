@@ -21,6 +21,7 @@ import { CommunityRemoteError } from './types.ts';
 
 export type CommunityAuthHandle = {
   token: () => string | null;
+  ownerId?: () => string | null;
   refreshSession?: () => Promise<boolean>;
 };
 
@@ -75,7 +76,7 @@ function classifyHttpError(status: number, body: string): CommunityRemoteError {
     return new CommunityRemoteError('migration-unavailable', body);
   }
   if (status === 401) {
-    return new CommunityRemoteError('not-signed-in', body);
+    return new CommunityRemoteError(/expired|expiration/i.test(body) ? 'session-expired' : 'server-error', body);
   }
   if (status === 403) {
     return new CommunityRemoteError('forbidden', body);
@@ -121,6 +122,7 @@ export class SupabaseCommunityRemote implements CommunityRemote {
     retried = false,
   ): Promise<Response> {
     const { url, token } = this.requireConfig();
+    const owner = this.auth.ownerId?.();
     let response: Response;
     try {
       response = await fetch(`${url}${pathAndQuery}`, {
@@ -136,13 +138,13 @@ export class SupabaseCommunityRemote implements CommunityRemote {
         e instanceof Error ? e.message : String(e),
       );
     }
-    if (
-      response.status === 401 &&
-      !retried &&
-      this.auth.refreshSession &&
-      (await this.auth.refreshSession())
-    ) {
-      return this.authorizedFetch(pathAndQuery, init, true);
+    if (owner !== this.auth.ownerId?.()) throw new CommunityRemoteError('session-expired');
+    if (response.status === 401 && !retried && this.auth.refreshSession) {
+      // A catalog request must never be replayed with another account's token.
+      if (await this.auth.refreshSession()) {
+        if (owner !== this.auth.ownerId?.()) throw new CommunityRemoteError('session-expired');
+        return this.authorizedFetch(pathAndQuery, init, true);
+      }
     }
     return response;
   }
@@ -154,6 +156,7 @@ export class SupabaseCommunityRemote implements CommunityRemote {
       if (e instanceof CommunityRemoteError) {
         if (e.code === 'unconfigured') return { kind: 'unconfigured' };
         if (e.code === 'not-signed-in') return { kind: 'not-signed-in' };
+        if (e.code === 'session-expired') return { kind: 'session-expired' };
       }
       return { kind: 'server-error', detail: String(e) };
     }
@@ -170,6 +173,7 @@ export class SupabaseCommunityRemote implements CommunityRemote {
         }
         if (e.code === 'offline') return { kind: 'offline', detail: e.message };
         if (e.code === 'not-signed-in') return { kind: 'not-signed-in' };
+        if (e.code === 'session-expired') return { kind: 'session-expired' };
         if (e.code === 'unconfigured') return { kind: 'unconfigured' };
         return { kind: 'server-error', detail: e.message };
       }

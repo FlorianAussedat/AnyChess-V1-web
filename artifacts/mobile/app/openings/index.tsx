@@ -1,11 +1,13 @@
+import { useCloudAccount } from '@/hooks/useCloudAccount';
 /**
  * Openings hub — Éclipse Focus (Lot 12B): compact summary + amber training + 2-col grid.
  * Repertoire / session readiness only gates empty-state vs cards and guest lock;
  * heavy child routes (stats, tree, engines) stay deferred until opened.
  */
-import React, { useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -14,7 +16,7 @@ import {
 } from 'react-native';
 import type { ComponentProps } from 'react';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter, type Href } from 'expo-router';
+import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import { useColors } from '@/hooks/useColors';
 import { useAppSafeInsets } from '@/hooks/useAppSafeInsets';
 import { useTranslation } from '@/hooks/useTranslation';
@@ -47,6 +49,36 @@ export default function OpeningsHub() {
   const { width } = useWindowDimensions();
   const { ready, folders, error, refreshing } = useRepertoireLibrary();
   const access = usePersonalPgnAccess();
+  const owner = useCloudAccount().user?.id ?? null;
+  const [due, setDue] = useState<{ owner: string; count: number } | null>(null);
+  useFocusEffect(useCallback(() => {
+    if (!owner || access.locked || !ready) return;
+    let current = true;
+    let request = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
+    const clear = () => { if (timer) clearTimeout(timer); };
+    void import('@/lib/openingTraining/dueSummary').then(({ loadOpeningDueSummary, subscribeOpeningDueSummary }) => {
+      if (!current) return;
+      const refresh = () => {
+        const id = ++request;
+        clear();
+        timer = setTimeout(() => {
+          void loadOpeningDueSummary(owner).then((value) => {
+            if (!current || id !== request) return;
+            setDue(value ? { owner, count: value.count } : null);
+            if (value && Number.isFinite(value.expires)) {
+              timer = setTimeout(refresh, Math.min(2_147_000_000, Math.max(0, value.expires - Date.now())));
+            }
+          });
+        }, 250);
+      };
+      unsubscribe = subscribeOpeningDueSummary(refresh);
+      refresh();
+    }).catch(() => {});
+    return () => { current = false; clear(); unsubscribe?.(); };
+  }, [access.locked, ready, owner]));
+
 
   useEffect(() => {
     markOpeningsHubPhase('shell');
@@ -80,7 +112,7 @@ export default function OpeningsHub() {
       : null;
   }, [ready, folders]);
 
-  const twoCol = width >= 340;
+  const twoCol = width >= 320;
   const gridGap = EclipseFocusTokens.spacing.md;
 
   return (
@@ -123,60 +155,12 @@ export default function OpeningsHub() {
             </View>
           ) : null}
 
-          {summary ? (
-            <EclipseCard testID="openings-hub-summary" style={styles.summaryCard}>
-              <View style={styles.summaryTop}>
-                <Text style={[styles.summaryPrimary, { color: colors.foreground }]}>
-                  {t('openings.hubSummaryFolders', { count: summary.folders })}
-                </Text>
-                <Text style={[styles.summarySecondary, { color: colors.mutedForeground }]}>
-                  {t('openings.hubSummaryFiles', { count: summary.files })}
-                </Text>
-              </View>
-              <View style={[styles.summaryBarTrack, { backgroundColor: colors.border }]}>
-                {summary.folders > 0 ? (
-                  <>
-                    <View
-                      style={{
-                        flex: Math.max(summary.whiteFolders, 0.001),
-                        backgroundColor: colors.masteryAcquired ?? '#53BA90',
-                        height: '100%',
-                      }}
-                    />
-                    <View
-                      style={{
-                        flex: Math.max(summary.blackFolders, 0.001),
-                        backgroundColor: colors.masteryLearning ?? '#79A7DC',
-                        height: '100%',
-                      }}
-                    />
-                    {summary.unclassified > 0 ? (
-                      <View
-                        style={{
-                          flex: Math.max(summary.unclassified, 0.001),
-                          backgroundColor: colors.masteryNeutral ?? '#8995A5',
-                          height: '100%',
-                        }}
-                      />
-                    ) : null}
-                  </>
-                ) : null}
-              </View>
-              <View style={styles.summarySides}>
-                <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
-                  {t('openings.hubSummaryWhite', { count: summary.whiteFolders })}
-                </Text>
-                <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
-                  {t('openings.hubSummaryBlack', { count: summary.blackFolders })}
-                </Text>
-              </View>
-            </EclipseCard>
-          ) : null}
-
           <EclipseMenuTile
             accent="primary"
             title={t('openings.trainTitle')}
-            description={t('openings.hubTrainHint')}
+            description={due && due.owner === owner
+              ? t('openings.lot12dDueCount', { count: due.count })
+              : t('openings.hubTrainHint')}
             iconName="calendar-outline"
             onPress={() => router.push('/openings/training' as Href)}
             testID="openings-hub-training"
@@ -186,13 +170,6 @@ export default function OpeningsHub() {
             {(() => {
               const tiles: HubTile[] = [
                 {
-                  title: t('openings.review'),
-                  description: t('openings.hubReviewHint'),
-                  iconName: 'refresh',
-                  href: '/openings/review',
-                  testID: 'openings-hub-review',
-                },
-                {
                   title: t('openings.learn'),
                   description: t('openings.hubLearnHint'),
                   iconName: 'book-outline',
@@ -200,7 +177,14 @@ export default function OpeningsHub() {
                   testID: 'openings-hub-learn',
                 },
                 {
-                  title: t('openings.statsTitle'),
+                  title: t('openings.review'),
+                  description: t('openings.hubReviewHint'),
+                  iconName: 'refresh',
+                  href: '/openings/review',
+                  testID: 'openings-hub-review',
+                },
+                {
+                  title: t('openings.lot12dProgress'),
                   description: t('openings.hubStatsHint'),
                   iconName: 'stats-chart-outline',
                   href: '/openings/stats',
@@ -214,7 +198,7 @@ export default function OpeningsHub() {
                   testID: 'openings-hub-tree',
                 },
                 {
-                  title: t('community.title'),
+                  title: t('openings.lot12dCommunity'),
                   description: t('community.hubHint'),
                   iconName: 'people-outline',
                   href: '/openings/community',
@@ -223,7 +207,7 @@ export default function OpeningsHub() {
               ];
               // Manage PGN stays rights-gated (signedIn), never bare !sessionReady.
               if (access.signedIn) {
-                tiles.push({
+                tiles.splice(4, 0, {
                   title: t('openings.hubManageShort'),
                   description: t('openings.hubManageHint'),
                   iconName: 'folder-open-outline',
@@ -282,6 +266,68 @@ export default function OpeningsHub() {
               return rows;
             })()}
           </View>
+          <Pressable accessibilityRole="button" onPress={() => router.push('/openings/personal-games' as Href)}
+            style={[styles.gameLink, { backgroundColor: colors.card, borderColor: colors.border }]}
+            testID="openings-hub-personal-games">
+            <Ionicons name="analytics-outline" size={22} color={colors.primary} />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={{ color: colors.foreground, fontFamily: EclipseFocusTokens.typography.weightSemiBold }}>
+                {t('openings.lot12dGames')}
+              </Text>
+              <Text style={{ color: colors.mutedForeground }}>{t('openings.lot12dGamesHint')}</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.primary} />
+          </Pressable>
+          {summary ? (
+            <EclipseCard testID="openings-hub-summary" style={styles.summaryCard}>
+              <View style={styles.summaryTop}>
+                <Text style={[styles.summaryPrimary, { color: colors.foreground }]}>
+                  {t('openings.hubSummaryFolders', { count: summary.folders })}
+                </Text>
+                <Text style={[styles.summarySecondary, { color: colors.mutedForeground }]}>
+                  {t('openings.hubSummaryFiles', { count: summary.files })}
+                </Text>
+              </View>
+              <View style={[styles.summaryBarTrack, { backgroundColor: colors.border }]}>
+                {summary.folders > 0 ? (
+                  <>
+                    <View
+                      style={{
+                        flex: Math.max(summary.whiteFolders, 0.001),
+                        backgroundColor: colors.masteryAcquired ?? '#53BA90',
+                        height: '100%',
+                      }}
+                    />
+                    <View
+                      style={{
+                        flex: Math.max(summary.blackFolders, 0.001),
+                        backgroundColor: colors.masteryLearning ?? '#79A7DC',
+                        height: '100%',
+                      }}
+                    />
+                    {summary.unclassified > 0 ? (
+                      <View
+                        style={{
+                          flex: Math.max(summary.unclassified, 0.001),
+                          backgroundColor: colors.masteryNeutral ?? '#8995A5',
+                          height: '100%',
+                        }}
+                      />
+                    ) : null}
+                  </>
+                ) : null}
+              </View>
+              <View style={styles.summarySides}>
+                <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
+                  {t('openings.hubSummaryWhite', { count: summary.whiteFolders })}
+                </Text>
+                <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
+                  {t('openings.hubSummaryBlack', { count: summary.blackFolders })}
+                </Text>
+              </View>
+            </EclipseCard>
+          ) : null}
+
         </ScrollView>
       ) : (
         <View style={styles.centered} testID="openings-hub-fallback-loading">
@@ -293,6 +339,8 @@ export default function OpeningsHub() {
 }
 
 const styles = StyleSheet.create({
+  gameLink: { flexDirection: 'row', alignItems: 'center', minHeight: 58, gap: 12, padding: 12,
+    borderRadius: EclipseFocusTokens.radius.card, borderWidth: StyleSheet.hairlineWidth },
   root: {
     flex: 1,
     paddingHorizontal: EclipseFocusTokens.spacing.screenX,

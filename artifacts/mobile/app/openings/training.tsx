@@ -1,3 +1,4 @@
+import { EclipseMenuTile } from '@/components/openings/eclipse/EclipseMenuTile';
 /**
  * Lot 05 — Mon entraînement intelligent.
  * Programme du jour + raisons + échéances + apprentissage (Éclipse).
@@ -44,7 +45,6 @@ import {
 import { preferencesStore } from '@/lib/preferences';
 import { getStrengthBand } from '@/lib/difficulty/StockfishStrengthBands';
 
-const DAY_LABELS_FR = ['Auj.', 'J+1', 'J+2', 'J+3', 'J+4', 'J+5', 'J+6'] as const;
 
 function reasonIcon(code: TrainingReasonCode): React.ComponentProps<typeof Ionicons>['name'] {
   switch (code) {
@@ -70,13 +70,14 @@ function reasonIcon(code: TrainingReasonCode): React.ComponentProps<typeof Ionic
 
 export default function OpeningsTrainingScreen() {
   const colors = useColors();
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const { contentTop, contentBottom } = useAppSafeInsets();
   const router = useRouter();
   const { activationTick } = useRepertoireLibrary();
   const access = usePersonalPgnAccess();
   const [scope, setScope] = useState<TrainingScopeFilter>({ side: 'all' });
-  const [exerciseMode, setExerciseMode] = useState<TrainingLaunchMode>('play');
+  const [chooseMode, setChooseMode] = useState(false);
+  const [whyOpen, setWhyOpen] = useState(false);
   const [programme, setProgramme] = useState<IntelligentTrainingProgramme | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -109,7 +110,6 @@ export default function OpeningsTrainingScreen() {
     try {
       const next = await loadIntelligentTrainingProgramme({
         scope,
-        exerciseMode,
         preferFolderId: scope.folderId,
       });
       if (gen !== loadGen.current) return; // stale
@@ -124,7 +124,7 @@ export default function OpeningsTrainingScreen() {
     } finally {
       if (gen === loadGen.current) setLoading(false);
     }
-  }, [scope, exerciseMode]);
+  }, [scope]);
 
   // Focus + day change: one reload path. Generation counter drops stale results.
   useFocusEffect(
@@ -163,14 +163,13 @@ export default function OpeningsTrainingScreen() {
       setLaunching(true);
       setError(null);
       try {
-        // Rebuild for the chosen mode so the plan matches the launch engine.
+        // Refresh the shared programme before launching either modality.
         const fresh = await loadIntelligentTrainingProgramme({
           scope,
-          exerciseMode: mode,
           preferFolderId: scope.folderId,
         });
         setProgramme(fresh);
-        setExerciseMode(mode);
+        setChooseMode(false);
         if (fresh.loadError) {
           setError(fresh.loadError);
           return;
@@ -383,43 +382,6 @@ export default function OpeningsTrainingScreen() {
           </View>
         ) : null}
 
-        {/* Mode: Play / Récite — shared programme model, mode-pure SRS */}
-        <View style={styles.scopeRow} testID="openings-training-mode">
-          {([
-            ['play', 'openings.trainModePlay'],
-            ['recite-line', 'openings.trainModeRecite'],
-          ] as const).map(([mode, labelKey]) => {
-            const active = exerciseMode === mode;
-            return (
-              <Pressable
-                key={mode}
-                onPress={() => setExerciseMode(mode)}
-                style={[
-                  styles.scopeChip,
-                  {
-                    backgroundColor: active ? colors.primary : colors.card,
-                    borderColor: colors.border,
-                  },
-                ]}
-                testID={`openings-training-mode-${mode}`}
-              >
-                <Text
-                  style={{
-                    color: active ? colors.primaryForeground : colors.foreground,
-                    fontFamily: DesignTokens.typography.weightSemiBold,
-                    fontSize: 13,
-                  }}
-                >
-                  {t(labelKey)}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-        <Text style={[styles.hint, { color: colors.mutedForeground }]}>
-          {t('openings.trainModeHint')}
-        </Text>
-
         {loading && !programme ? (
           <View style={styles.centered} testID="openings-training-loading">
             <ActivityIndicator color={colors.primary} />
@@ -482,121 +444,44 @@ export default function OpeningsTrainingScreen() {
               <Text style={[styles.sectionTitle, { color: colors.foreground, marginBottom: 4 }]}>
                 {t('openings.trainProgrammeTitle')}
               </Text>
-              <Text style={[styles.hint, { color: colors.mutedForeground }]}>
-                {t('openings.trainExclusiveHint')}
-              </Text>
-              <View testID="openings-training-counters">
-                {(
-                  [
-                    [
-                      'toReview',
-                      exclusive?.toReview ?? 0,
-                      colors.primary,
-                      'calendar-outline' as const,
-                    ],
-                    [
-                      'toConsolidate',
-                      exclusive?.toConsolidate ?? 0,
-                      colors.masteryFragile ?? colors.destructive,
-                      'sync-outline' as const,
-                    ],
-                    [
-                      'frequentErrors',
-                      exclusive?.frequentErrors ?? 0,
-                      colors.masteryFragile ?? colors.destructive,
-                      'locate-outline' as const,
-                    ],
-                    [
-                      'toLearnActivated',
-                      exclusive?.toLearnActivated ?? 0,
-                      colors.masteryLearning ?? '#79A7DC',
-                      'book-outline' as const,
-                    ],
-                  ] as const
-                ).map(([id, count, accent, icon], idx, arr) => (
-                  <View
-                    key={id}
-                    style={[
-                      styles.statRow,
-                      idx < arr.length - 1
-                        ? { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border }
-                        : null,
-                    ]}
-                    testID={`openings-training-counter-${id}`}
-                  >
-                    <Ionicons name={icon} size={18} color={accent} />
-                    <Text style={[styles.statLabel, { color: colors.foreground, flex: 1 }]}>
-                      {t(`openings.trainCounter.${id}` as 'openings.trainCounter.toReview')}
-                    </Text>
-                    <Text style={[styles.statNum, { color: accent }]}>{count}</Text>
-                  </View>
-                ))}
+              <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 10 }}>
+                <Text style={[styles.statNum, { color: colors.primary, fontSize: 32 }]} testID="openings-training-counter-toReview">
+                  {exclusive?.toReview ?? 0}
+                </Text>
+                <Text style={[styles.statLabel, { color: colors.foreground }]}>{t('openings.trainCounter.toReview')}</Text>
               </View>
-              {programme?.overlap ? (
-                <Text
-                  style={[styles.hint, { color: colors.mutedForeground, marginTop: 8 }]}
-                  testID="openings-training-fe-units"
-                >
-                  {t('openings.trainFrequentErrorUnits', {
-                    lines: programme.overlap.frequentErrorLines,
-                    positions: programme.overlap.frequentErrorPositions,
-                  })}
+              <Pressable
+                accessibilityRole="button" accessibilityState={{ expanded: chooseMode, disabled: launching || programme?.emptyPool }}
+                onPress={() => setChooseMode((value) => !value)}
+                disabled={launching || programme?.emptyPool}
+                style={[styles.primaryBtn, { backgroundColor: colors.primary, marginTop: 12 }]}
+                testID="openings-training-start"
+              >
+                <Text style={{ color: colors.primaryForeground, fontFamily: DesignTokens.typography.weightBold }}>
+                  {t('openings.lot12dStart')}
                 </Text>
+              </Pressable>
+              {chooseMode ? (
+                <View style={{ marginTop: 14, gap: 8 }} testID="openings-training-mode">
+                  <Text style={[styles.sectionTitle, { color: colors.foreground }]}>{t('openings.lot12dMode')}</Text>
+                  <Text style={{ color: colors.mutedForeground }}>{t('openings.lot12dShared')}</Text>
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <EclipseMenuTile title={t('openings.trainModePlay')} iconName="grid-outline" disabled={launching}
+                      onPress={() => void startIntelligent('play')} testID="openings-training-start-play" />
+                    <EclipseMenuTile title={t('openings.trainModeRecite')} iconName="mic-outline" disabled={launching}
+                      onPress={() => void startIntelligent('recite-line')} testID="openings-training-start-recite" />
+                  </View>
+                </View>
               ) : null}
-
-              <Pressable
-                onPress={() => void startIntelligent('play')}
-                disabled={launching || programme?.emptyPool}
-                style={[
-                  styles.primaryBtn,
-                  {
-                    backgroundColor: colors.primary,
-                    marginTop: 14,
-                    opacity: launching || programme?.emptyPool ? 0.6 : 1,
-                  },
-                ]}
-                testID="openings-training-start-play"
-              >
-                <Ionicons name="play" size={18} color={colors.primaryForeground} />
-                <Text
-                  style={{
-                    color: colors.primaryForeground,
-                    fontFamily: DesignTokens.typography.weightBold,
-                    fontSize: 15,
-                    marginLeft: 6,
-                  }}
-                >
-                  {t('openings.trainBeginPlay')}
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => void startIntelligent('recite-line')}
-                disabled={launching || programme?.emptyPool}
-                style={[
-                  styles.secondaryFullBtn,
-                  {
-                    borderColor: colors.border,
-                    marginTop: 10,
-                    opacity: launching || programme?.emptyPool ? 0.6 : 1,
-                  },
-                ]}
-                testID="openings-training-start-recite"
-              >
-                <Ionicons name="mic-outline" size={18} color={colors.foreground} />
-                <Text
-                  style={{
-                    color: colors.foreground,
-                    fontFamily: DesignTokens.typography.weightBold,
-                    fontSize: 15,
-                    marginLeft: 6,
-                  }}
-                >
-                  {t('openings.trainBeginRecite')}
-                </Text>
-              </Pressable>
-              <Text style={[styles.freeNote, { color: colors.mutedForeground }]}>
-                {t('openings.sessionLengthFreeNote')}
-              </Text>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {(['frequentErrors', 'toLearnActivated', 'toConsolidate'] as const).map((id) => (
+                <View key={id} style={{ flex: 1, gap: 4, padding: 10, borderRadius: 10, backgroundColor: colors.card }}
+                  testID={`openings-training-counter-${id}`}>
+                  <Text style={[styles.statNum, { color: colors.primary }]}>{exclusive?.[id] ?? 0}</Text>
+                  <Text style={{ color: colors.foreground, fontSize: 12 }}>{t(`openings.trainCounter.${id}`)}</Text>
+                </View>
+              ))}
             </View>
 
             {programme?.noDue ? (
@@ -608,11 +493,66 @@ export default function OpeningsTrainingScreen() {
               </Text>
             ) : null}
 
-            {/* Why these lines — compact list with accent bars */}
+            {/* Schedule — compact 7-day counts */}
             <Text style={[styles.sectionTitle, { color: colors.foreground, marginTop: 28 }]}>
-              {t('openings.trainWhyTitle')}
+              {t('openings.trainScheduleTitle')}
             </Text>
-            <View testID="openings-training-recommendations">
+            <Text style={[styles.hint, { color: colors.mutedForeground }]}>
+              {t('openings.trainScheduleLegend')}
+            </Text>
+            {overdueToday > 0 ? (
+              <Text
+                style={{ color: colors.primary, marginBottom: 8, fontSize: 13 }}
+                testID="openings-training-overdue"
+              >
+                {t('openings.trainScheduleOverdue', { count: overdueToday })}
+              </Text>
+            ) : null}
+            <View
+              style={[styles.scheduleRow, { borderColor: colors.border }]}
+              testID="openings-training-schedule"
+            >
+              {(programme?.schedule ?? []).map((day) => {
+                const isToday = day.offset === 0;
+                return (
+                  <View key={day.dayKey} style={styles.scheduleCol}>
+                    <Text
+                      style={{
+                        color: isToday ? colors.primary : colors.mutedForeground,
+                        fontSize: 11,
+                        fontFamily: DesignTokens.typography.weightSemiBold,
+                      }}
+                    >
+                      {new Intl.DateTimeFormat(language, { weekday: 'short' }).format(new Date(`${day.dayKey}T12:00:00`))}
+                    </Text>
+                    <View style={{ height: 25, justifyContent: 'flex-end', width: '56%', marginTop: 5 }}>
+                      <View style={{
+                        height: Math.round(25 * day.count / Math.max(1, ...(programme?.schedule ?? []).map((entry) => entry.count))),
+                        backgroundColor: isToday ? colors.primary : colors.masteryLearning ?? colors.primary,
+                        borderRadius: 3,
+                      }} />
+                    </View>
+                    <Text
+                      style={{
+                        color: isToday ? colors.primary : colors.foreground,
+                        fontSize: isToday ? 18 : 15,
+                        fontFamily: DesignTokens.typography.weightBold,
+                        marginTop: 6,
+                      }}
+                    >
+                      {day.count}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+
+            {/* Why these lines — compact list with accent bars */}
+            <Pressable accessibilityRole="button" accessibilityState={{ expanded: whyOpen }}
+              onPress={() => setWhyOpen((value) => !value)} style={{ minHeight: 44, justifyContent: 'center' }}>
+              <Text style={{ color: colors.primary }}>{t('openings.trainWhyTitle')}</Text>
+            </Pressable>
+            {whyOpen ? <View testID="openings-training-recommendations">
               {(programme?.recommendations ?? []).map((rec) => {
                 const consolidating =
                   rec.reason.code === 'consolidate' ||
@@ -657,54 +597,7 @@ export default function OpeningsTrainingScreen() {
                   {t('openings.trainNoRecommendations')}
                 </Text>
               ) : null}
-            </View>
-
-            {/* Schedule — compact 7-day counts */}
-            <Text style={[styles.sectionTitle, { color: colors.foreground, marginTop: 28 }]}>
-              {t('openings.trainScheduleTitle')}
-            </Text>
-            <Text style={[styles.hint, { color: colors.mutedForeground }]}>
-              {t('openings.trainScheduleLegend')}
-            </Text>
-            {overdueToday > 0 ? (
-              <Text
-                style={{ color: colors.primary, marginBottom: 8, fontSize: 13 }}
-                testID="openings-training-overdue"
-              >
-                {t('openings.trainScheduleOverdue', { count: overdueToday })}
-              </Text>
-            ) : null}
-            <View
-              style={[styles.scheduleRow, { borderColor: colors.border }]}
-              testID="openings-training-schedule"
-            >
-              {(programme?.schedule ?? []).map((day, idx) => {
-                const isToday = day.offset === 0;
-                return (
-                  <View key={day.dayKey} style={styles.scheduleCol}>
-                    <Text
-                      style={{
-                        color: isToday ? colors.primary : colors.mutedForeground,
-                        fontSize: 11,
-                        fontFamily: DesignTokens.typography.weightSemiBold,
-                      }}
-                    >
-                      {DAY_LABELS_FR[idx] ?? day.dayKey.slice(5)}
-                    </Text>
-                    <Text
-                      style={{
-                        color: isToday ? colors.primary : colors.foreground,
-                        fontSize: isToday ? 18 : 15,
-                        fontFamily: DesignTokens.typography.weightBold,
-                        marginTop: 6,
-                      }}
-                    >
-                      {day.count}
-                    </Text>
-                  </View>
-                );
-              })}
-            </View>
+            </View> : null}
 
             {/* Learning */}
             <Text style={[styles.sectionTitle, { color: colors.foreground, marginTop: 28 }]}>

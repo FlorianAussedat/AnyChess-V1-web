@@ -17,7 +17,7 @@ import type {
   OpeningMoveAttemptEvent,
   OpeningTrainingSession,
 } from '../openingStats/types.ts';
-import { reconstructAdaptiveMastery } from '../openingRevision/reconstruct.ts';
+import { reconstructSharedOpeningMastery } from '../openingRevision/reconstruct.ts';
 import { fixedOpeningRevisionClock } from '../openingRevision/clock.ts';
 import { countMasteryStatuses } from '../openingRevision/aggregates.ts';
 import type { OpeningAdaptiveMasteryState } from '../openingRevision/types.ts';
@@ -295,11 +295,10 @@ export function buildOpeningProgression(input: {
         (e) => modeSet.has(e.exerciseMode) && e.atMs <= end,
       );
       const clock = fixedOpeningRevisionClock(endIso);
-      const map = reconstructAdaptiveMastery({
+      const map = reconstructSharedOpeningMastery({
         sessions: upToSessions,
         events: upToEvents,
         clock,
-        modes: [...input.modes],
       });
       // Unified mastery: one displayed state per line (prefer fragile / low score),
       // never average Play/Recite/Review percentages into a fake third score.

@@ -1627,6 +1627,35 @@ export type MessageKey =
   | 'openings.trainStartRecite'
   | 'openings.trainModePlay'
   | 'openings.trainModeRecite'
+  | 'openings.lot12dCompare'
+  | 'openings.lot12dExact'
+  | 'openings.lot12dSimilar'
+  | 'openings.lot12dPosition'
+  | 'openings.lot12dMoves'
+  | 'openings.lot12dVariants'
+  | 'openings.lot12dComments'
+  | 'openings.lot12dAnnotations'
+  | 'openings.lot12dSide'
+  | 'openings.lot12dSame'
+  | 'openings.lot12dDifferent'
+  | 'openings.lot12dRename'
+  | 'openings.lot12dKeepBoth'
+  | 'openings.lot12dDuplicateError'
+  | 'openings.lot12dDueCount'
+  | 'openings.lot12dStart'
+  | 'openings.lot12dMode'
+  | 'openings.lot12dShared'
+  | 'openings.lot12dProgress'
+  | 'openings.lot12dHistory'
+  | 'openings.lot12dActivity'
+  | 'openings.lot12dFilter'
+  | 'openings.lot12dCommunity'
+  | 'openings.lot12dGames'
+  | 'openings.lot12dGamesHint'
+  | 'openings.lot12dLibrary'
+  | 'openings.lot12dModeRates'
+  | 'community.catalogExpired'
+  | 'community.catalogAccount'
   | 'openings.trainModeHint'
   | 'openings.trainFolderAll'
   | 'openings.trainFolderRecursiveHint'
@@ -4317,6 +4346,35 @@ const fr: Dict = {
   'openings.trainStartRecite': 'Réciter',
   'openings.trainModePlay': 'Jouer',
   'openings.trainModeRecite': 'Réciter',
+  'openings.lot12dCompare': 'Comparer',
+  'openings.lot12dExact': 'Doublon exact',
+  'openings.lot12dSimilar': 'PGN similaires',
+  'openings.lot12dPosition': 'Position initiale',
+  'openings.lot12dMoves': 'Suite de coups',
+  'openings.lot12dVariants': 'Variantes',
+  'openings.lot12dComments': 'Commentaires',
+  'openings.lot12dAnnotations': 'Annotations PGN',
+  'openings.lot12dSide': 'Camp',
+  'openings.lot12dSame': 'Identique',
+  'openings.lot12dDifferent': 'Différent',
+  'openings.lot12dRename': 'Renommer',
+  'openings.lot12dKeepBoth': 'Conserver les fichiers',
+  'openings.lot12dDuplicateError': 'Modification impossible. Réessaie.',
+  'openings.lot12dDueCount': 'Lignes à réviser · {{count}}',
+  'openings.lot12dStart': 'Commencer mon entraînement',
+  'openings.lot12dMode': 'Comment veux-tu t’entraîner ?',
+  'openings.lot12dShared': 'Même programme, deux façons de pratiquer.',
+  'openings.lot12dProgress': 'Ma progression',
+  'openings.lot12dHistory': 'Historique',
+  'openings.lot12dActivity': 'Mon activité',
+  'openings.lot12dFilter': 'Filtrer les lignes',
+  'openings.lot12dCommunity': 'Communauté',
+  'openings.lot12dGames': 'Analyser mes parties',
+  'openings.lot12dGamesHint': 'Importer et comparer à mon répertoire',
+  'openings.lot12dLibrary': 'Bibliothèque de parties personnelles',
+  'openings.lot12dModeRates': 'Réussite par mode',
+  'community.catalogExpired': 'Ta session AnyChess a expiré. Reconnecte-toi pour continuer.',
+  'community.catalogAccount': 'Compte AnyChess connecté',
   'openings.trainModeHint': 'Les connaissances générales sont partagées ; les échéances SRS restent propres à chaque mode.',
   'openings.trainFolderAll': 'Tous les dossiers',
   'openings.trainFolderRecursiveHint': 'Inclut les sous-dossiers',
@@ -7114,6 +7172,35 @@ const en: Dict = {
   'openings.trainStartRecite': 'Recite',
   'openings.trainModePlay': 'Play',
   'openings.trainModeRecite': 'Recite',
+  'openings.lot12dCompare': 'Compare',
+  'openings.lot12dExact': 'Exact duplicate',
+  'openings.lot12dSimilar': 'Similar PGNs',
+  'openings.lot12dPosition': 'Starting position',
+  'openings.lot12dMoves': 'Move sequence',
+  'openings.lot12dVariants': 'Variations',
+  'openings.lot12dComments': 'Comments',
+  'openings.lot12dAnnotations': 'PGN annotations',
+  'openings.lot12dSide': 'Repertoire side',
+  'openings.lot12dSame': 'Same',
+  'openings.lot12dDifferent': 'Different',
+  'openings.lot12dRename': 'Rename',
+  'openings.lot12dKeepBoth': 'Keep the files',
+  'openings.lot12dDuplicateError': 'The change could not be saved. Try again.',
+  'openings.lot12dDueCount': 'Lines to review · {{count}}',
+  'openings.lot12dStart': 'Start my training',
+  'openings.lot12dMode': 'How do you want to practise?',
+  'openings.lot12dShared': 'One programme, two ways to practise.',
+  'openings.lot12dProgress': 'My progress',
+  'openings.lot12dHistory': 'History',
+  'openings.lot12dActivity': 'My activity',
+  'openings.lot12dFilter': 'Filter lines',
+  'openings.lot12dCommunity': 'Community',
+  'openings.lot12dGames': 'Analyse my games',
+  'openings.lot12dGamesHint': 'Import and compare to my repertoire',
+  'openings.lot12dLibrary': 'Personal game library',
+  'openings.lot12dModeRates': 'Accuracy by mode',
+  'community.catalogExpired': 'Your AnyChess session expired. Sign in again to continue.',
+  'community.catalogAccount': 'AnyChess account connected',
   'openings.trainModeHint': 'General knowledge is shared; SRS due dates stay mode-specific.',
   'openings.trainFolderAll': 'All folders',
   'openings.trainFolderRecursiveHint': 'Includes subfolders',

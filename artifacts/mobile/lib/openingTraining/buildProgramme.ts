@@ -328,14 +328,7 @@ export function buildIntelligentTrainingProgramme(input: {
   const scopedEvents = input.events.filter((e) => {
     const k = openingStatsLineKey(e.line.fileId, e.line.pathId);
     if (!candidateKeys.has(k)) return false;
-    // Mode-scoped FE: keep matching mode (+ legacy `review` when present).
-    if (
-      e.exerciseMode &&
-      e.exerciseMode !== exerciseMode &&
-      e.exerciseMode !== 'review'
-    ) {
-      return false;
-    }
+    if (e.exerciseMode !== 'play' && e.exerciseMode !== 'recite-line' && e.exerciseMode !== 'review') return false;
     const rev = revisionByLine.get(k);
     if (rev != null && e.line.contentRevision !== rev) return false;
     return true;
@@ -354,7 +347,7 @@ export function buildIntelligentTrainingProgramme(input: {
     }
   }
 
-  const fragilityScores = computeFragilityScores(scopedEvents, exerciseMode, nowMs);
+  const fragilityScores = computeFragilityScores(scopedEvents, 'shared', nowMs);
   const plan = buildOpeningSessionPlan({
     strategy: 'intelligent',
     candidates: scoped,
@@ -363,8 +356,6 @@ export function buildIntelligentTrainingProgramme(input: {
     rng: input.rng,
     fragilityScores,
   });
-  // Align plan exerciseMode with the dashboard mode (SRS states used).
-  plan.exerciseMode = exerciseMode;
 
   const limit = input.recommendationLimit ?? 8;
   const recommendations = plan.items

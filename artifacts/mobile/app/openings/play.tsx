@@ -51,7 +51,7 @@ import { preferencesStore } from '@/lib/preferences';
 import { persistPlayOpeningStats, newOpeningStatsId } from '@/lib/openingStats';
 import {
   pickReviewLineRespectingSessionScope,
-  resolveNextReviewPick,
+  resolveNextReviewPickLive,
 } from '@/lib/openingRevision';
 import {
   hasOtherStudyVariant,
@@ -226,10 +226,11 @@ export default function OpeningPlayRoute() {
         }
         if (fromOrigin === 'review') {
           const pick =
-            resolveNextReviewPick({
+            (await resolveNextReviewPickLive({
               folders: repertoireService.getFolders(),
               files: repertoireService.getAllFiles(),
-            }) ??
+              exerciseMode: 'play',
+            }).catch(() => null)) ??
             pickReviewLineRespectingSessionScope(
               repertoireService.getFolders(),
               repertoireService.getAllFiles(),
@@ -300,7 +301,8 @@ export default function OpeningPlayRoute() {
     };
   }, [applyLine, color, fileId, folderId, fromOrigin, gameIndex, rememberParked, scopedFromSession, t]);
 
-  const requestNextLine = useCallback(() => {
+  const nextReviewPending = useRef(false);
+  const requestNextLine = useCallback(async () => {
     const eph = parkedRef.current;
     if (originRef.current === 'study' && eph) {
       const file = repertoireService.getFile(eph.fileId);
@@ -335,31 +337,36 @@ export default function OpeningPlayRoute() {
       );
       return;
     }
-    if (originRef.current !== 'review') return;
-    const pick =
-      resolveNextReviewPick({
-        folders: repertoireService.getFolders(),
-        files: repertoireService.getAllFiles(),
-        exerciseMode: 'play',
-      }) ??
-      pickReviewLineRespectingSessionScope(
-        repertoireService.getFolders(),
-        repertoireService.getAllFiles(),
-        undefined,
-        parkedRef.current?.side,
+    if (originRef.current !== 'review' || nextReviewPending.current) return;
+    nextReviewPending.current = true;
+    try {
+      const pick =
+        (await resolveNextReviewPickLive({
+          folders: repertoireService.getFolders(),
+          files: repertoireService.getAllFiles(),
+          exerciseMode: 'play',
+        }).catch(() => null)) ??
+        pickReviewLineRespectingSessionScope(
+          repertoireService.getFolders(),
+          repertoireService.getAllFiles(),
+          undefined,
+          parkedRef.current?.side,
+        );
+      if (!pick) return;
+      const session = applyReviewPick(pick, 'review');
+      rememberParked(session);
+      const scoped = scopedFromSession(session);
+      applyLine(
+        scoped.repertoire,
+        session.displayName,
+        scoped.sourcePgn || session.sourcePgn,
+        session.side === 'black' ? 'b' : 'w',
+        scoped.alternateIndex,
+        scoped.eligiblePathIds,
       );
-    if (!pick) return;
-    const session = applyReviewPick(pick, 'review');
-    rememberParked(session);
-    const scoped = scopedFromSession(session);
-    applyLine(
-      scoped.repertoire,
-      session.displayName,
-      scoped.sourcePgn || session.sourcePgn,
-      session.side === 'black' ? 'b' : 'w',
-      scoped.alternateIndex,
-      scoped.eligiblePathIds,
-    );
+    } finally {
+      nextReviewPending.current = false;
+    }
   }, [applyLine, rememberParked, scopedFromSession]);
 
   if (loading) {
