@@ -2,6 +2,8 @@
 
 À gauche, les références extraites du PDF V2 validé. À droite, les rendus Chromium avec données de démonstration. Les deux vues peuvent présenter des volumes ou résultats différents.
 
+[Télécharger le ZIP des captures et maquettes](AnyChess-Lot-12D-Captures.zip)
+
 | Écran | Maquette validée | Implémentation web |
 | --- | --- | --- |
 | 01 · mes ouvertures | <img src="maquettes/01-maquette.png" width="230" alt="Maquette 01"> | <img src="web/01-mes-ouvertures-web.png" width="230" alt="Écran web 01"> |

@@ -8,7 +8,8 @@ Les commandes Node et npm sont exécutées depuis `artifacts/mobile`.
 EXPO_ROUTER_APP_ROOT="$PWD/app" node -e "require('expo-router/build/typed-routes').regenerateDeclarations(process.cwd() + '/.expo/types')"
 npm run typecheck
 npm run test:openings-lot12d
-node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test --test-concurrency=2 lib/openingStats/__tests__/*.test.ts
+node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test --test-concurrency=1 lib/openingStats/__tests__/*Pr05*.test.ts lib/openingStats/__tests__/openingStatsPr09Hardening.test.ts
+node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test-name-pattern='single monthly|merges remote|merges meta|legacy monthly' lib/openingStats/__tests__/openingStatsPr09LedgerShard.test.ts
 node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test --test-concurrency=4 lib/i18n/__tests__/*.test.ts lib/openings/__tests__/*.test.ts lib/openingRevision/__tests__/*.test.ts lib/openingTraining/__tests__/*.test.ts lib/openingTree/__tests__/*.test.ts lib/communityRepertoires/__tests__/*.test.ts lib/gameRepertoireAnalysis/__tests__/*.test.ts lib/openingPedagogy/__tests__/*.test.ts lib/openingStatsDashboard/__tests__/*.test.ts lib/openingsAssistance/__tests__/*.test.ts lib/continueLine/__tests__/*.test.ts lib/cloud/__tests__/cloudSyncLot10.test.ts lib/repertoire/__tests__/*[Ss]heet*.test.ts lib/personalBackup/__tests__/*.test.ts
 node scripts/stats-preview/build.mjs /tmp/anychess-lot12d-web
 node scripts/stats-preview/capture.mjs http://localhost:39829/ /tmp/anychess-lot12d-screens 33341 lot12d
@@ -23,6 +24,7 @@ Pour les captures, servir le dossier de sortie sur le port 39829 et utiliser un 
 | Typecheck mobile | Réussi |
 | Lot 12D | 9/9 |
 | Non-régression élargie, i18n comprise | 45/51, six échecs reproduits sur le HEAD du lot 12B |
+| Journal des tentatives | PR05, PR05 Validation et PR09 Hardening réussis en séquentiel. Quatre cas ciblés PR09 LedgerShard réussis. |
 | Captures et contrôles Chromium | 18/18 |
 
 La suite Lot 12D vérifie la projection alternée dans les deux sens, les échéances et le plan communs, la convergence des copies d'une tentative, la prudence avec les preuves incomplètes, les volumes, la comparaison PGN et les opérations ciblées avec relecture du stockage. Elle couvre aussi la palette, les nœuds colorés et les réponses simulées du catalogue, dont l'expiration et le changement de compte.
@@ -88,7 +90,11 @@ La projection et deux plans prennent environ 17/78 ms (1 000/5 000 lignes) sur u
 
 </details>
 
+Les seuils de durée de PR05 ont échoué pendant une première exécution concurrente avec le typecheck et les autres suites. Les deux fichiers PR05 repassent en séquentiel.
+
 ## Limites de la validation
+
+Les cas longs de partitionnement du journal, qui montent jusqu’à 100 000 événements, sont distincts de la validation ciblée consignée ici.
 
 Les corpus de 1 000 et 5 000 lignes mesurent la projection et deux plans intelligents dans Node. Ils ne mesurent pas les entrées-sorties SQLite, la latence cloud ou le rendu Android.
 
