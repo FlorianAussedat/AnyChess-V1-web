@@ -7,6 +7,9 @@ export type ParkedAnalyzerDraft = {
   fen?: string;
   tab?: 'game' | 'analysis';
   displayName?: string;
+  /** Restore cursor in the parked PGN (course → analyzer). */
+  nodeId?: string;
+  flipped?: boolean;
 };
 
 export const ANALYZER_DRAFT_HANDOFF = 'draft';

@@ -13,7 +13,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { useRouter, type Href } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { LibraryActionRow } from '@/components/library/LibraryActionRow';
@@ -92,8 +92,17 @@ export default function PartiesLibraryScreen() {
   const { contentTop, contentBottom } = useAppSafeInsets();
   const router = useRouter();
   const goBack = useSmartBack();
+  const params = useLocalSearchParams<{ folder?: string; highlight?: string }>();
+  const folderParam =
+    typeof params.folder === 'string' && params.folder.length > 0
+      ? params.folder
+      : null;
+  const highlightParam =
+    typeof params.highlight === 'string' && params.highlight.length > 0
+      ? params.highlight
+      : null;
 
-  const [folderId, setFolderId] = useState<string | null>(null);
+  const [folderId, setFolderId] = useState<string | null>(folderParam);
   const [folderStack, setFolderStack] = useState<GameLibraryFolder[]>([]);
   const [folders, setFolders] = useState<GameLibraryFolder[]>([]);
   const [allFolders, setAllFolders] = useState<GameLibraryFolder[]>([]);
@@ -146,6 +155,44 @@ export default function PartiesLibraryScreen() {
     setLoading(true);
     void reload();
   }, [reload]);
+
+  // Deep-link into À classer (or any folder) after import — games never live at root.
+  useEffect(() => {
+    if (!folderParam) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const folder = await gameLibraryStore.getFolder(folderParam);
+        if (cancelled || !folder) return;
+        setFolderId(folder.id);
+        if (isUnfiledGameFolder(folder) || folder.parentId == null) {
+          setFolderStack([folder]);
+          return;
+        }
+        const snap = await gameLibraryStore.getSnapshot();
+        const chain: GameLibraryFolder[] = [folder];
+        let parentId: string | null = folder.parentId ?? null;
+        while (parentId) {
+          const parent = snap.folders.find((f) => f.id === parentId);
+          if (!parent) break;
+          chain.unshift(parent);
+          parentId = parent.parentId ?? null;
+        }
+        if (!cancelled) setFolderStack(chain);
+      } catch {
+        /* keep current folder */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [folderParam]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void reload();
+    }, [reload]),
+  );
 
   const title = useMemo(() => {
     if (folderStack.length === 0) return t('parties.title');
@@ -404,8 +451,20 @@ export default function PartiesLibraryScreen() {
               key={game.id}
               style={[
                 styles.card,
-                { backgroundColor: colors.card, borderColor: colors.border },
+                {
+                  backgroundColor: colors.card,
+                  borderColor:
+                    highlightParam === game.id
+                      ? colors.primary
+                      : colors.border,
+                  borderWidth: highlightParam === game.id ? 2 : StyleSheet.hairlineWidth,
+                },
               ]}
+              testID={
+                highlightParam === game.id
+                  ? `parties-game-highlight-${game.id}`
+                  : undefined
+              }
             >
               <Pressable
                 testID={`parties-game-${game.id}`}

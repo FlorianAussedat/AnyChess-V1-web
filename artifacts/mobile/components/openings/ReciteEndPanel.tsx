@@ -23,6 +23,7 @@ import type { OpeningExerciseFeeling } from '@/lib/openingStats/types';
 import type { ExerciseResultCategory } from '@/lib/openingPedagogy';
 import { OpeningExerciseResult } from './OpeningExerciseResult';
 import { OpeningExerciseEndActions } from './OpeningExerciseEndActions';
+import { FinalLineCommentCard } from './FinalLineCommentCard';
 import {
   buildOpeningExerciseEndMenu,
   type OpeningExerciseEndActionId,
@@ -39,6 +40,7 @@ type Props = {
   events: readonly ReciteAttemptEvent[];
   totalErrors: number;
   category: ExerciseResultCategory | null;
+  finalComment?: string | null;
   launchContext: OpeningExerciseLaunchContext;
   onViewCourse?: () => void;
   onReturnToCourse?: () => void;
@@ -71,6 +73,7 @@ export function ReciteEndPanel({
   events,
   totalErrors,
   category,
+  finalComment = null,
   launchContext,
   onViewCourse,
   onReturnToCourse,
@@ -191,6 +194,12 @@ export function ReciteEndPanel({
           testID="recite-end-result-badge"
         />
       </View>
+      {finalComment ? (
+        <FinalLineCommentCard
+          comment={finalComment}
+          testID="recite-final-line-comment"
+        />
+      ) : null}
       <OpeningExerciseEndActions
         testID="recite-end-actions"
         leading={[boardAction]}

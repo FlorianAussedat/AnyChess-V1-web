@@ -26,6 +26,7 @@ import {
   gameLibraryStore,
   importPgnGames,
   setParkedAnalyzerDraft,
+  UNFILED_GAME_FOLDER_ID,
 } from '@/lib/gameLibrary';
 import {
   fetchChessComPublicGamesPgn,
@@ -156,19 +157,52 @@ export function PersonalGameImport({ fromOpenings = false }: { fromOpenings?: bo
             payload.games.map((g, i) => [i, g.displayName ?? `Game ${i + 1}`]),
           ),
         });
+        const confirmed = await gameLibraryStore.getSnapshot();
+        const importedIds = result.imported
+          .map((g) => g.id)
+          .filter((id) => confirmed.games.some((g) => g.id === id));
         setFetchStatus(
           t('parties.libraryImportResult', {
-            imported: result.imported.length,
+            imported: importedIds.length,
             duplicates: result.skippedDuplicates,
             invalid: result.skippedInvalid,
           }),
         );
-        if (result.imported[0]) {
-          setLastImportedId(result.imported[0].id);
-          const href = buildAnalyzerHref(result.imported[0].id, { tab: 'moves' });
-          router.replace(href as Href);
+        if (importedIds.length === 0) {
+          if (result.skippedDuplicates > 0 && result.imported.length === 0) {
+            // All duplicates — try to open the existing fingerprint match.
+            const existing = confirmed.games.find((g) =>
+              payload.games.some((pg) => {
+                const dry = importPgnGames(pg.pgnText);
+                return dry.imported[0]?.fingerprint === g.fingerprint;
+              }),
+            );
+            if (existing) {
+              setLastImportedId(existing.id);
+              router.replace(
+                buildAnalyzerHref(existing.id, { tab: 'analysis' }) as Href,
+              );
+              return;
+            }
+          }
+          throw new Error(t('parties.importFailed'));
+        }
+        setLastImportedId(importedIds[0]!);
+        if (importedIds.length === 1) {
+          router.replace(
+            buildAnalyzerHref(importedIds[0]!, { tab: 'analysis' }) as Href,
+          );
         } else {
-          router.replace('/parties' as Href);
+          // Imports land in « À classer » — open that folder so games are visible.
+          router.replace(
+            {
+              pathname: '/parties',
+              params: {
+                folder: UNFILED_GAME_FOLDER_ID,
+                highlight: importedIds[0]!,
+              },
+            } as Href,
+          );
         }
       } finally {
         setSaveBusy(false);
@@ -315,18 +349,57 @@ export function PersonalGameImport({ fromOpenings = false }: { fromOpenings?: bo
         pgnText,
         `${username.trim()}-${platform}.pgn`,
       );
+      // Confirm only after a durable write — re-read snapshot.
+      const confirmed = await gameLibraryStore.getSnapshot();
+      const importedIds = result.imported
+        .map((g) => g.id)
+        .filter((id) => confirmed.games.some((g) => g.id === id));
+      if (importedIds.length === 0) {
+        setFetchStatus(
+          result.skippedDuplicates > 0
+            ? t('parties.platformFetch.no-new')
+            : t('parties.importFailed'),
+        );
+        setSelectable(null);
+        setSelectedKeys(new Set());
+        if (result.skippedDuplicates > 0) {
+          router.replace(
+            {
+              pathname: '/parties',
+              params: { folder: UNFILED_GAME_FOLDER_ID },
+            } as Href,
+          );
+        }
+        return;
+      }
       setFetchStatus(
         t('parties.libraryImportResult', {
-          imported: result.imported.length,
+          imported: importedIds.length,
           duplicates: result.skippedDuplicates,
           invalid: result.skippedInvalid,
         }),
       );
-      if (result.imported[0]) {
-        setLastImportedId(result.imported[0].id);
-      }
+      setLastImportedId(importedIds[0]!);
       setSelectable(null);
       setSelectedKeys(new Set());
+      // Direct access: single → analyzer; multi → « À classer » with games visible.
+      if (importedIds.length === 1) {
+        router.replace(
+          buildAnalyzerHref(importedIds[0]!, { tab: 'analysis' }) as Href,
+        );
+      } else {
+        router.replace(
+          {
+            pathname: '/parties',
+            params: {
+              folder: UNFILED_GAME_FOLDER_ID,
+              highlight: importedIds[0]!,
+            },
+          } as Href,
+        );
+      }
+    } catch {
+      setFetchStatus(t('parties.importFailed'));
     } finally {
       setSaveBusy(false);
     }
@@ -672,7 +745,7 @@ export function PersonalGameImport({ fromOpenings = false }: { fromOpenings?: bo
         </View>
       ) : null}
 
-      {fetchStatus && selectable == null && platform == null ? (
+      {fetchStatus && selectable == null ? (
         <Text
           style={{ color: colors.mutedForeground, fontSize: 13 }}
           testID="parties-import-status"
@@ -695,6 +768,25 @@ export function PersonalGameImport({ fromOpenings = false }: { fromOpenings?: bo
           >
             <Text style={{ color: colors.foreground }}>
               {t('parties.platformOpenAnalysis')}
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() =>
+              router.push(
+                {
+                  pathname: '/parties',
+                  params: { folder: UNFILED_GAME_FOLDER_ID },
+                } as Href,
+              )
+            }
+            style={[
+              styles.primaryBtn,
+              { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1 },
+            ]}
+            testID="parties-open-library"
+          >
+            <Text style={{ color: colors.foreground, textAlign: 'center' }}>
+              {t('parties.openLibrary')}
             </Text>
           </Pressable>
           <Pressable

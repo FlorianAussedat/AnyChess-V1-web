@@ -35,6 +35,8 @@ export function OpeningTreeVertical({
   nodeColors,
   knowledgeVisuals,
   commentNodeIds,
+  nodeCaptions,
+  hideMasteryCaptions = false,
 }: {
   forest: OpeningTreeForest;
   expanded: ReadonlySet<OpeningTreeNodeId>;
@@ -48,6 +50,8 @@ export function OpeningTreeVertical({
   /** Lot 07 knowledge segments — preferred over solid tint when mixed. */
   knowledgeVisuals?: ReadonlyMap<OpeningTreeNodeId, TreeKnowledgeVisual>;
   commentNodeIds?: ReadonlySet<OpeningTreeNodeId>;
+  nodeCaptions?: ReadonlyMap<OpeningTreeNodeId, string>;
+  hideMasteryCaptions?: boolean;
   labels: {
     root: string;
     lines: string;
@@ -216,9 +220,13 @@ export function OpeningTreeVertical({
                   : ''}
                 {stats.pedagogy
                   ? ` · ${Math.round(stats.pedagogy.acquiredPercent ?? 0)}%`
-                  : stats.averageScore == null
-                    ? ` · ${labels.unevaluated}`
-                    : ` · ${stats.averageScore}%`}
+                  : nodeCaptions?.has(node.id)
+                    ? ` · ${nodeCaptions.get(node.id)}`
+                    : hideMasteryCaptions
+                      ? ''
+                      : stats.averageScore == null
+                        ? ` · ${labels.unevaluated}`
+                        : ` · ${stats.averageScore}%`}
               </Text>
             </View>
           </Pressable>

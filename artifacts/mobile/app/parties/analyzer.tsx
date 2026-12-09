@@ -248,7 +248,12 @@ export default function GameWorkspaceScreen() {
         setPgnDraft(parked.pgnText);
         setGame(result.game);
         setShowPaste(false);
-        setRestoreFlipped(false);
+        const draftNode =
+          (parked.nodeId && result.game.nodesById[parked.nodeId]
+            ? parked.nodeId
+            : null) ?? paramNodeId;
+        if (draftNode) setRestoreNodeId(draftNode);
+        setRestoreFlipped(Boolean(parked.flipped) || paramFlipped);
         setTab(parked.tab === 'game' ? 'game' : 'analysis');
         setSessionReady(true);
         return () => {

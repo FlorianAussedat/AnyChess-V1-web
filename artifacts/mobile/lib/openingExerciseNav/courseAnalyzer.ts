@@ -7,12 +7,17 @@
  * - record a training attempt
  *
  * Reuses Game Library + shared analyzer session (same path as finished games).
+ * Falls back to a parked draft when library import cannot persist.
  */
 import type { ReaderGame } from '../gameReader/types.ts';
 import {
   openPgnInAnalyzer,
   type AnalyzerHref,
 } from '../gameLibrary/openPgnInAnalyzer.ts';
+import {
+  ANALYZER_DRAFT_HANDOFF,
+  setParkedAnalyzerDraft,
+} from '../gameLibrary/parkedAnalyzerDraft.ts';
 import {
   parseReaderPgn,
   readerGameFromImported,
@@ -25,7 +30,7 @@ export const OPENING_COURSE_ANALYZER_SOURCE = 'opening-course';
 
 export type CourseAnalyzerOpen = {
   gameId: string;
-  href: AnalyzerHref;
+  href: AnalyzerHref | { pathname: '/parties/analyzer'; params: Record<string, string> };
   game: ReaderGame;
 };
 
@@ -46,17 +51,50 @@ export async function openCourseLineInAnalyzer(input: {
   const pgnText = input.pgnText.trim();
   if (!pgnText) return null;
 
-  const opened = await openPgnInAnalyzer({
-    pgnText,
-    fileName: input.fileName ?? 'opening-course.pgn',
-    displayName: input.displayName,
-    flipped: input.flipped,
-    tab: 'analysis',
-    nodeId: input.nodeId ?? undefined,
-    source: OPENING_COURSE_ANALYZER_SOURCE,
-    store: input.store,
-  });
-  if (!opened) return null;
+  let opened: Awaited<ReturnType<typeof openPgnInAnalyzer>> = null;
+  try {
+    opened = await openPgnInAnalyzer({
+      pgnText,
+      fileName: input.fileName ?? 'opening-course.pgn',
+      displayName: input.displayName,
+      flipped: input.flipped,
+      tab: 'analysis',
+      nodeId: input.nodeId ?? undefined,
+      source: OPENING_COURSE_ANALYZER_SOURCE,
+      store: input.store,
+    });
+  } catch {
+    opened = null;
+  }
+
+  if (!opened) {
+    // Library write failed or PGN rejected — still open analysis without mutating the course.
+    const parsed = parseReaderPgn(pgnText, { allowEmptyMoves: true });
+    if (!parsed.ok) return null;
+    const game = parsed.game;
+    const currentNodeId =
+      (input.nodeId && game.nodesById[input.nodeId] ? input.nodeId : null) ??
+      null;
+    setParkedAnalyzerDraft({
+      pgnText,
+      displayName: input.displayName,
+      tab: 'analysis',
+      nodeId: currentNodeId ?? undefined,
+      flipped: Boolean(input.flipped),
+    });
+    const params: Record<string, string> = {
+      draft: ANALYZER_DRAFT_HANDOFF,
+      tab: 'analysis',
+      source: OPENING_COURSE_ANALYZER_SOURCE,
+    };
+    if (currentNodeId) params.nodeId = currentNodeId;
+    if (input.flipped) params.flipped = '1';
+    return {
+      gameId: game.id,
+      href: { pathname: '/parties/analyzer', params },
+      game,
+    };
+  }
 
   const parsed = parseReaderPgn(pgnText, {
     allowEmptyMoves: true,
