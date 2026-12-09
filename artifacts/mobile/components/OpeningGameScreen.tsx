@@ -35,6 +35,7 @@ import { classifyExerciseResult } from '@/lib/openingPedagogy';
 import { playAttemptToStatsRecords } from '@/lib/openingStats/fromPlay';
 import { StrengthBandSlider } from '@/components/ui/StrengthBandSlider';
 import { TheoryDecisionPanel } from '@/components/openings/TheoryDecisionPanel';
+import { FinalLineCommentCard } from '@/components/openings/FinalLineCommentCard';
 import { ExpectedMoveAssistBlock } from '@/components/openings/ExpectedMoveAssistBlock';
 import { OpeningExerciseEndActions } from '@/components/openings/OpeningExerciseEndActions';
 import { buildAssistanceActions } from '@/lib/openingExerciseNav';
@@ -51,7 +52,6 @@ import { GameMoveHistoryCard } from '@/components/game/GameMoveHistoryCard';
 import { GameExportPgnModal } from '@/components/game/GameExportPgnModal';
 import { useOpeningGame } from '@/contexts/OpeningGameContext';
 import { confirmDiscardActivity, confirmLeaveToHub, endActivity } from '@/lib/activitySessions';
-import { presentPgnCommentDialog } from '@/lib/openings/presentReviewLineBilan';
 import { useActiveSessionBack } from '@/hooks/useActiveSessionBack';
 import { usePersistedActivity } from '@/hooks/usePersistedActivity';
 import { flagsFromPlayTurn, pairMoveHistory } from '@/lib/game';
@@ -729,6 +729,9 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
           </View>
         ) : null}
         {result ? <OpeningExerciseResult category={result.category} testID="play-end-result" /> : null}
+        {finalLineComment ? (
+          <FinalLineCommentCard comment={finalLineComment} />
+        ) : null}
         {trainingState === 'playingTheory' ? (
           <OpeningExerciseEndActions
             testID="theory-mid-assist-actions"
@@ -900,15 +903,7 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
             }
           }}
           onShowFullLine={showFullLine}
-          onShowFinalComment={
-            finalLineComment
-              ? () =>
-                  presentPgnCommentDialog(
-                    t('openings.finalCommentTitle'),
-                    finalLineComment,
-                  )
-              : undefined
-          }
+          onShowFinalComment={undefined}
           onAnalyzeGame={async () => {
             const pgn = exportPgn();
             const session = getEphemeralOpeningSession();

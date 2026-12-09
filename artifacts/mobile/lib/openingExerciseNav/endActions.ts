@@ -140,6 +140,9 @@ export function buildStudyEndActions(input: {
         testID: 'theory-add-to-review',
       },
     ),
+    action('analyze-game', 'openings.analyzeGame', input.mode === 'play', {
+      testID: 'theory-analyze-game',
+    }),
     action('learn-another', 'openings.learnAnotherLine', true, {
       testID: 'theory-learn-another',
     }),

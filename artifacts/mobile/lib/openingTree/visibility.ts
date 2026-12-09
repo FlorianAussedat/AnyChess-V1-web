@@ -137,8 +137,14 @@ export function expandAllNodeIds(
  * Soft ceiling for simultaneous React node shells in the global view.
  * Layout still covers the full forest; the canvas culls by viewport and
  * applies LOD below this threshold when zoomed out.
+ *
+ * Historical 6000 was too high for Pixel (native OOM / huge views). Keep the
+ * full model; only mount a small viewport-local shell budget.
  */
-export const OPENING_TREE_GLOBAL_SOFT_NODE_LIMIT = 6000;
+export const OPENING_TREE_GLOBAL_SOFT_NODE_LIMIT = 450;
+
+/** Even tighter budget when strongly zoomed out (structure overview). */
+export const OPENING_TREE_GLOBAL_OVERVIEW_SOFT_NODE_LIMIT = 120;
 
 export function layoutVisibleTree(
   forest: OpeningTreeForest,

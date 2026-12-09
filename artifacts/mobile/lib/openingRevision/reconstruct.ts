@@ -4,6 +4,7 @@
  */
 import { deduplicateOpeningLedger } from '../openingStats/deduplicateLedger.ts';
 import { sessionSliceForLine } from '../openingPedagogy/qualifyPresentation.ts';
+import { resolveSessionLineRefs } from '../openingPedagogy/sessionLineIdentity.ts';
 import { openingStatsLineKey } from '../openingStats/identity.ts';
 import type {
   OpeningExerciseModeId,
@@ -75,10 +76,16 @@ export function reconstructAdaptiveMastery(
     const mode = input.shared ? SHARED_OPENING_MODE : session.exerciseMode;
     const seenLines = new Set<string>();
     if (!modes.has(session.exerciseMode)) continue;
-    for (let i = 0; i < session.lineIds.length; i += 1) {
-      const pathId = session.lineIds[i]!;
-      const fileId = session.fileIds[i] ?? session.fileIds[0];
-      if (!fileId) continue;
+    const lineRefs = resolveSessionLineRefs(session);
+    if (lineRefs.length === 0) continue;
+    const multiLine = lineRefs.length > 1;
+    const normalizedSession = {
+      ...session,
+      lineIds: lineRefs.map((r) => r.pathId),
+      fileIds: lineRefs.map((r) => r.fileId),
+    };
+    for (const ref of lineRefs) {
+      const { fileId, pathId } = ref;
       const allSessionEvents = eventsBySession.get(session.id) ?? [];
       const sessionEvents = allSessionEvents.filter(
         (e) => e.line.fileId === fileId && e.line.pathId === pathId,
@@ -86,15 +93,21 @@ export function reconstructAdaptiveMastery(
       const lineKey = openingStatsLineKey(fileId, pathId);
       if (input.shared && seenLines.has(lineKey)) continue;
       seenLines.add(lineKey);
-      const multiLine = session.lineIds.length > 1;
       if (input.shared && multiLine && sessionEvents.length === 0) continue;
-      const scoped = input.shared && multiLine
-        ? sessionSliceForLine({
-            session,
-            events: sessionEvents,
-            allSessionEvents,
-          })
-        : session;
+      const scoped =
+        input.shared
+          ? sessionSliceForLine({
+              session: normalizedSession,
+              events: sessionEvents,
+              allSessionEvents,
+            })
+          : multiLine
+            ? sessionSliceForLine({
+                session: normalizedSession,
+                events: sessionEvents,
+                allSessionEvents,
+              })
+            : normalizedSession;
       const revision = sessionEvents[0]?.line.contentRevision ??
         (input.shared ? 0 : input.currentRevisionByLine?.get(lineKey) ?? 0);
       // Coarse rows can describe the legacy revision, never an edited PGN.
@@ -123,9 +136,13 @@ export function reconstructAdaptiveMastery(
       }
 
       const outcome = qualifyOpeningSession({
-        session: input.shared && !multiLine && scoped.fullSolutionRequested && scoped.revealedCount === 0
-          ? { ...scoped, revealedCount: 1 }
-          : scoped,
+        session:
+          input.shared &&
+          !multiLine &&
+          scoped.fullSolutionRequested &&
+          scoped.revealedCount === 0
+            ? { ...scoped, revealedCount: 1 }
+            : scoped,
         requirePlyDetail: session.exerciseMode === 'play',
         hasPlyEvents: sessionEvents.length > 0,
       });

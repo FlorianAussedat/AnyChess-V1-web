@@ -11,6 +11,7 @@ import type {
 } from '../openingStats/types.ts';
 import { isTechnicalOutcome } from '../openingStats/rates.ts';
 import type { PedagogicalPresentation, PedagogicalPresentationKind } from './types.ts';
+import { sessionIsMultiLine } from './sessionLineIdentity.ts';
 
 export type LineSessionSlice = {
   session: OpeningTrainingSession;
@@ -134,14 +135,19 @@ function hasFailureSignals(s: {
 
 /**
  * Build a session view scoped to one line when ply events exist.
- * Without line events on a multi-line session, do not inherit other lines’ errors.
+ *
+ * Mono-line: may recover reliable session-level help/reveal counters when ply
+ * events omit legacy hint flags.
+ * Multi-line: use ONLY events attributable to this line — never Math.max with
+ * session globals (that re-contaminates sibling lines).
+ * Ambiguous / no line events on multi-line: zero counters; do not invent.
  */
 export function sessionSliceForLine(input: LineSessionSlice): OpeningTrainingSession {
   const s = input.session;
-  const multiLine = s.lineIds.length > 1;
+  const multiLine = sessionIsMultiLine(s);
   const prefer = input.preferLineEvents !== false;
   if (!prefer || input.events.length === 0) {
-    if (multiLine && input.events.length === 0) {
+    if (multiLine) {
       // Cannot attribute session-wide counters to this line.
       return {
         ...s,
@@ -149,6 +155,7 @@ export function sessionSliceForLine(input: LineSessionSlice): OpeningTrainingSes
         revealedCount: 0,
         hintsUsed: 0,
         assistedCorrect: 0,
+        fullSolutionRequested: false,
         expectedUserMoves: 0,
         presentedUserMoves: 0,
         resolvedUserMoves: 0,
@@ -156,23 +163,63 @@ export function sessionSliceForLine(input: LineSessionSlice): OpeningTrainingSes
         autonomousCorrect: 0,
       };
     }
+    // Mono-line: session counters are the only SoT when events are missing.
     return s;
   }
   const sig = lineSignalsFromEvents(input.events);
   const fromEvents = Math.max(sig.presentedUserMoves, sig.resolvedUserMoves);
+
+  if (multiLine) {
+    // Strict line isolation — event SoT only.
+    const lineReveal =
+      sig.revealedCount > 0 ||
+      input.events.some(
+        (e) =>
+          e.revealed ||
+          e.outcome === 'revealed' ||
+          e.outcome === 'correct-after-reveal',
+      );
+    return {
+      ...s,
+      wrongLegal: sig.wrongLegal,
+      revealedCount: sig.revealedCount,
+      hintsUsed: sig.hintsUsed,
+      assistedCorrect: sig.assistedCorrect,
+      // fullSolutionRequested is session-wide — only keep when this line shows reveal.
+      fullSolutionRequested: lineReveal ? s.fullSolutionRequested : false,
+      presentedUserMoves: sig.presentedUserMoves,
+      resolvedUserMoves: sig.resolvedUserMoves,
+      firstTryCorrect: sig.firstTryCorrect,
+      autonomousCorrect: sig.autonomousCorrect,
+      expectedUserMoves: resolveLineExpectedUserMoves({
+        session: s,
+        multiLine: true,
+        hasEvaluatedPly: sig.hasEvaluatedPly,
+        fromEvents,
+        lineExpectedUserMoves: input.lineExpectedUserMoves,
+        allSessionEvents: input.allSessionEvents,
+      }),
+    };
+  }
+
+  // Mono-line: recover session help flags wiped by incomplete event writers.
   return {
     ...s,
-    wrongLegal: sig.wrongLegal,
-    revealedCount: sig.revealedCount,
-    hintsUsed: sig.hintsUsed,
-    assistedCorrect: sig.assistedCorrect,
-    presentedUserMoves: Math.max(s.presentedUserMoves > 0 ? sig.presentedUserMoves : sig.presentedUserMoves, sig.presentedUserMoves),
-    resolvedUserMoves: sig.resolvedUserMoves,
+    wrongLegal: Math.max(s.wrongLegal, sig.wrongLegal),
+    revealedCount: Math.max(s.revealedCount, sig.revealedCount),
+    hintsUsed: Math.max(s.hintsUsed, sig.hintsUsed),
+    assistedCorrect: Math.max(s.assistedCorrect, sig.assistedCorrect),
+    fullSolutionRequested: Boolean(s.fullSolutionRequested),
+    presentedUserMoves: Math.max(
+      s.presentedUserMoves > 0 ? sig.presentedUserMoves : sig.presentedUserMoves,
+      sig.presentedUserMoves,
+    ),
+    resolvedUserMoves: Math.max(sig.resolvedUserMoves, 0),
     firstTryCorrect: sig.firstTryCorrect,
     autonomousCorrect: sig.autonomousCorrect,
     expectedUserMoves: resolveLineExpectedUserMoves({
       session: s,
-      multiLine,
+      multiLine: false,
       hasEvaluatedPly: sig.hasEvaluatedPly,
       fromEvents,
       lineExpectedUserMoves: input.lineExpectedUserMoves,

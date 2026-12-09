@@ -361,6 +361,24 @@ export default function OpeningsTreeScreen() {
     return map;
   }, [forestMovePerf, knowledgeVisuals, model, readingMode]);
 
+  /**
+   * Lot 13C bis — difficulty captions use first-try rate from move performance,
+   * never mastery averageScore (that mismatch made e4/c5 look like 15% "errors").
+   */
+  const difficultyCaptions = useMemo(() => {
+    const map = new Map<OpeningTreeNodeId, string>();
+    if (!model || readingMode !== 'difficulty' || !forestMovePerf) return map;
+    for (const node of model.forest.nodes.values()) {
+      const perf = forestMovePerf.get(node.id);
+      if (!perf || perf.firstTryDenominator <= 0) continue;
+      const pct = Math.round(
+        (100 * perf.firstTryCorrect) / perf.firstTryDenominator,
+      );
+      map.set(node.id, `${pct}%`);
+    }
+    return map;
+  }, [forestMovePerf, model, readingMode]);
+
   const searchResult = useMemo(() => {
     if (!model || !searchQuery.trim()) {
       return { hits: [], totalMatched: 0, truncatedCount: 0 };
@@ -750,6 +768,10 @@ export default function OpeningsTreeScreen() {
                     knowledgeVisuals={
                       readingMode === 'knowledge' ? knowledgeVisuals : undefined
                     }
+                    nodeCaptions={
+                      readingMode === 'difficulty' ? difficultyCaptions : undefined
+                    }
+                    hideMasteryCaptions={readingMode !== 'standard'}
                     commentNodeIds={commentIndex?.nodeIdsWithComments}
                     labels={{
                       root: t('openings.treeRoot'),
@@ -776,6 +798,10 @@ export default function OpeningsTreeScreen() {
                     knowledgeVisuals={
                       readingMode === 'knowledge' ? knowledgeVisuals : undefined
                     }
+                    nodeCaptions={
+                      readingMode === 'difficulty' ? difficultyCaptions : undefined
+                    }
+                    hideMasteryCaptions={readingMode !== 'standard'}
                     commentNodeIds={commentIndex?.nodeIdsWithComments}
                     position={
                       selectedNode ? (

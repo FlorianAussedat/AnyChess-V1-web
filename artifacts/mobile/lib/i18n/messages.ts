@@ -1257,6 +1257,7 @@ export type MessageKey =
   | 'parties.platformFetch.cancelled'
   | 'parties.platformFetch.no-new'
   | 'parties.platformFetch.partial'
+  | 'parties.openLibrary'
   | 'parties.repertoireAnalysisTitle'
   | 'parties.repertoireStudiedSide'
   | 'parties.repertoireChooseSide'
@@ -1762,6 +1763,8 @@ export type MessageKey =
   | 'openings.pgnCommentHeading'
   | 'openings.seeFinalComment'
   | 'openings.finalCommentTitle'
+  | 'openings.finalCommentExpand'
+  | 'openings.finalCommentCollapse'
   | 'openings.voiceSpeed'
   | 'openings.startLine'
   | 'openings.positionReached'
@@ -3090,7 +3093,7 @@ const fr: Dict = {
   'openings.exerciseResultInsufficient': 'Données insuffisantes',
   'openings.exerciseHistoryOldest': 'Plus ancien',
   'openings.exerciseHistoryNewest': 'Plus récent',
-  'openings.exerciseUnaidedRate': 'Exercices réussis sans aide',
+  'openings.exerciseUnaidedRate': 'Terminés sans aide (parfait + après correction)',
   'openings.exercisePerfectRate': 'Exercices parfaits',
   'openings.exerciseFirstTryRate': 'Coups corrects au premier essai',
   'openings.exerciseCountsMoves': '{{num}}/{{den}} coups',
@@ -3998,6 +4001,7 @@ const fr: Dict = {
   'parties.platformFetch.no-new': 'Aucune nouvelle partie à importer.',
   'parties.platformFetch.partial':
     'Résultats partiels — certaines archives n’étaient pas disponibles.',
+  'parties.openLibrary': 'Voir dans ma bibliothèque',
   'parties.repertoireAnalysisTitle': 'Analyse du répertoire',
   'parties.repertoireStudiedSide': 'Camp étudié',
   'parties.repertoireChooseSide': 'Quel camp as-tu joué ?',
@@ -4514,6 +4518,8 @@ const fr: Dict = {
   'openings.pgnCommentHeading': 'Commentaire du PGN',
   'openings.seeFinalComment': 'Voir le commentaire final',
   'openings.finalCommentTitle': 'Commentaire final',
+  'openings.finalCommentExpand': 'Lire la suite',
+  'openings.finalCommentCollapse': 'Réduire',
   'openings.voiceSpeed': 'Vitesse de la voix',
   'openings.startLine': 'Ligne de départ',
   'openings.positionReached': 'Position atteinte',
@@ -5949,7 +5955,7 @@ const en: Dict = {
   'openings.exerciseResultInsufficient': 'Insufficient data',
   'openings.exerciseHistoryOldest': 'Oldest',
   'openings.exerciseHistoryNewest': 'Newest',
-  'openings.exerciseUnaidedRate': 'Exercises completed without help',
+  'openings.exerciseUnaidedRate': 'Finished without help (perfect + after correction)',
   'openings.exercisePerfectRate': 'Perfect exercises',
   'openings.exerciseFirstTryRate': 'Correct moves on first try',
   'openings.exerciseCountsMoves': '{{num}}/{{den}} moves',
@@ -6856,6 +6862,7 @@ const en: Dict = {
   'parties.platformFetch.no-new': 'No new games to import.',
   'parties.platformFetch.partial':
     'Partial results — some archives were unavailable.',
+  'parties.openLibrary': 'Open in my library',
   'parties.repertoireAnalysisTitle': 'Repertoire analysis',
   'parties.repertoireStudiedSide': 'Studied side',
   'parties.repertoireChooseSide': 'Which side did you play?',
@@ -7370,6 +7377,8 @@ const en: Dict = {
   'openings.pgnCommentHeading': 'PGN comment',
   'openings.seeFinalComment': 'View the final comment',
   'openings.finalCommentTitle': 'Final comment',
+  'openings.finalCommentExpand': 'Read more',
+  'openings.finalCommentCollapse': 'Collapse',
   'openings.voiceSpeed': 'Voice speed',
   'openings.startLine': 'Starting line',
   'openings.positionReached': 'Position reached',

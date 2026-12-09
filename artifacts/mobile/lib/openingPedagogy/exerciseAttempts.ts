@@ -24,6 +24,10 @@ import {
   classifyExerciseResult,
   type ExerciseResultCategory,
 } from './exerciseOutcome.ts';
+import {
+  parseSessionLineId,
+  resolveSessionLineRefs,
+} from './sessionLineIdentity.ts';
 
 /** @deprecated Prefer resultCategory — kept for binary strip compatibility during migration. */
 export type ExerciseAttemptOutcome = 'perfect' | 'imperfect';
@@ -54,6 +58,16 @@ export type ExerciseAttempt = {
   hintsUsed: number;
   activeDurationMs: number;
 };
+
+/** @deprecated Prefer parseSessionLineId / resolveSessionLineRefs. */
+export function plainPathIdFromSessionLineId(
+  lineId: string,
+  fileId: string,
+): string {
+  return (
+    parseSessionLineId(lineId, fileId, [fileId])?.pathId ?? lineId.trim()
+  );
+}
 
 function eventsForLine(
   sessionId: string,
@@ -128,32 +142,39 @@ export function expandExerciseAttempts(input: {
   for (const session of input.sessions) {
     if (modeSet && !modeSet.has(session.exerciseMode)) continue;
     const sessionEvents = eventsBySession.get(session.id) ?? [];
-    const lineCount = Math.max(session.lineIds.length, 1);
+    const lineRefs = resolveSessionLineRefs(session);
+    if (lineRefs.length === 0) continue;
+    const multiLine = lineRefs.length > 1;
+    // Session view with plain pathIds paired 1:1 with fileIds (deduped by key).
+    const normalizedSession: OpeningTrainingSession = {
+      ...session,
+      lineIds: lineRefs.map((r) => r.pathId),
+      fileIds: lineRefs.map((r) => r.fileId),
+    };
 
-    for (let i = 0; i < lineCount; i += 1) {
-      const pathId = session.lineIds[i] ?? session.lineIds[0] ?? '';
-      const fileId = session.fileIds[i] ?? session.fileIds[0] ?? '';
-      if (!fileId || !pathId) continue;
+    for (const ref of lineRefs) {
+      const { fileId, pathId } = ref;
       const lineKey = openingStatsLineKey(fileId, pathId);
       if (input.lineKeySet && !input.lineKeySet.has(lineKey)) continue;
 
       const lineEvents = eventsForLine(session.id, fileId, pathId, sessionEvents);
-      const multiLine = session.lineIds.length > 1;
-      // Multi-line: only count lines that actually have ply activity (or are the
-      // sole attributable line). Skip untouched siblings.
+      // Multi-line: only count lines that actually have ply activity.
       if (multiLine && lineEvents.length === 0) continue;
 
       const scoped = sessionSliceForLine({
-        session,
+        session: normalizedSession,
         events: lineEvents,
         preferLineEvents: true,
         allSessionEvents: sessionEvents,
       });
       const hasPly = lineEvents.length > 0;
       const classified = classifyExerciseResult({
-        session: !multiLine && session.fullSolutionRequested && scoped.revealedCount === 0
-          ? { ...scoped, revealedCount: 1 }
-          : scoped,
+        session:
+          !multiLine &&
+          scoped.fullSolutionRequested &&
+          scoped.revealedCount === 0
+            ? { ...scoped, revealedCount: 1 }
+            : scoped,
         requirePlyDetail: session.exerciseMode === 'play',
         hasPlyEvents: hasPly,
       });

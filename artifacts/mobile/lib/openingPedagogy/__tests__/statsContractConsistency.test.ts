@@ -230,7 +230,19 @@ describe('stats contract consistency', () => {
   });
 
   it('counts one multi-line session and two completed attempts in the calendar', () => {
-    const sessionRow = session({ id: 'multi', lineIds: ['path-a', 'path-b'], fileIds: ['file-a', 'file-b'] });
+    // Each line is one user ply long — do not keep session expected=10 with a
+    // single event (Lot 12D / 13C bis completeness guard → incomplete).
+    const sessionRow = session({
+      id: 'multi',
+      lineIds: ['path-a', 'path-b'],
+      fileIds: ['file-a', 'file-b'],
+      expectedUserMoves: 2,
+      presentedUserMoves: 2,
+      resolvedUserMoves: 2,
+      firstTryCorrect: 2,
+      autonomousCorrect: 2,
+      wrongLegal: 0,
+    });
     const a = plyEvent({ id: 'a', sessionId: 'multi', plyIndex: 0, firstTrySuccess: true });
     const b = plyEvent({
       id: 'b', sessionId: 'multi', plyIndex: 0, firstTrySuccess: true,

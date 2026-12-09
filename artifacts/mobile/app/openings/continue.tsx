@@ -33,7 +33,10 @@ import {
   takeParkedOpeningExerciseAttempt,
 } from '@/lib/openingExerciseNav';
 import { classifyExerciseResult } from '@/lib/openingPedagogy';
-import { resolvedCommentOnReviewedLinePly } from '@/lib/repertoire/reviewLineComment';
+import {
+  resolvedCommentOnReviewedLinePly,
+  resolvedFinalLineComment,
+} from '@/lib/repertoire/reviewLineComment';
 import { useColors } from '@/hooks/useColors';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useAppSafeInsets } from '@/hooks/useAppSafeInsets';
@@ -1338,6 +1341,11 @@ export default function ContinueLineScreen() {
           events={endEvents}
           totalErrors={snap.totalErrors}
           category={result?.category ?? null}
+          finalComment={resolvedFinalLineComment(
+            courseFile?.pgnText,
+            theorySans,
+            courseLine?.fileId,
+          )}
           launchContext={fromOrigin === 'study' || fromOrigin === 'review' ? fromOrigin : 'unknown'}
           onViewCourse={viewCourse}
           onReturnToCourse={fromOrigin === 'study' ? leaveContinue : undefined}

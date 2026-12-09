@@ -682,20 +682,48 @@ export default function OpeningStudyScreen() {
           </Text>
         </Pressable>
         <Pressable
-          onPress={async () => {
-            if (!sourcePgn.trim()) return;
-            const { openCourseLineInAnalyzer } = await import(
-              '@/lib/openingExerciseNav'
-            );
-            const opened = await openCourseLineInAnalyzer({
-              pgnText: sourcePgn,
-              fileName: `${title || 'opening'}.pgn`,
-              displayName: title,
-              nodeId: state.currentNodeId,
-              flipped: side === 'black',
-            });
-            if (!opened) return;
-            router.push(opened.href);
+          onPress={() => {
+            void (async () => {
+              if (!sourcePgn.trim() || !state) {
+                presentAppDialog({
+                  title: t('openings.analyzeCourse'),
+                  message: t('errors.generic'),
+                  variant: 'info',
+                  confirmLabel: t('common.confirm'),
+                });
+                return;
+              }
+              try {
+                const { openCourseLineInAnalyzer } = await import(
+                  '@/lib/openingExerciseNav'
+                );
+                const opened = await openCourseLineInAnalyzer({
+                  pgnText: sourcePgn,
+                  fileName: `${title || 'opening'}.pgn`,
+                  displayName: title,
+                  nodeId: state.currentNodeId,
+                  flipped: side === 'black',
+                });
+                if (!opened) {
+                  presentAppDialog({
+                    title: t('openings.analyzeCourse'),
+                    message: t('errors.generic'),
+                    variant: 'info',
+                    confirmLabel: t('common.confirm'),
+                  });
+                  return;
+                }
+                router.push(opened.href as Href);
+              } catch (err) {
+                presentAppDialog({
+                  title: t('openings.analyzeCourse'),
+                  message:
+                    err instanceof Error ? err.message : t('errors.generic'),
+                  variant: 'info',
+                  confirmLabel: t('common.confirm'),
+                });
+              }
+            })();
           }}
           style={styles.actionBtn}
           accessibilityRole="button"

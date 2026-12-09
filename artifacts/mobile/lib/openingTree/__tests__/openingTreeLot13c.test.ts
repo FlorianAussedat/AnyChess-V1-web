@@ -16,6 +16,7 @@ import {
   layoutBounds,
   layoutVisibleTree,
   lodLaidOutNodes,
+  OPENING_TREE_GLOBAL_OVERVIEW_SOFT_NODE_LIMIT,
   OPENING_TREE_GLOBAL_SOFT_NODE_LIMIT,
   selectViewportLaidOutNodes,
   type OpeningTreeLineRef,
@@ -147,8 +148,12 @@ describe('Lot 13C tree exploration', () => {
     }
   });
 
-  it('selectViewportLaidOutNodes enforces soft 6000 cap without truncating model', () => {
-    assert.equal(OPENING_TREE_GLOBAL_SOFT_NODE_LIMIT, 6000);
+  it('selectViewportLaidOutNodes enforces soft Pixel-safe cap without truncating model', () => {
+    assert.ok(OPENING_TREE_GLOBAL_SOFT_NODE_LIMIT <= 800);
+    assert.ok(
+      OPENING_TREE_GLOBAL_OVERVIEW_SOFT_NODE_LIMIT <
+        OPENING_TREE_GLOBAL_SOFT_NODE_LIMIT,
+    );
     // Synthetic dense layout (forest model stays untouched — soft cap is React shells only).
     const laid = Array.from({ length: 120 }, (_, i) => ({
       id: `n${i}` as never,
@@ -235,8 +240,14 @@ describe('Lot 13C tree exploration', () => {
     assert.match(graphic, /selectViewportLaidOutNodes/);
     assert.match(graphic, /OPENING_TREE_GLOBAL_SOFT_NODE_LIMIT/);
     assert.match(graphic, /tree-layout-loading/);
-    assert.match(graphic, /ANDROID_SAFE_SVG_EDGE/);
+    assert.match(graphic, /ANDROID_SAFE_WORLD_EDGE/);
+    assert.match(graphic, /worldWindow/);
+    assert.match(graphic, /overviewMode/);
+    assert.match(graphic, /OPENING_TREE_GLOBAL_OVERVIEW_SOFT_NODE_LIMIT/);
     assert.match(importUi, /fetchGen/);
     assert.match(importUi, /mountedRef/);
+    assert.match(importUi, /UNFILED_GAME_FOLDER_ID/);
+    assert.ok(OPENING_TREE_GLOBAL_SOFT_NODE_LIMIT <= 500);
+    assert.ok(OPENING_TREE_GLOBAL_OVERVIEW_SOFT_NODE_LIMIT <= 150);
   });
 });
