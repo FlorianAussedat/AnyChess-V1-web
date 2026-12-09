@@ -1256,6 +1256,7 @@ export type MessageKey =
   | 'parties.platformCompareRepertoire'
   | 'parties.platformFetch.cancelled'
   | 'parties.platformFetch.no-new'
+  | 'parties.platformFetch.partial'
   | 'parties.repertoireAnalysisTitle'
   | 'parties.repertoireStudiedSide'
   | 'parties.repertoireChooseSide'
@@ -3995,6 +3996,8 @@ const fr: Dict = {
   'parties.platformCompareRepertoire': 'Comparer avec mon répertoire',
   'parties.platformFetch.cancelled': 'Récupération annulée.',
   'parties.platformFetch.no-new': 'Aucune nouvelle partie à importer.',
+  'parties.platformFetch.partial':
+    'Résultats partiels — certaines archives n’étaient pas disponibles.',
   'parties.repertoireAnalysisTitle': 'Analyse du répertoire',
   'parties.repertoireStudiedSide': 'Camp étudié',
   'parties.repertoireChooseSide': 'Quel camp as-tu joué ?',
@@ -6851,6 +6854,8 @@ const en: Dict = {
   'parties.platformCompareRepertoire': 'Compare with my repertoire',
   'parties.platformFetch.cancelled': 'Fetch cancelled.',
   'parties.platformFetch.no-new': 'No new games to import.',
+  'parties.platformFetch.partial':
+    'Partial results — some archives were unavailable.',
   'parties.repertoireAnalysisTitle': 'Repertoire analysis',
   'parties.repertoireStudiedSide': 'Studied side',
   'parties.repertoireChooseSide': 'Which side did you play?',

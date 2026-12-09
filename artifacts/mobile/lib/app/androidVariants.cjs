@@ -60,8 +60,8 @@ function resolveAndroidVariant(variant, env = process.env) {
       android: {
         ...base.android,
         package: development ? DEV_PACKAGE : preview ? PREVIEW_PACKAGE : stable ? STABLE_PACKAGE : STANDALONE_PACKAGE,
-        // Preview last distributed EAS APK was versionCode 22 (v0.0.8-preview-641df9f) — vc24 must stay > 22 for in-place.
-        versionCode: development ? 1 : preview ? 24 : stable ? 8 : 2,
+        // Preview last distributed EAS APK was versionCode 24 — vc25 must stay > 24 for in-place upgrade.
+        versionCode: development ? 1 : preview ? 25 : stable ? 8 : 2,
         adaptiveIcon: {
           ...base.android.adaptiveIcon,
           foregroundImage: development

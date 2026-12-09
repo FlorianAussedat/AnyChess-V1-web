@@ -1,5 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Modal,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Line, Path } from 'react-native-svg';
 import {
@@ -20,11 +27,11 @@ import {
   buildOpeningTreeNodeStats,
   cameraForVisible,
   cameraForNavigation,
-  cullLaidOutNodes,
   fitScaleForVisible,
   layoutBounds,
   layoutVisibleTree,
-  lodLaidOutNodes,
+  OPENING_TREE_GLOBAL_SOFT_NODE_LIMIT,
+  selectViewportLaidOutNodes,
   type OpeningTreeExplorationMode,
   type OpeningTreeForest,
   type OpeningTreeLaidOutNode,
@@ -40,6 +47,13 @@ import { TreeKnowledgeSegments, TreeKnowledgeFill } from '@/components/openings/
 const ACTIVE_TEXT = '#10141D';
 const NODE_WIDTH = 104;
 const NODE_HEIGHT = 64;
+/** Defer sync layout off the first paint when the expanded set is large. */
+const ASYNC_LAYOUT_NODE_HINT = 2500;
+/**
+ * Android Skia/SVG often fails or blanks on multi-megapixel canvases.
+ * Cap edge SVG to the camera window when the full forest exceeds this.
+ */
+const ANDROID_SAFE_SVG_EDGE = 4096;
 
 type Props = {
   forest: OpeningTreeForest;
@@ -89,14 +103,42 @@ export function OpeningTreeGraphic({
   const colors = useColors();
   const [fullscreen, setFullscreen] = useState(false);
   const [showPosition, setShowPosition] = useState(false);
-
-  // Coordinates depend on forest + expansion only — selection updates flags.
-  const baseLayout = useMemo(
-    () => layoutVisibleTree(forest, expanded, null),
-    [forest, expanded],
+  const [baseLayout, setBaseLayout] = useState<OpeningTreeLaidOutNode[] | null>(
+    null,
   );
+  const [layoutBusy, setLayoutBusy] = useState(false);
+  const layoutGen = useRef(0);
+
+  // Coordinates depend on forest + expansion only — never on selection.
+  // Large global layouts run off the first paint so the JS thread stays responsive.
+  useEffect(() => {
+    const gen = ++layoutGen.current;
+    const nodeHint = expanded.size;
+    const run = () => {
+      if (layoutGen.current !== gen) return;
+      const next = layoutVisibleTree(forest, expanded, null);
+      if (layoutGen.current !== gen) return;
+      setBaseLayout(next);
+      setLayoutBusy(false);
+    };
+    if (exploration === 'global' && nodeHint >= ASYNC_LAYOUT_NODE_HINT) {
+      setLayoutBusy(true);
+      setBaseLayout(null);
+      const handle = setTimeout(run, 0);
+      return () => {
+        clearTimeout(handle);
+      };
+    }
+    setLayoutBusy(false);
+    run();
+    return undefined;
+  }, [exploration, expanded, forest]);
+
   const nodes = useMemo(
-    () => applyActiveFlagsToLayout(baseLayout, forest, selectedId),
+    () =>
+      baseLayout
+        ? applyActiveFlagsToLayout(baseLayout, forest, selectedId)
+        : [],
     [baseLayout, forest, selectedId],
   );
   const bounds = useMemo(() => layoutBounds(nodes), [nodes]);
@@ -104,6 +146,17 @@ export function OpeningTreeGraphic({
     setShowPosition(false);
     setFullscreen(false);
   };
+
+  if (layoutBusy || !baseLayout) {
+    return (
+      <View
+        style={[styles.wrap, styles.layoutBusy]}
+        testID="opening-tree-graphic"
+      >
+        <ActivityIndicator color={colors.primary} testID="tree-layout-loading" />
+      </View>
+    );
+  }
 
   return (
     <View style={styles.wrap} testID="opening-tree-graphic">
@@ -224,6 +277,7 @@ function TreeCanvas({
   const startScale = useSharedValue(1);
   const focalX = useSharedValue(0);
   const focalY = useSharedValue(0);
+  const camPublishTick = useSharedValue(0);
   const { w, h } = viewport;
   const { width, height, minX, minY } = bounds;
   const fitFloor = fitScaleForVisible(bounds, w, h);
@@ -233,7 +287,11 @@ function TreeCanvas({
       : Math.min(0.55, fitFloor);
   const active = nodes.find((node) => node.isActive);
   const publishCam = useCallback((nx: number, ny: number, ns: number) => {
-    setCamSnap({ x: nx, y: ny, scale: ns });
+    setCamSnap((prev) =>
+      prev.x === nx && prev.y === ny && prev.scale === ns
+        ? prev
+        : { x: nx, y: ny, scale: ns },
+    );
   }, []);
   const applyCamera = (next: ReturnType<typeof cameraForVisible>) => {
     scale.value = withTiming(next.scale, { duration: 140 });
@@ -279,6 +337,11 @@ function TreeCanvas({
         h,
         height * scale.value,
       );
+      // Throttle cull updates during pan to avoid empty zones without flooding JS.
+      camPublishTick.value += 1;
+      if (camPublishTick.value % 4 === 0) {
+        runOnJS(publishCam)(x.value, y.value, scale.value);
+      }
     })
     .onEnd(() => {
       runOnJS(publishCam)(x.value, y.value, scale.value);
@@ -307,6 +370,10 @@ function TreeCanvas({
       );
       scale.value = next;
       readingScale.value = next;
+      camPublishTick.value += 1;
+      if (camPublishTick.value % 3 === 0) {
+        runOnJS(publishCam)(x.value, y.value, next);
+      }
     })
     .onEnd(() => {
       runOnJS(publishCam)(x.value, y.value, scale.value);
@@ -321,21 +388,32 @@ function TreeCanvas({
 
   const visibleNodes = useMemo(() => {
     if (exploration !== 'global' || nodes.length < 220) {
-      return nodes;
+      return nodes.length > OPENING_TREE_GLOBAL_SOFT_NODE_LIMIT
+        ? selectViewportLaidOutNodes(nodes, {
+            cameraX: camSnap.x,
+            cameraY: camSnap.y,
+            scale: camSnap.scale || 1,
+            viewportW: w || 360,
+            viewportH: h || 640,
+            minX,
+            minY,
+            selectedId,
+            softLimit: OPENING_TREE_GLOBAL_SOFT_NODE_LIMIT,
+            margin: 260,
+          })
+        : nodes;
     }
-    const culled = cullLaidOutNodes(nodes, {
+    return selectViewportLaidOutNodes(nodes, {
       cameraX: camSnap.x,
       cameraY: camSnap.y,
-      scale: camSnap.scale,
-      viewportW: w,
-      viewportH: h,
+      scale: camSnap.scale || 1,
+      viewportW: w || 360,
+      viewportH: h || 640,
       minX,
       minY,
-      margin: 180,
-    });
-    return lodLaidOutNodes(culled, camSnap.scale, {
       selectedId,
-      minScale: 0.4,
+      softLimit: OPENING_TREE_GLOBAL_SOFT_NODE_LIMIT,
+      margin: 280,
     });
   }, [
     camSnap.scale,
@@ -377,6 +455,50 @@ function TreeCanvas({
   }, [forest, masteryStates, mode, unevaluatedLabel, visibleNodes]);
 
   const simplifyChrome = exploration === 'global' && camSnap.scale < 0.35;
+
+  // Bound the edge SVG to the camera window when the world exceeds Android-safe size.
+  const edgeSvg = useMemo(() => {
+    const full = { left: 0, top: 0, w: width, h: height };
+    if (
+      exploration !== 'global' ||
+      (width <= ANDROID_SAFE_SVG_EDGE && height <= ANDROID_SAFE_SVG_EDGE)
+    ) {
+      return full;
+    }
+    const scale = camSnap.scale || 1;
+    const vw = w || 360;
+    const vh = h || 640;
+    const margin = 360;
+    const left = (-camSnap.x) / scale - margin;
+    const top = (-camSnap.y) / scale - margin;
+    const right = left + vw / scale + margin * 2;
+    const bottom = top + vh / scale + margin * 2;
+    const clippedLeft = Math.max(0, Math.min(width, left));
+    const clippedTop = Math.max(0, Math.min(height, top));
+    const clippedRight = Math.max(clippedLeft, Math.min(width, right));
+    const clippedBottom = Math.max(clippedTop, Math.min(height, bottom));
+    return {
+      left: clippedLeft,
+      top: clippedTop,
+      w: Math.min(
+        ANDROID_SAFE_SVG_EDGE,
+        Math.max(1, clippedRight - clippedLeft),
+      ),
+      h: Math.min(
+        ANDROID_SAFE_SVG_EDGE,
+        Math.max(1, clippedBottom - clippedTop),
+      ),
+    };
+  }, [
+    camSnap.scale,
+    camSnap.x,
+    camSnap.y,
+    exploration,
+    h,
+    height,
+    w,
+    width,
+  ]);
 
   return (
     <>
@@ -427,20 +549,41 @@ function TreeCanvas({
             ]}
           >
             <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-              <Svg width={width} height={height}>
+              <Svg
+                width={edgeSvg.w}
+                height={edgeSvg.h}
+                style={{
+                  position: 'absolute',
+                  left: edgeSvg.left,
+                  top: edgeSvg.top,
+                }}
+              >
                 {visibleNodes.map((node) => {
                   const parent = node.parentId
                     ? byId.get(node.parentId)
                     : undefined;
                   if (!parent) return null;
+                  const x1 = parent.x - minX - edgeSvg.left;
+                  const y1 = parent.y - minY - edgeSvg.top;
+                  const x2 = node.x - minX - edgeSvg.left;
+                  const y2 = node.y - minY - edgeSvg.top;
+                  // Skip edges wholly outside the bounded SVG window.
+                  if (
+                    (x1 < 0 && x2 < 0) ||
+                    (y1 < 0 && y2 < 0) ||
+                    (x1 > edgeSvg.w && x2 > edgeSvg.w) ||
+                    (y1 > edgeSvg.h && y2 > edgeSvg.h)
+                  ) {
+                    return null;
+                  }
                   const onPath = node.onActivePath && parent.onActivePath;
                   return (
                     <Line
                       key={node.id}
-                      x1={parent.x - minX}
-                      y1={parent.y - minY}
-                      x2={node.x - minX}
-                      y2={node.y - minY}
+                      x1={x1}
+                      y1={y1}
+                      x2={x2}
+                      y2={y2}
                       stroke={
                         onPath
                           ? colors.primary
@@ -637,6 +780,11 @@ function Tool({
 
 const styles = StyleSheet.create({
   wrap: { flex: 1, minHeight: 0, gap: 6 },
+  layoutBusy: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 180,
+  },
   fullRoot: { flex: 1, paddingHorizontal: 12, gap: 8 },
   position: { alignItems: 'center', paddingBottom: 8 },
   toolbar: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },

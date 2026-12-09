@@ -283,7 +283,7 @@ export function cullLaidOutNodes(
   });
 }
 
-/** Level-of-detail: when strongly zoomed out, keep only path + sampled leaves. */
+/** Level-of-detail: when strongly zoomed out, keep path + sampled leaves. */
 export function lodLaidOutNodes(
   nodes: readonly OpeningTreeLaidOutNode[],
   scale: number,
@@ -298,13 +298,79 @@ export function lodLaidOutNodes(
   const minNodeCount = options?.minNodeCount ?? 400;
   if (scale >= minScale || nodes.length < minNodeCount) return nodes.slice();
   const selected = options?.selectedId ?? null;
-  const stride = scale < 0.25 ? 6 : scale < 0.35 ? 3 : 2;
-  return nodes.filter((node, index) => {
-    if (node.isActive || node.onActivePath) return true;
-    if (selected && node.id === selected) return true;
-    if (node.collapsedChildren > 0) return true;
-    return index % stride === 0;
+  const stride = scale < 0.25 ? 4 : scale < 0.35 ? 3 : 2;
+  const kept = new Set<OpeningTreeNodeId>();
+  for (let index = 0; index < nodes.length; index += 1) {
+    const node = nodes[index]!;
+    if (
+      node.isActive ||
+      node.onActivePath ||
+      (selected && node.id === selected) ||
+      node.collapsedChildren > 0 ||
+      index % stride === 0
+    ) {
+      kept.add(node.id);
+    }
+  }
+  // Re-attach parents of kept nodes so LOD does not break branch continuity.
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  for (const id of [...kept]) {
+    let parentId = byId.get(id)?.parentId ?? null;
+    while (parentId) {
+      if (kept.has(parentId)) break;
+      kept.add(parentId);
+      parentId = byId.get(parentId)?.parentId ?? null;
+    }
+  }
+  return nodes.filter((node) => kept.has(node.id));
+}
+
+/**
+ * Cull → LOD → hard soft-cap (never truncates the forest model — only React shells).
+ * Prefer path / selected / continuations when capping.
+ */
+export function selectViewportLaidOutNodes(
+  nodes: readonly OpeningTreeLaidOutNode[],
+  input: {
+    cameraX: number;
+    cameraY: number;
+    scale: number;
+    viewportW: number;
+    viewportH: number;
+    minX: number;
+    minY: number;
+    selectedId?: OpeningTreeNodeId | null;
+    softLimit?: number;
+    margin?: number;
+  },
+): OpeningTreeLaidOutNode[] {
+  const softLimit = input.softLimit ?? OPENING_TREE_GLOBAL_SOFT_NODE_LIMIT;
+  const culled = cullLaidOutNodes(nodes, {
+    cameraX: input.cameraX,
+    cameraY: input.cameraY,
+    scale: input.scale,
+    viewportW: input.viewportW,
+    viewportH: input.viewportH,
+    minX: input.minX,
+    minY: input.minY,
+    margin: input.margin ?? 260,
   });
+  const lod = lodLaidOutNodes(culled, input.scale, {
+    selectedId: input.selectedId ?? null,
+    minScale: 0.4,
+  });
+  if (lod.length <= softLimit) return lod;
+  const priority = (node: OpeningTreeLaidOutNode): number => {
+    if (node.isActive) return 0;
+    if (input.selectedId && node.id === input.selectedId) return 1;
+    if (node.onActivePath) return 2;
+    if (node.isContinuation || node.isAlternative) return 3;
+    if (node.collapsedChildren > 0) return 4;
+    return 5;
+  };
+  return [...lod]
+    .sort((a, b) => priority(a) - priority(b) || a.y - b.y || a.x - b.x)
+    .slice(0, softLimit);
 }
 
 /** Both the SVG and the camera use coordinates relative to the layout bounds. */

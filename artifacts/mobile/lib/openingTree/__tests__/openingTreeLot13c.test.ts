@@ -16,6 +16,8 @@ import {
   layoutBounds,
   layoutVisibleTree,
   lodLaidOutNodes,
+  OPENING_TREE_GLOBAL_SOFT_NODE_LIMIT,
+  selectViewportLaidOutNodes,
   type OpeningTreeLineRef,
 } from '../index.ts';
 
@@ -89,7 +91,7 @@ describe('Lot 13C tree exploration', () => {
     assert.ok(next.some((n) => n.id === leaf.id && n.isActive));
   });
 
-  it('cull + lod keep path nodes for large layouts', () => {
+  it('cull + lod keep path nodes and parent continuity for large layouts', () => {
     const lines: OpeningTreeLineRef[] = [];
     const replies = ['e5', 'c5', 'e6', 'c6', 'd5', 'd6', 'Nf6', 'g6', 'b6', 'Nc6'];
     for (let i = 0; i < 80; i += 1) {
@@ -135,6 +137,52 @@ describe('Lot 13C tree exploration', () => {
     });
     assert.ok(lod.some((n) => n.id === active.id));
     assert.ok(lod.length < flagged.length);
+    const lodIds = new Set(lod.map((n) => n.id));
+    for (const node of lod) {
+      if (!node.parentId) continue;
+      assert.ok(
+        lodIds.has(node.parentId),
+        `LOD must keep parent ${node.parentId} for ${node.id}`,
+      );
+    }
+  });
+
+  it('selectViewportLaidOutNodes enforces soft 6000 cap without truncating model', () => {
+    assert.equal(OPENING_TREE_GLOBAL_SOFT_NODE_LIMIT, 6000);
+    // Synthetic dense layout (forest model stays untouched — soft cap is React shells only).
+    const laid = Array.from({ length: 120 }, (_, i) => ({
+      id: `n${i}` as never,
+      x: (i % 20) * 116,
+      y: Math.floor(i / 20) * 72,
+      label: `m${i}`,
+      movePrefix: `${i}.`,
+      parentId: i === 0 ? null : (`n${i - 1}` as never),
+      lineCount: 1,
+      isEnding: false,
+      hasTranspose: false,
+      collapsedChildren: 0,
+      onActivePath: i < 3,
+      isActive: i === 2,
+      isContinuation: false,
+      isAlternative: false,
+    }));
+    const bounds = layoutBounds(laid);
+    const soft = selectViewportLaidOutNodes(laid, {
+      cameraX: 0,
+      cameraY: 0,
+      scale: 0.2,
+      viewportW: 400,
+      viewportH: 700,
+      minX: bounds.minX,
+      minY: bounds.minY,
+      selectedId: 'n2' as never,
+      softLimit: 40,
+      margin: 50_000,
+    });
+    assert.ok(soft.length <= 40);
+    assert.ok(soft.length > 0);
+    assert.ok(soft.some((n) => n.isActive));
+    assert.ok(laid.length > soft.length);
   });
 
   it('branch expansion remains narrower than global', () => {
@@ -184,7 +232,11 @@ describe('Lot 13C tree exploration', () => {
     assert.match(importUi, /parties-platform-fetch/);
     assert.match(importUi, /autoCommitSingleGame/);
     assert.doesNotMatch(importUi, /Linking\.openURL/);
-    assert.match(graphic, /cullLaidOutNodes/);
-    assert.match(graphic, /lodLaidOutNodes/);
+    assert.match(graphic, /selectViewportLaidOutNodes/);
+    assert.match(graphic, /OPENING_TREE_GLOBAL_SOFT_NODE_LIMIT/);
+    assert.match(graphic, /tree-layout-loading/);
+    assert.match(graphic, /ANDROID_SAFE_SVG_EDGE/);
+    assert.match(importUi, /fetchGen/);
+    assert.match(importUi, /mountedRef/);
   });
 });

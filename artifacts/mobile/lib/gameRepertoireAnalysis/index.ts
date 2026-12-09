@@ -61,6 +61,7 @@ export {
   clampPublicGameMax,
   parseFetchedGames,
   splitPgnGames,
+  looksLikePgn,
   type PublicGamesFetchResult,
   type PublicGamesFetchReason,
   type FetchedPublicGame,

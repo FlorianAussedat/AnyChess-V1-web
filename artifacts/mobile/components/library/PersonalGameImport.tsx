@@ -86,14 +86,28 @@ export function PersonalGameImport({ fromOpenings = false }: { fromOpenings?: bo
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [lastImportedId, setLastImportedId] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const fetchGen = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+      abortRef.current = null;
+      fetchGen.current += 1;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
+    if (platform == null) return;
     void loadPlatformUsernamePrefs().then((prefs) => {
-      if (cancelled || platform == null) return;
+      if (cancelled) return;
       const remembered =
         platform === 'lichess' ? prefs.lichess : prefs.chesscom;
-      if (remembered) setUsername(remembered);
+      // Independent per platform — never keep the other platform's handle.
+      setUsername(remembered ?? '');
     });
     return () => {
       cancelled = true;
@@ -175,6 +189,7 @@ export function PersonalGameImport({ fromOpenings = false }: { fromOpenings?: bo
   );
 
   const cancelFetch = () => {
+    fetchGen.current += 1;
     abortRef.current?.abort();
     abortRef.current = null;
     setFetchBusy(false);
@@ -183,9 +198,12 @@ export function PersonalGameImport({ fromOpenings = false }: { fromOpenings?: bo
 
   const fetchGames = async () => {
     if (!platform || !username.trim()) return;
+    const activePlatform = platform;
+    const activeUser = username.trim();
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    const gen = ++fetchGen.current;
     setFetchBusy(true);
     setFetchStatus(null);
     setSelectable(null);
@@ -193,46 +211,73 @@ export function PersonalGameImport({ fromOpenings = false }: { fromOpenings?: bo
     setLastImportedId(null);
     try {
       const result =
-        platform === 'lichess'
-          ? await fetchLichessPublicGamesPgn(username, {
+        activePlatform === 'lichess'
+          ? await fetchLichessPublicGamesPgn(activeUser, {
               max: maxGames,
               signal: controller.signal,
             })
-          : await fetchChessComPublicGamesPgn(username, {
+          : await fetchChessComPublicGamesPgn(activeUser, {
               max: maxGames,
               signal: controller.signal,
             });
+      if (!mountedRef.current || gen !== fetchGen.current) return;
       if (!result.ok) {
-        setFetchStatus(t(fetchErrorKey(platform, result.reason) as never));
+        setFetchStatus(
+          t(fetchErrorKey(activePlatform, result.reason) as never),
+        );
         return;
       }
-      await savePlatformUsername(platform, username.trim());
+      await savePlatformUsername(activePlatform, activeUser);
+      if (!mountedRef.current || gen !== fetchGen.current) return;
       const snap = await gameLibraryStore.getSnapshot();
+      if (!mountedRef.current || gen !== fetchGen.current) return;
       const existing = new Set(snap.games.map((g) => g.fingerprint));
-      const rows: SelectableGame[] = result.games.map((game, index) => {
+      const rows: SelectableGame[] = [];
+      for (const [index, game] of result.games.entries()) {
+        const fresh = importPgnGames(game.pgnText);
+        if (fresh.imported.length === 0 && fresh.skippedDuplicates === 0) {
+          // Invalid / unreadable PGN — never offer for import.
+          continue;
+        }
         const againstLibrary = importPgnGames(game.pgnText, {
           existingFingerprints: existing,
         });
-        const fresh = importPgnGames(game.pgnText);
-        const fp = fresh.imported[0]?.fingerprint;
+        const fp =
+          fresh.imported[0]?.fingerprint ??
+          againstLibrary.imported[0]?.fingerprint;
         const already = againstLibrary.skippedDuplicates > 0;
-        return {
+        rows.push({
           ...game,
-          key: `${platform}-${game.platformGameId ?? index}-${fp ?? index}`,
+          key: `${activePlatform}-${game.platformGameId ?? index}-${fp ?? index}`,
           alreadyImported: already,
           fingerprint: fp,
-        };
-      });
+        });
+      }
+      if (rows.length === 0) {
+        setFetchStatus(
+          t(
+            fetchErrorKey(
+              activePlatform,
+              result.partial ? 'server' : 'parse',
+            ) as never,
+          ),
+        );
+        return;
+      }
       setSelectable(rows);
       setSelectedKeys(
         new Set(rows.filter((r) => !r.alreadyImported).map((r) => r.key)),
       );
       if (rows.every((r) => r.alreadyImported)) {
         setFetchStatus(t('parties.platformFetch.no-new'));
+      } else if (result.partial) {
+        setFetchStatus(t('parties.platformFetch.partial'));
       }
     } finally {
-      setFetchBusy(false);
-      abortRef.current = null;
+      if (gen === fetchGen.current) {
+        setFetchBusy(false);
+        abortRef.current = null;
+      }
     }
   };
 
@@ -253,11 +298,17 @@ export function PersonalGameImport({ fromOpenings = false }: { fromOpenings?: bo
   };
 
   const importSelected = async () => {
-    if (!selectable || selectedKeys.size === 0) return;
+    if (!selectable || selectedKeys.size === 0 || saveBusy) return;
     setSaveBusy(true);
     setFetchStatus(null);
     try {
-      const chosen = selectable.filter((g) => selectedKeys.has(g.key));
+      const chosen = selectable.filter(
+        (g) => selectedKeys.has(g.key) && !g.alreadyImported,
+      );
+      if (chosen.length === 0) {
+        setFetchStatus(t('parties.platformFetch.no-new'));
+        return;
+      }
       const pgnText = chosen.map((g) => g.pgnText).join('\n\n');
       await gameLibraryStore.getSnapshot();
       const result = await gameLibraryStore.importPgnText(
@@ -353,9 +404,14 @@ export function PersonalGameImport({ fromOpenings = false }: { fromOpenings?: bo
             <Pressable
               key={id}
               onPress={() => {
+                fetchGen.current += 1;
+                abortRef.current?.abort();
+                abortRef.current = null;
+                setFetchBusy(false);
                 setPlatform(id);
                 setFetchStatus(null);
                 setSelectable(null);
+                setSelectedKeys(new Set());
               }}
               style={[
                 styles.tile,
@@ -386,8 +442,13 @@ export function PersonalGameImport({ fromOpenings = false }: { fromOpenings?: bo
         <View style={{ gap: 10 }} testID={`parties-platform-form-${platform}`}>
           <Pressable
             onPress={() => {
+              fetchGen.current += 1;
+              abortRef.current?.abort();
+              abortRef.current = null;
+              setFetchBusy(false);
               setPlatform(null);
               setSelectable(null);
+              setSelectedKeys(new Set());
               setFetchStatus(null);
             }}
             hitSlop={8}
