@@ -1,5 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Modal,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Line, Path } from 'react-native-svg';
 import {
@@ -8,12 +15,14 @@ import {
   GestureHandlerRootView,
 } from 'react-native-gesture-handler';
 import Animated, {
+  runOnJS,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
 import { useColors } from '@/hooks/useColors';
 import {
+  applyActiveFlagsToLayout,
   boundedCameraOffset,
   buildOpeningTreeNodeStats,
   cameraForVisible,
@@ -21,7 +30,11 @@ import {
   fitScaleForVisible,
   layoutBounds,
   layoutVisibleTree,
+  OPENING_TREE_GLOBAL_SOFT_NODE_LIMIT,
+  selectViewportLaidOutNodes,
+  type OpeningTreeExplorationMode,
   type OpeningTreeForest,
+  type OpeningTreeLaidOutNode,
   type OpeningTreeNodeId,
   type TreeKnowledgeVisual,
 } from '@/lib/openingTree';
@@ -34,6 +47,13 @@ import { TreeKnowledgeSegments, TreeKnowledgeFill } from '@/components/openings/
 const ACTIVE_TEXT = '#10141D';
 const NODE_WIDTH = 104;
 const NODE_HEIGHT = 64;
+/** Defer sync layout off the first paint when the expanded set is large. */
+const ASYNC_LAYOUT_NODE_HINT = 2500;
+/**
+ * Android Skia/SVG often fails or blanks on multi-megapixel canvases.
+ * Cap edge SVG to the camera window when the full forest exceeds this.
+ */
+const ANDROID_SAFE_SVG_EDGE = 4096;
 
 type Props = {
   forest: OpeningTreeForest;
@@ -44,6 +64,7 @@ type Props = {
   mode: OpeningExerciseModeId;
   unevaluatedLabel: string;
   position: React.ReactNode;
+  exploration?: OpeningTreeExplorationMode;
   /** Lot 07 — optional fill color per node (difficulty / uniform knowledge). */
   nodeColors?: ReadonlyMap<OpeningTreeNodeId, string>;
   /** Lot 07 — knowledge segments for mixed branches. */
@@ -74,6 +95,7 @@ export function OpeningTreeGraphic({
   unevaluatedLabel,
   labels,
   position,
+  exploration = 'branch',
   nodeColors,
   knowledgeVisuals,
   commentNodeIds,
@@ -81,44 +103,74 @@ export function OpeningTreeGraphic({
   const colors = useColors();
   const [fullscreen, setFullscreen] = useState(false);
   const [showPosition, setShowPosition] = useState(false);
-  const nodes = useMemo(
-    () => layoutVisibleTree(forest, expanded, selectedId),
-    [forest, expanded, selectedId],
+  const [baseLayout, setBaseLayout] = useState<OpeningTreeLaidOutNode[] | null>(
+    null,
   );
-  const masteryByNode = useMemo(() => {
-    const map = new Map<OpeningTreeNodeId, string>();
-    for (const layout of nodes) {
-      const node = forest.nodes.get(layout.id);
-      if (!node) continue;
-      const stats = buildOpeningTreeNodeStats({
-        forest,
-        node,
-        masteryStates,
-        mode,
-      });
-      map.set(
-        layout.id,
-        stats.averageScore == null
-          ? unevaluatedLabel
-          : `${stats.averageScore}%`,
-      );
+  const [layoutBusy, setLayoutBusy] = useState(false);
+  const layoutGen = useRef(0);
+
+  // Coordinates depend on forest + expansion only — never on selection.
+  // Large global layouts run off the first paint so the JS thread stays responsive.
+  useEffect(() => {
+    const gen = ++layoutGen.current;
+    const nodeHint = expanded.size;
+    const run = () => {
+      if (layoutGen.current !== gen) return;
+      const next = layoutVisibleTree(forest, expanded, null);
+      if (layoutGen.current !== gen) return;
+      setBaseLayout(next);
+      setLayoutBusy(false);
+    };
+    if (exploration === 'global' && nodeHint >= ASYNC_LAYOUT_NODE_HINT) {
+      setLayoutBusy(true);
+      setBaseLayout(null);
+      const handle = setTimeout(run, 0);
+      return () => {
+        clearTimeout(handle);
+      };
     }
-    return map;
-  }, [forest, masteryStates, mode, nodes, unevaluatedLabel]);
+    setLayoutBusy(false);
+    run();
+    return undefined;
+  }, [exploration, expanded, forest]);
+
+  const nodes = useMemo(
+    () =>
+      baseLayout
+        ? applyActiveFlagsToLayout(baseLayout, forest, selectedId)
+        : [],
+    [baseLayout, forest, selectedId],
+  );
   const bounds = useMemo(() => layoutBounds(nodes), [nodes]);
   const close = () => {
     setShowPosition(false);
     setFullscreen(false);
   };
 
+  if (layoutBusy || !baseLayout) {
+    return (
+      <View
+        style={[styles.wrap, styles.layoutBusy]}
+        testID="opening-tree-graphic"
+      >
+        <ActivityIndicator color={colors.primary} testID="tree-layout-loading" />
+      </View>
+    );
+  }
+
   return (
     <View style={styles.wrap} testID="opening-tree-graphic">
       <TreeCanvas
         nodes={nodes}
         bounds={bounds}
+        forest={forest}
+        masteryStates={masteryStates}
+        mode={mode}
+        unevaluatedLabel={unevaluatedLabel}
         labels={labels}
         onSelect={onSelect}
-        masteryByNode={masteryByNode}
+        selectedId={selectedId}
+        exploration={exploration}
         nodeColors={nodeColors}
         knowledgeVisuals={knowledgeVisuals}
         commentNodeIds={commentNodeIds}
@@ -147,9 +199,14 @@ export function OpeningTreeGraphic({
               <TreeCanvas
                 nodes={nodes}
                 bounds={bounds}
+                forest={forest}
+                masteryStates={masteryStates}
+                mode={mode}
+                unevaluatedLabel={unevaluatedLabel}
                 labels={labels}
                 onSelect={onSelect}
-                masteryByNode={masteryByNode}
+                selectedId={selectedId}
+                exploration={exploration}
                 nodeColors={nodeColors}
                 knowledgeVisuals={knowledgeVisuals}
                 commentNodeIds={commentNodeIds}
@@ -182,19 +239,29 @@ export function OpeningTreeGraphic({
 function TreeCanvas({
   nodes,
   bounds,
+  forest,
+  masteryStates,
+  mode,
+  unevaluatedLabel,
   labels,
   onSelect,
-  masteryByNode,
+  selectedId,
+  exploration,
   nodeColors,
   knowledgeVisuals,
   commentNodeIds,
   controls,
 }: {
-  nodes: ReturnType<typeof layoutVisibleTree>;
+  nodes: OpeningTreeLaidOutNode[];
   bounds: ReturnType<typeof layoutBounds>;
+  forest: OpeningTreeForest;
+  masteryStates: Map<string, OpeningAdaptiveMasteryState>;
+  mode: OpeningExerciseModeId;
+  unevaluatedLabel: string;
   labels: Props['labels'];
   onSelect: Props['onSelect'];
-  masteryByNode: ReadonlyMap<OpeningTreeNodeId, string>;
+  selectedId: OpeningTreeNodeId | null;
+  exploration: OpeningTreeExplorationMode;
   nodeColors?: ReadonlyMap<OpeningTreeNodeId, string>;
   knowledgeVisuals?: ReadonlyMap<OpeningTreeNodeId, TreeKnowledgeVisual>;
   commentNodeIds?: ReadonlySet<OpeningTreeNodeId>;
@@ -202,6 +269,7 @@ function TreeCanvas({
 }) {
   const colors = useColors();
   const [viewport, setViewport] = useState({ w: 0, h: 0 });
+  const [camSnap, setCamSnap] = useState({ x: 0, y: 0, scale: 1 });
   const scale = useSharedValue(1);
   const readingScale = useSharedValue(1);
   const x = useSharedValue(0);
@@ -209,14 +277,27 @@ function TreeCanvas({
   const startScale = useSharedValue(1);
   const focalX = useSharedValue(0);
   const focalY = useSharedValue(0);
+  const camPublishTick = useSharedValue(0);
   const { w, h } = viewport;
   const { width, height, minX, minY } = bounds;
-  const minimum = Math.min(0.55, fitScaleForVisible(bounds, w, h));
+  const fitFloor = fitScaleForVisible(bounds, w, h);
+  const minimum =
+    exploration === 'global'
+      ? Math.min(0.12, fitFloor)
+      : Math.min(0.55, fitFloor);
   const active = nodes.find((node) => node.isActive);
+  const publishCam = useCallback((nx: number, ny: number, ns: number) => {
+    setCamSnap((prev) =>
+      prev.x === nx && prev.y === ny && prev.scale === ns
+        ? prev
+        : { x: nx, y: ny, scale: ns },
+    );
+  }, []);
   const applyCamera = (next: ReturnType<typeof cameraForVisible>) => {
     scale.value = withTiming(next.scale, { duration: 140 });
     x.value = withTiming(next.x, { duration: 140 });
     y.value = withTiming(next.y, { duration: 140 });
+    publishCam(next.x, next.y, next.scale);
   };
   const recenter = () =>
     applyCamera(cameraForVisible(bounds, viewport, active, scale.value));
@@ -240,7 +321,7 @@ function TreeCanvas({
     );
     // Reposition only on selection, layout or viewport changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, bounds, w, h]);
+  }, [active?.id, bounds.width, bounds.height, w, h, exploration]);
 
   const pan = Gesture.Pan()
     .maxPointers(1)
@@ -256,6 +337,14 @@ function TreeCanvas({
         h,
         height * scale.value,
       );
+      // Throttle cull updates during pan to avoid empty zones without flooding JS.
+      camPublishTick.value += 1;
+      if (camPublishTick.value % 4 === 0) {
+        runOnJS(publishCam)(x.value, y.value, scale.value);
+      }
+    })
+    .onEnd(() => {
+      runOnJS(publishCam)(x.value, y.value, scale.value);
     });
   const pinch = Gesture.Pinch()
     .onStart((event) => {
@@ -281,6 +370,13 @@ function TreeCanvas({
       );
       scale.value = next;
       readingScale.value = next;
+      camPublishTick.value += 1;
+      if (camPublishTick.value % 3 === 0) {
+        runOnJS(publishCam)(x.value, y.value, next);
+      }
+    })
+    .onEnd(() => {
+      runOnJS(publishCam)(x.value, y.value, scale.value);
     });
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [
@@ -289,10 +385,120 @@ function TreeCanvas({
       { scale: scale.value },
     ],
   }));
+
+  const visibleNodes = useMemo(() => {
+    if (exploration !== 'global' || nodes.length < 220) {
+      return nodes.length > OPENING_TREE_GLOBAL_SOFT_NODE_LIMIT
+        ? selectViewportLaidOutNodes(nodes, {
+            cameraX: camSnap.x,
+            cameraY: camSnap.y,
+            scale: camSnap.scale || 1,
+            viewportW: w || 360,
+            viewportH: h || 640,
+            minX,
+            minY,
+            selectedId,
+            softLimit: OPENING_TREE_GLOBAL_SOFT_NODE_LIMIT,
+            margin: 260,
+          })
+        : nodes;
+    }
+    return selectViewportLaidOutNodes(nodes, {
+      cameraX: camSnap.x,
+      cameraY: camSnap.y,
+      scale: camSnap.scale || 1,
+      viewportW: w || 360,
+      viewportH: h || 640,
+      minX,
+      minY,
+      selectedId,
+      softLimit: OPENING_TREE_GLOBAL_SOFT_NODE_LIMIT,
+      margin: 280,
+    });
+  }, [
+    camSnap.scale,
+    camSnap.x,
+    camSnap.y,
+    exploration,
+    h,
+    minX,
+    minY,
+    nodes,
+    selectedId,
+    w,
+  ]);
+
   const byId = useMemo(
     () => new Map(nodes.map((node) => [node.id, node])),
     [nodes],
   );
+
+  const masteryByNode = useMemo(() => {
+    const map = new Map<OpeningTreeNodeId, string>();
+    for (const layout of visibleNodes) {
+      const node = forest.nodes.get(layout.id);
+      if (!node) continue;
+      const stats = buildOpeningTreeNodeStats({
+        forest,
+        node,
+        masteryStates,
+        mode,
+      });
+      map.set(
+        layout.id,
+        stats.averageScore == null
+          ? unevaluatedLabel
+          : `${stats.averageScore}%`,
+      );
+    }
+    return map;
+  }, [forest, masteryStates, mode, unevaluatedLabel, visibleNodes]);
+
+  const simplifyChrome = exploration === 'global' && camSnap.scale < 0.35;
+
+  // Bound the edge SVG to the camera window when the world exceeds Android-safe size.
+  const edgeSvg = useMemo(() => {
+    const full = { left: 0, top: 0, w: width, h: height };
+    if (
+      exploration !== 'global' ||
+      (width <= ANDROID_SAFE_SVG_EDGE && height <= ANDROID_SAFE_SVG_EDGE)
+    ) {
+      return full;
+    }
+    const scale = camSnap.scale || 1;
+    const vw = w || 360;
+    const vh = h || 640;
+    const margin = 360;
+    const left = (-camSnap.x) / scale - margin;
+    const top = (-camSnap.y) / scale - margin;
+    const right = left + vw / scale + margin * 2;
+    const bottom = top + vh / scale + margin * 2;
+    const clippedLeft = Math.max(0, Math.min(width, left));
+    const clippedTop = Math.max(0, Math.min(height, top));
+    const clippedRight = Math.max(clippedLeft, Math.min(width, right));
+    const clippedBottom = Math.max(clippedTop, Math.min(height, bottom));
+    return {
+      left: clippedLeft,
+      top: clippedTop,
+      w: Math.min(
+        ANDROID_SAFE_SVG_EDGE,
+        Math.max(1, clippedRight - clippedLeft),
+      ),
+      h: Math.min(
+        ANDROID_SAFE_SVG_EDGE,
+        Math.max(1, clippedBottom - clippedTop),
+      ),
+    };
+  }, [
+    camSnap.scale,
+    camSnap.x,
+    camSnap.y,
+    exploration,
+    h,
+    height,
+    w,
+    width,
+  ]);
 
   return (
     <>
@@ -343,20 +549,41 @@ function TreeCanvas({
             ]}
           >
             <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-              <Svg width={width} height={height}>
-                {nodes.map((node) => {
+              <Svg
+                width={edgeSvg.w}
+                height={edgeSvg.h}
+                style={{
+                  position: 'absolute',
+                  left: edgeSvg.left,
+                  top: edgeSvg.top,
+                }}
+              >
+                {visibleNodes.map((node) => {
                   const parent = node.parentId
                     ? byId.get(node.parentId)
                     : undefined;
                   if (!parent) return null;
+                  const x1 = parent.x - minX - edgeSvg.left;
+                  const y1 = parent.y - minY - edgeSvg.top;
+                  const x2 = node.x - minX - edgeSvg.left;
+                  const y2 = node.y - minY - edgeSvg.top;
+                  // Skip edges wholly outside the bounded SVG window.
+                  if (
+                    (x1 < 0 && x2 < 0) ||
+                    (y1 < 0 && y2 < 0) ||
+                    (x1 > edgeSvg.w && x2 > edgeSvg.w) ||
+                    (y1 > edgeSvg.h && y2 > edgeSvg.h)
+                  ) {
+                    return null;
+                  }
                   const onPath = node.onActivePath && parent.onActivePath;
                   return (
                     <Line
                       key={node.id}
-                      x1={parent.x - minX}
-                      y1={parent.y - minY}
-                      x2={node.x - minX}
-                      y2={node.y - minY}
+                      x1={x1}
+                      y1={y1}
+                      x2={x2}
+                      y2={y2}
                       stroke={
                         onPath
                           ? colors.primary
@@ -365,13 +592,15 @@ function TreeCanvas({
                             : colors.mutedForeground
                       }
                       opacity={onPath || node.isContinuation ? 1 : 0.62}
-                      strokeWidth={onPath ? 4 : 2}
+                      strokeWidth={
+                        simplifyChrome ? 1 : onPath ? 4 : 2
+                      }
                     />
                   );
                 })}
               </Svg>
             </View>
-            {nodes.map((node) => {
+            {visibleNodes.map((node) => {
               const label = node.movePrefix
                 ? `${node.movePrefix} ${node.label}`
                 : labels.root;
@@ -405,6 +634,7 @@ function TreeCanvas({
                   testID={`tree-graph-node-${node.label}`}
                   style={[
                     styles.node,
+                    simplifyChrome ? styles.nodeLod : null,
                     {
                       left: node.x - minX - NODE_WIDTH / 2,
                       top: node.y - minY - NODE_HEIGHT / 2,
@@ -424,19 +654,20 @@ function TreeCanvas({
                             : node.isContinuation
                               ? colors.primary
                               : colors.border,
+                      // Selection uses border only — never replace fill colors.
                       borderWidth: node.isActive || node.onActivePath ? 3 : 1,
                     },
                   ]}
                 >
-                  <TreeKnowledgeFill visual={knowledge} />
-                  {hasComment ? (
+                  {!simplifyChrome ? <TreeKnowledgeFill visual={knowledge} /> : null}
+                  {hasComment && !simplifyChrome ? (
                     <View
                       style={styles.commentDot}
                       pointerEvents="none"
                       testID={`tree-graph-comment-${node.label}`}
                     />
                   ) : null}
-                  {node.collapsedChildren > 0 ? (
+                  {node.collapsedChildren > 0 && !simplifyChrome ? (
                     <View
                       style={styles.foldedIcon}
                       pointerEvents="none"
@@ -453,12 +684,15 @@ function TreeCanvas({
                       </Svg>
                     </View>
                   ) : null}
-                  {node.movePrefix ? (
+                  {!simplifyChrome && node.movePrefix ? (
                     <Text
                       style={[
                         styles.moveNumber,
                         {
-                          color: node.isActive || tint || knowledge?.mixed ? ACTIVE_TEXT : colors.foreground,
+                          color:
+                            node.isActive || tint || knowledge?.mixed
+                              ? ACTIVE_TEXT
+                              : colors.foreground,
                         },
                       ]}
                     >
@@ -472,14 +706,18 @@ function TreeCanvas({
                     adjustsFontSizeToFit
                     style={[
                       styles.san,
+                      simplifyChrome ? styles.sanLod : null,
                       {
-                        color: node.isActive || tint || knowledge?.mixed ? ACTIVE_TEXT : colors.foreground,
+                        color:
+                          node.isActive || tint || knowledge?.mixed
+                            ? ACTIVE_TEXT
+                            : colors.foreground,
                       },
                     ]}
                   >
                     {node.movePrefix ? node.label : labels.root}
                   </Text>
-                  {knowledge ? (
+                  {!simplifyChrome && knowledge ? (
                     <View style={styles.segmentSlot}>
                       <TreeKnowledgeSegments
                         visual={knowledge}
@@ -489,7 +727,7 @@ function TreeCanvas({
                         }
                       />
                     </View>
-                  ) : mastery ? (
+                  ) : !simplifyChrome && mastery ? (
                     <Text
                       numberOfLines={1}
                       style={[
@@ -542,6 +780,11 @@ function Tool({
 
 const styles = StyleSheet.create({
   wrap: { flex: 1, minHeight: 0, gap: 6 },
+  layoutBusy: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 180,
+  },
   fullRoot: { flex: 1, paddingHorizontal: 12, gap: 8 },
   position: { alignItems: 'center', paddingBottom: 8 },
   toolbar: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
@@ -565,6 +808,12 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     paddingHorizontal: 4,
   },
+  nodeLod: {
+    width: 56,
+    height: 28,
+    borderRadius: 6,
+    paddingHorizontal: 2,
+  },
   segmentSlot: { width: '92%', marginTop: 1 },
   foldedIcon: { position: 'absolute', top: 4, right: 5 },
   commentDot: {
@@ -574,9 +823,10 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: '#79A7DC',  // masteryLearning comment marker
+    backgroundColor: '#79A7DC', // masteryLearning comment marker
   },
   san: { fontSize: 15, fontFamily: 'Inter_600SemiBold' },
+  sanLod: { fontSize: 10 },
   moveNumber: { fontSize: 11, fontFamily: 'Inter_400Regular' },
   mastery: { fontSize: 10, fontFamily: 'Inter_500Medium', marginTop: 1 },
 });

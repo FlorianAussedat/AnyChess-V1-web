@@ -3,6 +3,7 @@ import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Dimensions,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -78,6 +79,7 @@ import { OpeningFilterBar } from '@/components/openings/OpeningFilterBar';
 import { OpeningTagsModal } from '@/components/openings/OpeningTagsModal';
 import { GuestLibraryLock } from '@/components/openings/GuestLibraryLock';
 import { OpeningExportModal } from '@/components/openings/OpeningExportModal';
+import { RepertoireDuplicateGroups } from '@/components/openings/tree/RepertoireDuplicateGroups';
 import { RepertoireSidePicker, sideLabel } from '@/components/RepertoireSidePicker';
 import {
   PgnGameSelectModal,
@@ -85,6 +87,7 @@ import {
 } from '@/components/parties/PgnGameSelectModal';
 import { localStorageErrorMessageKey } from '@/lib/storage/localStorageErrors';
 import { CloudOperationError } from '@/lib/cloud/diagnostics';
+import { buildRepertoireHealthReport } from '@/lib/openingTree';
 import type { MessageKey } from '@/lib/i18n/messages';
 
 function openingsPersistErrorMessage(
@@ -182,9 +185,17 @@ export default function OpeningsManageScreen() {
     { kind: 'file'; file: StoredPgnFile } | { kind: 'bulk' } | { kind: 'catalog' } | null
   >(null);
   const [tagsError, setTagsError] = useState<string | null>(null);
+  const [healthOpen, setHealthOpen] = useState(false);
 
   const filterActive = activeOpeningFilterCount(filter) > 0;
   const allFiles = useMemo(() => getAllFiles(), [getAllFiles]);
+  const healthReport = useMemo(() => {
+    if (!healthOpen) return null;
+    return buildRepertoireHealthReport({
+      folders,
+      files: allFiles,
+    });
+  }, [allFiles, folders, healthOpen]);
   const tagsById = useMemo(
     () => new Map(enrichment.tags.map((tag) => [tag.id, tag])),
     [enrichment.tags],
@@ -1130,6 +1141,35 @@ export default function OpeningsManageScreen() {
         <Text style={[styles.status, { color: colors.mutedForeground }]}>{statusMsg}</Text>
       ) : null}
 
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => setHealthOpen(true)}
+        style={({ pressed }) => [
+          styles.healthCard,
+          {
+            backgroundColor: colors.card,
+            borderColor: colors.border,
+            opacity: pressed ? 0.9 : 1,
+          },
+        ]}
+        testID="manage-repertoire-health"
+      >
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text
+            style={{
+              color: colors.foreground,
+              fontFamily: 'Inter_600SemiBold',
+            }}
+          >
+            {t('openings.treeHealthTitle')}
+          </Text>
+          <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
+            {t('openings.manageHealthSubtitle')}
+          </Text>
+        </View>
+        <Text style={{ color: colors.primary }}>›</Text>
+      </Pressable>
+
       <View style={styles.pgnActionRow} testID="opening-pgn-actions">
         <Pressable
           testID="create-pgn-btn"
@@ -1480,6 +1520,101 @@ export default function OpeningsManageScreen() {
         submitLabel={t('openings.duplicateLine')}
       />
 
+      <Modal
+        visible={healthOpen}
+        animationType="slide"
+        onRequestClose={() => setHealthOpen(false)}
+      >
+        <View
+          style={[
+            styles.root,
+            {
+              backgroundColor: colors.background,
+              paddingTop: contentTop,
+              paddingBottom: contentBottom,
+              paddingHorizontal: EclipseFocusTokens.spacing.screenX,
+            },
+          ]}
+          testID="manage-health-modal"
+        >
+          <Text
+            style={{
+              color: colors.foreground,
+              fontFamily: 'Inter_600SemiBold',
+              fontSize: 18,
+              marginBottom: 8,
+            }}
+          >
+            {t('openings.treeHealthTitle')}
+          </Text>
+          <ScrollView contentContainerStyle={{ gap: 8, paddingBottom: 32 }}>
+            <RepertoireDuplicateGroups
+              files={allFiles}
+              folders={folders}
+              onOpen={() => setHealthOpen(false)}
+              onRename={renamePgnDisplayName}
+              onDelete={deletePgn}
+            />
+            {(healthReport?.issues ?? []).length === 0 ? (
+              <Text style={{ color: colors.mutedForeground }}>
+                {t('openings.treeHealthOk')}
+              </Text>
+            ) : (
+              (healthReport?.issues ?? [])
+                .filter((issue) => issue.code !== 'exact-duplicate')
+                .map((issue) => (
+                  <Pressable
+                    key={issue.id}
+                    onPress={() => {
+                      if (!issue.fileId) return;
+                      const file = allFiles.find((f) => f.id === issue.fileId);
+                      if (!file) return;
+                      setHealthOpen(false);
+                      router.push(
+                        `/openings/annotate?folderId=${encodeURIComponent(file.folderId)}&fileId=${encodeURIComponent(file.id)}` as Href,
+                      );
+                    }}
+                    style={{
+                      borderWidth: StyleSheet.hairlineWidth,
+                      borderColor: colors.border,
+                      backgroundColor: colors.card,
+                      borderRadius: 12,
+                      padding: 12,
+                      gap: 4,
+                    }}
+                    testID={`manage-health-issue-${issue.code}`}
+                  >
+                    <Text style={{ color: colors.foreground }}>
+                      {t(issue.messageKey as never)}
+                    </Text>
+                    {issue.fileId ? (
+                      <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
+                        {allFiles.find((f) => f.id === issue.fileId)?.displayName ??
+                          allFiles.find((f) => f.id === issue.fileId)?.filename}
+                      </Text>
+                    ) : null}
+                    {issue.detail ? (
+                      <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
+                        {issue.detail}
+                      </Text>
+                    ) : null}
+                  </Pressable>
+                ))
+            )}
+          </ScrollView>
+          <Pressable
+            onPress={() => setHealthOpen(false)}
+            style={[
+              styles.selectBtn,
+              { borderColor: colors.border, marginBottom: 8 },
+            ]}
+            testID="manage-health-close"
+          >
+            <Text style={{ color: colors.foreground }}>{t('common.close')}</Text>
+          </Pressable>
+        </View>
+      </Modal>
+
       <OpeningExportModal
         visible={exportOpen}
         lineCount={exportSources.length}
@@ -1619,6 +1754,16 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingHorizontal: EclipseFocusTokens.spacing.screenX,
     gap: EclipseFocusTokens.spacing.md,
+  },
+  healthCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: EclipseFocusTokens.radius.card,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    minHeight: EclipseFocusTokens.minTouchTarget,
   },
   pgnActionRow: { flexDirection: 'row', gap: EclipseFocusTokens.spacing.sm },
   compactAction: {

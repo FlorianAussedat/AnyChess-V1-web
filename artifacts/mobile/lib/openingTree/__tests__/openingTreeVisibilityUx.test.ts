@@ -273,9 +273,12 @@ describe('side filtering contract in screen wiring', () => {
     assert.match(src, /persistSide/);
     assert.doesNotMatch(src, /statsSide\.all/);
     assert.doesNotMatch(src, /treeBuiltIn/);
-    assert.match(panel, /tree-view-graphic/);
+    assert.match(panel, /tree-exploration-branch/);
+    assert.match(panel, /tree-exploration-global/);
     assert.match(panel, /tree-side-white/);
     assert.match(panel, /tree-side-black/);
+    assert.match(src, /tree-list-toggle/);
+    assert.doesNotMatch(src, /tree-health-open/);
   });
 
   it('graphic and list are controlled by shared expanded prop', () => {

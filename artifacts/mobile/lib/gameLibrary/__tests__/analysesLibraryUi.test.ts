@@ -69,12 +69,17 @@ describe('shared PGN import panel', () => {
     assert.match(panel, /pgn-import-load/);
   });
 
-  it('Lot 08 parties import saves to library (importPgnText) and keeps FEN→analyzer draft', () => {
-    assert.match(partiesImport, /allowFen/);
-    assert.match(partiesImport, /setParkedAnalyzerDraft/);
-    assert.match(partiesImport, /importPgnText/);
-    assert.match(partiesImport, /parseReaderPgn/);
-    assert.match(partiesImport, /PLATFORM_EXPORT_LINKS/);
+  it('Lot 08/13C parties import saves to library and fetches platforms in-app', () => {
+    const personal = read('components/library/PersonalGameImport.tsx');
+    assert.match(partiesImport, /PersonalGameImport/);
+    assert.match(personal, /allowFen/);
+    assert.match(personal, /autoCommitSingleGame/);
+    assert.match(personal, /setParkedAnalyzerDraft/);
+    assert.match(personal, /importPgnText/);
+    assert.match(personal, /parseReaderPgn/);
+    assert.match(personal, /fetchLichessPublicGamesPgn/);
+    assert.match(personal, /fetchChessComPublicGamesPgn/);
+    assert.doesNotMatch(personal, /PLATFORM_EXPORT_LINKS/);
   });
 
   it('openings import has no FEN source and saves to À classer', () => {

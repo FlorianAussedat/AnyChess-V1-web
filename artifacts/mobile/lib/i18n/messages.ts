@@ -582,6 +582,11 @@ export type MessageKey =
   | 'openings.treeLineSearch'
   | 'openings.treeFolder'
   | 'openings.treeDisplayType'
+  | 'openings.treeExploration'
+  | 'openings.treeByBranch'
+  | 'openings.treeGlobalView'
+  | 'openings.treeExploreByBranch'
+  | 'openings.manageHealthSubtitle'
   | 'openings.treeRepertoireSection'
   | 'openings.treeAllFoldersSide'
   | 'openings.treeTags'
@@ -1228,6 +1233,30 @@ export type MessageKey =
   | 'parties.lichessFetch.rate-limit'
   | 'parties.lichessFetch.unsupported'
   | 'parties.lichessFetch.invalid-username'
+  | 'parties.lichessFetch.no-games'
+  | 'parties.lichessFetch.parse'
+  | 'parties.lichessFetch.server'
+  | 'parties.lichessFetch.cancelled'
+  | 'parties.chesscomFetch.network'
+  | 'parties.chesscomFetch.not-found'
+  | 'parties.chesscomFetch.rate-limit'
+  | 'parties.chesscomFetch.unsupported'
+  | 'parties.chesscomFetch.invalid-username'
+  | 'parties.chesscomFetch.no-games'
+  | 'parties.chesscomFetch.parse'
+  | 'parties.chesscomFetch.server'
+  | 'parties.chesscomFetch.cancelled'
+  | 'parties.platformUsernamePlaceholder'
+  | 'parties.platformFetchAction'
+  | 'parties.platformRetry'
+  | 'parties.platformSelectTitle'
+  | 'parties.platformSelectNew'
+  | 'parties.platformAlreadyImported'
+  | 'parties.platformOpenAnalysis'
+  | 'parties.platformCompareRepertoire'
+  | 'parties.platformFetch.cancelled'
+  | 'parties.platformFetch.no-new'
+  | 'parties.platformFetch.partial'
   | 'parties.repertoireAnalysisTitle'
   | 'parties.repertoireStudiedSide'
   | 'parties.repertoireChooseSide'
@@ -3183,7 +3212,7 @@ const fr: Dict = {
   'openings.treeSubtitle': 'Explorer, entraîner et prolonger le répertoire',
   'openings.hubTreeHint': 'Vue graphique et verticale de tes lignes.',
   'openings.treeViewVertical': 'Liste',
-  'openings.treeViewGraphic': 'Graphique',
+  'openings.treeViewGraphic': 'Arbre du répertoire',
   'openings.treeEmptyForFilters': 'Aucune ouverture pour ce camp avec les filtres actifs. Vérifiez le camp ou réinitialisez les filtres.',
   'openings.treeEmpty': 'Aucune ligne dans ce périmètre.',
   'openings.treeRoot': 'Départ',
@@ -3215,6 +3244,11 @@ const fr: Dict = {
   'openings.treeLineSearch': 'Rechercher une ligne…',
   'openings.treeFolder': 'Dossier',
   'openings.treeDisplayType': 'Type d’affichage',
+  'openings.treeExploration': 'Exploration',
+  'openings.treeByBranch': 'Par branche',
+  'openings.treeGlobalView': 'Vue globale',
+  'openings.treeExploreByBranch': 'Explorer par branche',
+  'openings.manageHealthSubtitle': 'Doublons et fichiers à vérifier',
   'openings.treeRepertoireSection': 'Répertoire affiché',
   'openings.treeAllFoldersSide': 'Tous les dossiers du camp',
   'openings.treeTags': 'Tags',
@@ -3920,25 +3954,50 @@ const fr: Dict = {
     '{{imported}} importée(s) · {{duplicates}} doublon(s) · {{invalid}} invalide(s)',
   'parties.platformSection': 'Récupérer mes parties',
   'parties.platformChessCom': 'Chess.com',
-  'parties.platformChessComBody': 'Exporter mes parties en PGN',
+  'parties.platformChessComBody': 'Récupérer mes parties publiques récentes',
   'parties.platformLichess': 'Lichess',
-  'parties.platformLichessBody': 'Exporter mes parties en PGN',
+  'parties.platformLichessBody': 'Récupérer mes parties publiques récentes',
   'parties.platformOpen': 'Ouvrir',
   'parties.platformOpenFailed': 'Impossible d’ouvrir le lien.',
   'parties.platformLichessApiNote':
-    'API publique Lichess (PGN, sans OAuth) — import ponctuel possible ; pas de sync auto.',
+    'API publique Lichess (PGN, sans OAuth) — import ponctuel ; pas de sync auto.',
   'parties.platformChessComApiNote':
-    'API publique Chess.com (archives mensuelles JSON+PGN) — reportée ; export manuel recommandé.',
+    'API publique Chess.com (archives mensuelles JSON+PGN) — import ponctuel ; pas de sync auto.',
   'parties.lichessFetchTitle': 'Lichess — import public ponctuel',
   'parties.lichessFetchHint':
-    'Récupère jusqu’à 20 parties publiques (API officielle, sans compte lié). Pas de synchronisation automatique.',
+    'Récupère des parties publiques récentes (API officielle, sans compte lié). Pas de synchronisation automatique.',
   'parties.lichessUsernamePlaceholder': 'Pseudo Lichess public',
   'parties.lichessFetchAction': 'Importer depuis Lichess',
-  'parties.lichessFetch.network': 'Réseau indisponible ou erreur Lichess.',
-  'parties.lichessFetch.not-found': 'Pseudo introuvable ou aucune partie publique.',
-  'parties.lichessFetch.rate-limit': 'Limite Lichess atteinte — réessaie plus tard.',
+  'parties.lichessFetch.network': 'Connexion Internet indisponible ou erreur réseau.',
+  'parties.lichessFetch.not-found': 'Pseudo introuvable sur Lichess.',
+  'parties.lichessFetch.rate-limit': 'Limitation temporaire de l’API — réessaie plus tard.',
   'parties.lichessFetch.unsupported': 'Non supporté.',
   'parties.lichessFetch.invalid-username': 'Pseudo invalide.',
+  'parties.lichessFetch.no-games': 'Aucune partie publique disponible.',
+  'parties.lichessFetch.parse': 'Erreur de lecture du PGN récupéré.',
+  'parties.lichessFetch.server': 'Erreur serveur Lichess — réessaie plus tard.',
+  'parties.lichessFetch.cancelled': 'Récupération annulée.',
+  'parties.chesscomFetch.network': 'Connexion Internet indisponible ou erreur réseau.',
+  'parties.chesscomFetch.not-found': 'Pseudo introuvable sur Chess.com.',
+  'parties.chesscomFetch.rate-limit': 'Limitation temporaire de l’API — réessaie plus tard.',
+  'parties.chesscomFetch.unsupported': 'Non supporté.',
+  'parties.chesscomFetch.invalid-username': 'Pseudo invalide.',
+  'parties.chesscomFetch.no-games': 'Aucune partie publique disponible.',
+  'parties.chesscomFetch.parse': 'Erreur de lecture du PGN récupéré.',
+  'parties.chesscomFetch.server': 'Erreur serveur Chess.com — réessaie plus tard.',
+  'parties.chesscomFetch.cancelled': 'Récupération annulée.',
+  'parties.platformUsernamePlaceholder': 'Pseudo public',
+  'parties.platformFetchAction': 'Récupérer mes parties',
+  'parties.platformRetry': 'Réessayer',
+  'parties.platformSelectTitle': '{{count}} parties récupérées',
+  'parties.platformSelectNew': 'Toutes les nouvelles',
+  'parties.platformAlreadyImported': 'Déjà importée',
+  'parties.platformOpenAnalysis': 'Analyser la partie importée',
+  'parties.platformCompareRepertoire': 'Comparer avec mon répertoire',
+  'parties.platformFetch.cancelled': 'Récupération annulée.',
+  'parties.platformFetch.no-new': 'Aucune nouvelle partie à importer.',
+  'parties.platformFetch.partial':
+    'Résultats partiels — certaines archives n’étaient pas disponibles.',
   'parties.repertoireAnalysisTitle': 'Analyse du répertoire',
   'parties.repertoireStudiedSide': 'Camp étudié',
   'parties.repertoireChooseSide': 'Quel camp as-tu joué ?',
@@ -6012,7 +6071,7 @@ const en: Dict = {
   'openings.treeSubtitle': 'Explore, train and extend your repertoire',
   'openings.hubTreeHint': 'Graphic and vertical views of your lines.',
   'openings.treeViewVertical': 'List',
-  'openings.treeViewGraphic': 'Graphic',
+  'openings.treeViewGraphic': 'Repertoire tree',
   'openings.treeEmptyForFilters': 'No openings match this side and the active filters. Check the side or reset the filters.',
   'openings.treeEmpty': 'No lines in this scope.',
   'openings.treeRoot': 'Start',
@@ -6044,6 +6103,11 @@ const en: Dict = {
   'openings.treeLineSearch': 'Search for a line…',
   'openings.treeFolder': 'Folder',
   'openings.treeDisplayType': 'Display type',
+  'openings.treeExploration': 'Exploration',
+  'openings.treeByBranch': 'By branch',
+  'openings.treeGlobalView': 'Global view',
+  'openings.treeExploreByBranch': 'Explore by branch',
+  'openings.manageHealthSubtitle': 'Duplicates and files to review',
   'openings.treeRepertoireSection': 'Displayed repertoire',
   'openings.treeAllFoldersSide': 'All folders for this side',
   'openings.treeTags': 'Tags',
@@ -6748,25 +6812,50 @@ const en: Dict = {
     '{{imported}} imported · {{duplicates}} duplicate(s) · {{invalid}} invalid',
   'parties.platformSection': 'Get my games',
   'parties.platformChessCom': 'Chess.com',
-  'parties.platformChessComBody': 'Export my games as PGN',
+  'parties.platformChessComBody': 'Fetch my recent public games',
   'parties.platformLichess': 'Lichess',
-  'parties.platformLichessBody': 'Export my games as PGN',
+  'parties.platformLichessBody': 'Fetch my recent public games',
   'parties.platformOpen': 'Open',
   'parties.platformOpenFailed': 'Could not open the link.',
   'parties.platformLichessApiNote':
-    'Lichess public API (PGN, no OAuth) — one-shot import OK; no auto-sync.',
+    'Lichess public API (PGN, no OAuth) — one-shot import; no auto-sync.',
   'parties.platformChessComApiNote':
-    'Chess.com public API (monthly JSON+PGN archives) — deferred; manual export recommended.',
+    'Chess.com public API (monthly JSON+PGN archives) — one-shot import; no auto-sync.',
   'parties.lichessFetchTitle': 'Lichess — one-shot public import',
   'parties.lichessFetchHint':
-    'Fetches up to 20 public games (official API, no linked account). No automatic sync.',
+    'Fetches recent public games (official API, no linked account). No automatic sync.',
   'parties.lichessUsernamePlaceholder': 'Public Lichess username',
   'parties.lichessFetchAction': 'Import from Lichess',
-  'parties.lichessFetch.network': 'Network unavailable or Lichess error.',
-  'parties.lichessFetch.not-found': 'Username not found or no public games.',
-  'parties.lichessFetch.rate-limit': 'Lichess rate limit — try again later.',
+  'parties.lichessFetch.network': 'Internet unavailable or network error.',
+  'parties.lichessFetch.not-found': 'Username not found on Lichess.',
+  'parties.lichessFetch.rate-limit': 'Temporary API limit — try again later.',
   'parties.lichessFetch.unsupported': 'Unsupported.',
   'parties.lichessFetch.invalid-username': 'Invalid username.',
+  'parties.lichessFetch.no-games': 'No public games available.',
+  'parties.lichessFetch.parse': 'Could not read the retrieved PGN.',
+  'parties.lichessFetch.server': 'Lichess server error — try again later.',
+  'parties.lichessFetch.cancelled': 'Fetch cancelled.',
+  'parties.chesscomFetch.network': 'Internet unavailable or network error.',
+  'parties.chesscomFetch.not-found': 'Username not found on Chess.com.',
+  'parties.chesscomFetch.rate-limit': 'Temporary API limit — try again later.',
+  'parties.chesscomFetch.unsupported': 'Unsupported.',
+  'parties.chesscomFetch.invalid-username': 'Invalid username.',
+  'parties.chesscomFetch.no-games': 'No public games available.',
+  'parties.chesscomFetch.parse': 'Could not read the retrieved PGN.',
+  'parties.chesscomFetch.server': 'Chess.com server error — try again later.',
+  'parties.chesscomFetch.cancelled': 'Fetch cancelled.',
+  'parties.platformUsernamePlaceholder': 'Public username',
+  'parties.platformFetchAction': 'Fetch my games',
+  'parties.platformRetry': 'Retry',
+  'parties.platformSelectTitle': '{{count}} games retrieved',
+  'parties.platformSelectNew': 'All new games',
+  'parties.platformAlreadyImported': 'Already imported',
+  'parties.platformOpenAnalysis': 'Analyze the imported game',
+  'parties.platformCompareRepertoire': 'Compare with my repertoire',
+  'parties.platformFetch.cancelled': 'Fetch cancelled.',
+  'parties.platformFetch.no-new': 'No new games to import.',
+  'parties.platformFetch.partial':
+    'Partial results — some archives were unavailable.',
   'parties.repertoireAnalysisTitle': 'Repertoire analysis',
   'parties.repertoireStudiedSide': 'Studied side',
   'parties.repertoireChooseSide': 'Which side did you play?',

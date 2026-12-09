@@ -9,17 +9,23 @@ import type { OpeningTrainingSide } from '../openingStats/types.ts';
 import type { OpeningTreeViewMode } from './types.ts';
 import type { OpeningTreeReadingMode } from './readingMode.ts';
 
+/** Branch = active-path expansion; global = full forest layout. */
+export type OpeningTreeExplorationMode = 'branch' | 'global';
+
 export type OpeningTreeUiPrefs = {
   side: OpeningTrainingSide;
   view: OpeningTreeViewMode;
   /** Lot 07 — independent of List/Graphic representation. */
   readingMode: OpeningTreeReadingMode;
+  /** Lot 13C — graphic exploration mode (list view ignores this). */
+  exploration: OpeningTreeExplorationMode;
 };
 
 export const DEFAULT_OPENING_TREE_UI_PREFS: OpeningTreeUiPrefs = {
   side: 'white',
   view: 'graphic',
   readingMode: 'standard',
+  exploration: 'branch',
 };
 
 const KEY = StorageKeys.openingsTreeUiPrefs.key;
@@ -29,12 +35,15 @@ function parsePrefs(raw: string | null): OpeningTreeUiPrefs {
   try {
     const parsed = JSON.parse(raw) as Partial<OpeningTreeUiPrefs>;
     const side = parsed.side === 'black' ? 'black' : 'white';
-    const view = parsed.view === 'vertical' ? 'vertical' : 'graphic';
+    // Lot 13C: every fresh entry opens the graphic tree; list is opt-in via icon.
+    const view: OpeningTreeViewMode = 'graphic';
     const readingMode =
       parsed.readingMode === 'knowledge' || parsed.readingMode === 'difficulty'
         ? parsed.readingMode
         : 'standard';
-    return { side, view, readingMode };
+    const exploration =
+      parsed.exploration === 'global' ? 'global' : 'branch';
+    return { side, view, readingMode, exploration };
   } catch {
     return { ...DEFAULT_OPENING_TREE_UI_PREFS };
   }

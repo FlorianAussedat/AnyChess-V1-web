@@ -1,7 +1,7 @@
 /**
- * Separated control zones for the openings tree:
- * A) Display type  B) Repertoire scope
- * Mastery statistics are always shown on tree nodes (no toggle).
+ * Repertoire scope controls for the openings tree.
+ * Lot 13C: Liste/Graphique selector removed — graphic is default; list is a header icon.
+ * Compact Par branche / Vue globale selector for graphic exploration.
  */
 import React, { useMemo, useState } from 'react';
 import {
@@ -24,12 +24,13 @@ import {
 } from '@/lib/repertoire';
 import type { OpeningStatsScopeFilter } from '@/lib/openingStatsDashboard';
 import type { OpeningTrainingSide } from '@/lib/openingStats/types';
-import type { OpeningTreeViewMode } from '@/lib/openingTree';
+import type { OpeningTreeExplorationMode } from '@/lib/openingTree';
 import { toggleDashboardTag } from '@/lib/openingStatsDashboard';
 
 export function OpeningTreeScopePanel({
-  view,
-  onViewChange,
+  exploration,
+  onExplorationChange,
+  showExploration,
   side,
   onSideChange,
   scope,
@@ -44,8 +45,10 @@ export function OpeningTreeScopePanel({
   onRepertoireOpenChange,
   labels,
 }: {
-  view: OpeningTreeViewMode;
-  onViewChange: (v: OpeningTreeViewMode) => void;
+  exploration: OpeningTreeExplorationMode;
+  onExplorationChange: (v: OpeningTreeExplorationMode) => void;
+  /** Hide when the list presentation is active. */
+  showExploration: boolean;
   side: OpeningTrainingSide;
   onSideChange: (s: OpeningTrainingSide) => void;
   scope: OpeningStatsScopeFilter;
@@ -59,9 +62,9 @@ export function OpeningTreeScopePanel({
   repertoireOpen: boolean;
   onRepertoireOpenChange: (v: boolean) => void;
   labels: {
-    displayType: string;
-    graphic: string;
-    list: string;
+    exploration: string;
+    byBranch: string;
+    global: string;
     repertoire: string;
     white: string;
     black: string;
@@ -127,24 +130,26 @@ export function OpeningTreeScopePanel({
 
   return (
     <View style={styles.wrap} testID="opening-tree-scope-panel">
-      <View
-        style={styles.row}
-        accessibilityLabel={labels.displayType}
-        testID="tree-display-type"
-      >
-        <OptionChip
-          label={labels.graphic}
-          active={view === 'graphic'}
-          onPress={() => onViewChange('graphic')}
-          testID="tree-view-graphic"
-        />
-        <OptionChip
-          label={labels.list}
-          active={view === 'vertical'}
-          onPress={() => onViewChange('vertical')}
-          testID="tree-view-vertical"
-        />
-      </View>
+      {showExploration ? (
+        <View
+          style={styles.row}
+          accessibilityLabel={labels.exploration}
+          testID="tree-exploration-mode"
+        >
+          <OptionChip
+            label={labels.byBranch}
+            active={exploration === 'branch'}
+            onPress={() => onExplorationChange('branch')}
+            testID="tree-exploration-branch"
+          />
+          <OptionChip
+            label={labels.global}
+            active={exploration === 'global'}
+            onPress={() => onExplorationChange('global')}
+            testID="tree-exploration-global"
+          />
+        </View>
+      ) : null}
 
       <Pressable
         accessibilityRole="button"

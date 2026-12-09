@@ -140,12 +140,12 @@ it('preserves simultaneous camp and display preference writes', async () => {
     saveOpeningTreeUiPrefs({ side: 'black' }),
     saveOpeningTreeUiPrefs({ view: 'vertical' }),
   ]);
+  // Lot 13C: every fresh entry forces the graphic tree; exploration defaults.
   assert.deepEqual(await loadOpeningTreeUiPrefs(), {
     side: 'black',
-    view: 'vertical',
-    // Lot 07 reading mode is part of the prefs object; concurrent camp/view
-    // writes must not drop the default / prior readingMode.
+    view: 'graphic',
     readingMode: 'standard',
+    exploration: 'branch',
   });
 });
 

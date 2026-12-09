@@ -61,7 +61,18 @@ export const StorageKeys = {
   openingsTreeUiPrefs: {
     key: 'anychess.openings.treeUiPrefs.v1',
     feature: 'openings/tree',
-    shape: '{ side: "white"|"black", view?: "graphic"|"vertical" }',
+    shape:
+      '{ side, view?, readingMode?, exploration?: "branch"|"global" }',
+    documentVersion: 1,
+  },
+  /**
+   * Last public Chess.com / Lichess usernames for one-shot game import.
+   * Device-local — never stores passwords or OAuth tokens.
+   */
+  platformUsernames: {
+    key: 'anychess.parties.platformUsernames.v1',
+    feature: 'parties/import',
+    shape: '{ lichess?: string, chesscom?: string }',
     documentVersion: 1,
   },
   /** Legacy repertoire blob — read once, migrated to v2, then deleted. */

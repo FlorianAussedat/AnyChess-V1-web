@@ -57,8 +57,21 @@ export {
 export {
   fetchLichessPublicGamesPgn,
   fetchChessComPublicGamesPgn,
+  sanitizePublicUsername,
+  clampPublicGameMax,
+  parseFetchedGames,
+  splitPgnGames,
+  looksLikePgn,
   type PublicGamesFetchResult,
+  type PublicGamesFetchReason,
+  type FetchedPublicGame,
 } from './fetchPublicGames.ts';
+
+export {
+  loadPlatformUsernamePrefs,
+  savePlatformUsername,
+  type PlatformUsernamePrefs,
+} from './platformUsernamePrefs.ts';
 
 export {
   hrefSeePgnAtMove,

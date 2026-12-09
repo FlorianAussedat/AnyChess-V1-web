@@ -33,7 +33,7 @@ it('resolves four distinct Android identities and an autonomous Preview without 
   const configs = ['development','stable','standalone','preview'].map(v=>resolveAndroidVariant(v).expo);
   assert.equal(new Set(configs.map(c=>c.android.package)).size,4);
   assert.equal(new Set(configs.map(c=>c.scheme)).size,4);
-  const c=configs[3]; assert.equal(c.name,'AnyChess Preview');assert.equal(c.version,'0.0.8');assert.equal(c.android.package,'com.anychess.preview');assert.equal(c.scheme,'anychesspreview');assert.equal(c.android.versionCode,22);
+  const c=configs[3]; assert.equal(c.name,'AnyChess Preview');assert.equal(c.version,'0.0.8');assert.equal(c.android.package,'com.anychess.preview');assert.equal(c.scheme,'anychesspreview');assert.equal(c.android.versionCode,25);
   assert.deepEqual(c.autolinking.exclude,DEV_CLIENT_MODULES);
   assert.ok(c.plugins.includes('./plugins/withPreviewSigning.js'));
   assert.ok(c.plugins.includes('./modules/stockfish-uci/app.plugin.js'));
@@ -45,7 +45,7 @@ it('resolves four distinct Android identities and an autonomous Preview without 
 it('adds a Preview EAS APK Release profile with remote credentials and no automatic remote initialization', () => {
   const c=read('../../../eas.json').build.preview;
   assert.equal(c.developmentClient,false);assert.equal(c.distribution,'internal');assert.equal(c.environment,'preview');assert.equal(c.credentialsSource,'remote');assert.equal(Object.hasOwn(c,'channel'),false);assert.equal(c.pnpm,'10.26.0');
-  assert.equal(c.android.image,'latest');assert.equal(c.android.buildType,'apk');assert.match(c.android.gradleCommand,/:app:assembleRelease/);assert.match(c.android.gradleCommand,/arm64-v8a/);assert.equal(c.env.EXPO_PUBLIC_APP_CLIENT,'preview');
+  assert.equal(c.android.image,'ubuntu-26.04-jdk-17-ndk-r27b-sdk-57');assert.equal(c.android.buildType,'apk');assert.match(c.android.gradleCommand,/:app:assembleRelease/);assert.match(c.android.gradleCommand,/arm64-v8a/);assert.equal(c.env.EXPO_PUBLIC_APP_CLIENT,'preview');
   delete process.env.ANYCHESS_PREVIEW_EAS_PROJECT_ID;delete process.env.ANYCHESS_PREVIEW_EAS_OWNER;
   const linked = resolveAndroidVariant('preview').expo;
   assert.equal(linked.owner,'anychess');
@@ -74,6 +74,7 @@ it('the EAS hook validates Preview association and ignores historical profiles w
 it('inserts an idempotent task-time release signing guard without loading private existing credentials', () => {
   const result=injectPreviewSigningGuard('android {}');assert.equal(injectPreviewSigningGuard(result),result);
   assert.match(result,/com\.anychess\.preview/);assert.match(result,/getCertificate/);assert.match(result,/androiddebugkey/);assert.match(result,/validateSigningRelease/);
+  assert.match(result,/enableV1Signing true/);assert.match(result,/enableV2Signing true/);assert.match(result,/enableV3Signing true/);assert.match(result,/v1\+v2\+v3/);
   for (const variant of ['stable','standalone']) {
     const certificate=read(`../../../signing/${variant}-release-cert.json`);
     assert.ok(result.includes(certificate.certSha256.replaceAll(':','')));

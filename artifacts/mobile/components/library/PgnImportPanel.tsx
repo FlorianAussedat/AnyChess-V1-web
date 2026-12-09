@@ -56,6 +56,12 @@ export type PgnImportMode = 'file' | 'pgn' | 'fen';
 type Props = {
   allowFen?: boolean;
   maxGameSelection?: number;
+  /**
+   * Lot 13C — personal games: after a single valid PGN is prepared (file or
+   * paste), import immediately without a redundant second “Charger” tap.
+   * Multi-game files still open the selector first.
+   */
+  autoCommitSingleGame?: boolean;
   onLoad: (payload: PgnImportPayload) => Promise<void | {
     imported: number;
     failed: number;
@@ -71,6 +77,7 @@ type Props = {
 export function PgnImportPanel({
   allowFen = false,
   maxGameSelection = 1,
+  autoCommitSingleGame = false,
   onLoad,
 }: Props) {
   const colors = useColors();
@@ -107,6 +114,48 @@ export function PgnImportPanel({
     return items;
   }, [allowFen, t]);
 
+  const commitGames = useCallback(
+    async (games: PgnImportGame[]) => {
+      const valid: PgnImportGame[] = [];
+      const invalid: string[] = [];
+      for (const [index, game] of games.entries()) {
+        let ok = false;
+        try {
+          ok = parseReaderPgn(game.pgnText, { allowEmptyMoves: true }).ok;
+        } catch {
+          /* Keep processing other selected games. */
+        }
+        if (ok) valid.push(game);
+        else
+          invalid.push(
+            `${game.filename ?? ''} · ${game.displayName ?? index + 1}: ${t('files.invalidPgn')}`,
+          );
+      }
+      if (!valid.length) {
+        setError(invalid.join('\n') || t('parties.pgnInvalid'));
+        return;
+      }
+      const report = await onLoad({ kind: 'pgn', games: valid });
+      if (report?.deferred) return;
+      presentAppDialog({
+        title: t('files.importSummary'),
+        variant: 'info',
+        message: [
+          t('files.imported', {
+            count: String(report?.imported ?? valid.length),
+            failed: String(
+              (report?.failed ?? 0) + invalid.length + warnings.length,
+            ),
+          }),
+          ...warnings,
+          ...invalid,
+          ...(report?.errors ?? []),
+        ].join('\n'),
+      });
+    },
+    [onLoad, t, warnings],
+  );
+
   const applyPrepared = useCallback(
     (source: PreparedPgnSource) => {
       if (source.entries.length === 0) {
@@ -117,12 +166,20 @@ export function PgnImportPanel({
         return;
       }
       if (source.entries.length === 1) {
+        const index = source.entries[0]!.index;
         setPrepared(source);
-        setSelectedIndices([source.entries[0]!.index]);
+        setSelectedIndices([index]);
         setFileLabel(
           source.filename ?? formatPgnGameIndexTitle(source.entries[0]!),
         );
         setError(null);
+        if (autoCommitSingleGame) {
+          const games = selectedPgnSlices(source, [index]).map((item) => ({
+            ...item,
+            filename: item.filename ?? source.filename,
+          }));
+          void commitGames(games);
+        }
         return;
       }
       setGameSelect({
@@ -136,7 +193,7 @@ export function PgnImportPanel({
         selected: new Set(),
       });
     },
-    [t],
+    [autoCommitSingleGame, commitGames, t],
   );
 
   const ingestFiles = useCallback(
@@ -210,64 +267,32 @@ export function PgnImportPanel({
       .filter((n) => Number.isFinite(n))
       .sort((a, b) => a - b);
     if (indices.length === 0) return;
-    setPrepared(gameSelect.source);
+    const source = gameSelect.source;
+    setPrepared(source);
     setSelectedIndices(indices);
     setFileLabel(
-      gameSelect.source.filename ??
+      source.filename ??
         formatPgnGameIndexTitle(
-          gameSelect.source.entries.find((e) => e.index === indices[0]) ??
-            gameSelect.source.entries[0]!,
+          source.entries.find((e) => e.index === indices[0]) ??
+            source.entries[0]!,
         ),
     );
     setGameSelect(null);
     setError(null);
-  }, [gameSelect, maxGameSelection, t]);
+    if (autoCommitSingleGame) {
+      const games = selectedPgnSlices(source, indices).map((item) => ({
+        ...item,
+        filename: item.filename ?? source.filename,
+      }));
+      void commitGames(games);
+    }
+  }, [autoCommitSingleGame, commitGames, gameSelect, maxGameSelection, t]);
 
   const onCharger = useCallback(async () => {
     if (operation.current) return;
     operation.current = true;
     setError(null);
     setBusy(true);
-    const loadGames = async (games: PgnImportGame[]) => {
-      const valid: PgnImportGame[] = [],
-        invalid: string[] = [];
-      for (const [index, game] of games.entries()) {
-        let ok = false;
-        try {
-          ok = parseReaderPgn(game.pgnText, { allowEmptyMoves: true }).ok;
-        } catch {
-          /* Keep processing other selected games. */
-        }
-        if (ok) valid.push(game);
-        else
-          invalid.push(
-            `${game.filename ?? ''} · ${game.displayName ?? index + 1}: ${t('files.invalidPgn')}`,
-          );
-      }
-      if (!valid.length) {
-        setError(invalid.join('\n') || t('parties.pgnInvalid'));
-        return;
-      }
-      const report = await onLoad({ kind: 'pgn', games: valid });
-      // Openings (and similar) defer the real write to a confirm modal — do not
-      // announce a fake “0 imported” bilan here.
-      if (report?.deferred) return;
-      presentAppDialog({
-        title: t('files.importSummary'),
-        variant: 'info',
-        message: [
-          t('files.imported', {
-            count: String(report?.imported ?? valid.length),
-            failed: String(
-              (report?.failed ?? 0) + invalid.length + warnings.length,
-            ),
-          }),
-          ...warnings,
-          ...invalid,
-          ...(report?.errors ?? []),
-        ].join('\n'),
-      });
-    };
     try {
       if (mode === 'fen') {
         const checked = validateAnalysisFen(fenDraft);
@@ -304,7 +329,7 @@ export function PgnImportPanel({
           setError(t('parties.pgnInvalid'));
           return;
         }
-        await loadGames(games);
+        await commitGames(games);
         return;
       }
       if (!prepared || selectedIndices.length === 0) {
@@ -321,7 +346,7 @@ export function PgnImportPanel({
         setError(t('parties.pgnInvalid'));
         return;
       }
-      await loadGames(games);
+      await commitGames(games);
     } catch (e) {
       setError(t('parties.importFailed'));
     } finally {
@@ -329,8 +354,8 @@ export function PgnImportPanel({
       setBusy(false);
     }
   }, [
-    warnings,
     applyPrepared,
+    commitGames,
     fenDraft,
     mode,
     onLoad,
@@ -339,6 +364,11 @@ export function PgnImportPanel({
     selectedIndices,
     t,
   ]);
+
+  const showLoadButton =
+    mode === 'fen' ||
+    mode === 'pgn' ||
+    (!autoCommitSingleGame && prepared != null && selectedIndices.length > 0);
 
   const canLoad =
     !busy &&
@@ -540,24 +570,28 @@ export function PgnImportPanel({
         </Text>
       ) : null}
 
-      <Pressable
-        testID="pgn-import-load"
-        onPress={() => void onCharger()}
-        disabled={!canLoad}
-        style={({ pressed }) => [
-          styles.primaryBtn,
-          {
-            backgroundColor: colors.primary,
-            opacity: pressed || !canLoad ? 0.55 : 1,
-          },
-        ]}
-      >
-        <Text
-          style={[styles.primaryLabel, { color: colors.primaryForeground }]}
+      {showLoadButton ? (
+        <Pressable
+          testID="pgn-import-load"
+          onPress={() => void onCharger()}
+          disabled={!canLoad}
+          style={({ pressed }) => [
+            styles.primaryBtn,
+            {
+              backgroundColor: colors.primary,
+              opacity: pressed || !canLoad ? 0.55 : 1,
+            },
+          ]}
         >
-          {t('parties.analyzerLoad')}
-        </Text>
-      </Pressable>
+          <Text
+            style={[styles.primaryLabel, { color: colors.primaryForeground }]}
+          >
+            {mode === 'pgn' || mode === 'fen'
+              ? t('parties.importAction')
+              : t('parties.analyzerLoad')}
+          </Text>
+        </Pressable>
+      ) : null}
 
       <PgnGameSelectModal
         visible={gameSelect != null}
