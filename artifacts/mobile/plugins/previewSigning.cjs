@@ -1,6 +1,14 @@
 /** EAS injects the Preview release credentials after prebuild. Validate at task execution. */
 const PREVIEW_SIGNING_GUARD = `
 // AnyChess Preview: credentials belong to com.anychess.preview only.
+// Force JAR + APK Signature Scheme v1/v2/v3 for sideload update compatibility on Pixel.
+android.signingConfigs.configureEach { signingConfig ->
+    if (signingConfig.name == 'release') {
+        signingConfig.enableV1Signing true
+        signingConfig.enableV2Signing true
+        signingConfig.enableV3Signing true
+    }
+}
 tasks.register('verifyPreviewReleaseSigning') {
     doLast {
         if (android.defaultConfig.applicationId != 'com.anychess.preview') {
@@ -12,6 +20,9 @@ tasks.register('verifyPreviewReleaseSigning') {
             signing.keyAlias == 'androiddebugkey' ||
             signing.storeFile.canonicalFile == android.signingConfigs.debug.storeFile?.canonicalFile) {
             throw new GradleException('Preview requires its own persistent release credentials from EAS')
+        }
+        if (!signing.enableV1Signing || !signing.enableV2Signing || !signing.enableV3Signing) {
+            throw new GradleException('Preview release must enable APK Signature Scheme v1+v2+v3')
         }
         def store = java.security.KeyStore.getInstance(signing.storeType ?: 'JKS')
         signing.storeFile.withInputStream { stream -> store.load(stream, signing.storePassword.toCharArray()) }
