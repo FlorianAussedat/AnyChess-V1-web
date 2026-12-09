@@ -17,3 +17,4 @@ export * from './repertoireInsights.ts';
 export * from './periodComparison.ts';
 export * from './activityCalendar.ts';
 export * from './lineValidations.ts';
+export * from './sessionLineIdentity.ts';

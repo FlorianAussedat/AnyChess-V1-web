@@ -24,6 +24,10 @@ import {
   classifyExerciseResult,
   type ExerciseResultCategory,
 } from './exerciseOutcome.ts';
+import {
+  parseSessionLineId,
+  resolveSessionLineRefs,
+} from './sessionLineIdentity.ts';
 
 /** @deprecated Prefer resultCategory — kept for binary strip compatibility during migration. */
 export type ExerciseAttemptOutcome = 'perfect' | 'imperfect';
@@ -55,20 +59,14 @@ export type ExerciseAttempt = {
   activeDurationMs: number;
 };
 
-/**
- * Legacy Play sessions sometimes stored composite `fileId:pathId` keys inside
- * `lineIds` (from bifurcation metadata). Strip the file prefix so attribution
- * matches event `line.pathId` and ordinary attempts stay single-line.
- */
+/** @deprecated Prefer parseSessionLineId / resolveSessionLineRefs. */
 export function plainPathIdFromSessionLineId(
   lineId: string,
   fileId: string,
 ): string {
-  const raw = lineId.trim();
-  if (!raw) return raw;
-  const prefix = `${fileId}:`;
-  if (raw.startsWith(prefix)) return raw.slice(prefix.length);
-  return raw;
+  return (
+    parseSessionLineId(lineId, fileId, [fileId])?.pathId ?? lineId.trim()
+  );
 }
 
 function eventsForLine(
@@ -144,41 +142,25 @@ export function expandExerciseAttempts(input: {
   for (const session of input.sessions) {
     if (modeSet && !modeSet.has(session.exerciseMode)) continue;
     const sessionEvents = eventsBySession.get(session.id) ?? [];
-    const fileId0 = session.fileIds[0] ?? '';
-    const normalizedPathIds = [
-      ...new Set(
-        (session.lineIds.length ? session.lineIds : ['']).map((id) =>
-          plainPathIdFromSessionLineId(id, fileId0 || session.fileIds[0] || ''),
-        ),
-      ),
-    ].filter(Boolean);
-    const lineCount = Math.max(normalizedPathIds.length, 1);
+    const lineRefs = resolveSessionLineRefs(session);
+    if (lineRefs.length === 0) continue;
+    const multiLine = lineRefs.length > 1;
+    // Session view with plain pathIds paired 1:1 with fileIds (deduped by key).
+    const normalizedSession: OpeningTrainingSession = {
+      ...session,
+      lineIds: lineRefs.map((r) => r.pathId),
+      fileIds: lineRefs.map((r) => r.fileId),
+    };
 
-    for (let i = 0; i < lineCount; i += 1) {
-      const pathId = normalizedPathIds[i] ?? normalizedPathIds[0] ?? '';
-      const fileId = session.fileIds[i] ?? session.fileIds[0] ?? '';
-      if (!fileId || !pathId) continue;
+    for (const ref of lineRefs) {
+      const { fileId, pathId } = ref;
       const lineKey = openingStatsLineKey(fileId, pathId);
       if (input.lineKeySet && !input.lineKeySet.has(lineKey)) continue;
 
       const lineEvents = eventsForLine(session.id, fileId, pathId, sessionEvents);
-      const multiLine = normalizedPathIds.length > 1;
-      // Multi-line: only count lines that actually have ply activity (or are the
-      // sole attributable line). Skip untouched siblings.
+      // Multi-line: only count lines that actually have ply activity.
       if (multiLine && lineEvents.length === 0) continue;
 
-      // Use normalized lineIds so sessionSliceForLine does not treat legacy
-      // composite keys as multi-line and wipe session help counters.
-      const normalizedSession: OpeningTrainingSession = {
-        ...session,
-        lineIds: normalizedPathIds,
-        fileIds:
-          session.fileIds.length >= normalizedPathIds.length
-            ? session.fileIds.slice(0, normalizedPathIds.length)
-            : normalizedPathIds.map(
-                (_, idx) => session.fileIds[idx] ?? session.fileIds[0] ?? fileId,
-              ),
-      };
       const scoped = sessionSliceForLine({
         session: normalizedSession,
         events: lineEvents,
@@ -189,7 +171,7 @@ export function expandExerciseAttempts(input: {
       const classified = classifyExerciseResult({
         session:
           !multiLine &&
-          session.fullSolutionRequested &&
+          scoped.fullSolutionRequested &&
           scoped.revealedCount === 0
             ? { ...scoped, revealedCount: 1 }
             : scoped,
