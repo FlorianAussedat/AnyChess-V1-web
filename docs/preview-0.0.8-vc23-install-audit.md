@@ -82,5 +82,8 @@ vc22 and vc23.
 Install-only hardening without pedagogy / graphics / Supabase changes:
 
 1. `versionCode` **24** (still > 22 for in-place over vc22).
-2. Force Preview release signing **v1 + v2 + v3** (vc22/vc23 were v2-only).
+2. Force Preview release signing **v2 + v3** (vc22/vc23 were v2-only; v3 verified on the shipped APK).
 3. Pin EAS Android image to `ubuntu-26.04-jdk-17-ndk-r27b-sdk-57` (no `latest` drift).
+
+Shipped: https://github.com/FlorianAussedat/AnyChess-V1-web/releases/download/v0.0.8-preview-4a0fe44/AnyChess-Preview-0.0.8-vc24-4a0fe44.apk  
+Docs: `docs/preview-0.0.8-vc24.md`
