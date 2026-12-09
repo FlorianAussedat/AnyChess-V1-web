@@ -82,3 +82,8 @@ Voir aussi `openings-0.0.8-cumulative-android-recipe.md` § Lot 12D.
 - [ ] Sync deux appareils : completed gagne face à un interrupted plus tardif.
 - [ ] Arbre : alternatives latérales visibles après sélection ; safe areas FR/EN texte agrandi.
 - [ ] Communauté : chrome filtres compact ; pas de 2ᵉ login si session valide.
+
+
+## Complément — expected multiligne (`sessionSliceForLine`)
+
+Une ligne de 10 coups avec seulement 2 plies présentés/réussis **ne reçoit plus** de crédit SRS parfait : `expectedUserMoves` n’est plus égalisé sur le seul `presented`. Les sessions multiligne équilibrées (somme des plies = expected session) et les lignes courtes corroborées restent créditées. Tests dans `openingsLot12d.test.ts` (partial 2/10, balanced, variant switch, early SRS). SHA `aa309e2`.
