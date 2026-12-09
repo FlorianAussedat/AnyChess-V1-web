@@ -16,7 +16,13 @@ export type QualifySessionInput = {
 };
 
 function hasFailureSignals(s: OpeningTrainingSession): boolean {
-  return s.wrongLegal > 0 || s.revealedCount > 0 || s.hintsUsed > 0 || s.assistedCorrect > 0;
+  return (
+    s.wrongLegal > 0 ||
+    s.revealedCount > 0 ||
+    s.hintsUsed > 0 ||
+    s.assistedCorrect > 0 ||
+    s.fullSolutionRequested === true
+  );
 }
 
 export function qualifyOpeningSession(input: QualifySessionInput): OpeningLineOutcomeKind {
@@ -30,7 +36,7 @@ export function qualifyOpeningSession(input: QualifySessionInput): OpeningLineOu
 
   // Play / partially instrumented modes: never invent a perfect from coarse counters alone.
   if (input.requirePlyDetail && input.hasPlyEvents === false) {
-    if (s.revealedCount > 0) return 'revealed';
+    if (s.revealedCount > 0 || s.fullSolutionRequested) return 'revealed';
     if (s.hintsUsed > 0 || s.assistedCorrect > 0) return 'assisted';
     if (s.wrongLegal > 0) return 'autonomous-with-errors';
     if (s.expectedUserMoves <= 0) return 'insufficient-data';
@@ -39,7 +45,7 @@ export function qualifyOpeningSession(input: QualifySessionInput): OpeningLineOu
 
   if (s.expectedUserMoves <= 0 && s.presentedUserMoves <= 0) return 'empty';
 
-  if (s.revealedCount > 0) return 'revealed';
+  if (s.revealedCount > 0 || s.fullSolutionRequested) return 'revealed';
   if (s.hintsUsed > 0 || s.assistedCorrect > 0) return 'assisted';
   if (s.wrongLegal > 0) return 'autonomous-with-errors';
 

@@ -162,10 +162,11 @@ export function sessionSliceForLine(input: LineSessionSlice): OpeningTrainingSes
   const fromEvents = Math.max(sig.presentedUserMoves, sig.resolvedUserMoves);
   return {
     ...s,
-    wrongLegal: sig.wrongLegal,
-    revealedCount: sig.revealedCount,
-    hintsUsed: sig.hintsUsed,
-    assistedCorrect: sig.assistedCorrect,
+    wrongLegal: Math.max(s.wrongLegal, sig.wrongLegal),
+    // Keep session-level help/reveal even when ply events omit hintUsed (legacy Play).
+    revealedCount: Math.max(s.revealedCount, sig.revealedCount),
+    hintsUsed: Math.max(s.hintsUsed, sig.hintsUsed),
+    assistedCorrect: Math.max(s.assistedCorrect, sig.assistedCorrect),
     presentedUserMoves: Math.max(s.presentedUserMoves > 0 ? sig.presentedUserMoves : sig.presentedUserMoves, sig.presentedUserMoves),
     resolvedUserMoves: sig.resolvedUserMoves,
     firstTryCorrect: sig.firstTryCorrect,

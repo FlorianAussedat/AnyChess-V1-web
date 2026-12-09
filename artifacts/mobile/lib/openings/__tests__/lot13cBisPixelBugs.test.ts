@@ -18,8 +18,14 @@ import {
   classifyExerciseResult,
   type ExerciseResultCategory,
 } from '../../openingPedagogy/exerciseOutcome.ts';
+import {
+  expandExerciseAttempts,
+  plainPathIdFromSessionLineId,
+} from '../../openingPedagogy/exerciseAttempts.ts';
+import { playAttemptToStatsRecords } from '../../openingStats/fromPlay.ts';
 import type { OpeningTrainingSession } from '../../openingStats/types.ts';
 import { openCourseLineInAnalyzer } from '../../openingExerciseNav/courseAnalyzer.ts';
+import { buildStudyEndActions } from '../../openingExerciseNav/endActions.ts';
 import {
   ANALYZER_DRAFT_HANDOFF,
   __resetParkedAnalyzerDraftForTests,
@@ -45,13 +51,22 @@ function session(
     startedAtIso: '2026-01-01T00:00:00.000Z',
     endedAtIso: '2026-01-01T00:01:00.000Z',
     activeDurationMs: 60_000,
+    lineIds: ['p1'],
+    fileIds: ['f1'],
     expectedUserMoves: 4,
     presentedUserMoves: 4,
     resolvedUserMoves: 4,
+    firstTryCorrect: 4,
+    autonomousCorrect: 4,
     wrongLegal: 0,
+    technicalErrors: 0,
     hintsUsed: 0,
     revealedCount: 0,
     assistedCorrect: 0,
+    feeling: null,
+    fullSolutionRequested: false,
+    bifurcation: null,
+    eventIds: [],
     ...partial,
   };
 }
@@ -156,6 +171,80 @@ describe('Lot 13C bis — final comment non-blocking', () => {
     assert.match(play, /FinalLineCommentCard/);
     assert.doesNotMatch(play, /presentPgnCommentDialog/);
     assert.match(recite, /FinalLineCommentCard/);
+  });
+});
+
+describe('Lot 13C bis — Play stats attribution (hint / lineIds)', () => {
+  it('emits assisted ply events and keeps a single plain pathId', () => {
+    const records = playAttemptToStatsRecords({
+      snapshot: {
+        userMovesToFind: 2,
+        errorMoveCount: 0,
+        revealedMoveCount: 0,
+        hintsUsed: 1,
+        revealedContinuation: false,
+        isSuccess: false,
+        errorPlies: [],
+        revealedPlies: [],
+        hintPlies: [0],
+        errorProposedSans: {},
+      },
+      fileId: 'f',
+      pathId: 'p',
+      pathSans: ['e4', 'e5', 'Nf3'],
+      trainingSide: 'white',
+      sessionId: 'play-hint',
+      status: 'completed',
+      bifurcation: {
+        startedLineKey: 'f:p',
+        activeLineKey: 'f:p',
+        partialLineKeys: ['f:p'],
+      },
+    });
+    assert.ok(records);
+    assert.deepEqual(records!.session.lineIds, ['p']);
+    assert.equal(records!.session.hintsUsed, 1);
+    const assisted = records!.events.find((e) => e.hintUsed);
+    assert.ok(assisted);
+    assert.equal(assisted!.outcome, 'correct-assisted');
+    const attempts = expandExerciseAttempts({
+      sessions: [records!.session],
+      events: records!.events,
+    });
+    assert.equal(attempts.length, 1);
+    assert.equal(attempts[0]!.resultCategory, 'assisted');
+    assert.equal(attempts[0]!.unaided, false);
+  });
+
+  it('normalizes legacy composite lineIds at read time', () => {
+    assert.equal(plainPathIdFromSessionLineId('f:p', 'f'), 'p');
+    const legacy = session({
+      id: 'legacy',
+      lineIds: ['f:p', 'p'],
+      fileIds: ['f'],
+      hintsUsed: 1,
+      assistedCorrect: 1,
+      expectedUserMoves: 4,
+      presentedUserMoves: 4,
+      resolvedUserMoves: 4,
+    });
+    const attempts = expandExerciseAttempts({
+      sessions: [legacy],
+      events: [],
+      modes: ['play'],
+    });
+    // No ply events + requirePlyDetail → not inventing perfect; hints keep assisted.
+    assert.equal(attempts.length, 1);
+    assert.equal(attempts[0]!.pathId, 'p');
+    assert.equal(attempts[0]!.resultCategory, 'assisted');
+  });
+
+  it('study end actions include analyze-game for Play', () => {
+    assert.ok(
+      buildStudyEndActions({ mode: 'play', hasOtherVariant: false }).some(
+        (a) => a.id === 'analyze-game',
+      ),
+    );
   });
 });
 

@@ -71,24 +71,44 @@ export function playAttemptToStatsRecords(
   const pathSans = input.pathSans ?? [];
   const errorPlies = new Set(snap.errorPlies ?? []);
   const revealedPlies = new Set(snap.revealedPlies ?? []);
+  const hintPlies = new Set(snap.hintPlies ?? []);
   const proposed = snap.errorProposedSans ?? {};
   const events: OpeningMoveAttemptEvent[] = [];
 
   if (pathSans.length > 0) {
     const userPlies = userPlyIndices(pathSans, input.trainingSide ?? null);
-    const signalMax = Math.max(-1, ...errorPlies, ...revealedPlies);
-    const emitAllUserPlies = snap.isSuccess && status === 'completed';
+    const signalMax = Math.max(
+      -1,
+      ...errorPlies,
+      ...revealedPlies,
+      ...hintPlies,
+    );
+    // Completed line ≠ perfect: emit every user ply so hints/reveals stay in the ledger.
+    const emitAllUserPlies = status === 'completed';
 
     for (const ply of userPlies) {
       const revealed = revealedPlies.has(ply);
       const hadError = errorPlies.has(ply);
+      const hinted = hintPlies.has(ply);
       const beforeOrAtSignal = signalMax >= 0 && ply <= signalMax;
 
-      if (!emitAllUserPlies && !revealed && !hadError && !beforeOrAtSignal) {
+      if (
+        !emitAllUserPlies &&
+        !revealed &&
+        !hadError &&
+        !hinted &&
+        !beforeOrAtSignal
+      ) {
         continue;
       }
       // Incomplete session with no signals → nothing evaluated yet.
-      if (!emitAllUserPlies && signalMax < 0 && !revealed && !hadError) {
+      if (
+        !emitAllUserPlies &&
+        signalMax < 0 &&
+        !revealed &&
+        !hadError &&
+        !hinted
+      ) {
         continue;
       }
 
@@ -99,8 +119,10 @@ export function playAttemptToStatsRecords(
         outcome = 'revealed';
       } else if (hadError) {
         outcome = 'wrong-legal';
+      } else if (hinted) {
+        outcome = 'correct-assisted';
       } else {
-        // On-book ply with no sticky error/reveal. Play has no same-ply retry ledger.
+        // On-book ply with no sticky error/reveal/hint.
         outcome = 'correct-first-try';
         firstTrySuccess = true;
         autonomousSuccess = true;
@@ -120,9 +142,9 @@ export function playAttemptToStatsRecords(
         wrongCountOnPly: hadError ? snap.wrongAttemptsByPly?.[ply] ?? 1 : 0,
         firstTrySuccess,
         autonomousSuccess,
-        assisted: false,
+        assisted: hinted,
         revealed,
-        hintUsed: false,
+        hintUsed: hinted,
         responseTimeMs: null,
         outcome,
         atMs,
@@ -147,14 +169,8 @@ export function playAttemptToStatsRecords(
     : firstTryCorrect;
 
   const bif = input.bifurcation ?? null;
-  const bifLineIds =
-    bif && Array.isArray((bif as { partialLineKeys?: string[] }).partialLineKeys)
-      ? [
-          String((bif as { startedLineKey?: string }).startedLineKey ?? ''),
-          ...((bif as { partialLineKeys: string[] }).partialLineKeys ?? []),
-          String((bif as { activeLineKey?: string }).activeLineKey ?? ''),
-        ].filter(Boolean)
-      : [];
+  // Bifurcation history stays on session.bifurcation — never inflate lineIds with
+  // composite file:path keys (that falsely marks ordinary Play as multi-line).
   const session: OpeningTrainingSession = {
     id: sessionId,
     exerciseMode,
@@ -163,7 +179,7 @@ export function playAttemptToStatsRecords(
     startedAtIso,
     endedAtIso,
     activeDurationMs: Math.max(0, input.activeDurationMs ?? 0),
-    lineIds: bifLineIds.length ? [...new Set([...bifLineIds, pathId])] : [pathId],
+    lineIds: [pathId],
     fileIds: [fileId],
     expectedUserMoves: Math.max(0, snap.userMovesToFind),
     presentedUserMoves: events.length

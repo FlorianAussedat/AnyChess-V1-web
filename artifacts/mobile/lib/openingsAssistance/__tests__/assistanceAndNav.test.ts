@@ -165,6 +165,20 @@ describe('end action models', () => {
     assert.ok(actions.some((a) => a.id === 'return-to-course'));
   });
 
+  it('study Play end menu exposes Analyze (Lot 13C bis)', () => {
+    const actions = buildStudyEndActions({
+      mode: 'play',
+      hasOtherVariant: true,
+    });
+    assert.ok(actions.some((a) => a.id === 'analyze-game'));
+    assert.equal(
+      buildStudyEndActions({ mode: 'recite-line', hasOtherVariant: false }).some(
+        (a) => a.id === 'analyze-game',
+      ),
+      false,
+    );
+  });
+
   it('review end keeps next/replay/view-course/finish', () => {
     const actions = buildReviewEndActions({ mode: 'recite-line', boardRevealed: false });
     assert.ok(actions.some((a) => a.id === 'next-line'));
