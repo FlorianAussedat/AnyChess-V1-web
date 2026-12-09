@@ -141,6 +141,13 @@ describe('§2 multi-line session uses per-line events', () => {
       id: 'multi',
       lineIds: ['path_a', 'path_b'],
       fileIds: ['file_a', 'file_a'],
+      // One user move per line — session expected must match the sum of
+      // presented plies so a clean sibling can still qualify as RCA.
+      expectedUserMoves: 2,
+      presentedUserMoves: 2,
+      resolvedUserMoves: 1,
+      firstTryCorrect: 1,
+      autonomousCorrect: 1,
       wrongLegal: 2,
       revealedCount: 1,
       endedAtIso: iso(T0),

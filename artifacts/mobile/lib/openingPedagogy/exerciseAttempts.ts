@@ -147,6 +147,7 @@ export function expandExerciseAttempts(input: {
         session,
         events: lineEvents,
         preferLineEvents: true,
+        allSessionEvents: sessionEvents,
       });
       const hasPly = lineEvents.length > 0;
       const classified = classifyExerciseResult({

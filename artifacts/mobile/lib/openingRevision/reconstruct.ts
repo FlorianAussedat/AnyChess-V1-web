@@ -79,7 +79,8 @@ export function reconstructAdaptiveMastery(
       const pathId = session.lineIds[i]!;
       const fileId = session.fileIds[i] ?? session.fileIds[0];
       if (!fileId) continue;
-      const sessionEvents = (eventsBySession.get(session.id) ?? []).filter(
+      const allSessionEvents = eventsBySession.get(session.id) ?? [];
+      const sessionEvents = allSessionEvents.filter(
         (e) => e.line.fileId === fileId && e.line.pathId === pathId,
       );
       const lineKey = openingStatsLineKey(fileId, pathId);
@@ -88,7 +89,11 @@ export function reconstructAdaptiveMastery(
       const multiLine = session.lineIds.length > 1;
       if (input.shared && multiLine && sessionEvents.length === 0) continue;
       const scoped = input.shared && multiLine
-        ? sessionSliceForLine({ session, events: sessionEvents })
+        ? sessionSliceForLine({
+            session,
+            events: sessionEvents,
+            allSessionEvents,
+          })
         : session;
       const revision = sessionEvents[0]?.line.contentRevision ??
         (input.shared ? 0 : input.currentRevisionByLine?.get(lineKey) ?? 0);

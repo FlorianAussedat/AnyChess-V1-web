@@ -222,11 +222,15 @@ export function derivePedagogicalStates(
   // Sort each bucket deterministically (atIso, atMs, id) so sync order cannot
   // change pedagogical projection or first-try attribution.
   const eventsBySessionLine = new Map<string, OpeningMoveAttemptEvent[]>();
+  const eventsBySession = new Map<string, OpeningMoveAttemptEvent[]>();
   for (const e of allEvents) {
     const k = `${e.sessionId}\0${openingStatsLineKey(e.line.fileId, e.line.pathId)}`;
     const list = eventsBySessionLine.get(k) ?? [];
     list.push(e);
     eventsBySessionLine.set(k, list);
+    const sessionList = eventsBySession.get(e.sessionId) ?? [];
+    sessionList.push(e);
+    eventsBySession.set(e.sessionId, sessionList);
   }
   for (const [k, list] of eventsBySessionLine) {
     list.sort((a, b) => {
@@ -278,6 +282,7 @@ export function derivePedagogicalStates(
           session,
           events: ev,
           preferLineEvents: true,
+          allSessionEvents: eventsBySession.get(session.id) ?? [],
         }),
       );
     }

@@ -6,6 +6,8 @@ import {
   adaptiveStateKey,
   SHARED_OPENING_MODE,
 } from '../../openingRevision/reconstruct.ts';
+import { qualifyOpeningSession } from '../../openingRevision/qualify.ts';
+import { sessionSliceForLine } from '../../openingPedagogy/qualifyPresentation.ts';
 import { buildOpeningSessionPlan } from '../../openingRevision/select.ts';
 import { fixedOpeningRevisionClock } from '../../openingRevision/clock.ts';
 import {
@@ -152,6 +154,201 @@ test('multi-line session with per-line ply evidence keeps demonstrated perfect',
   assert.equal(states.size, 1);
   assert.equal(states.get(key)?.independentSuccessCount, 1);
   assert.deepEqual(states.get(key)?.outcomeHistory, ['perfect']);
+});
+
+test('multi-line partial plies (2/10) never invent a perfect SRS credit', () => {
+  const at = firstAt;
+  const session: OpeningTrainingSession = {
+    id: 'partial-10',
+    exerciseMode: 'review',
+    trainingSide: 'white',
+    status: 'completed',
+    startedAtIso: at,
+    endedAtIso: at,
+    activeDurationMs: 8000,
+    fileIds: ['f', 'f'],
+    lineIds: ['long', 'other'],
+    // Session expected reflects a long line (10 user moves) plus a sibling.
+    expectedUserMoves: 12,
+    presentedUserMoves: 2,
+    resolvedUserMoves: 2,
+    firstTryCorrect: 2,
+    autonomousCorrect: 2,
+    assistedCorrect: 0,
+    wrongLegal: 0,
+    technicalErrors: 0,
+    hintsUsed: 0,
+    revealedCount: 0,
+    eventIds: ['e-partial-0', 'e-partial-1'],
+  };
+  const events: OpeningMoveAttemptEvent[] = [0, 1].map((ply) => ({
+    id: `e-partial-${ply}`,
+    sessionId: 'partial-10',
+    exerciseMode: 'review' as const,
+    trainingSide: 'white' as const,
+    line: {
+      fileId: 'f',
+      pathId: 'long',
+      contentRevision: 0,
+      chessFingerprint: null,
+      side: 'white' as const,
+    },
+    plyIndex: ply * 2,
+    fenBefore: null,
+    expectedSan: ply === 0 ? 'e4' : 'Nf3',
+    proposedSan: ply === 0 ? 'e4' : 'Nf3',
+    attemptsOnPly: 1,
+    wrongCountOnPly: 0,
+    firstTrySuccess: true,
+    autonomousSuccess: true,
+    assisted: false,
+    revealed: false,
+    hintUsed: false,
+    responseTimeMs: null,
+    outcome: 'correct-first-try' as const,
+    atMs: Date.parse(at) + ply,
+    atIso: at,
+  }));
+
+  const scoped = sessionSliceForLine({
+    session,
+    events,
+    allSessionEvents: events,
+  });
+  // Must not collapse expected to the two presented plies.
+  assert.ok(scoped.expectedUserMoves > scoped.resolvedUserMoves);
+  assert.equal(qualifyOpeningSession({ session: scoped, hasPlyEvents: true }), 'incomplete');
+
+  const key = adaptiveStateKey('f', 'long', SHARED_OPENING_MODE, 0);
+  const states = reconstructSharedOpeningMastery({
+    sessions: [session],
+    events,
+    clock,
+  });
+  assert.equal(states.get(key)?.independentSuccessCount, 0);
+  assert.deepEqual(states.get(key)?.outcomeHistory, ['incomplete']);
+});
+
+test('multi-line balanced completion still credits perfect when session expected matches', () => {
+  const at = firstAt;
+  const session: OpeningTrainingSession = {
+    ...attempt('balanced', 'review').session,
+    id: 'balanced',
+    fileIds: ['f', 'f', 'f'],
+    lineIds: ['a', 'b', 'c'],
+    expectedUserMoves: 6,
+    presentedUserMoves: 6,
+    resolvedUserMoves: 6,
+    firstTryCorrect: 6,
+    autonomousCorrect: 6,
+    eventIds: ['ba0', 'ba1', 'bb0', 'bb1', 'bc0', 'bc1'],
+  };
+  const events: OpeningMoveAttemptEvent[] = (['a', 'b', 'c'] as const).flatMap((pathId) =>
+    [0, 1].map((ply) => ({
+      ...attempt('balanced', 'review').event,
+      id: `b${pathId}${ply}`,
+      sessionId: 'balanced',
+      line: {
+        fileId: 'f',
+        pathId,
+        contentRevision: 0,
+        chessFingerprint: null,
+        side: 'white' as const,
+      },
+      plyIndex: ply * 2,
+      atMs: Date.parse(at) + ply,
+      atIso: at,
+    })),
+  );
+  const key = adaptiveStateKey('f', 'a', SHARED_OPENING_MODE, 0);
+  const states = reconstructSharedOpeningMastery({ sessions: [session], events, clock });
+  assert.equal(states.get(key)?.independentSuccessCount, 1);
+  assert.deepEqual(states.get(key)?.outcomeHistory, ['perfect']);
+});
+
+test('variant change mid-session: partial new line gets no perfect; early perfect is partial SRS', () => {
+  const dueClock = fixedOpeningRevisionClock('2026-01-03T12:00:00.000Z');
+  // First establish a due ladder with a single-line perfect.
+  const first = attempt('ladder', 'play', firstAt);
+  const key = adaptiveStateKey('f', 'p', SHARED_OPENING_MODE, 0);
+  const afterFirst = reconstructSharedOpeningMastery({
+    sessions: [first.session],
+    events: [first.event],
+    clock: dueClock,
+  });
+  assert.equal(afterFirst.get(key)?.independentSuccessCount, 1);
+
+  // Early second perfect (before due) must not add an independent success.
+  const early = attempt('early-perfect', 'play', '2026-01-01T18:00:00.000Z');
+  const afterEarly = reconstructSharedOpeningMastery({
+    sessions: [first.session, early.session],
+    events: [first.event, early.event],
+    clock: dueClock,
+  });
+  assert.equal(afterEarly.get(key)?.independentSuccessCount, 1);
+  assert.equal(afterEarly.get(key)?.nextDueAtIso, afterFirst.get(key)?.nextDueAtIso);
+
+  // Bifurcation / variant change: multi-line play with only 2 of 10 plies on the new path.
+  const variantAt = secondAt;
+  const variantSession: OpeningTrainingSession = {
+    id: 'variant-switch',
+    exerciseMode: 'play',
+    trainingSide: 'white',
+    status: 'completed',
+    startedAtIso: variantAt,
+    endedAtIso: variantAt,
+    activeDurationMs: 5000,
+    fileIds: ['f', 'f'],
+    lineIds: ['old-variant', 'new-variant'],
+    expectedUserMoves: 10,
+    presentedUserMoves: 2,
+    resolvedUserMoves: 2,
+    firstTryCorrect: 2,
+    autonomousCorrect: 2,
+    assistedCorrect: 0,
+    wrongLegal: 0,
+    technicalErrors: 0,
+    hintsUsed: 0,
+    revealedCount: 0,
+    bifurcation: { creditMode: 'from-join' },
+    eventIds: ['v0', 'v1'],
+  };
+  const variantEvents: OpeningMoveAttemptEvent[] = [0, 1].map((ply) => ({
+    id: `v${ply}`,
+    sessionId: 'variant-switch',
+    exerciseMode: 'play' as const,
+    trainingSide: 'white' as const,
+    line: {
+      fileId: 'f',
+      pathId: 'new-variant',
+      contentRevision: 0,
+      chessFingerprint: null,
+      side: 'white' as const,
+    },
+    plyIndex: ply * 2,
+    fenBefore: null,
+    expectedSan: 'd4',
+    proposedSan: 'd4',
+    attemptsOnPly: 1,
+    wrongCountOnPly: 0,
+    firstTrySuccess: true,
+    autonomousSuccess: true,
+    assisted: false,
+    revealed: false,
+    hintUsed: false,
+    responseTimeMs: null,
+    outcome: 'correct-first-try' as const,
+    atMs: Date.parse(variantAt) + ply,
+    atIso: variantAt,
+  }));
+  const variantKey = adaptiveStateKey('f', 'new-variant', SHARED_OPENING_MODE, 0);
+  const afterVariant = reconstructSharedOpeningMastery({
+    sessions: [variantSession],
+    events: variantEvents,
+    clock,
+  });
+  assert.equal(afterVariant.get(variantKey)?.independentSuccessCount, 0);
+  assert.deepEqual(afterVariant.get(variantKey)?.outcomeHistory, ['incomplete']);
 });
 
 test('shared projection and unchanged planner scale to 1 000 and 5 000 lines', () => {
