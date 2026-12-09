@@ -126,9 +126,9 @@ export function reconstructAdaptiveMastery(
       });
       const at = session.endedAtIso || session.startedAtIso;
       if (input.shared && !Number.isFinite(Date.parse(at))) continue;
-      // Old multi-line counters do not prove that each known branch was completed.
-      const attributableOutcome = input.shared && multiLine && outcome === 'perfect' ? 'incomplete' : outcome;
-      state = applyOpeningOutcome(state, attributableOutcome, at, clock);
+      // Multi-line without per-line ply events is skipped above. With events,
+      // sessionSliceForLine already scoped counters — keep demonstrated perfects.
+      state = applyOpeningOutcome(state, outcome, at, clock);
       map.set(key, state);
     }
   }

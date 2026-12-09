@@ -293,16 +293,20 @@ Recette Pixel **non déclarée**. Détail : `docs/openings-0.0.8-lot09-pixel-che
 - [ ] Mise à jour depuis la Preview vc22 en conservant bibliothèque, tentatives, identifiants, acquisitions et activations.
 - [ ] Réviser une ligne parfaitement en Jouer, relever l’échéance puis consulter et lancer l’entraînement depuis Réciter. Refaire en sens inverse et vérifier l’absence d’échéance distincte.
 - [ ] Refaire après interruption, indice, coup révélé et ligne révélée. Contrôler l’historique et les catégories de résultat. Restaurer une sauvegarde de données mixtes, relancer deux fois et comparer échéances et compteurs.
-- [ ] Synchroniser entre deux comptes de test successifs puis entre deux appareils du même compte. Vérifier l’isolation du catalogue, du compteur, des données de révision et la convergence sans doublon.
+- [ ] Synchroniser entre deux comptes de test successifs puis entre deux appareils du même compte. Vérifier l’isolation du catalogue, du compteur, des données de révision et la convergence sans doublon (completed doit gagner face à un interrupted plus tardif).
 - [ ] Valider le chargement immédiat du hub et le compteur différé. Utiliser les jeux de données 1 000 et 5 000 lignes, avec et sans connexion.
 - [ ] Vérifier en portrait, clavier ouvert, FR/EN, texte agrandi et navigation gestuelle. Contrôler les cartes de lancement, les quatre onglets, le panneau de filtres, les modales et l’absence d’étirement vertical.
-- [ ] Comparer le remplissage, les proportions et la bordure de sélection dans les vues graphique et liste. Tester zoom, cadrage, transposition et retravail d’une branche.
+- [ ] Comparer le remplissage, les proportions et la bordure de sélection dans les vues graphique et liste. Tester zoom, cadrage (alternatives latérales visibles), transposition et retravail d’une branche.
 - [ ] Comparer des PGN identiques puis des PGN divergents par une variante, un commentaire, une annotation ou le camp. Renommer un exemplaire, annuler puis confirmer la suppression du seul fichier choisi, puis redémarrer et synchroniser.
 - [ ] Depuis « Analyser mes parties », importer un PGN par fichier et par collage, récupérer des parties publiques Lichess, puis importer un PGN exporté manuellement depuis Chess.com. Vérifier la première divergence et le retravail, ainsi que la séparation avec les PGN du répertoire.
 - [ ] Tester le catalogue connecté dans un environnement Supabase configuré, puis avec catalogue vide, session expirée, autorisation refusée et réseau coupé. Vérifier la relance, l’absence de deuxième connexion et l’absence de contenu d’un compte précédent.
 - [ ] Vérifier le lecteur, la dictée, Stockfish, les annotations et la reprise d’un exercice après consultation du cours.
+- [ ] **Fiabilisation** — Apprentissage : le chip « À découvrir » et la légende de la carte affichent la même unité (lignes pédagogiques) et la même règle d’activation.
+- [ ] **Fiabilisation** — Mes PGN : le compteur « N lignes » = chemins pédagogiques ; le détail « Branches » reste distinct (`branchCount`).
+- [ ] **Fiabilisation** — Session multiligne parfaite avec plies par ligne : crédit SRS / échéance cohérents (plus de reclassement systématique en incomplete).
+- [ ] **Fiabilisation** — Communauté : chrome filtres compact ; titres/CTA hub non tronqués abusivement.
 
-La recette Pixel 8 Pro reste à effectuer. Les captures Chromium et les limites sont décrites dans le [rapport du lot 12D](openings-0.0.8-lot12d.md).
+La recette Pixel 8 Pro reste à effectuer. Voir le [rapport du lot 12D](openings-0.0.8-lot12d.md) et le [rapport de fiabilisation](openings-0.0.8-lot12d-fiabilisation.md).
 
 ---
 

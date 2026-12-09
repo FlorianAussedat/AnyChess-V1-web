@@ -28,9 +28,14 @@ describe('Récite end menu — Play-aligned panel', () => {
   });
 
   it('keeps the board fully hidden during recitation', () => {
-    // ChessBoard may appear only via ReciteEndPanel after completion.
-    assert.doesNotMatch(continueScreen, /<ChessBoard[\s\S]*phase === 'reciting'/);
+    // Mid-exercise ChessBoard is Lot 04 assist-only (display); never free during recite.
+    assert.match(
+      continueScreen,
+      /!finished && snap\.phase === 'reciting' && assistBoardVisible \? \([\s\S]*?<ChessBoard/,
+    );
+    assert.match(continueScreen, /assistBoardVisible/);
     assert.match(continueScreen, /!finished &&/);
+    // End panel owns the post-completion reveal board.
     assert.match(panel, /boardRevealed \? \(\s*<View[^>]+recite-end-board-block/);
     assert.match(panel, /recite-end-reveal-board/);
     assert.match(panel, /ChessBoard/);

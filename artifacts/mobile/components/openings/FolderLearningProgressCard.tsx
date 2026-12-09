@@ -115,8 +115,11 @@ export function FolderLearningProgressCard({
         ) : null}
       </View>
 
-      <Text style={[styles.subtitle, { color: colors.mutedForeground }]} numberOfLines={1}>
-        {folderName} · {lineCount}
+      <Text style={[styles.subtitle, { color: colors.mutedForeground }]} numberOfLines={2}>
+        {folderName} · {t('openings.linesShort', { count: lineCount })}
+      </Text>
+      <Text style={[styles.activationHint, { color: colors.mutedForeground }]} numberOfLines={2}>
+        {t('openings.statsActivationVsKnowledge')}
       </Text>
 
       <View style={styles.donutRow}>
@@ -205,7 +208,9 @@ export function FolderLearningProgressCard({
             style={[styles.secondaryBtn, { borderColor: colors.border }]}
             testID={`${testID}-manage`}
           >
-            <Text style={{ color: colors.foreground }}>{t('openings.manageActivations')}</Text>
+            <Text style={[styles.actionsBtnText, { color: colors.foreground }]}>
+              {t('openings.manageActivations')}
+            </Text>
           </Pressable>
         ) : null}
         {onContinueLearning ? (
@@ -214,7 +219,12 @@ export function FolderLearningProgressCard({
             style={[styles.primaryBtn, { backgroundColor: '#C9A227' }]}
             testID={`${testID}-continue`}
           >
-            <Text style={{ color: '#1A1A1A', fontFamily: DesignTokens.typography.weightSemiBold }}>
+            <Text
+              style={[
+                styles.actionsBtnText,
+                { color: '#1A1A1A', fontFamily: DesignTokens.typography.weightSemiBold },
+              ]}
+            >
               {t('openings.continueLearning')}
             </Text>
           </Pressable>
@@ -238,6 +248,15 @@ const styles = StyleSheet.create({
     fontFamily: DesignTokens.typography.weightSemiBold,
   },
   subtitle: { fontSize: 13, fontFamily: DesignTokens.typography.weightRegular },
+  activationHint: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: DesignTokens.typography.weightRegular,
+  },
+  actionsBtnText: {
+    textAlign: 'center',
+    flexShrink: 1,
+  },
   donutRow: { marginTop: 4 },
   donut: {
     flexDirection: 'row',

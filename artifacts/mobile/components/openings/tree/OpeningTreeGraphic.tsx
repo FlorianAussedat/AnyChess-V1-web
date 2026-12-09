@@ -233,7 +233,7 @@ function TreeCanvas({
         bounds,
         viewport,
         active,
-        nodes.filter((node) => node.isContinuation),
+        nodes.filter((node) => node.isContinuation || node.isAlternative),
         readingScale.value,
         { width: NODE_WIDTH, height: NODE_HEIGHT },
       ),

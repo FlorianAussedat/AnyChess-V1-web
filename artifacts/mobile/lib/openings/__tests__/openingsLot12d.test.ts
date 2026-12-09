@@ -121,19 +121,37 @@ test('legacy and partial data do not manufacture independent practice', () => {
     ...attempt('interrupted', 'recite-line').session,
     status: 'interrupted' as const,
   };
+  // Multi-line without per-line ply events must not inherit session aggregates.
+  const multiNoEvents = {
+    ...attempt('multi-empty', 'review').session,
+    lineIds: ['p', 'other'],
+    eventIds: [],
+  };
+  const states = reconstructSharedOpeningMastery({
+    sessions: [coarsePlay, interrupted, multiNoEvents],
+    events: [],
+    clock,
+  });
+  for (const state of states.values()) {
+    assert.equal(state.independentSuccessCount, 0);
+  }
+  assert.equal(coarsePlay.exerciseMode, 'play');
+});
+
+test('multi-line session with per-line ply evidence keeps demonstrated perfect', () => {
   const multi = {
     ...attempt('multi', 'review').session,
     lineIds: ['p', 'other'],
   };
+  const key = adaptiveStateKey('f', 'p', SHARED_OPENING_MODE, 0);
   const states = reconstructSharedOpeningMastery({
-    sessions: [coarsePlay, interrupted, multi],
+    sessions: [multi],
     events: [attempt('multi', 'review').event],
     clock,
   });
-  const state = [...states.values()][0];
   assert.equal(states.size, 1);
-  assert.equal(state?.independentSuccessCount, 0);
-  assert.equal(coarsePlay.exerciseMode, 'play');
+  assert.equal(states.get(key)?.independentSuccessCount, 1);
+  assert.deepEqual(states.get(key)?.outcomeHistory, ['perfect']);
 });
 
 test('shared projection and unchanged planner scale to 1 000 and 5 000 lines', () => {

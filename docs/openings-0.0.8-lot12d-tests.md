@@ -22,14 +22,14 @@ Pour les captures, servir le dossier de sortie sur le port 39829 et utiliser un 
 | Vérification | Résultat |
 | --- | --- |
 | Typecheck mobile | Réussi |
-| Lot 12D | 9/9 |
-| Non-régression élargie, i18n comprise | 45/51, six échecs reproduits sur le HEAD du lot 12B |
-| Journal des tentatives | 4/4 fichiers en séquentiel, dont le partitionnement à 100 000 événements. Quatre cas ciblés PR09 LedgerShard ont également réussi. |
-| Captures et contrôles Chromium | 18/18 |
+| Lot 12D (après fiabilisation) | 10/10 |
+| Non-régression élargie, i18n comprise | Six suites autrefois en échec → vertes ; pédagogie / sync / backup / communauté / parties / i18n OK |
+| Journal des tentatives | Merge sync : completed gagne face à interrupted plus tardif (ordre indépendant). |
+| Captures et contrôles Chromium | 18/18 (référence V2 inchangée ; pas de re-capture art) |
 
-La suite Lot 12D vérifie la projection alternée dans les deux sens, les échéances et le plan communs, la convergence des copies d'une tentative, la prudence avec les preuves incomplètes, les volumes, la comparaison PGN et les opérations ciblées avec relecture du stockage. Elle couvre aussi la palette, les nœuds colorés et les réponses simulées du catalogue, dont l'expiration et le changement de compte.
+La suite Lot 12D vérifie la projection alternée dans les deux sens, les échéances et le plan communs, la convergence des copies d'une tentative, la prudence avec les preuves incomplètes, le crédit multiligne **avec** preuves par coup, les volumes, la comparaison PGN et les opérations ciblées avec relecture du stockage. Elle couvre aussi la palette, les nœuds colorés et les réponses simulées du catalogue, dont l'expiration et le changement de compte.
 
-La projection et deux plans prennent environ 17/78 ms (1 000/5 000 lignes) sur un premier passage dédié et 63/183 ms lors d'un passage en parallèle des suites élargies.
+La projection et deux plans prennent environ 18/40 ms (1 000/5 000 lignes) sur la passe de fiabilisation. Voir [rapport de fiabilisation](openings-0.0.8-lot12d-fiabilisation.md).
 
 <details>
 <summary>Résultat par fichier de la suite élargie</summary>
@@ -40,9 +40,9 @@ La projection et deux plans prennent environ 17/78 ms (1 000/5 000 lignes) sur u
 | `lib/communityRepertoires/__tests__/communityRepertoiresLot11.test.ts` | Réussi |
 | `lib/continueLine/__tests__/alternateReciteLot04.test.ts` | Réussi |
 | `lib/continueLine/__tests__/continueLine.test.ts` | Réussi |
-| `lib/continueLine/__tests__/reciteEndMenuUi.test.ts` | Échec reproduit sur le lot 12B |
+| `lib/continueLine/__tests__/reciteEndMenuUi.test.ts` | Réussi (fiabilisation) |
 | `lib/continueLine/__tests__/reciteEndReview.test.ts` | Réussi |
-| `lib/continueLine/__tests__/reciteLineUi.test.ts` | Échec reproduit sur le lot 12B |
+| `lib/continueLine/__tests__/reciteLineUi.test.ts` | Réussi (fiabilisation) |
 | `lib/gameRepertoireAnalysis/__tests__/gameRepertoireAnalysisLot08.test.ts` | Réussi |
 | `lib/gameRepertoireAnalysis/__tests__/gameRepertoireAnalysisLot08Reliability.test.ts` | Réussi |
 | `lib/gameRepertoireAnalysis/__tests__/gameRepertoireAnalysisLot08Validation.test.ts` | Réussi |
@@ -64,13 +64,13 @@ La projection et deux plans prennent environ 17/78 ms (1 000/5 000 lignes) sur u
 | `lib/openingStatsDashboard/__tests__/openingLineProgress.test.ts` | Réussi |
 | `lib/openingStatsDashboard/__tests__/openingStatsDashboardPr07.test.ts` | Réussi |
 | `lib/openingStatsDashboard/__tests__/openingStatsDashboardValidation.test.ts` | Réussi |
-| `lib/openingStatsDashboard/__tests__/openingStatsLayoutUx.test.ts` | Échec reproduit sur le lot 12B |
+| `lib/openingStatsDashboard/__tests__/openingStatsLayoutUx.test.ts` | Réussi (fiabilisation) |
 | `lib/openingStatsDashboard/__tests__/openingStatsUnifiedUx.test.ts` | Réussi |
 | `lib/openingStatsDashboard/__tests__/openingsStatsDataAudit.test.ts` | Réussi |
 | `lib/openingStatsDashboard/__tests__/visualHistoryUxWiring.test.ts` | Réussi |
 | `lib/openingTraining/__tests__/intelligentTrainingLot05.test.ts` | Réussi |
 | `lib/openingTraining/__tests__/intelligentTrainingReliabilityLot05.test.ts` | Réussi |
-| `lib/openingTree/__tests__/openingTreeCorrective.test.ts` | Échec reproduit sur le lot 12B |
+| `lib/openingTree/__tests__/openingTreeCorrective.test.ts` | Réussi (fiabilisation) |
 | `lib/openingTree/__tests__/openingTreeLot07.test.ts` | Réussi |
 | `lib/openingTree/__tests__/openingTreeLot07Reliability.test.ts` | Réussi |
 | `lib/openingTree/__tests__/openingTreePr08.test.ts` | Réussi |
@@ -79,13 +79,13 @@ La projection et deux plans prennent environ 17/78 ms (1 000/5 000 lignes) sur u
 | `lib/openings/__tests__/eclipseFocusThemeLot12b.test.ts` | Réussi |
 | `lib/openings/__tests__/openingTrainingTheory.test.ts` | Réussi |
 | `lib/openings/__tests__/openingsHubLoadPerf.test.ts` | Réussi |
-| `lib/openings/__tests__/openingsLearnRestructure.test.ts` | Échec reproduit sur le lot 12B |
+| `lib/openings/__tests__/openingsLearnRestructure.test.ts` | Réussi (fiabilisation) |
 | `lib/openings/__tests__/openingsLot12d.test.ts` | Réussi |
 | `lib/openings/__tests__/vc21RecipeFixes.test.ts` | Réussi |
 | `lib/openingsAssistance/__tests__/assistanceAndNav.test.ts` | Réussi |
 | `lib/personalBackup/__tests__/personalBackupLot09.test.ts` | Réussi |
 | `lib/personalBackup/__tests__/personalBackupLot09Perf.test.ts` | Réussi |
-| `lib/repertoire/__tests__/openingFolderSheetsLot02.test.ts` | Échec reproduit sur le lot 12B |
+| `lib/repertoire/__tests__/openingFolderSheetsLot02.test.ts` | Réussi (fiabilisation) |
 | `lib/repertoire/__tests__/openingFolderSheetsReliability.test.ts` | Réussi |
 
 </details>

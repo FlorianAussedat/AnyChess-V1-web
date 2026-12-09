@@ -10,7 +10,11 @@
  * Tombstones hide reset scopes across devices without deleting raw batches.
  */
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
-import { deduplicateOpeningLedger } from './deduplicateLedger.ts';
+import {
+  deduplicateOpeningLedger,
+  pickOpeningEventCopy,
+  pickOpeningSessionCopy,
+} from './deduplicateLedger.ts';
 import { CLOUD_ACTIVE_USER_KEY } from '../cloud/syncableKeys.ts';
 import { defaultKeyValueStorage, subscribeKeyValueWrites } from '../storage/AsyncKeyValueStorage.ts';
 import { monthKeyFromIso } from './identity.ts';
@@ -299,42 +303,16 @@ export function mergeOpeningStatsBatches(
 ): OpeningStatsBatchDocument {
   const month = local.month || remote.month;
   const eventMap = new Map<string, OpeningMoveAttemptEvent>();
-  for (const e of local.events) {
-    if (e?.id) eventMap.set(e.id, e);
-  }
-  for (const e of remote.events) {
-    if (e?.id && !eventMap.has(e.id)) eventMap.set(e.id, e);
+  for (const e of [...local.events, ...remote.events]) {
+    if (!e?.id) continue;
+    const previous = eventMap.get(e.id);
+    eventMap.set(e.id, previous ? pickOpeningEventCopy(previous, e) : e);
   }
   const sessionMap = new Map<string, OpeningTrainingSession>();
-  const rank = (x: OpeningTrainingSession) =>
-    x.status === 'completed' ? 3 : x.status === 'abandoned' ? 2 : x.status === 'interrupted' ? 1 : 0;
-  for (const s of local.sessions) {
-    if (s?.id) sessionMap.set(s.id, s);
-  }
-  for (const s of remote.sessions) {
+  for (const s of [...local.sessions, ...remote.sessions]) {
     if (!s?.id) continue;
-    const existing = sessionMap.get(s.id);
-    if (!existing) {
-      sessionMap.set(s.id, s);
-      continue;
-    }
-    if (rank(s) > rank(existing) || (s.endedAtIso || '') > (existing.endedAtIso || '')) {
-      sessionMap.set(s.id, {
-        ...existing,
-        ...s,
-        feeling: s.feeling ?? existing.feeling ?? null,
-        fullSolutionRequested:
-          s.fullSolutionRequested ?? existing.fullSolutionRequested ?? null,
-      });
-    } else {
-      sessionMap.set(s.id, {
-        ...s,
-        ...existing,
-        feeling: existing.feeling ?? s.feeling ?? null,
-        fullSolutionRequested:
-          existing.fullSolutionRequested ?? s.fullSolutionRequested ?? null,
-      });
-    }
+    const previous = sessionMap.get(s.id);
+    sessionMap.set(s.id, previous ? pickOpeningSessionCopy(previous, s) : s);
   }
   return {
     schemaVersion: OPENING_STATS_SCHEMA_VERSION,

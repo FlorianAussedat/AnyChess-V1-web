@@ -57,11 +57,11 @@ export function EclipseMenuTile({
           color={primary ? colors.primaryForeground : colors.mutedForeground}
         />
       </View>
-      <Text style={[styles.title, { color: fg }]} numberOfLines={2}>
+      <Text style={[styles.title, { color: fg }]} numberOfLines={3}>
         {title}
       </Text>
       {description ? (
-        <Text style={[styles.description, { color: muted }]} numberOfLines={primary ? 3 : 2}>
+        <Text style={[styles.description, { color: muted }]} numberOfLines={primary ? 4 : 3}>
           {description}
         </Text>
       ) : null}

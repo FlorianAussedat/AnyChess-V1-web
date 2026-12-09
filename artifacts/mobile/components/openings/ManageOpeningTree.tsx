@@ -15,6 +15,7 @@ import { useTranslation } from '@/hooks/useTranslation';
 import { RepertoireSidePicker, sideLabel } from '@/components/RepertoireSidePicker';
 import { requestPgnExport } from '@/lib/files/presentChessExport';
 import {
+  cachedTrainingPathsForPgn,
   flattenOpeningTree,
   hasAssignedRepertoireSide,
   isUnfiledOpeningFolder,
@@ -190,7 +191,9 @@ export function ManageOpeningTree({
                   <Text style={[styles.meta, { color: colors.mutedForeground }]}>
                     {active ? t('openings.folderActive') : t('openings.folderInactive')}
                     {' · '}
-                    {t('openings.linesShort', { count: file.summary.branchCount })}
+                    {t('openings.linesShort', {
+                      count: cachedTrainingPathsForPgn(file.pgnText).length,
+                    })}
                   </Text>
                   {fileTags.length > 0 || onManageTags ? (
                     <Pressable

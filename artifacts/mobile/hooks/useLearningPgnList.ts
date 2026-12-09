@@ -21,6 +21,13 @@ export type LearningPgnListItem = ReturnType<typeof pedagogyViewAsLegacyMastery>
   masteryRatio: number;
   activatedLines: number;
   inactiveLines: number;
+  /** Exclusive lot-03 partition counts for this PGN (training paths). */
+  partition: {
+    toDiscover: number;
+    inLearning: number;
+    knownInactive: number;
+    activatedReview: number;
+  };
 };
 
 function matchesProgressFilter(
@@ -28,12 +35,17 @@ function matchesProgressFilter(
   filter: OpeningProgressFilter,
 ): boolean {
   if (filter === 'all') return true;
-  if (filter === 'to-discover') return item.unworkedLines > 0;
-  if (filter === 'in-learning') return item.learningLines > 0;
-  if (filter === 'known')
-    return item.acquiredLines + item.consolidateLines > 0;
-  if (filter === 'activated') return item.activatedLines > 0;
-  if (filter === 'not-activated') return item.inactiveLines > 0;
+  if (filter === 'to-discover') return item.partition.toDiscover > 0;
+  if (filter === 'in-learning') return item.partition.inLearning > 0;
+  if (filter === 'known') return item.partition.knownInactive > 0;
+  if (filter === 'activated') return item.partition.activatedReview > 0;
+  if (filter === 'not-activated')
+    return (
+      item.partition.toDiscover +
+        item.partition.inLearning +
+        item.partition.knownInactive >
+      0
+    );
   return true;
 }
 
@@ -71,9 +83,28 @@ export function useLearningPgnList(
       const view = pedagogyViewAsLegacyMastery(ped);
       let activatedLines = 0;
       let inactiveLines = 0;
-      for (const path of view.paths) {
-        if (isLineActivatedForReview(snap, file.id, path.id)) activatedLines += 1;
+      const partition = {
+        toDiscover: 0,
+        inLearning: 0,
+        knownInactive: 0,
+        activatedReview: 0,
+      };
+      for (const line of view.lines) {
+        const activated = isLineActivatedForReview(snap, file.id, line.path.id);
+        if (activated) activatedLines += 1;
         else inactiveLines += 1;
+        if (activated) {
+          partition.activatedReview += 1;
+        } else if (line.pedagogicalState === 'learning') {
+          partition.inLearning += 1;
+        } else if (
+          line.pedagogicalState === 'acquired' ||
+          line.pedagogicalState === 'consolidate'
+        ) {
+          partition.knownInactive += 1;
+        } else {
+          partition.toDiscover += 1;
+        }
       }
       return {
         ...view,
@@ -84,6 +115,7 @@ export function useLearningPgnList(
         masteryRatio: view.ratio,
         activatedLines,
         inactiveLines,
+        partition,
       };
     });
     return sortLearningPgns(rows);
@@ -101,11 +133,16 @@ export function useLearningPgnList(
     let consolidateLines = 0;
     let unworkedLines = 0;
     for (const item of items) {
-      if (item.unworkedLines > 0) toDiscover += 1;
-      if (item.learningLines > 0) inLearning += 1;
-      if (item.acquiredLines + item.consolidateLines > 0) known += 1;
-      if (item.activatedLines > 0) activated += 1;
-      if (item.inactiveLines > 0) notActivated += 1;
+      // Knowledge / activation chips use training-path units (same as the
+      // folder progress card), not PGN-file counts.
+      toDiscover += item.partition.toDiscover;
+      inLearning += item.partition.inLearning;
+      known += item.partition.knownInactive;
+      activated += item.partition.activatedReview;
+      notActivated +=
+        item.partition.toDiscover +
+        item.partition.inLearning +
+        item.partition.knownInactive;
       acquiredLines += item.acquiredLines;
       learningLines += item.learningLines;
       consolidateLines += item.consolidateLines;
@@ -118,7 +155,6 @@ export function useLearningPgnList(
       known,
       activated,
       'not-activated': notActivated,
-      // Legacy line totals still useful for callers.
       acquiredLines,
       learningLines,
       consolidateLines,
