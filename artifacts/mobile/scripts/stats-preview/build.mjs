@@ -10,6 +10,13 @@ const require = createRequire(import.meta.url);
 const file = (path) => JSON.stringify(join(root, path));
 const fixture = 'globalThis.statsFixture';
 const mocks = {
+  '@/hooks/useCloudAccount': 'export const useCloudAccount = () => ({ user: { id: "demo" }, sessionReady: true });',
+  '@/lib/openingTraining/dueSummary': `export const subscribeOpeningDueSummary = () => () => {};
+    export const loadOpeningDueSummary = async () => globalThis.statsFixture.dueSummary;`,
+  '@/lib/communityRepertoires': `
+    export const getCommunityRemote = () => ({ loadCatalog: async () => ({ kind:'migration-unavailable' }) });
+    export const flushPendingDownloadCounts = async () => {};
+  `,
   'expo-router': `
     import { useEffect } from 'react';
     export const useFocusEffect = (callback) => useEffect(callback, [callback]);
@@ -19,6 +26,9 @@ const mocks = {
       const params = new URLSearchParams(location.search);
       for (const key of ['screen', 'fileId', 'pathId', 'sessionId', 'ply']) params.delete(key);
       for (const [key, value] of url.searchParams) params.set(key, value);
+      if (url.pathname.endsWith('/training')) params.set('screen', 'training');
+      if (url.pathname.endsWith('/review')) params.set('screen', 'review');
+      if (url.pathname.endsWith('/community')) params.set('screen', 'community');
       if (url.pathname.endsWith('stats-line')) params.set('screen', 'line');
       if (url.pathname.endsWith('stats-attempt')) params.set('screen', 'attempt');
       location.href = '?' + params;
@@ -31,8 +41,8 @@ const mocks = {
     isPreferencesHydrated: true,
   });`,
   '@/hooks/useAppSafeInsets': 'export const useAppSafeInsets = () => ({ contentTop: 14, contentBottom: 0 });',
-  '@/hooks/usePersonalPgnAccess': 'export const usePersonalPgnAccess = () => ({ ready: true, locked: false });',
-  '@/hooks/useRepertoireLibrary': `export const useRepertoireLibrary = () => ({ ...${fixture}, ready: true });`,
+  '@/hooks/usePersonalPgnAccess': 'export const usePersonalPgnAccess = () => ({ ready: true, locked: false, signedIn: true });',
+  '@/hooks/useRepertoireLibrary': `export const useRepertoireLibrary = () => ({ ...${fixture}, ready: true, activationReady: true, activationTick: 0 });`,
   '@/lib/navigation/useSmartBack': 'export const useSmartBack = () => () => history.back();',
   '@/hooks/useHeaderHardwareBack': 'export const useHeaderHardwareBack = () => {};',
   '@/components/SoundToggle': 'export const SoundToggle = () => null;',
@@ -49,8 +59,20 @@ const mocks = {
     export * from ${file('lib/repertoire/unfiledFolder.ts')};
     export { buildRepertoire, movesForPosition, chooseRepertoireMove } from ${file('lib/repertoire/repertoireTree.ts')};
     export const sideToPlayerColor = (side) => side === 'white' ? 'w' : 'b';
-    export const applyReviewPick = () => {};
+    export { applyReviewPick, countReviewLines, listReviewPoolEntries } from ${file('lib/repertoire/pickReviewLine.ts')};
+    export { pgnFileDisplayName } from ${file('lib/repertoire/storage/types.ts')};
+    export { repertoireService } from 'preview-repertoire-service';
+    export { openingReviewLineActivationStore } from 'preview-activation';
+
+    export { cachedTrainingPathsForPgn } from ${file('lib/repertoire/trainingPathsCache.ts')};
   `,
+  'preview-repertoire-service': `export const repertoireService = {
+    getFolders: () => ${fixture}.folders, getAllFiles: () => ${fixture}.files, migrateReviewLineActivation: async () => {},
+    getFile: (id) => ${fixture}.files.find(file => file.id === id),
+  };`,
+  'preview-activation': `export const openingReviewLineActivationStore = {
+    isReady: () => true, ensureLoaded: async () => {}, getSnapshot: () => ${fixture}.activation,
+  };`,
   '@/lib/chessCulture': `export { boardFromFen } from ${file('lib/chessCulture/quizEngine.ts')};`,
   '@/lib/openingStats': `
     export { openingStatsStore } from 'preview-stats-store';
@@ -101,7 +123,7 @@ await build({
   bundle: true,
   outfile: join(output, 'dashboard.js'),
   platform: 'browser',
-  loader: { '.js': 'jsx', '.wasm': 'dataurl' },
+  loader: { '.js': 'jsx', '.wasm': 'dataurl', '.png': 'dataurl', '.webp': 'dataurl', '.mp3': 'file' },
   resolveExtensions: ['.web.tsx', '.web.ts', '.web.js', '.tsx', '.ts', '.jsx', '.js', '.json'],
   alias: { 'react-native': 'react-native-web' },
   define: { 'process.env.NODE_ENV': '"production"', __DEV__: 'false', global: 'globalThis', 'process.env': '{}' },
@@ -112,6 +134,8 @@ await build({
         if (path === 'preview-ionicons-glyphs') return { path: join(iconFolder, 'glyphmaps/Ionicons.json') };
         if (path in mocks) return { path, namespace: 'fixture' };
         for (const [module, mock] of [
+          ['RepertoireService', 'preview-repertoire-service'],
+          ['OpeningReviewLineActivationStore', 'preview-activation'],
           ['OpeningStatsStore', 'preview-stats-store'],
           ['OpeningEnrichmentStore', 'preview-enrichment'],
           ['OpeningMasteryStore', 'preview-mastery'],

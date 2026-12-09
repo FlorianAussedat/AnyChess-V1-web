@@ -424,6 +424,63 @@ describe('multi-device sync convergence', () => {
     assert.equal(mergeOpeningStatsBatches(merged, deviceA).events.length, 2);
   });
 
+  it('B — later interrupted copy never beats an earlier completed (either merge order)', () => {
+    const completed: OpeningTrainingSession = {
+      id: 'same',
+      exerciseMode: 'recite-line',
+      trainingSide: 'white',
+      status: 'completed',
+      startedAtIso: '2024-11-01T00:00:00.000Z',
+      endedAtIso: '2024-11-01T00:10:00.000Z',
+      activeDurationMs: 1,
+      lineIds: ['p1'],
+      fileIds: ['f1'],
+      expectedUserMoves: 1,
+      presentedUserMoves: 1,
+      resolvedUserMoves: 1,
+      firstTryCorrect: 1,
+      autonomousCorrect: 1,
+      assistedCorrect: 0,
+      wrongLegal: 0,
+      technicalErrors: 0,
+      hintsUsed: 0,
+      revealedCount: 0,
+      eventIds: ['e1'],
+      feeling: 'good',
+    };
+    const interrupted: OpeningTrainingSession = {
+      ...completed,
+      status: 'interrupted',
+      endedAtIso: '2024-11-01T00:20:00.000Z',
+      feeling: null,
+      fullSolutionRequested: true,
+    };
+    const left: OpeningStatsBatchDocument = {
+      schemaVersion: OPENING_STATS_SCHEMA_VERSION,
+      month: '2024-11',
+      events: [],
+      sessions: [completed],
+      updatedAt: '2024-11-01T00:10:00.000Z',
+    };
+    const right: OpeningStatsBatchDocument = {
+      schemaVersion: OPENING_STATS_SCHEMA_VERSION,
+      month: '2024-11',
+      events: [],
+      sessions: [interrupted],
+      updatedAt: '2024-11-01T00:20:00.000Z',
+    };
+    const ab = mergeOpeningStatsBatches(left, right);
+    const ba = mergeOpeningStatsBatches(right, left);
+    assert.equal(ab.sessions.length, 1);
+    assert.equal(ba.sessions.length, 1);
+    assert.equal(ab.sessions[0]!.status, 'completed');
+    assert.equal(ba.sessions[0]!.status, 'completed');
+    assert.equal(ab.sessions[0]!.feeling, 'good');
+    assert.equal(ba.sessions[0]!.feeling, 'good');
+    assert.equal(ab.sessions[0]!.fullSolutionRequested, true);
+    assert.equal(ba.sessions[0]!.fullSolutionRequested, true);
+  });
+
   it('B — reset tombstone hides remote history and keeps post-reset work', async () => {
     const storage = new MemoryKeyValueStorage();
     const store = new OpeningStatsStore(storage);

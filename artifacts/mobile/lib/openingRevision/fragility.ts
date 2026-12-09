@@ -4,12 +4,13 @@
  * higher solely due to absolute historical attempt volume.
  */
 import type { OpeningMoveAttemptEvent, OpeningExerciseModeId } from '../openingStats/types.ts';
+import { SHARED_OPENING_SOURCE_MODES } from './reconstruct.ts';
 import { openingStatsLineKey } from '../openingStats/identity.ts';
 import { isTechnicalOutcome } from '../openingStats/rates.ts';
 
 export function computeFragilityScores(
   events: readonly OpeningMoveAttemptEvent[],
-  exerciseMode: OpeningExerciseModeId,
+  exerciseMode: OpeningExerciseModeId | 'shared',
   nowMs: number,
   windowMs = 30 * 86_400_000,
 ): Map<string, number> {
@@ -17,7 +18,9 @@ export function computeFragilityScores(
   type Acc = { asked: number; wrong: number; revealed: number; hints: number };
   const map = new Map<string, Acc>();
   for (const e of events) {
-    if (e.exerciseMode !== exerciseMode) continue;
+    if (exerciseMode === 'shared'
+      ? !SHARED_OPENING_SOURCE_MODES.some((mode) => mode === e.exerciseMode)
+      : e.exerciseMode !== exerciseMode) continue;
     if (e.atMs < since) continue;
     if (isTechnicalOutcome(e.outcome)) continue;
     const key = openingStatsLineKey(e.line.fileId, e.line.pathId);

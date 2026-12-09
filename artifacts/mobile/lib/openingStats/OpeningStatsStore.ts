@@ -10,7 +10,13 @@
  * Tombstones hide reset scopes across devices without deleting raw batches.
  */
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
-import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
+import {
+  deduplicateOpeningLedger,
+  pickOpeningEventCopy,
+  pickOpeningSessionCopy,
+} from './deduplicateLedger.ts';
+import { CLOUD_ACTIVE_USER_KEY } from '../cloud/syncableKeys.ts';
+import { defaultKeyValueStorage, subscribeKeyValueWrites } from '../storage/AsyncKeyValueStorage.ts';
 import { monthKeyFromIso } from './identity.ts';
 import {
   OPENING_STATS_BATCH_PREFIX,
@@ -297,42 +303,16 @@ export function mergeOpeningStatsBatches(
 ): OpeningStatsBatchDocument {
   const month = local.month || remote.month;
   const eventMap = new Map<string, OpeningMoveAttemptEvent>();
-  for (const e of local.events) {
-    if (e?.id) eventMap.set(e.id, e);
-  }
-  for (const e of remote.events) {
-    if (e?.id && !eventMap.has(e.id)) eventMap.set(e.id, e);
+  for (const e of [...local.events, ...remote.events]) {
+    if (!e?.id) continue;
+    const previous = eventMap.get(e.id);
+    eventMap.set(e.id, previous ? pickOpeningEventCopy(previous, e) : e);
   }
   const sessionMap = new Map<string, OpeningTrainingSession>();
-  const rank = (x: OpeningTrainingSession) =>
-    x.status === 'completed' ? 3 : x.status === 'abandoned' ? 2 : x.status === 'interrupted' ? 1 : 0;
-  for (const s of local.sessions) {
-    if (s?.id) sessionMap.set(s.id, s);
-  }
-  for (const s of remote.sessions) {
+  for (const s of [...local.sessions, ...remote.sessions]) {
     if (!s?.id) continue;
-    const existing = sessionMap.get(s.id);
-    if (!existing) {
-      sessionMap.set(s.id, s);
-      continue;
-    }
-    if (rank(s) > rank(existing) || (s.endedAtIso || '') > (existing.endedAtIso || '')) {
-      sessionMap.set(s.id, {
-        ...existing,
-        ...s,
-        feeling: s.feeling ?? existing.feeling ?? null,
-        fullSolutionRequested:
-          s.fullSolutionRequested ?? existing.fullSolutionRequested ?? null,
-      });
-    } else {
-      sessionMap.set(s.id, {
-        ...s,
-        ...existing,
-        feeling: existing.feeling ?? s.feeling ?? null,
-        fullSolutionRequested:
-          existing.fullSolutionRequested ?? s.fullSolutionRequested ?? null,
-      });
-    }
+    const previous = sessionMap.get(s.id);
+    sessionMap.set(s.id, previous ? pickOpeningSessionCopy(previous, s) : s);
   }
   return {
     schemaVersion: OPENING_STATS_SCHEMA_VERSION,
@@ -457,6 +437,7 @@ export function mergeOpeningStatsBatchPayload(
 
 export class OpeningStatsStore {
   private meta: OpeningStatsMetaDocument | null = null;
+  private cacheGeneration = 0;
   private readonly batchCache = new Map<string, OpeningStatsBatchDocument>();
   private writeChain: Promise<void> = Promise.resolve();
   private readonly storage: KeyValueStorage;
@@ -466,25 +447,23 @@ export class OpeningStatsStore {
   }
 
   discardCached(): void {
+    this.cacheGeneration += 1;
     this.meta = null;
     this.batchCache.clear();
   }
 
   async loadMeta(): Promise<OpeningStatsMetaDocument> {
     if (this.meta) return this.meta;
+    const generation = this.cacheGeneration;
+    let result: OpeningStatsMetaDocument;
     try {
       const raw = await this.storage.getItem(OPENING_STATS_META_KEY);
-      if (!raw) {
-        this.meta = emptyMeta();
-        return this.meta;
-      }
-      const parsed = validateMeta(JSON.parse(raw));
-      this.meta = parsed ?? emptyMeta();
-      return this.meta;
+      result = raw ? (validateMeta(JSON.parse(raw)) ?? emptyMeta()) : emptyMeta();
     } catch {
-      this.meta = emptyMeta();
-      return this.meta;
+      result = emptyMeta();
     }
+    if (generation === this.cacheGeneration) this.meta = result;
+    return result;
   }
 
   private async saveMeta(meta: OpeningStatsMetaDocument): Promise<void> {
@@ -521,6 +500,7 @@ export class OpeningStatsStore {
   async loadBatch(month: string): Promise<OpeningStatsBatchDocument> {
     const cached = this.batchCache.get(month);
     if (cached) return cached;
+    const generation = this.cacheGeneration;
     const meta = await this.loadMeta();
     const monthly =
       (await this.readRawBatch(openingStatsBatchKey(month), month)) ?? emptyBatch(month);
@@ -530,7 +510,7 @@ export class OpeningStatsStore {
       const part = await this.readRawBatch(openingStatsBatchPartKey(month, i), month);
       if (part) merged = mergeOpeningStatsBatches(merged, part);
     }
-    this.batchCache.set(month, merged);
+    if (generation === this.cacheGeneration) this.batchCache.set(month, merged);
     return merged;
   }
 
@@ -882,11 +862,11 @@ export class OpeningStatsStore {
               .map((t) => [t.folderId!, options.folderPathIds!] as const),
           )
         : undefined);
-    return {
-      meta,
-      events: applyTombstonesToEvents(events, meta.tombstones, folderLineKeys),
-      sessions: applyTombstonesToSessions(sessions, meta.tombstones, folderLineKeys),
-    };
+    const live = deduplicateOpeningLedger(
+      applyTombstonesToSessions(sessions, meta.tombstones, folderLineKeys),
+      applyTombstonesToEvents(events, meta.tombstones, folderLineKeys),
+    );
+    return { meta, ...live };
   }
 
   /** Voluntary reset — keeps raw history, hides via tombstone (sync-safe). */
@@ -932,7 +912,16 @@ let _openingStatsStore: OpeningStatsStore | null = null;
 
 /** Lazy singleton — avoids TDZ if storage modules import sync helpers. */
 export function getOpeningStatsStore(): OpeningStatsStore {
-  if (!_openingStatsStore) _openingStatsStore = new OpeningStatsStore();
+  if (!_openingStatsStore) {
+    const store = new OpeningStatsStore();
+    _openingStatsStore = store;
+    subscribeKeyValueWrites((key, source) => {
+      if (key === CLOUD_ACTIVE_USER_KEY ||
+        (source === 'cloud' && (key === OPENING_STATS_META_KEY || isOpeningStatsBatchKey(key)))) {
+        store.discardCached();
+      }
+    });
+  }
   return _openingStatsStore;
 }
 

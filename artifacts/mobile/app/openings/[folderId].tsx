@@ -20,7 +20,7 @@ import { GuestLibraryLock } from '@/components/openings/GuestLibraryLock';
 import { OpeningFolderBreadcrumb } from '@/components/openings/OpeningFolderBreadcrumb';
 import { LearningMasteryFilters, emptyFilterCopy } from '@/components/openings/LearningMasteryFilters';
 import { LearningPgnCard } from '@/components/openings/LearningPgnCard';
-import { DesignTokens } from '@/constants/designTokens';
+import { EclipseFocusTokens } from '@/constants/eclipseFocusTokens';
 import { FolderSheetCompactCard } from '@/components/openings/folderSheet/FolderSheetCompactCard';
 import { FolderLearningProgressCard } from '@/components/openings/FolderLearningProgressCard';
 import { useFolderLearningProgress } from '@/hooks/useFolderLearningProgress';
@@ -156,21 +156,25 @@ export default function LearnFolderScreen() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, paddingHorizontal: 14, gap: 12 },
-  folderName: {
-    fontSize: 22,
-    lineHeight: 28,
-    fontFamily: DesignTokens.typography.weightBold,
+  root: {
+    flex: 1,
+    paddingHorizontal: EclipseFocusTokens.spacing.screenX,
+    gap: EclipseFocusTokens.spacing.md,
   },
-  list: { gap: 10, paddingBottom: 20 },
+  folderName: {
+    fontSize: EclipseFocusTokens.typography.pageTitle - 4,
+    lineHeight: 28,
+    fontFamily: EclipseFocusTokens.typography.weightBold,
+  },
+  list: { gap: EclipseFocusTokens.spacing.md, paddingBottom: 20 },
   hint: {
-    fontSize: 13,
+    fontSize: EclipseFocusTokens.typography.secondary,
     lineHeight: 18,
-    fontFamily: DesignTokens.typography.weightRegular,
+    fontFamily: EclipseFocusTokens.typography.weightRegular,
   },
   empty: {
-    fontSize: 14,
-    fontFamily: DesignTokens.typography.weightRegular,
+    fontSize: EclipseFocusTokens.typography.body,
+    fontFamily: EclipseFocusTokens.typography.weightRegular,
     textAlign: 'center',
     paddingVertical: 28,
     lineHeight: 20,

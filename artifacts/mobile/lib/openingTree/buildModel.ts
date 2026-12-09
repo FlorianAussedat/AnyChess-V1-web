@@ -1,3 +1,5 @@
+import { openingMasteryStore } from '../repertoire/OpeningMasteryStore.ts';
+import { legacyOpeningHistoryForLines } from '../openingPedagogy/legacyOpeningHistory.ts';
 /**
  * Offline facade: repertoire → tree forest + mastery projection (PR08).
  *
@@ -6,7 +8,7 @@
  * mastery mode changes.
  */
 import { openingStatsStore } from '../openingStats/OpeningStatsStore.ts';
-import { reconstructAdaptiveMastery } from '../openingRevision/reconstruct.ts';
+import { reconstructSharedOpeningMastery } from '../openingRevision/reconstruct.ts';
 import { systemOpeningRevisionClock } from '../openingRevision/clock.ts';
 import type { OpeningAdaptiveMasteryState } from '../openingRevision/types.ts';
 import type {
@@ -141,12 +143,11 @@ export async function buildOpeningTreeModel(input: {
         }
       : systemOpeningRevisionClock();
 
-  const masteryStates = reconstructAdaptiveMastery({
+  const masteryStates = reconstructSharedOpeningMastery({
     sessions,
     events,
     currentRevisionByLine: revisionMap,
     clock,
-    modes: [mode],
   });
 
   // Keep current revision only
@@ -158,6 +159,7 @@ export async function buildOpeningTreeModel(input: {
     if (cur != null && state.contentRevision !== cur) continue;
     current.set(key, state);
   }
+  await openingMasteryStore.ensureLoaded().catch(() => {});
   const pedagogicalStates = derivePedagogicalStates({
     sessions,
     events,
@@ -167,6 +169,7 @@ export async function buildOpeningTreeModel(input: {
       contentRevision: l.contentRevision,
     })),
     modes: ['play', 'recite-line', 'review', 'learn'],
+    legacyBinaryHistoryByLine: legacyOpeningHistoryForLines(lines),
   });
   const statsMs = performance.now() - tStats;
   const totalMs = Date.now() - t0;

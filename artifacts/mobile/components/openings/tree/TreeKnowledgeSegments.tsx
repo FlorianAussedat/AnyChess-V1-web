@@ -5,6 +5,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import type { TreeKnowledgeVisual } from '@/lib/openingTree';
+import { useColors } from '@/hooks/useColors';
 
 export function TreeKnowledgeSegments({
   visual,
@@ -16,13 +17,19 @@ export function TreeKnowledgeSegments({
   /** Optional « 11 / 20 acquises » caption. */
   caption?: string;
 }) {
+  const colors = useColors();
   if (visual.unavailable) {
     return (
       <View
         style={[styles.wrap, compact && styles.wrapCompact]}
         testID="tree-knowledge-unavailable"
       >
-        <View style={[styles.track, { backgroundColor: '#9AA3AF' }]} />
+        <View
+          style={[
+            styles.track,
+            { backgroundColor: colors.masteryNeutral ?? '#8995A5' },
+          ]}
+        />
       </View>
     );
   }
@@ -68,6 +75,20 @@ export function TreeKnowledgeSegments({
   );
 }
 
+/** Fill mixed nodes using the actual branch ratios. Preserve the enclosing selection border. */
+export function TreeKnowledgeFill({ visual }: { visual?: TreeKnowledgeVisual }) {
+  if (!visual?.mixed) return null;
+  return (
+    <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no"
+      style={[StyleSheet.absoluteFill, { flexDirection: 'row', overflow: 'hidden', borderRadius: 7 }]}
+      testID="tree-knowledge-fill">
+      {visual.segments.map(({ state, ratio, color }) => (
+        <View key={state} style={{ flex: ratio, backgroundColor: color }} />
+      ))}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   wrap: { gap: 2, width: '100%' },
   wrapCompact: { marginTop: 2 },
@@ -81,7 +102,7 @@ const styles = StyleSheet.create({
   },
   caption: {
     fontSize: 10,
-    color: 'rgba(245,247,250,0.92)',
+    color: '#F2F0EA',
     fontFamily: 'Inter_500Medium',
   },
 });

@@ -1,12 +1,30 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { ScrollView, Text, View } from 'react-native';
 import { createRoot } from 'react-dom/client';
 import { Chess } from 'chess.js';
 import { collectDashboardLines } from '../../lib/openingStatsDashboard/scope';
 import type { RepertoireFolder, StoredPgnFile } from '../../lib/repertoire/storage/types';
 import type { OpeningMoveAttemptEvent, OpeningTrainingSession } from '../../lib/openingStats/types';
+import Hub from '../../app/openings/index';
+import Training from '../../app/openings/training';
+import Review from '../../app/openings/review';
+import PersonalGames from '../../app/openings/personal-games';
+import Community from '../../app/openings/community/index';
+import { reconstructSharedOpeningMastery } from '../../lib/openingRevision/reconstruct';
+import { openingStatsLineKey } from '../../lib/openingStats/identity';
+import { useColors } from '../../hooks/useColors';
+import { OpeningTreeGraphic } from '../../components/openings/tree/OpeningTreeGraphic';
+import { OpeningTreeVertical } from '../../components/openings/tree/OpeningTreeVertical';
+import { RepertoireDuplicateGroups } from '../../components/openings/tree/RepertoireDuplicateGroups';
+import { buildOpeningTree } from '../../lib/openingTree/buildTree';
+import { knowledgeVisualForNode, difficultyVisualFromPerformance } from '../../lib/openingTree/nodeVisual';
+import { buildForestMovePerformance } from '../../lib/openingTree/nodeDifficulty';
+import { derivePedagogicalStates } from '../../lib/openingPedagogy/derivePedagogicalState';
 import Stats from '../../app/openings/stats';
 import Line from '../../app/openings/stats-line';
 import Attempt from '../../app/openings/stats-attempt';
+
+import { EclipseFocusThemeProvider } from '../../contexts/EclipseFocusTheme';
 
 const params = new URLSearchParams(location.search);
 const regular = params.get('profile') === 'regular';
@@ -104,7 +122,14 @@ if (params.get('profile') === 'single') {
   // Untimed legacy mastery establishes a ninth discovery without a dated attempt.
 }
 
-const fixture = { folders, files, sessions, events, legacy: regular ? {} : {
+const activation = { version: 1, migratedAt: importedAt,
+  lines: Object.fromEntries(lines.map((line) => [openingStatsLineKey(line.fileId, line.pathId), { activated: true }])) };
+const dueStates = reconstructSharedOpeningMastery({ sessions, events });
+const dueSummary = {
+  count: [...dueStates.values()].filter((state) => state.nextDueAtIso && Date.parse(state.nextDueAtIso) <= now.getTime()).length,
+  expires: Infinity,
+};
+const fixture = { folders, files, sessions, events, activation, dueSummary, legacy: regular ? {} : {
   [`${trained[8].fileId}:${trained[8].pathId}`]: { recent: ['success'] },
 }, getAllFiles: () => files };
 Object.assign(globalThis, { statsFixture: fixture });
@@ -114,6 +139,68 @@ if (params.get('screen') === 'line' && !params.has('fileId')) {
   params.set('pathId', dragon[0].pathId);
   history.replaceState(null, '', `?${params}`);
 }
+function TreeFixture() {
+  const colors = useColors();
+  const treeLines = [dragon[0], italian[0], italian[1]].map((line, index) => ({
+    ...line,
+    pathSans: index === 2 ? ['e4', 'e5', 'Bc4'] : line.pathSans.slice(0, 4),
+    startFen: new Chess().fen(),
+  }));
+  const forest = buildOpeningTree({ lines: treeLines });
+  const knowledge = derivePedagogicalStates({ lines: treeLines, sessions, events });
+  const [selectedId, setSelectedId] = useState([...forest.nodes.values()].find((node) => node.san === 'e5')?.id ?? null);
+  const difficulty = params.get('screen') === 'tree-difficulty';
+  const viewList = params.get('screen') === 'tree-list';
+  const perf = buildForestMovePerformance({ forest, events });
+  const expanded = new Set([...forest.nodes.values()].filter((node) => node.plyIndex < 3).map((node) => node.id));
+  const props = {
+    forest, selectedId, expanded, onSelect: setSelectedId, mode: 'review' as const, masteryStates: dueStates,
+    knowledgeVisuals: difficulty ? undefined : new Map([...forest.nodes.values()].map((node) => [
+      node.id, knowledgeVisualForNode({ node, pedagogicalStates: knowledge }),
+    ])),
+    nodeColors: difficulty ? new Map([...perf.entries()].map(([id, item]) => [
+      id, difficultyVisualFromPerformance(item).color,
+    ])) : undefined,
+  };
+  const labels = {
+    fit: 'Ajuster', recenter: 'Recentrer', fullscreen: 'Plein écran', exitFullscreen: 'Fermer',
+    zoomIn: 'Agrandir', zoomOut: 'Réduire', position: 'Position', root: 'Départ',
+    lines: 'lignes', continuations: 'continuations', ending: 'fin', transposition: 'transposition',
+    unevaluated: 'Non évalué', folded: (count: number) => `${count} continuations`,
+    acquiredOfTotal: (acquired: number, total: number) => `${acquired}/${total} acquises`,
+  };
+  return <View style={{ flex: 1, backgroundColor: colors.background, padding: 14, paddingTop: 24, gap: 10 }} testID="lot12d-tree-fixture">
+    <Text style={{ color: colors.foreground, fontSize: 22 }}>Arbre du répertoire</Text>
+    <Text style={{ color: colors.primary }}>{difficulty ? 'Difficultés' : 'Connaissances'}</Text>
+    {viewList ? <OpeningTreeVertical {...props} labels={labels} pedagogicalStates={knowledge} /> :
+      <OpeningTreeGraphic {...props} labels={labels} position={null} unevaluatedLabel="Non évalué" />}
+  </View>;
+}
+
+function DuplicateFixture() {
+  const colors = useColors();
+  const [rows, setRows] = useState([
+    files[0],
+    { ...files[0], id: 'duplicate', filename: 'Copie.pgn', displayName: 'Copie de la Sicilienne',
+      pgnText: files[0].pgnText.replace('e4', 'e4 {Contrôler le centre}') },
+  ]);
+  return <ScrollView style={{ flex: 1, backgroundColor: colors.background }} contentContainerStyle={{ padding: 14, gap: 12 }}>
+    <Text style={{ color: colors.foreground, fontSize: 22 }}>Santé du répertoire</Text>
+    <RepertoireDuplicateGroups folders={folders} files={rows} onOpen={() => {}}
+      onRename={async (id, name) => setRows((state) => state.map((file) => file.id === id ? { ...file, displayName: name } : file))}
+      onDelete={async (id) => setRows((state) => state.filter((file) => file.id !== id))} />
+  </ScrollView>;
+}
+
 createRoot(document.getElementById('root')!).render(
-  params.get('screen') === 'line' ? <Line /> : params.get('screen') === 'attempt' ? <Attempt /> : <Stats />,
+  <EclipseFocusThemeProvider>
+    {params.get('screen')?.startsWith('tree-') ? <TreeFixture /> :
+      params.get('screen') === 'duplicates' ? <DuplicateFixture /> :
+      params.get('screen') === 'hub' ? <Hub /> :
+      params.get('screen') === 'training' ? <Training /> :
+      params.get('screen') === 'review' ? <Review /> :
+      params.get('screen') === 'personal-games' ? <PersonalGames /> :
+      params.get('screen') === 'community' ? <Community /> :
+      params.get('screen') === 'line' ? <Line /> : params.get('screen') === 'attempt' ? <Attempt /> : <Stats />}
+  </EclipseFocusThemeProvider>,
 );

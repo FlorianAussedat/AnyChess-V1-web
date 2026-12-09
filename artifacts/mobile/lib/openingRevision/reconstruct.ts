@@ -2,6 +2,8 @@
  * Reconstruct adaptive mastery states from the PR05 opening-stats ledger.
  * Ledger remains source of truth; this projection is pure and cacheable.
  */
+import { deduplicateOpeningLedger } from '../openingStats/deduplicateLedger.ts';
+import { sessionSliceForLine } from '../openingPedagogy/qualifyPresentation.ts';
 import { openingStatsLineKey } from '../openingStats/identity.ts';
 import type {
   OpeningExerciseModeId,
@@ -23,6 +25,7 @@ export type ReconstructInput = {
   clock?: OpeningRevisionClock;
   /** Modes to project (default: recite-line + review + play). */
   modes?: readonly OpeningExerciseModeId[];
+  shared?: boolean;
 };
 
 function stateKey(
@@ -34,6 +37,14 @@ function stateKey(
   return `${fileId}:${pathId}:${mode}:${revision}`;
 }
 
+/** Synthetic projection key. It is never written as an attempt modality. */
+export const SHARED_OPENING_MODE = 'review' as const;
+export const SHARED_OPENING_SOURCE_MODES = ['play', 'recite-line', 'review'] as const;
+
+export function reconstructSharedOpeningMastery(input: Omit<ReconstructInput, 'modes' | 'shared'>) {
+  return reconstructAdaptiveMastery({ ...input, shared: true, modes: SHARED_OPENING_SOURCE_MODES });
+}
+
 export function reconstructAdaptiveMastery(
   input: ReconstructInput,
 ): Map<string, OpeningAdaptiveMasteryState> {
@@ -41,14 +52,17 @@ export function reconstructAdaptiveMastery(
   const modes = new Set(
     input.modes ?? (['recite-line', 'review', 'play'] as OpeningExerciseModeId[]),
   );
+  const ledger = input.shared
+    ? deduplicateOpeningLedger(input.sessions, input.events ?? [])
+    : { sessions: input.sessions, events: input.events ?? [] };
   const eventsBySession = new Map<string, OpeningMoveAttemptEvent[]>();
-  for (const e of input.events ?? []) {
+  for (const e of ledger.events) {
     const list = eventsBySession.get(e.sessionId) ?? [];
     list.push(e);
     eventsBySession.set(e.sessionId, list);
   }
 
-  const ordered = [...input.sessions].sort((a, b) => {
+  const ordered = [...ledger.sessions].sort((a, b) => {
     const at = a.endedAtIso || a.startedAtIso;
     const bt = b.endedAtIso || b.startedAtIso;
     if (at !== bt) return at.localeCompare(bt);
@@ -58,31 +72,42 @@ export function reconstructAdaptiveMastery(
   const map = new Map<string, OpeningAdaptiveMasteryState>();
 
   for (const session of ordered) {
+    const mode = input.shared ? SHARED_OPENING_MODE : session.exerciseMode;
+    const seenLines = new Set<string>();
     if (!modes.has(session.exerciseMode)) continue;
     for (let i = 0; i < session.lineIds.length; i += 1) {
       const pathId = session.lineIds[i]!;
       const fileId = session.fileIds[i] ?? session.fileIds[0];
       if (!fileId) continue;
-      const sessionEvents = (eventsBySession.get(session.id) ?? []).filter(
+      const allSessionEvents = eventsBySession.get(session.id) ?? [];
+      const sessionEvents = allSessionEvents.filter(
         (e) => e.line.fileId === fileId && e.line.pathId === pathId,
       );
-      const revision =
-        sessionEvents[0]?.line.contentRevision ??
-        input.currentRevisionByLine?.get(openingStatsLineKey(fileId, pathId)) ??
-        0;
-      const current = input.currentRevisionByLine?.get(openingStatsLineKey(fileId, pathId));
-      if (current != null && revision !== current) {
-        // Historical revision — still reconstruct under its own key, not “current”.
-      }
+      const lineKey = openingStatsLineKey(fileId, pathId);
+      if (input.shared && seenLines.has(lineKey)) continue;
+      seenLines.add(lineKey);
+      const multiLine = session.lineIds.length > 1;
+      if (input.shared && multiLine && sessionEvents.length === 0) continue;
+      const scoped = input.shared && multiLine
+        ? sessionSliceForLine({
+            session,
+            events: sessionEvents,
+            allSessionEvents,
+          })
+        : session;
+      const revision = sessionEvents[0]?.line.contentRevision ??
+        (input.shared ? 0 : input.currentRevisionByLine?.get(lineKey) ?? 0);
+      // Coarse rows can describe the legacy revision, never an edited PGN.
+      if (input.shared && sessionEvents.some((event) => event.line.contentRevision !== revision)) continue;
 
-      const key = stateKey(fileId, pathId, session.exerciseMode, revision);
+      const key = stateKey(fileId, pathId, mode, revision);
       let state =
         map.get(key) ??
         emptyAdaptiveState({
           fileId,
           pathId,
           contentRevision: revision,
-          exerciseMode: session.exerciseMode,
+          exerciseMode: mode,
           trainingSide: session.trainingSide,
         });
 
@@ -92,17 +117,22 @@ export function reconstructAdaptiveMastery(
           fileId,
           pathId,
           contentRevision: revision,
-          exerciseMode: session.exerciseMode,
+          exerciseMode: mode,
           trainingSide: session.trainingSide,
         });
       }
 
       const outcome = qualifyOpeningSession({
-        session,
+        session: input.shared && !multiLine && scoped.fullSolutionRequested && scoped.revealedCount === 0
+          ? { ...scoped, revealedCount: 1 }
+          : scoped,
         requirePlyDetail: session.exerciseMode === 'play',
         hasPlyEvents: sessionEvents.length > 0,
       });
       const at = session.endedAtIso || session.startedAtIso;
+      if (input.shared && !Number.isFinite(Date.parse(at))) continue;
+      // Multi-line without per-line ply events is skipped above. With events,
+      // sessionSliceForLine already scoped counters — keep demonstrated perfects.
       state = applyOpeningOutcome(state, outcome, at, clock);
       map.set(key, state);
     }

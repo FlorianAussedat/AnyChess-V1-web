@@ -44,13 +44,13 @@ function intensityColor(intensity: ActivityIntensity, colors: ReturnType<typeof 
     case 'none':
       return colors.muted;
     case 'low':
-      return '#2F6B4F';
+      return colors.masteryAcquired ? `${colors.masteryAcquired}66` : '#2F6B4F';
     case 'mid':
-      return '#3D9A6A';
+      return colors.masteryAcquired ?? '#53BA90';
     case 'high':
-      return '#4CBF7F';
+      return colors.masteryAcquired ?? '#53BA90';
     case 'max':
-      return '#6EE7A8';
+      return colors.masteryAcquired ? '#7ED4B0' : '#6EE7A8';
     default:
       return colors.muted;
   }
@@ -292,9 +292,10 @@ export function ActivityCalendarSection({
               >
                 <Text
                   style={{
-                    color: day.intensity === 'none' || day.intensity === 'future'
-                      ? colors.mutedForeground
-                      : '#FFFFFF',
+                    color:
+                      day.intensity === 'none' || day.intensity === 'future'
+                        ? colors.mutedForeground
+                        : colors.primaryForeground,
                     fontSize: 11,
                     fontFamily: DesignTokens.typography.weightSemiBold,
                   }}
@@ -458,7 +459,7 @@ const styles = StyleSheet.create({
   toolbar: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
   chip: {
     borderWidth: 0,
-    borderRadius: 999,
+    borderRadius: 10,
     paddingHorizontal: 10,
     paddingVertical: 6,
   },

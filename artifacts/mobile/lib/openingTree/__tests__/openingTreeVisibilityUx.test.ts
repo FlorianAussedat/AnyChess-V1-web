@@ -329,7 +329,7 @@ describe('side filtering contract in screen wiring', () => {
     assert.doesNotMatch(panel, /showMastery|masteryOpen|onShowMasteryChange/);
     assert.doesNotMatch(screen, /showMastery|setShowMastery|masteryOpen/);
     assert.doesNotMatch(screen, /showStats=\{/);
-    assert.match(screen, /buildOpeningTreeModel\(\{ \.\.\.request, mode \}\)/);
+    assert.match(screen, /buildOpeningTreeModel\(\{\s*\.\.\.request, mode,/);
     assert.match(vertical, /buildOpeningTreeNodeStats/);
     assert.match(vertical, /tree-node-mastery-/);
     assert.match(graphic, /masteryByNode/);

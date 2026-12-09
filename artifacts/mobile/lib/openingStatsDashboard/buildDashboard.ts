@@ -1,8 +1,9 @@
+import { legacyOpeningHistoryForLines } from '../openingPedagogy/legacyOpeningHistory.ts';
 /**
  * Facade: load local ledger + repertoire → filtered dashboard model (offline).
  */
 import { openingStatsStore } from '../openingStats/OpeningStatsStore.ts';
-import { reconstructAdaptiveMastery } from '../openingRevision/reconstruct.ts';
+import { reconstructSharedOpeningMastery } from '../openingRevision/reconstruct.ts';
 import { systemOpeningRevisionClock } from '../openingRevision/clock.ts';
 import type { OpeningAdaptiveMasteryState } from '../openingRevision/types.ts';
 import type { RepertoireFolder, StoredPgnFile } from '../repertoire/storage/types.ts';
@@ -11,7 +12,6 @@ import { openingMasteryStore } from '../repertoire/OpeningMasteryStore.ts';
 import { openingReviewLineActivationStore } from '../repertoire/OpeningReviewLineActivationStore.ts';
 import { isReviewActivationReady } from '../repertoire/openingReviewLineActivation.ts';
 import { isLineEffectivelyActivatedForReview } from '../repertoire/effectiveReviewActivation.ts';
-import { openingLineKey } from '../repertoire/openingMastery.ts';
 import {
   filterEventsByPeriod,
   filterSessionsByPeriod,
@@ -201,12 +201,11 @@ export async function buildOpeningStatsDashboard(input: {
         }
       : clock;
 
-  const masteryStates = reconstructAdaptiveMastery({
+  const masteryStates = reconstructSharedOpeningMastery({
     sessions,
     events,
     currentRevisionByLine: revisionMap,
     clock: masteryClock,
-    modes: unified.mastery,
   });
 
   const currentMastery = new Map<string, OpeningAdaptiveMasteryState>();
@@ -218,19 +217,6 @@ export async function buildOpeningStatsDashboard(input: {
   }
 
   // Legacy binary histories — flag limited data only; never invent RCA credits.
-  const legacyBinaryHistoryByLine = new Map<string, readonly unknown[]>();
-  const snap = openingMasteryStore.getSnapshot();
-  for (const line of lines) {
-    const key = openingLineKey(line.fileId, line.pathId);
-    const hist = snap.lines[key]?.recent;
-    if (hist && hist.length > 0) {
-      legacyBinaryHistoryByLine.set(
-        openingStatsLineKey(line.fileId, line.pathId),
-        hist,
-      );
-    }
-  }
-
   const pedagogicalStates = derivePedagogicalStates({
     sessions,
     events,
@@ -239,7 +225,7 @@ export async function buildOpeningStatsDashboard(input: {
       pathId: l.pathId,
       contentRevision: l.contentRevision,
     })),
-    legacyBinaryHistoryByLine,
+    legacyBinaryHistoryByLine: legacyOpeningHistoryForLines(lines),
     modes: ['play', 'recite-line', 'review', 'learn'],
   });
 

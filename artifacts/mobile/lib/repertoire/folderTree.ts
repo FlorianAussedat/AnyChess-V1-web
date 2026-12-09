@@ -16,6 +16,7 @@ import {
   sortFolders,
   type OpeningLibrarySortMode,
 } from './openingSort.ts';
+import { cachedTrainingPathsForPgn } from './trainingPathsCache.ts';
 
 /** Same id as `UNFILED_OPENING_FOLDER_ID` (kept local to avoid a types cycle). */
 const UNFILED_OPENING_FOLDER_ID = 'folder_system_unfiled';
@@ -181,9 +182,17 @@ export function listChildFolders<F extends TreeFolder>(
   );
 }
 
-/** Studies + recursive studies under descendants (unique by id). */
+/**
+ * Studies + recursive studies under descendants (unique by id).
+ * `lineCount` is pedagogical training paths (same unit as stats / learning),
+ * not raw (position→move) branch edges.
+ */
 export function countLinesInFolderSubtree(
-  files: readonly { folderId: string; summary?: { branchCount?: number } }[],
+  files: readonly {
+    folderId: string;
+    pgnText?: string;
+    summary?: { branchCount?: number };
+  }[],
   folders: readonly { id: string; parentId?: string | null }[],
   rootId: string,
 ): { fileCount: number; lineCount: number } {
@@ -193,6 +202,10 @@ export function countLinesInFolderSubtree(
   for (const file of files) {
     if (!ids.has(file.folderId)) continue;
     fileCount += 1;
+    if (typeof file.pgnText === 'string' && file.pgnText.length > 0) {
+      lineCount += cachedTrainingPathsForPgn(file.pgnText).length;
+      continue;
+    }
     const branches = file.summary?.branchCount;
     lineCount += typeof branches === 'number' && branches > 0 ? branches : 1;
   }

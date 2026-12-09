@@ -128,7 +128,8 @@ describe('OpeningReviewLineActivationStore', () => {
   it('registers syncable corpus document', () => {
     assert.ok(SYNCABLE_STORAGE_KEYS.includes(StorageKeys.openingReviewLineActivation.key));
     assert.equal(isOpeningsCorpusStorageKey(StorageKeys.openingReviewLineActivation.key), true);
-    assert.equal(SYNCABLE_STORAGE_KEYS.length, 22);
+    // Lot 11 added community download journals → 24 syncable corpus keys.
+    assert.equal(SYNCABLE_STORAGE_KEYS.length, 24);
     assert.ok(validateOpeningReviewLineActivation(emptyOpeningReviewLineActivation()));
   });
 

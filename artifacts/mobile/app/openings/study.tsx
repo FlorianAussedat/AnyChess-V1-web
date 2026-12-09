@@ -669,7 +669,11 @@ export default function OpeningStudyScreen() {
           <Ionicons
             name={selectedLineActivated ? 'checkbox' : 'square-outline'}
             size={16}
-            color={selectedLineActivated ? '#2F9E44' : colors.foreground}
+            color={
+              selectedLineActivated
+                ? colors.masteryAcquired ?? '#53BA90'
+                : colors.foreground
+            }
           />
           <Text style={[styles.actionLabel, { color: colors.foreground }]}>
             {selectedLineActivated

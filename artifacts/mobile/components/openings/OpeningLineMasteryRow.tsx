@@ -2,7 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useColors } from '@/hooks/useColors';
 import { useTranslation } from '@/hooks/useTranslation';
-import { DesignTokens } from '@/constants/designTokens';
+import { EclipseFocusTokens } from '@/constants/eclipseFocusTokens';
 import type { OpeningLineMasteryView, OpeningRevisionResult } from '@/lib/repertoire';
 import type { PedagogicalStateId } from '@/lib/openingPedagogy';
 
@@ -61,6 +61,17 @@ export function OpeningLineMasteryRow({
     if (sessionsHint) statusText = `${statusText} · ${sessionsHint}`;
   }
 
+  const statusColor =
+    ped === 'acquired' || line.mastered
+      ? colors.masteryAcquired ?? colors.primary
+      : ped === 'consolidate'
+        ? colors.masteryFragile ?? colors.destructive
+        : ped === 'learning'
+          ? colors.masteryLearning ?? colors.mutedForeground
+          : ped === 'unworked'
+            ? colors.masteryNeutral ?? colors.mutedForeground
+            : colors.mutedForeground;
+
   return (
     <Pressable
       onPress={onPress}
@@ -68,10 +79,17 @@ export function OpeningLineMasteryRow({
       style={({ pressed }) => [
         styles.row,
         {
-          backgroundColor: selected ? colors.secondary : colors.card,
-          borderColor: selected ? colors.primary : colors.border,
+          borderBottomColor: colors.border,
+          backgroundColor: selected ? colors.surfaceElevated ?? colors.secondary : 'transparent',
           opacity: pressed ? 0.8 : 1,
         },
+        selected
+          ? {
+              borderLeftWidth: 3,
+              borderLeftColor: colors.primary,
+              paddingLeft: 9,
+            }
+          : null,
       ]}
     >
       <View style={styles.main}>
@@ -79,15 +97,7 @@ export function OpeningLineMasteryRow({
           {line.label || t('openings.startLine')}
         </Text>
         <Text
-          style={[
-            styles.status,
-            {
-              color:
-                ped === 'acquired' || line.mastered
-                  ? colors.primary
-                  : colors.mutedForeground,
-            },
-          ]}
+          style={[styles.status, { color: statusColor }]}
           testID={testID ? `${testID}-pedagogy` : 'opening-line-pedagogy'}
         >
           {statusText}
@@ -108,7 +118,13 @@ export function OpeningLineMasteryRow({
           accessibilityRole="button"
           accessibilityLabel={t('openings.lineProgressOpenStats')}
         >
-          <Text style={{ color: colors.primary, fontSize: 12, fontFamily: DesignTokens.typography.weightSemiBold }}>
+          <Text
+            style={{
+              color: colors.primary,
+              fontSize: 12,
+              fontFamily: EclipseFocusTokens.typography.weightSemiBold,
+            }}
+          >
             {t('openings.lineProgressOpenStats')}
           </Text>
         </Pressable>
@@ -119,10 +135,10 @@ export function OpeningLineMasteryRow({
 
 const styles = StyleSheet.create({
   row: {
-    borderWidth: 1,
-    borderRadius: DesignTokens.radius.sm,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 4,
+    paddingVertical: 12,
+    minHeight: EclipseFocusTokens.minTouchTarget,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -133,19 +149,20 @@ const styles = StyleSheet.create({
   },
   label: {
     fontSize: 13,
-    fontFamily: DesignTokens.typography.weightSemiBold,
+    fontFamily: EclipseFocusTokens.typography.weightSemiBold,
   },
   status: {
     fontSize: 13,
-    fontFamily: DesignTokens.typography.weightSemiBold,
+    fontFamily: EclipseFocusTokens.typography.weightSemiBold,
   },
   history: {
     fontSize: 12,
-    fontFamily: DesignTokens.typography.weightRegular,
+    fontFamily: EclipseFocusTokens.typography.weightRegular,
     letterSpacing: 1,
   },
   statsBtn: {
-    paddingVertical: 4,
+    minHeight: EclipseFocusTokens.minTouchTarget,
+    justifyContent: 'center',
     paddingHorizontal: 6,
   },
 });

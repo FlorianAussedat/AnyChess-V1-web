@@ -1,30 +1,19 @@
 /**
- * Lot 06 — shared visual tokens for knowledge states and attempt categories.
+ * Lot 06 / 12B — shared visual tokens for knowledge states and attempt categories.
  * Reuse in Lot 07 tree; do not invent a parallel palette.
  *
- * Knowledge (exclusive pedagogical states):
- * - acquired     → green  #43B987
- * - consolidate  → orange #E08A3A
- * - learning     → blue   #5B8DEF
- * - unworked     → grey   #6B7C90
- *
- * Attempts (four primary evaluable categories — mirrors EXERCISE_RESULT_CATEGORY_COLORS):
- * - perfect   → green  #3D9A6A
- * - corrected → gold   #D4A017
- * - assisted  → orange #E08A3A
- * - revealed  → red    #C45C5C
- *
  * Always pair color with icon/label — never color alone.
- * Theme: Éclipse. No global redesign before Lot 12.
+ * Scoped to openings repertoire surfaces (Lot 12B pilot).
  */
+import { EclipseFocusTokens } from '../../constants/eclipseFocusTokens.ts';
 import type { ExerciseResultCategory } from '../openingPedagogy/exerciseOutcome.ts';
 import type { PedagogicalStateId } from '../openingPedagogy/types.ts';
 
 export const KNOWLEDGE_STATE_COLORS: Record<PedagogicalStateId, string> = {
-  acquired: '#43B987',
-  consolidate: '#E08A3A',
-  learning: '#5B8DEF',
-  unworked: '#6B7C90',
+  acquired: EclipseFocusTokens.color.masteryAcquired,
+  consolidate: EclipseFocusTokens.color.masteryFragile,
+  learning: EclipseFocusTokens.color.masteryLearning,
+  unworked: EclipseFocusTokens.color.masteryNeutral,
 };
 
 export const KNOWLEDGE_STATE_ORDER: readonly PedagogicalStateId[] = [
@@ -39,10 +28,10 @@ export const ATTEMPT_CATEGORY_COLORS: Record<
   'perfect' | 'corrected' | 'assisted' | 'revealed',
   string
 > = {
-  perfect: '#3D9A6A',
-  corrected: '#D4A017',
-  assisted: '#E08A3A',
-  revealed: '#C45C5C',
+  perfect: EclipseFocusTokens.color.masteryAcquired,
+  corrected: EclipseFocusTokens.color.primary,
+  assisted: EclipseFocusTokens.color.masteryLearning,
+  revealed: EclipseFocusTokens.color.masteryFragile,
 };
 
 export const ATTEMPT_CATEGORY_ORDER = [

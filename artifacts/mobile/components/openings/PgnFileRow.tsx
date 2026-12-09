@@ -6,6 +6,7 @@ import { useColors } from '@/hooks/useColors';
 import { useTranslation } from '@/hooks/useTranslation';
 import { pgnFileDisplayName, type StoredPgnFile } from '@/lib/repertoire';
 import { formatDate } from '@/components/openings/formatDate';
+import { EclipseFocusTokens } from '@/constants/eclipseFocusTokens';
 
 type Props = {
   file: StoredPgnFile;
@@ -30,72 +31,93 @@ export function PgnFileRow({
   const { t } = useTranslation();
   const entries = useMemo(() => indexPgnGamesLight(file.pgnText).entries, [file.pgnText]);
   const name = pgnFileDisplayName(file);
+  const warnColor = colors.primary;
+  const okColor = colors.masteryAcquired ?? '#53BA90';
 
   return (
     <View
-      style={[styles.fileCard, { backgroundColor: colors.card, borderColor: colors.border }]}
+      style={[
+        styles.fileCard,
+        { backgroundColor: colors.card, borderColor: colors.border },
+      ]}
     >
       <View style={styles.fileMain}>
-      <Pressable
-        onPress={() => onOpenDetail(file)}
-        style={styles.fileMain}
-        testID={`pgn-file-${file.id}`}
-      >
-        <View style={styles.fileHeader}>
-          <Ionicons
-            name={file.summary.parseSucceeded ? 'document-text-outline' : 'warning-outline'}
-            size={20}
-            color={file.summary.parseSucceeded ? colors.primary : '#F5A623'}
-          />
-          <Text style={[styles.fileName, { color: colors.foreground }]} numberOfLines={1}>
-            {name}
-            {file.enabled === false ? ` ${t('openings.disabled')}` : ''}
-          </Text>
-        </View>
-        {file.displayName && <Text style={[styles.fileMeta, { color: colors.mutedForeground }]}>{file.filename}</Text>}
-        <Text style={[styles.fileMeta, { color: colors.mutedForeground }]}>
-          {t('openings.gamesCount', { count: file.summary.gameCount })}
-          {' · '}
-          {t('openings.positionsCount', { count: file.summary.positionCount })}
-          {file.summary.errors.length > 0
-            ? ` · ${t('openings.errorsCount', { count: file.summary.errors.length })}`
-            : ''}
-        </Text>
-        <Text style={[styles.fileMeta, { color: colors.mutedForeground }]}>
-          {t('openings.importedOn', { date: formatDate(file.importedAt) })}
-        </Text>
-        <Text
-          style={[
-            styles.fileStatus,
-            {
-              color: file.summary.parseSucceeded
-                ? '#27AE60'
-                : colors.destructive,
-            },
-          ]}
+        <Pressable
+          onPress={() => onOpenDetail(file)}
+          style={styles.fileMain}
+          testID={`pgn-file-${file.id}`}
         >
-          {file.summary.parseSucceeded
-            ? file.summary.errors.length > 0
-              ? t('openings.importPartial')
-              : t('openings.importSuccess')
-            : t('openings.importFailed')}
-        </Text>
-      </Pressable>
-      {onTrain && file.enabled !== false && file.summary.parseSucceeded && (
-        <View style={{ gap: 12, marginTop: 8 }}>
-          {(entries.length > 1 ? entries : [undefined]).map(entry => (
-            <View key={entry?.index ?? 'file'} style={{ gap: 6 }}>
-              {entry && <Text style={{ color: colors.foreground }}>{formatPgnGameIndexTitle(entry)}</Text>}
-              <Pressable onPress={() => onTrain(file, 'continue', entry?.index)} accessibilityRole="button">
-                <Text style={{ color: colors.primary }}>{t('openings.continueLine')}</Text>
-              </Pressable>
-              <Pressable onPress={() => onTrain(file, 'play', entry?.index)} accessibilityRole="button">
-                <Text style={{ color: colors.primary }}>{t('openings.playVsRepertoire')}</Text>
-              </Pressable>
-            </View>
-          ))}
-        </View>
-      )}
+          <View style={styles.fileHeader}>
+            <Ionicons
+              name={file.summary.parseSucceeded ? 'document-text-outline' : 'warning-outline'}
+              size={20}
+              color={file.summary.parseSucceeded ? colors.primary : warnColor}
+            />
+            <Text style={[styles.fileName, { color: colors.foreground }]} numberOfLines={1}>
+              {name}
+              {file.enabled === false ? ` ${t('openings.disabled')}` : ''}
+            </Text>
+          </View>
+          {file.displayName ? (
+            <Text style={[styles.fileMeta, { color: colors.mutedForeground }]}>{file.filename}</Text>
+          ) : null}
+          <Text style={[styles.fileMeta, { color: colors.mutedForeground }]}>
+            {t('openings.gamesCount', { count: file.summary.gameCount })}
+            {' · '}
+            {t('openings.positionsCount', { count: file.summary.positionCount })}
+            {file.summary.errors.length > 0
+              ? ` · ${t('openings.errorsCount', { count: file.summary.errors.length })}`
+              : ''}
+          </Text>
+          <Text style={[styles.fileMeta, { color: colors.mutedForeground }]}>
+            {t('openings.importedOn', { date: formatDate(file.importedAt) })}
+          </Text>
+          <Text
+            style={[
+              styles.fileStatus,
+              {
+                color: file.summary.parseSucceeded ? okColor : colors.destructive,
+              },
+            ]}
+          >
+            {file.summary.parseSucceeded
+              ? file.summary.errors.length > 0
+                ? t('openings.importPartial')
+                : t('openings.importSuccess')
+              : t('openings.importFailed')}
+          </Text>
+        </Pressable>
+        {onTrain && file.enabled !== false && file.summary.parseSucceeded ? (
+          <View style={styles.trainBlock}>
+            {(entries.length > 1 ? entries : [undefined]).map((entry) => (
+              <View key={entry?.index ?? 'file'} style={styles.trainGroup}>
+                {entry ? (
+                  <Text style={{ color: colors.foreground, fontSize: 13 }}>
+                    {formatPgnGameIndexTitle(entry)}
+                  </Text>
+                ) : null}
+                <Pressable
+                  onPress={() => onTrain(file, 'continue', entry?.index)}
+                  accessibilityRole="button"
+                  style={styles.trainLink}
+                >
+                  <Text style={[styles.trainLabel, { color: colors.primary }]}>
+                    {t('openings.continueLine')}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => onTrain(file, 'play', entry?.index)}
+                  accessibilityRole="button"
+                  style={styles.trainLink}
+                >
+                  <Text style={[styles.trainLabel, { color: colors.primary }]}>
+                    {t('openings.playVsRepertoire')}
+                  </Text>
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        ) : null}
       </View>
       <View style={styles.fileActions}>
         <Pressable
@@ -110,9 +132,7 @@ export function PgnFileRow({
           <Ionicons
             name={file.enabled === false ? 'eye-off-outline' : 'eye-outline'}
             size={18}
-            color={
-              file.enabled === false ? colors.mutedForeground : colors.primary
-            }
+            color={file.enabled === false ? colors.mutedForeground : colors.primary}
           />
         </Pressable>
         <Pressable
@@ -150,10 +170,10 @@ export function PgnFileRow({
 const styles = StyleSheet.create({
   fileCard: {
     flexDirection: 'row',
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 12,
-    gap: 8,
+    borderRadius: EclipseFocusTokens.radius.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: EclipseFocusTokens.spacing.md,
+    gap: EclipseFocusTokens.spacing.sm,
   },
   fileMain: {
     flex: 1,
@@ -167,23 +187,35 @@ const styles = StyleSheet.create({
   fileName: {
     flex: 1,
     fontSize: 14,
-    fontFamily: 'Inter_600SemiBold',
+    fontFamily: EclipseFocusTokens.typography.weightSemiBold,
   },
   fileMeta: {
     fontSize: 11,
-    fontFamily: 'Inter_400Regular',
+    fontFamily: EclipseFocusTokens.typography.weightRegular,
   },
   fileStatus: {
     fontSize: 12,
-    fontFamily: 'Inter_600SemiBold',
+    fontFamily: EclipseFocusTokens.typography.weightSemiBold,
     marginTop: 2,
+  },
+  trainBlock: { gap: 10, marginTop: 8 },
+  trainGroup: { gap: 4 },
+  trainLink: {
+    minHeight: EclipseFocusTokens.minTouchTarget - 8,
+    justifyContent: 'center',
+  },
+  trainLabel: {
+    fontSize: 13,
+    fontFamily: EclipseFocusTokens.typography.weightSemiBold,
   },
   fileActions: {
     justifyContent: 'center',
-    gap: 10,
+    gap: 4,
   },
   iconOnly: {
-    padding: 4,
+    minWidth: EclipseFocusTokens.minTouchTarget,
+    minHeight: EclipseFocusTokens.minTouchTarget,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });
-

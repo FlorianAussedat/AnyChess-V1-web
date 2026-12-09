@@ -19,7 +19,8 @@ export const OPENING_TREE_LAYOUT = {
   rowGap: 72,
   /** Radius used by the SVG renderer for hit targets. */
   nodeRadius: 24,
-  padding: 58,
+  /** Half node width (52) + gutter so lateral siblings are not clipped. */
+  padding: 80,
 } as const;
 
 export type OpeningTreeLaidOutNode = {
@@ -226,17 +227,17 @@ export function cameraForVisible(
   };
 }
 
-/** Keep the selection readable, shifting just enough to include its next moves. */
+/** Keep the selection readable, shifting just enough to include next moves and lateral alternatives. */
 export function cameraForNavigation(
   bounds: ReturnType<typeof layoutBounds>,
   viewport: { w: number; h: number },
   active: { x: number; y: number } | undefined,
-  continuations: readonly { x: number; y: number }[],
+  neighbors: readonly { x: number; y: number }[],
   scale: number,
   card: { width: number; height: number },
 ) {
   const camera = cameraForVisible(bounds, viewport, active, scale);
-  if (!active || continuations.length === 0) return camera;
+  if (!active || neighbors.length === 0) return camera;
 
   function keepInView(
     center: number,
@@ -257,11 +258,11 @@ export function cameraForNavigation(
     scale,
     x: keepInView(camera.x, bounds.minX, viewport.w, card.width, [
       active.x,
-      ...continuations.map((node) => node.x),
+      ...neighbors.map((node) => node.x),
     ]),
     y: keepInView(camera.y, bounds.minY, viewport.h, card.height, [
       active.y,
-      ...continuations.map((node) => node.y),
+      ...neighbors.map((node) => node.y),
     ]),
   };
 }

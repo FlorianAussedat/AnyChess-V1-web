@@ -25,10 +25,30 @@ export function MasteryDistributionBar({
   const colors = useColors();
   const total = Math.max(1, counts.new + counts.fragile + counts.learning + counts.mastered);
   const segments = [
-    { key: 'new', n: counts.new, color: colors.mutedForeground, label: labels.new },
-    { key: 'fragile', n: counts.fragile, color: colors.destructive, label: labels.fragile },
-    { key: 'learning', n: counts.learning, color: colors.primary, label: labels.learning },
-    { key: 'mastered', n: counts.mastered, color: '#3D9A6A', label: labels.mastered },
+    {
+      key: 'new',
+      n: counts.new,
+      color: colors.masteryNeutral ?? colors.mutedForeground,
+      label: labels.new,
+    },
+    {
+      key: 'fragile',
+      n: counts.fragile,
+      color: colors.masteryFragile ?? colors.destructive,
+      label: labels.fragile,
+    },
+    {
+      key: 'learning',
+      n: counts.learning,
+      color: colors.masteryLearning ?? colors.primary,
+      label: labels.learning,
+    },
+    {
+      key: 'mastered',
+      n: counts.mastered,
+      color: colors.masteryAcquired ?? '#53BA90',
+      label: labels.mastered,
+    },
   ] as const;
 
   return (

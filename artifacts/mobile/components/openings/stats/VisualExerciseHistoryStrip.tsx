@@ -13,10 +13,24 @@ import type {
   VisualExerciseCell,
   VisualExerciseHistory,
 } from '@/lib/openingPedagogy';
-import {
-  exerciseResultColor,
-  exerciseResultIcon,
-} from '@/lib/openingPedagogy';
+import { exerciseResultColor, exerciseResultIcon } from '@/lib/openingPedagogy';
+import type { AppColors } from '@/hooks/useColors';
+
+/** Prefer Éclipse result* keys when the openings theme is active. */
+function themedResultColor(outcome: ExerciseResultCategory, colors: AppColors): string {
+  switch (outcome) {
+    case 'perfect':
+      return colors.resultPerfect ?? exerciseResultColor(outcome);
+    case 'corrected':
+      return colors.resultCorrected ?? exerciseResultColor(outcome);
+    case 'assisted':
+      return colors.resultAssisted ?? exerciseResultColor(outcome);
+    case 'revealed':
+      return colors.resultReveal ?? exerciseResultColor(outcome);
+    default:
+      return colors.masteryNeutral ?? exerciseResultColor(outcome);
+  }
+}
 
 type Props = {
   history: VisualExerciseHistory;
@@ -109,7 +123,7 @@ export function VisualExerciseHistoryStrip({
           <View style={styles.grid} testID={`${testID}-grid`}>
             {history.cells.map((cell, index) => {
               if (result && cell.outcome !== result) return null;
-              const bg = exerciseResultColor(cell.outcome);
+              const bg = themedResultColor(cell.outcome, colors);
               const icon = exerciseResultIcon(cell.outcome);
               const selectedCell = selected?.attemptId === cell.attemptId;
               return (
@@ -130,12 +144,12 @@ export function VisualExerciseHistoryStrip({
                       backgroundColor: bg,
                       opacity: pressed ? 0.75 : 1,
                       borderWidth: selectedCell ? 2 : 0,
-                      borderColor: '#FFFFFF',
+                      borderColor: colors.foreground,
                     },
                   ]}
                   testID={`${testID}-cell-${index}`}
                 >
-                  <Ionicons name={icon} size={14} color="#FFFFFF" />
+                  <Ionicons name={icon} size={14} color={colors.foreground} />
                 </Pressable>
               );
             })}
@@ -149,7 +163,7 @@ export function VisualExerciseHistoryStrip({
                   accessibilityState={filterByResult ? { selected: result === key } : undefined}
                   onPress={() => setResult(result === key ? null : key)}>
                   <View
-                    style={[styles.legendDot, { backgroundColor: exerciseResultColor(key) }]}
+                    style={[styles.legendDot, { backgroundColor: themedResultColor(key, colors) }]}
                   />
                   <Text style={{ color: colors.mutedForeground, fontSize: 13, flex: 1 }}>
                     {t(labelKey)}
@@ -192,7 +206,7 @@ export function VisualExerciseHistoryStrip({
                 </Text>
                 <Text
                   style={{
-                    color: exerciseResultColor(selected.outcome),
+                    color: themedResultColor(selected.outcome, colors),
                     fontFamily: DesignTokens.typography.weightSemiBold,
                   }}
                 >

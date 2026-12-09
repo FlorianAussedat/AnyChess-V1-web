@@ -101,7 +101,7 @@ describe('Lot 07 knowledge aggregation', () => {
 
   it('reuses Lot 06 knowledge palette', () => {
     assert.equal(TREE_KNOWLEDGE_COLORS.acquired, KNOWLEDGE_STATE_COLORS.acquired);
-    assert.equal(TREE_KNOWLEDGE_COLORS.learning, '#5B8DEF');
+    assert.equal(TREE_KNOWLEDGE_COLORS.learning, '#7DADE0');
   });
 });
 

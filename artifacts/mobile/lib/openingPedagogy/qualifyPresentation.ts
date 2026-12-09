@@ -20,6 +20,17 @@ export type LineSessionSlice = {
    * lines’ contribution to the session aggregates.
    */
   preferLineEvents?: boolean;
+  /**
+   * Explicit per-line expected user moves (from repertoire / pathSans).
+   * When set, overrides multi-line completeness heuristics.
+   */
+  lineExpectedUserMoves?: number;
+  /**
+   * All ply events for the session (any line). Used to corroborate whether a
+   * multi-line session’s expected total matches the sum of per-line presented
+   * counts — never invent line length from this line’s presented plies alone.
+   */
+  allSessionEvents?: readonly OpeningMoveAttemptEvent[];
 };
 
 export type LineEventSignals = {
@@ -148,6 +159,7 @@ export function sessionSliceForLine(input: LineSessionSlice): OpeningTrainingSes
     return s;
   }
   const sig = lineSignalsFromEvents(input.events);
+  const fromEvents = Math.max(sig.presentedUserMoves, sig.resolvedUserMoves);
   return {
     ...s,
     wrongLegal: sig.wrongLegal,
@@ -158,12 +170,75 @@ export function sessionSliceForLine(input: LineSessionSlice): OpeningTrainingSes
     resolvedUserMoves: sig.resolvedUserMoves,
     firstTryCorrect: sig.firstTryCorrect,
     autonomousCorrect: sig.autonomousCorrect,
-    // Keep expected from session when single-line; for multi-line use presented.
-    expectedUserMoves:
-      multiLine && sig.hasEvaluatedPly
-        ? Math.max(sig.presentedUserMoves, sig.resolvedUserMoves)
-        : s.expectedUserMoves,
+    expectedUserMoves: resolveLineExpectedUserMoves({
+      session: s,
+      multiLine,
+      hasEvaluatedPly: sig.hasEvaluatedPly,
+      fromEvents,
+      lineExpectedUserMoves: input.lineExpectedUserMoves,
+      allSessionEvents: input.allSessionEvents,
+    }),
   };
+}
+
+/**
+ * Multi-line sessions must not treat “all presented plies resolved” as proof
+ * that the whole repertoire line was evaluated (e.g. 2/10 successful plies).
+ */
+export function resolveLineExpectedUserMoves(input: {
+  session: OpeningTrainingSession;
+  multiLine: boolean;
+  hasEvaluatedPly: boolean;
+  fromEvents: number;
+  lineExpectedUserMoves?: number;
+  allSessionEvents?: readonly OpeningMoveAttemptEvent[];
+}): number {
+  const explicit = input.lineExpectedUserMoves;
+  if (typeof explicit === 'number' && Number.isFinite(explicit) && explicit > 0) {
+    return Math.floor(explicit);
+  }
+  if (!input.multiLine || !input.hasEvaluatedPly) {
+    return input.session.expectedUserMoves;
+  }
+  const fromEvents = Math.max(0, input.fromEvents);
+  const sessionExpected = Math.max(0, input.session.expectedUserMoves);
+  // Session expected equals this line’s observed ply count — typical for short
+  // lines / sessions already scoped to that length.
+  if (sessionExpected > 0 && sessionExpected === fromEvents) {
+    return fromEvents;
+  }
+  // Corroborate completeness: every line in the session has ply activity and
+  // the sum of per-line presented counts equals the session expected total.
+  const allEvents = input.allSessionEvents;
+  if (allEvents && allEvents.length > 0 && sessionExpected > 0) {
+    const byLine = new Map<string, OpeningMoveAttemptEvent[]>();
+    for (const event of allEvents) {
+      const key = `${event.line.fileId}:${event.line.pathId}`;
+      const list = byLine.get(key) ?? [];
+      list.push(event);
+      byLine.set(key, list);
+    }
+    const lineKeys = input.session.lineIds.map(
+      (pathId, i) =>
+        `${input.session.fileIds[i] ?? input.session.fileIds[0] ?? ''}:${pathId}`,
+    );
+    const everyLineHasEvents = lineKeys.every((key) => (byLine.get(key)?.length ?? 0) > 0);
+    if (everyLineHasEvents) {
+      let totalPresented = 0;
+      for (const key of lineKeys) {
+        totalPresented += lineSignalsFromEvents(byLine.get(key) ?? []).presentedUserMoves;
+      }
+      if (totalPresented === sessionExpected) {
+        return fromEvents;
+      }
+    }
+  }
+  // Cannot prove the true line length — expect more than resolved so qualify
+  // returns incomplete rather than inventing a perfect.
+  if (sessionExpected > fromEvents) {
+    return sessionExpected;
+  }
+  return fromEvents + 1;
 }
 
 /**

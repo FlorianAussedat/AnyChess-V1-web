@@ -507,7 +507,8 @@ describe('unified UI / i18n contracts', () => {
     const src = read('app/openings/stats.tsx');
     assert.doesNotMatch(src, /stats-compare-/);
     assert.doesNotMatch(src, /MODE_COMPARE_COLORS/);
-    assert.match(src, /stats-board-blind/);
+    assert.doesNotMatch(src, /stats-board-blind/);
+    assert.match(src, /stats-mode-comparison/);
     assert.match(src, /statsProgressNotEnoughData/);
     assert.match(src, /stats-progress-firstTry/);
     assert.match(src, /stats-progress-quality/);

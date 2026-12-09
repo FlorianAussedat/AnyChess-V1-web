@@ -30,7 +30,16 @@ export function OpeningExerciseResult({
   const colors = useColors();
   const { t } = useTranslation();
   const result = category ?? 'insufficient-data';
-  const accent = exerciseResultColor(result);
+  const accent =
+    result === 'perfect'
+      ? colors.resultPerfect ?? exerciseResultColor(result)
+      : result === 'corrected'
+        ? colors.resultCorrected ?? exerciseResultColor(result)
+        : result === 'assisted'
+          ? colors.resultAssisted ?? exerciseResultColor(result)
+          : result === 'revealed'
+            ? colors.resultReveal ?? exerciseResultColor(result)
+            : colors.masteryNeutral ?? exerciseResultColor(result);
 
   return (
     <View

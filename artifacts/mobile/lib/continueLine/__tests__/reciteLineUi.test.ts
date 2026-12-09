@@ -32,8 +32,11 @@ describe('Récite la ligne — copy replacement', () => {
     // End menu is in-screen (ReciteEndPanel); dialog bilan is no longer mounted.
     assert.match(continueScreen, /ReciteEndPanel/);
     assert.doesNotMatch(continueScreen, /presentReciteLineBilan/);
-    // No live board import on the exercise route (end panel owns ChessBoard).
-    assert.doesNotMatch(continueScreen, /components\/ChessBoard/);
+    // ChessBoard may be imported for Lot 04 assist / end reveal, but must stay gated.
+    assert.match(
+      continueScreen,
+      /!finished && snap\.phase === 'reciting' && assistBoardVisible \? \([\s\S]*?<ChessBoard/,
+    );
     assert.doesNotMatch(continueScreen, /Continue la ligne/);
   });
 

@@ -83,10 +83,11 @@ describe('stats screen loading vs content isolation', () => {
   });
 
   it('splits overview into mastery vs period performance blocks', () => {
+    // Lot 12D V2: knowledge block then performances (maquettes 05+).
     const src = read('app/openings/stats.tsx');
-    assert.match(src, /openings\.statsMyRepertoire/);
-    assert.match(src, /openings\.statsPeriodPerformance/);
-    assert.match(src, /statsMetricLearning/);
+    assert.match(src, /openings\.statsKnowledgeTitle/);
+    assert.match(src, /openings\.statsPerformancesTitle/);
+    assert.match(src, /statsMetricLearning|statsMetricUnworked|statsMetricAcquired/);
     assert.match(src, /statsMetricFirstTry/);
     assert.match(src, /statsWhatToWorkNow|statsTodayWork/);
   });
@@ -104,18 +105,18 @@ describe('stats screen loading vs content isolation', () => {
       'statsNavSection',
       'statsPeriodSection',
       'statsRepertoireSection',
-      'statsMasteryCurrent',
-      'statsPeriodPerformance',
+      'statsKnowledgeTitle',
+      'statsPerformancesTitle',
       'statsRefreshing',
       'statsAllFolders',
       'statsTagsLabel',
     ]) {
       assert.match(msg, new RegExp(`openings\\.${key}`));
     }
-    assert.match(msg, /Maîtrise actuelle/);
-    assert.match(msg, /Current mastery/);
-    assert.match(msg, /Performances sur la période/);
-    assert.match(msg, /Performance in period/);
+    assert.match(msg, /État de mes connaissances/);
+    assert.match(msg, /My knowledge state/);
+    assert.match(msg, /Mes performances/);
+    assert.match(msg, /My performances/);
     assert.match(msg, /Mise à jour/);
     assert.match(msg, /Updating/);
   });

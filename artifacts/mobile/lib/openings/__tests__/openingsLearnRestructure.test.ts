@@ -33,7 +33,8 @@ describe('learning folder scope', () => {
     assert.match(folder, /\/openings\/study\?fileId=/);
     assert.doesNotMatch(folder, /getAllFiles/);
     assert.doesNotMatch(folder, /openings\.learnPgns/);
-    assert.doesNotMatch(folder, /folderName=/);
+    // Forbid folderName as a navigation query param (not the progress-card prop).
+    assert.doesNotMatch(folder, /[?&]folderName=/);
     assert.doesNotMatch(folder, /recordOpeningRevisionResult/);
   });
 });
@@ -86,8 +87,9 @@ describe('line-complete actions', () => {
   it('play reloads a new pool line without returning to the menu', () => {
     const play = read('app/openings/play.tsx');
     assert.match(play, /onRequestNextLine/);
-    assert.match(play, /resolveNextReviewPick/);
-    assert.match(play, /repertoireFromSans/);
+    // Lot 12D unified pick uses the live resolver; pathSans carries the line.
+    assert.match(play, /resolveNextReviewPickLive/);
+    assert.match(play, /pathSans/);
   });
 });
 

@@ -189,7 +189,7 @@ export default function OpeningsStatsAttemptScreen() {
             <View
               style={[
                 styles.bifurcationCard,
-                { borderColor: colors.border, backgroundColor: colors.background },
+                { borderColor: colors.border, backgroundColor: colors.card },
               ]}
               testID="stats-attempt-bifurcation"
             >
@@ -411,7 +411,11 @@ const styles = StyleSheet.create({
     padding: DesignTokens.spacing.md,
     gap: DesignTokens.spacing.xs,
   },
-  accuracyValue: { fontSize: 28, fontFamily: DesignTokens.typography.weightBold },
+  accuracyValue: {
+    fontSize: 30,
+    fontFamily: DesignTokens.typography.weightBold,
+    fontVariant: ['tabular-nums'],
+  },
   metricLabel: { fontSize: 13, flexShrink: 1 },
   error: { borderTopWidth: 1, paddingTop: DesignTokens.spacing.sm, gap: DesignTokens.spacing.xs },
   errorTitle: { fontSize: 16, fontFamily: DesignTokens.typography.weightSemiBold },

@@ -437,7 +437,7 @@ export default function CommunityPublicationDetailScreen() {
                   },
                 ]}
               >
-                <Text style={{ color: '#fff', fontWeight: '700' }}>
+                <Text style={{ color: colors.primaryForeground, fontWeight: '700' }}>
                   {t('community.reportSubmit')}
                 </Text>
               </Pressable>
@@ -468,14 +468,16 @@ const styles = StyleSheet.create({
   treeRow: { marginTop: 8 },
   cta: {
     marginTop: 20,
-    borderRadius: 12,
+    borderRadius: 10,
     paddingVertical: 14,
+    minHeight: DesignTokens.minTouchTarget,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   banner: {
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 14,
+    padding: 14,
     marginBottom: 8,
   },
   diffRow: {

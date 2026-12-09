@@ -143,6 +143,9 @@ it('preserves simultaneous camp and display preference writes', async () => {
   assert.deepEqual(await loadOpeningTreeUiPrefs(), {
     side: 'black',
     view: 'vertical',
+    // Lot 07 reading mode is part of the prefs object; concurrent camp/view
+    // writes must not drop the default / prior readingMode.
+    readingMode: 'standard',
   });
 });
 
