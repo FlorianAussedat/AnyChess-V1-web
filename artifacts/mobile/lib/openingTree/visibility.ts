@@ -126,6 +126,20 @@ export function collectVisibleTreeRows(
  * Vertical branched layout: successive plies top → bottom, siblings left → right.
  * Only expanded branches participate — never force-fit the whole forest.
  */
+/** Expand every node — used by the global exploration mode. */
+export function expandAllNodeIds(
+  forest: OpeningTreeForest,
+): Set<OpeningTreeNodeId> {
+  return new Set(forest.nodes.keys());
+}
+
+/**
+ * Soft ceiling for simultaneous React node shells in the global view.
+ * Layout still covers the full forest; the canvas culls by viewport and
+ * applies LOD below this threshold when zoomed out.
+ */
+export const OPENING_TREE_GLOBAL_SOFT_NODE_LIMIT = 6000;
+
 export function layoutVisibleTree(
   forest: OpeningTreeForest,
   expanded: ReadonlySet<OpeningTreeNodeId>,
@@ -171,6 +185,34 @@ export function layoutVisibleTree(
   return out;
 }
 
+/**
+ * Update selection/path flags without recomputing x/y (pan/zoom/select stay cheap).
+ */
+export function applyActiveFlagsToLayout(
+  nodes: readonly OpeningTreeLaidOutNode[],
+  forest: OpeningTreeForest,
+  activeId: OpeningTreeNodeId | null,
+): OpeningTreeLaidOutNode[] {
+  const pathSet = activePathIdSet(forest, activeId);
+  let changed = false;
+  const next = nodes.map((layout) => {
+    const node = forest.nodes.get(layout.id);
+    if (!node) return layout;
+    const flags = classifyNode(node, activeId, pathSet);
+    if (
+      flags.isActive === layout.isActive &&
+      flags.onActivePath === layout.onActivePath &&
+      flags.isContinuation === layout.isContinuation &&
+      flags.isAlternative === layout.isAlternative
+    ) {
+      return layout;
+    }
+    changed = true;
+    return { ...layout, ...flags };
+  });
+  return changed ? next : nodes.slice();
+}
+
 export function layoutBounds(nodes: readonly OpeningTreeLaidOutNode[]): {
   width: number;
   height: number;
@@ -207,6 +249,62 @@ export function fitScaleForVisible(
     (viewportW * 0.94) / bounds.width,
     (viewportH * 0.94) / bounds.height,
   );
+}
+
+/**
+ * Cull laid-out nodes to the camera viewport (world space).
+ * Does not recompute layout — pan/zoom/select stay cheap.
+ */
+export function cullLaidOutNodes(
+  nodes: readonly OpeningTreeLaidOutNode[],
+  input: {
+    cameraX: number;
+    cameraY: number;
+    scale: number;
+    viewportW: number;
+    viewportH: number;
+    minX: number;
+    minY: number;
+    margin?: number;
+  },
+): OpeningTreeLaidOutNode[] {
+  const margin = input.margin ?? 140;
+  if (!input.viewportW || !input.viewportH || input.scale <= 0) {
+    return nodes.slice();
+  }
+  const left = (-input.cameraX) / input.scale - margin;
+  const top = (-input.cameraY) / input.scale - margin;
+  const right = left + input.viewportW / input.scale + margin * 2;
+  const bottom = top + input.viewportH / input.scale + margin * 2;
+  return nodes.filter((node) => {
+    const x = node.x - input.minX;
+    const y = node.y - input.minY;
+    return x >= left && x <= right && y >= top && y <= bottom;
+  });
+}
+
+/** Level-of-detail: when strongly zoomed out, keep only path + sampled leaves. */
+export function lodLaidOutNodes(
+  nodes: readonly OpeningTreeLaidOutNode[],
+  scale: number,
+  options?: {
+    selectedId?: OpeningTreeNodeId | null;
+    minScale?: number;
+    /** Apply LOD once the laid-out set reaches this size (default 400). */
+    minNodeCount?: number;
+  },
+): OpeningTreeLaidOutNode[] {
+  const minScale = options?.minScale ?? 0.45;
+  const minNodeCount = options?.minNodeCount ?? 400;
+  if (scale >= minScale || nodes.length < minNodeCount) return nodes.slice();
+  const selected = options?.selectedId ?? null;
+  const stride = scale < 0.25 ? 6 : scale < 0.35 ? 3 : 2;
+  return nodes.filter((node, index) => {
+    if (node.isActive || node.onActivePath) return true;
+    if (selected && node.id === selected) return true;
+    if (node.collapsedChildren > 0) return true;
+    return index % stride === 0;
+  });
 }
 
 /** Both the SVG and the camera use coordinates relative to the layout bounds. */

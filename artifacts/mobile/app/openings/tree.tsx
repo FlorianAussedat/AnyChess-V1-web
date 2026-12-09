@@ -1,7 +1,6 @@
 import { subscribeKeyValueWrites } from '@/lib/storage/AsyncKeyValueStorage';
-import { RepertoireDuplicateGroups } from '@/components/openings/tree/RepertoireDuplicateGroups';
 /**
- * Openings interactive tree (PR08) — graphic + list views with shared active path.
+ * Openings interactive tree — graphic (default) + discrete list, branch/global exploration.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -49,13 +48,13 @@ import { openingReviewLineActivationStore } from '@/lib/repertoire/OpeningReview
 import {
   buildForestMovePerformance,
   buildOpeningTreeModel,
-  buildRepertoireHealthReport,
   buildTargetedTrainingScope,
   buildTreeCommentIndex,
   commentsForNode,
   computeExpandedForActivePath,
   countTargetedEligibles,
   difficultyVisualFromPerformance,
+  expandAllNodeIds,
   frequentErrorLineKeysFromForestPerf,
   knowledgeVisualForNode,
   linesForNode,
@@ -66,6 +65,7 @@ import {
   saveOpeningTreeUiPrefs,
   searchOpeningTreeDetailed,
   treeSearchHitKindMessageKey,
+  type OpeningTreeExplorationMode,
   type OpeningTreeLineRef,
   type OpeningTreeModel,
   type OpeningTreeNodeId,
@@ -110,7 +110,7 @@ export default function OpeningsTreeScreen() {
   const { t } = useTranslation();
   const { contentTop, contentBottom } = useAppSafeInsets();
   const router = useRouter();
-  const { ready, folders, getAllFiles, refresh, renamePgnDisplayName, deletePgn } = useRepertoireLibrary();
+  const { ready, folders, getAllFiles, refresh } = useRepertoireLibrary();
   const access = usePersonalPgnAccess();
   const files = useMemo(() => getAllFiles(), [folders, getAllFiles, ready]);
 
@@ -122,6 +122,8 @@ export default function OpeningsTreeScreen() {
   /** Fixed projection mode for always-on node mastery (no UI toggle). */
   const mode: OpeningExerciseModeId = 'review';
   const [view, setView] = useState<OpeningTreeViewMode>('graphic');
+  const [exploration, setExploration] =
+    useState<OpeningTreeExplorationMode>('branch');
   /** Lot 07 — independent of Liste/Graphique. */
   const [readingMode, setReadingMode] =
     useState<OpeningTreeReadingMode>('standard');
@@ -133,7 +135,6 @@ export default function OpeningsTreeScreen() {
   const [targetSelection, setTargetSelection] =
     useState<TargetedTrainingSelection>('all-branch');
   const [targetMode, setTargetMode] = useState<TargetedTrainingMode>('recite');
-  const [healthOpen, setHealthOpen] = useState(false);
 
   const request = useMemo(
     () => ({ folders, files, scope, side, favoritesOnly, tagIds }),
@@ -190,7 +191,8 @@ export default function OpeningsTreeScreen() {
       } else {
         setSide(prefs.side);
       }
-      setView(prefs.view);
+      setView('graphic');
+      setExploration(prefs.exploration ?? 'branch');
       setReadingMode(prefs.readingMode ?? 'standard');
       setPrefsReady(true);
     })();
@@ -206,7 +208,13 @@ export default function OpeningsTreeScreen() {
 
   const persistView = useCallback((next: OpeningTreeViewMode) => {
     setView(next);
-    void saveOpeningTreeUiPrefs({ view: next }).catch(() => {});
+    // List is session-local; next entry always reopens the graphic tree.
+    void saveOpeningTreeUiPrefs({ view: 'graphic' }).catch(() => {});
+  }, []);
+
+  const persistExploration = useCallback((next: OpeningTreeExplorationMode) => {
+    setExploration(next);
+    void saveOpeningTreeUiPrefs({ exploration: next }).catch(() => {});
   }, []);
 
   const persistReadingMode = useCallback((next: OpeningTreeReadingMode) => {
@@ -287,13 +295,13 @@ export default function OpeningsTreeScreen() {
 
   const selectedNode =
     model && selectedId ? model.forest.nodes.get(selectedId) : undefined;
-  const expanded = useMemo(
-    () =>
-      model
-        ? computeExpandedForActivePath(model.forest, selectedId)
-        : new Set<OpeningTreeNodeId>(),
-    [model, selectedId],
-  );
+  const expanded = useMemo(() => {
+    if (!model) return new Set<OpeningTreeNodeId>();
+    if (view === 'graphic' && exploration === 'global') {
+      return expandAllNodeIds(model.forest);
+    }
+    return computeExpandedForActivePath(model.forest, selectedId);
+  }, [exploration, model, selectedId, view]);
   const selectNode = useCallback(
     (id: OpeningTreeNodeId) => setSelectedId(id),
     [],
@@ -398,15 +406,6 @@ export default function OpeningsTreeScreen() {
     selectedNode,
     targetSelection,
   ]);
-
-  const healthReport = useMemo(() => {
-    if (!healthOpen || !model) return null;
-    return buildRepertoireHealthReport({
-      folders,
-      files,
-      skippedTreeLines: model.forest.skippedLines,
-    });
-  }, [files, folders, healthOpen, model]);
 
   const launchTargetedBranch = async (kind: 'learn' | 'review') => {
     if (!model || !selectedNode) return;
@@ -626,12 +625,19 @@ export default function OpeningsTreeScreen() {
           <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
             <Pressable
               accessibilityRole="button"
-              onPress={() => setHealthOpen(true)}
-              testID="tree-health-open"
+              accessibilityLabel={
+                view === 'vertical'
+                  ? t('openings.treeViewGraphic')
+                  : t('openings.treeViewVertical')
+              }
+              onPress={() =>
+                persistView(view === 'vertical' ? 'graphic' : 'vertical')
+              }
+              testID="tree-list-toggle"
               hitSlop={8}
             >
-              <Text style={{ color: colors.primary, fontSize: 13 }}>
-                {t('openings.treeHealthOpen')}
+              <Text style={{ color: colors.mutedForeground, fontSize: 15 }}>
+                {view === 'vertical' ? '◈' : '☰'}
               </Text>
             </Pressable>
             <Pressable
@@ -655,8 +661,9 @@ export default function OpeningsTreeScreen() {
       ) : (
         <>
           <OpeningTreeScopePanel
-            view={view}
-            onViewChange={persistView}
+            exploration={exploration}
+            onExplorationChange={persistExploration}
+            showExploration={view === 'graphic'}
             side={side}
             onSideChange={persistSide}
             scope={scope}
@@ -670,9 +677,9 @@ export default function OpeningsTreeScreen() {
             repertoireOpen={repertoireOpen}
             onRepertoireOpenChange={setRepertoireOpen}
             labels={{
-              displayType: t('openings.treeDisplayType'),
-              graphic: t('openings.treeViewGraphic'),
-              list: t('openings.treeViewVertical'),
+              exploration: t('openings.treeExploration'),
+              byBranch: t('openings.treeByBranch'),
+              global: t('openings.treeGlobalView'),
               repertoire: t('openings.treeRepertoireSection'),
               white: t('openings.statsSide.white'),
               black: t('openings.statsSide.black'),
@@ -761,6 +768,7 @@ export default function OpeningsTreeScreen() {
                     expanded={expanded}
                     selectedId={selectedId}
                     onSelect={selectNode}
+                    exploration={exploration}
                     masteryStates={model.masteryStates}
                     mode={mode}
                     unevaluatedLabel={t('openings.treeUnevaluated')}
@@ -797,6 +805,30 @@ export default function OpeningsTreeScreen() {
               </View>
               {selectedNode ? (
                 <>
+                  {view === 'graphic' && exploration === 'global' ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => persistExploration('branch')}
+                      style={[
+                        styles.workBranch,
+                        {
+                          backgroundColor: colors.card,
+                          borderWidth: 1,
+                          borderColor: colors.border,
+                        },
+                      ]}
+                      testID="tree-explore-by-branch"
+                    >
+                      <Text
+                        style={{
+                          color: colors.foreground,
+                          fontFamily: DesignTokens.typography.weightSemiBold,
+                        }}
+                      >
+                        {t('openings.treeExploreByBranch')}
+                      </Text>
+                    </Pressable>
+                  ) : null}
                   <Pressable
                     accessibilityRole="button"
                     onPress={() => setTargetKindOpen(true)}
@@ -1196,80 +1228,6 @@ export default function OpeningsTreeScreen() {
           </ScrollView>
           <Pressable
             onPress={() => setSearchOpen(false)}
-            style={[styles.searchClose, { borderColor: colors.border }]}
-          >
-            <Text style={{ color: colors.foreground }}>{t('common.close')}</Text>
-          </Pressable>
-        </View>
-      </Modal>
-
-      <Modal
-        visible={healthOpen}
-        animationType="slide"
-        onRequestClose={() => setHealthOpen(false)}
-      >
-        <View
-          style={[
-            styles.searchRoot,
-            { backgroundColor: colors.background, paddingTop: contentTop },
-          ]}
-          testID="tree-health-modal"
-        >
-          <Text
-            style={{
-              color: colors.foreground,
-              fontFamily: 'Inter_600SemiBold',
-              fontSize: 18,
-              marginBottom: 8,
-            }}
-          >
-            {t('openings.treeHealthTitle')}
-          </Text>
-          <ScrollView contentContainerStyle={{ gap: 8, paddingBottom: 32 }}>
-            <RepertoireDuplicateGroups files={files} folders={folders}
-              onOpen={() => setHealthOpen(false)} onRename={renamePgnDisplayName} onDelete={deletePgn} />
-            {(healthReport?.issues ?? []).length === 0 ? (
-              <Text style={{ color: colors.mutedForeground }}>
-                {t('openings.treeHealthOk')}
-              </Text>
-            ) : (
-              (healthReport?.issues ?? []).filter((issue) => issue.code !== 'exact-duplicate').map((issue) => (
-                <Pressable
-                  key={issue.id}
-                  onPress={() => {
-                    if (!issue.fileId) return;
-                    const file = files.find((f) => f.id === issue.fileId);
-                    if (!file) return;
-                    setHealthOpen(false);
-                    router.push(
-                      `/openings/annotate?folderId=${encodeURIComponent(file.folderId)}&fileId=${encodeURIComponent(file.id)}` as Href,
-                    );
-                  }}
-                  style={[
-                    styles.searchHit,
-                    { borderColor: colors.border, backgroundColor: colors.card },
-                  ]}
-                  testID={`tree-health-issue-${issue.code}`}
-                >
-                  <Text style={{ color: colors.foreground }}>
-                    {t(issue.messageKey as never)}
-                  </Text>
-                  {issue.fileId && files.find((file) => file.id === issue.fileId) ? (
-                    <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
-                      {files.find((file) => file.id === issue.fileId)?.displayName ?? files.find((file) => file.id === issue.fileId)?.filename}
-                    </Text>
-                  ) : null}
-                  {issue.detail ? (
-                    <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
-                      {issue.detail}
-                    </Text>
-                  ) : null}
-                </Pressable>
-              ))
-            )}
-          </ScrollView>
-          <Pressable
-            onPress={() => setHealthOpen(false)}
             style={[styles.searchClose, { borderColor: colors.border }]}
           >
             <Text style={{ color: colors.foreground }}>{t('common.close')}</Text>

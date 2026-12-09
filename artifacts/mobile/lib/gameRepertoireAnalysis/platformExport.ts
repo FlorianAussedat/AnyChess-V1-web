@@ -1,9 +1,7 @@
 /**
- * Lot 08 — simple Chess.com / Lichess export access (no OAuth, no sync).
- *
- * Official public APIs can be used later for one-shot public username fetches
- * when network + ToS allow; this module only exposes export page URLs so the
- * player can download a PGN and import it manually (UI opens via Linking).
+ * Lot 08/13C — Chess.com / Lichess reference export URLs (no OAuth, no sync).
+ * One-shot public username fetches live in `fetchPublicGames.ts`.
+ * These links remain available as documentation / fallback destinations.
  */
 
 export type PlatformExportTarget = 'chesscom' | 'lichess';
@@ -52,8 +50,8 @@ export function platformExportUrl(target: PlatformExportTarget): string | null {
  * Chess.com: `GET https://api.chess.com/pub/player/{username}/games/{YYYY}/{MM}` — public
  * JSON with PGN fields, monthly archives. No OAuth for public published games.
  *
- * Neither requires scraping. Lot 08 ships manual PGN import + open-export links only;
- * username fetch is deferred (see docs) to avoid blocking delivery on network/ToS UX.
+ * Neither requires scraping. Lot 13C wires one-shot username fetch in-app
+ * (no background polling / OAuth).
  */
 export type PlatformApiFeasibility = {
   platform: PlatformExportTarget;

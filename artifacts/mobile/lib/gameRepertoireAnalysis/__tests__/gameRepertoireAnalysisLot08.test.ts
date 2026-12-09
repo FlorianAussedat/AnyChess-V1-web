@@ -320,10 +320,44 @@ describe('Lot 08 import / platform / cache isolation', () => {
     assert.equal(second.skippedDuplicates, 1);
   });
 
-  it('documents Chess.com fetch as deferred unsupported', async () => {
-    const r = await fetchChessComPublicGamesPgn('someone');
-    assert.equal(r.ok, false);
-    if (!r.ok) assert.equal(r.reason, 'unsupported');
+  it('fetches Chess.com via monthly archives (mocked)', async () => {
+    const calls: string[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.includes('/player/someone') && !url.includes('/games')) {
+        return new Response('{}', { status: 200 });
+      }
+      if (url.endsWith('/games/archives')) {
+        return Response.json({
+          archives: [
+            'https://api.chess.com/pub/player/someone/games/2024/01',
+            'https://api.chess.com/pub/player/someone/games/2024/02',
+          ],
+        });
+      }
+      if (url.endsWith('/2024/02')) {
+        return Response.json({
+          games: [
+            {
+              pgn: '[White "someone"]\n[Black "opp"]\n[Result "1-0"]\n\n1. e4 e5 *',
+              end_time: 1_708_000_000,
+              white: { username: 'someone', rating: 1500 },
+              black: { username: 'opp', rating: 1480 },
+            },
+          ],
+        });
+      }
+      return Response.json({ games: [] });
+    }) as typeof fetch;
+    const r = await fetchChessComPublicGamesPgn('someone', { max: 10, fetchImpl });
+    assert.equal(r.ok, true);
+    if (r.ok) {
+      assert.equal(r.platform, 'chesscom');
+      assert.equal(r.gameCount, 1);
+      assert.match(r.pgnText, /1\. e4 e5/);
+    }
+    assert.ok(calls.some((u) => u.includes('/archives')));
     assert.ok(PLATFORM_API_FEASIBILITY.some((p) => p.platform === 'lichess'));
   });
 
