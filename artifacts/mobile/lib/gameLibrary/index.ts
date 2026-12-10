@@ -49,6 +49,20 @@ export {
 export type { GameLibraryLoadFailure } from './GameLibraryStore.ts';
 
 export {
+  persistPgnImportVerified,
+  formatImportPipelineReport,
+  classifyImportPersistError,
+  dryRunFingerprints,
+  createFailingKeyValueStorage,
+} from './importPipeline.ts';
+export type {
+  ImportPipelineReport,
+  ImportPipelineSource,
+  ImportPipelineStep,
+  VerifiedImportOutcome,
+} from './importPipeline.ts';
+
+export {
   gamePlayersTitle,
   gameSubtitle,
   gameHasUsableName,

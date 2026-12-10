@@ -121,7 +121,8 @@ describe('Lot 13C bis — import persistence + navigation', () => {
     const parties = read('app/parties/index.tsx');
     assert.match(importUi, /UNFILED_GAME_FOLDER_ID/);
     assert.match(importUi, /folder:\s*UNFILED_GAME_FOLDER_ID/);
-    assert.match(importUi, /confirmed\.games\.some/);
+    assert.match(importUi, /persistPgnImportVerified/);
+    assert.match(importUi, /verifiedIds/);
     assert.match(parties, /folderParam/);
     assert.match(parties, /highlightParam/);
     assert.match(parties, /useFocusEffect/);

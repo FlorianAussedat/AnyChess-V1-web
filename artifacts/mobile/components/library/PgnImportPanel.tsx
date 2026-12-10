@@ -63,8 +63,8 @@ type Props = {
    */
   autoCommitSingleGame?: boolean;
   onLoad: (payload: PgnImportPayload) => Promise<void | {
-    imported: number;
-    failed: number;
+    imported?: number;
+    failed?: number;
     errors?: string[];
     /**
      * Caller owns confirmation / final bilan (e.g. openings multivariant modal).
@@ -106,8 +106,10 @@ export function PgnImportPanel({
   } | null>(null);
 
   const modes = useMemo(() => {
+    // Short tab labels — the primary CTA keeps « Importer un fichier PGN »
+    // so Pixel never shows two identical pick actions stacked.
     const items: { id: PgnImportMode; label: string }[] = [
-      { id: 'file', label: t('parties.importFilePgn') },
+      { id: 'file', label: t('parties.importFileTab') },
       { id: 'pgn', label: t('parties.pastePgn') },
     ];
     if (allowFen) items.push({ id: 'fen', label: t('parties.pasteFen') });
@@ -135,25 +137,52 @@ export function PgnImportPanel({
         setError(invalid.join('\n') || t('parties.pgnInvalid'));
         return;
       }
-      const report = await onLoad({ kind: 'pgn', games: valid });
-      if (report?.deferred) return;
-      presentAppDialog({
-        title: t('files.importSummary'),
-        variant: 'info',
-        message: [
-          t('files.imported', {
-            count: String(report?.imported ?? valid.length),
-            failed: String(
-              (report?.failed ?? 0) + invalid.length + warnings.length,
-            ),
-          }),
-          ...warnings,
-          ...invalid,
-          ...(report?.errors ?? []),
-        ].join('\n'),
-      });
+      try {
+        const report = await onLoad({ kind: 'pgn', games: valid });
+        if (report?.deferred) return;
+        presentAppDialog({
+          title: t('files.importSummary'),
+          variant: 'info',
+          message: [
+            t('files.imported', {
+              count: String(report?.imported ?? valid.length),
+              failed: String(
+                (report?.failed ?? 0) + invalid.length + warnings.length,
+              ),
+            }),
+            ...warnings,
+            ...invalid,
+            ...(report?.errors ?? []),
+          ].join('\n'),
+        });
+      } catch (e) {
+        const message =
+          e instanceof Error && e.message.trim()
+            ? e.message
+            : t('parties.importFailed');
+        setError(message);
+        throw e;
+      }
     },
     [onLoad, t, warnings],
+  );
+
+  const runAutoCommit = useCallback(
+    async (games: PgnImportGame[]) => {
+      if (operation.current) return;
+      operation.current = true;
+      setBusy(true);
+      setError(null);
+      try {
+        await commitGames(games);
+      } catch {
+        /* Error already surfaced via setError. */
+      } finally {
+        operation.current = false;
+        setBusy(false);
+      }
+    },
+    [commitGames],
   );
 
   const applyPrepared = useCallback(
@@ -178,7 +207,7 @@ export function PgnImportPanel({
             ...item,
             filename: item.filename ?? source.filename,
           }));
-          void commitGames(games);
+          void runAutoCommit(games);
         }
         return;
       }
@@ -193,7 +222,7 @@ export function PgnImportPanel({
         selected: new Set(),
       });
     },
-    [autoCommitSingleGame, commitGames, t],
+    [autoCommitSingleGame, runAutoCommit, t],
   );
 
   const ingestFiles = useCallback(
@@ -284,9 +313,9 @@ export function PgnImportPanel({
         ...item,
         filename: item.filename ?? source.filename,
       }));
-      void commitGames(games);
+      void runAutoCommit(games);
     }
-  }, [autoCommitSingleGame, commitGames, gameSelect, maxGameSelection, t]);
+  }, [autoCommitSingleGame, gameSelect, maxGameSelection, runAutoCommit, t]);
 
   const onCharger = useCallback(async () => {
     if (operation.current) return;
@@ -365,10 +394,16 @@ export function PgnImportPanel({
     t,
   ]);
 
+  // After an auto-commit failure, keep a manual retry so the user is not stuck
+  // with metadata visible and no way to re-run the import.
   const showLoadButton =
     mode === 'fen' ||
     mode === 'pgn' ||
-    (!autoCommitSingleGame && prepared != null && selectedIndices.length > 0);
+    (!autoCommitSingleGame && prepared != null && selectedIndices.length > 0) ||
+    (autoCommitSingleGame &&
+      Boolean(error) &&
+      prepared != null &&
+      selectedIndices.length > 0);
 
   const canLoad =
     !busy &&
@@ -395,6 +430,12 @@ export function PgnImportPanel({
                 setSelectedIndices([]);
                 setWarnings([]);
                 setError(null);
+                setFileLabel(null);
+                // First tap on « Fichier » opens the Android picker immediately
+                // — no second identical « Importer un fichier PGN » step.
+                if (item.id === 'file') {
+                  void onPickFile();
+                }
               }}
               style={[
                 styles.tab,
@@ -423,6 +464,11 @@ export function PgnImportPanel({
 
       {mode === 'file' ? (
         <View style={styles.block}>
+          {/*
+            Tab label is « Fichier » (importFileTab). Only this CTA uses the
+            full « Importer un fichier PGN » string — never two identical buttons.
+            Tapping the Fichier tab also opens the Android picker (first press).
+          */}
           <Pressable
             testID="pgn-import-pick-file"
             onPress={() => void onPickFile()}

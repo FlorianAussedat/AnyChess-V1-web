@@ -29,6 +29,16 @@ import {
   UNFILED_GAME_FOLDER_ID,
 } from '@/lib/gameLibrary';
 import {
+  classifyImportPersistError,
+  dryRunFingerprints,
+  formatImportPipelineReport,
+  persistPgnImportVerified,
+  type ImportPipelineReport,
+  type ImportPipelineSource,
+} from '@/lib/gameLibrary/importPipeline';
+import { presentAppDialog } from '@/lib/ui/appDialogStore';
+import { copyToClipboard } from '@/lib/clipboard';
+import {
   fetchChessComPublicGamesPgn,
   fetchLichessPublicGamesPgn,
   loadPlatformUsernamePrefs,
@@ -36,6 +46,12 @@ import {
   type FetchedPublicGame,
   type PublicGamesFetchReason,
 } from '@/lib/gameRepertoireAnalysis';
+
+const APP_CLIENT = process.env.EXPO_PUBLIC_APP_CLIENT ?? '';
+const SHOW_IMPORT_DIAGNOSTIC =
+  (typeof __DEV__ !== 'undefined' && __DEV__) ||
+  APP_CLIENT === 'dev' ||
+  APP_CLIENT === 'preview';
 
 type PlatformId = 'chesscom' | 'lichess';
 type FetchMax = 10 | 20 | 50;
@@ -86,9 +102,14 @@ export function PersonalGameImport({ fromOpenings = false }: { fromOpenings?: bo
   const [selectable, setSelectable] = useState<SelectableGame[] | null>(null);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [lastImportedId, setLastImportedId] = useState<string | null>(null);
+  const [lastDiagnostic, setLastDiagnostic] = useState<ImportPipelineReport | null>(
+    null,
+  );
+  const [diagnosticCopied, setDiagnosticCopied] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const fetchGen = useRef(0);
   const mountedRef = useRef(true);
+  const saveLock = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -141,83 +162,148 @@ export function PersonalGameImport({ fromOpenings = false }: { fromOpenings?: bo
     [router, t],
   );
 
+  const navigateAfterImport = useCallback(
+    (importedIds: string[]) => {
+      if (importedIds.length === 1) {
+        const href = buildAnalyzerHref(importedIds[0]!, { tab: 'analysis' });
+        router.replace(href as Href);
+        return `analyzer:${importedIds[0]}`;
+      }
+      router.replace(
+        {
+          pathname: '/parties',
+          params: {
+            folder: UNFILED_GAME_FOLDER_ID,
+            highlight: importedIds[0]!,
+          },
+        } as Href,
+      );
+      return `parties/unfiled:${importedIds[0]}`;
+    },
+    [router],
+  );
+
   const onSaveToLibrary = useCallback(
-    async (payload: PgnImportPayload) => {
+    async (
+      payload: PgnImportPayload,
+      source: ImportPipelineSource = 'pgn-file',
+    ) => {
       if (payload.kind === 'fen') {
         throw new Error(t('parties.fenNotForLibrary'));
       }
+      if (saveLock.current) {
+        throw new Error(t('parties.importInProgress'));
+      }
+      saveLock.current = true;
       setSaveBusy(true);
+      setDiagnosticCopied(false);
       try {
         await gameLibraryStore.getSnapshot();
         const chunks = payload.games.map((g) => g.pgnText);
         const pgnText = chunks.join('\n\n');
         const fileName = payload.games[0]?.filename;
-        const result = await gameLibraryStore.importPgnText(pgnText, fileName, {
-          displayNames: Object.fromEntries(
-            payload.games.map((g, i) => [i, g.displayName ?? `Game ${i + 1}`]),
-          ),
-        });
-        const confirmed = await gameLibraryStore.getSnapshot();
-        const importedIds = result.imported
-          .map((g) => g.id)
-          .filter((id) => confirmed.games.some((g) => g.id === id));
+        let outcome;
+        try {
+          outcome = await persistPgnImportVerified({
+            store: gameLibraryStore,
+            pgnText,
+            fileName,
+            displayNames: Object.fromEntries(
+              payload.games.map((g, i) => [i, g.displayName ?? `Game ${i + 1}`]),
+            ),
+            source,
+            receivedCount: payload.games.length,
+          });
+        } catch (error) {
+          const attached = (error as { importReport?: ImportPipelineReport })
+            .importReport;
+          const classified = classifyImportPersistError(error);
+          const report: ImportPipelineReport = attached ?? {
+            source,
+            received: payload.games.length,
+            valid: 0,
+            duplicates: 0,
+            invalid: 0,
+            saved: 0,
+            rereadOk: false,
+            ids: [],
+            failedStep: 'persist',
+            errorKind: classified.kind,
+            errorMessage: classified.message,
+          };
+          setLastDiagnostic(report);
+          setFetchStatus(t(classified.messageKey));
+          throw new Error(t(classified.messageKey));
+        }
+
+        const { result, verifiedIds, existingByFingerprint, report } = outcome;
+        setLastDiagnostic(report);
+
+        if (verifiedIds.length === 0) {
+          if (result.skippedDuplicates > 0) {
+            const fps = dryRunFingerprints(chunks);
+            const existing = fps
+              .map((fp) => existingByFingerprint.get(fp))
+              .find(Boolean);
+            if (existing) {
+              setFetchStatus(t('parties.platformAlreadyImported'));
+              setLastImportedId(existing.id);
+              presentAppDialog({
+                title: t('parties.duplicateExistsTitle'),
+                variant: 'info',
+                message: t('parties.duplicateExistsBody'),
+                confirmLabel: t('parties.platformOpenAnalysis'),
+                onConfirm: () => {
+                  router.replace(
+                    buildAnalyzerHref(existing.id, { tab: 'analysis' }) as Href,
+                  );
+                },
+              });
+              setLastDiagnostic({
+                ...report,
+                navigation: `analyzer-existing:${existing.id}`,
+                failedStep: undefined,
+              });
+              return { imported: 0, failed: 0, deferred: true as const };
+            }
+          }
+          setFetchStatus(t('parties.importFailed'));
+          throw new Error(t('parties.importFailed'));
+        }
+
         setFetchStatus(
           t('parties.libraryImportResult', {
-            imported: importedIds.length,
+            imported: verifiedIds.length,
             duplicates: result.skippedDuplicates,
             invalid: result.skippedInvalid,
           }),
         );
-        if (importedIds.length === 0) {
-          if (result.skippedDuplicates > 0 && result.imported.length === 0) {
-            // All duplicates — try to open the existing fingerprint match.
-            const existing = confirmed.games.find((g) =>
-              payload.games.some((pg) => {
-                const dry = importPgnGames(pg.pgnText);
-                return dry.imported[0]?.fingerprint === g.fingerprint;
-              }),
-            );
-            if (existing) {
-              setLastImportedId(existing.id);
-              router.replace(
-                buildAnalyzerHref(existing.id, { tab: 'analysis' }) as Href,
-              );
-              return;
-            }
-          }
-          throw new Error(t('parties.importFailed'));
-        }
-        setLastImportedId(importedIds[0]!);
-        if (importedIds.length === 1) {
-          router.replace(
-            buildAnalyzerHref(importedIds[0]!, { tab: 'analysis' }) as Href,
-          );
-        } else {
-          // Imports land in « À classer » — open that folder so games are visible.
-          router.replace(
-            {
-              pathname: '/parties',
-              params: {
-                folder: UNFILED_GAME_FOLDER_ID,
-                highlight: importedIds[0]!,
-              },
-            } as Href,
-          );
-        }
+        setLastImportedId(verifiedIds[0]!);
+        const navigation = navigateAfterImport(verifiedIds);
+        setLastDiagnostic({ ...report, navigation, failedStep: undefined });
+        return {
+          imported: verifiedIds.length,
+          failed: result.skippedInvalid,
+          deferred: true as const,
+        };
       } finally {
+        saveLock.current = false;
         setSaveBusy(false);
       }
     },
-    [router, t],
+    [navigateAfterImport, router, t],
   );
 
   const onLoad = useCallback(
     async (payload: PgnImportPayload) => {
       if (payload.kind === 'fen') {
         await onLoadAnalyzer(payload);
-        return;
+        return { deferred: true as const };
       }
-      await onSaveToLibrary(payload);
+      // Heuristic: pasted.pgn filename marks paste path.
+      const source: ImportPipelineSource =
+        payload.games[0]?.filename === 'pasted.pgn' ? 'pgn-paste' : 'pgn-file';
+      return onSaveToLibrary(payload, source);
     },
     [onLoadAnalyzer, onSaveToLibrary],
   );
@@ -332,75 +418,87 @@ export function PersonalGameImport({ fromOpenings = false }: { fromOpenings?: bo
   };
 
   const importSelected = async () => {
-    if (!selectable || selectedKeys.size === 0 || saveBusy) return;
+    if (!selectable || selectedKeys.size === 0 || saveBusy || saveLock.current)
+      return;
+    const activePlatform = platform;
+    if (!activePlatform) return;
+    const chosen = selectable.filter(
+      (g) => selectedKeys.has(g.key) && !g.alreadyImported,
+    );
+    if (chosen.length === 0) {
+      setFetchStatus(t('parties.platformFetch.no-new'));
+      return;
+    }
+    saveLock.current = true;
     setSaveBusy(true);
     setFetchStatus(null);
+    setDiagnosticCopied(false);
+    const source: ImportPipelineSource =
+      activePlatform === 'lichess' ? 'lichess' : 'chesscom';
     try {
-      const chosen = selectable.filter(
-        (g) => selectedKeys.has(g.key) && !g.alreadyImported,
-      );
-      if (chosen.length === 0) {
-        setFetchStatus(t('parties.platformFetch.no-new'));
+      await gameLibraryStore.getSnapshot();
+      const pgnText = chosen.map((g) => g.pgnText).join('\n\n');
+      let outcome;
+      try {
+        outcome = await persistPgnImportVerified({
+          store: gameLibraryStore,
+          pgnText,
+          fileName: `${username.trim()}-${activePlatform}.pgn`,
+          source,
+          receivedCount: chosen.length,
+        });
+      } catch (error) {
+        const attached = (error as { importReport?: ImportPipelineReport })
+          .importReport;
+        const classified = classifyImportPersistError(error);
+        const report: ImportPipelineReport = attached ?? {
+          source,
+          received: chosen.length,
+          valid: 0,
+          duplicates: 0,
+          invalid: 0,
+          saved: 0,
+          rereadOk: false,
+          ids: [],
+          failedStep: 'persist',
+          errorKind: classified.kind,
+          errorMessage: classified.message,
+        };
+        setLastDiagnostic(report);
+        // Keep the fetched list visible but NEVER hide the failure behind it.
+        setFetchStatus(
+          `${t(classified.messageKey)}\n${t('parties.importFailedStep', {
+            step: report.failedStep ?? 'persist',
+          })}`,
+        );
         return;
       }
-      const pgnText = chosen.map((g) => g.pgnText).join('\n\n');
-      await gameLibraryStore.getSnapshot();
-      const result = await gameLibraryStore.importPgnText(
-        pgnText,
-        `${username.trim()}-${platform}.pgn`,
-      );
-      // Confirm only after a durable write — re-read snapshot.
-      const confirmed = await gameLibraryStore.getSnapshot();
-      const importedIds = result.imported
-        .map((g) => g.id)
-        .filter((id) => confirmed.games.some((g) => g.id === id));
-      if (importedIds.length === 0) {
+
+      const { result, verifiedIds, report } = outcome;
+      setLastDiagnostic(report);
+      if (verifiedIds.length === 0) {
         setFetchStatus(
           result.skippedDuplicates > 0
             ? t('parties.platformFetch.no-new')
             : t('parties.importFailed'),
         );
-        setSelectable(null);
-        setSelectedKeys(new Set());
-        if (result.skippedDuplicates > 0) {
-          router.replace(
-            {
-              pathname: '/parties',
-              params: { folder: UNFILED_GAME_FOLDER_ID },
-            } as Href,
-          );
-        }
         return;
       }
+
       setFetchStatus(
         t('parties.libraryImportResult', {
-          imported: importedIds.length,
+          imported: verifiedIds.length,
           duplicates: result.skippedDuplicates,
           invalid: result.skippedInvalid,
         }),
       );
-      setLastImportedId(importedIds[0]!);
+      setLastImportedId(verifiedIds[0]!);
       setSelectable(null);
       setSelectedKeys(new Set());
-      // Direct access: single → analyzer; multi → « À classer » with games visible.
-      if (importedIds.length === 1) {
-        router.replace(
-          buildAnalyzerHref(importedIds[0]!, { tab: 'analysis' }) as Href,
-        );
-      } else {
-        router.replace(
-          {
-            pathname: '/parties',
-            params: {
-              folder: UNFILED_GAME_FOLDER_ID,
-              highlight: importedIds[0]!,
-            },
-          } as Href,
-        );
-      }
-    } catch {
-      setFetchStatus(t('parties.importFailed'));
+      const navigation = navigateAfterImport(verifiedIds);
+      setLastDiagnostic({ ...report, navigation, failedStep: undefined });
     } finally {
+      saveLock.current = false;
       setSaveBusy(false);
     }
   };
@@ -616,7 +714,7 @@ export function PersonalGameImport({ fromOpenings = false }: { fromOpenings?: bo
           {fetchStatus && !selectable ? (
             <View style={{ gap: 8 }}>
               <Text
-                style={{ color: colors.mutedForeground, fontSize: 13 }}
+                style={{ color: colors.destructive, fontSize: 13 }}
                 testID="parties-import-status"
               >
                 {fetchStatus}
@@ -636,6 +734,25 @@ export function PersonalGameImport({ fromOpenings = false }: { fromOpenings?: bo
 
       {selectable ? (
         <View style={{ gap: 10 }} testID="parties-fetched-games">
+          {fetchStatus ? (
+            <View style={{ gap: 8 }} testID="parties-import-status-inline">
+              <Text
+                style={{ color: colors.destructive, fontSize: 13 }}
+                testID="parties-import-status"
+              >
+                {fetchStatus}
+              </Text>
+              <Pressable
+                onPress={() => void importSelected()}
+                disabled={saveBusy || selectedCount === 0}
+                testID="parties-platform-retry-import"
+              >
+                <Text style={{ color: colors.primary }}>
+                  {t('parties.platformRetry')}
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
           <View style={styles.selectBar}>
             <Text style={{ color: colors.foreground, flex: 1 }}>
               {t('parties.platformSelectTitle', { count: selectable.length })}
@@ -745,13 +862,58 @@ export function PersonalGameImport({ fromOpenings = false }: { fromOpenings?: bo
         </View>
       ) : null}
 
-      {fetchStatus && selectable == null ? (
+      {fetchStatus && selectable == null && platform == null ? (
         <Text
-          style={{ color: colors.mutedForeground, fontSize: 13 }}
+          style={{ color: colors.destructive, fontSize: 13 }}
           testID="parties-import-status"
         >
           {fetchStatus}
         </Text>
+      ) : null}
+
+      {SHOW_IMPORT_DIAGNOSTIC && lastDiagnostic ? (
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.card, borderColor: colors.border, gap: 8 },
+          ]}
+          testID="parties-import-diagnostic"
+        >
+          <Text
+            style={{
+              color: colors.foreground,
+              fontFamily: DesignTokens.typography.weightSemiBold,
+            }}
+          >
+            {t('parties.importDiagnosticTitle')}
+          </Text>
+          <Text
+            style={{ color: colors.mutedForeground, fontSize: 12 }}
+            selectable
+          >
+            {formatImportPipelineReport(lastDiagnostic)}
+          </Text>
+          <Pressable
+            onPress={() => {
+              void copyToClipboard(
+                formatImportPipelineReport(lastDiagnostic),
+              ).then((ok) => setDiagnosticCopied(ok));
+            }}
+            style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
+            testID="parties-import-diagnostic-copy"
+          >
+            <Text
+              style={{
+                color: colors.primaryForeground,
+                fontFamily: DesignTokens.typography.weightSemiBold,
+              }}
+            >
+              {diagnosticCopied
+                ? t('parties.importDiagnosticCopied')
+                : t('parties.importDiagnosticCopy')}
+            </Text>
+          </Pressable>
+        </View>
       ) : null}
 
       {lastImportedId ? (

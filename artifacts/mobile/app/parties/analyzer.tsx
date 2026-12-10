@@ -201,6 +201,12 @@ export default function GameWorkspaceScreen() {
             setSavedLibraryId(gameId);
             if (paramNodeId) setRestoreNodeId(paramNodeId);
             if (paramFlipped) setRestoreFlipped(true);
+          } else {
+            // Lot 13C bis: never look like a successful open when the id is missing.
+            setError(t('parties.importFailed'));
+            setShowPaste(true);
+            setSessionReady(true);
+            return;
           }
           setSessionReady(true);
         } catch {
