@@ -1322,6 +1322,7 @@ export default function ContinueLineScreen() {
             inputType="chess-move"
             onSubmit={onPlayManual}
             fen={snap.currentFen}
+            autoSubmit
             enabled={snap.phase === 'reciting'}
             persistFocus={snap.phase === 'reciting'}
             placeholder={t('openings.movePlaceholder')}

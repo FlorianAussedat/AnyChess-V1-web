@@ -151,6 +151,7 @@ describe('classic keypad wiring scope', () => {
     assert.doesNotMatch(keypadUi, /keypad\.clear/);
     assert.match(keypadUi, /autoSubmit/);
     assert.match(keypadUi, /applyMoveKeypadToken/);
+    assert.match(keypadUi, /autoSubmitLockRef/);
     assert.match(keypadUi, /KEYPAD_COLUMNS/);
   });
 

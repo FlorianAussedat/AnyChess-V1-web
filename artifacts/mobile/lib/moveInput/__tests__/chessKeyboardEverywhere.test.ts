@@ -56,6 +56,7 @@ describe('modes migrated to chess-move keyboard', () => {
       assert.match(src, /ChessMoveInput/, file);
       assert.doesNotMatch(src, /ChessAnswerInput/, file);
     }
+    assert.match(read('app/openings/continue.tsx'), /autoSubmit/);
   });
 
   it('keeps Classic, Openings and endgame drills on the shared ChessMoveKeypad (auto-submit)', () => {
