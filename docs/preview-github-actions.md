@@ -23,9 +23,11 @@ Workflow : [`.github/workflows/preview-apk.yml`](../.github/workflows/preview-ap
    - GitHub → repo → **Settings → Secrets and variables → Actions → New repository secret**
    - Nom exact : `EXPO_TOKEN`
    - Ne jamais coller la valeur dans une issue, un chat agent, ou un commit
-3. Le workflow doit exister sur la branche utilisée pour le déclenchement.
-   - L’onglet Actions (téléphone) liste surtout les workflows présents sur la branche par défaut (`main`).
-   - Après validation de la PR d’infra, fusionner jusqu’à `main` pour le déclenchement mobile le plus simple.
+3. Le workflow doit exister sur la branche par défaut **`main`**.
+   - GitHub n’enregistre `workflow_dispatch` (onglet Actions + `gh workflow run`) que depuis `main`.
+   - PR produit vers `major-update/0.0.8` : [#207](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/207)
+   - PR d’enregistrement Actions vers `main` : [#208](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/208)
+   - Après validation Florian : fusionner **#208** (puis #207 selon la ligne 0.0.8).
 
 ## Déclencher une Preview depuis un téléphone
 
