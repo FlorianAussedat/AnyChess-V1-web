@@ -1202,8 +1202,16 @@ export type MessageKey =
   | 'parties.unfiledFolder'
   | 'parties.systemFolder'
   | 'parties.importFilePgn'
+  | 'parties.importFileTab'
   | 'parties.pastePgn'
   | 'parties.pastePgnPlaceholder'
+  | 'parties.importInProgress'
+  | 'parties.importFailedStep'
+  | 'parties.duplicateExistsTitle'
+  | 'parties.duplicateExistsBody'
+  | 'parties.importDiagnosticTitle'
+  | 'parties.importDiagnosticCopy'
+  | 'parties.importDiagnosticCopied'
   | 'parties.pasteFen'
   | 'parties.pasteFenPlaceholder'
   | 'parties.pgnInvalid'
@@ -3940,8 +3948,17 @@ const fr: Dict = {
   'parties.unfiledFolder': 'À classer',
   'parties.systemFolder': 'Dossier système',
   'parties.importFilePgn': 'Importer un fichier PGN',
+  'parties.importFileTab': 'Fichier',
   'parties.pastePgn': 'Coller un PGN',
   'parties.pastePgnPlaceholder': 'Colle un PGN ici…',
+  'parties.importInProgress': 'Import déjà en cours',
+  'parties.importFailedStep': 'Échec à l’étape : {step}',
+  'parties.duplicateExistsTitle': 'Partie déjà importée',
+  'parties.duplicateExistsBody':
+    'Cette partie est déjà dans ta bibliothèque. Tu peux l’ouvrir directement.',
+  'parties.importDiagnosticTitle': 'Diagnostic d’importation (Preview)',
+  'parties.importDiagnosticCopy': 'Copier le rapport',
+  'parties.importDiagnosticCopied': 'Rapport copié',
   'parties.pasteFen': 'Coller un FEN',
   'parties.pasteFenPlaceholder': 'Colle une position FEN ici…',
   'parties.pgnInvalid': 'PGN invalide ou incomplet.',
@@ -6801,8 +6818,17 @@ const en: Dict = {
   'parties.unfiledFolder': 'Unsorted',
   'parties.systemFolder': 'System folder',
   'parties.importFilePgn': 'Import a PGN file',
+  'parties.importFileTab': 'File',
   'parties.pastePgn': 'Paste a PGN',
   'parties.pastePgnPlaceholder': 'Paste a PGN here…',
+  'parties.importInProgress': 'Import already in progress',
+  'parties.importFailedStep': 'Failed at step: {step}',
+  'parties.duplicateExistsTitle': 'Game already imported',
+  'parties.duplicateExistsBody':
+    'This game is already in your library. You can open it directly.',
+  'parties.importDiagnosticTitle': 'Import diagnostic (Preview)',
+  'parties.importDiagnosticCopy': 'Copy report',
+  'parties.importDiagnosticCopied': 'Report copied',
   'parties.pasteFen': 'Paste a FEN',
   'parties.pasteFenPlaceholder': 'Paste a FEN position here…',
   'parties.pgnInvalid': 'Invalid or incomplete PGN.',
