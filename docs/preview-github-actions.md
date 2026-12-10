@@ -1,119 +1,117 @@
 # AnyChess Preview — compilation GitHub Actions
 
-Infrastructure durable pour produire les APK Preview (`com.anychess.preview`) **sans** consommer le quota EAS Cloud Free, et **sans** lancer Gradle dans Cursor/Codex.
+Infrastructure durable pour produire les APK Preview (`com.anychess.preview`) **sans** quota EAS Cloud Free, et **sans** Gradle dans Cursor/Codex.
 
 Workflow : [`.github/workflows/preview-apk.yml`](../.github/workflows/preview-apk.yml)
 
-## Architecture retenue
+## Architecture
 
 | Choix | Détail |
 | --- | --- |
 | Moteur | `eas build --platform android --profile preview --local` |
-| Runner | `ubuntu-latest` (public repo → **4 vCPU / 16 Go RAM, gratuit et illimité**) |
+| Isolation | Sur Linux, EAS local Android tourne dans **Docker** avec l’image pinnée `ubuntu-26.04-jdk-17-ndk-r27b-sdk-57` (pas le SDK/NDK de l’hôte GHA) |
+| Runner hôte | `ubuntu-latest` (repo public → 4 vCPU / 16 Go, gratuit) — Java/build-tools hôte **uniquement** pour vérifier l’APK |
 | Signature | `credentialsSource: remote` → keystore historique EAS `iojq1fDJAw` |
-| Déclenchement | **manuel uniquement** (`workflow_dispatch`) |
-| Pourquoi pas Gradle « nu » | Le profil Preview, les hooks Vosk, le garde de signature et l’injection EAS restent identiques aux APK historiques |
-| Pourquoi pas EAS Cloud | Quota Free Android épuisé jusqu’au **2027-01-01** ; pas d’abonnement payant sans accord |
+| Déclenchement | manuel (`workflow_dispatch`) ; modes `build` et `publish-existing` |
+| Permissions | build = `contents: read` ; publish = `contents: write` (+ `actions: read`) |
+| Refs autorisées | commits déjà présents sur `main` ou `major-update/0.0.8` |
 
-## Prérequis (une seule fois) — Florian
+## Créer `EXPO_TOKEN` depuis un téléphone (une fois)
 
-1. Compte Expo `anychess` avec le projet `@anychess/anychess` (`f42b44f4-73ce-4752-82d9-38d12f094d55`).
-2. Secret GitHub Actions **`EXPO_TOKEN`** :
-   - Expo → [Access tokens](https://expo.dev/accounts/anychess/settings/access-tokens) → créer un token
-   - GitHub → repo → **Settings → Secrets and variables → Actions → New repository secret**
-   - Nom exact : `EXPO_TOKEN`
-   - Ne jamais coller la valeur dans une issue, un chat agent, ou un commit
-3. Le workflow doit exister sur la branche par défaut **`main`**.
-   - GitHub n’enregistre `workflow_dispatch` (onglet Actions + `gh workflow run`) que depuis `main`.
-   - PR produit vers `major-update/0.0.8` : [#207](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/207)
-   - PR d’enregistrement Actions vers `main` : [#208](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/208)
-   - Après validation Florian : fusionner **#208** (puis #207 selon la ligne 0.0.8).
+1. Ouvrir **expo.dev** dans le navigateur du téléphone → se connecter au compte **anychess**.
+2. Menu compte → **Access tokens** (ou [lien direct](https://expo.dev/accounts/anychess/settings/access-tokens)).
+3. **Create token** → nom du type `github-actions-preview` → créer.
+4. **Copier le token une seule fois** (il ne sera plus réaffiché). Ne pas le coller dans un chat, une issue ou un SMS.
+5. Ouvrir **github.com/FlorianAussedat/AnyChess-V1-web** (connecté Florian).
+6. **Settings** → **Secrets and variables** → **Actions** → **New repository secret**.
+7. Name : `EXPO_TOKEN` (exact). Value : coller le token → **Add secret**.
+8. Effacer le presse-papiers du téléphone.
+
+Sans ce secret, le workflow s’arrête immédiatement.
 
 ## Déclencher une Preview depuis un téléphone
 
-1. Ouvrir github.com/FlorianAussedat/AnyChess-V1-web dans le navigateur.
-2. **Actions** → workflow **Preview APK** → **Run workflow**.
-3. Champs :
-   - `git_ref` : laisser vide pour compiler la révision du workflow, ou coller une branche / un SHA (`major-update/0.0.8`, `daa0c97…`)
-   - `expected_version_code` : `28` (ne pas dépasser sans changer le code source)
-   - `publish_release` : cocher seulement après validation du binaire
-   - `run_tests` : laisser coché sauf diagnostic
-4. Lancer, attendre la fin (souvent **60–120 min** la première fois ; moins avec caches).
+Prérequis : workflow fusionné sur **`main`** (#208) + secret ci-dessus.
 
-Via CLI (ordinateur) :
+1. GitHub → **Actions** → **Preview APK** → **Run workflow**.
+2. `mode` = **build**
+3. `git_ref` = `daa0c97cfacd62d0aa819051a493508f6021ffb2` (ou `major-update/0.0.8` si tip = vc28)
+4. `expected_version_code` = `28`
+5. `publish_release` = **false** au premier essai
+6. `run_tests` = true (les gates bloquants tournent même si false)
+7. Lancer ; attendre **60–120 min** environ.
 
-```bash
-gh workflow run preview-apk.yml --ref <branche-contenant-le-workflow> \
-  -f git_ref=daa0c97cfacd62d0aa819051a493508f6021ffb2 \
-  -f expected_version_code=28 \
-  -f publish_release=false \
-  -f run_tests=true
-```
+### Publier sans recompiler
+
+Après un build vert :
+
+1. Noter le **run id** et le **SHA-256** affiché dans les logs / outputs.
+2. Relancer le workflow : `mode` = **publish-existing**
+3. `artifact_run_id` = id du run de build
+4. `expected_apk_sha256` = digest hex du fichier APK
+5. `expected_version_code` = `28`
+6. Le job republie seulement après re-vérification binaire + provenance ; refuse tag ou `vc28` déjà publiés.
 
 ## Récupérer l’APK
 
-- **Artefact** du run : Actions → run → Artifacts → `AnyChess-Preview-0.0.8-vc<VC>-<sha>.apk` (rétention 30 jours).
-- **Release** (si `publish_release=true`) :  
-  `https://github.com/FlorianAussedat/AnyChess-V1-web/releases/tag/v0.0.8-preview-<sha7>`  
-  Téléchargement direct :  
-  `…/releases/download/v0.0.8-preview-<sha7>/AnyChess-Preview-0.0.8-vc<VC>-<sha7>.apk`
+- **Artefact** (rétention **7 jours**) : Actions → run → Artifacts.
+- **Release** :  
+  `https://github.com/FlorianAussedat/AnyChess-V1-web/releases/download/v0.0.8-preview-<sha7>/AnyChess-Preview-0.0.8-vc<VC>-<sha7>.apk`  
+  Lien direct utilisable depuis Chrome Android.
 
-## Secrets
+## Secrets & artefacts
 
-| Secret | Obligatoire | Rôle |
-| --- | --- | --- |
-| `EXPO_TOKEN` | oui | Auth Expo, lecture env EAS `preview`, téléchargement du keystore distant pendant `--local` |
+| Élément | Règle |
+| --- | --- |
+| `EXPO_TOKEN` | seul secret requis ; jamais loggé |
+| Keystore | reste sur EAS remote ; jamais dans le dépôt ni les artefacts |
+| `.env` | tiré d’EAS `preview` pour les clés `EXPO_PUBLIC_*` ; scrubbé après build |
+| Cache | store pnpm uniquement |
+| Artefact | APK seul ; rétention 7 jours |
 
-Le keystore Preview **ne doit pas** être copié dans GitHub Secrets tant que EAS remote fonctionne. Aucune nouvelle clé. Aucune régénération.
+Empreinte publique (vc6→vc27) : `83:CB:68:63:05:0B:87:CD:BE:4C:52:91:26:F4:0D:F2:91:0A:23:58:C9:D0:FF:03:F8:02:44:22:1E:D7:31:2C`  
+Fichier : `artifacts/mobile/signing/preview-release-cert.json`.
 
-Empreinte publique attendue (vc6 → vc27) :
+Chemins natifs vérifiés dans l’APK :
 
-`83:CB:68:63:05:0B:87:CD:BE:4C:52:91:26:F4:0D:F2:91:0A:23:58:C9:D0:FF:03:F8:02:44:22:1E:D7:31:2C`
+- `lib/arm64-v8a/libstockfish.so`
+- `lib/arm64-v8a/libvosk.so`
+- `assets/vosk/fr.model.zip`
+- `assets/vosk/en.model.zip`
+- bundle JS embarqué
 
-Fichier : `artifacts/mobile/signing/preview-release-cert.json` (empreinte seule).
-
-## Minutes / coût
+## Coût
 
 | Élément | Estimation |
 | --- | --- |
-| Repo | **public** → runners Linux standard **gratuits et illimités** |
-| Durée typique | 60–120 min / build (SDK + Vosk + Stockfish + Gradle) |
-| Builds / mois | Limités par le temps Florian, pas par un quota GitHub Actions Linux public |
-| Coût EAS Cloud | **0** (build local sur le runner) |
-| Larger runners / abonnements | **interdits** sans accord explicite |
+| Compute GHA (repo public) | **0 €** sur `ubuntu-latest` |
+| Durée | 60–120 min / build |
+| Stockage artefacts | rétention courte (7 j) ; purger si besoin |
+| EAS Cloud / larger runners | **non utilisés** ; pas de dépense sans accord |
 
-Les artefacts comptent dans le stockage Actions (quota compte). Supprimer les vieux artefacts si besoin.
+## Diagnostic
 
-## Diagnostic d’échec
+1. Secret manquant / 401 Expo → recréer `EXPO_TOKEN`.
+2. `git_ref` refusé → le SHA n’est pas sur `main` / `major-update/0.0.8`.
+3. `versionCode` source ≠ attendu → mauvais SHA.
+4. Vérif certificat → **ne pas publier**.
+5. Un seul build à la fois (`concurrency: anychess-preview-apk`).
 
-1. Ouvrir le run → job **Build Preview APK** → étape rouge.
-2. Cas fréquents :
-   - `Missing repository secret EXPO_TOKEN` → ajouter le secret (section Prérequis).
-   - Échec `eas whoami` / 401 → token révoqué ou mauvais compte.
-   - Échec `verify-preview-apk` certificat → **ne pas publier** ; le binaire n’est pas installable par-dessus les Preview existantes.
-   - Échec `versionCode` → le SHA compilé n’a pas le versionCode demandé.
-   - OOM Gradle → rare sur 16 Go ; relancer une fois ; ne pas basculer sur Cursor.
-3. Concurrence : un seul build Preview à la fois (`concurrency: anychess-preview-apk`).
-4. Releases : refus si le tag `v0.0.8-preview-<sha7>` existe déjà.
+Validation **statique** ≠ recette **Pixel**.
 
-Validation **statique** (package, versionCode, ABI, Stockfish, Vosk, bundle, certificat) ≠ recette **Pixel**.
+## Revenir à EAS Cloud (temporaire)
 
-## Revenir temporairement à EAS Cloud
-
-Quand le quota Free Android est rétabli (ou après upgrade Expo payant **autorisé**) :
+Quand le quota Free est rétabli (ou upgrade Expo **autorisé**) :
 
 ```bash
 cd artifacts/mobile
-export EXPO_TOKEN=…   # local shell only
+# EXPO_TOKEN dans le shell local uniquement
 eas build --platform android --profile preview --non-interactive
 ```
 
-Même profil, même keystore distant. Ne pas mélanger une nouvelle clé.
+## PRs infra
 
-## Interdictions rappel
+- [#207](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/207) → `major-update/0.0.8`
+- [#208](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/208) → `main` (enregistrement Actions)
 
-- Pas de Gradle dans Cursor.
-- Pas d’abonnement Expo/GitHub payant sans accord.
-- Pas de nouveau keystore Preview.
-- Pas de publication si l’empreinte ≠ historique.
-- Pas d’incrément versionCode au-delà de la valeur du code source livré.
+Pas de fusion sans validation Florian.

@@ -10,25 +10,27 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EXPECTED = require('../signing/preview-release-cert.json');
 
-const DEFAULTS = {
+export const DEFAULTS = {
   packageName: 'com.anychess.preview',
   versionName: '0.0.8',
   versionCode: 28,
   abi: 'arm64-v8a',
   certSha256: EXPECTED.certSha256,
+  stockfishPath: 'lib/arm64-v8a/libstockfish.so',
+  voskLibPath: 'lib/arm64-v8a/libvosk.so',
+  voskFrAsset: 'assets/vosk/fr.model.zip',
+  voskEnAsset: 'assets/vosk/en.model.zip',
 };
 
-function usage() {
-  console.error(
-    'usage: node scripts/verify-preview-apk.mjs <apk> [--version-code N] [--require-native]',
-  );
-}
-
 function parseArgs(argv) {
-  const args = { apk: null, versionCode: DEFAULTS.versionCode, requireNative: true };
+  const args = {
+    apk: null,
+    versionCode: DEFAULTS.versionCode,
+    requireNative: true,
+    expectedSha256: null,
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--version-code') {
@@ -37,6 +39,8 @@ function parseArgs(argv) {
       args.requireNative = true;
     } else if (a === '--skip-native') {
       args.requireNative = false;
+    } else if (a === '--expected-sha256') {
+      args.expectedSha256 = String(argv[++i] || '').trim().toLowerCase();
     } else if (a.startsWith('-')) {
       throw new Error(`Unknown flag: ${a}`);
     } else if (!args.apk) {
@@ -63,8 +67,8 @@ function run(cmd, cmdArgs) {
 
 function findTool(names) {
   for (const name of names) {
-    const which = spawnSync('bash', ['-lc', `command -v ${name}`], { encoding: 'utf8' });
-    if (which.status === 0 && which.stdout.trim()) return which.stdout.trim();
+    const direct = spawnSync('which', [name], { encoding: 'utf8' });
+    if (direct.status === 0 && direct.stdout.trim()) return direct.stdout.trim();
   }
   const home = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
   if (home) {
@@ -86,7 +90,7 @@ function findTool(names) {
   return null;
 }
 
-function normalizeSha(value) {
+export function normalizeSha(value) {
   return String(value)
     .toUpperCase()
     .replace(/[^0-9A-F]/g, '')
@@ -94,7 +98,11 @@ function normalizeSha(value) {
     ?.join(':');
 }
 
-function readBadging(apk) {
+export function normalizeFileSha256(value) {
+  return String(value).trim().toLowerCase().replace(/[^0-9a-f]/g, '');
+}
+
+function defaultReadBadging(apk) {
   const aapt = findTool(['aapt2', 'aapt']);
   if (!aapt) throw new Error('aapt/aapt2 not found (install Android build-tools)');
   const out = run(aapt, ['dump', 'badging', apk]);
@@ -109,11 +117,10 @@ function readBadging(apk) {
     versionCode: vc ? Number(vc[1]) : null,
     versionName: vn?.[1] || null,
     nativeCode: native,
-    raw: out,
   };
 }
 
-function readCertSha256(apk) {
+function defaultReadCertSha256(apk) {
   const apksigner = findTool(['apksigner']);
   if (!apksigner) throw new Error('apksigner not found (install Android build-tools)');
   const out = run(apksigner, ['verify', '--print-certs', apk]);
@@ -124,64 +131,105 @@ function readCertSha256(apk) {
   return normalizeSha(match[1]);
 }
 
-function listZipEntries(apk) {
+function defaultListZipEntries(apk) {
   const out = run('unzip', ['-Z1', apk]);
   return out.split('\n').map((l) => l.trim()).filter(Boolean);
 }
 
-export function verifyPreviewApk(apkPath, options = {}) {
-  const apk = path.resolve(apkPath);
-  if (!fs.existsSync(apk)) throw new Error(`APK not found: ${apk}`);
+function defaultFileSha256(apk) {
+  const out = run('sha256sum', [apk]).trim();
+  return normalizeFileSha256(out.split(/\s+/)[0] || '');
+}
+
+/** Pure evaluation over already-collected APK facts (unit-testable). */
+export function evaluatePreviewApkFacts(facts, options = {}) {
   const expectedCode = options.versionCode ?? DEFAULTS.versionCode;
   const requireNative = options.requireNative ?? true;
-  const badging = readBadging(apk);
-  const certSha256 = readCertSha256(apk);
-  const entries = listZipEntries(apk);
+  const expectedFileSha = options.expectedSha256
+    ? normalizeFileSha256(options.expectedSha256)
+    : null;
   const errors = [];
 
-  if (badging.packageName !== DEFAULTS.packageName) {
-    errors.push(`package ${badging.packageName} != ${DEFAULTS.packageName}`);
+  if (facts.packageName !== DEFAULTS.packageName) {
+    errors.push(`package ${facts.packageName} != ${DEFAULTS.packageName}`);
   }
-  if (badging.versionName !== DEFAULTS.versionName) {
-    errors.push(`versionName ${badging.versionName} != ${DEFAULTS.versionName}`);
+  if (facts.versionName !== DEFAULTS.versionName) {
+    errors.push(`versionName ${facts.versionName} != ${DEFAULTS.versionName}`);
   }
-  if (badging.versionCode !== expectedCode) {
-    errors.push(`versionCode ${badging.versionCode} != ${expectedCode}`);
+  if (facts.versionCode !== expectedCode) {
+    errors.push(`versionCode ${facts.versionCode} != ${expectedCode}`);
   }
-  if (certSha256 !== normalizeSha(DEFAULTS.certSha256)) {
+  if (normalizeSha(facts.certSha256) !== normalizeSha(DEFAULTS.certSha256)) {
     errors.push('certificate SHA-256 does not match historical Preview keystore');
   }
+  if (expectedFileSha) {
+    if (!facts.fileSha256 || facts.fileSha256 !== expectedFileSha) {
+      errors.push('APK file SHA-256 does not match expected provenance digest');
+    }
+  }
   if (requireNative) {
-    const abiPrefix = `lib/${DEFAULTS.abi}/`;
-    const hasStockfish = entries.some((e) => e === `${abiPrefix}libstockfish.so`);
-    const hasVosk = entries.some((e) => e === `${abiPrefix}libvosk.so`);
-    const hasFr = entries.some((e) => /assets\/.*vosk.*fr/i.test(e) || /assets\/vosk\/fr/i.test(e));
-    const hasEn = entries.some((e) => /assets\/.*vosk.*en/i.test(e) || /assets\/vosk\/en/i.test(e));
+    const entries = facts.entries || [];
+    const nativeCode = facts.nativeCode || [];
+    if (nativeCode.length && !nativeCode.includes(DEFAULTS.abi)) {
+      errors.push(`native-code missing ${DEFAULTS.abi}`);
+    }
+    if (!entries.includes(DEFAULTS.stockfishPath)) {
+      errors.push(`missing ${DEFAULTS.stockfishPath}`);
+    }
+    if (!entries.includes(DEFAULTS.voskLibPath)) {
+      errors.push(`missing ${DEFAULTS.voskLibPath}`);
+    }
+    if (!entries.includes(DEFAULTS.voskFrAsset)) {
+      errors.push(`missing ${DEFAULTS.voskFrAsset}`);
+    }
+    if (!entries.includes(DEFAULTS.voskEnAsset)) {
+      errors.push(`missing ${DEFAULTS.voskEnAsset}`);
+    }
     const hasBundle =
       entries.some((e) => e.includes('index.android.bundle')) ||
       entries.some((e) => /assets\/index\.android\./.test(e)) ||
       entries.some((e) => e.endsWith('.hbc'));
-    if (badging.nativeCode.length && !badging.nativeCode.includes(DEFAULTS.abi)) {
-      errors.push(`native-code missing ${DEFAULTS.abi}`);
-    }
-    if (!hasStockfish) errors.push('missing libstockfish.so (arm64-v8a)');
-    if (!hasVosk) errors.push('missing libvosk.so (arm64-v8a)');
-    if (!hasFr) errors.push('missing Vosk FR model asset');
-    if (!hasEn) errors.push('missing Vosk EN model asset');
     if (!hasBundle) errors.push('missing embedded JS bundle');
   }
 
-  const summary = {
-    packageName: badging.packageName,
-    versionName: badging.versionName,
-    versionCode: badging.versionCode,
-    certSha256,
-    sizeBytes: fs.statSync(apk).size,
+  return {
+    packageName: facts.packageName,
+    versionName: facts.versionName,
+    versionCode: facts.versionCode,
+    certSha256: normalizeSha(facts.certSha256),
+    fileSha256: facts.fileSha256 || null,
+    sizeBytes: facts.sizeBytes ?? null,
     ok: errors.length === 0,
     errors,
   };
+}
+
+export function verifyPreviewApk(apkPath, options = {}, deps = {}) {
+  const apk = path.resolve(apkPath);
+  const readBadging = deps.readBadging || defaultReadBadging;
+  const readCertSha256 = deps.readCertSha256 || defaultReadCertSha256;
+  const listZipEntries = deps.listZipEntries || defaultListZipEntries;
+  const fileSha256Fn = deps.fileSha256 || defaultFileSha256;
+  const exists = deps.exists || ((p) => fs.existsSync(p));
+  const statSize = deps.statSize || ((p) => fs.statSync(p).size);
+
+  if (!exists(apk)) throw new Error(`APK not found: ${apk}`);
+  const badging = readBadging(apk);
+  const summary = evaluatePreviewApkFacts(
+    {
+      packageName: badging.packageName,
+      versionName: badging.versionName,
+      versionCode: badging.versionCode,
+      nativeCode: badging.nativeCode,
+      certSha256: readCertSha256(apk),
+      entries: listZipEntries(apk),
+      fileSha256: fileSha256Fn(apk),
+      sizeBytes: statSize(apk),
+    },
+    options,
+  );
   if (!summary.ok) {
-    const err = new Error(`Preview APK verification failed: ${errors.join('; ')}`);
+    const err = new Error(`Preview APK verification failed: ${summary.errors.join('; ')}`);
     err.summary = summary;
     throw err;
   }
@@ -194,6 +242,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const summary = verifyPreviewApk(args.apk, {
       versionCode: args.versionCode,
       requireNative: args.requireNative,
+      expectedSha256: args.expectedSha256,
     });
     console.log('[anychess preview] APK verification OK');
     console.log(
@@ -203,6 +252,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
           versionName: summary.versionName,
           versionCode: summary.versionCode,
           certSha256: summary.certSha256,
+          fileSha256: summary.fileSha256,
           sizeBytes: summary.sizeBytes,
         },
         null,
