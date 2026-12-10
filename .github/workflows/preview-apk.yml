@@ -216,9 +216,11 @@ jobs:
           : "${ANDROID_HOME:?ANDROID_HOME must be set}"
           export ANDROID_SDK_ROOT="${ANDROID_HOME}"
           export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}"
-          echo "ANDROID_HOME=${ANDROID_HOME}" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=${ANDROID_HOME}" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=${ANDROID_NDK_HOME}" >> "$GITHUB_ENV"
+          {
+            echo "ANDROID_HOME=${ANDROID_HOME}"
+            echo "ANDROID_SDK_ROOT=${ANDROID_HOME}"
+            echo "ANDROID_NDK_HOME=${ANDROID_NDK_HOME}"
+          } >> "$GITHUB_ENV"
           test -d "${ANDROID_HOME}"
           test -d "${ANDROID_NDK_HOME}"
           test -x "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" \
@@ -228,7 +230,9 @@ jobs:
           echo "JAVA_HOME=${JAVA_HOME:-}"
           echo "NDK=${ANDROID_NDK_VERSION} CMAKE=${ANDROID_CMAKE_VERSION} BUILD_TOOLS=${ANDROID_BUILD_TOOLS} PLATFORM=${ANDROID_COMPILE_SDK}"
           echo "GRADLE_OPTS=${GRADLE_OPTS}"
-          echo "ORG_GRADLE_PROJECT_org.gradle.jvmargs=${ORG_GRADLE_PROJECT_org.gradle.jvmargs}"
+          # Variable name contains dots — bash ${...} expansion is invalid; use printenv.
+          echo -n "ORG_GRADLE_PROJECT_org.gradle.jvmargs="
+          printenv 'ORG_GRADLE_PROJECT_org.gradle.jvmargs' || echo "(unset)"
           mkdir -p "${HOME}/.gradle"
           cat > "${HOME}/.gradle/gradle.properties" <<EOF
           org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8
@@ -273,19 +277,57 @@ jobs:
           eas whoami
           ANYCHESS_VARIANT=preview eas init --id "${PREVIEW_EAS_PROJECT_ID}" --non-interactive
           ANYCHESS_VARIANT=preview eas env:pull --environment preview --path .env --non-interactive
+          # Merge eas.json profile.env into .env. env:pull only covers the EAS "preview"
+          # environment — it does not automatically include profile-owned keys such as
+          # EXPO_PUBLIC_APP_CLIENT / EXPO_PUBLIC_AUTH_CONFIRM_URL.
           node <<'NODE'
           const fs = require('fs');
-          const text = fs.readFileSync('.env', 'utf8');
-          for (const key of ['EXPO_PUBLIC_SUPABASE_URL', 'EXPO_PUBLIC_SUPABASE_ANON_KEY']) {
-            if (!new RegExp('^' + key + '=', 'm').test(text)) {
-              console.error('Missing ' + key + ' in EAS preview env');
+          const eas = JSON.parse(fs.readFileSync('eas.json', 'utf8'));
+          const profile = eas.build.preview;
+          if (profile.credentialsSource !== 'remote') {
+            console.error('Preview must keep credentialsSource=remote');
+            process.exit(1);
+          }
+          const profileEnv = profile.env || {};
+          const requiredProfileKeys = [
+            'EXPO_PUBLIC_APP_CLIENT',
+            'EXPO_PUBLIC_AUTH_CONFIRM_URL',
+            'ANYCHESS_VARIANT',
+          ];
+          for (const key of requiredProfileKeys) {
+            if (!profileEnv[key]) {
+              console.error('eas.json preview.env missing ' + key);
               process.exit(1);
             }
           }
-          for (const line of text.split('\n')) {
-            const m = line.match(/^([A-Z0-9_]+)=/);
-            if (!m) continue;
-            const name = m[1];
+          const existing = fs.existsSync('.env') ? fs.readFileSync('.env', 'utf8') : '';
+          const map = new Map();
+          for (const line of existing.split('\n')) {
+            const m = line.match(/^([A-Z0-9_]+)=(.*)$/);
+            if (m) map.set(m[1], m[2]);
+          }
+          for (const [key, value] of Object.entries(profileEnv)) {
+            // Prefer EAS-environment values already pulled for Supabase; fill gaps from profile.
+            if (!map.has(key)) map.set(key, String(value));
+          }
+          // Profile-owned public keys must always match eas.json (source of truth for client/confirm URL).
+          map.set('EXPO_PUBLIC_APP_CLIENT', String(profileEnv.EXPO_PUBLIC_APP_CLIENT));
+          map.set('EXPO_PUBLIC_AUTH_CONFIRM_URL', String(profileEnv.EXPO_PUBLIC_AUTH_CONFIRM_URL));
+          map.set('ANYCHESS_VARIANT', String(profileEnv.ANYCHESS_VARIANT));
+          const lines = [...map.entries()].map(([k, v]) => k + '=' + v);
+          fs.writeFileSync('.env', lines.join('\n') + '\n', { mode: 0o600 });
+          for (const key of [
+            'EXPO_PUBLIC_SUPABASE_URL',
+            'EXPO_PUBLIC_SUPABASE_ANON_KEY',
+            'EXPO_PUBLIC_APP_CLIENT',
+            'EXPO_PUBLIC_AUTH_CONFIRM_URL',
+          ]) {
+            if (!map.has(key) || String(map.get(key)).length === 0) {
+              console.error('Missing required public env key before blocking checks: ' + key);
+              process.exit(1);
+            }
+          }
+          for (const name of map.keys()) {
             if (!name.startsWith('EXPO_PUBLIC_') && name !== 'ANYCHESS_VARIANT' && !name.startsWith('ANYCHESS_PREVIEW_EAS_')) {
               if (/SECRET|PASSWORD|TOKEN|PRIVATE|KEYSTORE|SERVICE_ROLE/i.test(name)) {
                 console.error('Refusing non-public credential-like env name: ' + name);
@@ -293,13 +335,18 @@ jobs:
               }
             }
           }
-          const eas = JSON.parse(fs.readFileSync('eas.json', 'utf8'));
-          if (eas.build.preview.credentialsSource !== 'remote') {
-            console.error('Preview must keep credentialsSource=remote');
+          if (map.get('EXPO_PUBLIC_APP_CLIENT') !== 'preview') {
+            console.error('EXPO_PUBLIC_APP_CLIENT must be preview');
             process.exit(1);
           }
-          console.log('EAS preview public env keys present; credentialsSource=remote (eas.json image/ndk ignored for --local)');
+          console.log('Public Preview env ready (Supabase from EAS env + client/confirm from eas.json profile; values omitted)');
           NODE
+          # Export profile-owned public keys into subsequent steps without printing values.
+          {
+            echo "EXPO_PUBLIC_APP_CLIENT=preview"
+            echo "EXPO_PUBLIC_AUTH_CONFIRM_URL=https://sparkly-paprenjak-65f499.netlify.app/auth/confirm"
+            echo "ANYCHESS_VARIANT=preview"
+          } >> "$GITHUB_ENV"
 
       - name: Assert source versionCode before compile (blocking)
         working-directory: artifacts/mobile
@@ -455,10 +502,16 @@ jobs:
             echo "artifact_dir=/tmp/anychess-preview-artifact/${ARTIFACT_NAME}"
           } >> "$GITHUB_OUTPUT"
           echo "APK SHA-256 ${SHA256}"
-          if ls "/tmp/anychess-preview-artifact/${ARTIFACT_NAME}" | grep -Ei 'env|jks|keystore|token|password' >/dev/null; then
-            echo "::error::Unexpected credential-like file in artifact directory"
-            exit 1
-          fi
+          shopt -s nullglob
+          for f in "/tmp/anychess-preview-artifact/${ARTIFACT_NAME}"/*; do
+            base="$(basename "${f}")"
+            case "${base}" in
+              *env*|*jks*|*keystore*|*token*|*password*|*ENV*|*JKS*|*KEYSTORE*|*TOKEN*|*PASSWORD*)
+                echo "::error::Unexpected credential-like file in artifact directory"
+                exit 1
+                ;;
+            esac
+          done
 
       - name: Upload APK + provenance artifact (short retention)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
