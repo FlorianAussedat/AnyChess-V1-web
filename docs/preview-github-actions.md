@@ -32,10 +32,13 @@ Prérequis : workflow sur **`main`** (#208) + secret.
 
 1. Actions → **Preview APK** → Run workflow  
 2. `mode` = **build**  
-3. `git_ref` = `daa0c97cfacd62d0aa819051a493508f6021ffb2`  
+3. `git_ref` = `daa0c97cfacd62d0aa819051a493508f6021ffb2` (**obligatoire** — ne jamais laisser vide / ne pas prendre le tip `main`)  
 4. `expected_version_code` = `28`  
-5. `publish_release` = false (premier essai)  
-6. Attendre ~60–120 min.
+5. `run_tests` = true  
+6. `publish_release` = false (premier essai)  
+7. Attendre ~60–120 min.
+
+Toolchain hôte : `android-actions/setup-android` avec `accept-android-sdk-licenses` (pas `acceptLicense`) et **sans** le package obsolète `tools`.
 
 ### Publier sans recompiler
 
