@@ -182,3 +182,52 @@ describe('Lot 13C ter screen wiring', () => {
     assert.match(tree, /tree-perimeter-empty/);
   });
 });
+
+
+describe('Lot 13C ter perimeter filter performance', () => {
+  it('filters 100 / 1000 / 5000-line forests without pathological cost', () => {
+    const sizes = [100, 1000, 5000] as const;
+    const timings: Record<string, number> = {};
+    for (const size of sizes) {
+      const lines = Array.from({ length: size }, (_, i) =>
+        line({
+          fileId: `f${i % 40}`,
+          pathId: `p${i}`,
+          pathSans: ['e4', i % 2 === 0 ? 'e5' : 'c5', `N${(i % 6) + 1}`],
+          side: i % 2 === 0 ? 'white' : 'black',
+        }),
+      );
+      const forest = buildOpeningTree({ lines });
+      const states = new Map(
+        lines.map((l, i) => [
+          openingStatsLineKey(l.fileId, l.pathId),
+          ped(
+            l.fileId,
+            l.pathId,
+            (['acquired', 'learning', 'fragile', 'unworked'] as const)[i % 4]!,
+          ),
+        ]),
+      );
+      const t0 = performance.now();
+      const filtered = filterForestByPedagogicalPerimeter({
+        source: forest,
+        perimeter: 'acquired',
+        ctx: {
+          pedagogicalStates: states,
+          activationSnap: emptyOpeningReviewLineActivation(),
+          masteryStates: new Map(),
+          masteryMode: 'review',
+          frequentErrorLineKeys: new Set(),
+        },
+      });
+      timings[`n${size}`] = performance.now() - t0;
+      assert.ok(filtered.nodes.size >= 0);
+      assert.ok(filtered.nodes.size <= forest.nodes.size);
+    }
+    // Soft budgets for local CI VM (ms) — not Pixel proof.
+    assert.ok(timings.n100! < 250, `100 lines ${timings.n100}`);
+    assert.ok(timings.n1000! < 1500, `1000 lines ${timings.n1000}`);
+    assert.ok(timings.n5000! < 8000, `5000 lines ${timings.n5000}`);
+    console.log('LOT13C_TER_PERIMETER_MS', JSON.stringify(timings));
+  });
+});

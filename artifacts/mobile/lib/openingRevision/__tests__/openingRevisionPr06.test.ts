@@ -648,14 +648,18 @@ describe('UI wiring / regressions', () => {
     __resetOpeningSessionQueueForTests();
   });
 
-  it('review screen exposes four strategies with the free session length', () => {
+  it('review screen exposes three strategies with 5/10/20 lengths (Lot 13C ter)', () => {
     const src = read('app/openings/review.tsx');
-    assert.match(src, /strategyIntelligent/);
-    assert.match(src, /frequent-errors/);
+    assert.match(src, /strategyIntelligentShort|strategyIntelligent/);
+    assert.match(src, /UI_STRATEGIES[\s\S]*'intelligent'[\s\S]*'manual'[\s\S]*'random'/);
+    assert.doesNotMatch(src, /UI_STRATEGIES\s*=\s*\[[^\]]*frequent-errors/);
     assert.match(src, /planOpeningRevisionSession/);
-    assert.match(src, /OPENING_SESSION_LENGTH_FREE/);
-    assert.match(src, /adaptiveMasteryMeta|masteryUnevaluated/);
+    assert.match(src, /OPENING_SESSION_LENGTH_OPTIONS|sessionLength/);
+    assert.match(src, /reviewSelectAtLeastOne/);
+    assert.match(src, /n === 5 \|\| n === 10 \|\| n === 20/);
   });
+
+
 
   it('continue/play consume revision queue; continue may requeue failures as extras', () => {
     assert.match(read('app/openings/continue.tsx'), /resolveNextReviewPick/);
@@ -666,11 +670,10 @@ describe('UI wiring / regressions', () => {
   it('i18n keys exist FR/EN', () => {
     const msg = read('lib/i18n/messages.ts');
     assert.match(msg, /openings\.strategyIntelligent/);
-    assert.match(msg, /Smart review/);
-    assert.match(msg, /Révision intelligente/);
+    assert.match(msg, /hubReviewCta/);
+    assert.match(msg, /Réviser le répertoire/);
     assert.match(msg, /masteryUnevaluated/);
-    assert.match(msg, /openings\.strategyDescRandom/);
-    assert.match(msg, /Comment choisir les lignes/);
+    assert.match(msg, /openings\.reviewSelectAtLeastOne/);
     assert.match(msg, /openings\.revisionManualEmpty/);
   });
 

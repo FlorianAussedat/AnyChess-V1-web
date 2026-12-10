@@ -1663,6 +1663,28 @@ export type MessageKey =
   | 'openings.trainTitle'
   | 'openings.hubTrainHint'
   | 'openings.hubMyOpenings'
+  | 'openings.hubReviewCta'
+  | 'openings.hubReviewModes'
+  | 'openings.hubLearnDiscover'
+  | 'openings.hubProgressTitle'
+  | 'openings.hubProgressHint'
+  | 'openings.hubTreeExplore'
+  | 'openings.hubMyRepertoire'
+  | 'openings.hubMyRepertoireHint'
+  | 'openings.hubAnalyzeGames'
+  | 'openings.hubAnalyzeGamesHint'
+  | 'openings.hubCommunityShared'
+  | 'openings.strategyIntelligentShort'
+  | 'openings.strategyManualShort'
+  | 'openings.reviewLinesToWork'
+  | 'openings.reviewSelectAtLeastOne'
+  | 'openings.reviewShowAllLines'
+  | 'openings.reviewReasonDue'
+  | 'openings.reviewReasonConsolidate'
+  | 'openings.reviewReasonFrequent'
+  | 'openings.reviewReasonNew'
+  | 'openings.reviewReasonManual'
+  | 'openings.reviewReasonRandom'
   | 'openings.hubManageShort'
   | 'openings.hubManageHint'
   | 'openings.hubSummaryFolders'
@@ -2828,6 +2850,28 @@ const fr: Dict = {
     'Travaille ton répertoire d’ouvertures, puis entraîne-toi à retrouver les bons coups.',
   'openings.hubLibraryLoading': 'Chargement du répertoire…',
   'openings.hubMyOpenings': 'Mes ouvertures',
+  'openings.hubReviewCta': 'Réviser le répertoire',
+  'openings.hubReviewModes': 'Intelligent · Manuel · Aléatoire',
+  'openings.hubLearnDiscover': 'Découvrir mes lignes',
+  'openings.hubProgressTitle': 'Progression',
+  'openings.hubProgressHint': 'Mes connaissances',
+  'openings.hubTreeExplore': 'Explorer mes variantes',
+  'openings.hubMyRepertoire': 'Mon répertoire',
+  'openings.hubMyRepertoireHint': 'Gérer mes PGN',
+  'openings.hubAnalyzeGames': 'Analyser mes parties',
+  'openings.hubAnalyzeGamesHint': 'Comparer au répertoire',
+  'openings.hubCommunityShared': 'Répertoires partagés',
+  'openings.strategyIntelligentShort': 'Intelligent',
+  'openings.strategyManualShort': 'Manuel',
+  'openings.reviewLinesToWork': 'Lignes à travailler',
+  'openings.reviewSelectAtLeastOne': 'Sélectionne au moins une ligne',
+  'openings.reviewShowAllLines': 'Voir les {{count}} lignes',
+  'openings.reviewReasonDue': 'Révision due',
+  'openings.reviewReasonConsolidate': 'À consolider',
+  'openings.reviewReasonFrequent': 'Erreur fréquente',
+  'openings.reviewReasonNew': 'Nouvelle ligne activée',
+  'openings.reviewReasonManual': 'Sélection manuelle',
+  'openings.reviewReasonRandom': 'Tirage aléatoire',
   'openings.hubManageShort': 'Mes PGN',
   'openings.hubManageHint': 'Importe et organise',
   'openings.hubSummaryFolders': '{{count}} dossiers',
@@ -2837,9 +2881,9 @@ const fr: Dict = {
   'openings.hubReviewHint': 'Retrouve les bons coups de ton répertoire.',
   'openings.strategyTitle': 'Comment choisir les lignes ?',
   'openings.strategyRandom': 'Aléatoire',
-  'openings.strategyIntelligent': 'Révision intelligente',
+  'openings.strategyIntelligent': 'Intelligent',
   'openings.strategyFrequentErrors': 'Erreurs fréquentes',
-  'openings.strategyManual': 'Sélection manuelle',
+  'openings.strategyManual': 'Manuel',
   'openings.strategyDescRandom':
     'Tire des lignes au hasard en équilibrant les dossiers du répertoire.',
   'openings.strategyDescIntelligent':
@@ -5719,6 +5763,28 @@ const en: Dict = {
     'Work your openings repertoire, then practice finding the right moves.',
   'openings.hubLibraryLoading': 'Loading repertoire…',
   'openings.hubMyOpenings': 'My openings',
+  'openings.hubReviewCta': 'Review repertoire',
+  'openings.hubReviewModes': 'Intelligent · Manual · Random',
+  'openings.hubLearnDiscover': 'Discover my lines',
+  'openings.hubProgressTitle': 'Progress',
+  'openings.hubProgressHint': 'My knowledge',
+  'openings.hubTreeExplore': 'Explore my variants',
+  'openings.hubMyRepertoire': 'My repertoire',
+  'openings.hubMyRepertoireHint': 'Manage my PGNs',
+  'openings.hubAnalyzeGames': 'Analyze my games',
+  'openings.hubAnalyzeGamesHint': 'Compare to repertoire',
+  'openings.hubCommunityShared': 'Shared repertoires',
+  'openings.strategyIntelligentShort': 'Intelligent',
+  'openings.strategyManualShort': 'Manual',
+  'openings.reviewLinesToWork': 'Lines to work on',
+  'openings.reviewSelectAtLeastOne': 'Select at least one line',
+  'openings.reviewShowAllLines': 'Show all {{count}} lines',
+  'openings.reviewReasonDue': 'Due for review',
+  'openings.reviewReasonConsolidate': 'To consolidate',
+  'openings.reviewReasonFrequent': 'Frequent error',
+  'openings.reviewReasonNew': 'Newly activated line',
+  'openings.reviewReasonManual': 'Manual selection',
+  'openings.reviewReasonRandom': 'Random pick',
   'openings.hubManageShort': 'My PGNs',
   'openings.hubManageHint': 'Import and organize',
   'openings.hubSummaryFolders': '{{count}} folders',
@@ -5730,7 +5796,7 @@ const en: Dict = {
   'openings.strategyRandom': 'Random',
   'openings.strategyIntelligent': 'Smart review',
   'openings.strategyFrequentErrors': 'Frequent errors',
-  'openings.strategyManual': 'Manual selection',
+  'openings.strategyManual': 'Manual',
   'openings.strategyDescRandom': 'Pick lines at random while balancing repertoire folders.',
   'openings.strategyDescIntelligent':
     'Prioritize due or fragile lines and mix in a few new ones.',

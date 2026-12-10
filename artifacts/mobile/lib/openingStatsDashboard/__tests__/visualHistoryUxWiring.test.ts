@@ -24,14 +24,16 @@ describe('visual history UX wiring', () => {
     assert.doesNotMatch(stats, /Perfect-attempt rate reuses autonomousRate/);
   });
 
-  it('overview wires discovery, targeted recommendations, visual history and calendar', () => {
+  it('overview wires discovery, visual history and calendar (no daily work tab)', () => {
     const stats = read('app/openings/stats.tsx');
     assert.match(stats, /VisualExerciseHistoryStrip/);
     assert.match(stats, /ActivityCalendarSection/);
     assert.match(stats, /discovery\.discovered/);
-    assert.match(stats, /openWork\(item.key\)/);
-    assert.match(stats, /statsWhatToWorkNow/);
+    assert.doesNotMatch(stats, /statsWhatToWorkNow/);
+    assert.doesNotMatch(stats, /openWork\(item.key\)/);
+    assert.match(stats, /stats-link-review/);
   });
+
 
   it('recent lines and list use pedagogical labels, not fragile/mastered', () => {
     const recent = read('components/openings/stats/RecentTrainedLinesSection.tsx');
@@ -62,11 +64,13 @@ describe('visual history UX wiring', () => {
     assert.match(strip, /filter\(\(\[, count\]\) => count > 0\)/);
   });
 
-  it('what-to-work unworked opens a concrete never-trained line', () => {
+  it('line deep-links stay available after removing Que travailler maintenant', () => {
     const stats = read('app/openings/stats.tsx');
-    assert.match(stats, /unworkedLineKeys\[0\]/);
+    assert.doesNotMatch(stats, /unworkedLineKeys\[0\]/);
+    assert.doesNotMatch(stats, /stats-what-to-work/);
     assert.match(stats, /new URLSearchParams\(\{ fileId, pathId/);
   });
+
 
   it('FR/EN copy for new indicators', () => {
     assert.match(translate('fr', 'openings.statsVisualHistoryTitle'), /dernières tentatives/i);

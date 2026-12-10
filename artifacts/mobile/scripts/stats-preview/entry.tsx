@@ -6,8 +6,8 @@ import { collectDashboardLines } from '../../lib/openingStatsDashboard/scope';
 import type { RepertoireFolder, StoredPgnFile } from '../../lib/repertoire/storage/types';
 import type { OpeningMoveAttemptEvent, OpeningTrainingSession } from '../../lib/openingStats/types';
 import Hub from '../../app/openings/index';
-import Training from '../../app/openings/training';
 import Review from '../../app/openings/review';
+
 import PersonalGames from '../../app/openings/personal-games';
 import Community from '../../app/openings/community/index';
 import { reconstructSharedOpeningMastery } from '../../lib/openingRevision/reconstruct';
@@ -197,7 +197,7 @@ createRoot(document.getElementById('root')!).render(
     {params.get('screen')?.startsWith('tree-') ? <TreeFixture /> :
       params.get('screen') === 'duplicates' ? <DuplicateFixture /> :
       params.get('screen') === 'hub' ? <Hub /> :
-      params.get('screen') === 'training' ? <Training /> :
+      params.get('screen') === 'training' ? <Review /> :
       params.get('screen') === 'review' ? <Review /> :
       params.get('screen') === 'personal-games' ? <PersonalGames /> :
       params.get('screen') === 'community' ? <Community /> :

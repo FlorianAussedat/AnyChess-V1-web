@@ -250,21 +250,10 @@ export default function OpeningsStatsScreen() {
         </View>
       );
     }
-    const { performance, discovery, todayWork } = model;
-    const linesByKey = new Map(model.lines.map((line) => [`${line.fileId}:${line.pathId}`, line]));
-    const openWork = (key: string | undefined) => {
-      const line = key ? linesByKey.get(key) : undefined;
-      if (line) router.push(lineHref(line.fileId, line.pathId));
-    };
-    const learning = [...model.pedagogy.states].find(([, state]) => state.state === 'learning');
-    const difficultPosition = model.frequentErrors.find((position) => position.status === 'current');
-    const work = [
-      { id: 'due', key: todayWork.dueLineKeys[0], label: t('openings.statsWorkDue', { count: todayWork.dueLineKeys.length }) },
-      { id: 'consolidate', key: todayWork.consolidateLineKeys[0], label: t('openings.statsWorkConsolidate', { count: todayWork.consolidateLineKeys.length }) },
-      { id: 'frequent', key: difficultPosition && `${difficultPosition.fileId}:${difficultPosition.pathId}`, label: t('openings.statsWorkDifficulty') },
-      { id: 'learn', key: todayWork.dueLineKeys.length || todayWork.consolidateLineKeys.length ? undefined : learning?.[0], label: t('openings.statsWorkLearn') },
-      { id: 'unworked', key: todayWork.unworkedLineKeys[0], label: t('openings.statsWorkDiscover') },
-    ].filter((item) => item.key);
+    const { performance, discovery } = model;
+    const linesByKey = new Map<string, (typeof model.lines)[number]>(
+      model.lines.map((line) => [`${line.fileId}:${line.pathId}`, line]),
+    );
     const rowsByFolder = new Map<string, typeof model.lineRows>();
     if (section === 'lines') {
       for (const row of model.lineRows) {
@@ -633,33 +622,15 @@ export default function OpeningsStatsScreen() {
               </View>
 
               <Pressable
-                onPress={() => router.push('/openings/training' as Href)}
+                onPress={() => router.push('/openings/review' as Href)}
                 style={[styles.workButton, { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }]}
-                testID="stats-link-training"
+                testID="stats-link-review"
               >
                 <Text style={[title, { color: colors.foreground, flex: 1 }]}>
-                  {t('openings.statsLinkTraining')}
+                  {t('openings.hubReviewCta')}
                 </Text>
                 <Ionicons name="chevron-forward" size={16} color={colors.primary} />
               </Pressable>
-
-              {work.length > 0 && (
-                <View style={card} testID="stats-what-to-work">
-                  {cardTitle('flash-outline', t('openings.statsWhatToWorkNow'))}
-                  <Text style={muted}>{t('openings.statsWhatToWorkHint')}</Text>
-                  {work.map((item, index) => (
-                    <Pressable key={item.id} accessibilityRole="button" testID={`stats-work-${item.id}`}
-                      style={[styles.workButton, { backgroundColor: index === 0 ? colors.primary : colors.background }]}
-                      onPress={() => openWork(item.key)}>
-                      <Text style={[title, { color: index === 0 ? colors.primaryForeground : colors.foreground }]}>
-                        {item.label}
-                      </Text>
-                      <Ionicons name="chevron-forward" size={16}
-                        color={index === 0 ? colors.primaryForeground : colors.primary} />
-                    </Pressable>
-                  ))}
-                </View>
-              )}
 
               <StatsHelpPanel />
 

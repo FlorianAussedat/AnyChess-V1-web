@@ -393,7 +393,7 @@ export default function OpeningsTreeScreen() {
 
   const knowledgeVisuals = useMemo(() => {
     const map = new Map<OpeningTreeNodeId, TreeKnowledgeVisual>();
-    if (!displayForest || readingMode !== 'knowledge') return map;
+    if (!displayForest || !model || readingMode !== 'knowledge') return map;
     for (const node of displayForest.nodes.values()) {
       map.set(
         node.id,
