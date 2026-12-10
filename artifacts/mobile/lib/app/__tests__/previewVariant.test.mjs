@@ -12,22 +12,58 @@ const oldEnv = { ...process.env };
 afterEach(() => { for (const k of Object.keys(process.env)) if (!(k in oldEnv)) delete process.env[k]; Object.assign(process.env, oldEnv); });
 const jwt = (extra = {}) => ['eyJ0eXAiOiJKV1QifQ', Buffer.from(JSON.stringify({role:'anon',ref:'zqfxnzwtptepulmgpxhb',exp:4102444800,...extra})).toString('base64url'), 'fixture'].join('.');
 const publicEnv = () => ({ANYCHESS_VARIANT:'preview',EXPO_PUBLIC_APP_CLIENT:'preview',EXPO_PUBLIC_AUTH_CONFIRM_URL:CONFIRM_PAGE_URL,EXPO_PUBLIC_SUPABASE_URL:PUBLIC_PROJECT_URL,EXPO_PUBLIC_SUPABASE_ANON_KEY:jwt()});
+/** Snapshot / local configs must not inherit GitHub Actions or EAS provenance env. */
+function envWithoutCiGitSha(extra = {}) {
+  const env = { ...process.env };
+  delete env.EAS_BUILD_GIT_COMMIT_HASH;
+  delete env.GITHUB_SHA;
+  return { ...env, ...extra };
+}
 
 it('preserves historical identities and EAS profiles with only the explicit Dev capacity plugin added', () => {
   const snapshots = read('./fixtures/legacyAndroidConfigs.json');
   process.env.ANYCHESS_PREVIEW_EAS_PROJECT_ID = '11111111-1111-4111-8111-111111111111';
   process.env.ANYCHESS_PREVIEW_EAS_OWNER = 'fixture-owner';
+  // Reproduce GHA leakage: workflow tip SHA must not break local snapshot equality.
+  process.env.GITHUB_SHA = 'c60448a40d3b7ce9df4ed0d18339805e8da34268';
+  process.env.EAS_BUILD_GIT_COMMIT_HASH = 'daa0c97cfacd62d0aa819051a493508f6021ffb2';
+  const localEnv = envWithoutCiGitSha();
   for (const v of ['development','stable','standalone']) {
-    const config = JSON.parse(JSON.stringify(resolveAndroidVariant(v)));
+    const config = JSON.parse(JSON.stringify(resolveAndroidVariant(v, localEnv)));
     if (v === 'development') {
       assert.ok(config.expo.plugins.includes('./plugins/withAsyncStorageCapacity.js'));
       config.expo.plugins = config.expo.plugins.filter(p => p !== './plugins/withAsyncStorageCapacity.js');
     }
+    assert.equal(config.expo.extra.gitSha, 'local');
     assert.deepEqual(config,snapshots[v]);
   }
   const eas = read('../../../eas.json');
   const old = read('./fixtures/legacyEasProfiles.json');
   for (const v of Object.keys(old.build)) assert.deepEqual(eas.build[v],old.build[v]);
+});
+it('prefers EAS_BUILD_GIT_COMMIT_HASH over GITHUB_SHA for embedded APK provenance gitSha', () => {
+  const appSha = 'daa0c97cfacd62d0aa819051a493508f6021ffb2';
+  const workflowSha = 'c60448a40d3b7ce9df4ed0d18339805e8da34268';
+  assert.equal(
+    resolveAndroidVariant('preview', envWithoutCiGitSha({
+      EAS_BUILD_GIT_COMMIT_HASH: appSha,
+      GITHUB_SHA: workflowSha,
+    })).expo.extra.gitSha,
+    appSha,
+  );
+  assert.equal(
+    resolveAndroidVariant('preview', envWithoutCiGitSha({ GITHUB_SHA: workflowSha })).expo.extra.gitSha,
+    workflowSha,
+  );
+  assert.equal(resolveAndroidVariant('preview', envWithoutCiGitSha()).expo.extra.gitSha, 'local');
+  // Same priority when reading ambient process.env (GitHub Actions / EAS local).
+  process.env.GITHUB_SHA = workflowSha;
+  process.env.EAS_BUILD_GIT_COMMIT_HASH = appSha;
+  assert.equal(resolveAndroidVariant('preview').expo.extra.gitSha, appSha);
+  delete process.env.EAS_BUILD_GIT_COMMIT_HASH;
+  assert.equal(resolveAndroidVariant('preview').expo.extra.gitSha, workflowSha);
+  delete process.env.GITHUB_SHA;
+  assert.equal(resolveAndroidVariant('preview').expo.extra.gitSha, 'local');
 });
 it('resolves four distinct Android identities and an autonomous Preview without old signing plugin', () => {
   const configs = ['development','stable','standalone','preview'].map(v=>resolveAndroidVariant(v).expo);
