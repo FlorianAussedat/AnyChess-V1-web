@@ -598,6 +598,24 @@ export type MessageKey =
   | 'openings.treeDifficultyCaution'
   | 'openings.treeDifficultyFrequent'
   | 'openings.treeDifficultyUnknown'
+  | 'openings.treeFilterCamp'
+  | 'openings.treeFilterReadingMode'
+  | 'openings.treeFilterPedagogicalPerimeter'
+  | 'openings.treePerimeterAllLines'
+  | 'openings.treePerimeterActivatedReview'
+  | 'openings.treePerimeterNotActivated'
+  | 'openings.treePerimeterToDiscover'
+  | 'openings.treePerimeterInLearning'
+  | 'openings.treePerimeterToConsolidate'
+  | 'openings.treePerimeterAcquired'
+  | 'openings.treePerimeterReviewDue'
+  | 'openings.treePerimeterFrequentErrors'
+  | 'openings.treePerimeterEmpty'
+  | 'openings.treePerimeterAcquiredSummary'
+  | 'openings.treeDifficultyFirstTryNone'
+  | 'openings.treeDifficultyFirstTryLow'
+  | 'openings.treeDifficultyFirstTryHigh'
+  | 'openings.treeDifficultyFirstTryUnknown'
   | 'openings.treeWorkBranch'
   | 'openings.treeWorkBranchBody'
   | 'openings.treeWorkBranchEligible'
@@ -3271,6 +3289,24 @@ const fr: Dict = {
   'openings.treeDifficultyCaution': 'Erreurs occasionnelles',
   'openings.treeDifficultyFrequent': 'Erreurs fréquentes',
   'openings.treeDifficultyUnknown': 'Jamais évaluée',
+  'openings.treeFilterCamp': 'Camp',
+  'openings.treeFilterReadingMode': 'Mode de lecture',
+  'openings.treeFilterPedagogicalPerimeter': 'Périmètre pédagogique',
+  'openings.treePerimeterAllLines': 'Toutes les lignes',
+  'openings.treePerimeterActivatedReview': 'Activées en révision',
+  'openings.treePerimeterNotActivated': 'Non activées',
+  'openings.treePerimeterToDiscover': 'À découvrir',
+  'openings.treePerimeterInLearning': 'En apprentissage',
+  'openings.treePerimeterToConsolidate': 'À consolider',
+  'openings.treePerimeterAcquired': 'Acquises',
+  'openings.treePerimeterReviewDue': 'Révisions dues',
+  'openings.treePerimeterFrequentErrors': 'Erreurs fréquentes',
+  'openings.treePerimeterEmpty': 'Aucune ligne ne correspond à ce périmètre pédagogique.',
+  'openings.treePerimeterAcquiredSummary': '{{acquired}}/{{total}} acquises',
+  'openings.treeDifficultyFirstTryNone': '0 % erreur au 1er essai',
+  'openings.treeDifficultyFirstTryLow': '1–24 % erreur au 1er essai',
+  'openings.treeDifficultyFirstTryHigh': '≥ 25 % erreur au 1er essai',
+  'openings.treeDifficultyFirstTryUnknown': 'Non évaluée',
   'openings.treeWorkBranch': 'Travailler cette branche',
   'openings.treeWorkBranchBody': '{{count}} ligne(s) dans le périmètre sélectionné.',
   'openings.treeWorkBranchEligible': 'Apprentissage : {{learn}} · Révision : {{review}}',
@@ -6142,6 +6178,24 @@ const en: Dict = {
   'openings.treeDifficultyCaution': 'Occasional errors',
   'openings.treeDifficultyFrequent': 'Frequent errors',
   'openings.treeDifficultyUnknown': 'Never evaluated',
+  'openings.treeFilterCamp': 'Side',
+  'openings.treeFilterReadingMode': 'Reading mode',
+  'openings.treeFilterPedagogicalPerimeter': 'Learning perimeter',
+  'openings.treePerimeterAllLines': 'All lines',
+  'openings.treePerimeterActivatedReview': 'Activated for review',
+  'openings.treePerimeterNotActivated': 'Not activated',
+  'openings.treePerimeterToDiscover': 'To discover',
+  'openings.treePerimeterInLearning': 'In learning',
+  'openings.treePerimeterToConsolidate': 'To consolidate',
+  'openings.treePerimeterAcquired': 'Acquired',
+  'openings.treePerimeterReviewDue': 'Due reviews',
+  'openings.treePerimeterFrequentErrors': 'Frequent errors',
+  'openings.treePerimeterEmpty': 'No line matches this learning perimeter.',
+  'openings.treePerimeterAcquiredSummary': '{{acquired}}/{{total}} acquired',
+  'openings.treeDifficultyFirstTryNone': '0% first-try errors',
+  'openings.treeDifficultyFirstTryLow': '1–24% first-try errors',
+  'openings.treeDifficultyFirstTryHigh': '≥25% first-try errors',
+  'openings.treeDifficultyFirstTryUnknown': 'Unevaluated',
   'openings.treeWorkBranch': 'Work this branch',
   'openings.treeWorkBranchBody': '{{count}} line(s) in the selected perimeter.',
   'openings.treeWorkBranchEligible': 'Learning: {{learn}} · Review: {{review}}',

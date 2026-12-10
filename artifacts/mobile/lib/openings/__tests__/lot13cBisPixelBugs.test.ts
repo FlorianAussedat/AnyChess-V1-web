@@ -95,7 +95,8 @@ describe('Lot 13C bis — tree resource soft caps', () => {
     const tree = read('app/openings/tree.tsx');
     assert.match(tree, /difficultyCaptions/);
     assert.match(tree, /firstTryCorrect/);
-    assert.match(tree, /hideMasteryCaptions=\{readingMode !== 'standard'\}/);
+    assert.match(tree, /hideMasteryCaptions/);
+    assert.doesNotMatch(tree, /hideMasteryCaptions=\{readingMode !== 'standard'\}/);
   });
 });
 

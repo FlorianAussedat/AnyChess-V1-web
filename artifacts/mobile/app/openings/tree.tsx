@@ -28,7 +28,6 @@ import {
   OpeningTreeNodeSheet,
 } from '@/components/openings/tree/OpeningTreeNodeSheet';
 import { OpeningTreeScopePanel } from '@/components/openings/tree/OpeningTreeScopePanel';
-import { OpeningTreeReadingModeBar } from '@/components/openings/tree/OpeningTreeReadingModeBar';
 import {
   OpeningTreeLinePicker,
   type TreeLinePickerMode,
@@ -52,8 +51,10 @@ import {
   buildTreeCommentIndex,
   commentsForNode,
   computeExpandedForActivePath,
+  countAcquiredInLines,
   countTargetedEligibles,
   difficultyVisualFromPerformance,
+  filterForestByPedagogicalPerimeter,
   expandAllNodeIds,
   frequentErrorLineKeysFromForestPerf,
   knowledgeVisualForNode,
@@ -66,6 +67,7 @@ import {
   searchOpeningTreeDetailed,
   treeSearchHitKindMessageKey,
   type OpeningTreeExplorationMode,
+  type OpeningTreePedagogicalPerimeterId,
   type OpeningTreeLineRef,
   type OpeningTreeModel,
   type OpeningTreeNodeId,
@@ -127,7 +129,9 @@ export default function OpeningsTreeScreen() {
   /** Lot 07 — independent of Liste/Graphique. */
   const [readingMode, setReadingMode] =
     useState<OpeningTreeReadingMode>('standard');
-  const [repertoireOpen, setRepertoireOpen] = useState(false);
+  const [pedagogicalPerimeter, setPedagogicalPerimeter] =
+    useState<OpeningTreePedagogicalPerimeterId>('all');
+  const [activationTick, setActivationTick] = useState(0);
   const [prefsReady, setPrefsReady] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -194,6 +198,8 @@ export default function OpeningsTreeScreen() {
       setView('graphic');
       setExploration(prefs.exploration ?? 'branch');
       setReadingMode(prefs.readingMode ?? 'standard');
+      setPedagogicalPerimeter(prefs.pedagogicalPerimeter ?? 'all');
+      void openingReviewLineActivationStore.ensureLoaded().catch(() => {});
       setPrefsReady(true);
     })();
     return () => {
@@ -220,6 +226,20 @@ export default function OpeningsTreeScreen() {
   const persistReadingMode = useCallback((next: OpeningTreeReadingMode) => {
     setReadingMode(next);
     void saveOpeningTreeUiPrefs({ readingMode: next }).catch(() => {});
+  }, []);
+
+  const persistPedagogicalPerimeter = useCallback(
+    (next: OpeningTreePedagogicalPerimeterId) => {
+      setPedagogicalPerimeter(next);
+      void saveOpeningTreeUiPrefs({ pedagogicalPerimeter: next }).catch(() => {});
+    },
+    [],
+  );
+
+  useEffect(() => {
+    return openingReviewLineActivationStore.subscribe(() => {
+      setActivationTick((v) => v + 1);
+    });
   }, []);
 
   useEffect(() => {
@@ -293,35 +313,6 @@ export default function OpeningsTreeScreen() {
     requests,
   ]);
 
-  const selectedNode =
-    model && selectedId ? model.forest.nodes.get(selectedId) : undefined;
-  const expanded = useMemo(() => {
-    if (!model) return new Set<OpeningTreeNodeId>();
-    if (view === 'graphic' && exploration === 'global') {
-      return expandAllNodeIds(model.forest);
-    }
-    return computeExpandedForActivePath(model.forest, selectedId);
-  }, [exploration, model, selectedId, view]);
-  const selectNode = useCallback(
-    (id: OpeningTreeNodeId) => setSelectedId(id),
-    [],
-  );
-  const gotoRoot = () => {
-    if (!model || !selectedId) return;
-    const root = openingTreePathToRoot(model.forest, selectedId)[0];
-    if (root) setSelectedId(root.id);
-  };
-
-  const nodeLines = useMemo(() => {
-    if (!model || !selectedNode) return [] as OpeningTreeLineRef[];
-    return linesForNode(model.forest, selectedNode);
-  }, [model, selectedNode]);
-
-  const commentIndex = useMemo(() => {
-    if (!model) return null;
-    return buildTreeCommentIndex({ forest: model.forest, files });
-  }, [files, model]);
-
   /** Single O(events) pass — never O(nodes × events). */
   const forestMovePerf = useMemo(() => {
     if (!model) return null;
@@ -331,10 +322,79 @@ export default function OpeningsTreeScreen() {
     });
   }, [model]);
 
+  const frequentErrorLineKeys = useMemo(() => {
+    if (!model || !forestMovePerf) return new Set<string>();
+    return frequentErrorLineKeysFromForestPerf(forestMovePerf, model.forest);
+  }, [forestMovePerf, model]);
+
+  const perimeterContext = useMemo(
+    () => ({
+      pedagogicalStates: model?.pedagogicalStates ?? new Map(),
+      activationSnap: openingReviewLineActivationStore.getSnapshot(),
+      masteryStates: model?.masteryStates ?? new Map(),
+      masteryMode: mode,
+      frequentErrorLineKeys,
+    }),
+    [activationTick, frequentErrorLineKeys, model, mode],
+  );
+
+  const displayForest = useMemo(() => {
+    if (!model) return null;
+    if (pedagogicalPerimeter === 'all') return model.forest;
+    return filterForestByPedagogicalPerimeter({
+      source: model.forest,
+      perimeter: pedagogicalPerimeter,
+      ctx: perimeterContext,
+    });
+  }, [model, pedagogicalPerimeter, perimeterContext]);
+
+  const knowledgePerimeterSummary = useMemo(() => {
+    if (!model || readingMode !== 'knowledge') return null;
+    const lines = displayForest?.lines ?? [];
+    return countAcquiredInLines(lines, model.pedagogicalStates);
+  }, [displayForest, model, readingMode]);
+
+  const selectedNode =
+    displayForest && selectedId
+      ? displayForest.nodes.get(selectedId)
+      : undefined;
+  const expanded = useMemo(() => {
+    if (!displayForest) return new Set<OpeningTreeNodeId>();
+    if (view === 'graphic' && exploration === 'global') {
+      return expandAllNodeIds(displayForest);
+    }
+    return computeExpandedForActivePath(displayForest, selectedId);
+  }, [displayForest, exploration, selectedId, view]);
+  const selectNode = useCallback(
+    (id: OpeningTreeNodeId) => setSelectedId(id),
+    [],
+  );
+  const gotoRoot = () => {
+    if (!displayForest || !selectedId) return;
+    const root = openingTreePathToRoot(displayForest, selectedId)[0];
+    if (root) setSelectedId(root.id);
+  };
+
+  const nodeLines = useMemo(() => {
+    if (!displayForest || !selectedNode) return [] as OpeningTreeLineRef[];
+    return linesForNode(displayForest, selectedNode);
+  }, [displayForest, selectedNode]);
+
+  const commentIndex = useMemo(() => {
+    if (!displayForest) return null;
+    return buildTreeCommentIndex({ forest: displayForest, files });
+  }, [displayForest, files]);
+
+  useEffect(() => {
+    if (!displayForest) return;
+    if (selectedId && displayForest.nodes.has(selectedId)) return;
+    setSelectedId(displayForest.roots[0] ?? null);
+  }, [displayForest, pedagogicalPerimeter, selectedId]);
+
   const knowledgeVisuals = useMemo(() => {
     const map = new Map<OpeningTreeNodeId, TreeKnowledgeVisual>();
-    if (!model || readingMode !== 'knowledge') return map;
-    for (const node of model.forest.nodes.values()) {
+    if (!displayForest || readingMode !== 'knowledge') return map;
+    for (const node of displayForest.nodes.values()) {
       map.set(
         node.id,
         knowledgeVisualForNode({
@@ -344,12 +404,12 @@ export default function OpeningsTreeScreen() {
       );
     }
     return map;
-  }, [model, readingMode]);
+  }, [displayForest, model, readingMode]);
 
   const nodeColors = useMemo(() => {
     const map = new Map<OpeningTreeNodeId, string>();
-    if (!model || readingMode === 'standard') return map;
-    for (const node of model.forest.nodes.values()) {
+    if (!displayForest || readingMode === 'standard') return map;
+    for (const node of displayForest.nodes.values()) {
       if (readingMode === 'knowledge') {
         const knowledge = knowledgeVisuals.get(node.id);
         if (knowledge?.color) map.set(node.id, knowledge.color);
@@ -359,7 +419,7 @@ export default function OpeningsTreeScreen() {
       }
     }
     return map;
-  }, [forestMovePerf, knowledgeVisuals, model, readingMode]);
+  }, [displayForest, forestMovePerf, knowledgeVisuals, readingMode]);
 
   /**
    * Lot 13C bis — difficulty captions use first-try rate from move performance,
@@ -367,29 +427,30 @@ export default function OpeningsTreeScreen() {
    */
   const difficultyCaptions = useMemo(() => {
     const map = new Map<OpeningTreeNodeId, string>();
-    if (!model || readingMode !== 'difficulty' || !forestMovePerf) return map;
-    for (const node of model.forest.nodes.values()) {
+    if (!displayForest || readingMode !== 'difficulty' || !forestMovePerf) {
+      return map;
+    }
+    for (const node of displayForest.nodes.values()) {
       const perf = forestMovePerf.get(node.id);
       if (!perf || perf.firstTryDenominator <= 0) continue;
-      const pct = Math.round(
-        (100 * perf.firstTryCorrect) / perf.firstTryDenominator,
-      );
+      const errors = perf.firstTryDenominator - perf.firstTryCorrect;
+      const pct = Math.round((100 * errors) / perf.firstTryDenominator);
       map.set(node.id, `${pct}%`);
     }
     return map;
-  }, [forestMovePerf, model, readingMode]);
+  }, [displayForest, forestMovePerf, readingMode]);
 
   const searchResult = useMemo(() => {
-    if (!model || !searchQuery.trim()) {
+    if (!displayForest || !searchQuery.trim()) {
       return { hits: [], totalMatched: 0, truncatedCount: 0 };
     }
     return searchOpeningTreeDetailed({
-      forest: model.forest,
+      forest: displayForest,
       query: searchQuery,
       commentIndex: commentIndex?.byLineKeyDetailed ?? commentIndex?.byLineKey,
       limit: 30,
     });
-  }, [commentIndex, model, searchQuery]);
+  }, [commentIndex, displayForest, searchQuery]);
   const searchHits = searchResult.hits;
 
   const selectedComments = useMemo(() => {
@@ -397,26 +458,22 @@ export default function OpeningsTreeScreen() {
     return commentsForNode(commentIndex, selectedNode);
   }, [commentIndex, selectedNode]);
 
-  const frequentErrorLineKeys = useMemo(() => {
-    if (!model || !forestMovePerf) return new Set<string>();
-    return frequentErrorLineKeysFromForestPerf(forestMovePerf, model.forest);
-  }, [forestMovePerf, model]);
-
   const targetEligibles = useMemo(() => {
-    if (!model || !selectedNode) return { learn: 0, review: 0 };
+    if (!displayForest || !selectedNode) return { learn: 0, review: 0 };
     const foldersById = new Map(folders.map((f) => [f.id, f]));
     const filesById = new Map(files.map((f) => [f.id, f]));
     return countTargetedEligibles({
-      forest: model.forest,
+      forest: displayForest,
       node: selectedNode,
       selection: targetSelection,
-      pedagogicalStates: model.pedagogicalStates,
+      pedagogicalStates: model!.pedagogicalStates,
       frequentErrorLineKeys,
       foldersById,
       filesById,
       activationSnap: openingReviewLineActivationStore.getSnapshot(),
     });
   }, [
+    displayForest,
     files,
     folders,
     frequentErrorLineKeys,
@@ -426,12 +483,12 @@ export default function OpeningsTreeScreen() {
   ]);
 
   const launchTargetedBranch = async (kind: 'learn' | 'review') => {
-    if (!model || !selectedNode) return;
+    if (!displayForest || !model || !selectedNode) return;
     await openingReviewLineActivationStore.ensureLoaded().catch(() => {});
     const foldersById = new Map(folders.map((f) => [f.id, f]));
     const filesById = new Map(files.map((f) => [f.id, f]));
     const scope = buildTargetedTrainingScope({
-      forest: model.forest,
+      forest: displayForest,
       node: selectedNode,
       kind,
       selection: targetSelection,
@@ -531,7 +588,7 @@ export default function OpeningsTreeScreen() {
   };
 
   const beginTrain = (kind: PendingTrain['kind']) => {
-    if (!model || !selectedNode) return;
+    if (!displayForest || !model || !selectedNode) return;
     if (nodeLines.length === 0) return;
     if (nodeLines.length === 1 && kind === 'study') {
       void launchResolvedLines(kind, nodeLines);
@@ -542,7 +599,7 @@ export default function OpeningsTreeScreen() {
   };
 
   const applyStrategy = async (strategy: PendingTrain['strategy']) => {
-    if (!pendingTrain || !model || !selectedNode) return;
+    if (!pendingTrain || !displayForest || !model || !selectedNode) return;
     setStrategyOpen(false);
     if (strategy === 'manual') {
       setPickerMode('train');
@@ -552,7 +609,7 @@ export default function OpeningsTreeScreen() {
       return;
     }
     const pick = pickTrainingLineFromNode({
-      forest: model.forest,
+      forest: displayForest,
       node: selectedNode,
       strategy,
       masteryStates: model.masteryStates,
@@ -593,7 +650,7 @@ export default function OpeningsTreeScreen() {
     setVariantBusy(true);
     setVariantError(null);
     try {
-      const prefix = openingTreeSansToNode(model!.forest, selectedNode.id);
+      const prefix = openingTreeSansToNode(displayForest!, selectedNode.id);
       const created = await repertoireService.createVariantFromPathSans(
         variantSource.fileId,
         prefix.length
@@ -621,6 +678,21 @@ export default function OpeningsTreeScreen() {
   const rootFolders = useMemo(
     () => folders.filter((f) => f.parentId == null || f.parentId === undefined),
     [folders],
+  );
+
+  const perimeterLabels = useMemo(
+    (): Record<OpeningTreePedagogicalPerimeterId, string> => ({
+      all: t('openings.treePerimeterAllLines'),
+      'activated-review': t('openings.treePerimeterActivatedReview'),
+      'not-activated': t('openings.treePerimeterNotActivated'),
+      'to-discover': t('openings.treePerimeterToDiscover'),
+      'in-learning': t('openings.treePerimeterInLearning'),
+      'to-consolidate': t('openings.treePerimeterToConsolidate'),
+      acquired: t('openings.treePerimeterAcquired'),
+      'review-due': t('openings.treePerimeterReviewDue'),
+      'frequent-errors': t('openings.treePerimeterFrequentErrors'),
+    }),
+    [t],
   );
 
   return (
@@ -684,38 +756,29 @@ export default function OpeningsTreeScreen() {
             showExploration={view === 'graphic'}
             side={side}
             onSideChange={persistSide}
+            readingMode={readingMode}
+            onReadingModeChange={persistReadingMode}
+            perimeter={pedagogicalPerimeter}
+            onPerimeterChange={persistPedagogicalPerimeter}
             scope={scope}
             onScopeChange={setScope}
-            favoritesOnly={favoritesOnly}
-            onFavoritesOnlyChange={setFavoritesOnly}
-            tagIds={tagIds}
-            tagNames={tagNames}
-            onTagIdsChange={setTagIds}
             folders={folders}
-            repertoireOpen={repertoireOpen}
-            onRepertoireOpenChange={setRepertoireOpen}
+            knowledgeSummary={knowledgePerimeterSummary}
             labels={{
+              camp: t('openings.treeFilterCamp'),
+              readingMode: t('openings.treeFilterReadingMode'),
+              perimeter: t('openings.treeFilterPedagogicalPerimeter'),
               exploration: t('openings.treeExploration'),
-              byBranch: t('openings.treeByBranch'),
-              global: t('openings.treeGlobalView'),
-              repertoire: t('openings.treeRepertoireSection'),
+              folder: t('openings.treeFolder'),
               white: t('openings.statsSide.white'),
               black: t('openings.statsSide.black'),
+              byBranch: t('openings.treeByBranch'),
+              global: t('openings.treeGlobalView'),
               allFolders: t('openings.treeAllFoldersSide'),
-              favorites: t('openings.statsScopeFavorites'),
-              tags: t('openings.treeTags'),
-              tagSearch: t('openings.treeTagSearch'),
-              reset: t('openings.statsFiltersReset'),
-            }}
-          />
-
-          <OpeningTreeReadingModeBar
-            mode={readingMode}
-            onChange={persistReadingMode}
-            labels={{
-              standard: t('openings.treeReadingStandard'),
-              knowledge: t('openings.treeReadingKnowledge'),
-              difficulty: t('openings.treeReadingDifficulty'),
+              readingStandard: t('openings.treeReadingStandard'),
+              readingKnowledge: t('openings.treeReadingKnowledge'),
+              readingDifficulty: t('openings.treeReadingDifficulty'),
+              perimeterLabels,
               knowledgeLegend: {
                 acquired: t('openings.statsMetricAcquired'),
                 consolidate: t('openings.statsMetricConsolidate'),
@@ -723,11 +786,13 @@ export default function OpeningsTreeScreen() {
                 unworked: t('openings.statsMetricUnworked'),
               },
               difficultyLegend: {
-                solid: t('openings.treeDifficultySolid'),
-                caution: t('openings.treeDifficultyCaution'),
-                frequent: t('openings.treeDifficultyFrequent'),
-                unknown: t('openings.treeDifficultyUnknown'),
+                none: t('openings.treeDifficultyFirstTryNone'),
+                low: t('openings.treeDifficultyFirstTryLow'),
+                high: t('openings.treeDifficultyFirstTryHigh'),
+                unknown: t('openings.treeDifficultyFirstTryUnknown'),
               },
+              knowledgeAcquiredSummary: (acquired, total) =>
+                t('openings.treePerimeterAcquiredSummary', { acquired, total }),
             }}
           />
 
@@ -745,19 +810,35 @@ export default function OpeningsTreeScreen() {
                 {t('openings.treeEmptyForFilters')}
               </Text>
             </View>
+          ) : !displayForest || displayForest.roots.length === 0 ? (
+            <View style={styles.centered} testID="tree-perimeter-empty">
+              <Text style={[styles.empty, { color: colors.foreground }]}>
+                {t('openings.treePerimeterEmpty')}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => persistPedagogicalPerimeter('all')}
+                style={{ marginTop: 12 }}
+                testID="tree-perimeter-reset-all"
+              >
+                <Text style={{ color: colors.primary }}>
+                  {t('openings.treePerimeterAllLines')}
+                </Text>
+              </Pressable>
+            </View>
           ) : (
             <View style={styles.body}>
-              {model.forest.skippedLines.length > 0 ? (
+              {displayForest.skippedLines.length > 0 ? (
                 <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>
                   {t('openings.treeSkipped', {
-                    count: model.forest.skippedLines.length,
+                    count: displayForest.skippedLines.length,
                   })}
                 </Text>
               ) : null}
               <View style={styles.treePane}>
                 {view === 'vertical' ? (
                   <OpeningTreeVertical
-                    forest={model.forest}
+                    forest={displayForest}
                     expanded={expanded}
                     masteryStates={model.masteryStates}
                     pedagogicalStates={model.pedagogicalStates}
@@ -771,7 +852,7 @@ export default function OpeningsTreeScreen() {
                     nodeCaptions={
                       readingMode === 'difficulty' ? difficultyCaptions : undefined
                     }
-                    hideMasteryCaptions={readingMode !== 'standard'}
+                    hideMasteryCaptions
                     commentNodeIds={commentIndex?.nodeIdsWithComments}
                     labels={{
                       root: t('openings.treeRoot'),
@@ -786,7 +867,7 @@ export default function OpeningsTreeScreen() {
                   />
                 ) : (
                   <OpeningTreeGraphic
-                    forest={model.forest}
+                    forest={displayForest}
                     expanded={expanded}
                     selectedId={selectedId}
                     onSelect={selectNode}
@@ -801,7 +882,7 @@ export default function OpeningsTreeScreen() {
                     nodeCaptions={
                       readingMode === 'difficulty' ? difficultyCaptions : undefined
                     }
-                    hideMasteryCaptions={readingMode !== 'standard'}
+                    hideMasteryCaptions
                     commentNodeIds={commentIndex?.nodeIdsWithComments}
                     position={
                       selectedNode ? (
@@ -874,7 +955,7 @@ export default function OpeningsTreeScreen() {
                     </Text>
                   </Pressable>
                   <OpeningTreeNodeSheet
-                    forest={model.forest}
+                    forest={displayForest}
                     node={selectedNode}
                     masteryStates={model.masteryStates}
                     pedagogicalStates={model.pedagogicalStates}

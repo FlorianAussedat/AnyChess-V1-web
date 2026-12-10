@@ -229,6 +229,7 @@ describe('Lot 13C tree exploration', () => {
     assert.match(tree, /tree-list-toggle/);
     assert.match(panel, /tree-exploration-branch/);
     assert.match(panel, /tree-exploration-global/);
+    assert.match(panel, /tree-filter-exploration/);
     assert.doesNotMatch(tree, /tree-health-open/);
     assert.match(manage, /manage-repertoire-health/);
     assert.match(manage, /RepertoireDuplicateGroups/);

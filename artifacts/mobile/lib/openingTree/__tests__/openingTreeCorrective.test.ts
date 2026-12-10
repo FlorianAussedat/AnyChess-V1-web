@@ -146,6 +146,7 @@ it('preserves simultaneous camp and display preference writes', async () => {
     view: 'graphic',
     readingMode: 'standard',
     exploration: 'branch',
+    pedagogicalPerimeter: 'all',
   });
 });
 
