@@ -7,7 +7,7 @@
  */
 import type { ChessNotation } from '../preferences/types.ts';
 import { keypadPieceClass, keypadPieceLetters } from '../chess/notation.ts';
-import { moveKeypadReadyToAutoSubmit } from './moveKeypadAutoSubmit.ts';
+import { classifyMoveKeypadBuffer } from './moveKeypadAutoSubmit.ts';
 
 /** @deprecated Prefer keypadPieceLetters(notation). Default French. */
 export const MOVE_KEYPAD_PIECES = ['C', 'F', 'T', 'D', 'R'] as const;
@@ -244,6 +244,8 @@ export function appendMoveKeypadToken(
 export type ApplyMoveKeypadTokenResult = {
   value: string;
   readyToSubmit: boolean;
+  /** True when the buffer is a last-rank pawn move awaiting a promotion piece. */
+  needsPromotion: boolean;
 };
 
 export type ApplyMoveKeypadContext = {
@@ -259,11 +261,13 @@ export function applyMoveKeypadToken(
   context?: ApplyMoveKeypadContext,
 ): ApplyMoveKeypadTokenResult {
   const value = appendMoveKeypadToken(buffer, token, notation);
+  const readiness = classifyMoveKeypadBuffer(value, context?.fen, notation, {
+    insertedToken: token,
+  });
   return {
     value,
-    readyToSubmit: moveKeypadReadyToAutoSubmit(value, context?.fen, notation, {
-      insertedToken: token,
-    }),
+    readyToSubmit: readiness === 'ready',
+    needsPromotion: readiness === 'needs-promotion',
   };
 }
 

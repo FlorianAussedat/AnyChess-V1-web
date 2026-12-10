@@ -55,6 +55,7 @@ import {
   countTargetedEligibles,
   difficultyVisualFromPerformance,
   filterForestByPedagogicalPerimeter,
+  firstTryErrorRate,
   expandAllNodeIds,
   frequentErrorLineKeysFromForestPerf,
   knowledgeVisualForNode,
@@ -313,8 +314,12 @@ export default function OpeningsTreeScreen() {
     requests,
   ]);
 
-  /** Single O(events) pass — never O(nodes × events). */
-  const forestMovePerf = useMemo(() => {
+  /**
+   * Global move performance (full repertoire) — used only to discover which
+   * lines qualify as frequent-error for the perimeter filter. Display colors
+   * / captions use `forestMovePerf` below (filtered lines only).
+   */
+  const globalForestMovePerf = useMemo(() => {
     if (!model) return null;
     return buildForestMovePerformance({
       forest: model.forest,
@@ -323,9 +328,12 @@ export default function OpeningsTreeScreen() {
   }, [model]);
 
   const frequentErrorLineKeys = useMemo(() => {
-    if (!model || !forestMovePerf) return new Set<string>();
-    return frequentErrorLineKeysFromForestPerf(forestMovePerf, model.forest);
-  }, [forestMovePerf, model]);
+    if (!model || !globalForestMovePerf) return new Set<string>();
+    return frequentErrorLineKeysFromForestPerf(
+      globalForestMovePerf,
+      model.forest,
+    );
+  }, [globalForestMovePerf, model]);
 
   const perimeterContext = useMemo(
     () => ({
@@ -347,6 +355,16 @@ export default function OpeningsTreeScreen() {
       ctx: perimeterContext,
     });
   }, [model, pedagogicalPerimeter, perimeterContext]);
+
+  /** Display SoT for difficulty colors / captions / node sheet — filtered perimeter. */
+  const forestMovePerf = useMemo(() => {
+    if (!model || !displayForest) return null;
+    if (pedagogicalPerimeter === 'all') return globalForestMovePerf;
+    return buildForestMovePerformance({
+      forest: displayForest,
+      events: model.events,
+    });
+  }, [displayForest, globalForestMovePerf, model, pedagogicalPerimeter]);
 
   const knowledgePerimeterSummary = useMemo(() => {
     if (!model || readingMode !== 'knowledge') return null;
@@ -433,9 +451,9 @@ export default function OpeningsTreeScreen() {
     for (const node of displayForest.nodes.values()) {
       const perf = forestMovePerf.get(node.id);
       if (!perf || perf.firstTryDenominator <= 0) continue;
-      const errors = perf.firstTryDenominator - perf.firstTryCorrect;
-      const pct = Math.round((100 * errors) / perf.firstTryDenominator);
-      map.set(node.id, `${pct}%`);
+      const rate = firstTryErrorRate(perf);
+      if (rate == null) continue;
+      map.set(node.id, `${Math.round(100 * rate)}%`);
     }
     return map;
   }, [displayForest, forestMovePerf, readingMode]);

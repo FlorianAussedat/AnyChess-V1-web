@@ -79,9 +79,14 @@ export const TREE_FIRST_TRY_ERROR_COLORS = {
 export function firstTryErrorRate(input: {
   firstTryCorrect: number;
   firstTryDenominator: number;
+  /** Preferred explicit numerator when present (Lot 13C ter autonomous SoT). */
+  firstTryAutonomousErrors?: number;
 }): number | null {
   if (input.firstTryDenominator <= 0) return null;
-  const errors = input.firstTryDenominator - input.firstTryCorrect;
+  const errors =
+    typeof input.firstTryAutonomousErrors === 'number'
+      ? input.firstTryAutonomousErrors
+      : input.firstTryDenominator - input.firstTryCorrect;
   return errors / input.firstTryDenominator;
 }
 

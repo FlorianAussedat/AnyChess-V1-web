@@ -180,6 +180,7 @@ export function ChessMoveKeypad({
   const maybeSubmit = useCallback(
     (raw: string) => {
       if (autoSubmitLockRef.current) return;
+      // Incomplete / promotion-needed / ready — never infer from expected pedagogy.
       if (fen && keypadBufferNeedsPromotion(raw, fen, chessNotation)) {
         setPromotionDraft(raw);
         return;
@@ -205,23 +206,25 @@ export function ChessMoveKeypad({
       if (!key.token) return;
 
       lightTap();
-      const { value: next, readyToSubmit } = applyMoveKeypadToken(
+      const { value: next, readyToSubmit, needsPromotion } = applyMoveKeypadToken(
         value,
         key.token,
         chessNotation,
         { fen },
       );
       onChangeText(next);
-      if (readyToSubmit) {
+      // Open promotion picker when last-rank needs a piece even though not "ready".
+      if (needsPromotion || readyToSubmit) {
         maybeSubmit(next);
       }
     },
-    [chessNotation, enabled, maybeSubmit, onChangeText, value],
+    [chessNotation, enabled, fen, maybeSubmit, onChangeText, value],
   );
 
   const onPromotionChoose = useCallback(
     (piece: PromotionPiece) => {
       if (!promotionDraft) return;
+      if (autoSubmitLockRef.current) return;
       const withPromo = appendPromotionSuffix(
         promotionDraft,
         piece,
@@ -230,6 +233,7 @@ export function ChessMoveKeypad({
       setPromotionDraft(null);
       onChangeText(withPromo);
       if (autoSubmit) {
+        autoSubmitLockRef.current = true;
         confirmTap();
         onSubmit(withPromo);
       }

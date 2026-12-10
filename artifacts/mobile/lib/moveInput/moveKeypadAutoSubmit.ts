@@ -31,36 +31,42 @@ export type MoveKeypadAutoSubmitOptions = {
   insertedToken?: MoveKeypadInsertToken;
 };
 
+/** Buffer readiness for the keypad — never uses the expected pedagogical move. */
+export type MoveKeypadBufferReadiness =
+  | 'incomplete'
+  | 'needs-promotion'
+  | 'ready';
+
 /**
- * True when the buffer may fire keypad auto-submit for `fen`.
- * When `fen` is omitted, only structural rules apply (tests / no position).
+ * Classify the buffer for UI: incomplete typing, promotion picker, or submit.
+ * Promotion is detected before legal-move gating so the picker can open.
  */
-export function moveKeypadReadyToAutoSubmit(
+export function classifyMoveKeypadBuffer(
   buffer: string,
   fen: string | undefined,
   notation: ChessNotation = 'fr',
   options: MoveKeypadAutoSubmitOptions = {},
-): boolean {
+): MoveKeypadBufferReadiness {
   const segment = normalizeMoveKeypadBuffer(lastMoveKeypadSegment(buffer));
-  if (!segment) return false;
+  if (!segment) return 'incomplete';
 
   const atomicCastle =
     options.insertedToken === 'O-O' || options.insertedToken === 'O-O-O';
 
   if (isMoveKeypadCastleTypingPrefix(segment) && !atomicCastle) {
-    return false;
+    return 'incomplete';
   }
 
   if (!isCompleteMoveKeypadBuffer(buffer, notation)) {
-    return false;
+    return 'incomplete';
   }
 
   if (fen && keypadBufferNeedsPromotion(buffer, fen, notation)) {
-    return false;
+    return 'needs-promotion';
   }
 
   if (!fen) {
-    return true;
+    return 'ready';
   }
 
   try {
@@ -70,8 +76,23 @@ export function moveKeypadReadyToAutoSubmit(
       chessNotation: notation,
       strict: true,
     });
-    return parsed.type === 'move';
+    return parsed.type === 'move' ? 'ready' : 'incomplete';
   } catch {
-    return false;
+    return 'incomplete';
   }
+}
+
+/**
+ * True when the buffer may fire keypad auto-submit for `fen`.
+ * When `fen` is omitted, only structural rules apply (tests / no position).
+ * Promotion-needed buffers return false — callers must open the picker via
+ * `classifyMoveKeypadBuffer` / `keypadBufferNeedsPromotion`.
+ */
+export function moveKeypadReadyToAutoSubmit(
+  buffer: string,
+  fen: string | undefined,
+  notation: ChessNotation = 'fr',
+  options: MoveKeypadAutoSubmitOptions = {},
+): boolean {
+  return classifyMoveKeypadBuffer(buffer, fen, notation, options) === 'ready';
 }

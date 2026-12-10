@@ -68,7 +68,7 @@ describe('Lot 13C ter first-try error rate colors', () => {
     assert.equal(colorFromFirstTryErrorRate(null), TREE_FIRST_TRY_ERROR_COLORS.unknown);
   });
 
-  it('derives rate from evaluable first-try presentations only', () => {
+  it('derives rate from autonomous first-try presentations only', () => {
     const perf = performanceFromSessions(
       new Map([
         [
@@ -79,8 +79,8 @@ describe('Lot 13C ter first-try error rate colors', () => {
             hadWrong: true,
             hadReveal: false,
             hadAssist: false,
-            firstTrySuccess: false,
-            evaluated: true,
+            autonomousFirstTry: 'error',
+            helpBeforeAutonomous: false,
             hints: 0,
           },
         ],
@@ -92,13 +92,14 @@ describe('Lot 13C ter first-try error rate colors', () => {
             hadWrong: false,
             hadReveal: false,
             hadAssist: false,
-            firstTrySuccess: true,
-            evaluated: true,
+            autonomousFirstTry: 'success',
+            helpBeforeAutonomous: false,
             hints: 0,
           },
         ],
       ]),
     );
+    assert.equal(perf.firstTryAutonomousErrors, 1);
     assert.equal(firstTryErrorRate(perf), 0.5);
     const visual = difficultyVisualFromPerformance(perf);
     assert.equal(visual.color, TREE_FIRST_TRY_ERROR_COLORS.high);
@@ -176,6 +177,8 @@ describe('Lot 13C ter screen wiring', () => {
     assert.match(panel, /tree-filter-folder/);
     assert.doesNotMatch(panel, /OptionChip/);
     assert.match(tree, /filterForestByPedagogicalPerimeter/);
+    assert.match(tree, /globalForestMovePerf/);
+    assert.match(tree, /buildForestMovePerformance\(\{\s*forest: displayForest/s);
     assert.match(tree, /hideMasteryCaptions/);
     assert.doesNotMatch(tree, /hideMasteryCaptions=\{readingMode !== 'standard'\}/);
     assert.doesNotMatch(tree, /OpeningTreeReadingModeBar/);
