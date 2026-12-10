@@ -89,8 +89,10 @@ describe('stats screen loading vs content isolation', () => {
     assert.match(src, /openings\.statsPerformancesTitle/);
     assert.match(src, /statsMetricLearning|statsMetricUnworked|statsMetricAcquired/);
     assert.match(src, /statsMetricFirstTry/);
-    assert.match(src, /statsWhatToWorkNow|statsTodayWork/);
+    assert.doesNotMatch(src, /statsWhatToWorkNow|stats-what-to-work/);
+    assert.match(src, /stats-link-review|hubReviewCta/);
   });
+
 
   it('preserves PR07 entry points and avoids daily-review card', () => {
     const src = read('app/openings/stats.tsx');

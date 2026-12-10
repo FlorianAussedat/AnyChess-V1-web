@@ -65,21 +65,22 @@ describe('Lot 12B Éclipse Focus tokens', () => {
     assert.doesNotMatch(home, /EclipseFocusThemeProvider/);
   });
 
-  it('hub uses grid + amber training entry (composition C)', () => {
+  it('hub uses gold review CTA + secondary grid (Lot 13C ter)', () => {
     const hub = readFileSync(join(root, 'app/openings/index.tsx'), 'utf8');
     assert.match(hub, /openings-hub-grid/);
-    assert.match(hub, /openings-hub-training/);
+    assert.match(hub, /openings-hub-review/);
     assert.match(hub, /accent="primary"/);
-    assert.match(hub, /openings-hub-summary/);
+    assert.match(hub, /hubReviewCta/);
+    assert.doesNotMatch(hub, /openings-hub-training/);
+    assert.doesNotMatch(hub, /openings-hub-summary/);
     assert.match(hub, /EclipseMenuTile/);
   });
 
-  it('training keeps programme counters as rows inside one card (Focus B)', () => {
+  it('legacy training route redirects to review (Lot 13C ter)', () => {
     const training = readFileSync(join(root, 'app/openings/training.tsx'), 'utf8');
-    assert.match(training, /openings-training-programme-card/);
-    assert.match(training, /openings-training-counter-\$\{id\}/);
-    assert.match(training, /statRow/);
-    assert.match(training, /toReview/);
-    assert.doesNotMatch(training, /styles\.statCard/);
+    assert.match(training, /openings-training-redirect/);
+    assert.match(training, /\/openings\/review/);
+    assert.doesNotMatch(training, /openings-training-programme-card/);
   });
 });
+

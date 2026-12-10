@@ -218,12 +218,12 @@ export function OpeningTreeVertical({
                 {node.lineKeysEnding.length
                   ? ` · ${labels.ending}: ${node.lineKeysEnding.length}`
                   : ''}
-                {stats.pedagogy
-                  ? ` · ${Math.round(stats.pedagogy.acquiredPercent ?? 0)}%`
-                  : nodeCaptions?.has(node.id)
-                    ? ` · ${nodeCaptions.get(node.id)}`
-                    : hideMasteryCaptions
-                      ? ''
+                {nodeCaptions?.has(node.id)
+                  ? ` · ${nodeCaptions.get(node.id)}`
+                  : hideMasteryCaptions
+                    ? ''
+                    : stats.pedagogy
+                      ? ` · ${Math.round(stats.pedagogy.acquiredPercent ?? 0)}%`
                       : stats.averageScore == null
                         ? ` · ${labels.unevaluated}`
                         : ` · ${stats.averageScore}%`}

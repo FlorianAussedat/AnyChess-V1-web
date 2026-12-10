@@ -70,17 +70,12 @@ try {
   };
   if (mode === 'lot12d') {
     await resize(412, 860);
-    await navigate('?profile=regular&screen=hub', testId('openings-hub-training'));
-    await waitFor(`${testId('openings-hub-training')}.innerText.includes('Lignes à réviser')`);
+    await navigate('?profile=regular&screen=hub', testId('openings-hub-review'));
+    await waitFor(`${testId('openings-hub-review')}.innerText.includes('Intelligent')`);
     assert.equal(await evaluate("document.querySelectorAll('[data-testid=openings-hub-personal-games]').length"), 1);
     await shot('01-mes-ouvertures-web');
-    await click(testId('openings-hub-training'));
-    await waitFor(testId('openings-training-programme-card'));
-    await shot('02-mon-entrainement-web');
-    await click(testId('openings-training-start'));
-    await waitFor(testId('openings-training-start-recite'));
-    await shot('03-choix-mode-web');
     await navigate('?profile=regular&screen=review', testId('review-play-btn'));
+    await shot('02-reviser-repertoire-web');
     await click(testId('review-strategy-manual'));
     await shot('04-revision-personnalisee-web');
     for (const [id, name] of [
@@ -249,6 +244,33 @@ try {
       await click(testId('stats-section-progress'));
       await waitFor('document.querySelectorAll("[data-testid=stats-multi-chart] svg").length === 3');
       assert.equal(await evaluate('Array.from(document.querySelectorAll("[data-testid=stats-multi-chart] svg")).every(svg => svg.getBoundingClientRect().right <= innerWidth)'), true);
+    }
+  }
+  if (mode === 'lot13c-ter') {
+    await resize(412, 860);
+    await navigate('?profile=regular&screen=hub', testId('openings-hub-review'));
+    await waitFor(`${testId('openings-hub-review')}.innerText.includes('Réviser')`);
+    assert.equal(await evaluate(`Boolean(${testId('openings-hub-training')})`), false);
+    assert.equal(await evaluate(`Boolean(${testId('openings-hub-summary')})`), false);
+    assert.equal(await evaluate(`Boolean(${testId('openings-hub-personal-games')})`), true);
+    await shot('01-accueil-ouvertures');
+    await navigate('?profile=regular&screen=review', testId('review-strategies'));
+    await waitFor(testId('review-strategy-intelligent'));
+    assert.equal(await evaluate(`Boolean(${testId('review-strategy-frequent-errors')})`), false);
+    await shot('02-reviser-intelligent');
+    await click(testId('review-strategy-manual'));
+    await waitFor(testId('review-manual-empty'));
+    await shot('03-reviser-manuel-vide');
+    await navigate('?profile=regular', testId('stats-knowledge-overview'));
+    assert.equal(await evaluate(`Boolean(${testId('stats-what-to-work')})`), false);
+    await shot('04-progression-connaissances');
+    for (const [id, name] of [
+      ['tree-list', '05-arbre-standard-liste'],
+      ['tree-knowledge', '06-arbre-connaissances'],
+      ['tree-difficulty', '07-arbre-difficultes'],
+    ]) {
+      await navigate(`?profile=regular&screen=${id}`, testId('lot12d-tree-fixture'));
+      await shot(name);
     }
   }
   console.log('Capture checks passed:', mode);

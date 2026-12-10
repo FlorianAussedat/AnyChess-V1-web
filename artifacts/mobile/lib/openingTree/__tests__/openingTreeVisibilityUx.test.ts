@@ -277,6 +277,7 @@ describe('side filtering contract in screen wiring', () => {
     assert.match(panel, /tree-exploration-global/);
     assert.match(panel, /tree-side-white/);
     assert.match(panel, /tree-side-black/);
+    assert.match(panel, /tree-filter-camp/);
     assert.match(src, /tree-list-toggle/);
     assert.doesNotMatch(src, /tree-health-open/);
   });

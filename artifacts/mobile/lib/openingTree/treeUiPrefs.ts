@@ -8,6 +8,10 @@ import { StorageKeys } from '../storage/StorageKeys.ts';
 import type { OpeningTrainingSide } from '../openingStats/types.ts';
 import type { OpeningTreeViewMode } from './types.ts';
 import type { OpeningTreeReadingMode } from './readingMode.ts';
+import {
+  OPENING_TREE_PEDAGOGICAL_PERIMETERS,
+  type OpeningTreePedagogicalPerimeterId,
+} from './pedagogicalPerimeter.ts';
 
 /** Branch = active-path expansion; global = full forest layout. */
 export type OpeningTreeExplorationMode = 'branch' | 'global';
@@ -19,6 +23,8 @@ export type OpeningTreeUiPrefs = {
   readingMode: OpeningTreeReadingMode;
   /** Lot 13C — graphic exploration mode (list view ignores this). */
   exploration: OpeningTreeExplorationMode;
+  /** Lot 13C ter — pedagogical line perimeter (client-side filter). */
+  pedagogicalPerimeter: OpeningTreePedagogicalPerimeterId;
 };
 
 export const DEFAULT_OPENING_TREE_UI_PREFS: OpeningTreeUiPrefs = {
@@ -26,6 +32,7 @@ export const DEFAULT_OPENING_TREE_UI_PREFS: OpeningTreeUiPrefs = {
   view: 'graphic',
   readingMode: 'standard',
   exploration: 'branch',
+  pedagogicalPerimeter: 'all',
 };
 
 const KEY = StorageKeys.openingsTreeUiPrefs.key;
@@ -43,7 +50,14 @@ function parsePrefs(raw: string | null): OpeningTreeUiPrefs {
         : 'standard';
     const exploration =
       parsed.exploration === 'global' ? 'global' : 'branch';
-    return { side, view, readingMode, exploration };
+    const pedagogicalPerimeter =
+      parsed.pedagogicalPerimeter &&
+      (OPENING_TREE_PEDAGOGICAL_PERIMETERS as readonly string[]).includes(
+        parsed.pedagogicalPerimeter,
+      )
+        ? (parsed.pedagogicalPerimeter as OpeningTreePedagogicalPerimeterId)
+        : 'all';
+    return { side, view, readingMode, exploration, pedagogicalPerimeter };
   } catch {
     return { ...DEFAULT_OPENING_TREE_UI_PREFS };
   }

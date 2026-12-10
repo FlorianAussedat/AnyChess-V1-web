@@ -94,8 +94,10 @@ describe('Lot 13C bis — tree resource soft caps', () => {
   it('difficulty mode does not display mastery averageScore as error %', () => {
     const tree = read('app/openings/tree.tsx');
     assert.match(tree, /difficultyCaptions/);
-    assert.match(tree, /firstTryCorrect/);
-    assert.match(tree, /hideMasteryCaptions=\{readingMode !== 'standard'\}/);
+    assert.match(tree, /firstTryErrorRate\(perf\)/);
+    assert.match(tree, /hideMasteryCaptions/);
+    assert.doesNotMatch(tree, /hideMasteryCaptions=\{readingMode !== 'standard'\}/);
+    assert.doesNotMatch(tree, /Math\.round\(100 \* \(.*averageScore/s);
   });
 });
 

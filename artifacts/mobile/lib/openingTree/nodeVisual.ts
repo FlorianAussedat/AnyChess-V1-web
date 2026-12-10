@@ -16,6 +16,8 @@ import type { OpeningTreeNode } from './types.ts';
 import {
   TREE_DIFFICULTY_COLORS,
   TREE_KNOWLEDGE_COLORS,
+  colorFromFirstTryErrorRate,
+  firstTryErrorRate,
   type TreeDifficultyBand,
 } from './readingMode.ts';
 import type { NodeMovePerformance } from './nodeDifficulty.ts';
@@ -46,11 +48,13 @@ export type TreeKnowledgeVisual = {
 
 export type TreeDifficultyVisual = {
   band: TreeDifficultyBand;
+  /** Lot 13C ter — node tint follows first-try error rate, not line mastery. */
   color: string;
   presentations: number;
   presentationsWithError: number;
   firstTryCorrect: number;
   firstTryDenominator: number;
+  firstTryErrorRate: number | null;
 };
 
 const DOMINANCE: PedagogicalStateId[] = [
@@ -146,22 +150,25 @@ export function knowledgeVisualForNode(input: {
 export function difficultyVisualFromPerformance(
   perf: NodeMovePerformance | null | undefined,
 ): TreeDifficultyVisual {
-  if (!perf || perf.presentations <= 0) {
+  if (!perf || perf.firstTryDenominator <= 0) {
     return {
       band: 'unknown',
-      color: TREE_DIFFICULTY_COLORS.unknown,
-      presentations: 0,
-      presentationsWithError: 0,
-      firstTryCorrect: 0,
+      color: colorFromFirstTryErrorRate(null),
+      presentations: perf?.presentations ?? 0,
+      presentationsWithError: perf?.presentationsWithError ?? 0,
+      firstTryCorrect: perf?.firstTryCorrect ?? 0,
       firstTryDenominator: 0,
+      firstTryErrorRate: null,
     };
   }
+  const rate = firstTryErrorRate(perf);
   return {
     band: perf.band,
-    color: TREE_DIFFICULTY_COLORS[perf.band],
+    color: colorFromFirstTryErrorRate(rate),
     presentations: perf.presentations,
     presentationsWithError: perf.presentationsWithError,
     firstTryCorrect: perf.firstTryCorrect,
     firstTryDenominator: perf.firstTryDenominator,
+    firstTryErrorRate: rate,
   };
 }

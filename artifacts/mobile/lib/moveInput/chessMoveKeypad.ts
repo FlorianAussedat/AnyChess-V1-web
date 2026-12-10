@@ -7,6 +7,7 @@
  */
 import type { ChessNotation } from '../preferences/types.ts';
 import { keypadPieceClass, keypadPieceLetters } from '../chess/notation.ts';
+import { classifyMoveKeypadBuffer } from './moveKeypadAutoSubmit.ts';
 
 /** @deprecated Prefer keypadPieceLetters(notation). Default French. */
 export const MOVE_KEYPAD_PIECES = ['C', 'F', 'T', 'D', 'R'] as const;
@@ -184,10 +185,11 @@ export function isCompleteMoveKeypadBuffer(
 
   const core = b.replace(/[+#]+$/u, '');
   const P = keypadPieceClass(notation);
+  const promo = '(?:=[NBRQKDCFT]+)?';
 
   return (
-    /^[a-h][1-8]$/u.test(core) ||
-    /^[a-h]x[a-h][1-8]$/u.test(core) ||
+    new RegExp(`^[a-h][1-8]${promo}$`, 'u').test(core) ||
+    new RegExp(`^[a-h]x[a-h][1-8]${promo}$`, 'u').test(core) ||
     new RegExp(`^[${P}][a-h][1-8]$`, 'u').test(core) ||
     new RegExp(`^[${P}]x[a-h][1-8]$`, 'u').test(core) ||
     new RegExp(`^[${P}][a-h][a-h][1-8]$`, 'u').test(core) ||
@@ -242,16 +244,31 @@ export function appendMoveKeypadToken(
 export type ApplyMoveKeypadTokenResult = {
   value: string;
   readyToSubmit: boolean;
+  /** True when the buffer is a last-rank pawn move awaiting a promotion piece. */
+  needsPromotion: boolean;
 };
 
-/** Append token and report whether the buffer is form-complete for auto-submit. */
+export type ApplyMoveKeypadContext = {
+  /** Current position — enables unambiguous legal move gating for auto-submit. */
+  fen?: string;
+};
+
+/** Append token and report whether the buffer is ready for keypad auto-submit. */
 export function applyMoveKeypadToken(
   buffer: string,
   token: MoveKeypadInsertToken,
   notation: ChessNotation = 'fr',
+  context?: ApplyMoveKeypadContext,
 ): ApplyMoveKeypadTokenResult {
   const value = appendMoveKeypadToken(buffer, token, notation);
-  return { value, readyToSubmit: isCompleteMoveKeypadBuffer(value, notation) };
+  const readiness = classifyMoveKeypadBuffer(value, context?.fen, notation, {
+    insertedToken: token,
+  });
+  return {
+    value,
+    readyToSubmit: readiness === 'ready',
+    needsPromotion: readiness === 'needs-promotion',
+  };
 }
 
 /**

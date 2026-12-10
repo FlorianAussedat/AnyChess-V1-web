@@ -54,14 +54,35 @@ describe('chess move keypad auto-submit readiness', () => {
   });
 
   it('applyMoveKeypadToken reports readyToSubmit for auto-submit cases', () => {
-    assert.deepEqual(applyMoveKeypadToken('e', '4'), { value: 'e4', readyToSubmit: true });
-    assert.deepEqual(applyMoveKeypadToken('Cf', '3'), { value: 'Cf3', readyToSubmit: true });
-    assert.deepEqual(applyMoveKeypadToken('Fe', '7'), { value: 'Fe7', readyToSubmit: true });
-    assert.deepEqual(applyMoveKeypadToken('Dxh', '7'), { value: 'Dxh7', readyToSubmit: true });
-    assert.deepEqual(applyMoveKeypadToken('', 'O-O'), { value: 'O-O', readyToSubmit: true });
+    assert.deepEqual(applyMoveKeypadToken('e', '4'), {
+      value: 'e4',
+      readyToSubmit: true,
+      needsPromotion: false,
+    });
+    assert.deepEqual(applyMoveKeypadToken('Cf', '3'), {
+      value: 'Cf3',
+      readyToSubmit: true,
+      needsPromotion: false,
+    });
+    assert.deepEqual(applyMoveKeypadToken('Fe', '7'), {
+      value: 'Fe7',
+      readyToSubmit: true,
+      needsPromotion: false,
+    });
+    assert.deepEqual(applyMoveKeypadToken('Dxh', '7'), {
+      value: 'Dxh7',
+      readyToSubmit: true,
+      needsPromotion: false,
+    });
+    assert.deepEqual(applyMoveKeypadToken('', 'O-O'), {
+      value: 'O-O',
+      readyToSubmit: true,
+      needsPromotion: false,
+    });
     assert.deepEqual(applyMoveKeypadToken('', 'O-O-O'), {
       value: 'O-O-O',
       readyToSubmit: true,
+      needsPromotion: false,
     });
 
     assert.equal(applyMoveKeypadToken('', 'C').readyToSubmit, false);
@@ -76,6 +97,7 @@ describe('chess move keypad auto-submit readiness', () => {
     assert.deepEqual(applyMoveKeypadToken('Nf', '3', 'en'), {
       value: 'Nf3',
       readyToSubmit: true,
+      needsPromotion: false,
     });
     assert.equal(applyMoveKeypadToken('', 'N', 'en').readyToSubmit, false);
   });
@@ -151,6 +173,7 @@ describe('classic keypad wiring scope', () => {
     assert.doesNotMatch(keypadUi, /keypad\.clear/);
     assert.match(keypadUi, /autoSubmit/);
     assert.match(keypadUi, /applyMoveKeypadToken/);
+    assert.match(keypadUi, /autoSubmitLockRef/);
     assert.match(keypadUi, /KEYPAD_COLUMNS/);
   });
 

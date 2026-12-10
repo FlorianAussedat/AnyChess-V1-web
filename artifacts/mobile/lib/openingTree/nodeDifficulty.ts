@@ -1,13 +1,14 @@
 /**
- * Lot 07 reliability — node difficulty from ledger events.
+ * Lot 07 / 13C ter — node difficulty from ledger events.
  *
- * Aligns with Lot 06 frequent-error SoT:
- * - ≥3 distinct presentations with a real miss qualify as frequent
- * - Multiple tries in one session = one presentation
- * - Content revision must match current line revision
- * - Reveal / assist tracked separately from wrong-legal
- * - Unaided solid success required for the green band
+ * First-try error rate (Difficultés) uses **autonomous** first attempts only:
+ *   autonomous first-try errors / autonomous first-try evaluable
  *
+ * Assist / reveal without a prior autonomous attempt are tracked separately and
+ * never enter that denominator. A real wrong before help still counts as an error.
+ * `firstTrySuccess=false` alone is never enough to invent an error.
+ *
+ * Frequent-error SoT (≥3 distinct presentations with a real miss) is preserved.
  * Complexity: O(events + nodes × linesThrough) via a single event index pass.
  */
 import { openingStatsLineKey } from '../openingStats/identity.ts';
@@ -24,6 +25,8 @@ import {
   type TreeDifficultyBand,
 } from './readingMode.ts';
 
+export type AutonomousFirstTryKind = 'none' | 'success' | 'error';
+
 export type NodeMovePerformance = {
   presentations: number;
   /** Distinct presentations with a real wrong-legal miss. */
@@ -32,8 +35,17 @@ export type NodeMovePerformance = {
   presentationsWithAssist: number;
   /** Unaided clean successes (no wrong, assist, or reveal). */
   presentationsUnaidedClean: number;
+  /** Autonomous first-try successes (subset of firstTryDenominator). */
   firstTryCorrect: number;
+  /**
+   * Autonomous first-try evaluable presentations.
+   * Excludes help-before-attempt and insufficient / technical-only rows.
+   */
   firstTryDenominator: number;
+  /** Explicit autonomous first-try errors (same source as color / caption). */
+  firstTryAutonomousErrors: number;
+  /** Assist/reveal before any autonomous attempt on this ply. */
+  presentationsHelpBeforeAttempt: number;
   lastActivityAtIso: string | null;
   hintsUsed: number;
   isFrequentError: boolean;
@@ -47,8 +59,10 @@ type PlySessionAgg = {
   hadWrong: boolean;
   hadReveal: boolean;
   hadAssist: boolean;
-  firstTrySuccess: boolean;
-  evaluated: boolean;
+  /** Classified autonomous first attempt for error-rate SoT. */
+  autonomousFirstTry: AutonomousFirstTryKind;
+  /** Help/reveal occurred while still no autonomous attempt. */
+  helpBeforeAutonomous: boolean;
   hints: number;
 };
 
@@ -72,6 +86,8 @@ function emptyPerf(): NodeMovePerformance {
     presentationsUnaidedClean: 0,
     firstTryCorrect: 0,
     firstTryDenominator: 0,
+    firstTryAutonomousErrors: 0,
+    presentationsHelpBeforeAttempt: 0,
     lastActivityAtIso: null,
     hintsUsed: 0,
     isFrequentError: false,
@@ -96,6 +112,62 @@ function bandFromPerf(perf: Omit<NodeMovePerformance, 'band'>): TreeDifficultyBa
     return 'caution';
   }
   return 'unknown';
+}
+
+function isAssistEvent(e: OpeningMoveAttemptEvent): boolean {
+  return e.assisted || e.hintUsed || e.outcome === 'correct-assisted';
+}
+
+function isRevealEvent(e: OpeningMoveAttemptEvent): boolean {
+  return (
+    e.revealed ||
+    e.outcome === 'revealed' ||
+    e.outcome === 'correct-after-reveal'
+  );
+}
+
+function isDocumentedWrong(e: OpeningMoveAttemptEvent): boolean {
+  return e.outcome === 'wrong-legal' || e.wrongCountOnPly > 0;
+}
+
+function isAutonomousFirstSuccess(e: OpeningMoveAttemptEvent): boolean {
+  if (isDocumentedWrong(e) || isAssistEvent(e) || isRevealEvent(e)) return false;
+  return e.outcome === 'correct-first-try' || e.autonomousSuccess === true;
+}
+
+/**
+ * Apply one ledger event onto a session aggregate in chronological order.
+ * Never invents an error from `firstTrySuccess === false` alone.
+ */
+export function applyMoveEventToSessionAgg(
+  row: PlySessionAgg,
+  e: OpeningMoveAttemptEvent,
+): void {
+  if (e.atIso > row.atIso) row.atIso = e.atIso;
+
+  const wrong = isDocumentedWrong(e);
+  const assist = isAssistEvent(e);
+  const reveal = isRevealEvent(e);
+
+  if (wrong) row.hadWrong = true;
+  if (reveal) row.hadReveal = true;
+  if (assist) row.hadAssist = true;
+  if (e.hintUsed || e.assisted) row.hints += 1;
+
+  if (row.autonomousFirstTry === 'none') {
+    if (wrong) {
+      row.autonomousFirstTry = 'error';
+    } else if (e.outcome === 'correct-after-error') {
+      // Documented post-error correction without a separate wrong-legal row.
+      row.autonomousFirstTry = 'error';
+      row.hadWrong = true;
+    } else if (isAutonomousFirstSuccess(e)) {
+      row.autonomousFirstTry = 'success';
+    } else if (assist || reveal) {
+      row.helpBeforeAutonomous = true;
+    }
+    // invalid-input / abandoned / completed / ambiguous → leave 'none'
+  }
 }
 
 /**
@@ -127,35 +199,13 @@ export function indexMoveEventsByPly(
         hadWrong: false,
         hadReveal: false,
         hadAssist: false,
-        firstTrySuccess: false,
-        evaluated: false,
+        autonomousFirstTry: 'none',
+        helpBeforeAutonomous: false,
         hints: 0,
       };
       sessions.set(e.sessionId, row);
     }
-    if (e.atIso > row.atIso) row.atIso = e.atIso;
-    if (e.outcome === 'wrong-legal' || e.wrongCountOnPly > 0) row.hadWrong = true;
-    if (e.revealed || e.outcome === 'revealed' || e.outcome === 'correct-after-reveal') {
-      row.hadReveal = true;
-    }
-    if (e.assisted || e.hintUsed || e.outcome === 'correct-assisted') {
-      row.hadAssist = true;
-    }
-    if (e.hintUsed || e.assisted) row.hints += 1;
-    if (
-      e.outcome === 'correct-first-try' ||
-      e.outcome === 'correct-after-error' ||
-      e.outcome === 'correct-assisted' ||
-      e.outcome === 'correct-after-reveal' ||
-      e.outcome === 'wrong-legal' ||
-      e.outcome === 'revealed'
-    ) {
-      row.evaluated = true;
-      // One first-try vote per presentation (session), not per attempt event.
-      if (e.firstTrySuccess || e.outcome === 'correct-first-try') {
-        row.firstTrySuccess = true;
-      }
-    }
+    applyMoveEventToSessionAgg(row, e);
   }
   return byKey;
 }
@@ -175,9 +225,21 @@ function mergeSessions(
       prev.hadWrong = prev.hadWrong || row.hadWrong;
       prev.hadReveal = prev.hadReveal || row.hadReveal;
       prev.hadAssist = prev.hadAssist || row.hadAssist;
-      prev.firstTrySuccess = prev.firstTrySuccess || row.firstTrySuccess;
-      prev.evaluated = prev.evaluated || row.evaluated;
+      prev.helpBeforeAutonomous =
+        prev.helpBeforeAutonomous || row.helpBeforeAutonomous;
       prev.hints += row.hints;
+      // Prefer error over success over none when merging the same session id.
+      if (
+        prev.autonomousFirstTry === 'error' ||
+        row.autonomousFirstTry === 'error'
+      ) {
+        prev.autonomousFirstTry = 'error';
+      } else if (
+        prev.autonomousFirstTry === 'success' ||
+        row.autonomousFirstTry === 'success'
+      ) {
+        prev.autonomousFirstTry = 'success';
+      }
     }
   }
   return out;
@@ -191,7 +253,9 @@ export function performanceFromSessions(
   let presentationsWithReveal = 0;
   let presentationsWithAssist = 0;
   let presentationsUnaidedClean = 0;
+  let presentationsHelpBeforeAttempt = 0;
   let firstTryCorrect = 0;
+  let firstTryAutonomousErrors = 0;
   let firstTryDenominator = 0;
   let hintsUsed = 0;
   let lastActivityAtIso: string | null = null;
@@ -200,16 +264,22 @@ export function performanceFromSessions(
     if (row.hadReveal) presentationsWithReveal += 1;
     if (row.hadAssist) presentationsWithAssist += 1;
     if (
-      row.evaluated &&
+      row.autonomousFirstTry === 'success' &&
       !row.hadWrong &&
       !row.hadReveal &&
       !row.hadAssist
     ) {
       presentationsUnaidedClean += 1;
     }
-    if (row.evaluated) {
+    if (row.helpBeforeAutonomous && row.autonomousFirstTry === 'none') {
+      presentationsHelpBeforeAttempt += 1;
+    }
+    if (row.autonomousFirstTry === 'success') {
       firstTryDenominator += 1;
-      if (row.firstTrySuccess) firstTryCorrect += 1;
+      firstTryCorrect += 1;
+    } else if (row.autonomousFirstTry === 'error') {
+      firstTryDenominator += 1;
+      firstTryAutonomousErrors += 1;
     }
     hintsUsed += row.hints;
     if (!lastActivityAtIso || row.atIso > lastActivityAtIso) {
@@ -228,6 +298,8 @@ export function performanceFromSessions(
     presentationsUnaidedClean,
     firstTryCorrect,
     firstTryDenominator,
+    firstTryAutonomousErrors,
+    presentationsHelpBeforeAttempt,
     lastActivityAtIso,
     hintsUsed,
     isFrequentError,
@@ -301,10 +373,6 @@ export function buildNodeMovePerformance(input: {
   node: OpeningTreeNode;
   events: readonly OpeningMoveAttemptEvent[];
 }): NodeMovePerformance {
-  const fakeForest = {
-    nodes: new Map([[input.node.id, input.node]]),
-  } as OpeningTreeForest;
-  // Build a minimal forest-shaped call via index for one node.
   const eventIndex = indexMoveEventsByPly(input.events);
   const feCandidates = buildFrequentErrorCandidates({ events: input.events });
   const frequentByPly = new Map<string, { status: FrequentErrorStatus }>();
@@ -314,7 +382,6 @@ export function buildNodeMovePerformance(input: {
       { status: c.status },
     );
   }
-  void fakeForest;
   return buildNodeMovePerformanceFromIndex({
     node: input.node,
     eventIndex,

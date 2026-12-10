@@ -58,3 +58,41 @@ export const TREE_FREQUENT_ERROR_MIN_PRESENTATIONS = 3;
 
 /** Minimum distinct presentations to claim a « solid » success band. */
 export const TREE_SOLID_MIN_PRESENTATIONS = 3;
+
+/**
+ * Lot 13C ter — difficulty reading mode uses first-try error rate on the exact ply:
+ * errors / evaluable first attempts (one vote per presentation session).
+ *
+ * Color bands:
+ * - 0% errors        → green  #55BA97
+ * - (0%, 25%) errors → gold   #E4B360
+ * - ≥ 25% errors    → coral  #E58D80
+ * - unevaluated     → grey   #95A4B5 (never show fake 0% or 100%)
+ */
+export const TREE_FIRST_TRY_ERROR_COLORS = {
+  none: '#55BA97',
+  low: '#E4B360',
+  high: '#E58D80',
+  unknown: '#95A4B5',
+} as const;
+
+export function firstTryErrorRate(input: {
+  firstTryCorrect: number;
+  firstTryDenominator: number;
+  /** Preferred explicit numerator when present (Lot 13C ter autonomous SoT). */
+  firstTryAutonomousErrors?: number;
+}): number | null {
+  if (input.firstTryDenominator <= 0) return null;
+  const errors =
+    typeof input.firstTryAutonomousErrors === 'number'
+      ? input.firstTryAutonomousErrors
+      : input.firstTryDenominator - input.firstTryCorrect;
+  return errors / input.firstTryDenominator;
+}
+
+export function colorFromFirstTryErrorRate(rate: number | null): string {
+  if (rate == null) return TREE_FIRST_TRY_ERROR_COLORS.unknown;
+  if (rate <= 0) return TREE_FIRST_TRY_ERROR_COLORS.none;
+  if (rate < 0.25) return TREE_FIRST_TRY_ERROR_COLORS.low;
+  return TREE_FIRST_TRY_ERROR_COLORS.high;
+}

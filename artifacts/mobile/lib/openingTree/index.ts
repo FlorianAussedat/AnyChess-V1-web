@@ -14,6 +14,7 @@ export * from './selectTraining.ts';
 export * from './visibility.ts';
 export * from './treeUiPrefs.ts';
 export * from './readingMode.ts';
+export * from './pedagogicalPerimeter.ts';
 export * from './nodeVisual.ts';
 export * from './nodeDifficulty.ts';
 export * from './targetedTraining.ts';

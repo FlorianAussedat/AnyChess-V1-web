@@ -5,7 +5,7 @@
  * No permanent "Eff"/clear key — backspace only.
  * Promotion uses PromotionPicker (no permanent promo keys).
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -91,10 +91,18 @@ export function ChessMoveKeypad({
   const { t } = useTranslation();
   const [rowWidth, setRowWidth] = useState(0);
   const [promotionDraft, setPromotionDraft] = useState<string | null>(null);
+  const autoSubmitLockRef = useRef(false);
 
   useEffect(() => {
     setPromotionDraft(null);
+    autoSubmitLockRef.current = false;
   }, [chessNotation, fen]);
+
+  useEffect(() => {
+    if (!value.trim()) {
+      autoSubmitLockRef.current = false;
+    }
+  }, [value]);
 
   const pieces = moveKeypadPiecesForNotation(chessNotation);
   const priority = useMemo(
@@ -171,11 +179,14 @@ export function ChessMoveKeypad({
 
   const maybeSubmit = useCallback(
     (raw: string) => {
+      if (autoSubmitLockRef.current) return;
+      // Incomplete / promotion-needed / ready — never infer from expected pedagogy.
       if (fen && keypadBufferNeedsPromotion(raw, fen, chessNotation)) {
         setPromotionDraft(raw);
         return;
       }
       if (autoSubmit) {
+        autoSubmitLockRef.current = true;
         confirmTap();
         onSubmit(raw);
       }
@@ -195,22 +206,25 @@ export function ChessMoveKeypad({
       if (!key.token) return;
 
       lightTap();
-      const { value: next, readyToSubmit } = applyMoveKeypadToken(
+      const { value: next, readyToSubmit, needsPromotion } = applyMoveKeypadToken(
         value,
         key.token,
         chessNotation,
+        { fen },
       );
       onChangeText(next);
-      if (readyToSubmit) {
+      // Open promotion picker when last-rank needs a piece even though not "ready".
+      if (needsPromotion || readyToSubmit) {
         maybeSubmit(next);
       }
     },
-    [chessNotation, enabled, maybeSubmit, onChangeText, value],
+    [chessNotation, enabled, fen, maybeSubmit, onChangeText, value],
   );
 
   const onPromotionChoose = useCallback(
     (piece: PromotionPiece) => {
       if (!promotionDraft) return;
+      if (autoSubmitLockRef.current) return;
       const withPromo = appendPromotionSuffix(
         promotionDraft,
         piece,
@@ -219,6 +233,7 @@ export function ChessMoveKeypad({
       setPromotionDraft(null);
       onChangeText(withPromo);
       if (autoSubmit) {
+        autoSubmitLockRef.current = true;
         confirmTap();
         onSubmit(withPromo);
       }

@@ -598,6 +598,24 @@ export type MessageKey =
   | 'openings.treeDifficultyCaution'
   | 'openings.treeDifficultyFrequent'
   | 'openings.treeDifficultyUnknown'
+  | 'openings.treeFilterCamp'
+  | 'openings.treeFilterReadingMode'
+  | 'openings.treeFilterPedagogicalPerimeter'
+  | 'openings.treePerimeterAllLines'
+  | 'openings.treePerimeterActivatedReview'
+  | 'openings.treePerimeterNotActivated'
+  | 'openings.treePerimeterToDiscover'
+  | 'openings.treePerimeterInLearning'
+  | 'openings.treePerimeterToConsolidate'
+  | 'openings.treePerimeterAcquired'
+  | 'openings.treePerimeterReviewDue'
+  | 'openings.treePerimeterFrequentErrors'
+  | 'openings.treePerimeterEmpty'
+  | 'openings.treePerimeterAcquiredSummary'
+  | 'openings.treeDifficultyFirstTryNone'
+  | 'openings.treeDifficultyFirstTryLow'
+  | 'openings.treeDifficultyFirstTryHigh'
+  | 'openings.treeDifficultyFirstTryUnknown'
   | 'openings.treeWorkBranch'
   | 'openings.treeWorkBranchBody'
   | 'openings.treeWorkBranchEligible'
@@ -1645,6 +1663,28 @@ export type MessageKey =
   | 'openings.trainTitle'
   | 'openings.hubTrainHint'
   | 'openings.hubMyOpenings'
+  | 'openings.hubReviewCta'
+  | 'openings.hubReviewModes'
+  | 'openings.hubLearnDiscover'
+  | 'openings.hubProgressTitle'
+  | 'openings.hubProgressHint'
+  | 'openings.hubTreeExplore'
+  | 'openings.hubMyRepertoire'
+  | 'openings.hubMyRepertoireHint'
+  | 'openings.hubAnalyzeGames'
+  | 'openings.hubAnalyzeGamesHint'
+  | 'openings.hubCommunityShared'
+  | 'openings.strategyIntelligentShort'
+  | 'openings.strategyManualShort'
+  | 'openings.reviewLinesToWork'
+  | 'openings.reviewSelectAtLeastOne'
+  | 'openings.reviewShowAllLines'
+  | 'openings.reviewReasonDue'
+  | 'openings.reviewReasonConsolidate'
+  | 'openings.reviewReasonFrequent'
+  | 'openings.reviewReasonNew'
+  | 'openings.reviewReasonManual'
+  | 'openings.reviewReasonRandom'
   | 'openings.hubManageShort'
   | 'openings.hubManageHint'
   | 'openings.hubSummaryFolders'
@@ -2810,6 +2850,28 @@ const fr: Dict = {
     'Travaille ton répertoire d’ouvertures, puis entraîne-toi à retrouver les bons coups.',
   'openings.hubLibraryLoading': 'Chargement du répertoire…',
   'openings.hubMyOpenings': 'Mes ouvertures',
+  'openings.hubReviewCta': 'Réviser le répertoire',
+  'openings.hubReviewModes': 'Intelligent · Manuel · Aléatoire',
+  'openings.hubLearnDiscover': 'Découvrir mes lignes',
+  'openings.hubProgressTitle': 'Progression',
+  'openings.hubProgressHint': 'Mes connaissances',
+  'openings.hubTreeExplore': 'Explorer mes variantes',
+  'openings.hubMyRepertoire': 'Mon répertoire',
+  'openings.hubMyRepertoireHint': 'Gérer mes PGN',
+  'openings.hubAnalyzeGames': 'Analyser mes parties',
+  'openings.hubAnalyzeGamesHint': 'Comparer au répertoire',
+  'openings.hubCommunityShared': 'Répertoires partagés',
+  'openings.strategyIntelligentShort': 'Intelligent',
+  'openings.strategyManualShort': 'Manuel',
+  'openings.reviewLinesToWork': 'Lignes à travailler',
+  'openings.reviewSelectAtLeastOne': 'Sélectionne au moins une ligne',
+  'openings.reviewShowAllLines': 'Voir les {{count}} lignes',
+  'openings.reviewReasonDue': 'Révision due',
+  'openings.reviewReasonConsolidate': 'À consolider',
+  'openings.reviewReasonFrequent': 'Erreur fréquente',
+  'openings.reviewReasonNew': 'Nouvelle ligne activée',
+  'openings.reviewReasonManual': 'Sélection manuelle',
+  'openings.reviewReasonRandom': 'Tirage aléatoire',
   'openings.hubManageShort': 'Mes PGN',
   'openings.hubManageHint': 'Importe et organise',
   'openings.hubSummaryFolders': '{{count}} dossiers',
@@ -2819,9 +2881,9 @@ const fr: Dict = {
   'openings.hubReviewHint': 'Retrouve les bons coups de ton répertoire.',
   'openings.strategyTitle': 'Comment choisir les lignes ?',
   'openings.strategyRandom': 'Aléatoire',
-  'openings.strategyIntelligent': 'Révision intelligente',
+  'openings.strategyIntelligent': 'Intelligent',
   'openings.strategyFrequentErrors': 'Erreurs fréquentes',
-  'openings.strategyManual': 'Sélection manuelle',
+  'openings.strategyManual': 'Manuel',
   'openings.strategyDescRandom':
     'Tire des lignes au hasard en équilibrant les dossiers du répertoire.',
   'openings.strategyDescIntelligent':
@@ -3271,6 +3333,24 @@ const fr: Dict = {
   'openings.treeDifficultyCaution': 'Erreurs occasionnelles',
   'openings.treeDifficultyFrequent': 'Erreurs fréquentes',
   'openings.treeDifficultyUnknown': 'Jamais évaluée',
+  'openings.treeFilterCamp': 'Camp',
+  'openings.treeFilterReadingMode': 'Mode de lecture',
+  'openings.treeFilterPedagogicalPerimeter': 'Périmètre pédagogique',
+  'openings.treePerimeterAllLines': 'Toutes les lignes',
+  'openings.treePerimeterActivatedReview': 'Activées en révision',
+  'openings.treePerimeterNotActivated': 'Non activées',
+  'openings.treePerimeterToDiscover': 'À découvrir',
+  'openings.treePerimeterInLearning': 'En apprentissage',
+  'openings.treePerimeterToConsolidate': 'À consolider',
+  'openings.treePerimeterAcquired': 'Acquises',
+  'openings.treePerimeterReviewDue': 'Révisions dues',
+  'openings.treePerimeterFrequentErrors': 'Erreurs fréquentes',
+  'openings.treePerimeterEmpty': 'Aucune ligne ne correspond à ce périmètre pédagogique.',
+  'openings.treePerimeterAcquiredSummary': '{{acquired}}/{{total}} acquises',
+  'openings.treeDifficultyFirstTryNone': '0 % erreur au 1er essai',
+  'openings.treeDifficultyFirstTryLow': '1–24 % erreur au 1er essai',
+  'openings.treeDifficultyFirstTryHigh': '≥ 25 % erreur au 1er essai',
+  'openings.treeDifficultyFirstTryUnknown': 'Non évaluée',
   'openings.treeWorkBranch': 'Travailler cette branche',
   'openings.treeWorkBranchBody': '{{count}} ligne(s) dans le périmètre sélectionné.',
   'openings.treeWorkBranchEligible': 'Apprentissage : {{learn}} · Révision : {{review}}',
@@ -5683,6 +5763,28 @@ const en: Dict = {
     'Work your openings repertoire, then practice finding the right moves.',
   'openings.hubLibraryLoading': 'Loading repertoire…',
   'openings.hubMyOpenings': 'My openings',
+  'openings.hubReviewCta': 'Review repertoire',
+  'openings.hubReviewModes': 'Intelligent · Manual · Random',
+  'openings.hubLearnDiscover': 'Discover my lines',
+  'openings.hubProgressTitle': 'Progress',
+  'openings.hubProgressHint': 'My knowledge',
+  'openings.hubTreeExplore': 'Explore my variants',
+  'openings.hubMyRepertoire': 'My repertoire',
+  'openings.hubMyRepertoireHint': 'Manage my PGNs',
+  'openings.hubAnalyzeGames': 'Analyze my games',
+  'openings.hubAnalyzeGamesHint': 'Compare to repertoire',
+  'openings.hubCommunityShared': 'Shared repertoires',
+  'openings.strategyIntelligentShort': 'Intelligent',
+  'openings.strategyManualShort': 'Manual',
+  'openings.reviewLinesToWork': 'Lines to work on',
+  'openings.reviewSelectAtLeastOne': 'Select at least one line',
+  'openings.reviewShowAllLines': 'Show all {{count}} lines',
+  'openings.reviewReasonDue': 'Due for review',
+  'openings.reviewReasonConsolidate': 'To consolidate',
+  'openings.reviewReasonFrequent': 'Frequent error',
+  'openings.reviewReasonNew': 'Newly activated line',
+  'openings.reviewReasonManual': 'Manual selection',
+  'openings.reviewReasonRandom': 'Random pick',
   'openings.hubManageShort': 'My PGNs',
   'openings.hubManageHint': 'Import and organize',
   'openings.hubSummaryFolders': '{{count}} folders',
@@ -5694,7 +5796,7 @@ const en: Dict = {
   'openings.strategyRandom': 'Random',
   'openings.strategyIntelligent': 'Smart review',
   'openings.strategyFrequentErrors': 'Frequent errors',
-  'openings.strategyManual': 'Manual selection',
+  'openings.strategyManual': 'Manual',
   'openings.strategyDescRandom': 'Pick lines at random while balancing repertoire folders.',
   'openings.strategyDescIntelligent':
     'Prioritize due or fragile lines and mix in a few new ones.',
@@ -6142,6 +6244,24 @@ const en: Dict = {
   'openings.treeDifficultyCaution': 'Occasional errors',
   'openings.treeDifficultyFrequent': 'Frequent errors',
   'openings.treeDifficultyUnknown': 'Never evaluated',
+  'openings.treeFilterCamp': 'Side',
+  'openings.treeFilterReadingMode': 'Reading mode',
+  'openings.treeFilterPedagogicalPerimeter': 'Learning perimeter',
+  'openings.treePerimeterAllLines': 'All lines',
+  'openings.treePerimeterActivatedReview': 'Activated for review',
+  'openings.treePerimeterNotActivated': 'Not activated',
+  'openings.treePerimeterToDiscover': 'To discover',
+  'openings.treePerimeterInLearning': 'In learning',
+  'openings.treePerimeterToConsolidate': 'To consolidate',
+  'openings.treePerimeterAcquired': 'Acquired',
+  'openings.treePerimeterReviewDue': 'Due reviews',
+  'openings.treePerimeterFrequentErrors': 'Frequent errors',
+  'openings.treePerimeterEmpty': 'No line matches this learning perimeter.',
+  'openings.treePerimeterAcquiredSummary': '{{acquired}}/{{total}} acquired',
+  'openings.treeDifficultyFirstTryNone': '0% first-try errors',
+  'openings.treeDifficultyFirstTryLow': '1–24% first-try errors',
+  'openings.treeDifficultyFirstTryHigh': '≥25% first-try errors',
+  'openings.treeDifficultyFirstTryUnknown': 'Unevaluated',
   'openings.treeWorkBranch': 'Work this branch',
   'openings.treeWorkBranchBody': '{{count}} line(s) in the selected perimeter.',
   'openings.treeWorkBranchEligible': 'Learning: {{learn}} · Review: {{review}}',

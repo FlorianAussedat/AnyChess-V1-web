@@ -338,7 +338,9 @@ export function OpeningTreeNodeSheet({
                       due {stats.due}
                     </Text>
 
-                    {movePerformance && movePerformance.presentations > 0 ? (
+                    {movePerformance &&
+                    (movePerformance.presentations > 0 ||
+                      movePerformance.firstTryDenominator > 0) ? (
                       <>
                         <Text
                           style={[
@@ -356,8 +358,9 @@ export function OpeningTreeNodeSheet({
                           {movePerformance.presentations}
                           {' · '}
                           {labels.firstTry ?? 'First try'}:{' '}
-                          {movePerformance.firstTryCorrect}/
-                          {movePerformance.firstTryDenominator}
+                          {movePerformance.firstTryDenominator > 0
+                            ? `${movePerformance.firstTryDenominator - movePerformance.firstTryCorrect}/${movePerformance.firstTryDenominator}`
+                            : (labels.unevaluated ?? 'n/d')}
                           {' · '}
                           err {movePerformance.presentationsWithError}
                           {' · '}
