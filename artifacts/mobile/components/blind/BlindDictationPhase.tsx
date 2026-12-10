@@ -18,14 +18,16 @@ export function BlindDictationPhase() {
     isSpeaking,
     dictationSpokenCount,
     dictationComplete,
+    dictationError,
     replayDictation,
     startReconstruction,
     leaveToHome,
   } = useBlindSequence();
 
   const total = sequence.length || halfMoveCount(fullMoves);
-  const showReady = dictationComplete && !isSpeaking;
-  const showInProgress = !showReady;
+  const showError = Boolean(dictationError) && !isSpeaking;
+  const showReady = dictationComplete && !isSpeaking && !showError;
+  const showInProgress = !showReady && !showError;
 
   return (
     <ModeScreenShell title={t('blind.dictation')} onBack={leaveToHome}>
@@ -52,6 +54,14 @@ export function BlindDictationPhase() {
               {dictationSpokenCount > 0 ? ` · ${dictationSpokenCount} / ${total}` : ''}
             </Text>
           )}
+          {showError && (
+            <Text
+              style={{ color: colors.destructive, fontFamily: 'Inter_600SemiBold', marginTop: 10 }}
+              testID="blind-dictation-tts-error"
+            >
+              {t('blind.dictationTtsFailed')}
+            </Text>
+          )}
           {showReady && (
             <>
               <Text
@@ -67,16 +77,21 @@ export function BlindDictationPhase() {
           )}
         </View>
         <AppButton
-          label={t('blind.replaySequence')}
+          label={showError ? t('blind.dictationTtsRetry') : t('blind.replaySequence')}
           variant="secondary"
           onPress={replayDictation}
           disabled={isSpeaking}
+          testID={showError ? 'blind-dictation-tts-retry' : undefined}
         />
         <Pressable
           onPress={startReconstruction}
+          disabled={showError || showInProgress}
           style={({ pressed }) => [
             blindStyles.cta,
-            { backgroundColor: colors.primary, opacity: pressed ? 0.75 : 1 },
+            {
+              backgroundColor: colors.primary,
+              opacity: showError || showInProgress ? 0.45 : pressed ? 0.75 : 1,
+            },
           ]}
         >
           <Ionicons name="grid-outline" size={18} color={colors.primaryForeground} />

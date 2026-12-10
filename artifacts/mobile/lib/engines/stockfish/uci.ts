@@ -178,12 +178,23 @@ export function uciPlayOptionsForTargetElo(targetElo: number): GameEngineProfile
  * Human Elo: `depth` is just past the skill pick, `movetime` is the phone cap.
  * Below-floor variety: movetime only, so depth is not an extra strength cap.
  */
-export function gameGoCommand(profile: Pick<GameEngineProfile, 'elo' | 'multiPv'>): string {
+export function gameGoCommand(
+  profile: Pick<GameEngineProfile, 'elo' | 'multiPv'>,
+  clockBudgetMs?: number | null,
+): string {
   if (profile.multiPv > 1) {
-    return `go movetime ${FLOOR_VARIETY_MOVETIME_MS}`;
+    const mt =
+      clockBudgetMs != null
+        ? Math.max(50, Math.min(FLOOR_VARIETY_MOVETIME_MS, Math.floor(clockBudgetMs)))
+        : FLOOR_VARIETY_MOVETIME_MS;
+    return `go movetime ${mt}`;
   }
   const limit = humanEloSearchLimit(profile.elo);
-  return `go depth ${limit.depth} movetime ${limit.movetimeMs}`;
+  const movetime =
+    clockBudgetMs != null
+      ? Math.max(50, Math.min(limit.movetimeMs, Math.floor(clockBudgetMs)))
+      : limit.movetimeMs;
+  return `go depth ${limit.depth} movetime ${movetime}`;
 }
 
 export interface UciMove {

@@ -29,16 +29,28 @@ import { shouldApplyRecognitionResult, shouldRestartRecognition } from '@/lib/sp
 import { preferencesStore } from '@/lib/preferences';
 import { speechLocaleForLanguage } from '@/lib/i18n';
 import { tMsg } from '@/lib/i18n/tMsg.ts';
-import { getVoskModule } from '@/lib/speech/androidDictation';
+import { getVoskModule, readModelLocalStatus } from '@/lib/speech/androidDictation';
 import { chessPhraseGrammar, OPEN_VOSK_GRAMMAR } from '@/lib/speech/voskGrammar';
 import { decideDictation } from '@/lib/speech/voskDecision';
 import { offerOfflineModel } from '@/lib/speech/offlineModelSession';
-import { networkKindFromState } from '@/lib/speech/offlineModelFlow';
+import { formatMegabytesOnly, networkKindFromState } from '@/lib/speech/offlineModelFlow';
 import {
   activeDictationLanguage,
-  formatDownloadSize,
   VOSK_MODELS,
+  type DictationLanguage,
 } from '@/lib/speech/voskModels';
+
+function offlineModelStatusMessage(language: DictationLanguage, local: 'unpacked' | 'missing'): string {
+  const spec = VOSK_MODELS[language];
+  const lang = language === 'en' ? 'English' : 'français';
+  if (local === 'unpacked') {
+    return tMsg('speech.offlineModelRepairNeeded', { lang });
+  }
+  return tMsg('speech.offlineModelNeeded', {
+    lang,
+    size: formatMegabytesOnly(spec.downloadBytes, language),
+  });
+}
 
 export type MicStatusCode =
   | 'idle'
@@ -144,7 +156,7 @@ export async function prepareSpeechRecognition(): Promise<MicStatus> {
 }
 
 export function startSpeechRecognition(): void {
-  // Locale follows app language preference (independent of chess notation).
+  // The single app language also controls display notation and dictation.
   const lang = speechLocaleForLanguage(
     preferencesStore.getPreferences().language,
   );
@@ -421,7 +433,8 @@ export function useSpeechInput(options: {
     const native = getVoskModule();
     if (!native) return;
     const spec = VOSK_MODELS[dictationLang];
-    if (native.status(dictationLang, spec.directory) !== 'installed') {
+    const local = readModelLocalStatus(native, dictationLang, spec.directory);
+    if (local !== 'installed') {
       sessionRef.current += 1;
       appliedGrammarRef.current = null;
       native.stop();
@@ -430,10 +443,7 @@ export function useSpeechInput(options: {
       setMicActive(false);
       setStatus({
         code: 'unavailable',
-        message: tMsg('speech.offlineModelNeeded', {
-          lang: dictationLang === 'en' ? 'English' : 'français',
-          size: formatDownloadSize(spec.downloadBytes, dictationLang),
-        }),
+        message: offlineModelStatusMessage(dictationLang, local),
       });
       return;
     }
@@ -677,15 +687,13 @@ async function startAndroidDictation(refs: {
   }
   const language = activeDictationLanguage(preferencesStore.getPreferences());
   const spec = VOSK_MODELS[language];
-  if (native.status(language, spec.directory) !== 'installed') {
+  const local = readModelLocalStatus(native, language, spec.directory);
+  if (local !== 'installed') {
     offerOfflineModel(language, await readNetwork());
     refs.setMicActive(false);
     refs.setStatus({
       code: 'unavailable',
-      message: tMsg('speech.offlineModelNeeded', {
-        lang: language === 'en' ? 'English' : 'français',
-        size: formatDownloadSize(spec.downloadBytes, language),
-      }),
+      message: offlineModelStatusMessage(language, local),
     });
     return;
   }
@@ -696,9 +704,20 @@ async function startAndroidDictation(refs: {
   }
   try {
     const paths = native.paths(language);
+    // Load may throw a recoverable "model" busy / ctor error — never crash JS.
     await native.load(`${paths.root}/${spec.directory}`);
     if (!refs.aliveRef.current || !refs.micActiveRef.current) {
       native.stop();
+      return;
+    }
+    if (native.isModelReady && !native.isModelReady()) {
+      refs.setMicActive(false);
+      refs.setIsListening(false);
+      refs.setStatus({
+        code: 'start-failed',
+        message: tMsg('speech.offlineEngineFailed'),
+        lastError: 'model-not-ready',
+      });
       return;
     }
     const grammar = grammarFor(refs.dictationRef.current, refs.fenRef.current, language);

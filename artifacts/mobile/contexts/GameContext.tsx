@@ -1,3 +1,4 @@
+import { requestPgnExport } from '@/lib/files/presentChessExport';
 import React, {
   createContext,
   useCallback,
@@ -6,11 +7,15 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import * as ReactNative from 'react-native';
 import type { Move } from 'chess.js';
 import { gameStateAnnouncement, verbalMove } from '@/lib/chessParser';
 import type { ChessEngine } from '@/lib/engine';
 import { createOpponentEngine, requestOpponentMove } from '@/lib/engines';
-import { uciPlayOptionsForTargetElo } from '@/lib/engines/stockfish/uci';
+import {
+  humanEloSearchLimit,
+  uciPlayOptionsForTargetElo,
+} from '@/lib/engines/stockfish/uci';
 import {
   shouldEmitMoveRecognizedFeedback,
   type MoveInputSource,
@@ -23,7 +28,6 @@ import {
 import { speechService } from '@/services/SpeechService';
 import {
   anyChessPgnFilename,
-  downloadPgnFile,
   exportGamePgn,
   resultFromGame,
 } from '@/lib/pgn/PgnExporter';
@@ -42,12 +46,33 @@ import { tMsg } from '@/lib/i18n';
 import { OPPONENT_KICKOFF_DELAY_MS, useSharedPlayState } from '@/hooks/useSharedPlayState';
 import { preferencesStore } from '@/lib/preferences';
 import { chessFromSanHistory, lastMoveFromGame } from '@/lib/activitySessions';
+import { ClassicClockSession } from '@/lib/classic/ClassicClockSession';
+import type { ClockSnapshot } from '@/lib/classic/clockEngine';
+import {
+  DEFAULT_CLASSIC_TIME_CONTROL_ID,
+  getClassicTimeControl,
+  type ClassicTimeControlId,
+} from '@/lib/classic/timeControls';
+import { timeoutStatusKey } from '@/lib/classic/timeoutResult';
+
+export type ClassicSessionConfig = {
+  timeControlId: ClassicTimeControlId;
+  liveAnalysis: boolean;
+  bestMoveArrow: boolean;
+};
 
 export type ClassicPlaySnapshot = {
   history: string[];
   playerColor: PlayerColor;
   strengthBandId: string;
   status: string;
+  /** Optional — absent on older saves. */
+  timeControlId?: ClassicTimeControlId;
+  clock?: ClockSnapshot | null;
+  liveAnalysis?: boolean;
+  bestMoveArrow?: boolean;
+  endReason?: 'checkmate' | 'draw' | 'timeout' | 'resign' | 'unknown';
+  result?: string;
 };
 
 export type { BoardPiece, LastMove, MoveEvent, PlayerColor };
@@ -66,6 +91,11 @@ interface GameContextValue {
   isSpeaking: boolean;
   strengthBandId: string;
   setStrengthBandId: (id: string) => void;
+  sessionConfig: ClassicSessionConfig;
+  configureSession: (config: ClassicSessionConfig) => void;
+  clocksEnabled: boolean;
+  clockRemainingMs: { w: number; b: number };
+  clockActive: 'w' | 'b' | null;
   /** Returns true only when a legal move was played. */
   applyUserMove: (raw: string, source?: MoveInputSource) => boolean;
   movePieceBySquare: (from: string, to: string) => boolean;
@@ -80,7 +110,7 @@ interface GameContextValue {
   /** Reset the board without starting a replacement game. */
   returnToCampSetup: () => void;
   exportPgn: () => string;
-  downloadPgn: () => void;
+  downloadPgn: () => Promise<unknown>;
   exportPlaySnapshot: () => ClassicPlaySnapshot;
   hydratePlaySnapshot: (snap: ClassicPlaySnapshot) => void;
 }
@@ -92,12 +122,28 @@ export function GameProvider({
 }: {
   children: React.ReactNode;
 }) {
-  const initialBand =
-    preferencesStore.getPreferences().stockfishStrengthBandId ||
-    DEFAULT_STRENGTH_BAND_ID;
+  const prefs = preferencesStore.getPreferences();
+  const initialBand = prefs.stockfishStrengthBandId || DEFAULT_STRENGTH_BAND_ID;
   const strengthBandIdRef = useRef(initialBand);
   const engineRef = useRef<ChessEngine | null>(null);
   const [strengthBandId, setStrengthBandIdState] = useState(initialBand);
+  const [sessionConfig, setSessionConfig] = useState<ClassicSessionConfig>({
+    timeControlId: prefs.classicTimeControlId || DEFAULT_CLASSIC_TIME_CONTROL_ID,
+    liveAnalysis: Boolean(prefs.classicLiveAnalysis),
+    bestMoveArrow: Boolean(prefs.classicBestMoveArrow),
+  });
+  const sessionConfigRef = useRef(sessionConfig);
+  sessionConfigRef.current = sessionConfig;
+  const clocksRef = useRef(new ClassicClockSession(sessionConfig.timeControlId));
+  const [clockEpoch, setClockEpoch] = useState(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [timeoutOver, setTimeoutOver] = useState(false);
+  const endReasonRef = useRef<ClassicPlaySnapshot['endReason']>('unknown');
+  const resultRef = useRef<string>('*');
+
+  useEffect(() => {
+    return clocksRef.current.subscribe(() => setClockEpoch((n) => n + 1));
+  }, []);
 
   const play = useSharedPlayState();
   const {
@@ -130,6 +176,56 @@ export function GameProvider({
     resetUiForNewGame,
     scheduleOpponentKickoff,
   } = play;
+
+  useEffect(() => {
+    if (!clocksRef.current.timed || timeoutOver) return;
+    const id = setInterval(() => {
+      const stamped = Date.now();
+      setNowMs(stamped);
+      const flagged = clocksRef.current.pollFlag(stamped);
+      if (flagged.ended && flagged.flagColor) {
+        const game = gameRef.current;
+        const result = clocksRef.current.timeoutResult(game);
+        if (!result) return;
+        endReasonRef.current = 'timeout';
+        resultRef.current = result;
+        setTimeoutOver(true);
+        setWaitingForUser(false);
+        setIsOpponentThinking(false);
+        cancelPendingOpponent(() => engineRef.current?.cancel?.());
+        engineRef.current?.cancel?.();
+        const key = timeoutStatusKey(result, flagged.flagColor);
+        setStatus(tMsg(key));
+        speak(tMsg(key));
+      }
+    }, 50);
+    return () => clearInterval(id);
+  }, [
+    clockEpoch,
+    timeoutOver,
+    cancelPendingOpponent,
+    gameRef,
+    setWaitingForUser,
+    setIsOpponentThinking,
+    setStatus,
+    speak,
+  ]);
+
+  useEffect(() => {
+    // Node test mocks may omit AppState; clocks still use wall time via Date.now().
+    const appState =
+      (ReactNative as { AppState?: typeof ReactNative.AppState }).AppState ??
+      (
+        ReactNative as {
+          default?: { AppState?: typeof ReactNative.AppState };
+        }
+      ).default?.AppState;
+    if (!appState?.addEventListener) return;
+    const sub = appState.addEventListener('change', (next) => {
+      if (next === 'active') setNowMs(Date.now());
+    });
+    return () => sub.remove();
+  }, []);
 
   const engineOptionsForBand = useCallback((bandId: string) => {
     return uciPlayOptionsForTargetElo(eloForBand(getStrengthBand(bandId)));
@@ -164,7 +260,7 @@ export function GameProvider({
       setStrengthBandIdState(normalized);
       const engine = engineRef.current;
       void engine?.applyStrength?.(engineOptionsForBand(normalized));
-      void preferencesStore.update({ stockfishStrengthBandId: normalized });
+      // Session choice only. Global defaults are edited in Settings.
     },
     [engineOptionsForBand],
   );
@@ -177,13 +273,33 @@ export function GameProvider({
     cancelPendingOpponent(() => engineRef.current?.cancel?.());
   }, [cancelPendingOpponent]);
 
+  const configureSession = useCallback((config: ClassicSessionConfig) => {
+    setSessionConfig(config);
+    sessionConfigRef.current = config;
+    clocksRef.current.reset(config.timeControlId);
+    setTimeoutOver(false);
+    endReasonRef.current = 'unknown';
+    resultRef.current = '*';
+  }, []);
+
   const opponentMove = useCallback(async () => {
     const game = gameRef.current;
     const myGen = moveGenerationRef.current;
+    if (timeoutOver || clocksRef.current.snapshot.ended) {
+      setIsOpponentThinking(false);
+      return;
+    }
     setIsOpponentThinking(true);
 
+    const engine = ensureEngine();
+    const base = humanEloSearchLimit(
+      eloForBand(getStrengthBand(strengthBandIdRef.current)),
+    ).movetimeMs;
+    const budget = clocksRef.current.thinkBudgetMs(base);
+    engine.setSearchBudgetMs?.(budget);
+
     const outcome = await requestOpponentMove({
-      engine: ensureEngine(),
+      engine,
       game,
       requestId: myGen,
       isCurrent: (id) => id === moveGenerationRef.current,
@@ -198,6 +314,7 @@ export function GameProvider({
     if (outcome.kind === 'terminal') {
       setIsOpponentThinking(false);
       setWaitingForUser(false);
+      clocksRef.current.stop();
       syncState();
       setStatus(gameStateAnnouncement(game, ''));
       return;
@@ -211,18 +328,36 @@ export function GameProvider({
     }
 
     try {
+      // Race: flag vs move — if already flagged, discard the engine move.
+      const pre = clocksRef.current.pollFlag(Date.now());
+      if (pre.ended) {
+        setIsOpponentThinking(false);
+        return;
+      }
+
       const played = game.move({
         from: outcome.move.from,
         to: outcome.move.to,
         promotion: outcome.move.promotion || 'q',
       }) as Move;
 
+      clocksRef.current.afterLegalMove(played.color === 'w' ? 'w' : 'b');
       setLastMove({ from: played.from, to: played.to });
       syncState();
 
       const announcement = gameStateAnnouncement(game, verbalMove(played));
       setIsOpponentThinking(false);
       setWaitingForUser(!game.isGameOver());
+      if (game.isGameOver()) {
+        clocksRef.current.stop();
+        endReasonRef.current = game.isCheckmate() ? 'checkmate' : 'draw';
+        resultRef.current = resultFromGame({
+          isGameOver: true,
+          isCheckmate: game.isCheckmate(),
+          turn: game.turn(),
+          isDraw: game.isDraw(),
+        });
+      }
       setStatus(announcement);
       speak(announcement);
     } catch {
@@ -231,6 +366,7 @@ export function GameProvider({
       setStatus(tMsg('game.opponentFailed'));
     }
   }, [
+    timeoutOver,
     ensureEngine,
     gameRef,
     moveGenerationRef,
@@ -246,6 +382,25 @@ export function GameProvider({
 
   const finishPlayerMove = useCallback(
     (played: Move, source: MoveInputSource) => {
+      if (timeoutOver || clocksRef.current.snapshot.ended) return;
+
+      const afterClock = clocksRef.current.afterLegalMove(
+        played.color === 'w' ? 'w' : 'b',
+      );
+      if (afterClock.ended && afterClock.flagColor) {
+        // Move was committed but clock already zero after settle — treat as timeout.
+        const game = gameRef.current;
+        const result = clocksRef.current.timeoutResult(game);
+        if (result) {
+          endReasonRef.current = 'timeout';
+          resultRef.current = result;
+          setTimeoutOver(true);
+          setWaitingForUser(false);
+          setStatus(tMsg(timeoutStatusKey(result, afterClock.flagColor)));
+          speak(tMsg(timeoutStatusKey(result, afterClock.flagColor)));
+        }
+      }
+
       setLastMove({ from: played.from, to: played.to });
       setHeardText('');
       syncState();
@@ -258,10 +413,18 @@ export function GameProvider({
       speechService.cancel('move');
 
       if (game.isGameOver()) {
+        clocksRef.current.stop();
+        endReasonRef.current = game.isCheckmate() ? 'checkmate' : 'draw';
+        resultRef.current = resultFromGame({
+          isGameOver: true,
+          isCheckmate: game.isCheckmate(),
+          turn: game.turn(),
+          isDraw: game.isDraw(),
+        });
         setWaitingForUser(false);
         setStatus(playerAnnouncement);
         speak(playerAnnouncement);
-      } else {
+      } else if (!timeoutOver && !clocksRef.current.snapshot.ended) {
         setStatus(playerAnnouncement);
         speak(playerAnnouncement);
         setWaitingForUser(false);
@@ -269,6 +432,7 @@ export function GameProvider({
       }
     },
     [
+      timeoutOver,
       setLastMove,
       setHeardText,
       syncState,
@@ -282,11 +446,19 @@ export function GameProvider({
   );
 
   const undoMove = useCallback(() => {
+    if (timeoutOver) return;
     cancelPending();
     speechService.cancel('undo');
 
+    const beforeLen = gameRef.current.history().length;
     const result = undoPlayerTurn(gameRef.current, playerColorRef.current);
     if (result.kind === 'noop') return;
+
+    const afterLen = gameRef.current.history().length;
+    clocksRef.current.undoPlies(Math.max(1, beforeLen - afterLen));
+    setTimeoutOver(false);
+    endReasonRef.current = 'unknown';
+    resultRef.current = '*';
 
     syncState();
     setHeardText('');
@@ -315,6 +487,7 @@ export function GameProvider({
     speak(result.speak);
     kickoff();
   }, [
+    timeoutOver,
     cancelPending,
     gameRef,
     playerColorRef,
@@ -330,6 +503,12 @@ export function GameProvider({
 
   const applyUserMove = useCallback(
     (raw: string, source: MoveInputSource = 'voice'): boolean => {
+      if (timeoutOver || clocksRef.current.snapshot.ended) return false;
+      // Resolve clock race before mutating the board: a move that arrives
+      // after a flag must not produce a contradictory game result.
+      const preFlag = clocksRef.current.pollFlag(Date.now());
+      if (preFlag.ended) return false;
+
       const result = applyUserMoveInput({
         raw,
         game: gameRef.current,
@@ -371,6 +550,7 @@ export function GameProvider({
       return true;
     },
     [
+      timeoutOver,
       gameRef,
       waitingForUser,
       isOpponentThinking,
@@ -387,7 +567,17 @@ export function GameProvider({
   const movePieceBySquare = useCallback(
     (from: string, to: string): boolean => {
       const game = gameRef.current;
-      if (!waitingForUser || isOpponentThinking || game.isGameOver()) return false;
+      if (
+        !waitingForUser ||
+        isOpponentThinking ||
+        game.isGameOver() ||
+        timeoutOver ||
+        clocksRef.current.snapshot.ended
+      ) {
+        return false;
+      }
+      const preFlag = clocksRef.current.pollFlag(Date.now());
+      if (preFlag.ended) return false;
       try {
         const played = game.move({ from, to, promotion: 'q' }) as Move;
         finishPlayerMove(played, 'touch');
@@ -396,7 +586,7 @@ export function GameProvider({
         return false;
       }
     },
-    [gameRef, waitingForUser, isOpponentThinking, finishPlayerMove],
+    [gameRef, waitingForUser, isOpponentThinking, finishPlayerMove, timeoutOver],
   );
 
   const getLegalDestinations = useCallback(
@@ -417,6 +607,11 @@ export function GameProvider({
       gameRef.current.reset();
       resetUiForNewGame();
       syncState();
+      setTimeoutOver(false);
+      endReasonRef.current = 'unknown';
+      resultRef.current = '*';
+      clocksRef.current.reset(sessionConfigRef.current.timeControlId);
+      clocksRef.current.beginGame();
 
       if (color === 'b') {
         setWaitingForUser(false);
@@ -458,15 +653,19 @@ export function GameProvider({
     const moves = game.history({ verbose: true }) as Move[];
     const sans = game.history();
     const opening = identifyOpeningFromSans(sans);
-    const result = resultFromGame({
-      isGameOver: game.isGameOver(),
-      isCheckmate: game.isCheckmate(),
-      turn: game.turn(),
-      isDraw: game.isDraw(),
-    });
+    const result =
+      resultRef.current !== '*'
+        ? resultRef.current
+        : resultFromGame({
+            isGameOver: game.isGameOver() || timeoutOver,
+            isCheckmate: game.isCheckmate(),
+            turn: game.turn(),
+            isDraw: game.isDraw(),
+          });
 
     const whiteName = playerColorRef.current === 'w' ? 'Joueur' : 'Stockfish';
     const blackName = playerColorRef.current === 'b' ? 'Joueur' : 'Stockfish';
+    const tc = getClassicTimeControl(sessionConfigRef.current.timeControlId);
 
     return exportGamePgn({
       headers: {
@@ -476,14 +675,15 @@ export function GameProvider({
         Result: result,
         Opening: opening?.name,
         Eco: opening?.eco,
+        ...(tc.pgnTag ? { TimeControl: tc.pgnTag } : {}),
       },
       moves,
     });
-  }, [gameRef, playerColorRef]);
+  }, [gameRef, playerColorRef, timeoutOver]);
 
   const exportPgn = useCallback(() => buildPgn(), [buildPgn]);
   const downloadPgn = useCallback(() => {
-    downloadPgnFile(anyChessPgnFilename(), buildPgn());
+    return requestPgnExport(anyChessPgnFilename(), buildPgn());
   }, [buildPgn]);
 
   const retryOpponentMove = useCallback(() => {
@@ -500,6 +700,10 @@ export function GameProvider({
     syncState();
     setWaitingForUser(true);
     setStatus(tMsg('game.yourTurn'));
+    setTimeoutOver(false);
+    clocksRef.current.reset(sessionConfigRef.current.timeControlId);
+    endReasonRef.current = 'unknown';
+    resultRef.current = '*';
   }, [
     cancelPending,
     gameRef,
@@ -515,6 +719,12 @@ export function GameProvider({
       playerColor: playerColorRef.current,
       strengthBandId: strengthBandIdRef.current,
       status,
+      timeControlId: sessionConfigRef.current.timeControlId,
+      clock: clocksRef.current.export(),
+      liveAnalysis: sessionConfigRef.current.liveAnalysis,
+      bestMoveArrow: sessionConfigRef.current.bestMoveArrow,
+      endReason: endReasonRef.current,
+      result: resultRef.current,
     };
   }, [gameRef, playerColorRef, status]);
 
@@ -530,11 +740,23 @@ export function GameProvider({
       const band = getStrengthBand(snap.strengthBandId || strengthBandIdRef.current).id;
       strengthBandIdRef.current = band;
       setStrengthBandIdState(band);
+      void engineRef.current?.applyStrength?.(engineOptionsForBand(band));
+      const cfg: ClassicSessionConfig = {
+        timeControlId: snap.timeControlId || DEFAULT_CLASSIC_TIME_CONTROL_ID,
+        liveAnalysis: Boolean(snap.liveAnalysis),
+        bestMoveArrow: Boolean(snap.bestMoveArrow),
+      };
+      setSessionConfig(cfg);
+      sessionConfigRef.current = cfg;
+      clocksRef.current.hydrate(snap.clock ?? null);
+      setTimeoutOver(snap.endReason === 'timeout');
+      endReasonRef.current = snap.endReason || 'unknown';
+      resultRef.current = snap.result || '*';
       setLastMove(lastMoveFromGame(restored));
       setHeardText('');
       setIsOpponentThinking(false);
       syncState();
-      const over = restored.isGameOver();
+      const over = restored.isGameOver() || snap.endReason === 'timeout';
       const engineToMove = !over && restored.turn() !== color;
       setWaitingForUser(!over && !engineToMove);
       setStatus(
@@ -550,6 +772,7 @@ export function GameProvider({
       }
     },
     [
+      engineOptionsForBand,
       cancelPending,
       gameRef,
       playerColorRef,
@@ -564,6 +787,14 @@ export function GameProvider({
     ],
   );
 
+  const clocksEnabled = clocksRef.current.timed;
+  const clockRemainingMs = {
+    w: clocksRef.current.remaining('w', nowMs),
+    b: clocksRef.current.remaining('b', nowMs),
+  };
+  const clockActive = clocksRef.current.snapshot.active;
+  void clockEpoch;
+
   return (
     <GameContext.Provider
       value={{
@@ -572,7 +803,7 @@ export function GameProvider({
         status,
         heardText,
         lastMove,
-        isGameOver,
+        isGameOver: isGameOver || timeoutOver,
         waitingForUser,
         isOpponentThinking,
         playerColor,
@@ -580,6 +811,11 @@ export function GameProvider({
         isSpeaking,
         strengthBandId,
         setStrengthBandId,
+        sessionConfig,
+        configureSession,
+        clocksEnabled,
+        clockRemainingMs,
+        clockActive,
         applyUserMove,
         movePieceBySquare,
         getLegalDestinations,

@@ -23,7 +23,6 @@ import {
   DEFAULT_CHESS_NOTATION,
   USER_PREFERENCES_DOCUMENT_VERSION,
   type AppLanguage,
-  type ChessNotation,
   type UserPreferences,
   type UserPreferencesPatch,
 } from './types.ts';
@@ -36,6 +35,10 @@ import {
   DEFAULT_STRENGTH_BAND_ID,
   getStrengthBand,
 } from '../difficulty/StockfishStrengthBands.ts';
+import {
+  DEFAULT_CLASSIC_TIME_CONTROL_ID,
+  isClassicTimeControlId,
+} from '../classic/timeControls.ts';
 
 function normalizeStrengthBandId(
   value: unknown,
@@ -61,10 +64,6 @@ function isAppLanguage(value: unknown): value is AppLanguage {
   return value === 'fr' || value === 'en';
 }
 
-function isChessNotation(value: unknown): value is ChessNotation {
-  return value === 'fr' || value === 'en';
-}
-
 function parseBoolFlag(raw: string | null | undefined): boolean | null {
   if (raw === '0' || raw === 'false') return false;
   if (raw === '1' || raw === 'true') return true;
@@ -80,6 +79,7 @@ export function defaultUserPreferences(): UserPreferences {
     version: USER_PREFERENCES_DOCUMENT_VERSION,
     language: DEFAULT_APP_LANGUAGE,
     chessNotation: DEFAULT_CHESS_NOTATION,
+    dictationLanguage: DEFAULT_APP_LANGUAGE,
     voiceEnabled: true,
     coordinatesEnabled: true,
     voiceSpeed: DEFAULT_VOICE_SPEED,
@@ -88,9 +88,12 @@ export function defaultUserPreferences(): UserPreferences {
     blindProblemDifficulty: DEFAULT_BLIND_PROBLEM_DIFFICULTY,
     chessInputMode: 'classic',
     stockfishStrengthBandId: DEFAULT_STRENGTH_BAND_ID,
+    classicTimeControlId: DEFAULT_CLASSIC_TIME_CONTROL_ID,
+    classicLiveAnalysis: false,
+    classicBestMoveArrow: false,
     translateExistingPgnComments: false,
     translateImportedPgnComments: false,
-    syncOnWifiOnly: true,
+    syncOnWifiOnly: false,
     updatedAt: nowIso(),
   };
 }
@@ -108,10 +111,11 @@ export function mergePreferencesDocument(
   const next: UserPreferences = { ...base };
 
   if (isAppLanguage(o.language)) next.language = o.language;
-  if (o.dictationLanguage === 'fr' || o.dictationLanguage === 'en') {
-    next.dictationLanguage = o.dictationLanguage;
-  }
-  if (isChessNotation(o.chessNotation)) next.chessNotation = o.chessNotation;
+  // The existing interface language is authoritative when legacy choices diverge.
+  // Keep aliases in the document for older clients, with one coherent value.
+  next.chessNotation = next.language;
+  next.dictationLanguage = next.language;
+  next.syncOnWifiOnly = false;
 
   if (typeof o.voiceEnabled === 'boolean') next.voiceEnabled = o.voiceEnabled;
   if (typeof o.coordinatesEnabled === 'boolean') {
@@ -148,6 +152,15 @@ export function mergePreferencesDocument(
       next.stockfishStrengthBandId,
     );
   }
+  if (isClassicTimeControlId(o.classicTimeControlId)) {
+    next.classicTimeControlId = o.classicTimeControlId;
+  }
+  if (typeof o.classicLiveAnalysis === 'boolean') {
+    next.classicLiveAnalysis = o.classicLiveAnalysis;
+  }
+  if (typeof o.classicBestMoveArrow === 'boolean') {
+    next.classicBestMoveArrow = o.classicBestMoveArrow;
+  }
   if (typeof o.translateExistingPgnComments === 'boolean') {
     next.translateExistingPgnComments = o.translateExistingPgnComments;
   }
@@ -158,10 +171,6 @@ export function mergePreferencesDocument(
   ) {
     next.translateImportedPgnComments = o.autoTranslateImportedPgnComments;
   }
-  if (typeof o.syncOnWifiOnly === 'boolean') {
-    next.syncOnWifiOnly = o.syncOnWifiOnly;
-  }
-
   if (typeof o.updatedAt === 'string' && o.updatedAt) {
     next.updatedAt = o.updatedAt;
   }
@@ -184,6 +193,8 @@ type PrefsListener = (prefs: UserPreferences) => void;
 export class PreferencesStore {
   private prefs: UserPreferences = defaultUserPreferences();
   private loaded = false;
+  private loadFailed = false;
+  private writes: Promise<unknown> = Promise.resolve();
   private hydrated = false;
   private loadPromise: Promise<UserPreferences> | null = null;
   private listeners = new Set<PrefsListener>();
@@ -217,10 +228,11 @@ export class PreferencesStore {
         try {
           const migrated = await this.loadOrMigrate();
           this.prefs = migrated;
+          this.loadFailed = false;
         } catch {
-          this.prefs = defaultUserPreferences();
+          this.loadFailed = true;
         } finally {
-          this.loaded = true;
+          this.loaded = !this.loadFailed;
           this.hydrated = true;
           this.loadPromise = null;
           this.listeners.forEach((l) => l(this.prefs));
@@ -252,9 +264,11 @@ export class PreferencesStore {
   private async loadOrMigrate(): Promise<UserPreferences> {
     const defaults = defaultUserPreferences();
     let fromDoc: UserPreferences | null = null;
+    let storedDocument: string | null = null;
 
     try {
       const raw = await this.storage.getItem(StorageKeys.userPreferences.key);
+      storedDocument = raw;
       if (raw != null && raw !== '') {
         try {
           const parsed = JSON.parse(raw) as unknown;
@@ -263,8 +277,8 @@ export class PreferencesStore {
           fromDoc = null;
         }
       }
-    } catch {
-      fromDoc = null;
+    } catch (error) {
+      throw error;
     }
 
     const legacy = await this.readLegacyFragments();
@@ -294,11 +308,15 @@ export class PreferencesStore {
         manualFields: [],
         updatedAt: nowIso(),
       };
+      created.chessNotation = created.language;
+      created.dictationLanguage = created.language;
       await this.writeDocument(created);
       await this.writeLegacyMirrors(created);
       return created;
     }
 
+    // Persist the migration without inventing a newer user change timestamp.
+    if (JSON.stringify(merged) !== storedDocument) await this.writeDocument(merged);
     return merged;
   }
 
@@ -345,14 +363,7 @@ export class PreferencesStore {
   }
 
   private async writeDocument(prefs: UserPreferences): Promise<void> {
-    try {
-      await this.storage.setItem(
-        StorageKeys.userPreferences.key,
-        JSON.stringify(prefs),
-      );
-    } catch {
-      /* non-critical */
-    }
+    await this.storage.setItem(StorageKeys.userPreferences.key, JSON.stringify(prefs));
   }
 
   /** Keep legacy keys in sync for older helpers / tests during transition. */
@@ -375,8 +386,15 @@ export class PreferencesStore {
     }
   }
 
-  async update(patch: UserPreferencesPatch): Promise<UserPreferences> {
+  update(patch: UserPreferencesPatch): Promise<UserPreferences> {
+    const work = this.writes.catch(() => {}).then(() => this.applyUpdate(patch));
+    this.writes = work;
+    return work;
+  }
+
+  private async applyUpdate(patch: UserPreferencesPatch): Promise<UserPreferences> {
     await this.ensureLoaded();
+    if (this.loadFailed) throw new Error('preferences_read_failed');
     const current = this.prefs;
     const next: UserPreferences = {
       ...current,
@@ -384,15 +402,6 @@ export class PreferencesStore {
         patch.language !== undefined && isAppLanguage(patch.language)
           ? patch.language
           : current.language,
-      dictationLanguage:
-        patch.dictationLanguage === 'fr' || patch.dictationLanguage === 'en'
-          ? patch.dictationLanguage
-          : current.dictationLanguage,
-      chessNotation:
-        patch.chessNotation !== undefined &&
-        isChessNotation(patch.chessNotation)
-          ? patch.chessNotation
-          : current.chessNotation,
       voiceEnabled:
         patch.voiceEnabled !== undefined
           ? Boolean(patch.voiceEnabled)
@@ -436,6 +445,19 @@ export class PreferencesStore {
               current.stockfishStrengthBandId,
             )
           : current.stockfishStrengthBandId,
+      classicTimeControlId:
+        patch.classicTimeControlId !== undefined &&
+        isClassicTimeControlId(patch.classicTimeControlId)
+          ? patch.classicTimeControlId
+          : current.classicTimeControlId,
+      classicLiveAnalysis:
+        patch.classicLiveAnalysis !== undefined
+          ? Boolean(patch.classicLiveAnalysis)
+          : current.classicLiveAnalysis,
+      classicBestMoveArrow:
+        patch.classicBestMoveArrow !== undefined
+          ? Boolean(patch.classicBestMoveArrow)
+          : current.classicBestMoveArrow,
       translateExistingPgnComments:
         patch.translateExistingPgnComments !== undefined
           ? Boolean(patch.translateExistingPgnComments)
@@ -444,17 +466,20 @@ export class PreferencesStore {
         patch.translateImportedPgnComments !== undefined
           ? Boolean(patch.translateImportedPgnComments)
           : current.translateImportedPgnComments,
-      syncOnWifiOnly:
-        patch.syncOnWifiOnly !== undefined
-          ? Boolean(patch.syncOnWifiOnly)
-          : current.syncOnWifiOnly,
+      syncOnWifiOnly: false,
       updatedAt: nowIso(),
       version: USER_PREFERENCES_DOCUMENT_VERSION,
     };
 
+    next.chessNotation = next.language;
+    next.dictationLanguage = next.language;
+
     const touched = (Object.keys(patch) as (keyof UserPreferencesPatch)[]).filter(
       (key) => patch[key] !== undefined,
     );
+    if (isAppLanguage(patch.language)) {
+      touched.push('chessNotation', 'dictationLanguage');
+    }
     if (current.preferencesOrigin === 'device') {
       next.preferencesOrigin = 'device';
       next.manualFields = [...new Set([...(current.manualFields ?? []), ...touched])];
@@ -463,22 +488,29 @@ export class PreferencesStore {
       delete next.manualFields;
     }
 
+    await this.writeDocument(next);
     this.prefs = next;
     this.listeners.forEach((l) => l(next));
-    await this.writeDocument(next);
     await this.writeLegacyMirrors(next);
     return next;
   }
 
-  async resetPreferences(): Promise<UserPreferences> {
+  resetPreferences(): Promise<UserPreferences> {
+    const work = this.writes.catch(() => {}).then(() => this.applyReset());
+    this.writes = work;
+    return work;
+  }
+
+  private async applyReset(): Promise<UserPreferences> {
     await this.ensureLoaded();
+    if (this.loadFailed) throw new Error('preferences_read_failed');
     const next: UserPreferences = {
       ...defaultUserPreferences(),
       preferencesOrigin: 'user',
     };
+    await this.writeDocument(next);
     this.prefs = next;
     this.listeners.forEach((l) => l(next));
-    await this.writeDocument(next);
     await this.writeLegacyMirrors(next);
     return next;
   }

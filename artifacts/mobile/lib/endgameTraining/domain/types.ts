@@ -168,10 +168,23 @@ export const ENDGAME_TRAINING_CONFIG = {
   lossThresholdCp: -200,
   /** Near-threshold band that does NOT trigger loss (e.g. −1.99). */
   lossSafeFloorCp: -200,
-  /** Extra confirmation think time when crossing −2 (ms). */
-  lossConfirmThinkMs: 1500,
-  /** Normal opponent think time (ms). */
-  opponentThinkMs: 1000,
+  /**
+   * Fast first probe after the player's move (ms). Target 200–300 ms so a
+   * clear loss can be shown in under a second without a second search.
+   */
+  playerProbeThinkMs: 280,
+  /**
+   * Extra confirmation think time when the probe is near −2 (ms).
+   * Skipped only when the first probe is already clearly lost
+   * (`lossClearSkipConfirmCp`) or mate — keeps borderline −2…−3.5 honest.
+   */
+  lossConfirmThinkMs: 450,
+  /** Skip confirmation when the fast probe is this bad or worse (player POV). */
+  lossClearSkipConfirmCp: -350,
+  /** Opponent reply search budget (ms) — fluent UX, still multiPV when needed. */
+  opponentThinkMs: 420,
+  /** Light gauge refresh after the opponent moves (ms). */
+  postOpponentEvalMs: 220,
   /** MultiPV for practical-pressure. */
   multiPv: 5,
   /** Max CP gap from best for practical candidates. */

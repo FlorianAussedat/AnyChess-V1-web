@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  formatMegabytesOnly,
   hasRoomForModel,
   initialModelFlow,
   modelIsReady,
@@ -8,13 +9,16 @@ import {
   partialFilePlan,
   reduceModelFlow,
 } from '../offlineModelFlow.ts';
-import { formatDownloadSize, tuneVoskModelConf } from '../voskModels.ts';
+import { tuneVoskModelConf } from '../voskModels.ts';
 
-function offer(network: 'wifi' | 'cellular' | 'offline' | 'unknown' = 'wifi') {
+function offer(
+  network: 'wifi' | 'cellular' | 'offline' | 'unknown' = 'wifi',
+  status: 'installed' | 'unpacked' | 'missing' = 'missing',
+) {
   return reduceModelFlow(initialModelFlow(network), {
     type: 'offer',
     network,
-    installed: false,
+    status,
   }).state;
 }
 
@@ -23,11 +27,21 @@ describe('offline model download flow', () => {
     const asked = reduceModelFlow(initialModelFlow('wifi'), {
       type: 'offer',
       network: 'wifi',
-      installed: false,
+      status: 'missing',
     });
     assert.equal(asked.state.phase, 'ask');
     assert.equal(asked.effect, 'none');
     assert.equal(asked.state.mobileAllowed, false);
+    assert.equal(asked.state.repairOnly, false);
+  });
+
+  it('offers a local repair when files exist without READY', () => {
+    const asked = offer('wifi', 'unpacked');
+    assert.equal(asked.phase, 'ask');
+    assert.equal(asked.repairOnly, true);
+    const prepared = reduceModelFlow(asked, { type: 'download', network: 'wifi' });
+    assert.equal(prepared.state.phase, 'preparing');
+    assert.equal(prepared.effect, 'prepare');
   });
 
   it('starts on Wi-Fi only after the download button', () => {
@@ -57,18 +71,49 @@ describe('offline model download flow', () => {
     assert.equal(networkKindFromState({ type: 'WIFI', isConnected: true }), 'wifi');
   });
 
+  it('does not pause an accepted Wi-Fi download when the network flickers to unknown', () => {
+    const started = reduceModelFlow(offer('wifi'), { type: 'download', network: 'wifi' }).state;
+    const flicker = reduceModelFlow(started, { type: 'network', network: 'unknown' });
+    assert.equal(flicker.state.phase, 'downloading');
+    assert.equal(flicker.effect, 'none');
+  });
+
   it('limits mobile consent to the download that was accepted', () => {
     const asked = reduceModelFlow(offer('cellular'), { type: 'download', network: 'cellular' }).state;
     const started = reduceModelFlow(asked, { type: 'download-mobile', network: 'cellular' });
     assert.equal(started.state.mobileAllowed, true);
     assert.equal(started.effect, 'start');
-    const later = reduceModelFlow(started.state, {
+    // A re-offer while downloading must not clobber the active transfer or consent.
+    const during = reduceModelFlow(started.state, {
       type: 'offer',
       network: 'cellular',
-      installed: false,
+      status: 'missing',
+    });
+    assert.equal(during.state.phase, 'downloading');
+    assert.equal(during.state.mobileAllowed, true);
+    // After success, a fresh offer resets mobile consent for the next language/download.
+    const ready = reduceModelFlow(started.state, { type: 'installed' }).state;
+    const later = reduceModelFlow(ready, {
+      type: 'offer',
+      network: 'cellular',
+      status: 'missing',
     });
     assert.equal(later.state.mobileAllowed, false);
     assert.equal(later.state.phase, 'ask');
+  });
+
+  it('does not bounce an error banner back to ask when Speak re-offers', () => {
+    let state = reduceModelFlow(offer('wifi'), { type: 'download', network: 'wifi' }).state;
+    state = reduceModelFlow(state, { type: 'received', ok: false, reason: 'network' }).state;
+    assert.equal(state.phase, 'error');
+    const reoffer = reduceModelFlow(state, {
+      type: 'offer',
+      network: 'wifi',
+      status: 'missing',
+    });
+    assert.equal(reoffer.state.phase, 'error');
+    assert.equal(reoffer.state.reason, 'network');
+    assert.equal(reoffer.effect, 'none');
   });
 
   it('waits for Wi-Fi when mobile data is refused', () => {
@@ -114,7 +159,7 @@ describe('offline model download flow', () => {
     const ready = reduceModelFlow(initialModelFlow('wifi'), {
       type: 'offer',
       network: 'wifi',
-      installed: true,
+      status: 'installed',
     });
     assert.equal(ready.state.phase, 'hidden');
     assert.equal(ready.effect, 'none');
@@ -123,8 +168,52 @@ describe('offline model download flow', () => {
     assert.equal(cancelled.state.reason, 'cancelled');
     assert.equal(cancelled.state.mobileAllowed, false);
     const retry = reduceModelFlow(cancelled.state, { type: 'retry', network: 'cellular' });
-    assert.equal(retry.state.phase, 'ask');
+    // Retry must progress (cellular ask / download), not bounce to the Download dialog.
+    assert.equal(retry.state.phase, 'cellular-ask');
     assert.equal(retry.state.mobileAllowed, false);
+    const wifiRetry = reduceModelFlow(cancelled.state, { type: 'retry', network: 'wifi' });
+    assert.equal(wifiRetry.state.phase, 'downloading');
+    assert.equal(wifiRetry.effect, 'start');
+  });
+
+  it('retries a repairOnly failure with prepare, not ask', () => {
+    let state = offer('wifi', 'unpacked');
+    state = reduceModelFlow(state, { type: 'download', network: 'wifi' }).state;
+    state = reduceModelFlow(state, { type: 'install-failed', reason: 'load' }).state;
+    assert.equal(state.phase, 'error');
+    assert.equal(state.repairOnly, true);
+    const retry = reduceModelFlow(state, { type: 'retry', network: 'wifi' });
+    assert.equal(retry.state.phase, 'preparing');
+    assert.equal(retry.effect, 'prepare');
+  });
+
+  it('walks verifying → installing → preparing → ready after a successful transfer', () => {
+    let state = reduceModelFlow(offer('wifi'), { type: 'download', network: 'wifi' }).state;
+    state = reduceModelFlow(state, { type: 'received', ok: true }).state;
+    assert.equal(state.phase, 'verifying');
+    state = reduceModelFlow(state, { type: 'installing' }).state;
+    assert.equal(state.phase, 'installing');
+    state = reduceModelFlow(state, { type: 'preparing' }).state;
+    assert.equal(state.phase, 'preparing');
+    state = reduceModelFlow(state, { type: 'installed' }).state;
+    assert.equal(state.phase, 'ready');
+  });
+
+  it('keeps repairOnly after a load failure so retry does not force a re-download', () => {
+    let state = offer('wifi', 'unpacked');
+    state = reduceModelFlow(state, { type: 'download', network: 'wifi' }).state;
+    const failed = reduceModelFlow(state, { type: 'install-failed', reason: 'load' });
+    assert.equal(failed.state.phase, 'error');
+    assert.equal(failed.state.reason, 'load');
+    assert.equal(failed.state.repairOnly, true);
+  });
+
+  it('clears repairOnly after integrity failure so retry can re-download', () => {
+    let state = offer('wifi', 'unpacked');
+    state = reduceModelFlow(state, { type: 'download', network: 'wifi' }).state;
+    const failed = reduceModelFlow(state, { type: 'install-failed', reason: 'integrity' });
+    assert.equal(failed.state.repairOnly, false);
+    assert.equal(failed.state.reason, 'integrity');
   });
 
   it('is ready only after verification and a successful load', () => {
@@ -135,6 +224,7 @@ describe('offline model download flow', () => {
 
   it('resumes a partial file and discards a corrupt or oversized one', () => {
     assert.equal(partialFilePlan({ installed: true, bytes: 10, expectedBytes: 40 }), 'ready');
+    assert.equal(partialFilePlan({ installed: false, unpacked: true, bytes: 0, expectedBytes: 40 }), 'prepare');
     assert.equal(partialFilePlan({ installed: false, bytes: 0, expectedBytes: 40 }), 'fresh');
     assert.equal(partialFilePlan({ installed: false, bytes: 12, expectedBytes: 40 }), 'resume');
     assert.equal(
@@ -159,9 +249,9 @@ describe('offline model download flow', () => {
     );
   });
 
-  it('shows the real archive size, not a rounded guess', () => {
-    assert.equal(formatDownloadSize(42_233_323, 'fr'), `42${'\u202f'}233${'\u202f'}323 octets (42,2 Mo)`);
-    assert.equal(formatDownloadSize(41_205_931, 'en'), `41${'\u202f'}205${'\u202f'}931 bytes (41.2 MB)`);
+  it('shows megabyte-only sizes for the download UI', () => {
+    assert.equal(formatMegabytesOnly(42_233_323, 'fr'), '42,2 Mo');
+    assert.equal(formatMegabytesOnly(41_205_931, 'en'), '41.2 MB');
   });
 });
 
