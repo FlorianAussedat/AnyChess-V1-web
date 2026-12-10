@@ -1,51 +1,91 @@
-# AnyChess Preview APK — manual builds only (preserve Actions minutes / avoid commit spam).
-# Compiles on a GitHub-hosted Linux runner via `eas build --local` + remote Preview credentials.
-# Never commit keystores. Never echo EXPO_TOKEN or signing secrets.
+# AnyChess Preview APK — manual builds only.
+# eas build --local + remote Preview credentials (historical keystore on EAS).
+# Never commit keystores. Never echo EXPO_TOKEN, passwords, or .env contents.
 name: Preview APK
 
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: build = compile+verify; publish-existing = publish a prior verified artifact (no rebuild)
+        required: true
+        default: build
+        type: choice
+        options:
+          - build
+          - publish-existing
       git_ref:
-        description: Branch, tag, or commit SHA to compile (leave empty = the revision that contains this workflow)
+        description: Trusted branch name or commit SHA (empty = workflow revision). Must be on main or major-update/0.0.8.
         required: false
         default: ""
         type: string
       expected_version_code:
-        description: Expected Android versionCode (must match the checked-out sources)
+        description: Expected Android versionCode (must match checked-out sources)
         required: true
         default: "28"
         type: string
       publish_release:
-        description: Publish a GitHub prerelease after APK verification succeeds
+        description: After a successful build, also publish the GitHub prerelease
         required: true
         default: false
         type: boolean
       run_tests:
-        description: Run Preview-focused typecheck/tests before the Android build
+        description: Extra Preview typecheck/tests (blocking gates always run)
         required: true
         default: true
         type: boolean
+      artifact_run_id:
+        description: workflow run id that uploaded the APK (publish-existing only)
+        required: false
+        default: ""
+        type: string
+      apk_artifact_name:
+        description: Artifact name from that run (publish-existing; empty = auto AnyChess-Preview-*.apk)
+        required: false
+        default: ""
+        type: string
+      expected_apk_sha256:
+        description: Hex SHA-256 of the APK bytes (required for publish-existing)
+        required: false
+        default: ""
+        type: string
 
 concurrency:
   group: anychess-preview-apk
   cancel-in-progress: false
 
-permissions:
-  contents: write
+# Least privilege at workflow level; jobs raise only what they need.
+permissions: {}
+
+env:
+  ANYCHESS_VARIANT: preview
+  EXPO_NO_TELEMETRY: "1"
+  EAS_NO_VCS: "1"
+  EAS_CLI_VERSION: "28.2.0"
+  NODE_VERSION: "22"
+  PNPM_VERSION: "10.26.0"
+  JAVA_VERSION: "17"
+  # Host Gradle knobs only matter if a local non-Docker path is used; EAS local Android uses Docker.
+  GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.workers.max=2 -Dkotlin.compiler.execution.strategy=in-process
+  ORG_GRADLE_PROJECT_org.gradle.jvmargs: -Xmx4g -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8
+  TRUSTED_BRANCHES: main major-update/0.0.8
+  EAS_ANDROID_IMAGE: ubuntu-26.04-jdk-17-ndk-r27b-sdk-57
+  PREVIEW_EAS_PROJECT_ID: f42b44f4-73ce-4752-82d9-38d12f094d55
 
 jobs:
-  build-preview-apk:
-    name: Build Preview APK
+  build:
+    name: Build + verify Preview APK
+    if: ${{ inputs.mode == 'build' }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
-    env:
-      ANYCHESS_VARIANT: preview
-      EXPO_NO_TELEMETRY: 1
-      EAS_NO_VCS: 1
-      # Keep Gradle below the 16 GiB public runner ceiling; Cursor OOMs do not apply here.
-      GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.workers.max=2 -Dkotlin.compiler.execution.strategy=in-process
-      ORG_GRADLE_PROJECT_org.gradle.jvmargs: -Xmx4g -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.meta.outputs.sha }}
+      short: ${{ steps.meta.outputs.short }}
+      version_code: ${{ steps.meta.outputs.version_code }}
+      apk_name: ${{ steps.verify.outputs.apk_name }}
+      apk_sha256: ${{ steps.verify.outputs.apk_sha256 }}
 
     steps:
       - name: Require EXPO_TOKEN
@@ -53,36 +93,58 @@ jobs:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: |
           if [ -z "${EXPO_TOKEN}" ]; then
-            echo "::error::Missing repository secret EXPO_TOKEN. Add it under Settings → Secrets and variables → Actions (Expo access token for account anychess). Do not paste the value into issues or chat."
+            echo "::error::Missing repository secret EXPO_TOKEN. Create it from a phone: Expo → Access tokens → copy once; GitHub → Settings → Secrets and variables → Actions → New repository secret named EXPO_TOKEN. Never paste the value into chat or issues."
             exit 1
           fi
 
-      - name: Validate versionCode input
+      - name: Validate numeric inputs via environment
+        env:
+          EXPECTED_VERSION_CODE: ${{ inputs.expected_version_code }}
+          GIT_REF_INPUT: ${{ inputs.git_ref }}
         run: |
-          case "${{ inputs.expected_version_code }}" in
+          case "${EXPECTED_VERSION_CODE}" in
             ''|*[!0-9]*) echo "::error::expected_version_code must be a positive integer"; exit 1 ;;
           esac
+          echo "expected_version_code=${EXPECTED_VERSION_CODE}" >> "$GITHUB_ENV"
 
-      - name: Free disk space
-        uses: jlumbroso/free-disk-space@main
-        with:
-          tool-cache: false
-          android: false
-          dotnet: true
-          haskell: true
-          large-packages: true
-          docker-images: true
-          swap-storage: true
+      - name: Free disk space (no third-party action)
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup || true
+          sudo docker system prune -af || true
+          df -h
 
       - name: Checkout application sources
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          # Empty input → build the commit that defines this workflow (safe default for first runs).
           ref: ${{ inputs.git_ref != '' && inputs.git_ref || github.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: Overlay Preview verification tooling from workflow revision
-        uses: actions/checkout@v4
+      - name: Enforce trusted git_ref ancestry
+        env:
+          GIT_REF_INPUT: ${{ inputs.git_ref }}
+        run: |
+          set -euo pipefail
+          # Only commits that already belong to a trusted branch history are allowed
+          # (merge-base --is-ancestor SHA origin/<trusted>).
+          SHA="$(git rev-parse HEAD)"
+          ok=0
+          for branch in ${TRUSTED_BRANCHES}; do
+            if git rev-parse --verify "origin/${branch}" >/dev/null 2>&1 \
+              && git merge-base --is-ancestor "${SHA}" "origin/${branch}"; then
+              ok=1
+              echo "Trusted: ${SHA} is on origin/${branch}"
+              break
+            fi
+          done
+          if [ "${ok}" != "1" ]; then
+            echo "::error::Refusing git_ref outside trusted branches (${TRUSTED_BRANCHES}). Resolved ${SHA}. Input was '${GIT_REF_INPUT}'."
+            exit 1
+          fi
+
+      - name: Overlay verification tooling from workflow revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ github.sha }}
           sparse-checkout: |
@@ -91,39 +153,52 @@ jobs:
             artifacts/mobile/signing/preview-release-cert.json
           sparse-checkout-cone-mode: false
           path: .preview-gha-tools
+          persist-credentials: false
 
       - name: Install verification tooling into workspace
         run: |
+          set -euo pipefail
           mkdir -p artifacts/mobile/scripts/__tests__ artifacts/mobile/signing
           cp .preview-gha-tools/artifacts/mobile/scripts/verify-preview-apk.mjs artifacts/mobile/scripts/
           cp .preview-gha-tools/artifacts/mobile/scripts/__tests__/verifyPreviewApk.test.mjs artifacts/mobile/scripts/__tests__/
           cp .preview-gha-tools/artifacts/mobile/signing/preview-release-cert.json artifacts/mobile/signing/
           rm -rf .preview-gha-tools
 
-      - name: Resolve short SHA
+      - name: Resolve build metadata
         id: meta
+        env:
+          EXPECTED_VERSION_CODE: ${{ inputs.expected_version_code }}
         run: |
+          set -euo pipefail
           SHA="$(git rev-parse HEAD)"
           SHORT="$(git rev-parse --short=7 HEAD)"
           echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
           echo "short=${SHORT}" >> "$GITHUB_OUTPUT"
-          echo "Building ${SHORT} (${SHA})"
+          echo "version_code=${EXPECTED_VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "Building ${SHORT} (${SHA}) expected vc${EXPECTED_VERSION_CODE}"
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
         with:
-          version: 10.26.0
+          version: ${{ env.PNPM_VERSION }}
 
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
+      - name: Setup Java (host verify tools only; EAS local Android runs in Docker image)
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
         with:
           distribution: temurin
-          java-version: 17
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Assert Docker available for EAS local Android
+        run: |
+          set -euo pipefail
+          docker version
+          echo "EAS Android builds on Linux use Docker. Profile image pin: ${EAS_ANDROID_IMAGE}"
+          echo "Host SDK/NDK are NOT assumed to match that image; only build-tools are installed later for APK verification."
 
       - name: Get pnpm store directory
         id: pnpm-cache
@@ -131,7 +206,7 @@ jobs:
         run: echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
 
       - name: Cache pnpm store
-        uses: actions/cache@v4
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
           key: ${{ runner.os }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
@@ -141,40 +216,108 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Install EAS CLI
-        run: npm install -g eas-cli@28.2.0
+      - name: Install EAS CLI (pinned)
+        run: npm install -g "eas-cli@${EAS_CLI_VERSION}"
 
-      - name: Authenticate Expo / pull Preview public env
+      - name: Authenticate Expo / pull Preview public env (names only logged)
         working-directory: artifacts/mobile
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: |
+          set -euo pipefail
           eas whoami
-          # Link the existing Preview EAS project only (no new project, no credential regeneration).
-          ANYCHESS_VARIANT=preview eas init --id f42b44f4-73ce-4752-82d9-38d12f094d55 --non-interactive
-          # Writes EXPO_PUBLIC_* values into a gitignored file for local checks / Metro bundle.
+          ANYCHESS_VARIANT=preview eas init --id "${PREVIEW_EAS_PROJECT_ID}" --non-interactive
           ANYCHESS_VARIANT=preview eas env:pull --environment preview --path .env --non-interactive
-          # Prove required public keys exist without printing values.
-          node -e "const fs=require('fs'); const t=fs.readFileSync('.env','utf8'); for (const k of ['EXPO_PUBLIC_SUPABASE_URL','EXPO_PUBLIC_SUPABASE_ANON_KEY']) { if (!new RegExp('^'+k+'=', 'm').test(t)) { console.error('Missing '+k+' in EAS preview env'); process.exit(1);} } console.log('EAS preview public env keys present');"
+          # Confirm required public keys exist; never print values.
+          node <<'NODE'
+          const fs = require('fs');
+          const text = fs.readFileSync('.env', 'utf8');
+          const keys = ['EXPO_PUBLIC_SUPABASE_URL', 'EXPO_PUBLIC_SUPABASE_ANON_KEY'];
+          for (const key of keys) {
+            if (!new RegExp('^' + key + '=', 'm').test(text)) {
+              console.error('Missing ' + key + ' in EAS preview env');
+              process.exit(1);
+            }
+          }
+          // Reject accidental non-public secrets in the pulled file.
+          for (const line of text.split('\n')) {
+            const m = line.match(/^([A-Z0-9_]+)=/);
+            if (!m) continue;
+            const name = m[1];
+            if (!name.startsWith('EXPO_PUBLIC_') && name !== 'ANYCHESS_VARIANT' && !name.startsWith('ANYCHESS_PREVIEW_EAS_')) {
+              // EAS may pull other non-secret project vars; forbid obvious secret names.
+              if (/SECRET|PASSWORD|TOKEN|PRIVATE|KEYSTORE|SERVICE_ROLE/i.test(name)) {
+                console.error('Refusing non-public credential-like env name: ' + name);
+                process.exit(1);
+              }
+            }
+          }
+          console.log('EAS preview public env keys present (values omitted)');
+          NODE
+          # Prove eas.json image pin matches documented infrastructure pin.
+          node <<'NODE'
+          const eas = JSON.parse(require('fs').readFileSync('eas.json', 'utf8'));
+          const image = eas.build.preview.android.image;
+          const expected = process.env.EAS_ANDROID_IMAGE;
+          if (image !== expected) {
+            console.error('eas.json preview image mismatch:', image, '!=', expected);
+            process.exit(1);
+          }
+          if (eas.build.preview.credentialsSource !== 'remote') {
+            console.error('Preview must keep credentialsSource=remote');
+            process.exit(1);
+          }
+          console.log('Preview profile image + remote credentials OK:', image);
+          NODE
 
-      - name: Preview static checks
+      - name: Assert source versionCode before compile (blocking)
+        working-directory: artifacts/mobile
+        env:
+          EXPECTED_VERSION_CODE: ${{ inputs.expected_version_code }}
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const { resolveAndroidVariant } = require('./lib/app/androidVariants.cjs');
+          const expected = Number(process.env.EXPECTED_VERSION_CODE);
+          const config = resolveAndroidVariant('preview', process.env).expo;
+          const actual = config.android.versionCode;
+          if (actual !== expected) {
+            console.error('Source versionCode', actual, '!= expected', expected);
+            process.exit(1);
+          }
+          if (config.android.package !== 'com.anychess.preview' || config.version !== '0.0.8') {
+            console.error('Unexpected Preview identity', config.android.package, config.version);
+            process.exit(1);
+          }
+          console.log('Source Preview identity OK: package + version + versionCode', actual);
+          NODE
+
+      - name: Blocking Preview gates (always)
+        working-directory: artifacts/mobile
+        run: |
+          set -euo pipefail
+          node scripts/check-preview-build.mjs --local --require-eas
+          node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test \
+            scripts/__tests__/verifyPreviewApk.test.mjs
+
+      - name: Optional Preview typecheck / variant tests
         if: ${{ inputs.run_tests }}
         working-directory: artifacts/mobile
         run: |
-          node scripts/check-preview-build.mjs --local --require-eas
+          set -euo pipefail
           node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test \
-            lib/app/__tests__/previewVariant.test.mjs \
-            scripts/__tests__/verifyPreviewApk.test.mjs
+            lib/app/__tests__/previewVariant.test.mjs
           pnpm exec tsc -p tsconfig.json --noEmit
 
-      - name: Build Preview APK with EAS local (remote credentials)
+      - name: Build Preview APK with EAS local (remote credentials, Docker image)
         working-directory: artifacts/mobile
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: |
+          set -euo pipefail
           mkdir -p /tmp/anychess-preview-out
-          # Remote credentialsSource keeps the historical Preview keystore on EAS (iojq1fDJAw).
-          # --local avoids the exhausted EAS Cloud Free Android quota.
+          # credentialsSource=remote → historical Preview keystore stays on EAS (iojq1fDJAw).
+          # Linux local Android build uses Docker with eas.json image, not the GHA host SDK/NDK.
           eas build \
             --platform android \
             --profile preview \
@@ -182,71 +325,231 @@ jobs:
             --non-interactive \
             --wait \
             --output "/tmp/anychess-preview-out/AnyChess-Preview.apk"
+          # Scrub pulled env before any artifact packaging on this runner.
+          rm -f .env .env.local || true
+          find /tmp -name '*.jks' -o -name '*.keystore' 2>/dev/null | while read -r f; do
+            echo "Refusing leftover keystore path on runner (deleted, name omitted from logs)"
+            rm -f "$f" || true
+          done
 
-      - name: Setup Android build-tools for APK verification
-        uses: android-actions/setup-android@v3
+      - name: Setup Android build-tools for APK verification only
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
         with:
           packages: build-tools;35.0.0 platform-tools
+          acceptLicense: true
 
-      - name: Verify Preview APK binary
+      - name: Verify Preview APK binary (blocking)
         id: verify
         working-directory: artifacts/mobile
+        env:
+          EXPECTED_VERSION_CODE: ${{ inputs.expected_version_code }}
+          SHORT_SHA: ${{ steps.meta.outputs.short }}
         run: |
+          set -euo pipefail
           APK="/tmp/anychess-preview-out/AnyChess-Preview.apk"
           test -f "$APK"
-          node scripts/verify-preview-apk.mjs "$APK" \
-            --version-code "${{ inputs.expected_version_code }}" \
-            --require-native
-          # Rename to durable historical filename pattern.
-          SHORT="${{ steps.meta.outputs.short }}"
-          VC="${{ inputs.expected_version_code }}"
-          FINAL="AnyChess-Preview-0.0.8-vc${VC}-${SHORT}.apk"
+          node scripts/verify-preview-apk.mjs "$APK" --version-code "${EXPECTED_VERSION_CODE}" --require-native
+          FINAL="AnyChess-Preview-0.0.8-vc${EXPECTED_VERSION_CODE}-${SHORT_SHA}.apk"
           mv "$APK" "/tmp/anychess-preview-out/${FINAL}"
-          echo "apk_name=${FINAL}" >> "$GITHUB_OUTPUT"
-          echo "apk_path=/tmp/anychess-preview-out/${FINAL}" >> "$GITHUB_OUTPUT"
           SHA256="$(sha256sum "/tmp/anychess-preview-out/${FINAL}" | awk '{print $1}')"
-          echo "apk_sha256=${SHA256}" >> "$GITHUB_OUTPUT"
+          {
+            echo "apk_name=${FINAL}"
+            echo "apk_path=/tmp/anychess-preview-out/${FINAL}"
+            echo "apk_sha256=${SHA256}"
+          } >> "$GITHUB_OUTPUT"
           echo "APK SHA-256 ${SHA256}"
+          # Ensure no credentials file is adjacent to the artifact directory contents we upload.
+          if ls /tmp/anychess-preview-out | grep -Ei 'env|jks|keystore|token|password' >/dev/null; then
+            echo "::error::Unexpected credential-like file next to APK artifact"
+            exit 1
+          fi
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
+      - name: Upload APK artifact (short retention)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ steps.verify.outputs.apk_name }}
           path: ${{ steps.verify.outputs.apk_path }}
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7
+          compression-level: 0
 
-      - name: Publish GitHub prerelease
-        if: ${{ inputs.publish_release }}
+  publish:
+    name: Publish verified Preview release
+    needs: [build]
+    if: ${{ always() && ((inputs.mode == 'build' && inputs.publish_release && needs.build.result == 'success') || inputs.mode == 'publish-existing') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+
+    steps:
+      - name: Checkout verification tooling only
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          sparse-checkout: |
+            artifacts/mobile/scripts/verify-preview-apk.mjs
+            artifacts/mobile/signing/preview-release-cert.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Setup Android build-tools
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
+        with:
+          packages: build-tools;35.0.0 platform-tools
+          acceptLicense: true
+
+      - name: Obtain verified APK
+        id: apk
         env:
+          MODE: ${{ inputs.mode }}
+          ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id }}
+          APK_ARTIFACT_NAME: ${{ inputs.apk_artifact_name }}
+          EXPECTED_APK_SHA256: ${{ inputs.expected_apk_sha256 }}
+          BUILD_APK_NAME: ${{ needs.build.outputs.apk_name }}
+          BUILD_APK_SHA256: ${{ needs.build.outputs.apk_sha256 }}
+          BUILD_SHORT: ${{ needs.build.outputs.short }}
+          BUILD_SHA: ${{ needs.build.outputs.sha }}
+          BUILD_VC: ${{ needs.build.outputs.version_code }}
+          EXPECTED_VERSION_CODE: ${{ inputs.expected_version_code }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          SHORT="${{ steps.meta.outputs.short }}"
-          VC="${{ inputs.expected_version_code }}"
+          set -euo pipefail
+          mkdir -p /tmp/anychess-preview-publish
+          if [ "${MODE}" = "build" ]; then
+            # Re-download the artifact produced by this workflow run (provenance = this run).
+            gh run download "${GITHUB_RUN_ID}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --name "${BUILD_APK_NAME}" \
+              --dir /tmp/anychess-preview-publish
+            APK="/tmp/anychess-preview-publish/${BUILD_APK_NAME}"
+            EXPECTED_SHA="${BUILD_APK_SHA256}"
+            SHORT="${BUILD_SHORT}"
+            SHA="${BUILD_SHA}"
+            VC="${BUILD_VC}"
+          else
+            if [ -z "${ARTIFACT_RUN_ID}" ] || [ -z "${EXPECTED_APK_SHA256}" ]; then
+              echo "::error::publish-existing requires artifact_run_id and expected_apk_sha256"
+              exit 1
+            fi
+            NAME="${APK_ARTIFACT_NAME}"
+            if [ -z "${NAME}" ]; then
+              # Discover the Preview APK artifact name from the source run.
+              NAME="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${ARTIFACT_RUN_ID}/artifacts" \
+                --jq '.artifacts[].name' | grep -E '^AnyChess-Preview-0\.0\.8-vc[0-9]+-[0-9a-f]+\.apk$' | head -n1 || true)"
+            fi
+            if [ -z "${NAME}" ]; then
+              echo "::error::Could not resolve APK artifact name for run ${ARTIFACT_RUN_ID}"
+              exit 1
+            fi
+            gh run download "${ARTIFACT_RUN_ID}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --name "${NAME}" \
+              --dir /tmp/anychess-preview-publish
+            APK="/tmp/anychess-preview-publish/${NAME}"
+            EXPECTED_SHA="${EXPECTED_APK_SHA256}"
+            # Parse naming convention AnyChess-Preview-0.0.8-vcNN-<short>.apk
+            BASE="$(basename "${APK}" .apk)"
+            VC="$(echo "${BASE}" | sed -n 's/^AnyChess-Preview-0\.0\.8-vc\([0-9][0-9]*\)-[0-9a-f][0-9a-f]*$/\1/p')"
+            SHORT="$(echo "${BASE}" | sed -n 's/^AnyChess-Preview-0\.0\.8-vc[0-9][0-9]*-\([0-9a-f][0-9a-f]*\)$/\1/p')"
+            if [ -z "${VC}" ] || [ -z "${SHORT}" ]; then
+              echo "::error::APK artifact name must match AnyChess-Preview-0.0.8-vcN-SHA.apk"
+              exit 1
+            fi
+            if [ "${VC}" != "${EXPECTED_VERSION_CODE}" ]; then
+              echo "::error::Artifact versionCode ${VC} != expected ${EXPECTED_VERSION_CODE}"
+              exit 1
+            fi
+            SHA="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${ARTIFACT_RUN_ID}" --jq .head_sha)"
+          fi
+          test -f "${APK}"
+          {
+            echo "apk_path=${APK}"
+            echo "apk_name=$(basename "${APK}")"
+            echo "expected_sha=${EXPECTED_SHA}"
+            echo "short=${SHORT}"
+            echo "sha=${SHA}"
+            echo "version_code=${VC}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Re-verify APK + provenance SHA-256
+        env:
+          APK_PATH: ${{ steps.apk.outputs.apk_path }}
+          EXPECTED_SHA: ${{ steps.apk.outputs.expected_sha }}
+          EXPECTED_VERSION_CODE: ${{ steps.apk.outputs.version_code }}
+        working-directory: artifacts/mobile
+        run: |
+          set -euo pipefail
+          node scripts/verify-preview-apk.mjs "${APK_PATH}" \
+            --version-code "${EXPECTED_VERSION_CODE}" \
+            --require-native \
+            --expected-sha256 "${EXPECTED_SHA}"
+
+      - name: Refuse duplicate tag or versionCode release
+        env:
+          SHORT: ${{ steps.apk.outputs.short }}
+          VC: ${{ steps.apk.outputs.version_code }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
           TAG="v0.0.8-preview-${SHORT}"
-          APK="${{ steps.verify.outputs.apk_path }}"
-          NAME="AnyChess Preview 0.0.8 vc${VC} (${SHORT})"
-          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             echo "::error::Release ${TAG} already exists — refusing duplicate publish."
             exit 1
           fi
-          BODY=$(cat <<EOF
+          # Scan recent release asset names for the same versionCode.
+          if gh release list --repo "${GITHUB_REPOSITORY}" --limit 50 \
+            | grep -E "vc${VC}[^0-9]|vc${VC}$" >/dev/null; then
+            # Narrower check on asset filenames via API
+            dup="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=30" \
+              --jq ".[].assets[].name" \
+              | grep -E "^AnyChess-Preview-0\\.0\\.8-vc${VC}-" || true)"
+            if [ -n "${dup}" ]; then
+              echo "::error::A release asset for versionCode ${VC} already exists — refusing duplicate."
+              exit 1
+            fi
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_ENV"
+
+      - name: Publish GitHub prerelease (direct APK download)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK_PATH: ${{ steps.apk.outputs.apk_path }}
+          APK_NAME: ${{ steps.apk.outputs.apk_name }}
+          SHORT: ${{ steps.apk.outputs.short }}
+          SHA: ${{ steps.apk.outputs.sha }}
+          VC: ${{ steps.apk.outputs.version_code }}
+          APK_SHA256: ${{ steps.apk.outputs.expected_sha }}
+          TAG: ${{ env.tag }}
+        run: |
+          set -euo pipefail
+          NAME="AnyChess Preview 0.0.8 vc${VC} (${SHORT})"
+          NOTES_FILE="$(mktemp)"
+          cat > "${NOTES_FILE}" <<EOF
           AnyChess Preview **0.0.8** · versionCode **${VC}** · \`${SHORT}\`
 
           - Package: \`com.anychess.preview\`
           - Built by GitHub Actions (\`eas build --local\`, profile \`preview\`)
           - Historical Preview keystore (EAS remote credentials)
-          - APK SHA-256: \`${{ steps.verify.outputs.apk_sha256 }}\`
-          - Workflow: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          - APK SHA-256: \`${APK_SHA256}\`
+          - Workflow: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+
+          Direct Android download (same link works from a phone browser):
+          ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${TAG}/${APK_NAME}
 
           Static binary checks passed. Pixel recipe is separate.
           EOF
-          )
-          gh release create "$TAG" "$APK" \
-            --repo "${{ github.repository }}" \
-            --title "$NAME" \
-            --notes "$BODY" \
+          gh release create "${TAG}" "${APK_PATH}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "${NAME}" \
+            --notes-file "${NOTES_FILE}" \
             --prerelease \
-            --target "${{ steps.meta.outputs.sha }}"
-          echo "Release URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${TAG}"
-          echo "Download: ${{ github.server_url }}/${{ github.repository }}/releases/download/${TAG}/$(basename "$APK")"
+            --target "${SHA}"
+          rm -f "${NOTES_FILE}"
+          echo "Release URL: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
+          echo "Download: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${TAG}/${APK_NAME}"
