@@ -22,6 +22,7 @@ import { DesignTokens } from '@/constants/designTokens';
 import { parseReaderPgn } from '@/lib/gameReader';
 import {
   ANALYZER_DRAFT_HANDOFF,
+  GAME_LIBRARY_STORAGE_KEY,
   buildAnalyzerHref,
   gameLibraryStore,
   importPgnGames,
@@ -30,6 +31,7 @@ import {
 } from '@/lib/gameLibrary';
 import {
   classifyImportPersistError,
+  describeGameLibraryStorageBackend,
   dryRunFingerprints,
   formatImportPipelineReport,
   persistPgnImportVerified,
@@ -163,22 +165,47 @@ export function PersonalGameImport({ fromOpenings = false }: { fromOpenings?: bo
   );
 
   const navigateAfterImport = useCallback(
-    (importedIds: string[]) => {
-      if (importedIds.length === 1) {
-        const href = buildAnalyzerHref(importedIds[0]!, { tab: 'analysis' });
-        router.replace(href as Href);
-        return `analyzer:${importedIds[0]}`;
-      }
-      router.replace(
-        {
-          pathname: '/parties',
-          params: {
-            folder: UNFILED_GAME_FOLDER_ID,
-            highlight: importedIds[0]!,
+    (importedIds: string[]): string => {
+      try {
+        if (importedIds.length === 1) {
+          const href = buildAnalyzerHref(importedIds[0]!, { tab: 'analysis' });
+          router.replace(href as Href);
+          return `analyzer:${importedIds[0]}`;
+        }
+        router.replace(
+          {
+            pathname: '/parties',
+            params: {
+              folder: UNFILED_GAME_FOLDER_ID,
+              highlight: importedIds[0]!,
+            },
+          } as Href,
+        );
+        return `parties/unfiled:${importedIds[0]}`;
+      } catch (error) {
+        const classified = classifyImportPersistError(error);
+        throw Object.assign(
+          error instanceof Error ? error : new Error(classified.message),
+          {
+            importReport: {
+              source: 'unknown' as const,
+              received: importedIds.length,
+              valid: importedIds.length,
+              duplicates: 0,
+              invalid: 0,
+              expectedSaved: importedIds.length,
+              saved: importedIds.length,
+              rereadOk: true,
+              ids: importedIds,
+              failedStep: 'navigate' as const,
+              errorKind: 'navigate_failed',
+              errorMessage: classified.message,
+              storageBackend: describeGameLibraryStorageBackend(),
+              storageKey: GAME_LIBRARY_STORAGE_KEY,
+            } satisfies ImportPipelineReport,
           },
-        } as Href,
-      );
-      return `parties/unfiled:${importedIds[0]}`;
+        );
+      }
     },
     [router],
   );
@@ -224,15 +251,22 @@ export function PersonalGameImport({ fromOpenings = false }: { fromOpenings?: bo
             valid: 0,
             duplicates: 0,
             invalid: 0,
+            expectedSaved: 0,
             saved: 0,
             rereadOk: false,
             ids: [],
             failedStep: 'persist',
             errorKind: classified.kind,
             errorMessage: classified.message,
+            storageBackend: describeGameLibraryStorageBackend(),
+            storageKey: GAME_LIBRARY_STORAGE_KEY,
           };
           setLastDiagnostic(report);
-          setFetchStatus(t(classified.messageKey));
+          setFetchStatus(
+            `${t(classified.messageKey)}\n${t('parties.importFailedStep', {
+              step: report.failedStep ?? 'persist',
+            })}`,
+          );
           throw new Error(t(classified.messageKey));
         }
 
@@ -279,8 +313,28 @@ export function PersonalGameImport({ fromOpenings = false }: { fromOpenings?: bo
           }),
         );
         setLastImportedId(verifiedIds[0]!);
-        const navigation = navigateAfterImport(verifiedIds);
-        setLastDiagnostic({ ...report, navigation, failedStep: undefined });
+        try {
+          const navigation = navigateAfterImport(verifiedIds);
+          setLastDiagnostic({ ...report, navigation, failedStep: undefined });
+        } catch (error) {
+          const attached = (error as { importReport?: ImportPipelineReport })
+            .importReport;
+          setLastDiagnostic(
+            attached ?? {
+              ...report,
+              failedStep: 'navigate',
+              errorKind: 'navigate_failed',
+              errorMessage:
+                error instanceof Error ? error.message : 'navigate_failed',
+            },
+          );
+          setFetchStatus(
+            `${t('parties.importFailed')}\n${t('parties.importFailedStep', {
+              step: 'navigate',
+            })}`,
+          );
+          throw error;
+        }
         return {
           imported: verifiedIds.length,
           failed: result.skippedInvalid,
@@ -457,12 +511,15 @@ export function PersonalGameImport({ fromOpenings = false }: { fromOpenings?: bo
           valid: 0,
           duplicates: 0,
           invalid: 0,
+          expectedSaved: 0,
           saved: 0,
           rereadOk: false,
           ids: [],
           failedStep: 'persist',
           errorKind: classified.kind,
           errorMessage: classified.message,
+          storageBackend: describeGameLibraryStorageBackend(),
+          storageKey: GAME_LIBRARY_STORAGE_KEY,
         };
         setLastDiagnostic(report);
         // Keep the fetched list visible but NEVER hide the failure behind it.
@@ -495,8 +552,27 @@ export function PersonalGameImport({ fromOpenings = false }: { fromOpenings?: bo
       setLastImportedId(verifiedIds[0]!);
       setSelectable(null);
       setSelectedKeys(new Set());
-      const navigation = navigateAfterImport(verifiedIds);
-      setLastDiagnostic({ ...report, navigation, failedStep: undefined });
+      try {
+        const navigation = navigateAfterImport(verifiedIds);
+        setLastDiagnostic({ ...report, navigation, failedStep: undefined });
+      } catch (error) {
+        const attached = (error as { importReport?: ImportPipelineReport })
+          .importReport;
+        setLastDiagnostic(
+          attached ?? {
+            ...report,
+            failedStep: 'navigate',
+            errorKind: 'navigate_failed',
+            errorMessage:
+              error instanceof Error ? error.message : 'navigate_failed',
+          },
+        );
+        setFetchStatus(
+          `${t('parties.importFailed')}\n${t('parties.importFailedStep', {
+            step: 'navigate',
+          })}`,
+        );
+      }
     } finally {
       saveLock.current = false;
       setSaveBusy(false);

@@ -52,8 +52,10 @@ export {
   persistPgnImportVerified,
   formatImportPipelineReport,
   classifyImportPersistError,
+  describeGameLibraryStorageBackend,
   dryRunFingerprints,
   createFailingKeyValueStorage,
+  createPartialRereadKeyValueStorage,
 } from './importPipeline.ts';
 export type {
   ImportPipelineReport,

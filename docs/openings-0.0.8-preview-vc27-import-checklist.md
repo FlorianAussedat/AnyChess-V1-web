@@ -33,3 +33,7 @@
 ## Diagnostic Preview
 
 Si un parcours échoue encore : ouvrir le bloc **Diagnostic d’importation**, copier le rapport (sans secret), l’envoyer.
+
+Le rapport doit indiquer le vrai `storageBackend`, `expectedSaved` vs `saved`, et un `failedStep` explicite : **persist** (écriture), **reread** (relecture froide / partielle), ou **navigate** (route après succès). Une persistance partielle n’est jamais présentée comme une réussite complète.
+
+**Importations Android : non validées** tant que Florian n’a pas fait la recette Pixel réelle.
