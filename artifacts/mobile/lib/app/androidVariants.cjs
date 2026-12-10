@@ -83,10 +83,11 @@ function resolveAndroidVariant(variant, env = process.env) {
         ...(base.extra || {}),
         ...(preview && projectId ? { eas: { projectId } } : {}),
         anychessVariant: variant,
-        // EAS injects EAS_BUILD_GIT_COMMIT_HASH; local builds stay "local".
+        // Provenance: EAS_BUILD_GIT_COMMIT_HASH wins over GITHUB_SHA; local stays "local".
+        // Read from the `env` argument (defaults to process.env) so callers/tests can isolate CI vars.
         gitSha:
-          process.env.EAS_BUILD_GIT_COMMIT_HASH ||
-          process.env.GITHUB_SHA ||
+          env.EAS_BUILD_GIT_COMMIT_HASH ||
+          env.GITHUB_SHA ||
           'local',
         ...(preview ? {} : { easUpdateChannel: variant }),
       },
