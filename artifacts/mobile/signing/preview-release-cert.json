@@ -1,0 +1,8 @@
+{
+  "package": "com.anychess.preview",
+  "versionName": "0.0.8",
+  "keystoreId": "iojq1fDJAw",
+  "certSha256": "83:CB:68:63:05:0B:87:CD:BE:4C:52:91:26:F4:0D:F2:91:0A:23:58:C9:D0:FF:03:F8:02:44:22:1E:D7:31:2C",
+  "purpose": "AnyChess Preview release. Public certificate fingerprint only — never the private key.",
+  "notes": "Must match every historical Preview APK (vc6+). In-place upgrades require an identical SHA-256."
+}
