@@ -2,6 +2,9 @@
 
 **Ne cocher que les 4 parcours d’importation. Ne pas retester les 9 items déjà validés en vc26.**
 
+APK : https://github.com/FlorianAussedat/AnyChess-V1-web/releases/download/v0.0.8-preview-79100f4/AnyChess-Preview-0.0.8-vc27-79100f4.apk  
+Commit : `79100f4` · SHA-256 : `f41a779cbf51cc8c113120ef8e0f9927c91fa4e77da17439a86178a968f203d2`
+
 ## Prérequis
 
 - [ ] Mettre à jour vc26 → vc27 sans désinstaller (`com.anychess.preview`)
