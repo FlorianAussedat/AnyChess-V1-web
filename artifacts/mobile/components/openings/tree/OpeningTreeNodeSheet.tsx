@@ -1,3 +1,5 @@
+import { useRouter } from 'expo-router';
+import { useTranslation } from '@/hooks/useTranslation';
 /**
  * Contextual panel for the active openings-tree node.
  * Board stays compact and reachable; continuations are explicit SAN buttons.
@@ -108,6 +110,9 @@ export function OpeningTreeNodeSheet({
   onGotoRoot: () => void;
 }) {
   const colors = useColors();
+  const router = useRouter();
+  const { language } = useTranslation();
+  const exactLine = node.lineRevisions.length === 1 ? node.lineRevisions[0] : undefined;
   const [panel, setPanel] = useState<'board' | 'details' | null>(null);
   const close = () => setPanel(null);
   const { width, height } = useWindowDimensions();
@@ -310,6 +315,14 @@ export function OpeningTreeNodeSheet({
                 >
                   {sans.length ? sans.join(' ') : '—'}
                 </Text>
+                {exactLine && <Pressable accessibilityRole="button" onPress={() => {
+                  close();
+                  router.push({ pathname: '/openings/score-line', params: {
+                    fileId: exactLine.fileId, pathId: exactLine.pathId,
+                  } });
+                }}>
+                  <Text style={{ color: colors.primary }}>{language === 'fr' ? 'Historique du score' : 'Score history'} ›</Text>
+                </Pressable>}
                 {stats ? (
                   <>
                     <Text

@@ -1,3 +1,6 @@
+import { cachedTrainingPathsForPgn } from '@/lib/repertoire';
+import { RevisionScoreEpisode, scoreLine } from '@/lib/openingScore/episode';
+import { RevisionScoreBilan } from '@/components/openings/RevisionScore';
 /**
  * Récite la ligne / Recite the line — recite a repertoire branch from move one.
  * Route kept as /openings/continue for deep-link and stack stability.
@@ -221,6 +224,20 @@ export default function ContinueLineScreen() {
     );
   }, [isMixed, router]);
 
+  const scoreRef = useRef<RevisionScoreEpisode | null>(null);
+  const [scoreEpisodeId, setScoreEpisodeId] = useState<string>();
+  const [scoreTarget, setScoreTarget] = useState<{ fileId: string; pathId: string } | null>(null);
+  const startScore = useCallback((resumeId?: string, inferred?: { fileId: string; pathId: string }) => {
+    const line = statsLineRef.current ?? inferred ?? null;
+    setScoreTarget(line);
+    const side = sessionRef.current.snapshot().trainingSide;
+    const episode = new RevisionScoreEpisode('recite', scoreLine(line?.fileId, line?.pathId, side), resumeId);
+    scoreRef.current = episode;
+    void episode.ready.then(id => {
+      if (scoreRef.current === episode) setScoreEpisodeId(id);
+    });
+  }, []);
+
   const statsStatusRef = useRef<'completed' | 'abandoned' | 'interrupted' | null>(
     null,
   );
@@ -282,6 +299,10 @@ export default function ContinueLineScreen() {
       const summary = sessionRef.current.getSummary({ abandoned: false });
       setEndEvents(summary.events);
       setTheorySans(sessionRef.current.getPath()?.sans.slice() ?? []);
+      const path = sessionRef.current.getPath();
+      if (next.lineCompleted && next.expectedUserMoves > 0) {
+        scoreRef.current?.finish(path?.sans, next.recitedSans, bifurcationRef.current?.creditMode ?? 'full', path?.id);
+      } else scoreRef.current?.event('interrupt');
       persistCurrentStats('completed');
       // Corrective requeue is EXTRA beyond the planned session length (bounded).
       if (
@@ -301,7 +322,10 @@ export default function ContinueLineScreen() {
 
   const startExerciseRef = useRef<() => Promise<void>>(async () => {});
 
+  const presentationRef = useRef(0);
   const startExercise = useCallback(async () => {
+    const presentation = ++presentationRef.current;
+    const replaced = () => presentation !== presentationRef.current;
     setLoading(true);
     setLoadError(null);
     setFeedback(null);
@@ -313,9 +337,11 @@ export default function ContinueLineScreen() {
     setTheorySans([]);
     try {
       await repertoireService.ensureLoaded();
+      await openingEnrichmentStore.ensureLoaded().catch(() => {});
       await repertoireService.migrateReviewLineActivation().catch(() => {
         // Cold review stays empty until migration succeeds — never full legacy pool.
       });
+      if (replaced()) return;
       reviewRecordedRef.current = false;
       reviewLineRef.current = null;
       statsPersistedRef.current = false;
@@ -328,6 +354,8 @@ export default function ContinueLineScreen() {
         getEphemeralOpeningSession()?.resumeAttemptId ??
         newOpeningStatsId('osess');
       statsLineRef.current = null;
+      scoreRef.current?.leave();
+      scoreRef.current = null;
       const eph = ephemeralSessionForOrigin(fromOrigin);
       if (eph?.origin === 'study') {
         const scoped = buildSameSideScopedExercise(eph);
@@ -390,6 +418,7 @@ export default function ContinueLineScreen() {
         ) {
           const taken = takeParkedOpeningExerciseAttempt(resumeParked.pathId);
           if (taken) {
+            startScore(taken.scoreEpisodeId);
             const restored = session.restoreParkedProgress({
               playedSans: taken.playedSans,
               hintsUsed: taken.hintsUsed,
@@ -405,6 +434,7 @@ export default function ContinueLineScreen() {
             return;
           }
         }
+        startScore();
         const begun = session.beginRecitation();
         setSnap(begun.snapshot);
         setLoading(false);
@@ -437,8 +467,9 @@ export default function ContinueLineScreen() {
                   undefined,
                   reviewSideRef.current,
                 );
-              return pick ? applyReviewPick(pick, 'review') : null;
+              return !replaced() && pick ? applyReviewPick(pick, 'review') : null;
             })();
+        if (replaced()) return;
         if (sessionData) {
           reviewSideRef.current = sessionData.side;
           const scoped = buildSameSideScopedExercise(sessionData);
@@ -494,6 +525,7 @@ export default function ContinueLineScreen() {
           ) {
             const taken = takeParkedOpeningExerciseAttempt(resumeParked.pathId);
             if (taken) {
+              startScore(taken.scoreEpisodeId);
               const restored = session.restoreParkedProgress({
                 playedSans: taken.playedSans,
                 hintsUsed: taken.hintsUsed,
@@ -508,6 +540,7 @@ export default function ContinueLineScreen() {
               return;
             }
           }
+          startScore();
           const begun = session.beginRecitation();
           setSnap(begun.snapshot);
           setLoading(false);
@@ -541,6 +574,7 @@ export default function ContinueLineScreen() {
         }
         const { repertoire: rep, fileCount, issues } =
           await repertoireService.buildFolderRepertoire(id, fileId, gameIndex === undefined ? undefined : Number(gameIndex));
+        if (replaced()) return;
         if (fileCount === 0 || rep.positionCount === 0) {
           setLoadError(
             issues[0]?.message ??
@@ -568,6 +602,7 @@ export default function ContinueLineScreen() {
       }
 
       const recent = await continueLineRecentStorage.getRecentPathIds(recentKey);
+      if (replaced()) return;
       const session = sessionRef.current;
       const useMixed = isMixed || pool.length > 1;
 
@@ -608,18 +643,25 @@ export default function ContinueLineScreen() {
       const begun = session.beginRecitation();
       next = begun.snapshot;
       setSnap(next);
-      setLoading(false);
 
       const pathId = session.getPathId();
       const activeId = activeFolderIdRef.current;
       if (pathId && activeId) {
         const storageId = useMixed ? `${activeId}:${pathId}` : pathId;
-        await continueLineRecentStorage.pushRecentPathId(recentKey, storageId);
+        void continueLineRecentStorage.pushRecentPathId(recentKey, storageId).catch(() => {});
       }
       const paramFileId = Array.isArray(fileId) ? fileId[0] : fileId;
       if (paramFileId && pathId) {
         statsLineRef.current = { fileId: paramFileId, pathId };
       }
+      let inferred;
+      if (!statsLineRef.current && pathId && activeId) {
+        const matches = repertoireService.getAllFiles().filter(f => f.folderId === activeId && f.enabled !== false &&
+          cachedTrainingPathsForPgn(f.pgnText).some(p => p.id === pathId));
+        if (matches.length === 1) inferred = { fileId: matches[0]!.id, pathId };
+      }
+      startScore(undefined, inferred);
+      setLoading(false);
 
       const sideHint = next.trainingSide ? ` (${sideLabel(next.trainingSide)})` : '';
       setFeedback(null);
@@ -627,10 +669,11 @@ export default function ContinueLineScreen() {
         speak(t('openings.continueFromStartSpeak', { side: sideHint }));
       }
     } catch (err) {
+      if (replaced()) return;
       setLoadError(err instanceof Error ? err.message : String(err));
       setLoading(false);
     }
-  }, [fileId, fromOrigin, gameIndex, mixedFolderIds, isMixed, recentKey, reviewSide, soundEnabled, speak, t]);
+  }, [fileId, fromOrigin, gameIndex, mixedFolderIds, isMixed, recentKey, reviewSide, soundEnabled, speak, startScore, t]);
 
   startExerciseRef.current = startExercise;
 
@@ -665,6 +708,7 @@ export default function ContinueLineScreen() {
         await startExercise();
         return;
       }
+      scoreRef.current?.retry();
       session.start(rep, folder.name, {
         path,
         folderId: folder.id,
@@ -687,6 +731,7 @@ export default function ContinueLineScreen() {
   useEffect(() => {
     startExercise();
     return () => {
+      presentationRef.current++;
       speechService.stop();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -724,6 +769,7 @@ export default function ContinueLineScreen() {
     [fromOrigin],
   );
 
+  const submitted = useRef<string | null>(null);
   const applyRaw = useCallback(
     (raw: string) => {
       const session = sessionRef.current;
@@ -751,7 +797,17 @@ export default function ContinueLineScreen() {
       }
 
       const move = parsed.move as Move;
+      const submission = `${probe.fen()}:${move.san}`;
+      if (submitted.current === submission) return;
+      submitted.current = submission;
+      queueMicrotask(() => {
+        if (submitted.current === submission) submitted.current = null;
+      });
+      const before = session.snapshot();
       const result = session.applyChessMove(move);
+      if (result.snapshot.totalErrors > before.totalErrors) {
+        scoreRef.current?.observe('wrong', { ply: before.progressHalfMoves, san: move.san });
+      }
       setSnap(result.snapshot);
 
       // Lot 04 reliability: refresh full continuation identity BEFORE bilan/stats.
@@ -764,6 +820,8 @@ export default function ContinueLineScreen() {
           lineName: hit.lineName ?? hit.displayName,
           side: hit.trainingSide ?? statsLineRef.current?.side,
         };
+        scoreRef.current?.switchLine(scoreLine(identity.fileId, identity.pathId, identity.side));
+        setScoreTarget(identity);
         statsLineRef.current = identity;
         reviewLineRef.current = identity;
         activeFolderIdRef.current = hit.folderId || activeFolderIdRef.current;
@@ -802,6 +860,7 @@ export default function ContinueLineScreen() {
         };
       }
 
+      if (result.kind === 'correct') scoreRef.current?.observe('progress', { ply: before.progressHalfMoves, san: move.san });
       maybeRecordReview(result.snapshot);
 
       if (result.kind === 'correct') {
@@ -846,7 +905,9 @@ export default function ContinueLineScreen() {
     const comment = resolvedCommentOnReviewedLinePly(
       file?.pgnText, session.getPath()?.sans ?? [], session.snapshot().progressHalfMoves, line?.fileId,
     );
+    const ply = session.snapshot().progressHalfMoves;
     const result = session.revealExpectedMove();
+    if (result.kind === 'revealed') scoreRef.current?.observe('reveal', { ply, detail: 'move' });
     setSnap(result.snapshot);
     maybeRecordReview(result.snapshot);
     setFeedback(null);
@@ -925,6 +986,7 @@ export default function ContinueLineScreen() {
       });
     }
     parkOpeningExerciseAttempt({
+      scoreEpisodeId: scoreRef.current?.id,
       attemptId,
       mode: 'recite-line',
       origin:
@@ -958,6 +1020,7 @@ export default function ContinueLineScreen() {
   } : undefined;
 
   const leaveContinue = useCallback(() => {
+    scoreRef.current?.leave();
     if (snap.phase === 'reciting') {
       sessionRef.current.markAbandoned();
       persistCurrentStats('abandoned');
@@ -967,6 +1030,30 @@ export default function ContinueLineScreen() {
     leaveEphemeralOpeningExercise();
     router.back();
   }, [persistCurrentStats, router, snap.phase]);
+
+  useFocusEffect(useCallback(() => {
+    scoreRef.current?.resumeClock();
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'active') scoreRef.current?.resumeClock();
+      else scoreRef.current?.pauseClock();
+    });
+    return () => {
+      sub.remove();
+      scoreRef.current?.pauseClock();
+    };
+  }, []));
+
+  const scoreLifetime = useRef<{ mounted: boolean } | null>(null);
+  useEffect(() => {
+    const lifetime = { mounted: true };
+    scoreLifetime.current = lifetime;
+    return () => {
+      lifetime.mounted = false;
+      queueMicrotask(() => {
+        if (!scoreLifetime.current?.mounted && !isOpeningExerciseParkedForCourse()) scoreRef.current?.leave();
+      });
+    };
+  }, []);
 
   // Background / unmount: flush observed attempts as interrupted without mutating
   // the live session (markAbandoned is reserved for explicit leave).
@@ -1025,6 +1112,7 @@ export default function ContinueLineScreen() {
     [snap.sourceLabel],
   );
   const { micActive, isListening, status: micStatus, toggleMic } = useSpeechInput({
+    deduplicateFinal: true,
     isSpeaking,
     forceOff: finished || loading,
     positionFen: snap.currentFen,
@@ -1222,6 +1310,7 @@ export default function ContinueLineScreen() {
               setSnap(result.snapshot);
               setAssistArrow(null);
               if (result.cue) {
+                scoreRef.current?.observe('hint', { ply: result.snapshot.progressHalfMoves, detail: 'basic' });
                 setAssistBlock({ level: 'hint', label: '', cue: result.cue, comment: null });
               }
             }
@@ -1235,6 +1324,7 @@ export default function ContinueLineScreen() {
                   san: expected,
                 });
                 if (info) {
+                  scoreRef.current?.observe('hint', { ply: result.snapshot.progressHalfMoves, detail: 'precise' });
                   // Lot 04 L2: short piece name + destination — never the full SAN.
                   const piece = t(
                     assistPieceNameKey(pieceKindFromSan(expected)) as 'openings.assistPieceNamePawn',
@@ -1250,6 +1340,7 @@ export default function ContinueLineScreen() {
                     comment: null,
                   });
                 } else if (result.cue) {
+                  scoreRef.current?.observe('hint', { ply: result.snapshot.progressHalfMoves, detail: 'basic' });
                   setAssistArrow(null);
                   setAssistBlock({ level: 'hint', label: '', cue: result.cue, comment: null });
                 }
@@ -1270,6 +1361,9 @@ export default function ContinueLineScreen() {
             }
             if (id === 'reveal-line') {
               const result = sessionRef.current.revealRestOfLine();
+              if (result.kind === 'line-revealed' && result.remainingSans.length) {
+                scoreRef.current?.observe('reveal', { ply: result.snapshot.progressHalfMoves, detail: 'line' });
+              }
               setSnap(result.snapshot);
               const path = sessionRef.current.getPath()?.sans ?? [];
               const expectedPly = result.snapshot.progressHalfMoves;
@@ -1332,6 +1426,8 @@ export default function ContinueLineScreen() {
       )}
 
       {finished && snap.phase === 'completed' ? (
+        <>
+        <RevisionScoreBilan episodeId={scoreEpisodeId} line={scoreTarget} />
         <ReciteEndPanel
           repertoireName={snap.repertoireName}
           sourceLabel={snap.sourceLabel}
@@ -1447,6 +1543,7 @@ export default function ContinueLineScreen() {
           }}
           onQuit={quitToRepertoire}
         />
+        </>
       ) : null}
     </ScrollView>
   );

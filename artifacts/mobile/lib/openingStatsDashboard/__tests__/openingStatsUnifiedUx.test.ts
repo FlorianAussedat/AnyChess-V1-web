@@ -508,10 +508,11 @@ describe('unified UI / i18n contracts', () => {
     assert.doesNotMatch(src, /stats-compare-/);
     assert.doesNotMatch(src, /MODE_COMPARE_COLORS/);
     assert.doesNotMatch(src, /stats-board-blind/);
-    assert.match(src, /stats-mode-comparison/);
-    assert.match(src, /statsProgressNotEnoughData/);
-    assert.match(src, /stats-progress-firstTry/);
-    assert.match(src, /stats-progress-quality/);
+    assert.match(src, /RevisionScoreProgress/);
+    assert.doesNotMatch(src, /stats-period-performance/);
+    const score = read('components/openings/RevisionScore.tsx');
+    assert.match(score, /\['play', 'recite'\]/);
+    assert.match(score, /Qualité des exercices/);
     assert.match(src, /stats-progress-acquisitions/);
   });
 

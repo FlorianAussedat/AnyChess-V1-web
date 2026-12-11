@@ -14,9 +14,12 @@ type SQLiteBindParams = SqlValue[] | Record<string, SqlValue>;
 
 /**
  * Native expo-sqlite adapter. Loaded lazily so Node unit tests never import the native module.
+ *
+ * Transactions must run against the `txn` handle from `withExclusiveTransactionAsync`.
+ * Using the outer connection inside the callback is not transactional.
  */
 export class ExpoOpeningsSqlDatabase implements OpeningsSqlDatabase {
-  private readonly db: ExpoDb;
+  private db: ExpoDb;
 
   private constructor(db: ExpoDb) {
     this.db = db;
@@ -52,16 +55,15 @@ export class ExpoOpeningsSqlDatabase implements OpeningsSqlDatabase {
 
   async withTransaction<T>(fn: () => Promise<T>): Promise<T> {
     let result!: T;
-    let error: unknown;
-    await this.db.withExclusiveTransactionAsync(async () => {
+    await this.db.withExclusiveTransactionAsync(async (txn) => {
+      const outer = this.db;
+      this.db = txn;
       try {
         result = await fn();
-      } catch (e) {
-        error = e;
-        throw e;
+      } finally {
+        this.db = outer;
       }
     });
-    if (error) throw error;
     return result;
   }
 

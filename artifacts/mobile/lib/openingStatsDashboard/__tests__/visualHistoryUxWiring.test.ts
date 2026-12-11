@@ -15,13 +15,13 @@ function read(rel: string): string {
 }
 
 describe('visual history UX wiring', () => {
-  it('progress charts wire first-try effectifs and exercise quality series', () => {
+  it('progress keeps acquisitions in knowledge and wires the exclusive score quality chart', () => {
     const stats = read('app/openings/stats.tsx');
-    assert.match(stats, /stats-progress-firstTry/);
-    assert.match(stats, /stats-progress-quality/);
-    assert.match(stats, /firstTryNumerator/);
-    assert.match(stats, /correctedAttempts/);
-    assert.doesNotMatch(stats, /Perfect-attempt rate reuses autonomousRate/);
+    const score = read('components/openings/RevisionScore.tsx');
+    assert.match(stats, /stats-progress-acquisitions/);
+    assert.match(stats, /opening-score-progress/);
+    assert.match(score, /current\.perfect, current\.corrected, current\.assisted, current\.revealed/);
+    assert.match(score, /current\.interruptions/);
   });
 
   it('overview wires discovery, visual history and calendar (no daily work tab)', () => {

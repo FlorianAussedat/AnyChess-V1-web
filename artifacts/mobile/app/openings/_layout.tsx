@@ -37,6 +37,7 @@ function OpeningsStack() {
         <Stack.Screen name="continue" />
         <Stack.Screen name="stats" />
         <Stack.Screen name="stats-line" />
+        <Stack.Screen name="score-line" />
         <Stack.Screen name="stats-attempt" />
         <Stack.Screen name="tree" />
         <Stack.Screen name="community/index" />

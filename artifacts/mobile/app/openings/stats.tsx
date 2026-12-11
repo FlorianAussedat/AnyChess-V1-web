@@ -1,4 +1,4 @@
-import { isLowSampleFirstTry, isLowSamplePerfectAttempts } from '@/lib/openingPedagogy/uxThresholds';
+import { RevisionScoreProgress } from '@/components/openings/RevisionScore';
 /**
  * Openings statistics dashboard (PR07) — shared from Ouvertures hub and Records.
  *
@@ -54,31 +54,6 @@ import {
   DEFAULT_OPENING_STATS_FILTERS,
 } from '@/lib/openingStatsDashboard';
 
-function formatDuration(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  if (h > 0) return `${h} h ${m} min`;
-  if (m > 0) return `${m} min`;
-  return `${s} s`;
-}
-
-function formatRate(rate: number | null): string {
-  if (rate == null) return '—';
-  return `${Math.round(rate * 100)} %`;
-}
-
-function progressionHasEnoughData(
-  points: OpeningStatsDashboardModel['progression'],
-  pick: (p: OpeningStatsDashboardModel['progression'][number]) => number | null,
-): boolean {
-  // A single activity day is enough to show a readable point (not an empty card).
-  for (const p of points) {
-    if (pick(p) != null) return true;
-  }
-  return false;
-}
-
 export default function OpeningsStatsScreen() {
   const colors = useColors();
   const { t, language } = useTranslation();
@@ -87,7 +62,7 @@ export default function OpeningsStatsScreen() {
   ).format(new Date(iso));
   const { contentTop, contentBottom } = useAppSafeInsets();
   const router = useRouter();
-  const params = useLocalSearchParams<{ from?: string }>();
+  const params = useLocalSearchParams<{ from?: string; tab?: string }>();
   const fromRecords = (Array.isArray(params.from) ? params.from[0] : params.from) === 'records';
   const { ready, folders, getAllFiles } = useRepertoireLibrary();
   const access = usePersonalPgnAccess();
@@ -101,7 +76,7 @@ export default function OpeningsStatsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activityOpen, setActivityOpen] = useState(false);
-  const [section, setSection] = useState<StatsSectionId>('overview');
+  const [section, setSection] = useState<StatsSectionId>(params.tab === 'score' ? 'progress' : 'overview');
   const requestSeq = useRef(0);
   const hasModelRef = useRef(false);
   const reloadRef = useRef<() => Promise<void>>(async () => {});
@@ -219,6 +194,11 @@ export default function OpeningsStatsScreen() {
   const backHref = fromRecords ? ('/records' as Href) : ('/openings' as Href);
 
   const renderContent = () => {
+    if (section === 'progress') {
+      return <ScrollView contentContainerStyle={styles.body} testID="opening-score-progress">
+        <RevisionScoreProgress />
+      </ScrollView>;
+    }
     if (loading && !model) {
       return (
         <View style={styles.contentCentered} testID="stats-content-loading">
@@ -250,7 +230,7 @@ export default function OpeningsStatsScreen() {
         </View>
       );
     }
-    const { performance, discovery } = model;
+    const { discovery } = model;
     const linesByKey = new Map<string, (typeof model.lines)[number]>(
       model.lines.map((line) => [`${line.fileId}:${line.pathId}`, line]),
     );
@@ -294,15 +274,7 @@ export default function OpeningsStatsScreen() {
       variantCounts.set(group, ordinal);
       variantOrder.set(`${line.fileId}:${line.pathId}`, ordinal);
     }
-    const firstBucket = model.progression.findIndex((point) => !point.empty);
-    let lastBucket = model.progression.length;
-    while (lastBucket > firstBucket && model.progression[lastBucket - 1]?.empty) lastBucket -= 1;
-    const timeline = firstBucket < 0 ? [] : model.progression.slice(firstBucket, lastBucket);
     const lastAcquisition = model.acquisitionProgression.points.at(-1);
-    const firstTry = performance.firstTryRate;
-    const lowFirstTrySample = isLowSampleFirstTry(firstTry.denominator);
-    const unaided = performance.unaidedAttemptRate;
-    const perfect = performance.perfectAttemptRate;
     const recentErrors = new Map<string, typeof model.events[number]>();
     if (section === 'weak') {
       const period = periodPresetToStatsPeriod(model.filters.period, Date.parse(model.builtAtIso));
@@ -390,109 +362,50 @@ export default function OpeningsStatsScreen() {
                 ) : null}
               </View>
 
-              {/* Focus B: open key metrics — no card chrome around the KPI strip */}
-              <View testID="stats-period-performance" style={styles.openSection}>
-                {cardTitle('stats-chart-outline', t('openings.statsPerformancesTitle'))}
-                <View style={styles.grid}>
-                  <View style={styles.metric} testID="stats-kpi-first-try">
-                    <Text style={[styles.metricValue, { color: colors.foreground }]}>
-                      {firstTry.denominator > 0
-                        ? lowFirstTrySample
-                          ? `${firstTry.numerator}/${firstTry.denominator}`
-                          : formatRate(firstTry.rate)
-                        : '—'}
-                    </Text>
-                    <Text style={title}>{t('openings.statsMetricFirstTry')}</Text>
-                    <Text style={muted}>
-                      {firstTry.denominator > 0
-                        ? t('openings.exerciseCountsMoves', {
-                            num: firstTry.numerator,
-                            den: firstTry.denominator,
-                          })
-                        : t('openings.statsNoDataYet')}
-                    </Text>
-                  </View>
-                  <View style={styles.metric} testID="stats-kpi-unaided">
-                    <Text style={[styles.metricValue, { color: colors.foreground }]}>
-                      {unaided.denominator > 0 ? formatRate(unaided.rate) : '—'}
-                    </Text>
-                    <Text style={title}>{t('openings.exerciseUnaidedRate')}</Text>
-                    <Text style={muted}>
-                      {unaided.denominator > 0
-                        ? t('openings.exerciseCountsExercises', {
-                            num: unaided.numerator,
-                            den: unaided.denominator,
-                          })
-                        : t('openings.statsNoDataYet')}
-                    </Text>
-                  </View>
-                  <View style={styles.metric} testID="stats-kpi-perfect">
-                    <Text style={[styles.metricValue, { color: colors.foreground }]}>
-                      {perfect.denominator > 0 ? formatRate(perfect.rate) : '—'}
-                    </Text>
-                    <Text style={title}>{t('openings.exerciseResultPerfect')}</Text>
-                    <Text style={muted}>
-                      {perfect.denominator > 0
-                        ? t('openings.exerciseCountsExercises', {
-                            num: perfect.numerator,
-                            den: perfect.denominator,
-                          })
-                        : t('openings.statsNoDataYet')}
-                    </Text>
-                  </View>
-                </View>
-                {(lowFirstTrySample || isLowSamplePerfectAttempts(unaided.denominator)) && (
-                  <Text style={muted}>{t('openings.statsLowSample')}</Text>
+
+              <View style={card} testID="stats-progress-acquisitions">
+                {cardTitle('trending-up-outline', t('openings.statsChartAcquisitions'))}
+                <Text style={title}>
+                  {discovery.discovered} {t('openings.statsMetricDiscoveredShort').toLowerCase()} · {discovery.acquired} {labels.acquired.toLowerCase()}
+                </Text>
+                {lastAcquisition && (lastAcquisition.total - lastAcquisition.unworked !== discovery.discovered ||
+                  lastAcquisition.acquired !== discovery.acquired) && (
+                  <Text style={muted}>{t('openings.statsLastDatedPoint', {
+                    discovered: lastAcquisition.total - lastAcquisition.unworked,
+                    acquired: lastAcquisition.acquired,
+                  })}</Text>
                 )}
-                <View style={[styles.grid, { marginTop: 4 }]} testID="stats-activity-metrics">
-                  <View style={styles.metric} testID="stats-kpi-time">
-                    <Text style={[styles.metricValue, { color: colors.foreground }]}>
-                      {performance.activeDurationMs > 0
-                        ? formatDuration(performance.activeDurationMs)
-                        : '—'}
-                    </Text>
-                    <Text style={title}>{t('openings.statsMetricTime')}</Text>
-                  </View>
-                  <View style={styles.metric} testID="stats-kpi-distinct-lines">
-                    <Text style={[styles.metricValue, { color: colors.foreground }]}>
-                      {performance.distinctLinesWorked > 0
-                        ? String(performance.distinctLinesWorked)
-                        : '—'}
-                    </Text>
-                    <Text style={title}>{t('openings.statsMetricDistinctLines')}</Text>
-                  </View>
-                  <View style={styles.metric} testID="stats-kpi-completed">
-                    <Text style={[styles.metricValue, { color: colors.foreground }]}>
-                      {performance.completedEvaluableAttempts > 0
-                        ? String(performance.completedEvaluableAttempts)
-                        : '—'}
-                    </Text>
-                    <Text style={title}>{t('openings.statsMetricCompletedExercises')}</Text>
-                  </View>
-                </View>
-                {(() => {
-                  let lastAt: string | null = null;
-                  for (const folder of model.folderPedagogy) {
-                    if (
-                      folder.lastActivityAtIso &&
-                      (!lastAt || folder.lastActivityAtIso > lastAt)
-                    ) {
-                      lastAt = folder.lastActivityAtIso;
-                    }
-                  }
-                  if (!lastAt) return null;
-                  return (
-                    <Text style={muted} testID="stats-last-activity">
-                      {t('openings.statsLastActivity', {
-                        when: new Date(lastAt).toLocaleString(language, {
-                          dateStyle: 'medium',
-                          timeStyle: 'short',
-                        }),
-                      })}
-                    </Text>
-                  );
-                })()}
+                {model.acquisitionProgression.points.length > 0 && (
+                  <StatsMultiSeriesChart
+                    labels={model.acquisitionProgression.points.map((point) => dateLabel(point.atIso, filters.period === 'all'))}
+                    series={[
+                      { id: 'discovered', label: t('openings.statsMetricDiscoveredShort'), color: colors.primary,
+                        values: model.acquisitionProgression.points.map((point) => point.total - point.unworked) },
+                      { id: 'acquired', label: labels.acquired, color: colors.masteryAcquired ?? '#53BA90',
+                        values: model.acquisitionProgression.points.map((point) => point.acquired) },
+                    ]}
+                  />
+                )}
+                {discovery.acquired === 0 && <Text style={muted}>{t('openings.statsBeginnerAcquisitionHint')}</Text>}
               </View>
+
+              <Pressable accessibilityRole="button" accessibilityState={{ expanded: activityOpen }}
+                style={[styles.workButton, { backgroundColor: colors.card }]}
+                onPress={() => setActivityOpen(value => !value)}>
+                <Text style={title}>{t('openings.lot12dActivity')}</Text>
+                <Ionicons name={activityOpen ? 'chevron-up' : 'chevron-down'} color={colors.primary} size={18} />
+              </Pressable>
+              {activityOpen && <>
+                <View style={card}>
+                  <ActivityCalendarSection sessions={model.sessions} events={model.events}
+                    initialMonth={model.activityMonth} initialYear={model.activityYear}
+                    lineKeySet={new Set(linesByKey.keys())} onOpenAttempt={openAttempt}
+                    modes={['play', 'recite-line', 'review']} />
+                </View>
+                <View style={card}>
+                  <VisualExerciseHistoryStrip history={model.visualHistory} onOpenAttempt={openAttempt} />
+                </View>
+              </>}
 
               <View style={card} testID="stats-by-opening">
                 {cardTitle('folder-outline', t('openings.statsByOpening'))}
@@ -660,107 +573,6 @@ export default function OpeningsStatsScreen() {
               </Pressable>
             </View>
           ) : null}
-
-          {section === 'progress' && (
-            <View style={styles.block}>
-              <View style={card} testID="stats-progress-acquisitions">
-                {cardTitle('trending-up-outline', t('openings.statsChartAcquisitions'))}
-                <Text style={title}>
-                  {discovery.discovered} {t('openings.statsMetricDiscoveredShort').toLowerCase()} · {discovery.acquired} {labels.acquired.toLowerCase()}
-                </Text>
-                {lastAcquisition && (lastAcquisition.total - lastAcquisition.unworked !== discovery.discovered ||
-                  lastAcquisition.acquired !== discovery.acquired) && (
-                  <Text style={muted}>{t('openings.statsLastDatedPoint', {
-                    discovered: lastAcquisition.total - lastAcquisition.unworked,
-                    acquired: lastAcquisition.acquired,
-                  })}</Text>
-                )}
-                {model.acquisitionProgression.points.length > 0 && (
-                  <StatsMultiSeriesChart
-                    labels={model.acquisitionProgression.points.map((point) => dateLabel(point.atIso, filters.period === 'all'))}
-                    series={[
-                      { id: 'discovered', label: t('openings.statsMetricDiscoveredShort'), color: colors.primary,
-                        values: model.acquisitionProgression.points.map((point) => point.total - point.unworked) },
-                      { id: 'acquired', label: labels.acquired, color: colors.masteryAcquired ?? '#53BA90',
-                        values: model.acquisitionProgression.points.map((point) => point.acquired) },
-                    ]}
-                  />
-                )}
-                {discovery.acquired === 0 && <Text style={muted}>{t('openings.statsBeginnerAcquisitionHint')}</Text>}
-              </View>
-              <View style={card} testID="stats-progress-firstTry">
-                {cardTitle('locate-outline', t('openings.statsChartFirstTry'))}
-                {progressionHasEnoughData(timeline, (point) => point.firstTryRate) ? (
-                  <StatsMultiSeriesChart
-                    labels={timeline.map((point) => dateLabel(point.bucketStartIso, point.kind === 'month'))}
-                    series={[{ id: 'firstTry', label: t('openings.statsChartFirstTry'), color: colors.primary,
-                      values: timeline.map((point) => point.firstTryRate == null ? null : 100 * point.firstTryRate) }]}
-                    valueSuffix="%" yMax={100}
-                    detailFormatter={(i, _id, value) => {
-                      const point = timeline[i];
-                      return `${Math.round(value)} % · ${point.firstTryNumerator}/${point.firstTryDenominator}`;
-                    }}
-                  />
-                ) : <Text style={muted}>{t('openings.statsProgressNotEnoughData')}</Text>}
-              </View>
-              {(
-                <View style={card} testID="stats-mode-comparison">
-                  {cardTitle('swap-horizontal-outline', t('openings.lot12dModeRates'))}
-                  {model.modeComparison
-                    .filter((row) => row.exerciseMode === 'play' || row.exerciseMode === 'recite-line')
-                    .map((row) => (
-                      <View key={row.exerciseMode} style={styles.heading}>
-                        <Text style={[title, { flex: 1 }]}>
-                          {row.exerciseMode === 'play'
-                            ? t('openings.trainModePlay')
-                            : t('openings.trainModeRecite')}
-                        </Text>
-                        <Text style={muted}>
-                          {row.evaluatedMoves > 0 ? formatRate(row.firstTryRate) : t('openings.statsNoDataYet')}
-                          {row.evaluatedMoves > 0
-                            ? ` · ${t('openings.statsBoardBlindVolume', { count: row.evaluatedMoves })}`
-                            : ''}
-                        </Text>
-                      </View>
-                    ))}
-                </View>
-              )}
-
-              <Pressable accessibilityRole="button" accessibilityState={{ expanded: activityOpen }}
-                style={[styles.workButton, { backgroundColor: colors.card }]}
-                onPress={() => setActivityOpen((value) => !value)}>
-                <Text style={title}>{t('openings.lot12dActivity')}</Text>
-                <Ionicons name={activityOpen ? 'chevron-up' : 'chevron-down'} color={colors.primary} size={18} />
-              </Pressable>
-              {activityOpen ? <>
-              <View style={card} testID="stats-progress-quality">
-                {cardTitle('layers-outline', t('openings.statsChartExerciseQuality'))}
-                {performance.completedEvaluableAttempts > 0 ? (
-                  <StatsMultiSeriesChart variant="stacked"
-                    labels={timeline.map((point) => dateLabel(point.bucketStartIso, point.kind === 'month'))}
-                    series={([
-                      ['perfect', 'perfectAttempts', 'openings.exerciseResultPerfect', colors.masteryAcquired ?? '#53BA90'],
-                      ['corrected', 'correctedAttempts', 'openings.exerciseResultCorrected', colors.resultCorrected ?? colors.primary],
-                      ['assisted', 'assistedAttempts', 'openings.exerciseResultAssisted', colors.masteryLearning ?? colors.primary],
-                      ['revealed', 'revealedAttempts', 'openings.exerciseResultRevealed', colors.masteryFragile ?? colors.destructive],
-                    ] as const).map(([id, field, key, color]) => ({
-                      id, label: t(key), color, values: timeline.map((point) => point[field] || null),
-                    }))}
-                  />
-                ) : <Text style={muted}>{t('openings.statsProgressNotEnoughData')}</Text>}
-              </View>
-              <View style={card}>
-                <ActivityCalendarSection sessions={model.sessions} events={model.events}
-                  initialMonth={model.activityMonth} initialYear={model.activityYear}
-                  lineKeySet={new Set(linesByKey.keys())} onOpenAttempt={openAttempt}
-                  modes={['play', 'recite-line', 'review']} />
-              </View>
-              <View style={card}>
-                <VisualExerciseHistoryStrip history={model.visualHistory} onOpenAttempt={openAttempt} />
-              </View>
-              </> : null}
-            </View>
-          )}
 
           {section === 'lines' && (
             <View style={styles.block}>
@@ -1011,7 +823,7 @@ export default function OpeningsStatsScreen() {
             labels={{
               nav: t('openings.statsNavSection'),
               overview: t('openings.statsSectionOverview'),
-              progress: t('openings.lot12dHistory'),
+              progress: 'Score',
               lines: t('openings.statsSectionLines'),
               weak: t('openings.statsSectionWeak'),
               period: t('openings.statsPeriodSection'),

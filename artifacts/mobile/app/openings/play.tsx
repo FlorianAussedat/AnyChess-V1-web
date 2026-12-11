@@ -205,6 +205,7 @@ export default function OpeningPlayRoute() {
     async function load() {
       try {
         await repertoireService.ensureLoaded();
+        await openingEnrichmentStore.ensureLoaded().catch(() => {});
         await repertoireService.migrateReviewLineActivation().catch(() => {
           // Cold review stays empty until migration succeeds — never full legacy pool.
         });
@@ -421,6 +422,15 @@ export default function OpeningPlayRoute() {
     hasOtherStudyVariant(trainingPathsForPgn(studyFile.pgnText), activeStudy.pathId)
   );
 
+  const onlyPath = !revisionIds && repertoire.trainingPaths?.length === 1
+    ? repertoire.trainingPaths[0] : null;
+  const possibleFiles = onlyPath ? repertoireService.getAllFiles().filter(file =>
+    file.folderId === folderId && file.enabled !== false && (!fileId || file.id === fileId) &&
+    trainingPathsForPgn(file.pgnText).some(path => path.id === onlyPath.id)) : [];
+  const scoreTarget = revisionIds ?? (onlyPath && possibleFiles.length === 1
+    ? { fileId: possibleFiles[0]!.id, pathId: onlyPath.id } : null);
+  const scorePath = trainingPathSans ?? onlyPath?.sans;
+
   return (
     <OpeningGameProvider
       key={lineKey}
@@ -436,6 +446,14 @@ export default function OpeningPlayRoute() {
       eligiblePathIds={eligiblePathIds}
       onAlternateVariantSwitch={onAlternateVariantSwitch}
       reviewFileId={revisionIds?.fileId ?? parkedRef.current?.fileId ?? null}
+      scoreTarget={scoreTarget}
+      scorePath={scorePath}
+      scoreCredit={bifurcationRef}
+      scoreSide={playerColor === 'b' ? 'black' : 'white'}
+      scoreResumeId={peekParkedOpeningExerciseAttempt()?.mode === 'play' &&
+        peekParkedOpeningExerciseAttempt()?.fileId === revisionIds?.fileId &&
+        peekParkedOpeningExerciseAttempt()?.pathId === revisionIds?.pathId
+        ? peekParkedOpeningExerciseAttempt()?.scoreEpisodeId : undefined}
       onPersistReviewResult={
         originRef.current !== 'review' || learningContinuationRef.current
           ? undefined
