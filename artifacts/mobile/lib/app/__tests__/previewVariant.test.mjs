@@ -1,21 +1,37 @@
 import assert from 'node:assert/strict';
 import { it, afterEach } from 'node:test';
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
 import { checkPreviewBuild } from '../../../scripts/check-preview-build.mjs';
+import { assertPreviewAppGitSha } from '../../../scripts/assert-preview-app-git-sha.mjs';
+import { assertEasArchiveGitSha } from '../../../scripts/assert-eas-archive-git-sha.mjs';
 const require = createRequire(import.meta.url);
-const { resolveAndroidVariant, DEV_CLIENT_MODULES } = require('../androidVariants.cjs');
+const {
+  resolveAndroidVariant,
+  resolveGitSha,
+  DEV_CLIENT_MODULES,
+  PREVIEW_APP_GIT_SHA_FILE,
+} = require('../androidVariants.cjs');
 const { validatePreviewPublicEnv, assertPreviewWithoutOta, PUBLIC_PROJECT_URL, CONFIRM_PAGE_URL } = require('../previewBuild.cjs');
 const { injectPreviewSigningGuard } = require('../../../plugins/previewSigning.cjs');
 const read = p => JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf8'));
 const oldEnv = { ...process.env };
-afterEach(() => { for (const k of Object.keys(process.env)) if (!(k in oldEnv)) delete process.env[k]; Object.assign(process.env, oldEnv); });
+const committedShaFile = readFileSync(PREVIEW_APP_GIT_SHA_FILE, 'utf8');
+afterEach(() => {
+  for (const k of Object.keys(process.env)) if (!(k in oldEnv)) delete process.env[k];
+  Object.assign(process.env, oldEnv);
+  writeFileSync(PREVIEW_APP_GIT_SHA_FILE, committedShaFile);
+});
 const jwt = (extra = {}) => ['eyJ0eXAiOiJKV1QifQ', Buffer.from(JSON.stringify({role:'anon',ref:'zqfxnzwtptepulmgpxhb',exp:4102444800,...extra})).toString('base64url'), 'fixture'].join('.');
 const publicEnv = () => ({ANYCHESS_VARIANT:'preview',EXPO_PUBLIC_APP_CLIENT:'preview',EXPO_PUBLIC_AUTH_CONFIRM_URL:CONFIRM_PAGE_URL,EXPO_PUBLIC_SUPABASE_URL:PUBLIC_PROJECT_URL,EXPO_PUBLIC_SUPABASE_ANON_KEY:jwt()});
 /** Snapshot / local configs must not inherit GitHub Actions or EAS provenance env. */
 function envWithoutCiGitSha(extra = {}) {
   const env = { ...process.env };
   delete env.EAS_BUILD_GIT_COMMIT_HASH;
+  delete env.ANYCHESS_PREVIEW_APP_GIT_SHA;
   delete env.GITHUB_SHA;
   return { ...env, ...extra };
 }
@@ -41,9 +57,20 @@ it('preserves historical identities and EAS profiles with only the explicit Dev 
   const old = read('./fixtures/legacyEasProfiles.json');
   for (const v of Object.keys(old.build)) assert.deepEqual(eas.build[v],old.build[v]);
 });
-it('prefers EAS_BUILD_GIT_COMMIT_HASH over GITHUB_SHA for embedded APK provenance gitSha', () => {
+it('prefers archive file and ANYCHESS_PREVIEW_APP_GIT_SHA over GITHUB_SHA for provenance', () => {
   const appSha = 'daa0c97cfacd62d0aa819051a493508f6021ffb2';
   const workflowSha = 'c60448a40d3b7ce9df4ed0d18339805e8da34268';
+  const otherSha = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  // Placeholder "local" in tracked file must not override real env SHAs.
+  assert.equal(readFileSync(PREVIEW_APP_GIT_SHA_FILE, 'utf8').trim(), 'local');
+  assert.equal(
+    resolveAndroidVariant('preview', envWithoutCiGitSha({
+      ANYCHESS_PREVIEW_APP_GIT_SHA: appSha,
+      EAS_BUILD_GIT_COMMIT_HASH: otherSha,
+      GITHUB_SHA: workflowSha,
+    })).expo.extra.gitSha,
+    appSha,
+  );
   assert.equal(
     resolveAndroidVariant('preview', envWithoutCiGitSha({
       EAS_BUILD_GIT_COMMIT_HASH: appSha,
@@ -51,19 +78,68 @@ it('prefers EAS_BUILD_GIT_COMMIT_HASH over GITHUB_SHA for embedded APK provenanc
     })).expo.extra.gitSha,
     appSha,
   );
+  writeFileSync(PREVIEW_APP_GIT_SHA_FILE, `${appSha}\n`);
+  assert.equal(
+    resolveGitSha(envWithoutCiGitSha({
+      ANYCHESS_PREVIEW_APP_GIT_SHA: otherSha,
+      EAS_BUILD_GIT_COMMIT_HASH: otherSha,
+      GITHUB_SHA: workflowSha,
+    })),
+    appSha,
+  );
+  writeFileSync(PREVIEW_APP_GIT_SHA_FILE, 'local\n');
   assert.equal(
     resolveAndroidVariant('preview', envWithoutCiGitSha({ GITHUB_SHA: workflowSha })).expo.extra.gitSha,
     workflowSha,
   );
   assert.equal(resolveAndroidVariant('preview', envWithoutCiGitSha()).expo.extra.gitSha, 'local');
-  // Same priority when reading ambient process.env (GitHub Actions / EAS local).
-  process.env.GITHUB_SHA = workflowSha;
-  process.env.EAS_BUILD_GIT_COMMIT_HASH = appSha;
-  assert.equal(resolveAndroidVariant('preview').expo.extra.gitSha, appSha);
-  delete process.env.EAS_BUILD_GIT_COMMIT_HASH;
-  assert.equal(resolveAndroidVariant('preview').expo.extra.gitSha, workflowSha);
-  delete process.env.GITHUB_SHA;
-  assert.equal(resolveAndroidVariant('preview').expo.extra.gitSha, 'local');
+});
+it('assertPreviewAppGitSha rejects workflow tip when expected app SHA differs', () => {
+  const appSha = 'daa0c97cfacd62d0aa819051a493508f6021ffb2';
+  const workflowSha = 'c60448a40d3b7ce9df4ed0d18339805e8da34268';
+  writeFileSync(PREVIEW_APP_GIT_SHA_FILE, `${appSha}\n`);
+  assert.equal(
+    assertPreviewAppGitSha({
+      env: envWithoutCiGitSha({ ANYCHESS_PREVIEW_APP_GIT_SHA: appSha, GITHUB_SHA: workflowSha }),
+    }).resolved,
+    appSha,
+  );
+  writeFileSync(PREVIEW_APP_GIT_SHA_FILE, `${workflowSha}\n`);
+  assert.throws(
+    () => assertPreviewAppGitSha({
+      env: envWithoutCiGitSha({ ANYCHESS_PREVIEW_APP_GIT_SHA: appSha, GITHUB_SHA: workflowSha }),
+    }),
+    /!= expected app commit/,
+  );
+});
+it('EAS archive preflight requires non-gitignored SHA file and matching eas.json env', () => {
+  const appSha = 'daa0c97cfacd62d0aa819051a493508f6021ffb2';
+  writeFileSync(PREVIEW_APP_GIT_SHA_FILE, `${appSha}\n`);
+  const easPath = new URL('../../../eas.json', import.meta.url);
+  const original = readFileSync(easPath, 'utf8');
+  try {
+    const eas = JSON.parse(original);
+    delete eas.build.preview.env.ANYCHESS_PREVIEW_APP_GIT_SHA;
+    writeFileSync(easPath, `${JSON.stringify(eas, null, 2)}\n`);
+    assert.throws(() => assertEasArchiveGitSha({ expected: appSha }), /ANYCHESS_PREVIEW_APP_GIT_SHA missing/);
+    eas.build.preview.env.ANYCHESS_PREVIEW_APP_GIT_SHA = appSha;
+    eas.build.preview.env.EAS_BUILD_GIT_COMMIT_HASH = appSha;
+    writeFileSync(easPath, `${JSON.stringify(eas, null, 2)}\n`);
+    const ok = assertEasArchiveGitSha({
+      expected: appSha,
+      env: envWithoutCiGitSha({ ANYCHESS_PREVIEW_APP_GIT_SHA: appSha }),
+    });
+    assert.equal(ok.content, appSha);
+    assert.equal(ok.resolved, appSha);
+    // Legacy gitignored path must not be the chosen carrier.
+    const mobileRoot = dirname(fileURLToPath(easPath));
+    const ignored = spawnSync('git', ['-C', mobileRoot, 'check-ignore', '-v', '--', 'lib/app/ci-git-sha.txt'], { encoding: 'utf8' });
+    assert.equal(ignored.status, 0);
+    const tracked = spawnSync('git', ['-C', mobileRoot, 'check-ignore', '-v', '--', 'ci/preview-app-git-sha.txt'], { encoding: 'utf8' });
+    assert.notEqual(tracked.status, 0);
+  } finally {
+    writeFileSync(easPath, original);
+  }
 });
 it('resolves four distinct Android identities and an autonomous Preview without old signing plugin', () => {
   const configs = ['development','stable','standalone','preview'].map(v=>resolveAndroidVariant(v).expo);

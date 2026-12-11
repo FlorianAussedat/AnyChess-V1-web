@@ -54,7 +54,7 @@ Toolchain hôte : `accept-android-sdk-licenses` (pas `acceptLicense`) ; **sans**
 
 Post-compile : scrub keystores dans une **étape séparée** (évite `find`+`pipefail` quand EAS a déjà supprimé le workdir — échec run `48681994611`).
 
-Provenance : le SHA applicatif est écrit dans `assets/anychess-git-sha.txt` au prebuild ; le gate lit cet asset (et `assets/app.config`), pas un scan naïf du zip. `GITHUB_SHA` du runner est forcé au commit app pendant `eas --local`. Si la compile réussit mais le gate échoue, un artefact `*-DIAG-UNVERIFIED-*` (rétention 3 j) est uploadé — **ne pas le publier**.
+Provenance : le SHA applicatif est transmis au **worker EAS** via `ci/preview-app-git-sha.txt` (fichier suivi, **non** gitignored — l’ancien `lib/app/ci-git-sha.txt` était exclu de l’archive) **et** `eas.json` `preview.env.ANYCHESS_PREVIEW_APP_GIT_SHA` / `EAS_BUILD_GIT_COMMIT_HASH`. Ne pas dépendre d’une mutation de `GITHUB_SHA` du shell GHA. Preflight archive + `eas-build-post-install` refusent un SHA résolu ≠ attendu avant Gradle. Le plugin écrit `assets/anychess-git-sha.txt` ; le gate lit cet asset. Si la compile réussit mais le gate échoue, un artefact `*-DIAG-UNVERIFIED-*` (rétention 3 j) est uploadé — **ne pas le publier**.
 
 ### Publier sans recompiler
 
@@ -78,7 +78,7 @@ Provenance : le SHA applicatif est écrit dans `assets/anychess-git-sha.txt` au 
 | `EXPO_TOKEN` | seul secret ; jamais loggé |
 | Keystore | EAS remote uniquement ; scrub local best-effort après build |
 | `.env` | `EXPO_PUBLIC_*` tirés d’EAS `preview`, exportés dans le shell de build, puis scrubbés |
-| `EAS_BUILD_GIT_COMMIT_HASH` | forcé au **SHA applicatif** compilé (`extra.gitSha`) ; prioritaire sur `GITHUB_SHA` |
+| `ANYCHESS_PREVIEW_APP_GIT_SHA` / `EAS_BUILD_GIT_COMMIT_HASH` | injectés dans `eas.json` preview.env + fichier `ci/preview-app-git-sha.txt` (archive EAS) ; **pas** via `GITHUB_SHA` |
 | Cache | pnpm + Gradle deps/wrapper (pas de build-cache Gradle) ; **jamais** secrets, `.env`, keystores, daemon |
 | Disque | ne supprime **pas** `/usr/local/lib/android` |
 
