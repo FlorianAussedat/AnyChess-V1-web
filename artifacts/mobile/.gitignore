@@ -14,6 +14,7 @@ expo-env.d.ts
 /android
 *.orig.*
 *.jks
+*.keystore
 *.p8
 *.p12
 *.key
@@ -34,6 +35,9 @@ yarn-error.*
 # local env files
 .env*.local
 
+# CI-only provenance override (written by Preview GHA before eas --local)
+lib/app/ci-git-sha.txt
+
 # Release signing material. Never commit the keystore or its passwords.
 .signing/
 
@@ -51,3 +55,8 @@ modules/stockfish-uci/.cache/
 modules/stockfish-uci/android/src/main/assets/stockfish/
 modules/stockfish-uci/android/src/main/jniLibs/
 modules/stockfish-uci/android/stockfish-binary.version
+
+# Vosk FR/EN model zips (fetched at Gradle preBuild — ~83 MB)
+modules/vosk-asr/.cache/
+modules/vosk-asr/android/src/main/assets/vosk/
+modules/vosk-asr/android/vosk-models.version

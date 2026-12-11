@@ -44,15 +44,17 @@ Prérequis : workflow sur **`main`** + secret.
 
 1. Actions → **Preview APK** → Run workflow  
 2. `mode` = **build**  
-3. `git_ref` = `ab763c5d7a752c40cf622b6c4b4152e598b1579c` (**obligatoire** — tip `major-update/0.0.8` avec isolation `gitSha` ; ne jamais laisser vide)  
+3. `git_ref` = tip `major-update/0.0.8` après le correctif provenance (plugin `withPreviewGitSha` + vérif `--expected-git-sha`) — **ne jamais laisser vide**  
 4. `expected_version_code` = `28`  
 5. `run_tests` = true  
 6. `publish_release` = false (premier essai)  
-7. Attendre ~15–40 min à chaud (cache Gradle), plus long à froid.
+7. Attendre ~15–40 min à chaud (cache deps Gradle), plus long à froid.
 
 Toolchain hôte : `accept-android-sdk-licenses` (pas `acceptLicense`) ; **sans** package `tools` ; packages SDK/NDK installés seulement s’ils manquent.
 
 Post-compile : scrub keystores dans une **étape séparée** (évite `find`+`pipefail` quand EAS a déjà supprimé le workdir — échec run `48681994611`).
+
+Provenance : le SHA applicatif est écrit dans `assets/anychess-git-sha.txt` au prebuild ; le gate lit cet asset (et `assets/app.config`), pas un scan naïf du zip. `GITHUB_SHA` du runner est forcé au commit app pendant `eas --local`. Si la compile réussit mais le gate échoue, un artefact `*-DIAG-UNVERIFIED-*` (rétention 3 j) est uploadé — **ne pas le publier**.
 
 ### Publier sans recompiler
 

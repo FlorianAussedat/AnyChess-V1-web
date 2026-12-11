@@ -7,9 +7,12 @@ import { createRequire } from 'node:module';
 import {
   DEFAULTS,
   evaluatePreviewApkFacts,
+  extractEmbeddedGitSha,
   normalizeSha,
   verifyPreviewApk,
 } from '../verify-preview-apk.mjs';
+import { spawnSync } from 'node:child_process';
+import os from 'node:os';
 import {
   PROVENANCE_SCHEMA_VERSION,
   assertProvenanceMatchesApk,
@@ -196,8 +199,83 @@ test('verify scripts document secret-safe gates and real Vosk paths', () => {
   assert.match(script, /assets\/vosk\/fr\.model\.zip/);
   assert.match(script, /assets\/vosk\/en\.model\.zip/);
   assert.match(script, /lib\/arm64-v8a\/libstockfish\.so/);
+  assert.match(script, /expected-git-sha/);
+  assert.match(script, /anychess-git-sha\.txt/);
   const prov = fs.readFileSync(path.join(root, 'scripts/verify-preview-provenance.mjs'), 'utf8');
   assert.match(prov, /appSha/);
   assert.match(prov, /workflowSha/);
   assert.match(prov, /githubRunId/);
+});
+
+function makeApkFixture(files) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'preview-apk-fixture-'));
+  const apk = path.join(dir, 'fixture.apk');
+  for (const [name, body] of Object.entries(files)) {
+    const full = path.join(dir, name);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, body);
+  }
+  const names = Object.keys(files);
+  const zipped = spawnSync('zip', ['-q', '-r', apk, ...names], { cwd: dir, encoding: 'utf8' });
+  assert.equal(zipped.status, 0, zipped.stderr || zipped.stdout);
+  return { dir, apk };
+}
+
+test('extractEmbeddedGitSha prefers anychess-git-sha.txt over app.config', () => {
+  const { dir, apk } = makeApkFixture({
+    'assets/anychess-git-sha.txt': `${APP_SHA}\n`,
+    'assets/app.config': JSON.stringify({ extra: { gitSha: WORKFLOW_SHA } }),
+  });
+  try {
+    const found = extractEmbeddedGitSha(apk);
+    assert.equal(found.gitSha, APP_SHA);
+    assert.match(found.source, /anychess-git-sha\.txt/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('extractEmbeddedGitSha reads expo-constants app.config when asset missing', () => {
+  const { dir, apk } = makeApkFixture({
+    'assets/app.config': JSON.stringify({ extra: { gitSha: APP_SHA, anychessVariant: 'preview' } }),
+  });
+  try {
+    const found = extractEmbeddedGitSha(apk);
+    assert.equal(found.gitSha, APP_SHA);
+    assert.match(found.source, /app\.config/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('evaluatePreviewApkFacts rejects missing, wrong, and accepts matching embedded gitSha', () => {
+  const base = goodFacts();
+  assert.equal(
+    evaluatePreviewApkFacts(base, { versionCode: 28, expectedGitSha: APP_SHA }).ok,
+    false,
+  );
+  assert.match(
+    evaluatePreviewApkFacts(base, { versionCode: 28, expectedGitSha: APP_SHA }).errors.join('; '),
+    /embedded gitSha missing/,
+  );
+  assert.equal(
+    evaluatePreviewApkFacts(
+      { ...base, embeddedGitSha: WORKFLOW_SHA, embeddedGitShaSource: 'assets/app.config' },
+      { versionCode: 28, expectedGitSha: APP_SHA },
+    ).ok,
+    false,
+  );
+  assert.match(
+    evaluatePreviewApkFacts(
+      { ...base, embeddedGitSha: WORKFLOW_SHA, embeddedGitShaSource: 'assets/app.config' },
+      { versionCode: 28, expectedGitSha: APP_SHA },
+    ).errors.join('; '),
+    /embedded gitSha .* != expected app commit/,
+  );
+  const ok = evaluatePreviewApkFacts(
+    { ...base, embeddedGitSha: APP_SHA, embeddedGitShaSource: 'assets/anychess-git-sha.txt' },
+    { versionCode: 28, expectedGitSha: APP_SHA },
+  );
+  assert.equal(ok.ok, true);
+  assert.equal(ok.embeddedGitSha, APP_SHA);
 });
