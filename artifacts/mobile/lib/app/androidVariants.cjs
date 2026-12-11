@@ -27,7 +27,11 @@ const DEV_CLIENT_MODULES = [
   'expo-dev-menu',
   'expo-dev-menu-interface',
 ];
-const CI_GIT_SHA_FILE = path.join(__dirname, 'ci-git-sha.txt');
+/** Included in the EAS project archive (NOT gitignored). Written by Preview GHA. */
+const PREVIEW_APP_GIT_SHA_FILE = path.join(__dirname, '../../ci/preview-app-git-sha.txt');
+/** Legacy path — was gitignored, so EAS local dropped it and the worker fell back to GITHUB_SHA. */
+const LEGACY_CI_GIT_SHA_FILE = path.join(__dirname, 'ci-git-sha.txt');
+const FULL_GIT_SHA = /^[0-9a-f]{40}$/i;
 
 function pluginName(plugin) {
   return Array.isArray(plugin) ? plugin[0] : plugin;
@@ -37,18 +41,34 @@ function withoutDevClient(plugins) {
   return plugins.filter((plugin) => pluginName(plugin) !== 'expo-dev-client');
 }
 
-/** Full SHA from CI file (survives Gradle env filtering) or env; else "local". */
-function resolveGitSha(env = process.env) {
+function readGitShaFile(filePath) {
   try {
-    if (fs.existsSync(CI_GIT_SHA_FILE)) {
-      const fromFile = fs.readFileSync(CI_GIT_SHA_FILE, 'utf8').trim();
-      if (/^[0-9a-f]{40}$/i.test(fromFile) || fromFile === 'local') return fromFile;
-    }
+    if (!fs.existsSync(filePath)) return null;
+    const value = fs.readFileSync(filePath, 'utf8').trim();
+    if (FULL_GIT_SHA.test(value) || value === 'local') return value;
   } catch {
     // ignore unreadable override file
   }
-  // Provenance: EAS_BUILD_GIT_COMMIT_HASH wins over GITHUB_SHA; local stays "local".
-  return env.EAS_BUILD_GIT_COMMIT_HASH || env.GITHUB_SHA || 'local';
+  return null;
+}
+
+/**
+ * Full SHA for Preview provenance. Prefer archive-included file + dedicated env
+ * (reach the real EAS worker). Do not rely on mutating GITHUB_SHA in the outer shell.
+ * A committed placeholder of "local" must not override real CI/EAS env SHAs.
+ */
+function resolveGitSha(env = process.env) {
+  const fromArchiveFile = readGitShaFile(PREVIEW_APP_GIT_SHA_FILE);
+  if (fromArchiveFile && FULL_GIT_SHA.test(fromArchiveFile)) return fromArchiveFile;
+  const dedicated = String(env.ANYCHESS_PREVIEW_APP_GIT_SHA || '').trim();
+  if (FULL_GIT_SHA.test(dedicated)) return dedicated;
+  const easHash = String(env.EAS_BUILD_GIT_COMMIT_HASH || '').trim();
+  if (FULL_GIT_SHA.test(easHash)) return easHash;
+  // Last resort only — GHA workflow tip must not win when an app override exists.
+  const github = String(env.GITHUB_SHA || '').trim();
+  if (FULL_GIT_SHA.test(github)) return github;
+  if (fromArchiveFile === 'local' || dedicated === 'local' || easHash === 'local') return 'local';
+  return 'local';
 }
 
 function resolveAndroidVariant(variant, env = process.env) {
@@ -119,7 +139,10 @@ module.exports = {
   PREVIEW_PACKAGE,
   STANDALONE_PACKAGE,
   DEV_CLIENT_MODULES,
-  CI_GIT_SHA_FILE,
+  PREVIEW_APP_GIT_SHA_FILE,
+  LEGACY_CI_GIT_SHA_FILE,
+  /** @deprecated Use PREVIEW_APP_GIT_SHA_FILE — kept for older test imports. */
+  CI_GIT_SHA_FILE: PREVIEW_APP_GIT_SHA_FILE,
   resolveGitSha,
   resolveAndroidVariant,
 };
