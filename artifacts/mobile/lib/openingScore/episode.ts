@@ -35,7 +35,12 @@ export class RevisionScoreEpisode {
   private readonly owner = activeScoreOwner();
   private readonly knowledge: ReturnType<typeof scoreKnowledge>;
 
-  constructor(private mode: ScoreEvent['mode'], private line: OpeningLineIdentity | null, resumeId?: string) {
+  private readonly mode: ScoreEvent['mode'];
+  private line: OpeningLineIdentity | null;
+
+  constructor(mode: ScoreEvent['mode'], line: OpeningLineIdentity | null, resumeId?: string) {
+    this.mode = mode;
+    this.line = line;
     const fallbackId = newOpeningStatsId('score');
     if (resumeId || !line) {
       this.id = resumeId ?? fallbackId;

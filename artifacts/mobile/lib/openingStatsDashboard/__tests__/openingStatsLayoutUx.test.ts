@@ -82,13 +82,12 @@ describe('stats screen loading vs content isolation', () => {
     assert.match(src, /flex:\s*1,\s*gap:\s*10,\s*minHeight:\s*0/);
   });
 
-  it('splits overview into mastery vs period performance blocks', () => {
-    // Lot 12D V2: knowledge block then performances (maquettes 05+).
+  it('keeps mastery in the overview and presents period results in the Score tab', () => {
     const src = read('app/openings/stats.tsx');
     assert.match(src, /openings\.statsKnowledgeTitle/);
-    assert.match(src, /openings\.statsPerformancesTitle/);
+    assert.match(src, /opening-score-progress/);
     assert.match(src, /statsMetricLearning|statsMetricUnworked|statsMetricAcquired/);
-    assert.match(src, /statsMetricFirstTry/);
+    assert.match(src, /<RevisionScoreProgress/);
     assert.doesNotMatch(src, /statsWhatToWorkNow|stats-what-to-work/);
     assert.match(src, /stats-link-review|hubReviewCta/);
   });

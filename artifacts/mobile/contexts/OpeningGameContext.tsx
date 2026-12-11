@@ -1,5 +1,5 @@
-import { AppState } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { useRevisionScoreClock } from '@/hooks/useRevisionScoreClock';
+import type { ScoreCompletion } from '@/lib/openingScore/score';
 import { isOpeningExerciseParkedForCourse } from '@/lib/openingExerciseNav';
 import { RevisionScoreEpisode, scoreLine } from '@/lib/openingScore/episode';
 import { requestPgnExport } from '@/lib/files/presentChessExport';
@@ -203,6 +203,7 @@ interface ProviderProps {
   reviewFileId?: string | null;
   scoreTarget?: { fileId: string; pathId: string } | null;
   scorePath?: readonly string[] | null;
+  scoreCredit?: { readonly current: { creditMode: ScoreCompletion['credit'] } | null };
   scoreSide?: 'white' | 'black';
   scoreResumeId?: string;
   /** Persist a finished Review attempt (idempotent). */
@@ -233,6 +234,7 @@ export function OpeningGameProvider({
   reviewFileId = null,
   scoreTarget,
   scorePath,
+  scoreCredit,
   scoreSide,
   scoreResumeId,
   onPersistReviewResult,
@@ -415,23 +417,13 @@ export function OpeningGameProvider({
       void scoreRef.current.ready.then(setScoreEpisodeId);
     }
   }, [scoreTarget, scoreSide, scoreResumeId]);
-  useFocusEffect(useCallback(() => {
-    scoreRef.current?.resumeClock();
-    const sub = AppState.addEventListener('change', state => {
-      if (state === 'active') scoreRef.current?.resumeClock();
-      else scoreRef.current?.pauseClock();
-    });
-    return () => {
-      sub.remove();
-      scoreRef.current?.pauseClock();
-    };
-  }, []));
+  useRevisionScoreClock(scoreRef);
   React.useEffect(() => {
     if (trainingState !== 'lineComplete') return;
     if (scorePath && countUserMovesToFind(scorePath, playerColorRef.current) > 0) {
-      scoreRef.current?.finish(scorePath, gameRef.current.history(), 'full');
+      scoreRef.current?.finish(scorePath, gameRef.current.history(), scoreCredit?.current?.creditMode ?? 'full', scoreTarget?.pathId);
     } else scoreEvent('interrupt');
-  }, [gameRef, playerColorRef, scoreEvent, scorePath, trainingState]);
+  }, [gameRef, playerColorRef, scoreEvent, scorePath, scoreCredit, scoreTarget?.pathId, trainingState]);
 
   React.useEffect(() => {
     const lifetime = { mounted: true };

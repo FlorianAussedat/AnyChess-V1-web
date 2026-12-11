@@ -130,3 +130,15 @@ test('one exercise is classified once, with reveal and help taking priority', ()
   assert.equal(scoreQuality(results, 'recite').revealed, 1);
   assert.equal(scoreQuality(results, 'play').revealed, 0);
 });
+
+test('a completed Play presentation with withheld credit retains its penalty and earns no bonus', () => {
+  const [result] = projectScores([
+    event(0, 'start', { mode: 'play' }),
+    event(1, 'knowledge', { mode: 'play', knowledge: 'learning' }),
+    event(2, 'wrong', { mode: 'play' }),
+    event(3, 'complete', { mode: 'play', completion: { ...proof, credit: 'withheld' } }),
+  ]);
+  assert.equal(result?.completed, true);
+  assert.equal(result?.bonus, 0);
+  assert.equal(result?.delta, -3);
+});

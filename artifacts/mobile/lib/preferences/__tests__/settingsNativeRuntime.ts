@@ -8,3 +8,9 @@ export const Platform = {
     return options[state.platform] ?? options.default;
   },
 };
+
+export const AppState = {
+  addEventListener() {
+    return { remove() {} };
+  },
+};

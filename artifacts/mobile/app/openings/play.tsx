@@ -448,6 +448,7 @@ export default function OpeningPlayRoute() {
       reviewFileId={revisionIds?.fileId ?? parkedRef.current?.fileId ?? null}
       scoreTarget={scoreTarget}
       scorePath={scorePath}
+      scoreCredit={bifurcationRef}
       scoreSide={playerColor === 'b' ? 'black' : 'white'}
       scoreResumeId={peekParkedOpeningExerciseAttempt()?.mode === 'play' &&
         peekParkedOpeningExerciseAttempt()?.fileId === revisionIds?.fileId &&

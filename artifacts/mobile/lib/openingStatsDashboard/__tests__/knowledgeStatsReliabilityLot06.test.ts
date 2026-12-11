@@ -442,7 +442,7 @@ describe('Lot 06 reliability — by-opening navigation & aggregation', () => {
     assert.match(src, /stats-by-opening-see-all/);
     assert.match(src, /setStateFilter\(null\)/);
     assert.match(src, /statsActivationUnavailable/);
-    assert.match(src, /stats-activity-metrics/);
+    assert.match(src, /opening-score-progress/);
   });
 
   it('attempt detail never surfaces raw credit enums in the screen', () => {
