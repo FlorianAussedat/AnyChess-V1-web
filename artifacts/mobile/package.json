@@ -38,7 +38,7 @@
     "ios": "expo run:ios",
     "theoretical-endgame:prove": "node scripts/prove-theoretical-endgame-pool.mjs",
     "preview:check": "node scripts/check-preview-build.mjs --local",
-    "eas-build-post-install": "node scripts/check-preview-build.mjs --eas-hook && node modules/vosk-asr/scripts/fetch-vosk-models.mjs"
+    "eas-build-post-install": "node scripts/check-preview-build.mjs --eas-hook && node scripts/assert-preview-app-git-sha.mjs --eas-hook && node modules/vosk-asr/scripts/fetch-vosk-models.mjs"
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",

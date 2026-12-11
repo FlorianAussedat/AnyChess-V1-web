@@ -481,9 +481,8 @@ jobs:
         working-directory: artifacts/mobile
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          EAS_BUILD_GIT_COMMIT_HASH: ${{ steps.meta.outputs.sha }}
-          # GHA always injects workflow GITHUB_SHA; force app commit so Gradle/createExpoConfig cannot embed the workflow tip.
-          GITHUB_SHA: ${{ steps.meta.outputs.sha }}
+          # Outer-shell env alone does NOT reach the EAS local worker (run 48697506307).
+          # App SHA is transmitted via ci/preview-app-git-sha.txt (archive) + eas.json profile env.
           EAS_LOCAL_BUILD_WORKINGDIR: ${{ env.EAS_LOCAL_BUILD_WORKINGDIR }}
           EAS_LOCAL_BUILD_ARTIFACTS_DIR: ${{ env.EAS_LOCAL_BUILD_ARTIFACTS_DIR }}
           GRADLE_CACHE_HIT: ${{ steps.gradle-cache.outputs.cache-hit }}
@@ -492,9 +491,28 @@ jobs:
           set -euo pipefail
           BUILD_START="$(date +%s)"
           mkdir -p "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}" "${EAS_LOCAL_BUILD_WORKINGDIR}"
-          # Persist app SHA for resolveAndroidVariant / createExpoConfig even if Gradle filters env.
-          printf '%s\n' "${APP_SHA}" > lib/app/ci-git-sha.txt
-          # Export public Preview env into this shell (and thus the local EAS worker) without printing values.
+          # Archive-included SHA (NOT gitignored). Do not use lib/app/ci-git-sha.txt — EAS drops it.
+          printf '%s\n' "${APP_SHA}" > ci/preview-app-git-sha.txt
+          # Inject into eas.json preview.env so the real worker inherits the app commit.
+          # Do not rely on mutating GITHUB_SHA in this shell.
+          node <<'NODE'
+          const fs = require('fs');
+          const sha = process.env.APP_SHA;
+          if (!/^[0-9a-f]{40}$/i.test(sha)) {
+            console.error('APP_SHA must be a full commit');
+            process.exit(1);
+          }
+          const path = 'eas.json';
+          const eas = JSON.parse(fs.readFileSync(path, 'utf8'));
+          eas.build.preview.env = {
+            ...eas.build.preview.env,
+            ANYCHESS_PREVIEW_APP_GIT_SHA: sha,
+            EAS_BUILD_GIT_COMMIT_HASH: sha,
+          };
+          fs.writeFileSync(path, `${JSON.stringify(eas, null, 2)}\n`);
+          console.log('Injected ANYCHESS_PREVIEW_APP_GIT_SHA + EAS_BUILD_GIT_COMMIT_HASH into eas.json preview.env');
+          NODE
+          # Export public Preview env into this shell without printing values.
           while IFS= read -r line || [ -n "${line}" ]; do
             case "${line}" in
               ''|\#*) continue ;;
@@ -503,6 +521,8 @@ jobs:
                 ;;
             esac
           done < .env
+          export ANYCHESS_PREVIEW_APP_GIT_SHA="${APP_SHA}"
+          export EAS_BUILD_GIT_COMMIT_HASH="${APP_SHA}"
           for key in EXPO_PUBLIC_SUPABASE_URL EXPO_PUBLIC_SUPABASE_ANON_KEY EXPO_PUBLIC_APP_CLIENT EXPO_PUBLIC_AUTH_CONFIRM_URL; do
             if [ -z "${!key:-}" ]; then
               echo "::error::Missing ${key} in build environment after .env export"
@@ -510,7 +530,10 @@ jobs:
             fi
           done
           echo "Public Preview env exported into EAS local workspace (values omitted)"
-          # Pre-Gradle gate: resolved Expo config under the same env the worker will see.
+          # Prove the SHA file is in the EAS archive (not gitignored) before a full compile.
+          node scripts/assert-eas-archive-git-sha.mjs --expected "${APP_SHA}"
+          # Outer preflight (worker also runs assert-preview-app-git-sha via eas-build-post-install).
+          node scripts/assert-preview-app-git-sha.mjs
           node <<'NODE'
           const { resolveAndroidVariant } = require('./lib/app/androidVariants.cjs');
           const expected = process.env.APP_SHA;
@@ -543,8 +566,10 @@ jobs:
             echo "- cold_vs_warm: compare eas_local_seconds across runs (deps cache hit ≈ warmer)"
           } >> "${GITHUB_STEP_SUMMARY}"
           test -f "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}/AnyChess-Preview.apk"
-          # Scrub .env + CI sha override in the build step; keystore scrub is separate.
+          # Scrub .env; restore tracked placeholders (never leave a real SHA or secrets on disk).
           rm -f .env .env.local lib/app/ci-git-sha.txt || true
+          printf 'local\n' > ci/preview-app-git-sha.txt
+          git checkout -- eas.json 2>/dev/null || true
 
       - name: Scrub local keystores after EAS local (separate from compile)
         if: ${{ always() && steps.eas-build.conclusion != 'skipped' }}
