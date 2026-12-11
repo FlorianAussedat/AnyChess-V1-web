@@ -35,6 +35,9 @@ yarn-error.*
 # local env files
 .env*.local
 
+# CI-only provenance override (written by Preview GHA before eas --local)
+lib/app/ci-git-sha.txt
+
 # Release signing material. Never commit the keystore or its passwords.
 .signing/
 

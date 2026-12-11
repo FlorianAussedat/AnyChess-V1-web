@@ -30,6 +30,7 @@ function parseArgs(argv) {
     versionCode: DEFAULTS.versionCode,
     requireNative: true,
     expectedSha256: null,
+    expectedGitSha: null,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
@@ -41,6 +42,8 @@ function parseArgs(argv) {
       args.requireNative = false;
     } else if (a === '--expected-sha256') {
       args.expectedSha256 = String(argv[++i] || '').trim().toLowerCase();
+    } else if (a === '--expected-git-sha') {
+      args.expectedGitSha = String(argv[++i] || '').trim().toLowerCase();
     } else if (a.startsWith('-')) {
       throw new Error(`Unknown flag: ${a}`);
     } else if (!args.apk) {
@@ -52,6 +55,9 @@ function parseArgs(argv) {
   if (!args.apk) throw new Error('APK path required');
   if (!Number.isInteger(args.versionCode) || args.versionCode < 1) {
     throw new Error('Invalid --version-code');
+  }
+  if (args.expectedGitSha && !/^[0-9a-f]{40}$/.test(args.expectedGitSha)) {
+    throw new Error('Invalid --expected-git-sha (want 40 hex chars)');
   }
   return args;
 }
@@ -141,12 +147,55 @@ function defaultFileSha256(apk) {
   return normalizeFileSha256(out.split(/\s+/)[0] || '');
 }
 
+function defaultReadZipEntry(apk, entry) {
+  const result = spawnSync('unzip', ['-p', apk, entry], { encoding: 'buffer', maxBuffer: 32 * 1024 * 1024 });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(`unzip -p failed for ${entry}: ${(result.stderr || Buffer.alloc(0)).toString('utf8').trim()}`);
+  }
+  return Buffer.isBuffer(result.stdout) ? result.stdout : Buffer.from(result.stdout || '');
+}
+
+/**
+ * Read provenance gitSha from the APK. Prefer the dedicated asset written at prebuild,
+ * then expo-constants `assets/app.config` JSON. Never prints secrets.
+ */
+export function extractEmbeddedGitSha(apkPath, deps = {}) {
+  const listZipEntries = deps.listZipEntries || defaultListZipEntries;
+  const readZipEntry = deps.readZipEntry || defaultReadZipEntry;
+  const entries = listZipEntries(apkPath);
+
+  const shaAsset = entries.find(
+    (e) => e === 'assets/anychess-git-sha.txt' || e.endsWith('/anychess-git-sha.txt'),
+  );
+  if (shaAsset) {
+    const text = readZipEntry(apkPath, shaAsset).toString('utf8').trim();
+    return { source: shaAsset, gitSha: text || null };
+  }
+
+  const configEntry = entries.find((e) => e === 'assets/app.config' || e.endsWith('/app.config'));
+  if (configEntry) {
+    try {
+      const json = JSON.parse(readZipEntry(apkPath, configEntry).toString('utf8'));
+      const gitSha = json?.extra?.gitSha != null ? String(json.extra.gitSha) : null;
+      return { source: configEntry, gitSha };
+    } catch (error) {
+      return { source: configEntry, gitSha: null, parseError: String(error.message || error) };
+    }
+  }
+
+  return { source: null, gitSha: null };
+}
+
 /** Pure evaluation over already-collected APK facts (unit-testable). */
 export function evaluatePreviewApkFacts(facts, options = {}) {
   const expectedCode = options.versionCode ?? DEFAULTS.versionCode;
   const requireNative = options.requireNative ?? true;
   const expectedFileSha = options.expectedSha256
     ? normalizeFileSha256(options.expectedSha256)
+    : null;
+  const expectedGitSha = options.expectedGitSha
+    ? String(options.expectedGitSha).trim().toLowerCase()
     : null;
   const errors = [];
 
@@ -165,6 +214,17 @@ export function evaluatePreviewApkFacts(facts, options = {}) {
   if (expectedFileSha) {
     if (!facts.fileSha256 || facts.fileSha256 !== expectedFileSha) {
       errors.push('APK file SHA-256 does not match expected provenance digest');
+    }
+  }
+  if (expectedGitSha) {
+    const embedded = facts.embeddedGitSha != null ? String(facts.embeddedGitSha).trim().toLowerCase() : null;
+    if (!embedded) {
+      errors.push(`embedded gitSha missing (expected app commit ${expectedGitSha})`);
+    } else if (embedded !== expectedGitSha) {
+      errors.push(
+        `embedded gitSha ${embedded} != expected app commit ${expectedGitSha}` +
+          (facts.embeddedGitShaSource ? ` (from ${facts.embeddedGitShaSource})` : ''),
+      );
     }
   }
   if (requireNative) {
@@ -199,6 +259,8 @@ export function evaluatePreviewApkFacts(facts, options = {}) {
     certSha256: normalizeSha(facts.certSha256),
     fileSha256: facts.fileSha256 || null,
     sizeBytes: facts.sizeBytes ?? null,
+    embeddedGitSha: facts.embeddedGitSha || null,
+    embeddedGitShaSource: facts.embeddedGitShaSource || null,
     ok: errors.length === 0,
     errors,
   };
@@ -210,11 +272,15 @@ export function verifyPreviewApk(apkPath, options = {}, deps = {}) {
   const readCertSha256 = deps.readCertSha256 || defaultReadCertSha256;
   const listZipEntries = deps.listZipEntries || defaultListZipEntries;
   const fileSha256Fn = deps.fileSha256 || defaultFileSha256;
+  const extractGitSha = deps.extractEmbeddedGitSha || extractEmbeddedGitSha;
   const exists = deps.exists || ((p) => fs.existsSync(p));
   const statSize = deps.statSize || ((p) => fs.statSync(p).size);
 
   if (!exists(apk)) throw new Error(`APK not found: ${apk}`);
   const badging = readBadging(apk);
+  const embedded = options.expectedGitSha
+    ? extractGitSha(apk, { listZipEntries, readZipEntry: deps.readZipEntry })
+    : { source: null, gitSha: null };
   const summary = evaluatePreviewApkFacts(
     {
       packageName: badging.packageName,
@@ -225,6 +291,8 @@ export function verifyPreviewApk(apkPath, options = {}, deps = {}) {
       entries: listZipEntries(apk),
       fileSha256: fileSha256Fn(apk),
       sizeBytes: statSize(apk),
+      embeddedGitSha: embedded.gitSha,
+      embeddedGitShaSource: embedded.source,
     },
     options,
   );
@@ -243,6 +311,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       versionCode: args.versionCode,
       requireNative: args.requireNative,
       expectedSha256: args.expectedSha256,
+      expectedGitSha: args.expectedGitSha,
     });
     console.log('[anychess preview] APK verification OK');
     console.log(
@@ -254,6 +323,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
           certSha256: summary.certSha256,
           fileSha256: summary.fileSha256,
           sizeBytes: summary.sizeBytes,
+          embeddedGitSha: summary.embeddedGitSha,
+          embeddedGitShaSource: summary.embeddedGitShaSource,
         },
         null,
         2,

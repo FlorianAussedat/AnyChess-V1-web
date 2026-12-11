@@ -72,6 +72,7 @@ it('resolves four distinct Android identities and an autonomous Preview without 
   const c=configs[3]; assert.equal(c.name,'AnyChess Preview');assert.equal(c.version,'0.0.8');assert.equal(c.android.package,'com.anychess.preview');assert.equal(c.scheme,'anychesspreview');assert.equal(c.android.versionCode,28);
   assert.deepEqual(c.autolinking.exclude,DEV_CLIENT_MODULES);
   assert.ok(c.plugins.includes('./plugins/withPreviewSigning.js'));
+  assert.ok(c.plugins.includes('./plugins/withPreviewGitSha.js'));
   assert.ok(c.plugins.includes('./modules/stockfish-uci/app.plugin.js'));
   assert.ok(c.plugins.includes('./plugins/withStandaloneAutolinking.js'));
   assert.ok(c.plugins.includes('./plugins/withStandaloneSchemes.js'));
