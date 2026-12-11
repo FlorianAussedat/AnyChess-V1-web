@@ -1,30 +1,59 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
 import { buildOpeningLineIdentity } from '../../openingStats/identity.ts';
-import { INSERT_SCORE_EVENT, SCORE_SCHEMA, UPSERT_SCORE_RESULT } from '../schema.ts';
+import { ExpoOpeningsSqlDatabase } from '../../openingsSqlite/ExpoOpeningsSqlDatabase.ts';
+import type { SqlValue } from '../../openingsSqlite/OpeningsSqlDatabase.ts';
+import { OPENING_SRS_INDEPENDENT_GAP_MS } from '../../openingRevision/config.ts';
+import { INSERT_SCORE_EVENT, SCORE_SCHEMA } from '../schema.ts';
+import { appendScoreEvent, loadScore, rebuildScoreProjection } from '../store.ts';
 import { projectScores, scorePeriod, type ScoreEvent, type ScoreSummary } from '../score.ts';
 
-/**
- * Node micro-benchmarks for score projection sizes.
- * These are not Android measurements — document separately for Pixel/vc29.
- */
-function makeEvents(count: number, lines: number): ScoreEvent[] {
+function mockAdapter(sqlite: DatabaseSync) {
+  let depth = 0;
+  return {
+    async exec(sql: string) { sqlite.exec(sql); },
+    async run(sql: string, params: readonly SqlValue[] = []) {
+      sqlite.prepare(sql).run(...params);
+    },
+    async getAll(sql: string, params: readonly SqlValue[] = []) {
+      return sqlite.prepare(sql).all(...params);
+    },
+    async getFirst(sql: string, params: readonly SqlValue[] = []) {
+      return sqlite.prepare(sql).get(...params) ?? null;
+    },
+    async withTransaction<T>(fn: () => Promise<T>) {
+      if (depth === 0) sqlite.exec('BEGIN');
+      depth += 1;
+      try {
+        const result = await fn();
+        depth -= 1;
+        if (depth === 0) sqlite.exec('COMMIT');
+        return result;
+      } catch (error) {
+        depth -= 1;
+        if (depth === 0) sqlite.exec('ROLLBACK');
+        throw error;
+      }
+    },
+  };
+}
+
+function seedEvents(count: number, lines: number): ScoreEvent[] {
   const events: ScoreEvent[] = [];
   for (let i = 0; i < count; i += 1) {
     const lineIndex = i % lines;
     const line = buildOpeningLineIdentity({
-      fileId: `file-${lineIndex % Math.max(1, Math.floor(lines / 10))}`,
+      fileId: `file-${lineIndex % Math.max(1, Math.floor(lines / 10) || 1)}`,
       pathId: `path-${lineIndex}`,
       contentRevision: 1,
     });
     const episodeId = `ep-${i}`;
     const attemptId = `at-${i}`;
-    const at = 1_700_000_000_000 + i * 1000;
+    const at = 1_700_000_000_000 + i * OPENING_SRS_INDEPENDENT_GAP_MS;
     events.push({
       episodeId, attemptId, sequence: 0, rulesVersion: 1, at, mode: i % 2 ? 'play' : 'recite',
-      line, kind: 'knowledge', knowledge: lineIndex % 5 === 0 ? 'acquired' : 'learning',
-      srsDue: lineIndex % 5 === 0 ? i % 3 !== 0 : true,
+      line, kind: 'knowledge', knowledge: 'learning', srsDue: true,
     });
     events.push({
       episodeId, attemptId, sequence: 1, rulesVersion: 1, at: at + 1, mode: i % 2 ? 'play' : 'recite',
@@ -35,76 +64,91 @@ function makeEvents(count: number, lines: number): ScoreEvent[] {
   return events;
 }
 
-function time(label: string, fn: () => void) {
-  const start = performance.now();
-  fn();
-  const ms = performance.now() - start;
-  return { label, ms };
-}
-
-test('projects 10k and 100k events with indexed SQLite summary writes', () => {
-  const cases = [
-    { lines: 100, events: 1_000 },
-    { lines: 1_000, events: 10_000 },
-    { lines: 5_000, events: 10_000 },
-    { lines: 5_000, events: 100_000, skipSqliteInsert: true },
-  ] as const;
-  const report: { label: string; ms: number; results: number }[] = [];
-  for (const fixture of cases) {
-    const { lines, events: eventCount } = fixture;
-    const events = makeEvents(eventCount, lines);
-    let results: ScoreSummary[] = [];
-    const projected = time(`project ${eventCount} events / ${lines} lines`, () => {
-      results = projectScores(events).map(({ attempts, ...summary }) => summary);
-    });
-    report.push({ ...projected, results: results.length });
-    assert.ok(results.length > 0);
-    assert.ok(projected.ms < 30_000, projected.label);
-    if ('skipSqliteInsert' in fixture && fixture.skipSqliteInsert) {
-      const hubMem = time('hub period from in-memory summaries', () => {
-        scorePeriod(results, results[0]?.accountedAt ?? 0, results.at(-1)?.accountedAt ?? 0);
-      });
-      report.push({ ...hubMem, results: results.length });
-      assert.ok(hubMem.ms < 5_000, hubMem.label);
-      continue;
+test('pipeline append/flush/load on a populated journal stays line-local', async t => {
+  const report: { label: string; ms: number; results?: number }[] = [];
+  for (const size of [1_000, 10_000, 100_000] as const) {
+    const sqlite = new DatabaseSync(':memory:');
+    sqlite.exec(SCORE_SCHEMA);
+    const events = seedEvents(size, Math.min(size, 5_000));
+    const insert = sqlite.prepare(INSERT_SCORE_EVENT);
+    sqlite.exec('BEGIN');
+    for (const e of events) {
+      insert.run(
+        e.attemptId, e.sequence, e.episodeId, e.line?.fileId ?? null, e.line?.pathId ?? null,
+        e.at, e.mode, JSON.stringify(e),
+      );
     }
-    const db = new DatabaseSync(':memory:');
-    db.exec(SCORE_SCHEMA);
-    const insert = db.prepare(INSERT_SCORE_EVENT);
-    const writeEvents = time(`sqlite insert ${eventCount} events`, () => {
-      db.exec('BEGIN');
-      for (const e of events) {
-        insert.run(
-          e.attemptId, e.sequence, e.episodeId, e.line?.fileId ?? null, e.line?.pathId ?? null,
-          e.at, e.mode, JSON.stringify(e),
-        );
-      }
-      db.exec('COMMIT');
+    sqlite.exec('COMMIT');
+
+    t.mock.method(ExpoOpeningsSqlDatabase, 'open', async () =>
+      mockAdapter(sqlite) as unknown as ExpoOpeningsSqlDatabase);
+    const owner = `bench-${size}-${Date.now()}`;
+    const rebuiltAt = performance.now();
+    await rebuildScoreProjection(owner);
+    report.push({
+      label: `rebuildScoreProjection ${size} episodes (${events.length} events)`,
+      ms: performance.now() - rebuiltAt,
+      results: size,
     });
-    const upsert = db.prepare(UPSERT_SCORE_RESULT);
-    const writeResults = time(`sqlite upsert ${results.length} summaries`, () => {
-      db.exec('BEGIN');
-      for (const result of results) {
-        upsert.run(
-          result.id, result.episodeId, result.line.fileId, result.line.pathId,
-          result.accountedAt, result.endedAt, result.mode, JSON.stringify(result),
-        );
-      }
-      db.exec('COMMIT');
+
+    const before = await loadScore(undefined, owner);
+    const untouched = before.results.find(r => r.line.pathId === 'path-1');
+    assert.ok(untouched);
+    const untouchedPayload = String(sqlite.prepare(
+      `SELECT payload FROM score_results WHERE path_id = ?`,
+    ).get(untouched.line.pathId)?.payload);
+
+    const probeLine = buildOpeningLineIdentity({ fileId: 'probe', pathId: 'probe-line', contentRevision: 1 });
+    const appendStart = performance.now();
+    await appendScoreEvent({
+      episodeId: `probe-${size}`, attemptId: `probe-${size}`, sequence: 0, rulesVersion: 1,
+      at: Date.now(), mode: 'play', line: probeLine, kind: 'wrong',
+    }, owner);
+    report.push({
+      label: `appendScoreEvent+flush on ${size}-episode journal`,
+      ms: performance.now() - appendStart,
+      results: before.results.length,
     });
-    const hub = time('hub period read from summaries', () => {
-      const rows = db.prepare('SELECT payload FROM score_results ORDER BY accounted_at').all()
-        .map(row => JSON.parse(String(row.payload)) as ScoreSummary);
-      scorePeriod(rows, rows[0]?.accountedAt ?? 0, rows.at(-1)?.accountedAt ?? 0);
+
+    const hubStart = performance.now();
+    await loadScore(undefined, owner);
+    report.push({
+      label: `loadScore hub after append (${size})`,
+      ms: performance.now() - hubStart,
+      results: before.results.length,
     });
-    report.push(
-      { ...writeEvents, results: results.length },
-      { ...writeResults, results: results.length },
-      { ...hub, results: results.length },
-    );
-    assert.ok(hub.ms < 5_000, hub.label);
-    db.close();
+
+    const afterPayload = String(sqlite.prepare(
+      `SELECT payload FROM score_results WHERE path_id = ?`,
+    ).get(untouched.line.pathId)?.payload);
+    assert.equal(afterPayload, untouchedPayload, `other line rewritten at size ${size}`);
+    const probeRows = sqlite.prepare(
+      `SELECT COUNT(*) AS n FROM score_results WHERE path_id = ?`,
+    ).get(probeLine.pathId) as { n: number };
+    assert.equal(probeRows.n, 1);
+    sqlite.close();
+    t.mock.reset();
   }
+
+  const projectStart = performance.now();
+  const bulk = seedEvents(100_000, 5_000);
+  projectScores(bulk);
+  report.push({ label: 'projectScores 100k events / 5k lines', ms: performance.now() - projectStart });
+  const summaries = projectScores(bulk.slice(0, 2_000)).map(({ attempts, ...s }) => s as ScoreSummary);
+  const periodStart = performance.now();
+  scorePeriod(summaries, summaries[0]!.accountedAt, summaries.at(-1)!.accountedAt);
+  report.push({ label: 'scorePeriod 1k summaries', ms: performance.now() - periodStart });
+
   // eslint-disable-next-line no-console
-  console.log(JSON.stringify({ platform: 'node', benches: report }, null, 2));
+  console.log(JSON.stringify({
+    platform: 'node',
+    note: 'Real appendScoreEvent/flushScore/loadScore/rebuildScoreProjection via Expo adapter mock + node:sqlite. Not Android.',
+    scorePresentationCost:
+      'scorePresentation still loads openingStatsStore.loadAll then filters to the line before pedagogy/SRS projection.',
+    benches: report,
+  }, null, 2));
+
+  for (const row of report) {
+    if (row.label.startsWith('appendScoreEvent')) assert.ok(row.ms < 5_000, row.label);
+  }
 });

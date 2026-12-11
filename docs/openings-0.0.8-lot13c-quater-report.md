@@ -1,64 +1,50 @@
-# AnyChess 0.0.8 · Lot 13C quater
+# AnyChess 0.0.8 · Lot 13C quater — clôture + Preview vc29
 
-Base vérifiée sur la branche distante `major-update/0.0.8`
-`cc0499cb07dcf9455e4405119a007a18b4144c07` (Preview vc28)
+Base vc28 : `cc0499cb07dcf9455e4405119a007a18b4144c07`  
+Branche : `cursor/lot13c-quater-revision-score-252d` · PR #220  
+Package Preview : `com.anychess.preview` · **versionCode 29**
 
-Branche : `cursor/lot13c-quater-revision-score-252d` · PR #220 (brouillon)
+## Décisions produit (acceptées)
 
-## Vocabulaire
+Barème, éligibilité 18 h, crédits partiels, score commun Jouer/Réciter : inchangés.  
+Sauvegarde / sync du journal de score : **reportées au lot 13D** (avertissement Sauvegardes conservé).  
+Pas de chantier stockage 0.0.9 ni migration Supabase production.
 
-| Terme | Définition |
-|-------|------------|
-| Tentative | Une présentation (`attemptId`) : start → actions → complete/interrupt |
-| Épisode | Regroupement de tentatives immédiates (réessai, fenêtre 5 min, reprise parked) |
-| Ligne | Identité `fileId` + `pathId` (+ `contentRevision` pour l’éligibilité) |
-| Résultat net | Un solde `delta` par couple épisode×ligne (pénalités cumulées, un bonus max) |
-| Indicateurs par mode | Compteurs dérivés des événements de chaque mode, sans doubler le `delta` |
+## A. Projection SQLite incrémentale
 
-## Barème validé
+- `flushScore` n’écrit que les lignes touchées : lecture des événements de la ligne, `DELETE`/`INSERT` ciblés dans `score_results`, meta `event_count` dans la même transaction.
+- Reconstruction complète (`rebuildScoreProjection` / `ensureProjection`) réservée à la récupération (meta absente ou `event_count` divergent) et migration.
+- Adaptateur Expo : `withTransaction` bascule les écritures sur le handle `txn` de `withExclusiveTransactionAsync` (pas la connexion externe).
+- Sérialisation : file `journal.tail` par propriétaire.
+- Pending mémoire retiré seulement après commit durable des inserts.
+- Interruption mid-projection : rollback des `score_results` ; le journal d’événements reste canonique.
+- Échec de lecture total : exception (`scoreReadFailed`), jamais un faux score à zéro.
 
-- +10 ligne non acquise, terminée à crédit plein et éligible
-- +1 ligne acquise, terminée à crédit plein, due/en retard SRS à la présentation
-- −3 par erreur légale de théorie
-- −2 par indice effectivement délivré
-- −10 en cas de révélation
-- Plancher −10 par ligne et épisode
-- Aucun plancher du score global
+## B. Benchmarks pipeline réel (Node + adaptateur de test)
 
-## Éligibilité au bonus (règles définitives)
+Source : `docs/lot13c-quater/node-benchmarks.json`  
+(`appendScoreEvent` / `flushScore` / `loadScore` / `rebuildScoreProjection`)
 
-Le SRS **n’est pas modifié**. Le score lit uniquement la projection pédagogique et la maîtrise adaptive reconstruites à l’instant de présentation.
+| Opération | 1k épisodes | 10k | 100k |
+|-----------|-------------|-----|------|
+| rebuildScoreProjection | ~27 ms | ~254 ms | ~2573 ms |
+| append+flush (1 événement, ligne locale) | ~0,7 ms | ~0,3 ms | ~0,5 ms |
+| loadScore hub après append | ~4 ms | ~39 ms | ~482 ms |
 
-1. **Crédit plein** : parcours intégral prouvé, `credit === 'full'`, `contentRevision` concordante. `partial-from-join` et `withheld` : pénalités conservées, bonus nul (`ineligible-completion`).
-2. **État de départ** : événement `knowledge` (+ `srsDue`) au démarrage ; sur bifurcation, nouvel instantané pour la ligne active, sans inventer d’état.
-3. **Acquise** : +1 seulement si `srsDue === true`. Révision anticipée libre : pénalités OK, bonus `not-due`.
-4. **Non acquise** (`learning` / `unworked` / `consolidate`) : +10 au plus une fois par ligne toutes les `OPENING_SRS_INDEPENDENT_GAP_MS` (18 h, constante SRS existante). Les réussites à 6 minutes d’intervalle ou vingt répétitions faciles ne farmment pas le bonus (`recent-bonus`).
-5. **Réessais / 5 minutes** : même épisode, un seul résultat net, premier knowledge, pénalités cumulées.
-6. **Bilan** : chaque `bonusReason` est affiché (awarded, not-due, recent-bonus, knowledge-unavailable, ineligible-completion).
+Coût résiduel : `scorePresentation` charge encore `openingStatsStore.loadAll` puis filtre à la ligne avant pédagogie/SRS.
 
-Conséquences pour les révisions manuelles : l’utilisateur peut rejouer hors échéance autant qu’il veut ; le calendrier SRS reste celui de la pédagogie ; seul le bonus de score est filtré.
+## C. Vérifications automatisées (cette passe)
 
-## Attribution, complétude, qualité
+- `pnpm run test:opening-score` → 18/18
+- `pnpm run typecheck` → OK
+- Régressions ciblées Stockfish / Lot 06 / layout / activityDefaults / openings SQLite → OK
+- Aide utilisateur : délai **18 heures** explicite (barème RevisionScore)
+- Régressions vc28 documentées ; aucune nouvelle régression score acceptée
 
-- Jouer propage `bifurcation.creditMode` via `scoreCredit` ; Réciter déjà branché.
-- `scoreQuality` : les quatre catégories exclusives exigent un **crédit plein** ; partial/withheld/sans preuve → interruption.
-- Qualité globale : une fois par épisode (priorité révélation → aide → correction → parfait).
-- Qualité par mode : événements du mode concerné (pas le premier mode de l’épisode).
-- Périodes : `accountedAt` = premier événement scorant ; un réessai le lendemain ne déplace pas le seau de période.
+## D. Sauvegardes
 
-## Stockage
-
-SQLite natif par compte (`anychess-opening-score-<owner>.db`), journal append-only, `INSERT OR IGNORE`, file mémoire si écriture échoue, UI « non confirmé ».
-
-Projection `score_results` maintenue après flush ; reconstruction complète si `event_count` diverge. Le journal d’événements reste canonique.
-
-Risque assumé : crash pendant panne totale d’écriture → événements seulement en mémoire perdus.
-
-## Sauvegardes personnelles
-
-**Non intégrées dans le format actuel (docs syncables only).** Intégrer le journal exigerait une pièce jointe / `formatVersion` 2 hors `docs`, sans gros document AsyncStorage.
-
-Contrat proposé pour 13D / 0.0.9 :
+Écran Sauvegardes : `backup.scoreLocalOnly` (FR/EN) — journal SQLite hors fichier.  
+Exigence 13D : pièce jointe / sync du journal (contrat `attachments['opening-score-journal.v1']` ci-dessous).
 
 ```ts
 attachments?: {
@@ -71,26 +57,32 @@ attachments?: {
 };
 ```
 
-L’écran Sauvegardes indique explicitement que le score local n’est pas dans le fichier. Sync Supabase : 13D.
+## E. Recette graphique
 
-## Performances
+Huit maquettes 13C quater : à comparer sur appareil (non livrées dans le dépôt).  
+Captures web de préparation : `docs/lot13c-quater/captures/` — **ce n’est pas une recette Pixel**.
 
-- Hub : lecture ordonnée de `score_results` (index `accounted_at`)
-- `scorePresentation` : ledger filtré à la ligne avant pédagogie + SRS
-- Benchmarks Node : `lib/openingScore/__tests__/revisionScoreBench.test.ts` (100 / 1k / 5k lignes, 10k / 100k événements). Mesures Android natives = Pixel / vc29.
+Écrans à valider sur vc29 : Accueil Ouvertures, Progression > Score, Historique ligne, Bilan, Score par ouverture, valeurs négatives, explication barème (18 h).
 
-## Vérifications automatisées
+## F. Preview vc29
 
-- TypeScript mobile
-- Suites score (barème, éligibilité, modes, périodes, SQLite FULL + AsyncStorage bloqué)
-- Régressions revue : Stockfish garde-fou focus, activityDefaults strip-only, Lot 06 / layout Score
-- Benchmarks Node
+Chaîne GHA validée vc28 : build `48705288420`, publish `48707928260` — workflow `preview-apk.yml` non modifié.
 
-## Pixel / vc29 (non validé ici)
+Lancement unique proposé (si `workflow_dispatch` autorisé) :
 
-- [ ] SQLite natif Expo + mode avion
-- [ ] Refus réel d’écriture AsyncStorage hors corpus
-- [ ] Jouer / Réciter : crédit, bonus due/not-due, réessais, bilan
-- [ ] Analyse puis retour Jouer : moteur adversaire intact
-- [ ] Captures vs huit maquettes 13C quater
-- [ ] Build Preview vc29 (certificat historique, v2+v3) — **hors de ce lot**
+- `mode=build`
+- `git_ref=<SHA complet sur major-update/0.0.8 après merge>`
+- `expected_version_code=29`
+- `publish_release=true`
+- `run_tests=true`
+
+Contrôles bloquants inchangés (versionCode source, provenance, signature, refus doublon).  
+Ne jamais publier un binaire non vérifié.
+
+## Vocabulaire / barème / éligibilité
+
+Inchangés par rapport à la passe précédente (épisode, ligne, +10/+1/−3/−2/−10, plancher −10/ligne, gap 18 h, due SRS pour +1, crédits partiels/withheld sans faux parfait).
+
+## Checklist Pixel vc29
+
+Voir `docs/lot13c-quater/pixel-checklist.md` — cases ouvertes jusqu’à installation APK.

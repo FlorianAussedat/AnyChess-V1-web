@@ -1,20 +1,59 @@
 {
-  "platform": "node",
-  "note": "Not Android. Pixel/vc29 measurements remain open.",
+  "note": "Real appendScoreEvent/flushScore/loadScore/rebuildScoreProjection via Expo adapter mock + node:sqlite. Not Android.",
+  "scorePresentationCost": "scorePresentation still loads openingStatsStore.loadAll then filters to the line before pedagogy/SRS projection.",
   "benches": [
-    { "label": "project 1000 events / 100 lines", "ms": 6.7, "results": 1000 },
-    { "label": "sqlite insert 1000 events", "ms": 9.5, "results": 1000 },
-    { "label": "sqlite upsert 1000 summaries", "ms": 4.8, "results": 1000 },
-    { "label": "hub period read from summaries", "ms": 4.2, "results": 1000 },
-    { "label": "project 10000 events / 1000 lines", "ms": 47.5, "results": 10000 },
-    { "label": "sqlite insert 10000 events", "ms": 101.3, "results": 10000 },
-    { "label": "sqlite upsert 10000 summaries", "ms": 61.3, "results": 10000 },
-    { "label": "hub period read from summaries", "ms": 37.7, "results": 10000 },
-    { "label": "project 10000 events / 5000 lines", "ms": 30.1, "results": 10000 },
-    { "label": "sqlite insert 10000 events", "ms": 92.1, "results": 10000 },
-    { "label": "sqlite upsert 10000 summaries", "ms": 51.4, "results": 10000 },
-    { "label": "hub period read from summaries", "ms": 35.7, "results": 10000 },
-    { "label": "project 100000 events / 5000 lines", "ms": 372.1, "results": 100000 },
-    { "label": "hub period from in-memory summaries", "ms": 49.6, "results": 100000 }
+    {
+      "label": "rebuildScoreProjection 1000 episodes (2000 events)",
+      "ms": 26.613749999999982,
+      "results": 1000
+    },
+    {
+      "label": "appendScoreEvent+flush on 1000-episode journal",
+      "ms": 0.6694559999999683,
+      "results": 1000
+    },
+    {
+      "label": "loadScore hub after append (1000)",
+      "ms": 4.4385070000000155,
+      "results": 1000
+    },
+    {
+      "label": "rebuildScoreProjection 10000 episodes (20000 events)",
+      "ms": 253.87269899999995,
+      "results": 10000
+    },
+    {
+      "label": "appendScoreEvent+flush on 10000-episode journal",
+      "ms": 0.3285569999999325,
+      "results": 10000
+    },
+    {
+      "label": "loadScore hub after append (10000)",
+      "ms": 38.53859299999999,
+      "results": 10000
+    },
+    {
+      "label": "rebuildScoreProjection 100000 episodes (200000 events)",
+      "ms": 2572.715151,
+      "results": 100000
+    },
+    {
+      "label": "appendScoreEvent+flush on 100000-episode journal",
+      "ms": 0.5113409999994474,
+      "results": 100000
+    },
+    {
+      "label": "loadScore hub after append (100000)",
+      "ms": 482.00134400000024,
+      "results": 100000
+    },
+    {
+      "label": "projectScores 100k events / 5k lines",
+      "ms": 431.8336769999996
+    },
+    {
+      "label": "scorePeriod 1k summaries",
+      "ms": 4.248281000000134
+    }
   ]
 }

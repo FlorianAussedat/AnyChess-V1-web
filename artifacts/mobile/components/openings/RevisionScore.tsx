@@ -355,8 +355,8 @@ export function RevisionScoreProgress() {
         <ScoreText>{copy('Comprendre le score', 'How scoring works')}</ScoreText>
       </Pressable>
       {help && <ScoreText>{copy(
-        'Ligne terminée à crédit plein · +10 si non acquise et présentation éligible, ou +1 si acquise et due au SRS. Coup raté · −3. Indice · −2. Révélation · −10. Les réessais sous cinq minutes et les réussites rapprochées partagent un seul bonus ; les pénalités restent. Tu peux réviser librement hors échéance : les points de pénalité s’appliquent, sans bonus. Le calendrier SRS n’est pas modifié. Total global sans plancher.',
-        'Fully credited completed line · +10 if not acquired and eligible, or +1 if acquired and SRS-due. Wrong move · −3. Hint · −2. Reveal · −10. Retries within five minutes and closely spaced successes share one bonus; penalties remain. Free early revision is allowed: penalties apply, no bonus. SRS schedule is unchanged. Global total has no floor.')}</ScoreText>}
+        'Ligne terminée à crédit plein · +10 si non acquise et présentation éligible, ou +1 si acquise et due au SRS. Coup raté · −3. Indice · −2. Révélation · −10. Les réessais sous cinq minutes partagent un seul bonus. Pour une ligne non acquise, un nouveau bonus +10 n’est possible qu’après 18 heures depuis le précédent bonus éligible de cette ligne. Les pénalités restent. Tu peux réviser librement hors échéance : pénalités sans bonus. Le calendrier SRS n’est pas modifié. Total global sans plancher.',
+        'Fully credited completed line · +10 if not acquired and eligible, or +1 if acquired and SRS-due. Wrong move · −3. Hint · −2. Reveal · −10. Retries within five minutes share one bonus. For a non-acquired line, another +10 bonus is only possible 18 hours after that line’s previous eligible bonus. Penalties remain. Free early revision: penalties without bonus. SRS schedule is unchanged. Global total has no floor.')}</ScoreText>}
       <ScoreText>{copy('Depuis le', 'Scoring since')} {date(data.started)}</ScoreText>
     </Card>
     {(failed || data.unconfirmed) && <StorageMessage />}
