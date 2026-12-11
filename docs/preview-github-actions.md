@@ -16,7 +16,7 @@ Workflow : [`.github/workflows/preview-apk.yml`](../.github/workflows/preview-ap
 | Permissions | build = `contents: read` ; publish = `contents: write` |
 | Refs | commits déjà sur `main` ou `major-update/0.0.8` ; `git_ref` **obligatoire** |
 | Provenance | manifeste JSON à côté de l’APK (`appSha`, `workflowSha`, `versionCode`, digests, `githubRunId`) |
-| Perf CI | cache pnpm + Gradle (`modules-2`, `jars-9`, `transforms-3`, `build-cache-1`, wrapper) ; `org.gradle.caching=true` ; `workers.max=3` |
+| Perf CI | cache pnpm + Gradle deps (`modules-2`, `jars-9`, `transforms-3`, wrapper) ; save après compile même si verify échoue ; **pas** de `build-cache-1` (évite `createExpoConfig` périmé) ; `org.gradle.caching=true` ; `workers.max=3` |
 | Timings | résumé job : `gradle_cache_hit` + `eas_local_seconds` (comparer run froid vs chaud) |
 
 Le champ `android.image` dans `eas.json` reste utile pour un retour **EAS Cloud** ; il ne configure pas le build local.
@@ -79,7 +79,7 @@ Provenance : le SHA applicatif est écrit dans `assets/anychess-git-sha.txt` au 
 | Keystore | EAS remote uniquement ; scrub local best-effort après build |
 | `.env` | `EXPO_PUBLIC_*` tirés d’EAS `preview`, exportés dans le shell de build, puis scrubbés |
 | `EAS_BUILD_GIT_COMMIT_HASH` | forcé au **SHA applicatif** compilé (`extra.gitSha`) ; prioritaire sur `GITHUB_SHA` |
-| Cache | pnpm + Gradle deps/build-cache/wrapper ; **jamais** secrets, `.env`, keystores, daemon |
+| Cache | pnpm + Gradle deps/wrapper (pas de build-cache Gradle) ; **jamais** secrets, `.env`, keystores, daemon |
 | Disque | ne supprime **pas** `/usr/local/lib/android` |
 
 Chemins vérifiés dans l’APK : `lib/arm64-v8a/libstockfish.so`, `lib/arm64-v8a/libvosk.so`, `assets/vosk/fr.model.zip`, `assets/vosk/en.model.zip`, bundle JS, SHA applicatif embarqué.
