@@ -1,3 +1,4 @@
+import type { ScoreAttachment } from './scoreAttachment.ts';
 /**
  * Lot 09 — portable personal backup (.anychess) types.
  * Distinct from cloud sync (lot 10) and community share (lot 11).
@@ -5,6 +6,7 @@
 
 export const ANYCHESS_BACKUP_MAGIC = 'anychess.personal-backup' as const;
 export const ANYCHESS_BACKUP_FORMAT_VERSION = 1 as const;
+export const ANYCHESS_BACKUP_SCORE_FORMAT_VERSION = 2 as const;
 export const ANYCHESS_BACKUP_EXTENSION = '.anychess';
 
 /** Soft limits to reject hostile / absurd payloads before touching live storage. */
@@ -56,7 +58,8 @@ export type BackupIntegrity = {
  */
 export type AnyChessBackupEnvelope = {
   magic: typeof ANYCHESS_BACKUP_MAGIC;
-  formatVersion: typeof ANYCHESS_BACKUP_FORMAT_VERSION;
+  formatVersion: typeof ANYCHESS_BACKUP_FORMAT_VERSION | typeof ANYCHESS_BACKUP_SCORE_FORMAT_VERSION;
+  scoreJournal?: ScoreAttachment;
   appVersion: string;
   createdAtIso: string;
   backupId: string;

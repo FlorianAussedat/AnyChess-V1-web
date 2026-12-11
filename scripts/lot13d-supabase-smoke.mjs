@@ -1,0 +1,78 @@
+// Run against a disposable Supabase CLI stack with local email confirmation disabled.
+import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
+
+const base = new URL(process.env.LOT13D_SUPABASE_URL ?? 'http://127.0.0.1:56321');
+const apiKey = process.env.LOT13D_SUPABASE_ANON_KEY;
+if (!['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname) || !apiKey) {
+  throw new Error('Use an isolated local Supabase URL and provide LOT13D_SUPABASE_ANON_KEY');
+}
+
+async function request(path, { token, method = 'GET', body, expected = 200 } = {}) {
+  const result = await fetch(new URL(path, base), {
+    method,
+    headers: { apikey: apiKey, Authorization: `Bearer ${token ?? apiKey}`, 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const statuses = Array.isArray(expected) ? expected : [expected];
+  assert.ok(statuses.includes(result.status), `${method} ${path.split('?')[0]} returned ${result.status}`);
+  const raw = await result.text();
+  return raw ? JSON.parse(raw) : undefined;
+}
+
+async function signUp(label) {
+  const credentials = { email: `lot13d-${label}-${randomUUID()}@example.test`, password: `Fixture!${randomUUID()}` };
+  const session = await request('/auth/v1/signup', { method: 'POST', body: credentials });
+  assert.ok(session.user?.id && session.access_token, 'Local fixture session unavailable');
+  return { credentials, session };
+}
+
+function rpc(client, name, body, expected = 200) {
+  return request(`/rest/v1/rpc/${name}`, { token: client.access_token, method: 'POST', body, expected });
+}
+
+const a = await signUp('a');
+const b = await signUp('b');
+const a2 = await request('/auth/v1/token?grant_type=password', { method: 'POST', body: a.credentials });
+const aId = a.session.user.id;
+const bId = b.session.user.id;
+assert.equal(a2.user.id, aId);
+assert.notEqual(bId, aId);
+const aScope = { p_expected_owner: aId, p_generation: 0 };
+const bScope = { p_expected_owner: bId, p_generation: 0 };
+const line = { fileId: 'fixture', pathId: 'path', contentRevision: 0, side: 'white', chessFingerprint: null };
+const wrong = { rulesVersion: 1, attemptId: 'a1', episodeId: 'e1', sequence: 0, at: 1000, kind: 'wrong', mode: 'play', line };
+const hint = { ...wrong, attemptId: 'a2', episodeId: 'e2', kind: 'hint', mode: 'recite' };
+await Promise.all([
+  rpc(a.session, 'append_opening_score_events', { ...aScope, p_events: [wrong, wrong] }, [200, 204]),
+  rpc(a2, 'append_opening_score_events', { ...aScope, p_events: [hint] }, [200, 204]),
+]);
+const page = await rpc(a2, 'pull_opening_score_events', { ...aScope, p_after: '0' });
+assert.deepEqual(page.events.map(e => e.kind).sort(), ['hint', 'wrong']);
+assert.equal(page.more, false);
+assert.deepEqual((await rpc(a.session, 'pull_opening_score_events', { ...aScope, p_after: page.cursor })).events, []);
+await rpc(b.session, 'append_opening_score_events', { ...aScope, p_events: [wrong] }, 403);
+await rpc(b.session, 'pull_opening_score_events', { ...aScope, p_after: '0' }, 403);
+assert.deepEqual((await rpc(b.session, 'pull_opening_score_events', { ...bScope, p_after: '0' })).events, []);
+await rpc(a.session, 'append_opening_score_events', { ...aScope, p_generation: 1, p_events: [wrong] }, 400);
+await request('/rest/v1/opening_score_events', { token: b.session.access_token, method: 'DELETE', expected: 403 });
+
+const content = { version: 1, rootFolderId: 'root', folders: [{ id: 'root' }],
+  files: [{ id: 'pgn', folderId: 'root', pgnText: '1. e4 {Échec} e5 *' }] };
+const payload = { title: 'Recette 13D', public_author_name: 'Compte fictif', side: 'white', language: 'fr',
+  content_sha256: createHash('sha256').update(JSON.stringify(content)).digest('hex'),
+  byte_size: Buffer.byteLength(JSON.stringify(content)), content };
+const publication = await rpc(a.session, 'publish_community_publication', { p_payload: payload, p_expected_version: null });
+assert.equal(publication.version, 1);
+await rpc(a.session, 'publish_community_publication',
+  { p_payload: { ...payload, id: publication.id }, p_expected_version: 0 }, [400, 409, 500]);
+await request('/rest/v1/community_download_events', {
+  token: b.session.access_token, method: 'POST', expected: 403,
+  body: { publication_id: publication.id, user_id: bId, version: 1 },
+});
+await rpc(b.session, 'report_community_publication', { p_publication_id: publication.id, p_reason: 'Signalement de recette' }, [200, 204]);
+const reports = await request('/rest/v1/community_publication_reports', { token: a.session.access_token });
+assert.deepEqual(reports, []);
+await rpc(a.session, 'withdraw_community_publication', { p_publication_id: publication.id });
+console.log('Supabase local · deux comptes fictifs, deux sessions A, journal score, RLS, CAS, signalement et retrait OK.');

@@ -1,3 +1,4 @@
+import { utf8ByteLength } from '../personalBackup/integrity';
 import { isScoreEvent } from './eventValidation';
 import { documentPayloadsEqual } from '../cloud/documentEquality';
 import {
@@ -330,7 +331,11 @@ export async function exportScoreEvents(owner = activeScoreOwner()) {
 }
 
 /** Merge a bounded page under the same owner queue as local score writes. */
-export async function mergeScoreEvents(owner: string, events: readonly ScoreEvent[]) {
+export async function mergeScoreEvents(
+  owner: string,
+  events: readonly ScoreEvent[],
+  checkpoint?: { generation: number; cursor: string; expectedCursor: string },
+) {
   if (events.length > 250 || !events.every(isScoreEvent)) throw new Error('invalid_score_page');
   return enqueueJournal(owner, async (db) => {
     const touched: ScoreLineKey[] = [];
@@ -338,6 +343,10 @@ export async function mergeScoreEvents(owner: string, events: readonly ScoreEven
     let inserted = 0;
     let collisions = 0;
     await db.withTransaction(async () => {
+      if (checkpoint) {
+        const current = await readScoreCheckpoint(db, checkpoint.generation);
+        if (current.receivedCursor !== checkpoint.expectedCursor) throw new Error('stale_score_cursor');
+      }
       for (const event of events) {
         const key = [event.attemptId, event.sequence];
         const existing = await db.getFirst<{ payload: string }>(
@@ -365,10 +374,52 @@ export async function mergeScoreEvents(owner: string, events: readonly ScoreEven
         inserted++;
         if (event.line) touched.push(event.line);
       }
+      if (checkpoint) {
+        await db.run(`INSERT INTO score_sync_checkpoint (generation, received_cursor)
+          VALUES (?, ?) ON CONFLICT (generation)
+          DO UPDATE SET received_cursor = excluded.received_cursor`, [checkpoint.generation, checkpoint.cursor]);
+      }
     });
     if (inserted || collisions) await projectAfterDurableInsert(db, touched, before);
     return { inserted, collisions };
   }).finally(() => {
     for (const listener of listeners) listener();
   });
+}
+
+async function readScoreCheckpoint(db: OpeningsSqlDatabase, generation: number) {
+  const row = await db.getFirst<{ uploaded_rowid: number; received_cursor: string }>(
+    'SELECT uploaded_rowid, received_cursor FROM score_sync_checkpoint WHERE generation = ?', [generation],
+  );
+  return { uploadedRowid: row?.uploaded_rowid ?? 0, receivedCursor: row?.received_cursor ?? '0' };
+}
+
+export function loadScoreCheckpoint(owner: string, generation: number) {
+  return enqueueJournal(owner, db => readScoreCheckpoint(db, generation));
+}
+
+export function readScoreUploadPage(owner: string, after: number) {
+  return enqueueJournal(owner, async db => {
+    const rows = await db.getAll<{ rowid: number; payload: string }>(
+      'SELECT rowid, payload FROM score_events WHERE rowid > ? ORDER BY rowid LIMIT 250', [after],
+    );
+    const events: ScoreEvent[] = [];
+    let through = after;
+    let bytes = 2;
+    for (const row of rows) {
+      const size = utf8ByteLength(row.payload) + 1;
+      if (size > 1024 * 1024) throw new Error('score_event_too_large');
+      if (bytes + size > 1024 * 1024) break;
+      bytes += size;
+      through = row.rowid;
+      events.push(JSON.parse(row.payload) as ScoreEvent);
+    }
+    return { through, events, more: rows.length === 250 || events.length < rows.length };
+  });
+}
+
+export function acknowledgeScoreUpload(owner: string, generation: number, through: number) {
+  return enqueueJournal(owner, db => db.run(`INSERT INTO score_sync_checkpoint (generation, uploaded_rowid)
+    VALUES (?, ?) ON CONFLICT (generation)
+    DO UPDATE SET uploaded_rowid = MAX(uploaded_rowid, excluded.uploaded_rowid)`, [generation, through]));
 }

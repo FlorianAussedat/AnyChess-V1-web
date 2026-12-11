@@ -61,6 +61,11 @@ async function validateRawBackup(
   if (!decoded.ok) {
     return { ok: false, reason: decoded.issue, detail: decoded.detail };
   }
+  // The portable codec can read v2. The live restore must wait until both
+  // backends participate in the same recovery journal.
+  if (decoded.envelope.scoreJournal !== undefined) {
+    return { ok: false, reason: 'incompatible-version', detail: 'opening-score-restore' };
+  }
   const business = validateBackupBusinessDocs(decoded.envelope);
   if (!business.ok) {
     return { ok: false, reason: business.issue, detail: business.detail };

@@ -1,3 +1,4 @@
+import type { ScoreRemote } from '../openingScore/transport';
 import { CloudOperationError } from './diagnostics.ts';
 import { classifyAuthProbe, type AccountProbe } from './deletionDecision.ts';
 import { authRequest, AuthTimeoutError, validAuthEmail } from './authRequest.ts';
@@ -472,6 +473,28 @@ export class SupabaseCloudRemote implements CloudRemote {
       return this.authorizedFetch(url, init, true);
     }
     return response;
+  }
+
+  openingScoreRemote(ownerId: string): ScoreRemote {
+    const request = async (name: string, args: Record<string, unknown>) => {
+      const url = resolveSupabaseUrl();
+      if (!url) throw new Error('unconfigured');
+      const response = await this.authorizedFetch(`${url}/rest/v1/rpc/${name}`, {
+        method: 'POST',
+        body: JSON.stringify({ ...args, p_expected_owner: ownerId }),
+      });
+      if (!response.ok) throw remoteHttpError(response.status, await response.text(), 'score.transfer');
+      return response;
+    };
+    return {
+      async push(generation, events) {
+        await request('append_opening_score_events', { p_generation: generation, p_events: events });
+      },
+      async pull(generation, after) {
+        const response = await request('pull_opening_score_events', { p_generation: generation, p_after: after });
+        return response.json();
+      },
+    };
   }
 
   private async fetchAllPages<T>(

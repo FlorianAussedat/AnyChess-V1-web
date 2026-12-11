@@ -5,8 +5,9 @@ import { buildOpeningLineIdentity } from '../../openingStats/identity.ts';
 import { ExpoOpeningsSqlDatabase } from '../../openingsSqlite/ExpoOpeningsSqlDatabase.ts';
 import type { SqlValue } from '../../openingsSqlite/OpeningsSqlDatabase.ts';
 import { defaultKeyValueStorage } from '../../storage/AsyncKeyValueStorage.ts';
-import { appendScoreEvent, flushScore, loadScore, mergeScoreEvents } from '../store.ts';
+import { appendScoreEvent, flushScore, loadScore, mergeScoreEvents, loadScoreCheckpoint } from '../store.ts';
 import type { ScoreEvent } from '../score.ts';
+import { transferScoreJournal } from '../transport.ts';
 
 function mockAdapter(sqlite: DatabaseSync, options?: { failWrites?: () => boolean; failAfterMeta?: () => boolean }) {
   let depth = 0;
@@ -295,4 +296,45 @@ test('remote pages deduplicate and quarantine a collision in either arrival orde
   for (const db of dbs.values()) {
     assert.equal(db.prepare('SELECT count(*) n FROM score_event_conflicts').get()?.n, 2);
   }
+});
+
+test('transfer only advances durable checkpoints and can retry an interrupted receive', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  let failReceive = false;
+  t.mock.method(ExpoOpeningsSqlDatabase, 'open', async () =>
+    mockAdapter(db, { failWrites: () => failReceive }) as unknown as ExpoOpeningsSqlDatabase);
+  const owner = 'transport-device';
+  const generation = 1;
+  const line = buildOpeningLineIdentity({ fileId: 'file', pathId: 'path' });
+  const local: ScoreEvent = { line, attemptId: 'a', episodeId: 'e',
+    sequence: 0, rulesVersion: 1, at: 1, mode: 'play', kind: 'wrong' };
+  const remoteEvent: ScoreEvent = { ...local, attemptId: 'b', sequence: 1, at: 2 };
+  await appendScoreEvent(local, owner);
+  let pushes = 0;
+  let allowWrites = true;
+  const remote = {
+    async push() {
+      pushes++;
+      if (!allowWrites) throw new Error('network_interrupted');
+    },
+    async pull(_: number, after: string) {
+      failReceive = pushes === 2;
+      return after === '0'
+        ? { cursor: '1', events: [remoteEvent], more: false }
+        : { cursor: after, events: [], more: false };
+    },
+  };
+  const input = { owner, generation, remote, assertCurrent() {} };
+  allowWrites = false;
+  await assert.rejects(transferScoreJournal(input), /network_interrupted/);
+  assert.deepEqual(await loadScoreCheckpoint(owner, generation), { uploadedRowid: 0, receivedCursor: '0' });
+  allowWrites = true;
+  await assert.rejects(transferScoreJournal(input), /SQLITE_FULL/);
+  assert.deepEqual(await loadScoreCheckpoint(owner, generation), { uploadedRowid: 1, receivedCursor: '0' });
+  failReceive = false;
+  pushes = 3;
+  await transferScoreJournal(input);
+  assert.deepEqual(await loadScoreCheckpoint(owner, generation), { uploadedRowid: 1, receivedCursor: '1' });
+  assert.equal((await loadScore(line, owner)).results[0]?.delta, -6);
 });

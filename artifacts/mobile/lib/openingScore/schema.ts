@@ -19,6 +19,11 @@ export const SCORE_SCHEMA = `
       SELECT 1 FROM score_event_conflicts c
       WHERE c.attempt_id = e.attempt_id AND c.sequence = e.sequence
     );
+  CREATE TABLE IF NOT EXISTS score_sync_checkpoint (
+    generation INTEGER PRIMARY KEY,
+    uploaded_rowid INTEGER NOT NULL DEFAULT 0,
+    received_cursor TEXT NOT NULL DEFAULT '0'
+  );
   CREATE INDEX IF NOT EXISTS score_line ON score_events(file_id, path_id, date);
   CREATE INDEX IF NOT EXISTS score_date ON score_events(date);
   CREATE INDEX IF NOT EXISTS score_mode ON score_events(mode,date);
