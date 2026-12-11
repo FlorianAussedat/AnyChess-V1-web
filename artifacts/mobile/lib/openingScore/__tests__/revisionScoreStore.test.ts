@@ -17,7 +17,7 @@ test('the journal survives a failed SQLite write while shared AsyncStorage refus
   let fail = true;
   const adapter = {
     async exec(sql: string) { sqlite.exec(sql); },
-    async run(sql: string, params: readonly SqlValue[]) {
+    async run(sql: string, params: readonly SqlValue[] = []) {
       if (fail) throw new Error('SQLITE_FULL');
       sqlite.prepare(sql).run(...params);
     },

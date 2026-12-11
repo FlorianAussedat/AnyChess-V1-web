@@ -1000,6 +1000,7 @@ export type MessageKey =
   | 'backup.lastBackup'
   | 'backup.lastBackupNever'
   | 'backup.contentTitle'
+  | 'backup.scoreLocalOnly'
   | 'backup.folders'
   | 'backup.lines'
   | 'backup.sheets'
@@ -3776,6 +3777,8 @@ const fr: Dict = {
   'backup.lastBackup': 'Dernière sauvegarde : {when}',
   'backup.lastBackupNever': 'Crée une sauvegarde pour protéger ton travail.',
   'backup.contentTitle': 'CONTENU DE TA SAUVEGARDE',
+  'backup.scoreLocalOnly':
+    'Le journal du score de révision reste local sur cet appareil (SQLite). Cette sauvegarde fichier ne le contient pas encore ; elle n’est donc pas une copie complète de toutes tes données d’ouvertures.',
   'backup.folders': 'Répertoires',
   'backup.lines': 'Variantes d’ouverture',
   'backup.sheets': 'Fiches pédagogiques',
@@ -6686,6 +6689,8 @@ const en: Dict = {
   'backup.lastBackup': 'Last backup: {when}',
   'backup.lastBackupNever': 'Create a backup to protect your work.',
   'backup.contentTitle': 'BACKUP CONTENTS',
+  'backup.scoreLocalOnly':
+    'The revision score journal stays local on this device (SQLite). This file backup does not include it yet, so it is not a complete copy of all your openings data.',
   'backup.folders': 'Repertoires',
   'backup.lines': 'Opening lines',
   'backup.sheets': 'Pedagogical sheets',

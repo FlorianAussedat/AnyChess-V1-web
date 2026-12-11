@@ -333,6 +333,12 @@ export default function SauvegardesScreen() {
             {t('backup.fileSize', { size: formatBytes(lastFileSize) })}
           </Text>
         ) : null}
+        <Text
+          style={{ color: colors.mutedForeground, marginTop: 8, fontSize: 13 }}
+          testID="sauvegardes-score-local-only"
+        >
+          {t('backup.scoreLocalOnly')}
+        </Text>
       </View>
 
       {busy ? (

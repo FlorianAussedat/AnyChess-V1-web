@@ -124,18 +124,38 @@ function entrySummary(result: ScoreSummary, fr: boolean) {
   return fr ? 'Parfait' : 'Perfect';
 }
 
+function bonusExplanation(result: ScoreSummary, copy: (fr: string, en: string) => string) {
+  switch (result.bonusReason) {
+    case 'awarded':
+      return result.knowledge === 'acquired'
+        ? copy('Bonus · ligne acquise et due au SRS', 'Bonus · acquired line due for SRS')
+        : copy('Bonus · présentation pédagogique éligible', 'Bonus · eligible pedagogical presentation');
+    case 'not-due':
+      return copy('Pas de bonus · ligne acquise révisée avant l’échéance SRS',
+        'No bonus · acquired line revised before its SRS due date');
+    case 'recent-bonus':
+      return copy('Pas de bonus · une réussite éligible récente compte déjà pour cette ligne',
+        'No bonus · an eligible success already counted recently for this line');
+    case 'knowledge-unavailable':
+      return copy('Bonus suspendu · état de départ indisponible',
+        'Bonus suspended · starting knowledge unavailable');
+    case 'ineligible-completion':
+      return copy('Pas de bonus · crédit partiel ou retenu',
+        'No bonus · partial or withheld credit');
+    default:
+      return null;
+  }
+}
+
 function Calculation({ result }: { result: ScoreSummary }) {
   const copy = useCopy();
+  const explanation = bonusExplanation(result, copy);
   return <>
     <ScoreText>{copy('Bonus', 'Bonus')} {signed(result.bonus)} · {result.wrong} {copy('erreur(s)', 'error(s)')} ({signed(-3 * result.wrong)}) · {result.hints} {copy('indice(s)', 'hint(s)')} ({signed(-2 * result.hints)})</ScoreText>
-    {result.bonus > 0 && <ScoreText>{result.knowledge === 'acquired'
-      ? copy('Ligne acquise avant la présentation', 'Line acquired before presentation')
-      : copy('Ligne non acquise avant la présentation', 'Line not yet acquired before presentation')}</ScoreText>}
+    {explanation && <ScoreText>{explanation}</ScoreText>}
     {result.revealed && <ScoreText>{copy('Révélation · −10', 'Reveal · −10')}</ScoreText>}
     {!result.revealed && result.bonus - 3 * result.wrong - 2 * result.hints < -10 &&
       <ScoreText>{copy('Perte limitée à −10', 'Loss capped at −10')}</ScoreText>}
-    {result.eligible && result.knowledge === undefined &&
-      <ScoreText>{copy('État de départ indisponible', 'Starting knowledge unavailable')}</ScoreText>}
   </>;
 }
 
@@ -249,7 +269,7 @@ function ScoreGroups({ results, start }: { results: ScoreSummary[]; start: numbe
       lines.set(key, row);
     }
     row.total += r.delta;
-    if (r.endedAt >= start) {
+    if ((r.accountedAt ?? r.endedAt) >= start) {
       row.recent += r.delta;
       row.lost += Math.max(0, -r.delta);
     }
@@ -335,8 +355,8 @@ export function RevisionScoreProgress() {
         <ScoreText>{copy('Comprendre le score', 'How scoring works')}</ScoreText>
       </Pressable>
       {help && <ScoreText>{copy(
-        'Ligne terminée · +10, ou +1 si déjà acquise. Coup raté · −3. Indice · −2. Révélation · −10. Une interruption garde ses pénalités. Les réessais et les retours sous cinq minutes partagent un seul bonus et une perte maximale de 10 points par ligne. Ton total peut être négatif. Le score est indépendant de la révision espacée.',
-        'Completed line · +10, or +1 if already acquired. Wrong move · −3. Hint · −2. Reveal · −10. Interruptions keep their penalties. Retries and returns within five minutes share one bonus and a maximum loss of 10 points per line. Your total can be negative. Score is independent of spaced repetition.')}</ScoreText>}
+        'Ligne terminée à crédit plein · +10 si non acquise et présentation éligible, ou +1 si acquise et due au SRS. Coup raté · −3. Indice · −2. Révélation · −10. Les réessais sous cinq minutes et les réussites rapprochées partagent un seul bonus ; les pénalités restent. Tu peux réviser librement hors échéance : les points de pénalité s’appliquent, sans bonus. Le calendrier SRS n’est pas modifié. Total global sans plancher.',
+        'Fully credited completed line · +10 if not acquired and eligible, or +1 if acquired and SRS-due. Wrong move · −3. Hint · −2. Reveal · −10. Retries within five minutes and closely spaced successes share one bonus; penalties remain. Free early revision is allowed: penalties apply, no bonus. SRS schedule is unchanged. Global total has no floor.')}</ScoreText>}
       <ScoreText>{copy('Depuis le', 'Scoring since')} {date(data.started)}</ScoreText>
     </Card>
     {(failed || data.unconfirmed) && <StorageMessage />}
