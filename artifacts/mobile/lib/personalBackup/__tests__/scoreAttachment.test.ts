@@ -8,6 +8,7 @@ test('score attachment binds the owner, version, and canonical event content', a
     at: 1000, line: null, mode: 'play', kind: 'wrong' };
   const attachment = await buildScoreAttachment('owner-a', [event]);
   assert.equal(await validateScoreAttachment(attachment, 'owner-a'), true);
+  await assert.rejects(buildScoreAttachment('owner-a', [{ ...event, token: 'fixture' } as ScoreEvent]), /invalid_score_attachment/);
   assert.equal(await validateScoreAttachment(attachment, 'owner-b'), false);
   assert.equal(await validateScoreAttachment({ ...attachment, version: 2 }, 'owner-a'), false);
   assert.equal(await validateScoreAttachment({ ...attachment, events: [{ ...event, kind: 'hint' }] }, 'owner-a'), false);

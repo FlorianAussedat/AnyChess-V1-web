@@ -338,3 +338,22 @@ test('transfer only advances durable checkpoints and can retry an interrupted re
   assert.deepEqual(await loadScoreCheckpoint(owner, generation), { uploadedRowid: 1, receivedCursor: '1' });
   assert.equal((await loadScore(line, owner)).results[0]?.delta, -6);
 });
+
+test('an older received presentation revises a later offline +10 on that line', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  t.mock.method(ExpoOpeningsSqlDatabase, 'open', async () =>
+    mockAdapter(db) as unknown as ExpoOpeningsSqlDatabase);
+  const owner = 'older-device-event';
+  const line = buildOpeningLineIdentity({ fileId: 'file', pathId: 'path' });
+  const presentation = (id: string, at: number): ScoreEvent => ({
+    line, attemptId: id, episodeId: id, sequence: 0, rulesVersion: 1, at,
+    mode: 'recite', kind: 'complete', knowledge: 'learning',
+    completion: { credit: 'full', expectedPlies: 8, observedPlies: 8, contentRevision: 0 },
+  });
+  await appendScoreEvent(presentation('later', 2000), owner);
+  assert.deepEqual((await loadScore(line, owner)).results.map(r => r.bonus), [10]);
+  await mergeScoreEvents(owner, [presentation('earlier', 1000)]);
+  assert.deepEqual((await loadScore(line, owner)).results.map(r => [r.episodeId, r.bonus]),
+    [['earlier', 10], ['later', 0]]);
+});

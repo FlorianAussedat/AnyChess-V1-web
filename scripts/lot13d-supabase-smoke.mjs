@@ -1,6 +1,7 @@
 // Run against a disposable Supabase CLI stack with local email confirmation disabled.
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
+import { stableJson } from '../artifacts/mobile/lib/cloud/documentEquality.ts';
 
 const base = new URL(process.env.LOT13D_SUPABASE_URL ?? 'http://127.0.0.1:56321');
 const apiKey = process.env.LOT13D_SUPABASE_ANON_KEY;
@@ -58,10 +59,30 @@ assert.deepEqual((await rpc(b.session, 'pull_opening_score_events', { ...bScope,
 await rpc(a.session, 'append_opening_score_events', { ...aScope, p_generation: 1, p_events: [wrong] }, 400);
 await request('/rest/v1/opening_score_events', { token: b.session.access_token, method: 'DELETE', expected: 403 });
 
+const document = { user_id: aId, doc_key: 'private-fixture', payload: { fixture: true }, revision: 1 };
+await request('/rest/v1/user_documents',
+  { token: a.session.access_token, method: 'POST', body: document, expected: 201 });
+assert.deepEqual(await request('/rest/v1/user_documents', { token: b.session.access_token }), []);
+await request('/rest/v1/user_private_backups', {
+  token: a.session.access_token, method: 'POST', expected: 201,
+  body: { user_id: aId, content_sha256: 'fixture', byte_size: 3, file_text: 'abc' },
+});
+assert.deepEqual(await request('/rest/v1/user_private_backups', { token: b.session.access_token }), []);
+const generationKey = 'anychess.cloud.workspaceGeneration.v1';
+await rpc(a.session, 'replace_user_workspace_atomic', {
+  p_documents: [{ doc_key: 'replacement', payload: { fixture: true } }],
+  p_generation_doc_key: generationKey,
+  p_generation_payload: { version: 1, generation: 1, ownerId: aId, updatedAtIso: new Date().toISOString() },
+  p_new_generation: 1,
+});
+await rpc(a2, 'append_opening_score_events', { ...aScope, p_events: [wrong] }, 400);
+assert.deepEqual((await rpc(a2, 'pull_opening_score_events',
+  { ...aScope, p_generation: 1, p_after: '0' })).events, []);
+
 const content = { version: 1, rootFolderId: 'root', folders: [{ id: 'root' }],
   files: [{ id: 'pgn', folderId: 'root', pgnText: '1. e4 {Échec} e5 *' }] };
 const payload = { title: 'Recette 13D', public_author_name: 'Compte fictif', side: 'white', language: 'fr',
-  content_sha256: createHash('sha256').update(JSON.stringify(content)).digest('hex'),
+  content_sha256: createHash('sha256').update(stableJson(content)).digest('hex'),
   byte_size: Buffer.byteLength(JSON.stringify(content)), content };
 const publication = await rpc(a.session, 'publish_community_publication', { p_payload: payload, p_expected_version: null });
 assert.equal(publication.version, 1);
@@ -69,8 +90,14 @@ await rpc(a.session, 'publish_community_publication',
   { p_payload: { ...payload, id: publication.id }, p_expected_version: 0 }, [400, 409, 500]);
 await request('/rest/v1/community_download_events', {
   token: b.session.access_token, method: 'POST', expected: 403,
-  body: { publication_id: publication.id, user_id: bId, version: 1 },
+  body: { publication_id: publication.id, user_id: bId, publication_version: 1 },
 });
+const visible = await request(`/rest/v1/community_publications?id=eq.${publication.id}`,
+  { token: b.session.access_token });
+assert.equal(visible[0]?.content_sha256, createHash('sha256').update(stableJson(visible[0]?.content)).digest('hex'));
+const download = { p_publication_id: publication.id, p_publication_version: 1 };
+assert.equal((await rpc(b.session, 'record_community_download', download)).counted, true);
+assert.equal((await rpc(b.session, 'record_community_download', download)).counted, false);
 await rpc(b.session, 'report_community_publication', { p_publication_id: publication.id, p_reason: 'Signalement de recette' }, [200, 204]);
 const reports = await request('/rest/v1/community_publication_reports', { token: a.session.access_token });
 assert.deepEqual(reports, []);

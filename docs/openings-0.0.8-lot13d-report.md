@@ -39,11 +39,25 @@ Pour `.anychess`, distinguer l’absence de pièce jointe dans un fichier histor
 ## Recette et contrôles
 
 - Baseline `ba368423` : contrôle TypeScript et six fichiers de tests ciblés des lots 09, 10, 11 et score, y compris le benchmark score existant.
-- Incrément : tests Node et SQLite sur l’ordre d’arrivée, les doublons, la collision, l’échéance et le digest. MemoryCloud et MemoryCommunityRemote restent des simulations.
+- Incrément : contrôle TypeScript et 14 fichiers de tests ciblés. Les scénarios Node/SQLite couvrent notamment l’ordre d’arrivée, le bonus réconcilié, les doublons, la collision, l’échéance, l’échec d’écriture pendant un transfert et le digest. MemoryCloud et MemoryCommunityRemote restent des simulations.
 - PostgreSQL 15 local : les cinq migrations historiques et la migration additive score s’appliquent dans un conteneur sans réseau. Le script `scripts/lot13d-postgres-check.sh` vérifie la déduplication JSONB, le refus d’une génération incorrecte, l’isolation des documents, sauvegardes et scores et l’interdiction des mutations directes du score et du compteur. Les identités SQL sont injectées par un substitut de `auth.uid()`.
-- Supabase local avec Auth et PostgREST : le CLI 2.81.3 a tenté de démarrer une pile jetable. Le registre des images `public.ecr.aws` a renvoyé Forbidden. Aucun staging n’a été identifié. Le script `scripts/lot13d-supabase-smoke.mjs` prépare la recette HTTP A1/A2/B sur loopback. Ses assertions Supabase restent à exécuter.
+- Supabase local avec Auth et PostgREST : le CLI 2.81.3 a tenté de démarrer une pile jetable. Le registre des images `public.ecr.aws` a renvoyé Forbidden. Le réglage officiel `SUPABASE_INTERNAL_IMAGE_REGISTRY=docker.io` a permis de récupérer Auth et PostgREST. L’extraction de l’image PostgreSQL de cette pile a échoué faute d’espace disque. Aucun staging n’a été identifié. Le script `scripts/lot13d-supabase-smoke.mjs` prépare la recette HTTP A1/A2/B sur loopback. Ses assertions Supabase restent à exécuter.
 - Ordre de préparation à vérifier sur un environnement dédié : schéma `user_documents`, migration des révisions, sauvegardes privées, génération, remplacement atomique, communauté. Ajouter ensuite `supabase/migrations-prepared/20261211215014_opening_score_events.sql`. Vérifier la recette Auth/PostgREST, les générations et les décisions A/B/C avant activation.
 - Le SQL communauté prévoit les signalements privés et le compteur RPC-only. Pour la recette, vérifier la lecture du catalogue, le CAS auteur, le refus d’écriture directe, la confidentialité du déclarant et le retrait sans action sur les copies téléchargées.
+
+## Mesures locales
+
+Mesures exploratoires sous Node et SQLite en mémoire via l’adaptateur Expo simulé. Elles couvrent la projection et le chargement du modèle du hub.
+
+| Épisodes | Événements | Reconstruction | Append ciblé | Lecture du modèle hub |
+|---:|---:|---:|---:|---:|
+| 1 000 | 2 000 | 119 ms | 2,2 ms | 16 ms |
+| 10 000 | 20 000 | 1 419 ms | 0,9 ms | 89 ms |
+| 100 000 | 200 000 | 6 182 ms | 1,5 ms | 1 147 ms |
+
+La convergence du calcul traite les dates hors ligne comme des observations. Des horloges différentes peuvent déplacer l’ordre des présentations. Une date manipulée hors ligne ne peut pas être reconstruite à partir des seuls événements vc29. L’ajustement d’un bonus après fusion est une nouvelle projection du même épisode.
+
+Les temps réseau, la mémoire en situation Android, la restauration volumineuse et les captures restent à mesurer.
 
 ## Checklist Android et future migration
 
