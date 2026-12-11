@@ -61,11 +61,6 @@ async function validateRawBackup(
   if (!decoded.ok) {
     return { ok: false, reason: decoded.issue, detail: decoded.detail };
   }
-  // The portable codec can read v2. The live restore must wait until both
-  // backends participate in the same recovery journal.
-  if (decoded.envelope.scoreJournal !== undefined) {
-    return { ok: false, reason: 'incompatible-version', detail: 'opening-score-restore' };
-  }
   const business = validateBackupBusinessDocs(decoded.envelope);
   if (!business.ok) {
     return { ok: false, reason: business.issue, detail: business.detail };
@@ -176,6 +171,8 @@ export async function restorePersonalBackup(input: {
   syncControl?: PersonalBackupSyncControl;
   /** Simulate apply failure after safety backup (tests). */
   failAfterSafety?: boolean;
+  /** Set by take-remote after downloading this exact generation. */
+  scoreRestoreGeneration?: number;
   /** Fail after N live key writes during commit (tests). */
   failAfterWrites?: number;
   /**
@@ -246,6 +243,8 @@ async function runRestore(input: {
   onProgress?: (p: BackupRestoreProgress) => void;
   syncControl?: PersonalBackupSyncControl;
   failAfterSafety?: boolean;
+  /** Set by take-remote after downloading this exact generation. */
+  scoreRestoreGeneration?: number;
   failAfterWrites?: number;
   assertCoordinatorOwner?: () => void | Promise<void>;
 }): Promise<RestoreReport> {
@@ -289,7 +288,7 @@ async function runRestore(input: {
   const { preview } = previewed;
   onProgress?.({ phase: 'preview', ratio: 0.12 });
 
-  if (preview.accountMismatch && !input.acceptAccountMismatch) {
+  if (preview.accountMismatch && (!input.acceptAccountMismatch || preview.envelope.scoreJournal !== undefined)) {
     return {
       ok: false,
       reason: 'account-mismatch',
@@ -384,8 +383,12 @@ async function runRestore(input: {
     const previousDocsDigest = await docsIntegrityDigest(previousDocs);
     const targetDocsDigest = await docsIntegrityDigest(preview.envelope.docs);
 
+    const score = preview.envelope.scoreJournal;
+    const scoreRestoreId = score ? `${preview.envelope.backupId}:${Date.now()}` : undefined;
     journal = {
       version: 1,
+      scoreRestoreId,
+      scoreRestoreGeneration: input.scoreRestoreGeneration,
       phase: 'safety',
       ownerId: ownerBefore,
       backupId: preview.envelope.backupId,
@@ -417,6 +420,10 @@ async function runRestore(input: {
     }
 
     onProgress?.({ phase: 'stage', ratio: 0.4 });
+    if (score && scoreRestoreId) {
+      const { stageScoreRestore } = await import('../openingScore/store.ts');
+      await stageScoreRestore(ownerBefore, scoreRestoreId, score.events);
+    }
     await writeStagingDocs(storage, preview.envelope.docs);
     const staged = await readStagingDocs(storage);
     if (!staged || !docsEqual(staged, preview.envelope.docs)) {
@@ -465,8 +472,14 @@ async function runRestore(input: {
     await reloadStoresAfterPersonalRestore(storage);
     await clearStagingDocs(storage);
 
-    journal = { ...journal, phase: 'completed' };
-    await writeRestoreJournal(storage, journal);
+    const completed = { ...journal, phase: 'completed' as const };
+    await writeRestoreJournal(storage, completed);
+    journal = completed;
+    if (journal.scoreRestoreId) {
+      await assertSameOwner(syncControl, ownerBefore, input.assertCoordinatorOwner);
+      const { commitScoreRestore } = await import('../openingScore/store.ts');
+      await commitScoreRestore(ownerBefore, journal.scoreRestoreId, journal.scoreRestoreGeneration);
+    }
     await clearRestoreJournal(storage);
 
     await persistHold('restore');
@@ -487,6 +500,10 @@ async function runRestore(input: {
       e instanceof Error && e.message === 'account_changed';
     let rolledBack = false;
     keepHoldForever = true;
+    if (journal?.phase === 'completed' && journal.scoreRestoreId) {
+      return { ok: false, reason: 'apply-failed', detail: 'score_restore_recovery_pending',
+        rolledBack: false, safetyBackupKey };
+    }
     if (journal) {
       await writeRestoreJournal(storage, {
         ...journal,

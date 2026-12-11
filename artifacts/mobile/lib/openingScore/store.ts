@@ -232,7 +232,9 @@ export function appendScoreEvent(event: ScoreEvent, owner: string) {
   const key = JSON.stringify([event.attemptId, event.sequence]);
   const pending = journalFor(owner).pending;
   if (!pending.has(key)) pending.set(key, event);
-  return flushScore(owner);
+  return flushScore(owner).finally(() => {
+    getActiveCloudEngine().notifyScoreMutation(owner);
+  });
 }
 
 export type ScoreLoad = {
@@ -348,13 +350,20 @@ export async function mergeScoreEvents(
         if (current.receivedCursor !== checkpoint.expectedCursor) throw new Error('stale_score_cursor');
       }
       for (const event of events) {
+        const confirmReceipt = () => checkpoint && db.run(
+          'INSERT OR IGNORE INTO score_received_events VALUES (?, ?, ?)',
+          [checkpoint.generation, event.attemptId, event.sequence],
+        );
         const key = [event.attemptId, event.sequence];
         const existing = await db.getFirst<{ payload: string }>(
           'SELECT payload FROM score_events WHERE attempt_id = ? AND sequence = ?', key,
         );
         const payload = JSON.stringify(event);
         if (existing) {
-          if (documentPayloadsEqual(payload, existing.payload)) continue;
+          if (documentPayloadsEqual(payload, existing.payload)) {
+            await confirmReceipt();
+            continue;
+          }
           const previous = JSON.parse(existing.payload) as ScoreEvent;
           for (const candidate of [previous, event]) {
             await db.run(
@@ -372,6 +381,7 @@ export async function mergeScoreEvents(
           event.at, event.mode, payload,
         ]);
         inserted++;
+        await confirmReceipt();
         if (event.line) touched.push(event.line);
       }
       if (checkpoint) {
@@ -398,10 +408,13 @@ export function loadScoreCheckpoint(owner: string, generation: number) {
   return enqueueJournal(owner, db => readScoreCheckpoint(db, generation));
 }
 
-export function readScoreUploadPage(owner: string, after: number) {
+export function readScoreUploadPage(owner: string, after: number, generation: number) {
   return enqueueJournal(owner, async db => {
     const rows = await db.getAll<{ rowid: number; payload: string }>(
-      'SELECT rowid, payload FROM score_events WHERE rowid > ? ORDER BY rowid LIMIT 250', [after],
+      `SELECT e.rowid, e.payload FROM score_events e WHERE e.rowid > ? AND NOT EXISTS (
+        SELECT 1 FROM score_received_events r WHERE r.generation = ?
+          AND r.attempt_id = e.attempt_id AND r.sequence = e.sequence
+      ) ORDER BY e.rowid LIMIT 250`, [after, generation],
     );
     const events: ScoreEvent[] = [];
     let through = after;
@@ -422,4 +435,90 @@ export function acknowledgeScoreUpload(owner: string, generation: number, throug
   return enqueueJournal(owner, db => db.run(`INSERT INTO score_sync_checkpoint (generation, uploaded_rowid)
     VALUES (?, ?) ON CONFLICT (generation)
     DO UPDATE SET uploaded_rowid = MAX(uploaded_rowid, excluded.uploaded_rowid)`, [generation, through]));
+}
+
+/** Capture the generation before document sync can replace the local marker. */
+export function bindScoreWorkspace(owner: string, generation: number) {
+  return enqueueJournal(owner, async db => {
+    await db.run('INSERT OR IGNORE INTO score_workspace_binding (id, generation) VALUES (1, ?)', [generation]);
+    const row = await db.getFirst<{ generation: number }>(
+      'SELECT generation FROM score_workspace_binding WHERE id = 1',
+    );
+    if (!row) throw new Error('missing_score_workspace_binding');
+    return row.generation;
+  });
+}
+
+/** Confirmed portable snapshot. A quarantined identity cannot be exported as an ordinary event. */
+export async function snapshotScoreForBackup(owner: string) {
+  await flushScore(owner);
+  return enqueueJournal(owner, async (db, journal) => {
+    if (journal.pending.size) throw new Error('score_unconfirmed');
+    if (await db.getFirst('SELECT 1 AS conflict FROM score_event_conflicts LIMIT 1')) {
+      throw new Error('score_collision_requires_resolution');
+    }
+    const rows = await db.getAll<{ payload: string }>(
+      'SELECT payload FROM score_events ORDER BY attempt_id, sequence LIMIT 100001',
+    );
+    if (rows.length > 100000) throw new Error('score_attachment_too_large');
+    return rows.map(row => JSON.parse(row.payload) as ScoreEvent);
+  });
+}
+
+export function stageScoreRestore(owner: string, id: string, events: readonly ScoreEvent[]) {
+  return enqueueJournal(owner, db => db.withTransaction(async () => {
+    await db.run('DELETE FROM score_restore_events', []);
+    await db.run('DELETE FROM score_restore_state', []);
+    await db.run("INSERT INTO score_restore_state VALUES (?, 'staged')", [id]);
+    for (const e of events) {
+      await db.run('INSERT INTO score_restore_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [id, e.attemptId, e.sequence, e.episodeId, e.line?.fileId ?? null, e.line?.pathId ?? null,
+          e.at, e.mode, JSON.stringify(e)]);
+    }
+  }));
+}
+
+/** Called only after the document journal reaches its durable commit decision. */
+export async function commitScoreRestore(owner: string, id: string, generation?: number) {
+  await flushScore(owner);
+  return enqueueJournal(owner, async (db, journal) => {
+    if (journal.pending.size) throw new Error('score_unconfirmed');
+    await db.withTransaction(async () => {
+      const state = await db.getFirst<{ status: string }>('SELECT status FROM score_restore_state WHERE id = ?', [id]);
+      if (state?.status === 'applied') return;
+      if (state?.status !== 'staged') throw new Error('score_restore_stage_missing');
+      const checkpoint = await db.getAll('SELECT * FROM score_sync_checkpoint');
+      const binding = await db.getAll('SELECT * FROM score_workspace_binding');
+      await db.run('DELETE FROM score_restore_safety_events', []);
+      await db.run('DELETE FROM score_restore_safety_conflicts', []);
+      await db.run('INSERT INTO score_restore_safety_events SELECT * FROM score_events', []);
+      await db.run('INSERT INTO score_restore_safety_conflicts SELECT * FROM score_event_conflicts', []);
+      await db.run('INSERT OR REPLACE INTO score_restore_safety VALUES (1, ?, ?, ?)',
+        [id, JSON.stringify(checkpoint), JSON.stringify(binding)]);
+      await db.run('DELETE FROM score_event_conflicts', []);
+      await db.run('DELETE FROM score_events', []);
+      await db.run(`INSERT INTO score_events
+        SELECT attempt_id, sequence, episode_id, file_id, path_id, date, mode, payload
+        FROM score_restore_events WHERE restore_id = ?`, [id]);
+      await db.run('DELETE FROM score_projection_meta', []);
+      await db.run('DELETE FROM score_sync_checkpoint', []);
+      await db.run('DELETE FROM score_received_events', []);
+      // -1 prevents publishing a restored local image until the user decides A/B.
+      await db.run('INSERT OR REPLACE INTO score_workspace_binding VALUES (1, ?)', [generation ?? -1]);
+      await db.run("UPDATE score_restore_state SET status = 'applied' WHERE id = ?", [id]);
+      await db.run('DELETE FROM score_restore_events WHERE restore_id = ?', [id]);
+    });
+    await ensureProjection(db);
+  }).finally(() => { for (const listener of listeners) listener(); });
+}
+
+export function confirmScoreWorkspaceReplacement(owner: string, generation: number) {
+  return enqueueJournal(owner, db => db.run(
+    'INSERT OR REPLACE INTO score_workspace_binding VALUES (1, ?)', [generation],
+  ));
+}
+
+export function hasScoreConflicts(owner: string) {
+  return enqueueJournal(owner, async db =>
+    !!(await db.getFirst('SELECT 1 AS conflict FROM score_event_conflicts LIMIT 1')));
 }

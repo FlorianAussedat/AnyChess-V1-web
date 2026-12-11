@@ -33,6 +33,7 @@ export type BackupInventory = {
   gameCount: number;
   preferencesIncluded: boolean;
   docKeyCount: number;
+  scoreEventCount?: number;
 };
 
 export type BackupAccountScope = {
@@ -166,6 +167,8 @@ export type PersonalRestoreJournal = {
   safetyBackupKey: string | null;
   previousDocsDigest: string;
   targetDocsDigest: string;
+  scoreRestoreId?: string;
+  scoreRestoreGeneration?: number;
   startedAtIso: string;
   holdPersisted: true;
   /** Hold that existed before this restore attempt (must be restored on abort). */

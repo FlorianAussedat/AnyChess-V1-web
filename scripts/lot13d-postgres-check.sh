@@ -28,6 +28,7 @@ for migration in 0.0.7-user-documents-revision 0.0.8-user-private-backups \
   sql < "supabase/migrations-prepared/$migration.sql"
 done
 sql < supabase/migrations-prepared/20261211215014_opening_score_events.sql
+sql < supabase/migrations-prepared/20261211222759_opening_score_workspace_replace.sql
 sql <<'SQL'
 set role authenticated;
 select set_config('request.jwt.claim.sub', 'aaaaaaaa-0000-0000-0000-000000000001', false);

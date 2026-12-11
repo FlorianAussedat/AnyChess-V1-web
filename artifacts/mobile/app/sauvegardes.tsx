@@ -106,6 +106,7 @@ export default function SauvegardesScreen() {
     setProgressLabel(t('backup.progressCollect'));
     try {
       const created = await createPersonalBackup({
+        includeScore: true,
         onProgress: (p) => {
           if (p.phase === 'collect') setProgressLabel(t('backup.progressCollect'));
           if (p.phase === 'encode') setProgressLabel(t('backup.progressEncode'));
@@ -337,7 +338,7 @@ export default function SauvegardesScreen() {
           style={{ color: colors.mutedForeground, marginTop: 8, fontSize: 13 }}
           testID="sauvegardes-score-local-only"
         >
-          {t('backup.scoreLocalOnly')}
+          {t('backup.scoreFileIncluded')}
         </Text>
       </View>
 
@@ -455,6 +456,9 @@ export default function SauvegardesScreen() {
                 t('backup.gameCount', {
                   count: preview.envelope.inventory.gameCount,
                 }),
+                preview.envelope.scoreJournal
+                  ? t('backup.scoreRestoreCount', { count: preview.envelope.scoreJournal.events.length })
+                  : t('backup.scoreRestoreKeep'),
                 t('backup.restoreWarning'),
                 preview.accountMismatch ? t('backup.accountMismatch') : '',
               ]

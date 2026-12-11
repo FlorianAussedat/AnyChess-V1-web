@@ -1,3 +1,4 @@
+import { sha256Hex } from '../personalBackup/integrity.ts';
 /**
  * Lot 10 — private historical cloud backups, independent from live sync docs.
  * Uses the Lot 09 .anychess wire format. Never writes into user_documents.
@@ -101,6 +102,7 @@ function inventoryFromBackup(inv: BackupInventory): CloudPrivateBackupMeta['inve
     gameCount: inv.gameCount,
     preferencesIncluded: inv.preferencesIncluded,
     docKeyCount: inv.docKeyCount,
+    ...(inv.scoreEventCount !== undefined ? { scoreEventCount: inv.scoreEventCount } : {}),
   };
 }
 
@@ -269,16 +271,19 @@ export async function createPrivateCloudBackup(input?: {
         const ownerBefore = await assertLiveOwner(storage, userId);
         if (ownerBefore !== true) return ownerBefore;
 
-        const created = await createPersonalBackup({ storage });
+        const created = await createPersonalBackup({ storage, includeScore: !!remote.openingScoreRemote });
         await assertOwner();
         const ownerAfterCollect = await assertLiveOwner(storage, userId);
         if (ownerAfterCollect !== true) return ownerAfterCollect;
 
         // Dedup on docs payload, not wire text (timestamps/backupId change every export).
-        const contentSha256 =
+        const docsDigest =
           (created.envelope.integrity?.algorithm === 'sha256'
             ? created.envelope.integrity.digest
             : null) ?? (await docsIntegrityDigest(created.envelope.docs));
+        const contentSha256 = created.envelope.scoreJournal
+          ? await sha256Hex(JSON.stringify([docsDigest, created.envelope.scoreJournal.digest]))
+          : docsDigest;
         const existing = await listPrivateBackups(userId);
         const dup = existing.find((row) => row.contentSha256 === contentSha256);
         if (dup) {

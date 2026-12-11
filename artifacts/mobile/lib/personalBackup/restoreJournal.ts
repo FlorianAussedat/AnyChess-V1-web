@@ -124,7 +124,7 @@ export async function hasUnresolvedPersonalBackupRecovery(
   storage: KeyValueStorage,
 ): Promise<boolean> {
   const journal = await readRestoreJournal(storage);
-  if (journal && journal.phase !== 'completed') return true;
+  if (journal && (journal.phase !== 'completed' || journal.scoreRestoreId)) return true;
   const hold = await readPersistedCloudHold(storage);
   return hold?.reason === 'rollback-failed';
 }
@@ -276,6 +276,10 @@ export async function resumeInterruptedPersonalRestore(
   }
 
   if (journal.phase === 'completed') {
+    if (journal.scoreRestoreId) {
+      const { commitScoreRestore } = await import('../openingScore/store.ts');
+      await commitScoreRestore(journal.ownerId, journal.scoreRestoreId, journal.scoreRestoreGeneration);
+    }
     await clearStagingDocs(storage);
     await clearRestoreJournal(storage);
     return {
@@ -299,7 +303,7 @@ export async function resumeInterruptedPersonalRestore(
     };
   }
 
-  if (journal.phase === 'reloading') {
+  if (journal.phase === 'reloading' && !journal.scoreRestoreId) {
     const live = await readSyncableDocs(storage);
     const liveDigest = await docsIntegrityDigest(live);
     if (liveDigest === journal.targetDocsDigest) {

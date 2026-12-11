@@ -1,3 +1,4 @@
+import { buildScoreAttachment, type ScoreAttachment } from './scoreAttachment.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import {
@@ -10,6 +11,7 @@ import { buildBackupInventory } from './inventory.ts';
 import { backupFilename, buildEnvelope, encodeBackupFile } from './format.ts';
 import { canonicalDocsJson, utf8ByteLength } from './integrity.ts';
 import { validateBackupBusinessDocs } from './validateBusiness.ts';
+import { ANYCHESS_BACKUP_LIMITS } from './types.ts';
 import type {
   AnyChessBackupEnvelope,
   BackupCreateProgress,
@@ -35,8 +37,10 @@ export class PersonalBackupConcurrentMutationError extends Error {
 async function collectCoherentDocs(
   storage: KeyValueStorage,
   onProgress?: (p: BackupCreateProgress) => void,
+  includeScore = false,
 ): Promise<{
   ownerId: string;
+  scoreJournal?: ScoreAttachment;
   docs: Record<string, string | null>;
 }> {
   const maxAttempts = 3;
@@ -50,11 +54,13 @@ async function collectCoherentDocs(
       (await storage.getItem(CLOUD_ACTIVE_USER_KEY)) ?? GUEST_OWNER_ID;
     const docsA = await readSyncableDocs(storage);
     const fingerprintA = canonicalDocsJson(docsA);
+    const scoreJournal = includeScore ? await buildScoreAttachment(ownerA,
+      await (await import('../openingScore/store.ts')).snapshotScoreForBackup(ownerA)) : undefined;
 
     // Second pass detects concurrent PGN/stats/account mutations mid-collect.
+    const docsB = await readSyncableDocs(storage);
     const ownerB =
       (await storage.getItem(CLOUD_ACTIVE_USER_KEY)) ?? GUEST_OWNER_ID;
-    const docsB = await readSyncableDocs(storage);
     const fingerprintB = canonicalDocsJson(docsB);
 
     if (ownerA !== ownerB) {
@@ -67,7 +73,7 @@ async function collectCoherentDocs(
       );
       continue;
     }
-    return { ownerId: ownerA, docs: docsB };
+    return { ownerId: ownerA, docs: docsB, scoreJournal };
   }
   throw lastError ?? new PersonalBackupConcurrentMutationError();
 }
@@ -77,11 +83,12 @@ export async function createPersonalBackup(input?: {
   onProgress?: (p: BackupCreateProgress) => void;
   compression?: 'none' | 'gzip';
   now?: Date;
+  includeScore?: boolean;
 }): Promise<CreatePersonalBackupResult> {
   const storage = input?.storage ?? defaultKeyValueStorage;
   const onProgress = input?.onProgress;
 
-  const { ownerId, docs } = await collectCoherentDocs(storage, onProgress);
+  const { ownerId, docs, scoreJournal } = await collectCoherentDocs(storage, onProgress, input?.includeScore);
 
   let username: string | null = null;
   try {
@@ -98,6 +105,7 @@ export async function createPersonalBackup(input?: {
   const envelope = await buildEnvelope({
     docs,
     inventory,
+    scoreJournal,
     accountScope: { ownerId, username },
     createdAtIso: now.toISOString(),
     compression: input?.compression ?? 'gzip',
@@ -109,9 +117,16 @@ export async function createPersonalBackup(input?: {
       `export_self_invalid:${selfCheck.issue}:${selfCheck.detail ?? ''}`,
     );
   }
+  if (scoreJournal && utf8ByteLength(JSON.stringify(envelope)) > ANYCHESS_BACKUP_LIMITS.maxUncompressedBytes) {
+    throw new Error('score_attachment_too_large');
+  }
   const fileText = encodeBackupFile(envelope);
   const filename = backupFilename(now);
   const byteSize = utf8ByteLength(fileText);
+  if (scoreJournal && (byteSize > ANYCHESS_BACKUP_LIMITS.maxWireBytes ||
+    (envelope.compression === 'gzip' && byteSize > Math.floor(ANYCHESS_BACKUP_LIMITS.maxCompressedBytes / 3) * 4))) {
+    throw new Error('score_attachment_too_large');
+  }
   onProgress?.({ phase: 'write', ratio: 0.9 });
 
   // Meta is written only after the file is successfully saved/shared (UI).
@@ -121,7 +136,7 @@ export async function createPersonalBackup(input?: {
     createdAtIso: envelope.createdAtIso,
     filename,
     byteSize,
-    inventory,
+    inventory: envelope.inventory,
     ownerId,
   };
   onProgress?.({ phase: 'done', ratio: 1 });

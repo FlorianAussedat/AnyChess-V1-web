@@ -9,12 +9,12 @@ import { appendScoreEvent, flushScore, loadScore, mergeScoreEvents, loadScoreChe
 import type { ScoreEvent } from '../score.ts';
 import { transferScoreJournal } from '../transport.ts';
 
-function mockAdapter(sqlite: DatabaseSync, options?: { failWrites?: () => boolean; failAfterMeta?: () => boolean }) {
+function mockAdapter(sqlite: DatabaseSync, options?: { failWrites?: () => boolean; failAfterMeta?: () => boolean; failSql?: (sql: string) => boolean }) {
   let depth = 0;
   return {
     async exec(sql: string) { sqlite.exec(sql); },
     async run(sql: string, params: readonly SqlValue[] = []) {
-      if (options?.failWrites?.()) throw new Error('SQLITE_FULL');
+      if (options?.failWrites?.() || options?.failSql?.(sql)) throw new Error('SQLITE_FULL');
       if (options?.failAfterMeta?.() && /INSERT OR REPLACE INTO score_results/.test(sql)) {
         throw new Error('projection_interrupted');
       }
@@ -356,4 +356,110 @@ test('an older received presentation revises a later offline +10 on that line', 
   await mergeScoreEvents(owner, [presentation('earlier', 1000)]);
   assert.deepEqual((await loadScore(line, owner)).results.map(r => [r.episodeId, r.bonus]),
     [['earlier', 10], ['later', 0]]);
+});
+
+test('CloudSyncEngine syncs documents but reports score failure, then resumes the score', async t => {
+  const { CloudSyncEngine } = await import('../../cloud/CloudSyncEngine.ts');
+  const { MemoryCloudAuth, MemoryCloudRemote } = await import('../../cloud/MemoryCloud.ts');
+  const { MemoryKeyValueStorage } = await import('../../storage/KeyValueStorage.ts');
+  const { setCloudTransferReadersForTests } = await import('../../cloud/syncTransport.ts');
+  const { __resetCloudOperationCoordinatorForTests } = await import('../../cloud/operationCoordinator.ts');
+  const { StorageKeys } = await import('../../storage/StorageKeys.ts');
+  const db = new DatabaseSync(':memory:');
+  t.mock.method(ExpoOpeningsSqlDatabase, 'open', async () =>
+    mockAdapter(db) as unknown as ExpoOpeningsSqlDatabase);
+  const storage = new MemoryKeyValueStorage();
+  __resetCloudOperationCoordinatorForTests(storage);
+  let connection: 'wifi' | 'cellular' = 'wifi';
+  setCloudTransferReadersForTests({ transport: async () => connection, wifiOnly: async () => true });
+  const auth = new MemoryCloudAuth();
+  const remote = new MemoryCloudRemote();
+  const engine = new CloudSyncEngine(storage, auth, remote);
+  t.after(() => {
+    engine.dispose();
+    setCloudTransferReadersForTests({ transport: null, wifiOnly: null });
+    __resetCloudOperationCoordinatorForTests(new MemoryKeyValueStorage());
+    db.close();
+  });
+  const signed = await engine.signUp('score-passe2@example.test', 'secret1');
+  assert.equal(signed.ok, true);
+  if (!signed.ok) throw new Error('fixture authentication failed');
+  const owner = signed.user.id;
+  await storage.setItem(StorageKeys.repertoires.key, JSON.stringify({ folders: [], files: [], version: 2 }));
+  await appendScoreEvent({
+    attemptId: 'offline', episodeId: 'offline', sequence: 0, rulesVersion: 1,
+    at: 1000, line: buildOpeningLineIdentity({ fileId: 'p', pathId: 'l' }), mode: 'play', kind: 'wrong',
+  }, owner);
+  let fail = true;
+  let pushes = 0;
+  Object.assign(remote, {
+    openingScoreRemote: () => ({
+      async push() { pushes++; if (fail) throw new Error('network_interrupted'); },
+      async pull(_: number, cursor: string) { return { cursor, events: [], more: false }; },
+    }),
+  });
+  connection = 'cellular';
+  assert.equal((await engine.sync()).status, 'waiting_wifi');
+  assert.equal(pushes, 0);
+  connection = 'wifi';
+  assert.notEqual((await engine.sync()).status, 'synced');
+  assert.equal((await remote.listDocuments(owner)).some(d => d.docKey === StorageKeys.repertoires.key), true);
+  assert.equal((await loadScoreCheckpoint(owner, 0)).uploadedRowid, 0);
+  fail = false;
+  assert.equal((await engine.sync()).status, 'synced');
+  assert.equal((await loadScoreCheckpoint(owner, 0)).uploadedRowid, 1);
+  engine.beginPersonalBackupHold();
+  assert.notEqual((await engine.sync()).status, 'synced');
+  assert.equal(pushes, 2);
+});
+
+test('personal backup entry points export v2, preserve score on v1 and replace it on repeat v2', async t => {
+  const { createPersonalBackup } = await import('../../personalBackup/createBackup.ts');
+  const { restorePersonalBackup } = await import('../../personalBackup/restoreBackup.ts');
+  const { MemoryKeyValueStorage } = await import('../../storage/KeyValueStorage.ts');
+  const { StorageKeys } = await import('../../storage/StorageKeys.ts');
+  const { CLOUD_ACTIVE_USER_KEY } = await import('../../cloud/syncableKeys.ts');
+  const { __resetCloudOperationCoordinatorForTests } = await import('../../cloud/operationCoordinator.ts');
+  const { resumeInterruptedPersonalRestore, hasUnresolvedPersonalBackupRecovery } =
+    await import('../../personalBackup/restoreJournal.ts');
+  const db = new DatabaseSync(':memory:');
+  let interrupt = false;
+  t.mock.method(ExpoOpeningsSqlDatabase, 'open', async () =>
+    mockAdapter(db, { failSql: sql => interrupt && sql === 'DELETE FROM score_events' }) as unknown as ExpoOpeningsSqlDatabase);
+  const storage = new MemoryKeyValueStorage();
+  __resetCloudOperationCoordinatorForTests(storage);
+  t.after(() => {
+    __resetCloudOperationCoordinatorForTests(new MemoryKeyValueStorage());
+    db.close();
+  });
+  const owner = 'score-backup-entry';
+  const line = buildOpeningLineIdentity({ fileId: 'p', pathId: 'l' });
+  await storage.setItem(CLOUD_ACTIVE_USER_KEY, owner);
+  await storage.setItem(StorageKeys.repertoires.key, JSON.stringify({ folders: [], files: [], version: 2 }));
+  const v1 = await createPersonalBackup({ storage });
+  const event: ScoreEvent = { attemptId: 'one', episodeId: 'one', sequence: 0, rulesVersion: 1,
+    at: 1000, line, mode: 'play', kind: 'wrong' };
+  await appendScoreEvent(event, owner);
+  const v2 = await createPersonalBackup({ storage, includeScore: true });
+  assert.equal(v2.envelope.formatVersion, 2);
+  assert.equal(v2.envelope.inventory.scoreEventCount, 1);
+  await appendScoreEvent({ ...event, attemptId: 'two', at: 2000 }, owner);
+  const restore = (raw: string) => restorePersonalBackup({
+    raw, storage, expectedOwnerId: owner,
+    syncControl: { beginHold() {}, releaseHold() {}, async currentOwnerId() { return owner; } },
+  });
+  assert.equal((await restore(v1.fileText)).ok, true);
+  assert.equal((await loadScore(line, owner)).results[0]?.delta, -6);
+  interrupt = true;
+  assert.equal((await restore(v2.fileText)).ok, false);
+  assert.equal(await hasUnresolvedPersonalBackupRecovery(storage), true);
+  assert.equal((await loadScore(line, owner)).results[0]?.delta, -6);
+  interrupt = false;
+  assert.equal((await resumeInterruptedPersonalRestore(storage)).action, 'cleared-completed');
+  assert.equal(await hasUnresolvedPersonalBackupRecovery(storage), false);
+  assert.equal((await loadScore(line, owner)).results[0]?.delta, -3);
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await restore(v2.fileText)).ok, true);
+    assert.equal((await loadScore(line, owner)).results[0]?.delta, -3);
+  }
 });

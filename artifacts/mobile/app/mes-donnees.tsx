@@ -232,7 +232,9 @@ export default function MesDonneesScreen() {
     if (busy || !cloud.user) return;
     confirmAction(
       t('mesData.restoreCloud'),
-      t('backup.restoreWarning'),
+      [t('backup.restoreWarning'), backup.inventory.scoreEventCount !== undefined
+        ? t('backup.scoreRestoreCount', { count: backup.inventory.scoreEventCount })
+        : t('backup.scoreRestoreKeep')].join('\n\n'),
       () => {
         void (async () => {
           setBusy(true);
@@ -412,7 +414,7 @@ export default function MesDonneesScreen() {
           <Pressable
             testID="mes-donnees-take-remote"
             disabled={busy || !compare.remote}
-            onPress={() => void onPostRestore('take-remote')}
+            onPress={() => confirmAction(t('mesData.takeRemote'), t('backup.takeRemoteScoreWarning'), () => void onPostRestore('take-remote'))}
             style={[styles.secondaryBtn, { borderColor: colors.border }]}
           >
             <Text style={{ color: colors.primary }}>{t('mesData.takeRemote')}</Text>

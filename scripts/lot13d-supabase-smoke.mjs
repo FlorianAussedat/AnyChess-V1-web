@@ -84,6 +84,24 @@ await rpc(a2, 'append_opening_score_events', { ...aScope, p_events: [wrong] }, 4
 assert.deepEqual((await rpc(a2, 'pull_opening_score_events',
   { ...aScope, p_generation: 1, p_after: '0' })).events, []);
 
+const staged = { ...hint, attemptId: 'replacement-score' };
+await rpc(a.session, 'stage_opening_score_replace',
+  { p_owner: aId, p_token: 'fixture-replace', p_events: [staged] }, [200, 204]);
+const replace = {
+  p_owner: aId, p_token: 'fixture-replace', p_event_count: 1, p_expected_generation: 1,
+  p_documents: [{ doc_key: 'atomic-fixture', payload: { fixture: true } }],
+  p_generation_doc_key: generationKey,
+  p_generation_payload: { version: 1, generation: 2, ownerId: aId, updatedAtIso: new Date().toISOString() },
+  p_new_generation: 2,
+};
+await rpc(a.session, 'replace_workspace_with_score', { ...replace, p_event_count: 2 }, 400);
+assert.deepEqual((await rpc(a2, 'pull_opening_score_events',
+  { ...aScope, p_generation: 1, p_after: '0' })).events, []);
+await rpc(a.session, 'replace_workspace_with_score', replace);
+assert.deepEqual((await rpc(a2, 'pull_opening_score_events',
+  { ...aScope, p_generation: 2, p_after: '0' })).events, [staged]);
+await rpc(a2, 'append_opening_score_events', { ...aScope, p_generation: 1, p_events: [wrong] }, 400);
+
 const content = { version: 1, rootFolderId: 'root', folders: [{ id: 'root' }],
   files: [{ id: 'pgn', folderId: 'root', pgnText: '1. e4 {Échec} e5 *' }] };
 const payload = { title: 'Recette 13D', public_author_name: 'Compte fictif', side: 'white', language: 'fr',

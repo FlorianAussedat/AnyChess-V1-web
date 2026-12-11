@@ -68,7 +68,7 @@ export async function buildEnvelope(input: {
       ownerId: input.accountScope.ownerId,
       username: input.accountScope.username ?? null,
     },
-    inventory: input.inventory,
+    inventory: input.scoreJournal ? { ...input.inventory, scoreEventCount: input.scoreJournal.events.length } : input.inventory,
     integrity: {
       algorithm: 'sha256',
       digest: await docsIntegrityDigest(docs),
@@ -311,6 +311,9 @@ export async function validateBackupEnvelope(
     }
   } else if (envelope.scoreJournal !== undefined) {
     return { ok: false, issue: 'incompatible-version', detail: 'opening-score-journal' };
+  }
+  if (envelope.scoreJournal && envelope.inventory?.scoreEventCount !== envelope.scoreJournal.events.length) {
+    return { ok: false, issue: 'inventory-mismatch', detail: 'opening-score-journal' };
   }
   if (!inventoryLooksSane(envelope.inventory)) {
     return { ok: false, issue: 'too-large', detail: 'inventory' };

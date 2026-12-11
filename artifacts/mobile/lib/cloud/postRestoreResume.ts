@@ -1,3 +1,5 @@
+import { buildScoreAttachment } from '../personalBackup/scoreAttachment.ts';
+import { newOpeningStatsId } from '../openingStats/identity.ts';
 /**
  * Lot 10 — guided resume after Lot 09 personal restore.
  * Sync stays suspended until the user chooses A / B / C.
@@ -32,6 +34,7 @@ import {
   bumpWorkspaceGeneration,
   ensureWorkspaceGenerationAtLeast,
   parseWorkspaceGeneration,
+  nextWorkspaceGeneration,
   WORKSPACE_GENERATION_DOC_KEY,
 } from './workspaceGeneration.ts';
 import { documentPayloadsEqual } from './documentEquality.ts';
@@ -233,12 +236,18 @@ async function replaceRemoteWithLocal(input: {
     };
   });
 
-  const gen = await bumpWorkspaceGeneration(
-    storage,
-    userId,
-    'post-restore-keep-local',
-    remoteGen?.generation ?? 0,
-  );
+  const score = remote.openingScoreRemote ? {
+    expectedGeneration: remoteGen?.generation ?? 0,
+    token: newOpeningStatsId('score-replace'),
+    assertCurrent: input.assertOwner,
+    events: await (await import('../openingScore/store.ts')).snapshotScoreForBackup(userId),
+  } : undefined;
+  const gen = score ? {
+    version: 1 as const,
+    generation: nextWorkspaceGeneration(localGen, remoteGen),
+    updatedAtIso: new Date().toISOString(),
+    ownerId: userId,
+  } : await bumpWorkspaceGeneration(storage, userId, 'post-restore-keep-local', remoteGen?.generation ?? 0);
   if (
     gen.generation <= (localGen?.generation ?? 0) ||
     gen.generation <= (remoteGen?.generation ?? 0)
@@ -254,6 +263,7 @@ async function replaceRemoteWithLocal(input: {
       generationDocKey: WORKSPACE_GENERATION_DOC_KEY,
       generationPayload: genPayload,
       newGeneration: gen.generation,
+      score,
     });
   } catch (error) {
     const kind =
@@ -298,6 +308,11 @@ async function replaceRemoteWithLocal(input: {
     }
   }
 
+  if (score) {
+    await input.assertOwner();
+    await storage.setItem(WORKSPACE_GENERATION_DOC_KEY, genPayload);
+    await (await import('../openingScore/store.ts')).confirmScoreWorkspaceReplacement(userId, gen.generation);
+  }
   return { workspaceGeneration: gen.generation, remoteSafetyBackupKey };
 }
 
@@ -429,7 +444,15 @@ export async function resolvePostRestoreDecision(input: {
         }
 
         await assertOwner();
+        const scoreRemote = remoteApi.openingScoreRemote?.(ownerId);
+        const scoreGeneration = remoteGen?.generation ?? 0;
+        if (scoreRemote && floor !== scoreGeneration) throw new Error('stale_remote_score_generation');
+        const scoreJournal = scoreRemote ? await buildScoreAttachment(ownerId,
+          await (await import('../openingScore/transport.ts')).downloadScoreSnapshot(
+            scoreRemote, scoreGeneration, assertOwner,
+          )) : undefined;
         const envelope = await buildEnvelope({
+          scoreJournal,
           docs: remoteDocs,
           inventory: buildBackupInventory(remoteDocs),
           accountScope: { ownerId },
@@ -443,6 +466,7 @@ export async function resolvePostRestoreDecision(input: {
           expectedOwnerId: ownerId,
           skipExclusiveLock: true,
           assertCoordinatorOwner: assertOwner,
+          scoreRestoreGeneration: scoreJournal ? scoreGeneration : undefined,
         });
         if (!report.ok) {
           throw new Error(

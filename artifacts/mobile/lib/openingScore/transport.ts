@@ -1,3 +1,4 @@
+import { utf8ByteLength } from '../personalBackup/integrity.ts';
 import {
   acknowledgeScoreUpload,
   flushScore,
@@ -42,7 +43,7 @@ export async function transferScoreJournal(input: {
   await assertCurrent();
   await flushScore(owner);
   const checkpoint = await loadScoreCheckpoint(owner, generation);
-  const upload = await readScoreUploadPage(owner, checkpoint.uploadedRowid);
+  const upload = await readScoreUploadPage(owner, checkpoint.uploadedRowid, generation);
   await assertCurrent();
   if (upload.events.length) {
     await remote.push(generation, upload.events);
@@ -64,4 +65,42 @@ export async function transferScoreJournal(input: {
     expectedCursor: checkpoint.receivedCursor,
   });
   return { ...merged, more: page.more || upload.more };
+}
+
+
+export function* scoreTransferPages(events: readonly ScoreEvent[]) {
+  let page: ScoreEvent[] = [];
+  let bytes = 2;
+  for (const event of events) {
+    const size = utf8ByteLength(JSON.stringify(event)) + 1;
+    if (size + 2 > 1024 * 1024) throw new Error('score_event_too_large');
+    if (page.length === 250 || bytes + size > 1024 * 1024) {
+      yield page;
+      page = [];
+      bytes = 2;
+    }
+    page.push(event);
+    bytes += size;
+  }
+  if (page.length) yield page;
+}
+
+/** Collect a replacement image without changing live SQLite state. */
+export async function downloadScoreSnapshot(remote: ScoreRemote, generation: number, assertCurrent: () => void | Promise<void>) {
+  const events: ScoreEvent[] = [];
+  let cursor = '0';
+  for (let pass = 0; pass < 10_000; pass++) {
+    await assertCurrent();
+    const page = await remote.pull(generation, cursor);
+    await assertCurrent();
+    if (!page || !Array.isArray(page.events) || page.events.length > 250 || !validCursor(page.cursor) ||
+      (page.events.length ? !advances(cursor, page.cursor) : page.more || page.cursor !== cursor)) {
+      throw new Error('invalid_score_cursor');
+    }
+    if (events.length + page.events.length > 100_000) throw new Error('score_attachment_too_large');
+    events.push(...page.events);
+    cursor = page.cursor;
+    if (!page.more) return events;
+  }
+  throw new Error('score_snapshot_page_limit');
 }

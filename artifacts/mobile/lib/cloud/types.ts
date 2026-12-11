@@ -1,3 +1,5 @@
+import type { ScoreEvent } from '../openingScore/score.ts';
+import type { ScoreRemote } from '../openingScore/transport.ts';
 export type CloudSyncStatus =
   | 'unconfigured'
   | 'signed_out'
@@ -93,6 +95,7 @@ export type CloudPrivateBackupMeta = {
     gameCount: number;
     preferencesIncluded: boolean;
     docKeyCount: number;
+    scoreEventCount?: number;
   };
   byteSize: number;
   contentSha256: string;
@@ -112,6 +115,7 @@ export type CloudWorkspaceReplaceDocument = {
 };
 
 export interface CloudRemote {
+  openingScoreRemote?(ownerId: string): ScoreRemote;
   listDocuments(userId: string): Promise<CloudDocument[]>;
   upsertDocument(userId: string, doc: CloudDocument): Promise<void>;
   /**
@@ -125,6 +129,7 @@ export interface CloudRemote {
       generationDocKey: string;
       generationPayload: string;
       newGeneration: number;
+      score?: { expectedGeneration: number; token: string; events: readonly ScoreEvent[]; assertCurrent?: () => void | Promise<void> };
     },
   ): Promise<{ ok: true; generation: number; documentCount: number }>;
   /** Optional Lot 10 private historical backups (separate from user_documents). */

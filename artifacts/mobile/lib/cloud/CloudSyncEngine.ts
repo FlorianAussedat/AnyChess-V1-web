@@ -1103,6 +1103,19 @@ export class CloudSyncEngine {
       );
       // Stale device after keep-local replace: pull/merge only — never push older corpus.
       const blockPush = remoteGenerationBlocksPush(localGen, remoteGen);
+      const scoreRemote = this.remote.openingScoreRemote?.(ownerId);
+      const scoreGeneration = scoreRemote
+        ? await (await import('../openingScore/store.ts')).bindScoreWorkspace(ownerId, localGen?.generation ?? 0)
+        : undefined;
+      if (scoreRemote && (blockPush || scoreGeneration !== (remoteGen?.generation ?? 0))) {
+        const { writePersistedCloudHold } = await import('../personalBackup/restoreJournal.ts');
+        if (stale() || (await this.activeOwnerId()) !== ownerId || stale()) return this.getState();
+        await writePersistedCloudHold(this.storage, {
+          version: 1, ownerId, reason: 'restore', sinceIso: new Date().toISOString(),
+        });
+        if (!stale()) this.beginPersonalBackupHold();
+        return this.getState();
+      }
       if (syncKeys.some(key => remoteMap.get(key)?.payload != null && !documentPayloadsEqual(remoteMap.get(key)?.payload, localDocs[key]))) {
         await cloudStep('sync.backup', 'local', () => this.backupLocal(false));
       }
@@ -1262,6 +1275,31 @@ export class CloudSyncEngine {
       if (stale()) return this.getState();
       await this.settleAccountLifecycle();
       if (stale()) return this.getState();
+      if (scoreRemote && scoreGeneration !== undefined) {
+        const { transferScoreJournal } = await import('../openingScore/transport.ts');
+        const assertCurrent = async () => {
+          if (stale() || this.personalBackupHold || this.deletionLocked ||
+            (await this.activeOwnerId()) !== ownerId) throw new Error('account_changed');
+          const wifi = await decideCloudTransfer(options?.allowCellular === true);
+          if (stale()) throw new Error('account_changed');
+          if (wifi.offline || wifi.defer) {
+            this.setState({ status: wifi.offline ? 'offline' : 'waiting_wifi', lastError: null });
+            throw new Error('score_transfer_paused');
+          }
+        };
+        // Keep successful pagination independent of the network error retry budget.
+        const maxScorePages = 2_048;
+        for (let pass = 0; pass < maxScorePages; pass++) {
+          const page = await transferScoreJournal({
+            owner: ownerId, generation: scoreGeneration, remote: scoreRemote, assertCurrent,
+          });
+          if (!page.more) break;
+          if (pass === maxScorePages - 1) this.requireFollowUp('remote_differs');
+        }
+        if (await (await import('../openingScore/store.ts')).hasScoreConflicts(ownerId)) {
+          throw new CloudOperationError('sync_conflict', 'score.collision', 'local');
+        }
+      }
       if (this.failedLocalKeys.size) this.noteLocalSaveFailure([...this.failedLocalKeys][0]);
       if (this.state.status === 'error' || this.state.status === 'offline') return this.getState();
       if (this.followUpSync) {
@@ -1276,6 +1314,7 @@ export class CloudSyncEngine {
       }
     } catch (error) {
       if (stale()) return this.getState();
+      if (error instanceof Error && error.message === 'score_transfer_paused') return this.getState();
       const diagnostic = reportCloudError('sync.transfer', 'remote', error);
       const offline = diagnostic.kind === 'offline';
       this.setState({
@@ -1314,6 +1353,12 @@ export class CloudSyncEngine {
   noteAvatarTransferFailure(): void {
     if (!this.state.user || this.deletionLocked) return;
     this.setState({ status: 'error', lastError: 'avatar_transfer_failed' });
+  }
+
+  notifyScoreMutation(ownerId: string): void {
+    if (this.remote.openingScoreRemote && this.state.user?.id === ownerId) {
+      this.notifyLocalMutation('opening-score');
+    }
   }
 
   notifyLocalMutation(key = '*'): void {
