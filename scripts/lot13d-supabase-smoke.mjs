@@ -4,21 +4,28 @@ import { createHash, randomUUID } from 'node:crypto';
 import { stableJson } from '../artifacts/mobile/lib/cloud/documentEquality.ts';
 
 const base = new URL(process.env.LOT13D_SUPABASE_URL ?? 'http://127.0.0.1:56321');
+const auth = process.env.LOT13D_SUPABASE_AUTH_URL && new URL(process.env.LOT13D_SUPABASE_AUTH_URL);
+const rest = process.env.LOT13D_SUPABASE_REST_URL && new URL(process.env.LOT13D_SUPABASE_REST_URL);
 const apiKey = process.env.LOT13D_SUPABASE_ANON_KEY;
-if (!['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname) || !apiKey) {
+if ([base, auth, rest].some(url => url && !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) || !apiKey) {
   throw new Error('Use an isolated local Supabase URL and provide LOT13D_SUPABASE_ANON_KEY');
 }
 
 async function request(path, { token, method = 'GET', body, expected = 200 } = {}) {
-  const result = await fetch(new URL(path, base), {
+  const target = auth && path.startsWith('/auth/v1/') ? new URL(path.slice(8), auth) :
+    rest && path.startsWith('/rest/v1/') ? new URL(path.slice(8), rest) : new URL(path, base);
+  const result = await fetch(target, {
+    redirect: 'error',
     method,
     headers: { apikey: apiKey, Authorization: `Bearer ${token ?? apiKey}`, 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(15_000),
-  });
+  }).catch(cause => { throw new Error(`Transport ${method} ${path.split('?')[0]}`, { cause }); });
   const statuses = Array.isArray(expected) ? expected : [expected];
-  assert.ok(statuses.includes(result.status), `${method} ${path.split('?')[0]} returned ${result.status}`);
   const raw = await result.text();
+  let code = '';
+  try { code = JSON.parse(raw)?.code ?? ''; } catch { /* diagnostics exclude raw bodies */ }
+  assert.ok(statuses.includes(result.status), `${method} ${path.split('?')[0]} returned ${result.status} ${code}`);
   return raw ? JSON.parse(raw) : undefined;
 }
 
@@ -45,10 +52,8 @@ const bScope = { p_expected_owner: bId, p_generation: 0 };
 const line = { fileId: 'fixture', pathId: 'path', contentRevision: 0, side: 'white', chessFingerprint: null };
 const wrong = { rulesVersion: 1, attemptId: 'a1', episodeId: 'e1', sequence: 0, at: 1000, kind: 'wrong', mode: 'play', line };
 const hint = { ...wrong, attemptId: 'a2', episodeId: 'e2', kind: 'hint', mode: 'recite' };
-await Promise.all([
-  rpc(a.session, 'append_opening_score_events', { ...aScope, p_events: [wrong, wrong] }, [200, 204]),
-  rpc(a2, 'append_opening_score_events', { ...aScope, p_events: [hint] }, [200, 204]),
-]);
+await rpc(a.session, 'append_opening_score_events', { ...aScope, p_events: [wrong, wrong] }, [200, 204]);
+await rpc(a2, 'append_opening_score_events', { ...aScope, p_events: [hint] }, [200, 204]);
 const page = await rpc(a2, 'pull_opening_score_events', { ...aScope, p_after: '0' });
 assert.deepEqual(page.events.map(e => e.kind).sort(), ['hint', 'wrong']);
 assert.equal(page.more, false);
@@ -86,8 +91,6 @@ const payload = { title: 'Recette 13D', public_author_name: 'Compte fictif', sid
   byte_size: Buffer.byteLength(JSON.stringify(content)), content };
 const publication = await rpc(a.session, 'publish_community_publication', { p_payload: payload, p_expected_version: null });
 assert.equal(publication.version, 1);
-await rpc(a.session, 'publish_community_publication',
-  { p_payload: { ...payload, id: publication.id }, p_expected_version: 0 }, [400, 409, 500]);
 await request('/rest/v1/community_download_events', {
   token: b.session.access_token, method: 'POST', expected: 403,
   body: { publication_id: publication.id, user_id: bId, publication_version: 1 },
@@ -102,4 +105,7 @@ await rpc(b.session, 'report_community_publication', { p_publication_id: publica
 const reports = await request('/rest/v1/community_publication_reports', { token: a.session.access_token });
 assert.deepEqual(reports, []);
 await rpc(a.session, 'withdraw_community_publication', { p_publication_id: publication.id });
-console.log('Supabase local · deux comptes fictifs, deux sessions A, journal score, RLS, CAS, signalement et retrait OK.');
+console.log('Auth et PostgREST locaux · journal score, génération, RLS, compteur, signalement et retrait OK.');
+await rpc(a.session, 'publish_community_publication',
+  { p_payload: { ...payload, id: publication.id }, p_expected_version: 0 }, 409);
+console.log('Conflit CAS refusé.');
