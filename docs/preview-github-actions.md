@@ -9,15 +9,27 @@ Workflow : [`.github/workflows/preview-apk.yml`](../.github/workflows/preview-ap
 | Choix | Détail |
 | --- | --- |
 | Moteur | `eas build --platform android --profile preview --local` |
-| Toolchain | **SDK/NDK/CMake/build-tools installés sur le runner hôte** (JDK 17, platform 36, build-tools 36.0.0, NDK 27.1.12297006, CMake 3.22.1) |
+| Toolchain | **SDK/NDK/CMake/build-tools sur le runner hôte** (JDK 17, platform 36, build-tools 36.0.0, NDK 27.1.12297006, CMake 3.22.1) ; install **seulement si absent** |
 | Limitation Expo | En `--local`, les champs `image` / `ndk` / `node` d’`eas.json` sont **ignorés** ([doc Expo](https://docs.expo.dev/build-reference/local-builds/)) |
 | Signature | `credentialsSource: remote` → keystore historique EAS `iojq1fDJAw` |
 | Déclenchement | manuel ; modes `build` et `publish-existing` |
 | Permissions | build = `contents: read` ; publish = `contents: write` |
-| Refs | commits déjà sur `main` ou `major-update/0.0.8` |
+| Refs | commits déjà sur `main` ou `major-update/0.0.8` ; `git_ref` **obligatoire** |
 | Provenance | manifeste JSON à côté de l’APK (`appSha`, `workflowSha`, `versionCode`, digests, `githubRunId`) |
+| Perf CI | cache pnpm + Gradle (`modules-2`, `jars-9`, `transforms-3`, `build-cache-1`, wrapper) ; `org.gradle.caching=true` ; `workers.max=3` |
+| Timings | résumé job : `gradle_cache_hit` + `eas_local_seconds` (comparer run froid vs chaud) |
 
 Le champ `android.image` dans `eas.json` reste utile pour un retour **EAS Cloud** ; il ne configure pas le build local.
+
+## Méthode Cursor (vc25–vc27) vs GHA
+
+| Méthode | Statut | Notes |
+| --- | --- | --- |
+| **EAS Cloud** (`eas build` distant, profil `preview`) | Conservée comme **repli** | A produit vc25–vc27 avec le keystore remote. Bloquée quand le quota Free Android est saturé. |
+| **Gradle / EAS local dans Cursor** | **À éviter** | OOM mémoire récurrent sur les agents Cursor ; non durable. |
+| **GitHub Actions `eas --local`** | **Chemin durable** | Même profil `preview` + credentials remote ; verify + provenance + publish-existing. |
+
+Ne pas réintroduire une compilation Gradle interactive dans Cursor pour livrer Preview.
 
 ## Créer `EXPO_TOKEN` depuis un téléphone
 
@@ -28,24 +40,28 @@ Le champ `android.image` dans `eas.json` reste utile pour un retour **EAS Cloud*
 
 ## Déclencher une Preview (téléphone)
 
-Prérequis : workflow sur **`main`** (#208) + secret.
+Prérequis : workflow sur **`main`** + secret.
 
 1. Actions → **Preview APK** → Run workflow  
 2. `mode` = **build**  
-3. `git_ref` = `daa0c97cfacd62d0aa819051a493508f6021ffb2` (**obligatoire** — ne jamais laisser vide / ne pas prendre le tip `main`)  
+3. `git_ref` = `ab763c5d7a752c40cf622b6c4b4152e598b1579c` (**obligatoire** — tip `major-update/0.0.8` avec isolation `gitSha` ; ne jamais laisser vide)  
 4. `expected_version_code` = `28`  
 5. `run_tests` = true  
 6. `publish_release` = false (premier essai)  
-7. Attendre ~60–120 min.
+7. Attendre ~15–40 min à chaud (cache Gradle), plus long à froid.
 
-Toolchain hôte : `android-actions/setup-android` avec `accept-android-sdk-licenses` (pas `acceptLicense`) et **sans** le package obsolète `tools`.
+Toolchain hôte : `accept-android-sdk-licenses` (pas `acceptLicense`) ; **sans** package `tools` ; packages SDK/NDK installés seulement s’ils manquent.
+
+Post-compile : scrub keystores dans une **étape séparée** (évite `find`+`pipefail` quand EAS a déjà supprimé le workdir — échec run `48681994611`).
 
 ### Publier sans recompiler
 
 1. Noter run id + SHA-256 APK + artefact `AnyChess-Preview-0.0.8-vc28-<sha7>` (contient APK + `.provenance.json`).
-2. Relancer : `mode=publish-existing`, `artifact_run_id`, `expected_apk_sha256`, `expected_version_code=28`.
+2. Relancer : `mode=publish-existing`, `artifact_run_id`, `expected_apk_sha256`, `expected_version_code=28`, `git_ref` = même SHA applicatif.
 3. Le job vérifie : succès du run source, workflow `preview-apk.yml`, manifeste, digests, `appSha` sur branche de confiance.
 4. Release créée avec `--target <appSha>` (jamais le head du workflow).
+
+**Note** : un run qui échoue **après** « Build successful » mais **avant** upload (ex. `48681994611`) ne laisse **pas** d’artefact récupérable — il faut un nouveau `mode=build` réussi, puis `publish-existing`.
 
 ## Récupérer l’APK
 
@@ -58,10 +74,10 @@ Toolchain hôte : `android-actions/setup-android` avec `accept-android-sdk-licen
 | Élément | Règle |
 | --- | --- |
 | `EXPO_TOKEN` | seul secret ; jamais loggé |
-| Keystore | EAS remote uniquement |
+| Keystore | EAS remote uniquement ; scrub local best-effort après build |
 | `.env` | `EXPO_PUBLIC_*` tirés d’EAS `preview`, exportés dans le shell de build, puis scrubbés |
-| `EAS_BUILD_GIT_COMMIT_HASH` | forcé au **SHA applicatif** compilé (`extra.gitSha`) |
-| Cache | store pnpm uniquement |
+| `EAS_BUILD_GIT_COMMIT_HASH` | forcé au **SHA applicatif** compilé (`extra.gitSha`) ; prioritaire sur `GITHUB_SHA` |
+| Cache | pnpm + Gradle deps/build-cache/wrapper ; **jamais** secrets, `.env`, keystores, daemon |
 | Disque | ne supprime **pas** `/usr/local/lib/android` |
 
 Chemins vérifiés dans l’APK : `lib/arm64-v8a/libstockfish.so`, `lib/arm64-v8a/libvosk.so`, `assets/vosk/fr.model.zip`, `assets/vosk/en.model.zip`, bundle JS, SHA applicatif embarqué.
@@ -75,8 +91,9 @@ Repo public → compute Linux standard **gratuit**. Artefacts 7 jours. Pas d’E
 ## Diagnostic
 
 - Secret / 401 Expo → recréer `EXPO_TOKEN`
-- Toolchain → vérifier logs `Host Android toolchain verified`
+- Toolchain → vérifier logs `Host Android toolchain verified` / `Present (skip download)`
 - `git_ref` refusé → SHA hors `main` / `major-update/0.0.8`
+- Post-build `find` / exit 1 après « Build successful » → scrub doit être une étape séparée (corrigé)
 - Provenance / `appSha` → ne pas publier
 - Un seul build à la fois
 
@@ -87,9 +104,4 @@ cd artifacts/mobile
 eas build --platform android --profile preview --non-interactive
 ```
 
-(Là, l’image `eas.json` s’applique de nouveau.)
-
-## PRs
-
-- [#207](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/207) → `major-update/0.0.8`
-- [#208](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/208) → `main`
+(Là, l’image `eas.json` s’applique de nouveau — utile si le quota Free Android est de nouveau disponible.)
