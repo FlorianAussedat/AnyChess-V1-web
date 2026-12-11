@@ -70,6 +70,13 @@ async function writeProjectionMeta(db: OpeningsSqlDatabase, eventCount: number) 
   );
 }
 
+async function projectedEventCount(db: OpeningsSqlDatabase) {
+  const meta = await db.getFirst<{ event_count: number }>(
+    'SELECT event_count FROM score_projection_meta WHERE id = 1',
+  );
+  return meta?.event_count ?? null;
+}
+
 async function replaceLineResults(
   db: OpeningsSqlDatabase,
   line: ScoreLineKey,
@@ -84,28 +91,37 @@ async function replaceLineResults(
   }
 }
 
+async function rebuildAllResults(db: OpeningsSqlDatabase) {
+  const rows = await db.getAll<{ payload: string }>('SELECT payload FROM score_events');
+  const results = projectScores(rows.map(row => JSON.parse(row.payload) as ScoreEvent))
+    .map(({ attempts, ...summary }) => summary);
+  await db.withTransaction(async () => {
+    await db.run('DELETE FROM score_results', []);
+    for (const result of results) {
+      await db.run(UPSERT_SCORE_RESULT, [
+        result.id, result.episodeId, result.line.fileId, result.line.pathId,
+        result.accountedAt, result.endedAt, result.mode, summaryPayload(result),
+      ]);
+    }
+    await writeProjectionMeta(db, rows.length);
+  });
+  return results;
+}
+
+/**
+ * Run owner-scoped SQLite work on the journal tail so reads cannot interleave
+ * with flushes/rebuilds after merely awaiting the previous promise.
+ */
+function enqueueJournal<T>(owner: string, work: (db: ExpoOpeningsSqlDatabase, journal: ScoreJournal) => Promise<T>) {
+  const journal = journalFor(owner);
+  const run = journal.tail.then(async () => work(await connection(owner, journal), journal));
+  journal.tail = run.then(() => undefined, () => undefined);
+  return run;
+}
+
 /** Full rebuild from the canonical event journal (recovery / migration only). */
 export async function rebuildScoreProjection(owner = activeScoreOwner()) {
-  const journal = journalFor(owner);
-  const work = journal.tail.then(async () => {
-    const db = await connection(owner, journal);
-    const rows = await db.getAll<{ payload: string }>('SELECT payload FROM score_events');
-    const results = projectScores(rows.map(row => JSON.parse(row.payload) as ScoreEvent))
-      .map(({ attempts, ...summary }) => summary);
-    await db.withTransaction(async () => {
-      await db.run('DELETE FROM score_results', []);
-      for (const result of results) {
-        await db.run(UPSERT_SCORE_RESULT, [
-          result.id, result.episodeId, result.line.fileId, result.line.pathId,
-          result.accountedAt, result.endedAt, result.mode, summaryPayload(result),
-        ]);
-      }
-      await writeProjectionMeta(db, rows.length);
-    });
-    return results;
-  });
-  journal.tail = work.then(() => undefined, () => undefined);
-  return work;
+  return enqueueJournal(owner, db => rebuildAllResults(db));
 }
 
 async function projectLine(db: OpeningsSqlDatabase, line: ScoreLineKey) {
@@ -121,6 +137,10 @@ async function projectLine(db: OpeningsSqlDatabase, line: ScoreLineKey) {
  * Incremental projection for touched lines only.
  * Bonus gates are per-line, so recalculating each touched line from its events
  * preserves inter-episode eligibility without rewriting unrelated lines.
+ *
+ * `event_count` may advance to the full journal size only when the previous meta
+ * matched `countBeforeInsert`. Otherwise a later successful line would mask an
+ * earlier failed projection (events durable, score_results stale).
  */
 async function updateProjectionForLines(
   db: OpeningsSqlDatabase,
@@ -138,23 +158,32 @@ async function updateProjectionForLines(
   });
 }
 
-async function ensureProjection(db: OpeningsSqlDatabase) {
-  const meta = await db.getFirst<{ event_count: number }>('SELECT event_count FROM score_projection_meta WHERE id = 1');
+/** Project this flush's lines, or rebuild when meta already lagged before insert. */
+async function projectAfterDurableInsert(
+  db: OpeningsSqlDatabase,
+  lines: readonly ScoreLineKey[],
+  countBeforeInsert: number,
+) {
   const eventCount = await countEvents(db);
-  if (!meta || meta.event_count !== eventCount) {
-    const rows = await db.getAll<{ payload: string }>('SELECT payload FROM score_events');
-    const results = projectScores(rows.map(row => JSON.parse(row.payload) as ScoreEvent))
-      .map(({ attempts, ...summary }) => summary);
-    await db.withTransaction(async () => {
-      await db.run('DELETE FROM score_results', []);
-      for (const result of results) {
-        await db.run(UPSERT_SCORE_RESULT, [
-          result.id, result.episodeId, result.line.fileId, result.line.pathId,
-          result.accountedAt, result.endedAt, result.mode, summaryPayload(result),
-        ]);
-      }
-      await writeProjectionMeta(db, eventCount);
-    });
+  const metaCount = await projectedEventCount(db);
+  const contiguous = (metaCount ?? 0) === countBeforeInsert;
+  if (!contiguous) {
+    // Prior flush left durable events without a matching projection — recover.
+    await rebuildAllResults(db);
+    return;
+  }
+  if (lines.length === 0) {
+    await writeProjectionMeta(db, eventCount);
+    return;
+  }
+  await updateProjectionForLines(db, lines, eventCount);
+}
+
+async function ensureProjection(db: OpeningsSqlDatabase) {
+  const metaCount = await projectedEventCount(db);
+  const eventCount = await countEvents(db);
+  if (metaCount == null || metaCount !== eventCount) {
+    await rebuildAllResults(db);
   }
 }
 
@@ -169,10 +198,8 @@ async function projectFromEvents(db: OpeningsSqlDatabase, line?: ScoreLineKey) {
 }
 
 export function flushScore(owner = activeScoreOwner()) {
-  const journal = journalFor(owner);
-  const flush = journal.tail.then(async () => {
+  const flush = enqueueJournal(owner, async (db, journal) => {
     if (journal.pending.size === 0) return;
-    const db = await connection(owner, journal);
     const batch = [...journal.pending.entries()];
     const touchedLines: ScoreLineKey[] = [];
     for (const [, e] of batch) {
@@ -180,6 +207,7 @@ export function flushScore(owner = activeScoreOwner()) {
         touchedLines.push({ fileId: e.line.fileId, pathId: e.line.pathId });
       }
     }
+    const countBeforeInsert = await countEvents(db);
     await db.withTransaction(async () => {
       for (const [, e] of batch) {
         await db.run(INSERT_SCORE_EVENT, [
@@ -190,13 +218,8 @@ export function flushScore(owner = activeScoreOwner()) {
     });
     // Drop pending only after durable insert commit — Map deletes are not rolled back with SQLite.
     for (const [key] of batch) journal.pending.delete(key);
-    if (touchedLines.length === 0) {
-      await writeProjectionMeta(db, await countEvents(db));
-      return;
-    }
-    await updateProjectionForLines(db, touchedLines, await countEvents(db));
+    await projectAfterDurableInsert(db, touchedLines, countBeforeInsert);
   });
-  journal.tail = flush.catch(() => undefined);
   return flush.finally(() => {
     for (const listener of listeners) listener();
   });
@@ -218,53 +241,52 @@ export type ScoreLoad = {
 };
 
 export async function loadScore(line?: ScoreLineKey, owner = activeScoreOwner()): Promise<ScoreLoad> {
-  const journal = journalFor(owner);
-  await Promise.resolve();
-  await journal.tail;
-  let db: ExpoOpeningsSqlDatabase;
   try {
-    db = await connection(owner, journal);
+    return await enqueueJournal(owner, async (db, journal) => {
+      const meta = await db.getFirst<{ started: number }>('SELECT started FROM score_meta');
+      try {
+        await ensureProjection(db);
+        const rows = await db.getAll<{ payload: string }>(
+          line
+            ? 'SELECT payload FROM score_results WHERE file_id = ? AND path_id = ? ORDER BY accounted_at, id'
+            : 'SELECT payload FROM score_results ORDER BY accounted_at, id',
+          line ? [line.fileId, line.pathId] : [],
+        );
+        const results = rows.map(row => JSON.parse(row.payload) as ScoreSummary);
+        const started = results.reduce(
+          (earliest, result) => Math.min(earliest, result.accountedAt),
+          meta?.started ?? Date.now(),
+        );
+        return { results, started, unconfirmed: journal.pending.size > 0 };
+      } catch (projectionError) {
+        // Projection write may fail while the event journal remains readable.
+        try {
+          const results = await projectFromEvents(db, line);
+          const started = results.reduce(
+            (earliest, result) => Math.min(earliest, result.accountedAt),
+            meta?.started ?? Date.now(),
+          );
+          return {
+            results,
+            started,
+            // Live event projection while durable score_results could not be refreshed.
+            unconfirmed: true,
+          };
+        } catch {
+          const err = projectionError instanceof Error
+            ? projectionError
+            : new Error(String(projectionError));
+          (err as Error & { scoreReadFailed?: boolean }).scoreReadFailed = true;
+          throw err;
+        }
+      }
+    });
   } catch (error) {
     const err = error instanceof Error ? error : new Error(String(error));
-    (err as Error & { scoreReadFailed?: boolean }).scoreReadFailed = true;
-    throw err;
-  }
-  const meta = await db.getFirst<{ started: number }>('SELECT started FROM score_meta');
-  try {
-    await ensureProjection(db);
-    const rows = await db.getAll<{ payload: string }>(
-      line
-        ? 'SELECT payload FROM score_results WHERE file_id = ? AND path_id = ? ORDER BY accounted_at, id'
-        : 'SELECT payload FROM score_results ORDER BY accounted_at, id',
-      line ? [line.fileId, line.pathId] : [],
-    );
-    const results = rows.map(row => JSON.parse(row.payload) as ScoreSummary);
-    const started = results.reduce(
-      (earliest, result) => Math.min(earliest, result.accountedAt),
-      meta?.started ?? Date.now(),
-    );
-    return { results, started, unconfirmed: journal.pending.size > 0 };
-  } catch (projectionError) {
-    // Projection write may fail while the event journal remains readable.
-    try {
-      const results = await projectFromEvents(db, line);
-      const started = results.reduce(
-        (earliest, result) => Math.min(earliest, result.accountedAt),
-        meta?.started ?? Date.now(),
-      );
-      return {
-        results,
-        started,
-        // Live event projection while durable score_results could not be refreshed.
-        unconfirmed: true,
-      };
-    } catch {
-      const err = projectionError instanceof Error
-        ? projectionError
-        : new Error(String(projectionError));
+    if (!(err as Error & { scoreReadFailed?: boolean }).scoreReadFailed) {
       (err as Error & { scoreReadFailed?: boolean }).scoreReadFailed = true;
-      throw err;
     }
+    throw err;
   }
 }
 
@@ -272,14 +294,12 @@ const IMMEDIATE_RETRY_MS = 5 * 60_000;
 
 /** Recovers an interrupted presentation and groups immediate reopenings across both modes. */
 export async function findScoreEpisode(owner: string, line: NonNullable<ScoreEvent['line']>, mode: ScoreEvent['mode']) {
-  const journal = journalFor(owner);
-  await Promise.resolve();
-  await journal.tail;
-  const db = await connection(owner, journal);
-  const row = await db.getFirst<{ episode_id: string }>(FIND_SCORE_EPISODE, [
-    line.fileId, line.pathId, line.contentRevision, Date.now() - IMMEDIATE_RETRY_MS, mode,
-  ]);
-  return row?.episode_id;
+  return enqueueJournal(owner, async db => {
+    const row = await db.getFirst<{ episode_id: string }>(FIND_SCORE_EPISODE, [
+      line.fileId, line.pathId, line.contentRevision, Date.now() - IMMEDIATE_RETRY_MS, mode,
+    ]);
+    return row?.episode_id;
+  });
 }
 
 export async function loadScoreAttempts(
@@ -287,22 +307,22 @@ export async function loadScoreAttempts(
   episodeId: string,
   owner = activeScoreOwner(),
 ) {
-  const journal = journalFor(owner);
-  await journal.tail;
-  const db = await connection(owner, journal);
-  const rows = await db.getAll<{ payload: string }>(`
-    SELECT payload FROM score_events WHERE episode_id = ? AND file_id = ? AND path_id = ?
-    ORDER BY date, attempt_id, sequence
-  `, [episodeId, line.fileId, line.pathId]);
-  return rows.map(row => JSON.parse(row.payload) as ScoreEvent)
-    .filter(e => e.kind !== 'leave' && e.kind !== 'knowledge');
+  return enqueueJournal(owner, async db => {
+    const rows = await db.getAll<{ payload: string }>(`
+      SELECT payload FROM score_events WHERE episode_id = ? AND file_id = ? AND path_id = ?
+      ORDER BY date, attempt_id, sequence
+    `, [episodeId, line.fileId, line.pathId]);
+    return rows.map(row => JSON.parse(row.payload) as ScoreEvent)
+      .filter(e => e.kind !== 'leave' && e.kind !== 'knowledge');
+  });
 }
 
 /** Export confirmed events for diagnostics / future backup attachments (13D). */
 export async function exportScoreEvents(owner = activeScoreOwner()) {
-  const journal = journalFor(owner);
-  await journal.tail;
-  const db = await connection(owner, journal);
-  const rows = await db.getAll<{ payload: string }>('SELECT payload FROM score_events ORDER BY date, attempt_id, sequence');
-  return rows.map(row => JSON.parse(row.payload) as ScoreEvent);
+  return enqueueJournal(owner, async db => {
+    const rows = await db.getAll<{ payload: string }>(
+      'SELECT payload FROM score_events ORDER BY date, attempt_id, sequence',
+    );
+    return rows.map(row => JSON.parse(row.payload) as ScoreEvent);
+  });
 }

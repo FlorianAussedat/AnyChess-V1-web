@@ -136,6 +136,130 @@ test('incremental flush rewrites only the touched line and rolls back a mid-proj
   assert.equal(betaPayload(), stableBeta);
 });
 
+test('a later successful line flush must not mask an earlier failed projection via meta', async t => {
+  const sqlite = new DatabaseSync(':memory:');
+  t.after(() => sqlite.close());
+  let interruptProjection = false;
+  const adapter = mockAdapter(sqlite, { failAfterMeta: () => interruptProjection });
+  t.mock.method(ExpoOpeningsSqlDatabase, 'open', async () => adapter as unknown as ExpoOpeningsSqlDatabase);
+  const owner = `meta-gap-${Date.now()}`;
+  const alpha = buildOpeningLineIdentity({ fileId: 'a', pathId: 'alpha' });
+  const beta = buildOpeningLineIdentity({ fileId: 'b', pathId: 'beta' });
+  const proof = {
+    credit: 'full' as const,
+    expectedPlies: 4,
+    observedPlies: 4,
+    contentRevision: alpha.contentRevision,
+  };
+
+  await appendScoreEvent({
+    episodeId: 'ea', attemptId: 'aa', sequence: 0, rulesVersion: 1, at: 1000, mode: 'play',
+    line: alpha, kind: 'knowledge', knowledge: 'learning', srsDue: true,
+  }, owner);
+  await appendScoreEvent({
+    episodeId: 'ea', attemptId: 'aa', sequence: 1, rulesVersion: 1, at: 1001, mode: 'play',
+    line: alpha, kind: 'complete', completion: proof,
+  }, owner);
+  await appendScoreEvent({
+    episodeId: 'eb', attemptId: 'ab', sequence: 0, rulesVersion: 1, at: 2000, mode: 'recite',
+    line: beta, kind: 'knowledge', knowledge: 'learning', srsDue: true,
+  }, owner);
+  await appendScoreEvent({
+    episodeId: 'eb', attemptId: 'ab', sequence: 1, rulesVersion: 1, at: 2001, mode: 'recite',
+    line: beta, kind: 'complete', completion: proof,
+  }, owner);
+
+  const metaCount = () => Number(
+    (sqlite.prepare('SELECT event_count AS n FROM score_projection_meta WHERE id = 1').get() as { n?: number } | undefined)?.n ?? -1,
+  );
+  const eventCount = () => Number(
+    (sqlite.prepare('SELECT COUNT(*) AS n FROM score_events').get() as { n: number }).n,
+  );
+  const alphaWrongInResults = () => {
+    const rows = sqlite.prepare(
+      `SELECT payload FROM score_results WHERE path_id = 'alpha'`,
+    ).all() as { payload: string }[];
+    return rows.reduce((sum, row) => sum + (JSON.parse(row.payload).wrong ?? 0), 0);
+  };
+
+  interruptProjection = true;
+  await assert.rejects(appendScoreEvent({
+    episodeId: 'ea2', attemptId: 'aa2', sequence: 0, rulesVersion: 1, at: 3000, mode: 'play',
+    line: alpha, kind: 'wrong',
+  }, owner), /projection_interrupted/);
+  assert.equal(alphaWrongInResults(), 0);
+  assert.notEqual(metaCount(), eventCount(), 'A failure must leave projection meta behind the journal');
+
+  interruptProjection = false;
+  // No loadScore / ensureProjection between A failure and B success.
+  await appendScoreEvent({
+    episodeId: 'eb2', attemptId: 'ab2', sequence: 0, rulesVersion: 1, at: 4000, mode: 'recite',
+    line: beta, kind: 'wrong',
+  }, owner);
+
+  assert.equal(metaCount(), eventCount(), 'meta may catch up only with a coherent projection');
+  assert.equal(alphaWrongInResults(), 1, 'A must not stay stale once meta matches the journal');
+  const betaWrong = (
+    sqlite.prepare(`SELECT payload FROM score_results WHERE path_id = 'beta'`).all() as { payload: string }[]
+  ).reduce((sum, row) => sum + (JSON.parse(row.payload).wrong ?? 0), 0);
+  assert.equal(betaWrong, 1);
+});
+
+test('loadScore and flushScore do not interleave on the journal tail', async t => {
+  const sqlite = new DatabaseSync(':memory:');
+  t.after(() => sqlite.close());
+  const order: string[] = [];
+  let releaseLoad: (() => void) | undefined;
+  const loadGate = new Promise<void>(resolve => { releaseLoad = resolve; });
+  let loadEntered = false;
+  const base = mockAdapter(sqlite);
+  const adapter = {
+    ...base,
+    async getAll(sql: string, params: readonly SqlValue[] = []) {
+      if (/FROM score_results\b/i.test(sql) && !loadEntered) {
+        loadEntered = true;
+        order.push('load-begin');
+        await loadGate;
+        order.push('load-end');
+      }
+      return base.getAll(sql, params);
+    },
+    async run(sql: string, params: readonly SqlValue[] = []) {
+      if (/INSERT OR IGNORE INTO score_events/i.test(sql) || /INSERT INTO score_events/i.test(sql)) {
+        order.push('flush-insert');
+      }
+      return base.run(sql, params);
+    },
+  };
+  t.mock.method(ExpoOpeningsSqlDatabase, 'open', async () => adapter as unknown as ExpoOpeningsSqlDatabase);
+  const owner = `serialize-${Date.now()}`;
+  const line = buildOpeningLineIdentity({ fileId: 's', pathId: 'line' });
+  await appendScoreEvent({
+    episodeId: 'e0', attemptId: 'a0', sequence: 0, rulesVersion: 1, at: 1, mode: 'play',
+    line, kind: 'wrong',
+  }, owner);
+  order.length = 0;
+  loadEntered = false;
+
+  const loadPromise = loadScore(undefined, owner);
+  for (let i = 0; i < 50 && !loadEntered; i += 1) await new Promise(r => setTimeout(r, 0));
+  assert.equal(loadEntered, true);
+
+  const flushPromise = appendScoreEvent({
+    episodeId: 'e1', attemptId: 'a1', sequence: 0, rulesVersion: 1, at: 2, mode: 'play',
+    line, kind: 'wrong',
+  }, owner);
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(order.includes('flush-insert'), false, 'flush must wait until load releases the journal tail');
+
+  releaseLoad?.();
+  await Promise.all([loadPromise, flushPromise]);
+  assert.deepEqual(
+    order.filter(step => step === 'load-begin' || step === 'load-end' || step === 'flush-insert'),
+    ['load-begin', 'load-end', 'flush-insert'],
+  );
+});
+
 test('a complete read failure is thrown instead of a fake zero score', async t => {
   const sqlite = new DatabaseSync(':memory:');
   t.after(() => sqlite.close());
