@@ -1,3 +1,4 @@
+import { RevisionScoreHub } from '@/components/openings/RevisionScore';
 import { useCloudAccount } from '@/hooks/useCloudAccount';
 /**
  * Openings hub — Lot 13C ter: gold primary « Réviser le répertoire » + 6 secondary tiles.
@@ -140,9 +141,10 @@ export default function OpeningsHub() {
           <Text style={[styles.emptyTitle, { color: colors.destructive }]}>{error}</Text>
         </View>
       ) : empty ? (
-        <OpeningEmptyState
-          onCreateFolder={() => router.push('/openings/manage' as Href)}
-        />
+        <View style={{ flex: 1 }}>
+          <RevisionScoreHub />
+          <OpeningEmptyState onCreateFolder={() => router.push('/openings/manage' as Href)} />
+        </View>
       ) : showModeCards ? (
         <ScrollView
           contentContainerStyle={styles.list}
@@ -158,6 +160,7 @@ export default function OpeningsHub() {
             </View>
           ) : null}
 
+          <RevisionScoreHub />
           <EclipseMenuTile
             accent="primary"
             title={t('openings.hubReviewCta')}

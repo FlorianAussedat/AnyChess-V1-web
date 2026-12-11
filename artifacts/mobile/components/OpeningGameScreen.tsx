@@ -1,3 +1,4 @@
+import { RevisionScoreBilan } from '@/components/openings/RevisionScore';
 import { useSmartBack } from '@/lib/navigation/useSmartBack';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -145,6 +146,8 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
   assistBoardFen,
   clearAssistBoard,
   reviewStats,
+  scoreEpisodeId,
+  scoreLineRef,
   restoreReviewAttempt,
   getFinalLineComment,
   restartLine,
@@ -213,6 +216,7 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
     status: micStatus,
     toggleMic,
   } = useSpeechInput({
+    deduplicateFinal: true,
     isSpeaking,
     forceOff: isGameOver || deciding,
     positionFen: keypadFen,
@@ -400,6 +404,7 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
       focusNodeId: session.focusNodeId ?? null,
     });
     parkOpeningExerciseAttempt({
+      scoreEpisodeId,
       attemptId,
       mode: 'play',
       origin: session.origin,
@@ -729,6 +734,7 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
           </View>
         ) : null}
         {result ? <OpeningExerciseResult category={result.category} testID="play-end-result" /> : null}
+        {(trainingState === 'lineComplete' || trainingState === 'outOfTheory') && <RevisionScoreBilan episodeId={scoreEpisodeId} line={scoreLineRef ?? currentSession} />}
         {finalLineComment ? (
           <FinalLineCommentCard comment={finalLineComment} />
         ) : null}
@@ -918,6 +924,7 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
                 focusPly: history.length,
               });
               parkOpeningExerciseAttempt({
+                scoreEpisodeId,
                 attemptId,
                 mode: 'play',
                 origin: session.origin,

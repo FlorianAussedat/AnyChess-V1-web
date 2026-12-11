@@ -1,3 +1,4 @@
+import { RevisionScoreLine } from '@/components/openings/RevisionScore';
 import { pedagogicalStateColors } from '@/components/openings/stats/PedagogicalDistributionBar';
 /**
  * Individual opening-line progress (stable fileId + pathId).
@@ -290,6 +291,7 @@ export default function OpeningsStatsLineScreen() {
         </View>
       ) : (
         <ScrollView ref={scrollRef} contentContainerStyle={styles.body} testID="stats-line-detail">
+          {fileId && pathId && <RevisionScoreLine key={`${fileId}:${pathId}`} line={{ fileId, pathId }} />}
           {/* A. Identification */}
           <View
             style={[

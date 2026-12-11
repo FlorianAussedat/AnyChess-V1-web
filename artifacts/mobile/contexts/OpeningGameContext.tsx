@@ -1,3 +1,7 @@
+import { AppState } from 'react-native';
+import { useFocusEffect } from 'expo-router';
+import { isOpeningExerciseParkedForCourse } from '@/lib/openingExerciseNav';
+import { RevisionScoreEpisode, scoreLine } from '@/lib/openingScore/episode';
 import { requestPgnExport } from '@/lib/files/presentChessExport';
 import { formatSanForDisplay } from '@/lib/chess/notation';
 import React, {
@@ -156,6 +160,8 @@ interface OpeningGameContextValue {
   /** Clear pedagogical board override (e.g. before continue vs engine). */
   clearAssistBoard: () => void;
   reviewStats: OpeningReviewAttemptSnapshot;
+  scoreEpisodeId?: string;
+  scoreLineRef?: { fileId: string; pathId: string } | null;
   getFinalLineComment: () => string | null;
   persistReviewResult: () => Promise<void>;
   /** Restart exact training from the initial position (same side/settings). */
@@ -195,6 +201,10 @@ interface ProviderProps {
   onAlternateVariantSwitch?: (sw: AlternateVariantSwitch) => void;
   /** Repertoire file used to resolve translated PGN comments. */
   reviewFileId?: string | null;
+  scoreTarget?: { fileId: string; pathId: string } | null;
+  scorePath?: readonly string[] | null;
+  scoreSide?: 'white' | 'black';
+  scoreResumeId?: string;
   /** Persist a finished Review attempt (idempotent). */
   onPersistReviewResult?: (stats: OpeningReviewAttemptSnapshot) => Promise<void>;
   /** When set, « Ligne suivante » asks the host to load another line. */
@@ -221,6 +231,10 @@ export function OpeningGameProvider({
   eligiblePathIds = null,
   onAlternateVariantSwitch,
   reviewFileId = null,
+  scoreTarget,
+  scorePath,
+  scoreSide,
+  scoreResumeId,
   onPersistReviewResult,
   onRequestNextLine,
 }: ProviderProps) {
@@ -388,6 +402,49 @@ export function OpeningGameProvider({
   const persistRef = useRef(onPersistReviewResult);
   persistRef.current = onPersistReviewResult;
 
+  const scoreLifetime = useRef<{ mounted: boolean } | null>(null);
+  const scoreRef = useRef<RevisionScoreEpisode | null>(null);
+  const scoreEvent = useCallback((kind: 'interrupt') => {
+    scoreRef.current?.event(kind);
+  }, []);
+  const [scoreEpisodeId, setScoreEpisodeId] = React.useState<string>();
+  React.useEffect(() => {
+    if (!scoreRef.current) {
+      scoreRef.current = new RevisionScoreEpisode('play',
+        scoreLine(scoreTarget?.fileId, scoreTarget?.pathId, scoreSide), scoreResumeId);
+      void scoreRef.current.ready.then(setScoreEpisodeId);
+    }
+  }, [scoreTarget, scoreSide, scoreResumeId]);
+  useFocusEffect(useCallback(() => {
+    scoreRef.current?.resumeClock();
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'active') scoreRef.current?.resumeClock();
+      else scoreRef.current?.pauseClock();
+    });
+    return () => {
+      sub.remove();
+      scoreRef.current?.pauseClock();
+    };
+  }, []));
+  React.useEffect(() => {
+    if (trainingState !== 'lineComplete') return;
+    if (scorePath && countUserMovesToFind(scorePath, playerColorRef.current) > 0) {
+      scoreRef.current?.finish(scorePath, gameRef.current.history(), 'full');
+    } else scoreEvent('interrupt');
+  }, [gameRef, playerColorRef, scoreEvent, scorePath, trainingState]);
+
+  React.useEffect(() => {
+    const lifetime = { mounted: true };
+    scoreLifetime.current = lifetime;
+    return () => {
+      lifetime.mounted = false;
+      queueMicrotask(() => {
+        if (scoreLifetime.current?.mounted || isOpeningExerciseParkedForCourse()) return;
+        scoreRef.current?.leave();
+      });
+    };
+  }, [scoreEvent]);
+
   const resetReviewAttempt = useCallback(() => {
     const attempt = new OpeningReviewAttempt(
       countUserMovesToFind(trainingPathRef.current ?? [], playerColorRef.current),
@@ -418,6 +475,7 @@ export function OpeningGameProvider({
               name: label ?? sw.hit.san,
             });
       setVariantSwitchBanner(banner);
+      scoreRef.current?.switchLine(scoreLine(sw.hit.fileId, sw.hit.pathId, sw.hit.trainingSide));
       onAlternateSwitchRef.current?.(sw);
       return banner;
     },
@@ -573,7 +631,10 @@ export function OpeningGameProvider({
       if (theoryMsg && exit?.kind === 'player-deviation') {
         if (!reviewAttemptRef.current) resetReviewAttempt();
         reviewAttemptRef.current?.markError(exit.ply, played.san);
+        scoreRef.current?.observe('wrong', { ply: exit.ply, san: played.san });
         bumpReviewStats();
+      } else if (!theoryMsg && opponentRef.current?.getTrainingState() !== 'engineContinuation') {
+        scoreRef.current?.observe('progress', { ply: plyAfter - 1, san: played.san });
       }
 
       const playerAnnouncement = gameStateAnnouncement(game, verbalMove(played));
@@ -801,10 +862,12 @@ export function OpeningGameProvider({
   );
 
   const newGame = useCallback(() => {
+    scoreRef.current?.retry();
     resetForColor(playerColorRef.current);
   }, [resetForColor, playerColorRef]);
 
   const restartLine = useCallback(() => {
+    scoreRef.current?.retry();
     resetForColor(playerColorRef.current);
   }, [resetForColor, playerColorRef]);
 
@@ -820,6 +883,7 @@ export function OpeningGameProvider({
         onRequestNextLine();
         return;
       }
+      scoreRef.current?.retry();
       resetForColor(playerColorRef.current);
     };
     if (trainingStateRef.current === 'lineComplete') {
@@ -832,6 +896,7 @@ export function OpeningGameProvider({
   const continueVsEngine = useCallback(() => {
     const opp = opponentRef.current;
     if (!opp) return;
+    scoreEvent('interrupt');
     // Leave pedagogical theory board — explore from the real deviation.
     setAssistBoardFen(null);
     setAssistArrow(null);
@@ -861,6 +926,7 @@ export function OpeningGameProvider({
       opponentMoveRef.current();
     }
   }, [
+    scoreEvent,
     syncTheoryUi,
     strengthBandId,
     strengthBandLabel,
@@ -986,6 +1052,7 @@ export function OpeningGameProvider({
     const label = formatSanForDisplay(san, notation);
     if (!reviewAttemptRef.current) resetReviewAttempt();
     reviewAttemptRef.current?.markHint(ply);
+    scoreRef.current?.observe('hint', { ply, detail: 'basic' });
     bumpReviewStats();
     const commentLine =
       pathSans && pathSans.length > ply
@@ -1033,6 +1100,7 @@ export function OpeningGameProvider({
     const label = formatSanForDisplay(san, notation);
     if (!reviewAttemptRef.current) resetReviewAttempt();
     reviewAttemptRef.current?.markHint(ply);
+    scoreRef.current?.observe('hint', { ply, detail: 'precise' });
     bumpReviewStats();
     const commentLine =
       pathSans && pathSans.length > ply
@@ -1074,6 +1142,7 @@ export function OpeningGameProvider({
     const label = formatSanForDisplay(san, notation);
     if (!reviewAttemptRef.current) resetReviewAttempt();
     reviewAttemptRef.current?.markReveal(ply);
+    scoreRef.current?.observe('reveal', { ply, detail: 'move' });
     bumpReviewStats();
     const commentLine =
       pathSans && pathSans.length > ply
@@ -1113,8 +1182,10 @@ export function OpeningGameProvider({
   const markContinuationRevealed = useCallback(() => {
     if (!reviewAttemptRef.current) resetReviewAttempt();
     reviewAttemptRef.current?.markContinuationRevealed();
+    const ply = opponentRef.current?.getTheoryExit()?.ply ?? gameRef.current.history().length;
+    scoreRef.current?.observe('reveal', { ply, detail: 'line' });
     bumpReviewStats();
-  }, [bumpReviewStats, resetReviewAttempt]);
+  }, [bumpReviewStats, gameRef, resetReviewAttempt]);
 
   const restoreReviewAttempt = useCallback(
     (snap: Partial<OpeningReviewAttemptSnapshot>) => {
@@ -1230,6 +1301,8 @@ export function OpeningGameProvider({
         assistBoardFen,
         clearAssistBoard,
         reviewStats,
+        scoreEpisodeId,
+        scoreLineRef: scoreTarget,
         getFinalLineComment,
         persistReviewResult,
         restartLine,

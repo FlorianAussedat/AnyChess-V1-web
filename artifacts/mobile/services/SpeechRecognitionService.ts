@@ -188,6 +188,7 @@ export function useSpeechInput(options: {
   isSpeaking: boolean;
   enabled?: boolean;
   onTranscript: (text: string) => void;
+  deduplicateFinal?: boolean;
   /** When true, auto-deactivate mic (e.g. game over). */
   forceOff?: boolean;
   /**
@@ -202,6 +203,7 @@ export function useSpeechInput(options: {
     isSpeaking,
     enabled = true,
     onTranscript,
+    deduplicateFinal = false,
     forceOff = false,
     positionFen = null,
     dictation = 'moves',
@@ -539,6 +541,7 @@ export function useSpeechInput(options: {
     });
   });
 
+  const lastFinal = useRef<{ key: string; at: number } | null>(null);
   useSpeechRecognitionEvent('result', (event: any) => {
     if (!aliveRef.current) return;
     if (!event?.isFinal) return;
@@ -550,6 +553,12 @@ export function useSpeechInput(options: {
         message: tMsg('speech.nothingRecognized'),
       });
       return;
+    }
+    if (deduplicateFinal) {
+      const key = `${fenRef.current ?? ''}:${transcript.trim()}`;
+      const at = performance.now();
+      if (lastFinal.current?.key === key && at - lastFinal.current.at < 160) return;
+      lastFinal.current = { key, at };
     }
     logMic('transcript', transcript);
     setStatus({ code: 'listening', message: null });

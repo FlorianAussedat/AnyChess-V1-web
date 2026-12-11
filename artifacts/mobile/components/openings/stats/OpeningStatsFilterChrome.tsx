@@ -303,11 +303,10 @@ export function OpeningStatsFilterChrome({
           [
             ['overview', labels.overview],
             ['progress', labels.progress],
-            ['lines', labels.lines],
             ['weak', labels.weak],
           ] as const
         ).map(([id, label]) => (
-          <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: section === id }}
+          <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: section === id || (id === 'overview' && section === 'lines') }}
             onPress={() => { setRepertoireOpen(false); setPeriodOpen(false); onSectionChange(id); }} testID={`stats-section-${id}`}
             style={[styles.tab, { backgroundColor: section === id ? colors.primary : 'transparent' }]}>
             <Text style={{ color: section === id ? colors.primaryForeground : colors.foreground, fontSize: 11 }}>
@@ -317,6 +316,7 @@ export function OpeningStatsFilterChrome({
         ))}
       </View>
 
+      {section !== 'progress' && <>
       <View style={styles.toolbar}>
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: repertoireOpen }}
           onPress={() => { setPeriodOpen(false); setRepertoireOpen(!repertoireOpen); }}
@@ -357,6 +357,7 @@ export function OpeningStatsFilterChrome({
           </ScrollView>
         </View>
       </Modal>
+      </>}
     </View>
   );
 }

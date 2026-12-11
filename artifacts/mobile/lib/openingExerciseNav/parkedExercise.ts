@@ -10,6 +10,7 @@
 export type ParkedOpeningExerciseAttempt = {
   /** Stable attempt / stats session id — reuse on return. */
   attemptId: string;
+  scoreEpisodeId?: string;
   mode: 'play' | 'recite-line';
   origin: 'review' | 'study' | 'folder' | 'tree' | 'stats' | 'unknown';
   fileId: string;
