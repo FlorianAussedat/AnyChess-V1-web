@@ -35,7 +35,8 @@ yarn-error.*
 # local env files
 .env*.local
 
-# CI-only provenance override (written by Preview GHA before eas --local)
+# Legacy CI sha path (gitignored → excluded from EAS archive; do not revive).
+# Use tracked ci/preview-app-git-sha.txt instead.
 lib/app/ci-git-sha.txt
 
 # Release signing material. Never commit the keystore or its passwords.
