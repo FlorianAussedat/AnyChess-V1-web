@@ -68,10 +68,13 @@ env:
   ANDROID_BUILD_TOOLS: "36.0.0"
   ANDROID_NDK_VERSION: "27.1.12297006"
   ANDROID_CMAKE_VERSION: "3.22.1"
-  GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.workers.max=2 -Dkotlin.compiler.execution.strategy=in-process
+  # ubuntu-latest ≈ 4 vCPU / 16 Go: 3 workers + 4g heap balances parallelism vs OOM (vc25–27 Cursor Gradle OOM at higher parallelism).
+  GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.workers.max=3 -Dorg.gradle.caching=true -Dkotlin.compiler.execution.strategy=in-process
   ORG_GRADLE_PROJECT_org.gradle.jvmargs: -Xmx4g -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8
   TRUSTED_BRANCHES: main major-update/0.0.8
   PREVIEW_EAS_PROJECT_ID: f42b44f4-73ce-4752-82d9-38d12f094d55
+  EAS_LOCAL_BUILD_WORKINGDIR: /tmp/eas-local-preview-work
+  EAS_LOCAL_BUILD_ARTIFACTS_DIR: /tmp/anychess-preview-out
 
 jobs:
   build:
@@ -206,18 +209,43 @@ jobs:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
 
-      - name: Setup Android SDK / NDK / CMake / build-tools (host toolchain for eas --local)
+      - name: Setup Android SDK cmdline-tools + licenses (host toolchain for eas --local)
         uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
         with:
-          # Official inputs: accept-android-sdk-licenses, packages (no acceptLicense).
-          # Do not request obsolete `tools` — Google no longer serves it (Failed to find package 'tools').
-          packages: >
-            platform-tools
-            platforms;android-${{ env.ANDROID_COMPILE_SDK }}
-            build-tools;${{ env.ANDROID_BUILD_TOOLS }}
-            ndk;${{ env.ANDROID_NDK_VERSION }}
-            cmake;${{ env.ANDROID_CMAKE_VERSION }}
+          # Official inputs only. Do not request obsolete `tools`.
+          # Install heavy packages below only when missing (avoids redundant sdkmanager downloads).
+          packages: platform-tools
           accept-android-sdk-licenses: true
+
+      - name: Install missing Android packages only (SDK / NDK / CMake / build-tools)
+        run: |
+          set -euo pipefail
+          : "${ANDROID_HOME:?ANDROID_HOME must be set}"
+          SM=""
+          for c in \
+            "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" \
+            "${ANDROID_HOME}/cmdline-tools/16.0/bin/sdkmanager" \
+            "$(command -v sdkmanager || true)"; do
+            if [ -n "${c}" ] && [ -x "${c}" ]; then SM="${c}"; break; fi
+          done
+          if [ -z "${SM}" ]; then
+            echo "::error::sdkmanager not found after setup-android"
+            exit 1
+          fi
+          install_if_missing() {
+            local marker="$1"
+            local pkg="$2"
+            if [ -e "${marker}" ]; then
+              echo "Present (skip download): ${pkg}"
+              return 0
+            fi
+            echo "Installing: ${pkg}"
+            "${SM}" "${pkg}"
+          }
+          install_if_missing "${ANDROID_HOME}/platforms/android-${ANDROID_COMPILE_SDK}" "platforms;android-${ANDROID_COMPILE_SDK}"
+          install_if_missing "${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}" "build-tools;${ANDROID_BUILD_TOOLS}"
+          install_if_missing "${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}" "ndk;${ANDROID_NDK_VERSION}"
+          install_if_missing "${ANDROID_HOME}/cmake/${ANDROID_CMAKE_VERSION}" "cmake;${ANDROID_CMAKE_VERSION}"
 
       - name: Verify Android / Java / Gradle env (no secrets)
         run: |
@@ -243,11 +271,12 @@ jobs:
           echo -n "ORG_GRADLE_PROJECT_org.gradle.jvmargs="
           printenv 'ORG_GRADLE_PROJECT_org.gradle.jvmargs' || echo "(unset)"
           mkdir -p "${HOME}/.gradle"
+          # Written after cache restore so job-local non-secret Gradle settings always win.
           cat > "${HOME}/.gradle/gradle.properties" <<EOF
           org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8
           org.gradle.daemon=false
-          org.gradle.workers.max=2
-          org.gradle.caching=false
+          org.gradle.workers.max=3
+          org.gradle.caching=true
           android.builder.sdkDownload=false
           EOF
           # Confirm packages exist on disk (names only).
@@ -270,6 +299,42 @@ jobs:
           key: ${{ runner.os }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: |
             ${{ runner.os }}-pnpm-
+
+      # Dependencies + local build-cache + wrapper only. Never cache secrets, .env, keystores, or daemon state.
+      - name: Cache Gradle dependencies, transforms, and local build-cache
+        id: gradle-cache
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/jars-9
+            ~/.gradle/caches/transforms-3
+            ~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-preview-jdk${{ env.JAVA_VERSION }}-${{ hashFiles('pnpm-lock.yaml', 'artifacts/mobile/eas.json') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-preview-jdk${{ env.JAVA_VERSION }}-
+            ${{ runner.os }}-gradle-preview-
+
+      - name: Re-apply non-secret Gradle CI properties after cache restore
+        env:
+          GRADLE_CACHE_HIT: ${{ steps.gradle-cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${HOME}/.gradle"
+          cat > "${HOME}/.gradle/gradle.properties" <<EOF
+          org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8
+          org.gradle.daemon=false
+          org.gradle.workers.max=3
+          org.gradle.caching=true
+          android.builder.sdkDownload=false
+          EOF
+          {
+            echo "## Preview build cache"
+            echo "- gradle_cache_hit: \`${GRADLE_CACHE_HIT}\`"
+            echo "- workers.max: 3 · org.gradle.caching: true"
+            echo "- cached paths: modules-2, jars-9, transforms-3, build-cache-1, wrapper (no secrets/keystores/.env)"
+          } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
@@ -401,15 +466,18 @@ jobs:
           pnpm exec tsc -p tsconfig.json --noEmit
 
       - name: Build Preview APK with EAS local on host Android toolchain
+        id: eas-build
         working-directory: artifacts/mobile
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           EAS_BUILD_GIT_COMMIT_HASH: ${{ steps.meta.outputs.sha }}
-          EAS_LOCAL_BUILD_WORKINGDIR: /tmp/eas-local-preview-work
-          EAS_LOCAL_BUILD_ARTIFACTS_DIR: /tmp/anychess-preview-out
+          EAS_LOCAL_BUILD_WORKINGDIR: ${{ env.EAS_LOCAL_BUILD_WORKINGDIR }}
+          EAS_LOCAL_BUILD_ARTIFACTS_DIR: ${{ env.EAS_LOCAL_BUILD_ARTIFACTS_DIR }}
+          GRADLE_CACHE_HIT: ${{ steps.gradle-cache.outputs.cache-hit }}
         run: |
           set -euo pipefail
-          mkdir -p /tmp/anychess-preview-out /tmp/eas-local-preview-work
+          BUILD_START="$(date +%s)"
+          mkdir -p "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}" "${EAS_LOCAL_BUILD_WORKINGDIR}"
           # Export public Preview env into this shell (and thus the local EAS worker) without printing values.
           while IFS= read -r line || [ -n "${line}" ]; do
             case "${line}" in
@@ -433,29 +501,73 @@ jobs:
             --local \
             --non-interactive \
             --wait \
-            --output "/tmp/anychess-preview-out/AnyChess-Preview.apk"
+            --output "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}/AnyChess-Preview.apk"
+          BUILD_END="$(date +%s)"
+          EAS_SECS="$((BUILD_END - BUILD_START))"
+          echo "eas_build_seconds=${EAS_SECS}" >> "${GITHUB_OUTPUT}"
+          echo "EAS local wall time: ${EAS_SECS}s (gradle_cache_hit=${GRADLE_CACHE_HIT})"
+          {
+            echo "- eas_local_seconds: \`${EAS_SECS}\`"
+            echo "- cold_vs_warm: compare this value across runs; first run after cache miss ≈ cold, hit ≈ warm"
+          } >> "${GITHUB_STEP_SUMMARY}"
+          test -f "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}/AnyChess-Preview.apk"
+          # Scrub .env in the build step; keystore scrub is a separate step (avoids pipefail after EAS deletes workdir).
           rm -f .env .env.local || true
-          # Best-effort scrub of keystores left in the local workdir (paths only, no contents).
-          find /tmp/eas-local-preview-work /tmp/anychess-preview-out -type f \( -name '*.jks' -o -name '*.keystore' \) 2>/dev/null \
-            | while read -r f; do rm -f "$f" || true; done
+
+      - name: Scrub local keystores after EAS local (separate from compile)
+        if: ${{ always() && steps.eas-build.conclusion != 'skipped' }}
+        env:
+          EAS_LOCAL_BUILD_WORKINGDIR: ${{ env.EAS_LOCAL_BUILD_WORKINGDIR }}
+          EAS_LOCAL_BUILD_ARTIFACTS_DIR: ${{ env.EAS_LOCAL_BUILD_ARTIFACTS_DIR }}
+        run: |
+          set -euo pipefail
+          # EAS often removes EAS_LOCAL_BUILD_WORKINGDIR after success. A multi-root `find`
+          # then exits 1; with `set -o pipefail` that failed the whole build step after
+          # "Build successful" (run 48681994611). Scrub each root independently.
+          scrub_keystores() {
+            local root="$1"
+            if [ ! -d "${root}" ]; then
+              echo "Skip keystore scrub: ${root} absent"
+              return 0
+            fi
+            local count=0
+            local f
+            while IFS= read -r -d '' f; do
+              rm -f -- "${f}"
+              count=$((count + 1))
+              echo "Removed credential file path (contents not logged)"
+            done < <(find "${root}" -type f \( -name '*.jks' -o -name '*.keystore' \) -print0 2>/dev/null || true)
+            echo "Scrubbed ${count} keystore file(s) under ${root}"
+          }
+          scrub_keystores "${EAS_LOCAL_BUILD_WORKINGDIR}"
+          scrub_keystores "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}"
+          # Refuse to continue to upload if credentials remain next to the APK.
+          if [ -d "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}" ]; then
+            while IFS= read -r -d '' f; do
+              echo "::error::Credential-like file remains in artifacts directory after scrub"
+              exit 1
+            done < <(find "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}" -type f \( -name '*.jks' -o -name '*.keystore' \) -print0 2>/dev/null || true)
+          fi
 
       - name: Verify Preview APK + write provenance manifest
         id: verify
+        if: ${{ success() }}
         working-directory: artifacts/mobile
         env:
           EXPECTED_VERSION_CODE: ${{ inputs.expected_version_code }}
           APP_SHA: ${{ steps.meta.outputs.sha }}
           SHORT_SHA: ${{ steps.meta.outputs.short }}
           WORKFLOW_SHA: ${{ steps.meta.outputs.workflow_sha }}
+          EAS_LOCAL_BUILD_ARTIFACTS_DIR: ${{ env.EAS_LOCAL_BUILD_ARTIFACTS_DIR }}
         run: |
           set -euo pipefail
-          APK="/tmp/anychess-preview-out/AnyChess-Preview.apk"
+          APK="${EAS_LOCAL_BUILD_ARTIFACTS_DIR}/AnyChess-Preview.apk"
           test -f "$APK"
           node scripts/verify-preview-apk.mjs "$APK" --version-code "${EXPECTED_VERSION_CODE}" --require-native
           # Embedded app commit must appear in the APK (extra.gitSha / bundle), not the workflow head.
           python3 - <<'PY'
           import os, sys, zipfile
-          apk = "/tmp/anychess-preview-out/AnyChess-Preview.apk"
+          apk = os.path.join(os.environ["EAS_LOCAL_BUILD_ARTIFACTS_DIR"], "AnyChess-Preview.apk")
           needle = os.environ["APP_SHA"].encode()
           with zipfile.ZipFile(apk) as zf:
               for info in zf.infolist():
@@ -469,14 +581,15 @@ jobs:
           sys.exit(1)
           PY
           FINAL="AnyChess-Preview-0.0.8-vc${EXPECTED_VERSION_CODE}-${SHORT_SHA}.apk"
-          mv "$APK" "/tmp/anychess-preview-out/${FINAL}"
-          SHA256="$(sha256sum "/tmp/anychess-preview-out/${FINAL}" | awk '{print $1}')"
+          mv "$APK" "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}/${FINAL}"
+          SHA256="$(sha256sum "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}/${FINAL}" | awk '{print $1}')"
           export FINAL SHA256
           node --input-type=module <<'NODE'
           import fs from 'node:fs';
+          import path from 'node:path';
           import { spawnSync } from 'node:child_process';
           import { buildProvenance } from './scripts/verify-preview-provenance.mjs';
-          const apk = `/tmp/anychess-preview-out/${process.env.FINAL}`;
+          const apk = path.join(process.env.EAS_LOCAL_BUILD_ARTIFACTS_DIR, process.env.FINAL);
           const verify = spawnSync(
             'node',
             ['scripts/verify-preview-apk.mjs', apk, '--version-code', process.env.EXPECTED_VERSION_CODE, '--require-native'],
@@ -501,11 +614,11 @@ jobs:
           NODE
           ARTIFACT_NAME="AnyChess-Preview-0.0.8-vc${EXPECTED_VERSION_CODE}-${SHORT_SHA}"
           mkdir -p "/tmp/anychess-preview-artifact/${ARTIFACT_NAME}"
-          cp "/tmp/anychess-preview-out/${FINAL}" "/tmp/anychess-preview-artifact/${ARTIFACT_NAME}/"
-          cp "/tmp/anychess-preview-out/${FINAL}.provenance.json" "/tmp/anychess-preview-artifact/${ARTIFACT_NAME}/"
+          cp "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}/${FINAL}" "/tmp/anychess-preview-artifact/${ARTIFACT_NAME}/"
+          cp "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}/${FINAL}.provenance.json" "/tmp/anychess-preview-artifact/${ARTIFACT_NAME}/"
           {
             echo "apk_name=${FINAL}"
-            echo "apk_path=/tmp/anychess-preview-out/${FINAL}"
+            echo "apk_path=${EAS_LOCAL_BUILD_ARTIFACTS_DIR}/${FINAL}"
             echo "apk_sha256=${SHA256}"
             echo "artifact_name=${ARTIFACT_NAME}"
             echo "artifact_dir=/tmp/anychess-preview-artifact/${ARTIFACT_NAME}"
