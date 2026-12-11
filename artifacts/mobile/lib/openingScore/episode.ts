@@ -46,6 +46,7 @@ export function ledgerForScoreLine(
 export type ScorePresentation = {
   knowledge: ScoreEvent['knowledge'];
   srsDue: boolean | null;
+  srsDueAt?: number;
 };
 
 export async function scorePresentation(line: OpeningLineIdentity | null, at = Date.now()): Promise<ScorePresentation | undefined> {
@@ -68,17 +69,19 @@ export async function scorePresentation(line: OpeningLineIdentity | null, at = D
     adaptiveStateKey(line.fileId, line.pathId, SHARED_OPENING_MODE, line.contentRevision),
   );
   let srsDue: boolean | null = null;
+  let srsDueAt: number | undefined;
   if (state) {
     if (!state.nextDueAtIso) srsDue = true;
     else {
       const due = Date.parse(state.nextDueAtIso);
-      srsDue = !Number.isNaN(due) && due <= at;
+      srsDue = Number.isFinite(due) && due <= at;
+      if (srsDue) srsDueAt = due;
     }
   } else if (scoped.sessions.length === 0 && scoped.events.length === 0) {
     // Untouched line: no mastery row yet — treat as due for learning bonuses.
     srsDue = true;
   }
-  return { knowledge, srsDue };
+  return { knowledge, srsDue, srsDueAt };
 }
 
 /** @deprecated Prefer scorePresentation — kept for call-site clarity in older notes. */
@@ -156,6 +159,7 @@ export class RevisionScoreEpisode {
         kind: 'knowledge',
         knowledge: presentation?.knowledge,
         srsDue: presentation?.srsDue ?? null,
+        srsDueAt: presentation?.srsDueAt,
       }, this.owner)).catch(() => {});
   }
 
@@ -206,6 +210,7 @@ export class RevisionScoreEpisode {
           ...knowledgeEvent,
           knowledge: presentation?.knowledge,
           srsDue: presentation?.srsDue ?? null,
+        srsDueAt: presentation?.srsDueAt,
           episodeId,
         }, this.owner)).catch(() => {});
     }

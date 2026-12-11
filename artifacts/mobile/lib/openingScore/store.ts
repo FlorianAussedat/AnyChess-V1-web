@@ -1,3 +1,5 @@
+import { isScoreEvent } from './eventValidation';
+import { documentPayloadsEqual } from '../cloud/documentEquality';
 import {
   FIND_SCORE_EPISODE, INSERT_SCORE_EVENT, SCORE_SCHEMA, UPSERT_SCORE_RESULT,
 } from './schema';
@@ -92,7 +94,7 @@ async function replaceLineResults(
 }
 
 async function rebuildAllResults(db: OpeningsSqlDatabase) {
-  const rows = await db.getAll<{ payload: string }>('SELECT payload FROM score_events');
+  const rows = await db.getAll<{ payload: string }>('SELECT payload FROM score_effective_events');
   const results = projectScores(rows.map(row => JSON.parse(row.payload) as ScoreEvent))
     .map(({ attempts, ...summary }) => summary);
   await db.withTransaction(async () => {
@@ -126,7 +128,7 @@ export async function rebuildScoreProjection(owner = activeScoreOwner()) {
 
 async function projectLine(db: OpeningsSqlDatabase, line: ScoreLineKey) {
   const rows = await db.getAll<{ payload: string }>(
-    'SELECT payload FROM score_events WHERE file_id = ? AND path_id = ?',
+    'SELECT payload FROM score_effective_events WHERE file_id = ? AND path_id = ?',
     [line.fileId, line.pathId],
   );
   return projectScores(rows.map(row => JSON.parse(row.payload) as ScoreEvent))
@@ -189,8 +191,8 @@ async function ensureProjection(db: OpeningsSqlDatabase) {
 
 async function projectFromEvents(db: OpeningsSqlDatabase, line?: ScoreLineKey) {
   const rows = await db.getAll<{ payload: string }>(
-    line ? 'SELECT payload FROM score_events WHERE file_id = ? AND path_id = ?'
-      : 'SELECT payload FROM score_events',
+    line ? 'SELECT payload FROM score_effective_events WHERE file_id = ? AND path_id = ?'
+      : 'SELECT payload FROM score_effective_events',
     line ? [line.fileId, line.pathId] : [],
   );
   return projectScores(rows.map(row => JSON.parse(row.payload) as ScoreEvent))
@@ -324,5 +326,49 @@ export async function exportScoreEvents(owner = activeScoreOwner()) {
       'SELECT payload FROM score_events ORDER BY date, attempt_id, sequence',
     );
     return rows.map(row => JSON.parse(row.payload) as ScoreEvent);
+  });
+}
+
+/** Merge a bounded page under the same owner queue as local score writes. */
+export async function mergeScoreEvents(owner: string, events: readonly ScoreEvent[]) {
+  if (events.length > 250 || !events.every(isScoreEvent)) throw new Error('invalid_score_page');
+  return enqueueJournal(owner, async (db) => {
+    const touched: ScoreLineKey[] = [];
+    const before = await countEvents(db);
+    let inserted = 0;
+    let collisions = 0;
+    await db.withTransaction(async () => {
+      for (const event of events) {
+        const key = [event.attemptId, event.sequence];
+        const existing = await db.getFirst<{ payload: string }>(
+          'SELECT payload FROM score_events WHERE attempt_id = ? AND sequence = ?', key,
+        );
+        const payload = JSON.stringify(event);
+        if (existing) {
+          if (documentPayloadsEqual(payload, existing.payload)) continue;
+          const previous = JSON.parse(existing.payload) as ScoreEvent;
+          for (const candidate of [previous, event]) {
+            await db.run(
+              'INSERT OR IGNORE INTO score_event_conflicts (attempt_id, sequence, payload) VALUES (?, ?, ?)',
+              [...key, JSON.stringify(candidate)],
+            );
+          }
+          // A collision can change the projection without changing the event count.
+          await db.run('DELETE FROM score_projection_meta WHERE id = 1', []);
+          collisions++;
+          continue;
+        }
+        await db.run(INSERT_SCORE_EVENT, [
+          ...key, event.episodeId, event.line?.fileId ?? null, event.line?.pathId ?? null,
+          event.at, event.mode, payload,
+        ]);
+        inserted++;
+        if (event.line) touched.push(event.line);
+      }
+    });
+    if (inserted || collisions) await projectAfterDurableInsert(db, touched, before);
+    return { inserted, collisions };
+  }).finally(() => {
+    for (const listener of listeners) listener();
   });
 }

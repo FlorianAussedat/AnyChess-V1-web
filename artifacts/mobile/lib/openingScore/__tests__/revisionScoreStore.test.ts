@@ -5,7 +5,7 @@ import { buildOpeningLineIdentity } from '../../openingStats/identity.ts';
 import { ExpoOpeningsSqlDatabase } from '../../openingsSqlite/ExpoOpeningsSqlDatabase.ts';
 import type { SqlValue } from '../../openingsSqlite/OpeningsSqlDatabase.ts';
 import { defaultKeyValueStorage } from '../../storage/AsyncKeyValueStorage.ts';
-import { appendScoreEvent, flushScore, loadScore } from '../store.ts';
+import { appendScoreEvent, flushScore, loadScore, mergeScoreEvents } from '../store.ts';
 import type { ScoreEvent } from '../score.ts';
 
 function mockAdapter(sqlite: DatabaseSync, options?: { failWrites?: () => boolean; failAfterMeta?: () => boolean }) {
@@ -270,4 +270,29 @@ test('a complete read failure is thrown instead of a fake zero score', async t =
   };
   t.mock.method(ExpoOpeningsSqlDatabase, 'open', async () => adapter as unknown as ExpoOpeningsSqlDatabase);
   await assert.rejects(loadScore(undefined, `read-fail-${Date.now()}`), /read_failed/);
+});
+
+test('remote pages deduplicate and quarantine a collision in either arrival order', async t => {
+  const dbs = new Map<string, DatabaseSync>();
+  t.after(() => { for (const db of dbs.values()) db.close(); });
+  t.mock.method(ExpoOpeningsSqlDatabase, 'open', async (name: string) => {
+    const db = new DatabaseSync(':memory:');
+    dbs.set(name, db);
+    return mockAdapter(db) as unknown as ExpoOpeningsSqlDatabase;
+  });
+  const line = buildOpeningLineIdentity({ fileId: 'pgn', pathId: 'line' });
+  const event: ScoreEvent = { line, kind: 'wrong', episodeId: 'episode', attemptId: 'attempt',
+    sequence: 0, at: 1000, mode: 'play', rulesVersion: 1 };
+  const other: ScoreEvent = { ...event, kind: 'hint' };
+  for (const [owner, first, second] of [
+    ['device-a', event, other], ['device-b', other, event],
+  ] as const) {
+    assert.deepEqual(await mergeScoreEvents(owner, [first, first]), { inserted: 1, collisions: 0 });
+    assert.equal((await loadScore(undefined, owner)).results.length, 1);
+    assert.deepEqual(await mergeScoreEvents(owner, [second]), { inserted: 0, collisions: 1 });
+    assert.deepEqual((await loadScore(undefined, owner)).results, []);
+  }
+  for (const db of dbs.values()) {
+    assert.equal(db.prepare('SELECT count(*) n FROM score_event_conflicts').get()?.n, 2);
+  }
 });

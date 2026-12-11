@@ -29,6 +29,8 @@ export type ScoreEvent = {
   knowledge?: 'acquired' | 'consolidate' | 'learning' | 'unworked';
   /** SRS due/overdue at presentation. null = mastery projection unavailable. */
   srsDue?: boolean | null;
+  /** Exact deadline used to deduplicate one SRS opportunity across devices. */
+  srsDueAt?: number;
   completion?: ScoreCompletion;
   action?: { ply: number; detail?: 'basic' | 'precise' | 'move' | 'line'; san?: string };
   durationMs?: number;
@@ -56,6 +58,7 @@ export type ScoreResult = {
   endedAt: number;
   knowledge: ScoreEvent['knowledge'];
   srsDue: boolean | null | undefined;
+  srsDueAt?: number;
   eligible: boolean;
   completed: boolean;
   credit: ScoreCompletion['credit'] | null;
@@ -122,7 +125,7 @@ export function projectScores(events: readonly ScoreEvent[]): ScoreResult[] {
       result = {
         id, episodeId: event.episodeId, line: event.line, mode: event.mode,
         startedAt: event.at, accountedAt: event.at, endedAt: event.at,
-        knowledge: event.knowledge, srsDue: event.srsDue, eligible: false,
+        knowledge: event.knowledge, srsDue: event.srsDue, srsDueAt: event.srsDueAt, eligible: false,
         completed: false, credit: null, wrong: 0, hints: 0, revealed: false,
         bonus: 0, bonusReason: 'none', delta: 0, version: event.rulesVersion,
         durationMs: null,
@@ -138,6 +141,7 @@ export function projectScores(events: readonly ScoreEvent[]): ScoreResult[] {
       if (initialAttempts.get(id) === event.attemptId) {
         result.knowledge = event.knowledge;
         if (event.srsDue !== undefined) result.srsDue = event.srsDue;
+        result.srsDueAt = event.srsDueAt;
       }
       continue;
     }
@@ -184,6 +188,7 @@ export function projectScores(events: readonly ScoreEvent[]): ScoreResult[] {
     .sort((a, b) => a.accountedAt - b.accountedAt || a.id.localeCompare(b.id));
 
   const lastBonusAtByLine = new Map<string, number>();
+  const awardedDeadlines = new Set<string>();
   return drafted.map(r => {
     const lineKey = openingStatsLineKey(r.line.fileId, r.line.pathId);
     let bonus = 0;
@@ -196,8 +201,15 @@ export function projectScores(events: readonly ScoreEvent[]): ScoreResult[] {
       if (r.srsDue === null || r.srsDue === undefined) bonusReason = 'knowledge-unavailable';
       else if (!r.srsDue) bonusReason = 'not-due';
       else {
-        bonus = 1;
-        bonusReason = 'awarded';
+        const deadline = r.srsDueAt === undefined ? undefined :
+          JSON.stringify([lineKey, r.line.contentRevision, r.srsDueAt]);
+        if (deadline !== undefined && awardedDeadlines.has(deadline)) {
+          bonusReason = 'recent-bonus';
+        } else {
+          bonus = 1;
+          bonusReason = 'awarded';
+          if (deadline !== undefined) awardedDeadlines.add(deadline);
+        }
       }
     } else {
       const previous = lastBonusAtByLine.get(lineKey);

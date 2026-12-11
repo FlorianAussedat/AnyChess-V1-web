@@ -8,6 +8,17 @@ export const SCORE_SCHEMA = `
     file_id TEXT, path_id TEXT, date INTEGER NOT NULL, mode TEXT NOT NULL, payload TEXT NOT NULL,
     PRIMARY KEY (attempt_id, sequence)
   );
+  CREATE TABLE IF NOT EXISTS score_event_conflicts (
+    attempt_id TEXT NOT NULL,
+    sequence INTEGER NOT NULL,
+    payload TEXT NOT NULL,
+    PRIMARY KEY (attempt_id, sequence, payload)
+  );
+  CREATE VIEW IF NOT EXISTS score_effective_events AS
+    SELECT e.* FROM score_events e WHERE NOT EXISTS (
+      SELECT 1 FROM score_event_conflicts c
+      WHERE c.attempt_id = e.attempt_id AND c.sequence = e.sequence
+    );
   CREATE INDEX IF NOT EXISTS score_line ON score_events(file_id, path_id, date);
   CREATE INDEX IF NOT EXISTS score_date ON score_events(date);
   CREATE INDEX IF NOT EXISTS score_mode ON score_events(mode,date);
