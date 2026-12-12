@@ -1,5 +1,7 @@
 -- Apply after opening_score_events and the prepared Lot 10/11 RPCs.
 begin;
+set local lock_timeout = '5s';
+set local statement_timeout = '30s';
 
 create table public.opening_score_replace_stage (
   owner_id uuid not null references auth.users(id) on delete cascade,
