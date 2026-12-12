@@ -69,3 +69,7 @@ export async function resetOpeningsSqliteSingletonForTests(): Promise<void> {
   ready = null;
   memoryOverride = null;
 }
+
+export function openedCorpus(): OpeningsSqlDatabase | null {
+  return shared?.usable === false ? null : shared;
+}

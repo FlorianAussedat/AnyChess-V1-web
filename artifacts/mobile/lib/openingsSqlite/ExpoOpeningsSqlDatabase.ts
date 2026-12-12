@@ -15,6 +15,7 @@ type SQLiteBindParams = SqlValue[] | Record<string, SqlValue>;
 export class ExpoOpeningsSqlDatabase implements OpeningsSqlDatabase {
   private tail = Promise.resolve();
   private valid = true;
+  private rollbackOnly = false;
   private readonly db: ExpoDb;
   private readonly scoped: boolean;
 
@@ -81,12 +82,23 @@ export class ExpoOpeningsSqlDatabase implements OpeningsSqlDatabase {
   }
 
   withTransaction<T>(fn: (tx: OpeningsSqlDatabase) => Promise<T>): Promise<T> {
-    if (this.scoped) return this.schedule(() => fn(this));
+    // Nested work shares the outer commit. A caught inner failure must never
+    // turn a half-applied projection into a successful outer transaction.
+    if (this.scoped)
+      return this.schedule(async () => {
+        try {
+          return await fn(this);
+        } catch (error) {
+          this.rollbackOnly = true;
+          throw error;
+        }
+      });
     return this.schedule(async () => {
       await this.db.execAsync('BEGIN IMMEDIATE');
       const tx = new ExpoOpeningsSqlDatabase(this.db, true);
       try {
         const result = await fn(tx);
+        if (tx.rollbackOnly) throw new Error('sqlite_nested_rollback');
         tx.valid = false;
         await this.db.execAsync('COMMIT');
         return result;

@@ -23,7 +23,7 @@ Base vérifiée de la PR #227, 73041e23ffb2ee36b200c312ef38a4caed0b6d3a, cinq do
 - Ne pas effacer les sources historiques, générer de suppression distante ou publier une bibliothèque vide sur erreur de lecture. Les opérations explicites existantes de restauration et de changement de compte conservent leurs propres règles de remplacement. Le contrôle de démarrage n’est pas un verrou universel sur tous les modules.
 - Une v2 lisible et attribuée peut être contrôlée sans écrire dans AsyncStorage. Le contrôle durable dans SQLite sert de fondation à la reprise. Un disque réellement plein ou une base verrouillée peut bloquer cette étape. Le premier marquage d’une installation vierge reste une écriture distincte.
 - Aucun rapprochement automatique des deux corpus. Les écritures validées d’un moteur ne peuvent pas être annulées atomiquement avec celles de l’autre. Un état pending persistant exige une investigation explicite. Aucune restauration depuis un ancien binaire.
-- Une session concordante et le marqueur actif v2 sont des preuves applicatives locales, sans authentification réseau. Ils ne permettent pas de certifier l’origine de chaque ligne ancienne. En présence d’une anomalie détectée, le lot bloque tout l’espace. Aucune visionneuse de secours séparée n’est ajoutée.
+- Une session concordante et le marqueur actif v2 sont des preuves applicatives locales, sans authentification réseau. Ils ne permettent pas de certifier l’origine de chaque ligne ancienne. Une anomalie bloque l’activation. Une consultation séparée sur demande reste possible pour les PGN vérifiés.
 - La vérification lit les projections une à une et décompresse les documents partagés. Un grand nombre de passages natifs et un gros document logique peuvent ralentir le démarrage. Mesurer avant toute diffusion. Les coûts de mémoire, les délais et les erreurs du système de fichiers Expo restent à éprouver sur Pixel.
 - Les lecteurs d’archives et le format des parties restent inchangés. Les opérations de restauration v1/v2 continuent de passer par le coordinateur existant. Le support web du corpus demeure en mémoire.
 
@@ -33,3 +33,13 @@ Base vérifiée de la PR #227, 73041e23ffb2ee36b200c312ef38a4caed0b6d3a, cinq do
 2. Exécuter la [recette native](lot02a-recovery-tests.md) sur données synthétiques. Confirmer le chemin de stockage Expo, la compatibilité d’une v2 existante, le temps d’ouverture et l’accès hors ligne.
 3. Qualifier les échecs de la suite générale également observés sur la base, particulièrement ceux du cloud et des répertoires. Exiger une preuve de non-régression sur les parcours de changement d’espace.
 4. Valider la politique de récupération assistée et le budget disque. Obtenir l’accord de passage avant tout travail sur les tables de parties. 02C reste distinct pour la copie, la publication et la récupération.
+
+## Passe de fiabilisation de la PR #228
+
+Point de départ vérifié sur GitHub `240ed17a75d84e80a358e63d4793b1cffa909ff4`. Le SHA testé après cette passe et le bilan du rejeu figurent sur la PR brouillon pour éviter une référence circulaire dans le commit.
+
+Le refus de tout PGN invité masquait trois autres obstacles. L’hydratation pouvait masquer les études dans le coffre historique, la déconnexion présentait une bibliothèque vide et les commandes locales exigeaient une connexion. Désormais, la liaison SQLite vérifiée permet de gérer ces études sans réseau. Le passage entre espaces relit les documents puis vérifie les projections avant de publier le propriétaire. Le dossier système nouvellement créé reçoit son ordre initial dès sa création pour éviter la réécriture de l’index au chargement suivant. Un renouvellement ne peut pas substituer un autre utilisateur.
+
+Les tests de services relisent les valeurs des documents après trois fermetures et des révisions successives, puis après les changements de compte. Les documents partagés et les fragments historiques utilisent les véritables encodeurs. Les identifiants, textes, parties et événements sont synthétiques. Aucun test ne vaut une mise à jour physique de vc30.
+
+**Décision recommandée** — maintenir le brouillon. Les 132 cas ciblés réussissent. La suite générale reste rouge sur les parcours décrits dans la [recette](lot02a-recovery-tests.md). Le coût des appels natifs, les caches des écrans lors des bascules et les copies historiques sans attribution sûre restent des risques. Avant 02B, exiger en plus une recette du retour invité, une décision produit sur les sources non attribuées et la confirmation des budgets de démarrage. Aucun feu vert pour une Preview.

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
@@ -22,7 +22,7 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import { holdNativeSplash } from '@/lib/brand/holdNativeSplash';
-import { preferencesStore } from '@/lib/preferences';
+import { preferencesStore, languageFromDevice } from '@/lib/preferences';
 import { bindCloudLifecycle, getActiveCloudEngine, hydrateCloudSession } from '@/lib/cloud';
 import {
   installPersonalPgnGuard,
@@ -30,16 +30,18 @@ import {
   PersonalPgnAccessError,
 } from '@/lib/repertoire/personalPgnAccess';
 import { tMsg } from '@/lib/i18n';
-import { runStorageMigrations, startLocalWorkspace, startupFailure } from '@/lib/storage/runStorageMigrations';
+import {
+  runStorageMigrations,
+  startLocalWorkspace,
+  startupFailure,
+  recoveryReason,
+  readRescuePage,
+  type Reason,
+} from '@/lib/storage/runStorageMigrations';
 import { loadActivitySessions } from '@/lib/activitySessions';
-import {
-  bindPgnTranslationLifecycle,
-  reconcilePgnTranslationAfterBoot,
-} from '@/lib/pgnComments';
+import { bindPgnTranslationLifecycle, reconcilePgnTranslationAfterBoot } from '@/lib/pgnComments';
 import { useReleaseEphemeralOpeningSession } from '@/hooks/useReleaseEphemeralOpeningSession';
-import {
-  runPersonalBackupBootGate,
-} from '@/lib/personalBackup/bootResume';
+import { runPersonalBackupBootGate } from '@/lib/personalBackup/bootResume';
 
 holdNativeSplash();
 
@@ -93,29 +95,90 @@ function PersonalBackupRecoveryScreen({
   busy,
   reason,
 }: {
-  reason: string;
+  reason: Reason;
   onRetry: () => void;
   busy: boolean;
 }) {
+  const [language, setLanguage] = useState(languageFromDevice);
+  const [page, setPage] = useState<Awaited<ReturnType<typeof readRescuePage>> | null>(null);
+  const [reading, setReading] = useState(false);
+  const [denied, setDenied] = useState(false);
+  const fr = language === 'fr';
+  const consult = async (index: number) => {
+    setPage(null);
+    setReading(true);
+    try {
+      setPage(await readRescuePage(index));
+    } catch {
+      setDenied(true);
+    } finally {
+      setReading(false);
+    }
+  };
+  const button = (label: string, action: () => void, id?: string) => (
+    <Pressable
+      accessibilityRole="button"
+      onPress={action}
+      disabled={busy || reading}
+      style={[styles.recoveryButton, (busy || reading) && { opacity: 0.6 }]}
+      testID={id}
+    >
+      <Text style={styles.recoveryButtonText}>{label}</Text>
+    </Pressable>
+  );
   return (
-    <View style={styles.recovery} testID="personal-backup-recovery-screen">
-      <Text style={styles.recoveryTitle}>
-        Stockage protégé
+    <ScrollView contentContainerStyle={styles.recovery} testID="personal-backup-recovery-screen">
+      <Text accessibilityRole="header" style={styles.recoveryTitle}>
+        {fr ? 'Stockage protégé' : 'Storage protected'}
+      </Text>
+      <Text selectable style={styles.recoveryBody}>
+        {recoveryReason(reason, language)} ({reason})
       </Text>
       <Text style={styles.recoveryBody}>
-        {reason}. Chargement et synchronisation suspendus. Réessayez après avoir vérifié l’espace disponible. Si le problème persiste, demandez une récupération avec ce diagnostic. Ne désinstallez pas l’application.
+        {fr
+          ? 'Chargement et synchronisation suspendus. Conservez les fichiers et l’installation. Si le problème persiste, demandez une récupération assistée avec le code ci-dessus.'
+          : 'Loading and sync are paused. Keep your files and the app installed. If the issue persists, request assisted recovery with the code above.'}
       </Text>
-      <Pressable
-        onPress={onRetry}
-        disabled={busy}
-        style={[styles.recoveryButton, busy ? { opacity: 0.6 } : null]}
-        testID="personal-backup-recovery-retry"
-      >
-        <Text style={styles.recoveryButtonText}>
-          {busy ? tMsg('backup.recoveryBusy') : tMsg('backup.recoveryRetry')}
+      {button(fr ? 'English' : 'Français', () => setLanguage(fr ? 'en' : 'fr'))}
+      {button(
+        busy ? (fr ? 'Vérification…' : 'Checking…') : fr ? 'Réessayer' : 'Retry',
+        () => {
+          setPage(null);
+          setDenied(false);
+          onRetry();
+        },
+        'personal-backup-recovery-retry',
+      )}
+      {!page &&
+        !denied &&
+        !busy &&
+        button(
+          fr ? 'Vérifier l’accès aux PGN en lecture seule' : 'Check read-only PGN access',
+          () => void consult(0),
+        )}
+      {denied && (
+        <Text style={styles.recoveryBody}>
+          {fr
+            ? 'Consultation indisponible. Aucun PGN vérifié accessible dans cet espace.'
+            : 'Read-only access unavailable. No verified PGN accessible in this workspace.'}
         </Text>
-      </Pressable>
-    </View>
+      )}
+      {page && (
+        <>
+          {button(fr ? 'Fermer la consultation' : 'Close viewer', () => setPage(null))}
+          <Text style={styles.recoveryBody}>
+            PGN {page.index + 1} / {page.total}
+          </Text>
+          <Text selectable style={styles.recoveryBody}>
+            {page.pgn}
+          </Text>
+          {page.index > 0 &&
+            button(fr ? 'Précédent' : 'Previous', () => void consult(page.index - 1))}
+          {page.index + 1 < page.total &&
+            button(fr ? 'Suivant' : 'Next', () => void consult(page.index + 1))}
+        </>
+      )}
+    </ScrollView>
   );
 }
 
@@ -130,13 +193,12 @@ export default function RootLayout() {
   });
 
   const [ready, setReady] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [failure, setFailure] = useState<Reason | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [introDone, setIntroDone] = useState(false);
 
-  const appReady =
-    Boolean(fontsLoaded || fontError) && ready;
+  const appReady = Boolean(fontsLoaded || fontError) && ready;
 
   useEffect(() => {
     installPersonalPgnGuard(() => {
@@ -161,26 +223,30 @@ export default function RootLayout() {
         setFailure(null);
         setReady(true);
         bindCloudLifecycle();
-        void hydrateCloudSession().then(async () => {
-          if (cancelled) return;
-          bindPgnTranslationLifecycle();
-          await reconcilePgnTranslationAfterBoot();
-        }).catch(error => getActiveCloudEngine().noteBackgroundFailure('boot.hydrate', error));
+        void hydrateCloudSession()
+          .then(async () => {
+            if (cancelled) return;
+            bindPgnTranslationLifecycle();
+            await reconcilePgnTranslationAfterBoot();
+          })
+          .catch((error) => getActiveCloudEngine().noteBackgroundFailure('boot.hydrate', error));
       },
-    }).catch(error => {
+    }).catch((error) => {
       if (cancelled) return;
       const issue = startupFailure(error);
-      setFailure(issue.message + ' (' + issue.reason + ')');
+      setFailure(issue.reason);
       setRecoveryBusy(false);
       void SplashScreen.hideAsync().catch(() => {});
     });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [attempt]);
 
   const onRetryRecovery = useCallback(() => {
     if (recoveryBusy) return;
     setRecoveryBusy(true);
-    setAttempt(value => value + 1);
+    setAttempt((value) => value + 1);
   }, [recoveryBusy]);
 
   const hideNativeSplash = useCallback(() => {
@@ -210,10 +276,7 @@ export default function RootLayout() {
                     <RootLayoutNav />
                   </NavigationShell>
                 ) : (
-                  <View
-                    style={styles.bootBridge}
-                    testID="anychess-boot-bridge"
-                  />
+                  <View style={styles.bootBridge} testID="anychess-boot-bridge" />
                 )}
 
                 {appReady ? <OfflineModelBanner /> : null}
@@ -249,7 +312,8 @@ const styles = StyleSheet.create({
     backgroundColor: ANYCHESS_NAVY,
   },
   recovery: {
-    flex: 1,
+    flexGrow: 1,
+    paddingVertical: 48,
     backgroundColor: ANYCHESS_NAVY,
     paddingHorizontal: 24,
     justifyContent: 'center',

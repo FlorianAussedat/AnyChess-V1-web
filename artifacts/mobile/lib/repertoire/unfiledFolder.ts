@@ -22,6 +22,7 @@ export function makeUnfiledOpeningFolder(now = new Date().toISOString()): Repert
     id: UNFILED_OPENING_FOLDER_ID,
     name: 'À classer',
     systemKey: UNFILED_OPENING_FOLDER_KEY,
+    sortIndex: 0,
     enabled: false,
     createdAt: now,
     updatedAt: now,

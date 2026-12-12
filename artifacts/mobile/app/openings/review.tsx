@@ -540,7 +540,7 @@ export default function OpeningsReviewScreen() {
         </ScrollView>
       )}
 
-      {access.signedIn ? (
+      {access.canManage ? (
         <Pressable
           onPress={() => router.push('/openings/manage' as Href)}
           style={({ pressed }) => [styles.manageLink, { opacity: pressed ? 0.7 : 1 }]}

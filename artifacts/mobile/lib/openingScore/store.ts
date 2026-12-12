@@ -46,7 +46,9 @@ async function open(owner: string) {
   }
 }
 
-function connection(owner: string, journal: ScoreJournal) {
+async function connection(owner: string, journal: ScoreJournal) {
+  // An unsuccessful rollback retires the handle. Each owner has a serialized queue.
+  if (journal.database && (await journal.database).usable === false) journal.database = undefined;
   journal.database ??= open(owner).catch(error => {
     journal.database = undefined;
     throw error;

@@ -10,11 +10,12 @@ import {
   CLOUD_ACTIVE_USER_KEY,
   CLOUD_SESSION_KEY,
   GUEST_OWNER_ID,
+  cloudWorkspaceKey,
   isExtendedSyncableStorageKey,
 } from '../cloud/syncableKeys.ts';
 import { nativeFiles } from '../files/nativeFiles.ts';
 import { OPENINGS_DB_NAME } from '../openingsSqlite/schema.ts';
-import { getOpeningsSqliteDb } from '../openingsSqlite/openingsDbSingleton.ts';
+import { getOpeningsSqliteDb, openedCorpus } from '../openingsSqlite/openingsDbSingleton.ts';
 import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { isOpeningsCorpusStorageKey, readKvDoc } from '../openingsSqlite/openingsCorpus.ts';
 import { readControl, recordWorkspace } from '../openingsSqlite/workspaceControl.ts';
@@ -62,7 +63,32 @@ const reasons = {
   unavailable: 'Stockage inaccessible',
   unknown: 'État du stockage inconnu',
 };
-type Reason = keyof typeof reasons;
+export type Reason = keyof typeof reasons;
+const english: Record<Reason, string> = {
+  marker_invalid: 'Invalid storage version',
+  marker_unreadable: 'Storage version could not be read',
+  marker_missing: 'Existing data without a version',
+  version_0: 'Older installation (v0)',
+  version_1: 'Older installation (v1)',
+  future: 'Newer storage version',
+  legacy: 'Older opening data in AsyncStorage',
+  owner: 'Workspace owner not confirmed',
+  interrupted: 'Unfinished operation or inconsistent recovery journal',
+  invalid: 'Inconsistent local data',
+  sqlite: 'SQLite schema or integrity needs checking',
+  quota: 'AsyncStorage quota reached',
+  full: 'Disk full',
+  capacity: 'Database or disk full',
+  large: 'Value too large to read',
+  locked: 'SQLite database locked',
+  memory: 'Not enough memory',
+  read: 'Local read failed',
+  unavailable: 'Storage unavailable',
+  unknown: 'Storage state unknown',
+};
+export function recoveryReason(reason: Reason, language: 'fr' | 'en') {
+  return (language === 'fr' ? reasons : english)[reason];
+}
 export class StartupBlocked extends Error {
   readonly reason: Reason;
   constructor(reason: Reason) {
@@ -174,7 +200,7 @@ async function checkRecovery(storage: KeyValueStorage, owner: string, keys: read
   return journal !== null;
 }
 
-async function inspectCorpus(db: OpeningsSqlDatabase) {
+export async function inspectCorpus(db: OpeningsSqlDatabase) {
   const keys = await db.getAll<{ key: string }>('SELECT key FROM kv_docs');
   const folders = await db.getAll<{ id: string; parent_id: string | null }>(
     'SELECT id, parent_id FROM folders',
@@ -241,7 +267,108 @@ async function inspectCorpus(db: OpeningsSqlDatabase) {
     }
   }
   if (bodies.size) throw new StartupBlocked('invalid');
-  return { present: keys.length > 0, files: files.length };
+  files.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return { present: keys.length > 0, files };
+}
+
+// vc30 did not have a SQL binding. Never infer a guest from a missing token.
+// An explicit guest snapshot must cover the active business documents, including
+// detached PGNs. Device defaults alone are not a personal corpus.
+async function verifyLegacyGuest(
+  storage: KeyValueStorage,
+  db: OpeningsSqlDatabase,
+  keys: readonly string[],
+  active: string | null,
+) {
+  const sqlKeys = (await db.getAll<{ key: string }>('SELECT key FROM kv_docs')).map(
+    (row) => row.key,
+  );
+  const localKeys = keys.filter(
+    (key) => isExtendedSyncableStorageKey(key) && key !== StorageKeys.userPreferences.key,
+  );
+  const guestKey = cloudWorkspaceKey(GUEST_OWNER_ID);
+  const accountTrace = keys.some(
+    (key) =>
+      (key.startsWith('anychess.cloud.workspace.') && key.endsWith('.v1') && key !== guestKey) ||
+      key === 'anychess.cloud.legacyGuest.v1' ||
+      key === 'anychess.cloud.lastBackup.v1' ||
+      key === 'anychess.account.deletion.pending.v1',
+  );
+  if (!sqlKeys.length && !localKeys.length && (!accountTrace || active === GUEST_OWNER_ID)) return;
+  if (!keys.includes(guestKey)) {
+    if (active === GUEST_OWNER_ID && !accountTrace) return;
+    throw new StartupBlocked('owner');
+  }
+  const raw = await readSharedDocument(storage, guestKey);
+  const parked = raw && parse(raw);
+  if (
+    parked?.origin !== 'guest' ||
+    parked.ownerId !== GUEST_OWNER_ID ||
+    !parked.docs ||
+    typeof parked.docs !== 'object' ||
+    Array.isArray(parked.docs)
+  )
+    throw new StartupBlocked('owner');
+  // Reject a guest mirror that could just as well be a parked account copy.
+  for (const key of keys.filter(
+    (k) => k.startsWith('anychess.cloud.workspace.') && k.endsWith('.v1') && k !== guestKey,
+  )) {
+    const account = await readSharedDocument(storage, key);
+    const docs = account && parse(account)?.docs;
+    if (!docs || [...sqlKeys, ...localKeys].every((k) => docs[k] === parked.docs[k]))
+      throw new StartupBlocked('owner');
+  }
+  for (const key of sqlKeys) {
+    if (parked.docs[key] !== (await readKvDoc(db, key))) throw new StartupBlocked('owner');
+  }
+  for (const key of localKeys) {
+    if (parked.docs[key] !== (await readSharedDocument(storage, key)))
+      throw new StartupBlocked('owner');
+  }
+}
+
+// Never create a DB or run a migration from the recovery screen. Each requested
+// page is checked against the live binding and both copies of the PGN.
+export async function readRescuePage(
+  index: number,
+  storage: KeyValueStorage = nativeStartupStorage,
+  db: OpeningsSqlDatabase | null = openedCorpus(),
+) {
+  if (!db || !storage.getAllKeys || !Number.isSafeInteger(index) || index < 0)
+    throw new StartupBlocked('unavailable');
+  const check = async () => {
+    const keys = await storage.getAllKeys!();
+    const active = await identity(storage);
+    const owner = active ?? GUEST_OWNER_ID;
+    const generation = 'anychess.cloud.workspaceGeneration.v1';
+    if (
+      (active !== null) !== keys.includes(CLOUD_ACTIVE_USER_KEY) ||
+      (keys.includes(CLOUD_SESSION_KEY) && owner === GUEST_OWNER_ID) ||
+      (keys.includes(generation) &&
+        parse((await readSharedDocument(storage, generation)) ?? 'null')?.ownerId !== owner)
+    )
+      throw new StartupBlocked('owner');
+    if (
+      (await readStorageSchemaVersion(storage)) !== CURRENT_STORAGE_SCHEMA_VERSION ||
+      keys.some(isOpeningsCorpusStorageKey) ||
+      (await checkRecovery(storage, owner, keys))
+    )
+      throw new StartupBlocked('interrupted');
+    return owner;
+  };
+  const owner = await check();
+  return db.withTransaction(async (tx) => {
+    const control = await readControl(tx);
+    if (!control || control.pending || control.owner !== owner) throw new StartupBlocked('owner');
+    const { files } = await inspectCorpus(tx);
+    const file = files[index];
+    if (!file) throw new StartupBlocked('unavailable');
+    const row = await tx.getFirst<{ pgn_text: string }>('SELECT pgn_text FROM files WHERE id = ?', [
+      file.id,
+    ]);
+    if (!row || (await check()) !== owner) throw new StartupBlocked('owner');
+    return { index, total: files.length, pgn: row.pgn_text };
+  });
 }
 
 /** Opening SQLite itself can create an empty file. Check the native directory first. */
@@ -323,7 +450,10 @@ export async function runStorageMigrations(
     const corpus = restoring ? null : await db.withTransaction(inspectCorpus);
     if (from === null && (control || corpus?.present || restoring || active !== null))
       throw new StartupBlocked('marker_missing');
-    if (owner === GUEST_OWNER_ID && corpus?.files) throw new StartupBlocked('owner');
+    if (!control && owner === GUEST_OWNER_ID) {
+      if (restoring) throw new StartupBlocked('owner');
+      await verifyLegacyGuest(storage, db, keys, active);
+    }
     stage = 'read';
     if (!restoring) {
       if (keys.includes(StorageKeys.activitySessions.key)) {
@@ -334,6 +464,8 @@ export async function runStorageMigrations(
         const raw = await readSharedDocument(storage, key);
         const doc = raw === null ? null : parse(raw);
         if (!doc || typeof doc !== 'object') throw new StartupBlocked('invalid');
+        if (key === 'anychess.cloud.workspaceGeneration.v1' && doc.ownerId !== owner)
+          throw new StartupBlocked('owner');
         if (
           key === StorageKeys.gameLibrary.key &&
           (![1, 2].includes(doc.version) ||
@@ -349,8 +481,6 @@ export async function runStorageMigrations(
           throw new StartupBlocked('invalid');
       }
     }
-    if (!active && !control && (corpus?.present || keys.some(isExtendedSyncableStorageKey)))
-      throw new StartupBlocked('owner');
     const assertOwner = async () => {
       if ((await identity(storage)) !== active) throw new StartupBlocked('owner');
     };
