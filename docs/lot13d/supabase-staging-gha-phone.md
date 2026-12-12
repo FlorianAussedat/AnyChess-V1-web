@@ -51,13 +51,14 @@ Sur le **staging uniquement** :
 
 Le job n’accepte **pas** n’importe quel SHA recopié deux fois. Le SHA doit figurer dans la liste `APPROVED_RECIPE_SHAS` du workflow sur `main`.
 
-SHA actuellement approuvé (vérifié) :
+SHA actuellement approuvé (correctif `pg_safeupdate` + `42501` obligatoire + journal intégral, tip PR #224) :
 
 ```
-a081cc7c96db81a4a09cbcc6e83c6cf931f30f43
+b6af7d15329f6184319342e5d4e6c899c4410bd9
 ```
 
-Copie ce SHA **deux fois** dans le formulaire (`recipe_sha` et `expected_recipe_sha`).
+Copie ce SHA **deux fois** dans le formulaire (`recipe_sha` et `expected_recipe_sha`).  
+Ce SHA n’est utilisable qu’après fusion de la PR d’allowlist sur `main`.
 
 ## 4. Lancer le workflow (après fusion sur main)
 
@@ -68,7 +69,7 @@ Copie ce SHA **deux fois** dans le formulaire (`recipe_sha` et `expected_recipe_
 
 | Champ | Valeur |
 |---|---|
-| `recipe_sha` | `a081cc7c96db81a4a09cbcc6e83c6cf931f30f43` |
+| `recipe_sha` | `b6af7d15329f6184319342e5d4e6c899c4410bd9` |
 | `expected_recipe_sha` | **identique** |
 | `run_bench` | `true` pour 1k / 10k / 100k ; `false` pour smoke seul |
 | `confirm_staging_only` | `ennjmfxmjqkxqmjazqqy` |
