@@ -1002,6 +1002,8 @@ export type MessageKey =
   | 'backup.contentTitle'
   | 'backup.takeRemoteScoreWarning'
   | 'backup.scoreFileIncluded'
+  | 'backup.scoreAccountMismatch'
+  | 'backup.scoreInventory'
   | 'backup.scoreRestoreCount'
   | 'backup.scoreRestoreKeep'
   | 'backup.scoreLocalOnly'
@@ -1056,6 +1058,11 @@ export type MessageKey =
   | 'mesData.subtitle'
   | 'mesData.syncSection'
   | 'mesData.synced'
+  | 'mesData.scoreSynced'
+  | 'mesData.syncMigration'
+  | 'mesData.syncUnavailable'
+  | 'mesData.syncSessionExpired'
+  | 'mesData.syncConflict'
   | 'mesData.pending'
   | 'mesData.offline'
   | 'mesData.syncing'
@@ -3783,7 +3790,9 @@ const fr: Dict = {
   'backup.contentTitle': 'CONTENU DE TA SAUVEGARDE',
   'backup.takeRemoteScoreWarning': 'Les données distantes remplaceront le journal local, y compris les révisions en attente. Une copie du journal local sera gardée sur cet appareil.',
   'backup.scoreFileIncluded': 'Le fichier inclut le journal du score confirmé.',
-  'backup.scoreRestoreCount': 'Le journal du score sera remplacé par celui du fichier ({{count}} événements). Une copie du journal actuel sera gardée sur cet appareil.',
+  'backup.scoreAccountMismatch': 'Cette sauvegarde de score appartient à un autre compte.',
+  'backup.scoreInventory': '{count} événements de score',
+  'backup.scoreRestoreCount': 'Le journal du score sera remplacé par celui du fichier ({count} événements). Une copie du journal actuel sera gardée sur cet appareil.',
   'backup.scoreRestoreKeep': 'Le score actuel sera conservé.',
   'backup.scoreLocalOnly':
     'Le journal du score de révision reste local sur cet appareil (SQLite). Cette sauvegarde fichier ne le contient pas encore ; elle n’est donc pas une copie complète de toutes tes données d’ouvertures.',
@@ -3847,6 +3856,11 @@ const fr: Dict = {
   'mesData.subtitle': 'Synchronisation et sauvegardes',
   'mesData.syncSection': 'Synchronisation',
   'mesData.synced': 'Tout est synchronisé',
+  'mesData.scoreSynced': 'Données et score synchronisés',
+  'mesData.syncMigration': 'Le service de synchronisation doit être mis à jour',
+  'mesData.syncUnavailable': 'Service de synchronisation indisponible',
+  'mesData.syncSessionExpired': 'Session expirée. Reconnecte-toi pour reprendre.',
+  'mesData.syncConflict': 'Conflit de synchronisation. Consulte les diagnostics.',
   'mesData.pending': 'Modifications en attente',
   'mesData.offline': 'Hors ligne — les changements restent sur cet appareil',
   'mesData.syncing': 'Synchronisation en cours…',
@@ -6699,7 +6713,9 @@ const en: Dict = {
   'backup.contentTitle': 'BACKUP CONTENTS',
   'backup.takeRemoteScoreWarning': 'Remote data will replace the local journal, including pending reviews. A copy of the local journal will stay on this device.',
   'backup.scoreFileIncluded': 'The file includes the confirmed score journal.',
-  'backup.scoreRestoreCount': 'The file will replace the score journal ({{count}} events). A copy of the current journal will stay on this device.',
+  'backup.scoreAccountMismatch': 'This score backup belongs to another account.',
+  'backup.scoreInventory': '{count} score events',
+  'backup.scoreRestoreCount': 'The file will replace the score journal ({count} events). A copy of the current journal will stay on this device.',
   'backup.scoreRestoreKeep': 'Your current score will be kept.',
   'backup.scoreLocalOnly':
     'The revision score journal stays local on this device (SQLite). This file backup does not include it yet, so it is not a complete copy of all your openings data.',
@@ -6763,6 +6779,11 @@ const en: Dict = {
   'mesData.subtitle': 'Sync and backups',
   'mesData.syncSection': 'Synchronization',
   'mesData.synced': 'Everything is synced',
+  'mesData.scoreSynced': 'Data and score synced',
+  'mesData.syncMigration': 'The sync service needs an update',
+  'mesData.syncUnavailable': 'Sync service unavailable',
+  'mesData.syncSessionExpired': 'Session expired. Sign in again to resume.',
+  'mesData.syncConflict': 'Sync conflict. Check the diagnostics.',
   'mesData.pending': 'Pending changes',
   'mesData.offline': 'Offline — changes stay on this device',
   'mesData.syncing': 'Syncing…',

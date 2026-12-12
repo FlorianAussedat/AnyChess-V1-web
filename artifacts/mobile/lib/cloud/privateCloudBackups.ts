@@ -442,6 +442,7 @@ export async function restorePrivateCloudBackup(input: {
           storage,
           acceptAccountMismatch: input.acceptAccountMismatch,
           expectedOwnerId: userId,
+          expectedV2ContentSha256: record.contentSha256,
           skipExclusiveLock: true,
           assertCoordinatorOwner: assertOwner,
         });

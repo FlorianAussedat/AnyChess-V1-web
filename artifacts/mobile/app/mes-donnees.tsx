@@ -135,23 +135,29 @@ export default function MesDonneesScreen() {
     void refresh();
   }, [refresh, cloud.status, cloud.lastSyncedAt, cloud.user?.id]);
 
+  const includesScore = Boolean(getActiveCloudEngine().remoteHandle().openingScoreRemote);
   const statusLabel = useMemo(() => {
     if (hold) return t('mesData.hold');
     if (conflicts.length > 0) {
       return t('mesData.conflictsCount', { count: conflicts.length });
     }
-    if (cloud.status === 'synced') return t('mesData.synced');
+    if (cloud.status === 'synced') return t(includesScore ? 'mesData.scoreSynced' : 'mesData.synced');
     if (cloud.status === 'pending') return t('mesData.pending');
+    if (cloud.status === 'unconfigured') return t('mesData.syncUnavailable');
     if (cloud.status === 'offline') return t('mesData.offline');
     if (cloud.status === 'syncing') return t('mesData.syncing');
     if (cloud.status === 'error') {
+      if (cloud.lastError === 'schema_missing' || cloud.lastError === 'schema_revision_missing') return t('mesData.syncMigration');
+      if (cloud.lastError === 'remote_service') return t('mesData.syncUnavailable');
+      if (cloud.lastError === 'session_expired') return t('mesData.syncSessionExpired');
+      if (cloud.lastError === 'sync_conflict') return t('mesData.syncConflict');
       return cloud.lastError === 'offline' || cloud.lastError === 'sync_failed'
         ? t('mesData.networkError')
         : t('mesData.error');
     }
     if (cloud.status === 'waiting_wifi') return t('mesData.waitingWifi');
     return t('mesData.pending');
-  }, [hold, conflicts.length, cloud.status, cloud.lastError, t]);
+  }, [hold, conflicts.length, cloud.status, cloud.lastError, includesScore, t]);
 
   const statusTone =
     hold || cloud.status === 'error' || conflicts.length > 0
@@ -314,12 +320,6 @@ export default function MesDonneesScreen() {
     }
   };
 
-  const showSyncedClaim =
-    !hold &&
-    conflicts.length === 0 &&
-    cloud.status === 'synced' &&
-    !cloud.lastError;
-
   return (
     <ScrollView
       style={{ backgroundColor: colors.background }}
@@ -346,7 +346,7 @@ export default function MesDonneesScreen() {
           style={[styles.statusTitle, { color: statusTone }]}
           testID="mes-donnees-sync-status"
         >
-          {showSyncedClaim ? t('mesData.synced') : statusLabel}
+          {statusLabel}
         </Text>
         <Text style={{ color: colors.mutedForeground, marginTop: 4 }}>
           {lastSyncLabel}
@@ -592,6 +592,9 @@ export default function MesDonneesScreen() {
                   {t('backup.lineCount', { count: b.inventory.lineCount })}
                   {' · '}
                   {t('backup.attemptCount', { count: b.inventory.attemptCount })}
+                  {b.inventory.scoreEventCount !== undefined ? (
+                    <> · {t('backup.scoreInventory', { count: b.inventory.scoreEventCount })}</>
+                  ) : null}
                 </Text>
               </View>
               <Pressable

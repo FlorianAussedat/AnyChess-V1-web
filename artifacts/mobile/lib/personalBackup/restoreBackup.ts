@@ -14,7 +14,7 @@ import { verifiedBackup } from '../cloud/verifiedBackup.ts';
 import { cloudSyncEngine } from '../cloud/cloudStore.ts';
 import { cloudOperationCoordinator } from '../cloud/operationCoordinator.ts';
 import { decodeAndValidateBackup } from './format.ts';
-import { docsIntegrityDigest, utf8ByteLength } from './integrity.ts';
+import { docsIntegrityDigest, sha256Hex, utf8ByteLength } from './integrity.ts';
 import { reloadStoresAfterPersonalRestore } from './reloadAfterRestore.ts';
 import { validateBackupBusinessDocs } from './validateBusiness.ts';
 import {
@@ -167,6 +167,8 @@ export async function restorePersonalBackup(input: {
   acceptAccountMismatch?: boolean;
   /** Abort if owner changes mid-flight. */
   expectedOwnerId?: string;
+  /** Expected semantic digest from a private cloud v2 snapshot. */
+  expectedV2ContentSha256?: string;
   onProgress?: (p: BackupRestoreProgress) => void;
   syncControl?: PersonalBackupSyncControl;
   /** Simulate apply failure after safety backup (tests). */
@@ -240,6 +242,8 @@ async function runRestore(input: {
   storage?: KeyValueStorage;
   acceptAccountMismatch?: boolean;
   expectedOwnerId?: string;
+  /** Expected semantic digest from a private cloud v2 snapshot. */
+  expectedV2ContentSha256?: string;
   onProgress?: (p: BackupRestoreProgress) => void;
   syncControl?: PersonalBackupSyncControl;
   failAfterSafety?: boolean;
@@ -262,7 +266,7 @@ async function runRestore(input: {
   };
 
   const ownerBefore = await syncControl.currentOwnerId();
-  input.assertCoordinatorOwner?.();
+  await input.assertCoordinatorOwner?.();
   if (
     input.expectedOwnerId != null &&
     input.expectedOwnerId !== ownerBefore
@@ -286,6 +290,13 @@ async function runRestore(input: {
     };
   }
   const { preview } = previewed;
+  if (preview.envelope.scoreJournal && input.expectedV2ContentSha256 !== undefined) {
+    const docsDigest = await docsIntegrityDigest(preview.envelope.docs);
+    const digest = await sha256Hex(JSON.stringify([docsDigest, preview.envelope.scoreJournal.digest]));
+    if (digest !== input.expectedV2ContentSha256) {
+      return { ok: false, reason: 'corrupt', detail: 'cloud-content-digest', rolledBack: false, safetyBackupKey: null };
+    }
+  }
   onProgress?.({ phase: 'preview', ratio: 0.12 });
 
   if (preview.accountMismatch && (!input.acceptAccountMismatch || preview.envelope.scoreJournal !== undefined)) {

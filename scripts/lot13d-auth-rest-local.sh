@@ -57,4 +57,4 @@ docker run -d --name "$rest" --network "$scope" -p "127.0.0.1:$rest_port:3000" \
   postgrest/postgrest:v14.5 >/dev/null
 for ((i=0;i<30;i++)); do curl -sf "$rest_url/" >/dev/null && break; sleep 1; done
 LOT13D_SUPABASE_AUTH_URL="$auth_url" LOT13D_SUPABASE_REST_URL="$rest_url" \
-  LOT13D_SUPABASE_ANON_KEY=local-direct-components node --experimental-strip-types scripts/lot13d-supabase-smoke.mjs
+  LOT13D_SUPABASE_ANON_KEY=local-direct-components node --experimental-strip-types --import ./artifacts/mobile/scripts/register-tsx-loader.mjs scripts/lot13d-supabase-smoke.mjs

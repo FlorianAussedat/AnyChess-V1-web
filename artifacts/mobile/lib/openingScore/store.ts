@@ -1,3 +1,4 @@
+import { MAX_SCORE_ATTACHMENT_BYTES, MAX_SCORE_ATTACHMENT_EVENTS } from '../personalBackup/scoreAttachment';
 import { utf8ByteLength } from '../personalBackup/integrity';
 import { isScoreEvent } from './eventValidation';
 import { documentPayloadsEqual } from '../cloud/documentEquality';
@@ -457,10 +458,16 @@ export async function snapshotScoreForBackup(owner: string) {
     if (await db.getFirst('SELECT 1 AS conflict FROM score_event_conflicts LIMIT 1')) {
       throw new Error('score_collision_requires_resolution');
     }
+    const size = await db.getFirst<{ events: number; bytes: number }>(`
+      SELECT COUNT(*) AS events, COALESCE(SUM(length(CAST(payload AS BLOB)) + 1), 0) AS bytes
+      FROM score_events
+    `);
+    if (!size || size.events > MAX_SCORE_ATTACHMENT_EVENTS || size.bytes > MAX_SCORE_ATTACHMENT_BYTES) {
+      throw new Error('score_attachment_too_large');
+    }
     const rows = await db.getAll<{ payload: string }>(
-      'SELECT payload FROM score_events ORDER BY attempt_id, sequence LIMIT 100001',
+      'SELECT payload FROM score_events ORDER BY attempt_id, sequence',
     );
-    if (rows.length > 100000) throw new Error('score_attachment_too_large');
     return rows.map(row => JSON.parse(row.payload) as ScoreEvent);
   });
 }
@@ -503,6 +510,12 @@ export async function commitScoreRestore(owner: string, id: string, generation?:
       await db.run('DELETE FROM score_projection_meta', []);
       await db.run('DELETE FROM score_sync_checkpoint', []);
       await db.run('DELETE FROM score_received_events', []);
+      if (generation !== undefined) {
+        await db.run(
+          'INSERT INTO score_received_events SELECT ?, attempt_id, sequence FROM score_events',
+          [generation],
+        );
+      }
       // -1 prevents publishing a restored local image until the user decides A/B.
       await db.run('INSERT OR REPLACE INTO score_workspace_binding VALUES (1, ?)', [generation ?? -1]);
       await db.run("UPDATE score_restore_state SET status = 'applied' WHERE id = ?", [id]);

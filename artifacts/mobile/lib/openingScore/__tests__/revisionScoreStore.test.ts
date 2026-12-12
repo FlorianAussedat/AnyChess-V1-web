@@ -463,3 +463,123 @@ test('personal backup entry points export v2, preserve score on v1 and replace i
     assert.equal((await loadScore(line, owner)).results[0]?.delta, -3);
   }
 });
+
+test('private cloud v2 verifies its digest and restores a negative journal', async t => {
+  const { createPrivateCloudBackup, restorePrivateCloudBackup } = await import('../../cloud/privateCloudBackups.ts');
+  const { MemoryCloudRemote } = await import('../../cloud/MemoryCloud.ts');
+  const { MemoryKeyValueStorage } = await import('../../storage/KeyValueStorage.ts');
+  const { CLOUD_ACTIVE_USER_KEY } = await import('../../cloud/syncableKeys.ts');
+  const { __resetCloudOperationCoordinatorForTests } = await import('../../cloud/operationCoordinator.ts');
+  const { setCloudTransferReadersForTests } = await import('../../cloud/syncTransport.ts');
+  const db = new DatabaseSync(':memory:');
+  t.mock.method(ExpoOpeningsSqlDatabase, 'open', async () =>
+    mockAdapter(db) as unknown as ExpoOpeningsSqlDatabase);
+  const storage = new MemoryKeyValueStorage();
+  __resetCloudOperationCoordinatorForTests(storage);
+  setCloudTransferReadersForTests({ transport: async () => 'wifi' });
+  t.after(() => {
+    setCloudTransferReadersForTests({ transport: null });
+    __resetCloudOperationCoordinatorForTests(new MemoryKeyValueStorage());
+    db.close();
+  });
+  const owner = 'private-v2-entry';
+  const line = buildOpeningLineIdentity({ fileId: 'p', pathId: 'l' });
+  await storage.setItem(CLOUD_ACTIVE_USER_KEY, owner);
+  const remote = Object.assign(new MemoryCloudRemote(), { openingScoreRemote() { throw new Error('unexpected-sync'); } });
+  const event: ScoreEvent = { attemptId: 'original', episodeId: 'exercise', sequence: 0, rulesVersion: 1,
+    at: 1000, line, mode: 'play', kind: 'wrong' };
+  await appendScoreEvent(event, owner);
+  const created = await createPrivateCloudBackup({ storage, remote, userId: owner });
+  if (!created.ok) throw new Error(created.reason);
+  assert.equal(created.meta.inventory.scoreEventCount, 1);
+  const repeated = await createPrivateCloudBackup({ storage, remote, userId: owner });
+  assert.ok(repeated.ok && repeated.deduped);
+  await appendScoreEvent({ ...event, attemptId: 'later' }, owner);
+  const restore = () => restorePrivateCloudBackup({ storage, remote, userId: owner, backupId: created.meta.id });
+  const getPrivateBackup = remote.getPrivateBackup.bind(remote);
+  const tampered = t.mock.method(remote, 'getPrivateBackup', async (userId, id) => {
+    const record = await getPrivateBackup(userId, id);
+    return record && { ...record, contentSha256: 'invalid' };
+  });
+  const failed = await restore();
+  assert.ok(!failed.ok && failed.reason === 'corrupt');
+  assert.equal((await loadScore(line, owner)).results[0]?.delta, -6);
+  tampered.mock.restore();
+  assert.equal((await restore()).ok, true);
+  assert.equal((await loadScore(line, owner)).results[0]?.delta, -3);
+});
+
+test('workspace decisions keep, defer and restore the score generation under the real coordinator', async t => {
+  const { CloudSyncEngine } = await import('../../cloud/CloudSyncEngine.ts');
+  const { MemoryCloudAuth, MemoryCloudRemote } = await import('../../cloud/MemoryCloud.ts');
+  const { setCloudEngineForTests } = await import('../../cloud/cloudStore.ts');
+  const { resolvePostRestoreDecision } = await import('../../cloud/postRestoreResume.ts');
+  const { readPersistedCloudHold, writePersistedCloudHold } = await import('../../personalBackup/restoreJournal.ts');
+  const { MemoryKeyValueStorage } = await import('../../storage/KeyValueStorage.ts');
+  const { __resetCloudOperationCoordinatorForTests } = await import('../../cloud/operationCoordinator.ts');
+  const db = new DatabaseSync(':memory:');
+  t.mock.method(ExpoOpeningsSqlDatabase, 'open', async () =>
+    mockAdapter(db) as unknown as ExpoOpeningsSqlDatabase);
+  const storage = new MemoryKeyValueStorage();
+  __resetCloudOperationCoordinatorForTests(storage);
+  const auth = new MemoryCloudAuth();
+  const remote = new MemoryCloudRemote();
+  const engine = new CloudSyncEngine(storage, auth, remote);
+  setCloudEngineForTests(engine);
+  t.after(() => {
+    engine.dispose();
+    setCloudEngineForTests(null);
+    __resetCloudOperationCoordinatorForTests(new MemoryKeyValueStorage());
+    db.close();
+  });
+  auth.seed('score-generation@example.test', 'secret1', 'score-generation-owner');
+  const signed = await engine.signIn('score-generation@example.test', 'secret1');
+  assert.ok(signed.ok);
+  const owner = signed.user.id;
+  const line = buildOpeningLineIdentity({ fileId: 'p', pathId: 'l' });
+  const local: ScoreEvent = { attemptId: 'local', episodeId: 'local', sequence: 0, rulesVersion: 1,
+    at: 1000, line, mode: 'play', kind: 'wrong' };
+  const server: ScoreEvent = { ...local, attemptId: 'other-device', episodeId: 'other-device', kind: 'hint' };
+  await appendScoreEvent(local, owner);
+  let generation = 0;
+  let published: readonly ScoreEvent[] = [];
+  const replace = remote.replaceWorkspaceAtomic.bind(remote);
+  t.mock.method(remote, 'replaceWorkspaceAtomic', async (userId: string, input: Parameters<typeof replace>[1]) => {
+    assert.equal(input.score?.expectedGeneration, generation);
+    assert.ok(input.score);
+    const result = await replace(userId, input);
+    generation = input.newGeneration;
+    published = input.score.events;
+    return result;
+  });
+  Object.assign(remote, {
+    openingScoreRemote: () => ({
+      async push() { throw new Error('unexpected-score-upload'); },
+      async pull(requestGeneration: number, cursor: string) {
+        assert.equal(requestGeneration, generation);
+        return cursor === '0' ? { cursor: '1', events: [server], more: false }
+          : { cursor, events: [], more: false };
+      },
+    }),
+  });
+  const hold = async () => {
+    await writePersistedCloudHold(storage, { version: 1, ownerId: owner, reason: 'restore', sinceIso: new Date().toISOString() });
+    engine.beginPersonalBackupHold();
+  };
+  const decision = (action: 'defer' | 'keep-local' | 'take-remote') =>
+    resolvePostRestoreDecision({ storage, remote, userId: owner, decision: action });
+  await hold();
+  assert.deepEqual(await decision('defer'), { ok: true, decision: 'defer', syncReleased: false });
+  assert.ok(await readPersistedCloudHold(storage));
+  assert.equal(generation, 0);
+  const kept = await decision('keep-local');
+  if (!kept.ok) throw new Error(JSON.stringify(kept));
+  assert.equal(generation, 1);
+  assert.equal(published[0]?.attemptId, local.attemptId);
+  assert.equal(await readPersistedCloudHold(storage), null);
+  await hold();
+  const restored = await decision('take-remote');
+  if (!restored.ok) throw new Error(JSON.stringify(restored));
+  assert.equal(await readPersistedCloudHold(storage), null);
+  assert.equal((await loadScore(line, owner)).results[0]?.delta, -2);
+});

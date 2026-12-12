@@ -39,6 +39,7 @@ import {
 } from './workspaceGeneration.ts';
 import { documentPayloadsEqual } from './documentEquality.ts';
 import { CloudOperationError } from './diagnostics.ts';
+import { decideCloudTransfer } from './syncTransport.ts';
 
 export type PostRestoreSideSummary = {
   ownerId: string;
@@ -201,6 +202,7 @@ async function replaceRemoteWithLocal(input: {
     throw new Error('keep_local_atomic_replace_unavailable');
   }
 
+  await input.assertOwner();
   const remoteList = await remote.listDocuments(userId);
   const remoteMap = new Map(remoteList.map((d) => [d.docKey, d]));
   const remoteDocs = remoteDocsMap(remoteList);
@@ -321,6 +323,12 @@ async function replaceRemoteWithLocal(input: {
  * B — take remote via lot-09 journaled restore; rollback under the same lock.
  * C — defer; keep hold; stay offline-capable.
  */
+async function assertDecisionTransferAllowed() {
+  const transfer = await decideCloudTransfer(false);
+  if (transfer.offline) throw new Error('offline');
+  if (transfer.defer) throw new Error('waiting_wifi');
+}
+
 export async function resolvePostRestoreDecision(input: {
   decision: PostRestoreDecision;
   storage?: KeyValueStorage;
@@ -374,7 +382,10 @@ export async function resolvePostRestoreDecision(input: {
             remote: remoteApi,
             userId,
             localDocs,
-            assertOwner,
+            assertOwner: async () => {
+              await assertDecisionTransferAllowed();
+              await assertOwner();
+            },
           });
           const after = await readSyncableDocs(storage);
           if (!after[WORKSPACE_GENERATION_DOC_KEY]) {
@@ -415,7 +426,11 @@ export async function resolvePostRestoreDecision(input: {
         const localGen = parseWorkspaceGeneration(
           localBefore[WORKSPACE_GENERATION_DOC_KEY] ?? null,
         );
-        await assertOwner();
+        const assertTransfer = async () => {
+          await assertDecisionTransferAllowed();
+          await assertOwner();
+        };
+        await assertTransfer();
         const remoteList = await remoteApi.listDocuments(userId);
         const keys = await listExtendedSyncableStorageKeys(
           storage,
@@ -449,7 +464,7 @@ export async function resolvePostRestoreDecision(input: {
         if (scoreRemote && floor !== scoreGeneration) throw new Error('stale_remote_score_generation');
         const scoreJournal = scoreRemote ? await buildScoreAttachment(ownerId,
           await (await import('../openingScore/transport.ts')).downloadScoreSnapshot(
-            scoreRemote, scoreGeneration, assertOwner,
+            scoreRemote, scoreGeneration, assertTransfer,
           )) : undefined;
         const envelope = await buildEnvelope({
           scoreJournal,

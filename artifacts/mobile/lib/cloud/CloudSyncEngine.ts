@@ -1103,6 +1103,9 @@ export class CloudSyncEngine {
       );
       // Stale device after keep-local replace: pull/merge only — never push older corpus.
       const blockPush = remoteGenerationBlocksPush(localGen, remoteGen);
+      if (syncKeys.some(key => remoteMap.get(key)?.payload != null && !documentPayloadsEqual(remoteMap.get(key)?.payload, localDocs[key]))) {
+        await cloudStep('sync.backup', 'local', () => this.backupLocal(false));
+      }
       const scoreRemote = this.remote.openingScoreRemote?.(ownerId);
       const scoreGeneration = scoreRemote
         ? await (await import('../openingScore/store.ts')).bindScoreWorkspace(ownerId, localGen?.generation ?? 0)
@@ -1115,9 +1118,6 @@ export class CloudSyncEngine {
         });
         if (!stale()) this.beginPersonalBackupHold();
         return this.getState();
-      }
-      if (syncKeys.some(key => remoteMap.get(key)?.payload != null && !documentPayloadsEqual(remoteMap.get(key)?.payload, localDocs[key]))) {
-        await cloudStep('sync.backup', 'local', () => this.backupLocal(false));
       }
       const merged: Record<string, string | null> = { ...localDocs };
       const refreshRemoteRow = async (key: string): Promise<CloudDocument | undefined> => {

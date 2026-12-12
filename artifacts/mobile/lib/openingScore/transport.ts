@@ -1,3 +1,4 @@
+import { MAX_SCORE_ATTACHMENT_BYTES, MAX_SCORE_ATTACHMENT_EVENTS } from '../personalBackup/scoreAttachment.ts';
 import { utf8ByteLength } from '../personalBackup/integrity.ts';
 import {
   acknowledgeScoreUpload,
@@ -89,6 +90,7 @@ export function* scoreTransferPages(events: readonly ScoreEvent[]) {
 export async function downloadScoreSnapshot(remote: ScoreRemote, generation: number, assertCurrent: () => void | Promise<void>) {
   const events: ScoreEvent[] = [];
   let cursor = '0';
+  let bytes = 0;
   for (let pass = 0; pass < 10_000; pass++) {
     await assertCurrent();
     const page = await remote.pull(generation, cursor);
@@ -97,7 +99,10 @@ export async function downloadScoreSnapshot(remote: ScoreRemote, generation: num
       (page.events.length ? !advances(cursor, page.cursor) : page.more || page.cursor !== cursor)) {
       throw new Error('invalid_score_cursor');
     }
-    if (events.length + page.events.length > 100_000) throw new Error('score_attachment_too_large');
+    bytes += utf8ByteLength(JSON.stringify(page.events));
+    if (events.length + page.events.length > MAX_SCORE_ATTACHMENT_EVENTS || bytes > MAX_SCORE_ATTACHMENT_BYTES) {
+      throw new Error('score_attachment_too_large');
+    }
     events.push(...page.events);
     cursor = page.cursor;
     if (!page.more) return events;

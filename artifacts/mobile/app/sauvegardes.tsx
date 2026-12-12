@@ -460,7 +460,9 @@ export default function SauvegardesScreen() {
                   ? t('backup.scoreRestoreCount', { count: preview.envelope.scoreJournal.events.length })
                   : t('backup.scoreRestoreKeep'),
                 t('backup.restoreWarning'),
-                preview.accountMismatch ? t('backup.accountMismatch') : '',
+                preview.accountMismatch
+                  ? t(preview.envelope.scoreJournal ? 'backup.scoreAccountMismatch' : 'backup.accountMismatch')
+                  : '',
               ]
                 .filter(Boolean)
                 .join('\n\n')
@@ -468,7 +470,9 @@ export default function SauvegardesScreen() {
         }
         testID="sauvegardes-restore-modal"
         actions={[
-          ...(preview?.accountMismatch
+          ...(preview?.accountMismatch && preview.envelope.scoreJournal
+            ? []
+            : preview?.accountMismatch
             ? [
                 {
                   label: t('backup.acceptMismatch'),

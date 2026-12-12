@@ -69,3 +69,53 @@ Les temps réseau, la mémoire en situation Android, la restauration volumineuse
 - [ ] Publication complexe, variantes, FEN, commentaires, téléchargement partiel, provenance et compteur.
 - [ ] Confirmer SQLite native, affichage des états et captures sur Pixel.
 - [ ] Avant production, valider les migrations et la recette RLS sur une instance autorisée, avec comptes fictifs et mesures sur 10 000 et 100 000 événements.
+
+## Passe 2 · Parcours raccordés
+
+La passe 2 reprend la branche de la PR #222. Les sections précédentes décrivent le premier incrément et sa recette historique.
+
+| Parcours | Branchements | Vérification |
+|---|---|---|
+| Synchronisation du score | `CloudSyncEngine` enchaîne documents puis événements avec le coordinateur, le compte d’origine, la génération et les règles Wi-Fi. Les écritures locales du score réveillent le moteur. Les lignes de résultat restent des projections SQLite. | Point d’entrée applicatif avec MemoryCloud, transport SQLite et HTTP local séparé. Échec score après succès documents, absence de faux état synchronisé, reprise, refus Wi-Fi et hold. |
+| A · Conserver local | La préparation du journal se fait par pages. Un RPC unique remplace les documents et publie le journal dans la même transaction et sous une génération strictement supérieure. Les anciens RPC de remplacement sont utilisables avant la présence d’un journal distant. Après cela ils renvoient HTTP 409. | Décision applicative via coordinateur. HTTP local avec deux sessions, stage incomplet, génération ancienne, RPC historiques et concurrence entre publication et envoi. |
+| B · Restaurer distant | Prépare les documents et la pièce jointe du journal avant de changer l’espace local. Le journal de restauration Lot 09 pilote l’application différée dans SQLite et la vérification, avec une copie locale du score précédent. Les événements déjà présents sur le serveur sont marqués comme reçus pour cette génération. | Décision applicative avec une substitution de serveur. Le transfert distant et le contrôle de génération sont vérifiés via HTTP local. |
+| C · Reporter | Le hold persistant conserve la priorité sur la synchronisation planifiée ou manuelle. Les actions explicites A/B respectent aussi la politique réseau. | Décision applicative et synchronisation bloquée avec le coordinateur réel. |
+| Export fichier | L’écran Sauvegardes produit un `.anychess` v2 avec instantané confirmé, propriétaire, digest et inventaire. Toute erreur ou limite dépassée fait échouer l’export entier. | Test de création v1/v2 et export gzip mesuré. |
+| Restauration fichier | La v1 conserve le score. La v2 vide remplace le journal par un journal vide. La v2 valide annonce le remplacement. Les v2 corrompues et celles d’un autre compte sont refusées. | Répétition, score négatif et panne entre la décision durable sur les documents et la transaction score, puis reprise au démarrage. |
+| Sauvegardes privées | La création manuelle et automatique sur Supabase prend le format v2. Le digest sémantique prend en compte les documents et le journal validé. Le fichier historique est distinct de la génération courante. | Tests applicatifs avec MemoryCloud, déduplication, inventaire, digest refusé en cas d’altération et restauration. Tests Auth/PostgREST avec fichiers v2 synthétiques. |
+| Communauté | Les parcours Lot 11 et l’allowlist de publication sont réutilisés. Un conflit CAS est converti en `PT409` côté serveur. | Tests applicatifs Lot 11 et recette HTTP autonome. Validation native de bout en bout à réaliser sur Pixel. |
+| Mes données et Sauvegardes | Libellés FR/EN. La confirmation distingue la v1 et la v2, et l’inventaire indique le nombre d’événements du score. Le statut global inclut le score lorsqu’il est pris en charge. | Couverture des traductions et de la coordination. Captures Pixel à réaliser. |
+
+### Transport et récupération
+
+Les écritures distantes partent en pages de 250 événements au plus, avec plafond d’octets. La réception est ordonnée par curseur d’ingestion. Chaque page est précédée et suivie d’un contrôle du compte et du contexte réseau. La passe applicative est bornée à 2 048 pages, avec poursuite par le planificateur si nécessaire. L’envoi est acquitté après la réponse serveur et la réception après la transaction SQLite. Un journal téléchargé ne repart pas en upload. Les collisions divergentes sont conservées dans la quarantaine SQLite et exclues de la projection. Elles bloquent un état synchronisé et un export portable tant qu’elles sont présentes. Les événements vc29 sans échéance exacte gardent leur comportement historique.
+
+Le remplacement A sérialise son commit avec les écritures de score pour ce propriétaire. Le serveur revérifie la génération et le nombre d’événements préparés. Le journal de l’ancienne génération reste en base et les RPC courantes ne le publient pas. La restauration autonome de cette archive serveur par l’utilisateur reste hors du parcours livré. Les anciens clients compatibles documents peuvent continuer à lire et fusionner les documents, tandis que leur remplacement sans score est refusé dès qu’un journal existe. Une réponse HTTP perdue après validation du remplacement peut laisser le hold en place. La relecture de la génération est alors nécessaire avant toute nouvelle décision.
+
+Le parcours local ne partage pas une transaction SQLite avec les documents. Avant le point de commit Lot 09, le score courant est intact et le rollback restaure les documents. Après ce point, la récupération termine la transaction score de manière idempotente. Cette transaction conserve la copie précédente, les conflits, les curseurs et la liaison de génération, remplace les événements et invalide la projection. La reconstruction peut être rejouée. Les événements personnels restent dans SQLite, y compris l’image de sécurité. Le journal Lot 09 garde l’identifiant de préparation. Après une restauration v2 depuis fichier ou sauvegarde historique, la génération du score requiert la décision A ou B. Le parcours B lie directement le score à la génération distante vérifiée.
+
+L’export vérifie que les documents sont stables autour de la lecture du score. Il refuse les événements non confirmés ainsi qu’un journal dépassant 100 000 événements ou 48 MiB, avec validation supplémentaire des limites du format fichier et gzip. Le benchmark de 100 000 événements atteint le plafond de nombre. Il utilise des événements compacts et ne certifie pas le plafond d’octets sur Android et les passerelles hébergées. Le format actuel matérialise le journal puis l’enveloppe en mémoire. Un export ou transfert en flux constituerait une évolution du format si la recette Pixel révèle une pression mémoire excessive.
+
+### Recette et mesures
+
+- SQL local sur PostgreSQL 15 avec rôles injectés par le script. Recette HTTP distincte avec GoTrue v2.187.0 et PostgREST v14.5 en loopback et comptes fictifs. Kong, une instance Supabase hébergée et Android natif restent à vérifier.
+- Le timeout CAS a été isolé au code SQL `40001` utilisé par l’ancien RPC pour une version périmée. Il signalait une erreur de sérialisation et déclenchait les retries de PostgREST. Le conflit métier est maintenant renvoyé immédiatement avec HTTP 409. Aucun changement du délai HTTP du test.
+- Le scénario HTTP A1/A2/B vérifie le refus de lecture et d’envoi inter-comptes, le refus du remplacement d’un autre propriétaire, les mutations directes interdites, le retrait communautaire, le digest, le compteur idempotent et les signalements privés. La session A2 et l’écriture concurrente vérifient qu’un journal d’avant la génération publiée reste hors de la nouvelle génération.
+- Reproduction avec `bash scripts/lot13d-postgres-check.sh`, `bash scripts/lot13d-auth-rest-local.sh` et `LOT13D_BENCH=1 bash scripts/lot13d-auth-rest-local.sh`. La pile est jetable. Elle n’utilise aucun compte ni secret de production.
+
+| Événements | Envoi + réception A | Réception B | JSON envoyé | JSON reçu A+B | Incrément A+B | Pic RSS Node |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 000 | 0,34 s | 0,28 s | 227 036 o | 453 721 o | 14 ms | 163 MiB |
+| 10 000 | 2,05 s | 2,72 s | 2 301 240 o | 4 598 654 o | 27 ms | 221 MiB |
+| 100 000 | 22,25 s | 52,90 s | 23 383 180 o | 46 728 495 o | 60 ms | 720 MiB |
+
+Ces mesures comprennent le transport applicatif, les RPC HTTP et la fusion/projection via l’adaptateur SQLite Node en mémoire. L’incrément ajoute un seul événement, avec 323 octets envoyés et 554 reçus sur le plus grand cas. Le pic RSS comprend le générateur et plusieurs bases du banc chargées dans le même processus. La taille JSON ne comprend pas les en-têtes HTTP.
+
+### Checklist Pixel et migration
+
+- [ ] Sur deux appareils du même compte, vérifier les statuts FR et EN, le score négatif et la convergence des bonus 18 h et échéance exacte. Forcer une coupure Wi-Fi, la fermeture de l’application et une session expirée pendant les pages.
+- [ ] Confirmer SQLite Expo native avec AsyncStorage hors corpus saturé. Contrôler la réactivité de la page Mes données et le pic mémoire lors d’un journal volumineux.
+- [ ] Capturer Mes données en attente et synchronisé, l’inventaire v2 et les confirmations v1, v2 et autre propriétaire. Vérifier les safe areas.
+- [ ] Exercer A/B/C pendant un changement de réseau, un transfert concurrent et une reconnexion vc29. Exporter la copie de sécurité requise avant une décision destructive de test.
+- [ ] Publier puis télécharger intégralement et partiellement un PGN complexe incluant FEN, variantes, NAG et annotations. Vérifier la provenance, l’absence de données privées et le retrait sans modification des copies locales.
+- [ ] Sur une instance autorisée, mesurer les limites réelles de la passerelle pour le transfert, le remplacement A et les sauvegardes gzip. Appliquer `20261211222759_opening_score_workspace_replace.sql` après la migration score et les migrations Lot 10/11, puis rejouer la recette HTTP avec les rôles de ce déploiement.
