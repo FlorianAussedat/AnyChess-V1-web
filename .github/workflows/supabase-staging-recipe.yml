@@ -39,8 +39,8 @@ env:
   PRODUCTION_PROJECT_REF: zqfxnzwtptepulmgpxhb
   STAGING_ORIGIN: https://ennjmfxmjqkxqmjazqqy.supabase.co
   # Curated allowlist — dual identical inputs alone are not enough.
-  # ChatGPT-verified tip for the hosted staging recipe sources:
-  APPROVED_RECIPE_SHAS: a081cc7c96db81a4a09cbcc6e83c6cf931f30f43
+  # Hosted smoke tip with filtered score DELETE/PATCH under pg_safeupdate (PR #224):
+  APPROVED_RECIPE_SHAS: 3e7dbcbced4aa7c1612656be1ff1239ba48b722f
 
 jobs:
   recipe:
