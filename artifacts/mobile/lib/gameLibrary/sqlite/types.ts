@@ -133,7 +133,8 @@ export type MigrationOperation = {
 export type GameLibraryProjectionV2 = {
   version: 2;
   folders: GameLibraryFolder[];
-  games: ImportedChessGame[];
+  /** Full stored records — annotations, analysis, provenance and history included. */
+  games: StoredGameRecord[];
   syncDeletedIds?: string[];
 };
 

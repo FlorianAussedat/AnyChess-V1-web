@@ -184,20 +184,25 @@ describe('lot 02B reliability: owner isolation and generations', () => {
       null,
     );
     await assert.rejects(() => repo.count(), /owner_mismatch/);
+    assert.equal(repo.isRetired(), true);
 
-    // The mismatch dropped the hint; owner B has no bound generation and
-    // must never be served owner A's rows or default to them.
-    await assert.rejects(() => repo.createGame(synthGame(2)), /generation_unbound/);
-    await assert.rejects(() => repo.getScope(), /generation_unbound/);
-    const scopeB = await repo.ensureGeneration();
-    assert.equal(scopeB.workspaceId, 'user_B');
-    assert.equal((await repo.count()).games, 0);
-    assert.equal(await repo.getGame('game_1'), null);
+    // Retired instance must not rebind to B on its own.
+    await assert.rejects(() => repo.createGame(synthGame(2)), /repository_retired/);
+    await assert.rejects(() => repo.getScope(), /repository_retired/);
+    await assert.rejects(() => repo.ensureGeneration(), /repository_retired/);
+    await assert.rejects(() => repo.count(), /repository_retired/);
 
     const aRows = await db.getAll<{ c: number }>(
       `SELECT COUNT(*) AS c FROM games WHERE workspace_id = 'user_A'`,
     );
     assert.equal(Number(aRows[0]?.c), 1);
+
+    // Controlled reattach, then B starts empty.
+    await assert.rejects(() => repo.reattachToBoundOwner(), /generation_unbound/);
+    const scopeB = await repo.ensureGeneration();
+    assert.equal(scopeB.workspaceId, 'user_B');
+    assert.equal((await repo.count()).games, 0);
+    assert.equal(await repo.getGame('game_1'), null);
   });
 
   it('invalidateScope clears the cached hint without losing the bound owner', async () => {
@@ -235,7 +240,8 @@ describe('lot 02B reliability: owner isolation and generations', () => {
   it('ensureGeneration is idempotent and never rewinds active', async () => {
     await recordWorkspace(db, null, 'user_A', null);
     await repo.ensureGeneration();
-    await repo.ensureActiveGeneration(3);
+    await assert.rejects(() => repo.ensureActiveGeneration(3), /generation_publish_forbidden/);
+    await repo.ensureActiveGeneration(3, { allowPublish: true, reason: 'test' });
     const again = await repo.ensureGeneration();
     assert.equal(again.generation, 3);
     assert.equal((await repo.getScope()).generation, 3);
@@ -275,7 +281,7 @@ describe('lot 02B reliability: owner isolation and generations', () => {
     await recordWorkspace(db, null, 'user_A', null);
     await repo.ensureGeneration();
     await repo.prepareGeneration(2);
-    await repo.ensureActiveGeneration(2);
+    await repo.ensureActiveGeneration(2, { allowPublish: true, reason: 'test' });
     await repo.assertNotActivated();
   });
 });
@@ -632,7 +638,9 @@ describe('lot 02B reliability: migration journal', () => {
   it('hides and refuses journal entries of another owner', async () => {
     await repo.prepareMigrationOperation(input());
     await recordWorkspace(db, { version: 1, owner: 'guest', pending: null }, 'user_B', null);
-    repo.invalidateScope();
+    await assert.rejects(() => repo.ensureGeneration(), /owner_mismatch/);
+    assert.equal(repo.isRetired(), true);
+    await assert.rejects(() => repo.reattachToBoundOwner(), /generation_unbound/);
     await repo.ensureGeneration();
     assert.equal(await repo.getMigrationOperation('op1'), null);
     await assert.rejects(

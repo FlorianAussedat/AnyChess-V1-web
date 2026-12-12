@@ -143,6 +143,7 @@ export function classifyDuplicate(
     revision?: number;
   },
 ): DuplicateRelation {
+  // Strict identity only — never claim identical from a subset of fingerprints.
   if (
     candidate.identity &&
     existing.identity &&
@@ -150,14 +151,19 @@ export function classifyDuplicate(
   ) {
     return 'identical';
   }
+  // Content/annotation/rawPgn match without a matching identity is a divergence
+  // (folder, provenance, displayName, headers/moves serialization, etc.).
   if (
     candidate.content === existing.content &&
     candidate.annotation === existing.annotation &&
-    candidate.rawPgnSha256 === existing.rawPgnSha256
+    candidate.rawPgnSha256 === existing.rawPgnSha256 &&
+    candidate.identity &&
+    existing.identity &&
+    candidate.identity !== existing.identity
   ) {
-    return 'identical';
+    return 'reimport_locally_modified';
   }
-  // External ids are platform-qualified.
+  // External ids are platform-qualified — never equate across platforms.
   if (
     candidate.externalId &&
     existing.externalId &&
@@ -167,8 +173,19 @@ export function classifyDuplicate(
     candidate.platform === existing.platform
   ) {
     if (
+      candidate.identity &&
+      existing.identity &&
+      candidate.identity === existing.identity
+    ) {
+      return 'identical';
+    }
+    if (
       candidate.annotation !== existing.annotation ||
-      candidate.rawPgnSha256 !== existing.rawPgnSha256
+      candidate.rawPgnSha256 !== existing.rawPgnSha256 ||
+      candidate.content !== existing.content ||
+      (candidate.identity &&
+        existing.identity &&
+        candidate.identity !== existing.identity)
     ) {
       return 'reimport_locally_modified';
     }

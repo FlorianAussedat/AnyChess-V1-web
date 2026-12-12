@@ -29,8 +29,12 @@ Destination dans `anychess_openings_v1.db`. Pas de nouvelle base.
 ## Intégrité applicative
 
 - Propriétaire : liaison `workspace.control.v1` obligatoire ; `pending` refuse ; pas de défaut guest.
+- Instance obsolète : après `owner_mismatch`, `repository_retired` jusqu’à `reattachToBoundOwner()`.
+- Génération active : `ensureActiveGeneration` exige `{ allowPublish: true, reason }` (pas de publication accidentelle).
 - Dossiers : pas de self-parent, pas de cycle, unfiled protégé.
 - JSON métier : corruption ≠ absence ; projection incomplete refusée.
+- Projection backup : annotations groupées + digest PGN + formes métier ; jamais « valide » si incomplète.
+- Dédup : `identical` seulement si empreinte `identity` complète égale.
 - Transactions : file unique, `BEGIN IMMEDIATE`, handle `tx` exclusif dans les callbacks.
 
 ## Couverture historique

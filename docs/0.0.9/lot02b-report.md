@@ -22,6 +22,15 @@ Défauts reproduits puis corrigés :
 |8|Journal migration peu protégé|Owner, gen cible, transitions, compteurs/digests stricts, source `unreadable:` ≠ vide|
 |9|Coût FEN standard|Candidats uniquement content/moves/external|
 
+## Dernière passe ciblée (post-7852acd)
+
+|#|Écart résiduel|Correction|
+|---|---|---|
+|1|`projectSnapshotV2` projetait `annotations: []`|Lectures groupées annotations/sources dans la même transaction ; digests PGN vérifiés ; formes métier validées ; aller-retour intégral|
+|2|`classifyDuplicate` « identical » sans identity ; batchImport sans identity|Identique uniquement si `identity` complète égale ; deep-load index ; divergences explicites|
+|3|Après `owner_mismatch`, l’instance se rattachait au nouvel owner|`repository_retired` durable ; `reattachToBoundOwner()` seul mécanisme central|
+|4|Publication de génération / source 02C ambiguë|`ensureActiveGeneration` exige `allowPublish` ; `classifyMigrationSource` + `MigrationPublishDecision` (contrat seul)|
+
 ## 1. Architecture retenue
 
 Étendre `anychess_openings_v1.db`. Tables `game_*` + `migration_operations`. `GameLibraryStore` reste AsyncStorage. `meta.library.active_backend = async_v1`.
@@ -38,13 +47,13 @@ Inchangée : store AsyncStorage, imports PGN/Chess.com/Lichess, lecteur/analyseu
 
 |Suite|Résultat|
 |---|---|
-|SQLite 02B (sqlite + reliability + perf + non-régression)|55/55|
-|Rejeu 02A (`startup02a`, `guest02a`) + openings + accountCache|41/41 ciblés|
+|SQLite 02B (sqlite + reliability + residual + perf + non-régression)|64/64|
+|Rejeu 02A / openings / accountCache / personalBackup ciblés|66/66|
 |Typecheck mobile|OK|
 |Graphe fingerprints sans `node:crypto` statique|OK|
-|Digest Unicode `café ♟️` stable|OK|
+|Bundling Metro complet|**En attente** (pas d’APK / chantier Android) ; garde-fou import `node:crypto` OK|
 
-Suite générale : non rejouée en entier ici ; comparer à baseline identique avant d’attribuer une régression (historique déjà rouge hors 02B).
+Suite générale (même commande `npm test`) : **3023 pass / 18 fail / 18 cancelled** sur 3059 — échecs hors 02B (navigation hub copy, sync cloud, quotas, timeouts event-loop). Pas de baseline SHA figée côté CI pour comparaison bit-à-bit ; ces échecs sont préexistants au lot et non attribués aux changements SQLite.
 
 ## 8. Performance
 
@@ -70,6 +79,6 @@ Voir [lot02c-migration-contract.md](lot02c-migration-contract.md). Copie histori
 
 ## 12. SHA GitHub
 
-Point de départ passe : `8418002a3423f481ce9b802ea6851fb0ecb0513f`.  
-Commit code fiabilisation : `056025a32ce4349f9d9063ff0dd929d8a4bfa49f`.  
-HEAD GitHub vérifié à la livraison : tip de la PR #229 (brouillon) — SHA exact dans la description GitHub.
+Point de départ passe fiabilisation : `8418002a3423f481ce9b802ea6851fb0ecb0513f`.  
+Point de départ passe ciblée : `7852acd70ddbdc687d9d18b3f88d87937abfd9c7`.  
+HEAD GitHub vérifié à la livraison : tip de la PR #229 (brouillon) — SHA exact dans la description GitHub (éviter l’auto-référence dans ce fichier).

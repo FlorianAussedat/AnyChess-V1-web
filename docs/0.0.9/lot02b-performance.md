@@ -21,4 +21,10 @@ pnpm run test:game-library-sqlite
 
 Après correction : les candidats de doublons **ne sont plus indexés par FEN**. Un corpus massif de parties depuis la position standard ne provoque plus un rassemblement O(n) par ligne via FEN. Index utilisés : id, content fingerprint, moves fingerprint, `platform\\0externalId`.
 
-Mesurer sur Pixel avant toute optimisation ultérieure (lot 07).
+La classification stricte charge l’enregistrement complet lorsque content/annotation/rawPgn concordent, afin de comparer l’`identity` — coût acceptable vs fausse identité.
+
+## Projection backup
+
+`projectSnapshotV2` lit dossiers, parties+sources, annotations et tombstones dans **une** transaction, avec vérification des digests PGN. Coût mémoire = taille de la projection monolithique (plafond cloud inchangé).
+
+Mesurer sur Pixel avant toute optimisation ultérieure (lot 07). Bundling Metro complet : **en attente** (interdit APK / Android auto dans ce lot).

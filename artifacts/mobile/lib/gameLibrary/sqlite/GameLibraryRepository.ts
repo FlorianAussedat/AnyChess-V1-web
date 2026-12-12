@@ -24,12 +24,25 @@ export type GameLibraryRepository = {
   getScope(): Promise<GameLibraryScope>;
   /** Binds the active generation of the current control owner without overwriting an existing one. */
   ensureGeneration(): Promise<GameLibraryScope>;
-  /** Explicit, deliberate move of the active generation (02C publish step / tests). */
-  ensureActiveGeneration(generation: number): Promise<GameLibraryScope>;
+  /**
+   * Explicit, deliberate move of the active generation (02C publish step / tests).
+   * Requires `{ allowPublish: true, reason }` — accidental publish is forbidden.
+   */
+  ensureActiveGeneration(
+    generation: number,
+    authorization?: {
+      allowPublish: true;
+      reason: 'test' | 'migration_02c';
+    },
+  ): Promise<GameLibraryScope>;
   /** Records a target generation without changing the active one. */
   prepareGeneration(targetGeneration: number): Promise<GameLibraryScope>;
-  /** Drops the cached scope hint (account switch). */
+  /** Drops the cached scope hint (account switch). Does not clear retirement. */
   invalidateScope(): void;
+  /**
+   * Controlled re-bind after an account switch. Only way to reuse a retired instance.
+   */
+  reattachToBoundOwner(): Promise<GameLibraryScope>;
 
   createFolder(
     name: string,

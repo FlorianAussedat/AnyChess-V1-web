@@ -158,3 +158,175 @@ export async function compareInventoryHints(
     sqlFolders: Number(folders?.c ?? 0),
   };
 }
+
+/** How 02C must classify the AsyncStorage source before any copy. */
+export type MigrationSourceKind =
+  | 'absent'
+  | 'empty_valid'
+  | 'unreadable'
+  | 'corrupt'
+  | 'modified_during_copy'
+  | 'readable';
+
+export type MigrationSourceClassification = {
+  kind: MigrationSourceKind;
+  /** Digest when the bytes were readable; null when absent/unreadable. */
+  sourceRevision: string | null;
+  detail?: string;
+};
+
+/**
+ * Classifies a frozen source snapshot for 02C.
+ * - `absent`: key missing (null document, not an empty string)
+ * - `empty_valid`: readable document that parses to an empty valid library
+ * - `unreadable`: storage layer failed (caller passes kind hint)
+ * - `corrupt`: bytes present but JSON/schema invalid
+ * - `readable`: non-empty valid library document
+ * - `modified_during_copy`: digest no longer matches the frozen revision
+ */
+export async function classifyMigrationSource(input: {
+  /** null = key absent or storage read failed — use `readFailure` to distinguish. */
+  sourceDocumentText: string | null;
+  readFailure?: boolean;
+  /** When set, a different live digest means the source changed mid-copy. */
+  frozenSourceRevision?: string;
+  isValidEmptyLibrary?: (doc: unknown) => boolean;
+  parseDocument?: (text: string) => unknown;
+}): Promise<MigrationSourceClassification> {
+  if (input.readFailure) {
+    const plan = await buildMigrationPlan({
+      ownerId: '_classify_',
+      sourceDocumentText: null,
+      targetGeneration: 1,
+    });
+    return {
+      kind: 'unreadable',
+      sourceRevision: plan.sourceRevision,
+      detail: 'storage_read_failed',
+    };
+  }
+  if (input.sourceDocumentText === null) {
+    return { kind: 'absent', sourceRevision: null };
+  }
+  const liveDigest = await sha256Hex(input.sourceDocumentText);
+  if (
+    input.frozenSourceRevision &&
+    !isUnreadableSourceRevision(input.frozenSourceRevision) &&
+    liveDigest !== input.frozenSourceRevision
+  ) {
+    return {
+      kind: 'modified_during_copy',
+      sourceRevision: liveDigest,
+      detail: 'source_digest_changed',
+    };
+  }
+  let parsed: unknown;
+  try {
+    parsed = (input.parseDocument ?? JSON.parse)(input.sourceDocumentText);
+  } catch {
+    return {
+      kind: 'corrupt',
+      sourceRevision: await sha256Hex(input.sourceDocumentText),
+      detail: 'json_invalid',
+    };
+  }
+  const emptyOk =
+    input.isValidEmptyLibrary?.(parsed) ??
+    isDefaultEmptyLibraryDocument(parsed);
+  if (emptyOk) {
+    return {
+      kind: 'empty_valid',
+      sourceRevision: await sha256Hex(input.sourceDocumentText),
+    };
+  }
+  if (!isLibraryDocumentShape(parsed)) {
+    return {
+      kind: 'corrupt',
+      sourceRevision: await sha256Hex(input.sourceDocumentText),
+      detail: 'schema_invalid',
+    };
+  }
+  return {
+    kind: 'readable',
+    sourceRevision: await sha256Hex(input.sourceDocumentText),
+  };
+}
+
+function isDefaultEmptyLibraryDocument(doc: unknown): boolean {
+  if (!doc || typeof doc !== 'object') return false;
+  const record = doc as Record<string, unknown>;
+  const games = record.games;
+  const folders = record.folders;
+  return (
+    (record.version === 1 || record.version === 2) &&
+    Array.isArray(games) &&
+    games.length === 0 &&
+    (folders === undefined || (Array.isArray(folders) && folders.length === 0))
+  );
+}
+
+function isLibraryDocumentShape(doc: unknown): boolean {
+  if (!doc || typeof doc !== 'object') return false;
+  const record = doc as Record<string, unknown>;
+  return (
+    (record.version === 1 || record.version === 2) &&
+    Array.isArray(record.games)
+  );
+}
+
+/**
+ * Single transactional publish decision for 02C (contract only — not executed here).
+ * Publication of `active_generation` and the matching journal row must commit together
+ * after full validation. Never call `ensureActiveGeneration` without this gate.
+ */
+export type MigrationPublishDecision = {
+  operationId: string;
+  ownerId: string;
+  targetGeneration: number;
+  /** Digests that must match the validated target generation. */
+  requiredDigests: {
+    sourceDocumentSha256: string;
+    targetGenerationSha256: string;
+  };
+  /** Journal must be in `validating` before publish. */
+  expectedJournalState: 'validating';
+  /** Authorization forwarded to `ensureActiveGeneration`. */
+  authorization: { allowPublish: true; reason: 'migration_02c' };
+};
+
+export function buildMigrationPublishDecision(input: {
+  operationId: string;
+  ownerId: string;
+  targetGeneration: number;
+  sourceDocumentSha256: string;
+  targetGenerationSha256: string;
+}): MigrationPublishDecision {
+  if (!Number.isSafeInteger(input.targetGeneration) || input.targetGeneration < 1) {
+    throw new Error('migration_target_generation_invalid');
+  }
+  return {
+    operationId: input.operationId,
+    ownerId: input.ownerId,
+    targetGeneration: input.targetGeneration,
+    requiredDigests: {
+      sourceDocumentSha256: input.sourceDocumentSha256,
+      targetGenerationSha256: input.targetGenerationSha256,
+    },
+    expectedJournalState: 'validating',
+    authorization: { allowPublish: true, reason: 'migration_02c' },
+  };
+}
+
+/**
+ * Reminder for 02C implementers: never publish without validation, and never
+ * treat unreadable/corrupt/modified sources as an empty valid library.
+ */
+export function migrationPublishGuards(): string[] {
+  return [
+    'Refuse publish when source kind is absent/unreadable/corrupt/modified_during_copy unless an explicit product decision says otherwise.',
+    'empty_valid is a successful migration of zero games — distinct from absent/unreadable.',
+    'ensureActiveGeneration requires allowPublish; call only from the authorized coordinator.',
+    'Update migration_operations to published and active_generation in the same SQL transaction.',
+    'Historical copy preserves every record — no automatic deduplication.',
+  ];
+}

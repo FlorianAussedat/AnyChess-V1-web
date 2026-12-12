@@ -16,6 +16,27 @@ Structures et interfaces uniquement. **Aucune copie utilisateur, aucune suppress
 
 Helpers : `buildMigrationPlan` (async), `prepareMigrationJournal`, `assertMigrationStateTransition`, mise à jour concurrente via `expectedUpdatedAt`.
 
+## Classification de la source (obligatoire avant copie)
+
+`classifyMigrationSource` distingue :
+
+|Kind|Signification|
+|---|---|
+|`absent`|Clé réellement absente (`null`, pas une chaîne vide)|
+|`empty_valid`|Document lisible = bibliothèque vide valide|
+|`unreadable`|Échec de lecture stockage (`readFailure`)|
+|`corrupt`|JSON / schéma invalide|
+|`modified_during_copy`|Digest live ≠ révision figée|
+|`readable`|Document non vide valide|
+
+Jamais assimiler illisible / corrompu / modifié à une bibliothèque vide.
+
+## Publication
+
+- `ensureActiveGeneration` **refuse** sans `{ allowPublish: true, reason: 'test' | 'migration_02c' }`.
+- `buildMigrationPublishDecision` prépare la **seule** décision transactionnelle attendue en 02C : journal `validating` → `published` **et** pointeur `active_generation` dans la **même** transaction SQL, après validation complète (lignes + curseur + digests).
+- Aucune publication de génération sans validation complète.
+
 ## Règles
 
 1. Préparation possible même si AsyncStorage refuse toute écriture.

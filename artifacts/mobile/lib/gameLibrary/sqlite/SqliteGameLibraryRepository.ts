@@ -13,6 +13,7 @@ import {
   emptyAnnotationFp,
   fingerprintsForGame,
   mayOverwriteWithMovesOnlyMatch,
+  sha256Hex,
 } from './fingerprints.ts';
 import { readActiveLibraryBackend } from './ensureGameLibrarySchema.ts';
 import {
@@ -22,6 +23,7 @@ import {
 } from './generationMeta.ts';
 import { optionalJson, requireJson } from './jsonStrict.ts';
 import { assertMigrationStateTransition } from './migrationContract.ts';
+import type { GameAnalysisMeta } from '../types.ts';
 import type {
   BatchImportResult,
   DuplicateHit,
@@ -195,10 +197,27 @@ function assertMigrationState(value: unknown): asserts value is MigrationOperati
   }
 }
 
+export type GenerationPublishAuthorization = {
+  /**
+   * Explicit opt-in for moving the active generation pointer.
+   * Required for `ensureActiveGeneration` — accidental publish is forbidden.
+   */
+  allowPublish: true;
+  /** Who is authorizing the publish (tests or future 02C coordinator). */
+  reason: 'test' | 'migration_02c';
+};
+
 export class SqliteGameLibraryRepository implements GameLibraryRepository {
   private readonly db: OpeningsSqlDatabase;
   /** Hint only — every operation re-resolves the scope from the SQL control plane. */
   private scope: GameLibraryScope | null = null;
+  /**
+   * First owner this instance successfully bound to. A later control-plane
+   * owner change retires the instance until `reattachToBoundOwner`.
+   */
+  private boundOwnerId: string | null = null;
+  /** Durable invalidation after owner mismatch — reuse is forbidden. */
+  private retired = false;
   private writeCount = 0;
 
   constructor(db: OpeningsSqlDatabase) {
@@ -207,6 +226,11 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
 
   get backend(): LibraryBackend {
     return 'sqlite_v1';
+  }
+
+  /** True once this instance observed an owner mismatch and was retired. */
+  isRetired(): boolean {
+    return this.retired;
   }
 
   /** Test helper — proves targeted writes do not rewrite the whole library. */
@@ -218,9 +242,20 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
     this.writeCount = 0;
   }
 
-  /** Drops the cached scope hint (account switch, async races). */
+  /** Drops the cached scope hint (account switch, async races). Does not clear retirement. */
   invalidateScope(): void {
     this.scope = null;
+  }
+
+  /**
+   * Controlled central re-bind after an account switch. The only way to reuse
+   * a retired instance — clears retirement then resolves the current control owner.
+   */
+  async reattachToBoundOwner(): Promise<GameLibraryScope> {
+    this.retired = false;
+    this.scope = null;
+    this.boundOwnerId = null;
+    return this.resolveScope();
   }
 
   async getScope(): Promise<GameLibraryScope> {
@@ -234,6 +269,7 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
   async ensureGeneration(): Promise<GameLibraryScope> {
     const scope = await this.db.withTransaction(async (tx) => {
       const control = await this.readBoundControl(tx);
+      this.assertOwnerContinuity(control.owner);
       let active = await this.readActiveGeneration(tx, control.owner);
       if (active === null) {
         active = 1;
@@ -248,15 +284,32 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
       await this.ensureUnfiledFolderTx(tx, control.owner, active);
       return { workspaceId: control.owner, generation: active };
     });
-    this.scope = scope;
+    this.bindScope(scope);
     return scope;
   }
 
-  /** Explicitly moves the active generation of the bound owner (tests / 02C publish step only). */
-  async ensureActiveGeneration(generation: number): Promise<GameLibraryScope> {
+  /**
+   * Explicitly moves the active generation of the bound owner.
+   * Requires `allowPublish: true` — never call this for casual reads/writes.
+   * 02C must combine this with the journal update in one authorized transaction.
+   */
+  async ensureActiveGeneration(
+    generation: number,
+    authorization?: GenerationPublishAuthorization,
+  ): Promise<GameLibraryScope> {
     assertGenerationNumber(generation);
+    if (!authorization?.allowPublish) {
+      throw new Error('generation_publish_forbidden');
+    }
+    if (
+      authorization.reason !== 'test' &&
+      authorization.reason !== 'migration_02c'
+    ) {
+      throw new Error('generation_publish_forbidden');
+    }
     const scope = await this.db.withTransaction(async (tx) => {
       const control = await this.readBoundControl(tx);
+      this.assertOwnerContinuity(control.owner);
       await this.upsertLibraryMeta(
         tx,
         control.owner,
@@ -267,7 +320,7 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
       await this.ensureUnfiledFolderTx(tx, control.owner, generation);
       return { workspaceId: control.owner, generation };
     });
-    this.scope = scope;
+    this.bindScope(scope);
     return scope;
   }
 
@@ -279,6 +332,7 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
     assertGenerationNumber(targetGeneration);
     return this.db.withTransaction(async (tx) => {
       const control = await this.readBoundControl(tx);
+      this.assertOwnerContinuity(control.owner);
       const active = await this.readActiveGeneration(tx, control.owner);
       if (active === null) throw new Error('generation_unbound');
       if (targetGeneration === active) throw new Error('generation_is_active');
@@ -723,17 +777,12 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
           }
           const hits: DuplicateHit[] = [];
           for (const row of candidates.values()) {
-            const relation = classifyDuplicate(
-              {
-                moves: fps.moves,
-                content: fps.content,
-                annotation: fps.annotation,
-                rawPgnSha256: fps.rawPgnSha256,
-                platform: record.platform,
-                externalId: record.externalId,
-                initialFen: record.initialFen,
-              },
-              indexRowToFingerprints(row),
+            const relation = await this.classifyAgainstIndexRowTx(
+              tx,
+              scope,
+              record,
+              fps,
+              row,
             );
             if (relation !== 'distinct') {
               hits.push({
@@ -831,10 +880,14 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
       const rows = await tx.getAll<
         GameRow & {
           src_raw_pgn: string | null;
+          src_raw_pgn_sha256: string | null;
           src_provenance_json: string | null;
         }
       >(
-        `SELECT g.*, s.raw_pgn AS src_raw_pgn, s.provenance_json AS src_provenance_json
+        `SELECT g.*,
+                s.raw_pgn AS src_raw_pgn,
+                s.raw_pgn_sha256 AS src_raw_pgn_sha256,
+                s.provenance_json AS src_provenance_json
          FROM games g
          LEFT JOIN game_sources s
            ON s.workspace_id = g.workspace_id
@@ -844,15 +897,50 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
          ORDER BY g.imported_at, g.id`,
         [scope.workspaceId, scope.generation],
       );
+      const annotationRows = await tx.getAll<{
+        game_id: string;
+        kind: string;
+        payload_json: string;
+        updated_at: number;
+      }>(
+        `SELECT game_id, kind, payload_json, updated_at FROM game_annotations
+         WHERE workspace_id = ? AND generation = ?
+         ORDER BY game_id, kind`,
+        [scope.workspaceId, scope.generation],
+      );
+      const annotationsByGame = new Map<
+        string,
+        Array<{ kind: string; payload_json: string; updated_at: number }>
+      >();
+      for (const ann of annotationRows) {
+        const list = annotationsByGame.get(ann.game_id);
+        const entry = {
+          kind: ann.kind,
+          payload_json: ann.payload_json,
+          updated_at: ann.updated_at,
+        };
+        if (list) list.push(entry);
+        else annotationsByGame.set(ann.game_id, [entry]);
+      }
       const deleted = await tx.getAll<{ id: string }>(
         `SELECT id FROM game_deleted_entities WHERE workspace_id = ? AND generation = ?`,
         [scope.workspaceId, scope.generation],
       );
-      const projected: ImportedChessGame[] = [];
+      const projected: StoredGameRecord[] = [];
       for (const row of rows) {
         try {
           if (includePgn && row.src_raw_pgn == null) {
             throw new Error(`source_missing:${row.id}`);
+          }
+          if (includePgn) {
+            const expected = row.src_raw_pgn_sha256;
+            if (typeof expected !== 'string' || !expected) {
+              throw new Error(`source_digest_missing:${row.id}`);
+            }
+            const actual = await sha256Hex(row.src_raw_pgn ?? '');
+            if (actual !== expected) {
+              throw new Error(`source_digest_mismatch:${row.id}`);
+            }
           }
           const provenance = includePgn
             ? optionalJson<Provenance>(
@@ -860,14 +948,14 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
                 `game_sources.provenance_json:${row.id}`,
               )
             : undefined;
-          projected.push(
-            rowToRecord(
-              row,
-              includePgn ? (row.src_raw_pgn ?? undefined) : undefined,
-              [],
-              provenance,
-            ),
+          const record = rowToRecord(
+            row,
+            includePgn ? (row.src_raw_pgn ?? undefined) : undefined,
+            annotationsByGame.get(row.id) ?? [],
+            provenance,
           );
+          assertProjectedRecordShape(record);
+          projected.push(record);
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error);
           throw new Error(`projection_incomplete:${row.id}:${reason}`);
@@ -908,6 +996,7 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
     }
     return this.db.withTransaction(async (tx) => {
       const control = await this.readBoundControl(tx);
+      this.assertOwnerContinuity(control.owner);
       if (input.ownerId !== control.owner) throw new Error('owner_mismatch');
       const active = await this.readActiveGeneration(tx, control.owner);
       if (active === null) throw new Error('generation_unbound');
@@ -955,6 +1044,7 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
   ): Promise<MigrationOperation | null> {
     return this.db.withTransaction(async (tx) => {
       const control = await this.readBoundControl(tx);
+      this.assertOwnerContinuity(control.owner);
       const op = await this.loadMigrationTx(tx, operationId);
       if (!op || op.ownerId !== control.owner) return null;
       return op;
@@ -983,6 +1073,7 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
     }
     return this.db.withTransaction(async (tx) => {
       const control = await this.readBoundControl(tx);
+      this.assertOwnerContinuity(control.owner);
       const current = await this.loadMigrationTx(tx, operationId);
       if (!current) return null;
       if (current.ownerId !== control.owner) throw new Error('owner_mismatch');
@@ -1047,18 +1138,17 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
   /**
    * Resolves the owner/generation from the SQL control plane on every call.
    * The cached scope is only compared against it, never trusted.
+   * An owner change retires this instance until `reattachToBoundOwner`.
    */
   private async resolveScope(tx?: OpeningsSqlDatabase): Promise<GameLibraryScope> {
+    this.assertNotRetired();
     const handle = tx ?? this.db;
     const control = await this.readBoundControl(handle);
-    if (this.scope && this.scope.workspaceId !== control.owner) {
-      this.scope = null;
-      throw new Error('owner_mismatch');
-    }
+    this.assertOwnerContinuity(control.owner);
     const active = await this.readActiveGeneration(handle, control.owner);
     if (active === null) throw new Error('generation_unbound');
     const scope = { workspaceId: control.owner, generation: active };
-    this.scope = scope;
+    this.bindScope(scope);
     return scope;
   }
 
@@ -1071,15 +1161,43 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
     });
   }
 
+  private assertNotRetired(): void {
+    if (this.retired) throw new Error('repository_retired');
+  }
+
+  private retire(reason: 'owner_mismatch' | 'owner_pending' = 'owner_mismatch'): never {
+    this.retired = true;
+    this.scope = null;
+    throw new Error(reason);
+  }
+
+  private assertOwnerContinuity(owner: string): void {
+    this.assertNotRetired();
+    if (this.boundOwnerId && this.boundOwnerId !== owner) {
+      this.retire('owner_mismatch');
+    }
+    if (this.scope && this.scope.workspaceId !== owner) {
+      this.retire('owner_mismatch');
+    }
+  }
+
+  private bindScope(scope: GameLibraryScope): void {
+    this.boundOwnerId = scope.workspaceId;
+    this.scope = scope;
+  }
+
   private async readBoundControl(
     handle: OpeningsSqlDatabase,
   ): Promise<{ owner: string }> {
+    this.assertNotRetired();
     const control = await readControl(handle);
     if (!control) {
       this.scope = null;
       throw new Error('owner_unbound');
     }
     if (control.pending) {
+      // Refuse while a switch is pending; do not rebind. Retirement happens
+      // when the control owner actually diverges from boundOwnerId.
       this.scope = null;
       throw new Error('owner_pending');
     }
@@ -1546,17 +1664,12 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
     const hits: DuplicateHit[] = [];
     for (const row of candidates) {
       if (row.id === game.id) continue;
-      const relation = classifyDuplicate(
-        {
-          moves: fps.moves,
-          content: fps.content,
-          annotation: fps.annotation,
-          rawPgnSha256: fps.rawPgnSha256,
-          platform: game.platform,
-          externalId: game.externalId,
-          initialFen: game.initialFen,
-        },
-        indexRowToFingerprints(row),
+      const relation = await this.classifyAgainstIndexRowTx(
+        tx,
+        scope,
+        game,
+        fps,
+        row,
       );
       if (relation !== 'distinct') {
         hits.push({
@@ -1567,6 +1680,56 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
       }
     }
     return hits;
+  }
+
+  /**
+   * Classifies against an index row. When stored identity is absent from the
+   * index, loads the full record so identical is never claimed from a subset.
+   */
+  private async classifyAgainstIndexRowTx(
+    tx: OpeningsSqlDatabase,
+    scope: GameLibraryScope,
+    game: StoredGameRecord,
+    fps: Fingerprints,
+    row: IndexRow,
+  ): Promise<ReturnType<typeof classifyDuplicate>> {
+    const candidate = {
+      moves: fps.moves,
+      content: fps.content,
+      annotation: fps.annotation,
+      rawPgnSha256: fps.rawPgnSha256,
+      identity: fps.identity,
+      platform: game.platform,
+      externalId: game.externalId,
+      initialFen: game.initialFen,
+    };
+    const shallow = classifyDuplicate(candidate, indexRowToFingerprints(row));
+    if (shallow === 'identical') return 'identical';
+    const maybeSameBody =
+      row.content_fingerprint === fps.content &&
+      row.annotation_fingerprint === fps.annotation &&
+      (row.raw_pgn_sha256 ?? '') === fps.rawPgnSha256;
+    const needsIdentity =
+      maybeSameBody ||
+      shallow === 'reimport_locally_modified' ||
+      (Boolean(game.externalId) &&
+        game.externalId === row.external_id &&
+        Boolean(game.platform) &&
+        game.platform === row.platform);
+    if (!needsIdentity) return shallow;
+    const stored = await this.loadGameTx(tx, scope, row.id, true);
+    if (!stored) return shallow === 'distinct' ? 'distinct' : shallow;
+    const storedFps = await fingerprintsForGame(stored);
+    return classifyDuplicate(candidate, {
+      moves: storedFps.moves,
+      content: storedFps.content,
+      annotation: storedFps.annotation,
+      rawPgnSha256: storedFps.rawPgnSha256,
+      identity: storedFps.identity,
+      platform: stored.platform,
+      externalId: stored.externalId,
+      initialFen: stored.initialFen,
+    });
   }
 
   /** Throws `folder_cycle` when the folder graph contains a loop. */
@@ -1687,10 +1850,65 @@ function indexRowToFingerprints(row: IndexRow) {
     content: row.content_fingerprint,
     annotation: row.annotation_fingerprint,
     rawPgnSha256: row.raw_pgn_sha256 ?? '',
+    // Identity is never present on the SQL index — callers must deep-load.
+    identity: undefined as string | undefined,
     platform: row.platform,
     externalId: row.external_id,
     initialFen: row.initial_fen,
   };
+}
+
+function assertProjectedRecordShape(record: StoredGameRecord): void {
+  if (!record.id || typeof record.id !== 'string') {
+    throw new Error('record_id_invalid');
+  }
+  if (!record.headers || typeof record.headers !== 'object') {
+    throw new Error('headers_shape_invalid');
+  }
+  if (!Array.isArray(record.moves)) {
+    throw new Error('moves_shape_invalid');
+  }
+  for (const move of record.moves) {
+    if (!move || typeof move.san !== 'string' || typeof move.fenAfter !== 'string') {
+      throw new Error('moves_shape_invalid');
+    }
+  }
+  if (typeof record.initialFen !== 'string' || !record.initialFen) {
+    throw new Error('initial_fen_invalid');
+  }
+  if (typeof record.hasVariations !== 'boolean') {
+    throw new Error('has_variations_invalid');
+  }
+  if (!record.source || typeof record.source.importedAt !== 'number') {
+    throw new Error('source_shape_invalid');
+  }
+  if (record.analysis !== undefined) {
+    assertAnalysisMeta(record.analysis);
+  }
+  if (record.annotations) {
+    if (!Array.isArray(record.annotations)) {
+      throw new Error('annotations_shape_invalid');
+    }
+    for (const ann of record.annotations) {
+      if (
+        !ann ||
+        typeof ann.kind !== 'string' ||
+        typeof ann.updatedAt !== 'number'
+      ) {
+        throw new Error('annotations_shape_invalid');
+      }
+    }
+  }
+}
+
+function assertAnalysisMeta(value: GameAnalysisMeta): void {
+  if (
+    typeof value.hasBeenAnalyzed !== 'boolean' ||
+    typeof value.analyzedAt !== 'number' ||
+    typeof value.profileId !== 'string'
+  ) {
+    throw new Error('analysis_shape_invalid');
+  }
 }
 
 function folderFromRow(row: FolderRow): GameLibraryFolder {
