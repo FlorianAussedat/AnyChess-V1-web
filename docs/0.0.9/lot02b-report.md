@@ -81,4 +81,4 @@ Voir [lot02c-migration-contract.md](lot02c-migration-contract.md).
 
 ## 12. SHA GitHub
 
-HEAD vérifié sur la branche PR : `23fe1ac2f78c9c3d9fa63b7c5924309a0623663f`.
+SHA du commit de code testé : `23fe1ac2f78c9c3d9fa63b7c5924309a0623663f`. Le HEAD exact de la PR brouillon est indiqué sur GitHub / description de PR pour éviter une référence circulaire dans ce fichier.
