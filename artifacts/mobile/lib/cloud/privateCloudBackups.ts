@@ -17,6 +17,7 @@ import type {
 import { cloudOperationCoordinator } from './operationCoordinator.ts';
 import { getActiveCloudEngine } from './cloudStore.ts';
 import { CLOUD_ACTIVE_USER_KEY, GUEST_OWNER_ID } from './syncableKeys.ts';
+import { CloudOperationError } from './diagnostics.ts';
 import { decideCloudTransfer } from './syncTransport.ts';
 
 /** Soft retention: keep recent dailies + weeklies without paid tiers. */
@@ -72,6 +73,7 @@ export type CreatePrivateCloudBackupResult =
         | 'not-signed-in'
         | 'remote-unsupported'
         | 'quota'
+        | 'too-large'
         | 'error'
         | 'busy'
         | 'owner-mismatch'
@@ -311,7 +313,10 @@ export async function createPrivateCloudBackup(input?: {
           meta = await putPrivateBackup(userId, record);
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
-          if (/quota|413|507|storage/i.test(msg)) {
+          if (e instanceof CloudOperationError && e.httpStatus === 413) {
+            return { ok: false as const, reason: 'too-large' as const };
+          }
+          if (/quota|413|507|storage/i.test(msg) || (e instanceof CloudOperationError && e.httpStatus === 507)) {
             return { ok: false as const, reason: 'quota' as const, detail: msg };
           }
           throw e;
@@ -342,6 +347,7 @@ export async function createPrivateCloudBackup(input?: {
     if (msg.startsWith('cloud_op_blocked:')) {
       return { ok: false, reason: 'busy', detail: msg };
     }
+    if (msg === 'score_attachment_too_large') return { ok: false, reason: 'too-large' };
     return { ok: false, reason: 'error', detail: msg };
   }
 }

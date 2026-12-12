@@ -156,8 +156,10 @@ export default function SauvegardesScreen() {
         setError(t('backup.createFailed'));
         return;
       }
-    } catch {
-      setError(t('backup.createFailed'));
+    } catch (error) {
+      setError(t(error instanceof Error && error.message === 'score_attachment_too_large'
+        ? 'backup.scoreBackupTooLarge'
+        : 'backup.createFailed'));
     } finally {
       setBusy(false);
       setProgressLabel(null);

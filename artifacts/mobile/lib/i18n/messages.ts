@@ -1003,10 +1003,10 @@ export type MessageKey =
   | 'backup.takeRemoteScoreWarning'
   | 'backup.scoreFileIncluded'
   | 'backup.scoreAccountMismatch'
+  | 'backup.scoreBackupTooLarge'
   | 'backup.scoreInventory'
   | 'backup.scoreRestoreCount'
   | 'backup.scoreRestoreKeep'
-  | 'backup.scoreLocalOnly'
   | 'backup.folders'
   | 'backup.lines'
   | 'backup.sheets'
@@ -3791,11 +3791,10 @@ const fr: Dict = {
   'backup.takeRemoteScoreWarning': 'Les données distantes remplaceront le journal local, y compris les révisions en attente. Une copie du journal local sera gardée sur cet appareil.',
   'backup.scoreFileIncluded': 'Le fichier inclut le journal du score confirmé.',
   'backup.scoreAccountMismatch': 'Cette sauvegarde de score appartient à un autre compte.',
+  'backup.scoreBackupTooLarge': 'Le journal du score dépasse la limite de taille de cette sauvegarde.',
   'backup.scoreInventory': '{count} événements de score',
   'backup.scoreRestoreCount': 'Le journal du score sera remplacé par celui du fichier ({count} événements). Une copie du journal actuel sera gardée sur cet appareil.',
   'backup.scoreRestoreKeep': 'Le score actuel sera conservé.',
-  'backup.scoreLocalOnly':
-    'Le journal du score de révision reste local sur cet appareil (SQLite). Cette sauvegarde fichier ne le contient pas encore ; elle n’est donc pas une copie complète de toutes tes données d’ouvertures.',
   'backup.folders': 'Répertoires',
   'backup.lines': 'Variantes d’ouverture',
   'backup.sheets': 'Fiches pédagogiques',
@@ -6714,11 +6713,10 @@ const en: Dict = {
   'backup.takeRemoteScoreWarning': 'Remote data will replace the local journal, including pending reviews. A copy of the local journal will stay on this device.',
   'backup.scoreFileIncluded': 'The file includes the confirmed score journal.',
   'backup.scoreAccountMismatch': 'This score backup belongs to another account.',
+  'backup.scoreBackupTooLarge': 'The score journal exceeds the size limit for this backup.',
   'backup.scoreInventory': '{count} score events',
   'backup.scoreRestoreCount': 'The file will replace the score journal ({count} events). A copy of the current journal will stay on this device.',
   'backup.scoreRestoreKeep': 'Your current score will be kept.',
-  'backup.scoreLocalOnly':
-    'The revision score journal stays local on this device (SQLite). This file backup does not include it yet, so it is not a complete copy of all your openings data.',
   'backup.folders': 'Repertoires',
   'backup.lines': 'Opening lines',
   'backup.sheets': 'Pedagogical sheets',

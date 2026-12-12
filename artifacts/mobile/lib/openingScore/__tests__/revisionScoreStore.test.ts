@@ -411,6 +411,31 @@ test('CloudSyncEngine syncs documents but reports score failure, then resumes th
   engine.beginPersonalBackupHold();
   assert.notEqual((await engine.sync()).status, 'synced');
   assert.equal(pushes, 2);
+  engine.releasePersonalBackupHold();
+
+  const { CLOUD_ACTIVE_USER_KEY } = await import('../../cloud/syncableKeys.ts');
+  const response = Promise.withResolvers<void>();
+  const receiveStarted = Promise.withResolvers<void>();
+  Object.assign(remote, {
+    openingScoreRemote: () => ({
+      async push() { throw new Error('unexpected-reupload'); },
+      async pull() {
+        receiveStarted.resolve();
+        await response.promise;
+        const line = buildOpeningLineIdentity({ fileId: 'p', pathId: 'l' });
+        const event: ScoreEvent = { attemptId: 'remote', episodeId: 'remote', sequence: 0, rulesVersion: 1,
+          at: 1001, line, mode: 'play', kind: 'hint' };
+        return { cursor: '1', events: [event], more: false };
+      },
+    }),
+  });
+  const syncing = engine.sync();
+  await receiveStarted.promise;
+  await storage.setItem(CLOUD_ACTIVE_USER_KEY, 'different-device-owner');
+  response.resolve();
+  assert.notEqual((await syncing).status, 'synced');
+  assert.equal((await loadScoreCheckpoint(owner, 0)).receivedCursor, '0');
+  assert.equal(db.prepare("SELECT count(*) AS n FROM score_events WHERE attempt_id = 'remote'").get()?.n, 0);
 });
 
 test('personal backup entry points export v2, preserve score on v1 and replace it on repeat v2', async t => {
@@ -437,6 +462,8 @@ test('personal backup entry points export v2, preserve score on v1 and replace i
   await storage.setItem(CLOUD_ACTIVE_USER_KEY, owner);
   await storage.setItem(StorageKeys.repertoires.key, JSON.stringify({ folders: [], files: [], version: 2 }));
   const v1 = await createPersonalBackup({ storage });
+  const emptyV2 = await createPersonalBackup({ storage, includeScore: true });
+  assert.equal(emptyV2.envelope.inventory.scoreEventCount, 0);
   const event: ScoreEvent = { attemptId: 'one', episodeId: 'one', sequence: 0, rulesVersion: 1,
     at: 1000, line, mode: 'play', kind: 'wrong' };
   await appendScoreEvent(event, owner);
@@ -462,6 +489,16 @@ test('personal backup entry points export v2, preserve score on v1 and replace i
     assert.equal((await restore(v2.fileText)).ok, true);
     assert.equal((await loadScore(line, owner)).results[0]?.delta, -3);
   }
+  assert.equal((await restore(emptyV2.fileText)).ok, true);
+  assert.deepEqual((await loadScore(line, owner)).results, []);
+  const other = 'other-backup-owner';
+  const otherStorage = new MemoryKeyValueStorage();
+  await otherStorage.setItem(CLOUD_ACTIVE_USER_KEY, other);
+  __resetCloudOperationCoordinatorForTests(otherStorage);
+  const rejected = await restorePersonalBackup({
+    raw: v2.fileText, storage: otherStorage, expectedOwnerId: other, acceptAccountMismatch: true,
+  });
+  assert.ok(!rejected.ok && rejected.reason === 'account-mismatch');
 });
 
 test('private cloud v2 verifies its digest and restores a negative journal', async t => {
@@ -495,6 +532,15 @@ test('private cloud v2 verifies its digest and restores a negative journal', asy
   const repeated = await createPrivateCloudBackup({ storage, remote, userId: owner });
   assert.ok(repeated.ok && repeated.deduped);
   await appendScoreEvent({ ...event, attemptId: 'later' }, owner);
+  const { CloudOperationError } = await import('../../cloud/diagnostics.ts');
+  const limited = t.mock.method(remote, 'putPrivateBackup', async () => {
+    throw new CloudOperationError('local_quota', 'test.backup', 'remote', 413);
+  });
+  const oversized = await createPrivateCloudBackup({ storage, remote, userId: owner });
+  assert.ok(!oversized.ok && oversized.reason === 'too-large');
+  assert.equal((await remote.listPrivateBackups(owner)).length, 1);
+  limited.mock.restore();
+
   const restore = () => restorePrivateCloudBackup({ storage, remote, userId: owner, backupId: created.meta.id });
   const getPrivateBackup = remote.getPrivateBackup.bind(remote);
   const tampered = t.mock.method(remote, 'getPrivateBackup', async (userId, id) => {

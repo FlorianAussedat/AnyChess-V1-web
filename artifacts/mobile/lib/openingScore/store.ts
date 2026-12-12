@@ -422,7 +422,7 @@ export function readScoreUploadPage(owner: string, after: number, generation: nu
     let bytes = 2;
     for (const row of rows) {
       const size = utf8ByteLength(row.payload) + 1;
-      if (size > 1024 * 1024) throw new Error('score_event_too_large');
+      if (size + 2 > 1024 * 1024) throw new Error('score_event_too_large');
       if (bytes + size > 1024 * 1024) break;
       bytes += size;
       through = row.rowid;

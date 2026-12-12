@@ -212,11 +212,13 @@ export default function MesDonneesScreen() {
       });
       if (!result.ok) {
         setError(
-          result.reason === 'quota'
-            ? t('mesData.quotaReached')
-            : result.reason === 'remote-unsupported'
-              ? t('mesData.cloudBackupUnavailable')
-              : t('mesData.cloudBackupFailed'),
+          result.reason === 'too-large'
+            ? t('backup.scoreBackupTooLarge')
+            : result.reason === 'quota'
+              ? t('mesData.quotaReached')
+              : result.reason === 'remote-unsupported'
+                ? t('mesData.cloudBackupUnavailable')
+                : t('mesData.cloudBackupFailed'),
         );
         return;
       }
