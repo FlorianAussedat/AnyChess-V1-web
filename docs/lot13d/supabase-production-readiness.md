@@ -113,7 +113,7 @@ La répétition locale étaye la compatibilité PostgreSQL 15 → 17. Elle ne va
 
 La recette avec GoTrue et PostgREST local ne couvre pas Kong, les paramètres hébergés, le client Android ni la fonction Edge active. Les limites de la passerelle doivent être mesurées dans un environnement non-production autorisé.
 
-## Recette hébergée · état des accès
+## Recette hébergée · état des accès lors de la première tentative
 
 La cible réservée aux fixtures est `ennjmfxmjqkxqmjazqqy` (Singapour selon la fiche d’intervention). La production à Mumbai reste en lecture seule. La PR #224 a été reprise depuis `fdcfefc0d0aca5870938e32b4a8ef984863ee335`, avec vc30 `9ee178cb2eef3069c3692650988bf7215ace9035` comme référence applicative.
 
@@ -148,4 +148,36 @@ Une connexion PostgreSQL est nécessaire pour `pg_dump` si l’export géré ad�
 
 La première validation réelle consiste à vérifier le périmètre et le point de restauration, puis à vérifier le digest et restaurer dans une destination isolée autorisée remplissant les conditions de la procédure de sauvegarde ci-dessus. Les données réelles ne doivent pas être restaurées dans le staging de recette. En cas d’incident, préserver et rapprocher les écritures intervenues après le point de sauvegarde.
 
-**Décision maintenue · NO GO production.** La recette hébergée est bloquée tant que le compte d’exécution ne peut pas lire l’identité et l’état initial du staging. La preuve de restauration de la sauvegarde réelle et les limites de la passerelle restent à établir.
+## Recette hébergée · reprise depuis `398f751`
+
+L’accès de gestion a été rétabli. Avant intervention, les métadonnées confirmaient le projet staging à Singapour (`ap-southeast-1`), actif sous PostgreSQL 17.12, avec zéro utilisateur, zéro table publique et un historique de migrations vide. La référence du projet a été relue avant chaque opération d’écriture. La production a été exclue des opérations de cette reprise.
+
+Neuf entrées sont maintenant enregistrées sur staging. Elles couvrent le schéma historique avec un compte et un document fictifs à révision 17, le durcissement ACL, puis les sept migrations revues dans l’ordre du tableau. Ce staging a rejoué la migration 0.0.7 pour vérifier l’absence de modification de la ligne préexistante, même si la cible production satisfait déjà ce contrat.
+
+| Vérification sur staging | Résultat |
+|---|---|
+| Conservation et permissions | Document historique identique, y compris révision 17, payload fictif, date et absence de tombstone. `TRUNCATE` absent des droits effectifs d’`authenticated`. RLS vérifiée sur les tables publiques concernées et aucun EXECUTE anonyme sur les fonctions publiques. |
+| Isolation SQL avec deux identités fictives | Lecture propriétaire, documents et sauvegarde privée isolés, refus du RPC inter-comptes et des mutations directes. Le doublon du journal est ignoré. |
+| Remplacement et générations | Un lot incomplet échoue sans publication partielle. Le score et les documents sont publiés ensemble. Une génération obsolète et le remplacement historique sans score sont refusés après publication. |
+| Communauté | Publication et catalogue visibles, compteur idempotent, identité du déclarant masquée à l’auteur, retrait et SQLSTATE `PT409` confirmés. |
+| État après les vérifications | Un compte fictif, un document fictif à révision 17, zéro événement et zéro publication. Les contrôles métier et le banc ont été exécutés dans des transactions annulées. |
+
+| Journal synthétique | Insertion via les RPC SQL | Lecture SQL | Pages | Un événement incrémental |
+|---:|---:|---:|---:|---:|
+| 1 000 | 88,7 ms | 10,8 ms | 4 | 1,1 ms |
+| 10 000 | 802,3 ms | 70,2 ms | 40 | 0,6 ms |
+| 100 000 | 8 508,7 ms | 812,2 ms | 400 | 0,8 ms |
+
+Mesures internes à PostgreSQL 17.12 avec un chronomètre côté serveur et un seul propriétaire fictif. Elles ne sont pas directement comparables aux mesures de transfert local avec PostgREST et reconstruction SQLite. Le banc local sous PG17 inclut ces couches et donnait environ 26 s côté A et 59 s côté B pour 100 000 événements. Les suites sous PG15 et PG17 avaient validé les mêmes invariants SQL avec des fixtures.
+
+### Blocage restant sur la passerelle
+
+Le proxy de l’environnement Cloud refuse le tunnel HTTPS vers `ennjmfxmjqkxqmjazqqy.supabase.co` avec un 403 au **CONNECT**, avant d’atteindre Supabase. La demande d’ouverture de ce seul hôte a été rejetée par la configuration publiée de l’environnement. Ce refus est distinct de l’accès de gestion Supabase, désormais fonctionnel.
+
+Il reste à autoriser l’hôte exact dans la configuration réseau Cloud publiée, ou à exécuter le banc depuis un poste autorisé à joindre cet hôte. Reprendre directement à la recette HTTP après une vérification en lecture seule du projet et de son schéma. Les sessions Auth, les tailles et timeouts de la passerelle, le CAS HTTP 409, les sauvegardes v2, les parcours vc30 A/B/C, la perte de réponse après commit et la compatibilité des anciens clients via HTTP restent à confirmer sur staging. Aucun résultat SQL ci-dessus n’est une mesure de la passerelle.
+
+### Sauvegarde réelle de production · état
+
+Le plan de sauvegarde reste prêt à répéter, sans dump réel ni restauration effectués. Pour la voie logique, Florian doit sélectionner la connexion de lecture seule du projet production depuis **Connect**, la mettre derrière un service libpq distinct (`service=anychess_backup_readonly`) avec `sslmode=verify-full` et le certificat d’autorité approprié, puis fournir l’identifiant d’accès via un coffre local ou `PGPASSFILE` privé. Un pooler en mode session est utilisable si le réseau ne permet pas de joindre la connexion directe. Vérifier le périmètre de lecture avant le dump et utiliser un client PG17 compatible. La restauration de preuve se fait en destination isolée séparée, avec e-mails sortants et intégrations neutralisés. Le staging Singapour reste réservé aux fixtures. Consigner SHA-256, horodatage, agrégats comparés et issue du test sans publier le fichier, les secrets ni les données utilisateur. Pour une récupération, rapprocher les écritures postérieures au point de sauvegarde avant toute correction de la base en service.
+
+**Décision maintenue · NO GO production.** Le schéma et les contrôles SQL sont validés sur staging. Le GO reste conditionné par la recette réelle de la passerelle et la preuve de restauration de la sauvegarde de production.
