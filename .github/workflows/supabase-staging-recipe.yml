@@ -1,0 +1,311 @@
+# Lot 13D — Hosted staging HTTP recipe (manual only).
+# Staging client key only (anon JWT or sb_publishable_*). Never production. Never APK.
+# workflow_dispatch is listed in the Actions UI only after this file exists on the default branch.
+name: Supabase Staging Recipe
+
+on:
+  workflow_dispatch:
+    inputs:
+      recipe_sha:
+        description: Approved immutable full git SHA to check out and run
+        required: true
+        type: string
+      expected_recipe_sha:
+        description: Blocking re-entry of the same approved SHA (typo guard)
+        required: true
+        type: string
+      run_bench:
+        description: Also run 1k / 10k / 100k HTTP transfer benches (longer)
+        required: true
+        default: true
+        type: boolean
+      confirm_staging_only:
+        description: Type exactly ennjmfxmjqkxqmjazqqy to confirm staging destination
+        required: true
+        type: string
+
+concurrency:
+  group: anychess-supabase-staging-recipe
+  cancel-in-progress: false
+
+# Least privilege: read the repo checkout only. No contents:write, no packages, no id-token.
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "22"
+  PNPM_VERSION: "10.26.0"
+  STAGING_PROJECT_REF: ennjmfxmjqkxqmjazqqy
+  PRODUCTION_PROJECT_REF: zqfxnzwtptepulmgpxhb
+  STAGING_ORIGIN: https://ennjmfxmjqkxqmjazqqy.supabase.co
+  # Curated allowlist — dual identical inputs alone are not enough.
+  # ChatGPT-verified tip for the hosted staging recipe sources:
+  APPROVED_RECIPE_SHAS: a081cc7c96db81a4a09cbcc6e83c6cf931f30f43
+
+jobs:
+  recipe:
+    name: Hosted staging smoke + optional bench
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Refuse production and require an approved recipe SHA
+        env:
+          CONFIRM: ${{ inputs.confirm_staging_only }}
+          RECIPE_SHA: ${{ inputs.recipe_sha }}
+          EXPECTED_SHA: ${{ inputs.expected_recipe_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$CONFIRM" != "$STAGING_PROJECT_REF" ]]; then
+            echo "::error::confirm_staging_only must be exactly ${STAGING_PROJECT_REF}"
+            exit 1
+          fi
+          if [[ "$CONFIRM" == "$PRODUCTION_PROJECT_REF" ]]; then
+            echo "::error::Production project ref is forbidden"
+            exit 1
+          fi
+          if [[ ! "$RECIPE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::recipe_sha must be a full 40-char lowercase hex SHA"
+            exit 1
+          fi
+          if [[ "$RECIPE_SHA" != "$EXPECTED_SHA" ]]; then
+            echo "::error::recipe_sha and expected_recipe_sha do not match"
+            exit 1
+          fi
+          approved=0
+          for sha in $APPROVED_RECIPE_SHAS; do
+            if [[ "$RECIPE_SHA" == "$sha" ]]; then
+              approved=1
+              break
+            fi
+          done
+          if [[ "$approved" -ne 1 ]]; then
+            echo "::error::recipe_sha is not in the approved allowlist (identical re-entry is not sufficient)"
+            exit 1
+          fi
+          echo "Staging confirmation OK · approved recipe SHA ${RECIPE_SHA}"
+
+      - name: Check out immutable approved recipe SHA
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.recipe_sha }}
+          persist-credentials: false
+
+      - name: Assert checked-out HEAD equals approved recipe SHA
+        run: |
+          set -euo pipefail
+          HEAD="$(git rev-parse HEAD)"
+          if [[ "$HEAD" != "${{ inputs.recipe_sha }}" ]]; then
+            echo "::error::Checked-out HEAD ${HEAD} != recipe_sha ${{ inputs.recipe_sha }}"
+            exit 1
+          fi
+
+      - name: Assert staging client key shape (anon or publishable only)
+        env:
+          LOT13D_SUPABASE_ANON_KEY: ${{ secrets.LOT13D_STAGING_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, json, os, sys
+
+          key = os.environ.get("LOT13D_SUPABASE_ANON_KEY", "")
+          staging = os.environ["STAGING_PROJECT_REF"]
+          production = os.environ["PRODUCTION_PROJECT_REF"]
+
+          def fail(msg: str) -> None:
+              print(f"::error::{msg}", file=sys.stderr)
+              sys.exit(1)
+
+          if not key:
+              fail("Missing repository secret LOT13D_STAGING_ANON_KEY (staging anon/publishable only)")
+          if len(key) < 20:
+              fail("LOT13D_STAGING_ANON_KEY looks empty or truncated")
+          if key.startswith("sb_secret_") or "sb_secret_" in key:
+              fail("Refusing sb_secret key material")
+          if "service_role" in key.lower():
+              fail("Refusing service_role key material")
+
+          def jwt_payload(token: str):
+              parts = token.split(".")
+              if len(parts) != 3:
+                  return None
+              try:
+                  padded = parts[1] + "=" * (-len(parts[1]) % 4)
+                  raw = base64.urlsafe_b64decode(padded.encode("ascii"))
+                  payload = json.loads(raw.decode("utf-8"))
+                  return payload if isinstance(payload, dict) else None
+              except Exception:
+                  return None
+
+          if key.startswith("sb_publishable_"):
+              kind = "publishable"
+          else:
+              payload = jwt_payload(key)
+              if payload is None:
+                  fail("Key must be a legacy anon JWT or sb_publishable_*")
+              role = payload.get("role")
+              if role == "service_role":
+                  fail("Refusing JWT with role=service_role")
+              if role != "anon":
+                  fail("Refusing JWT that is not role=anon")
+              ref = payload.get("ref")
+              if isinstance(ref, str):
+                  if ref == production:
+                      fail("Refusing key bound to the production project ref")
+                  if ref != staging:
+                      fail("Refusing key whose JWT ref is not the staging project")
+              kind = "anon-jwt"
+
+          # Never print the secret — length and kind only.
+          print(f"Staging client key accepted (kind={kind}, length={len(key)})")
+          PY
+
+      - name: Preflight HTTPS headers (anon and publishable compatible)
+        env:
+          LOT13D_SUPABASE_ANON_KEY: ${{ secrets.LOT13D_STAGING_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ "${STAGING_ORIGIN}" != "https://${STAGING_PROJECT_REF}.supabase.co" ]]; then
+            echo "::error::STAGING_ORIGIN must target staging only"
+            exit 1
+          fi
+          for name in LOT13D_SUPABASE_URL LOT13D_SUPABASE_AUTH_URL LOT13D_SUPABASE_REST_URL STAGING_ORIGIN; do
+            val="${!name:-}"
+            if [[ "$val" == *"$PRODUCTION_PROJECT_REF"* ]]; then
+              echo "::error::Production project ref detected in ${name}"
+              exit 1
+            fi
+          done
+          # Both legacy anon JWT and sb_publishable_* are sent as apikey + Bearer.
+          CODE="$(curl -sS -o /tmp/stg-health.json -w '%{http_code}' \
+            --connect-timeout 20 --max-time 40 \
+            -H "apikey: ${LOT13D_SUPABASE_ANON_KEY}" \
+            -H "Authorization: Bearer ${LOT13D_SUPABASE_ANON_KEY}" \
+            "${STAGING_ORIGIN}/auth/v1/health")"
+          echo "staging_auth_health_http=${CODE}"
+          if [[ "$CODE" != "200" ]]; then
+            echo "::error::Unexpected staging Auth health HTTP ${CODE}"
+            exit 1
+          fi
+          # REST root with the same headers must reach PostgREST (401/200 OK; never proxy HTML).
+          REST_CODE="$(curl -sS -o /tmp/stg-rest.json -w '%{http_code}' \
+            --connect-timeout 20 --max-time 40 \
+            -H "apikey: ${LOT13D_SUPABASE_ANON_KEY}" \
+            -H "Authorization: Bearer ${LOT13D_SUPABASE_ANON_KEY}" \
+            -H "Accept: application/json" \
+            "${STAGING_ORIGIN}/rest/v1/")"
+          echo "staging_rest_http=${REST_CODE}"
+          if [[ "$REST_CODE" != "200" && "$REST_CODE" != "401" ]]; then
+            echo "::error::Unexpected staging REST HTTP ${REST_CODE}"
+            exit 1
+          fi
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Verify recipe sources and bench runtime dependencies
+        env:
+          RUN_BENCH: ${{ inputs.run_bench && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          required=(
+            scripts/lot13d-supabase-smoke.mjs
+            artifacts/mobile/scripts/register-tsx-loader.mjs
+            artifacts/mobile/scripts/load-tsx.mjs
+            artifacts/mobile/package.json
+            pnpm-lock.yaml
+            pnpm-workspace.yaml
+            artifacts/mobile/lib/cloud/documentEquality.ts
+            artifacts/mobile/lib/openingScore/store.ts
+            artifacts/mobile/lib/openingScore/transport.ts
+            artifacts/mobile/lib/openingScore/schema.ts
+            artifacts/mobile/lib/openingsSqlite/ExpoOpeningsSqlDatabase.ts
+            artifacts/mobile/lib/personalBackup/format.ts
+            artifacts/mobile/lib/personalBackup/scoreAttachment.ts
+            artifacts/mobile/lib/communityRepertoires/SupabaseCommunityRemote.ts
+          )
+          for path in "${required[@]}"; do
+            if [[ ! -f "$path" ]]; then
+              echo "::error::Missing required recipe file: ${path}"
+              exit 1
+            fi
+          done
+          node -e "const v=process.versions; if(Number(v.node.split('.')[0])<22) process.exit(2); console.log('node='+v.node)"
+          node -e "import('node:sqlite').then(()=>console.log('node:sqlite=ok')).catch((e)=>{console.error(e); process.exit(1)})"
+          echo "Recipe source paths OK · bench flag=${RUN_BENCH}"
+
+      - name: Install JavaScript dependencies for smoke/bench loaders
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          pnpm --filter @workspace/mobile exec node -e "import('esbuild').then((m)=>console.log('esbuild='+(m.version||'ok'))).catch((e)=>{console.error(e); process.exit(1)})"
+          pnpm --filter @workspace/mobile exec node -e "import('chess.js').then(()=>console.log('chess.js=ok')).catch((e)=>{console.error(e); process.exit(1)})"
+
+      - name: Run hosted staging smoke (and optional bench)
+        env:
+          LOT13D_HOSTED_STAGING: ${{ env.STAGING_PROJECT_REF }}
+          LOT13D_SUPABASE_URL: ${{ env.STAGING_ORIGIN }}
+          LOT13D_SUPABASE_ANON_KEY: ${{ secrets.LOT13D_STAGING_ANON_KEY }}
+          LOT13D_BENCH: ${{ inputs.run_bench && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/lot13d-staging-recipe
+          {
+            echo "recipe_sha=$(git rev-parse HEAD)"
+            echo "staging_project=${STAGING_PROJECT_REF}"
+            echo "started_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "bench=${LOT13D_BENCH}"
+            echo "approved_allowlist=${APPROVED_RECIPE_SHAS}"
+          } > artifacts/lot13d-staging-recipe/meta.txt
+          set +e
+          node --experimental-strip-types \
+            --import ./artifacts/mobile/scripts/register-tsx-loader.mjs \
+            scripts/lot13d-supabase-smoke.mjs \
+            > artifacts/lot13d-staging-recipe/smoke.stdout.txt \
+            2> artifacts/lot13d-staging-recipe/smoke.stderr.txt
+          STATUS=$?
+          set -e
+          echo "exit_code=${STATUS}" >> artifacts/lot13d-staging-recipe/meta.txt
+          echo "finished_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> artifacts/lot13d-staging-recipe/meta.txt
+          # Mask exact secret + JWT / sb_* patterns before upload. Never print the key.
+          python3 - <<'PY'
+          from pathlib import Path
+          import os, re
+          root = Path("artifacts/lot13d-staging-recipe")
+          secret = os.environ.get("LOT13D_SUPABASE_ANON_KEY", "")
+          patterns = [
+              re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"),
+              re.compile(r"sb_(?:secret|publishable)_[A-Za-z0-9_-]+"),
+              re.compile(r"Bearer\s+[A-Za-z0-9._\-]+"),
+          ]
+          for name in ("smoke.stdout.txt", "smoke.stderr.txt", "meta.txt"):
+              path = root / name
+              if not path.exists():
+                  continue
+              text = path.read_text(errors="replace")
+              if secret:
+                  text = text.replace(secret, "[REDACTED_KEY]")
+              for pat in patterns:
+                  text = pat.sub("[REDACTED]", text)
+              path.write_text(text)
+          PY
+          if [[ "$STATUS" -ne 0 ]]; then
+            echo "::error::Staging recipe failed (exit ${STATUS}). See uploaded artifact (redacted)."
+            exit "$STATUS"
+          fi
+          echo "Staging recipe completed successfully."
+
+      - name: Upload redacted recipe report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lot13d-staging-recipe-${{ inputs.recipe_sha }}
+          path: artifacts/lot13d-staging-recipe/
+          if-no-files-found: warn
+          retention-days: 14
