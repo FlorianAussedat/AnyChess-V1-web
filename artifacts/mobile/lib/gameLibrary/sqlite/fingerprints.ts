@@ -1,10 +1,14 @@
 /**
  * Multi-level fingerprints for product-safe deduplication.
  * A moves-only match must never overwrite an annotated game.
+ *
+ * Digests use personalBackup/integrity sha256Hex (WebCrypto / RN / Node) —
+ * never a static node:crypto import in the mobile graph.
  */
-import { createHash } from 'node:crypto';
+import { sha256Hex as integritySha256Hex } from '../../personalBackup/integrity.ts';
 import type { ImportedChessGame, ImportedGameHeaders } from '../types.ts';
 import { fingerprintGame } from '../importPgnGames.ts';
+import type { StoredGameAnnotation, StoredGameRecord } from './types.ts';
 
 export type DuplicateRelation =
   | 'identical'
@@ -15,11 +19,15 @@ export type DuplicateRelation =
   | 'reimport_locally_modified'
   | 'distinct';
 
-export function sha256Hex(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex');
+/** UTF-8 SHA-256 hex — identical digests across RN / Node / web. */
+export async function sha256Hex(text: string): Promise<string> {
+  return integritySha256Hex(text);
 }
 
-export function movesFingerprint(initialFen: string, sans: readonly string[]): string {
+export async function movesFingerprint(
+  initialFen: string,
+  sans: readonly string[],
+): Promise<string> {
   return sha256Hex(`${initialFen}\n${sans.join(' ')}`);
 }
 
@@ -31,35 +39,84 @@ export function contentFingerprint(
   return fingerprintGame(headers, initialFen, sans);
 }
 
-export function annotationFingerprint(input: {
+function stableAnnotationsPayload(
+  annotations: readonly StoredGameAnnotation[] | undefined,
+): string {
+  if (!annotations?.length) return '';
+  const sorted = [...annotations].sort((a, b) =>
+    a.kind === b.kind
+      ? a.updatedAt - b.updatedAt
+      : a.kind.localeCompare(b.kind),
+  );
+  return JSON.stringify(
+    sorted.map((a) => ({
+      kind: a.kind,
+      payload: a.payload,
+      updatedAt: a.updatedAt,
+    })),
+  );
+}
+
+export async function annotationFingerprint(input: {
   rawPgn?: string;
   moves: ReadonlyArray<{ comment?: string; nags?: string[]; clock?: string }>;
-  annotationsPayload?: string;
-}): string {
+  annotations?: readonly StoredGameAnnotation[];
+  analysis?: unknown;
+  unknownFields?: unknown;
+  hasVariations?: boolean;
+}): Promise<string> {
   const moveBits = input.moves
     .map((m) => `${m.comment ?? ''}|${(m.nags ?? []).join(',')}|${m.clock ?? ''}`)
     .join('\n');
   return sha256Hex(
-    `${input.rawPgn ?? ''}\n${moveBits}\n${input.annotationsPayload ?? ''}`,
+    [
+      input.rawPgn ?? '',
+      moveBits,
+      stableAnnotationsPayload(input.annotations),
+      JSON.stringify(input.analysis ?? null),
+      JSON.stringify(input.unknownFields ?? null),
+      input.hasVariations ? '1' : '0',
+    ].join('\n'),
   );
 }
 
-export function fingerprintsForGame(game: ImportedChessGame): {
+export async function fingerprintsForGame(
+  game: ImportedChessGame | StoredGameRecord,
+): Promise<{
   moves: string;
   content: string;
   annotation: string;
   rawPgnSha256: string;
-} {
+  identity: string;
+}> {
+  const stored = game as StoredGameRecord;
   const sans = game.moves.map((m) => m.san);
-  return {
-    moves: movesFingerprint(game.initialFen, sans),
-    content: contentFingerprint(game.headers, game.initialFen, sans),
-    annotation: annotationFingerprint({
-      rawPgn: game.source.rawPgn,
-      moves: game.moves,
-    }),
-    rawPgnSha256: sha256Hex(game.source.rawPgn ?? ''),
-  };
+  const annotation = await annotationFingerprint({
+    rawPgn: game.source.rawPgn,
+    moves: game.moves,
+    annotations: stored.annotations,
+    analysis: stored.analysis ?? game.analysis,
+    unknownFields: stored.unknownFields,
+    hasVariations: game.hasVariations,
+  });
+  const content = contentFingerprint(game.headers, game.initialFen, sans);
+  const moves = await movesFingerprint(game.initialFen, sans);
+  const rawPgnSha256 = await sha256Hex(game.source.rawPgn ?? '');
+  // Full identity: never claim identical on incomplete fingerprints alone.
+  const identity = await sha256Hex(
+    [
+      content,
+      annotation,
+      rawPgnSha256,
+      stored.platform ?? '',
+      stored.externalId ?? '',
+      game.displayName ?? '',
+      game.folderId ?? '',
+      JSON.stringify(game.headers),
+      JSON.stringify(game.moves),
+    ].join('\n'),
+  );
+  return { moves, content, annotation, rawPgnSha256, identity };
 }
 
 export function classifyDuplicate(
@@ -68,6 +125,7 @@ export function classifyDuplicate(
     content: string;
     annotation: string;
     rawPgnSha256: string;
+    identity?: string;
     platform?: string | null;
     externalId?: string | null;
     initialFen: string;
@@ -78,6 +136,7 @@ export function classifyDuplicate(
     content: string;
     annotation: string;
     rawPgnSha256: string;
+    identity?: string;
     platform?: string | null;
     externalId?: string | null;
     initialFen: string;
@@ -85,11 +144,34 @@ export function classifyDuplicate(
   },
 ): DuplicateRelation {
   if (
+    candidate.identity &&
+    existing.identity &&
+    candidate.identity === existing.identity
+  ) {
+    return 'identical';
+  }
+  if (
     candidate.content === existing.content &&
     candidate.annotation === existing.annotation &&
     candidate.rawPgnSha256 === existing.rawPgnSha256
   ) {
     return 'identical';
+  }
+  // External ids are platform-qualified.
+  if (
+    candidate.externalId &&
+    existing.externalId &&
+    candidate.externalId === existing.externalId &&
+    candidate.platform &&
+    existing.platform &&
+    candidate.platform === existing.platform
+  ) {
+    if (
+      candidate.annotation !== existing.annotation ||
+      candidate.rawPgnSha256 !== existing.rawPgnSha256
+    ) {
+      return 'reimport_locally_modified';
+    }
   }
   if (
     candidate.externalId &&
@@ -114,7 +196,6 @@ export function classifyDuplicate(
     candidate.moves === existing.moves &&
     candidate.content !== existing.content
   ) {
-    // Same move sequence but different headers → collision risk for moves-only keys.
     return 'fingerprint_collision';
   }
   if (
@@ -133,8 +214,15 @@ export function mayOverwriteWithMovesOnlyMatch(
   emptyAnnotationFp: string,
 ): boolean {
   if (existingAnnotationFp === incomingAnnotationFp) return true;
-  if (existingAnnotationFp !== emptyAnnotationFp && incomingAnnotationFp === emptyAnnotationFp) {
+  if (
+    existingAnnotationFp !== emptyAnnotationFp &&
+    incomingAnnotationFp === emptyAnnotationFp
+  ) {
     return false;
   }
   return false;
+}
+
+export async function emptyAnnotationFp(): Promise<string> {
+  return annotationFingerprint({ moves: [] });
 }

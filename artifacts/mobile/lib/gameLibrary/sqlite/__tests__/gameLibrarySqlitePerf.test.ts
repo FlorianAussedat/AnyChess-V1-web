@@ -29,6 +29,7 @@ describe('lot 02B game library performance (Node, not Android)', () => {
     db = NodeOpeningsSqlDatabase.open(':memory:');
     repo = await createSqliteGameLibraryRepository(db);
     await recordWorkspace(db, null, 'guest', null);
+    await repo.ensureGeneration();
   });
 
   afterEach(async () => {

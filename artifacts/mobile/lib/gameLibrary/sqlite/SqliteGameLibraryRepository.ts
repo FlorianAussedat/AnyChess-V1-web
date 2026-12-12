@@ -2,16 +2,26 @@ import type { OpeningsSqlDatabase, SqlValue } from '../../openingsSqlite/Opening
 import { readControl } from '../../openingsSqlite/workspaceControl.ts';
 import { newLibraryFolderId } from '../folders.ts';
 import { isUnfiledGameFolder, UNFILED_GAME_FOLDER_ID } from '../unfiledFolder.ts';
-import type { GameLibraryFolder, ImportedChessGame } from '../types.ts';
+import type {
+  GameLibraryFolder,
+  ImportedChessGame,
+  ImportedGameHeaders,
+} from '../types.ts';
 import type { GameLibraryRepository } from './GameLibraryRepository.ts';
 import {
-  annotationFingerprint,
   classifyDuplicate,
+  emptyAnnotationFp,
   fingerprintsForGame,
   mayOverwriteWithMovesOnlyMatch,
-  sha256Hex,
 } from './fingerprints.ts';
 import { readActiveLibraryBackend } from './ensureGameLibrarySchema.ts';
+import {
+  LIBRARY_CONTROL_GENERATION,
+  META_ACTIVE_GENERATION,
+  META_PREPARING_GENERATION,
+} from './generationMeta.ts';
+import { optionalJson, requireJson } from './jsonStrict.ts';
+import { assertMigrationStateTransition } from './migrationContract.ts';
 import type {
   BatchImportResult,
   DuplicateHit,
@@ -23,6 +33,7 @@ import type {
   GameSearchFilter,
   LibraryBackend,
   MigrationOperation,
+  MigrationOperationState,
   PageRequest,
   PageResult,
   StoredGameAnnotation,
@@ -65,21 +76,128 @@ type FolderRow = {
   revision: number;
 };
 
-function parseJson<T>(raw: string | null | undefined, fallback: T): T {
-  if (raw == null || raw === '') return fallback;
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
+type IndexRow = {
+  id: string;
+  revision: number;
+  moves_fingerprint: string;
+  content_fingerprint: string;
+  annotation_fingerprint: string;
+  initial_fen: string;
+  platform: string | null;
+  external_id: string | null;
+  raw_pgn_sha256: string | null;
+};
+
+type Fingerprints = Awaited<ReturnType<typeof fingerprintsForGame>>;
+
+type MigrationRow = {
+  operation_id: string;
+  owner_id: string;
+  source_revision: string;
+  target_generation: number;
+  state: string;
+  progress_cursor: string | null;
+  counters_json: string;
+  digests_json: string;
+  created_at: number;
+  updated_at: number;
+  detail_json: string | null;
+};
+
+type Provenance = { platform?: GamePlatform; externalId?: string };
+
+const MIGRATION_STATES: readonly MigrationOperationState[] = [
+  'prepared',
+  'copying',
+  'validating',
+  'published',
+  'failed',
+  'aborted',
+];
+
+const COUNTER_KEYS = [
+  'foldersCopied',
+  'gamesCopied',
+  'sourcesCopied',
+  'annotationsCopied',
+  'deletedCopied',
+  'bytesCopied',
+] as const;
+
+const DIGEST_KEYS = [
+  'sourceDocumentSha256',
+  'targetGenerationSha256',
+  'lastBatchSha256',
+] as const;
+
+const DIGEST_SHAPE = /^(unreadable:)?[0-9a-f]{64}$/;
+
+function externalKey(
+  platform: string | null | undefined,
+  externalId: string | null | undefined,
+): string | null {
+  if (!platform || !externalId) return null;
+  return `${platform}\0${externalId}`;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function assertCounters(
+  value: unknown,
+): asserts value is MigrationOperation['counters'] {
+  if (!isPlainObject(value)) throw new Error('migration_counters_invalid');
+  for (const key of Object.keys(value)) {
+    if (!(COUNTER_KEYS as readonly string[]).includes(key)) {
+      throw new Error('migration_counters_invalid');
+    }
+  }
+  for (const key of COUNTER_KEYS) {
+    const n = value[key];
+    if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0) {
+      throw new Error('migration_counters_invalid');
+    }
   }
 }
 
-function emptyAnnotationFp(): string {
-  return annotationFingerprint({ moves: [] });
+function assertDigests(
+  value: unknown,
+): asserts value is MigrationOperation['digests'] {
+  if (!isPlainObject(value)) throw new Error('migration_digests_invalid');
+  for (const key of Object.keys(value)) {
+    if (!(DIGEST_KEYS as readonly string[]).includes(key)) {
+      throw new Error('migration_digests_invalid');
+    }
+    const digest = value[key];
+    if (digest === undefined) continue;
+    if (typeof digest !== 'string' || !DIGEST_SHAPE.test(digest)) {
+      throw new Error('migration_digests_invalid');
+    }
+  }
+}
+
+function assertSourceRevision(value: unknown): asserts value is string {
+  if (typeof value !== 'string' || !DIGEST_SHAPE.test(value)) {
+    throw new Error('migration_source_revision_invalid');
+  }
+}
+
+function assertDetail(value: unknown): void {
+  if (value !== undefined && !isPlainObject(value)) {
+    throw new Error('migration_detail_invalid');
+  }
+}
+
+function assertMigrationState(value: unknown): asserts value is MigrationOperationState {
+  if (!MIGRATION_STATES.includes(value as MigrationOperationState)) {
+    throw new Error('migration_state_invalid');
+  }
 }
 
 export class SqliteGameLibraryRepository implements GameLibraryRepository {
   private readonly db: OpeningsSqlDatabase;
+  /** Hint only — every operation re-resolves the scope from the SQL control plane. */
   private scope: GameLibraryScope | null = null;
   private writeCount = 0;
 
@@ -100,38 +218,80 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
     this.writeCount = 0;
   }
 
-  async getScope(): Promise<GameLibraryScope> {
-    if (this.scope) return this.scope;
-    return this.ensureGeneration();
+  /** Drops the cached scope hint (account switch, async races). */
+  invalidateScope(): void {
+    this.scope = null;
   }
 
-  async ensureGeneration(generation?: number): Promise<GameLibraryScope> {
-    const control = await readControl(this.db);
-    const workspaceId = control?.owner ?? 'guest';
-    const gen =
-      generation ??
-      (await this.readMetaNumber(workspaceId, 0, 'active_generation')) ??
-      1;
-    await this.db.withTransaction(async (tx) => {
-      await this.upsertLibraryMeta(tx, workspaceId, gen, 'active_generation', String(gen));
-      const unfiled = await tx.getFirst<FolderRow>(
-        `SELECT * FROM game_folders
-         WHERE workspace_id = ? AND generation = ? AND system_key = ?`,
-        [workspaceId, gen, 'unfiled'],
-      );
-      if (!unfiled) {
-        const now = Date.now();
-        await tx.run(
-          `INSERT INTO game_folders
-            (workspace_id, generation, id, name, parent_id, system_key, sort_index, created_at, updated_at, revision)
-           VALUES (?, ?, ?, ?, NULL, 'unfiled', 0, ?, ?, 1)`,
-          [workspaceId, gen, UNFILED_GAME_FOLDER_ID, 'Non classées', now, now],
+  async getScope(): Promise<GameLibraryScope> {
+    return this.resolveScope();
+  }
+
+  /**
+   * Binds the generation of the CURRENT control owner. Never defaults to
+   * guest and never overwrites an existing active generation.
+   */
+  async ensureGeneration(): Promise<GameLibraryScope> {
+    const scope = await this.db.withTransaction(async (tx) => {
+      const control = await this.readBoundControl(tx);
+      let active = await this.readActiveGeneration(tx, control.owner);
+      if (active === null) {
+        active = 1;
+        await this.upsertLibraryMeta(
+          tx,
+          control.owner,
+          LIBRARY_CONTROL_GENERATION,
+          META_ACTIVE_GENERATION,
+          String(active),
         );
-        this.writeCount += 1;
       }
+      await this.ensureUnfiledFolderTx(tx, control.owner, active);
+      return { workspaceId: control.owner, generation: active };
     });
-    this.scope = { workspaceId, generation: gen };
-    return this.scope;
+    this.scope = scope;
+    return scope;
+  }
+
+  /** Explicitly moves the active generation of the bound owner (tests / 02C publish step only). */
+  async ensureActiveGeneration(generation: number): Promise<GameLibraryScope> {
+    assertGenerationNumber(generation);
+    const scope = await this.db.withTransaction(async (tx) => {
+      const control = await this.readBoundControl(tx);
+      await this.upsertLibraryMeta(
+        tx,
+        control.owner,
+        LIBRARY_CONTROL_GENERATION,
+        META_ACTIVE_GENERATION,
+        String(generation),
+      );
+      await this.ensureUnfiledFolderTx(tx, control.owner, generation);
+      return { workspaceId: control.owner, generation };
+    });
+    this.scope = scope;
+    return scope;
+  }
+
+  /**
+   * Records a target generation to be filled later. The active generation is
+   * left untouched; only an empty unfiled folder is created in the target.
+   */
+  async prepareGeneration(targetGeneration: number): Promise<GameLibraryScope> {
+    assertGenerationNumber(targetGeneration);
+    return this.db.withTransaction(async (tx) => {
+      const control = await this.readBoundControl(tx);
+      const active = await this.readActiveGeneration(tx, control.owner);
+      if (active === null) throw new Error('generation_unbound');
+      if (targetGeneration === active) throw new Error('generation_is_active');
+      await this.upsertLibraryMeta(
+        tx,
+        control.owner,
+        LIBRARY_CONTROL_GENERATION,
+        META_PREPARING_GENERATION,
+        String(targetGeneration),
+      );
+      await this.ensureUnfiledFolderTx(tx, control.owner, targetGeneration);
+      return { workspaceId: control.owner, generation: targetGeneration };
+    });
   }
 
   async createFolder(
@@ -139,25 +299,34 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
     parentId: string | null = null,
     options?: { systemKey?: 'unfiled'; id?: string },
   ): Promise<GameLibraryFolder> {
-    const scope = await this.getScope();
-    await this.assertOwner(scope);
     const trimmed = name.trim();
     if (!trimmed) throw new Error('folder_empty_name');
-    if (parentId) {
-      const parent = await this.getFolder(parentId);
-      if (!parent) throw new Error('folder_parent_missing');
-    }
-    const now = Date.now();
-    const folder: GameLibraryFolder = {
-      id: options?.id ?? newLibraryFolderId(),
-      name: trimmed,
-      parentId,
-      systemKey: options?.systemKey,
-      createdAt: now,
-      updatedAt: now,
-    };
-    await this.db.withTransaction(async (tx) => {
-      await this.assertOwnerTx(tx, scope);
+    return this.scoped(async (tx, scope) => {
+      const isUnfiled = options?.systemKey === 'unfiled';
+      const id =
+        options?.id ?? (isUnfiled ? UNFILED_GAME_FOLDER_ID : newLibraryFolderId());
+      if (isUnfiled) {
+        if (parentId) throw new Error('folder_unfiled_parent');
+        const existingUnfiled = await this.findUnfiledFolderIdTx(tx, scope);
+        if (existingUnfiled) throw new Error('folder_unfiled_exists');
+      } else if (id === UNFILED_GAME_FOLDER_ID) {
+        throw new Error('folder_reserved_id');
+      }
+      if (parentId) {
+        const parent = await this.getFolderTx(tx, scope, parentId);
+        if (!parent) throw new Error('folder_parent_missing');
+      }
+      const clash = await this.getFolderTx(tx, scope, id);
+      if (clash) throw new Error('folder_exists');
+      const now = Date.now();
+      const folder: GameLibraryFolder = {
+        id,
+        name: trimmed,
+        parentId,
+        systemKey: options?.systemKey,
+        createdAt: now,
+        updatedAt: now,
+      };
       await tx.run(
         `INSERT INTO game_folders
           (workspace_id, generation, id, name, parent_id, system_key, sort_index, created_at, updated_at, revision)
@@ -174,28 +343,25 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
         ],
       );
       this.writeCount += 1;
+      return folder;
     });
-    return folder;
   }
 
   async updateFolder(
     id: string,
     patch: { name?: string; parentId?: string | null },
   ): Promise<GameLibraryFolder | null> {
-    const scope = await this.getScope();
-    const current = await this.getFolder(id);
-    if (!current || isUnfiledGameFolder(current)) return null;
-    const name = patch.name?.trim() ?? current.name;
-    if (!name) return null;
-    const parentId =
-      patch.parentId === undefined ? current.parentId : patch.parentId;
-    if (parentId) {
-      const parent = await this.getFolder(parentId);
-      if (!parent) throw new Error('folder_parent_missing');
-    }
-    const updatedAt = Date.now();
-    await this.db.withTransaction(async (tx) => {
-      await this.assertOwnerTx(tx, scope);
+    return this.scoped(async (tx, scope) => {
+      const current = await this.getFolderTx(tx, scope, id);
+      if (!current || isUnfiledGameFolder(current)) return null;
+      const name = patch.name?.trim() ?? current.name;
+      if (!name) return null;
+      const parentId =
+        patch.parentId === undefined ? current.parentId : patch.parentId;
+      if (patch.parentId !== undefined && parentId !== current.parentId) {
+        await this.assertFolderMoveAllowedTx(tx, scope, id, parentId);
+      }
+      const updatedAt = Date.now();
       await tx.run(
         `UPDATE game_folders
          SET name = ?, parent_id = ?, updated_at = ?, revision = revision + 1
@@ -203,67 +369,76 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
         [name, parentId, updatedAt, scope.workspaceId, scope.generation, id],
       );
       this.writeCount += 1;
+      return this.getFolderTx(tx, scope, id);
     });
-    return this.getFolder(id);
   }
 
   async listFolders(parentId: string | null = null): Promise<GameLibraryFolder[]> {
-    const scope = await this.getScope();
-    const rows = await this.db.getAll<FolderRow>(
-      `SELECT * FROM game_folders
-       WHERE workspace_id = ? AND generation = ? AND parent_id IS ?
-       ORDER BY CASE WHEN system_key = 'unfiled' THEN 0 ELSE 1 END, name COLLATE NOCASE`,
-      [scope.workspaceId, scope.generation, parentId],
-    );
-    return rows.map(folderFromRow);
+    return this.scoped(async (tx, scope) => {
+      const rows = await tx.getAll<FolderRow>(
+        `SELECT * FROM game_folders
+         WHERE workspace_id = ? AND generation = ? AND parent_id IS ?
+         ORDER BY CASE WHEN system_key = 'unfiled' THEN 0 ELSE 1 END, name COLLATE NOCASE`,
+        [scope.workspaceId, scope.generation, parentId],
+      );
+      return rows.map(folderFromRow);
+    });
   }
 
   async getFolder(id: string): Promise<GameLibraryFolder | null> {
-    const scope = await this.getScope();
-    const row = await this.db.getFirst<FolderRow>(
-      `SELECT * FROM game_folders
-       WHERE workspace_id = ? AND generation = ? AND id = ?`,
-      [scope.workspaceId, scope.generation, id],
-    );
-    return row ? folderFromRow(row) : null;
+    return this.scoped((tx, scope) => this.getFolderTx(tx, scope, id));
   }
 
   async createGame(game: StoredGameRecord): Promise<StoredGameRecord> {
-    const scope = await this.getScope();
-    await this.assertOwner(scope);
-    const prepared = await this.prepareRecord(game, scope);
-    await this.db.withTransaction(async (tx) => {
-      await this.assertOwnerTx(tx, scope);
-      await this.insertGameTx(tx, scope, prepared);
+    return this.scoped(async (tx, scope) => {
+      const { record, fps } = await this.prepareRecord(game, scope, tx);
+      const existing = await tx.getFirst<{
+        moves_fingerprint: string;
+        annotation_fingerprint: string;
+      }>(
+        `SELECT moves_fingerprint, annotation_fingerprint FROM games
+         WHERE workspace_id = ? AND generation = ? AND id = ?`,
+        [scope.workspaceId, scope.generation, record.id],
+      );
+      if (existing) {
+        if (
+          existing.moves_fingerprint === fps.moves &&
+          !mayOverwriteWithMovesOnlyMatch(
+            existing.annotation_fingerprint,
+            fps.annotation,
+            await emptyAnnotationFp(),
+          )
+        ) {
+          throw new Error('moves_only_overwrite_forbidden');
+        }
+        throw new Error('game_exists');
+      }
+      await this.insertGameTx(tx, scope, record, fps);
+      const created = await this.loadGameTx(tx, scope, record.id, true);
+      if (!created) throw new Error('game_missing_after_insert');
+      return created;
     });
-    return (await this.getGame(prepared.id, { includePgn: true }))!;
   }
 
   async updateGame(
     id: string,
     patch: Partial<StoredGameRecord>,
   ): Promise<StoredGameRecord | null> {
-    const scope = await this.getScope();
-    const existing = await this.getGame(id, { includePgn: true });
-    if (!existing) return null;
-    const merged: StoredGameRecord = {
-      ...existing,
-      ...patch,
-      id,
-      source: { ...existing.source, ...(patch.source ?? {}) },
-      updatedAt: Date.now(),
-      revision: existing.revision + 1,
-    };
-    const prepared = await this.prepareRecord(merged, scope);
-    await this.db.withTransaction(async (tx) => {
-      await this.assertOwnerTx(tx, scope);
-      const before = await tx.getFirst<{ revision: number }>(
-        `SELECT revision FROM games WHERE workspace_id = ? AND generation = ? AND id = ?`,
-        [scope.workspaceId, scope.generation, id],
-      );
-      if (!before || before.revision !== existing.revision) {
+    return this.scoped(async (tx, scope) => {
+      const existing = await this.loadGameTx(tx, scope, id, true);
+      if (!existing) return null;
+      if (patch.revision !== undefined && patch.revision !== existing.revision) {
         throw new Error('game_revision_conflict');
       }
+      const merged: StoredGameRecord = {
+        ...existing,
+        ...patch,
+        id,
+        source: { ...existing.source, ...(patch.source ?? {}) },
+        updatedAt: Date.now(),
+        revision: existing.revision + 1,
+      };
+      const { record, fps } = await this.prepareRecord(merged, scope, tx);
       await tx.run(
         `UPDATE games SET
           folder_id = ?, display_name = ?, moves_fingerprint = ?, content_fingerprint = ?,
@@ -273,42 +448,47 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
           unknown_fields_json = ?, analysis_meta_json = ?
          WHERE workspace_id = ? AND generation = ? AND id = ?`,
         [
-          prepared.folderId ?? null,
-          prepared.displayName ?? null,
-          fingerprintsForGame(prepared).moves,
-          prepared.fingerprint,
-          fingerprintsForGame(prepared).annotation,
-          JSON.stringify(prepared.headers),
-          prepared.initialFen,
-          JSON.stringify(prepared.moves),
-          prepared.hasVariations ? 1 : 0,
-          prepared.headers.result ?? null,
-          prepared.headers.white ?? null,
-          prepared.headers.black ?? null,
-          prepared.headers.date ?? null,
-          prepared.updatedAt ?? Date.now(),
-          prepared.revision,
-          prepared.source.fileName ?? null,
-          prepared.platform ?? null,
-          prepared.externalId ?? null,
-          prepared.unknownFields ? JSON.stringify(prepared.unknownFields) : null,
-          prepared.analysis ? JSON.stringify(prepared.analysis) : null,
+          record.folderId ?? null,
+          record.displayName ?? null,
+          fps.moves,
+          fps.content,
+          fps.annotation,
+          JSON.stringify(record.headers),
+          record.initialFen,
+          JSON.stringify(record.moves),
+          record.hasVariations ? 1 : 0,
+          record.headers.result ?? null,
+          record.headers.white ?? null,
+          record.headers.black ?? null,
+          record.headers.date ?? null,
+          record.updatedAt ?? Date.now(),
+          record.revision,
+          record.source.fileName ?? null,
+          record.platform ?? null,
+          record.externalId ?? null,
+          record.unknownFields ? JSON.stringify(record.unknownFields) : null,
+          record.analysis ? JSON.stringify(record.analysis) : null,
           scope.workspaceId,
           scope.generation,
           id,
         ],
       );
       this.writeCount += 1;
-      if (prepared.source.rawPgn != null) {
+      const sourceTouched =
+        patch.source?.rawPgn !== undefined ||
+        patch.platform !== undefined ||
+        patch.externalId !== undefined;
+      if (sourceTouched) {
         await tx.run(
           `UPDATE game_sources SET raw_pgn = ?, raw_pgn_sha256 = ?, provenance_json = ?
            WHERE workspace_id = ? AND generation = ? AND game_id = ?`,
           [
-            prepared.source.rawPgn,
-            sha256Hex(prepared.source.rawPgn),
-            prepared.platform
-              ? JSON.stringify({ platform: prepared.platform, externalId: prepared.externalId })
-              : null,
+            record.source.rawPgn ?? '',
+            fps.rawPgnSha256,
+            JSON.stringify({
+              platform: record.platform ?? null,
+              externalId: record.externalId ?? null,
+            }),
             scope.workspaceId,
             scope.generation,
             id,
@@ -316,68 +496,28 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
         );
         this.writeCount += 1;
       }
-      if (prepared.annotations) {
+      if (patch.annotations !== undefined) {
         await tx.run(
           `DELETE FROM game_annotations
            WHERE workspace_id = ? AND generation = ? AND game_id = ?`,
           [scope.workspaceId, scope.generation, id],
         );
         this.writeCount += 1;
-        for (const ann of prepared.annotations) {
-          await tx.run(
-            `INSERT INTO game_annotations
-              (workspace_id, generation, game_id, kind, payload_json, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?)`,
-            [
-              scope.workspaceId,
-              scope.generation,
-              id,
-              ann.kind,
-              JSON.stringify(ann.payload),
-              ann.updatedAt,
-            ],
-          );
-          this.writeCount += 1;
+        for (const ann of patch.annotations) {
+          await this.insertAnnotationTx(tx, scope, id, ann);
         }
       }
+      return this.loadGameTx(tx, scope, id, true);
     });
-    return this.getGame(id, { includePgn: true });
   }
 
   async getGame(
     id: string,
     options?: { includePgn?: boolean },
   ): Promise<StoredGameRecord | null> {
-    const scope = await this.getScope();
-    const row = await this.db.getFirst<GameRow>(
-      `SELECT * FROM games WHERE workspace_id = ? AND generation = ? AND id = ?`,
-      [scope.workspaceId, scope.generation, id],
+    return this.scoped((tx, scope) =>
+      this.loadGameTx(tx, scope, id, options?.includePgn !== false),
     );
-    if (!row) return null;
-    let rawPgn: string | undefined;
-    let provenance: { platform?: GamePlatform; externalId?: string } | undefined;
-    if (options?.includePgn !== false) {
-      const source = await this.db.getFirst<{
-        raw_pgn: string;
-        provenance_json: string | null;
-      }>(
-        `SELECT raw_pgn, provenance_json FROM game_sources
-         WHERE workspace_id = ? AND generation = ? AND game_id = ?`,
-        [scope.workspaceId, scope.generation, id],
-      );
-      rawPgn = source?.raw_pgn;
-      provenance = parseJson(source?.provenance_json, undefined);
-    }
-    const annotations = await this.db.getAll<{
-      kind: string;
-      payload_json: string;
-      updated_at: number;
-    }>(
-      `SELECT kind, payload_json, updated_at FROM game_annotations
-       WHERE workspace_id = ? AND generation = ? AND game_id = ?`,
-      [scope.workspaceId, scope.generation, id],
-    );
-    return rowToRecord(row, rawPgn, annotations, provenance);
   }
 
   async listGamesPage(
@@ -398,69 +538,61 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
     gameId: string,
     folderId: string | null,
   ): Promise<StoredGameRecord | null> {
-    const scope = await this.getScope();
-    const targetId = folderId ?? UNFILED_GAME_FOLDER_ID;
-    const folder = await this.getFolder(targetId);
-    if (!folder) throw new Error('folder_not_found');
-    const updatedAt = Date.now();
-    await this.db.withTransaction(async (tx) => {
-      await this.assertOwnerTx(tx, scope);
+    return this.scoped(async (tx, scope) => {
+      let targetId: string;
+      if (folderId) {
+        const folder = await this.getFolderTx(tx, scope, folderId);
+        if (!folder) throw new Error('folder_not_found');
+        targetId = folder.id;
+      } else {
+        targetId = await this.requireUnfiledFolderIdTx(tx, scope);
+      }
       const existing = await tx.getFirst<{ id: string }>(
         `SELECT id FROM games WHERE workspace_id = ? AND generation = ? AND id = ?`,
         [scope.workspaceId, scope.generation, gameId],
       );
-      if (!existing) return;
+      if (!existing) return null;
       await tx.run(
         `UPDATE games
          SET folder_id = ?, updated_at = ?, revision = revision + 1
          WHERE workspace_id = ? AND generation = ? AND id = ?`,
-        [targetId, updatedAt, scope.workspaceId, scope.generation, gameId],
+        [targetId, Date.now(), scope.workspaceId, scope.generation, gameId],
       );
       this.writeCount += 1;
+      return this.loadGameTx(tx, scope, gameId, true);
     });
-    return this.getGame(gameId, { includePgn: true });
   }
 
   async deleteGame(id: string): Promise<boolean> {
-    const scope = await this.getScope();
-    let deleted = false;
-    await this.db.withTransaction(async (tx) => {
-      await this.assertOwnerTx(tx, scope);
+    return this.scoped(async (tx, scope) => {
       const existing = await tx.getFirst<{ id: string }>(
         `SELECT id FROM games WHERE workspace_id = ? AND generation = ? AND id = ?`,
         [scope.workspaceId, scope.generation, id],
       );
-      if (!existing) return;
+      if (!existing) return false;
       await tx.run(
         `DELETE FROM games WHERE workspace_id = ? AND generation = ? AND id = ?`,
         [scope.workspaceId, scope.generation, id],
       );
       this.writeCount += 1;
-      await tx.run(
-        `INSERT INTO game_deleted_entities
-          (workspace_id, generation, id, entity_kind, deleted_at)
-         VALUES (?, ?, ?, 'game', ?)
-         ON CONFLICT(workspace_id, generation, id) DO UPDATE SET
-           entity_kind = 'game', deleted_at = excluded.deleted_at`,
-        [scope.workspaceId, scope.generation, id, Date.now()],
-      );
-      this.writeCount += 1;
-      deleted = true;
+      await this.insertTombstoneTx(tx, scope, id, 'game');
+      return true;
     });
-    return deleted;
   }
 
   async deleteFolder(
     id: string,
     options?: { deleteContents?: boolean },
   ): Promise<boolean> {
-    const scope = await this.getScope();
-    const folder = await this.getFolder(id);
-    if (!folder || isUnfiledGameFolder(folder)) return false;
-    const deleteContents = options?.deleteContents !== false;
-    await this.db.withTransaction(async (tx) => {
-      await this.assertOwnerTx(tx, scope);
+    return this.scoped(async (tx, scope) => {
+      const folder = await this.getFolderTx(tx, scope, id);
+      if (!folder || isUnfiledGameFolder(folder)) return false;
+      const deleteContents = options?.deleteContents !== false;
       const descendants = await this.collectDescendantIds(tx, scope, id);
+      const unfiledId = await this.findUnfiledFolderIdTx(tx, scope);
+      if (unfiledId && descendants.includes(unfiledId)) {
+        throw new Error('folder_unfiled_protected');
+      }
       if (deleteContents) {
         for (const folderId of descendants) {
           const games = await tx.getAll<{ id: string }>(
@@ -473,22 +605,17 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
               `DELETE FROM games WHERE workspace_id = ? AND generation = ? AND id = ?`,
               [scope.workspaceId, scope.generation, game.id],
             );
-            await tx.run(
-              `INSERT INTO game_deleted_entities
-                (workspace_id, generation, id, entity_kind, deleted_at)
-               VALUES (?, ?, ?, 'game', ?)
-               ON CONFLICT(workspace_id, generation, id) DO UPDATE SET deleted_at = excluded.deleted_at`,
-              [scope.workspaceId, scope.generation, game.id, Date.now()],
-            );
-            this.writeCount += 2;
+            this.writeCount += 1;
+            await this.insertTombstoneTx(tx, scope, game.id, 'game');
           }
         }
       } else {
+        const targetId = await this.requireUnfiledFolderIdTx(tx, scope);
         for (const folderId of descendants) {
           await tx.run(
-            `UPDATE games SET folder_id = ?, revision = revision + 1
+            `UPDATE games SET folder_id = ?, updated_at = ?, revision = revision + 1
              WHERE workspace_id = ? AND generation = ? AND folder_id = ?`,
-            [UNFILED_GAME_FOLDER_ID, scope.workspaceId, scope.generation, folderId],
+            [targetId, Date.now(), scope.workspaceId, scope.generation, folderId],
           );
           this.writeCount += 1;
         }
@@ -498,45 +625,29 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
           `DELETE FROM game_folders WHERE workspace_id = ? AND generation = ? AND id = ?`,
           [scope.workspaceId, scope.generation, folderId],
         );
-        await tx.run(
-          `INSERT INTO game_deleted_entities
-            (workspace_id, generation, id, entity_kind, deleted_at)
-           VALUES (?, ?, ?, 'folder', ?)
-           ON CONFLICT(workspace_id, generation, id) DO UPDATE SET deleted_at = excluded.deleted_at`,
-          [scope.workspaceId, scope.generation, folderId, Date.now()],
-        );
-        this.writeCount += 2;
+        this.writeCount += 1;
+        await this.insertTombstoneTx(tx, scope, folderId, 'folder');
       }
+      return true;
     });
-    return true;
   }
 
   async batchImport(
     games: StoredGameRecord[],
     options?: { detectDuplicates?: boolean },
   ): Promise<BatchImportResult> {
-    const scope = await this.getScope();
     const detect = options?.detectDuplicates !== false;
-    const imported: StoredGameRecord[] = [];
-    const duplicates: DuplicateHit[] = [];
-    let skippedIdentical = 0;
-    let preservedDivergent = 0;
+    return this.scoped(async (tx, scope) => {
+      const imported: StoredGameRecord[] = [];
+      const duplicates: DuplicateHit[] = [];
+      let skippedIdentical = 0;
+      let preservedDivergent = 0;
+      const folderCache = new Map<string, string>();
 
-    await this.db.withTransaction(async (tx) => {
-      await this.assertOwnerTx(tx, scope);
-      // Preload fingerprint index once per batch (avoids O(n²) per-row scans).
+      // Preload once per batch. Candidate maps never index the initial FEN
+      // (every standard game shares it — that would be quadratic).
       const indexRows = detect
-        ? await tx.getAll<{
-            id: string;
-            revision: number;
-            moves_fingerprint: string;
-            content_fingerprint: string;
-            annotation_fingerprint: string;
-            initial_fen: string;
-            platform: string | null;
-            external_id: string | null;
-            raw_pgn_sha256: string | null;
-          }>(
+        ? await tx.getAll<IndexRow>(
             `SELECT g.id, g.revision, g.moves_fingerprint, g.content_fingerprint,
                     g.annotation_fingerprint, g.initial_fen, g.platform, g.external_id,
                     s.raw_pgn_sha256
@@ -549,61 +660,64 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
             [scope.workspaceId, scope.generation],
           )
         : [];
-      const byId = new Map(indexRows.map((r) => [r.id, r]));
-      const byContent = new Map<string, typeof indexRows>();
-      const byMoves = new Map<string, typeof indexRows>();
-      const byExternal = new Map<string, typeof indexRows>();
-      const byFen = new Map<string, typeof indexRows>();
-      for (const row of indexRows) {
-        const push = (
-          map: Map<string, typeof indexRows>,
-          key: string | null | undefined,
-        ) => {
-          if (!key) return;
-          const list = map.get(key) ?? [];
-          list.push(row);
-          map.set(key, list);
-        };
-        push(byContent, row.content_fingerprint);
-        push(byMoves, row.moves_fingerprint);
-        push(byFen, row.initial_fen);
-        if (row.external_id) push(byExternal, row.external_id);
-      }
+      const byId = new Map<string, IndexRow>();
+      const byContent = new Map<string, IndexRow[]>();
+      const byMoves = new Map<string, IndexRow[]>();
+      const byExternal = new Map<string, IndexRow[]>();
+      const push = (
+        map: Map<string, IndexRow[]>,
+        key: string | null | undefined,
+        row: IndexRow,
+      ) => {
+        if (!key) return;
+        const list = map.get(key);
+        if (list) list.push(row);
+        else map.set(key, [row]);
+      };
+      const indexRow = (row: IndexRow) => {
+        byId.set(row.id, row);
+        push(byContent, row.content_fingerprint, row);
+        push(byMoves, row.moves_fingerprint, row);
+        push(byExternal, externalKey(row.platform, row.external_id), row);
+      };
+      for (const row of indexRows) indexRow(row);
 
       for (const game of games) {
-        const prepared = await this.prepareRecord(game, scope);
-        const fps = fingerprintsForGame(prepared);
-        const existingSameId = byId.get(prepared.id);
+        const { record, fps } = await this.prepareRecord(game, scope, tx, folderCache);
+        const existingSameId = detect
+          ? byId.get(record.id)
+          : await this.findIndexRowByIdTx(tx, scope, record.id);
         if (existingSameId) {
-          if (
-            existingSameId.content_fingerprint === fps.content &&
-            existingSameId.annotation_fingerprint === fps.annotation
-          ) {
+          const identical = await this.isSameIdIdenticalTx(
+            tx,
+            scope,
+            existingSameId,
+            fps,
+          );
+          if (identical) {
             skippedIdentical += 1;
             duplicates.push({
               relation: 'identical',
               existingId: existingSameId.id,
               existingRevision: existingSameId.revision,
             });
-            continue;
+          } else {
+            preservedDivergent += 1;
+            duplicates.push({
+              relation: 'reimport_locally_modified',
+              existingId: existingSameId.id,
+              existingRevision: existingSameId.revision,
+            });
           }
-          preservedDivergent += 1;
-          duplicates.push({
-            relation: 'reimport_locally_modified',
-            existingId: existingSameId.id,
-            existingRevision: existingSameId.revision,
-          });
           continue;
         }
         if (detect) {
-          const candidates = new Map<string, (typeof indexRows)[number]>();
+          const candidates = new Map<string, IndexRow>();
+          const extKey = externalKey(record.platform, record.externalId);
           for (const row of [
             ...(byContent.get(fps.content) ?? []),
             ...(byMoves.get(fps.moves) ?? []),
-            ...(byFen.get(prepared.initialFen) ?? []),
-            ...(prepared.externalId
-              ? (byExternal.get(prepared.externalId) ?? [])
-              : []),
+            ...(extKey ? (byExternal.get(extKey) ?? []) : []),
           ]) {
             candidates.set(row.id, row);
           }
@@ -615,19 +729,11 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
                 content: fps.content,
                 annotation: fps.annotation,
                 rawPgnSha256: fps.rawPgnSha256,
-                platform: prepared.platform,
-                externalId: prepared.externalId,
-                initialFen: prepared.initialFen,
+                platform: record.platform,
+                externalId: record.externalId,
+                initialFen: record.initialFen,
               },
-              {
-                moves: row.moves_fingerprint,
-                content: row.content_fingerprint,
-                annotation: row.annotation_fingerprint,
-                rawPgnSha256: row.raw_pgn_sha256 ?? '',
-                platform: row.platform,
-                externalId: row.external_id,
-                initialFen: row.initial_fen,
-              },
+              indexRowToFingerprints(row),
             );
             if (relation !== 'distinct') {
               hits.push({
@@ -655,115 +761,125 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
             duplicates.push(...hits);
           }
         }
-        await this.insertGameTx(tx, scope, prepared);
-        imported.push(prepared);
-        // Keep in-batch index coherent for subsequent rows.
-        const indexed = {
-          id: prepared.id,
-          revision: prepared.revision ?? 1,
-          moves_fingerprint: fps.moves,
-          content_fingerprint: fps.content,
-          annotation_fingerprint: fps.annotation,
-          initial_fen: prepared.initialFen,
-          platform: prepared.platform ?? null,
-          external_id: prepared.externalId ?? null,
-          raw_pgn_sha256: fps.rawPgnSha256,
-        };
-        byId.set(prepared.id, indexed);
-        const push = (
-          map: Map<string, typeof indexRows>,
-          key: string | null | undefined,
-        ) => {
-          if (!key) return;
-          const list = map.get(key) ?? [];
-          list.push(indexed);
-          map.set(key, list);
-        };
-        push(byContent, indexed.content_fingerprint);
-        push(byMoves, indexed.moves_fingerprint);
-        push(byFen, indexed.initial_fen);
-        push(byExternal, indexed.external_id);
+        await this.insertGameTx(tx, scope, record, fps);
+        imported.push(record);
+        if (detect) {
+          indexRow({
+            id: record.id,
+            revision: record.revision ?? 1,
+            moves_fingerprint: fps.moves,
+            content_fingerprint: fps.content,
+            annotation_fingerprint: fps.annotation,
+            initial_fen: record.initialFen,
+            platform: record.platform ?? null,
+            external_id: record.externalId ?? null,
+            raw_pgn_sha256: fps.rawPgnSha256,
+          });
+        }
       }
+      return { imported, skippedIdentical, preservedDivergent, duplicates };
     });
-
-    return { imported, skippedIdentical, preservedDivergent, duplicates };
   }
 
   async detectDuplicates(game: StoredGameRecord): Promise<DuplicateHit[]> {
-    const scope = await this.getScope();
-    const prepared = await this.prepareRecord(game, scope);
-    const fps = fingerprintsForGame(prepared);
-    return this.db.withTransaction(async (tx) =>
-      this.detectDuplicatesTx(tx, scope, prepared, fps),
-    );
+    return this.scoped(async (tx, scope) => {
+      const { record, fps } = await this.prepareRecord(game, scope, tx);
+      return this.detectDuplicatesTx(tx, scope, record, fps);
+    });
   }
 
   async count(filter?: GameSearchFilter): Promise<GameLibraryCounts> {
-    const scope = await this.getScope();
-    const params: SqlValue[] = [scope.workspaceId, scope.generation];
-    let gameSql =
-      'SELECT COUNT(*) AS c FROM games WHERE workspace_id = ? AND generation = ?';
-    if (filter?.folderId !== undefined) {
-      gameSql += ' AND folder_id IS ?';
-      params.push(filter.folderId);
-    }
-    const games = await this.db.getFirst<{ c: number }>(gameSql, params);
-    const folders = await this.db.getFirst<{ c: number }>(
-      `SELECT COUNT(*) AS c FROM game_folders WHERE workspace_id = ? AND generation = ?`,
-      [scope.workspaceId, scope.generation],
-    );
-    const deleted = await this.db.getFirst<{ c: number }>(
-      `SELECT COUNT(*) AS c FROM game_deleted_entities WHERE workspace_id = ? AND generation = ?`,
-      [scope.workspaceId, scope.generation],
-    );
-    const annotations = await this.db.getFirst<{ c: number }>(
-      `SELECT COUNT(*) AS c FROM game_annotations WHERE workspace_id = ? AND generation = ?`,
-      [scope.workspaceId, scope.generation],
-    );
-    return {
-      games: Number(games?.c ?? 0),
-      folders: Number(folders?.c ?? 0),
-      deleted: Number(deleted?.c ?? 0),
-      annotations: Number(annotations?.c ?? 0),
-    };
+    return this.scoped(async (tx, scope) => {
+      const params: SqlValue[] = [scope.workspaceId, scope.generation];
+      let gameSql =
+        'SELECT COUNT(*) AS c FROM games WHERE workspace_id = ? AND generation = ?';
+      if (filter?.folderId !== undefined) {
+        gameSql += ' AND folder_id IS ?';
+        params.push(filter.folderId);
+      }
+      const games = await tx.getFirst<{ c: number }>(gameSql, params);
+      const folders = await tx.getFirst<{ c: number }>(
+        `SELECT COUNT(*) AS c FROM game_folders WHERE workspace_id = ? AND generation = ?`,
+        [scope.workspaceId, scope.generation],
+      );
+      const deleted = await tx.getFirst<{ c: number }>(
+        `SELECT COUNT(*) AS c FROM game_deleted_entities WHERE workspace_id = ? AND generation = ?`,
+        [scope.workspaceId, scope.generation],
+      );
+      const annotations = await tx.getFirst<{ c: number }>(
+        `SELECT COUNT(*) AS c FROM game_annotations WHERE workspace_id = ? AND generation = ?`,
+        [scope.workspaceId, scope.generation],
+      );
+      return {
+        games: Number(games?.c ?? 0),
+        folders: Number(folders?.c ?? 0),
+        deleted: Number(deleted?.c ?? 0),
+        annotations: Number(annotations?.c ?? 0),
+      };
+    });
   }
 
   async projectSnapshotV2(options?: {
     includePgn?: boolean;
   }): Promise<GameLibraryProjectionV2> {
-    const scope = await this.getScope();
-    const folders = await this.db.getAll<FolderRow>(
-      `SELECT * FROM game_folders WHERE workspace_id = ? AND generation = ?`,
-      [scope.workspaceId, scope.generation],
-    );
-    const games = await this.db.getAll<GameRow>(
-      `SELECT * FROM games WHERE workspace_id = ? AND generation = ?`,
-      [scope.workspaceId, scope.generation],
-    );
-    const deleted = await this.db.getAll<{ id: string }>(
-      `SELECT id FROM game_deleted_entities WHERE workspace_id = ? AND generation = ?`,
-      [scope.workspaceId, scope.generation],
-    );
     const includePgn = options?.includePgn !== false;
-    const projected: ImportedChessGame[] = [];
-    for (const row of games) {
-      let rawPgn: string | undefined;
-      if (includePgn) {
-        const source = await this.db.getFirst<{ raw_pgn: string }>(
-          `SELECT raw_pgn FROM game_sources
-           WHERE workspace_id = ? AND generation = ? AND game_id = ?`,
-          [scope.workspaceId, scope.generation, row.id],
-        );
-        rawPgn = source?.raw_pgn;
+    return this.scoped(async (tx, scope) => {
+      const folders = await tx.getAll<FolderRow>(
+        `SELECT * FROM game_folders WHERE workspace_id = ? AND generation = ?`,
+        [scope.workspaceId, scope.generation],
+      );
+      const rows = await tx.getAll<
+        GameRow & {
+          src_raw_pgn: string | null;
+          src_provenance_json: string | null;
+        }
+      >(
+        `SELECT g.*, s.raw_pgn AS src_raw_pgn, s.provenance_json AS src_provenance_json
+         FROM games g
+         LEFT JOIN game_sources s
+           ON s.workspace_id = g.workspace_id
+          AND s.generation = g.generation
+          AND s.game_id = g.id
+         WHERE g.workspace_id = ? AND g.generation = ?
+         ORDER BY g.imported_at, g.id`,
+        [scope.workspaceId, scope.generation],
+      );
+      const deleted = await tx.getAll<{ id: string }>(
+        `SELECT id FROM game_deleted_entities WHERE workspace_id = ? AND generation = ?`,
+        [scope.workspaceId, scope.generation],
+      );
+      const projected: ImportedChessGame[] = [];
+      for (const row of rows) {
+        try {
+          if (includePgn && row.src_raw_pgn == null) {
+            throw new Error(`source_missing:${row.id}`);
+          }
+          const provenance = includePgn
+            ? optionalJson<Provenance>(
+                row.src_provenance_json,
+                `game_sources.provenance_json:${row.id}`,
+              )
+            : undefined;
+          projected.push(
+            rowToRecord(
+              row,
+              includePgn ? (row.src_raw_pgn ?? undefined) : undefined,
+              [],
+              provenance,
+            ),
+          );
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error);
+          throw new Error(`projection_incomplete:${row.id}:${reason}`);
+        }
       }
-      projected.push(rowToRecord(row, rawPgn, [], undefined));
-    }
-    return {
-      version: 2,
-      folders: folders.map(folderFromRow),
-      games: projected,
-      syncDeletedIds: deleted.map((d) => d.id),
-    };
+      return {
+        version: 2 as const,
+        folders: folders.map(folderFromRow),
+        games: projected,
+        syncDeletedIds: deleted.map((d) => d.id),
+      };
+    });
   }
 
   async prepareMigrationOperation(
@@ -772,14 +888,39 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
     },
   ): Promise<MigrationOperation> {
     // Works even when AsyncStorage writes are refused — SQL journal only.
-    const now = Date.now();
-    const op: MigrationOperation = {
-      ...input,
-      state: input.state ?? 'prepared',
-      createdAt: now,
-      updatedAt: now,
-    };
-    await this.db.withTransaction(async (tx) => {
+    if (typeof input.operationId !== 'string' || !input.operationId) {
+      throw new Error('migration_operation_id_invalid');
+    }
+    assertSourceRevision(input.sourceRevision);
+    if (!Number.isSafeInteger(input.targetGeneration) || input.targetGeneration < 1) {
+      throw new Error('migration_target_generation_invalid');
+    }
+    assertCounters(input.counters);
+    assertDigests(input.digests);
+    assertDetail(input.detail);
+    if (input.progressCursor !== null && typeof input.progressCursor !== 'string') {
+      throw new Error('migration_cursor_invalid');
+    }
+    const state = input.state ?? 'prepared';
+    assertMigrationState(state);
+    if (state !== 'prepared') {
+      throw new Error(`migration_state_forbidden:new->${state}`);
+    }
+    return this.db.withTransaction(async (tx) => {
+      const control = await this.readBoundControl(tx);
+      if (input.ownerId !== control.owner) throw new Error('owner_mismatch');
+      const active = await this.readActiveGeneration(tx, control.owner);
+      if (active === null) throw new Error('generation_unbound');
+      if (input.targetGeneration === active) {
+        throw new Error('migration_target_generation_active');
+      }
+      const now = Date.now();
+      const op: MigrationOperation = {
+        ...input,
+        state,
+        createdAt: now,
+        updatedAt: now,
+      };
       const existing = await tx.getFirst<{ operation_id: string }>(
         `SELECT operation_id FROM migration_operations WHERE operation_id = ?`,
         [op.operationId],
@@ -805,49 +946,19 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
         ],
       );
       this.writeCount += 1;
+      return op;
     });
-    return op;
   }
 
   async getMigrationOperation(
     operationId: string,
   ): Promise<MigrationOperation | null> {
-    const row = await this.db.getFirst<{
-      operation_id: string;
-      owner_id: string;
-      source_revision: string;
-      target_generation: number;
-      state: string;
-      progress_cursor: string | null;
-      counters_json: string;
-      digests_json: string;
-      created_at: number;
-      updated_at: number;
-      detail_json: string | null;
-    }>(`SELECT * FROM migration_operations WHERE operation_id = ?`, [
-      operationId,
-    ]);
-    if (!row) return null;
-    return {
-      operationId: row.operation_id,
-      ownerId: row.owner_id,
-      sourceRevision: row.source_revision,
-      targetGeneration: row.target_generation,
-      state: row.state as MigrationOperation['state'],
-      progressCursor: row.progress_cursor,
-      counters: parseJson(row.counters_json, {
-        foldersCopied: 0,
-        gamesCopied: 0,
-        sourcesCopied: 0,
-        annotationsCopied: 0,
-        deletedCopied: 0,
-        bytesCopied: 0,
-      }),
-      digests: parseJson(row.digests_json, {}),
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-      detail: parseJson(row.detail_json, undefined),
-    };
+    return this.db.withTransaction(async (tx) => {
+      const control = await this.readBoundControl(tx);
+      const op = await this.loadMigrationTx(tx, operationId);
+      if (!op || op.ownerId !== control.owner) return null;
+      return op;
+    });
   }
 
   async updateMigrationOperation(
@@ -857,34 +968,72 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
         MigrationOperation,
         'state' | 'progressCursor' | 'counters' | 'digests' | 'detail'
       >
-    >,
+    > & { expectedUpdatedAt?: number },
   ): Promise<MigrationOperation | null> {
-    const current = await this.getMigrationOperation(operationId);
-    if (!current) return null;
-    const next: MigrationOperation = {
-      ...current,
-      ...patch,
-      counters: patch.counters ?? current.counters,
-      digests: patch.digests ?? current.digests,
-      updatedAt: Date.now(),
-    };
-    await this.db.run(
-      `UPDATE migration_operations SET
-        state = ?, progress_cursor = ?, counters_json = ?, digests_json = ?,
-        updated_at = ?, detail_json = ?
-       WHERE operation_id = ?`,
-      [
-        next.state,
-        next.progressCursor,
-        JSON.stringify(next.counters),
-        JSON.stringify(next.digests),
-        next.updatedAt,
-        next.detail ? JSON.stringify(next.detail) : null,
-        operationId,
-      ],
-    );
-    this.writeCount += 1;
-    return next;
+    if (patch.counters !== undefined) assertCounters(patch.counters);
+    if (patch.digests !== undefined) assertDigests(patch.digests);
+    assertDetail(patch.detail);
+    if (patch.state !== undefined) assertMigrationState(patch.state);
+    if (
+      patch.progressCursor !== undefined &&
+      patch.progressCursor !== null &&
+      typeof patch.progressCursor !== 'string'
+    ) {
+      throw new Error('migration_cursor_invalid');
+    }
+    return this.db.withTransaction(async (tx) => {
+      const control = await this.readBoundControl(tx);
+      const current = await this.loadMigrationTx(tx, operationId);
+      if (!current) return null;
+      if (current.ownerId !== control.owner) throw new Error('owner_mismatch');
+      if (
+        patch.expectedUpdatedAt !== undefined &&
+        patch.expectedUpdatedAt !== current.updatedAt
+      ) {
+        throw new Error('migration_operation_conflict');
+      }
+      const nextState = patch.state ?? current.state;
+      const next: MigrationOperation = {
+        ...current,
+        state: nextState,
+        progressCursor:
+          patch.progressCursor !== undefined
+            ? patch.progressCursor
+            : current.progressCursor,
+        counters: patch.counters ?? current.counters,
+        digests: patch.digests ?? current.digests,
+        detail: patch.detail !== undefined ? patch.detail : current.detail,
+      };
+      const terminal = current.state === 'published' || current.state === 'aborted';
+      if (terminal) {
+        if (migrationFingerprint(next) === migrationFingerprint(current)) {
+          return current;
+        }
+        throw new Error(`migration_terminal:${current.state}`);
+      }
+      if (nextState !== current.state) {
+        assertMigrationStateTransition(current.state, nextState);
+      }
+      next.updatedAt = Math.max(Date.now(), current.updatedAt + 1);
+      await tx.run(
+        `UPDATE migration_operations SET
+          state = ?, progress_cursor = ?, counters_json = ?, digests_json = ?,
+          updated_at = ?, detail_json = ?
+         WHERE operation_id = ? AND updated_at = ?`,
+        [
+          next.state,
+          next.progressCursor,
+          JSON.stringify(next.counters),
+          JSON.stringify(next.digests),
+          next.updatedAt,
+          next.detail ? JSON.stringify(next.detail) : null,
+          operationId,
+          current.updatedAt,
+        ],
+      );
+      this.writeCount += 1;
+      return next;
+    });
   }
 
   /** Confirms lot 02B never activates SQLite as the live library backend. */
@@ -895,158 +1044,334 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
     }
   }
 
+  /**
+   * Resolves the owner/generation from the SQL control plane on every call.
+   * The cached scope is only compared against it, never trusted.
+   */
+  private async resolveScope(tx?: OpeningsSqlDatabase): Promise<GameLibraryScope> {
+    const handle = tx ?? this.db;
+    const control = await this.readBoundControl(handle);
+    if (this.scope && this.scope.workspaceId !== control.owner) {
+      this.scope = null;
+      throw new Error('owner_mismatch');
+    }
+    const active = await this.readActiveGeneration(handle, control.owner);
+    if (active === null) throw new Error('generation_unbound');
+    const scope = { workspaceId: control.owner, generation: active };
+    this.scope = scope;
+    return scope;
+  }
+
+  private async scoped<T>(
+    fn: (tx: OpeningsSqlDatabase, scope: GameLibraryScope) => Promise<T>,
+  ): Promise<T> {
+    return this.db.withTransaction(async (tx) => {
+      const scope = await this.resolveScope(tx);
+      return fn(tx, scope);
+    });
+  }
+
+  private async readBoundControl(
+    handle: OpeningsSqlDatabase,
+  ): Promise<{ owner: string }> {
+    const control = await readControl(handle);
+    if (!control) {
+      this.scope = null;
+      throw new Error('owner_unbound');
+    }
+    if (control.pending) {
+      this.scope = null;
+      throw new Error('owner_pending');
+    }
+    return { owner: control.owner };
+  }
+
+  private async readActiveGeneration(
+    handle: OpeningsSqlDatabase,
+    workspaceId: string,
+  ): Promise<number | null> {
+    const row = await handle.getFirst<{ value: string }>(
+      `SELECT value FROM game_library_meta
+       WHERE workspace_id = ? AND generation = ? AND key = ?`,
+      [workspaceId, LIBRARY_CONTROL_GENERATION, META_ACTIVE_GENERATION],
+    );
+    if (!row) return null;
+    const n = Number(row.value);
+    if (!Number.isSafeInteger(n) || n < 1) throw new Error('generation_invalid');
+    return n;
+  }
+
+  private async upsertLibraryMeta(
+    tx: OpeningsSqlDatabase,
+    workspaceId: string,
+    generation: number,
+    key: string,
+    value: string,
+  ): Promise<void> {
+    await tx.run(
+      `INSERT INTO game_library_meta (workspace_id, generation, key, value)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(workspace_id, generation, key) DO UPDATE SET value = excluded.value`,
+      [workspaceId, generation, key, value],
+    );
+    this.writeCount += 1;
+  }
+
+  private async ensureUnfiledFolderTx(
+    tx: OpeningsSqlDatabase,
+    workspaceId: string,
+    generation: number,
+  ): Promise<void> {
+    const unfiled = await tx.getFirst<{ id: string }>(
+      `SELECT id FROM game_folders
+       WHERE workspace_id = ? AND generation = ? AND system_key = 'unfiled'`,
+      [workspaceId, generation],
+    );
+    if (unfiled) return;
+    const clash = await tx.getFirst<{ id: string }>(
+      `SELECT id FROM game_folders
+       WHERE workspace_id = ? AND generation = ? AND id = ?`,
+      [workspaceId, generation, UNFILED_GAME_FOLDER_ID],
+    );
+    if (clash) throw new Error('folder_unfiled_conflict');
+    const now = Date.now();
+    await tx.run(
+      `INSERT INTO game_folders
+        (workspace_id, generation, id, name, parent_id, system_key, sort_index, created_at, updated_at, revision)
+       VALUES (?, ?, ?, ?, NULL, 'unfiled', 0, ?, ?, 1)`,
+      [workspaceId, generation, UNFILED_GAME_FOLDER_ID, 'Non classées', now, now],
+    );
+    this.writeCount += 1;
+  }
+
+  private async findUnfiledFolderIdTx(
+    tx: OpeningsSqlDatabase,
+    scope: GameLibraryScope,
+  ): Promise<string | null> {
+    const row = await tx.getFirst<{ id: string }>(
+      `SELECT id FROM game_folders
+       WHERE workspace_id = ? AND generation = ? AND system_key = 'unfiled'`,
+      [scope.workspaceId, scope.generation],
+    );
+    return row?.id ?? null;
+  }
+
+  private async requireUnfiledFolderIdTx(
+    tx: OpeningsSqlDatabase,
+    scope: GameLibraryScope,
+  ): Promise<string> {
+    const id = await this.findUnfiledFolderIdTx(tx, scope);
+    if (!id) throw new Error('folder_unfiled_missing');
+    return id;
+  }
+
+  private async getFolderTx(
+    tx: OpeningsSqlDatabase,
+    scope: GameLibraryScope,
+    id: string,
+  ): Promise<GameLibraryFolder | null> {
+    const row = await tx.getFirst<FolderRow>(
+      `SELECT * FROM game_folders
+       WHERE workspace_id = ? AND generation = ? AND id = ?`,
+      [scope.workspaceId, scope.generation, id],
+    );
+    return row ? folderFromRow(row) : null;
+  }
+
+  private async loadGameTx(
+    tx: OpeningsSqlDatabase,
+    scope: GameLibraryScope,
+    id: string,
+    includePgn: boolean,
+  ): Promise<StoredGameRecord | null> {
+    const row = await tx.getFirst<GameRow>(
+      `SELECT * FROM games WHERE workspace_id = ? AND generation = ? AND id = ?`,
+      [scope.workspaceId, scope.generation, id],
+    );
+    if (!row) return null;
+    let rawPgn: string | undefined;
+    let provenance: Provenance | undefined;
+    if (includePgn) {
+      const source = await tx.getFirst<{
+        raw_pgn: string;
+        provenance_json: string | null;
+      }>(
+        `SELECT raw_pgn, provenance_json FROM game_sources
+         WHERE workspace_id = ? AND generation = ? AND game_id = ?`,
+        [scope.workspaceId, scope.generation, id],
+      );
+      if (!source) throw new Error(`source_missing:${id}`);
+      rawPgn = source.raw_pgn;
+      provenance = optionalJson<Provenance>(
+        source.provenance_json,
+        `game_sources.provenance_json:${id}`,
+      );
+    }
+    const annotations = await tx.getAll<{
+      kind: string;
+      payload_json: string;
+      updated_at: number;
+    }>(
+      `SELECT kind, payload_json, updated_at FROM game_annotations
+       WHERE workspace_id = ? AND generation = ? AND game_id = ?
+       ORDER BY kind`,
+      [scope.workspaceId, scope.generation, id],
+    );
+    return rowToRecord(row, rawPgn, annotations, provenance);
+  }
+
   private async queryPage(
     filter: GameSearchFilter,
     page: PageRequest,
     withTextSearch: boolean,
   ): Promise<PageResult<GameListItem>> {
-    const scope = await this.getScope();
-    const limit = Math.max(1, Math.min(page.limit, 500));
-    const params: SqlValue[] = [scope.workspaceId, scope.generation];
-    const where: string[] = ['workspace_id = ?', 'generation = ?'];
+    if (!Number.isFinite(page.limit)) throw new Error('page_limit_invalid');
+    const limit = Math.max(1, Math.min(Math.floor(page.limit), 500));
+    return this.scoped(async (tx, scope) => {
+      const params: SqlValue[] = [scope.workspaceId, scope.generation];
+      const where: string[] = ['workspace_id = ?', 'generation = ?'];
 
-    if (filter.folderId !== undefined) {
-      where.push('folder_id IS ?');
-      params.push(filter.folderId);
-    }
-    if (filter.white) {
-      where.push('white = ?');
-      params.push(filter.white);
-    }
-    if (filter.black) {
-      where.push('black = ?');
-      params.push(filter.black);
-    }
-    if (filter.result) {
-      where.push('result = ?');
-      params.push(filter.result);
-    }
-    if (filter.platform) {
-      where.push('platform = ?');
-      params.push(filter.platform);
-    }
-    if (withTextSearch && filter.query?.trim()) {
-      const q = `%${filter.query.trim().toLowerCase()}%`;
-      where.push(
-        `(LOWER(COALESCE(display_name,'')) LIKE ? OR LOWER(COALESCE(white,'')) LIKE ? OR LOWER(COALESCE(black,'')) LIKE ? OR LOWER(COALESCE(result,'')) LIKE ?)`,
-      );
-      params.push(q, q, q, q);
-    }
-
-    if (page.cursor) {
-      const [importedAtRaw, ...idParts] = page.cursor.split(':');
-      const importedAt = Number(importedAtRaw);
-      const id = idParts.join(':');
-      if (Number.isFinite(importedAt) && id) {
-        where.push(
-          '(imported_at < ? OR (imported_at = ? AND id < ?))',
-        );
-        params.push(importedAt, importedAt, id);
+      if (filter.folderId !== undefined) {
+        where.push('folder_id IS ?');
+        params.push(filter.folderId);
       }
-    }
+      if (filter.white) {
+        where.push('white = ?');
+        params.push(filter.white);
+      }
+      if (filter.black) {
+        where.push('black = ?');
+        params.push(filter.black);
+      }
+      if (filter.result) {
+        where.push('result = ?');
+        params.push(filter.result);
+      }
+      if (filter.platform) {
+        where.push('platform = ?');
+        params.push(filter.platform);
+      }
+      if (withTextSearch && filter.query?.trim()) {
+        const q = `%${filter.query.trim().toLowerCase()}%`;
+        where.push(
+          `(LOWER(COALESCE(display_name,'')) LIKE ? OR LOWER(COALESCE(white,'')) LIKE ? OR LOWER(COALESCE(black,'')) LIKE ? OR LOWER(COALESCE(result,'')) LIKE ?)`,
+        );
+        params.push(q, q, q, q);
+      }
 
-    const sql = `SELECT id, folder_id, display_name, content_fingerprint, moves_fingerprint,
-        annotation_fingerprint, headers_json, initial_fen, has_variations,
-        imported_at, updated_at, revision, platform, external_id
-      FROM games
-      WHERE ${where.join(' AND ')}
-      ORDER BY imported_at DESC, id DESC
-      LIMIT ?`;
-    params.push(limit + 1);
+      if (page.cursor) {
+        const [importedAtRaw, ...idParts] = page.cursor.split(':');
+        const importedAt = Number(importedAtRaw);
+        const id = idParts.join(':');
+        if (Number.isFinite(importedAt) && id) {
+          where.push('(imported_at < ? OR (imported_at = ? AND id < ?))');
+          params.push(importedAt, importedAt, id);
+        }
+      }
 
-    const rows = await this.db.getAll<{
-      id: string;
-      folder_id: string | null;
-      display_name: string | null;
-      content_fingerprint: string;
-      moves_fingerprint: string;
-      annotation_fingerprint: string;
-      headers_json: string;
-      initial_fen: string;
-      has_variations: number;
-      imported_at: number;
-      updated_at: number;
-      revision: number;
-      platform: string | null;
-      external_id: string | null;
-    }>(sql, params);
+      const sql = `SELECT id, folder_id, display_name, content_fingerprint, moves_fingerprint,
+          annotation_fingerprint, headers_json, initial_fen, has_variations,
+          imported_at, updated_at, revision, platform, external_id
+        FROM games
+        WHERE ${where.join(' AND ')}
+        ORDER BY imported_at DESC, id DESC
+        LIMIT ?`;
+      params.push(limit + 1);
 
-    const hasMore = rows.length > limit;
-    const slice = hasMore ? rows.slice(0, limit) : rows;
-    const items: GameListItem[] = slice.map((row) => ({
-      id: row.id,
-      displayName: row.display_name ?? undefined,
-      folderId: row.folder_id,
-      fingerprint: row.content_fingerprint,
-      movesFingerprint: row.moves_fingerprint,
-      annotationFingerprint: row.annotation_fingerprint,
-      headers: parseJson(row.headers_json, {}),
-      initialFen: row.initial_fen,
-      hasVariations: row.has_variations === 1,
-      importedAt: row.imported_at,
-      updatedAt: row.updated_at,
-      revision: row.revision,
-      platform: (row.platform as GamePlatform | null) ?? null,
-      externalId: row.external_id,
-    }));
-    const last = slice[slice.length - 1];
-    return {
-      items,
-      nextCursor: hasMore && last ? `${last.imported_at}:${last.id}` : null,
-    };
+      const rows = await tx.getAll<{
+        id: string;
+        folder_id: string | null;
+        display_name: string | null;
+        content_fingerprint: string;
+        moves_fingerprint: string;
+        annotation_fingerprint: string;
+        headers_json: string;
+        initial_fen: string;
+        has_variations: number;
+        imported_at: number;
+        updated_at: number;
+        revision: number;
+        platform: string | null;
+        external_id: string | null;
+      }>(sql, params);
+
+      const hasMore = rows.length > limit;
+      const slice = hasMore ? rows.slice(0, limit) : rows;
+      const items: GameListItem[] = slice.map((row) => ({
+        id: row.id,
+        displayName: row.display_name ?? undefined,
+        folderId: row.folder_id,
+        fingerprint: row.content_fingerprint,
+        movesFingerprint: row.moves_fingerprint,
+        annotationFingerprint: row.annotation_fingerprint,
+        headers: requireJson<ImportedGameHeaders>(
+          row.headers_json,
+          `games.headers_json:${row.id}`,
+        ),
+        initialFen: row.initial_fen,
+        hasVariations: row.has_variations === 1,
+        importedAt: row.imported_at,
+        updatedAt: row.updated_at,
+        revision: row.revision,
+        platform: (row.platform as GamePlatform | null) ?? null,
+        externalId: row.external_id,
+      }));
+      const last = slice[slice.length - 1];
+      return {
+        items,
+        nextCursor: hasMore && last ? `${last.imported_at}:${last.id}` : null,
+      };
+    });
   }
 
+  /**
+   * All lookups go through `tx` — never `this.db` while a transaction is open.
+   */
   private async prepareRecord(
     game: StoredGameRecord,
     scope: GameLibraryScope,
-  ): Promise<StoredGameRecord> {
-    const fps = fingerprintsForGame(game);
-    const folderId =
-      game.folderId ??
-      (
-        await this.db.getFirst<{ id: string }>(
-          `SELECT id FROM game_folders
-           WHERE workspace_id = ? AND generation = ? AND system_key = 'unfiled'`,
-          [scope.workspaceId, scope.generation],
-        )
-      )?.id ??
-      UNFILED_GAME_FOLDER_ID;
-    return {
-      ...game,
-      folderId,
-      fingerprint: game.fingerprint || fps.content,
+    tx: OpeningsSqlDatabase,
+    cache?: Map<string, string>,
+  ): Promise<{ record: StoredGameRecord; fps: Fingerprints }> {
+    if (!game.id) throw new Error('game_id_required');
+    let folderId: string;
+    if (game.folderId) {
+      const cacheKey = `folder:${game.folderId}`;
+      const cached = cache?.get(cacheKey);
+      if (cached) {
+        folderId = cached;
+      } else {
+        const folder = await this.getFolderTx(tx, scope, game.folderId);
+        if (!folder) throw new Error('folder_not_found');
+        folderId = folder.id;
+        cache?.set(cacheKey, folderId);
+      }
+    } else {
+      const cached = cache?.get('unfiled');
+      if (cached) {
+        folderId = cached;
+      } else {
+        folderId = await this.requireUnfiledFolderIdTx(tx, scope);
+        cache?.set('unfiled', folderId);
+      }
+    }
+    const resolved: StoredGameRecord = { ...game, folderId };
+    const fps = await fingerprintsForGame(resolved);
+    const record: StoredGameRecord = {
+      ...resolved,
+      fingerprint: fps.content,
       revision: game.revision ?? 1,
       updatedAt: game.updatedAt ?? Date.now(),
     };
+    return { record, fps };
   }
 
   private async insertGameTx(
     tx: OpeningsSqlDatabase,
     scope: GameLibraryScope,
     game: StoredGameRecord,
+    fps: Fingerprints,
   ): Promise<void> {
-    const fps = fingerprintsForGame(game);
-    // Guard: moves-only match must not overwrite annotated game.
-    const movesMatch = await tx.getFirst<{
-      id: string;
-      annotation_fingerprint: string;
-    }>(
-      `SELECT id, annotation_fingerprint FROM games
-       WHERE workspace_id = ? AND generation = ? AND moves_fingerprint = ?`,
-      [scope.workspaceId, scope.generation, fps.moves],
-    );
-    if (
-      movesMatch &&
-      !mayOverwriteWithMovesOnlyMatch(
-        movesMatch.annotation_fingerprint,
-        fps.annotation,
-        emptyAnnotationFp(),
-      ) &&
-      movesMatch.id === game.id
-    ) {
-      throw new Error('moves_only_overwrite_forbidden');
-    }
-
     await tx.run(
       `INSERT INTO games (
         workspace_id, generation, id, folder_id, display_name,
@@ -1101,66 +1426,126 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
     );
     this.writeCount += 1;
     for (const ann of game.annotations ?? []) {
-      await tx.run(
-        `INSERT INTO game_annotations
-          (workspace_id, generation, game_id, kind, payload_json, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [
-          scope.workspaceId,
-          scope.generation,
-          game.id,
-          ann.kind,
-          JSON.stringify(ann.payload),
-          ann.updatedAt,
-        ],
-      );
-      this.writeCount += 1;
+      await this.insertAnnotationTx(tx, scope, game.id, ann);
     }
+  }
+
+  private async insertAnnotationTx(
+    tx: OpeningsSqlDatabase,
+    scope: GameLibraryScope,
+    gameId: string,
+    ann: StoredGameAnnotation,
+  ): Promise<void> {
+    await tx.run(
+      `INSERT INTO game_annotations
+        (workspace_id, generation, game_id, kind, payload_json, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        scope.workspaceId,
+        scope.generation,
+        gameId,
+        ann.kind,
+        JSON.stringify(ann.payload ?? null),
+        ann.updatedAt,
+      ],
+    );
+    this.writeCount += 1;
+  }
+
+  private async insertTombstoneTx(
+    tx: OpeningsSqlDatabase,
+    scope: GameLibraryScope,
+    id: string,
+    kind: 'game' | 'folder',
+  ): Promise<void> {
+    await tx.run(
+      `INSERT INTO game_deleted_entities
+        (workspace_id, generation, id, entity_kind, deleted_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(workspace_id, generation, id) DO UPDATE SET
+         entity_kind = excluded.entity_kind, deleted_at = excluded.deleted_at`,
+      [scope.workspaceId, scope.generation, id, kind, Date.now()],
+    );
+    this.writeCount += 1;
+  }
+
+  private async findIndexRowByIdTx(
+    tx: OpeningsSqlDatabase,
+    scope: GameLibraryScope,
+    id: string,
+  ): Promise<IndexRow | null> {
+    return tx.getFirst<IndexRow>(
+      `SELECT g.id, g.revision, g.moves_fingerprint, g.content_fingerprint,
+              g.annotation_fingerprint, g.initial_fen, g.platform, g.external_id,
+              s.raw_pgn_sha256
+       FROM games g
+       LEFT JOIN game_sources s
+         ON s.workspace_id = g.workspace_id
+        AND s.generation = g.generation
+        AND s.game_id = g.id
+       WHERE g.workspace_id = ? AND g.generation = ? AND g.id = ?`,
+      [scope.workspaceId, scope.generation, id],
+    );
+  }
+
+  /**
+   * Same-id reimport is only "identical" when every fingerprint is present and
+   * equal, including the full identity of the stored record. Anything
+   * incomplete is treated as divergent (never overwritten, never claimed equal).
+   */
+  private async isSameIdIdenticalTx(
+    tx: OpeningsSqlDatabase,
+    scope: GameLibraryScope,
+    existing: IndexRow,
+    fps: Fingerprints,
+  ): Promise<boolean> {
+    if (!existing.raw_pgn_sha256) return false;
+    if (
+      existing.content_fingerprint !== fps.content ||
+      existing.annotation_fingerprint !== fps.annotation ||
+      existing.raw_pgn_sha256 !== fps.rawPgnSha256
+    ) {
+      return false;
+    }
+    const stored = await this.loadGameTx(tx, scope, existing.id, true);
+    if (!stored) return false;
+    const storedFps = await fingerprintsForGame(stored);
+    return storedFps.identity === fps.identity;
   }
 
   private async detectDuplicatesTx(
     tx: OpeningsSqlDatabase,
     scope: GameLibraryScope,
     game: StoredGameRecord,
-    fps: ReturnType<typeof fingerprintsForGame>,
+    fps: Fingerprints,
   ): Promise<DuplicateHit[]> {
-    const candidates = await tx.getAll<{
-      id: string;
-      revision: number;
-      moves_fingerprint: string;
-      content_fingerprint: string;
-      annotation_fingerprint: string;
-      initial_fen: string;
-      platform: string | null;
-      external_id: string | null;
-    }>(
+    const params: SqlValue[] = [
+      scope.workspaceId,
+      scope.generation,
+      fps.content,
+      fps.moves,
+    ];
+    let externalClause = '';
+    if (game.platform && game.externalId) {
+      externalClause = 'OR (g.platform = ? AND g.external_id = ?)';
+      params.push(game.platform, game.externalId);
+    }
+    const candidates = await tx.getAll<IndexRow>(
       `SELECT g.id, g.revision, g.moves_fingerprint, g.content_fingerprint,
-              g.annotation_fingerprint, g.initial_fen, g.platform, g.external_id
+              g.annotation_fingerprint, g.initial_fen, g.platform, g.external_id,
+              s.raw_pgn_sha256
        FROM games g
+       LEFT JOIN game_sources s
+         ON s.workspace_id = g.workspace_id
+        AND s.generation = g.generation
+        AND s.game_id = g.id
        WHERE g.workspace_id = ? AND g.generation = ?
-         AND (
-           g.content_fingerprint = ?
-           OR g.moves_fingerprint = ?
-           OR g.initial_fen = ?
-           OR (g.external_id IS NOT NULL AND g.external_id = ?)
-         )`,
-      [
-        scope.workspaceId,
-        scope.generation,
-        fps.content,
-        fps.moves,
-        game.initialFen,
-        game.externalId ?? null,
-      ],
+         AND (g.content_fingerprint = ? OR g.moves_fingerprint = ? ${externalClause})`,
+      params,
     );
     const hits: DuplicateHit[] = [];
     for (const row of candidates) {
       if (row.id === game.id) continue;
-      const source = await tx.getFirst<{ raw_pgn_sha256: string }>(
-        `SELECT raw_pgn_sha256 FROM game_sources
-         WHERE workspace_id = ? AND generation = ? AND game_id = ?`,
-        [scope.workspaceId, scope.generation, row.id],
-      );
       const relation = classifyDuplicate(
         {
           moves: fps.moves,
@@ -1171,15 +1556,7 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
           externalId: game.externalId,
           initialFen: game.initialFen,
         },
-        {
-          moves: row.moves_fingerprint,
-          content: row.content_fingerprint,
-          annotation: row.annotation_fingerprint,
-          rawPgnSha256: source?.raw_pgn_sha256 ?? '',
-          platform: row.platform,
-          externalId: row.external_id,
-          initialFen: row.initial_fen,
-        },
+        indexRowToFingerprints(row),
       );
       if (relation !== 'distinct') {
         hits.push({
@@ -1192,6 +1569,7 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
     return hits;
   }
 
+  /** Throws `folder_cycle` when the folder graph contains a loop. */
   private async collectDescendantIds(
     tx: OpeningsSqlDatabase,
     scope: GameLibraryScope,
@@ -1203,80 +1581,116 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
     );
     const children = new Map<string | null, string[]>();
     for (const row of all) {
-      const key = row.parent_id;
-      const list = children.get(key) ?? [];
-      list.push(row.id);
-      children.set(key, list);
+      const list = children.get(row.parent_id);
+      if (list) list.push(row.id);
+      else children.set(row.parent_id, [row.id]);
     }
+    const visited = new Set<string>();
     const out: string[] = [];
     const stack = [rootId];
     while (stack.length) {
       const id = stack.pop()!;
+      if (visited.has(id)) throw new Error('folder_cycle');
+      visited.add(id);
       out.push(id);
       for (const child of children.get(id) ?? []) stack.push(child);
     }
     return out;
   }
 
-  private async assertOwner(scope: GameLibraryScope): Promise<void> {
-    await this.db.withTransaction(async (tx) => this.assertOwnerTx(tx, scope));
-  }
-
-  private async assertOwnerTx(
+  private async assertFolderMoveAllowedTx(
     tx: OpeningsSqlDatabase,
     scope: GameLibraryScope,
+    id: string,
+    parentId: string | null,
   ): Promise<void> {
-    const control = await readControl(tx);
-    if (control && control.owner !== scope.workspaceId) {
-      throw new Error('owner_mismatch');
-    }
-    if (control?.pending) {
-      throw new Error('owner_pending');
+    if (parentId === null) return;
+    if (parentId === id) throw new Error('folder_cycle');
+    const parent = await this.getFolderTx(tx, scope, parentId);
+    if (!parent) throw new Error('folder_parent_missing');
+    const descendants = await this.collectDescendantIds(tx, scope, id);
+    if (descendants.includes(parentId)) throw new Error('folder_cycle');
+    const seen = new Set<string>();
+    let cursor: string | null = parentId;
+    while (cursor) {
+      if (cursor === id || seen.has(cursor)) throw new Error('folder_cycle');
+      seen.add(cursor);
+      const row: { parent_id: string | null } | null = await tx.getFirst<{
+        parent_id: string | null;
+      }>(
+        `SELECT parent_id FROM game_folders
+         WHERE workspace_id = ? AND generation = ? AND id = ?`,
+        [scope.workspaceId, scope.generation, cursor],
+      );
+      cursor = row?.parent_id ?? null;
     }
   }
 
-  private async readMetaNumber(
-    workspaceId: string,
-    generation: number,
-    key: string,
-  ): Promise<number | null> {
-    const row = await this.db.getFirst<{ value: string }>(
-      `SELECT value FROM game_library_meta
-       WHERE workspace_id = ? AND generation = ? AND key = ?`,
-      [workspaceId, generation, key],
+  private async loadMigrationTx(
+    tx: OpeningsSqlDatabase,
+    operationId: string,
+  ): Promise<MigrationOperation | null> {
+    const row = await tx.getFirst<MigrationRow>(
+      `SELECT * FROM migration_operations WHERE operation_id = ?`,
+      [operationId],
     );
     if (!row) return null;
-    const n = Number(row.value);
-    return Number.isSafeInteger(n) ? n : null;
-  }
-
-  private async upsertLibraryMeta(
-    tx: OpeningsSqlDatabase,
-    workspaceId: string,
-    generation: number,
-    key: string,
-    value: string,
-  ): Promise<void> {
-    const existing = await tx.getFirst<{ value: string }>(
-      `SELECT value FROM game_library_meta
-       WHERE workspace_id = ? AND generation = ? AND key = ?`,
-      [workspaceId, generation, key],
+    const counters = requireJson<unknown>(
+      row.counters_json,
+      `migration_operations.counters_json:${operationId}`,
     );
-    if (existing) {
-      await tx.run(
-        `UPDATE game_library_meta SET value = ?
-         WHERE workspace_id = ? AND generation = ? AND key = ?`,
-        [value, workspaceId, generation, key],
-      );
-    } else {
-      await tx.run(
-        `INSERT INTO game_library_meta (workspace_id, generation, key, value)
-         VALUES (?, ?, ?, ?)`,
-        [workspaceId, generation, key, value],
-      );
-    }
-    this.writeCount += 1;
+    assertCounters(counters);
+    const digests = requireJson<unknown>(
+      row.digests_json,
+      `migration_operations.digests_json:${operationId}`,
+    );
+    assertDigests(digests);
+    assertMigrationState(row.state);
+    return {
+      operationId: row.operation_id,
+      ownerId: row.owner_id,
+      sourceRevision: row.source_revision,
+      targetGeneration: row.target_generation,
+      state: row.state,
+      progressCursor: row.progress_cursor,
+      counters,
+      digests,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      detail: optionalJson<Record<string, unknown>>(
+        row.detail_json,
+        `migration_operations.detail_json:${operationId}`,
+      ),
+    };
   }
+}
+
+function assertGenerationNumber(generation: number): void {
+  if (!Number.isSafeInteger(generation) || generation < 1) {
+    throw new Error('generation_invalid');
+  }
+}
+
+function migrationFingerprint(op: MigrationOperation): string {
+  return JSON.stringify([
+    op.state,
+    op.progressCursor,
+    op.counters,
+    op.digests,
+    op.detail ?? null,
+  ]);
+}
+
+function indexRowToFingerprints(row: IndexRow) {
+  return {
+    moves: row.moves_fingerprint,
+    content: row.content_fingerprint,
+    annotation: row.annotation_fingerprint,
+    rawPgnSha256: row.raw_pgn_sha256 ?? '',
+    platform: row.platform,
+    externalId: row.external_id,
+    initialFen: row.initial_fen,
+  };
 }
 
 function folderFromRow(row: FolderRow): GameLibraryFolder {
@@ -1294,15 +1708,30 @@ function rowToRecord(
   row: GameRow,
   rawPgn: string | undefined,
   annotations: Array<{ kind: string; payload_json: string; updated_at: number }>,
-  provenance: { platform?: GamePlatform; externalId?: string } | undefined,
+  provenance: Provenance | undefined,
 ): StoredGameRecord {
-  const headers = parseJson(row.headers_json, {});
-  const moves = parseJson(row.moves_json, []);
-  const analysis = parseJson(row.analysis_meta_json, undefined);
-  const unknownFields = parseJson(row.unknown_fields_json, undefined);
+  const headers = requireJson<ImportedGameHeaders>(
+    row.headers_json,
+    `games.headers_json:${row.id}`,
+  );
+  const moves = requireJson<ImportedChessGame['moves']>(
+    row.moves_json,
+    `games.moves_json:${row.id}`,
+  );
+  const analysis = optionalJson<ImportedChessGame['analysis']>(
+    row.analysis_meta_json,
+    `games.analysis_meta_json:${row.id}`,
+  );
+  const unknownFields = optionalJson<Record<string, unknown>>(
+    row.unknown_fields_json,
+    `games.unknown_fields_json:${row.id}`,
+  );
   const ann: StoredGameAnnotation[] = annotations.map((a) => ({
     kind: a.kind,
-    payload: parseJson(a.payload_json, null),
+    payload: requireJson<unknown>(
+      a.payload_json,
+      `game_annotations.payload_json:${row.id}:${a.kind}`,
+    ),
     updatedAt: a.updated_at,
   }));
   return {

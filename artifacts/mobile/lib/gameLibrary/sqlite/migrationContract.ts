@@ -9,10 +9,20 @@ import type { SqliteGameLibraryRepository } from './SqliteGameLibraryRepository.
 
 export const MIGRATION_CONTRACT_VERSION = 1 as const;
 
+export const UNREADABLE_SOURCE_PREFIX = 'unreadable:';
+
+export function isUnreadableSourceRevision(sourceRevision: string): boolean {
+  return sourceRevision.startsWith(UNREADABLE_SOURCE_PREFIX);
+}
+
 export type GameLibraryMigrationPlan = {
   contractVersion: typeof MIGRATION_CONTRACT_VERSION;
   ownerId: string;
-  /** SHA-256 of the frozen AsyncStorage gameLibrary.v1 document (or empty if unreadable). */
+  /**
+   * SHA-256 of the frozen AsyncStorage gameLibrary.v1 document, or
+   * `unreadable:<sha256>` when the document could not be read (null source).
+   * An empty-string document is a different, readable revision.
+   */
   sourceRevision: string;
   targetGeneration: number;
   /** Stable id derived from owner + sourceRevision + targetGeneration. */
@@ -20,23 +30,27 @@ export type GameLibraryMigrationPlan = {
 };
 
 /** Derives a stable operation id — resume-safe, no randomness. */
-export function buildMigrationOperationId(
+export async function buildMigrationOperationId(
   ownerId: string,
   sourceRevision: string,
   targetGeneration: number,
-): string {
+): Promise<string> {
   return sha256Hex(
     `game-library-migrate|v${MIGRATION_CONTRACT_VERSION}|${ownerId}|${sourceRevision}|${targetGeneration}`,
   );
 }
 
-export function buildMigrationPlan(input: {
+export async function buildMigrationPlan(input: {
   ownerId: string;
+  /** null = source unreadable (distinct from an empty document). */
   sourceDocumentText: string | null;
   targetGeneration: number;
-}): GameLibraryMigrationPlan {
-  const sourceRevision = sha256Hex(input.sourceDocumentText ?? '');
-  const operationId = buildMigrationOperationId(
+}): Promise<GameLibraryMigrationPlan> {
+  const sourceRevision =
+    input.sourceDocumentText === null
+      ? `${UNREADABLE_SOURCE_PREFIX}${await sha256Hex('anychess.gameLibrary.v1:unreadable')}`
+      : await sha256Hex(input.sourceDocumentText);
+  const operationId = await buildMigrationOperationId(
     input.ownerId,
     sourceRevision,
     input.targetGeneration,
@@ -78,9 +92,9 @@ export async function prepareMigrationJournal(
     targetGeneration: plan.targetGeneration,
     progressCursor: null,
     counters: emptyMigrationCounters(),
-    digests: {
-      sourceDocumentSha256: plan.sourceRevision,
-    },
+    digests: isUnreadableSourceRevision(plan.sourceRevision)
+      ? {}
+      : { sourceDocumentSha256: plan.sourceRevision },
     detail: {
       contractVersion: MIGRATION_CONTRACT_VERSION,
       note: '02B preparation only — no data copy',
@@ -95,6 +109,7 @@ export async function resumeMigrationJournal(
   return repo.getMigrationOperation(operationId);
 }
 
+/** Allowed journal transitions; terminal states (published, aborted) have none. */
 export function assertMigrationStateTransition(
   from: MigrationOperationState,
   to: MigrationOperationState,
@@ -137,7 +152,8 @@ export async function compareInventoryHints(
   );
   return {
     asyncBytes: asyncDocumentText?.length ?? 0,
-    asyncSha256: asyncDocumentText == null ? null : sha256Hex(asyncDocumentText),
+    asyncSha256:
+      asyncDocumentText == null ? null : await sha256Hex(asyncDocumentText),
     sqlGames: Number(games?.c ?? 0),
     sqlFolders: Number(folders?.c ?? 0),
   };

@@ -6,6 +6,9 @@ import { SqliteGameLibraryRepository } from './SqliteGameLibraryRepository.ts';
 /**
  * Opens the destination repository on the shared corpus DB.
  * Does not switch GameLibraryStore / AsyncStorage consumers.
+ *
+ * Schema only: the owner may still be unbound. Callers bind a generation with
+ * `repo.ensureGeneration()` after `recordWorkspace`.
  */
 export async function createSqliteGameLibraryRepository(
   db: OpeningsSqlDatabase,
@@ -14,6 +17,5 @@ export async function createSqliteGameLibraryRepository(
   await ensureGameLibrarySchema(db);
   const repo = new SqliteGameLibraryRepository(db);
   await repo.assertNotActivated();
-  await repo.ensureGeneration();
   return repo;
 }

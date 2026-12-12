@@ -28,7 +28,9 @@ export async function projectLibraryForBackupV2(
   withinWarn: boolean;
   withinHard: boolean;
 }> {
+  // Integrity failures (`projection_incomplete`, `source_missing`, invalid JSON) propagate.
   const snapshot = await repo.projectSnapshotV2({ includePgn: true });
+  if (snapshot.version !== 2) throw new Error('projection_incomplete');
   const utf16Units = JSON.stringify(snapshot).length;
   return {
     snapshot,
@@ -43,6 +45,7 @@ export async function projectLibraryForSyncV1Document(
   repo: SqliteGameLibraryRepository,
 ): Promise<{ key: 'anychess.gameLibrary.v1'; document: GameLibrarySnapshot; utf16Units: number }> {
   const snapshot = await repo.projectSnapshotV2({ includePgn: true });
+  if (snapshot.version !== 2) throw new Error('projection_incomplete');
   const document: GameLibrarySnapshot = {
     version: 2,
     folders: snapshot.folders,

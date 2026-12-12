@@ -1,60 +1,38 @@
 # 02B · Schéma SQLite de la bibliothèque de parties
 
-Destination hébergée dans la base corpus existante `anychess_openings_v1.db`. Pas de nouvelle base indépendante.
+Destination dans `anychess_openings_v1.db`. Pas de nouvelle base.
 
 ## Versions distinctes
 
-|Couche|Clé / mécanisme|Valeur 02B|
+|Couche|Mécanisme|Valeur|
 |---|---|---|
-|Marqueur applicatif AsyncStorage|`anychess.storage.schemaVersion`|reste `2` (lot 02A)|
-|PRAGMA SQLite|`user_version`|reste `0` (invariant 02A ; futures valeurs refusées)|
-|Moteur openings|`meta.engine`|`sqlite_v1`|
-|DDL bibliothèque|`meta.library.schema`|`1` — futures `>1` refusées en écriture|
-|Backend actif bibliothèque|`meta.library.active_backend`|`async_v1` (jamais basculé en 02B)|
-|Document historique|clé `anychess.gameLibrary.v1`, payload `version: 2`|inchangé|
+|AsyncStorage app|`storage.schemaVersion`|`2` (02A)|
+|PRAGMA|`user_version`|`0` (refus futur)|
+|Moteur|`meta.engine`|`sqlite_v1`|
+|DDL lib|`meta.library.schema`|`1` (refus `>1`)|
+|Backend live|`meta.library.active_backend`|`async_v1` uniquement en 02B|
+|Document|clé `.v1`, payload snapshot|`version: 2`|
+
+## Générations
+
+|Rôle|Où|
+|---|---|
+|Pointeur actif / préparation / validé non publié|`game_library_meta` avec **`generation = 0`** (plan de contrôle)|
+|Données (dossiers, parties, sources…)|`generation >= 1`|
+|`prepareGeneration(n)`|écrit `preparing_generation` en gen 0 **sans** changer `active_generation`|
+|Publication backend SQLite|**interdite** en 02B|
 
 ## Tables
 
-Clés composées `(workspace_id, generation, …)`. Propriétaire explicite via `workspace_id` (aligné sur `workspace.control.v1`). Génération isolée pour migration future.
+`game_library_meta`, `game_folders`, `games`, `game_sources`, `game_annotations`, `game_deleted_entities`, `migration_operations` — clés composées `(workspace_id, generation, …)`, FK composites, index dossier/date, content/moves/annotation fingerprints, joueurs, `platform+external_id` (pas d’index métier « tout FEN initial » pour la dédup batch).
 
-### `game_library_meta`
-Métadonnées par espace/génération (`active_generation`, digests locaux, etc.).
+## Intégrité applicative
 
-### `game_folders`
-Dossiers et sous-dossiers. `system_key='unfiled'` pour le dossier système. FK parent composite (NULL autorisé). `revision` monotone.
+- Propriétaire : liaison `workspace.control.v1` obligatoire ; `pending` refuse ; pas de défaut guest.
+- Dossiers : pas de self-parent, pas de cycle, unfiled protégé.
+- JSON métier : corruption ≠ absence ; projection incomplete refusée.
+- Transactions : file unique, `BEGIN IMMEDIATE`, handle `tx` exclusif dans les callbacks.
 
-### `games`
-Identité stable `id`, dossier, empreintes `moves_fingerprint` / `content_fingerprint` / `annotation_fingerprint`, en-têtes JSON, FEN initiale, coups JSON, drapeaux variantes, colonnes de filtre (`white`, `black`, `result`, `game_date`), provenance (`platform`, `external_id`), `unknown_fields_json` (champs historiques inconnus), `analysis_meta_json` (badge d’analyse volontairement persisté, distinct du cache Stockfish session). FK vers `game_folders`.
+## Couverture historique
 
-### `game_sources`
-PGN original (`raw_pgn`), `raw_pgn_sha256`, `provenance_json`. Séparé de la liste pour ne pas matérialiser tous les PGN en mémoire.
-
-### `game_annotations`
-Carrés, flèches, surcharges NAG/commentaires, payloads libres par `kind`.
-
-### `game_deleted_entities`
-Tombstones (`game` \| `folder`) pour ne pas ressusciter via sync/restauration.
-
-### `migration_operations`
-Journal 02C : `operation_id` stable, `owner_id`, `source_revision`, `target_generation`, `state`, `progress_cursor`, compteurs, digests, reprise.
-
-## Index
-
-- `game_folders(workspace_id, generation, parent_id, sort_index)`
-- `games(workspace_id, generation, folder_id, imported_at DESC, id)`
-- `games(…, content_fingerprint)`, `games(…, moves_fingerprint)`, `games(…, annotation_fingerprint)`
-- `games(…, white, black)`, `games(…, platform, external_id)`
-- `game_deleted_entities(…, entity_kind)`
-- `migration_operations(owner_id, updated_at)`
-
-## Intégrité
-
-- `PRAGMA foreign_keys = ON` sur la connexion (héritage 02A).
-- FK composites dossiers → dossiers, parties → dossiers, sources/annotations → parties (`ON DELETE CASCADE` sur sources/annotations).
-- `ensureGameLibrarySchema` refuse schéma incomplet, `library.schema` invalide ou futur, backend inconnu.
-- Transactions `BEGIN IMMEDIATE`, file d’écriture unique (Expo / `NodeOpeningsSqlDatabase`), rollback sur erreur, pas de transaction distribuée avec AsyncStorage.
-- Vérification propriétaire (`workspace.control.v1`) avant écritures métier.
-
-## Couverture des données historiques
-
-Conservés : PGN brut, coups, en-têtes, joueurs, résultat, dates, FEN initiale, variantes (drapeau + texte), commentaires/NAG dans coups et/ou annotations, carrés/flèches, provenance et ids externes, dossier, métadonnées, analyses volontairement sauvegardées, champs inconnus via `unknown_fields_json`. Export fidèle via `projectSnapshotV2({ includePgn: true })`.
+PGN brut, coups, en-têtes, joueurs, résultat, dates, FEN, variantes, commentaires, NAG, annotations (carrés/flèches), provenance, ids externes **qualifiés plateforme**, dossier, métadonnées, analyses volontairement sauvées, `unknown_fields_json`.

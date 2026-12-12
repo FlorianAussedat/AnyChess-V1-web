@@ -50,6 +50,7 @@ describe('lot 02A non-regression with library tables', () => {
   it('preserves repertoire snapshot alongside game library rows', async () => {
     const repo = await createSqliteGameLibraryRepository(nodeDb);
     await recordWorkspace(nodeDb, null, 'guest', null);
+    await repo.ensureGeneration();
     await repo.createGame(synthGame(1));
     const snap = emptyRepertoireStore();
     const now = new Date().toISOString();

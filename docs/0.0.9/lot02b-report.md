@@ -2,84 +2,72 @@
 
 ## Décision proposée à Florian
 
-La destination SQLite est construite **dans la base corpus existante**, derrière une interface de dépôt, **sans activer** le nouveau backend et **sans migrer** `anychess.gameLibrary.v1`. Lot 02C reste distinct. Conserver le brouillon jusqu’à revue.
+La destination SQLite est construite **dans la base corpus existante**, derrière une interface de dépôt, **sans activer** le nouveau backend et **sans migrer** `anychess.gameLibrary.v1`. Orientation architecturale acceptée ; **fusion non autorisée**. Conserver le brouillon.
 
-Base d’intégration : `major-update/0.0.9` après fusion autorisée de #228 (`8977a90c90cd85da2aa0c61f3502045eb987e427`). Branche `cursor/game-library-sqlite-02b-ea59`. Aucune intervention sur 0.0.8, main, #224 ou Supabase. Aucun APK ni `versionCode`.
+Base : `major-update/0.0.9` après #228. Branche `cursor/game-library-sqlite-02b-ea59`. PR [#229](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/229). Aucune intervention 0.0.8 / main / #224 / Supabase. Aucun APK ni `versionCode`.
+
+## Passe de fiabilisation (post-8418002)
+
+Défauts reproduits puis corrigés :
+
+|#|Défaut confirmé|Correction|
+|---|---|---|
+|1|`node:crypto` statique dans `fingerprints.ts`|SHA-256 via `personalBackup/integrity.ts` (WebCrypto / RN / Node) ; digests Unicode vérifiés|
+|2|Lectures sans revalidation propriétaire ; défaut `guest`|`resolveScope` exige liaison SQL ; refuse `pending` / mismatch ; `invalidateScope` ; pas de guest implicite|
+|3|`active_generation` lu en gen=`gen` vs écrit en gen=`0`|Pointeur contrôle en `generation=0` ; `prepareGeneration` ne touche pas l’actif|
+|4|`prepareRecord` → `this.db` depuis une transaction|Handle `tx` obligatoire ; test d’hygiène qui échoue sur appel extérieur|
+|5|Cycles de dossiers possibles|Refus self/descendant/cycle ; garde visited sur descendants|
+|6|JSON invalide → objet vide|`requireJson` / `optionalJson` ; projection incomplète → erreur|
+|7|Annotations séparées hors empreinte ; FEN en index doublons|Empreinte complète (+ identity) ; index doublons sans FEN ; ids externes qualifiés plateforme|
+|8|Journal migration peu protégé|Owner, gen cible, transitions, compteurs/digests stricts, source `unreadable:` ≠ vide|
+|9|Coût FEN standard|Candidats uniquement content/moves/external|
 
 ## 1. Architecture retenue
 
-Étendre `anychess_openings_v1.db` (choix audit / architecture cible). Tables `game_*` + `migration_operations`. `GameLibraryStore` continue d’utiliser AsyncStorage. Activation contrôlée uniquement via `meta.library.active_backend` (reste `async_v1`).
+Étendre `anychess_openings_v1.db`. Tables `game_*` + `migration_operations`. `GameLibraryStore` reste AsyncStorage. `meta.library.active_backend = async_v1`.
 
-Code : `artifacts/mobile/lib/gameLibrary/sqlite/*`, adaptateur réel `NodeOpeningsSqlDatabase` pour tests Node.
+## 2–5. Schéma, intégrité, historique, dédup
 
-## 2. Schéma et index
+Voir [lot02b-sqlite-schema.md](lot02b-sqlite-schema.md). Empreintes : moves / content / annotation (PGN+coups+annotations+analyse+unknown+variantes) / identity. Jamais « identique » sur empreintes insuffisantes.
 
-Voir [lot02b-sqlite-schema.md](lot02b-sqlite-schema.md).
+## 6. Cartographie `gameLibrary.v1`
 
-## 3. Garanties d’intégrité
-
-- Identité stable, propriétaire (`workspace_id`), génération, révisions.
-- FK composites, tombstones, file d’écriture, `BEGIN IMMEDIATE`, rollback, refus des schémas futurs (`user_version` et `library.schema`).
-- Pas de transaction distribuée SQLite ↔ AsyncStorage.
-
-## 4. Couverture des données historiques
-
-PGN original, coups, en-têtes, joueurs, résultat, dates, FEN, variantes, commentaires, NAG, annotations (carrés/flèches), provenance, ids externes, dossiers, métadonnées, analyses volontairement sauvegardées, `unknown_fields_json`. Projection fidèle `projectSnapshotV2`.
-
-## 5. Stratégie de déduplication
-
-Empreintes distinctes : coups seuls, contenu (contrat actuel `fingerprintGame`), annotations + PGN. Relations : identique ; mêmes coups / annotations différentes ; multi-plateforme ; même FEN / parties différentes ; collision ; réimport modifié. **Jamais** écraser une partie annotée par un match coups-seuls. Les divergences sont conservées (nouvelles lignes ou skip explicite).
-
-## 6. Cartographie `gameLibrary.v1` (consommateurs / producteurs)
-
-|Domaine|Chemins principaux|
-|---|---|
-|Store / clé|`GameLibraryStore.ts`, `StorageKeys.gameLibrary` → `anychess.gameLibrary.v1`|
-|Dossiers / non classées|`folders.ts`, `unfiledFolder.ts`|
-|Import PGN|`importPgnGames.ts`, `importSelectedPgnGames.ts`, `importPipeline.ts`, `pickPgnFiles.ts`, `PersonalGameImport.tsx`, `PgnImportPanel.tsx`|
-|Chess.com / Lichess|`fetchPublicGames.ts` → même pipeline d’import|
-|Lecteur / analyseur|`gameReader/*`, `saveReaderGameToLibrary.ts`, `openPgnInAnalyzer.ts`, `parties/analyzer.tsx`|
-|Favoris / enrichissements openings|séparés (`openingEnrichments`) — hors document parties|
-|Recherche / filtres UI|écrans `parties/*`, listes store|
-|Analyses persistées|badge retiré au load store ; session mémoire ; SQLite prévoit `analysis_meta_json`|
-|Sync|`syncableKeys.ts`, `mergeDocuments.mergeGameLibrary`|
-|Sauvegardes / restauration|`personalBackup/*`, inventaire / validateBusiness|
-|Suppressions|`syncDeletedIds` / `game_deleted_entities`|
-|Changement de compte|`accountSpace`, contrôles 02A, isolation `workspace_id` ; `CloudSyncEngine.discardRepertoireCache` invalide aussi `gameLibraryStore` (écart carte domaine corrigé)|
+Inchangée : store AsyncStorage, imports PGN/Chess.com/Lichess, lecteur/analyseur, sync `mergeGameLibrary`, backups, tombstones. Cache store invalidé au changement de compte (`CloudSyncEngine`).
 
 ## 7. Résultats de tests
 
 |Suite|Résultat|
 |---|---|
-|`gameLibrarySqlite.test.ts`|18/18|
-|`lot02aNonRegression.test.ts`|4/4|
-|`gameLibrarySqlitePerf.test.ts`|2/2|
-|Rejeu `startup02a` + `guest02a` + openings corpus + `gameLibrary.test.ts`|67/67|
+|SQLite 02B (sqlite + reliability + perf + non-régression)|55/55|
+|Rejeu 02A (`startup02a`, `guest02a`) + openings + accountCache|41/41 ciblés|
+|Typecheck mobile|OK|
+|Graphe fingerprints sans `node:crypto` statique|OK|
+|Digest Unicode `café ♟️` stable|OK|
 
-Scénarios couverts : bibliothèque vide ; 100 / 1k / 10k (et exploratoire 50k) ; grand PGN ; variantes/commentaires/annotations ; dossiers imbriqués ; déplacement ; suppression ; doublons/collisions ; réimport ; propriétaires / invité ; écriture interrompue ; rollback ; close/reopen fichier ; writers concurrents ; AsyncStorage saturé (refus d’écriture) + journal migration ; non-activation backend.
+Suite générale : non rejouée en entier ici ; comparer à baseline identique avant d’attribuer une régression (historique déjà rouge hors 02B).
 
 ## 8. Performance
 
-Voir [lot02b-performance.md](lot02b-performance.md). Édition/page SQLite = écritures ciblées (2), pas de rewrite global.
+Voir [lot02b-performance.md](lot02b-performance.md). Dédup sans index FEN ; édition toujours ciblée (peu d’écritures).
 
 ## 9. Compatibilité sauvegarde / cloud
 
-Projections `projectLibraryForBackupV2` et `projectLibraryForSyncV1Document` conservent le contrat documentaire temporaire. Limite cloud : document entier encore exigé — signaler hors plafond, aucune réduction silencieuse, pas de changement Supabase, pas de double écriture permanente.
+Projections strictes : échec d’intégrité → pas de snapshot « valide ». Contrat distant monolithique inchangé. Pas de double écriture.
 
 ## 10. Risques résiduels (priorisés)
 
-1. **Élevé** — Recette Android 02A toujours absente ; WAL / FK / perf natives non prouvés sur Pixel.
-2. **Élevé** — Activation prématurée ou ancien binaire réécrivant AsyncStorage après une future bascule (02C doit verrouiller le chemin).
-3. **Moyen** — Import avec détection de doublons coûteux sur très gros corpus si l’index ne tient pas en mémoire JS.
-4. **Moyen** — Projection sync monolithique peut dépasser les plafonds cloud sans protocole paginé.
-5. **Moyen** — Suite générale historiquement rouge (hors 02B) : comparer à baseline identique avant d’attribuer une régression.
-6. **Faible** — Web : corpus toujours mémoire ; durabilité web hors scope 02B.
-7. **Faible** — Favoris absents du domaine parties (openings only) ; recherche globale UI encore limitée aux dossiers (API SQLite `search` prête côté destination).
+1. **Élevé** — Recette Android 02A / Expo SQLite native non prouvée.
+2. **Élevé** — Activation prématurée ou ancien binaire réécrivant AsyncStorage après bascule future.
+3. **Moyen** — Lectures SQL désormais transactionnelles (cohérence owner) : coût à mesurer sur Pixel.
+4. **Moyen** — Projection sync monolithique hors plafond cloud.
+5. **Moyen** — Suite générale historiquement rouge : baseline obligatoire.
+6. **Faible** — Web corpus mémoire ; pas de favoris parties ; search UI limitée.
+7. **Faible** — `identity` inclut dossier/nom : réimport après rename local = divergent (conservateur, voulu).
 
-## 11. Préconditions lot 02C
+## 11. Préconditions 02C
 
-Voir [lot02c-migration-contract.md](lot02c-migration-contract.md).
+Voir [lot02c-migration-contract.md](lot02c-migration-contract.md). Copie historique **sans** déduplication automatique.
 
 ## 12. SHA GitHub
 
-SHA du commit de code testé : `23fe1ac2f78c9c3d9fa63b7c5924309a0623663f`. Le HEAD exact de la PR brouillon est indiqué sur GitHub / description de PR pour éviter une référence circulaire dans ce fichier.
+Point de départ passe : `8418002a3423f481ce9b802ea6851fb0ecb0513f`. HEAD final de la PR après cette passe : indiqué sur la description GitHub de #229.

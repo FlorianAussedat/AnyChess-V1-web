@@ -7,3 +7,5 @@ export * from './ensureGameLibrarySchema.ts';
 export * from './migrationContract.ts';
 export * from './projections.ts';
 export * from './createSqliteGameLibrary.ts';
+export * from './generationMeta.ts';
+export * from './jsonStrict.ts';

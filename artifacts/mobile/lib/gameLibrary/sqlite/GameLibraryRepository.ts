@@ -20,8 +20,16 @@ import type { GameLibraryFolder } from '../types.ts';
 export type GameLibraryRepository = {
   readonly backend: LibraryBackend;
 
+  /** Resolves owner + active generation from the SQL control plane (never defaults to guest). */
   getScope(): Promise<GameLibraryScope>;
-  ensureGeneration(generation?: number): Promise<GameLibraryScope>;
+  /** Binds the active generation of the current control owner without overwriting an existing one. */
+  ensureGeneration(): Promise<GameLibraryScope>;
+  /** Explicit, deliberate move of the active generation (02C publish step / tests). */
+  ensureActiveGeneration(generation: number): Promise<GameLibraryScope>;
+  /** Records a target generation without changing the active one. */
+  prepareGeneration(targetGeneration: number): Promise<GameLibraryScope>;
+  /** Drops the cached scope hint (account switch). */
+  invalidateScope(): void;
 
   createFolder(
     name: string,
@@ -82,6 +90,6 @@ export type GameLibraryRepository = {
         MigrationOperation,
         'state' | 'progressCursor' | 'counters' | 'digests' | 'detail'
       >
-    >,
+    > & { expectedUpdatedAt?: number },
   ): Promise<MigrationOperation | null>;
 };

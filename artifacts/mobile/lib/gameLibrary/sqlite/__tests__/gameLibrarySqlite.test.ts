@@ -35,6 +35,7 @@ describe('lot 02B game library SQLite', () => {
     db = NodeOpeningsSqlDatabase.open(':memory:');
     repo = await createSqliteGameLibraryRepository(db);
     await recordWorkspace(db, null, 'guest', null);
+    await repo.ensureGeneration();
   });
 
   afterEach(async () => {
@@ -228,20 +229,20 @@ describe('lot 02B game library SQLite', () => {
     // same initial fen always true vs base — classifier returns the relation
     const relation = classifyDuplicate(
       {
-        ...fingerprintsForGame(sameFen),
+        ...(await fingerprintsForGame(sameFen)),
         initialFen: sameFen.initialFen,
       },
       {
-        ...fingerprintsForGame(base),
+        ...(await fingerprintsForGame(base)),
         initialFen: base.initialFen,
       },
     );
     assert.equal(relation, 'same_initial_position_different_games');
   });
 
-  it('forbids moves-only overwrite of annotated games', () => {
-    const empty = annotationFingerprint({ moves: [] });
-    const rich = annotationFingerprint({
+  it('forbids moves-only overwrite of annotated games', async () => {
+    const empty = await annotationFingerprint({ moves: [] });
+    const rich = await annotationFingerprint({
       moves: [{ comment: 'x' }],
       rawPgn: '1. e4 {x}',
     });
@@ -252,10 +253,9 @@ describe('lot 02B game library SQLite', () => {
   it('isolates owners and guest sessions', async () => {
     await repo.createGame(synthGame(1));
     const dbB = NodeOpeningsSqlDatabase.open(':memory:');
-    const repoA = await createSqliteGameLibraryRepository(dbB);
-    await recordWorkspace(dbB, null, 'user_A', null);
-    // New scope after owner binding — recreate repository scope.
     const repoBound = await createSqliteGameLibraryRepository(dbB);
+    await recordWorkspace(dbB, null, 'user_A', null);
+    await repoBound.ensureGeneration();
     await repoBound.createGame(synthGame(1));
     assert.equal((await repo.count()).games, 1);
     assert.equal((await repoBound.count()).games, 1);
@@ -302,10 +302,12 @@ describe('lot 02B game library SQLite', () => {
     const fileDb = NodeOpeningsSqlDatabase.open(path);
     const fileRepo = await createSqliteGameLibraryRepository(fileDb);
     await recordWorkspace(fileDb, null, 'guest', null);
+    await fileRepo.ensureGeneration();
     await fileRepo.createGame(synthGame(5));
     await fileDb.close();
     const reopened = NodeOpeningsSqlDatabase.open(path);
     const repo2 = await createSqliteGameLibraryRepository(reopened);
+    await repo2.ensureGeneration();
     assert.equal((await repo2.count()).games, 1);
     assert.equal((await repo2.getGame('game_5', { includePgn: true }))?.id, 'game_5');
     await reopened.close();
@@ -329,7 +331,7 @@ describe('lot 02B game library SQLite', () => {
     storage.setItem = async () => {
       throw new Error('async_storage_refused');
     };
-    const plan = buildMigrationPlan({
+    const plan = await buildMigrationPlan({
       ownerId: 'guest',
       sourceDocumentText: '{"version":2,"folders":[],"games":[]}',
       targetGeneration: 2,
