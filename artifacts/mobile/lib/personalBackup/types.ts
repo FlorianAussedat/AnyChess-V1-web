@@ -151,6 +151,24 @@ export type PersonalCloudHoldRecord = {
   backupId?: string | null;
 };
 
+/**
+ * Durable intent for decision A (keep-local) atomic replace.
+ * Survives a lost HTTP response after the server already committed.
+ */
+export type KeepLocalReplaceIntent = {
+  version: 1;
+  ownerId: string;
+  expectedGeneration: number;
+  newGeneration: number;
+  /** Score stage token (`score-${expected}-${digest}`) or empty when no journal. */
+  token: string;
+  scoreDigest: string | null;
+  generationPayload: string;
+  /** Digest of the expected remote docs map after replace (local + generation). */
+  docsDigest: string;
+  createdAtIso: string;
+};
+
 /** Durable restore journal (survives process death). */
 export type PersonalRestoreJournal = {
   version: 1;

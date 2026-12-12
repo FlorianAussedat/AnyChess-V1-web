@@ -14,6 +14,7 @@ import {
 } from '../cloud/accountSpace.ts';
 import { docsIntegrityDigest } from './integrity.ts';
 import type {
+  KeepLocalReplaceIntent,
   PersonalCloudHoldRecord,
   PersonalRestoreJournal,
 } from './types.ts';
@@ -24,6 +25,8 @@ export const PERSONAL_RESTORE_STAGING_KEY =
   'anychess.personalBackup.stagingDocs.v1';
 export const PERSONAL_CLOUD_HOLD_KEY =
   'anychess.personalBackup.cloudHold.v1';
+export const KEEP_LOCAL_REPLACE_INTENT_KEY =
+  'anychess.personalBackup.keepLocalReplaceIntent.v1';
 
 export async function readRestoreJournal(
   storage: KeyValueStorage,
@@ -117,6 +120,45 @@ export async function clearPersistedCloudHold(
   storage: KeyValueStorage,
 ): Promise<void> {
   await storage.removeItem(PERSONAL_CLOUD_HOLD_KEY);
+}
+
+export async function readKeepLocalReplaceIntent(
+  storage: KeyValueStorage,
+): Promise<KeepLocalReplaceIntent | null> {
+  const raw = await storage.getItem(KEEP_LOCAL_REPLACE_INTENT_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as KeepLocalReplaceIntent;
+    if (
+      parsed?.version !== 1 ||
+      typeof parsed.ownerId !== 'string' ||
+      typeof parsed.expectedGeneration !== 'number' ||
+      typeof parsed.newGeneration !== 'number' ||
+      typeof parsed.token !== 'string' ||
+      typeof parsed.generationPayload !== 'string' ||
+      typeof parsed.docsDigest !== 'string' ||
+      typeof parsed.createdAtIso !== 'string' ||
+      (parsed.scoreDigest != null && typeof parsed.scoreDigest !== 'string')
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export async function writeKeepLocalReplaceIntent(
+  storage: KeyValueStorage,
+  intent: KeepLocalReplaceIntent,
+): Promise<void> {
+  await storage.setItem(KEEP_LOCAL_REPLACE_INTENT_KEY, JSON.stringify(intent));
+}
+
+export async function clearKeepLocalReplaceIntent(
+  storage: KeyValueStorage,
+): Promise<void> {
+  await storage.removeItem(KEEP_LOCAL_REPLACE_INTENT_KEY);
 }
 
 /** True when journal/recovery must block hold release and normal sync resume. */

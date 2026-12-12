@@ -555,6 +555,98 @@ test('private cloud v2 verifies its digest and restores a negative journal', asy
   assert.equal((await loadScore(line, owner)).results[0]?.delta, -3);
 });
 
+test('keep-local reconciles a lost HTTP response without a second destructive replace', async t => {
+  const { CloudSyncEngine } = await import('../../cloud/CloudSyncEngine.ts');
+  const { MemoryCloudAuth, MemoryCloudRemote } = await import('../../cloud/MemoryCloud.ts');
+  const { setCloudEngineForTests } = await import('../../cloud/cloudStore.ts');
+  const { resolvePostRestoreDecision } = await import('../../cloud/postRestoreResume.ts');
+  const {
+    readPersistedCloudHold, writePersistedCloudHold, readKeepLocalReplaceIntent,
+  } = await import('../../personalBackup/restoreJournal.ts');
+  const { MemoryKeyValueStorage } = await import('../../storage/KeyValueStorage.ts');
+  const { __resetCloudOperationCoordinatorForTests } = await import('../../cloud/operationCoordinator.ts');
+  const { WORKSPACE_GENERATION_DOC_KEY } = await import('../../cloud/workspaceGeneration.ts');
+  const db = new DatabaseSync(':memory:');
+  t.mock.method(ExpoOpeningsSqlDatabase, 'open', async () =>
+    mockAdapter(db) as unknown as ExpoOpeningsSqlDatabase);
+  const storage = new MemoryKeyValueStorage();
+  __resetCloudOperationCoordinatorForTests(storage);
+  const auth = new MemoryCloudAuth();
+  const remote = new MemoryCloudRemote();
+  const engine = new CloudSyncEngine(storage, auth, remote);
+  setCloudEngineForTests(engine);
+  t.after(() => {
+    engine.dispose();
+    setCloudEngineForTests(null);
+    __resetCloudOperationCoordinatorForTests(new MemoryKeyValueStorage());
+    db.close();
+  });
+  auth.seed('lost-http@example.test', 'secret1', 'lost-http-owner');
+  const signed = await engine.signIn('lost-http@example.test', 'secret1');
+  assert.ok(signed.ok);
+  const owner = signed.user.id;
+  const line = buildOpeningLineIdentity({ fileId: 'p', pathId: 'l' });
+  await appendScoreEvent({
+    attemptId: 'local', episodeId: 'local', sequence: 0, rulesVersion: 1,
+    at: 1000, line, mode: 'play', kind: 'wrong',
+  }, owner);
+  Object.assign(remote, {
+    openingScoreRemote: () => ({
+      async push() {},
+      async pull(_generation: number, cursor: string) {
+        return { cursor, events: [], more: false };
+      },
+    }),
+  });
+  let replaceCount = 0;
+  let blockReconcileList = false;
+  const replace = remote.replaceWorkspaceAtomic.bind(remote);
+  const listDocuments = remote.listDocuments.bind(remote);
+  t.mock.method(remote, 'replaceWorkspaceAtomic', async (userId: string, input: Parameters<typeof replace>[1]) => {
+    replaceCount += 1;
+    const result = await replace(userId, input);
+    // Server committed; HTTP body never reaches the client, then the process dies
+    // before catch-path reconciliation can list documents.
+    blockReconcileList = true;
+    throw new Error('http_response_lost');
+  });
+  t.mock.method(remote, 'listDocuments', async (userId: string) => {
+    if (blockReconcileList) throw new Error('process_died_before_reconcile');
+    return listDocuments(userId);
+  });
+  await writePersistedCloudHold(storage, {
+    version: 1, ownerId: owner, reason: 'restore', sinceIso: new Date().toISOString(),
+  });
+  engine.beginPersonalBackupHold();
+
+  const first = await resolvePostRestoreDecision({
+    storage, remote, userId: owner, decision: 'keep-local',
+  });
+  assert.equal(first.ok, false);
+  assert.ok(await readPersistedCloudHold(storage), 'hold stays when the outcome is still ambiguous');
+  const intent = await readKeepLocalReplaceIntent(storage);
+  assert.ok(intent);
+  assert.equal(intent?.newGeneration, 1);
+  blockReconcileList = false;
+  const remoteGen = JSON.parse(
+    String((await remote.listDocuments(owner))
+      .find(d => d.docKey === WORKSPACE_GENERATION_DOC_KEY && !d.deletedAt)?.payload),
+  ) as { generation: number };
+  assert.equal(remoteGen.generation, 1, 'server already committed the first replace');
+  assert.equal(replaceCount, 1);
+
+  // Simulate app restart: same durable storage, new decision attempt.
+  const second = await resolvePostRestoreDecision({
+    storage, remote, userId: owner, decision: 'keep-local',
+  });
+  if (!second.ok) throw new Error(JSON.stringify(second));
+  assert.equal(second.workspaceGeneration, 1);
+  assert.equal(replaceCount, 1, 'must not issue a second destructive replace');
+  assert.equal(await readPersistedCloudHold(storage), null);
+  assert.equal(await readKeepLocalReplaceIntent(storage), null);
+  assert.equal((await loadScore(line, owner)).results[0]?.delta, -3);
+});
+
 test('workspace decisions keep, defer and restore the score generation under the real coordinator', async t => {
   const { CloudSyncEngine } = await import('../../cloud/CloudSyncEngine.ts');
   const { MemoryCloudAuth, MemoryCloudRemote } = await import('../../cloud/MemoryCloud.ts');

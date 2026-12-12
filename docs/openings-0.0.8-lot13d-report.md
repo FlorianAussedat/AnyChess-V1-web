@@ -2,6 +2,28 @@
 
 Base vérifiée `ba3684236b9f96c192a450834b593a5260c76eb9`, après les fusions #220 et #221.
 
+## Clôture · Fiabilisation + Preview vc30
+
+Branche `cursor/lot13d-score-cloud-252d` · PR #222 · point de départ distant `ac241171477374698c534d759d676832d4b22698`.
+
+### Anomalie corrigée
+
+Réponse HTTP perdue après un remplacement A validé : l’intention durable (`keepLocalReplaceIntent`) conserve génération, digest et jeton de préparation. À la reprise, réconciliation sans second remplacement destructif ; hold conservé si le résultat reste ambigu. Test dédié dans `revisionScoreStore.test.ts`.
+
+### Vérifications de cette passe
+
+- TypeScript mobile OK
+- Batterie ciblée (score, backups, Lot 10/11, Preview verify) : 131/131
+- Captures web (non Pixel) : `docs/lot13d/captures/`
+- Checklist Pixel : `docs/lot13d/pixel-checklist.md`
+- Déploiement Supabase (non appliqué) : `docs/lot13d/supabase-deployment.md`
+- Docker / staging hébergé : indisponible ici — recette SQL/Auth locale déjà documentée ci-dessous ; contrôles hébergés ouverts
+- Preview : `com.anychess.preview` · **versionCode 30** (après vc29 `ba36842`)
+
+### Hors scope confirmé
+
+Pas de migration production · pas de lot 13E · pas de refonte stockage 0.0.9 · pas de restauration destructive sur données personnelles.
+
 ## Cartographie du point de départ
 
 Les documents privés transitent par `user_documents`, avec propriétaire Supabase et révision conditionnelle. Le coordinateur des lots 09–10 encadre les changements de compte, les sauvegardes et la reprise A/B/C. Les protections distantes ci-dessous sont des propriétés du code et des migrations préparées, à confirmer sur une instance autorisée.
