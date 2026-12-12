@@ -241,7 +241,10 @@ describe('lot 02B reliability: owner isolation and generations', () => {
     await recordWorkspace(db, null, 'user_A', null);
     await repo.ensureGeneration();
     await assert.rejects(() => repo.ensureActiveGeneration(3), /generation_publish_forbidden/);
-    await repo.ensureActiveGeneration(3, { allowPublish: true, reason: 'test' });
+    await assert.rejects(repo.ensureActiveGeneration(3,{allowPublish:true,reason:'test'}),/generation_publish_forbidden/);
+    await db.run("UPDATE game_library_meta SET value='3' WHERE key='active_generation'");
+    await assert.rejects(repo.count(),/owner_mismatch/);
+    await repo.reattachToBoundOwner();
     const again = await repo.ensureGeneration();
     assert.equal(again.generation, 3);
     assert.equal((await repo.getScope()).generation, 3);
@@ -281,7 +284,7 @@ describe('lot 02B reliability: owner isolation and generations', () => {
     await recordWorkspace(db, null, 'user_A', null);
     await repo.ensureGeneration();
     await repo.prepareGeneration(2);
-    await repo.ensureActiveGeneration(2, { allowPublish: true, reason: 'test' });
+    await assert.rejects(repo.ensureActiveGeneration(2,{allowPublish:true,reason:'migration_02c'}),/generation_publish_forbidden/);
     await repo.assertNotActivated();
   });
 });
@@ -621,7 +624,9 @@ describe('lot 02B reliability: migration journal', () => {
     assert.equal(stored?.counters.gamesCopied, 3);
 
     await repo.updateMigrationOperation('op1', { state: 'validating' });
-    await repo.updateMigrationOperation('op1', { state: 'published' });
+    await assert.rejects(repo.updateMigrationOperation('op1',{state:'published'}),/generation_publish_forbidden/);
+    assert.equal((await repo.getMigrationOperation('op1'))?.state,'validating');
+    await db.run("UPDATE migration_operations SET state='published' WHERE operation_id='op1'");
     const noop = await repo.updateMigrationOperation('op1', { state: 'published' });
     assert.equal(noop?.state, 'published');
     await assert.rejects(

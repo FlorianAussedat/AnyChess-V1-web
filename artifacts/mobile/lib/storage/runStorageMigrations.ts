@@ -444,6 +444,9 @@ export async function runStorageMigrations(
     if (storage === nativeStartupStorage && open === getOpeningsSqliteDb)
       await inspectNativeDirectory(from === null);
     const db = await open();
+    // 02C synthetic databases must never enter the normal UI / sync lifecycle.
+    if (await db.getFirst('SELECT value FROM meta WHERE key = ?', ['fixture.02c']))
+      throw new StartupBlocked('interrupted');
     const control = await readControl(db);
     if (control && (control.pending || control.owner !== owner)) throw new StartupBlocked('owner');
     if (!control && restoring && !active) throw new StartupBlocked('owner');

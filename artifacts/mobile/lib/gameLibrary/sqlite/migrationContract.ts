@@ -1,5 +1,6 @@
+import { historicalLibrary, parseHistorical } from './historicalLibrary.ts';
 /**
- * Lot 02C migration contract — structures and helpers only.
+ * Lot 02C journal and decision helpers. Only migrationCoordinator commits.
  * No copy of real user data, no deletion of historical keys, no automatic switch.
  */
 import type { OpeningsSqlDatabase } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
@@ -152,8 +153,7 @@ export async function compareInventoryHints(
   );
   return {
     asyncBytes: asyncDocumentText?.length ?? 0,
-    asyncSha256:
-      asyncDocumentText == null ? null : await sha256Hex(asyncDocumentText),
+    asyncSha256: asyncDocumentText == null ? null : await sha256Hex(asyncDocumentText),
     sqlGames: Number(games?.c ?? 0),
     sqlFolders: Number(folders?.c ?? 0),
   };
@@ -161,12 +161,7 @@ export async function compareInventoryHints(
 
 /** How 02C must classify the AsyncStorage source before any copy. */
 export type MigrationSourceKind =
-  | 'absent'
-  | 'empty_valid'
-  | 'unreadable'
-  | 'corrupt'
-  | 'modified_during_copy'
-  | 'readable';
+  'absent' | 'empty_valid' | 'unreadable' | 'corrupt' | 'modified_during_copy' | 'readable';
 
 export type MigrationSourceClassification = {
   kind: MigrationSourceKind;
@@ -206,7 +201,10 @@ export async function classifyMigrationSource(input: {
     };
   }
   if (input.sourceDocumentText === null) {
-    return { kind: 'absent', sourceRevision: null };
+    return {
+      kind: input.frozenSourceRevision ? 'modified_during_copy' : 'absent',
+      sourceRevision: null,
+    };
   }
   const liveDigest = await sha256Hex(input.sourceDocumentText);
   if (
@@ -222,7 +220,7 @@ export async function classifyMigrationSource(input: {
   }
   let parsed: unknown;
   try {
-    parsed = (input.parseDocument ?? JSON.parse)(input.sourceDocumentText);
+    parsed = (input.parseDocument ?? parseHistorical)(input.sourceDocumentText);
   } catch {
     return {
       kind: 'corrupt',
@@ -230,52 +228,19 @@ export async function classifyMigrationSource(input: {
       detail: 'json_invalid',
     };
   }
-  const emptyOk =
-    input.isValidEmptyLibrary?.(parsed) ??
-    isDefaultEmptyLibraryDocument(parsed);
-  if (emptyOk) {
+  try {
+    const { games, folders, deleted } = historicalLibrary(parsed);
     return {
-      kind: 'empty_valid',
-      sourceRevision: await sha256Hex(input.sourceDocumentText),
+      kind: games.length || folders.length || deleted.length ? 'readable' : 'empty_valid',
+      sourceRevision: liveDigest,
     };
+  } catch {
+    return { kind: 'corrupt', sourceRevision: liveDigest, detail: 'schema_invalid' };
   }
-  if (!isLibraryDocumentShape(parsed)) {
-    return {
-      kind: 'corrupt',
-      sourceRevision: await sha256Hex(input.sourceDocumentText),
-      detail: 'schema_invalid',
-    };
-  }
-  return {
-    kind: 'readable',
-    sourceRevision: await sha256Hex(input.sourceDocumentText),
-  };
-}
-
-function isDefaultEmptyLibraryDocument(doc: unknown): boolean {
-  if (!doc || typeof doc !== 'object') return false;
-  const record = doc as Record<string, unknown>;
-  const games = record.games;
-  const folders = record.folders;
-  return (
-    (record.version === 1 || record.version === 2) &&
-    Array.isArray(games) &&
-    games.length === 0 &&
-    (folders === undefined || (Array.isArray(folders) && folders.length === 0))
-  );
-}
-
-function isLibraryDocumentShape(doc: unknown): boolean {
-  if (!doc || typeof doc !== 'object') return false;
-  const record = doc as Record<string, unknown>;
-  return (
-    (record.version === 1 || record.version === 2) &&
-    Array.isArray(record.games)
-  );
 }
 
 /**
- * Single transactional publish decision for 02C (contract only — not executed here).
+ * Input to the transactional publish verification.
  * Publication of `active_generation` and the matching journal row must commit together
  * after full validation. Never call `ensureActiveGeneration` without this gate.
  */
@@ -290,7 +255,7 @@ export type MigrationPublishDecision = {
   };
   /** Journal must be in `validating` before publish. */
   expectedJournalState: 'validating';
-  /** Authorization forwarded to `ensureActiveGeneration`. */
+  /** Compatibility field only. It cannot authorize publication. */
   authorization: { allowPublish: true; reason: 'migration_02c' };
 };
 
@@ -325,7 +290,7 @@ export function migrationPublishGuards(): string[] {
   return [
     'Refuse publish when source kind is absent/unreadable/corrupt/modified_during_copy unless an explicit product decision says otherwise.',
     'empty_valid is a successful migration of zero games — distinct from absent/unreadable.',
-    'ensureActiveGeneration requires allowPublish; call only from the authorized coordinator.',
+    'ensureActiveGeneration cannot publish. Only the verified coordinator can commit.',
     'Update migration_operations to published and active_generation in the same SQL transaction.',
     'Historical copy preserves every record — no automatic deduplication.',
   ];

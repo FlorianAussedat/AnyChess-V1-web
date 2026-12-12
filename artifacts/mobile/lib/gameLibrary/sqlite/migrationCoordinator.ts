@@ -1,0 +1,344 @@
+import type { OpeningsSqlDatabase as Db } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
+import { MemoryKeyValueStorage, type KeyValueStorage } from '../../storage/KeyValueStorage.ts';
+import { readControl } from '../../openingsSqlite/workspaceControl.ts';
+import { batch, lengthOf, verifyRows, type Counters } from './migrationRows.ts';
+import {
+  buildMigrationOperationId,
+  buildMigrationPublishDecision,
+  emptyMigrationCounters,
+} from './migrationContract.ts';
+import { requireProof as check } from './historicalLibrary.ts';
+import { sha256Hex } from './fingerprints.ts';
+import { identity, safeFailure, source } from './migrationSource.ts';
+
+export type Point =
+  | 'before_prepare'
+  | 'prepared'
+  | 'inside_batch'
+  | 'before_commit'
+  | 'after_commit'
+  | 'closed'
+  | 'validating'
+  | 'before_publish'
+  | 'publishing'
+  | 'published';
+type Port = {
+  db: Db;
+  kv: KeyValueStorage;
+  owner: string;
+  reopen: () => Promise<Db>;
+  point?: (stage: Point, cursor: number) => Promise<void>;
+};
+type Journal = {
+  operation_id: string;
+  owner_id: string;
+  source_revision: string;
+  target_generation: number;
+  state: string;
+  progress_cursor: string;
+  counters_json: string;
+  digests_json: string;
+  detail_json: string;
+};
+async function meta(tx: Db, owner: string, key: string) {
+  return (
+    (
+      await tx.getFirst<{ value: string }>(
+        'SELECT value FROM game_library_meta WHERE workspace_id=? AND generation=0 AND key=?',
+        [owner, key],
+      )
+    )?.value ?? null
+  );
+}
+async function put(tx: Db, owner: string, key: string, value: string, generation = 0) {
+  await tx.run(
+    'INSERT INTO game_library_meta VALUES(?,?,?,?) ON CONFLICT(workspace_id,generation,key) DO UPDATE SET value=excluded.value',
+    [owner, generation, key, value],
+  );
+}
+const journal = (db: Db, id: string) =>
+  db.getFirst<Journal>('SELECT * FROM migration_operations WHERE operation_id=?', [id]);
+
+export async function libraryRoute(tx: Db, owner: string) {
+  const control = await readControl(tx);
+  check(control && control.owner === owner && !control.pending, 'owner_changed');
+  const epoch = control.epoch ?? 0;
+  const generation = await meta(tx, owner, 'active_generation');
+  const backend = await meta(tx, owner, 'active_backend');
+  const lock = await meta(tx, owner, 'migration_lock');
+  const published = await tx.getFirst<{ operation_id: string; target_generation: number }>(
+    "SELECT operation_id,target_generation FROM migration_operations WHERE owner_id=? AND state='published'",
+    [owner],
+  );
+  if (backend === 'sqlite_v1') {
+    check(published, 'backend_invalid');
+    const j = await journal(tx, published.operation_id);
+    check(
+      j &&
+        j.operation_id ===
+          (await buildMigrationOperationId(owner, j.source_revision, j.target_generation)),
+      'backend_invalid',
+    );
+    const digests = JSON.parse(j.digests_json);
+    check(
+      digests.sourceDocumentSha256 === j.source_revision &&
+        /^[a-f0-9]{64}$/.test(digests.targetGenerationSha256),
+      'backend_invalid',
+    );
+    check(
+      (await meta(tx, owner, 'publication_proof')) === digests.targetGenerationSha256,
+      'backend_invalid',
+    );
+    check(
+      published &&
+        lock === published.operation_id &&
+        generation === String(published.target_generation),
+      'backend_invalid',
+    );
+  } else
+    check(
+      !published &&
+        !(await meta(tx, owner, 'publication_proof')) &&
+        (backend === null || backend === 'async_v1'),
+      'backend_invalid',
+    );
+  return { backend: backend ?? 'async_v1', generation, epoch, lock };
+}
+
+// Only wired from the Node fixture harness. No app lifecycle or default DB provider.
+export async function migrateSynthetic(port: Port) {
+  let db = port.db;
+  const { owner, kv } = port;
+  let operation = '',
+    cursor = 0;
+  const point = async (stage: Point) => port.point?.(stage, cursor);
+  const inspect = async (tx: Db) => {
+    check(
+      kv instanceof MemoryKeyValueStorage &&
+        typeof process !== 'undefined' &&
+        process.release?.name === 'node' &&
+        (await tx.getFirst<{ value: string }>("SELECT value FROM meta WHERE key='fixture.02c'"))
+          ?.value === 'isolated',
+      'synthetic_only',
+    );
+    const row = await tx.getFirst<{ n: number }>(
+      "SELECT count(*) n FROM meta WHERE (key='engine' AND value='sqlite_v1') OR (key='library.schema' AND value='1') OR (key='library.active_backend' AND value='async_v1')",
+    );
+    check(
+      row?.n === 3 &&
+        (await tx.getFirst('PRAGMA user_version'))?.user_version === 0 &&
+        (await tx.getFirst('PRAGMA foreign_keys'))?.foreign_keys === 1,
+      'schema',
+    );
+    const route = await libraryRoute(tx, owner);
+    const remote = await identity(kv, owner);
+    return { ...route, remote };
+  };
+  try {
+    const initial = await db.withTransaction(inspect);
+    if (initial.backend === 'sqlite_v1') return initial;
+    const active = Number(initial.generation ?? 0);
+    check(
+      Number.isSafeInteger(active) &&
+        active >= 0 &&
+        (!initial.generation || (String(active) === initial.generation && active > 0)),
+      'generation_changed',
+    );
+    const target = active + 1;
+    check(Number.isSafeInteger(target), 'generation_changed');
+    const scope: [string, number] = [owner, target];
+    const { digest, lib, proof } = await source(kv);
+    check(lib);
+    const id = await buildMigrationOperationId(owner, digest, target);
+    const detail = JSON.stringify({
+      protocol: '02C',
+      proof,
+      epoch: initial.epoch,
+      active,
+      remote: await sha256Hex(initial.remote ?? ''),
+    });
+    const guard = async (tx: Db) => {
+      const live = await inspect(tx);
+      check(live.epoch === initial.epoch && live.remote === initial.remote, 'owner_changed');
+      check(
+        live.backend === initial.backend && live.generation === initial.generation,
+        'generation_changed',
+      );
+      return live;
+    };
+    await point('before_prepare');
+    await db.withTransaction(async (tx) => {
+      const live = await guard(tx);
+      if (live.lock) {
+        check(live.lock === id, 'modified_during_copy');
+        return;
+      }
+      check(!(await meta(tx, owner, 'preparing_generation')), 'journal_conflict');
+      for (const table of ['games', 'game_folders', 'game_library_meta', 'game_deleted_entities']) {
+        check(
+          !(await tx.getFirst(
+            'SELECT 1 FROM ' + table + ' WHERE workspace_id=? AND generation=? LIMIT 1',
+            scope,
+          )),
+          'journal_conflict',
+        );
+      }
+      check(
+        !(await tx.getFirst(
+          'SELECT 1 FROM migration_operations WHERE owner_id=? AND target_generation=?',
+          scope,
+        )),
+        'journal_conflict',
+      );
+      const now = Date.now();
+      await tx.run("INSERT INTO migration_operations VALUES(?,?,?,?,'prepared','0',?,?,?,?,?)", [
+        id,
+        owner,
+        digest,
+        target,
+        JSON.stringify(emptyMigrationCounters()),
+        JSON.stringify({ sourceDocumentSha256: digest }),
+        now,
+        now,
+        detail,
+      ]);
+      await put(tx, owner, 'migration_lock', id);
+      await put(tx, owner, 'preparing_generation', String(target));
+    });
+    operation = id;
+    const load = async (tx: Db) => {
+      const live = await guard(tx);
+      const j = await journal(tx, id);
+      check(
+        live.lock === id &&
+          (await meta(tx, owner, 'preparing_generation')) === String(target) &&
+          j &&
+          j.owner_id === owner &&
+          j.target_generation === target &&
+          j.source_revision === digest &&
+          j.detail_json === detail,
+        'journal_conflict',
+      );
+      const counts: Counters = JSON.parse(j.counters_json);
+      const proofs = JSON.parse(j.digests_json);
+      check(proofs.sourceDocumentSha256 === digest, 'digest_mismatch');
+      return { j, counts, proofs };
+    };
+    await point('prepared');
+    for (;;) {
+      const done = await db.withTransaction(async (tx) => {
+        const { j, counts, proofs } = await load(tx);
+        cursor = Number(j.progress_cursor);
+        check(
+          Number.isSafeInteger(cursor) &&
+            String(cursor) === j.progress_cursor &&
+            cursor >= 0 &&
+            cursor <= lengthOf(lib),
+          'journal_conflict',
+        );
+        if (j.state === 'validating') {
+          check(cursor === lengthOf(lib), 'journal_conflict');
+          return true;
+        }
+        check(j.state === 'copying' || (j.state === 'prepared' && !cursor), 'journal_conflict');
+        await point('inside_batch');
+        const page = await batch(tx, scope, lib, cursor, counts, false);
+        const chain = await sha256Hex((proofs.targetGenerationSha256 ?? '') + page.digest);
+        await put(tx, owner, 'batch.' + cursor, page.digest, target);
+        const final = page.end === lengthOf(lib);
+        await tx.run(
+          'UPDATE migration_operations SET state=?,progress_cursor=?,counters_json=?,digests_json=?,updated_at=? WHERE operation_id=?',
+          [
+            final ? 'validating' : 'copying',
+            String(page.end),
+            JSON.stringify(counts),
+            JSON.stringify({
+              ...proofs,
+              targetGenerationSha256: chain,
+              lastBatchSha256: page.digest,
+            }),
+            Date.now(),
+            id,
+          ],
+        );
+        cursor = page.end;
+        await point('before_commit');
+        await guard(tx);
+        return final;
+      });
+      await point('after_commit');
+      if (done) break;
+    }
+    await db.close();
+    await point('closed');
+    db = await port.reopen();
+    check(db !== port.db, 'integrity');
+    await point('validating');
+    await db.withTransaction(async (tx) => {
+      const { j, counts, proofs } = await load(tx);
+      check(
+        j.state === 'validating' && j.progress_cursor === String(lengthOf(lib)),
+        'journal_conflict',
+      );
+      const verified = await verifyRows(
+        tx,
+        scope,
+        lib,
+        counts,
+        proofs.targetGenerationSha256,
+        proofs.lastBatchSha256,
+      );
+      const decision = buildMigrationPublishDecision({
+        operationId: id,
+        ownerId: owner,
+        targetGeneration: target,
+        sourceDocumentSha256: digest,
+        targetGenerationSha256: verified,
+      });
+      await point('before_publish');
+      check(
+        j.state === decision.expectedJournalState &&
+          proofs.targetGenerationSha256 === decision.requiredDigests.targetGenerationSha256,
+        'digest_mismatch',
+      );
+      await put(tx, owner, 'publication_proof', verified);
+      await put(tx, owner, 'active_generation', String(decision.targetGeneration));
+      await put(tx, owner, 'active_backend', 'sqlite_v1');
+      await put(tx, owner, 'preparing_generation', '');
+      await tx.run(
+        "UPDATE migration_operations SET state='published',updated_at=? WHERE operation_id=? AND owner_id=? AND state='validating' AND source_revision=? AND target_generation=?",
+        [
+          Date.now(),
+          decision.operationId,
+          decision.ownerId,
+          decision.requiredDigests.sourceDocumentSha256,
+          target,
+        ],
+      );
+      await point('publishing');
+      await source(kv, proof);
+      const final = await inspect(tx);
+      check(
+        final.epoch === initial.epoch &&
+          final.remote === initial.remote &&
+          final.backend === 'sqlite_v1' &&
+          final.lock === id &&
+          final.generation === String(target),
+        'generation_changed',
+      );
+    });
+    await point('published');
+    return await db.withTransaction(inspect);
+  } catch (error) {
+    const code = safeFailure(error);
+    if (operation && db.usable !== false)
+      await db
+        .withTransaction(async (tx) => {
+          const current = await journal(tx, operation);
+          if (current && current.state !== 'published' && current.owner_id === owner)
+            await put(tx, owner, 'error.' + operation, code);
+        })
+        .catch(() => {});
+    throw Error(code);
+  }
+}

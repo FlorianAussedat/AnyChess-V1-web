@@ -310,3 +310,28 @@ export async function compactSharedDocument(
     }
   }
 }
+
+/** Physical read-only inspection of a single value, never a workspace envelope.
+ * Each decoded block is checked before delivery. Consume through EOF to verify
+ * the accumulated length and FNV hash, including split UTF-16 code units.
+ */
+export async function* sharedValueParts(storage: KeyValueStorage, raw: string) {
+  const frame = root(raw);
+  if (!frame) {
+    yield raw;
+    return;
+  }
+  if (!('value' in frame)) throw Error('shared_manifest_invalid');
+  let hash = 2166136261,
+    length = 0;
+  for (const part of frame.value.parts) {
+    const block = await storage.getItem(part.key);
+    if (block === null || block.length > PART_SIZE * 6) throw Error('shared_block_invalid');
+    const text = decode(block, part);
+    for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
+    length += text.length;
+    yield text;
+  }
+  if (length !== frame.value.length || hash >>> 0 !== frame.value.hash)
+    throw Error('shared_document_integrity');
+}

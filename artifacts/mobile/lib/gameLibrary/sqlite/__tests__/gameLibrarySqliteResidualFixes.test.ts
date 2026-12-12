@@ -321,10 +321,13 @@ describe('lot 02B residual: durable repository isolation', () => {
 
     // Generation change on a live instance stays coherent.
     await repoA.prepareGeneration(2);
-    await repoA.ensureActiveGeneration(2, {
+    await assert.rejects(repoA.ensureActiveGeneration(2, {
       allowPublish: true,
       reason: 'test',
-    });
+    }),/generation_publish_forbidden/);
+    await db.run("UPDATE game_library_meta SET value='2' WHERE key='active_generation' AND workspace_id='user_A'");
+    await assert.rejects(repoA.count(),/owner_mismatch/);
+    await repoA.reattachToBoundOwner();
     assert.equal((await repoA.getScope()).generation, 2);
     assert.equal((await repoA.count()).games, 0);
   });
