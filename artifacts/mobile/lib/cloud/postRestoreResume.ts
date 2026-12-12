@@ -424,8 +424,11 @@ async function replaceRemoteWithLocal(input: {
         : error instanceof Error
           ? error.message
           : String(error);
+    const serverCode = error instanceof CloudOperationError ? error.serverCode : undefined;
     if (
       kind === 'schema_missing' ||
+      serverCode === 'PGRST202' ||
+      serverCode === 'PGRST205' ||
       /migration_pending|schema_missing|PGRST202|42883/i.test(String(kind))
     ) {
       await clearKeepLocalReplaceIntent(storage);
@@ -653,6 +656,8 @@ export async function resolvePostRestoreDecision(input: {
           }
         }
         await assertOwner();
+        // Abandoned keep-local intents must not poison a later decision A.
+        await clearKeepLocalReplaceIntent(storage);
         await clearPersistedCloudHold(storage);
         getActiveCloudEngine().releasePersonalBackupHold();
         return { safetyBackupKey: report.safetyBackupKey };
