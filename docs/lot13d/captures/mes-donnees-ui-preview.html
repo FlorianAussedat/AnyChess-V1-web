@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>AnyChess 13D — Mes données / sauvegardes (web)</title>
+<style>
+  :root { --bg:#f3efe6; --card:#fffdf8; --fg:#1c1917; --muted:#78716c; --primary:#0f766e; --border:#e7e0d5; --warn:#b45309; --danger:#b91c1c; }
+  body { margin:0; font-family:"Iowan Old Style","Palatino Linotype",Palatino,serif; background:linear-gradient(160deg,#f7f1e6,#e8efe9); color:var(--fg); }
+  .banner { text-align:center; padding:12px; font-size:13px; color:var(--muted); }
+  .phone { width:390px; margin:20px auto; background:var(--bg); border:1px solid var(--border); border-radius:28px; overflow:hidden; box-shadow:0 18px 50px rgba(28,25,23,.12); }
+  .safe { padding:54px 16px 28px; }
+  h1 { font-size:26px; margin:0 0 8px; letter-spacing:-.02em; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:14px; margin:10px 0; }
+  .muted { color:var(--muted); font-size:13px; }
+  .status { font-size:17px; font-weight:700; }
+  .pending { color:var(--warn); }
+  .ok { color:var(--primary); }
+  .err { color:var(--danger); }
+  .btn { display:block; width:100%; margin:8px 0; padding:12px; border-radius:10px; border:1px solid var(--border); background:var(--card); font:inherit; text-align:left; }
+  .btn.primary { background:var(--primary); color:#fff; border-color:var(--primary); }
+  .label { font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); margin-bottom:4px; }
+  .inv { font-size:14px; line-height:1.45; }
+</style>
+</head>
+<body>
+<p class="banner">Prévisualisation web HTML — pas une capture Pixel / APK</p>
+
+<section class="phone" id="synced">
+  <div class="safe">
+    <div class="label">Mes données</div>
+    <h1>Mes données</h1>
+    <div class="card">
+      <div class="status ok">Données et score synchronisés</div>
+      <div class="muted">Dernière sync à l’instant</div>
+    </div>
+  </div>
+</section>
+
+<section class="phone" id="score-pending">
+  <div class="safe">
+    <div class="label">Mes données</div>
+    <h1>Mes données</h1>
+    <div class="card">
+      <div class="status pending">Score en attente de synchronisation</div>
+      <div class="muted">Documents à jour · journal local non encore publié</div>
+    </div>
+  </div>
+</section>
+
+<section class="phone" id="waiting-wifi">
+  <div class="safe">
+    <div class="label">Mes données</div>
+    <h1>Mes données</h1>
+    <div class="card">
+      <div class="status pending">En attente du Wi‑Fi</div>
+      <div class="muted">Transfert cloud reporté hors Wi‑Fi</div>
+    </div>
+  </div>
+</section>
+
+<section class="phone" id="migration">
+  <div class="safe">
+    <div class="label">Mes données</div>
+    <h1>Mes données</h1>
+    <div class="card">
+      <div class="status err">Migration serveur requise</div>
+      <div class="muted">Le score local reste disponible hors ligne. Aucun faux état Synchronisé.</div>
+    </div>
+    <button class="btn">Remplacement cloud atomique indisponible tant que la migration serveur n’est pas appliquée. Utilise « Prendre le cloud » ou reporte.</button>
+  </div>
+</section>
+
+<section class="phone" id="abc">
+  <div class="safe">
+    <div class="label">Décision après restauration</div>
+    <h1>Choisir une version</h1>
+    <div class="card inv">
+      Local et cloud diffèrent. La synchronisation reste suspendue.
+    </div>
+    <button class="btn primary">Conserver la version locale (nouvelle référence cloud)</button>
+    <button class="btn">Récupérer la version cloud (copie de sécurité locale)</button>
+    <button class="btn">Reporter et rester hors ligne</button>
+  </div>
+</section>
+
+<section class="phone" id="inventory-v2">
+  <div class="safe">
+    <div class="label">Sauvegarde fichier</div>
+    <h1>Inventaire v2</h1>
+    <div class="card inv">
+      Répertoires · 12<br/>
+      Variantes · 48<br/>
+      Tentatives · 320<br/>
+      <strong>1 240 événements de score</strong><br/>
+      <span class="muted">Le fichier inclut le journal du score confirmé.</span>
+    </div>
+  </div>
+</section>
+
+<section class="phone" id="restore-v1">
+  <div class="safe">
+    <div class="label">Confirmation restauration</div>
+    <h1>Aperçu v1</h1>
+    <div class="card inv">
+      Format historique sans pièce jointe score.<br/>
+      <strong>Le score actuel sera conservé.</strong>
+    </div>
+    <button class="btn primary">Remplacer mes données</button>
+    <button class="btn">Annuler</button>
+  </div>
+</section>
+
+<section class="phone" id="restore-v2">
+  <div class="safe">
+    <div class="label">Confirmation restauration</div>
+    <h1>Aperçu v2</h1>
+    <div class="card inv">
+      Le journal du score sera remplacé par celui du fichier (1 240 événements).<br/>
+      Une copie du journal actuel sera gardée sur cet appareil.
+    </div>
+    <button class="btn primary">Remplacer mes données</button>
+    <button class="btn">Annuler</button>
+  </div>
+</section>
+
+<section class="phone" id="community">
+  <div class="safe">
+    <div class="label">Communauté</div>
+    <h1>Catalogue</h1>
+    <div class="card">
+      <div class="status">Italienne — idées principales</div>
+      <div class="muted">Publication pédagogique · sans score ni SRS</div>
+    </div>
+    <div class="card">
+      <div class="status">Sicilienne Najdorf (extrait)</div>
+      <div class="muted">Import partiel · provenance conservée</div>
+    </div>
+  </div>
+</section>
+</body>
+</html>

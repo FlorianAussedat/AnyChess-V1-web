@@ -1,3 +1,4 @@
+import { sha256Hex } from '../personalBackup/integrity.ts';
 /**
  * Lot 10 — private historical cloud backups, independent from live sync docs.
  * Uses the Lot 09 .anychess wire format. Never writes into user_documents.
@@ -16,6 +17,7 @@ import type {
 import { cloudOperationCoordinator } from './operationCoordinator.ts';
 import { getActiveCloudEngine } from './cloudStore.ts';
 import { CLOUD_ACTIVE_USER_KEY, GUEST_OWNER_ID } from './syncableKeys.ts';
+import { CloudOperationError } from './diagnostics.ts';
 import { decideCloudTransfer } from './syncTransport.ts';
 
 /** Soft retention: keep recent dailies + weeklies without paid tiers. */
@@ -71,6 +73,7 @@ export type CreatePrivateCloudBackupResult =
         | 'not-signed-in'
         | 'remote-unsupported'
         | 'quota'
+        | 'too-large'
         | 'error'
         | 'busy'
         | 'owner-mismatch'
@@ -101,6 +104,7 @@ function inventoryFromBackup(inv: BackupInventory): CloudPrivateBackupMeta['inve
     gameCount: inv.gameCount,
     preferencesIncluded: inv.preferencesIncluded,
     docKeyCount: inv.docKeyCount,
+    ...(inv.scoreEventCount !== undefined ? { scoreEventCount: inv.scoreEventCount } : {}),
   };
 }
 
@@ -269,16 +273,19 @@ export async function createPrivateCloudBackup(input?: {
         const ownerBefore = await assertLiveOwner(storage, userId);
         if (ownerBefore !== true) return ownerBefore;
 
-        const created = await createPersonalBackup({ storage });
+        const created = await createPersonalBackup({ storage, includeScore: !!remote.openingScoreRemote });
         await assertOwner();
         const ownerAfterCollect = await assertLiveOwner(storage, userId);
         if (ownerAfterCollect !== true) return ownerAfterCollect;
 
         // Dedup on docs payload, not wire text (timestamps/backupId change every export).
-        const contentSha256 =
+        const docsDigest =
           (created.envelope.integrity?.algorithm === 'sha256'
             ? created.envelope.integrity.digest
             : null) ?? (await docsIntegrityDigest(created.envelope.docs));
+        const contentSha256 = created.envelope.scoreJournal
+          ? await sha256Hex(JSON.stringify([docsDigest, created.envelope.scoreJournal.digest]))
+          : docsDigest;
         const existing = await listPrivateBackups(userId);
         const dup = existing.find((row) => row.contentSha256 === contentSha256);
         if (dup) {
@@ -306,7 +313,10 @@ export async function createPrivateCloudBackup(input?: {
           meta = await putPrivateBackup(userId, record);
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
-          if (/quota|413|507|storage/i.test(msg)) {
+          if (e instanceof CloudOperationError && e.httpStatus === 413) {
+            return { ok: false as const, reason: 'too-large' as const };
+          }
+          if (/quota|413|507|storage/i.test(msg) || (e instanceof CloudOperationError && e.httpStatus === 507)) {
             return { ok: false as const, reason: 'quota' as const, detail: msg };
           }
           throw e;
@@ -337,6 +347,7 @@ export async function createPrivateCloudBackup(input?: {
     if (msg.startsWith('cloud_op_blocked:')) {
       return { ok: false, reason: 'busy', detail: msg };
     }
+    if (msg === 'score_attachment_too_large') return { ok: false, reason: 'too-large' };
     return { ok: false, reason: 'error', detail: msg };
   }
 }
@@ -437,6 +448,7 @@ export async function restorePrivateCloudBackup(input: {
           storage,
           acceptAccountMismatch: input.acceptAccountMismatch,
           expectedOwnerId: userId,
+          expectedV2ContentSha256: record.contentSha256,
           skipExclusiveLock: true,
           assertCoordinatorOwner: assertOwner,
         });

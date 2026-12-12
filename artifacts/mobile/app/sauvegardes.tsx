@@ -106,6 +106,7 @@ export default function SauvegardesScreen() {
     setProgressLabel(t('backup.progressCollect'));
     try {
       const created = await createPersonalBackup({
+        includeScore: true,
         onProgress: (p) => {
           if (p.phase === 'collect') setProgressLabel(t('backup.progressCollect'));
           if (p.phase === 'encode') setProgressLabel(t('backup.progressEncode'));
@@ -155,8 +156,10 @@ export default function SauvegardesScreen() {
         setError(t('backup.createFailed'));
         return;
       }
-    } catch {
-      setError(t('backup.createFailed'));
+    } catch (error) {
+      setError(t(error instanceof Error && error.message === 'score_attachment_too_large'
+        ? 'backup.scoreBackupTooLarge'
+        : 'backup.createFailed'));
     } finally {
       setBusy(false);
       setProgressLabel(null);
@@ -337,7 +340,7 @@ export default function SauvegardesScreen() {
           style={{ color: colors.mutedForeground, marginTop: 8, fontSize: 13 }}
           testID="sauvegardes-score-local-only"
         >
-          {t('backup.scoreLocalOnly')}
+          {t('backup.scoreFileIncluded')}
         </Text>
       </View>
 
@@ -455,8 +458,13 @@ export default function SauvegardesScreen() {
                 t('backup.gameCount', {
                   count: preview.envelope.inventory.gameCount,
                 }),
+                preview.envelope.scoreJournal
+                  ? t('backup.scoreRestoreCount', { count: preview.envelope.scoreJournal.events.length })
+                  : t('backup.scoreRestoreKeep'),
                 t('backup.restoreWarning'),
-                preview.accountMismatch ? t('backup.accountMismatch') : '',
+                preview.accountMismatch
+                  ? t(preview.envelope.scoreJournal ? 'backup.scoreAccountMismatch' : 'backup.accountMismatch')
+                  : '',
               ]
                 .filter(Boolean)
                 .join('\n\n')
@@ -464,7 +472,9 @@ export default function SauvegardesScreen() {
         }
         testID="sauvegardes-restore-modal"
         actions={[
-          ...(preview?.accountMismatch
+          ...(preview?.accountMismatch && preview.envelope.scoreJournal
+            ? []
+            : preview?.accountMismatch
             ? [
                 {
                   label: t('backup.acceptMismatch'),

@@ -1,3 +1,4 @@
+import { buildScoreAttachment } from '../personalBackup/scoreAttachment.ts';
 /**
  * Lot 10 — guided resume after Lot 09 personal restore.
  * Sync stays suspended until the user chooses A / B / C.
@@ -12,14 +13,17 @@ import { docsEqual, readSyncableDocs } from './accountSpace.ts';
 import { buildBackupInventory } from '../personalBackup/inventory.ts';
 import { docsIntegrityDigest } from '../personalBackup/integrity.ts';
 import {
+  clearKeepLocalReplaceIntent,
   clearPersistedCloudHold,
   hasUnresolvedPersonalBackupRecovery,
+  readKeepLocalReplaceIntent,
   readPersistedCloudHold,
+  writeKeepLocalReplaceIntent,
 } from '../personalBackup/restoreJournal.ts';
 import { restorePersonalBackup } from '../personalBackup/restoreBackup.ts';
 import { buildEnvelope, encodeBackupFile } from '../personalBackup/format.ts';
 import { verifiedBackup } from './verifiedBackup.ts';
-import type { BackupInventory } from '../personalBackup/types.ts';
+import type { BackupInventory, KeepLocalReplaceIntent } from '../personalBackup/types.ts';
 import type { CloudDocument, CloudRemote } from './types.ts';
 import { getActiveCloudEngine } from './cloudStore.ts';
 import { cloudOperationCoordinator } from './operationCoordinator.ts';
@@ -32,10 +36,12 @@ import {
   bumpWorkspaceGeneration,
   ensureWorkspaceGenerationAtLeast,
   parseWorkspaceGeneration,
+  nextWorkspaceGeneration,
   WORKSPACE_GENERATION_DOC_KEY,
 } from './workspaceGeneration.ts';
 import { documentPayloadsEqual } from './documentEquality.ts';
 import { CloudOperationError } from './diagnostics.ts';
+import { decideCloudTransfer } from './syncTransport.ts';
 
 export type PostRestoreSideSummary = {
   ownerId: string;
@@ -180,6 +186,85 @@ export async function comparePostRestoreStates(input?: {
   };
 }
 
+async function verifyRemoteMatchesExpected(input: {
+  remote: CloudRemote;
+  userId: string;
+  expectedDocs: Record<string, string | null>;
+  keys: readonly string[];
+}): Promise<boolean> {
+  const confirmed = await input.remote.listDocuments(input.userId);
+  const confirmedMap = new Map(confirmed.map((d) => [d.docKey, d]));
+  for (const key of [...new Set([...input.keys, WORKSPACE_GENERATION_DOC_KEY])]) {
+    const localPayload = input.expectedDocs[key] ?? null;
+    if (localPayload == null) {
+      const row = confirmedMap.get(key);
+      if (row && !row.deletedAt && row.payload != null) return false;
+      continue;
+    }
+    const row = confirmedMap.get(key);
+    if (!row || row.deletedAt || !documentPayloadsEqual(row.payload, localPayload)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * After a lost HTTP response, the server may already hold the intended
+ * generation. Reconcile from durable intent + remote digest — never issue a
+ * second destructive replace while the outcome is ambiguous.
+ */
+async function reconcileKeepLocalIntent(input: {
+  storage: KeyValueStorage;
+  remote: CloudRemote;
+  userId: string;
+  localDocs: Record<string, string | null>;
+  intent: KeepLocalReplaceIntent;
+  keys: readonly string[];
+  remoteSafetyBackupKey: string;
+  hasScoreRemote: boolean;
+}): Promise<
+  | { status: 'done'; workspaceGeneration: number; remoteSafetyBackupKey: string }
+  | { status: 'retry' }
+  | { status: 'ambiguous' }
+> {
+  const { storage, remote, userId, localDocs, intent } = input;
+  if (intent.ownerId !== userId) return { status: 'ambiguous' };
+  const remoteList = await remote.listDocuments(userId);
+  const remoteGen = parseWorkspaceGeneration(
+    remoteList.find((d) => d.docKey === WORKSPACE_GENERATION_DOC_KEY && !d.deletedAt)?.payload ?? null,
+  );
+  const remoteGeneration = remoteGen?.generation ?? 0;
+  if (remoteGeneration === intent.expectedGeneration) {
+    return { status: 'retry' };
+  }
+  if (remoteGeneration !== intent.newGeneration) {
+    return { status: 'ambiguous' };
+  }
+  const expectedDocs: Record<string, string | null> = {
+    ...localDocs,
+    [WORKSPACE_GENERATION_DOC_KEY]: intent.generationPayload,
+  };
+  const digest = await docsIntegrityDigest(expectedDocs);
+  if (digest !== intent.docsDigest) return { status: 'ambiguous' };
+  if (!(await verifyRemoteMatchesExpected({
+    remote, userId, expectedDocs, keys: input.keys,
+  }))) {
+    return { status: 'ambiguous' };
+  }
+  if (input.hasScoreRemote || intent.token) {
+    await storage.setItem(WORKSPACE_GENERATION_DOC_KEY, intent.generationPayload);
+    await (await import('../openingScore/store.ts'))
+      .confirmScoreWorkspaceReplacement(userId, intent.newGeneration);
+  }
+  await clearKeepLocalReplaceIntent(storage);
+  return {
+    status: 'done',
+    workspaceGeneration: intent.newGeneration,
+    remoteSafetyBackupKey: input.remoteSafetyBackupKey,
+  };
+}
+
 /**
  * Atomic keep-local replace. Sequential upserts are intentionally refused —
  * they are not atomic against concurrent writers on another device.
@@ -198,6 +283,7 @@ async function replaceRemoteWithLocal(input: {
     throw new Error('keep_local_atomic_replace_unavailable');
   }
 
+  await input.assertOwner();
   const remoteList = await remote.listDocuments(userId);
   const remoteMap = new Map(remoteList.map((d) => [d.docKey, d]));
   const remoteDocs = remoteDocsMap(remoteList);
@@ -213,6 +299,25 @@ async function replaceRemoteWithLocal(input: {
     ...Object.keys(localDocs),
     ...remoteList.map((d) => d.docKey),
   ]).then((list) => list.filter((k) => k !== WORKSPACE_GENERATION_DOC_KEY));
+
+  const pendingIntent = await readKeepLocalReplaceIntent(storage);
+  if (pendingIntent && pendingIntent.ownerId === userId) {
+    const reconciled = await reconcileKeepLocalIntent({
+      storage,
+      remote,
+      userId,
+      localDocs,
+      intent: pendingIntent,
+      keys,
+      remoteSafetyBackupKey,
+      hasScoreRemote: !!remote.openingScoreRemote,
+    });
+    if (reconciled.status === 'done') return reconciled;
+    if (reconciled.status === 'ambiguous') {
+      throw new Error('keep_local_replace_ambiguous');
+    }
+    // status === 'retry': prior replace did not land — reuse the same intent below.
+  }
 
   const stamp = new Date().toISOString();
   const documents = keys.map((key) => {
@@ -233,19 +338,75 @@ async function replaceRemoteWithLocal(input: {
     };
   });
 
-  const gen = await bumpWorkspaceGeneration(
-    storage,
-    userId,
-    'post-restore-keep-local',
-    remoteGen?.generation ?? 0,
-  );
+  const scoreSnapshot = remote.openingScoreRemote
+    ? await buildScoreAttachment(userId,
+      await (await import('../openingScore/store.ts')).snapshotScoreForBackup(userId))
+    : undefined;
+  const expectedGeneration =
+    pendingIntent?.ownerId === userId
+      ? pendingIntent.expectedGeneration
+      : (remoteGen?.generation ?? 0);
+  if ((remoteGen?.generation ?? 0) !== expectedGeneration) {
+    // Remote moved without matching our durable intent — do not replace blindly.
+    throw new Error('keep_local_replace_ambiguous');
+  }
+  const score = scoreSnapshot ? {
+    expectedGeneration,
+    // Retrying an unchanged replacement can reuse its staged, idempotent pages.
+    token: pendingIntent?.ownerId === userId && pendingIntent.token
+      ? pendingIntent.token
+      : `score-${expectedGeneration}-${scoreSnapshot.digest}`,
+    assertCurrent: input.assertOwner,
+    events: scoreSnapshot.events,
+  } : undefined;
+  let genPayload: string;
+  let newGeneration: number;
+  if (pendingIntent?.ownerId === userId) {
+    genPayload = pendingIntent.generationPayload;
+    newGeneration = pendingIntent.newGeneration;
+  } else if (score) {
+    const gen = {
+      version: 1 as const,
+      generation: nextWorkspaceGeneration(localGen, remoteGen),
+      updatedAtIso: new Date().toISOString(),
+      ownerId: userId,
+    };
+    genPayload = JSON.stringify(gen);
+    newGeneration = gen.generation;
+  } else {
+    const gen = await bumpWorkspaceGeneration(
+      storage, userId, 'post-restore-keep-local', remoteGen?.generation ?? 0,
+    );
+    genPayload = JSON.stringify(gen);
+    newGeneration = gen.generation;
+  }
   if (
-    gen.generation <= (localGen?.generation ?? 0) ||
-    gen.generation <= (remoteGen?.generation ?? 0)
+    newGeneration <= (localGen?.generation ?? 0) ||
+    newGeneration <= (remoteGen?.generation ?? 0)
   ) {
     throw new Error('keep_local_generation_not_strictly_greater');
   }
-  const genPayload = JSON.stringify(gen);
+
+  const expectedDocs: Record<string, string | null> = {
+    ...localDocs,
+    [WORKSPACE_GENERATION_DOC_KEY]: genPayload,
+  };
+  const intent: KeepLocalReplaceIntent = pendingIntent?.ownerId === userId
+    ? pendingIntent
+    : {
+      version: 1,
+      ownerId: userId,
+      expectedGeneration,
+      newGeneration,
+      token: score?.token ?? '',
+      scoreDigest: scoreSnapshot?.digest ?? null,
+      generationPayload: genPayload,
+      docsDigest: await docsIntegrityDigest(expectedDocs),
+      createdAtIso: new Date().toISOString(),
+    };
+  if (pendingIntent?.ownerId !== userId) {
+    await writeKeepLocalReplaceIntent(storage, intent);
+  }
 
   await input.assertOwner();
   try {
@@ -253,7 +414,8 @@ async function replaceRemoteWithLocal(input: {
       documents,
       generationDocKey: WORKSPACE_GENERATION_DOC_KEY,
       generationPayload: genPayload,
-      newGeneration: gen.generation,
+      newGeneration,
+      score,
     });
   } catch (error) {
     const kind =
@@ -266,39 +428,42 @@ async function replaceRemoteWithLocal(input: {
       kind === 'schema_missing' ||
       /migration_pending|schema_missing|PGRST202|42883/i.test(String(kind))
     ) {
+      await clearKeepLocalReplaceIntent(storage);
       throw new Error('keep_local_atomic_replace_unavailable');
+    }
+    // Lost response / transport failure: server may already have committed.
+    const reconciled = await reconcileKeepLocalIntent({
+      storage,
+      remote,
+      userId,
+      localDocs,
+      intent,
+      keys,
+      remoteSafetyBackupKey,
+      hasScoreRemote: !!remote.openingScoreRemote,
+    });
+    if (reconciled.status === 'done') return reconciled;
+    if (reconciled.status === 'ambiguous') {
+      throw new Error('keep_local_replace_ambiguous');
     }
     throw error;
   }
 
   // Verify remote matches local for non-null docs (generation expected after bump).
   await input.assertOwner();
-  const confirmed = await remote.listDocuments(userId);
-  const confirmedMap = new Map(confirmed.map((d) => [d.docKey, d]));
-  const expectedLocal: Record<string, string | null> = {
-    ...localDocs,
-    [WORKSPACE_GENERATION_DOC_KEY]: genPayload,
-  };
-  for (const key of [...new Set([...keys, WORKSPACE_GENERATION_DOC_KEY])]) {
-    const localPayload = expectedLocal[key] ?? null;
-    if (localPayload == null) {
-      const row = confirmedMap.get(key);
-      if (row && !row.deletedAt && row.payload != null) {
-        throw new Error(`keep_local_verify_tombstone_failed:${key}`);
-      }
-      continue;
-    }
-    const row = confirmedMap.get(key);
-    if (!row || row.deletedAt || !documentPayloadsEqual(row.payload, localPayload)) {
-      throw new Error(
-        key === WORKSPACE_GENERATION_DOC_KEY
-          ? 'keep_local_verify_generation_failed'
-          : `keep_local_verify_failed:${key}`,
-      );
-    }
+  if (!(await verifyRemoteMatchesExpected({
+    remote, userId, expectedDocs, keys,
+  }))) {
+    throw new Error('keep_local_verify_failed');
   }
 
-  return { workspaceGeneration: gen.generation, remoteSafetyBackupKey };
+  if (score) {
+    await input.assertOwner();
+    await storage.setItem(WORKSPACE_GENERATION_DOC_KEY, genPayload);
+    await (await import('../openingScore/store.ts')).confirmScoreWorkspaceReplacement(userId, newGeneration);
+  }
+  await clearKeepLocalReplaceIntent(storage);
+  return { workspaceGeneration: newGeneration, remoteSafetyBackupKey };
 }
 
 /**
@@ -306,6 +471,12 @@ async function replaceRemoteWithLocal(input: {
  * B — take remote via lot-09 journaled restore; rollback under the same lock.
  * C — defer; keep hold; stay offline-capable.
  */
+async function assertDecisionTransferAllowed() {
+  const transfer = await decideCloudTransfer(false);
+  if (transfer.offline) throw new Error('offline');
+  if (transfer.defer) throw new Error('waiting_wifi');
+}
+
 export async function resolvePostRestoreDecision(input: {
   decision: PostRestoreDecision;
   storage?: KeyValueStorage;
@@ -359,7 +530,10 @@ export async function resolvePostRestoreDecision(input: {
             remote: remoteApi,
             userId,
             localDocs,
-            assertOwner,
+            assertOwner: async () => {
+              await assertDecisionTransferAllowed();
+              await assertOwner();
+            },
           });
           const after = await readSyncableDocs(storage);
           if (!after[WORKSPACE_GENERATION_DOC_KEY]) {
@@ -400,7 +574,11 @@ export async function resolvePostRestoreDecision(input: {
         const localGen = parseWorkspaceGeneration(
           localBefore[WORKSPACE_GENERATION_DOC_KEY] ?? null,
         );
-        await assertOwner();
+        const assertTransfer = async () => {
+          await assertDecisionTransferAllowed();
+          await assertOwner();
+        };
+        await assertTransfer();
         const remoteList = await remoteApi.listDocuments(userId);
         const keys = await listExtendedSyncableStorageKeys(
           storage,
@@ -429,7 +607,15 @@ export async function resolvePostRestoreDecision(input: {
         }
 
         await assertOwner();
+        const scoreRemote = remoteApi.openingScoreRemote?.(ownerId);
+        const scoreGeneration = remoteGen?.generation ?? 0;
+        if (scoreRemote && floor !== scoreGeneration) throw new Error('stale_remote_score_generation');
+        const scoreJournal = scoreRemote ? await buildScoreAttachment(ownerId,
+          await (await import('../openingScore/transport.ts')).downloadScoreSnapshot(
+            scoreRemote, scoreGeneration, assertTransfer,
+          )) : undefined;
         const envelope = await buildEnvelope({
+          scoreJournal,
           docs: remoteDocs,
           inventory: buildBackupInventory(remoteDocs),
           accountScope: { ownerId },
@@ -443,6 +629,7 @@ export async function resolvePostRestoreDecision(input: {
           expectedOwnerId: ownerId,
           skipExclusiveLock: true,
           assertCoordinatorOwner: assertOwner,
+          scoreRestoreGeneration: scoreJournal ? scoreGeneration : undefined,
         });
         if (!report.ok) {
           throw new Error(

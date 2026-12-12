@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { ExpoOpeningsSqlDatabase } from '../../openingsSqlite/ExpoOpeningsSqlDatabase.ts';
 import { afterEach, beforeEach, it } from 'node:test';
 import { CloudSyncEngine } from '../CloudSyncEngine.ts';
 import { SupabaseCloudRemote } from '../SupabaseCloud.ts';
@@ -18,7 +20,27 @@ const requests:string[]=[];
 const key=StorageKeys.repertoires.key;
 const file=(id:string,text='1. e4 {demo} (1. d4 d5) e5 $1 *')=>({id,filename:'same.pgn',folderId:'nested',pgnText:text,importedAt:'2026-01-01'});
 const library=(...files:ReturnType<typeof file>[])=>JSON.stringify({version:2,folders:[{id:'root',name:'Demo',parentId:null},{id:'nested',name:'Nested',parentId:'root'}],files});
-beforeEach(()=>{
+beforeEach((t)=>{
+  t.mock.method(ExpoOpeningsSqlDatabase, 'open', async () => {
+    const db = new DatabaseSync(':memory:');
+    return {
+      async exec(sql: string) { db.exec(sql); },
+      async run(sql: string, params: [] = []) { db.prepare(sql).run(...params); },
+      async getAll(sql: string, params: [] = []) { return db.prepare(sql).all(...params); },
+      async getFirst(sql: string, params: [] = []) { return db.prepare(sql).get(...params) ?? null; },
+      async withTransaction(operation: () => Promise<unknown>) {
+        db.exec('BEGIN');
+        try {
+          const result = await operation();
+          db.exec('COMMIT');
+          return result;
+        } catch (error) {
+          db.exec('ROLLBACK');
+          throw error;
+        }
+      },
+    };
+  });
   rows.clear();requests.length=0;
   process.env.EXPO_PUBLIC_SUPABASE_URL='https://zqfxnzwtptepulmgpxhb.supabase.co';
   process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY='public-shared-fixture';
@@ -26,6 +48,9 @@ beforeEach(()=>{
   globalThis.fetch=async(input,init)=>{
     const url=new URL(String(input));requests.push(url.origin);
     assert.equal((init?.headers as Record<string,string>).apikey,'public-shared-fixture');
+    if (url.pathname.endsWith('/rpc/pull_opening_score_events')) {
+      return Response.json({ cursor: '0', events: [], more: false });
+    }
     if(init?.method==='GET') return Response.json([...rows.values()].filter(r=>url.searchParams.get('user_id')===`eq.${r.user_id}`));
     const data=JSON.parse(String(init?.body)),id=`${data.user_id}:${data.doc_key}`,previous=rows.get(id);
     if((init?.method==='POST'&&previous)||(init?.method==='PATCH'&&previous?.revision!==Number(url.searchParams.get('revision')?.slice(3))))return Response.json([]);
@@ -116,7 +141,7 @@ function jsonbOrder(value:any):any {
 it('converges through the real REST adapter with JSONB key reordering, then makes zero writes or recovery copies on three unchanged syncs',async()=>{
   const fetch=globalThis.fetch; let writes=0;
   globalThis.fetch=async(input,init)=>{
-    if(init?.method!=='GET')writes++;
+    if(init?.method!=='GET' && !String(input).endsWith('/rpc/pull_opening_score_events'))writes++;
     const response=await fetch(input,init);
     if(init?.method==='GET')return Response.json(jsonbOrder(await response.json()));
     return response;

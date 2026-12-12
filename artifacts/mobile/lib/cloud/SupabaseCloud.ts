@@ -1,3 +1,5 @@
+import type { ScoreRemote } from '../openingScore/transport';
+import type { ScoreEvent } from '../openingScore/score';
 import { CloudOperationError } from './diagnostics.ts';
 import { classifyAuthProbe, type AccountProbe } from './deletionDecision.ts';
 import { authRequest, AuthTimeoutError, validAuthEmail } from './authRequest.ts';
@@ -474,6 +476,29 @@ export class SupabaseCloudRemote implements CloudRemote {
     return response;
   }
 
+  openingScoreRemote(ownerId: string): ScoreRemote {
+    const request = async (name: string, args: Record<string, unknown>) => {
+      const url = resolveSupabaseUrl();
+      if (!url) throw new Error('unconfigured');
+      const response = await this.authorizedFetch(`${url}/rest/v1/rpc/${name}`, {
+        method: 'POST',
+        body: JSON.stringify({ ...args, p_expected_owner: ownerId }),
+      });
+      if (response.status === 404) throw new CloudOperationError('schema_missing', 'score.transfer', 'remote', 404);
+      if (!response.ok) throw remoteHttpError(response.status, await response.text(), 'score.transfer');
+      return response;
+    };
+    return {
+      async push(generation, events) {
+        await request('append_opening_score_events', { p_generation: generation, p_events: events });
+      },
+      async pull(generation, after) {
+        const response = await request('pull_opening_score_events', { p_generation: generation, p_after: after });
+        return response.json();
+      },
+    };
+  }
+
   private async fetchAllPages<T>(
     buildUrl: (offset: number) => string,
     stage: string,
@@ -559,7 +584,7 @@ export class SupabaseCloudRemote implements CloudRemote {
    * Sequential REST upserts are intentionally unsupported.
    */
   async replaceWorkspaceAtomic(
-    _userId: string,
+    userId: string,
     input: {
       documents: Array<{
         docKey: string;
@@ -570,6 +595,7 @@ export class SupabaseCloudRemote implements CloudRemote {
       generationDocKey: string;
       generationPayload: string;
       newGeneration: number;
+      score?: { expectedGeneration: number; token: string; events: readonly ScoreEvent[]; assertCurrent?: () => void | Promise<void> };
     },
   ): Promise<{ ok: true; generation: number; documentCount: number }> {
     const url = resolveSupabaseUrl();
@@ -602,13 +628,32 @@ export class SupabaseCloudRemote implements CloudRemote {
         updated_at: doc.updatedAt,
       };
     });
-    const response = await this.authorizedFetch(`${url}/rest/v1/rpc/replace_user_workspace_atomic`, {
+    if (input.score) {
+      const { scoreTransferPages } = await import('../openingScore/transport.ts');
+      for (const events of scoreTransferPages(input.score.events)) {
+        await input.score.assertCurrent?.();
+        const staged = await this.authorizedFetch(`${url}/rest/v1/rpc/stage_opening_score_replace`, {
+          method: 'POST',
+          body: JSON.stringify({ p_owner: userId, p_token: input.score.token, p_events: events }),
+        });
+        if (!staged.ok) throw remoteHttpError(staged.status, await staged.text(), 'score.stage_replace');
+      }
+    }
+    await input.score?.assertCurrent?.();
+    const rpc = input.score ? 'replace_workspace_with_score' : 'replace_user_workspace_atomic';
+    const response = await this.authorizedFetch(`${url}/rest/v1/rpc/${rpc}`, {
       method: 'POST',
       body: JSON.stringify({
         p_documents: documents,
         p_generation_doc_key: input.generationDocKey,
         p_generation_payload: generationPayload,
         p_new_generation: input.newGeneration,
+        ...(input.score ? {
+          p_owner: userId,
+          p_token: input.score.token,
+          p_event_count: input.score.events.length,
+          p_expected_generation: input.score.expectedGeneration,
+        } : {}),
       }),
     });
     const body = await authRequest(() => response.text());

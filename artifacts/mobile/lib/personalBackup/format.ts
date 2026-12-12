@@ -1,3 +1,4 @@
+import { validateScoreAttachment, type ScoreAttachment } from './scoreAttachment.ts';
 /**
  * Encode / decode / validate portable .anychess backups.
  * Wire format: UTF-8 text beginning with `ANYCHESS1\n` then either:
@@ -18,6 +19,7 @@ import {
 } from './integrity.ts';
 import {
   ANYCHESS_BACKUP_FORMAT_VERSION,
+  ANYCHESS_BACKUP_SCORE_FORMAT_VERSION,
   ANYCHESS_BACKUP_LIMITS,
   ANYCHESS_BACKUP_MAGIC,
   type AnyChessBackupEnvelope,
@@ -43,15 +45,20 @@ export async function buildEnvelope(input: {
   backupId?: string;
   appVersion?: string;
   compression?: 'none' | 'gzip';
+  scoreJournal?: ScoreAttachment;
 }): Promise<AnyChessBackupEnvelope> {
   const docs: Record<string, string | null> = {};
   for (const [key, value] of Object.entries(input.docs)) {
     if (isExcludedBackupKey(key)) continue;
     docs[key] = value;
   }
+  if (input.scoreJournal && !(await validateScoreAttachment(input.scoreJournal, input.accountScope.ownerId))) {
+    throw new Error('invalid_score_attachment');
+  }
   return {
     magic: ANYCHESS_BACKUP_MAGIC,
-    formatVersion: ANYCHESS_BACKUP_FORMAT_VERSION,
+    formatVersion: input.scoreJournal ? ANYCHESS_BACKUP_SCORE_FORMAT_VERSION : ANYCHESS_BACKUP_FORMAT_VERSION,
+    ...(input.scoreJournal ? { scoreJournal: input.scoreJournal } : {}),
     appVersion: input.appVersion ?? APP_VERSION,
     createdAtIso: input.createdAtIso ?? new Date().toISOString(),
     backupId: input.backupId ?? newBackupId(),
@@ -61,7 +68,7 @@ export async function buildEnvelope(input: {
       ownerId: input.accountScope.ownerId,
       username: input.accountScope.username ?? null,
     },
-    inventory: input.inventory,
+    inventory: input.scoreJournal ? { ...input.inventory, scoreEventCount: input.scoreJournal.events.length } : input.inventory,
     integrity: {
       algorithm: 'sha256',
       digest: await docsIntegrityDigest(docs),
@@ -272,7 +279,8 @@ export async function validateBackupEnvelope(
   if (envelope.magic !== ANYCHESS_BACKUP_MAGIC) {
     return { ok: false, issue: 'corrupt', detail: 'bad magic' };
   }
-  if (envelope.formatVersion !== ANYCHESS_BACKUP_FORMAT_VERSION) {
+  if (envelope.formatVersion !== ANYCHESS_BACKUP_FORMAT_VERSION &&
+    envelope.formatVersion !== ANYCHESS_BACKUP_SCORE_FORMAT_VERSION) {
     return {
       ok: false,
       issue: 'incompatible-version',
@@ -296,6 +304,16 @@ export async function validateBackupEnvelope(
     !envelope.accountScope.ownerId
   ) {
     return { ok: false, issue: 'incomplete', detail: 'accountScope' };
+  }
+  if (envelope.formatVersion === ANYCHESS_BACKUP_SCORE_FORMAT_VERSION) {
+    if (!(await validateScoreAttachment(envelope.scoreJournal, envelope.accountScope.ownerId))) {
+      return { ok: false, issue: 'bad-integrity', detail: 'opening-score-journal' };
+    }
+  } else if (envelope.scoreJournal !== undefined) {
+    return { ok: false, issue: 'incompatible-version', detail: 'opening-score-journal' };
+  }
+  if (envelope.scoreJournal && envelope.inventory?.scoreEventCount !== envelope.scoreJournal.events.length) {
+    return { ok: false, issue: 'inventory-mismatch', detail: 'opening-score-journal' };
   }
   if (!inventoryLooksSane(envelope.inventory)) {
     return { ok: false, issue: 'too-large', detail: 'inventory' };

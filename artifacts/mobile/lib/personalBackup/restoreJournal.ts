@@ -14,6 +14,7 @@ import {
 } from '../cloud/accountSpace.ts';
 import { docsIntegrityDigest } from './integrity.ts';
 import type {
+  KeepLocalReplaceIntent,
   PersonalCloudHoldRecord,
   PersonalRestoreJournal,
 } from './types.ts';
@@ -24,6 +25,8 @@ export const PERSONAL_RESTORE_STAGING_KEY =
   'anychess.personalBackup.stagingDocs.v1';
 export const PERSONAL_CLOUD_HOLD_KEY =
   'anychess.personalBackup.cloudHold.v1';
+export const KEEP_LOCAL_REPLACE_INTENT_KEY =
+  'anychess.personalBackup.keepLocalReplaceIntent.v1';
 
 export async function readRestoreJournal(
   storage: KeyValueStorage,
@@ -119,12 +122,51 @@ export async function clearPersistedCloudHold(
   await storage.removeItem(PERSONAL_CLOUD_HOLD_KEY);
 }
 
+export async function readKeepLocalReplaceIntent(
+  storage: KeyValueStorage,
+): Promise<KeepLocalReplaceIntent | null> {
+  const raw = await storage.getItem(KEEP_LOCAL_REPLACE_INTENT_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as KeepLocalReplaceIntent;
+    if (
+      parsed?.version !== 1 ||
+      typeof parsed.ownerId !== 'string' ||
+      typeof parsed.expectedGeneration !== 'number' ||
+      typeof parsed.newGeneration !== 'number' ||
+      typeof parsed.token !== 'string' ||
+      typeof parsed.generationPayload !== 'string' ||
+      typeof parsed.docsDigest !== 'string' ||
+      typeof parsed.createdAtIso !== 'string' ||
+      (parsed.scoreDigest != null && typeof parsed.scoreDigest !== 'string')
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export async function writeKeepLocalReplaceIntent(
+  storage: KeyValueStorage,
+  intent: KeepLocalReplaceIntent,
+): Promise<void> {
+  await storage.setItem(KEEP_LOCAL_REPLACE_INTENT_KEY, JSON.stringify(intent));
+}
+
+export async function clearKeepLocalReplaceIntent(
+  storage: KeyValueStorage,
+): Promise<void> {
+  await storage.removeItem(KEEP_LOCAL_REPLACE_INTENT_KEY);
+}
+
 /** True when journal/recovery must block hold release and normal sync resume. */
 export async function hasUnresolvedPersonalBackupRecovery(
   storage: KeyValueStorage,
 ): Promise<boolean> {
   const journal = await readRestoreJournal(storage);
-  if (journal && journal.phase !== 'completed') return true;
+  if (journal && (journal.phase !== 'completed' || journal.scoreRestoreId)) return true;
   const hold = await readPersistedCloudHold(storage);
   return hold?.reason === 'rollback-failed';
 }
@@ -276,6 +318,10 @@ export async function resumeInterruptedPersonalRestore(
   }
 
   if (journal.phase === 'completed') {
+    if (journal.scoreRestoreId) {
+      const { commitScoreRestore } = await import('../openingScore/store.ts');
+      await commitScoreRestore(journal.ownerId, journal.scoreRestoreId, journal.scoreRestoreGeneration);
+    }
     await clearStagingDocs(storage);
     await clearRestoreJournal(storage);
     return {
@@ -299,7 +345,7 @@ export async function resumeInterruptedPersonalRestore(
     };
   }
 
-  if (journal.phase === 'reloading') {
+  if (journal.phase === 'reloading' && !journal.scoreRestoreId) {
     const live = await readSyncableDocs(storage);
     const liveDigest = await docsIntegrityDigest(live);
     if (liveDigest === journal.targetDocsDigest) {

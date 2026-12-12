@@ -272,3 +272,12 @@ test('alternating two lines each keep their own bonus gate', () => {
   assert.equal(results[0]?.bonus, 10);
   assert.equal(results[1]?.bonus, 10);
 });
+
+test('two devices cannot claim the same exact SRS deadline twice', () => {
+  const first = event(0, 'complete', { knowledge: 'acquired', srsDue: true,
+    srsDueAt: 900, completion: proof });
+  const second = { ...first, attemptId: 'other', episodeId: 'other', at: 1100 };
+  const projected = projectScores([second, first]);
+  assert.deepEqual(projected.map(r => r.bonus), [1, 0]);
+  assert.deepEqual(projectScores([first, second]), projected);
+});

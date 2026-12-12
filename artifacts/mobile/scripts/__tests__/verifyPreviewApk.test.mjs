@@ -40,7 +40,7 @@ function goodFacts(overrides = {}) {
   return {
     packageName: DEFAULTS.packageName,
     versionName: DEFAULTS.versionName,
-    versionCode: 29,
+    versionCode: 30,
     certSha256: DEFAULTS.certSha256,
     nativeCode: [DEFAULTS.abi],
     entries: [...GOOD_ENTRIES],
@@ -52,7 +52,7 @@ function goodFacts(overrides = {}) {
 
 function goodProvenance(overrides = {}) {
   return buildProvenance({
-    versionCode: 29,
+    versionCode: 30,
     appSha: APP_SHA,
     workflowSha: WORKFLOW_SHA,
     apkSha256: APK_SHA,
@@ -71,7 +71,7 @@ test('preview release cert fixture matches historical Preview fingerprint', () =
 });
 
 test('accepts a complete Preview APK fact set', () => {
-  const summary = evaluatePreviewApkFacts(goodFacts(), { versionCode: 29, requireNative: true });
+  const summary = evaluatePreviewApkFacts(goodFacts(), { versionCode: 30, requireNative: true });
   assert.equal(summary.ok, true);
   assert.deepEqual(summary.errors, []);
 });
@@ -82,7 +82,7 @@ test('rejects wrong certificate fingerprint', () => {
       certSha256:
         '11:22:33:44:55:66:77:88:99:00:AA:BB:CC:DD:EE:FF:11:22:33:44:55:66:77:88:99:00:AA:BB:CC:DD:EE:FF',
     }),
-    { versionCode: 29 },
+    { versionCode: 30 },
   );
   assert.equal(summary.ok, false);
   assert.match(summary.errors.join('; '), /certificate SHA-256/);
@@ -90,21 +90,21 @@ test('rejects wrong certificate fingerprint', () => {
 
 test('rejects wrong package name', () => {
   const summary = evaluatePreviewApkFacts(goodFacts({ packageName: 'com.anychess.app' }), {
-    versionCode: 29,
+    versionCode: 30,
   });
   assert.equal(summary.ok, false);
   assert.match(summary.errors.join('; '), /package /);
 });
 
 test('rejects wrong versionCode', () => {
-  const summary = evaluatePreviewApkFacts(goodFacts({ versionCode: 27 }), { versionCode: 29 });
+  const summary = evaluatePreviewApkFacts(goodFacts({ versionCode: 27 }), { versionCode: 30 });
   assert.equal(summary.ok, false);
-  assert.match(summary.errors.join('; '), /versionCode 27 != 29/);
+  assert.match(summary.errors.join('; '), /versionCode 27 != 30/);
 });
 
 test('rejects missing native Stockfish / Vosk / models / bundle', () => {
   const summary = evaluatePreviewApkFacts(goodFacts({ entries: [] }), {
-    versionCode: 29,
+    versionCode: 30,
     requireNative: true,
   });
   assert.equal(summary.ok, false);
@@ -118,7 +118,7 @@ test('rejects missing native Stockfish / Vosk / models / bundle', () => {
 
 test('rejects mismatched provenance file SHA-256', () => {
   const summary = evaluatePreviewApkFacts(goodFacts(), {
-    versionCode: 29,
+    versionCode: 30,
     expectedSha256: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
   });
   assert.equal(summary.ok, false);
@@ -130,14 +130,14 @@ test('verifyPreviewApk uses injectable readers and throws with summary', () => {
     () =>
       verifyPreviewApk(
         '/tmp/fake.apk',
-        { versionCode: 29 },
+        { versionCode: 30 },
         {
           exists: () => true,
           statSize: () => 10,
           readBadging: () => ({
             packageName: 'com.evil',
             versionName: '0.0.8',
-            versionCode: 29,
+            versionCode: 30,
             nativeCode: ['arm64-v8a'],
           }),
           readCertSha256: () => DEFAULTS.certSha256,
@@ -175,7 +175,7 @@ test('assertProvenanceMatchesApk detects drift from workflow head_sha mistakes',
   const p = goodProvenance();
   assertProvenanceMatchesApk(p, {
     packageName: DEFAULTS.packageName,
-    versionCode: 29,
+    versionCode: 30,
     fileSha256: APK_SHA,
     certSha256: DEFAULTS.certSha256,
   });
@@ -183,7 +183,7 @@ test('assertProvenanceMatchesApk detects drift from workflow head_sha mistakes',
     () =>
       assertProvenanceMatchesApk(p, {
         packageName: DEFAULTS.packageName,
-        versionCode: 29,
+        versionCode: 30,
         fileSha256: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
         certSha256: DEFAULTS.certSha256,
       }),
@@ -251,30 +251,30 @@ test('extractEmbeddedGitSha reads expo-constants app.config when asset missing',
 test('evaluatePreviewApkFacts rejects missing, wrong, and accepts matching embedded gitSha', () => {
   const base = goodFacts();
   assert.equal(
-    evaluatePreviewApkFacts(base, { versionCode: 29, expectedGitSha: APP_SHA }).ok,
+    evaluatePreviewApkFacts(base, { versionCode: 30, expectedGitSha: APP_SHA }).ok,
     false,
   );
   assert.match(
-    evaluatePreviewApkFacts(base, { versionCode: 29, expectedGitSha: APP_SHA }).errors.join('; '),
+    evaluatePreviewApkFacts(base, { versionCode: 30, expectedGitSha: APP_SHA }).errors.join('; '),
     /embedded gitSha missing/,
   );
   assert.equal(
     evaluatePreviewApkFacts(
       { ...base, embeddedGitSha: WORKFLOW_SHA, embeddedGitShaSource: 'assets/app.config' },
-      { versionCode: 29, expectedGitSha: APP_SHA },
+      { versionCode: 30, expectedGitSha: APP_SHA },
     ).ok,
     false,
   );
   assert.match(
     evaluatePreviewApkFacts(
       { ...base, embeddedGitSha: WORKFLOW_SHA, embeddedGitShaSource: 'assets/app.config' },
-      { versionCode: 29, expectedGitSha: APP_SHA },
+      { versionCode: 30, expectedGitSha: APP_SHA },
     ).errors.join('; '),
     /embedded gitSha .* != expected app commit/,
   );
   const ok = evaluatePreviewApkFacts(
     { ...base, embeddedGitSha: APP_SHA, embeddedGitShaSource: 'assets/anychess-git-sha.txt' },
-    { versionCode: 29, expectedGitSha: APP_SHA },
+    { versionCode: 30, expectedGitSha: APP_SHA },
   );
   assert.equal(ok.ok, true);
   assert.equal(ok.embeddedGitSha, APP_SHA);
