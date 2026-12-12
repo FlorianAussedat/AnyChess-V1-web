@@ -432,10 +432,20 @@ export class SupabaseCloudAuth implements CloudAuth {
 function remoteHttpError(status: number, body: string, stage: string): CloudOperationError {
   let code: string | undefined;
   let message = '';
-  try { const parsed = JSON.parse(body); code = ['42703','42P01','42501','23505','PGRST204','PGRST205'].includes(parsed.code) ? parsed.code : undefined; message = typeof parsed.message === 'string' ? parsed.message : ''; } catch { /* no raw response in diagnostic */ }
+  try {
+    const parsed = JSON.parse(body);
+    code = ['42703', '42P01', '42501', '23505', 'PGRST202', 'PGRST204', 'PGRST205'].includes(parsed.code)
+      ? parsed.code
+      : undefined;
+    message = typeof parsed.message === 'string' ? parsed.message : '';
+  } catch { /* no raw response in diagnostic */ }
   const kind = status === 401 ? 'session_expired'
     : ((code === '42703' || code === 'PGRST204') && /revision/i.test(message)) ? 'schema_revision_missing'
-    : code === '42P01' || code === 'PGRST205' || (status === 404 && /user_(documents|private_backups)/i.test(body)) ? 'schema_missing'
+    // PGRST202 = missing RPC (e.g. stage_opening_score_replace before migration).
+    : code === '42P01' || code === 'PGRST205' || code === 'PGRST202'
+      || (status === 404 && /user_(documents|private_backups)/i.test(body))
+      || (status === 404 && /function.*not found|Could not find the function/i.test(`${message}\n${body}`))
+      ? 'schema_missing'
     : status === 403 || code === '42501' ? 'remote_permission'
     : status === 409 || code === '23505' ? 'sync_conflict'
     : status === 413 || status === 507 ? 'local_quota'

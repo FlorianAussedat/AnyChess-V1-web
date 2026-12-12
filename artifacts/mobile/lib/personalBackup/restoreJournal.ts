@@ -345,12 +345,22 @@ export async function resumeInterruptedPersonalRestore(
     };
   }
 
-  if (journal.phase === 'reloading' && !journal.scoreRestoreId) {
+  // Docs already match the target: finish forward (including v2 score commit).
+  // Do not roll back a verified document apply just because scoreRestoreId is set.
+  if (journal.phase === 'reloading') {
     const live = await readSyncableDocs(storage);
     const liveDigest = await docsIntegrityDigest(live);
     if (liveDigest === journal.targetDocsDigest) {
       try {
         if (opts?.reload) await opts.reload(storage);
+        if (journal.scoreRestoreId) {
+          const { commitScoreRestore } = await import('../openingScore/store.ts');
+          await commitScoreRestore(
+            journal.ownerId,
+            journal.scoreRestoreId,
+            journal.scoreRestoreGeneration,
+          );
+        }
         await clearStagingDocs(storage);
         await writeRestoreJournal(storage, {
           ...journal,
@@ -364,6 +374,7 @@ export async function resumeInterruptedPersonalRestore(
           holdKept: true,
         };
       } catch {
+        // Score commit or reload may still be retried while docs stay verified.
         return {
           recovered: true,
           action: 'finished-reload',

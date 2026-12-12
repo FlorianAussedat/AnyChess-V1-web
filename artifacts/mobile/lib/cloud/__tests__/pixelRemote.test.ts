@@ -58,6 +58,7 @@ for (const code of ['42703', 'PGRST204'])
   });
 for (const [status, code, kind] of [
   [404, 'PGRST205', 'schema_missing'],
+  [404, 'PGRST202', 'schema_missing'],
   [401, '', 'session_expired'],
   [403, '42501', 'remote_permission'],
   [409, '23505', 'sync_conflict'],

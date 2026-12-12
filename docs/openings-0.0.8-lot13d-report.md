@@ -24,6 +24,12 @@ Réponse HTTP perdue après un remplacement A validé : l’intention durable (`
 
 Pas de migration production · pas de lot 13E · pas de refonte stockage 0.0.9 · pas de restauration destructive sur données personnelles.
 
+### Suivi audits post-fusion
+
+Correctifs additionnels (après #222) : classification `PGRST202` → `schema_missing` pour les RPC score absents ; nettoyage de l’intention A après décision B ; reprise `reloading` v2 qui termine en avant (commit score) au lieu d’un rollback documents.
+
+Risques résiduels documentés (non bloquants pour vc30) : copie de sécurité score encore write-only sans API de récupération utilisateur ; plafond take-remote = plafond pièce jointe sauvegarde ; allowlist score/SRS communauté côté client seulement ; rétention des anciennes générations score côté serveur.
+
 ## Cartographie du point de départ
 
 Les documents privés transitent par `user_documents`, avec propriétaire Supabase et révision conditionnelle. Le coordinateur des lots 09–10 encadre les changements de compte, les sauvegardes et la reprise A/B/C. Les protections distantes ci-dessous sont des propriétés du code et des migrations préparées, à confirmer sur une instance autorisée.
