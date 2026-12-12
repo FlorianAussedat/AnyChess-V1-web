@@ -5,6 +5,10 @@
 -- Apply only after explicit validation. Does not rewrite live sync docs other
 -- than the workspace-generation key.
 
+begin;
+set local lock_timeout = '5s';
+set local statement_timeout = '30s';
+
 create or replace function public.publish_workspace_generation(
   p_doc_key text,
   p_payload jsonb,
@@ -71,5 +75,6 @@ begin
 end;
 $$;
 
-revoke all on function public.publish_workspace_generation(text, jsonb, timestamptz, bigint) from public;
+revoke all on function public.publish_workspace_generation(text, jsonb, timestamptz, bigint) from public, anon, authenticated;
 grant execute on function public.publish_workspace_generation(text, jsonb, timestamptz, bigint) to authenticated;
+commit;

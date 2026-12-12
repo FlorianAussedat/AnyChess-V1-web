@@ -3,6 +3,8 @@
 **Ne jamais appliquer ces migrations sur la production sans autorisation explicite de Florian.**  
 Ce document décrit la procédure pour une instance **staging explicitement autorisée** ou une future fenêtre de migration.
 
+Pour l’instance hébergée, suivre le [rapport de préparation production](supabase-production-readiness.md), qui décrit aussi les dépendances absentes et les contrôles de droits.
+
 ## 1. Prérequis
 
 - Instance Supabase / Postgres avec les migrations Lot 10/11 déjà présentes :
@@ -67,7 +69,7 @@ Scripts locaux de référence (jetables, comptes fictifs) :
 | Client | Attendu |
 |--------|---------|
 | Preview ≤ vc28 / sans score cloud | Documents OK ; remplacement sans score refusé si journal distant présent (409) |
-| Preview vc29 (score local, sync docs) | Score local fonctionne hors ligne ; pas de faux « Synchronisé » si RPC score absents / 404 |
+| Preview vc29 (score local, sync docs) | Score local hors ligne ; le statut de synchronisation concerne uniquement les documents |
 | Preview vc30+ (13D) | Sync score + A/B/C + backups v2 dès migrations présentes |
 | Export fichier v2 | Utilisable hors serveur si SQLite local OK |
 
@@ -76,7 +78,7 @@ Un ancien client **ne doit pas** réémettre une file sous une génération plus
 ## 7. Procédure de récupération en cas d’échec
 
 1. Stopper immédiatement toute application DDL supplémentaire.
-2. Restaurer le snapshot / dump pris en §4.
+2. Restaurer le snapshot ou dump dans un environnement isolé pour rapprochement. En production, préserver les écritures postérieures au point de sauvegarde et suivre la récupération documentée dans le rapport de préparation.
 3. Vérifier en lecture seule l’absence d’objets `opening_score_*` partiels incohérents.
 4. Documenter l’erreur (SQLSTATE, RPC, horodatage).
 5. Ne pas tenter de « réparer à la main » les tables score en production sans revue.

@@ -1,5 +1,7 @@
 -- Prepared for an isolated test environment. Requires user_documents and workspace generation.
 begin;
+set local lock_timeout = '5s';
+set local statement_timeout = '30s';
 
 create table public.opening_score_events (
   owner_id uuid not null references auth.users (id) on delete cascade,
@@ -15,6 +17,7 @@ create table public.opening_score_events (
 alter table public.opening_score_events enable row level security;
 revoke all on public.opening_score_events from public, anon, authenticated;
 grant select on public.opening_score_events to authenticated;
+revoke all on sequence public.opening_score_events_position_seq from public, anon, authenticated;
 create policy read_own_score on public.opening_score_events for select to authenticated
   using (owner_id = (select auth.uid()));
 

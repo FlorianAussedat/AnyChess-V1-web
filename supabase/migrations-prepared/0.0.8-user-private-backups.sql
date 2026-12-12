@@ -3,6 +3,10 @@
 -- Accidental repertoire deletions must NOT cascade into these rows via doc sync.
 -- Apply manually in Supabase SQL editor after review. Non-destructive / additive.
 
+begin;
+set local lock_timeout = '5s';
+set local statement_timeout = '30s';
+
 create table if not exists public.user_private_backups (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users (id) on delete cascade,
@@ -41,7 +45,8 @@ create policy user_private_backups_owner_all
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
-revoke all on public.user_private_backups from anon, public;
+revoke all on public.user_private_backups from anon, public, authenticated;
 grant select, insert, update, delete on public.user_private_backups to authenticated;
 
 -- Retention is application-enforced (keep recent daily + weekly). No destructive SQL here.
+commit;

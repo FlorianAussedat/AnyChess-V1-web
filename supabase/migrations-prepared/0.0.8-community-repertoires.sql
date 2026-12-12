@@ -8,6 +8,10 @@
 -- user+version). Stale version / withdrawn pubs drop pending retries.
 -- Consultations and failed local imports never call this RPC.
 
+begin;
+set local lock_timeout = '5s';
+set local statement_timeout = '30s';
+
 create table if not exists public.community_publications (
   id uuid primary key default gen_random_uuid(),
   author_id uuid not null references auth.users (id) on delete cascade,
@@ -495,26 +499,24 @@ from public.community_publications
 where published_at is not null
   and withdrawn_at is null;
 
-revoke all on public.community_publications from anon, public;
-revoke all on public.community_download_events from anon, public;
-revoke all on public.community_publication_reports from anon, public;
-revoke all on public.community_publication_catalog from anon, public;
+revoke all on public.community_publications from anon, public, authenticated;
+revoke all on public.community_download_events from anon, public, authenticated;
+revoke all on public.community_publication_reports from anon, public, authenticated;
+revoke all on public.community_publication_catalog from anon, public, authenticated;
 
 grant select on public.community_publications to authenticated;
 grant select on public.community_publication_catalog to authenticated;
 grant select on public.community_download_events to authenticated;
 grant select on public.community_publication_reports to authenticated;
--- No INSERT/UPDATE/DELETE grants on event/report tables for authenticated.
-revoke insert, update, delete on public.community_download_events from authenticated;
-revoke insert, update, delete on public.community_publication_reports from authenticated;
-revoke insert, update on public.community_publications from authenticated;
-
-revoke all on function public.record_community_download(uuid, integer) from public;
+revoke all on function public.record_community_download(uuid, integer) from public, anon, authenticated;
 grant execute on function public.record_community_download(uuid, integer) to authenticated;
-revoke all on function public.report_community_publication(uuid, text) from public;
+revoke all on function public.report_community_publication(uuid, text) from public, anon, authenticated;
 grant execute on function public.report_community_publication(uuid, text) to authenticated;
-revoke all on function public.publish_community_publication(jsonb, integer) from public;
+revoke all on function public.publish_community_publication(jsonb, integer) from public, anon, authenticated;
 grant execute on function public.publish_community_publication(jsonb, integer) to authenticated;
-revoke all on function public.withdraw_community_publication(uuid) from public;
+revoke all on function public.withdraw_community_publication(uuid) from public, anon, authenticated;
 grant execute on function public.withdraw_community_publication(uuid) to authenticated;
-revoke all on function public.validate_community_content(jsonb, integer) from public;
+revoke all on function public.validate_community_content(jsonb, integer) from public, anon, authenticated;
+
+revoke all on function public.community_publications_protect_computed() from public, anon, authenticated;
+commit;

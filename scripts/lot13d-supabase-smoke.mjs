@@ -1,19 +1,38 @@
-// Run against a disposable Supabase CLI stack with local email confirmation disabled.
+// Synthetic accounts only. Loopback by default, with one explicit hosted staging opt-in.
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { stableJson } from '../artifacts/mobile/lib/cloud/documentEquality.ts';
+import {
+  assertScoreJournalUnchanged,
+  assertSqlPermissionRefused,
+  scoreEventFilterPath,
+} from './lot13d-supabase-smoke-permissions.mjs';
 
-const base = new URL(process.env.LOT13D_SUPABASE_URL ?? 'http://127.0.0.1:56321');
+const stagingProject = 'ennjmfxmjqkxqmjazqqy';
+const stagingOrigin = `https://${stagingProject}.supabase.co`;
+const hosted = process.env.LOT13D_HOSTED_STAGING;
+if (hosted !== undefined && hosted !== stagingProject) {
+  throw new Error('Unexpected hosted staging project');
+}
+const base = new URL(process.env.LOT13D_SUPABASE_URL ?? (hosted ? stagingOrigin : 'http://127.0.0.1:56321'));
 const auth = process.env.LOT13D_SUPABASE_AUTH_URL && new URL(process.env.LOT13D_SUPABASE_AUTH_URL);
 const rest = process.env.LOT13D_SUPABASE_REST_URL && new URL(process.env.LOT13D_SUPABASE_REST_URL);
 const apiKey = process.env.LOT13D_SUPABASE_ANON_KEY;
-if ([base, auth, rest].some(url => url && !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) || !apiKey) {
-  throw new Error('Use an isolated local Supabase URL and provide LOT13D_SUPABASE_ANON_KEY');
+if (!apiKey) throw new Error('Provide LOT13D_SUPABASE_ANON_KEY for the selected test project');
+if (hosted && (base.href !== stagingOrigin + '/' || auth || rest)) {
+  throw new Error('Hosted tests require the exact staging origin with no endpoint overrides');
 }
+function assertTestTarget(url) {
+  const valid = hosted ? url.origin === stagingOrigin
+    : ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+  if (!valid || url.username || url.password) throw new Error('Refusing a non-test Supabase target');
+}
+for (const url of [base, auth, rest]) if (url) assertTestTarget(url);
 
 async function request(path, { token, method = 'GET', body, expected = 200 } = {}) {
   const target = auth && path.startsWith('/auth/v1/') ? new URL(path.slice(8), auth) :
     rest && path.startsWith('/rest/v1/') ? new URL(path.slice(8), rest) : new URL(path, base);
+  assertTestTarget(target);
   const result = await fetch(target, {
     redirect: 'error',
     method,
@@ -29,15 +48,39 @@ async function request(path, { token, method = 'GET', body, expected = 200 } = {
   return raw ? JSON.parse(raw) : undefined;
 }
 
+async function mutateExpectingSqlPermissionRefusal(path, { token, method, body }) {
+  const target = rest && path.startsWith('/rest/v1/') ? new URL(path.slice(8), rest) : new URL(path, base);
+  assertTestTarget(target);
+  const result = await fetch(target, {
+    redirect: 'error',
+    method,
+    headers: { apikey: apiKey, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(15_000),
+  }).catch(cause => { throw new Error(`Transport ${method} ${path.split('?')[0]}`, { cause }); });
+  const raw = await result.text();
+  let code = '';
+  try { code = JSON.parse(raw)?.code ?? ''; } catch { /* diagnostics exclude raw bodies */ }
+  assertSqlPermissionRefused(method, path, result.status, code);
+}
+
 async function signUp(label) {
   const credentials = { email: `lot13d-${label}-${randomUUID()}@example.test`, password: `Fixture!${randomUUID()}` };
   const session = await request('/auth/v1/signup', { method: 'POST', body: credentials });
-  assert.ok(session.user?.id && session.access_token, 'Local fixture session unavailable');
+  assert.ok(session.user?.id && session.access_token, 'Synthetic fixture session unavailable; check staging signup and confirmation settings');
   return { credentials, session };
 }
 
 function rpc(client, name, body, expected = 200) {
   return request(`/rest/v1/rpc/${name}`, { token: client.access_token, method: 'POST', body, expected });
+}
+
+async function pullScoreJournal(client, scope) {
+  return rpc(client, 'pull_opening_score_events', { ...scope, p_after: '0' });
+}
+
+async function assertScoreJournalStill(client, scope, baseline) {
+  assertScoreJournalUnchanged(await pullScoreJournal(client, scope), baseline);
 }
 
 const a = await signUp('a');
@@ -62,7 +105,44 @@ await rpc(b.session, 'append_opening_score_events', { ...aScope, p_events: [wron
 await rpc(b.session, 'pull_opening_score_events', { ...aScope, p_after: '0' }, 403);
 assert.deepEqual((await rpc(b.session, 'pull_opening_score_events', { ...bScope, p_after: '0' })).events, []);
 await rpc(a.session, 'append_opening_score_events', { ...aScope, p_generation: 1, p_events: [wrong] }, 400);
-await request('/rest/v1/opening_score_events', { token: b.session.access_token, method: 'DELETE', expected: 403 });
+
+// Direct table DELETE/UPDATE must stay forbidden. Use an explicit row filter so hosted
+// pg_safeupdate (400/21000 on unfiltered mutations) does not mask the SQL privilege check.
+const scoreJournalBeforeMutations = await pullScoreJournal(a.session, aScope);
+assert.deepEqual(scoreJournalBeforeMutations.events.map(e => e.kind).sort(), ['hint', 'wrong']);
+const [knownScoreEvent] = await request(
+  '/rest/v1/opening_score_events?select=owner_id,generation,position,attempt_id&order=position.asc&limit=1',
+  { token: a.session.access_token },
+);
+assert.equal(knownScoreEvent?.owner_id, aId);
+assert.equal(knownScoreEvent?.generation, 0);
+assert.ok(knownScoreEvent?.position != null, 'fixture score event position required for filtered mutation probes');
+const knownScorePath = scoreEventFilterPath({
+  ownerId: knownScoreEvent.owner_id,
+  generation: knownScoreEvent.generation,
+  position: knownScoreEvent.position,
+});
+const foreignScorePath = scoreEventFilterPath({
+  ownerId: aId,
+  generation: 0,
+  position: knownScoreEvent.position,
+});
+await mutateExpectingSqlPermissionRefusal(foreignScorePath, {
+  token: b.session.access_token, method: 'DELETE',
+});
+await assertScoreJournalStill(a.session, aScope, scoreJournalBeforeMutations);
+await mutateExpectingSqlPermissionRefusal(knownScorePath, {
+  token: a.session.access_token, method: 'DELETE',
+});
+await assertScoreJournalStill(a.session, aScope, scoreJournalBeforeMutations);
+await mutateExpectingSqlPermissionRefusal(foreignScorePath, {
+  token: b.session.access_token, method: 'PATCH', body: { event: { ...wrong, kind: 'tamper' } },
+});
+await assertScoreJournalStill(a.session, aScope, scoreJournalBeforeMutations);
+await mutateExpectingSqlPermissionRefusal(knownScorePath, {
+  token: a.session.access_token, method: 'PATCH', body: { event: { ...wrong, kind: 'tamper' } },
+});
+await assertScoreJournalStill(a.session, aScope, scoreJournalBeforeMutations);
 
 const document = { user_id: aId, doc_key: 'private-fixture', payload: { fixture: true }, revision: 1 };
 await request('/rest/v1/user_documents',
@@ -242,6 +322,7 @@ try {
     assert.ok([base.origin, rest?.origin].includes(url.origin));
     const endpoint = rest && url.origin === base.origin && url.pathname.startsWith('/rest/v1/')
       ? new URL(url.pathname.slice(9) + url.search, rest) : url;
+    assertTestTarget(endpoint);
     return originalFetch(endpoint, { ...init, redirect: 'error', signal: init?.signal ?? AbortSignal.timeout(15_000) });
   };
   await communityAppRoundTrip();
@@ -368,6 +449,7 @@ if (process.env.LOT13D_BENCH === '1') {
     const decoded = await decodeAndValidateBackup(backup.file_text);
     assert.ok(decoded.ok, !decoded.ok ? [decoded.issue, decoded.detail].join(' ') : undefined);
     assert.equal(decoded.envelope.scoreJournal.events.length, count);
+    // Filtered DELETE (id=eq.…): required under pg_safeupdate; owner DELETE is granted on backups.
     await request(`/rest/v1/user_private_backups?id=eq.${backup.id}`, {
       token: fixture.session.access_token, method: 'DELETE', expected: 204,
     });

@@ -5,6 +5,10 @@
 --
 -- Apply only after explicit validation. Do not run in production from this PR alone.
 
+begin;
+set local lock_timeout = '5s';
+set local statement_timeout = '30s';
+
 create or replace function public.replace_user_workspace_atomic(
   p_documents jsonb,
   p_generation_doc_key text,
@@ -108,5 +112,6 @@ begin
 end;
 $$;
 
-revoke all on function public.replace_user_workspace_atomic(jsonb, text, jsonb, bigint) from public;
+revoke all on function public.replace_user_workspace_atomic(jsonb, text, jsonb, bigint) from public, anon, authenticated;
 grant execute on function public.replace_user_workspace_atomic(jsonb, text, jsonb, bigint) to authenticated;
+commit;
