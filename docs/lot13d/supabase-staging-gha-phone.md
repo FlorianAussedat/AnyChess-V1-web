@@ -38,7 +38,7 @@ Sur le **staging uniquement** :
 
 1. Ouvre la PR **#224** (brouillon) : branche `cursor/supabase-production-readiness-252d`.
 2. Copie le **SHA complet** (40 caractères) du dernier commit de la PR — celui qui contient ce workflow.  
-   Exemple après le push de ce guide : voir l’onglet Commits de la PR ; ne pas tronquer.
+   Tip courant après ajout du workflow : `d57daf3882c81a7ba9a599e83745257b64cd6a0a` (revérifier l’onglet Commits si d’autres commits sont arrivés).
 3. Garde ce SHA dans le presse-papiers : tu le colleras **deux fois**.
 
 ## 4. Lancer le workflow (Actions → Run workflow)
