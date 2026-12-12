@@ -25,6 +25,10 @@ export function setOpeningsSqliteForTests(db: OpeningsSqlDatabase | null): void 
 }
 
 export async function getOpeningsSqliteDb(): Promise<OpeningsSqlDatabase> {
+  if (shared?.usable === false) {
+    shared = null;
+    ready = null;
+  }
   if (shared) return shared;
   if (ready) return ready;
   ready = (async () => {
@@ -38,10 +42,18 @@ export async function getOpeningsSqliteDb(): Promise<OpeningsSqlDatabase> {
     } else {
       db = new MemoryOpeningsSqlDatabase();
     }
-    await ensureOpeningsSchema(db);
+    try {
+      await ensureOpeningsSchema(db);
+    } catch (error) {
+      await db.close().catch(() => {});
+      throw error;
+    }
     shared = db;
     return db;
-  })();
+  })().catch(error => {
+    ready = null;
+    throw error;
+  });
   return ready;
 }
 

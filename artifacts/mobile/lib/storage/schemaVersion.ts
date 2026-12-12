@@ -23,15 +23,12 @@ export type StorageMigration = {
 
 export async function readStorageSchemaVersion(
   storage: KeyValueStorage,
-): Promise<number> {
-  try {
-    const raw = await storage.getItem(StorageKeys.schemaVersion.key);
-    if (raw == null || raw === '') return 0;
-    const n = Number.parseInt(raw, 10);
-    return Number.isFinite(n) && n >= 0 ? n : 0;
-  } catch {
-    return 0;
-  }
+): Promise<number | null> {
+  const raw = await storage.getItem(StorageKeys.schemaVersion.key);
+  if (raw === null) return null;
+  if (!/^(0|[1-9][0-9]*)$/.test(raw) || !Number.isSafeInteger(Number(raw)))
+    throw new Error('marker_invalid');
+  return Number(raw);
 }
 
 export async function writeStorageSchemaVersion(

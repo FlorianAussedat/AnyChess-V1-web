@@ -28,10 +28,10 @@ beforeEach((t)=>{
       async run(sql: string, params: [] = []) { db.prepare(sql).run(...params); },
       async getAll(sql: string, params: [] = []) { return db.prepare(sql).all(...params); },
       async getFirst(sql: string, params: [] = []) { return db.prepare(sql).get(...params) ?? null; },
-      async withTransaction(operation: () => Promise<unknown>) {
+      async withTransaction(operation: (tx: unknown) => Promise<unknown>) {
         db.exec('BEGIN');
         try {
-          const result = await operation();
+          const result = await operation(this);
           db.exec('COMMIT');
           return result;
         } catch (error) {

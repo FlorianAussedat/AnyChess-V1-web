@@ -37,8 +37,13 @@ function journalFor(owner: string) {
 async function open(owner: string) {
   const safeOwner = [...owner].map(c => c.codePointAt(0)!.toString(16)).join('-');
   const db = await ExpoOpeningsSqlDatabase.open(`anychess-opening-score-${safeOwner}.db`);
-  await db.exec(SCORE_SCHEMA);
-  return db;
+  try {
+    await db.exec(SCORE_SCHEMA);
+    return db;
+  } catch (error) {
+    await db.close().catch(() => {});
+    throw error;
+  }
 }
 
 function connection(owner: string, journal: ScoreJournal) {
@@ -99,7 +104,7 @@ async function rebuildAllResults(db: OpeningsSqlDatabase) {
   const rows = await db.getAll<{ payload: string }>('SELECT payload FROM score_effective_events');
   const results = projectScores(rows.map(row => JSON.parse(row.payload) as ScoreEvent))
     .map(({ attempts, ...summary }) => summary);
-  await db.withTransaction(async () => {
+  await db.withTransaction(async (db) => {
     await db.run('DELETE FROM score_results', []);
     for (const result of results) {
       await db.run(UPSERT_SCORE_RESULT, [
@@ -153,7 +158,7 @@ async function updateProjectionForLines(
 ) {
   const unique = new Map<string, ScoreLineKey>();
   for (const line of lines) unique.set(lineKey(line), line);
-  await db.withTransaction(async () => {
+  await db.withTransaction(async (db) => {
     for (const line of unique.values()) {
       const results = await projectLine(db, line);
       await replaceLineResults(db, line, results);
@@ -212,7 +217,7 @@ export function flushScore(owner = activeScoreOwner()) {
       }
     }
     const countBeforeInsert = await countEvents(db);
-    await db.withTransaction(async () => {
+    await db.withTransaction(async (db) => {
       for (const [, e] of batch) {
         await db.run(INSERT_SCORE_EVENT, [
           e.attemptId, e.sequence, e.episodeId, e.line?.fileId ?? null, e.line?.pathId ?? null,
@@ -345,7 +350,7 @@ export async function mergeScoreEvents(
     const before = await countEvents(db);
     let inserted = 0;
     let collisions = 0;
-    await db.withTransaction(async () => {
+    await db.withTransaction(async (db) => {
       if (checkpoint) {
         const current = await readScoreCheckpoint(db, checkpoint.generation);
         if (current.receivedCursor !== checkpoint.expectedCursor) throw new Error('stale_score_cursor');
@@ -473,7 +478,7 @@ export async function snapshotScoreForBackup(owner: string) {
 }
 
 export function stageScoreRestore(owner: string, id: string, events: readonly ScoreEvent[]) {
-  return enqueueJournal(owner, db => db.withTransaction(async () => {
+  return enqueueJournal(owner, db => db.withTransaction(async (db) => {
     await db.run('DELETE FROM score_restore_events', []);
     await db.run('DELETE FROM score_restore_state', []);
     await db.run("INSERT INTO score_restore_state VALUES (?, 'staged')", [id]);
@@ -490,7 +495,7 @@ export async function commitScoreRestore(owner: string, id: string, generation?:
   await flushScore(owner);
   return enqueueJournal(owner, async (db, journal) => {
     if (journal.pending.size) throw new Error('score_unconfirmed');
-    await db.withTransaction(async () => {
+    await db.withTransaction(async (db) => {
       const state = await db.getFirst<{ status: string }>('SELECT status FROM score_restore_state WHERE id = ?', [id]);
       if (state?.status === 'applied') return;
       if (state?.status !== 'staged') throw new Error('score_restore_stage_missing');

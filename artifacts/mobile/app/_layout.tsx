@@ -30,7 +30,7 @@ import {
   PersonalPgnAccessError,
 } from '@/lib/repertoire/personalPgnAccess';
 import { tMsg } from '@/lib/i18n';
-import { runStorageMigrations } from '@/lib/storage';
+import { runStorageMigrations, startLocalWorkspace, startupFailure } from '@/lib/storage/runStorageMigrations';
 import { loadActivitySessions } from '@/lib/activitySessions';
 import {
   bindPgnTranslationLifecycle,
@@ -38,10 +38,7 @@ import {
 } from '@/lib/pgnComments';
 import { useReleaseEphemeralOpeningSession } from '@/hooks/useReleaseEphemeralOpeningSession';
 import {
-  getPersonalBackupBootGateState,
-  retryPersonalBackupBootGate,
   runPersonalBackupBootGate,
-  subscribePersonalBackupBootGate,
 } from '@/lib/personalBackup/bootResume';
 
 holdNativeSplash();
@@ -94,17 +91,19 @@ function RootLayoutNav() {
 function PersonalBackupRecoveryScreen({
   onRetry,
   busy,
+  reason,
 }: {
+  reason: string;
   onRetry: () => void;
   busy: boolean;
 }) {
   return (
     <View style={styles.recovery} testID="personal-backup-recovery-screen">
       <Text style={styles.recoveryTitle}>
-        {tMsg('backup.recoveryTitle')}
+        Stockage protégé
       </Text>
       <Text style={styles.recoveryBody}>
-        {tMsg('backup.recoveryBody')}
+        {reason}. Chargement et synchronisation suspendus. Réessayez après avoir vérifié l’espace disponible. Si le problème persiste, demandez une récupération avec ce diagnostic. Ne désinstallez pas l’application.
       </Text>
       <Pressable
         onPress={onRetry}
@@ -130,20 +129,14 @@ export default function RootLayout() {
     ...Feather.font,
   });
 
-  const [prefsHydrated, setPrefsHydrated] = useState(() =>
-    preferencesStore.isHydrated(),
-  );
-  const [bootGateReady, setBootGateReady] = useState(
-    () => getPersonalBackupBootGateState().status === 'ready',
-  );
-  const [bootGateFailed, setBootGateFailed] = useState(
-    () => getPersonalBackupBootGateState().status === 'failed',
-  );
+  const [ready, setReady] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [introDone, setIntroDone] = useState(false);
 
   const appReady =
-    Boolean(fontsLoaded || fontError) && prefsHydrated && bootGateReady;
+    Boolean(fontsLoaded || fontError) && ready;
 
   useEffect(() => {
     installPersonalPgnGuard(() => {
@@ -155,97 +148,39 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
-    return subscribePersonalBackupBootGate(() => {
-      const gate = getPersonalBackupBootGateState();
-      setBootGateReady(gate.status === 'ready');
-      setBootGateFailed(gate.status === 'failed');
-    });
-  }, []);
-
-  useEffect(() => {
     let cancelled = false;
-    (async () => {
-      // 1) Storage + migrations
-      await runStorageMigrations().catch(() => {});
-      if (cancelled) return;
-
-      // 2–3) Journal/hold + recovery (blocks stores/cloud until ready)
-      const gate = await runPersonalBackupBootGate();
-      if (cancelled) return;
-      if (gate.status === 'failed') {
-        setBootGateFailed(true);
-        setBootGateReady(false);
-        // Keep splash/bridge; do not hydrate business stores or open cloud sync.
-        return;
-      }
-
-      setBootGateReady(true);
-      setBootGateFailed(false);
-
-      // 4) Load stores only after recovery completed
-      await loadActivitySessions().catch(() => {});
-      try {
-        await preferencesStore.ensureLoaded();
-      } catch {
-        /* continue */
-      }
-      if (cancelled) return;
-      setPrefsHydrated(true);
-
-      // 5) Cloud init — sync remains blocked while personalBackupHold is set
-      bindCloudLifecycle();
-      void hydrateCloudSession()
-        .catch((error) =>
-          getActiveCloudEngine().noteBackgroundFailure(
-            'boot.cloud_hydrate',
-            error,
-          ),
-        )
-        .finally(() => {
+    void startLocalWorkspace({
+      inspect: runStorageMigrations,
+      recover: runPersonalBackupBootGate,
+      cancelled: () => cancelled,
+      load: async () => {
+        await loadActivitySessions();
+        await preferencesStore.loadForStartup();
+      },
+      enable: () => {
+        setFailure(null);
+        setReady(true);
+        bindCloudLifecycle();
+        void hydrateCloudSession().then(async () => {
+          if (cancelled) return;
           bindPgnTranslationLifecycle();
-          void reconcilePgnTranslationAfterBoot().catch((error) =>
-            getActiveCloudEngine().noteBackgroundFailure(
-              'boot.translation_reconcile',
-              error,
-            ),
-          );
-        })
-        .catch((error) =>
-          getActiveCloudEngine().noteBackgroundFailure(
-            'boot.cloud_finally',
-            error,
-          ),
-        );
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+          await reconcilePgnTranslationAfterBoot();
+        }).catch(error => getActiveCloudEngine().noteBackgroundFailure('boot.hydrate', error));
+      },
+    }).catch(error => {
+      if (cancelled) return;
+      const issue = startupFailure(error);
+      setFailure(issue.message + ' (' + issue.reason + ')');
+      setRecoveryBusy(false);
+      void SplashScreen.hideAsync().catch(() => {});
+    });
+    return () => { cancelled = true; };
+  }, [attempt]);
 
   const onRetryRecovery = useCallback(() => {
     if (recoveryBusy) return;
     setRecoveryBusy(true);
-    void retryPersonalBackupBootGate()
-      .then(async (gate) => {
-        if (gate.status !== 'ready') return;
-        setBootGateReady(true);
-        setBootGateFailed(false);
-        await loadActivitySessions().catch(() => {});
-        try {
-          await preferencesStore.ensureLoaded();
-        } catch {
-          /* continue */
-        }
-        setPrefsHydrated(true);
-        bindCloudLifecycle();
-        void hydrateCloudSession().catch((error) =>
-          getActiveCloudEngine().noteBackgroundFailure(
-            'boot.cloud_hydrate',
-            error,
-          ),
-        );
-      })
-      .finally(() => setRecoveryBusy(false));
+    setAttempt(value => value + 1);
   }, [recoveryBusy]);
 
   const hideNativeSplash = useCallback(() => {
@@ -264,9 +199,10 @@ export default function RootLayout() {
             <KeyboardProvider>
               <View style={styles.root}>
                 <StatusBar style="light" backgroundColor={ANYCHESS_NAVY} />
-                {bootGateFailed ? (
+                {failure ? (
                   <PersonalBackupRecoveryScreen
                     onRetry={onRetryRecovery}
+                    reason={failure}
                     busy={recoveryBusy}
                   />
                 ) : appReady ? (
@@ -283,7 +219,7 @@ export default function RootLayout() {
                 {appReady ? <OfflineModelBanner /> : null}
                 {appReady ? <AppDialogHost /> : null}
 
-                {!introDone && !bootGateFailed ? (
+                {!introDone && !failure ? (
                   <AnyChessSplashScreen
                     appReady={appReady}
                     onPainted={hideNativeSplash}
