@@ -172,12 +172,40 @@ Mesures internes à PostgreSQL 17.12 avec un chronomètre côté serveur et un s
 
 ### Blocage restant sur la passerelle
 
-Le proxy de l’environnement Cloud refuse le tunnel HTTPS vers `ennjmfxmjqkxqmjazqqy.supabase.co` avec un 403 au **CONNECT**, avant d’atteindre Supabase. La demande d’ouverture de ce seul hôte a été rejetée par la configuration publiée de l’environnement. Ce refus est distinct de l’accès de gestion Supabase, désormais fonctionnel.
+Deux constats d’accès distincts :
 
-Il reste à autoriser l’hôte exact dans la configuration réseau Cloud publiée, ou à exécuter le banc depuis un poste autorisé à joindre cet hôte. Reprendre directement à la recette HTTP après une vérification en lecture seule du projet et de son schéma. Les sessions Auth, les tailles et timeouts de la passerelle, le CAS HTTP 409, les sauvegardes v2, les parcours vc30 A/B/C, la perte de réponse après commit et la compatibilité des anciens clients via HTTP restent à confirmer sur staging. Aucun résultat SQL ci-dessus n’est une mesure de la passerelle.
+| Environnement | Observation |
+|---|---|
+| Proxy Cloud Codex (passe précédente) | Refus **CONNECT** 403 vers `ennjmfxmjqkxqmjazqqy.supabase.co` avant d’atteindre Supabase. |
+| Cursor Cloud (cette passe) | Egress non restreint. `GET /auth/v1/health` et `/rest/v1/` joignent réellement Supabase staging (**HTTP 401** sans clé valide — réponse JSON Supabase, pas un blocage proxy). |
+| Connecteur Supabase MCP Cursor | Authentification OAuth refusée (`Unrecognized client_id`). **Ne pas réessayer.** Aucune écriture via MCP. |
+
+Sans clé cliente staging injectée dans l’environnement d’agent, la recette HTTP hébergée n’a pas été exécutée depuis Cursor. Les contrôles SQL staging déjà validés (neuf migrations, RLS, banc SQL interne) restent la référence schéma ; ils **ne mesurent pas** Kong / Auth / PostgREST hébergés.
+
+### Contournement · GitHub Actions (staging only)
+
+Workflow manuel sur la PR #224 (brouillon) — **pas besoin de fusionner** pour le premier run : sélectionner la branche de la PR dans Actions.
+
+- Fichier : `.github/workflows/supabase-staging-recipe.yml`
+- Guide téléphone : `docs/lot13d/supabase-staging-gha-phone.md`
+- Secret unique : `LOT13D_STAGING_ANON_KEY` (anon/publishable **staging** uniquement)
+- Garde-fous : confirmation `ennjmfxmjqkxqmjazqqy`, refus production `zqfxnzwtptepulmgpxhb`, checkout SHA immuable doublé, `permissions: contents: read`, pas d’APK, pas de `service_role`, artifact redacted
+- Script : `LOT13D_HOSTED_STAGING=ennjmfxmjqkxqmjazqqy` + `scripts/lot13d-supabase-smoke.mjs` (refuse toute autre origine)
+
+Après un run réussi : supprimer les utilisateurs `lot13d-…@example.test`, restaurer les réglages Auth temporaires du staging, annexer les métriques bench au présent rapport.
+
+Les sessions Auth, tailles/timeouts passerelle, CAS HTTP 409, sauvegardes v2, parcours applicatifs A/B/C et perte de réponse après commit restent **à confirmer** par ce workflow (ou un poste autorisé avec la même clé staging).
 
 ### Sauvegarde réelle de production · état
 
 Le plan de sauvegarde reste prêt à répéter, sans dump réel ni restauration effectués. Pour la voie logique, Florian doit sélectionner la connexion de lecture seule du projet production depuis **Connect**, la mettre derrière un service libpq distinct (`service=anychess_backup_readonly`) avec `sslmode=verify-full` et le certificat d’autorité approprié, puis fournir l’identifiant d’accès via un coffre local ou `PGPASSFILE` privé. Un pooler en mode session est utilisable si le réseau ne permet pas de joindre la connexion directe. Vérifier le périmètre de lecture avant le dump et utiliser un client PG17 compatible. La restauration de preuve se fait en destination isolée séparée, avec e-mails sortants et intégrations neutralisés. Le staging Singapour reste réservé aux fixtures. Consigner SHA-256, horodatage, agrégats comparés et issue du test sans publier le fichier, les secrets ni les données utilisateur. Pour une récupération, rapprocher les écritures postérieures au point de sauvegarde avant toute correction de la base en service.
 
-**Décision maintenue · NO GO production.** Le schéma et les contrôles SQL sont validés sur staging. Le GO reste conditionné par la recette réelle de la passerelle et la preuve de restauration de la sauvegarde de production.
+**Manipulations encore à faire par Florian (sauvegarde réelle)**
+
+1. Dashboard production `zqfxnzwtptepulmgpxhb` → **Database > Backups** : noter forfait, rétention, dernier point PITR/snapshot et RPO.
+2. **Connect** → URI lecture seule (ou rôle dédié) → service libpq local `anychess_backup_readonly` + `sslmode=verify-full`.
+3. `pg_dump` custom format hors dépôt, `sha256sum`, restauration sur machine isolée (pas le staging Singapour, pas GitHub, pas un runner de recette).
+4. Comparer agrégats / FK / révisions sans exporter payloads utilisateur.
+5. Conserver la preuve hors chat ; la sauvegarde n’est **pas** validée tant que la restauration isolée n’a pas réussi.
+
+**Décision maintenue · NO GO production.** Schéma et contrôles SQL staging OK. GO conditionné par (1) la recette HTTP réelle via GHA/poste autorisé et (2) la preuve de restauration de la sauvegarde production.
