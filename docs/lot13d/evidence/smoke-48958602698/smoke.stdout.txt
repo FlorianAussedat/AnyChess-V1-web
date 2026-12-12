@@ -1,0 +1,3 @@
+Auth et PostgREST locaux · journal score, génération, RLS, compteur, signalement et retrait OK.
+Conflit CAS refusé.
+Parcours communautaire applicatif via PostgREST · publication, catalogue, FEN, imports, provenance, version, signalement et retrait OK.

@@ -1,0 +1,6 @@
+Auth et PostgREST locaux · journal score, génération, RLS, compteur, signalement et retrait OK.
+Conflit CAS refusé.
+Parcours communautaire applicatif via PostgREST · publication, catalogue, FEN, imports, provenance, version, signalement et retrait OK.
+{"count":1000,"firstMs":8047,"secondMs":2649,"upBytes":227036,"downBytes":453745,"rpcMs":10600.93565,"pages":9,"peakRssMiB":177.22265625,"incrementalMs":1394,"incrementalUploadBytes":317,"incrementalDownloadBytes":542,"exportMs":40,"exportBytes":13315,"backupHttpAndValidationMs":1554,"exportAttachmentBytes":226829}
+{"count":10000,"firstMs":50680,"secondMs":15589,"upBytes":2301240,"downBytes":4598805,"rpcMs":64847.92152800003,"pages":81,"peakRssMiB":231.5,"incrementalMs":1347,"incrementalUploadBytes":320,"incrementalDownloadBytes":548,"exportMs":147,"exportBytes":161775,"backupHttpAndValidationMs":2535,"exportAttachmentBytes":2297829}
+{"count":100000,"firstMs":287049,"secondMs":140999,"upBytes":23383180,"downBytes":46729205,"rpcMs":399133.21936500026,"pages":801,"peakRssMiB":459.3671875,"incrementalMs":1456,"incrementalUploadBytes":323,"incrementalDownloadBytes":554,"exportMs":1179,"exportBytes":1638183,"backupHttpAndValidationMs":3333,"exportAttachmentBytes":23347729}

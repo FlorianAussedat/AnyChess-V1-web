@@ -1,6 +1,6 @@
 # Lot 13D · Préparation du déploiement Supabase
 
-**Décision proposée à Florian · NO GO production.** La procédure peut être répétée sur une instance jetable. Le GO requiert une sauvegarde de production vérifiée et restaurable, la correction des droits SQL excédentaires, puis une recette de la passerelle sur un environnement hébergé autorisé. Cette passe a utilisé les catalogues en lecture seule et des comptes fictifs en local.
+**Décision proposée à Florian · NO GO production.** Schéma staging + recette HTTP Node hébergée (GHA, SHA `b6af7d…`) OK. Le GO requiert encore une sauvegarde de production vérifiée et restaurable, plus la clôture des contrôles appareil / recovery hors HTTP Node. Voir `docs/lot13d/supabase-staging-http-evidence.md`.
 
 Référence applicative vc30 `9ee178cb2eef3069c3692650988bf7215ace9035`, vérifiée sur `major-update/0.0.8`. Le projet audité est le projet AnyChess indiqué pour cette opération.
 
@@ -180,34 +180,37 @@ Deux constats d’accès distincts :
 | Cursor Cloud (cette passe) | Egress non restreint. `GET /auth/v1/health` et `/rest/v1/` joignent réellement Supabase staging (**HTTP 401** sans clé valide — réponse JSON Supabase, pas un blocage proxy). |
 | Connecteur Supabase MCP Cursor | Authentification OAuth refusée (`Unrecognized client_id`). **Ne pas réessayer.** Aucune écriture via MCP. |
 
-Sans clé cliente staging injectée dans l’environnement d’agent, la recette HTTP hébergée n’a pas été exécutée depuis Cursor. Les contrôles SQL staging déjà validés (neuf migrations, RLS, banc SQL interne) restent la référence schéma ; ils **ne mesurent pas** Kong / Auth / PostgREST hébergés.
+### Recette HTTP hébergée · validée via GitHub Actions
 
-### Contournement · GitHub Actions (staging only)
+Preuves détaillées : `docs/lot13d/supabase-staging-http-evidence.md`  
+Artifacts redactés : `docs/lot13d/evidence/smoke-48958602698/` · `docs/lot13d/evidence/bench-48959785225/`
 
-Workflow manuel sur la PR #224 (brouillon) — **pas besoin de fusionner** pour le premier run : sélectionner la branche de la PR dans Actions.
+| Run | Rôle | SHA recette | Issue |
+|---|---|---|---|
+| [48958602698](https://github.com/FlorianAussedat/AnyChess-V1-web/actions/runs/48958602698) | Smoke (`bench=0`) | `b6af7d15329f6184319342e5d4e6c899c4410bd9` | exit 0 |
+| [48959785225](https://github.com/FlorianAussedat/AnyChess-V1-web/actions/runs/48959785225) | Smoke + bench (`bench=1`, artifact `16610931315`) | idem | exit 0 |
 
-- Fichier : `.github/workflows/supabase-staging-recipe.yml`
-- Guide téléphone : `docs/lot13d/supabase-staging-gha-phone.md`
-- Secret unique : `LOT13D_STAGING_ANON_KEY` (anon/publishable **staging** uniquement)
-- Garde-fous : confirmation `ennjmfxmjqkxqmjazqqy`, refus production `zqfxnzwtptepulmgpxhb`, checkout SHA immuable doublé, `permissions: contents: read`, pas d’APK, pas de `service_role`, artifact redacted
-- Script : `LOT13D_HOSTED_STAGING=ennjmfxmjqkxqmjazqqy` + `scripts/lot13d-supabase-smoke.mjs` (refuse toute autre origine)
+Workflow sur `main` (allowlist) ; checkout immuable du SHA ci-dessus. Secret `LOT13D_STAGING_ANON_KEY` uniquement. **Périmètre = HTTP Node** (pas Android / APK).
 
-Après un run réussi : supprimer les utilisateurs `lot13d-…@example.test`, restaurer les réglages Auth temporaires du staging, annexer les métriques bench au présent rapport.
+Banc HTTP 100k (extrait) : A 287 049 ms · B 140 999 ms · incrément 1 456 ms · up incr. 323 o · down incr. 554 o · RSS 459,37 Mio · export 1 638 183 o · backup HTTP+valid. 3 333 ms. Détail 1k/10k/100k dans le document de preuves.
 
-Les sessions Auth, tailles/timeouts passerelle, CAS HTTP 409, sauvegardes v2, parcours applicatifs A/B/C et perte de réponse après commit restent **à confirmer** par ce workflow (ou un poste autorisé avec la même clé staging).
+Réconciliation code : la boucle `events.push(seed(index))` au SHA exécuté alimente bien le tableau `events` ; les assertions de cardinalité SQLite et d’attachment le confirment (voir preuves).
 
-Premier run GHA `48956658300` : garde-fous, clé anon, Auth 200 et REST OK ; échec smoke sur `DELETE /rest/v1/opening_score_events` non filtré (**HTTP 400 / `21000`**, `pg_safeupdate` hébergé) au lieu du refus SQL attendu. Correctif smoke : DELETE/PATCH **filtrés** sur un événement fictif connu (compte propriétaire et compte tiers), assertion de refus d’autorisation (`401`/`403` avec **`42501` obligatoire**), comparaison intégrale du journal (events + cursor + more) après chaque tentative. Le DELETE filtré de sauvegarde privée du banc reste inchangé. Aucune migration ni changement d’ACL serveur.
+Premier run `48956658300` avait échoué sur DELETE non filtré (`pg_safeupdate` 400/`21000`) ; correctif filtré + `42501` obligatoire + journal intégral intégré avant les runs verts.
+
+Actions Florian restantes sur staging : inventaire/suppression des seuls `lot13d-*@example.test`, confirmation de restauration Auth (voir preuves § fixtures / Auth).
+
+Hors couverture HTTP Node (toujours ouverts) : parcours UI Android A/B/C, perte de réponse après commit sur appareil, dump/restauration production.
 
 ### Sauvegarde réelle de production · état
 
-Le plan de sauvegarde reste prêt à répéter, sans dump réel ni restauration effectués. Pour la voie logique, Florian doit sélectionner la connexion de lecture seule du projet production depuis **Connect**, la mettre derrière un service libpq distinct (`service=anychess_backup_readonly`) avec `sslmode=verify-full` et le certificat d’autorité approprié, puis fournir l’identifiant d’accès via un coffre local ou `PGPASSFILE` privé. Un pooler en mode session est utilisable si le réseau ne permet pas de joindre la connexion directe. Vérifier le périmètre de lecture avant le dump et utiliser un client PG17 compatible. La restauration de preuve se fait en destination isolée séparée, avec e-mails sortants et intégrations neutralisés. Le staging Singapour reste réservé aux fixtures. Consigner SHA-256, horodatage, agrégats comparés et issue du test sans publier le fichier, les secrets ni les données utilisateur. Pour une récupération, rapprocher les écritures postérieures au point de sauvegarde avant toute correction de la base en service.
+Toujours **non prouvée**. Procédure téléphone + poste : `docs/lot13d/supabase-production-backup-phone.md`.
 
-**Manipulations encore à faire par Florian (sauvegarde réelle)**
+**Manipulations minimales encore à faire par Florian**
 
-1. Dashboard production `zqfxnzwtptepulmgpxhb` → **Database > Backups** : noter forfait, rétention, dernier point PITR/snapshot et RPO.
-2. **Connect** → URI lecture seule (ou rôle dédié) → service libpq local `anychess_backup_readonly` + `sslmode=verify-full`.
-3. `pg_dump` custom format hors dépôt, `sha256sum`, restauration sur machine isolée (pas le staging Singapour, pas GitHub, pas un runner de recette).
-4. Comparer agrégats / FK / révisions sans exporter payloads utilisateur.
-5. Conserver la preuve hors chat ; la sauvegarde n’est **pas** validée tant que la restauration isolée n’a pas réussi.
+1. Téléphone · Dashboard production `zqfxnzwtptepulmgpxhb` → **Database > Backups** : forfait, rétention, dernier point PITR/snapshot, RPO (notes privées).
+2. **Connect** → URI lecture seule → poste de confiance : service libpq `anychess_backup_readonly` + `sslmode=verify-full`.
+3. `pg_dump` custom hors dépôt, `sha256sum`, restauration sur machine isolée (**pas** staging Singapour, **pas** GitHub).
+4. Comparer agrégats / FK / révisions sans exporter payloads utilisateur ; conserver la preuve hors chat.
 
-**Décision maintenue · NO GO production.** Schéma et contrôles SQL staging OK. GO conditionné par (1) la recette HTTP réelle via GHA/poste autorisé et (2) la preuve de restauration de la sauvegarde production.
+**Décision maintenue · NO GO production.** Schéma SQL staging + passerelle HTTP staging (GHA) OK. GO conditionné par la preuve de restauration de la sauvegarde production et la clôture des contrôles appareil / recovery encore ouverts.

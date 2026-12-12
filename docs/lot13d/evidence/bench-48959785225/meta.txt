@@ -1,0 +1,7 @@
+recipe_sha=b6af7d15329f6184319342e5d4e6c899c4410bd9
+staging_project=ennjmfxmjqkxqmjazqqy
+started_utc=2026-12-12T09:50:05Z
+bench=1
+approved_allowlist=b6af7d15329f6184319342e5d4e6c899c4410bd9
+exit_code=0
+finished_utc=2026-12-12T09:59:33Z
