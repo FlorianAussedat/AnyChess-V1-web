@@ -1,19 +1,33 @@
-// Run against a disposable Supabase CLI stack with local email confirmation disabled.
+// Synthetic accounts only. Loopback by default, with one explicit hosted staging opt-in.
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { stableJson } from '../artifacts/mobile/lib/cloud/documentEquality.ts';
 
-const base = new URL(process.env.LOT13D_SUPABASE_URL ?? 'http://127.0.0.1:56321');
+const stagingProject = 'ennjmfxmjqkxqmjazqqy';
+const stagingOrigin = `https://${stagingProject}.supabase.co`;
+const hosted = process.env.LOT13D_HOSTED_STAGING;
+if (hosted !== undefined && hosted !== stagingProject) {
+  throw new Error('Unexpected hosted staging project');
+}
+const base = new URL(process.env.LOT13D_SUPABASE_URL ?? (hosted ? stagingOrigin : 'http://127.0.0.1:56321'));
 const auth = process.env.LOT13D_SUPABASE_AUTH_URL && new URL(process.env.LOT13D_SUPABASE_AUTH_URL);
 const rest = process.env.LOT13D_SUPABASE_REST_URL && new URL(process.env.LOT13D_SUPABASE_REST_URL);
 const apiKey = process.env.LOT13D_SUPABASE_ANON_KEY;
-if ([base, auth, rest].some(url => url && !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) || !apiKey) {
-  throw new Error('Use an isolated local Supabase URL and provide LOT13D_SUPABASE_ANON_KEY');
+if (!apiKey) throw new Error('Provide LOT13D_SUPABASE_ANON_KEY for the selected test project');
+if (hosted && (base.href !== stagingOrigin + '/' || auth || rest)) {
+  throw new Error('Hosted tests require the exact staging origin with no endpoint overrides');
 }
+function assertTestTarget(url) {
+  const valid = hosted ? url.origin === stagingOrigin
+    : ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+  if (!valid || url.username || url.password) throw new Error('Refusing a non-test Supabase target');
+}
+for (const url of [base, auth, rest]) if (url) assertTestTarget(url);
 
 async function request(path, { token, method = 'GET', body, expected = 200 } = {}) {
   const target = auth && path.startsWith('/auth/v1/') ? new URL(path.slice(8), auth) :
     rest && path.startsWith('/rest/v1/') ? new URL(path.slice(8), rest) : new URL(path, base);
+  assertTestTarget(target);
   const result = await fetch(target, {
     redirect: 'error',
     method,
@@ -32,7 +46,7 @@ async function request(path, { token, method = 'GET', body, expected = 200 } = {
 async function signUp(label) {
   const credentials = { email: `lot13d-${label}-${randomUUID()}@example.test`, password: `Fixture!${randomUUID()}` };
   const session = await request('/auth/v1/signup', { method: 'POST', body: credentials });
-  assert.ok(session.user?.id && session.access_token, 'Local fixture session unavailable');
+  assert.ok(session.user?.id && session.access_token, 'Synthetic fixture session unavailable; check staging signup and confirmation settings');
   return { credentials, session };
 }
 
@@ -242,6 +256,7 @@ try {
     assert.ok([base.origin, rest?.origin].includes(url.origin));
     const endpoint = rest && url.origin === base.origin && url.pathname.startsWith('/rest/v1/')
       ? new URL(url.pathname.slice(9) + url.search, rest) : url;
+    assertTestTarget(endpoint);
     return originalFetch(endpoint, { ...init, redirect: 'error', signal: init?.signal ?? AbortSignal.timeout(15_000) });
   };
   await communityAppRoundTrip();

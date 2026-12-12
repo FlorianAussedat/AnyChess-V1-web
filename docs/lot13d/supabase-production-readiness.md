@@ -112,3 +112,40 @@ LOT13D_POSTGRES_IMAGE=postgres:17-alpine bash scripts/lot13d-auth-rest-local.sh
 La répétition locale étaye la compatibilité PostgreSQL 15 → 17. Elle ne valide pas la configuration des services managés de la cible. Avec `LOT13D_BENCH=1` sur PostgreSQL 17, les journaux synthétiques de 1 000, 10 000 et 100 000 événements ont convergé. À 100 000 événements, le transfert initial a pris environ 26 s côté A et 59 s côté B. La passe suivante a transféré un événement. Le fichier v2 gzip de 1 638 179 octets a été écrit, téléchargé, validé puis supprimé par HTTP local. Cette mesure ne définit pas la capacité maximale de la passerelle hébergée.
 
 La recette avec GoTrue et PostgREST local ne couvre pas Kong, les paramètres hébergés, le client Android ni la fonction Edge active. Les limites de la passerelle doivent être mesurées dans un environnement non-production autorisé.
+
+## Recette hébergée · état des accès
+
+La cible réservée aux fixtures est `ennjmfxmjqkxqmjazqqy` (Singapour selon la fiche d’intervention). La production à Mumbai reste en lecture seule. La PR #224 a été reprise depuis `fdcfefc0d0aca5870938e32b4a8ef984863ee335`, avec vc30 `9ee178cb2eef3069c3692650988bf7215ace9035` comme référence applicative.
+
+Le connecteur Supabase a refusé la lecture des métadonnées et la requête de catalogues sur la référence staging. L’inventaire des projets accessibles ne contient pas cette référence. Région effective, état initial, absence de données réelles et droits d’intervention restent donc à vérifier. Aucun compte, document, objet SQL ou réglage hébergé n’a été créé ni modifié lors de cette passe.
+
+| Contrôle demandé | Preuve disponible | Statut hébergé |
+|---|---|---|
+| État initial, conservation des documents et des révisions, RLS, révocation effective de TRUNCATE | Fixtures et ACL d’hébergement reproduites sous PostgreSQL 15.20 et 17.12 | Bloqué par l’accès |
+| Deux clients, ancienne génération, A/B/C, remplacement atomique et réponse perdue | PostgreSQL/Auth/PostgREST locaux et test applicatif vc30 de la perte de réponse | À rejouer via la passerelle, dont la réconciliation applicative après commit |
+| 1 000, 10 000 et 100 000 événements, incrément, v2 et intégrité | Banc local PG17, à 100 000 événements environ 26 s côté A et 59 s côté B, un événement transféré en incrément, fichier gzip de 1 638 179 octets validé | Mesures HTTP, tailles limites et timeouts inconnus |
+| Publication, CAS 409, compteurs et signalements privés | Recette HTTP locale sur PG17 | À rejouer |
+| Sauvegarde réelle et restauration isolée | Procédure ci-dessous et restauration de fixtures locale | Validation de la sauvegarde réelle en attente |
+
+### Reprise autorisée sur staging
+
+1. Donner au compte connecté au connecteur Supabase un accès à **ce projet de staging** depuis son organisation, puis reconnecter le connecteur si nécessaire. Vérifier l’identifiant, l’état, la région, les tables et le nombre de comptes par lecture seule. Si le projet contient des données réelles ou un schéma inattendu, arrêter avant toute écriture.
+2. Préparer un état historique synthétique avec `supabase/user_documents.sql` et des ACL reproduisant le contrat audité. Utiliser uniquement des identifiants fictifs et des révisions connues. Relever le nombre de documents et un contrôle d’égalité des fixtures. Revalider la référence du projet avant chaque migration, création de compte ou modification de réglage.
+3. Appliquer la correction ACL et les migrations selon le tableau précédent. Vérifier les privilèges effectifs, les documents et les révisions entre les étapes. Configurer les inscriptions de fixture uniquement sur staging. La recette nécessite des sessions synthétiques utilisables immédiatement, donc prévoir une confirmation de test ou un réglage temporaire limité au staging. Contrôler la disponibilité de l’API avant les mesures. Réintégrer les réglages initiaux après la recette.
+4. Utiliser une clé cliente de staging injectée dans l’environnement d’exécution via le gestionnaire de secrets. Le script vérifie l’origine à chaque requête et refuse les redirections ainsi que les substitutions d’endpoint en mode hébergé. Le code d’opt-in, une origine non concordante et une substitution Auth ont fait l’objet de tests de refus hors réseau. Les comptes fictifs créés par la recette doivent être inventoriés puis retirés par l’opérateur de staging après vérification de leur provenance.
+
+```bash
+LOT13D_HOSTED_STAGING=ennjmfxmjqkxqmjazqqy LOT13D_BENCH=1 \
+  node --experimental-strip-types --import ./artifacts/mobile/scripts/register-tsx-loader.mjs \
+  scripts/lot13d-supabase-smoke.mjs
+```
+
+Ce lancement attend `LOT13D_SUPABASE_ANON_KEY` depuis l’environnement privé. Le script couvre la passerelle REST/Auth, les deux sessions et la communauté. Compléter par la recette applicative A/B/C et restauration sur des clients vc30, puis mesurer les seuils avec des fixtures de taille croissante. Consigner séparément les délais client, refus HTTP, limites serveur et contraintes régionales. Le plafond de 15 s du banc pour une requête n’est pas une mesure du timeout maximal de la passerelle.
+
+### Accès PostgreSQL et sauvegarde de production
+
+Une connexion PostgreSQL est nécessaire pour `pg_dump` si l’export géré adéquat et vérifiable n’est pas disponible. Florian peut récupérer le **point de connexion** dans le Dashboard Supabase, onglet **Connect**, en vérifiant la référence du projet. Utiliser une connexion directe avec TLS vérifié ou le mode session du pooler si la connexion directe est inaccessible, après vérification du périmètre du rôle. Configurer un service PostgreSQL nommé séparément pour staging, production en lecture seule et restauration isolée. Injecter le mot de passe via un gestionnaire de secrets ou un fichier `PGPASSFILE` privé en mode `0600`, et conserver les certificats hors dépôt. Lancer le dump depuis une machine autorisée et chiffrée. Ne jamais coller le DSN complet ou le mot de passe dans une discussion, une commande journalisée ou un commit.
+
+La première validation réelle consiste à vérifier le périmètre et le point de restauration, puis à vérifier le digest et restaurer dans une destination isolée autorisée remplissant les conditions de la procédure de sauvegarde ci-dessus. Les données réelles ne doivent pas être restaurées dans le staging de recette. En cas d’incident, préserver et rapprocher les écritures intervenues après le point de sauvegarde.
+
+**Décision maintenue · NO GO production.** La recette hébergée est bloquée tant que le compte d’exécution ne peut pas lire l’identité et l’état initial du staging. La preuve de restauration de la sauvegarde réelle et les limites de la passerelle restent à établir.
