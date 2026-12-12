@@ -15,6 +15,7 @@ export function scoreEventFilterPath({ ownerId, generation, position }) {
 /**
  * Permission refusal only — never treat pg_safeupdate (21000) or silent 2xx as success.
  * PostgREST may surface insufficient_privilege (42501) as HTTP 401 or 403.
+ * SQLSTATE 42501 is mandatory; a bare 401/403 without code is not accepted.
  */
 export function assertSqlPermissionRefused(method, path, status, code) {
   const endpoint = path.split('?')[0];
@@ -31,7 +32,17 @@ export function assertSqlPermissionRefused(method, path, status, code) {
     [401, 403].includes(status),
     `${method} ${endpoint} returned ${status} ${code}; expected SQL permission refusal`,
   );
-  if (code) {
-    assert.equal(code, '42501', `${method} ${endpoint} returned code ${code}; expected 42501`);
-  }
+  assert.equal(
+    code,
+    '42501',
+    `${method} ${endpoint} returned code ${code === '' || code == null ? '<empty>' : code}; expected 42501`,
+  );
+}
+
+/** Full journal payload equality — not just event kinds. */
+export function assertScoreJournalUnchanged(actual, expected) {
+  assert.ok(actual && expected, 'score journal snapshots required');
+  assert.deepEqual(actual.events, expected.events);
+  assert.equal(actual.cursor, expected.cursor);
+  assert.equal(actual.more, expected.more);
 }

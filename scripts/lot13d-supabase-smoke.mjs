@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { stableJson } from '../artifacts/mobile/lib/cloud/documentEquality.ts';
 import {
+  assertScoreJournalUnchanged,
   assertSqlPermissionRefused,
   scoreEventFilterPath,
 } from './lot13d-supabase-smoke-permissions.mjs';
@@ -74,10 +75,12 @@ function rpc(client, name, body, expected = 200) {
   return request(`/rest/v1/rpc/${name}`, { token: client.access_token, method: 'POST', body, expected });
 }
 
-async function assertScoreJournalKinds(client, scope, expectedKinds) {
-  const page = await rpc(client, 'pull_opening_score_events', { ...scope, p_after: '0' });
-  assert.deepEqual(page.events.map(e => e.kind).sort(), [...expectedKinds].sort());
-  return page;
+async function pullScoreJournal(client, scope) {
+  return rpc(client, 'pull_opening_score_events', { ...scope, p_after: '0' });
+}
+
+async function assertScoreJournalStill(client, scope, baseline) {
+  assertScoreJournalUnchanged(await pullScoreJournal(client, scope), baseline);
 }
 
 const a = await signUp('a');
@@ -105,7 +108,8 @@ await rpc(a.session, 'append_opening_score_events', { ...aScope, p_generation: 1
 
 // Direct table DELETE/UPDATE must stay forbidden. Use an explicit row filter so hosted
 // pg_safeupdate (400/21000 on unfiltered mutations) does not mask the SQL privilege check.
-const expectedScoreKinds = ['hint', 'wrong'];
+const scoreJournalBeforeMutations = await pullScoreJournal(a.session, aScope);
+assert.deepEqual(scoreJournalBeforeMutations.events.map(e => e.kind).sort(), ['hint', 'wrong']);
 const [knownScoreEvent] = await request(
   '/rest/v1/opening_score_events?select=owner_id,generation,position,attempt_id&order=position.asc&limit=1',
   { token: a.session.access_token },
@@ -126,19 +130,19 @@ const foreignScorePath = scoreEventFilterPath({
 await mutateExpectingSqlPermissionRefusal(foreignScorePath, {
   token: b.session.access_token, method: 'DELETE',
 });
-await assertScoreJournalKinds(a.session, aScope, expectedScoreKinds);
+await assertScoreJournalStill(a.session, aScope, scoreJournalBeforeMutations);
 await mutateExpectingSqlPermissionRefusal(knownScorePath, {
   token: a.session.access_token, method: 'DELETE',
 });
-await assertScoreJournalKinds(a.session, aScope, expectedScoreKinds);
+await assertScoreJournalStill(a.session, aScope, scoreJournalBeforeMutations);
 await mutateExpectingSqlPermissionRefusal(foreignScorePath, {
   token: b.session.access_token, method: 'PATCH', body: { event: { ...wrong, kind: 'tamper' } },
 });
-await assertScoreJournalKinds(a.session, aScope, expectedScoreKinds);
+await assertScoreJournalStill(a.session, aScope, scoreJournalBeforeMutations);
 await mutateExpectingSqlPermissionRefusal(knownScorePath, {
   token: a.session.access_token, method: 'PATCH', body: { event: { ...wrong, kind: 'tamper' } },
 });
-await assertScoreJournalKinds(a.session, aScope, expectedScoreKinds);
+await assertScoreJournalStill(a.session, aScope, scoreJournalBeforeMutations);
 
 const document = { user_id: aId, doc_key: 'private-fixture', payload: { fixture: true }, revision: 1 };
 await request('/rest/v1/user_documents',

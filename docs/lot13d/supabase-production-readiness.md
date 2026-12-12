@@ -196,7 +196,7 @@ Après un run réussi : supprimer les utilisateurs `lot13d-…@example.test`, re
 
 Les sessions Auth, tailles/timeouts passerelle, CAS HTTP 409, sauvegardes v2, parcours applicatifs A/B/C et perte de réponse après commit restent **à confirmer** par ce workflow (ou un poste autorisé avec la même clé staging).
 
-Premier run GHA `48956658300` : garde-fous, clé anon, Auth 200 et REST OK ; échec smoke sur `DELETE /rest/v1/opening_score_events` non filtré (**HTTP 400 / `21000`**, `pg_safeupdate` hébergé) au lieu du refus SQL attendu. Correctif smoke : DELETE/PATCH **filtrés** sur un événement fictif connu (compte propriétaire et compte tiers), assertion de refus d’autorisation (`401`/`403` + `42501`, jamais `21000` ni `2xx`), relecture du journal intact après chaque tentative. Le DELETE filtré de sauvegarde privée du banc reste inchangé. Aucune migration ni changement d’ACL serveur.
+Premier run GHA `48956658300` : garde-fous, clé anon, Auth 200 et REST OK ; échec smoke sur `DELETE /rest/v1/opening_score_events` non filtré (**HTTP 400 / `21000`**, `pg_safeupdate` hébergé) au lieu du refus SQL attendu. Correctif smoke : DELETE/PATCH **filtrés** sur un événement fictif connu (compte propriétaire et compte tiers), assertion de refus d’autorisation (`401`/`403` avec **`42501` obligatoire**), comparaison intégrale du journal (events + cursor + more) après chaque tentative. Le DELETE filtré de sauvegarde privée du banc reste inchangé. Aucune migration ni changement d’ACL serveur.
 
 ### Sauvegarde réelle de production · état
 
