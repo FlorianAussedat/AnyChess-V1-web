@@ -1,5 +1,4 @@
 import { buildScoreAttachment } from '../personalBackup/scoreAttachment.ts';
-import { newOpeningStatsId } from '../openingStats/identity.ts';
 /**
  * Lot 10 — guided resume after Lot 09 personal restore.
  * Sync stays suspended until the user chooses A / B / C.
@@ -238,11 +237,17 @@ async function replaceRemoteWithLocal(input: {
     };
   });
 
-  const score = remote.openingScoreRemote ? {
-    expectedGeneration: remoteGen?.generation ?? 0,
-    token: newOpeningStatsId('score-replace'),
+  const scoreSnapshot = remote.openingScoreRemote
+    ? await buildScoreAttachment(userId,
+      await (await import('../openingScore/store.ts')).snapshotScoreForBackup(userId))
+    : undefined;
+  const expectedGeneration = remoteGen?.generation ?? 0;
+  const score = scoreSnapshot ? {
+    expectedGeneration,
+    // Retrying an unchanged replacement can reuse its staged, idempotent pages.
+    token: `score-${expectedGeneration}-${scoreSnapshot.digest}`,
     assertCurrent: input.assertOwner,
-    events: await (await import('../openingScore/store.ts')).snapshotScoreForBackup(userId),
+    events: scoreSnapshot.events,
   } : undefined;
   const gen = score ? {
     version: 1 as const,

@@ -1108,7 +1108,8 @@ export class CloudSyncEngine {
       }
       const scoreRemote = this.remote.openingScoreRemote?.(ownerId);
       const scoreGeneration = scoreRemote
-        ? await (await import('../openingScore/store.ts')).bindScoreWorkspace(ownerId, localGen?.generation ?? 0)
+        ? await cloudStep('score.workspace_binding', 'local', async () =>
+          (await import('../openingScore/store.ts')).bindScoreWorkspace(ownerId, localGen?.generation ?? 0))
         : undefined;
       if (scoreRemote && (blockPush || scoreGeneration !== (remoteGen?.generation ?? 0))) {
         const { writePersistedCloudHold } = await import('../personalBackup/restoreJournal.ts');
@@ -1296,7 +1297,8 @@ export class CloudSyncEngine {
           if (!page.more) break;
           if (pass === maxScorePages - 1) this.requireFollowUp('remote_differs');
         }
-        if (await (await import('../openingScore/store.ts')).hasScoreConflicts(ownerId)) {
+        if (await cloudStep('score.read_collisions', 'local', async () =>
+          (await import('../openingScore/store.ts')).hasScoreConflicts(ownerId))) {
           throw new CloudOperationError('sync_conflict', 'score.collision', 'local');
         }
       }

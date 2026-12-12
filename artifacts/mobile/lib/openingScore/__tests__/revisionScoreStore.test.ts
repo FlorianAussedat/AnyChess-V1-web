@@ -330,7 +330,7 @@ test('transfer only advances durable checkpoints and can retry an interrupted re
   await assert.rejects(transferScoreJournal(input), /network_interrupted/);
   assert.deepEqual(await loadScoreCheckpoint(owner, generation), { uploadedRowid: 0, receivedCursor: '0' });
   allowWrites = true;
-  await assert.rejects(transferScoreJournal(input), /SQLITE_FULL/);
+  await assert.rejects(transferScoreJournal(input), { message: 'local_quota', stage: 'score.persist_download' });
   assert.deepEqual(await loadScoreCheckpoint(owner, generation), { uploadedRowid: 1, receivedCursor: '0' });
   failReceive = false;
   pushes = 3;
@@ -589,10 +589,16 @@ test('workspace decisions keep, defer and restore the score generation under the
   await appendScoreEvent(local, owner);
   let generation = 0;
   let published: readonly ScoreEvent[] = [];
+  let interruptedToken: string | undefined;
   const replace = remote.replaceWorkspaceAtomic.bind(remote);
   t.mock.method(remote, 'replaceWorkspaceAtomic', async (userId: string, input: Parameters<typeof replace>[1]) => {
     assert.equal(input.score?.expectedGeneration, generation);
     assert.ok(input.score);
+    if (interruptedToken === undefined) {
+      interruptedToken = input.score.token;
+      throw new Error('interrupted-during-staging');
+    }
+    assert.equal(input.score.token, interruptedToken);
     const result = await replace(userId, input);
     generation = input.newGeneration;
     published = input.score.events;
@@ -616,6 +622,9 @@ test('workspace decisions keep, defer and restore the score generation under the
     resolvePostRestoreDecision({ storage, remote, userId: owner, decision: action });
   await hold();
   assert.deepEqual(await decision('defer'), { ok: true, decision: 'defer', syncReleased: false });
+  assert.ok(await readPersistedCloudHold(storage));
+  assert.equal(generation, 0);
+  assert.equal((await decision('keep-local')).ok, false);
   assert.ok(await readPersistedCloudHold(storage));
   assert.equal(generation, 0);
   const kept = await decision('keep-local');

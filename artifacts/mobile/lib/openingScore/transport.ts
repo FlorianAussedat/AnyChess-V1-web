@@ -1,3 +1,4 @@
+import { cloudStep } from '../cloud/diagnostics.ts';
 import { MAX_SCORE_ATTACHMENT_BYTES, MAX_SCORE_ATTACHMENT_EVENTS } from '../personalBackup/scoreAttachment.ts';
 import { utf8ByteLength } from '../personalBackup/integrity.ts';
 import {
@@ -42,14 +43,18 @@ export async function transferScoreJournal(input: {
     throw new Error('invalid_score_scope');
   }
   await assertCurrent();
-  await flushScore(owner);
-  const checkpoint = await loadScoreCheckpoint(owner, generation);
-  const upload = await readScoreUploadPage(owner, checkpoint.uploadedRowid, generation);
+  const { checkpoint, upload } = await cloudStep('score.prepare_transfer', 'local', async () => {
+    await flushScore(owner);
+    const checkpoint = await loadScoreCheckpoint(owner, generation);
+    const upload = await readScoreUploadPage(owner, checkpoint.uploadedRowid, generation);
+    return { checkpoint, upload };
+  });
   await assertCurrent();
   if (upload.events.length) {
     await remote.push(generation, upload.events);
     await assertCurrent();
-    await acknowledgeScoreUpload(owner, generation, upload.through);
+    await cloudStep('score.acknowledge_upload', 'local', () =>
+      acknowledgeScoreUpload(owner, generation, upload.through));
   }
   await assertCurrent();
   const page = await remote.pull(generation, checkpoint.receivedCursor);
@@ -60,11 +65,11 @@ export async function transferScoreJournal(input: {
       : page.more || page.cursor !== checkpoint.receivedCursor)) {
     throw new Error('invalid_score_cursor');
   }
-  const merged = await mergeScoreEvents(owner, page.events, {
+  const merged = await cloudStep('score.persist_download', 'local', () => mergeScoreEvents(owner, page.events, {
     generation,
     cursor: page.cursor,
     expectedCursor: checkpoint.receivedCursor,
-  });
+  }));
   return { ...merged, more: page.more || upload.more };
 }
 

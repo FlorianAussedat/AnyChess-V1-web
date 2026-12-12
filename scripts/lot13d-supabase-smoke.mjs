@@ -154,6 +154,107 @@ await rpc(a.session, 'publish_community_publication',
   { p_payload: { ...payload, id: publication.id }, p_expected_version: 0 }, 409);
 console.log('Conflit CAS refusé.');
 
+const { SupabaseCommunityRemote } = await import('../artifacts/mobile/lib/communityRepertoires/SupabaseCommunityRemote.ts');
+const { publishCommunityRepertoire } = await import('../artifacts/mobile/lib/communityRepertoires/publishRepertoire.ts');
+const { downloadCommunityRepertoire } = await import('../artifacts/mobile/lib/communityRepertoires/downloadRepertoire.ts');
+const { getDownloadProvenance } = await import('../artifacts/mobile/lib/communityRepertoires/provenance.ts');
+const { RepertoireService } = await import('../artifacts/mobile/lib/repertoire/RepertoireService.ts');
+const { AsyncStorageRepertoireStorage } = await import('../artifacts/mobile/lib/repertoire/storage/AsyncStorageRepertoireStorage.ts');
+const { OpeningFolderSheetStore } = await import('../artifacts/mobile/lib/repertoire/OpeningFolderSheetStore.ts');
+const { MemoryKeyValueStorage } = await import('../artifacts/mobile/lib/storage/KeyValueStorage.ts');
+const { CLOUD_ACTIVE_USER_KEY } = await import('../artifacts/mobile/lib/cloud/syncableKeys.ts');
+const { StorageKeys } = await import('../artifacts/mobile/lib/storage/StorageKeys.ts');
+
+async function communityAppRoundTrip() {
+  const authorStorage = new MemoryKeyValueStorage();
+  const readerStorage = new MemoryKeyValueStorage();
+  await authorStorage.setItem(CLOUD_ACTIVE_USER_KEY, aId);
+  await readerStorage.setItem(CLOUD_ACTIVE_USER_KEY, bId);
+  await authorStorage.setItem(StorageKeys.openingLineMastery.key, 'private-review-fixture');
+  const author = new RepertoireService(new AsyncStorageRepertoireStorage(authorStorage));
+  const root = await author.createFolder('Répertoire de recette', 'black', true);
+  const child = await author.createFolder('Variantes', 'black', true, root.id);
+  const annotated = '[Event "Fixture"]\n\n1. e4 c5 (1... e5 2. Nf3 (2. Bc4)) 2. Nf3 $1 {Échec [%cal Ge2e4] [%csl Re4]} *';
+  const fen = '[SetUp "1"]\n[FEN "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"]\n\n1... c5 *';
+  await author.importPgn(child.id, 'annoté.pgn', annotated, 'Annotations');
+  await author.importPgn(child.id, 'fen.pgn', fen, 'Position initiale');
+  const sheets = new OpeningFolderSheetStore(authorStorage);
+  const sheet = await sheets.ensureSheet(child.id);
+  await sheets.addBlock(child.id, sheet.sections[0].id, { text: 'Fiche de recette', source: 'manual' });
+
+  const authorRemote = new SupabaseCommunityRemote({ ownerId: () => aId, token: () => a.session.access_token });
+  const readerRemote = new SupabaseCommunityRemote({ ownerId: () => bId, token: () => b.session.access_token });
+  const draft = { rootFolderId: root.id, folderIds: [root.id, child.id], title: 'Recette applicative',
+    description: '', publicAuthorName: 'Fixture', side: 'black', language: 'fr', rightsAttested: true };
+  const publish = (update) => publishCommunityRepertoire({ authorId: aId, storage: authorStorage,
+    remote: authorRemote, draft: { ...draft, ...update } });
+  const published = await publish();
+  assert.ok(published.ok, published.detail);
+  const id = published.meta.id;
+  const catalog = await readerRemote.loadCatalog({ sort: 'newest' });
+  assert.ok(catalog.kind === 'ok' && catalog.page.items.some(item => item.id === id));
+  const visibleApp = await readerRemote.getPublication(id);
+  assert.equal(visibleApp.content.files.length, 2);
+  assert.ok(visibleApp.content.files.some(file => file.pgnText.includes('[FEN')));
+  assert.ok(visibleApp.content.files.some(file => file.pgnText.includes('Échec')));
+  assert.ok(!JSON.stringify(visibleApp.content).includes('private-review-fixture'));
+  const download = (selectedContentIds) => downloadCommunityRepertoire({
+    userId: bId, storage: readerStorage, remote: readerRemote, publicationId: id, selectedContentIds,
+  });
+  const partial = await download([`file:${visibleApp.content.files[0].id}`]);
+  assert.ok(partial.ok, partial.detail);
+  assert.equal(partial.fileIds.length, 1);
+  assert.equal(partial.countedDownload, true);
+  const complete = await download();
+  assert.ok(complete.ok, complete.detail);
+  assert.equal(complete.fileIds.length, 2);
+  assert.equal(complete.countedDownload, false);
+  const prov = await getDownloadProvenance(id, readerStorage);
+  assert.ok(prov.entries.length >= 2);
+  const metadataEdit = await publish({ publicationId: id, title: 'Recette applicative renommée' });
+  assert.ok(metadataEdit.ok, metadataEdit.detail);
+  assert.equal(metadataEdit.meta.version, 1);
+  const updatedFile = author.getFilesInSubtree(root.id).find(file => file.pgnText.includes('Échec'));
+  assert.ok(updatedFile);
+  await author.replacePgn(updatedFile.id, annotated.replace('Échec', 'Échec actualisé'));
+  const edited = await publish({ publicationId: id, title: 'Recette applicative v2' });
+  assert.ok(edited.ok, edited.detail);
+  assert.equal(edited.meta.version, 2);
+  await readerRemote.reportPublication(bId, id, 'Recette locale');
+  assert.deepEqual(await request('/rest/v1/community_publication_reports', { token: a.session.access_token }), []);
+  await authorRemote.withdraw(aId, id);
+  assert.equal(await readerRemote.getPublication(id), null);
+  const reader = new RepertoireService(new AsyncStorageRepertoireStorage(readerStorage));
+  await reader.ensureLoaded();
+  const downloaded = reader.getFilesInSubtree(complete.localRootFolderId);
+  assert.equal(downloaded.length, 2);
+  assert.ok(downloaded.every(file => !file.pgnText.includes('Échec actualisé')));
+}
+
+const originalFetch = globalThis.fetch;
+const previousPublicUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
+const previousPublicKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+try {
+  process.env.EXPO_PUBLIC_SUPABASE_URL = base.origin;
+  process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY = apiKey;
+  globalThis.fetch = (input, init) => {
+    const url = new URL(String(input));
+    assert.ok([base.origin, rest?.origin].includes(url.origin));
+    const endpoint = rest && url.origin === base.origin && url.pathname.startsWith('/rest/v1/')
+      ? new URL(url.pathname.slice(9) + url.search, rest) : url;
+    return originalFetch(endpoint, { ...init, redirect: 'error', signal: init?.signal ?? AbortSignal.timeout(15_000) });
+  };
+  await communityAppRoundTrip();
+  console.log('Parcours communautaire applicatif via PostgREST · publication, catalogue, FEN, imports, provenance, version, signalement et retrait OK.');
+} finally {
+  globalThis.fetch = originalFetch;
+  if (previousPublicUrl === undefined) delete process.env.EXPO_PUBLIC_SUPABASE_URL;
+  else process.env.EXPO_PUBLIC_SUPABASE_URL = previousPublicUrl;
+  if (previousPublicKey === undefined) delete process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+  else process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY = previousPublicKey;
+}
+
+
 if (process.env.LOT13D_BENCH === '1') {
   const { DatabaseSync } = await import('node:sqlite');
   const { ExpoOpeningsSqlDatabase } = await import('../artifacts/mobile/lib/openingsSqlite/ExpoOpeningsSqlDatabase.ts');
@@ -184,7 +285,6 @@ if (process.env.LOT13D_BENCH === '1') {
   const { loadScoreCheckpoint } = await import('../artifacts/mobile/lib/openingScore/store.ts');
   const { buildEnvelope, encodeBackupFile, decodeAndValidateBackup } = await import('../artifacts/mobile/lib/personalBackup/format.ts');
   const { buildBackupInventory } = await import('../artifacts/mobile/lib/personalBackup/inventory.ts');
-  const { StorageKeys } = await import('../artifacts/mobile/lib/storage/StorageKeys.ts');
   const { sha256Hex } = await import('../artifacts/mobile/lib/personalBackup/integrity.ts');
   const { buildScoreAttachment } = await import('../artifacts/mobile/lib/personalBackup/scoreAttachment.ts');
   for (const count of [1_000, 10_000, 100_000]) {
