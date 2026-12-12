@@ -81,4 +81,4 @@ Voir [lot02c-migration-contract.md](lot02c-migration-contract.md).
 
 ## 12. SHA GitHub
 
-Renseigner le SHA HEAD de la PR brouillon après push (section mise à jour sur la PR).
+HEAD vérifié sur la branche PR : `23fe1ac2f78c9c3d9fa63b7c5924309a0623663f`.
