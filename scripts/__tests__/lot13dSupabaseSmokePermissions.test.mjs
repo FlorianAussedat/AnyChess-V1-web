@@ -66,7 +66,7 @@ test('assertScoreJournalUnchanged compares full events, cursor, and more', () =>
   );
   assert.throws(
     () => assertScoreJournalUnchanged({ ...baseline, cursor: '3' }, baseline),
-    (error) => error?.code === 'ERR_ASSERTION' && /cursor/i.test(String(error.message)),
+    (error) => error?.code === 'ERR_ASSERTION' && String(error.message).includes("'3' !== '2'"),
   );
   assert.throws(
     () => assertScoreJournalUnchanged({
