@@ -39,8 +39,9 @@ describe('openings hub immediate shell', () => {
     assert.match(index, /openings-hub-soft-loading/);
   });
 
-  it('keeps the manage CTA tied to signedIn (not bare !sessionReady)', () => {
-    assert.match(index, /access\.signedIn\s*\?/);
+  it('requires local workspace access for management, including verified guests', () => {
+    assert.match(index, /if \(!access\.canManage\) \{\s*return base\.filter/);
+    assert.doesNotMatch(index, /access\.signedIn/);
     assert.doesNotMatch(index, /access\.signedIn\s*\|\|\s*!access\.ready/);
     // Soft loading must not replace the mode list.
     assert.match(index, /openings-hub-soft-loading[\s\S]*openings-hub-review/);

@@ -243,6 +243,9 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
   }
 }
 
+// Startup must see native read errors before cloud classification strips their cause.
+export const nativeStartupStorage: KeyValueStorage = AsyncStorage;
+
 /** Underlying AsyncStorage adapter (preferences, session, non-corpus docs). */
 export const rawAsyncKeyValueStorage: KeyValueStorage =
   new AsyncKeyValueStorage();

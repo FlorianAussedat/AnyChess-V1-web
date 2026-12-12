@@ -79,7 +79,7 @@ export default function OpeningsImportScreen() {
   const [nameOverrides, setNameOverrides] = useState<Map<string, string>>(new Map());
 
   useEffect(() => {
-    if (!access.signedIn) return;
+    if (!access.canManage) return;
     let cancelled = false;
     void repertoireService.getUnfiledFolderId().then((id) => {
       if (!cancelled) setDestinationId((current) => current ?? id);
@@ -87,7 +87,7 @@ export default function OpeningsImportScreen() {
     return () => {
       cancelled = true;
     };
-  }, [access.signedIn]);
+  }, [access.canManage]);
 
   const destination = folders.find((folder) => folder.id === destinationId) ?? null;
   const destinationLabel = !destination

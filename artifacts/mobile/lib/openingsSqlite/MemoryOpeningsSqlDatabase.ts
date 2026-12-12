@@ -65,6 +65,11 @@ export class MemoryOpeningsSqlDatabase implements OpeningsSqlDatabase {
     params: readonly SqlValue[] = [],
   ): Promise<T[]> {
     const normalized = sql.replace(/\s+/g, ' ').trim();
+    if (normalized === 'PRAGMA user_version') return [{user_version:0}] as unknown as T[];
+    if (normalized === 'PRAGMA foreign_key_list(files)')
+      return [{table:'folders',from:'folder_id',to:'id'}] as unknown as T[];
+    if (normalized === 'PRAGMA foreign_key_check') return [];
+    if (normalized.includes('FROM sqlite_master')) return [...this.tables.keys()].map(name => ({name})) as unknown as T[];
     const select = normalized.match(
       /^SELECT (.+) FROM (\w+)(?: WHERE (.+))?(?: ORDER BY (.+))?$/i,
     );
@@ -85,7 +90,7 @@ export class MemoryOpeningsSqlDatabase implements OpeningsSqlDatabase {
     return rows as T[];
   }
 
-  async withTransaction<T>(fn: () => Promise<T>): Promise<T> {
+  async withTransaction<T>(fn: (tx: OpeningsSqlDatabase) => Promise<T>): Promise<T> {
     if (this.depth === 0) {
       this.snapshot = new Map(
         [...this.tables.entries()].map(([k, v]) => [
@@ -96,7 +101,7 @@ export class MemoryOpeningsSqlDatabase implements OpeningsSqlDatabase {
     }
     this.depth += 1;
     try {
-      const result = await fn();
+      const result = await fn(this);
       this.depth -= 1;
       if (this.depth === 0) this.snapshot = null;
       return result;

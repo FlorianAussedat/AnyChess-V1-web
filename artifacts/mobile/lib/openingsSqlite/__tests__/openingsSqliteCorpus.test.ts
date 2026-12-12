@@ -17,10 +17,8 @@ import { RepertoireService } from '../../repertoire/RepertoireService.ts';
 import { emptyRepertoireStore } from '../../repertoire/storage/types.ts';
 import { StorageKeys } from '../../storage/StorageKeys.ts';
 import { MemoryKeyValueStorage } from '../../storage/KeyValueStorage.ts';
-import { wipeLegacyOpeningsAsyncStorageKeys } from '../wipeLegacyOpeningsKv.ts';
 import { runStorageMigrations } from '../../storage/runStorageMigrations.ts';
 import {
-  CURRENT_STORAGE_SCHEMA_VERSION,
   writeStorageSchemaVersion,
 } from '../../storage/schemaVersion.ts';
 import { OpeningsCorpusKeyValueStorage } from '../OpeningsCorpusKeyValueStorage.ts';
@@ -154,7 +152,7 @@ describe('openings SQLite corpus', () => {
     assert.equal(await readKvDoc(db, OPENING_STATS_META_KEY), payload);
   });
 
-  it('schema v2 wipe removes legacy openings keys without touching prefs', async () => {
+  it('schema v1 preserves both engines and preferences across rejected retries', async () => {
     const storage = new MemoryKeyValueStorage();
     await storage.setItem(StorageKeys.repertoires.key, '{"version":2,"folders":[],"files":[]}');
     await storage.setItem('anychess.repertoire.body.pgn_x.v1', '{"version":1,"pgnText":"1.e4 *","updatedAt":"t"}');
@@ -163,17 +161,14 @@ describe('openings SQLite corpus', () => {
     await storage.setItem(StorageKeys.openingEnrichments.key, '{"version":1,"byFileId":{}}');
     await storage.setItem('anychess.prefs.v1', '{"language":"fr"}');
     await writeStorageSchemaVersion(storage, 1);
-    const result = await runStorageMigrations(storage);
-    assert.equal(result.to, CURRENT_STORAGE_SCHEMA_VERSION);
-    assert.equal(await storage.getItem(StorageKeys.repertoires.key), null);
-    assert.equal(await storage.getItem(StorageKeys.openingEnrichments.key), null);
-    assert.equal(await storage.getItem('anychess.prefs.v1'), '{"language":"fr"}');
-    const wiped = await wipeLegacyOpeningsAsyncStorageKeys(storage);
-    assert.equal(wiped.removed, 0);
-    // Idempotent: second run applies zero steps.
-    const second = await runStorageMigrations(storage);
-    assert.equal(second.stepsApplied, 0);
-    assert.equal(second.to, CURRENT_STORAGE_SCHEMA_VERSION);
+    await replaceRepertoireSnapshot(db, buildSnapshot(4, 2));
+    const snapshot = await loadRepertoireSnapshot(db);
+    const entries = await Promise.all((await storage.getAllKeys()).map(async k => [k, await storage.getItem(k)]));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await assert.rejects(runStorageMigrations(storage, async () => db), {reason:'version_1'});
+      assert.deepEqual(await loadRepertoireSnapshot(db), snapshot);
+      assert.deepEqual(await Promise.all((await storage.getAllKeys()).map(async k => [k, await storage.getItem(k)])), entries);
+    }
   });
 
   it('routes mastery/enrichments to SQLite and cloud apply does not fill AsyncStorage', async () => {

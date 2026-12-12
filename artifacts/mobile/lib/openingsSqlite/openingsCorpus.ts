@@ -1,4 +1,8 @@
-import type { RepertoireStoreSnapshot, StoredPgnFile, RepertoireFolder } from '../repertoire/storage/types.ts';
+import type {
+  RepertoireStoreSnapshot,
+  StoredPgnFile,
+  RepertoireFolder,
+} from '../repertoire/storage/types.ts';
 import { coerceRepertoireStore, emptyRepertoireStore } from '../repertoire/storage/types.ts';
 import type { OpeningsSqlDatabase, SqlValue } from './OpeningsSqliteDatabase.ts';
 import {
@@ -6,12 +10,12 @@ import {
   OPENINGS_ENGINE_META_VALUE,
   OPENINGS_SQLITE_SCHEMA_SQL,
 } from './schema.ts';
-import { isRepertoireBodyKey, repertoireBodyKey } from '../repertoire/storage/repertoireBodyShards.ts';
-import { StorageKeys } from '../storage/StorageKeys.ts';
 import {
-  isOpeningStatsBatchKey,
-  OPENING_STATS_META_KEY,
-} from '../openingStats/types.ts';
+  isRepertoireBodyKey,
+  repertoireBodyKey,
+} from '../repertoire/storage/repertoireBodyShards.ts';
+import { StorageKeys } from '../storage/StorageKeys.ts';
+import { isOpeningStatsBatchKey, OPENING_STATS_META_KEY } from '../openingStats/types.ts';
 
 export function isOpeningsCorpusStorageKey(key: string): boolean {
   if (key === StorageKeys.repertoires.key) return true;
@@ -28,20 +32,37 @@ export function isOpeningsCorpusStorageKey(key: string): boolean {
 }
 
 export async function ensureOpeningsSchema(db: OpeningsSqlDatabase): Promise<void> {
-  await db.exec(OPENINGS_SQLITE_SCHEMA_SQL);
-  const existing = await db.getFirst<{ value: SqlValue }>(
-    'SELECT value FROM meta WHERE key = ?',
-    [OPENINGS_ENGINE_META_KEY],
-  );
-  if (!existing) {
-    await db.run('INSERT INTO meta (key, value) VALUES (?, ?)', [
+  await db.withTransaction(async (tx) => {
+    const version = await tx.getFirst<{ user_version: number }>('PRAGMA user_version');
+    if (version?.user_version !== 0) throw new Error('sqlite_unknown_version');
+    const tables = await tx.getAll<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+    );
+    if (tables.length) {
+      const names = new Set(tables.map((row) => row.name));
+      if (!['meta', 'files', 'folders', 'sync_deleted', 'kv_docs'].every((name) => names.has(name)))
+        throw new Error('sqlite_schema_incomplete');
+      const engine = await tx.getFirst<{ value: string }>('SELECT value FROM meta WHERE key = ?', [
+        OPENINGS_ENGINE_META_KEY,
+      ]);
+      if (engine?.value !== OPENINGS_ENGINE_META_VALUE) throw new Error('sqlite_unknown_engine');
+      const fk = await tx.getAll<{ table: string; from: string; to: string }>(
+        'PRAGMA foreign_key_list(files)',
+      );
+      if (!fk.some((ref) => ref.table === 'folders' && ref.from === 'folder_id' && ref.to === 'id'))
+        throw new Error('sqlite_foreign_keys');
+      if (await tx.getFirst('PRAGMA foreign_key_check')) throw new Error('sqlite_foreign_keys');
+      return;
+    }
+    await tx.exec(OPENINGS_SQLITE_SCHEMA_SQL);
+    await tx.run('INSERT INTO meta (key, value) VALUES (?, ?)', [
       OPENINGS_ENGINE_META_KEY,
       OPENINGS_ENGINE_META_VALUE,
     ]);
-  }
+  });
 }
 export async function clearOpeningsCorpus(db: OpeningsSqlDatabase): Promise<void> {
-  await db.withTransaction(async () => {
+  await db.withTransaction(async (db) => {
     await db.run('DELETE FROM files');
     await db.run('DELETE FROM folders');
     await db.run('DELETE FROM sync_deleted');
@@ -63,7 +84,7 @@ export async function replaceRepertoireSnapshot(
   db: OpeningsSqlDatabase,
   snapshot: RepertoireStoreSnapshot,
 ): Promise<void> {
-  await db.withTransaction(async () => {
+  await db.withTransaction(async (db) => {
     await db.run('DELETE FROM files');
     await db.run('DELETE FROM folders');
     await db.run('DELETE FROM sync_deleted');
@@ -127,9 +148,7 @@ async function projectRepertoireSyncDocs(
     version: 2,
     folders: snapshot.folders,
     files: stubFiles,
-    ...(snapshot.syncDeletedIds?.length
-      ? { syncDeletedIds: [...snapshot.syncDeletedIds] }
-      : {}),
+    ...(snapshot.syncDeletedIds?.length ? { syncDeletedIds: [...snapshot.syncDeletedIds] } : {}),
   };
   await upsertKvDoc(db, StorageKeys.repertoires.key, JSON.stringify(index));
   // Remove previous body docs then rewrite current set.
@@ -154,7 +173,7 @@ export async function loadRepertoireSnapshot(
   const fileRows = await db.getAll<Record<string, SqlValue>>('SELECT * FROM files');
   const deletedRows = await db.getAll<{ id: SqlValue }>('SELECT id FROM sync_deleted');
 
-  if (folderRows.length === 0 && fileRows.length === 0) {
+  if (!folderRows.length && !fileRows.length && !deletedRows.length) {
     return emptyRepertoireStore();
   }
 
@@ -171,19 +190,9 @@ export async function loadRepertoireSnapshot(
   }));
 
   const files: StoredPgnFile[] = fileRows.map((row) => {
-    let summary = {
-      gameCount: 0,
-      positionCount: 0,
-      branchCount: 0,
-      parseSucceeded: false,
-      errors: [] as StoredPgnFile['summary']['errors'],
-      warnings: [] as StoredPgnFile['summary']['warnings'],
-    };
-    try {
-      summary = JSON.parse(String(row.summary_json));
-    } catch {
-      /* keep empty summary */
-    }
+    const summary = JSON.parse(String(row.summary_json));
+    if (!summary || typeof summary !== 'object' || Array.isArray(summary))
+      throw new Error('sqlite_invalid_summary');
     return {
       id: String(row.id),
       folderId: String(row.folder_id),
@@ -205,7 +214,14 @@ export async function loadRepertoireSnapshot(
     files,
     syncDeletedIds: deletedRows.map((r) => String(r.id)),
   };
-  return coerceRepertoireStore(raw) ?? emptyRepertoireStore();
+  const checked = coerceRepertoireStore(raw);
+  if (
+    !checked ||
+    checked.files.length !== files.length ||
+    checked.folders.length !== folders.length
+  )
+    throw new Error('sqlite_invalid_corpus');
+  return checked;
 }
 
 export async function upsertKvDoc(
@@ -217,21 +233,14 @@ export async function upsertKvDoc(
   await db.run('INSERT INTO kv_docs (key, value) VALUES (?, ?)', [key, value]);
 }
 
-export async function readKvDoc(
-  db: OpeningsSqlDatabase,
-  key: string,
-): Promise<string | null> {
-  const row = await db.getFirst<{ value: SqlValue }>(
-    'SELECT value FROM kv_docs WHERE key = ?',
-    [key],
-  );
+export async function readKvDoc(db: OpeningsSqlDatabase, key: string): Promise<string | null> {
+  const row = await db.getFirst<{ value: SqlValue }>('SELECT value FROM kv_docs WHERE key = ?', [
+    key,
+  ]);
   return row?.value == null ? null : String(row.value);
 }
 
-export async function deleteKvDoc(
-  db: OpeningsSqlDatabase,
-  key: string,
-): Promise<void> {
+export async function deleteKvDoc(db: OpeningsSqlDatabase, key: string): Promise<void> {
   await db.run('DELETE FROM kv_docs WHERE key = ?', [key]);
 }
 
@@ -239,10 +248,9 @@ export async function listKvKeysByPrefix(
   db: OpeningsSqlDatabase,
   prefix: string,
 ): Promise<string[]> {
-  const rows = await db.getAll<{ key: SqlValue }>(
-    'SELECT key FROM kv_docs WHERE key LIKE ?',
-    [`${prefix}%`],
-  );
+  const rows = await db.getAll<{ key: SqlValue }>('SELECT key FROM kv_docs WHERE key LIKE ?', [
+    `${prefix}%`,
+  ]);
   return rows.map((r) => String(r.key));
 }
 
@@ -255,9 +263,13 @@ export async function applyCorpusKvWrite(
   key: string,
   value: string | null,
 ): Promise<void> {
+  return db.withTransaction((tx) => applyProjection(tx, key, value));
+}
+
+async function applyProjection(db: OpeningsSqlDatabase, key: string, value: string | null) {
   if (value == null) {
     if (key === StorageKeys.repertoires.key) {
-      await db.withTransaction(async () => {
+      await db.withTransaction(async (db) => {
         await db.run('DELETE FROM files');
         await db.run('DELETE FROM folders');
         await db.run('DELETE FROM sync_deleted');
@@ -274,10 +286,7 @@ export async function applyCorpusKvWrite(
 
   if (key === StorageKeys.repertoires.key) {
     const parsed = coerceRepertoireStore(JSON.parse(value));
-    if (!parsed) {
-      await upsertKvDoc(db, key, value);
-      return;
-    }
+    if (!parsed) throw new Error('sqlite_invalid_index');
     // Merge stub index with existing PGN / body envelopes when cloud sends stubs.
     const current = await loadRepertoireSnapshot(db);
     const pgnById = new Map(current.files.map((f) => [f.id, f.pgnText]));
@@ -290,12 +299,9 @@ export async function applyCorpusKvWrite(
       }
       const body = await readKvDoc(db, repertoireBodyKey(file.id));
       if (!body) continue;
-      try {
-        const env = JSON.parse(body) as { pgnText?: string };
-        if (typeof env.pgnText === 'string') file.pgnText = env.pgnText;
-      } catch {
-        /* ignore */
-      }
+      const env = JSON.parse(body);
+      if (typeof env?.pgnText !== 'string') throw new Error('sqlite_invalid_body');
+      file.pgnText = env.pgnText;
     }
     await replaceRepertoireSnapshot(db, parsed);
     return;
@@ -303,18 +309,14 @@ export async function applyCorpusKvWrite(
 
   if (isRepertoireBodyKey(key)) {
     await upsertKvDoc(db, key, value);
-    try {
-      const env = JSON.parse(value) as { pgnText?: string; updatedAt?: string };
-      const fileId = key.slice('anychess.repertoire.body.'.length, -'.v1'.length);
-      if (typeof env.pgnText === 'string' && fileId) {
-        await db.run(
-          'UPDATE files SET pgn_text = ?, updated_at = ? WHERE id = ?',
-          [env.pgnText, env.updatedAt ?? null, fileId],
-        );
-      }
-    } catch {
-      /* keep kv doc only */
-    }
+    const env = JSON.parse(value);
+    const fileId = key.slice('anychess.repertoire.body.'.length, -'.v1'.length);
+    if (!fileId || typeof env?.pgnText !== 'string') throw new Error('sqlite_invalid_body');
+    await db.run('UPDATE files SET pgn_text = ?, updated_at = ? WHERE id = ?', [
+      env.pgnText,
+      env.updatedAt ?? null,
+      fileId,
+    ]);
     return;
   }
 

@@ -11,7 +11,6 @@ import {
   loadStoredJson,
   runStorageMigrations,
   readStorageSchemaVersion,
-  CURRENT_STORAGE_SCHEMA_VERSION,
   clearStorageCorruptionReports,
   getRecentStorageCorruptionReports,
 } from '../index.ts';
@@ -121,7 +120,7 @@ describe('parseStoredJson / loadStoredJson', () => {
 });
 
 describe('runStorageMigrations', () => {
-  it('stamps schema version from 0 → CURRENT without wiping feature data', async () => {
+  it('never stamps an unversioned installation with legacy records', async () => {
     const storage = new MemoryKeyValueStorage();
     await storage.setItem(StorageKeys.puzzleRecent.key, JSON.stringify(['p1']));
     await storage.setItem(
@@ -129,23 +128,17 @@ describe('runStorageMigrations', () => {
       JSON.stringify({ 3: 9 }),
     );
 
-    assert.equal(await readStorageSchemaVersion(storage), 0);
-
-    const first = await runStorageMigrations(storage);
-    assert.equal(first.from, 0);
-    assert.equal(first.to, CURRENT_STORAGE_SCHEMA_VERSION);
-    assert.ok(first.stepsApplied >= 1);
-    assert.equal(await readStorageSchemaVersion(storage), CURRENT_STORAGE_SCHEMA_VERSION);
+    assert.equal(await readStorageSchemaVersion(storage), null);
+    await assert.rejects(runStorageMigrations(storage), {reason:'marker_missing'});
+    assert.equal(await readStorageSchemaVersion(storage), null);
     assert.equal(await storage.getItem(StorageKeys.puzzleRecent.key), JSON.stringify(['p1']));
     assert.equal(
       await storage.getItem(StorageKeys.moveNamingRecords.key),
       JSON.stringify({ 3: 9 }),
     );
 
-    const second = await runStorageMigrations(storage);
-    assert.equal(second.from, CURRENT_STORAGE_SCHEMA_VERSION);
-    assert.equal(second.to, CURRENT_STORAGE_SCHEMA_VERSION);
-    assert.equal(second.stepsApplied, 0);
+    await assert.rejects(runStorageMigrations(storage), {reason:'marker_missing'});
+    assert.equal(await storage.getItem(StorageKeys.schemaVersion.key), null);
   });
 });
 

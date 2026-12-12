@@ -6,68 +6,118 @@ type ExpoDb = {
   runAsync(source: string, params?: SQLiteBindParams): Promise<unknown>;
   getFirstAsync<T>(source: string, params?: SQLiteBindParams): Promise<T | null>;
   getAllAsync<T>(source: string, params?: SQLiteBindParams): Promise<T[]>;
-  withExclusiveTransactionAsync(task: (txn: ExpoDb) => Promise<void>): Promise<void>;
   closeAsync(): Promise<void>;
 };
 
 type SQLiteBindParams = SqlValue[] | Record<string, SqlValue>;
 
-/**
- * Native expo-sqlite adapter. Loaded lazily so Node unit tests never import the native module.
- *
- * Transactions must run against the `txn` handle from `withExclusiveTransactionAsync`.
- * Using the outer connection inside the callback is not transactional.
- */
+/** One private connection. Only the callback receives the unqueued transaction handle. */
 export class ExpoOpeningsSqlDatabase implements OpeningsSqlDatabase {
-  private db: ExpoDb;
+  private tail = Promise.resolve();
+  private valid = true;
+  private rollbackOnly = false;
+  private readonly db: ExpoDb;
+  private readonly scoped: boolean;
 
-  private constructor(db: ExpoDb) {
+  private constructor(db: ExpoDb, scoped = false) {
     this.db = db;
+    this.scoped = scoped;
   }
 
-  static async open(databaseName = OPENINGS_DB_NAME): Promise<ExpoOpeningsSqlDatabase> {
+  static async open(databaseName = OPENINGS_DB_NAME) {
     const sqlite = await import('expo-sqlite');
-    const db = (await sqlite.openDatabaseAsync(databaseName)) as unknown as ExpoDb;
-    return new ExpoOpeningsSqlDatabase(db);
+    const db = await sqlite.openDatabaseAsync(databaseName, { useNewConnection: true });
+    return this.connect(db as unknown as ExpoDb);
   }
 
-  async exec(sql: string): Promise<void> {
-    await this.db.execAsync(sql);
+  static async connect(db: ExpoDb) {
+    try {
+      await db.execAsync('PRAGMA foreign_keys = ON');
+      if (
+        (await db.getFirstAsync<{ foreign_keys: number }>('PRAGMA foreign_keys'))?.foreign_keys !==
+        1
+      )
+        throw new Error('sqlite_foreign_keys');
+      return new ExpoOpeningsSqlDatabase(db);
+    } catch (error) {
+      await db.closeAsync().catch(() => {});
+      throw error;
+    }
   }
 
-  async run(sql: string, params: readonly SqlValue[] = []): Promise<void> {
-    await this.db.runAsync(sql, [...params]);
+  get usable() {
+    return this.valid;
   }
 
-  async getFirst<T extends Record<string, SqlValue>>(
-    sql: string,
-    params: readonly SqlValue[] = [],
-  ): Promise<T | null> {
-    return (await this.db.getFirstAsync<T>(sql, [...params])) ?? null;
+  private schedule<T>(operation: () => Promise<T>): Promise<T> {
+    const checked = async () => {
+      if (!this.valid) throw new Error('sqlite_handle_expired');
+      return operation();
+    };
+    if (this.scoped) return checked();
+    const next = this.tail.then(checked);
+    this.tail = next.then(
+      () => {},
+      () => {},
+    );
+    return next;
   }
 
-  async getAll<T extends Record<string, SqlValue>>(
-    sql: string,
-    params: readonly SqlValue[] = [],
-  ): Promise<T[]> {
-    return (await this.db.getAllAsync<T>(sql, [...params])) ?? [];
+  exec(sql: string) {
+    return this.schedule(() => this.db.execAsync(sql));
   }
 
-  async withTransaction<T>(fn: () => Promise<T>): Promise<T> {
-    let result!: T;
-    await this.db.withExclusiveTransactionAsync(async (txn) => {
-      const outer = this.db;
-      this.db = txn;
+  run(sql: string, params: readonly SqlValue[] = []) {
+    return this.schedule(async () => {
+      await this.db.runAsync(sql, [...params]);
+    });
+  }
+
+  getFirst<T extends Record<string, SqlValue>>(sql: string, params: readonly SqlValue[] = []) {
+    return this.schedule(() => this.db.getFirstAsync<T>(sql, [...params]));
+  }
+
+  getAll<T extends Record<string, SqlValue>>(sql: string, params: readonly SqlValue[] = []) {
+    return this.schedule(() => this.db.getAllAsync<T>(sql, [...params]));
+  }
+
+  withTransaction<T>(fn: (tx: OpeningsSqlDatabase) => Promise<T>): Promise<T> {
+    // Nested work shares the outer commit. A caught inner failure must never
+    // turn a half-applied projection into a successful outer transaction.
+    if (this.scoped)
+      return this.schedule(async () => {
+        try {
+          return await fn(this);
+        } catch (error) {
+          this.rollbackOnly = true;
+          throw error;
+        }
+      });
+    return this.schedule(async () => {
+      await this.db.execAsync('BEGIN IMMEDIATE');
+      const tx = new ExpoOpeningsSqlDatabase(this.db, true);
       try {
-        result = await fn();
-      } finally {
-        this.db = outer;
+        const result = await fn(tx);
+        if (tx.rollbackOnly) throw new Error('sqlite_nested_rollback');
+        tx.valid = false;
+        await this.db.execAsync('COMMIT');
+        return result;
+      } catch (error) {
+        tx.valid = false;
+        try {
+          await this.db.execAsync('ROLLBACK');
+        } catch {
+          this.valid = false;
+          await this.db.closeAsync().catch(() => {});
+        }
+        throw error;
       }
     });
-    return result;
   }
 
-  async close(): Promise<void> {
-    await this.db.closeAsync();
+  async close() {
+    if (this.scoped) throw new Error('sqlite_scoped_close');
+    await this.schedule(() => this.db.closeAsync());
+    this.valid = false;
   }
 }

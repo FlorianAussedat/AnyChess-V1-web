@@ -60,12 +60,9 @@ async function listRepertoireBodyKeysFromStorage(
   storage: KeyValueStorage,
 ): Promise<string[]> {
   if (!storage.getAllKeys) return [];
-  try {
-    const keys = await storage.getAllKeys();
-    return keys.filter(isRepertoireBodyKey);
-  } catch {
-    return [];
-  }
+  // A failed enumeration is not an empty document set.
+  const keys = await storage.getAllKeys();
+  return keys.filter(isRepertoireBodyKey);
 }
 
 /**
