@@ -304,8 +304,10 @@ export const StorageKeys = {
   gameLibrary: {
     key: 'anychess.gameLibrary.v1',
     feature: 'parties/game-library',
-    shape: 'GameLibrarySnapshot { version: 1, games: ImportedChessGame[] (main-line + rawPgn) }',
-    documentVersion: 1,
+    // Live payload is snapshot v2 (folders + games + syncDeletedIds); key suffix stays .v1.
+    shape:
+      'GameLibrarySnapshot { version: 2, folders, games, syncDeletedIds? } (legacy v1 flat games migrates on read)',
+    documentVersion: 2,
   },
   /**
    * Shared Lecteur ↔ AnyLyseur session (selection, exploration tree, profile).

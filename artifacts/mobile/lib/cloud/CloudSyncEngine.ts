@@ -684,6 +684,14 @@ export class CloudSyncEngine {
   private async discardRepertoireCache(): Promise<void> {
     if (this.storage !== defaultKeyValueStorage) return;
     try {
+      // Lot 02B: game library shares the syncable workspace; drop its cache on
+      // account/workspace switches like the openings stores (domain map gap).
+      const { gameLibraryStore } = await import('../gameLibrary/GameLibraryStore.ts');
+      gameLibraryStore.discardCachedSnapshot();
+    } catch {
+      // The next parties screen load reads storage again.
+    }
+    try {
       const { repertoireService } = await import('../repertoire/index.ts');
       repertoireService.discardCachedSnapshot();
     } catch {

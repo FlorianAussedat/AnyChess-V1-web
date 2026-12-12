@@ -45,7 +45,7 @@ Empreintes distinctes : coups seuls, contenu (contrat actuel `fingerprintGame`),
 |Sync|`syncableKeys.ts`, `mergeDocuments.mergeGameLibrary`|
 |Sauvegardes / restauration|`personalBackup/*`, inventaire / validateBusiness|
 |Suppressions|`syncDeletedIds` / `game_deleted_entities`|
-|Changement de compte|`accountSpace`, contrôles 02A, isolation `workspace_id`|
+|Changement de compte|`accountSpace`, contrôles 02A, isolation `workspace_id` ; `CloudSyncEngine.discardRepertoireCache` invalide aussi `gameLibraryStore` (écart carte domaine corrigé)|
 
 ## 7. Résultats de tests
 
@@ -74,6 +74,7 @@ Projections `projectLibraryForBackupV2` et `projectLibraryForSyncV1Document` con
 4. **Moyen** — Projection sync monolithique peut dépasser les plafonds cloud sans protocole paginé.
 5. **Moyen** — Suite générale historiquement rouge (hors 02B) : comparer à baseline identique avant d’attribuer une régression.
 6. **Faible** — Web : corpus toujours mémoire ; durabilité web hors scope 02B.
+7. **Faible** — Favoris absents du domaine parties (openings only) ; recherche globale UI encore limitée aux dossiers (API SQLite `search` prête côté destination).
 
 ## 11. Préconditions lot 02C
 
