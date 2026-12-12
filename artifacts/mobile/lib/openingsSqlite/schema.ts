@@ -1,4 +1,9 @@
-/** Canonical SQL DDL for the openings corpus (Preview 0.0.8+). */
+/**
+ * Canonical SQL DDL for the openings corpus (Preview 0.0.8+).
+ * Lot 02B adds game-library tables in the same DB via
+ * gameLibrary/sqlite/schema.ts — keep PRAGMA user_version = 0 /
+ * engine sqlite_v1; library.schema is a separate meta key.
+ */
 export const OPENINGS_SQLITE_SCHEMA_SQL = `
 PRAGMA foreign_keys = ON;
 

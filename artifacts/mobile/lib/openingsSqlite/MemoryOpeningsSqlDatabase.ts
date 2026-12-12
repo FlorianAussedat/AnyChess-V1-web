@@ -68,6 +68,8 @@ export class MemoryOpeningsSqlDatabase implements OpeningsSqlDatabase {
     if (normalized === 'PRAGMA user_version') return [{user_version:0}] as unknown as T[];
     if (normalized === 'PRAGMA foreign_key_list(files)')
       return [{table:'folders',from:'folder_id',to:'id'}] as unknown as T[];
+    if (normalized === 'PRAGMA foreign_key_list(games)')
+      return [{table:'game_folders',from:'folder_id',to:'id'}] as unknown as T[];
     if (normalized === 'PRAGMA foreign_key_check') return [];
     if (normalized.includes('FROM sqlite_master')) return [...this.tables.keys()].map(name => ({name})) as unknown as T[];
     const select = normalized.match(
