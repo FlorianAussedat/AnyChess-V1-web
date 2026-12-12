@@ -543,7 +543,10 @@ it('does not let a delayed startup hydration replace a newer account', async () 
   await hydrate;
   assert.equal(engine.getState().user?.email, 'b@example.com');
 });
-it('discards account A translation caches when switching to B, and restores A from its own workspace', async () => {
+it('discards account A translation caches when switching to B, and restores A from its own workspace', async (t) => {
+  // The application binds local storage before exposing any auth action.
+  const { runStorageMigrations } = await import('../../storage/runStorageMigrations.ts');
+  await runStorageMigrations();
   const { defaultKeyValueStorage } = await import('../../storage/AsyncKeyValueStorage.ts');
   const { pgnTranslationQueue } = await import('../../pgnComments/PgnTranslationQueue.ts');
   const { pgnCommentTranslationStore } =
@@ -551,7 +554,9 @@ it('discards account A translation caches when switching to B, and restores A fr
   const auth = new MemoryCloudAuth(),
     remote = new MemoryCloudRemote();
   const engine = new CloudSyncEngine(defaultKeyValueStorage, auth, remote);
-  await engine.signUp('a@example.com', 'secret1');
+  t.after(() => engine.dispose());
+  assert.equal((await engine.hydrate()).verifiedGuest, true);
+  assert.equal((await engine.signUp('a@example.com', 'secret1')).ok, true);
   const anchor = {
     source: 'repertoire' as const,
     fileId: 'account-A-study',
@@ -571,13 +576,13 @@ it('discards account A translation caches when switching to B, and restores A fr
     'catchup',
   );
   assert.ok(Object.keys(pgnTranslationQueue.getSnapshot().jobs).length);
-  await engine.signOut();
-  await engine.signUp('b@example.com', 'secret2');
+  assert.equal((await engine.signOut()).ok, true);
+  assert.equal((await engine.signUp('b@example.com', 'secret2')).ok, true);
   assert.equal(pgnCommentTranslationStore.getRecord(anchor), undefined);
   await pgnTranslationQueue.ensureLoaded();
   assert.doesNotMatch(JSON.stringify(pgnTranslationQueue.getSnapshot()), /account-A/);
-  await engine.signOut();
-  await engine.signIn('a@example.com', 'secret1');
+  assert.equal((await engine.signOut()).ok, true);
+  assert.equal((await engine.signIn('a@example.com', 'secret1')).ok, true);
   await pgnCommentTranslationStore.ensureLoaded();
   assert.ok(pgnCommentTranslationStore.getRecord(anchor));
   await pgnTranslationQueue.ensureLoaded();

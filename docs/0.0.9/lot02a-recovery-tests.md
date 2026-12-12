@@ -44,7 +44,7 @@ Comparaison avec deux extractions Git détachées, mêmes modules, Node 24.19, c
 |uniformReviewDraw|Motif de code uniformLineIndex(candidates.length absent.|
 |openingFolderTree|Entraînement des descendants, zéro étude au lieu de deux.|
 |openingPr02Hardening|Après déplacement de dossier, même écart de sélection. Ces deux échecs fonctionnels restent à instruire.|
-|authReliability|Nouvelle tentative après abandon refusée et état signed_out au lieu de synced après synchronisation manuelle.|
+|authReliability|Nouvelle tentative après abandon refusée et état signed_out au lieu de synced après synchronisation manuelle. Un troisième échec intermédiaire sur les caches de traduction venait de connexions appelées sans démarrage et sans vérifier leur résultat. La fixture initialise la liaison, vérifie chaque bascule et conserve les assertions sur les traductions de A et B.|
 |conditionalRemote|Le scénario HTTP à deux moteurs n’observe aucun conflit attendu.|
 |largeRestore et storageQuota|Les deux comparent 25 documents sauvegardés à 24 clés fixes, sans la génération ajoutée dynamiquement. Les assertions suivantes restent non prouvées.|
 |pixelSignOut|Deux comparaisons de copies, clé workspaceGeneration.v1 supplémentaire à null, y compris sous quota simulé.|
