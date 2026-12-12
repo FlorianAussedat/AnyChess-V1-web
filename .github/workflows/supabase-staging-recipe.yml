@@ -39,8 +39,8 @@ env:
   PRODUCTION_PROJECT_REF: zqfxnzwtptepulmgpxhb
   STAGING_ORIGIN: https://ennjmfxmjqkxqmjazqqy.supabase.co
   # Curated allowlist — dual identical inputs alone are not enough.
-  # Hosted smoke tip with filtered score DELETE/PATCH under pg_safeupdate (PR #224):
-  APPROVED_RECIPE_SHAS: 3e7dbcbced4aa7c1612656be1ff1239ba48b722f
+  # Hosted smoke tip: filtered mutations + mandatory 42501 + full journal equality (PR #224):
+  APPROVED_RECIPE_SHAS: b6af7d15329f6184319342e5d4e6c899c4410bd9
 
 jobs:
   recipe:
