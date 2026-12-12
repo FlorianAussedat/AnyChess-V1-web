@@ -34,12 +34,15 @@ export function isOpeningsCorpusStorageKey(key: string): boolean {
 export async function ensureOpeningsSchema(db: OpeningsSqlDatabase): Promise<void> {
   await db.withTransaction(async (tx) => {
     const version = await tx.getFirst<{ user_version: number }>('PRAGMA user_version');
+    // Lot 02A invariant: refuse unknown future PRAGMA user_version values.
+    // Game-library DDL uses meta.library.schema, not user_version.
     if (version?.user_version !== 0) throw new Error('sqlite_unknown_version');
     const tables = await tx.getAll<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
     );
     if (tables.length) {
       const names = new Set(tables.map((row) => row.name));
+      // Extra tables (game_*) are allowed; openings core must still be present.
       if (!['meta', 'files', 'folders', 'sync_deleted', 'kv_docs'].every((name) => names.has(name)))
         throw new Error('sqlite_schema_incomplete');
       const engine = await tx.getFirst<{ value: string }>('SELECT value FROM meta WHERE key = ?', [
