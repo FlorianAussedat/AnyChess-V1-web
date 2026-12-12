@@ -69,16 +69,17 @@ Sur le **staging uniquement** :
 
 ## 5. Après la recette
 
-1. Auth staging → inventaire des utilisateurs `lot13d-…@example.test` → les supprimer (l’anon key ne peut pas le faire seule).
+1. Auth staging → inventaire `lot13d-a-*`, `lot13d-b-*`, `lot13d-benchmark-*@example.test` → supprimer **uniquement** ces comptes (l’anon key ne peut pas le faire seule).
 2. Vérifier qu’aucune publication / sauvegarde privée de fixture ne reste si le run a été interrompu.
-3. Restaurer les paramètres Auth notés au §2.
-4. Annexer les métriques bench (si `run_bench=true`) au rapport `docs/lot13d/supabase-production-readiness.md` hors secrets.
-5. **Ne pas** lancer ce workflow contre la production (le job refuse toute confirmation ≠ staging).
+3. Restaurer les paramètres Auth notés au §2 (confirmation e-mail / autoconfirm).
+4. Preuves consolidées : `docs/lot13d/supabase-staging-http-evidence.md` (runs `48958602698` / `48959785225`).
+5. Sauvegarde production (bloquant GO) : `docs/lot13d/supabase-production-backup-phone.md`.
+6. **Ne pas** lancer ce workflow contre la production (le job refuse toute confirmation ≠ staging).
 
 ## 6. Ce que ce workflow ne fait pas
 
 - Aucune migration SQL
 - Aucun accès `service_role` / Postgres production
-- Aucun build APK / versionCode
+- Aucun build APK / versionCode / recette Android
 - Aucun connecteur Supabase MCP Cursor
 - Aucune écriture sur `zqfxnzwtptepulmgpxhb`
