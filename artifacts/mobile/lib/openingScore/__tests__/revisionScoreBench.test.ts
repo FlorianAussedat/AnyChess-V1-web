@@ -22,11 +22,11 @@ function mockAdapter(sqlite: DatabaseSync) {
     async getFirst(sql: string, params: readonly SqlValue[] = []) {
       return sqlite.prepare(sql).get(...params) ?? null;
     },
-    async withTransaction<T>(fn: () => Promise<T>) {
+    async withTransaction<T>(fn: (tx: unknown) => Promise<T>) {
       if (depth === 0) sqlite.exec('BEGIN');
       depth += 1;
       try {
-        const result = await fn();
+        const result = await fn(this);
         depth -= 1;
         if (depth === 0) sqlite.exec('COMMIT');
         return result;

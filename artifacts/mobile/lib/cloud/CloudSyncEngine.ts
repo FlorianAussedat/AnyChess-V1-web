@@ -8,6 +8,8 @@ import { applySignupProfile } from './signupProfile.ts';
 import { validAuthEmail } from './authRequest.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
+import { getOpeningsSqliteDb } from '../openingsSqlite/openingsDbSingleton.ts';
+import { readControl, recordWorkspace } from '../openingsSqlite/workspaceControl.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import {
   activeDocsMatchAccount,
@@ -69,6 +71,9 @@ export type SyncAudit = {
   pending: { category: number | null; reason: 'local_mutation' | 'remote_differs' | 'local_differs' }[];
 };
 export type CloudEngineState = {
+  /** Only published after a local owner check, never inferred from missing auth. */
+  verifiedGuest?: boolean;
+  switchingWorkspace?: boolean;
   syncAudit?: SyncAudit;
   quotaPaused?: boolean;
   /** Changes after a durable repertoire update, including a partially failed sync. */
@@ -146,7 +151,10 @@ export class CloudSyncEngine {
   private readonly auth: CloudAuth;
   private readonly remote: CloudRemote;
 
-  constructor(storage: KeyValueStorage, auth: CloudAuth, remote: CloudRemote) {
+  private readonly workspaceDb: typeof getOpeningsSqliteDb | null;
+  constructor(storage: KeyValueStorage, auth: CloudAuth, remote: CloudRemote,
+    workspaceDb: typeof getOpeningsSqliteDb | null = storage === defaultKeyValueStorage ? getOpeningsSqliteDb : null) {
+    this.workspaceDb = workspaceDb;
     this.storage = storage;
     this.auth = auth;
     this.remote = remote;
@@ -328,14 +336,14 @@ export class CloudSyncEngine {
     }
     await this.auth.signOut();
     await this.storage.removeItem(CLOUD_SESSION_KEY);
-    await this.restoreWorkspace(GUEST_OWNER_ID);
+    await this.switchWorkspace(GUEST_OWNER_ID);
     await this.withSilentWrites(async () => {
       await cloudStep('workspace.mirror_preferences', 'local', () => this.mirrorPreferences());
       await cloudStep('workspace.mirror_profile', 'local', () => this.mirrorProfile());
     });
-    await this.storage.setItem(CLOUD_ACTIVE_USER_KEY, GUEST_OWNER_ID);
     this.deletionLocked = false;
     this.setState({
+      verifiedGuest: !!this.workspaceDb, switchingWorkspace:false,
       user: null,
       lastSyncedAt: null,
       status: this.auth.configured ? 'signed_out' : 'unconfigured',
@@ -380,7 +388,10 @@ export class CloudSyncEngine {
     const mutation = this.mutationEpoch;
     await this.withSilentWrites(async () => {
       const docs = await cloudStep('snapshot.read_documents', 'local', () => readDocs(this.storage));
-      if (ownerId === GUEST_OWNER_ID) {
+      // A bound space has a complete index AND detached bodies. Combining the index
+      // with the old guest vault would revive deleted files without their bodies.
+      if (this.workspaceDb) await this.assertWorkspace(ownerId);
+      if (!this.workspaceDb && ownerId === GUEST_OWNER_ID) {
         const matchesAccount = await activeDocsMatchAccount(this.storage);
         const preserved = await preserveGuestRepertoire(
           this.storage,
@@ -394,11 +405,13 @@ export class CloudSyncEngine {
       const key = cloudWorkspaceKey(ownerId);
       const existing = await cloudStep('workspace.read_previous','local',async()=>{
         try { return await this.storage.getItem(key); } catch(error) {
-          if(reportCloudError('workspace.read_previous','local',error).kind==='local_size_limit')return null;
+          if(!this.workspaceDb && reportCloudError('workspace.read_previous','local',error).kind==='local_size_limit')return null;
           throw error;
         }
       });
       const previous = parseWorkspace(existing,ownerId);
+      if (this.workspaceDb && existing !== null && (!previous || previous.origin !== (ownerId === GUEST_OWNER_ID ? 'guest' : 'account') || JSON.parse(existing).ownerId !== ownerId))
+        throw new Error('workspace_invalid');
       const payload = previous && docsEqual(previous.docs,docs) ? existing! : JSON.stringify({ownerId,origin:ownerId===GUEST_OWNER_ID?'guest':'account',docs});
       if(payload!==existing) await cloudStep('workspace.write', 'local', () => this.storage.setItem(key, payload));
       await cloudStep('workspace.verify', 'local', async () => {
@@ -412,13 +425,15 @@ export class CloudSyncEngine {
     return this.withSilentWrites(async () => {
       const raw = await cloudStep('workspace.restore.read', 'local', () => this.storage.getItem(cloudWorkspaceKey(ownerId)));
       const parsed = parseWorkspace(raw, ownerId);
-      if (raw && (!parsed || parsed.ownerId !== ownerId)) throw new Error('workspace_invalid');
-      if (!parsed) {
-        await writeDocs(this.storage, emptySyncableDocs());
-        return false;
-      }
-      await cloudStep('workspace.restore.write_documents', 'local', () => writeDocs(this.storage, parsed.docs));
-      return true;
+      if (raw !== null && (!parsed || parsed.ownerId !== ownerId ||
+          (this.workspaceDb && (JSON.parse(raw).ownerId !== ownerId ||
+            parsed.origin !== (ownerId === GUEST_OWNER_ID ? 'guest' : 'account')))))
+        throw new Error('workspace_invalid');
+      const expected = parsed?.docs ?? emptySyncableDocs();
+      await cloudStep('workspace.restore.write_documents', 'local', () => writeDocs(this.storage, expected));
+      if (this.workspaceDb && !docsEqual(expected,await readDocs(this.storage)))
+        throw new Error('workspace_verify_failed');
+      return !!parsed;
     });
   }
 
@@ -578,7 +593,7 @@ export class CloudSyncEngine {
   private async parkCurrentOwner(): Promise<void> {
     await captureDevicePreferences(this.storage);
     const owner = this.state.user?.id ?? (await this.activeOwnerId());
-    if (owner === GUEST_OWNER_ID) {
+    if (!this.workspaceDb && owner === GUEST_OWNER_ID) {
       await quarantineLegacyGuest(this.storage);
       if (await activeDocsMatchAccount(this.storage)) {
         await writeDocs(this.storage, emptySyncableDocs());
@@ -586,6 +601,38 @@ export class CloudSyncEngine {
       }
     }
     await this.parkWorkspace(owner);
+  }
+
+  private async assertWorkspace(owner: string) {
+    if (!this.workspaceDb) return;
+    const control = await readControl(await this.workspaceDb());
+    if (!control || control.pending || control.owner !== owner || await this.activeOwnerId() !== owner)
+      throw new Error('workspace_changed');
+  }
+
+  // The durable intent precedes the first cross-engine replacement. An interrupted
+  // switch is not a valid active workspace, even if the session already changed.
+  private async switchWorkspace(target: string) {
+    const previous = await this.activeOwnerId();
+    const db = this.workspaceDb ? await this.workspaceDb() : null;
+    const control = db ? await readControl(db) : null;
+    if (db && !control) throw new Error('workspace_unbound');
+    if (control && (control.owner !== previous || (control.pending && control.pending !== target)))
+      throw new Error('workspace_changed');
+    if (db && control) {
+      this.setState({ switchingWorkspace:true, verifiedGuest:false });
+      await recordWorkspace(db, control, previous, target);
+    }
+    const had = await this.restoreWorkspace(target);
+    if (db) {
+      const { inspectCorpus } = await import('../storage/runStorageMigrations.ts');
+      await db.withTransaction(inspectCorpus);
+    }
+    if (await this.activeOwnerId() !== previous) throw new Error('workspace_changed');
+    await this.storage.setItem(CLOUD_ACTIVE_USER_KEY, target);
+    if (await this.activeOwnerId() !== target) throw new Error('workspace_changed');
+    if (db && control) await recordWorkspace(db, {...control, pending:target}, target, null);
+    return had;
   }
 
   private async showOwner(ownerId: string, parked?: { ownerId: string; mutation: number }): Promise<boolean> {
@@ -600,14 +647,13 @@ export class CloudSyncEngine {
             if (parked) { parked.ownerId = current; parked.mutation = this.mutationEpoch; }
           }
         }
-        else if (!(await activeDocsMatchAccount(this.storage))) {
+        else if (!this.workspaceDb && !(await activeDocsMatchAccount(this.storage))) {
           const live = await this.storage.getItem(StorageKeys.repertoires.key);
           await preserveGuestRepertoire(this.storage, live);
         }
       }
-    const had = await this.restoreWorkspace(ownerId);
-    await this.storage.setItem(CLOUD_ACTIVE_USER_KEY, ownerId);
-    if (ownerId === GUEST_OWNER_ID) {
+    const had = await this.switchWorkspace(ownerId);
+    if (!this.workspaceDb && ownerId === GUEST_OWNER_ID) {
       await quarantineLegacyGuest(this.storage);
       await presentEmptyGuestLibrary(this.storage);
     }
@@ -617,6 +663,7 @@ export class CloudSyncEngine {
       await cloudStep('workspace.mirror_profile', 'local', () => this.mirrorProfile());
     });
     await this.invalidateDeferredWork();
+    if (this.workspaceDb) await this.assertWorkspace(ownerId);
     return had;
   }
 
@@ -641,6 +688,12 @@ export class CloudSyncEngine {
       repertoireService.discardCachedSnapshot();
     } catch {
       // The next screen load reads storage again.
+    }
+    try {
+      const { openingMasteryStore } = await import('../repertoire/OpeningMasteryStore.ts');
+      openingMasteryStore.discardCachedSnapshot();
+    } catch {
+      // Next load will read the active workspace.
     }
     try {
       const { openingEnrichmentStore } = await import(
@@ -709,10 +762,16 @@ export class CloudSyncEngine {
         if (this.auth.hydrate) await this.auth.hydrate();
         if (!current()) return this.getState();
         const user = await this.auth.getUser();
+        await this.assertWorkspace(user?.id ?? GUEST_OWNER_ID);
         const backup = await this.storage.getItem(CLOUD_LAST_BACKUP_KEY);
         if (!current()) return this.getState();
         if (!user) {
           this.setState({ status: 'signed_out', user: null, lastBackupKey: backup });
+          // A verified boot never rewrites guest documents as a side effect of hydration.
+          if (this.workspaceDb) {
+            this.setState({ verifiedGuest:true, switchingWorkspace:false, sessionReady:true });
+            return this.getState();
+          }
           await quarantineLegacyGuest(this.storage);
           const owner = await this.activeOwnerId();
           if (owner !== GUEST_OWNER_ID) {
@@ -729,11 +788,11 @@ export class CloudSyncEngine {
             await this.parkWorkspace(active);
             if (!current()) return this.getState();
             await this.showOwner(user.id);
-          } else {
+          } else if (active !== user.id) {
             await this.storage.setItem(CLOUD_ACTIVE_USER_KEY, user.id);
           }
           if (!current()) return this.getState();
-          this.setState({ user, lastBackupKey: backup, status: 'pending' });
+          this.setState({ user, verifiedGuest:false, switchingWorkspace:false, lastBackupKey: backup, status: 'pending' });
           // Unblock Openings/account UI as soon as the local workspace is restored.
           // Remote sync continues in the background and invalidates the repertoire
           // cache via libraryRevision when documents actually change.
@@ -801,6 +860,7 @@ export class CloudSyncEngine {
     const signOutToken = began.lock.token;
     try {
       const epoch = this.bumpSession();
+      if(this.workspaceDb)this.setState({switchingWorkspace:true});
       let parkedOwner = accountId;
       try {
         if (accountId) await this.parkWorkspace(accountId);
@@ -810,7 +870,7 @@ export class CloudSyncEngine {
         if (!this.sessionIsCurrent(epoch)) return { ok: true };
         // Parking failed: keep the account session. Clearing the user first would
         // show guest mode while the account studies are still in the live store.
-        this.setState({ lastError: diagnostic.kind, sessionReady: true });
+        this.setState({ lastError: diagnostic.kind, sessionReady: true, switchingWorkspace:false });
         return { ok: false, error: 'unexpected', reason: diagnostic.kind };
       }
       const parked = { ownerId: parkedOwner ?? GUEST_OWNER_ID, mutation: this.mutationEpoch };
@@ -824,7 +884,7 @@ export class CloudSyncEngine {
         sessionReady: true,
       };
       // The account copy is parked. Hide it before the auth round-trip finishes.
-      this.setState({ ...signedOut, lastError: null });
+      this.setState({ ...signedOut, verifiedGuest:false, switchingWorkspace:!!this.workspaceDb, lastError: null });
       await this.discardRepertoireCache();
       try {
         await cloudStep('signout.end_auth_session', 'local', () => this.endAuthSession());
@@ -844,14 +904,14 @@ export class CloudSyncEngine {
         await this.showOwner(GUEST_OWNER_ID, parked).catch(async error => {
           reportCloudError('signout.retry_restore_guest', 'local', error);
           if (parked.mutation !== this.mutationEpoch) throw reportCloudError('signout.unparked_edit', 'local', new Error('workspace_changed_during_signout'));
-          await this.withSilentWrites(() => writeDocs(this.storage, emptySyncableDocs()));
-          await this.storage.setItem(CLOUD_ACTIVE_USER_KEY, GUEST_OWNER_ID);
+          this.setState({ status: 'error', lastError: 'local_save_failed', sessionReady: false });
+          throw error;
         });
-        this.setState({ ...signedOut, lastError: 'sign_out_failed' });
+        this.setState({ ...signedOut, verifiedGuest:!!this.workspaceDb, switchingWorkspace:false, lastError: 'sign_out_failed' });
         return { ok: false, error: 'unexpected' };
       }
       if (!this.sessionIsCurrent(epoch)) return { ok: true };
-      this.setState({ ...signedOut, lastError: null });
+      this.setState({ ...signedOut, verifiedGuest:!!this.workspaceDb, switchingWorkspace:false, lastError: null });
       return { ok: true };
     } finally {
       cloudOperationCoordinator.endByToken(signOutToken);
@@ -902,8 +962,9 @@ export class CloudSyncEngine {
     }
     const authToken = began.lock.token;
     let releaseAuthLock = true;
+    const epoch = this.bumpSession();
     try {
-      const epoch = this.bumpSession();
+      if(this.workspaceDb)this.setState({switchingWorkspace:true});
       await this.backupLocal();
       if (!this.sessionIsCurrent(epoch)) {
         return { ok: false as const, error: 'unexpected' as const };
@@ -961,7 +1022,7 @@ export class CloudSyncEngine {
       }
       setAuthDraftEmail('');
       this.setState({
-        user: result.user,
+        user: result.user, verifiedGuest:false, switchingWorkspace:false,
         lastSyncedAt: null,
         status: 'pending',
         lastError: null,
@@ -980,6 +1041,11 @@ export class CloudSyncEngine {
       return result;
     } finally {
       if (releaseAuthLock) cloudOperationCoordinator.endByToken(authToken);
+      if(this.workspaceDb && this.sessionIsCurrent(epoch) && this.state.switchingWorkspace) {
+        const owner=this.state.user?.id ?? GUEST_OWNER_ID;
+        await this.assertWorkspace(owner);
+        this.setState({switchingWorkspace:false,verifiedGuest:owner===GUEST_OWNER_ID});
+      }
     }
   }
 
@@ -994,7 +1060,7 @@ export class CloudSyncEngine {
   }
 
   sync(options?: { allowCellular?: boolean; automatic?: boolean }): Promise<CloudEngineState> {
-    if(this.disposed)return Promise.resolve(this.getState());
+    if(this.disposed || this.state.switchingWorkspace)return Promise.resolve(this.getState());
     if (this.personalBackupHold) return Promise.resolve(this.getState());
     if (options?.automatic && this.quotaBlocked) return Promise.resolve(this.getState());
     // A manual/network request replaces a scheduled retry, rather than leaving
@@ -1087,6 +1153,7 @@ export class CloudSyncEngine {
     }
     const syncToken = began.lock.token;
     try {
+      await this.assertWorkspace(ownerId);
       this.syncAudit.reads++;
       const remoteDocs = await cloudStep('sync.list_documents', 'remote', () => this.remote.listDocuments(user.id));
       if (stale()) return this.getState();
@@ -1131,6 +1198,7 @@ export class CloudSyncEngine {
         const sessionUser = await this.auth.getUser();
         if (stale() || !sessionUser || sessionUser.id !== ownerId) return false;
         const attemptUpsert = async (expectedRevision: number) => {
+          await this.assertWorkspace(ownerId);
           await this.remote.upsertDocument(ownerId, {
             docKey: key,
             payload,
@@ -1166,6 +1234,7 @@ export class CloudSyncEngine {
           }
           try {
             await cloudStep('sync.upsert_document_retry', 'remote', async () => {
+              await this.assertWorkspace(ownerId);
               await this.remote.upsertDocument(ownerId, {
                 docKey: key,
                 payload: reconciled,

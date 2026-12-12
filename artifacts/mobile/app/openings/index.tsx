@@ -113,11 +113,11 @@ export default function OpeningsHub() {
         testID: 'openings-hub-community',
       },
     ];
-    if (!access.signedIn) {
+    if (!access.canManage) {
       return base.filter((tile) => tile.testID !== 'openings-manage-pgn-btn');
     }
     return base;
-  }, [access.signedIn, t]);
+  }, [access.canManage, t]);
 
   return (
     <View

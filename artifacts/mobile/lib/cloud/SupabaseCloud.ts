@@ -301,7 +301,7 @@ export class SupabaseCloudAuth implements CloudAuth {
         return { response, json };
       });
       if (this.accessToken !== originalToken || this.refreshToken !== originalRefresh) return false;
-      if (!response.ok || !json.access_token || !json.user?.id) return false;
+      if (!response.ok || !json.access_token || !json.user?.id || json.user.id !== this.user?.id) return false;
       const user = { id: json.user.id, email: json.user.email ?? this.user?.email ?? '' };
       const current = () =>
         this.accessToken === originalToken && this.refreshToken === originalRefresh;

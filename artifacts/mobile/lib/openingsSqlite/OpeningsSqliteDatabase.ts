@@ -5,6 +5,7 @@
 export type SqlValue = string | number | null;
 
 export type OpeningsSqlDatabase = {
+  readonly usable?: boolean;
   exec(sql: string): Promise<void>;
   run(sql: string, params?: readonly SqlValue[]): Promise<void>;
   getFirst<T extends Record<string, SqlValue>>(
@@ -15,6 +16,6 @@ export type OpeningsSqlDatabase = {
     sql: string,
     params?: readonly SqlValue[],
   ): Promise<T[]>;
-  withTransaction<T>(fn: () => Promise<T>): Promise<T>;
+  withTransaction<T>(fn: (tx: OpeningsSqlDatabase) => Promise<T>): Promise<T>;
   close(): Promise<void>;
 };

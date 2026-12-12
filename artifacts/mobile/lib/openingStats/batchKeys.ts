@@ -15,7 +15,7 @@ export async function listOpeningStatsBatchKeysFromStorage(
   storage: KeyValueStorage,
 ): Promise<string[]> {
   const keys = new Set<string>();
-  try {
+  {
     const raw = await storage.getItem(OPENING_STATS_META_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as {
@@ -46,19 +46,13 @@ export async function listOpeningStatsBatchKeysFromStorage(
         }
       }
     }
-  } catch {
-    // fall through to storage scan
   }
 
   // Discover orphan / interrupt-written batch keys (monthly + parts).
   if (typeof storage.getAllKeys === 'function') {
-    try {
-      const all = await storage.getAllKeys();
-      for (const key of all) {
-        if (isOpeningStatsBatchKey(key)) keys.add(key);
-      }
-    } catch {
-      // ignore
+    const all = await storage.getAllKeys();
+    for (const key of all) {
+      if (isOpeningStatsBatchKey(key)) keys.add(key);
     }
   }
 

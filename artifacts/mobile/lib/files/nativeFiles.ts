@@ -1,5 +1,6 @@
 /** Probe the existing Expo native module; missing APIs are reported without adding a dependency. */
 export type NativeFiles = {
+  readDirectoryAsync?: (uri: string) => Promise<string[]>;
   requestDirectoryPermissionsAsync?: (
     initial: string | null,
   ) => Promise<{ granted: boolean; directoryUri?: string }>;

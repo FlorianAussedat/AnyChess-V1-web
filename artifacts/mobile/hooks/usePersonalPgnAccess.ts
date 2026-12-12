@@ -1,12 +1,12 @@
 import { useCloudAccount } from '@/hooks/useCloudAccount';
 import { personalPgnWritesBlocked } from '@/lib/repertoire/personalPgnAccess';
 
-/** Personal opening studies are visible and editable only for a signed-in account. */
+/** Local access and remote authentication have different prerequisites. */
 export function usePersonalPgnAccess() {
   const cloud = useCloudAccount();
   return {
     ready: cloud.sessionReady,
-    signedIn: Boolean(cloud.user),
+    canManage: !personalPgnWritesBlocked(cloud),
     locked: personalPgnWritesBlocked(cloud),
   };
 }

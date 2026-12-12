@@ -13,12 +13,10 @@ import {
   replaceRepertoireSnapshot,
 } from '../../openingsSqlite/openingsCorpus.ts';
 import type { OpeningsSqlDatabase } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
-import {
-  defaultKeyValueStorage,
-  emitKeyValueWrite,
-} from '../../storage/AsyncKeyValueStorage.ts';
+import { defaultKeyValueStorage, emitKeyValueWrite } from '../../storage/AsyncKeyValueStorage.ts';
 import { StorageKeys } from '../../storage/StorageKeys.ts';
-import { CLOUD_ACTIVE_USER_KEY } from '../../cloud/syncableKeys.ts';
+import { readControl } from '../../openingsSqlite/workspaceControl.ts';
+import { CLOUD_ACTIVE_USER_KEY, GUEST_OWNER_ID } from '../../cloud/syncableKeys.ts';
 import type { KeyValueStorage } from '../../storage/KeyValueStorage.ts';
 
 export class SqliteRepertoireStorage implements RepertoireStorage {
@@ -34,36 +32,49 @@ export class SqliteRepertoireStorage implements RepertoireStorage {
     this.identityStorage = identityStorage;
   }
 
-  async load(): Promise<RepertoireStoreSnapshot> {
-    this.owner = await this.identityStorage.getItem(CLOUD_ACTIVE_USER_KEY);
+  private async owned<T>(owner: string | null, operation: (tx: OpeningsSqlDatabase) => Promise<T>) {
     const db = await this.dbProvider();
-    const snapshot = await loadRepertoireSnapshot(db);
-    const migrated = migrateOpeningHierarchy(snapshot);
-    if (migrated.changed) {
-      await replaceRepertoireSnapshot(db, migrated.snapshot);
-      emitKeyValueWrite(StorageKeys.repertoires.key);
-      return migrated.snapshot;
-    }
-    return migrated.snapshot;
+    return db.withTransaction(async (tx) => {
+      const check = async () => {
+        const control = await readControl(tx);
+        if (
+          (control && (control.pending || control.owner !== (owner ?? GUEST_OWNER_ID))) ||
+          (await this.identityStorage.getItem(CLOUD_ACTIVE_USER_KEY)) !== owner
+        )
+          throw new Error('repertoire_owner_changed');
+      };
+      await check();
+      const result = await operation(tx);
+      await check();
+      return result;
+    });
+  }
+
+  async load(): Promise<RepertoireStoreSnapshot> {
+    const owner = await this.identityStorage.getItem(CLOUD_ACTIVE_USER_KEY);
+    const result = await this.owned(owner, async (db) => {
+      const migrated = migrateOpeningHierarchy(await loadRepertoireSnapshot(db));
+      if (migrated.changed) await replaceRepertoireSnapshot(db, migrated.snapshot);
+      return migrated;
+    });
+    this.owner = owner;
+    if (result.changed) emitKeyValueWrite(StorageKeys.repertoires.key);
+    return result.snapshot;
   }
 
   async save(snapshot: RepertoireStoreSnapshot): Promise<void> {
-    const owner = await this.identityStorage.getItem(CLOUD_ACTIVE_USER_KEY);
-    if (owner !== this.owner) throw new Error('repertoire_owner_changed');
-    const db = await this.dbProvider();
-    await replaceRepertoireSnapshot(db, snapshot);
+    await this.owned(this.owner, (db) => replaceRepertoireSnapshot(db, snapshot));
     // Notify cloud engine without writing AsyncStorage (projection lives in SQLite).
     emitKeyValueWrite(StorageKeys.repertoires.key);
   }
 
   async clear(): Promise<void> {
-    const db = await this.dbProvider();
-    await clearOpeningsCorpus(db);
-    // Restore empty unfiled-ready store projection.
-    await replaceRepertoireSnapshot(db, emptyRepertoireStore());
+    await this.owned(this.owner, async (db) => {
+      await clearOpeningsCorpus(db);
+      await replaceRepertoireSnapshot(db, emptyRepertoireStore());
+    });
     emitKeyValueWrite(StorageKeys.repertoires.key);
   }
 }
 
-export const defaultSqliteRepertoireStorage: RepertoireStorage =
-  new SqliteRepertoireStorage();
+export const defaultSqliteRepertoireStorage: RepertoireStorage = new SqliteRepertoireStorage();

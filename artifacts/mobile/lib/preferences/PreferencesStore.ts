@@ -223,6 +223,15 @@ export class PreferencesStore {
     return this.prefs;
   }
 
+  /** Boot reads must neither initialize nor rewrite a document under an uncertain owner. */
+  async loadForStartup(): Promise<void> {
+    const prefs = await this.loadOrMigrate(true);
+    this.prefs = prefs;
+    this.loaded = this.hydrated = true;
+    this.loadFailed = false;
+    this.listeners.forEach(listener => listener(prefs));
+  }
+
   async ensureLoaded(): Promise<UserPreferences> {
     if (this.loaded) return this.prefs;
     if (!this.loadPromise) {
@@ -263,7 +272,7 @@ export class PreferencesStore {
     return this.ensureLoaded();
   }
 
-  private async loadOrMigrate(): Promise<UserPreferences> {
+  private async loadOrMigrate(readOnly = false): Promise<UserPreferences> {
     const defaults = defaultUserPreferences();
     let fromDoc: UserPreferences | null = null;
     let storedDocument: string | null = null;
@@ -283,7 +292,8 @@ export class PreferencesStore {
       throw error;
     }
 
-    const legacy = await this.readLegacyFragments();
+    if (readOnly && storedDocument !== null && !fromDoc) throw new Error('preferences_invalid');
+    const legacy = await this.readLegacyFragments(readOnly);
     const base = fromDoc ?? defaults;
     const merged: UserPreferences = {
       ...base,
@@ -312,17 +322,18 @@ export class PreferencesStore {
       };
       created.chessNotation = created.language;
       created.dictationLanguage = created.language;
+      if (readOnly) return created;
       await this.writeDocument(created);
       await this.writeLegacyMirrors(created);
       return created;
     }
 
     // Persist the migration without inventing a newer user change timestamp.
-    if (JSON.stringify(merged) !== storedDocument) await this.writeDocument(merged);
+    if (!readOnly && JSON.stringify(merged) !== storedDocument) await this.writeDocument(merged);
     return merged;
   }
 
-  private async readLegacyFragments(): Promise<{
+  private async readLegacyFragments(strict = false): Promise<{
     voiceEnabled: boolean | null;
     coordinatesEnabled: boolean | null;
     voiceSpeed: number | null;
@@ -336,8 +347,8 @@ export class PreferencesStore {
         (await this.storage.getItem(StorageKeys.voiceEnabled.key)) ??
         (await this.storage.getItem(StorageKeys.voiceEnabledLegacy.key));
       voiceEnabled = parseBoolFlag(voiceRaw);
-    } catch {
-      /* keep null */
+    } catch (error) {
+      if (strict) throw error;
     }
 
     try {
@@ -345,8 +356,8 @@ export class PreferencesStore {
         StorageKeys.boardCoordinatesVisible.key,
       );
       coordinatesEnabled = parseBoolFlag(coordsRaw);
-    } catch {
-      /* keep null */
+    } catch (error) {
+      if (strict) throw error;
     }
 
     try {
@@ -357,8 +368,8 @@ export class PreferencesStore {
         const n = Number(speedRaw);
         if (Number.isFinite(n)) voiceSpeed = clampSpeed(n);
       }
-    } catch {
-      /* keep null */
+    } catch (error) {
+      if (strict) throw error;
     }
 
     return { voiceEnabled, coordinatesEnabled, voiceSpeed };

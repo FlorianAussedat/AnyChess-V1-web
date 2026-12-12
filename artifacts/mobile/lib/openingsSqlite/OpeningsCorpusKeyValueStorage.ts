@@ -81,11 +81,14 @@ export class OpeningsCorpusKeyValueStorage implements KeyValueStorage {
       return;
     }
     const db = await this.dbProvider();
-    const current = await readKvDoc(db, key);
-    const next = updater(current);
-    if (next === current) return;
-    await applyCorpusKvWrite(db, key, next);
-    emitKeyValueWrite(key, source);
+    const changed = await db.withTransaction(async tx => {
+      const current = await readKvDoc(tx, key);
+      const next = updater(current);
+      if (next === current) return false;
+      await applyCorpusKvWrite(tx, key, next);
+      return true;
+    });
+    if (changed) emitKeyValueWrite(key, source);
   }
 
   async multiRemove(keys: string[]): Promise<void> {
