@@ -71,4 +71,5 @@ Voir [lot02c-migration-contract.md](lot02c-migration-contract.md). Copie histori
 ## 12. SHA GitHub
 
 Point de départ passe : `8418002a3423f481ce9b802ea6851fb0ecb0513f`.  
-HEAD GitHub vérifié : `a8fd45679ec63f9137049810f4d8695334eee290` (PR #229, brouillon).
+Commit code fiabilisation : `056025a32ce4349f9d9063ff0dd929d8a4bfa49f`.  
+HEAD GitHub vérifié à la livraison : tip de la PR #229 (brouillon) — SHA exact dans la description GitHub.
