@@ -6,41 +6,42 @@
 | --- | --- |
 | PR | [#231](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/231) (brouillon) |
 | Package | `com.anychess.storagelab` |
-| versionCode | `8` (vc1…vc7 — même signature, maj in-place) |
+| versionCode | `9` (vc1…vc8 — même signature, maj in-place) |
 | versionName | `0.0.8` |
 | ABI | `arm64-v8a` (Pixel 8 Pro) |
-| SHA Git embarqué | `95adea32e70225f709fb6fd0cf9956b52775290f` |
-| Fichier | `AnyChess-StorageLab-arm64-v8a-vc8.apk` |
-| SHA-256 APK | `1981126fef7a1d832aabffdda085ba5e5eef06bf96e5d926059448dba153b208` |
-| Signature | CN=AnyChess Storage Lab · cert `ea287e0c…6f07` (identique vc1–vc7) |
-| Tag prérelease | [`storage-lab-vc8`](https://github.com/FlorianAussedat/AnyChess-V1-web/releases/tag/storage-lab-vc8) |
-| Lien APK direct | https://github.com/FlorianAussedat/AnyChess-V1-web/releases/download/storage-lab-vc8/AnyChess-StorageLab-arm64-v8a-vc8.apk |
-| Cause / preuve | [lot02c-storage-lab-vc8-deadlock.md](lot02c-storage-lab-vc8-deadlock.md) |
+| SHA Git embarqué | `34fe7ec9e69efa9cdd7c75369bb6a6f23ba24583` |
+| Fichier | `AnyChess-StorageLab-arm64-v8a-vc9.apk` |
+| SHA-256 APK | `6b3b48df1dd2c79bb5567c3a18f7f45bf4c57a18a53439f8a674d5dbf2a41b50` |
+| Signature | CN=AnyChess Storage Lab · cert `ea287e0c…6f07` (identique vc1–vc8) |
+| Tag prérelease | [`storage-lab-vc9`](https://github.com/FlorianAussedat/AnyChess-V1-web/releases/tag/storage-lab-vc9) |
+| Lien APK direct | https://github.com/FlorianAussedat/AnyChess-V1-web/releases/download/storage-lab-vc9/AnyChess-StorageLab-arm64-v8a-vc9.apk |
+| Cause / preuve | [lot02c-storage-lab-vc9-proofs.md](lot02c-storage-lab-vc9-proofs.md) |
 
 ## Correctifs cumulés
 
 - **vc3–vc6** : entrée, SHA, workspace, integrity reopen
 - **vc7** : tailles exactes, matrice native, PSS, UX
-- **vc8** : interblocage force-stop `point()` × transaction Expo
+- **vc8** : interblocage force-stop
+- **vc9** : preuves integrityAfterReopen, vérif. publiée, classification reprises, rapports
 
 ## Validation hors Pixel
 
-- `test:storage-lab` : **55/55**
+- `test:storage-lab` : **64/64**
 - Typecheck : OK
-- Bundle : `createForcedClosePointHandler`, `pointIsInsideTransaction`, `diagnoseForcedCloseStall` ; pas de lecture externe inconditionnelle dans le point callback
-- Certificat = vc7
+- Bundle : `readPublishedDigests`, `classifyForcedCloseResume`, `verifyPublishedLabMigration`
+- Certificat = vc8
 
-## Procédure de reprise (Pixel bloqué vc7)
+## Protocole de recette Pixel (final)
 
-1. Installer vc8 par-dessus vc7 (données de recette conservées).
-2. « Diagnostiquer le blocage » — ne lance pas de migration.
-3. Ne pas retaper « Préparer ».
-4. « Reprendre la migration » (sans reset).
-5. Exporter le rapport consolidé.
+1. Installer vc9 **par-dessus** vc8 (202 parties + historique conservés).
+2. Contrôler restauration historique à l’ouverture.
+3. **Vérifier la migration publiée** → `passed`.
+4. Cycle force-stop avec preuves durables si validation physique requise.
+5. Exporter le rapport consolidé vc9.
 
 ## Limite
 
-Pas de `/dev/kvm` ici — validation force-stop sur Pixel requise.
+Pas de `/dev/kvm` ici.
 
 ## Hors scope
 
