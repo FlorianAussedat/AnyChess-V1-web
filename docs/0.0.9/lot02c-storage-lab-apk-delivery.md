@@ -6,34 +6,34 @@
 | --- | --- |
 | PR | [#231](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/231) (brouillon) |
 | Package | `com.anychess.storagelab` |
-| versionCode | `4` (vc1=1 … vc3=3 — même signature, maj in-place) |
+| versionCode | `5` (vc1…vc4 — même signature, maj in-place) |
 | versionName | `0.0.8` |
 | ABI | `arm64-v8a` (Pixel 8 Pro) |
-| SHA Git embarqué | `bdf53bed1de582c96cfdb3e543809f3eeade05d4` |
-| Fichier | `AnyChess-StorageLab-arm64-v8a-vc4.apk` |
-| SHA-256 APK | `26c4aba6c69ae27d46bd615a8f858c1a4c3b64942598b64313e2033696771da6` |
-| Signature | CN=AnyChess Storage Lab · cert `ea287e0c…6f07` (identique vc1/vc2/vc3) |
-| Tag prérelease | [`storage-lab-vc4`](https://github.com/FlorianAussedat/AnyChess-V1-web/releases/tag/storage-lab-vc4) |
-| Lien APK direct | https://github.com/FlorianAussedat/AnyChess-V1-web/releases/download/storage-lab-vc4/AnyChess-StorageLab-arm64-v8a-vc4.apk |
-| Cause / preuve | [lot02c-storage-lab-vc4-unreadable.md](lot02c-storage-lab-vc4-unreadable.md) |
+| SHA Git embarqué | `cb5f786cd29d2cc0e3ddcefb91fec1b1fab50fe5` |
+| Fichier | `AnyChess-StorageLab-arm64-v8a-vc5.apk` |
+| SHA-256 APK | `d2dcd35e56c429d74253ada0d786504d6e5d02ca31be355536aa1d9ae22a592c` |
+| Signature | CN=AnyChess Storage Lab · cert `ea287e0c…6f07` (identique vc1–vc4) |
+| Tag prérelease | [`storage-lab-vc5`](https://github.com/FlorianAussedat/AnyChess-V1-web/releases/tag/storage-lab-vc5) |
+| Lien APK direct | https://github.com/FlorianAussedat/AnyChess-V1-web/releases/download/storage-lab-vc5/AnyChess-StorageLab-arm64-v8a-vc5.apk |
+| Cause / preuve | [lot02c-storage-lab-vc5-workspace.md](lot02c-storage-lab-vc5-workspace.md) |
 
-## Autonomie vérifiée (hors Pixel)
+## Correctifs cumulés
 
-- Entrée JS dédiée pinnée (`storageLab/entry.js`) — validée sur Pixel dès vc3
-- Bundle Hermes ~5,2 Mo avec `expo-crypto` / `digestStringAsync` / `sha256Expo`
-- `expo-router/entry` absent du bundle lab
-- Signature lab dédiée ; versionCode app=8 / preview=30 **inchangés**
+- **vc3** : entrée JS dédiée (boot lab validé Pixel)
+- **vc4** : SHA-256 via expo-crypto (`unreadable` résolu ; 6 vecteurs OK Pixel)
+- **vc5** : create vs reopen workspace (plus de `workspace_changed` sur réouverture)
 
-## Correctif vc4
+## Validation hors Pixel
 
-- SHA-256 via Expo Crypto sous Hermes (cause `unreadable` démontrée)
-- Diagnostics lab enrichis + bouton environnement Android
-- Matrice : corrupt strict, runs par taille, reopen handle, integrity recalculée
+- `test:storage-lab` : 37/37
+- Typecheck mobile : OK
+- Bundle : `createLabWorkspace` / `reopenLabWorkspace` / `expo-crypto` / entry lab ; pas d’`expo-router/entry`
+- Certificat = vc4
 
-## Limite d’environnement
+## Limite
 
-**Aucun test d’exécution Android** ici (pas de `/dev/kvm`). La validation runtime reste à faire sur Pixel (mise à jour vc4 sans désinstall).
+**Aucun test d’exécution Android** ici (pas de `/dev/kvm`). Recette Pixel requise.
 
 ## Hors scope
 
-#230 et #231 non fusionnées · pas d’activation migration réelle · pas de Supabase · pas de lot 03 · pas de versionCode produit modifié.
+#230/#231 brouillon · pas d’activation · pas de Supabase · Stable/Preview inchangés · pas de lot 03.
