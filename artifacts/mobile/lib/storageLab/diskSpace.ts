@@ -49,13 +49,24 @@ function asDir(uri: string | null | undefined): string | null {
   return cleaned.replace(/\/?$/, '/');
 }
 
-async function fileSize(
+export type FileSizeProbe = {
+  /** Byte size when the file exists and size is readable. */
+  bytes: number | null;
+  /**
+   * `present` — file exists with a size.
+   * `absent` — probed roots and the sibling was not found (expected for missing WAL/SHM).
+   * `unavailable` — filesystem probe failed (cannot distinguish present/absent).
+   */
+  status: 'present' | 'absent' | 'unavailable';
+};
+
+async function fileSizeProbe(
   getInfoAsync: (uri: string) => Promise<{ exists: boolean; size?: number }>,
   root: string,
   name: string,
-): Promise<number | null> {
+): Promise<FileSizeProbe> {
+  let sawProbe = false;
   try {
-    // getInfoAsync accepts file:// or absolute paths depending on platform.
     const candidates = [
       root.startsWith('/') && !root.startsWith('file:') ? `file://${root}${name}` : `${root}${name}`,
       `${root}${name}`,
@@ -63,15 +74,30 @@ async function fileSize(
     for (const uri of candidates) {
       try {
         const info = await getInfoAsync(uri);
-        if (info.exists && typeof info.size === 'number') return info.size;
+        sawProbe = true;
+        if (info.exists && typeof info.size === 'number') {
+          return { bytes: info.size, status: 'present' };
+        }
+        if (info.exists && typeof info.size !== 'number') {
+          return { bytes: null, status: 'unavailable' };
+        }
       } catch {
         /* try next */
       }
     }
   } catch {
-    /* absent */
+    return { bytes: null, status: 'unavailable' };
   }
-  return null;
+  return { bytes: null, status: sawProbe ? 'absent' : 'unavailable' };
+}
+
+/** @deprecated Prefer fileSizeProbe — kept for callers that only need bytes. */
+async function fileSize(
+  getInfoAsync: (uri: string) => Promise<{ exists: boolean; size?: number }>,
+  root: string,
+  name: string,
+): Promise<number | null> {
+  return (await fileSizeProbe(getInfoAsync, root, name)).bytes;
 }
 
 /**
@@ -87,23 +113,32 @@ export async function readLabSqliteFileBytes(
   walBytes: number | null;
   shmBytes: number | null;
   journalBytes: number | null;
+  dbStatus: FileSizeProbe['status'];
+  walStatus: FileSizeProbe['status'];
+  shmStatus: FileSizeProbe['status'];
+  journalStatus: FileSizeProbe['status'];
   probedRoots: string[];
   nativeDirectory: string | null;
   note: string;
 }> {
+  const unavailable = (note: string) => ({
+    dbBytes: null as number | null,
+    walBytes: null as number | null,
+    shmBytes: null as number | null,
+    journalBytes: null as number | null,
+    dbStatus: 'unavailable' as const,
+    walStatus: 'unavailable' as const,
+    shmStatus: 'unavailable' as const,
+    journalStatus: 'unavailable' as const,
+    probedRoots: [] as string[],
+    nativeDirectory: null as string | null,
+    note,
+  });
   try {
     const FileSystem = await import('expo-file-system/legacy');
     const sqlite = await import('expo-sqlite');
     if (typeof FileSystem.getInfoAsync !== 'function') {
-      return {
-        dbBytes: null,
-        walBytes: null,
-        shmBytes: null,
-        journalBytes: null,
-        probedRoots: [],
-        nativeDirectory: null,
-        note: 'getInfoAsync unavailable',
-      };
+      return unavailable('getInfoAsync unavailable');
     }
     const roots: string[] = [];
     const push = (u: string | null | undefined) => {
@@ -122,43 +157,42 @@ export async function readLabSqliteFileBytes(
         : null,
     );
 
-    let dbBytes: number | null = null;
-    let walBytes: number | null = null;
-    let shmBytes: number | null = null;
-    let journalBytes: number | null = null;
+    let dbProbe: FileSizeProbe = { bytes: null, status: 'unavailable' };
+    let walProbe: FileSizeProbe = { bytes: null, status: 'unavailable' };
+    let shmProbe: FileSizeProbe = { bytes: null, status: 'unavailable' };
+    let journalProbe: FileSizeProbe = { bytes: null, status: 'unavailable' };
     let hitRoot: string | null = null;
     for (const root of roots) {
-      const db = await fileSize(FileSystem.getInfoAsync, root, dbName);
-      if (db != null) {
+      const db = await fileSizeProbe(FileSystem.getInfoAsync, root, dbName);
+      if (db.status === 'present') {
         hitRoot = root;
-        dbBytes = db;
-        walBytes = await fileSize(FileSystem.getInfoAsync, root, `${dbName}-wal`);
-        shmBytes = await fileSize(FileSystem.getInfoAsync, root, `${dbName}-shm`);
-        journalBytes = await fileSize(FileSystem.getInfoAsync, root, `${dbName}-journal`);
+        dbProbe = db;
+        walProbe = await fileSizeProbe(FileSystem.getInfoAsync, root, `${dbName}-wal`);
+        shmProbe = await fileSizeProbe(FileSystem.getInfoAsync, root, `${dbName}-shm`);
+        journalProbe = await fileSizeProbe(FileSystem.getInfoAsync, root, `${dbName}-journal`);
         break;
+      }
+      if (db.status === 'absent' && dbProbe.status === 'unavailable') {
+        dbProbe = db;
       }
     }
     return {
-      dbBytes,
-      walBytes,
-      shmBytes,
-      journalBytes,
+      dbBytes: dbProbe.bytes,
+      walBytes: walProbe.bytes,
+      shmBytes: shmProbe.bytes,
+      journalBytes: journalProbe.bytes,
+      dbStatus: dbProbe.status,
+      walStatus: walProbe.status,
+      shmStatus: shmProbe.status,
+      journalStatus: journalProbe.status,
       probedRoots: roots,
       nativeDirectory: defaultDir ? asDir(defaultDir) : null,
       note:
-        dbBytes == null
-          ? `SQLite file size unavailable (probed ${roots.length} roots; nativeDir=${defaultDir ?? 'n/a'})`
-          : `Point sample under ${hitRoot} — SQLite/WAL/SHM/journal (native Expo path preferred)`,
+        dbProbe.status !== 'present'
+          ? `SQLite file ${dbProbe.status} (probed ${roots.length} roots; nativeDir=${defaultDir ?? 'n/a'})`
+          : `Point sample under ${hitRoot} — db=${dbProbe.bytes} wal=${walProbe.status}:${walProbe.bytes ?? '—'} shm=${shmProbe.status}:${shmProbe.bytes ?? '—'} journal=${journalProbe.status}:${journalProbe.bytes ?? '—'}`,
     };
   } catch (e) {
-    return {
-      dbBytes: null,
-      walBytes: null,
-      shmBytes: null,
-      journalBytes: null,
-      probedRoots: [],
-      nativeDirectory: null,
-      note: e instanceof Error ? e.message : String(e),
-    };
+    return unavailable(e instanceof Error ? e.message : String(e));
   }
 }

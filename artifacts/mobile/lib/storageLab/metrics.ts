@@ -29,7 +29,17 @@ export type AndroidPssMetrics = {
   /** Observed max across the sampling window (not a guaranteed absolute peak). */
   observedPeakPssKb: number | null;
   sampleCount: number;
+  /** Requested sampler interval (ms). */
   intervalMs: number | null;
+  /** Mean observed interval between first and last sample (ms), when ≥2 samples. */
+  observedIntervalMs?: number | null;
+  firstSampleAtMs?: number | null;
+  lastSampleAtMs?: number | null;
+  windowStartedAtMs?: number | null;
+  windowEndedAtMs?: number | null;
+  windowMs?: number | null;
+  expectedSampleCount?: number | null;
+  missedSampleEstimate?: number | null;
   cursorWindowSuspected: boolean;
   cursorWindowEvidence: string | null;
   note: string;

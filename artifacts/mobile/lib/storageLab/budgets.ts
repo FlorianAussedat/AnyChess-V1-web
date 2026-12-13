@@ -52,6 +52,15 @@ export const VOLUME_BUDGETS: Record<LibrarySize, VolumeBudget> = {
     noteFr: '1 000 parties — confirmation + sonde PSS obligatoire.',
     noteEn: '1 000 games — confirmation + PSS probe required.',
   },
+  5000: {
+    size: 5000,
+    minFreeDiskBytes: 512 * MiB,
+    advisoryPeakPssKb: 1_000_000,
+    requireMemoryProbe: true,
+    confirmRequired: true,
+    noteFr: '5 000 parties — recette vc12 ; confirmation + PSS + disque.',
+    noteEn: '5 000 games — vc12 recipe; confirmation + PSS + disk.',
+  },
   10000: {
     size: 10000,
     minFreeDiskBytes: 768 * MiB,

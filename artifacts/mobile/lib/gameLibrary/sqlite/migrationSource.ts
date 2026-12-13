@@ -7,6 +7,7 @@ import type { KeyValueStorage } from '../../storage/KeyValueStorage.ts';
 import { utf8ByteLength } from '../../personalBackup/integrity.ts';
 import { parseHistorical, historicalLibrary, requireProof as check } from './historicalLibrary.ts';
 import { sha256Hex } from './fingerprints.ts';
+import { getActivePerfProbe } from '../../storageLab/perfProbe.ts';
 
 export const sourceKey = StorageKeys.gameLibrary.key;
 export async function inventory(kv: KeyValueStorage) {
@@ -117,45 +118,65 @@ async function* parts(kv: KeyValueStorage, root: string) {
 // Initial JSON decoding still needs the logical document. On the final pass
 // authenticate the ordered decoded parts without assembling another library.
 export async function source(kv: KeyValueStorage, revision?: string) {
-  const root = await kv.getItem(sourceKey);
-  if (root === null) {
-    check(!(await inventory(kv)).active, 'unreadable');
-    throw Error(revision ? 'modified_during_copy' : 'absent');
-  }
-  check(root.length <= 96 * 1024 * 1024, 'native_limit');
-  const chunks: string[] = [];
-  const hashes: string[] = [];
-  let sourceUtf16Units = 0;
-  for await (const part of parts(kv, root)) {
-    hashes.push(await sha256Hex(part));
-    sourceUtf16Units += part.length;
-    if (!revision) chunks.push(part);
-  }
-  check(root === (await kv.getItem(sourceKey)), 'modified_during_copy');
-  const proof = await sha256Hex(JSON.stringify(hashes));
+  const probe = getActivePerfProbe();
+  const read = async () => {
+    const root = await kv.getItem(sourceKey);
+    if (root === null) {
+      check(!(await inventory(kv)).active, 'unreadable');
+      throw Error(revision ? 'modified_during_copy' : 'absent');
+    }
+    check(root.length <= 96 * 1024 * 1024, 'native_limit');
+    const chunks: string[] = [];
+    const hashes: string[] = [];
+    let sourceUtf16Units = 0;
+    for await (const part of parts(kv, root)) {
+      hashes.push(await sha256Hex(part));
+      sourceUtf16Units += part.length;
+      if (!revision) chunks.push(part);
+    }
+    check(root === (await kv.getItem(sourceKey)), 'modified_during_copy');
+    const proof = await sha256Hex(JSON.stringify(hashes));
+    if (revision) {
+      check(proof === revision, 'modified_during_copy');
+      return {
+        proof,
+        lib: null as ReturnType<typeof historicalLibrary> | null,
+        digest: '',
+        sourceUtf16Units,
+        sourceUtf8Bytes: 0,
+        text: null as string | null,
+      };
+    }
+    const text = chunks.join('');
+    chunks.length = 0;
+    const digest = hashes.length === 1 ? hashes[0] : await sha256Hex(text);
+    return { proof, digest, text, sourceUtf16Units, sourceUtf8Bytes: 0, lib: null };
+  };
+  const readResult = probe ? await probe.span('read_source', read) : await read();
   if (revision) {
-    check(proof === revision, 'modified_during_copy');
     return {
-      proof,
+      proof: readResult.proof,
       lib: null,
       digest: '',
-      sourceUtf16Units,
+      sourceUtf16Units: readResult.sourceUtf16Units,
       sourceUtf8Bytes: 0,
     };
   }
-  const text = chunks.join('');
-  chunks.length = 0;
-  const digest = hashes.length === 1 ? hashes[0] : await sha256Hex(text);
-  try {
-    const lib = historicalLibrary(parseHistorical(text));
-    return {
-      proof,
-      digest,
-      lib,
-      sourceUtf16Units,
-      sourceUtf8Bytes: utf8ByteLength(text),
-    };
-  } catch {
-    throw Error('corrupt');
-  }
+  const text = readResult.text;
+  check(typeof text === 'string', 'corrupt');
+  const decode = () => {
+    try {
+      const lib = historicalLibrary(parseHistorical(text));
+      return {
+        proof: readResult.proof,
+        digest: readResult.digest,
+        lib,
+        sourceUtf16Units: readResult.sourceUtf16Units,
+        sourceUtf8Bytes: utf8ByteLength(text),
+      };
+    } catch {
+      throw Error('corrupt');
+    }
+  };
+  return probe ? probe.span('decode_validate', decode) : decode();
 }

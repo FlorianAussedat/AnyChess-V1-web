@@ -9,6 +9,7 @@ import { sha256Hex as integritySha256Hex } from '../../personalBackup/integrity.
 import type { ImportedChessGame, ImportedGameHeaders } from '../types.ts';
 import { fingerprintGame } from '../importPgnGames.ts';
 import type { StoredGameAnnotation, StoredGameRecord } from './types.ts';
+import { getActivePerfProbe } from '../../storageLab/perfProbe.ts';
 
 export type DuplicateRelation =
   | 'identical'
@@ -21,7 +22,10 @@ export type DuplicateRelation =
 
 /** UTF-8 SHA-256 hex — identical digests across RN / Node / web. */
 export async function sha256Hex(text: string): Promise<string> {
-  return integritySha256Hex(text);
+  const probe = getActivePerfProbe();
+  if (!probe) return integritySha256Hex(text);
+  // Lab-only timing wrap — digest bytes and algorithm unchanged.
+  return probe.span('sha256', () => integritySha256Hex(text));
 }
 
 export async function movesFingerprint(
@@ -89,34 +93,39 @@ export async function fingerprintsForGame(
   rawPgnSha256: string;
   identity: string;
 }> {
-  const stored = game as StoredGameRecord;
-  const sans = game.moves.map((m) => m.san);
-  const annotation = await annotationFingerprint({
-    rawPgn: game.source.rawPgn,
-    moves: game.moves,
-    annotations: stored.annotations,
-    analysis: stored.analysis ?? game.analysis,
-    unknownFields: stored.unknownFields,
-    hasVariations: game.hasVariations,
-  });
-  const content = contentFingerprint(game.headers, game.initialFen, sans);
-  const moves = await movesFingerprint(game.initialFen, sans);
-  const rawPgnSha256 = await sha256Hex(game.source.rawPgn ?? '');
-  // Full identity: never claim identical on incomplete fingerprints alone.
-  const identity = await sha256Hex(
-    [
-      content,
-      annotation,
-      rawPgnSha256,
-      stored.platform ?? '',
-      stored.externalId ?? '',
-      game.displayName ?? '',
-      game.folderId ?? '',
-      JSON.stringify(game.headers),
-      JSON.stringify(game.moves),
-    ].join('\n'),
-  );
-  return { moves, content, annotation, rawPgnSha256, identity };
+  const run = async () => {
+    const stored = game as StoredGameRecord;
+    const sans = game.moves.map((m) => m.san);
+    const annotation = await annotationFingerprint({
+      rawPgn: game.source.rawPgn,
+      moves: game.moves,
+      annotations: stored.annotations,
+      analysis: stored.analysis ?? game.analysis,
+      unknownFields: stored.unknownFields,
+      hasVariations: game.hasVariations,
+    });
+    const content = contentFingerprint(game.headers, game.initialFen, sans);
+    const moves = await movesFingerprint(game.initialFen, sans);
+    const rawPgnSha256 = await sha256Hex(game.source.rawPgn ?? '');
+    // Full identity: never claim identical on incomplete fingerprints alone.
+    const identity = await sha256Hex(
+      [
+        content,
+        annotation,
+        rawPgnSha256,
+        stored.platform ?? '',
+        stored.externalId ?? '',
+        game.displayName ?? '',
+        game.folderId ?? '',
+        JSON.stringify(game.headers),
+        JSON.stringify(game.moves),
+      ].join('\n'),
+    );
+    return { moves, content, annotation, rawPgnSha256, identity };
+  };
+  const probe = getActivePerfProbe();
+  if (!probe) return run();
+  return probe.span('fingerprints', run);
 }
 
 export function classifyDuplicate(

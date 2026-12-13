@@ -4,24 +4,26 @@ import {
   Alert,
   Pressable,
   ScrollView,
-  Share,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import { LIBRARY_SIZES, type LibrarySize } from '@/lib/storageLab/constants.ts';
+import {
+  LIBRARY_SIZES,
+  VC12_PIXEL_RECIPE_SIZES,
+  type LibrarySize,
+} from '@/lib/storageLab/constants.ts';
 import { isStorageLabRuntime, storageLabOfflinePolicy } from '@/lib/storageLab/environment.ts';
 import { SCENARIOS, type ScenarioResult } from '@/lib/storageLab/scenarios.ts';
 import { FORCED_CLOSE_GUIDE, distinguishFailureKinds } from '@/lib/storageLab/interruptGuide.ts';
 import {
   buildConsolidatedReport,
-  consolidatedToJson,
-  consolidatedToText,
   remainingValidations,
-  reportToJson,
   reportToText,
   type StorageLabReport,
 } from '@/lib/storageLab/report.ts';
+import { summarizePerf } from '@/lib/storageLab/perfProbe.ts';
+import { exportLabFiles } from '@/lib/storageLab/exportFiles.ts';
 import {
   verifyPublishedLabMigration,
   type VerifyPublishedResult,
@@ -52,7 +54,6 @@ import {
 } from '@/lib/storageLab/nativeSession.ts';
 import { STORAGE_LAB_DB_NAME } from '@/lib/storageLab/constants.ts';
 import {
-  envProbeToText,
   runAndroidEnvironmentProbe,
   type EnvProbeReport,
 } from '@/lib/storageLab/envProbe.ts';
@@ -308,22 +309,33 @@ export function StorageLabScreen() {
           setHoldProof(proof);
           setLiveStage(
             fr
-              ? `PREUVE after_commit ENREGISTRÉE (cursor=${proof.cursor}, op=${proof.operationId ?? '—'}) — forcer l’arrêt de l’app MAINTENANT`
-              : `after_commit PROOF DURABLE (cursor=${proof.cursor}, op=${proof.operationId ?? '—'}) — force-stop the app NOW`,
+              ? `PREUVE after_commit ENREGISTRÉE (cursor=${proof.cursor}, op=${proof.operationId ?? '—'}) — forcer l’arrêt de l’app MAINTENANT (armed)`
+              : `after_commit PROOF DURABLE (cursor=${proof.cursor}, op=${proof.operationId ?? '—'}) — force-stop the app NOW (armed)`,
           );
         },
       });
       setHoldProof(prepared.proof);
+      const statusAfter = await readForcedCloseStatus({ flagsOnly: true });
+      setForced(statusAfter);
       if (!prepared.proof.postCommitVerified) {
-        setLiveStage('hold ended without force-stop — migration may have finished');
+        setLiveStage(
+          fr
+            ? 'Hold terminé — pas de preuve after_commit (migration peut être publiée ou annulée)'
+            : 'Hold ended — no after_commit proof (migration may be published or aborted)',
+        );
+      } else if (statusAfter.armed && statusAfter.lastStage === 'after_commit') {
+        setLiveStage(
+          fr
+            ? `Preuve durable active — forcer l’arrêt MAINTENANT (cursor=${prepared.cursor})`
+            : `Active durable proof — force-stop NOW (cursor=${prepared.cursor})`,
+        );
       } else {
         setLiveStage(
           fr
-            ? `Hold terminé sans force-stop — preuve était enregistrée (cursor=${prepared.cursor})`
-            : `Hold ended without force-stop — proof was recorded (cursor=${prepared.cursor})`,
+            ? `Hold terminé — preuve historique conservée (armed=false, cursor=${prepared.cursor}). Ne pas forcer l’arrêt.`
+            : `Hold ended — historical proof kept (armed=false, cursor=${prepared.cursor}). Do not force-stop.`,
         );
       }
-      setForced(await readForcedCloseStatus({ flagsOnly: true }));
       setForcedReport(await readForcedCloseReport());
       setStall(await diagnoseForcedCloseStall({ flagsOnly: true }));
     } catch (e) {
@@ -484,6 +496,7 @@ export function StorageLabScreen() {
     const fc = durableFc ?? forcedReport;
     const proofs = await readForcedCloseProofs().catch(() => []);
     if (fc && !forcedReport) setForcedReport(fc);
+    if (!envProbe && !report && !fc && !verifyPub && !proofs.length && !holdProof) return;
     const consolidated = buildConsolidatedReport({
       gitSha,
       versionCode,
@@ -494,64 +507,39 @@ export function StorageLabScreen() {
       forcedClose: fc,
       verifyPublished: verifyPub,
     });
-    const parts: string[] = [
-      consolidatedToText(consolidated, { includeJson: includeJsonExport }),
-    ];
-    if (proofs.length) {
-      parts.push('--- PREUVES after_commit (durables) ---');
-      for (const p of proofs) {
-        parts.push(
-          `proof#${p.interruptIndex} cursor=${p.cursor} op=${p.operationId ?? '—'} postCommit=${p.postCommitVerified} at=${p.capturedAt}`,
-        );
-      }
-    }
-    if (fc?.failedAttempts?.length) {
-      parts.push('--- TENTATIVES ÉCHOUÉES ---');
-      for (const a of fc.failedAttempts) {
-        parts.push(
-          `${a.at} · ${a.kind} · op=${a.operationId ?? '—'} · ${a.safeFailureCode ?? '—'} · ${a.detail}`,
-        );
-        if (a.labCapture) {
-          parts.push(
-            `  capture phase=${a.labCapture.phase} fn=${a.labCapture.functionName} cursor=${a.labCapture.cursor} conn=${a.labCapture.connectionId ?? a.connectionId ?? '—'}`,
-          );
-          parts.push(`  original: ${a.labCapture.originalName}: ${a.labCapture.originalMessage}`);
-          if (a.labCapture.stack) parts.push(`  stack:\n${a.labCapture.stack}`);
-        }
-      }
-    }
-    if (holdProof?.postCommitVerified) {
-      parts.push('--- PREUVE ACTIVE (avant reprise) ---');
-      parts.push(
-        `cursor=${holdProof.cursor} op=${holdProof.operationId ?? '—'} games=${holdProof.games ?? '—'}`,
+    try {
+      const exported = await exportLabFiles({
+        versionCode,
+        gitSha,
+        consolidated,
+        proofs,
+        holdProof,
+        share: includeJsonExport ? 'consolidated_json' : 'summary_txt',
+      });
+      setLiveStage(
+        fr
+          ? `Export fichier: ${exported.detail} · ${exported.files.length} fichiers · share=${exported.shareMethod}`
+          : `File export: ${exported.detail} · ${exported.files.length} files · share=${exported.shareMethod}`,
       );
-    }
-    if (includeJsonExport) {
-      parts.push('--- CONSOLIDATED JSON ---');
-      parts.push(consolidatedToJson(consolidated));
-      if (envProbe) {
-        parts.push('--- ENV TEXT ---');
-        parts.push(envProbeToText(envProbe));
+      if (!exported.ok) {
+        setError(
+          fr
+            ? `Export incomplet: ${exported.detail}`
+            : `Incomplete export: ${exported.detail}`,
+        );
       }
-      if (report) {
-        parts.push('--- MATRIX JSON ---');
-        parts.push(reportToJson(report));
-      }
+      await appendLabHistory({
+        kind: 'consolidated',
+        summary: `export fichiers · ${exported.files.length} · remaining=${consolidated.remainingValidations.length}`,
+        gitSha,
+        report: report ?? undefined,
+        envProbe: envProbe ?? undefined,
+        forcedClose: fc ?? undefined,
+        verifyPublished: verifyPub ?? undefined,
+      }).then(setHistory);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
     }
-    if (!envProbe && !report && !fc && !verifyPub && !proofs.length && !holdProof) return;
-    await Share.share({
-      title: `AnyChess Storage Lab vc${versionCode ?? '?'}`,
-      message: parts.join('\n\n'),
-    });
-    await appendLabHistory({
-      kind: 'consolidated',
-      summary: `export · remaining=${consolidated.remainingValidations.length}`,
-      gitSha,
-      report: report ?? undefined,
-      envProbe: envProbe ?? undefined,
-      forcedClose: fc ?? undefined,
-      verifyPublished: verifyPub ?? undefined,
-    }).then(setHistory);
   }, [
     report,
     envProbe,
@@ -563,6 +551,7 @@ export function StorageLabScreen() {
     matrixIsHistorical,
     verifyPub,
     includeJsonExport,
+    fr,
   ]);
 
   if (!isStorageLabRuntime()) {
@@ -688,6 +677,26 @@ export function StorageLabScreen() {
           </Text>
         )}
       </Pressable>
+      <Text style={styles.meta}>
+        {fr
+          ? `Recette Pixel vc12 recommandée: ${VC12_PIXEL_RECIPE_SIZES.join(' puis ')} (éviter 10k/50k avant analyse).`
+          : `Recommended Pixel vc12 recipe: ${VC12_PIXEL_RECIPE_SIZES.join(' then ')} (avoid 10k/50k before analysis).`}
+      </Text>
+      <View style={styles.row}>
+        {VC12_PIXEL_RECIPE_SIZES.map((n) => (
+          <Pressable
+            key={`recipe-${n}`}
+            disabled={busy}
+            onPress={() => setSize(n)}
+            style={[styles.chip, size === n && styles.chipOn]}
+            testID={`storage-lab-recipe-${n}`}
+          >
+            <Text style={[styles.chipText, size === n && styles.chipTextOn]}>
+              {fr ? `Recette ${n}` : `Recipe ${n}`}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
 
       {error ? (
         <Text style={styles.fail} selectable>
@@ -709,10 +718,36 @@ export function StorageLabScreen() {
             before={report.metrics.androidPss.beforePssKb ?? '—'} KiB · after=
             {report.metrics.androidPss.afterPssKb ?? '—'} KiB · peak=
             {report.metrics.androidPss.observedPeakPssKb ?? '—'} KiB · samples=
-            {report.metrics.androidPss.sampleCount} · interval=
-            {report.metrics.androidPss.intervalMs ?? '—'} ms
+            {report.metrics.androidPss.sampleCount} · demandé=
+            {report.metrics.androidPss.intervalMs ?? '—'} ms · observé=
+            {report.metrics.androidPss.observedIntervalMs ?? '—'} ms · missed≈
+            {report.metrics.androidPss.missedSampleEstimate ?? '—'}
           </Text>
           <Text style={styles.meta}>{report.metrics.androidPss.note}</Text>
+        </View>
+      ) : null}
+
+      {report?.perf?.enabled ? (
+        <View style={styles.card} testID="storage-lab-perf">
+          <Text style={styles.cardTitle}>
+            {fr ? 'Perf instrumentée (vc12)' : 'Instrumented perf (vc12)'}
+          </Text>
+          <Text style={styles.body} selectable>
+            {(() => {
+              const s = summarizePerf(report.perf!);
+              return `total=${report.perf!.totalInclusiveMs.toFixed(0)}ms · copy=${s.copyExclusiveMs.toFixed(0)}ms · verify=${s.verifyExclusiveMs.toFixed(0)}ms · SHA×${s.sha256Calls} · INSERT×${s.sqliteInsertCalls} · SELECT×${s.sqliteSelectCalls} · instr=${report.perf!.instrumentationMs.toFixed(1)}ms`;
+            })()}
+          </Text>
+          {summarizePerf(report.perf).top.slice(0, 6).map((t) => (
+            <Text key={t.category} style={styles.meta} selectable>
+              {t.category}: {t.exclusiveMs.toFixed(0)} ms · {t.calls} · avg {t.avgMs.toFixed(2)} ms
+            </Text>
+          ))}
+          <Text style={styles.meta}>
+            SQLite db={report.metrics.sqliteFileBytes ?? '—'} wal={report.metrics.walBytes ?? '—'} shm=
+            {report.metrics.shmBytes ?? '—'} · integrity={report.sqlite.integrityCheck ?? '—'} fk=
+            {report.sqlite.foreignKeyCheckCount ?? '—'}
+          </Text>
         </View>
       ) : null}
 
@@ -891,15 +926,38 @@ export function StorageLabScreen() {
             : '4b. Resume + hold (successive interrupts)'}
         </Text>
       </Pressable>
-      {holdProof?.postCommitVerified ? (
+      {holdProof?.postCommitVerified &&
+      forced?.armed === true &&
+      forced.lastStage === 'after_commit' ? (
         <View style={styles.card} testID="storage-lab-proof-ready">
           <Text style={[styles.status, { color: STATUS_COLOR.passed }]}>
-            {fr ? 'preuve after_commit durable' : 'durable after_commit proof'}
+            {fr ? 'preuve after_commit active (armed)' : 'active after_commit proof (armed)'}
           </Text>
           <Text style={styles.cardTitle}>
             {fr
-              ? 'Vous pouvez forcer l’arrêt de l’application'
-              : 'You may force-stop the application'}
+              ? 'Vous pouvez forcer l’arrêt de l’application MAINTENANT'
+              : 'You may force-stop the application NOW'}
+          </Text>
+          <Text style={styles.body} selectable>
+            cursor={holdProof.cursor} · op={holdProof.operationId ?? '—'} · interrupt=
+            {holdProof.interruptIndex} · {holdProof.capturedAt}
+          </Text>
+        </View>
+      ) : holdProof?.postCommitVerified ? (
+        <View style={styles.card} testID="storage-lab-proof-historical">
+          <Text style={[styles.status, { color: STATUS_COLOR.needs_manual }]}>
+            {forced?.backend === 'sqlite_v1'
+              ? fr
+                ? 'migration publiée — preuve historique'
+                : 'published migration — historical proof'
+              : fr
+                ? 'preuve after_commit historique (armed=false)'
+                : 'historical after_commit proof (armed=false)'}
+          </Text>
+          <Text style={styles.cardTitle}>
+            {fr
+              ? 'Ne pas forcer l’arrêt — aucune opération active'
+              : 'Do not force-stop — no active operation'}
           </Text>
           <Text style={styles.body} selectable>
             cursor={holdProof.cursor} · op={holdProof.operationId ?? '—'} · interrupt=

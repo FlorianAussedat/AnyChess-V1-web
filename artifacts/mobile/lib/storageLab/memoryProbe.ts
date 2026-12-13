@@ -2,6 +2,8 @@
  * Android Storage Lab memory probe (PSS via ActivityManager / Debug.MemoryInfo).
  * A point sample is never a guaranteed absolute peak — only an observed max
  * across the sampling window.
+ *
+ * vc12: timestamps + requested vs observed interval + missed-sample diagnosis.
  */
 import { STORAGE_LAB_MEMORY_MODULE_NAME } from '../../modules/storage-lab-memory/index.ts';
 
@@ -10,6 +12,16 @@ export type MemorySample = {
   peakPssKb: number;
   sampleCount: number;
   note: string;
+  sampledAtMs?: number | null;
+  requestedIntervalMs?: number | null;
+  observedIntervalMs?: number | null;
+  firstSampleAtMs?: number | null;
+  lastSampleAtMs?: number | null;
+  windowStartedAtMs?: number | null;
+  windowEndedAtMs?: number | null;
+  windowMs?: number | null;
+  expectedSampleCount?: number | null;
+  missedSampleEstimate?: number | null;
 };
 
 export type MemoryProbeUnavailable = {
@@ -26,17 +38,28 @@ type NativeBridge = {
     peakPssKb: number;
     sampleCount: number;
     note: string;
+    sampledAtMs?: number;
   }>;
   startSampling: (intervalMs: number) => Promise<{
     started: boolean;
     intervalMs: number;
     note: string;
+    windowStartedAtMs?: number;
   }>;
   stopSampling: () => Promise<{
     peakPssKb: number;
     lastPssKb: number;
     sampleCount: number;
     note: string;
+    requestedIntervalMs?: number;
+    observedIntervalMs?: number;
+    firstSampleAtMs?: number;
+    lastSampleAtMs?: number;
+    windowStartedAtMs?: number;
+    windowEndedAtMs?: number;
+    windowMs?: number;
+    expectedSampleCount?: number;
+    missedSampleEstimate?: number;
   }>;
   resetPeak: () => Promise<{ reset: boolean }>;
 };
@@ -80,6 +103,7 @@ export async function probeMemoryAvailability(): Promise<
         peakPssKb: s.peakPssKb,
         sampleCount: s.sampleCount,
         note: s.note,
+        sampledAtMs: s.sampledAtMs ?? null,
       },
     };
   } catch (e) {
@@ -93,7 +117,7 @@ export async function probeMemoryAvailability(): Promise<
 }
 
 export async function startMemorySampling(intervalMs = 250): Promise<
-  | { ok: true; intervalMs: number; note: string }
+  | { ok: true; intervalMs: number; note: string; windowStartedAtMs: number | null }
   | MemoryProbeUnavailable
 > {
   const native = bridge();
@@ -108,7 +132,12 @@ export async function startMemorySampling(intervalMs = 250): Promise<
   try {
     await native.resetPeak();
     const started = await native.startSampling(intervalMs);
-    return { ok: true, intervalMs: started.intervalMs, note: started.note };
+    return {
+      ok: true,
+      intervalMs: started.intervalMs,
+      note: started.note,
+      windowStartedAtMs: started.windowStartedAtMs ?? null,
+    };
   } catch (e) {
     return {
       available: false,
@@ -129,6 +158,15 @@ export async function stopMemorySampling(): Promise<MemorySample | null> {
       peakPssKb: s.peakPssKb,
       sampleCount: s.sampleCount,
       note: s.note,
+      requestedIntervalMs: s.requestedIntervalMs ?? null,
+      observedIntervalMs: s.observedIntervalMs ?? null,
+      firstSampleAtMs: s.firstSampleAtMs ?? null,
+      lastSampleAtMs: s.lastSampleAtMs ?? null,
+      windowStartedAtMs: s.windowStartedAtMs ?? null,
+      windowEndedAtMs: s.windowEndedAtMs ?? null,
+      windowMs: s.windowMs ?? null,
+      expectedSampleCount: s.expectedSampleCount ?? null,
+      missedSampleEstimate: s.missedSampleEstimate ?? null,
     };
   } catch {
     return null;

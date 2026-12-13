@@ -10,7 +10,7 @@ Laboratoire de stockage Android indépendant pour la recette native 02C et les l
 |Package|`com.anychess.storagelab`|
 |Client|`EXPO_PUBLIC_APP_CLIENT=storagelab`|
 |Variante|`ANYCHESS_VARIANT=storagelab`|
-|versionCode|11 (indépendant — ne modifie pas app/preview/dev ; vc1=1 … vc11=11)|
+|versionCode|12 (indépendant — ne modifie pas app/preview/dev ; vc1=1 … vc12=12)|
 |Entrée JS|`storageLab/entry.js` (pin Gradle — pas le layout produit)|
 |Scheme|`anychessstoragelab`|
 |Base Git|HEAD 02C `56b9468415eaa63cbe279e46bc022509318a8f27` (#229 merge `6761a35…`)|
@@ -18,7 +18,8 @@ Laboratoire de stockage Android indépendant pour la recette native 02C et les l
 |SHA tip|`c61de60c46a4e6a104e002489874ff2bb1bc883f` (vc11)|
 |APK|voir [lot02c-storage-lab-apk-delivery.md](lot02c-storage-lab-apk-delivery.md)|
 |Cycle de vie|voir [lot02c-storage-lab-vc10-lifecycle.md](lot02c-storage-lab-vc10-lifecycle.md) · [vc11 reopen](lot02c-storage-lab-vc11-reopen.md)|
-|Perf (post vc11)|voir [lot02c-storage-lab-perf-audit-vc11.md](lot02c-storage-lab-perf-audit-vc11.md) — audit seulement, pas d’APK|
+|Perf (post vc11)|voir [lot02c-storage-lab-perf-audit-vc11.md](lot02c-storage-lab-perf-audit-vc11.md) — audit|
+|Instrumentation vc12|voir [lot02c-storage-lab-vc12-instrumentation.md](lot02c-storage-lab-vc12-instrumentation.md) · [bench Node](lot02c-storage-lab-vc12-node-bench.md) · [protocole Pixel](lot02c-storage-lab-vc12-pixel-protocol.md)|
 
 Installation simultanée possible avec AnyChess, Preview et Dev. Sandbox Android distincte. Hors ligne. Pas de Supabase, pas de sync, pas de compte réel. Données synthétiques uniquement.
 

@@ -6,6 +6,8 @@ import type { EnvProbeReport } from './envProbe.ts';
 import type { ForcedCloseReport } from './forcedClose.ts';
 import type { PreflightResult } from './budgets.ts';
 import type { VerifyPublishedResult } from './verifyPublished.ts';
+import type { PerfSnapshot } from './perfProbe.ts';
+import { summarizePerf } from './perfProbe.ts';
 
 export type LabDiagnostics = {
   api: {
@@ -58,6 +60,21 @@ export type StorageLabReport = {
     digests: { source: string | null; target: string | null };
   };
   diagnostics?: LabDiagnostics;
+  /** Lab-only perf probe snapshot (vc12). Absent when instrumentation off. */
+  perf?: PerfSnapshot | null;
+  /** Per-volume SQLite file samples (db/wal/shm) when collected. */
+  sqliteFilesByPhase?: Array<{
+    phase: string;
+    size?: number;
+    dbBytes: number | null;
+    walBytes: number | null;
+    shmBytes: number | null;
+    journalBytes: number | null;
+    dbStatus?: string;
+    walStatus?: string;
+    shmStatus?: string;
+    journalStatus?: string;
+  }>;
   risks: string[];
 };
 
@@ -87,6 +104,8 @@ export function buildReport(input: {
   gitSha?: string | null;
   sqlite?: StorageLabReport['sqlite'];
   diagnostics?: LabDiagnostics;
+  perf?: PerfSnapshot | null;
+  sqliteFilesByPhase?: StorageLabReport['sqliteFilesByPhase'];
 }): StorageLabReport {
   const pssNative = input.metrics.availability.androidPss === 'native';
   const risks = [
@@ -96,6 +115,7 @@ export function buildReport(input: {
     'Forced process death must be performed manually on device (AsyncStorage KV for resume) — distinct from simulated disk_full.',
     'This lab never activates migration in distributed AnyChess builds.',
     'Isolated engine scenarios (incomplete_source, owner_switch_aba, consumer_suspended_under_lock, synthetic_backup_roundtrip) use synthetic data + migrateSynthetic — not live AnyChess product consumers.',
+    'Node timings are not Pixel-representative.',
   ];
   return {
     kind: 'anychess.storage_lab.report.v1',
@@ -114,6 +134,8 @@ export function buildReport(input: {
       digests: { source: null, target: null },
     },
     diagnostics: input.diagnostics,
+    perf: input.perf ?? null,
+    sqliteFilesByPhase: input.sqliteFilesByPhase,
     risks,
   };
 }
@@ -358,11 +380,41 @@ export function reportToText(report: StorageLabReport): string {
   if (report.metrics.androidPss) {
     const p = report.metrics.androidPss;
     lines.push(
-      `- PSS observé: before=${p.beforePssKb ?? 'n/d'} after=${p.afterPssKb ?? 'n/d'} peak_observé=${p.observedPeakPssKb ?? 'n/d'} KiB · samples=${p.sampleCount} · interval=${p.intervalMs ?? 'n/d'} ms`,
+      `- PSS observé: before=${p.beforePssKb ?? 'n/d'} after=${p.afterPssKb ?? 'n/d'} peak_observé=${p.observedPeakPssKb ?? 'n/d'} KiB · samples=${p.sampleCount} · interval_demandé=${p.intervalMs ?? 'n/d'} ms · interval_observé=${p.observedIntervalMs ?? 'n/d'} ms`,
     );
+    if (p.windowMs != null || p.missedSampleEstimate != null) {
+      lines.push(
+        `    fenêtre=${p.windowMs ?? 'n/d'} ms · expected≈${p.expectedSampleCount ?? 'n/d'} · missed≈${p.missedSampleEstimate ?? 'n/d'} · firstAt=${p.firstSampleAtMs ?? 'n/d'} · lastAt=${p.lastSampleAtMs ?? 'n/d'}`,
+      );
+    }
     lines.push(`    note: ${p.note}`);
     if (p.cursorWindowSuspected) {
       lines.push(`- CursorWindow suspecté: ${p.cursorWindowEvidence}`);
+    }
+  }
+  if (report.perf?.enabled) {
+    const sum = summarizePerf(report.perf);
+    lines.push('');
+    lines.push('Perf (vc12, inclusif/exclusif):');
+    lines.push(
+      `- total=${report.perf.totalInclusiveMs.toFixed(1)} ms · instrumentation=${report.perf.instrumentationMs.toFixed(2)} ms (${report.perf.instrumentationCalls} ops)`,
+    );
+    lines.push(
+      `- copy_excl=${sum.copyExclusiveMs.toFixed(1)} · verify_excl=${sum.verifyExclusiveMs.toFixed(1)} · sha256_calls=${sum.sha256Calls} · insert=${sum.sqliteInsertCalls} · select=${sum.sqliteSelectCalls}`,
+    );
+    for (const b of report.perf.buckets) {
+      lines.push(
+        `  · ${b.category}: excl=${b.exclusiveMs.toFixed(1)} ms incl=${b.inclusiveMs.toFixed(1)} ms calls=${b.calls} avg=${b.calls ? (b.exclusiveMs / b.calls).toFixed(3) : '0'} ms`,
+      );
+    }
+  }
+  if (report.sqliteFilesByPhase?.length) {
+    lines.push('');
+    lines.push('Fichiers SQLite par phase:');
+    for (const f of report.sqliteFilesByPhase) {
+      lines.push(
+        `  · ${f.phase}${f.size != null ? ` n=${f.size}` : ''}: db=${f.dbBytes ?? '—'}(${f.dbStatus ?? '?'}) wal=${f.walBytes ?? '—'}(${f.walStatus ?? '?'}) shm=${f.shmBytes ?? '—'}(${f.shmStatus ?? '?'}) journal=${f.journalBytes ?? '—'}(${f.journalStatus ?? '?'})`,
+      );
     }
   }
   lines.push(

@@ -48,6 +48,12 @@ import {
   stopMemorySampling,
 } from './memoryProbe.ts';
 import { readPublishedDigests } from './publishedDigests.ts';
+import {
+  PerfProbe,
+  mergePerfSnapshots,
+  withPerfProbe,
+  type PerfSnapshot,
+} from './perfProbe.ts';
 
 export type NativeProgress = {
   phase: string;
@@ -124,6 +130,24 @@ export async function runNativeAutomatedScenarios(opts: {
   let cursorWindowHit: { suspected: boolean; evidence: string | null } = {
     suspected: false,
     evidence: null,
+  };
+  /** Aggregated lab probe across matrix volumes (vc12). */
+  let aggregatedPerf: PerfSnapshot | null = null;
+  const sqliteFilesByPhase: NonNullable<StorageLabReport['sqliteFilesByPhase']> = [];
+  const recordSqlitePhase = async (phase: string, size?: number) => {
+    const sample = await readLabSqliteFileBytes(STORAGE_LAB_MATRIX_DB_NAME);
+    sqliteFilesByPhase.push({
+      phase,
+      size,
+      dbBytes: sample.dbBytes,
+      walBytes: sample.walBytes,
+      shmBytes: sample.shmBytes,
+      journalBytes: sample.journalBytes,
+      dbStatus: sample.dbStatus,
+      walStatus: sample.walStatus,
+      shmStatus: sample.shmStatus,
+      journalStatus: sample.journalStatus,
+    });
   };
 
   const emit = (p: NativeProgress) => {
@@ -236,27 +260,34 @@ export async function runNativeAutomatedScenarios(opts: {
     const startedAt = new Date().toISOString();
     const details: string[] = [];
     let ok = true;
-    for (const n of sizes) {
-      try {
-        const lib = syntheticLibrary(n);
-        if (lib.games.length !== n) {
+    const genProbe = new PerfProbe();
+    await withPerfProbe(genProbe, async () => {
+      for (const n of sizes) {
+        try {
+          await genProbe.span('generate_library', async () => {
+            const lib = syntheticLibrary(n);
+            if (lib.games.length !== n) {
+              ok = false;
+              details.push(`n=${n} games=${lib.games.length}`);
+              return;
+            }
+            const text = JSON.stringify(lib);
+            const digest = await sha256Hex(text);
+            if (!/^[a-f0-9]{64}$/.test(digest)) {
+              ok = false;
+              details.push(`n=${n} bad_digest`);
+              return;
+            }
+            details.push(`n=${n} digest=${digest.slice(0, 12)}…`);
+          });
+        } catch (e) {
           ok = false;
-          details.push(`n=${n} games=${lib.games.length}`);
-          continue;
+          details.push(`n=${n} ${e instanceof Error ? e.message : String(e)}`);
         }
-        const text = JSON.stringify(lib);
-        const digest = await sha256Hex(text);
-        if (!/^[a-f0-9]{64}$/.test(digest)) {
-          ok = false;
-          details.push(`n=${n} bad_digest`);
-          continue;
-        }
-        details.push(`n=${n} digest=${digest.slice(0, 12)}…`);
-      } catch (e) {
-        ok = false;
-        details.push(`n=${n} ${e instanceof Error ? e.message : String(e)}`);
       }
-    }
+    });
+    const genSnap = genProbe.finish();
+    aggregatedPerf = genSnap;
     results = upsert(results, 'generate_library', {
       status: ok ? 'passed' : 'failed',
       detail: details.join('; '),
@@ -272,6 +303,7 @@ export async function runNativeAutomatedScenarios(opts: {
     const startedAt = new Date().toISOString();
     const t0 = Date.now();
     labCaptureRef.current = null;
+    await recordSqlitePhase('before_migrate', n);
     const session = await openNativeStorageLab('guest', { reset: true, dbName: STORAGE_LAB_MATRIX_DB_NAME, purpose: 'matrix' });
     const kv = createMemoryLabKv();
     await kv.setItem(StorageKeys.schemaVersion.key, '2');
@@ -280,41 +312,62 @@ export async function runNativeAutomatedScenarios(opts: {
     const independentSourceDigest = await sha256Hex(sourceText);
     await kv.inject(sourceKey, sourceText);
     kv.locked = true;
+    const volumeProbe = new PerfProbe();
     try {
       clock.start('total');
       let openPhase: Point | null = null;
-      await migrateSynthetic({
-        owner: 'guest',
-        kv,
-        db: session.db,
-        labKind: 'android_storage_lab',
-        freeBytes: opts.freeBytesInject ?? disk.freeBytes ?? undefined,
-        reopen: session.reopen,
-        labCapture: (info) => {
-          labCaptureRef.current = info;
-          lastPhase = info.phase;
-          if (!diagnostics.lastFailure) diagnostics.lastFailure = info;
-          diagnostics.cursor = info.cursor;
-          diagnostics.elapsedMs = info.elapsedMs;
-          const cw = detectCursorWindowLimit(info.originalMessage);
-          if (cw.suspected) cursorWindowHit = cw;
-        },
-        point: async (s, cursor) => {
-          if (openPhase) clock.end(openPhase);
-          lastPhase = s;
-          clock.start(s);
-          openPhase = s;
-          emit({
-            phase: s,
-            size: n,
-            cursor,
-            batch: cursor,
-            message: `migrate n=${n}`,
-          });
-        },
+      let lastEmitAt = 0;
+      await withPerfProbe(volumeProbe, async () => {
+        await migrateSynthetic({
+          owner: 'guest',
+          kv,
+          db: session.db,
+          labKind: 'android_storage_lab',
+          freeBytes: opts.freeBytesInject ?? disk.freeBytes ?? undefined,
+          reopen: session.reopen,
+          labCapture: (info) => {
+            labCaptureRef.current = info;
+            lastPhase = info.phase;
+            if (!diagnostics.lastFailure) diagnostics.lastFailure = info;
+            diagnostics.cursor = info.cursor;
+            diagnostics.elapsedMs = info.elapsedMs;
+            const cw = detectCursorWindowLimit(info.originalMessage);
+            if (cw.suspected) cursorWindowHit = cw;
+          },
+          point: async (s, cursor) => {
+            if (openPhase) clock.end(openPhase);
+            lastPhase = s;
+            clock.start(s);
+            openPhase = s;
+            // Throttle UI progress: always emit milestones; skip dense after_commit spam.
+            const now = Date.now();
+            const milestone =
+              s === 'before_prepare' ||
+              s === 'prepared' ||
+              s === 'closed' ||
+              s === 'validating' ||
+              s === 'before_publish' ||
+              s === 'publishing' ||
+              s === 'published' ||
+              s === 'before_commit';
+            if (milestone || now - lastEmitAt >= 500) {
+              lastEmitAt = now;
+              emit({
+                phase: s,
+                size: n,
+                cursor,
+                batch: cursor,
+                message: `migrate n=${n}`,
+              });
+            }
+          },
+        });
       });
       if (openPhase) clock.end(openPhase);
       clock.end('total');
+      const volumeSnap = volumeProbe.finish();
+      aggregatedPerf = mergePerfSnapshots(aggregatedPerf, volumeSnap);
+      await recordSqlitePhase('after_migrate', n);
       const durationMs = Date.now() - t0;
       diagnostics.elapsedMs = durationMs;
       const route = await libraryRoute(session.db, 'guest');
@@ -348,9 +401,13 @@ export async function runNativeAutomatedScenarios(opts: {
         annotations,
         digests: { source: digests.source, target: digests.target },
       };
+      const volSummary = volumeSnap.buckets
+        .slice(0, 5)
+        .map((b) => `${b.category}=${b.exclusiveMs.toFixed(0)}ms/${b.calls}`)
+        .join(',');
       results = upsert(results, 'migrate_happy', {
         status: 'passed',
-        detail: `n=${n} source=${digests.source.slice(0, 12)}… target=${digests.target.slice(0, 12)}… durationMs=${durationMs}`,
+        detail: `n=${n} source=${digests.source.slice(0, 12)}… target=${digests.target.slice(0, 12)}… durationMs=${durationMs} · top=${volSummary}`,
         size: n,
         startedAt,
         endedAt: new Date().toISOString(),
@@ -796,6 +853,14 @@ export async function runNativeAutomatedScenarios(opts: {
       observedPeakPssKb: stopped?.peakPssKb ?? null,
       sampleCount: stopped?.sampleCount ?? 0,
       intervalMs: sampleInterval,
+      observedIntervalMs: stopped?.observedIntervalMs ?? null,
+      firstSampleAtMs: stopped?.firstSampleAtMs ?? null,
+      lastSampleAtMs: stopped?.lastSampleAtMs ?? null,
+      windowStartedAtMs: stopped?.windowStartedAtMs ?? null,
+      windowEndedAtMs: stopped?.windowEndedAtMs ?? null,
+      windowMs: stopped?.windowMs ?? null,
+      expectedSampleCount: stopped?.expectedSampleCount ?? null,
+      missedSampleEstimate: stopped?.missedSampleEstimate ?? null,
       cursorWindowSuspected: cursorWindowHit.suspected,
       cursorWindowEvidence: cursorWindowHit.evidence,
       note:
@@ -852,6 +917,8 @@ export async function runNativeAutomatedScenarios(opts: {
       gitSha: readStorageLabGitSha(),
       sqlite: lastSqlite,
       diagnostics,
+      perf: aggregatedPerf,
+      sqliteFilesByPhase,
     }),
   };
 }

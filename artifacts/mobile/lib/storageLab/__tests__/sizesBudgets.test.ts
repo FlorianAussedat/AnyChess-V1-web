@@ -23,7 +23,7 @@ import { emptyResults } from '../scenarios.ts';
 const mobileRoot = join(dirname(fileURLToPath(import.meta.url)), '../../..');
 
 describe('Storage Lab vc7 size selection (non-regression)', () => {
-  it('resolves each of the five sizes exactly — never remaps to [0,100]', () => {
+  it('resolves each selectable size exactly — never remaps to [0,100]', () => {
     for (const n of LIBRARY_SIZES) {
       assert.deepEqual(resolveExactMatrixSizes(n), [n]);
       assert.equal(isLibrarySize(n), true);
@@ -38,11 +38,12 @@ describe('Storage Lab vc7 size selection (non-regression)', () => {
     assert.equal(requiresLargeVolumeConfirm(0), false);
     assert.equal(requiresLargeVolumeConfirm(100), false);
     assert.equal(requiresLargeVolumeConfirm(1000), true);
+    assert.equal(requiresLargeVolumeConfirm(5000), true);
     assert.equal(requiresLargeVolumeConfirm(10000), true);
     assert.equal(requiresLargeVolumeConfirm(50000), true);
   });
 
-  it('defines budgets for all five sizes and blocks large volumes without PSS', () => {
+  it('defines budgets for all selectable sizes and blocks large volumes without PSS', () => {
     for (const n of LIBRARY_SIZES) {
       assert.ok(VOLUME_BUDGETS[n]);
       assert.equal(VOLUME_BUDGETS[n].size, n);

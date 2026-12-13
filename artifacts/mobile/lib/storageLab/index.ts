@@ -10,6 +10,15 @@ export {
   readLabSqliteDiagnostics,
 } from './nativeSession.ts';
 export { runNativeAutomatedScenarios } from './nativeRunner.ts';
+export {
+  PerfProbe,
+  withPerfProbe,
+  getActivePerfProbe,
+  summarizePerf,
+  mergePerfSnapshots,
+} from './perfProbe.ts';
+export { exportLabFiles } from './exportFiles.ts';
+export { VC12_PIXEL_RECIPE_SIZES } from './constants.ts';
 export { createAsyncStorageLabKv } from './asyncLabKv.ts';
 export {
   prepareAndHoldForcedClose,

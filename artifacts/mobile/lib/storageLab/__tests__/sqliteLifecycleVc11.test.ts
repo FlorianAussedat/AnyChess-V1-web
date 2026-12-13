@@ -260,7 +260,7 @@ describe('vc11 double-close / reopen lifecycle (shared engine path)', () => {
     );
   });
 
-  it('versionCode is 11', () => {
-    assert.equal(resolveAndroidVariant('storagelab').expo.android.versionCode, 11);
+  it('versionCode is ≥11 (vc11 reopen baseline; vc12+ may bump)', () => {
+    assert.ok(resolveAndroidVariant('storagelab').expo.android.versionCode >= 11);
   });
 });
