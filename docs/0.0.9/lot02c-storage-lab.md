@@ -13,7 +13,7 @@ Laboratoire de stockage Android indépendant pour la recette native 02C et les l
 |versionCode|1 (indépendant — ne modifie pas app/preview/dev)|
 |Scheme|`anychessstoragelab`|
 |Base Git|HEAD 02C `56b9468415eaa63cbe279e46bc022509318a8f27` (#229 merge `6761a35…`)|
-|SHA lab|`90df95bcc44bb9657d0de25e0cb3b89c77d2fb02`|
+|SHA lab|`aca7d9be27f84e2b7dd4c79eab9564fb3c3c1bf8`|
 
 Installation simultanée possible avec AnyChess, Preview et Dev. Sandbox Android distincte. Hors ligne. Pas de Supabase, pas de sync, pas de compte réel. Données synthétiques uniquement.
 

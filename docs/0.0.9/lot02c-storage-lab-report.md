@@ -6,7 +6,8 @@
 |---|---|
 |Base 02C (HEAD vérifié)|`56b9468415eaa63cbe279e46bc022509318a8f27`|
 |Branche|`cursor/storage-lab-android-ea59`|
-|SHA final|`90df95bcc44bb9657d0de25e0cb3b89c77d2fb02`|
+|SHA contenu lab|`aca7d9be27f84e2b7dd4c79eab9564fb3c3c1bf8`|
+|SHA final|tip de `cursor/storage-lab-android-ea59` (annonce PR / coordinateur)|
 
 ## Réalisé
 
