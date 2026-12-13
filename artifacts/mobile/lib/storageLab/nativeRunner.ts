@@ -37,7 +37,7 @@ import { readNativeFreeDiskBytes, readLabSqliteFileBytes } from './diskSpace.ts'
 import { evaluateIntegrityAfterReopen } from './integrityAfterReopen.ts';
 import { lengthOf } from '../gameLibrary/sqlite/migrationRows.ts';
 import { historicalLibrary, parseHistorical } from '../gameLibrary/sqlite/historicalLibrary.ts';
-import { STORAGE_LAB_DB_NAME, type LibrarySize } from './constants.ts';
+import { STORAGE_LAB_MATRIX_DB_NAME, type LibrarySize } from './constants.ts';
 import { resolveExactMatrixSizes } from './sizes.ts';
 import { evaluateVolumePreflight } from './budgets.ts';
 import {
@@ -223,7 +223,7 @@ export async function runNativeAutomatedScenarios(opts: {
     clock.setAndroidPss(null);
   }
 
-  const sqliteSizes = await readLabSqliteFileBytes(STORAGE_LAB_DB_NAME);
+  const sqliteSizes = await readLabSqliteFileBytes(STORAGE_LAB_MATRIX_DB_NAME);
   clock.setSqliteSizes(sqliteSizes.dbBytes, sqliteSizes.journalBytes, {
     walBytes: sqliteSizes.walBytes,
     shmBytes: sqliteSizes.shmBytes,
@@ -272,7 +272,7 @@ export async function runNativeAutomatedScenarios(opts: {
     const startedAt = new Date().toISOString();
     const t0 = Date.now();
     labCaptureRef.current = null;
-    const session = await openNativeStorageLab('guest', { reset: true });
+    const session = await openNativeStorageLab('guest', { reset: true, dbName: STORAGE_LAB_MATRIX_DB_NAME, purpose: 'matrix' });
     const kv = createMemoryLabKv();
     await kv.setItem(StorageKeys.schemaVersion.key, '2');
     await kv.setItem(CLOUD_ACTIVE_USER_KEY, 'guest');
@@ -371,7 +371,7 @@ export async function runNativeAutomatedScenarios(opts: {
 
       emit({ phase: 'integrity_after_reopen', size: n, message: 'reopen' });
       await session.close();
-      const reopened = await openNativeStorageLab('guest', { reset: false });
+      const reopened = await openNativeStorageLab('guest', { reset: false, dbName: STORAGE_LAB_MATRIX_DB_NAME, purpose: 'matrix-reopen' });
       try {
         const digests2 = await readPublishedDigests(reopened.db, 'guest');
         const evaluated = await evaluateIntegrityAfterReopen({
@@ -412,7 +412,7 @@ export async function runNativeAutomatedScenarios(opts: {
           error: evaluated.passed ? undefined : evaluated.failingIds.join(','),
         });
       } finally {
-        await reopened.close().catch(() => {});
+        await reopened.close();
       }
     } catch (e) {
       diagnostics.elapsedMs = Date.now() - t0;
@@ -440,7 +440,7 @@ export async function runNativeAutomatedScenarios(opts: {
             : null,
         },
       });
-      await session.close().catch(() => {});
+      await session.close();
     }
   }
 
@@ -449,7 +449,7 @@ export async function runNativeAutomatedScenarios(opts: {
     emit({ phase: 'disk_full_preflight', message: 'inject freeBytes=64' });
     const startedAt = new Date().toISOString();
     labCaptureRef.current = null;
-    const session = await openNativeStorageLab('guest', { reset: true });
+    const session = await openNativeStorageLab('guest', { reset: true, dbName: STORAGE_LAB_MATRIX_DB_NAME, purpose: 'matrix' });
     const kv = createMemoryLabKv();
     await kv.setItem(StorageKeys.schemaVersion.key, '2');
     await kv.setItem(CLOUD_ACTIVE_USER_KEY, 'guest');
@@ -493,7 +493,7 @@ export async function runNativeAutomatedScenarios(opts: {
         },
       });
     } finally {
-      await session.close().catch(() => {});
+      await session.close();
     }
   }
 
@@ -502,7 +502,7 @@ export async function runNativeAutomatedScenarios(opts: {
     emit({ phase: 'corrupt_source' });
     const startedAt = new Date().toISOString();
     labCaptureRef.current = null;
-    const session = await openNativeStorageLab('guest', { reset: true });
+    const session = await openNativeStorageLab('guest', { reset: true, dbName: STORAGE_LAB_MATRIX_DB_NAME, purpose: 'matrix' });
     const kv = createMemoryLabKv();
     await kv.setItem(StorageKeys.schemaVersion.key, '2');
     await kv.setItem(CLOUD_ACTIVE_USER_KEY, 'guest');
@@ -550,7 +550,7 @@ export async function runNativeAutomatedScenarios(opts: {
         },
       });
     } finally {
-      await session.close().catch(() => {});
+      await session.close();
     }
   }
 
@@ -558,7 +558,7 @@ export async function runNativeAutomatedScenarios(opts: {
   {
     emit({ phase: 'incomplete_source', message: 'isolated_engine' });
     const startedAt = new Date().toISOString();
-    const session = await openNativeStorageLab('guest', { reset: true });
+    const session = await openNativeStorageLab('guest', { reset: true, dbName: STORAGE_LAB_MATRIX_DB_NAME, purpose: 'matrix' });
     const kv = createMemoryLabKv();
     await kv.setItem(StorageKeys.schemaVersion.key, '2');
     await kv.setItem(CLOUD_ACTIVE_USER_KEY, 'guest');
@@ -594,7 +594,7 @@ export async function runNativeAutomatedScenarios(opts: {
         outcomeKind: 'negative_expected',
       });
     } finally {
-      await session.close().catch(() => {});
+      await session.close();
     }
   }
 
@@ -602,7 +602,7 @@ export async function runNativeAutomatedScenarios(opts: {
   {
     emit({ phase: 'owner_switch_aba', message: 'isolated_engine' });
     const startedAt = new Date().toISOString();
-    const session = await openNativeStorageLab('A', { reset: true });
+    const session = await openNativeStorageLab('A', { reset: true, dbName: STORAGE_LAB_MATRIX_DB_NAME, purpose: 'matrix' });
     const kv = createMemoryLabKv();
     await kv.setItem(StorageKeys.schemaVersion.key, '2');
     await kv.setItem(CLOUD_ACTIVE_USER_KEY, 'A');
@@ -652,7 +652,7 @@ export async function runNativeAutomatedScenarios(opts: {
         outcomeKind: 'negative_expected',
       });
     } finally {
-      await session.close().catch(() => {});
+      await session.close();
     }
   }
 
@@ -660,7 +660,7 @@ export async function runNativeAutomatedScenarios(opts: {
   {
     emit({ phase: 'consumer_suspended_under_lock', message: 'isolated_engine' });
     const startedAt = new Date().toISOString();
-    const session = await openNativeStorageLab('guest', { reset: true });
+    const session = await openNativeStorageLab('guest', { reset: true, dbName: STORAGE_LAB_MATRIX_DB_NAME, purpose: 'matrix' });
     const kv = createMemoryLabKv();
     await kv.setItem(StorageKeys.schemaVersion.key, '2');
     await kv.setItem(CLOUD_ACTIVE_USER_KEY, 'guest');
@@ -710,7 +710,7 @@ export async function runNativeAutomatedScenarios(opts: {
         outcomeKind: 'negative_expected',
       });
     } finally {
-      await session.close().catch(() => {});
+      await session.close();
     }
   }
 
@@ -718,7 +718,7 @@ export async function runNativeAutomatedScenarios(opts: {
   {
     emit({ phase: 'synthetic_backup_roundtrip', message: 'isolated_engine' });
     const startedAt = new Date().toISOString();
-    const session = await openNativeStorageLab('guest', { reset: true });
+    const session = await openNativeStorageLab('guest', { reset: true, dbName: STORAGE_LAB_MATRIX_DB_NAME, purpose: 'matrix' });
     const kv = createMemoryLabKv();
     await kv.setItem(StorageKeys.schemaVersion.key, '2');
     await kv.setItem(CLOUD_ACTIVE_USER_KEY, 'guest');
@@ -764,7 +764,7 @@ export async function runNativeAutomatedScenarios(opts: {
         outcomeKind: 'positive',
       });
     } finally {
-      await session.close().catch(() => {});
+      await session.close();
     }
   }
 
@@ -782,7 +782,7 @@ export async function runNativeAutomatedScenarios(opts: {
   // Finalize memory + disk after
   const afterDisk = await readNativeFreeDiskBytes();
   clock.setNativeFreeDiskAfter(afterDisk.freeBytes);
-  const afterSqlite = await readLabSqliteFileBytes(STORAGE_LAB_DB_NAME);
+  const afterSqlite = await readLabSqliteFileBytes(STORAGE_LAB_MATRIX_DB_NAME);
   clock.setSqliteSizes(afterSqlite.dbBytes, afterSqlite.journalBytes, {
     walBytes: afterSqlite.walBytes,
     shmBytes: afterSqlite.shmBytes,

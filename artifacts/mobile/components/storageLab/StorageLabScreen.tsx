@@ -41,10 +41,16 @@ import {
   readForcedCloseReport,
   readForcedCloseStatus,
   resumeForcedCloseMigration,
+  type ForcedCloseProof,
   type ForcedCloseReport,
   type ForcedCloseStallDiagnosis,
   type ForcedCloseStatus,
 } from '@/lib/storageLab/forcedClose.ts';
+import {
+  readLabSqliteDiagnostics,
+  type LabSqliteDiagnostics,
+} from '@/lib/storageLab/nativeSession.ts';
+import { STORAGE_LAB_DB_NAME } from '@/lib/storageLab/constants.ts';
 import {
   envProbeToText,
   runAndroidEnvironmentProbe,
@@ -121,6 +127,8 @@ export function StorageLabScreen() {
   const [matrixBySize, setMatrixBySize] = useState<Record<string, StorageLabReport>>({});
   const [matrixIsHistorical, setMatrixIsHistorical] = useState(false);
   const [includeJsonExport, setIncludeJsonExport] = useState(false);
+  const [holdProof, setHoldProof] = useState<ForcedCloseProof | null>(null);
+  const [sqliteDiag, setSqliteDiag] = useState<LabSqliteDiagnostics | null>(null);
   const offline = useMemo(() => storageLabOfflinePolicy(), []);
   const gitSha = useMemo(() => readStorageLabGitSha(), []);
   const pkg = useMemo(() => readStorageLabPackage(), []);
@@ -131,19 +139,31 @@ export function StorageLabScreen() {
   useEffect(() => {
     if (!isStorageLabRuntime()) return;
     setMemProbe(isMemoryProbeAvailable());
+    setSqliteDiag(readLabSqliteDiagnostics(STORAGE_LAB_DB_NAME));
     void readNativeFreeDiskBytes().then((d) => {
       setFreeDisk(d.freeBytes);
       setDiskAvail(d.availability);
     });
-    void readForcedCloseStatus()
-      .then(setForced)
-      .catch(() => setForced(null));
-    void readForcedCloseReport()
-      .then(setForcedReport)
-      .catch(() => setForcedReport(null));
-    void diagnoseForcedCloseStall()
-      .then(setStall)
-      .catch(() => setStall(null));
+    // Serialize boot SQLite access — never run status + diagnose in parallel (vc9).
+    void (async () => {
+      try {
+        const reportOnly = await readForcedCloseReport();
+        setForcedReport(reportOnly);
+        const d = await diagnoseForcedCloseStall();
+        setStall(d);
+        setForced(d.status);
+        const proofs = await readForcedCloseProofs();
+        const last = proofs.length ? proofs[proofs.length - 1]! : null;
+        if (last?.postCommitVerified && d.status.armed && d.status.lastStage === 'after_commit') {
+          setHoldProof(last);
+        }
+      } catch {
+        setForced(null);
+        setStall(null);
+      } finally {
+        setSqliteDiag(readLabSqliteDiagnostics(STORAGE_LAB_DB_NAME));
+      }
+    })();
     // Restore matrix (all volumes) + env from durable history after relaunch.
     void readLabHistory()
       .then((hist) => {
@@ -256,8 +276,9 @@ export function StorageLabScreen() {
   }, []);
 
   const armForcedClose = useCallback(async () => {
+    if (busy) return;
     // Never arm a second migration while a stalled armed op needs resume.
-    const d = await diagnoseForcedCloseStall();
+    const d = await diagnoseForcedCloseStall({ flagsOnly: true });
     setStall(d);
     if (d.stalled && d.canResumeWithoutReset) {
       setError(
@@ -270,23 +291,45 @@ export function StorageLabScreen() {
     }
     setBusy(true);
     setError(null);
-    setLiveStage('prepare…');
+    setHoldProof(null);
+    setLiveStage('prepare… reset SQLite (fermeture handles → delete)');
     try {
-      await prepareAndHoldForcedClose({
+      const prepared = await prepareAndHoldForcedClose({
         holdMs: 180_000,
         onStage: (stage, cursor) => setLiveStage(`${stage} · cursor=${cursor}`),
+        onProofReady: (proof) => {
+          setHoldProof(proof);
+          setLiveStage(
+            fr
+              ? `PREUVE after_commit ENREGISTRÉE (cursor=${proof.cursor}, op=${proof.operationId ?? '—'}) — forcer l’arrêt de l’app MAINTENANT`
+              : `after_commit PROOF DURABLE (cursor=${proof.cursor}, op=${proof.operationId ?? '—'}) — force-stop the app NOW`,
+          );
+        },
       });
-      setLiveStage('hold ended without force-stop — migration may have finished');
-      setForced(await readForcedCloseStatus());
+      setHoldProof(prepared.proof);
+      if (!prepared.proof.postCommitVerified) {
+        setLiveStage('hold ended without force-stop — migration may have finished');
+      } else {
+        setLiveStage(
+          fr
+            ? `Hold terminé sans force-stop — preuve était enregistrée (cursor=${prepared.cursor})`
+            : `Hold ended without force-stop — proof was recorded (cursor=${prepared.cursor})`,
+        );
+      }
+      setForced(await readForcedCloseStatus({ flagsOnly: true }));
       setForcedReport(await readForcedCloseReport());
-      setStall(await diagnoseForcedCloseStall());
+      setStall(await diagnoseForcedCloseStall({ flagsOnly: true }));
     } catch (e) {
+      // Full native error — never truncate for the operator.
       setError(e instanceof Error ? e.message : String(e));
-      setStall(await diagnoseForcedCloseStall().catch(() => null));
+      setHoldProof(null);
+      setStall(await diagnoseForcedCloseStall({ flagsOnly: true }).catch(() => null));
+      setForced(await readForcedCloseStatus({ flagsOnly: true }).catch(() => null));
     } finally {
+      setSqliteDiag(readLabSqliteDiagnostics(STORAGE_LAB_DB_NAME));
       setBusy(false);
     }
-  }, [fr]);
+  }, [fr, busy]);
 
   const applyForcedResumeResult = useCallback(
     async (out: Awaited<ReturnType<typeof resumeForcedCloseMigration>>) => {
@@ -807,12 +850,34 @@ export function StorageLabScreen() {
             : '4b. Resume + hold (successive interrupts)'}
         </Text>
       </Pressable>
+      {holdProof?.postCommitVerified ? (
+        <View style={styles.card} testID="storage-lab-proof-ready">
+          <Text style={[styles.status, { color: STATUS_COLOR.passed }]}>
+            {fr ? 'preuve after_commit durable' : 'durable after_commit proof'}
+          </Text>
+          <Text style={styles.cardTitle}>
+            {fr
+              ? 'Vous pouvez forcer l’arrêt de l’application'
+              : 'You may force-stop the application'}
+          </Text>
+          <Text style={styles.body} selectable>
+            cursor={holdProof.cursor} · op={holdProof.operationId ?? '—'} · interrupt=
+            {holdProof.interruptIndex} · {holdProof.capturedAt}
+          </Text>
+        </View>
+      ) : null}
       {forced ? (
         <Text style={styles.meta} selectable>
           armed={String(forced.armed)} stage={forced.lastStage ?? '—'} cursor=
           {forced.lastCursor ?? '—'} op={forced.operationId ?? '—'} interrupts=
           {forced.interruptCount} backend={forced.backend ?? '—'} games=
           {forced.games ?? '—'}
+        </Text>
+      ) : null}
+      {sqliteDiag ? (
+        <Text style={styles.meta} selectable testID="storage-lab-sqlite-diag">
+          sqlite[{sqliteDiag.dbName}] handles={sqliteDiag.activeHandles} · log=
+          {sqliteDiag.log.slice(-4).map((e) => `${e.event}:${e.connectionId ?? e.detail ?? ''}`).join(' | ') || '—'}
         </Text>
       ) : null}
       {forcedReport?.lastResume ? (

@@ -5,7 +5,10 @@ export * from './metrics.ts';
 export * from './scenarios.ts';
 export * from './report.ts';
 export * from './interruptGuide.ts';
-export { openNativeStorageLab } from './nativeSession.ts';
+export {
+  openNativeStorageLab,
+  readLabSqliteDiagnostics,
+} from './nativeSession.ts';
 export { runNativeAutomatedScenarios } from './nativeRunner.ts';
 export { createAsyncStorageLabKv } from './asyncLabKv.ts';
 export {
@@ -16,7 +19,14 @@ export {
   diagnoseForcedCloseStall,
   readForcedCloseProofs,
   createForcedClosePointHandler,
+  clearStaleArmedFromFailedPrepare,
 } from './forcedClose.ts';
+export {
+  withLabSqliteGate,
+  activeLabConnectionCount,
+  readLabSqliteLog,
+  closeAllLabConnectionsStrict,
+} from './labSqliteGate.ts';
 export {
   POINT_DB_ACCESS,
   pointAllowsOuterDbRead,

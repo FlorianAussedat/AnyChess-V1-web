@@ -18,19 +18,26 @@ export class ExpoOpeningsSqlDatabase implements OpeningsSqlDatabase {
   private rollbackOnly = false;
   private readonly db: ExpoDb;
   private readonly scoped: boolean;
+  /** Absolute native path when opened via expo-sqlite (null for scoped TX handles). */
+  readonly nativeDatabasePath: string | null;
 
-  private constructor(db: ExpoDb, scoped = false) {
+  private constructor(db: ExpoDb, scoped = false, nativeDatabasePath: string | null = null) {
     this.db = db;
     this.scoped = scoped;
+    this.nativeDatabasePath = nativeDatabasePath;
   }
 
   static async open(databaseName = OPENINGS_DB_NAME) {
     const sqlite = await import('expo-sqlite');
     const db = await sqlite.openDatabaseAsync(databaseName, { useNewConnection: true });
-    return this.connect(db as unknown as ExpoDb);
+    const path =
+      typeof (db as { databasePath?: string }).databasePath === 'string'
+        ? (db as { databasePath: string }).databasePath
+        : null;
+    return this.connect(db as unknown as ExpoDb, path);
   }
 
-  static async connect(db: ExpoDb) {
+  static async connect(db: ExpoDb, nativeDatabasePath: string | null = null) {
     try {
       await db.execAsync('PRAGMA foreign_keys = ON');
       if (
@@ -38,7 +45,7 @@ export class ExpoOpeningsSqlDatabase implements OpeningsSqlDatabase {
         1
       )
         throw new Error('sqlite_foreign_keys');
-      return new ExpoOpeningsSqlDatabase(db);
+      return new ExpoOpeningsSqlDatabase(db, false, nativeDatabasePath);
     } catch (error) {
       await db.closeAsync().catch(() => {});
       throw error;
@@ -95,7 +102,7 @@ export class ExpoOpeningsSqlDatabase implements OpeningsSqlDatabase {
       });
     return this.schedule(async () => {
       await this.db.execAsync('BEGIN IMMEDIATE');
-      const tx = new ExpoOpeningsSqlDatabase(this.db, true);
+      const tx = new ExpoOpeningsSqlDatabase(this.db, true, this.nativeDatabasePath);
       try {
         const result = await fn(tx);
         if (tx.rollbackOnly) throw new Error('sqlite_nested_rollback');

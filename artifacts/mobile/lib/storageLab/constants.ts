@@ -2,8 +2,12 @@
 export const STORAGE_LAB_PACKAGE = 'com.anychess.storagelab';
 export const STORAGE_LAB_CLIENT = 'storagelab';
 export const STORAGE_LAB_VARIANT = 'storagelab';
-/** Dedicated SQLite file inside the Storage Lab sandbox only. */
+/** Dedicated SQLite file for forced-close / published migration (physical interrupt). */
 export const STORAGE_LAB_DB_NAME = 'anychess_storage_lab_v1.db';
+/** Separate file for automated matrix scenarios — never shares handles with forced-close. */
+export const STORAGE_LAB_MATRIX_DB_NAME = 'anychess_storage_lab_matrix_v1.db';
+/** Separate file for environment probe lifecycle checks. */
+export const STORAGE_LAB_ENV_PROBE_DB_NAME = 'anychess_storage_lab_env_probe.db';
 export const STORAGE_LAB_FIXTURE_KEY = 'fixture.02c';
 export const STORAGE_LAB_FIXTURE_VALUE = 'isolated';
 

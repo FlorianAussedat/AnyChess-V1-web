@@ -15,6 +15,8 @@ import {
   readStorageLabVersionCode,
 } from './buildInfo.ts';
 import { SHA256_VECTORS } from './sha256Vectors.ts';
+import { STORAGE_LAB_ENV_PROBE_DB_NAME } from './constants.ts';
+import { probeMemoryAvailability } from './memoryProbe.ts';
 
 export { SHA256_VECTORS } from './sha256Vectors.ts';
 
@@ -35,7 +37,7 @@ export type EnvProbeReport = {
   passed: boolean;
 };
 
-const ENV_PROBE_DB = 'anychess_storage_lab_env_probe.db';
+const ENV_PROBE_DB = STORAGE_LAB_ENV_PROBE_DB_NAME;
 const ASYNC_PROBE_KEY = 'lab.env_probe.async.v1';
 
 function push(
@@ -210,7 +212,7 @@ export async function runAndroidEnvironmentProbe(): Promise<EnvProbeReport> {
       refused ? 'workspace_changed as expected' : 'expected workspace_changed',
     );
 
-    await reopened.close().catch(() => {});
+    await reopened.close();
   } catch (e) {
     // Ensure a failed early step still appears if not already recorded.
     const ids = new Set(checks.map((c) => c.id));
@@ -243,15 +245,35 @@ export async function runAndroidEnvironmentProbe(): Promise<EnvProbeReport> {
     push(checks, 'disk_space', 'failed', e instanceof Error ? e.message : String(e));
   }
 
-  push(
-    checks,
-    'android_pss',
-    'skipped',
-    'No dedicated native PSS probe in this lab build (documented unavailable).',
-  );
+  // Reconcile with StorageLabMemory native module (vc7+) — never mark skipped when linked.
+  try {
+    const pss = await probeMemoryAvailability();
+    if (pss.available) {
+      push(
+        checks,
+        'android_pss',
+        'passed',
+        `native PSS probe linked · sample=${pss.sample.pssKb} KiB · peak=${pss.sample.peakPssKb} KiB · ${pss.sample.note}`,
+      );
+    } else {
+      push(
+        checks,
+        'android_pss',
+        'failed',
+        `PSS probe unavailable · ${pss.reason} · ${pss.note}`,
+      );
+    }
+  } catch (e) {
+    push(
+      checks,
+      'android_pss',
+      'failed',
+      e instanceof Error ? e.message : String(e),
+    );
+  }
 
-  const required = checks.filter((c) => c.id !== 'android_pss');
-  const passed = required.every((c) => c.status === 'passed');
+  // android_pss is required when the native module is part of the lab binary.
+  const passed = checks.every((c) => c.status === 'passed');
 
   return {
     kind: 'anychess.storage_lab.env_probe.v1',

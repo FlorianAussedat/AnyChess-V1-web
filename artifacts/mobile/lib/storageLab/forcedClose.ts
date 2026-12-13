@@ -313,7 +313,10 @@ export function createForcedClosePointHandler(opts: {
   };
 }
 
-export async function readForcedCloseStatus(): Promise<ForcedCloseStatus> {
+export async function readForcedCloseStatus(opts?: {
+  /** When true, skip SQLite and return flags only (safe concurrent with live migration). */
+  flagsOnly?: boolean;
+}): Promise<ForcedCloseStatus> {
   if (!isStorageLabRuntime()) throw new Error('storage_lab_runtime_required');
   const flags = await flagKv();
   const armed = (await flags.get(ARM_FLAG)) === '1';
@@ -326,23 +329,28 @@ export async function readForcedCloseStatus(): Promise<ForcedCloseStatus> {
   let integrityCheck: string | null = null;
   let digests = { source: null as string | null, target: null as string | null };
   let journalState: string | null = null;
-  try {
-    const session = await openNativeStorageLab(FORCED_CLOSE_OWNER, { reset: false });
+  if (!opts?.flagsOnly) {
     try {
-      const route = await libraryRoute(session.db, FORCED_CLOSE_OWNER).catch(() => null);
-      backend = route?.backend ?? null;
-      const snap = await readOperationSnapshot(session.db);
-      games = snap.games;
-      digests = snap.digests;
-      journalState = snap.state;
-      integrityCheck =
-        (await session.db.getFirst<{ integrity_check: string }>('PRAGMA integrity_check'))
-          ?.integrity_check ?? null;
-    } finally {
-      await session.close().catch(() => {});
+      const session = await openNativeStorageLab(FORCED_CLOSE_OWNER, {
+        reset: false,
+        purpose: 'forced-close-status',
+      });
+      try {
+        const route = await libraryRoute(session.db, FORCED_CLOSE_OWNER).catch(() => null);
+        backend = route?.backend ?? null;
+        const snap = await readOperationSnapshot(session.db);
+        games = snap.games;
+        digests = snap.digests;
+        journalState = snap.state;
+        integrityCheck =
+          (await session.db.getFirst<{ integrity_check: string }>('PRAGMA integrity_check'))
+            ?.integrity_check ?? null;
+      } finally {
+        await session.close();
+      }
+    } catch {
+      // DB may not exist yet before prepare.
     }
-  } catch {
-    // DB may not exist yet before prepare.
   }
   return {
     armed,
@@ -355,6 +363,34 @@ export async function readForcedCloseStatus(): Promise<ForcedCloseStatus> {
     integrityCheck,
     digests,
     journalState,
+  };
+}
+
+/**
+ * vc9 left armed=1 after prepare failed at deleteDatabaseAsync, without after_commit
+ * proof. Clear that false armed state so a new prepare can run; do not touch source.
+ */
+export async function clearStaleArmedFromFailedPrepare(): Promise<{
+  cleared: boolean;
+  detail: string;
+}> {
+  const flags = await flagKv();
+  const armed = (await flags.get(ARM_FLAG)) === '1';
+  if (!armed) return { cleared: false, detail: 'not_armed' };
+  const proofs = (await readJsonFlag<ForcedCloseProof[]>(PROOF_FLAG)) ?? [];
+  const stage = await flags.get(STAGE_FLAG);
+  const durable = proofs.some((p) => p.postCommitVerified);
+  if (durable || stage === 'after_commit') {
+    return {
+      cleared: false,
+      detail: 'armed_with_durable_proof_or_after_commit — use resume, do not clear',
+    };
+  }
+  // Armed without durable after_commit proof → failed prepare / early abort (vc9).
+  await flags.clearFlags();
+  return {
+    cleared: true,
+    detail: `cleared_stale_armed stage=${stage ?? 'null'} proofs=${proofs.length}`,
   };
 }
 
@@ -431,9 +467,12 @@ async function persistForcedCloseReport(
  * Diagnose a stuck armed force-close without starting another migration.
  * vc7 Pixel: armed + inside_batch + cursor 0 + interrupts 0 + games 0.
  */
-export async function diagnoseForcedCloseStall(): Promise<ForcedCloseStallDiagnosis> {
+export async function diagnoseForcedCloseStall(opts?: {
+  /** Prefer flags-only when a migration connection may already be live. */
+  flagsOnly?: boolean;
+}): Promise<ForcedCloseStallDiagnosis> {
   if (!isStorageLabRuntime()) throw new Error('storage_lab_runtime_required');
-  const status = await readForcedCloseStatus();
+  const status = await readForcedCloseStatus({ flagsOnly: opts?.flagsOnly });
   const stallRaw = await (await flagKv()).get(STALL_FLAG);
   let reason: string | null = null;
   let detail = '';
@@ -511,26 +550,49 @@ export async function diagnoseForcedCloseStall(): Promise<ForcedCloseStallDiagno
  * Arms a 202-game migration and holds at after_commit so the operator can
  * force-stop. Journal + source live in AsyncStorage. Proof is written only
  * after commit (safe outer read).
+ *
+ * vc10 order (critical):
+ * 1. Clear stale armed left by a failed vc9 prepare (no durable proof).
+ * 2. Reset/init SQLite successfully (close-all → delete → create) — no arm yet.
+ * 3. Only then arm flags + inject synthetic source.
+ * Never replace source or set armed before reset succeeds.
  */
 export async function prepareAndHoldForcedClose(opts: {
   holdMs?: number;
   onStage?: (stage: Point, cursor: number) => void;
-}): Promise<{ heldAt: Point; cursor: number; operationId: string | null; proof: ForcedCloseProof }> {
+  /** Fired once the durable after_commit proof is persisted — operator may force-stop. */
+  onProofReady?: (proof: ForcedCloseProof) => void;
+}): Promise<{
+  heldAt: Point;
+  cursor: number;
+  operationId: string | null;
+  proof: ForcedCloseProof;
+  staleArmedCleared: boolean;
+}> {
   if (!isStorageLabRuntime()) throw new Error('storage_lab_runtime_required');
   const flags = await flagKv();
-  await flags.clearFlags();
-  await flags.set(ARM_FLAG, '1');
-  await flags.set(INTERRUPT_COUNT_FLAG, '0');
-  const AsyncStorage = (await import('@react-native-async-storage/async-storage')).default;
-  await AsyncStorage.multiRemove([PROOF_FLAG, REPORT_FLAG]);
 
-  const kv = await createAsyncStorageLabKv();
-  await kv.setItem(StorageKeys.schemaVersion.key, '2');
-  await kv.setItem(CLOUD_ACTIVE_USER_KEY, FORCED_CLOSE_OWNER);
-  await kv.inject(sourceKey, JSON.stringify(syntheticLibrary(FORCED_CLOSE_SIZE)));
-  kv.locked = true;
+  // Refuse to clobber a recoverable stalled migration (vc7 deadlock resume path).
+  const prior = await diagnoseForcedCloseStall({ flagsOnly: true });
+  if (
+    prior.stalled &&
+    prior.canResumeWithoutReset &&
+    prior.reason === 'point_callback_outer_db_in_transaction'
+  ) {
+    throw new Error(
+      'storage_lab_prepare_refused_stalled_armed: use resume without reset',
+    );
+  }
 
-  const session = await openNativeStorageLab(FORCED_CLOSE_OWNER, { reset: true });
+  const stale = await clearStaleArmedFromFailedPrepare();
+
+  // Reset FIRST — no ARM_FLAG, no source inject until workspace is ready.
+  const session = await openNativeStorageLab(FORCED_CLOSE_OWNER, {
+    reset: true,
+    purpose: 'forced-close-prepare-reset',
+  });
+
+  let armed = false;
   const operationIdRef = { current: null as string | null };
   const heldRef = { current: null as Point | null };
   let heldProof: ForcedCloseProof | null = null;
@@ -538,6 +600,20 @@ export async function prepareAndHoldForcedClose(opts: {
   const holdMs = opts.holdMs ?? 120_000;
 
   try {
+    // Init succeeded — now arm and replace synthetic source.
+    await flags.clearFlags();
+    const AsyncStorage = (await import('@react-native-async-storage/async-storage')).default;
+    await AsyncStorage.multiRemove([PROOF_FLAG, REPORT_FLAG]);
+    await flags.set(ARM_FLAG, '1');
+    await flags.set(INTERRUPT_COUNT_FLAG, '0');
+    armed = true;
+
+    const kv = await createAsyncStorageLabKv();
+    await kv.setItem(StorageKeys.schemaVersion.key, '2');
+    await kv.setItem(CLOUD_ACTIVE_USER_KEY, FORCED_CLOSE_OWNER);
+    await kv.inject(sourceKey, JSON.stringify(syntheticLibrary(FORCED_CLOSE_SIZE)));
+    kv.locked = true;
+
     await migrateSynthetic({
       owner: FORCED_CLOSE_OWNER,
       kv,
@@ -554,6 +630,7 @@ export async function prepareAndHoldForcedClose(opts: {
         onProof: (proof) => {
           heldProof = proof;
           heldCursor = proof.cursor;
+          opts.onProofReady?.(proof);
         },
       }),
     });
@@ -572,9 +649,17 @@ export async function prepareAndHoldForcedClose(opts: {
         interruptIndex: 1,
         postCommitVerified: false,
       },
+      staleArmedCleared: stale.cleared,
     };
+  } catch (error) {
+    // Reset failed or migrate failed before durable proof → do not leave false armed.
+    if (armed && !heldProof) {
+      await flags.clearFlags().catch(() => {});
+    }
+    throw error;
   } finally {
-    await session.close().catch(() => {});
+    // Critical close — never swallow; leave handle registered if close fails.
+    await session.close();
   }
 }
 
@@ -668,8 +753,11 @@ export async function resumeForcedCloseMigration(opts: {
     let integrityAfterReopen: ForcedCloseResumeResult['integrityAfterReopen'] = null;
     // Re-read published digests after physical close/reopen — never pass null generation/lastBatch.
     if (sourceText && independentSourceDigest) {
-      await session.close().catch(() => {});
-      const reopened = await openNativeStorageLab(FORCED_CLOSE_OWNER, { reset: false });
+      await session.close();
+      const reopened = await openNativeStorageLab(FORCED_CLOSE_OWNER, {
+        reset: false,
+        purpose: 'forced-close-integrity-reopen',
+      });
       try {
         const published = await readPublishedDigests(reopened.db, FORCED_CLOSE_OWNER);
         const evaluated = await evaluateIntegrityAfterReopen({
@@ -695,7 +783,7 @@ export async function resumeForcedCloseMigration(opts: {
         if (published.source) snap.digests.source = published.source;
         if (published.target) snap.digests.target = published.target;
       } finally {
-        await reopened.close().catch(() => {});
+        await reopened.close();
       }
     }
 
@@ -777,10 +865,9 @@ export async function resumeForcedCloseMigration(opts: {
     await persistForcedCloseReport({ lastResume: result, stall: null });
     return result;
   } finally {
-    try {
+    // Session may already be closed before integrity reopen — only close if still usable.
+    if (session.db.usable !== false) {
       await session.close();
-    } catch {
-      /* ignore */
     }
   }
 }

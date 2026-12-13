@@ -92,7 +92,7 @@ export async function verifyPublishedLabMigration(opts?: {
         note: 'Independent verify — no reset, no new migration; digests re-read after physical reopen',
       };
     } finally {
-      await reopened.close().catch(() => {});
+      await reopened.close();
     }
   } catch (e) {
     try {
