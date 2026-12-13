@@ -33,3 +33,69 @@ export async function readNativeFreeDiskBytes(): Promise<{
     };
   }
 }
+
+/**
+ * Best-effort physical size of the lab SQLite file (+ WAL/journal siblings when present).
+ * Point samples only — not a memory peak / PSS probe.
+ */
+export async function readLabSqliteFileBytes(dbName: string): Promise<{
+  dbBytes: number | null;
+  walBytes: number | null;
+  journalBytes: number | null;
+  note: string;
+}> {
+  try {
+    const FileSystem = await import('expo-file-system/legacy');
+    const sqlite = await import('expo-sqlite');
+    const baseDir =
+      (sqlite as { defaultDatabaseDirectory?: string }).defaultDatabaseDirectory ??
+      FileSystem.documentDirectory;
+    if (!baseDir || typeof FileSystem.getInfoAsync !== 'function') {
+      return {
+        dbBytes: null,
+        walBytes: null,
+        journalBytes: null,
+        note: 'SQLite directory / getInfoAsync unavailable',
+      };
+    }
+    const root = baseDir.replace(/\/?$/, '/');
+    const sizes: Record<string, number | null> = {
+      db: null,
+      wal: null,
+      journal: null,
+    };
+    for (const [key, name] of [
+      ['db', dbName],
+      ['wal', `${dbName}-wal`],
+      ['journal', `${dbName}-journal`],
+    ] as const) {
+      try {
+        const info = (await FileSystem.getInfoAsync(root + name)) as {
+          exists: boolean;
+          size?: number;
+        };
+        if (info.exists && typeof info.size === 'number') {
+          sizes[key] = info.size;
+        }
+      } catch {
+        // sibling may be absent
+      }
+    }
+    return {
+      dbBytes: sizes.db,
+      walBytes: sizes.wal,
+      journalBytes: sizes.journal,
+      note:
+        sizes.db == null
+          ? 'SQLite file size unavailable (path probe failed)'
+          : 'Point sample of SQLite/WAL/journal file sizes (not a memory peak)',
+    };
+  } catch (e) {
+    return {
+      dbBytes: null,
+      walBytes: null,
+      journalBytes: null,
+      note: e instanceof Error ? e.message : String(e),
+    };
+  }
+}

@@ -90,11 +90,33 @@ export function reportToText(report: StorageLabReport): string {
   lines.push('Scénarios:');
   for (const s of report.scenarios) {
     const exec = s.execution ? ` {${s.execution}}` : '';
+    const kind = s.outcomeKind ? ` <${s.outcomeKind}>` : '';
     lines.push(
-      `- [${s.status}] ${s.id}${s.size != null ? ` (n=${s.size})` : ''}${exec}`,
+      `- [${s.status}] ${s.id}${s.size != null ? ` (n=${s.size})` : ''}${exec}${kind}`,
     );
     if (s.detail) lines.push(`    ${s.detail}`);
     if (s.error) lines.push(`    erreur: ${s.error}`);
+    if (s.assertions) {
+      const failed = Object.entries(s.assertions).filter(
+        ([k, v]) => !k.includes('.') && v === false,
+      );
+      if (failed.length) {
+        lines.push(`    assertions échouées: ${failed.map(([k]) => k).join(', ')}`);
+      }
+    }
+    if (s.artifacts) {
+      const a = s.artifacts;
+      const bits = [
+        a.durationMs != null ? `durée=${a.durationMs}ms` : null,
+        a.games != null ? `games=${a.games}` : null,
+        a.folders != null ? `folders=${a.folders}` : null,
+        a.migratedRecords != null ? `migratedRecords=${a.migratedRecords}` : null,
+        a.sourceDigest ? `src=${a.sourceDigest.slice(0, 12)}…` : null,
+        a.targetDigest ? `tgt=${a.targetDigest.slice(0, 12)}…` : null,
+        a.backend ? `backend=${a.backend}` : null,
+      ].filter(Boolean);
+      if (bits.length) lines.push(`    artefacts: ${bits.join(' · ')}`);
+    }
   }
   lines.push('');
   lines.push('Métriques:');

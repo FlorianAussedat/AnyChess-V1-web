@@ -13,9 +13,6 @@ import {
   type Point,
 } from '../gameLibrary/sqlite/migrationCoordinator.ts';
 import { sha256Hex, probeSha256Backend } from '../personalBackup/integrity.ts';
-import { emptyMigrationCounters } from '../gameLibrary/sqlite/migrationContract.ts';
-import { lengthOf, verifyRows } from '../gameLibrary/sqlite/migrationRows.ts';
-import { historicalLibrary, parseHistorical } from '../gameLibrary/sqlite/historicalLibrary.ts';
 import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { recordWorkspace, readControl } from '../openingsSqlite/workspaceControl.ts';
 import { OpeningsCorpusKeyValueStorage } from '../openingsSqlite/OpeningsCorpusKeyValueStorage.ts';
@@ -26,7 +23,10 @@ import { emptyResults, type ScenarioId, type ScenarioResult } from './scenarios.
 import { buildReport, type LabDiagnostics, type StorageLabReport } from './report.ts';
 import { isStorageLabRuntime } from './environment.ts';
 import { readStorageLabGitSha } from './buildInfo.ts';
-import { readNativeFreeDiskBytes } from './diskSpace.ts';
+import { readNativeFreeDiskBytes, readLabSqliteFileBytes } from './diskSpace.ts';
+import { evaluateIntegrityAfterReopen } from './integrityAfterReopen.ts';
+import { lengthOf } from '../gameLibrary/sqlite/migrationRows.ts';
+import { historicalLibrary, parseHistorical } from '../gameLibrary/sqlite/historicalLibrary.ts';
 
 function upsert(
   results: ScenarioResult[],
@@ -143,6 +143,18 @@ export async function runNativeAutomatedScenarios(opts: {
   const disk = await readNativeFreeDiskBytes();
   clock.setNativeFreeDisk(disk.freeBytes);
   metrics.notes.push(disk.note);
+  metrics.notes.push(
+    'Android PSS peak is NOT instrumented in this lab build (no Debug.MemoryInfo module). Memory recipe remains unvalidated.',
+  );
+  const sqliteSizes = await readLabSqliteFileBytes(
+    (await import('./constants.ts')).STORAGE_LAB_DB_NAME,
+  );
+  const walJournal =
+    sqliteSizes.dbBytes == null
+      ? null
+      : (sqliteSizes.walBytes ?? 0) + (sqliteSizes.journalBytes ?? 0);
+  clock.setSqliteSizes(sqliteSizes.dbBytes, walJournal);
+  metrics.notes.push(sqliteSizes.note);
 
   // generate_library — verify fixtures before marking passed
   {
@@ -194,6 +206,7 @@ export async function runNativeAutomatedScenarios(opts: {
     kv.locked = true;
     try {
       clock.start('total');
+      let openPhase: Point | null = null;
       await migrateSynthetic({
         owner: 'guest',
         kv,
@@ -205,18 +218,22 @@ export async function runNativeAutomatedScenarios(opts: {
         labCapture: (info) => {
           labCaptureRef.current = info;
           lastPhase = info.phase;
-          diagnostics.lastFailure = info;
+          // Keep first failure of this size — do not let later negative scenarios overwrite.
+          if (!diagnostics.lastFailure) diagnostics.lastFailure = info;
           diagnostics.cursor = info.cursor;
           diagnostics.elapsedMs = info.elapsedMs;
         },
         point: async (s) => {
+          if (openPhase) clock.end(openPhase);
           lastPhase = s;
           clock.start(s);
-          clock.end(s);
+          openPhase = s;
         },
       });
+      if (openPhase) clock.end(openPhase);
       clock.end('total');
-      diagnostics.elapsedMs = Date.now() - t0;
+      const durationMs = Date.now() - t0;
+      diagnostics.elapsedMs = durationMs;
       const route = await libraryRoute(session.db, 'guest');
       diagnostics.backend = route.backend;
       if (route.backend !== 'sqlite_v1') throw new Error('backend_not_published');
@@ -233,72 +250,83 @@ export async function runNativeAutomatedScenarios(opts: {
       if (digests.source !== independentSourceDigest) {
         throw new Error('source_digest_mismatch_vs_independent_hash');
       }
+      const folders =
+        (await session.db.getFirst<{ n: number }>('SELECT COUNT(*) n FROM game_folders'))?.n ??
+        null;
+      const annotations =
+        (await session.db.getFirst<{ n: number }>('SELECT COUNT(*) n FROM game_annotations'))
+          ?.n ?? null;
+      const libShape = historicalLibrary(parseHistorical(sourceText));
       lastSqlite = {
         integrityCheck: integrity,
         foreignKeyCheckCount: fk.length,
         games,
-        folders:
-          (await session.db.getFirst<{ n: number }>('SELECT COUNT(*) n FROM game_folders'))?.n ??
-          null,
-        annotations:
-          (
-            await session.db.getFirst<{ n: number }>('SELECT COUNT(*) n FROM game_annotations')
-          )?.n ?? null,
+        folders,
+        annotations,
         digests: { source: digests.source, target: digests.target },
       };
       results = upsert(results, 'migrate_happy', {
         status: 'passed',
-        detail: `n=${n} source=${digests.source.slice(0, 12)}… target=${digests.target.slice(0, 12)}…`,
+        detail: `n=${n} source=${digests.source.slice(0, 12)}… target=${digests.target.slice(0, 12)}… durationMs=${durationMs}`,
         size: n,
         startedAt,
         endedAt: new Date().toISOString(),
         execution: 'android',
+        outcomeKind: 'positive',
+        artifacts: {
+          sourceDigest: digests.source,
+          targetDigest: digests.target,
+          backend: route.backend,
+          generation: digests.generation,
+          games,
+          folders,
+          annotations,
+          migratedRecords: lengthOf(libShape),
+          durationMs,
+        },
       });
 
-      // integrity_after_reopen — recompute from re-read data, not journal alone
+      // integrity_after_reopen — recompute from re-read data; games ≠ lengthOf(lib)
       await session.close();
       const reopened = await openNativeStorageLab('guest', { reset: false });
       try {
-        const integrity2 =
-          (await reopened.db.getFirst<{ integrity_check: string }>('PRAGMA integrity_check'))
-            ?.integrity_check ?? null;
-        const games2 =
-          (await reopened.db.getFirst<{ n: number }>('SELECT COUNT(*) n FROM games'))?.n ?? null;
         const digests2 = await readPublishedDigests(reopened.db, 'guest');
-        const sourceAgain = await sha256Hex(sourceText);
-        let verifiedTarget: string | null = null;
-        let verifyOk = false;
-        if (
-          digests2.generation != null &&
-          digests2.target &&
-          digests2.lastBatch &&
-          digests2.counters
-        ) {
-          const lib = historicalLibrary(parseHistorical(sourceText));
-          verifiedTarget = await verifyRows(
-            reopened.db,
-            ['guest', digests2.generation],
-            lib,
-            digests2.counters ?? emptyMigrationCounters(),
-            digests2.target,
-            digests2.lastBatch,
-          );
-          verifyOk = verifiedTarget === digests2.target && lengthOf(lib) === n;
+        const evaluated = await evaluateIntegrityAfterReopen({
+          db: reopened.db,
+          owner: 'guest',
+          expectedGames: n,
+          sourceDocumentText: sourceText,
+          independentSourceDigest,
+          published: digests2,
+          priorTargetDigest: digests.target,
+        });
+        const assertionMap: Record<string, boolean | string | number | null> = {};
+        for (const a of evaluated.assertions) {
+          assertionMap[a.id] = a.ok;
+          if (!a.ok) {
+            assertionMap[`${a.id}.expected`] = a.expected ?? null;
+            assertionMap[`${a.id}.actual`] = a.actual ?? null;
+          }
         }
-        const pass =
-          games2 === n &&
-          integrity2 === 'ok' &&
-          digests2.source === independentSourceDigest &&
-          digests2.source === sourceAgain &&
-          digests2.target === digests.target &&
-          verifyOk;
         results = upsert(results, 'integrity_after_reopen', {
-          status: pass ? 'passed' : 'failed',
-          detail: `games=${games2} integrity=${integrity2} source_match=${digests2.source === independentSourceDigest} verify=${verifyOk}`,
+          status: evaluated.passed ? 'passed' : 'failed',
+          detail: evaluated.detail,
           size: n,
           startedAt,
           endedAt: new Date().toISOString(),
           execution: 'android',
+          outcomeKind: 'positive',
+          assertions: assertionMap,
+          artifacts: {
+            sourceDigest: digests2.source,
+            targetDigest: digests2.target,
+            generation: digests2.generation,
+            games: evaluated.lib.games,
+            folders: evaluated.lib.folders,
+            migratedRecords: evaluated.lib.migratedRecords,
+            durationMs,
+          },
+          error: evaluated.passed ? undefined : evaluated.failingIds.join(','),
         });
       } finally {
         await reopened.close().catch(() => {});
@@ -308,6 +336,7 @@ export async function runNativeAutomatedScenarios(opts: {
       diagnostics.cursor = readLabCapture()?.cursor ?? diagnostics.cursor;
       const msg = e instanceof Error ? e.message : String(e);
       const cap = readLabCapture();
+      if (cap && !diagnostics.lastFailure) diagnostics.lastFailure = cap;
       results = upsert(results, 'migrate_happy', {
         status: 'failed',
         detail: cap
@@ -318,6 +347,13 @@ export async function runNativeAutomatedScenarios(opts: {
         startedAt,
         endedAt: new Date().toISOString(),
         execution: 'android',
+        outcomeKind: 'positive',
+        artifacts: {
+          durationMs: Date.now() - t0,
+          labCapture: cap
+            ? `${cap.phase}/${cap.functionName}:${cap.originalMessage}`
+            : null,
+        },
       });
       await session.close().catch(() => {});
     }
@@ -344,7 +380,8 @@ export async function runNativeAutomatedScenarios(opts: {
         reopen: session.reopen,
         labCapture: (info) => {
           labCaptureRef.current = info;
-          diagnostics.lastFailure = info;
+          // Negative-scenario capture stays on the scenario artifacts — do not
+          // overwrite a prior integrity / migrate failure diagnostic.
         },
       });
       results = upsert(results, 'disk_full_preflight', {
@@ -354,16 +391,22 @@ export async function runNativeAutomatedScenarios(opts: {
         endedAt: new Date().toISOString(),
         execution: 'android',
         runKey: 'disk_full_preflight',
+        outcomeKind: 'negative_expected',
       });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
+      const cap = readLabCapture();
       results = upsert(results, 'disk_full_preflight', {
         status: msg === 'disk_full' ? 'passed' : 'failed',
-        detail: `${msg}; nativeFree=${disk.freeBytes ?? 'n/a'}; phase=${readLabCapture()?.phase ?? lastPhase ?? 'n/a'}`,
+        detail: `${msg}; nativeFree=${disk.freeBytes ?? 'n/a'}; phase=${cap?.phase ?? lastPhase ?? 'n/a'}`,
         startedAt,
         endedAt: new Date().toISOString(),
         execution: 'android',
         runKey: 'disk_full_preflight',
+        outcomeKind: 'negative_expected',
+        artifacts: {
+          labCapture: cap ? `${cap.phase}:${cap.originalMessage}` : null,
+        },
       });
     } finally {
       await session.close().catch(() => {});
@@ -390,7 +433,6 @@ export async function runNativeAutomatedScenarios(opts: {
         reopen: session.reopen,
         labCapture: (info) => {
           labCaptureRef.current = info;
-          diagnostics.lastFailure = info;
         },
       });
       results = upsert(results, 'corrupt_source', {
@@ -400,6 +442,7 @@ export async function runNativeAutomatedScenarios(opts: {
         endedAt: new Date().toISOString(),
         execution: 'android',
         runKey: 'corrupt_source',
+        outcomeKind: 'negative_expected',
       });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -416,6 +459,10 @@ export async function runNativeAutomatedScenarios(opts: {
         endedAt: new Date().toISOString(),
         execution: 'android',
         runKey: 'corrupt_source',
+        outcomeKind: 'negative_expected',
+        artifacts: {
+          labCapture: cap ? `${cap.phase}:${cap.originalMessage}` : null,
+        },
       });
     } finally {
       await session.close().catch(() => {});

@@ -101,6 +101,8 @@ export const SCENARIOS: ScenarioDefinition[] = [
 /** Where the scenario actually executes. */
 export type ScenarioExecution = 'android' | 'node' | 'node_only' | 'manual' | 'not_run';
 
+export type ScenarioOutcomeKind = 'positive' | 'negative_expected' | 'manual' | 'informational';
+
 export type ScenarioResult = {
   id: ScenarioId;
   status: ScenarioStatus;
@@ -112,6 +114,23 @@ export type ScenarioResult = {
   /** Distinguishes per-size / per-run rows that share an id. */
   runKey?: string;
   execution?: ScenarioExecution;
+  /** positive vs intentional negative scenario (corrupt / disk_full). */
+  outcomeKind?: ScenarioOutcomeKind;
+  /** Decomposed assertion map for integrity / diagnostics. */
+  assertions?: Record<string, boolean | string | number | null>;
+  /** Digests / counters / journal snapshot for this scenario only. */
+  artifacts?: {
+    sourceDigest?: string | null;
+    targetDigest?: string | null;
+    backend?: string | null;
+    generation?: number | null;
+    games?: number | null;
+    folders?: number | null;
+    annotations?: number | null;
+    migratedRecords?: number | null;
+    durationMs?: number | null;
+    labCapture?: string | null;
+  };
 };
 
 export function emptyResults(): ScenarioResult[] {

@@ -92,7 +92,8 @@ export function StorageLabScreen() {
     setError(null);
     try {
       const out = await runNativeAutomatedScenarios({
-        sizes: size >= 1000 ? [0, 100] : [0, size === 0 ? 0 : size],
+        // Avoid duplicating size 0 when the chip is 0; keep 0+N otherwise.
+        sizes: size >= 1000 ? [0, 100] : size === 0 ? [0] : [0, size],
       });
       setResults(out.results);
       setReport(out.report);
