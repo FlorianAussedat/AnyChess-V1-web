@@ -53,7 +53,14 @@ function ensurePublicSupabaseEnv(root) {
   applyPublicSupabaseEnv(root);
 }
 
-if (process.env.ANYCHESS_VARIANT === 'preview') {
+if (process.env.ANYCHESS_VARIANT === 'storagelab' || process.env.EXPO_PUBLIC_APP_CLIENT === 'storagelab') {
+  // Storage Lab is offline-only: never inject product Supabase credentials into the bundle.
+  delete process.env.EXPO_PUBLIC_SUPABASE_URL;
+  delete process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+  delete process.env.EXPO_PUBLIC_AUTH_CONFIRM_URL;
+  process.env.EXPO_PUBLIC_APP_CLIENT = 'storagelab';
+  process.env.ANYCHESS_VARIANT = 'storagelab';
+} else if (process.env.ANYCHESS_VARIANT === 'preview') {
   // Preview must never silently fall back to another project or Auth client.
   require('./lib/app/previewBuild.cjs').validatePreviewPublicEnv(process.env);
 } else {
