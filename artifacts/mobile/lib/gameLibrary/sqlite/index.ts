@@ -5,6 +5,7 @@ export * from './GameLibraryRepository.ts';
 export * from './SqliteGameLibraryRepository.ts';
 export * from './ensureGameLibrarySchema.ts';
 export * from './migrationContract.ts';
+export * from './migrationResources.ts';
 export * from './projections.ts';
 export * from './createSqliteGameLibrary.ts';
 export * from './generationMeta.ts';

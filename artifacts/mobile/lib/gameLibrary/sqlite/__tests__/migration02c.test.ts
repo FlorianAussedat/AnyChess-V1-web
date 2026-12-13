@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { sourceKey, inventory } from '../migrationSource.ts';
 import { bindLibrary } from '../libraryAccess.ts';
-import { libraryRoute } from '../migrationCoordinator.ts';
+import { libraryRoute, migrateSynthetic } from '../migrationCoordinator.ts';
 import { SqliteGameLibraryRepository } from '../SqliteGameLibraryRepository.ts';
 import { readControl, recordWorkspace } from '../../../openingsSqlite/workspaceControl.ts';
 import { OpeningsCorpusKeyValueStorage } from '../../../openingsSqlite/OpeningsCorpusKeyValueStorage.ts';
@@ -321,6 +321,76 @@ test('pending identity survives a killed worker, old generation stays visible be
   );
   await fresh.db.close();
 });
+test('disk estimate refuses a too-small freeBytes probe and keeps historical bytes', async () => {
+  const d = await lab(20);
+  const before = await physical(d);
+  await assert.rejects(
+    migrateSynthetic({
+      owner: d.owner,
+      kv: d.kv,
+      db: d.db,
+      reopen: async () => d.db,
+      freeBytes: 64,
+    }),
+    /disk_full/,
+  );
+  assert.equal((await route(d)).backend, 'async_v1');
+  await preserved(d, before);
+  await d.run();
+  const detail = await d.db.getFirst<{ detail_json: string }>(
+    'SELECT detail_json FROM migration_operations',
+  );
+  const parsed = JSON.parse(String(detail?.detail_json));
+  assert.ok(parsed.resources.recommendedFreeBytes > 0);
+  assert.ok(parsed.resources.estimatedSqlGrowthBytes > 0);
+  assert.equal(typeof parsed.decodeMemory?.heapDelta, 'number');
+  await preserved(d, before);
+  await d.db.close();
+});
+
+test('successive interruptions of one migration resume idempotently without duplicating rows', async () => {
+  const d = await lab(250);
+  const before = await physical(d);
+  await assert.rejects(
+    d.run(async (stage, cursor) => {
+      if (stage === 'after_commit' && cursor === 100) throw Error('interrupted');
+    }),
+    /interrupted/,
+  );
+  await assert.rejects(
+    d.run(async (stage, cursor) => {
+      if (stage === 'after_commit' && cursor === 200) throw Error('interrupted');
+    }),
+    /interrupted/,
+  );
+  await d.run();
+  assert.equal((await d.db.getFirst('SELECT COUNT(*) n FROM games'))?.n, 250);
+  assert.equal(
+    (await d.db.getFirst('SELECT COUNT(*) n FROM migration_operations'))?.n,
+    1,
+  );
+  assert.equal((await route(d)).backend, 'sqlite_v1');
+  await preserved(d, before);
+  await d.db.close();
+});
+
+test('legacy library reads are suspended while the migration lock is held', async () => {
+  const d = await lab(5);
+  const legacy = new OpeningsCorpusKeyValueStorage(d.kv, async () => d.db);
+  await assert.rejects(
+    d.run(async (stage) => {
+      if (stage === 'prepared') {
+        await assert.rejects(legacy.getItem(sourceKey), /consumer_suspended/);
+        await assert.rejects(legacy.setItem(sourceKey, 'x'), /consumer_suspended/);
+        throw Error('interrupted');
+      }
+    }),
+    /interrupted/,
+  );
+  assert.equal((await route(d)).backend, 'async_v1');
+  await d.db.close();
+});
+
 test('no synthetic seal, future SQLite or broken publication cannot select a stale backend', async () => {
   for (const sql of [
     "UPDATE meta SET value='other' WHERE key='fixture.02c'",

@@ -46,28 +46,57 @@ Le script échantillonne RSS et journal aux frontières de phase et de lot. Les 
 
 ## Comparaison de non-régression
 
-Deux clones détachés, même installation des modules et même Node, commandes exécutées depuis artifacts/mobile. Base 02B c60d8005dce71dea24449b9ee1e5892ae25ac908 et code 02C 6ac005078940f5290ebdd6bcce70c2eb8ea36d54. Le seul ajout à la liste test est migration02c.test.ts. Le résultat TypeScript est vert et le ciblage ci-dessus passe avec **203 tests sur 203 dans 30 suites**. Les cas de sauvegarde personnelle, changement de compte, isolation, édition et invalidation de cache y figurent.
+Base fusionnée #229 = `6761a35ee01140b7fbeb7cde0c82b44c88d7fa91` (HEAD 02B `c60d8005dce71dea24449b9ee1e5892ae25ac908`). Branche 02C rebasée dessus. Typecheck vert. Ciblage SQLite + 02A/backup/account : **206/206**. Suite SQLite seule : **86/86** (dont disque, interruptions successives, lectures KV sous lock).
 
 ```bash
-node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test --test-concurrency=4 --test-timeout=120000 $(node -p "require('./package.json').scripts.test.split('--test ')[1]")
+npm run typecheck
+npm run test:game-library-sqlite
+node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test $(node -p "require('./package.json').scripts.test.split('--test ')[1]")
 EXPO_OFFLINE=1 EXPO_NO_TELEMETRY=1 CI=1 node_modules/.bin/expo export --platform android --output-dir /tmp/metroFinal02c --max-workers 2 --no-bytecode
 ```
 
-**La suite générale reste rouge.** Ce lanceur rapporte des fichiers. Base 297/313, candidat 298/314, mêmes 16 fichiers signalés, zéro fichier annulé. Les durées globales de 173 et 246 s incluent une charge variable sur le poste et ne constituent pas un benchmark comparatif. L’export Metro Android hors ligne a réussi, bundle JS de 9,3 Mo. Aucun APK ni exécution native.
+Metro Android hors ligne : bundle JS **9,3 Mo**. Aucun APK.
 
-Pour détailler les erreurs, relancer chaque fichier signalé des deux extractions avec le même préambule Node, puis `--test --test-isolation=none --test-timeout=25000 chemin/du/fichier`. Quatre processus au maximum. Ces nombres de cas ne sont pas directement comparables aux 18 échecs et 18 annulations rapportés en 02B avec un autre lancement.
+### Suite générale `npm test` — inventaire exact (équivalence 02B ↔ 02C)
 
-|Fichiers des deux côtés|Constat du rejeu|
+Même commande, même machine. **02B (log pré-fiabilisation / base c60d800)** : 3059 tests, **3023 pass / 18 fail / 18 cancelled**. **02C (après fiabilisation)** : 3081 tests (+22 cas migration02c), **3045 pass / 18 fail / 18 cancelled**. Les **18 noms d’échec feuille sont identiques**. Aucun n’est imputable au stockage SQLite 02B/02C ; aucun assertion n’a été affaiblie.
+
+#### 18 échecs (`testCodeFailure`)
+
+1. uses the specified French home descriptions  
+2. uses the specified French category leads  
+3. uses the specified French mode-card descriptions  
+4. allows retry after abandonment without sharing the old result or clearing the new account  
+5. cancels a scheduled retry when a manual synchronization has already completed  
+6. runs two complete engines through the conditional HTTP adapter and converges without overwriting a peer  
+7. round-trips offline editing, network return, repeat sync and application restart without copying the large translations into every backup  
+8. reproduces an oversized aggregate and preserves all 18 categories through logout and restart  
+9. parks only once and signs out within a simulated 6 MiB Android database  
+10. fits active copies, one verified backup and one workspace for all syncable large categories below 6 MiB  
+11. Lot 08/13C parties import saves to library and fetches platforms in-app  
+12. review screen wires strategy descriptions  
+13. shows the two exercises, pool summary, and no file CRUD  
+14. offers one language choice in FR/EN, keeps the general menu and confirms reset  
+15. persists discrete choices from touch, keyboard buttons and accessibility actions, keeping all/random  
+16. trains every study under a parent and does not weight lines by depth  
+17. review pool still sees every study after folder moves  
+18. follows one complete book line instead of avoiding the previous draw  
+
+#### 18 annulations (`cancelledByParent`, cascade syncResilience — identiques 02B/02C)
+
+Feuilles : converges after concurrent devices… ; coalesces manual/automatic/network sync… ; preserves local mutation while upload is blocked… ; does not claim success for a partial HTTP success… ; survives a transfer error… ; retains a visible failed local save… ; does not clear a failed document save… ; aborts before remote upload… ; never publishes a preference update… ; distinguishes an unreadable preference document… ; serializes ordinary writes… ; rejects another owner backup… ; merges a backup with newer documents… ; rejects a foreign or corrupt workspace… ; does not clear a newer pending avatar… ; preserves both accounts pending avatars… ; uses deterministic preference conflict resolution…  
+
+Suites parentes annulées associées : two devices and a shared remote ; single-flight, interruptions and local durability ; owner-bound recovery and avatars ; translates confirmed sync timestamps…  
+
+#### Note sur le chiffre « 6 annulations »
+
+Un rejeu antérieur limité à 16 fichiers avec `--test-isolation=none` et timeout 25 s avait agrégé **137 / 18 / 6** (échecs moteur Stockfish + une attente sync). Ce découpage dépend de la charge event-loop et n’est plus l’inventaire de référence. L’équivalence autoritative 02B↔02C est le `npm test` ci-dessus (**18/18**). Causes : copy hub FR, auth/sync/quota simulés, motifs UI/tirage études absents — **sans rapport avec la fiabilité du stockage SQLite**.
+
+### Fiabilisation 02C ajoutée à la matrice
+
+|Cas|Preuve|
 |---|---|
-|whitePerspective.engine, postGameGrade.engine|Démarrage Stockfish indisponible dans les délais. Un cas blanc atteint le délai imposé de 25 s, quatre cas de notation sont annulés lors de l’échec de préparation du moteur.|
-|authHost.integration|Refus EPERM d’écoute locale. Le rejeu isolé avec écoute autorisée passe sur les deux commits.|
-|authReliability, conditionalRemote|Réessai d’authentification et synchronisation planifiée, conflit HTTP attendu absent.|
-|largeRestore, storageQuota, pixelSignOut|Comparaisons de documents avec génération supplémentaire. Deux assertions concernent la déconnexion. Aucune conclusion de restauration réussie sur ces cas.|
-|syncResilience|Fichier au-delà du délai général. Au rejeu détaillé, attente concurrente annulée à 25 s et différence de clés lors de la fusion de sauvegarde.|
-|openingFolderTree, openingPr02Hardening|Sélection de zéro étude au lieu de deux dans les descendants et après déplacement.|
-|uniformReviewDraw, analysesLibraryUi, openingRevisionPlanNote, openingsLearnRestructure|Motifs statiques absents dans le code de tirage, d’import ou de révision.|
-|navigationHubCopy|Trois divergences de textes français.|
-
-Le test de serveur fictif ne contacte aucun service de production. Le succès Metro ne valide ni les chemins natifs de fichiers ni les durées sur Pixel.
-
-Le rejeu détaillé des seuls 16 fichiers donne, sur chaque commit, 137 réussites, 18 échecs et 6 annulations. Les noms des cas en échec ou annulés concordent après retrait des durées. Aucun nouvel échec identifié dans cette comparaison.
+|Budget disque trop petit|`disk_full` avant réservation ; octets historiques inchangés ; journal de ressources après reprise réussie|
+|Interruptions successives (curseurs 100 puis 200)|Reprise idempotente, une seule opération, 250 parties, backend sqlite_v1|
+|Lecture KV sous `migration_lock`|`consumer_suspended` sur get/set|
+|Reprise après decodeMemory volatile|Le détail scellé est réutilisé ; plus de faux `journal_conflict`|

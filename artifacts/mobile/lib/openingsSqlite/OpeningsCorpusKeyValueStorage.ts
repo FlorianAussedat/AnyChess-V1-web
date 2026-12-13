@@ -40,8 +40,10 @@ export class OpeningsCorpusKeyValueStorage implements KeyValueStorage {
       await db.withTransaction(async (tx) => {
         const control = await readControl(tx);
         if (!control || control.pending) throw Error('consumer_suspended');
+        // Suspend writes once reserved; suspend reads once published or while
+        // a lock is held so no legacy path races the coordinator.
         const blocked = await tx.getFirst(
-          "SELECT 1 FROM game_library_meta WHERE workspace_id=? AND generation=0 AND key IN (?, 'publication_proof') LIMIT 1",
+          "SELECT 1 FROM game_library_meta WHERE workspace_id=? AND generation=0 AND key IN ('migration_lock', 'publication_proof', ?) LIMIT 1",
           [control.owner, write ? 'migration_lock' : 'active_backend'],
         );
         if (blocked) throw Error('consumer_suspended');

@@ -4,6 +4,7 @@ import { StorageKeys } from '../../storage/StorageKeys.ts';
 import { readStorageSchemaVersion } from '../../storage/schemaVersion.ts';
 import { CLOUD_ACTIVE_USER_KEY, CLOUD_SESSION_KEY } from '../../cloud/syncableKeys.ts';
 import type { KeyValueStorage } from '../../storage/KeyValueStorage.ts';
+import { utf8ByteLength } from '../../personalBackup/integrity.ts';
 import { parseHistorical, historicalLibrary, requireProof as check } from './historicalLibrary.ts';
 import { sha256Hex } from './fingerprints.ts';
 
@@ -124,22 +125,36 @@ export async function source(kv: KeyValueStorage, revision?: string) {
   check(root.length <= 96 * 1024 * 1024, 'native_limit');
   const chunks: string[] = [];
   const hashes: string[] = [];
+  let sourceUtf16Units = 0;
   for await (const part of parts(kv, root)) {
     hashes.push(await sha256Hex(part));
+    sourceUtf16Units += part.length;
     if (!revision) chunks.push(part);
   }
   check(root === (await kv.getItem(sourceKey)), 'modified_during_copy');
   const proof = await sha256Hex(JSON.stringify(hashes));
   if (revision) {
     check(proof === revision, 'modified_during_copy');
-    return { proof, lib: null, digest: '' };
+    return {
+      proof,
+      lib: null,
+      digest: '',
+      sourceUtf16Units,
+      sourceUtf8Bytes: 0,
+    };
   }
   const text = chunks.join('');
   chunks.length = 0;
   const digest = hashes.length === 1 ? hashes[0] : await sha256Hex(text);
   try {
     const lib = historicalLibrary(parseHistorical(text));
-    return { proof, digest, lib };
+    return {
+      proof,
+      digest,
+      lib,
+      sourceUtf16Units,
+      sourceUtf8Bytes: utf8ByteLength(text),
+    };
   } catch {
     throw Error('corrupt');
   }

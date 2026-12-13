@@ -10,6 +10,11 @@ import {
 import { requireProof as check } from './historicalLibrary.ts';
 import { sha256Hex } from './fingerprints.ts';
 import { identity, safeFailure, source } from './migrationSource.ts';
+import {
+  assertMigrationDiskBudget,
+  estimateMigrationResources,
+  sampleProcessMemory,
+} from './migrationResources.ts';
 
 export type Point =
   | 'before_prepare'
@@ -28,6 +33,8 @@ type Port = {
   owner: string;
   reopen: () => Promise<Db>;
   point?: (stage: Point, cursor: number) => Promise<void>;
+  /** Injectable free-space probe (bytes). When set, refuse if below estimate. */
+  freeBytes?: number | (() => number | Promise<number>);
 };
 type Journal = {
   operation_id: string;
@@ -147,15 +154,34 @@ export async function migrateSynthetic(port: Port) {
     const target = active + 1;
     check(Number.isSafeInteger(target), 'generation_changed');
     const scope: [string, number] = [owner, target];
-    const { digest, lib, proof } = await source(kv);
+    const beforeDecode = sampleProcessMemory();
+    const { digest, lib, proof, sourceUtf16Units, sourceUtf8Bytes } = await source(kv);
+    const afterDecode = sampleProcessMemory();
     check(lib);
+    const resources = estimateMigrationResources({
+      sourceUtf16Units,
+      sourceUtf8Bytes,
+    });
+    const free =
+      typeof port.freeBytes === 'function' ? await port.freeBytes() : port.freeBytes;
+    assertMigrationDiskBudget(resources, free);
     const id = await buildMigrationOperationId(owner, digest, target);
-    const detail = JSON.stringify({
+    // decodeMemory is volatile across resumes; pin the first sample into the journal
+    // and reuse that exact detail_json so idempotent restarts stay conflict-free.
+    let detail = JSON.stringify({
       protocol: '02C',
       proof,
       epoch: initial.epoch,
       active,
       remote: await sha256Hex(initial.remote ?? ''),
+      resources,
+      decodeMemory:
+        beforeDecode && afterDecode
+          ? {
+              rssDelta: afterDecode.rss - beforeDecode.rss,
+              heapDelta: afterDecode.heapUsed - beforeDecode.heapUsed,
+            }
+          : null,
     });
     const guard = async (tx: Db) => {
       const live = await inspect(tx);
@@ -171,6 +197,32 @@ export async function migrateSynthetic(port: Port) {
       const live = await guard(tx);
       if (live.lock) {
         check(live.lock === id, 'modified_during_copy');
+        const existing = await journal(tx, id);
+        check(existing && existing.detail_json, 'journal_conflict');
+        let sealed: {
+          protocol?: string;
+          proof?: string;
+          epoch?: number;
+          active?: number;
+          remote?: string;
+        };
+        try {
+          sealed = JSON.parse(existing.detail_json);
+        } catch {
+          check(false, 'journal_conflict');
+          return;
+        }
+        // Owner/epoch churn (A→B→A) or a rewritten source must not resume a
+        // journal sealed against a different control plane / document proof.
+        check(
+          sealed.protocol === '02C' &&
+            sealed.proof === proof &&
+            sealed.epoch === live.epoch &&
+            sealed.active === active &&
+            sealed.remote === (await sha256Hex(live.remote ?? '')),
+          'journal_conflict',
+        );
+        detail = existing.detail_json;
         return;
       }
       check(!(await meta(tx, owner, 'preparing_generation')), 'journal_conflict');

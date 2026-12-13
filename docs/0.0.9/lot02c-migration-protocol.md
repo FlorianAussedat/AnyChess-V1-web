@@ -33,11 +33,17 @@ Le texte source est haché en SHA-256. Le premier passage matérialise encore le
 
 Les enveloppes sont une preuve de l’état importé, pas une copie à relire comme état actif après édition. La conservation est sémantique au niveau JSON, sans exigence de reproduire les espaces d’encodage. Les octets d’origine restent dans le moteur historique.
 
+## Budget disque et mémoire (pré-vol)
+
+Avant la réservation, le laboratoire estime `recommendedFreeBytes` et le pic de décodage JSON (`migrationResources.ts`). Si un probe `freeBytes` est fourni et insuffisant, la migration refuse avec `disk_full` sans toucher au journal ni aux octets historiques. L’estimation et le premier échantillon `decodeMemory` (RSS/heap Node) sont scellés dans `detail_json` du journal. Les reprises réutilisent ce détail exact ; un écart d’époque, de remote ou de preuve scellée provoque `journal_conflict` (cas A→B→A).
+
+Le parse JSON monolithique reste le pic dominant. Options futures si les budgets Pixel échouent : parse incrémental / streaming, réduction des allers-retours de vérification. Les sources AsyncStorage restent intactes jusqu’à un lot de nettoyage explicite.
+
 ## Transactions, preuves et reprise
 
 1. Lire la décision avant toute consultation de la clé. Un pointeur publié exige un journal concordant, une opération recalculée et la preuve de publication. Une anomalie bloque. Une bibliothèque publiée reste lisible même si la source est devenue illisible.
-2. Réserver sous BEGIN IMMEDIATE une génération libre strictement suivante. Vérifier le propriétaire, son époque, le backend et le pointeur attendus. Refuser une réservation concurrente différente ou une génération occupée. L’identifiant est dérivé de la version du protocole, du propriétaire, du SHA-256 logique et de la cible. Enregistrer migration_lock, preparing_generation et le journal prepared ensemble.
-3. Reprendre le curseur du journal. Un lot contient au plus 100 éléments, avec une cible de 1 Mio de JSON UTF-8. Un élément isolé peut atteindre 8 Mio. Les enregistrements, les six compteurs, le curseur, le dernier digest, la preuve batch.N et la chaîne cumulée sont validés ensemble. Le dernier commit place le journal en validating. Un échec laisse le dernier curseur validé. Un code filtré est conservé sous error.ID si SQLite permet encore l’écriture.
+2. Estimer le budget disque/mémoire ; refuser si le probe est trop petit. Réserver sous BEGIN IMMEDIATE une génération libre strictement suivante. Vérifier le propriétaire, son époque, le backend et le pointeur attendus. Refuser une réservation concurrente différente ou une génération occupée. L’identifiant est dérivé de la version du protocole, du propriétaire, du SHA-256 logique et de la cible. Enregistrer migration_lock, preparing_generation et le journal prepared ensemble (detail scellé).
+3. Reprendre le curseur du journal. Un lot contient au plus 100 éléments, avec une cible de 1 Mio de JSON UTF-8. Un élément isolé peut atteindre 8 Mio. Les enregistrements, les six compteurs, le curseur, le dernier digest, la preuve batch.N et la chaîne cumulée sont validés ensemble. Le dernier commit place le journal en validating. Un échec laisse le dernier curseur validé. Un code filtré est conservé sous error.ID si SQLite permet encore l’écriture. Interruptions successives et SIGKILL reprennent sans dupliquer les lignes.
 4. Fermer le fichier et obtenir une nouvelle connexion. Relire les tables par clés composées. Comparer toutes les colonnes, les enveloppes et les effectifs complets pour refuser les lignes supplémentaires. Recalculer les SHA-256 canoniques, les lots et leur chaîne. Exiger integrity_check égal à ok et aucune ligne de foreign_key_check.
 5. Dans la même transaction que cette relecture, construire MigrationPublishDecision, vérifier le journal, écrire publication_proof, active_generation, active_backend et published. Vérifier encore source et identité avant COMMIT. La réservation reste liée à l’opération publiée. Un arrêt avant le commit conserve le backend initial. Après le commit le chemin de reprise ignore la clé historique. Ni ensureActiveGeneration ni l’API générique de mise à jour du journal ne permettent de publier.
 6. Une modification de la source, une génération divergente ou un changement d’époque suspendent cette opération. Conserver la préparation et le diagnostic. Une nouvelle réconciliation requiert une décision explicite. La transition des espaces augmente l’époque SQL même si A revient après B. Les dépôts liés deviennent obsolètes et la présentation différée revalide son jeton.
@@ -46,10 +52,11 @@ La lecture finale est protégée par l’isolement du laboratoire et l’interdi
 
 ## Consommateurs
 
-|Famille|Accès du laboratoire après publication|
+|Famille|Accès du laboratoire|
 |---|---|
-|Bibliothèque, dossiers, recherche|bindLibrary ouvre un accès limité au dépôt par génération. Comptage, listes, pages, recherche et consultation des dossiers utilisent SQLite.|
+|Bibliothèque, dossiers, recherche|bindLibrary ouvre un accès limité au dépôt par génération. Comptage, listes, pages, recherche et consultation des dossiers utilisent SQLite après publication.|
 |Lecteur, analyseur|Lecture du PGN et édition ciblée via le dépôt. Présentation synchrone sous vérification du jeton. Les écrans React réels ne sont pas activés.|
-|Imports, restauration, sauvegarde, synchronisation et changement de compte|consumer_suspended dans le routeur. Le chemin KV historique refuse les écritures dès la réservation et la lecture après bascule. L’entrée normale refuse le laboratoire. Aucun snapshot monolithique périmé n’est émis.|
+|KV historique (`OpeningsCorpusKeyValueStorage`)|Dès `migration_lock` : lectures **et** écritures de la clé bibliothèque → `consumer_suspended`. Après publication (`publication_proof` / `active_backend`) : lectures également refusées. Empêche une écriture concurrente silencieuse pendant la copie.|
+|Imports, restauration, sauvegarde, synchronisation et changement de compte|consumer_suspended dans le routeur labo. L’entrée normale refuse le laboratoire. Aucun snapshot monolithique périmé n’est émis.|
 
 Les écrans et les services distants existants ne sont pas déclarés compatibles. Avant ouverture réelle, vérifier séparément tous les chemins, les stores déjà en mémoire, les notifications, les tâches concurrentes et la révocation des travaux différés. Ne jamais reprendre via une ancienne copie après une édition SQL.
