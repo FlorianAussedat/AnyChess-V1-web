@@ -223,22 +223,56 @@ export function consolidatedToText(
         : 'absente'
     }`,
   );
+  const proofs = report.forcedClose?.preInterruptProofs ?? [];
+  if (proofs.length) {
+    lines.push(`Preuves after_commit durables: ${proofs.length}`);
+    for (const p of proofs) {
+      lines.push(
+        `  #${p.interruptIndex} cursor=${p.cursor} op=${p.operationId ?? '—'} postCommit=${p.postCommitVerified}`,
+      );
+    }
+  }
+  const attempts = report.forcedClose?.failedAttempts ?? [];
+  if (attempts.length) {
+    lines.push(`Tentatives échouées: ${attempts.length}`);
+    for (const a of attempts.slice(-5)) {
+      lines.push(`  ${a.kind} · ${a.safeFailureCode ?? '—'} · ${a.detail.slice(0, 160)}`);
+    }
+  }
   const resume = report.forcedClose?.lastResume;
   if (!resume) {
-    lines.push('Interruption physique: non complétée');
+    lines.push(
+      proofs.length
+        ? 'Interruption physique: preuve enregistrée — reprise non complétée'
+        : 'Interruption physique: non complétée',
+    );
   } else {
     const okLabel = resume.resumeOk ? 'reprise ok' : 'reprise ÉCHEC';
     lines.push(
       `Interruption physique: ${okLabel} · kind=${resume.resumeKind} · backend=${resume.backend} games=${resume.games} physicalValidated=${resume.physicalInterruptValidated} resumedNotFromZero=${resume.resumedNotFromZero}`,
     );
+    if (resume.resumeRoleNote) lines.push(`  rôle: ${resume.resumeRoleNote}`);
+    if (resume.journalStateBeforeResume) {
+      lines.push(
+        `  journal avant reprise: ${resume.journalStateBeforeResume} · copyComplete=${resume.copyCompleteBeforeResume ?? '?'}`,
+      );
+    }
     if (resume.error) lines.push(`  erreur: ${resume.error}`);
+    if (resume.labCapture) {
+      lines.push(
+        `  labCapture: ${resume.labCapture.phase}/${resume.labCapture.functionName} cursor=${resume.labCapture.cursor} conn=${resume.labCapture.connectionId ?? '—'}`,
+      );
+      lines.push(
+        `  original: ${resume.labCapture.originalName}: ${resume.labCapture.originalMessage}`,
+      );
+    }
     if (resume.integrityAfterReopen) {
       lines.push(
         `  integrityAfterReopen: passed=${resume.integrityAfterReopen.passed} · ${resume.integrityAfterReopen.detail}`,
       );
     }
     lines.push(
-      `  (distinct de panne simulée · interruptions/preuves=${report.forcedClose?.preInterruptProofs.length ?? 0})`,
+      `  (distinct de panne simulée · interruptions/preuves=${proofs.length})`,
     );
   }
   if (report.verifyPublished) {

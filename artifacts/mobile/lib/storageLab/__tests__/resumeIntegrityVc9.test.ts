@@ -140,6 +140,7 @@ describe('vc9 consolidated report version + resumeOk wording', () => {
           owner: 'guest',
           generatedAt: new Date().toISOString(),
           preInterruptProofs: [],
+          failedAttempts: [],
           lastResume: {
             backend: 'sqlite_v1',
             games: 202,

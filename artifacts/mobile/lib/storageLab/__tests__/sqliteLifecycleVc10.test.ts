@@ -106,12 +106,14 @@ describe('vc10 labSqliteGate serialization + close-before-delete contract', () =
       join(mobileRoot, 'components/storageLab/StorageLabScreen.tsx'),
       'utf8',
     );
-    assert.match(src, /Serialize boot SQLite access/);
+    assert.match(src, /Durable forced-close report first/);
     // Old parallel pattern must be gone.
     assert.doesNotMatch(
       src,
       /void readForcedCloseStatus\(\)[\s\S]{0,80}void diagnoseForcedCloseStall\(\)/,
     );
+    // History must not overwrite a fresher durable forced report.
+    assert.match(src, /if \(current\) return current/);
   });
 
   it('source: matrix / env / forced-close use distinct DB files', () => {
@@ -126,11 +128,11 @@ describe('vc10 labSqliteGate serialization + close-before-delete contract', () =
     assert.match(env, /probeMemoryAvailability/);
   });
 
-  it('bumps Storage Lab versionCode to 10 without touching preview/stable', () => {
+  it('bumps Storage Lab versionCode without touching preview/stable', () => {
     const lab = resolveAndroidVariant('storagelab');
     const preview = resolveAndroidVariant('preview');
     const stable = resolveAndroidVariant('stable');
-    assert.equal(lab.expo.android.versionCode, 10);
+    assert.ok(lab.expo.android.versionCode >= 10);
     assert.equal(preview.expo.android.versionCode, 30);
     assert.equal(stable.expo.android.versionCode, 8);
     assert.equal(lab.expo.android.package, 'com.anychess.storagelab');

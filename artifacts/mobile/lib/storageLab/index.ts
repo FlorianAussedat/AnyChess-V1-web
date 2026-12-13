@@ -18,6 +18,7 @@ export {
   readForcedCloseReport,
   diagnoseForcedCloseStall,
   readForcedCloseProofs,
+  readForcedCloseFailedAttempts,
   createForcedClosePointHandler,
   clearStaleArmedFromFailedPrepare,
 } from './forcedClose.ts';
@@ -26,6 +27,9 @@ export {
   activeLabConnectionCount,
   readLabSqliteLog,
   closeAllLabConnectionsStrict,
+  syncOrCloseLabConnection,
+  registerLabConnection,
+  nextLabConnectionId,
 } from './labSqliteGate.ts';
 export {
   POINT_DB_ACCESS,

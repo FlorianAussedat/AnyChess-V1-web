@@ -42,6 +42,8 @@ export type LabFailureCapture = {
   originalName: string;
   originalMessage: string;
   stack: string | null;
+  /** Storage Lab connection id when available (vc11). */
+  connectionId?: string | null;
 };
 
 type Port = {
@@ -166,7 +168,8 @@ function anonymizeLabMessage(error: unknown): {
       )
       .join('\n');
   }
-  return { originalName: name, originalMessage: message.slice(0, 500), stack };
+  // Keep a long technical message for lab diagnostics (vc10+ asked for no truncation on device).
+  return { originalName: name, originalMessage: message.slice(0, 4000), stack };
 }
 
 export async function migrateSynthetic(port: Port) {

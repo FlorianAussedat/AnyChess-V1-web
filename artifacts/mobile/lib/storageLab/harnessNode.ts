@@ -124,7 +124,8 @@ export async function createNodeStorageLabHarness(
           labKind: 'android_storage_lab',
           freeBytes,
           reopen: async () => {
-            await db.close().catch(() => {});
+            // Coordinator already called db.close(); reopen must tolerate that (vc11).
+            if (db.usable !== false) await db.close();
             db = await open();
             clock.setSqliteSizes(
               existsSync(path) ? statSync(path).size : null,

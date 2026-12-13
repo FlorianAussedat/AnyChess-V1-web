@@ -23,11 +23,26 @@ type GateState = {
 export type LabSqliteLogEntry = {
   at: string;
   dbName: string;
-  event: 'open' | 'close' | 'close_failed' | 'reset_begin' | 'reset_deleted' | 'reset_done' | 'gate';
+  event:
+    | 'open'
+    | 'close'
+    | 'close_failed'
+    | 'close_synced_external'
+    | 'reset_begin'
+    | 'reset_deleted'
+    | 'reset_done'
+    | 'gate';
   connectionId?: string;
   detail?: string;
   activeCount?: number;
 };
+
+function isAlreadyClosedError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error);
+  return /sqlite_handle_expired|already closed|already been closed|is closed|closed database|database is not open/i.test(
+    msg,
+  );
+}
 
 const gates = new Map<string, GateState>();
 const MAX_LOG = 80;
@@ -115,20 +130,58 @@ export async function closeLabConnectionStrict(
   dbName: string,
   connectionId: string,
 ): Promise<void> {
+  await syncOrCloseLabConnection(dbName, connectionId);
+}
+
+/**
+ * Single native close path for a registered handle.
+ * - If already marked closed in the registry → no-op.
+ * - If the engine was closed outside the gate (coordinator `db.close()`) → sync
+ *   registry without treating a successful prior close as a failure.
+ * - If still usable → perform the real close.
+ * - True native close failures (validity unknown) propagate — never swallowed.
+ */
+export async function syncOrCloseLabConnection(
+  dbName: string,
+  connectionId: string,
+): Promise<'closed' | 'already_closed' | 'synced_external'> {
   const s = stateFor(dbName);
   const rec = s.connections.get(connectionId);
-  if (!rec || rec.closedAt) return;
+  if (!rec || rec.closedAt) return 'already_closed';
+
+  const externallyClosed = !rec.usable();
   try {
     await rec.close();
     rec.closedAt = new Date().toISOString();
+    if (externallyClosed) {
+      pushLog(dbName, {
+        event: 'close_synced_external',
+        connectionId,
+        detail: 'engine_already_unusable_synced',
+        activeCount: activeLabConnectionCount(dbName),
+      });
+      return 'synced_external';
+    }
     pushLog(dbName, {
       event: 'close',
       connectionId,
       detail: 'ok',
       activeCount: activeLabConnectionCount(dbName),
     });
+    return 'closed';
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
+    if (isAlreadyClosedError(e) || externallyClosed) {
+      // Native close already succeeded (or engine reports closed) — registry catch-up.
+      rec.closedAt = new Date().toISOString();
+      pushLog(dbName, {
+        event: 'close_synced_external',
+        connectionId,
+        detail: `synced:${msg}`,
+        activeCount: activeLabConnectionCount(dbName),
+      });
+      return 'synced_external';
+    }
     pushLog(dbName, {
       event: 'close_failed',
       connectionId,

@@ -144,17 +144,17 @@ export function StorageLabScreen() {
       setFreeDisk(d.freeBytes);
       setDiskAvail(d.availability);
     });
-    // Serialize boot SQLite access — never run status + diagnose in parallel (vc9).
+    // Durable forced-close report first; history must never overwrite a fresher durable op.
     void (async () => {
       try {
-        const reportOnly = await readForcedCloseReport();
-        setForcedReport(reportOnly);
+        const durableForced = await readForcedCloseReport();
+        if (durableForced) setForcedReport(durableForced);
         const d = await diagnoseForcedCloseStall();
         setStall(d);
         setForced(d.status);
         const proofs = await readForcedCloseProofs();
         const last = proofs.length ? proofs[proofs.length - 1]! : null;
-        if (last?.postCommitVerified && d.status.armed && d.status.lastStage === 'after_commit') {
+        if (last?.postCommitVerified) {
           setHoldProof(last);
         }
       } catch {
@@ -163,10 +163,9 @@ export function StorageLabScreen() {
       } finally {
         setSqliteDiag(readLabSqliteDiagnostics(STORAGE_LAB_DB_NAME));
       }
-    })();
-    // Restore matrix (all volumes) + env from durable history after relaunch.
-    void readLabHistory()
-      .then((hist) => {
+      // History restores matrix/env only; forced_close from history is fallback if no durable.
+      try {
+        const hist = await readLabHistory();
         setHistory(hist);
         const bySize = matrixReportsBySizeFromHistory(hist);
         setMatrixBySize(bySize);
@@ -179,12 +178,20 @@ export function StorageLabScreen() {
         }
         const env = latestEnvFromHistory(hist);
         if (env) setEnvProbe(env);
-        const latestForced = hist.find((h) => h.kind === 'forced_close' && h.forcedClose);
-        if (latestForced?.forcedClose) setForcedReport(latestForced.forcedClose);
-        const latestVerify = hist.find((h) => h.kind === 'verify_published' && h.verifyPublished);
-        if (latestVerify?.verifyPublished) setVerifyPub(latestVerify.verifyPublished);
-      })
-      .catch(() => setHistory([]));
+        setForcedReport((current) => {
+          if (current) return current;
+          const latestForced = hist.find((h) => h.kind === 'forced_close' && h.forcedClose);
+          return latestForced?.forcedClose ?? null;
+        });
+        setVerifyPub((current) => {
+          if (current) return current;
+          const latestVerify = hist.find((h) => h.kind === 'verify_published' && h.verifyPublished);
+          return latestVerify?.verifyPublished ?? null;
+        });
+      } catch {
+        setHistory([]);
+      }
+    })();
   }, [gitSha]);
 
   const remaining = useMemo(
@@ -472,7 +479,11 @@ export function StorageLabScreen() {
   }, [gitSha]);
 
   const shareReport = useCallback(async () => {
-    const fc = forcedReport ?? (await readForcedCloseReport().catch(() => null));
+    // Durable report wins over in-memory (may be stale after relaunch / history).
+    const durableFc = await readForcedCloseReport().catch(() => null);
+    const fc = durableFc ?? forcedReport;
+    const proofs = await readForcedCloseProofs().catch(() => []);
+    if (fc && !forcedReport) setForcedReport(fc);
     const consolidated = buildConsolidatedReport({
       gitSha,
       versionCode,
@@ -486,6 +497,35 @@ export function StorageLabScreen() {
     const parts: string[] = [
       consolidatedToText(consolidated, { includeJson: includeJsonExport }),
     ];
+    if (proofs.length) {
+      parts.push('--- PREUVES after_commit (durables) ---');
+      for (const p of proofs) {
+        parts.push(
+          `proof#${p.interruptIndex} cursor=${p.cursor} op=${p.operationId ?? '—'} postCommit=${p.postCommitVerified} at=${p.capturedAt}`,
+        );
+      }
+    }
+    if (fc?.failedAttempts?.length) {
+      parts.push('--- TENTATIVES ÉCHOUÉES ---');
+      for (const a of fc.failedAttempts) {
+        parts.push(
+          `${a.at} · ${a.kind} · op=${a.operationId ?? '—'} · ${a.safeFailureCode ?? '—'} · ${a.detail}`,
+        );
+        if (a.labCapture) {
+          parts.push(
+            `  capture phase=${a.labCapture.phase} fn=${a.labCapture.functionName} cursor=${a.labCapture.cursor} conn=${a.labCapture.connectionId ?? a.connectionId ?? '—'}`,
+          );
+          parts.push(`  original: ${a.labCapture.originalName}: ${a.labCapture.originalMessage}`);
+          if (a.labCapture.stack) parts.push(`  stack:\n${a.labCapture.stack}`);
+        }
+      }
+    }
+    if (holdProof?.postCommitVerified) {
+      parts.push('--- PREUVE ACTIVE (avant reprise) ---');
+      parts.push(
+        `cursor=${holdProof.cursor} op=${holdProof.operationId ?? '—'} games=${holdProof.games ?? '—'}`,
+      );
+    }
     if (includeJsonExport) {
       parts.push('--- CONSOLIDATED JSON ---');
       parts.push(consolidatedToJson(consolidated));
@@ -498,7 +538,7 @@ export function StorageLabScreen() {
         parts.push(reportToJson(report));
       }
     }
-    if (!envProbe && !report && !fc && !verifyPub) return;
+    if (!envProbe && !report && !fc && !verifyPub && !proofs.length && !holdProof) return;
     await Share.share({
       title: `AnyChess Storage Lab vc${versionCode ?? '?'}`,
       message: parts.join('\n\n'),
@@ -516,6 +556,7 @@ export function StorageLabScreen() {
     report,
     envProbe,
     forcedReport,
+    holdProof,
     gitSha,
     versionCode,
     matrixBySize,

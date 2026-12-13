@@ -1,4 +1,8 @@
-import type { OpeningsSqlDatabase, SqlValue } from './OpeningsSqliteDatabase.ts';
+import type {
+  NativeCloseState,
+  OpeningsSqlDatabase,
+  SqlValue,
+} from './OpeningsSqliteDatabase.ts';
 import { OPENINGS_DB_NAME } from './schema.ts';
 
 type ExpoDb = {
@@ -16,6 +20,7 @@ export class ExpoOpeningsSqlDatabase implements OpeningsSqlDatabase {
   private tail = Promise.resolve();
   private valid = true;
   private rollbackOnly = false;
+  private closeState: NativeCloseState = 'open';
   private readonly db: ExpoDb;
   private readonly scoped: boolean;
   /** Absolute native path when opened via expo-sqlite (null for scoped TX handles). */
@@ -53,7 +58,11 @@ export class ExpoOpeningsSqlDatabase implements OpeningsSqlDatabase {
   }
 
   get usable() {
-    return this.valid;
+    return this.valid && this.closeState !== 'closed';
+  }
+
+  get nativeCloseState(): NativeCloseState {
+    return this.closeState;
   }
 
   private schedule<T>(operation: () => Promise<T>): Promise<T> {
@@ -115,16 +124,45 @@ export class ExpoOpeningsSqlDatabase implements OpeningsSqlDatabase {
           await this.db.execAsync('ROLLBACK');
         } catch {
           this.valid = false;
-          await this.db.closeAsync().catch(() => {});
+          this.closeState = 'unknown';
+          try {
+            await this.db.closeAsync();
+            this.closeState = 'closed';
+          } catch {
+            /* native close not guaranteed after failed rollback */
+          }
         }
         throw error;
       }
     });
   }
 
+  /**
+   * Idempotent when a prior close already succeeded (`nativeCloseState === 'closed'`).
+   * Distinguishes successful native close from an invalidated handle whose close is unknown.
+   */
   async close() {
     if (this.scoped) throw new Error('sqlite_scoped_close');
-    await this.schedule(() => this.db.closeAsync());
-    this.valid = false;
+    if (this.closeState === 'closed') return;
+    try {
+      if (this.valid) {
+        await this.schedule(() => this.db.closeAsync());
+      } else {
+        // Handle already unusable (e.g. coordinator closed via same object) — confirm native once.
+        await this.db.closeAsync();
+      }
+      this.valid = false;
+      this.closeState = 'closed';
+    } catch (error) {
+      this.valid = false;
+      const msg = error instanceof Error ? error.message : String(error);
+      // Expo / our wrapper: already-closed native handles surface as expired / closed.
+      if (/sqlite_handle_expired|already closed|is closed|closed database/i.test(msg)) {
+        this.closeState = 'closed';
+        return;
+      }
+      this.closeState = 'unknown';
+      throw error;
+    }
   }
 }

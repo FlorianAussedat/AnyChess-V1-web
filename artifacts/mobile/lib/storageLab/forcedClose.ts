@@ -14,6 +14,7 @@ import { sourceKey } from '../gameLibrary/sqlite/migrationSource.ts';
 import {
   migrateSynthetic,
   libraryRoute,
+  type LabFailureCapture,
   type Point,
 } from '../gameLibrary/sqlite/migrationCoordinator.ts';
 import { syntheticLibrary } from './syntheticLibrary.ts';
@@ -45,6 +46,8 @@ const PROOF_FLAG = 'anychess.storagelab.forced_close.pre_interrupt_proof';
 const REPORT_FLAG = 'anychess.storagelab.forced_close.report';
 const INTERRUPT_COUNT_FLAG = 'anychess.storagelab.forced_close.interrupt_count';
 const STALL_FLAG = 'anychess.storagelab.forced_close.stall';
+/** Failed resume/prepare attempts (durable) — distinct from successful resumes. */
+const ATTEMPTS_FLAG = 'anychess.storagelab.forced_close.failed_attempts';
 
 export type ForcedCloseProof = {
   capturedAt: string;
@@ -83,7 +86,26 @@ export type ForcedCloseResumeResult = {
   resumeClassificationDetail: string;
   /** True only when mandatory checks for this resume kind all passed. */
   resumeOk: boolean;
+  /** Journal state observed before migrateSynthetic on this resume. */
+  journalStateBeforeResume?: string | null;
+  /** True when copy already finished (validating/published) before this resume. */
+  copyCompleteBeforeResume?: boolean;
+  /** Note: validating resume cursor must not be sold as a new physical proof. */
+  resumeRoleNote?: string;
+  labCapture?: LabFailureCapture | null;
   error?: string;
+};
+
+export type ForcedCloseFailedAttempt = {
+  at: string;
+  kind: 'prepare' | 'resume';
+  operationId: string | null;
+  journalState: string | null;
+  cursor: number | null;
+  safeFailureCode: string | null;
+  labCapture: LabFailureCapture | null;
+  connectionId: string | null;
+  detail: string;
 };
 
 export type ForcedCloseReport = {
@@ -95,6 +117,8 @@ export type ForcedCloseReport = {
   generatedAt: string;
   preInterruptProofs: ForcedCloseProof[];
   lastResume: ForcedCloseResumeResult | null;
+  /** Failed prepare/resume attempts (vc11) — exported even when resume incomplete. */
+  failedAttempts: ForcedCloseFailedAttempt[];
   status: ForcedCloseStatus;
   stall: ForcedCloseStallDiagnosis | null;
 };
@@ -163,6 +187,20 @@ async function appendProof(proof: ForcedCloseProof): Promise<ForcedCloseProof[]>
   return next;
 }
 
+async function appendFailedAttempt(
+  attempt: ForcedCloseFailedAttempt,
+): Promise<ForcedCloseFailedAttempt[]> {
+  const flags = await flagKv();
+  const prev = (await readJsonFlag<ForcedCloseFailedAttempt[]>(ATTEMPTS_FLAG)) ?? [];
+  const next = [...prev, attempt].slice(-20);
+  await flags.set(ATTEMPTS_FLAG, JSON.stringify(next));
+  return next;
+}
+
+export async function readForcedCloseFailedAttempts(): Promise<ForcedCloseFailedAttempt[]> {
+  return (await readJsonFlag<ForcedCloseFailedAttempt[]>(ATTEMPTS_FLAG)) ?? [];
+}
+
 export async function readOperationSnapshot(db: OpeningsSqlDatabase): Promise<{
   operationId: string | null;
   cursor: number | null;
@@ -225,7 +263,8 @@ export async function readOperationSnapshot(db: OpeningsSqlDatabase): Promise<{
  * safe stages. Hold + durable proof only after commit.
  */
 export function createForcedClosePointHandler(opts: {
-  db: OpeningsSqlDatabase;
+  /** Live handle or getter — must follow NativeLabSession.db after reopen (vc11). */
+  db: OpeningsSqlDatabase | (() => OpeningsSqlDatabase);
   onStage?: (stage: Point, cursor: number) => void;
   holdAt?: Point;
   holdMs?: number;
@@ -236,6 +275,7 @@ export function createForcedClosePointHandler(opts: {
   /** Invoked after a durable post-commit proof is persisted. */
   onProof?: (proof: ForcedCloseProof) => void;
 }): (stage: Point, cursor: number) => Promise<void> {
+  const getDb = typeof opts.db === 'function' ? opts.db : () => opts.db as OpeningsSqlDatabase;
   return async (stage, cursor) => {
     const flags = await flagKv();
     opts.onStage?.(stage, cursor);
@@ -252,7 +292,8 @@ export function createForcedClosePointHandler(opts: {
     // Safe outer read — prepared / after_commit / validating / published / before_prepare.
     let snap: Awaited<ReturnType<typeof readOperationSnapshot>> | null = null;
     try {
-      if (opts.db.usable === false) {
+      const db = getDb();
+      if (db.usable === false) {
         await flags.set(
           STALL_FLAG,
           JSON.stringify({
@@ -263,7 +304,7 @@ export function createForcedClosePointHandler(opts: {
         );
         return;
       }
-      snap = await readOperationSnapshot(opts.db);
+      snap = await readOperationSnapshot(db);
       if (snap.operationId) {
         opts.operationIdRef.current = snap.operationId;
         await flags.set(OP_FLAG, snap.operationId);
@@ -435,6 +476,10 @@ async function persistForcedCloseReportLight(opts: {
     journalState: opts.statusHint?.journalState ?? prev?.status.journalState ?? null,
   };
 
+  const attempts =
+    (await readJsonFlag<ForcedCloseFailedAttempt[]>(ATTEMPTS_FLAG)) ??
+    prev?.failedAttempts ??
+    [];
   const next: ForcedCloseReport = {
     kind: 'anychess.storage_lab.forced_close.v1',
     failureKind: 'physical_force_stop',
@@ -445,6 +490,7 @@ async function persistForcedCloseReportLight(opts: {
     preInterruptProofs: proofs,
     lastResume:
       opts.lastResume !== undefined ? opts.lastResume : (prev?.lastResume ?? null),
+    failedAttempts: attempts,
     status: statusFromFlags,
     stall: opts.stall !== undefined ? opts.stall : (prev?.stall ?? null),
   };
@@ -603,7 +649,7 @@ export async function prepareAndHoldForcedClose(opts: {
     // Init succeeded — now arm and replace synthetic source.
     await flags.clearFlags();
     const AsyncStorage = (await import('@react-native-async-storage/async-storage')).default;
-    await AsyncStorage.multiRemove([PROOF_FLAG, REPORT_FLAG]);
+    await AsyncStorage.multiRemove([PROOF_FLAG, REPORT_FLAG, ATTEMPTS_FLAG]);
     await flags.set(ARM_FLAG, '1');
     await flags.set(INTERRUPT_COUNT_FLAG, '0');
     armed = true;
@@ -614,26 +660,49 @@ export async function prepareAndHoldForcedClose(opts: {
     await kv.inject(sourceKey, JSON.stringify(syntheticLibrary(FORCED_CLOSE_SIZE)));
     kv.locked = true;
 
-    await migrateSynthetic({
-      owner: FORCED_CLOSE_OWNER,
-      kv,
-      db: session.db,
-      labKind: 'android_storage_lab',
-      reopen: session.reopen,
-      point: createForcedClosePointHandler({
+    const prepareCapture: { current: LabFailureCapture | null } = { current: null };
+    try {
+      await migrateSynthetic({
+        owner: FORCED_CLOSE_OWNER,
+        kv,
         db: session.db,
-        onStage: opts.onStage,
-        holdAt: 'after_commit',
-        holdMs,
-        operationIdRef,
-        heldRef,
-        onProof: (proof) => {
-          heldProof = proof;
-          heldCursor = proof.cursor;
-          opts.onProofReady?.(proof);
+        labKind: 'android_storage_lab',
+        reopen: session.reopen,
+        labCapture: (info) => {
+          prepareCapture.current = { ...info, connectionId: session.connectionId };
         },
-      }),
-    });
+        point: createForcedClosePointHandler({
+          db: () => session.db,
+          onStage: opts.onStage,
+          holdAt: 'after_commit',
+          holdMs,
+          operationIdRef,
+          heldRef,
+          onProof: (proof) => {
+            heldProof = proof;
+            heldCursor = proof.cursor;
+            opts.onProofReady?.(proof);
+          },
+        }),
+      });
+    } catch (error) {
+      const code = error instanceof Error ? error.message : String(error);
+      await appendFailedAttempt({
+        at: new Date().toISOString(),
+        kind: 'prepare',
+        operationId: operationIdRef.current,
+        journalState: null,
+        cursor: heldCursor || null,
+        safeFailureCode: code,
+        labCapture: prepareCapture.current,
+        connectionId: session.connectionId,
+        detail: prepareCapture.current
+          ? `${prepareCapture.current.phase}/${prepareCapture.current.functionName}: ${prepareCapture.current.originalMessage}`
+          : code,
+      });
+      await persistForcedCloseReportLight({ statusHint: null }).catch(() => {});
+      throw error;
+    }
     return {
       heldAt: heldRef.current ?? 'after_commit',
       cursor: heldCursor,
@@ -701,16 +770,36 @@ export async function resumeForcedCloseMigration(opts: {
   const expectedOp = (await flags.get(OP_FLAG)) ?? lastProof?.operationId ?? null;
   const preInterruptCursor = lastProof?.cursor ?? null;
 
-  // reset: false — preserve existing journal / recipe data
-  const session = await openNativeStorageLab(FORCED_CLOSE_OWNER, { reset: false });
+  // reset: false — preserve existing journal / recipe / proofs / DB (vc10 op).
+  const session = await openNativeStorageLab(FORCED_CLOSE_OWNER, {
+    reset: false,
+    purpose: 'forced-close-resume',
+  });
   const operationIdRef = { current: expectedOp };
   const heldRef = { current: null as Point | null };
   let resumeStartCursor: number | null = null;
   let firstStageSeen = false;
+  const labCaptureRef: { current: LabFailureCapture | null } = { current: null };
+  let journalStateBeforeResume: string | null = null;
+  let copyCompleteBeforeResume = false;
+  let resumeRoleNote = '';
 
   try {
     const beforeSnap = await readOperationSnapshot(session.db);
     resumeStartCursor = beforeSnap.cursor;
+    journalStateBeforeResume = beforeSnap.state;
+    copyCompleteBeforeResume =
+      beforeSnap.state === 'validating' || beforeSnap.state === 'published';
+    if (copyCompleteBeforeResume) {
+      resumeRoleNote =
+        `Journal already ${beforeSnap.state} at cursor=${beforeSnap.cursor} before resume — ` +
+        `this is validation/publish continuation, not a new physical interrupt proof ` +
+        `(durable physical proof stays at cursor=${preInterruptCursor ?? 'n/a'}).`;
+    } else {
+      resumeRoleNote =
+        `Journal ${beforeSnap.state ?? 'unknown'} at cursor=${beforeSnap.cursor}; ` +
+        `physical proof cursor=${preInterruptCursor ?? 'n/a'} kept separate.`;
+    }
     if (beforeSnap.operationId) {
       operationIdRef.current = beforeSnap.operationId;
       await flags.set(OP_FLAG, beforeSnap.operationId);
@@ -722,8 +811,11 @@ export async function resumeForcedCloseMigration(opts: {
       db: session.db,
       labKind: 'android_storage_lab',
       reopen: session.reopen,
+      labCapture: (info) => {
+        labCaptureRef.current = { ...info, connectionId: session.connectionId };
+      },
       point: createForcedClosePointHandler({
-        db: session.db,
+        db: () => session.db,
         onStage: (stage, cursor) => {
           if (!firstStageSeen) {
             firstStageSeen = true;
@@ -841,6 +933,10 @@ export async function resumeForcedCloseMigration(opts: {
       physicalInterruptValidated: classification.physicalInterruptValidated,
       resumeClassificationDetail: classification.detail,
       resumeOk: resumeOkFinal,
+      journalStateBeforeResume,
+      copyCompleteBeforeResume,
+      resumeRoleNote,
+      labCapture: labCaptureRef.current,
       error: resumeOkFinal
         ? undefined
         : [
@@ -864,6 +960,54 @@ export async function resumeForcedCloseMigration(opts: {
 
     await persistForcedCloseReport({ lastResume: result, stall: null });
     return result;
+  } catch (error) {
+    const code = error instanceof Error ? error.message : String(error);
+    const cap = labCaptureRef.current;
+    await appendFailedAttempt({
+      at: new Date().toISOString(),
+      kind: 'resume',
+      operationId: operationIdRef.current ?? expectedOp,
+      journalState: journalStateBeforeResume,
+      cursor: resumeStartCursor,
+      safeFailureCode: code,
+      labCapture: cap,
+      connectionId: session.connectionId,
+      detail: cap
+        ? `${cap.phase}/${cap.functionName} cursor=${cap.cursor}: ${cap.originalMessage}`
+        : code,
+    });
+    // Preserve source, journal, proofs, DB — only record the failed attempt.
+    await persistForcedCloseReportLight({
+      statusHint: null,
+      lastResume: {
+        backend: 'async_v1',
+        games: null,
+        integrityCheck: null,
+        digests: { source: null, target: null },
+        operationId: operationIdRef.current ?? expectedOp,
+        resumeStartCursor,
+        preInterruptCursor,
+        sameOperationId: false,
+        resumedNotFromZero: false,
+        noDuplication: false,
+        integrityAfterReopen: null,
+        interruptCount: Number((await flags.get(INTERRUPT_COUNT_FLAG)) ?? '0'),
+        preInterruptProof: lastProof,
+        preInterruptProofs: preProofs,
+        resumeKind: 'published_without_sufficient_physical_proof',
+        physicalInterruptValidated: false,
+        resumeClassificationDetail: resumeRoleNote || 'resume_failed',
+        resumeOk: false,
+        journalStateBeforeResume,
+        copyCompleteBeforeResume,
+        resumeRoleNote,
+        labCapture: cap,
+        error: cap
+          ? `labCapture:${cap.phase}/${cap.functionName}:${cap.originalMessage}`
+          : code,
+      },
+    }).catch(() => {});
+    throw error;
   } finally {
     // Session may already be closed before integrity reopen — only close if still usable.
     if (session.db.usable !== false) {

@@ -17,6 +17,7 @@ import {
   nextLabConnectionId,
   readLabSqliteLog,
   registerLabConnection,
+  syncOrCloseLabConnection,
   withLabSqliteGate,
 } from './labSqliteGate.ts';
 
@@ -199,7 +200,9 @@ export async function openNativeStorageLab(
       },
       reopen: async () =>
         withLabSqliteGate(dbName, 'reopen', async () => {
-          await closeLabConnectionStrict(dbName, currentId);
+          // migrationCoordinator closes the engine first (`await db.close()`), then
+          // calls port.reopen(). Sync registry — never double-close a succeeded native close.
+          await syncOrCloseLabConnection(dbName, currentId);
           const next = await openRegisteredHandle(dbName, 'reopen');
           handle = next.handle;
           currentId = next.connectionId;
@@ -209,7 +212,7 @@ export async function openNativeStorageLab(
         }),
       close: async () =>
         withLabSqliteGate(dbName, 'close', async () => {
-          await closeLabConnectionStrict(dbName, currentId);
+          await syncOrCloseLabConnection(dbName, currentId);
         }),
     };
     return session;
