@@ -6,33 +6,35 @@
 | --- | --- |
 | PR | [#231](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/231) (brouillon) |
 | Package | `com.anychess.storagelab` |
-| versionCode | `5` (vc1…vc4 — même signature, maj in-place) |
+| versionCode | `6` (vc1…vc5 — même signature, maj in-place) |
 | versionName | `0.0.8` |
 | ABI | `arm64-v8a` (Pixel 8 Pro) |
-| SHA Git embarqué | `cb5f786cd29d2cc0e3ddcefb91fec1b1fab50fe5` |
-| Fichier | `AnyChess-StorageLab-arm64-v8a-vc5.apk` |
-| SHA-256 APK | `d2dcd35e56c429d74253ada0d786504d6e5d02ca31be355536aa1d9ae22a592c` |
-| Signature | CN=AnyChess Storage Lab · cert `ea287e0c…6f07` (identique vc1–vc4) |
-| Tag prérelease | [`storage-lab-vc5`](https://github.com/FlorianAussedat/AnyChess-V1-web/releases/tag/storage-lab-vc5) |
-| Lien APK direct | https://github.com/FlorianAussedat/AnyChess-V1-web/releases/download/storage-lab-vc5/AnyChess-StorageLab-arm64-v8a-vc5.apk |
-| Cause / preuve | [lot02c-storage-lab-vc5-workspace.md](lot02c-storage-lab-vc5-workspace.md) |
+| SHA Git embarqué | `0b030c82547bb810baa50a2c9380d5e12d48ad05` |
+| Fichier | `AnyChess-StorageLab-arm64-v8a-vc6.apk` |
+| SHA-256 APK | `b6552a18bab68b3d34009f07075bb0952a1e62ad51af3d013d4b0847353883ba` |
+| Signature | CN=AnyChess Storage Lab · cert `ea287e0c…6f07` (identique vc1–vc5) |
+| Tag prérelease | [`storage-lab-vc6`](https://github.com/FlorianAussedat/AnyChess-V1-web/releases/tag/storage-lab-vc6) |
+| Lien APK direct | https://github.com/FlorianAussedat/AnyChess-V1-web/releases/download/storage-lab-vc6/AnyChess-StorageLab-arm64-v8a-vc6.apk |
+| Cause / preuve | [lot02c-storage-lab-vc6-integrity.md](lot02c-storage-lab-vc6-integrity.md) |
 
 ## Correctifs cumulés
 
-- **vc3** : entrée JS dédiée (boot lab validé Pixel)
-- **vc4** : SHA-256 via expo-crypto (`unreadable` résolu ; 6 vecteurs OK Pixel)
-- **vc5** : create vs reopen workspace (plus de `workspace_changed` sur réouverture)
+- **vc3** : entrée JS dédiée
+- **vc4** : SHA-256 expo-crypto
+- **vc5** : create vs reopen workspace
+- **vc6** : faux négatif `integrity_after_reopen` (`lengthOf` ≠ games)
 
 ## Validation hors Pixel
 
-- `test:storage-lab` : 37/37
-- Typecheck mobile : OK
-- Bundle : `createLabWorkspace` / `reopenLabWorkspace` / `expo-crypto` / entry lab ; pas d’`expo-router/entry`
-- Certificat = vc4
+- `test:storage-lab` : 41/41
+- Typecheck : OK
+- Bundle : `evaluateIntegrityAfterReopen`, entry lab, expo-crypto ; pas d’`expo-router/entry`
+- Certificat = vc5
+- PSS : **non validé** (pas de sonde `Debug.MemoryInfo` dans cette passe)
 
 ## Limite
 
-**Aucun test d’exécution Android** ici (pas de `/dev/kvm`). Recette Pixel requise.
+**Aucun test d’exécution Android** ici (pas de `/dev/kvm`).
 
 ## Hors scope
 
