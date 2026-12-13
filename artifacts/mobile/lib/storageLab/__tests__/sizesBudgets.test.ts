@@ -116,6 +116,20 @@ describe('Storage Lab vc7 size selection (non-regression)', () => {
     assert.match(runner, /startMemorySampling|StorageLabMemory|androidPss/);
   });
 
+  it('forcedClose never outer-reads DB from in-TX point stages (source contract)', () => {
+    const src = readFileSync(join(mobileRoot, 'lib/storageLab/forcedClose.ts'), 'utf8');
+    // Handler must classify stages; raw readOperationSnapshot must not sit
+    // unconditionally in the point callback body.
+    assert.match(src, /createForcedClosePointHandler/);
+    assert.match(src, /pointIsInsideTransaction|pointAllowsOuterDbRead/);
+    assert.match(src, /pointIsPostClose/);
+    assert.doesNotMatch(
+      src,
+      /point:\s*async\s*\([^)]*\)\s*=>\s*\{[^}]*readOperationSnapshot\(session\.db\)/s,
+    );
+  });
+
+
   it('ships the StorageLabMemory native module for PSS sampling', () => {
     const kt = readFileSync(
       join(

@@ -102,8 +102,8 @@ function resolveAndroidVariant(variant, env = process.env) {
         : stable
           ? STABLE_PACKAGE
           : STANDALONE_PACKAGE;
-  // Storage Lab: vc1=1 … vc7=7 — same package/signature, monotonic versionCode.
-  const versionCode = development ? 1 : preview ? 30 : storagelab ? 7 : stable ? 8 : 2;
+  // Storage Lab: vc1=1 … vc8=8 — same package/signature, monotonic versionCode.
+  const versionCode = development ? 1 : preview ? 30 : storagelab ? 8 : stable ? 8 : 2;
   return {
     expo: {
       ...base,

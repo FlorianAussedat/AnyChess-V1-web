@@ -30,11 +30,14 @@ import {
 import { readNativeFreeDiskBytes } from '@/lib/storageLab/diskSpace.ts';
 import {
   FORCED_CLOSE_SIZE,
+  diagnoseForcedCloseStall,
   prepareAndHoldForcedClose,
+  readForcedCloseProofs,
   readForcedCloseReport,
   readForcedCloseStatus,
   resumeForcedCloseMigration,
   type ForcedCloseReport,
+  type ForcedCloseStallDiagnosis,
   type ForcedCloseStatus,
 } from '@/lib/storageLab/forcedClose.ts';
 import {
@@ -101,6 +104,7 @@ export function StorageLabScreen() {
   const [envProbe, setEnvProbe] = useState<EnvProbeReport | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [memProbe, setMemProbe] = useState(false);
+  const [stall, setStall] = useState<ForcedCloseStallDiagnosis | null>(null);
   const offline = useMemo(() => storageLabOfflinePolicy(), []);
   const gitSha = useMemo(() => readStorageLabGitSha(), []);
   const pkg = useMemo(() => readStorageLabPackage(), []);
@@ -121,7 +125,28 @@ export function StorageLabScreen() {
     void readForcedCloseReport()
       .then(setForcedReport)
       .catch(() => setForcedReport(null));
-    void readLabHistory().then(setHistory).catch(() => setHistory([]));
+    void diagnoseForcedCloseStall()
+      .then(setStall)
+      .catch(() => setStall(null));
+    // Restore last matrix / env from durable history (avoid NOT_RUN after relaunch).
+    void readLabHistory()
+      .then((hist) => {
+        setHistory(hist);
+        const latestMatrix = hist.find((h) => h.kind === 'matrix' && h.report);
+        const latestEnv =
+          hist.find((h) => h.kind === 'env_probe' && h.envProbe) ??
+          hist.find((h) => h.envProbe);
+        const latestForced = hist.find((h) => h.kind === 'forced_close' && h.forcedClose);
+        if (latestMatrix?.report) {
+          setReport(latestMatrix.report);
+          setResults(latestMatrix.report.scenarios);
+        }
+        if (latestEnv?.envProbe) setEnvProbe(latestEnv.envProbe);
+        if (latestForced?.forcedClose && !forcedReport) {
+          setForcedReport(latestForced.forcedClose);
+        }
+      })
+      .catch(() => setHistory([]));
   }, []);
 
   const remaining = useMemo(
@@ -192,7 +217,35 @@ export function StorageLabScreen() {
     }
   }, [size, exactSizes, fr, envProbe]);
 
+  const runStallDiagnose = useCallback(async () => {
+    setError(null);
+    try {
+      const d = await diagnoseForcedCloseStall();
+      setStall(d);
+      setForced(d.status);
+      setLiveStage(
+        d.stalled
+          ? `STALL · ${d.reason} · resumeWithoutReset=${d.canResumeWithoutReset} · no concurrent migrate`
+          : `ok · ${d.detail}`,
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, []);
+
   const armForcedClose = useCallback(async () => {
+    // Never arm a second migration while a stalled armed op needs resume.
+    const d = await diagnoseForcedCloseStall();
+    setStall(d);
+    if (d.stalled && d.canResumeWithoutReset) {
+      setError(
+        fr
+          ? 'Opération armée bloquée détectée — ne pas relancer Préparer. Utiliser Reprendre (sans reset).'
+          : 'Stalled armed operation detected — do not arm again. Use Resume (no reset).',
+      );
+      setForced(d.status);
+      return;
+    }
     setBusy(true);
     setError(null);
     setLiveStage('prepare…');
@@ -204,12 +257,14 @@ export function StorageLabScreen() {
       setLiveStage('hold ended without force-stop — migration may have finished');
       setForced(await readForcedCloseStatus());
       setForcedReport(await readForcedCloseReport());
+      setStall(await diagnoseForcedCloseStall());
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      setStall(await diagnoseForcedCloseStall().catch(() => null));
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [fr]);
 
   const applyForcedResumeResult = useCallback(
     async (out: Awaited<ReturnType<typeof resumeForcedCloseMigration>>) => {
@@ -219,6 +274,8 @@ export function StorageLabScreen() {
       setForced(await readForcedCloseStatus());
       const frReport = await readForcedCloseReport();
       setForcedReport(frReport);
+      setStall(await diagnoseForcedCloseStall());
+      const proofs = await readForcedCloseProofs();
       const passed =
         out.backend === 'sqlite_v1' &&
         out.games === FORCED_CLOSE_SIZE &&
@@ -229,6 +286,7 @@ export function StorageLabScreen() {
         out.resumedNotFromZero &&
         out.noDuplication &&
         (out.integrityAfterReopen?.passed ?? false);
+      void proofs;
       setResults((prev) => {
         const base =
           prev ??
@@ -244,7 +302,7 @@ export function StorageLabScreen() {
             ? {
                 ...r,
                 status: passed ? 'passed' : 'failed',
-                detail: `backend=${out.backend} games=${out.games} op=${out.operationId} cursorResume=${out.resumeStartCursor} pre=${out.preInterruptCursor} sameOp=${out.sameOperationId} notZero=${out.resumedNotFromZero} noDup=${out.noDuplication} reopen=${out.integrityAfterReopen?.detail ?? 'n/a'}`,
+                detail: `backend=${out.backend} games=${out.games} op=${out.operationId} cursorResume=${out.resumeStartCursor} pre=${out.preInterruptCursor} sameOp=${out.sameOperationId} notZero=${out.resumedNotFromZero} noDup=${out.noDuplication} proofs=${out.preInterruptProofs.length} reopen=${out.integrityAfterReopen?.detail ?? 'n/a'}`,
                 endedAt: new Date().toISOString(),
                 execution: 'manual',
                 outcomeKind: 'manual',
@@ -557,6 +615,39 @@ export function StorageLabScreen() {
           ? `Physique · KV AsyncStorage · ${FORCED_CLOSE_SIZE} parties · distinct de disk_full simulé`
           : `Physical · AsyncStorage KV · ${FORCED_CLOSE_SIZE} games · distinct from simulated disk_full`}
       </Text>
+      {stall?.stalled ? (
+        <View style={styles.card} testID="storage-lab-stall">
+          <Text style={[styles.status, { color: STATUS_COLOR.failed }]}>stall</Text>
+          <Text style={styles.cardTitle}>
+            {fr ? 'Blocage détecté (pas de 2ᵉ migration)' : 'Stall detected (no 2nd migration)'}
+          </Text>
+          <Text style={styles.body} selectable>
+            {stall.reason}
+          </Text>
+          <Text style={styles.meta} selectable>
+            {stall.detail}
+          </Text>
+          <Text style={styles.ok}>
+            {stall.canResumeWithoutReset
+              ? fr
+                ? 'Reprendre sans reset — journal préservé.'
+                : 'Resume without reset — journal preserved.'
+              : fr
+                ? 'Reprise sans reset non recommandée.'
+                : 'Resume without reset not recommended.'}
+          </Text>
+        </View>
+      ) : null}
+      <Pressable
+        disabled={busy}
+        onPress={() => void runStallDiagnose()}
+        style={[styles.btnSecondary, busy && styles.btnDisabled]}
+        testID="storage-lab-diagnose-stall"
+      >
+        <Text style={styles.btnText}>
+          {fr ? 'Diagnostiquer le blocage (sans migrer)' : 'Diagnose stall (no migrate)'}
+        </Text>
+      </Pressable>
       {FORCED_CLOSE_GUIDE.map((step, i) => (
         <Pressable
           key={step.id}

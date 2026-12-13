@@ -13,7 +13,15 @@ export {
   resumeForcedCloseMigration,
   readForcedCloseStatus,
   readForcedCloseReport,
+  diagnoseForcedCloseStall,
+  readForcedCloseProofs,
+  createForcedClosePointHandler,
 } from './forcedClose.ts';
+export {
+  POINT_DB_ACCESS,
+  pointAllowsOuterDbRead,
+  pointIsInsideTransaction,
+} from './pointDbAccess.ts';
 export { readStorageLabGitSha } from './buildInfo.ts';
 export { readNativeFreeDiskBytes } from './diskSpace.ts';
 export { resolveExactMatrixSizes, requiresLargeVolumeConfirm } from './sizes.ts';
