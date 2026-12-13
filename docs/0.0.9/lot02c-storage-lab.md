@@ -10,12 +10,13 @@ Laboratoire de stockage Android indépendant pour la recette native 02C et les l
 |Package|`com.anychess.storagelab`|
 |Client|`EXPO_PUBLIC_APP_CLIENT=storagelab`|
 |Variante|`ANYCHESS_VARIANT=storagelab`|
-|versionCode|6 (indépendant — ne modifie pas app/preview/dev ; vc1=1 … vc5=5)|
+|versionCode|7 (indépendant — ne modifie pas app/preview/dev ; vc1=1 … vc7=7)|
 |Entrée JS|`storageLab/entry.js` (pin Gradle — pas le layout produit)|
 |Scheme|`anychessstoragelab`|
 |Base Git|HEAD 02C `56b9468415eaa63cbe279e46bc022509318a8f27` (#229 merge `6761a35…`)|
 |PR|[#231](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/231) (brouillon)|
-|SHA tip|HEAD de `cursor/storage-lab-android-ea59` (annoncé dans la PR)|
+|SHA tip|`343eed9f1eb85f332a5df3f6a9dde9d32cca2aa3` (vc7)|
+|APK|voir [lot02c-storage-lab-apk-delivery.md](lot02c-storage-lab-apk-delivery.md)|
 
 Installation simultanée possible avec AnyChess, Preview et Dev. Sandbox Android distincte. Hors ligne. Pas de Supabase, pas de sync, pas de compte réel. Données synthétiques uniquement.
 
@@ -32,7 +33,7 @@ Installation simultanée possible avec AnyChess, Preview et Dev. Sandbox Android
 - Harnais Node (`lib/storageLab/harnessNode.ts`) pour la matrice automatisée.
 - Adaptateur natif Expo SQLite (`nativeSession.ts`, `nativeRunner.ts`).
 - UI `StorageLabScreen` : tailles 0…50k, matrice, guide d’interruption forcée, export rapport.
-- Instrumentation : phases, decode mémoire Node si dispo, disque injecté, tailles SQLite ; **PSS Android = unavailable** (pas d’estimation substituée).
+- Instrumentation : phases, decode mémoire Node si dispo, disque natif, tailles SQLite/WAL/SHM/journal ; **PSS Android** via module `StorageLabMemory` (pic observé — jamais un max absolu garanti). Sans sonde → mémoire failed/not_run.
 
 ## Procédure de build APK (locale)
 
