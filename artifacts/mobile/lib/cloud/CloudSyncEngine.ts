@@ -631,7 +631,7 @@ export class CloudSyncEngine {
     if (await this.activeOwnerId() !== previous) throw new Error('workspace_changed');
     await this.storage.setItem(CLOUD_ACTIVE_USER_KEY, target);
     if (await this.activeOwnerId() !== target) throw new Error('workspace_changed');
-    if (db && control) await recordWorkspace(db, {...control, pending:target}, target, null);
+    if (db && control) await recordWorkspace(db, {...control, epoch:(control.epoch ?? 0)+1, pending:target}, target, null);
     return had;
   }
 

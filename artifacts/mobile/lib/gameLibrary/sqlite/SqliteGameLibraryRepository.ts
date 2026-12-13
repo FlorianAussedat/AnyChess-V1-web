@@ -217,6 +217,8 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
    */
   private boundOwnerId: string | null = null;
   /** Durable invalidation after owner mismatch — reuse is forbidden. */
+  private epoch?: number;
+  private generation?: number;
   private retired = false;
   private writeCount = 0;
 
@@ -253,13 +255,15 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
    */
   async reattachToBoundOwner(): Promise<GameLibraryScope> {
     this.retired = false;
+    this.epoch = undefined;
+    this.generation = undefined;
     this.scope = null;
     this.boundOwnerId = null;
-    return this.resolveScope();
+    return this.db.withTransaction(tx => this.resolveScope(tx));
   }
 
   async getScope(): Promise<GameLibraryScope> {
-    return this.resolveScope();
+    return this.db.withTransaction(tx => this.resolveScope(tx));
   }
 
   /**
@@ -272,6 +276,7 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
       this.assertOwnerContinuity(control.owner);
       let active = await this.readActiveGeneration(tx, control.owner);
       if (active === null) {
+        if(await tx.getFirst("SELECT 1 FROM game_library_meta WHERE workspace_id=? AND generation=0 AND key='migration_lock'",[control.owner])) throw new Error('generation_reserved');
         active = 1;
         await this.upsertLibraryMeta(
           tx,
@@ -288,40 +293,12 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
     return scope;
   }
 
-  /**
-   * Explicitly moves the active generation of the bound owner.
-   * Requires `allowPublish: true` — never call this for casual reads/writes.
-   * 02C must combine this with the journal update in one authorized transaction.
-   */
+  /** Publication requires a physically reopened and verified target. */
   async ensureActiveGeneration(
-    generation: number,
-    authorization?: GenerationPublishAuthorization,
+    _generation: number,
+    _authorization?: GenerationPublishAuthorization,
   ): Promise<GameLibraryScope> {
-    assertGenerationNumber(generation);
-    if (!authorization?.allowPublish) {
-      throw new Error('generation_publish_forbidden');
-    }
-    if (
-      authorization.reason !== 'test' &&
-      authorization.reason !== 'migration_02c'
-    ) {
-      throw new Error('generation_publish_forbidden');
-    }
-    const scope = await this.db.withTransaction(async (tx) => {
-      const control = await this.readBoundControl(tx);
-      this.assertOwnerContinuity(control.owner);
-      await this.upsertLibraryMeta(
-        tx,
-        control.owner,
-        LIBRARY_CONTROL_GENERATION,
-        META_ACTIVE_GENERATION,
-        String(generation),
-      );
-      await this.ensureUnfiledFolderTx(tx, control.owner, generation);
-      return { workspaceId: control.owner, generation };
-    });
-    this.bindScope(scope);
-    return scope;
+    throw new Error('generation_publish_forbidden');
   }
 
   /**
@@ -335,6 +312,8 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
       this.assertOwnerContinuity(control.owner);
       const active = await this.readActiveGeneration(tx, control.owner);
       if (active === null) throw new Error('generation_unbound');
+      if (await tx.getFirst("SELECT 1 FROM game_library_meta WHERE workspace_id=? AND generation=0 AND key='migration_lock'",[control.owner])) throw new Error('generation_reserved');
+      if (await tx.getFirst('SELECT 1 FROM migration_operations WHERE owner_id=? AND target_generation=?',[control.owner,targetGeneration])) throw new Error('generation_reserved');
       if (targetGeneration === active) throw new Error('generation_is_active');
       await this.upsertLibraryMeta(
         tx,
@@ -1015,6 +994,10 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
         [op.operationId],
       );
       if (existing) throw new Error('migration_operation_exists');
+      if (await tx.getFirst(
+        'SELECT 1 FROM migration_operations WHERE owner_id=? AND target_generation=?',
+        [op.ownerId,op.targetGeneration],
+      )) throw new Error('generation_reserved');
       await tx.run(
         `INSERT INTO migration_operations
           (operation_id, owner_id, source_revision, target_generation, state,
@@ -1105,6 +1088,7 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
       if (nextState !== current.state) {
         assertMigrationStateTransition(current.state, nextState);
       }
+      if (nextState === 'published' || current.detail?.protocol === '02C') throw new Error('generation_publish_forbidden');
       next.updatedAt = Math.max(Date.now(), current.updatedAt + 1);
       await tx.run(
         `UPDATE migration_operations SET
@@ -1182,6 +1166,7 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
   }
 
   private bindScope(scope: GameLibraryScope): void {
+    this.generation = scope.generation;
     this.boundOwnerId = scope.workspaceId;
     this.scope = scope;
   }
@@ -1201,6 +1186,10 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
       this.scope = null;
       throw new Error('owner_pending');
     }
+    const epoch = control.epoch ?? 0;
+    if (this.epoch !== undefined && this.epoch !== epoch) this.retire();
+    this.epoch = epoch;
+    if (this.generation !== undefined && await this.readActiveGeneration(handle,control.owner) !== this.generation) this.retire();
     return { owner: control.owner };
   }
 
