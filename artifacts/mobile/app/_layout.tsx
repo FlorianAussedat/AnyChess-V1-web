@@ -42,13 +42,17 @@ import { loadActivitySessions } from '@/lib/activitySessions';
 import { bindPgnTranslationLifecycle, reconcilePgnTranslationAfterBoot } from '@/lib/pgnComments';
 import { useReleaseEphemeralOpeningSession } from '@/hooks/useReleaseEphemeralOpeningSession';
 import { runPersonalBackupBootGate } from '@/lib/personalBackup/bootResume';
-import { isStorageLabRuntime } from '@/lib/storageLab/environment.ts';
+import {
+  isStorageLabRuntime,
+  shouldBypassProductBootstrap,
+} from '@/lib/storageLab/environment.ts';
 import { StorageLabScreen } from '@/components/storageLab/StorageLabScreen.tsx';
 
 holdNativeSplash();
 
 const queryClient = new QueryClient();
-const STORAGE_LAB = isStorageLabRuntime();
+/** Evaluated once at module load — uses EXPO_PUBLIC_* and/or baked expo config. */
+const STORAGE_LAB = shouldBypassProductBootstrap();
 
 /**
  * Root navigator. Each game mode is its own route with its own isolated

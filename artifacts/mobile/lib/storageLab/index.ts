@@ -15,3 +15,8 @@ export {
 } from './forcedClose.ts';
 export { readStorageLabGitSha } from './buildInfo.ts';
 export { readNativeFreeDiskBytes } from './diskSpace.ts';
+export {
+  isStorageLabRuntime,
+  shouldBypassProductBootstrap,
+  assertStorageLabBuildIdentity,
+} from './environment.ts';
