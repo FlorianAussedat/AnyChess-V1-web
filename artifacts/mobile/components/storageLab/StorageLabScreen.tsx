@@ -15,12 +15,17 @@ import { SCENARIOS, type ScenarioResult } from '@/lib/storageLab/scenarios.ts';
 import { FORCED_CLOSE_GUIDE, distinguishFailureKinds } from '@/lib/storageLab/interruptGuide.ts';
 import {
   buildConsolidatedReport,
+  consolidatedToJson,
   consolidatedToText,
   remainingValidations,
   reportToJson,
   reportToText,
   type StorageLabReport,
 } from '@/lib/storageLab/report.ts';
+import {
+  verifyPublishedLabMigration,
+  type VerifyPublishedResult,
+} from '@/lib/storageLab/verifyPublished.ts';
 import { runNativeAutomatedScenarios } from '@/lib/storageLab/nativeRunner.ts';
 import {
   readStorageLabGitSha,
@@ -51,7 +56,14 @@ import {
 } from '@/lib/storageLab/sizes.ts';
 import { evaluateVolumePreflight, VOLUME_BUDGETS } from '@/lib/storageLab/budgets.ts';
 import { isMemoryProbeAvailable } from '@/lib/storageLab/memoryProbe.ts';
-import { appendLabHistory, readLabHistory, type HistoryEntry } from '@/lib/storageLab/history.ts';
+import {
+  appendLabHistory,
+  latestEnvFromHistory,
+  latestMatrixFromHistory,
+  matrixReportsBySizeFromHistory,
+  readLabHistory,
+  type HistoryEntry,
+} from '@/lib/storageLab/history.ts';
 
 const STATUS_COLOR: Record<string, string> = {
   passed: '#1B7F4E',
@@ -105,6 +117,10 @@ export function StorageLabScreen() {
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [memProbe, setMemProbe] = useState(false);
   const [stall, setStall] = useState<ForcedCloseStallDiagnosis | null>(null);
+  const [verifyPub, setVerifyPub] = useState<VerifyPublishedResult | null>(null);
+  const [matrixBySize, setMatrixBySize] = useState<Record<string, StorageLabReport>>({});
+  const [matrixIsHistorical, setMatrixIsHistorical] = useState(false);
+  const [includeJsonExport, setIncludeJsonExport] = useState(false);
   const offline = useMemo(() => storageLabOfflinePolicy(), []);
   const gitSha = useMemo(() => readStorageLabGitSha(), []);
   const pkg = useMemo(() => readStorageLabPackage(), []);
@@ -128,26 +144,28 @@ export function StorageLabScreen() {
     void diagnoseForcedCloseStall()
       .then(setStall)
       .catch(() => setStall(null));
-    // Restore last matrix / env from durable history (avoid NOT_RUN after relaunch).
+    // Restore matrix (all volumes) + env from durable history after relaunch.
     void readLabHistory()
       .then((hist) => {
         setHistory(hist);
-        const latestMatrix = hist.find((h) => h.kind === 'matrix' && h.report);
-        const latestEnv =
-          hist.find((h) => h.kind === 'env_probe' && h.envProbe) ??
-          hist.find((h) => h.envProbe);
+        const bySize = matrixReportsBySizeFromHistory(hist);
+        setMatrixBySize(bySize);
+        const latest = latestMatrixFromHistory(hist);
+        if (latest) {
+          setReport(latest.report);
+          setResults(latest.report.scenarios);
+          const sameBinary = latest.gitSha && gitSha && latest.gitSha === gitSha;
+          setMatrixIsHistorical(!sameBinary);
+        }
+        const env = latestEnvFromHistory(hist);
+        if (env) setEnvProbe(env);
         const latestForced = hist.find((h) => h.kind === 'forced_close' && h.forcedClose);
-        if (latestMatrix?.report) {
-          setReport(latestMatrix.report);
-          setResults(latestMatrix.report.scenarios);
-        }
-        if (latestEnv?.envProbe) setEnvProbe(latestEnv.envProbe);
-        if (latestForced?.forcedClose && !forcedReport) {
-          setForcedReport(latestForced.forcedClose);
-        }
+        if (latestForced?.forcedClose) setForcedReport(latestForced.forcedClose);
+        const latestVerify = hist.find((h) => h.kind === 'verify_published' && h.verifyPublished);
+        if (latestVerify?.verifyPublished) setVerifyPub(latestVerify.verifyPublished);
       })
       .catch(() => setHistory([]));
-  }, []);
+  }, [gitSha]);
 
   const remaining = useMemo(
     () => remainingValidations({ matrix: report, forcedClose: forcedReport, envProbe }),
@@ -197,6 +215,8 @@ export function StorageLabScreen() {
       });
       setResults(out.results);
       setReport(out.report);
+      setMatrixIsHistorical(false);
+      setMatrixBySize((prev) => ({ ...prev, [String(size)]: out.report }));
       if (out.report.metrics.freeDiskBytes != null) {
         setFreeDisk(out.report.metrics.freeDiskBytes);
         setDiskAvail(
@@ -206,6 +226,8 @@ export function StorageLabScreen() {
       const hist = await appendLabHistory({
         kind: 'matrix',
         summary: `matrix n=${size} · ${out.report.scenarios.find((s) => s.id === 'automated_matrix')?.status ?? '?'}`,
+        size,
+        gitSha,
         report: out.report,
         envProbe: envProbe ?? undefined,
       });
@@ -215,7 +237,7 @@ export function StorageLabScreen() {
     } finally {
       setBusy(false);
     }
-  }, [size, exactSizes, fr, envProbe]);
+  }, [size, exactSizes, fr, envProbe, gitSha]);
 
   const runStallDiagnose = useCallback(async () => {
     setError(null);
@@ -269,24 +291,14 @@ export function StorageLabScreen() {
   const applyForcedResumeResult = useCallback(
     async (out: Awaited<ReturnType<typeof resumeForcedCloseMigration>>) => {
       setLiveStage(
-        `resume · backend=${out.backend} games=${out.games} sameOp=${out.sameOperationId} notZero=${out.resumedNotFromZero} dupOk=${out.noDuplication} integrity=${out.integrityAfterReopen?.passed ?? '?'}`,
+        `resume · ok=${out.resumeOk} kind=${out.resumeKind} backend=${out.backend} games=${out.games} sameOp=${out.sameOperationId} notZero=${out.resumedNotFromZero} physical=${out.physicalInterruptValidated} integrity=${out.integrityAfterReopen?.passed ?? '?'}`,
       );
       setForced(await readForcedCloseStatus());
       const frReport = await readForcedCloseReport();
       setForcedReport(frReport);
       setStall(await diagnoseForcedCloseStall());
-      const proofs = await readForcedCloseProofs();
-      const passed =
-        out.backend === 'sqlite_v1' &&
-        out.games === FORCED_CLOSE_SIZE &&
-        out.integrityCheck === 'ok' &&
-        out.digests.source &&
-        out.digests.target &&
-        out.sameOperationId &&
-        out.resumedNotFromZero &&
-        out.noDuplication &&
-        (out.integrityAfterReopen?.passed ?? false);
-      void proofs;
+      void (await readForcedCloseProofs());
+      const passed = out.resumeOk;
       setResults((prev) => {
         const base =
           prev ??
@@ -302,7 +314,7 @@ export function StorageLabScreen() {
             ? {
                 ...r,
                 status: passed ? 'passed' : 'failed',
-                detail: `backend=${out.backend} games=${out.games} op=${out.operationId} cursorResume=${out.resumeStartCursor} pre=${out.preInterruptCursor} sameOp=${out.sameOperationId} notZero=${out.resumedNotFromZero} noDup=${out.noDuplication} proofs=${out.preInterruptProofs.length} reopen=${out.integrityAfterReopen?.detail ?? 'n/a'}`,
+                detail: `ok=${out.resumeOk} kind=${out.resumeKind} backend=${out.backend} games=${out.games} op=${out.operationId} cursorResume=${out.resumeStartCursor} pre=${out.preInterruptCursor} sameOp=${out.sameOperationId} notZero=${out.resumedNotFromZero} physical=${out.physicalInterruptValidated} noDup=${out.noDuplication} proofs=${out.preInterruptProofs.length} reopen=${out.integrityAfterReopen?.detail ?? 'n/a'}${out.error ? ` err=${out.error}` : ''}`,
                 endedAt: new Date().toISOString(),
                 execution: 'manual',
                 outcomeKind: 'manual',
@@ -319,7 +331,8 @@ export function StorageLabScreen() {
       if (frReport) {
         const hist = await appendLabHistory({
           kind: 'forced_close',
-          summary: `force-stop resume · ${passed ? 'passed' : 'failed'} · interrupts=${out.interruptCount}`,
+          summary: `force-stop resume · ${passed ? 'ok' : 'FAIL'} · kind=${out.resumeKind}`,
+          gitSha,
           forcedClose: frReport,
           report: report ?? undefined,
           envProbe: envProbe ?? undefined,
@@ -327,7 +340,7 @@ export function StorageLabScreen() {
         setHistory(hist);
       }
     },
-    [report, envProbe],
+    [report, envProbe, gitSha],
   );
 
   const resumeForced = useCallback(async () => {
@@ -387,36 +400,86 @@ export function StorageLabScreen() {
     }
   }, []);
 
+  const runVerifyPublished = useCallback(async () => {
+    if (!isStorageLabRuntime()) {
+      setError('storage_lab_runtime_required');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setLiveStage('verify published…');
+    try {
+      const out = await verifyPublishedLabMigration();
+      setVerifyPub(out);
+      setLiveStage(
+        `verify · ${out.passed ? 'passed' : 'FAILED'} · ${out.integrity.detail}`,
+      );
+      const hist = await appendLabHistory({
+        kind: 'verify_published',
+        summary: `verify published · ${out.passed ? 'passed' : 'failed'}`,
+        gitSha,
+        verifyPublished: out,
+      });
+      setHistory(hist);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [gitSha]);
+
   const shareReport = useCallback(async () => {
     const fc = forcedReport ?? (await readForcedCloseReport().catch(() => null));
     const consolidated = buildConsolidatedReport({
       gitSha,
+      versionCode,
       environment: envProbe,
       matrix: report,
+      matrixBySize,
+      matrixIsHistorical,
       forcedClose: fc,
+      verifyPublished: verifyPub,
     });
-    const parts: string[] = [consolidatedToText(consolidated)];
-    if (envProbe) {
-      parts.push('--- ENV TEXT ---');
-      parts.push(envProbeToText(envProbe));
+    const parts: string[] = [
+      consolidatedToText(consolidated, { includeJson: includeJsonExport }),
+    ];
+    if (includeJsonExport) {
+      parts.push('--- CONSOLIDATED JSON ---');
+      parts.push(consolidatedToJson(consolidated));
+      if (envProbe) {
+        parts.push('--- ENV TEXT ---');
+        parts.push(envProbeToText(envProbe));
+      }
+      if (report) {
+        parts.push('--- MATRIX JSON ---');
+        parts.push(reportToJson(report));
+      }
     }
-    if (report) {
-      parts.push('--- MATRIX JSON ---');
-      parts.push(reportToJson(report));
-    }
-    if (!envProbe && !report && !fc) return;
+    if (!envProbe && !report && !fc && !verifyPub) return;
     await Share.share({
-      title: 'AnyChess Storage Lab',
+      title: `AnyChess Storage Lab vc${versionCode ?? '?'}`,
       message: parts.join('\n\n'),
     });
     await appendLabHistory({
       kind: 'consolidated',
       summary: `export · remaining=${consolidated.remainingValidations.length}`,
+      gitSha,
       report: report ?? undefined,
       envProbe: envProbe ?? undefined,
       forcedClose: fc ?? undefined,
+      verifyPublished: verifyPub ?? undefined,
     }).then(setHistory);
-  }, [report, envProbe, forcedReport, gitSha]);
+  }, [
+    report,
+    envProbe,
+    forcedReport,
+    gitSha,
+    versionCode,
+    matrixBySize,
+    matrixIsHistorical,
+    verifyPub,
+    includeJsonExport,
+  ]);
 
   if (!isStorageLabRuntime()) {
     return (
@@ -567,6 +630,57 @@ export function StorageLabScreen() {
           </Text>
           <Text style={styles.meta}>{report.metrics.androidPss.note}</Text>
         </View>
+      ) : null}
+
+      <Pressable
+        disabled={busy}
+        onPress={() => void runVerifyPublished()}
+        style={[styles.btnSecondary, busy && styles.btnDisabled]}
+        testID="storage-lab-verify-published"
+      >
+        <Text style={styles.btnText}>
+          {fr
+            ? 'Vérifier la migration publiée (sans reset)'
+            : 'Verify published migration (no reset)'}
+        </Text>
+      </Pressable>
+      {verifyPub ? (
+        <View style={styles.card} testID="storage-lab-verify-published-result">
+          <Text
+            style={[
+              styles.status,
+              { color: verifyPub.passed ? STATUS_COLOR.passed : STATUS_COLOR.failed },
+            ]}
+          >
+            {verifyPub.passed ? 'passed' : 'failed'}
+          </Text>
+          <Text style={styles.cardTitle}>
+            {fr ? 'Vérification indépendante' : 'Independent verify'} · gen=
+            {verifyPub.published.generation ?? '—'}
+          </Text>
+          <Text style={styles.body} selectable>
+            {verifyPub.integrity.detail}
+          </Text>
+          <Text style={styles.meta}>
+            db={verifyPub.sqliteFiles.dbBytes ?? '—'} wal={verifyPub.sqliteFiles.walBytes ?? '—'} shm=
+            {verifyPub.sqliteFiles.shmBytes ?? '—'}
+          </Text>
+        </View>
+      ) : null}
+
+      {report ? (
+        <Text style={styles.meta}>
+          {matrixIsHistorical
+            ? fr
+              ? 'Matrice affichée : historique (autre binaire ou session antérieure)'
+              : 'Shown matrix: historical (other binary / prior session)'
+            : fr
+              ? 'Matrice affichée : session du binaire actuel'
+              : 'Shown matrix: current binary session'}
+          {Object.keys(matrixBySize).length
+            ? ` · volumes=[${Object.keys(matrixBySize).join(',')}]`
+            : ''}
+        </Text>
       ) : null}
 
       <Text style={styles.section}>{fr ? 'Scénarios' : 'Scenarios'}</Text>
@@ -745,18 +859,33 @@ export function StorageLabScreen() {
       )}
 
       <Pressable
-        disabled={!report && !envProbe && !forcedReport}
+        onPress={() => setIncludeJsonExport((v) => !v)}
+        style={styles.chip}
+        testID="storage-lab-toggle-json"
+      >
+        <Text style={styles.chipText}>
+          {includeJsonExport
+            ? fr
+              ? 'Export : synthétique + JSON'
+              : 'Export: summary + JSON'
+            : fr
+              ? 'Export : synthétique court'
+              : 'Export: short summary'}
+        </Text>
+      </Pressable>
+      <Pressable
+        disabled={!report && !envProbe && !forcedReport && !verifyPub}
         onPress={() => void shareReport()}
         style={[
           styles.btnSecondary,
-          !report && !envProbe && !forcedReport && styles.btnDisabled,
+          !report && !envProbe && !forcedReport && !verifyPub && styles.btnDisabled,
         ]}
         testID="storage-lab-share-report"
       >
         <Text style={styles.btnText}>
           {fr
-            ? 'Exporter le rapport consolidé (env + matrice + force-stop)'
-            : 'Export consolidated report (env + matrix + force-stop)'}
+            ? `Exporter le rapport consolidé (vc${versionCode ?? '?'})`
+            : `Export consolidated report (vc${versionCode ?? '?'})`}
         </Text>
       </Pressable>
       {report ? (

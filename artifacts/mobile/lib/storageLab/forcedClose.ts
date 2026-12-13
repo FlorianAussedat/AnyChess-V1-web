@@ -22,7 +22,6 @@ import { openNativeStorageLab } from './nativeSession.ts';
 import { isStorageLabRuntime } from './environment.ts';
 import { evaluateIntegrityAfterReopen } from './integrityAfterReopen.ts';
 import { sha256Hex } from '../personalBackup/integrity.ts';
-import type { Counters } from '../gameLibrary/sqlite/migrationRows.ts';
 import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase.ts';
 import {
   pointAllowsDurableProof,
@@ -30,6 +29,11 @@ import {
   pointIsInsideTransaction,
   pointIsPostClose,
 } from './pointDbAccess.ts';
+import { readPublishedDigests } from './publishedDigests.ts';
+import {
+  classifyForcedCloseResume,
+  type ResumeKind,
+} from './resumeClassification.ts';
 
 export const FORCED_CLOSE_OWNER = 'guest';
 export const FORCED_CLOSE_SIZE = 202;
@@ -69,10 +73,17 @@ export type ForcedCloseResumeResult = {
   integrityAfterReopen: {
     passed: boolean;
     detail: string;
+    failingIds?: string[];
   } | null;
   interruptCount: number;
   preInterruptProof: ForcedCloseProof | null;
   preInterruptProofs: ForcedCloseProof[];
+  resumeKind: ResumeKind;
+  physicalInterruptValidated: boolean;
+  resumeClassificationDetail: string;
+  /** True only when mandatory checks for this resume kind all passed. */
+  resumeOk: boolean;
+  error?: string;
 };
 
 export type ForcedCloseReport = {
@@ -652,21 +663,15 @@ export async function resumeForcedCloseMigration(opts: {
       expectedOp != null && snap.operationId != null
         ? expectedOp === snap.operationId
         : snap.operationId != null;
-    const resumedNotFromZero =
-      preInterruptCursor == null ||
-      preInterruptCursor === 0 ||
-      (resumeStartCursor != null && resumeStartCursor > 0) ||
-      (resumeStartCursor != null &&
-        preInterruptCursor != null &&
-        resumeStartCursor >= Math.min(preInterruptCursor, resumeStartCursor)) ||
-      (snap.games === FORCED_CLOSE_SIZE && route.backend === 'sqlite_v1');
     const noDuplication = snap.games === FORCED_CLOSE_SIZE;
 
     let integrityAfterReopen: ForcedCloseResumeResult['integrityAfterReopen'] = null;
-    if (sourceText && independentSourceDigest && snap.digests.source && snap.digests.target) {
+    // Re-read published digests after physical close/reopen — never pass null generation/lastBatch.
+    if (sourceText && independentSourceDigest) {
       await session.close().catch(() => {});
       const reopened = await openNativeStorageLab(FORCED_CLOSE_OWNER, { reset: false });
       try {
+        const published = await readPublishedDigests(reopened.db, FORCED_CLOSE_OWNER);
         const evaluated = await evaluateIntegrityAfterReopen({
           db: reopened.db,
           owner: FORCED_CLOSE_OWNER,
@@ -674,18 +679,21 @@ export async function resumeForcedCloseMigration(opts: {
           sourceDocumentText: sourceText,
           independentSourceDigest,
           published: {
-            source: snap.digests.source,
-            target: snap.digests.target,
-            counters: (snap.counters as Counters | null) ?? null,
-            generation: null,
-            lastBatch: null,
+            source: published.source,
+            target: published.target,
+            counters: published.counters,
+            generation: published.generation,
+            lastBatch: published.lastBatch,
           },
-          priorTargetDigest: snap.digests.target,
+          priorTargetDigest: published.target ?? snap.digests.target,
         });
         integrityAfterReopen = {
           passed: evaluated.passed,
           detail: evaluated.detail,
+          failingIds: evaluated.failingIds,
         };
+        if (published.source) snap.digests.source = published.source;
+        if (published.target) snap.digests.target = published.target;
       } finally {
         await reopened.close().catch(() => {});
       }
@@ -693,6 +701,39 @@ export async function resumeForcedCloseMigration(opts: {
 
     const allProofs = (await readJsonFlag<ForcedCloseProof[]>(PROOF_FLAG)) ?? preProofs;
     const interruptCount = Number((await flags.get(INTERRUPT_COUNT_FLAG)) ?? '0');
+    const published =
+      route.backend === 'sqlite_v1' &&
+      snap.games === FORCED_CLOSE_SIZE &&
+      integrityCheck === 'ok' &&
+      !!snap.digests.source &&
+      !!snap.digests.target;
+    const classification = classifyForcedCloseResume({
+      resumeStartCursor,
+      preInterruptCursor,
+      interruptCount,
+      preInterruptProofs: allProofs,
+      published,
+      games: snap.games,
+      expectedGames: FORCED_CLOSE_SIZE,
+    });
+    // recovery_blocked_before_first_commit: integrity OK is enough (not a physical claim).
+    // physical_* kinds: require durable proof + resumedNotFromZero.
+    // published_without_sufficient_physical_proof: never resumeOk for physical recipe.
+    const resumeOkFinal =
+      classification.kind === 'recovery_blocked_before_first_commit'
+        ? published &&
+          sameOperationId &&
+          noDuplication &&
+          (integrityAfterReopen?.passed ?? false)
+        : classification.kind === 'published_without_sufficient_physical_proof'
+          ? false
+          : published &&
+            sameOperationId &&
+            noDuplication &&
+            (integrityAfterReopen?.passed ?? false) &&
+            classification.physicalInterruptValidated &&
+            classification.resumedNotFromZero;
+
     const result: ForcedCloseResumeResult = {
       backend: route.backend,
       games: snap.games,
@@ -702,22 +743,34 @@ export async function resumeForcedCloseMigration(opts: {
       resumeStartCursor,
       preInterruptCursor,
       sameOperationId,
-      resumedNotFromZero,
+      resumedNotFromZero: classification.resumedNotFromZero,
       noDuplication,
       integrityAfterReopen,
       interruptCount,
       preInterruptProof: allProofs.length ? allProofs[allProofs.length - 1]! : lastProof,
       preInterruptProofs: allProofs,
+      resumeKind: classification.kind,
+      physicalInterruptValidated: classification.physicalInterruptValidated,
+      resumeClassificationDetail: classification.detail,
+      resumeOk: resumeOkFinal,
+      error: resumeOkFinal
+        ? undefined
+        : [
+            !(integrityAfterReopen?.passed ?? false)
+              ? `integrity:${integrityAfterReopen?.detail ?? 'missing'}`
+              : null,
+            !classification.physicalInterruptValidated &&
+            classification.kind !== 'recovery_blocked_before_first_commit'
+              ? `physical_proof:${classification.detail}`
+              : null,
+            !sameOperationId ? 'operation_id_mismatch' : null,
+            !noDuplication ? 'duplication_or_count' : null,
+          ]
+            .filter(Boolean)
+            .join(' · ') || classification.detail,
     };
 
-    if (
-      route.backend === 'sqlite_v1' &&
-      snap.games === FORCED_CLOSE_SIZE &&
-      integrityCheck === 'ok' &&
-      snap.digests.source &&
-      snap.digests.target &&
-      !opts.holdAt
-    ) {
+    if (published && !opts.holdAt) {
       await flags.clearFlags();
     }
 

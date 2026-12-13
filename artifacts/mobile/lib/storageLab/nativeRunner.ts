@@ -47,6 +47,7 @@ import {
   startMemorySampling,
   stopMemorySampling,
 } from './memoryProbe.ts';
+import { readPublishedDigests } from './publishedDigests.ts';
 
 export type NativeProgress = {
   phase: string;
@@ -83,34 +84,6 @@ function upsert(
     (r) => !(r.id === id && (r.runKey == null || r.runKey === id) && r.status === 'not_run'),
   );
   return [...withoutPlaceholder, next];
-}
-
-async function readPublishedDigests(db: OpeningsSqlDatabase, owner: string) {
-  const pub = await db.getFirst<{
-    digests_json: string;
-    counters_json: string;
-    target_generation: number;
-  }>(
-    "SELECT digests_json, counters_json, target_generation FROM migration_operations WHERE owner_id=? AND state='published' ORDER BY target_generation DESC LIMIT 1",
-    [owner],
-  );
-  if (!pub?.digests_json) return { source: null, target: null, counters: null, generation: null };
-  try {
-    const parsed = JSON.parse(pub.digests_json) as {
-      sourceDocumentSha256?: string;
-      targetGenerationSha256?: string;
-      lastBatchSha256?: string;
-    };
-    return {
-      source: parsed.sourceDocumentSha256 ?? null,
-      target: parsed.targetGenerationSha256 ?? null,
-      lastBatch: parsed.lastBatchSha256 ?? null,
-      counters: JSON.parse(pub.counters_json),
-      generation: pub.target_generation,
-    };
-  } catch {
-    return { source: null, target: null, counters: null, generation: null, lastBatch: null };
-  }
 }
 
 /**

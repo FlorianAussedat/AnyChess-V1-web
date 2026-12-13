@@ -27,9 +27,13 @@ export { readNativeFreeDiskBytes } from './diskSpace.ts';
 export { resolveExactMatrixSizes, requiresLargeVolumeConfirm } from './sizes.ts';
 export { VOLUME_BUDGETS, evaluateVolumePreflight } from './budgets.ts';
 export { isMemoryProbeAvailable } from './memoryProbe.ts';
+export { readPublishedDigests } from './publishedDigests.ts';
+export { classifyForcedCloseResume } from './resumeClassification.ts';
+export { verifyPublishedLabMigration } from './verifyPublished.ts';
 export {
   buildConsolidatedReport,
   consolidatedToText,
+  consolidatedToJson,
   remainingValidations,
 } from './report.ts';
 export {

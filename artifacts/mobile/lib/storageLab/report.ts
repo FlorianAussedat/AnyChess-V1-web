@@ -5,6 +5,7 @@ import { STORAGE_LAB_PACKAGE } from './constants.ts';
 import type { EnvProbeReport } from './envProbe.ts';
 import type { ForcedCloseReport } from './forcedClose.ts';
 import type { PreflightResult } from './budgets.ts';
+import type { VerifyPublishedResult } from './verifyPublished.ts';
 
 export type LabDiagnostics = {
   api: {
@@ -66,9 +67,17 @@ export type ConsolidatedLabReport = {
   package: string;
   generatedAt: string;
   gitSha: string | null;
+  /** Installed lab versionCode (never hardcode vcN in titles). */
+  versionCode: number | null;
   environment: EnvProbeReport | null;
+  /** Latest matrix report for the current binary session (may be historical if restored). */
   matrix: StorageLabReport | null;
+  /** All retained matrix reports keyed by selected volume size. */
+  matrixBySize: Record<string, StorageLabReport>;
+  /** True when `matrix` was restored from history of a previous binary. */
+  matrixIsHistorical: boolean;
   forcedClose: ForcedCloseReport | null;
+  verifyPublished: VerifyPublishedResult | null;
   remainingValidations: string[];
 };
 
@@ -133,31 +142,55 @@ export function remainingValidations(input: {
     left.push('physical_force_stop_resume');
   } else {
     const r = input.forcedClose.lastResume;
+    if (!r.resumeOk) left.push('forced_close_resume_not_ok');
     if (!r.sameOperationId) left.push('forced_close_operation_id');
-    if (!r.resumedNotFromZero) left.push('forced_close_resume_cursor');
+    if (
+      r.resumeKind !== 'recovery_blocked_before_first_commit' &&
+      r.resumeKind !== 'published_without_sufficient_physical_proof' &&
+      !r.resumedNotFromZero
+    ) {
+      left.push('forced_close_resume_cursor');
+    }
+    if (!r.physicalInterruptValidated && r.resumeKind !== 'recovery_blocked_before_first_commit') {
+      left.push('forced_close_physical_proof');
+    }
     if (!r.noDuplication) left.push('forced_close_duplication');
     if (!r.integrityAfterReopen?.passed) left.push('forced_close_integrity_reopen');
+    if (r.error) left.push(`forced_close_error:${r.error.slice(0, 80)}`);
   }
   return left;
 }
 
 export function buildConsolidatedReport(input: {
   gitSha?: string | null;
+  versionCode?: number | null;
   environment?: EnvProbeReport | null;
   matrix?: StorageLabReport | null;
+  matrixBySize?: Record<string, StorageLabReport>;
+  matrixIsHistorical?: boolean;
   forcedClose?: ForcedCloseReport | null;
+  verifyPublished?: VerifyPublishedResult | null;
 }): ConsolidatedLabReport {
   const environment = input.environment ?? null;
   const matrix = input.matrix ?? null;
   const forcedClose = input.forcedClose ?? null;
+  const matrixBySize = input.matrixBySize ?? {};
+  if (matrix) {
+    const sizeKey = String(matrix.diagnostics?.selectedSize ?? 'latest');
+    if (!matrixBySize[sizeKey]) matrixBySize[sizeKey] = matrix;
+  }
   return {
     kind: 'anychess.storage_lab.consolidated.v1',
     package: STORAGE_LAB_PACKAGE,
     generatedAt: new Date().toISOString(),
     gitSha: input.gitSha ?? matrix?.gitSha ?? null,
+    versionCode: input.versionCode ?? null,
     environment,
     matrix,
+    matrixBySize,
+    matrixIsHistorical: input.matrixIsHistorical ?? false,
     forcedClose,
+    verifyPublished: input.verifyPublished ?? null,
     remainingValidations: remainingValidations({ matrix, forcedClose, envProbe: environment }),
   };
 }
@@ -166,27 +199,51 @@ export function reportToJson(report: StorageLabReport): string {
   return JSON.stringify(report, null, 2);
 }
 
-export function consolidatedToText(report: ConsolidatedLabReport): string {
+/** Short synthetic text — pair with consolidatedToJson for detail. */
+export function consolidatedToText(
+  report: ConsolidatedLabReport,
+  opts?: { includeJson?: boolean },
+): string {
   const lines: string[] = [];
-  lines.push('AnyChess Storage Lab — rapport consolidé vc7');
+  const vc =
+    report.versionCode != null ? `vc${report.versionCode}` : 'vc?';
+  lines.push(`AnyChess Storage Lab — rapport consolidé ${vc}`);
   lines.push(`package: ${report.package}`);
   lines.push(`généré: ${report.generatedAt}`);
   lines.push(`git: ${report.gitSha ?? 'indisponible'}`);
+  lines.push(`versionCode installé: ${report.versionCode ?? 'indisponible'}`);
   lines.push('');
   lines.push(
     `Environnement: ${report.environment ? (report.environment.passed ? 'passed' : 'failed') : 'non exécuté'}`,
   );
-  lines.push(`Matrice: ${report.matrix ? 'présente' : 'absente'}`);
   lines.push(
-    `Interruption physique: ${
-      report.forcedClose?.lastResume
-        ? `reprise ok=${report.forcedClose.lastResume.backend} games=${report.forcedClose.lastResume.games}`
-        : 'non complétée'
+    `Matrice: ${
+      report.matrix
+        ? `${report.matrixIsHistorical ? 'historique' : 'session'} · sizes=[${Object.keys(report.matrixBySize).join(',') || '?'}]`
+        : 'absente'
     }`,
   );
-  if (report.forcedClose) {
+  const resume = report.forcedClose?.lastResume;
+  if (!resume) {
+    lines.push('Interruption physique: non complétée');
+  } else {
+    const okLabel = resume.resumeOk ? 'reprise ok' : 'reprise ÉCHEC';
     lines.push(
-      `  (distinct de panne simulée · interruptions=${report.forcedClose.preInterruptProofs.length})`,
+      `Interruption physique: ${okLabel} · kind=${resume.resumeKind} · backend=${resume.backend} games=${resume.games} physicalValidated=${resume.physicalInterruptValidated} resumedNotFromZero=${resume.resumedNotFromZero}`,
+    );
+    if (resume.error) lines.push(`  erreur: ${resume.error}`);
+    if (resume.integrityAfterReopen) {
+      lines.push(
+        `  integrityAfterReopen: passed=${resume.integrityAfterReopen.passed} · ${resume.integrityAfterReopen.detail}`,
+      );
+    }
+    lines.push(
+      `  (distinct de panne simulée · interruptions/preuves=${report.forcedClose?.preInterruptProofs.length ?? 0})`,
+    );
+  }
+  if (report.verifyPublished) {
+    lines.push(
+      `Vérif. publiée: ${report.verifyPublished.passed ? 'passed' : 'failed'} · ${report.verifyPublished.integrity.detail}`,
     );
   }
   lines.push('');
@@ -196,22 +253,19 @@ export function consolidatedToText(report: ConsolidatedLabReport): string {
   } else {
     for (const r of report.remainingValidations) lines.push(`- ${r}`);
   }
-  if (report.matrix) {
+  if (opts?.includeJson) {
     lines.push('');
-    lines.push('--- Matrice ---');
-    lines.push(reportToText(report.matrix));
-  }
-  if (report.forcedClose) {
+    lines.push('--- JSON détaillé ---');
+    lines.push(JSON.stringify(report, null, 2));
+  } else {
     lines.push('');
-    lines.push('--- Force-stop / reprise ---');
-    lines.push(JSON.stringify(report.forcedClose, null, 2));
-  }
-  if (report.environment) {
-    lines.push('');
-    lines.push('--- Environnement (JSON) ---');
-    lines.push(JSON.stringify(report.environment, null, 2));
+    lines.push('(JSON détaillé omis — passer includeJson pour l’export complet)');
   }
   return lines.join('\n');
+}
+
+export function consolidatedToJson(report: ConsolidatedLabReport): string {
+  return JSON.stringify(report, null, 2);
 }
 
 export function reportToText(report: StorageLabReport): string {
