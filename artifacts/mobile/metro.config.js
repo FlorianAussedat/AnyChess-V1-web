@@ -125,6 +125,11 @@ function applyDevConfirmBundleEnv() {
 
 applyDevConfirmBundleEnv();
 
+// Inline ANYCHESS_VARIANT for index.js compile-time branch (Expo only inlines EXPO_PUBLIC_*).
+if (process.env.ANYCHESS_VARIANT === 'storagelab') {
+  process.env.EXPO_PUBLIC_ANYCHESS_VARIANT = 'storagelab';
+}
+
 const config = getDefaultConfig(__dirname);
 
 const API_PORT = Number(process.env.ANYCHESS_API_PORT || 8080);

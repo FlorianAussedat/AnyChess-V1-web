@@ -21,13 +21,21 @@ export function setStorageLabIdentityReaderForTests(
 
 function readExpoIdentityFromConstants(): StorageLabExpoIdentity | null {
   try {
+    // Metro/Hermes interop: prefer .default, fall back to module namespace (vc2 miss).
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const Constants = require('expo-constants').default as {
+    const mod = require('expo-constants') as {
+      default?: {
+        expoConfig?: {
+          android?: { package?: string };
+          extra?: { storageLab?: boolean; anychessVariant?: string };
+        };
+      };
       expoConfig?: {
         android?: { package?: string };
         extra?: { storageLab?: boolean; anychessVariant?: string };
       };
     };
+    const Constants = mod?.default ?? mod;
     const cfg = Constants?.expoConfig;
     if (!cfg) return null;
     return {

@@ -21,7 +21,7 @@ describe('AnyChess Storage Lab isolation', () => {
     assert.equal(lab.expo.android.package, 'com.anychess.storagelab');
     assert.equal(PKG, STORAGE_LAB_PACKAGE);
     assert.equal(lab.expo.name, 'AnyChess Storage Lab');
-    assert.equal(lab.expo.android.versionCode, 2);
+    assert.equal(lab.expo.android.versionCode, 3);
     assert.equal(preview.expo.android.versionCode, 30);
     assert.equal(stable.expo.android.versionCode, 8);
     assert.equal(dev.expo.android.versionCode, 1);
