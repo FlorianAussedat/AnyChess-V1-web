@@ -13,7 +13,9 @@
 | Fichier | `AnyChess-StorageLab-arm64-v8a.apk` |
 | SHA-256 APK | `1382e1a9874624b0b92c871630717a5762c8d38ab9525b800b14f778921324ba` |
 | Signature | CN=AnyChess Storage Lab · SHA-256 cert `EA:28:7E:0C:BE:0B:C4:5B:4A:54:3C:C1:E0:F4:2A:0E:D6:35:9D:EC:78:CD:73:8F:3F:6A:9C:67:CF:5C:6F:07` |
-| Tag prérelease | `storage-lab-vc1` |
+| Tag prérelease | [`storage-lab-vc1`](https://github.com/FlorianAussedat/AnyChess-V1-web/releases/tag/storage-lab-vc1) |
+| Lien APK direct | https://github.com/FlorianAussedat/AnyChess-V1-web/releases/download/storage-lab-vc1/AnyChess-StorageLab-arm64-v8a.apk |
+| Tip branche docs | `399403dd2b7b8ae4584f631ca921c1612c9c805b` |
 
 ## Autonomie vérifiée (hors Pixel)
 
