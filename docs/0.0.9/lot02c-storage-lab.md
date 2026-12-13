@@ -10,13 +10,14 @@ Laboratoire de stockage Android indépendant pour la recette native 02C et les l
 |Package|`com.anychess.storagelab`|
 |Client|`EXPO_PUBLIC_APP_CLIENT=storagelab`|
 |Variante|`ANYCHESS_VARIANT=storagelab`|
-|versionCode|9 (indépendant — ne modifie pas app/preview/dev ; vc1=1 … vc9=9)|
+|versionCode|10 (indépendant — ne modifie pas app/preview/dev ; vc1=1 … vc10=10)|
 |Entrée JS|`storageLab/entry.js` (pin Gradle — pas le layout produit)|
 |Scheme|`anychessstoragelab`|
 |Base Git|HEAD 02C `56b9468415eaa63cbe279e46bc022509318a8f27` (#229 merge `6761a35…`)|
 |PR|[#231](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/231) (brouillon)|
-|SHA tip|`34fe7ec9e69efa9cdd7c75369bb6a6f23ba24583` (vc9)|
+|SHA tip|`048147e589f62fac459ec2f2b9d0055c5f5b6c54` (vc10)|
 |APK|voir [lot02c-storage-lab-apk-delivery.md](lot02c-storage-lab-apk-delivery.md)|
+|Cycle de vie|voir [lot02c-storage-lab-vc10-lifecycle.md](lot02c-storage-lab-vc10-lifecycle.md)|
 
 Installation simultanée possible avec AnyChess, Preview et Dev. Sandbox Android distincte. Hors ligne. Pas de Supabase, pas de sync, pas de compte réel. Données synthétiques uniquement.
 
