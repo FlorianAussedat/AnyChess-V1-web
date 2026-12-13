@@ -219,7 +219,7 @@ expoAutolinking.useExpoModules()
     const preview = resolveAndroidVariant('preview');
     assert.equal(lab.expo.android.package, 'com.anychess.storagelab');
     assert.equal(lab.expo.scheme, 'anychessstoragelab');
-    assert.equal(lab.expo.android.versionCode, 4);
+    assert.equal(lab.expo.android.versionCode, 5);
     assert.equal(preview.expo.android.versionCode, 30);
     assert.equal(lab.expo.extra.storageLab, true);
     assert.equal(lab.expo.extra.supabaseDisabled, true);

@@ -4,7 +4,9 @@
  */
 import { sha256Hex, probeSha256Backend, utf8ByteLength } from '../personalBackup/integrity.ts';
 import { createMemoryLabKv } from './labKv.ts';
+import { createAsyncStorageLabKv } from './asyncLabKv.ts';
 import { openNativeStorageLab } from './nativeSession.ts';
+import { readControl } from '../openingsSqlite/workspaceControl.ts';
 import { readNativeFreeDiskBytes } from './diskSpace.ts';
 import { isStorageLabRuntime } from './environment.ts';
 import {
@@ -33,6 +35,18 @@ export type EnvProbeReport = {
   passed: boolean;
 };
 
+const ENV_PROBE_DB = 'anychess_storage_lab_env_probe.db';
+const ASYNC_PROBE_KEY = 'lab.env_probe.async.v1';
+
+function push(
+  checks: EnvProbeCheck[],
+  id: string,
+  status: EnvProbeCheck['status'],
+  detail: string,
+) {
+  checks.push({ id, status, detail });
+}
+
 export async function runAndroidEnvironmentProbe(): Promise<EnvProbeReport> {
   if (!isStorageLabRuntime()) throw new Error('storage_lab_runtime_required');
   const checks: EnvProbeCheck[] = [];
@@ -46,101 +60,198 @@ export async function runAndroidEnvironmentProbe(): Promise<EnvProbeReport> {
       const bytes = utf8ByteLength(v.text);
       if (bytes !== v.utf8Bytes) mismatches.push(`${v.label}:utf8=${bytes}`);
     }
-    checks.push({
-      id: 'sha256_utf8',
-      status: mismatches.length === 0 && api.backend !== 'unavailable' ? 'passed' : 'failed',
-      detail:
-        mismatches.length === 0
-          ? `backend=${api.backend} vectors=${SHA256_VECTORS.length}`
-          : `backend=${api.backend} mismatches=${mismatches.join(',')}`,
-    });
+    push(
+      checks,
+      'sha256_utf8',
+      mismatches.length === 0 && api.backend !== 'unavailable' ? 'passed' : 'failed',
+      mismatches.length === 0
+        ? `backend=${api.backend} vectors=${SHA256_VECTORS.length}`
+        : `backend=${api.backend} mismatches=${mismatches.join(',')}`,
+    );
   } catch (e) {
-    checks.push({
-      id: 'sha256_utf8',
-      status: 'failed',
-      detail: e instanceof Error ? e.message : String(e),
-    });
+    push(checks, 'sha256_utf8', 'failed', e instanceof Error ? e.message : String(e));
   }
 
+  // In-memory KV only — not Android persistence.
   try {
     const kv = createMemoryLabKv();
     await kv.setItem('lab.probe.v1', 'ok');
     const round = await kv.getItem('lab.probe.v1');
     const keys = await kv.getAllKeys();
-    checks.push({
-      id: 'kv_synthetic',
-      status: round === 'ok' && keys.includes('lab.probe.v1') ? 'passed' : 'failed',
-      detail: `round=${round} keys=${keys.length}`,
-    });
+    push(
+      checks,
+      'kv_memory',
+      round === 'ok' && keys.includes('lab.probe.v1') ? 'passed' : 'failed',
+      `memory-only round=${round} keys=${keys.length}`,
+    );
   } catch (e) {
-    checks.push({
-      id: 'kv_synthetic',
-      status: 'failed',
-      detail: e instanceof Error ? e.message : String(e),
-    });
+    push(checks, 'kv_memory', 'failed', e instanceof Error ? e.message : String(e));
   }
 
+  // Distinct AsyncStorage persistence check (lab-prefixed key only).
+  try {
+    const kv = await createAsyncStorageLabKv();
+    const token = `async-${Date.now()}`;
+    await kv.inject(ASYNC_PROBE_KEY, token);
+    const round = await kv.getItem(ASYNC_PROBE_KEY);
+    await kv.inject(ASYNC_PROBE_KEY, null);
+    const cleared = await kv.getItem(ASYNC_PROBE_KEY);
+    push(
+      checks,
+      'kv_asyncstorage',
+      round === token && cleared === null ? 'passed' : 'failed',
+      `native AsyncStorage lab prefix; wrote=${round === token} cleared=${cleared === null}`,
+    );
+  } catch (e) {
+    push(checks, 'kv_asyncstorage', 'failed', e instanceof Error ? e.message : String(e));
+  }
+
+  // Granular SQLite / workspace lifecycle
   try {
     const session = await openNativeStorageLab('guest', {
       reset: true,
-      dbName: 'anychess_storage_lab_env_probe.db',
+      dbName: ENV_PROBE_DB,
     });
+    push(
+      checks,
+      'sqlite_initial_open',
+      'passed',
+      `reset+create epoch=${session.workspace.epoch} owner=${session.workspace.owner}`,
+    );
+    push(
+      checks,
+      'workspace_init',
+      session.workspace.created && session.workspace.owner === 'guest' ? 'passed' : 'failed',
+      `created=${session.workspace.created} epoch=${session.workspace.epoch}`,
+    );
+
     const marker = `probe-${Date.now()}`;
-    await session.db.withTransaction(async (tx) => {
-      await tx.run('INSERT OR REPLACE INTO meta VALUES(?,?)', ['env.probe', marker]);
-    });
+    const epochBefore = session.workspace.epoch;
+    try {
+      await session.db.withTransaction(async (tx) => {
+        await tx.run('INSERT OR REPLACE INTO meta VALUES(?,?)', ['env.probe', marker]);
+      });
+      push(checks, 'sqlite_transaction', 'passed', 'commit ok');
+    } catch (e) {
+      push(
+        checks,
+        'sqlite_transaction',
+        'failed',
+        e instanceof Error ? e.message : String(e),
+      );
+      throw e;
+    }
+
     const before = await session.db.getFirst<{ value: string }>(
       "SELECT value FROM meta WHERE key='env.probe'",
     );
-    const closed = session.db;
+    push(
+      checks,
+      'sqlite_read_after_commit',
+      before?.value === marker ? 'passed' : 'failed',
+      `marker_match=${before?.value === marker}`,
+    );
+
+    const closedHandle = session.db;
     await session.close();
+    push(checks, 'sqlite_close', 'passed', 'closed');
+
     const reopened = await openNativeStorageLab('guest', {
       reset: false,
-      dbName: 'anychess_storage_lab_env_probe.db',
+      intent: 'reopen',
+      dbName: ENV_PROBE_DB,
     });
+    push(
+      checks,
+      'sqlite_reopen',
+      reopened.db !== closedHandle ? 'passed' : 'failed',
+      `newHandle=${reopened.db !== closedHandle}`,
+    );
+
     const after = await reopened.db.getFirst<{ value: string }>(
       "SELECT value FROM meta WHERE key='env.probe'",
     );
-    const sameHandle = reopened.db === closed;
+    push(
+      checks,
+      'sqlite_read_after_reopen',
+      after?.value === marker ? 'passed' : 'failed',
+      `marker_match=${after?.value === marker}`,
+    );
+
+    const control = await readControl(reopened.db);
+    const ownerEpochOk =
+      control?.owner === 'guest' &&
+      control.pending === null &&
+      control.epoch === epochBefore &&
+      reopened.workspace.epoch === epochBefore &&
+      reopened.workspace.created === false;
+    push(
+      checks,
+      'workspace_owner_epoch',
+      ownerEpochOk ? 'passed' : 'failed',
+      `owner=${control?.owner} epoch=${control?.epoch} expectedEpoch=${epochBefore} created=${reopened.workspace.created}`,
+    );
+
+    // Incompatible owner must refuse without masking.
+    let refused = false;
+    try {
+      await openNativeStorageLab('other_owner', {
+        reset: false,
+        intent: 'reopen',
+        dbName: ENV_PROBE_DB,
+      });
+    } catch (e) {
+      refused = e instanceof Error && e.message === 'workspace_changed';
+    }
+    push(
+      checks,
+      'workspace_owner_mismatch',
+      refused ? 'passed' : 'failed',
+      refused ? 'workspace_changed as expected' : 'expected workspace_changed',
+    );
+
     await reopened.close().catch(() => {});
-    checks.push({
-      id: 'sqlite_tx_reopen',
-      status:
-        before?.value === marker && after?.value === marker && !sameHandle ? 'passed' : 'failed',
-      detail: `before=${before?.value === marker} after=${after?.value === marker} newHandle=${!sameHandle}`,
-    });
   } catch (e) {
-    checks.push({
-      id: 'sqlite_tx_reopen',
-      status: 'failed',
-      detail: e instanceof Error ? e.message : String(e),
-    });
+    // Ensure a failed early step still appears if not already recorded.
+    const ids = new Set(checks.map((c) => c.id));
+    for (const id of [
+      'sqlite_initial_open',
+      'workspace_init',
+      'sqlite_transaction',
+      'sqlite_read_after_commit',
+      'sqlite_close',
+      'sqlite_reopen',
+      'sqlite_read_after_reopen',
+      'workspace_owner_epoch',
+      'workspace_owner_mismatch',
+    ]) {
+      if (!ids.has(id)) {
+        push(checks, id, 'failed', e instanceof Error ? e.message : String(e));
+      }
+    }
   }
 
   try {
     const disk = await readNativeFreeDiskBytes();
-    checks.push({
-      id: 'disk_space',
-      status: disk.freeBytes != null && disk.freeBytes > 0 ? 'passed' : 'failed',
-      detail: `${disk.availability}:${disk.freeBytes ?? 'n/a'} — ${disk.note}`,
-    });
+    push(
+      checks,
+      'disk_space',
+      disk.freeBytes != null && disk.freeBytes > 0 ? 'passed' : 'failed',
+      `${disk.availability}:${disk.freeBytes ?? 'n/a'} — ${disk.note}`,
+    );
   } catch (e) {
-    checks.push({
-      id: 'disk_space',
-      status: 'failed',
-      detail: e instanceof Error ? e.message : String(e),
-    });
+    push(checks, 'disk_space', 'failed', e instanceof Error ? e.message : String(e));
   }
 
-  checks.push({
-    id: 'android_pss',
-    status: 'skipped',
-    detail: 'No dedicated native PSS probe in this lab build (documented unavailable).',
-  });
+  push(
+    checks,
+    'android_pss',
+    'skipped',
+    'No dedicated native PSS probe in this lab build (documented unavailable).',
+  );
 
-  const passed = checks
-    .filter((c) => c.id !== 'android_pss')
-    .every((c) => c.status === 'passed');
+  const required = checks.filter((c) => c.id !== 'android_pss');
+  const passed = required.every((c) => c.status === 'passed');
 
   return {
     kind: 'anychess.storage_lab.env_probe.v1',
