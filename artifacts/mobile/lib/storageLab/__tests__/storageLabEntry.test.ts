@@ -40,7 +40,8 @@ describe('Storage Lab dedicated entry (structural)', () => {
     const plugin = require('../../../plugins/withStorageLabEntry.js');
     assert.equal(typeof plugin, 'function');
     const src = readFileSync(join(root, 'plugins/withStorageLabEntry.js'), 'utf8');
-    assert.match(src, /entryFile = file\("\.\.\/\.\.\/storageLab\/entry\.js"\)/);
+    assert.match(src, /storageLab\/entry\.js/);
+    assert.match(src, /resolveAppEntry/);
     assert.match(src, /ANYCHESS_VARIANT !== 'storagelab'/);
     // Stable must not reference lab entry in its plugin list (checked in androidVariants test).
     void injectReleaseSigning;
