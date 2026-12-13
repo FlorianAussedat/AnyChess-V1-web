@@ -1,6 +1,6 @@
 # 02C · Conditions de recette sur Pixel
 
-**Protocole préparé, aucune exécution sur téléphone.** La recette automatisée Android est reportée après 0.0.9. La validation native reste obligatoire avant toute activation réelle. Le code de ce lot exige Node et un KV mémoire. Une future expérimentation native nécessite donc un adaptateur de laboratoire distinct, relu et autorisé. Ne jamais lever les protections dans une Preview distribuée pour réaliser cette recette.
+**Protocole préparé, aucune exécution sur téléphone dans le lot 02C métier.** La validation native reste obligatoire avant toute activation réelle. Le laboratoire Android dédié **AnyChess Storage Lab** (`com.anychess.storagelab`) est préparé séparément — voir [lot02c-storage-lab.md](lot02c-storage-lab.md) et [lot02c-storage-lab-checklist.md](lot02c-storage-lab-checklist.md). Ne jamais lever les protections dans une Preview distribuée pour réaliser cette recette.
 
 ## Préparation indépendante
 

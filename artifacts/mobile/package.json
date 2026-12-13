@@ -20,6 +20,7 @@
     "serve": "node --experimental-strip-types server/serve.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:game-library-sqlite": "node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test lib/gameLibrary/sqlite/__tests__/*.test.ts",
+    "test:storage-lab": "node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test lib/storageLab/__tests__/*.test.ts lib/app/__tests__/androidVariants.test.mjs",
     "test:opening-score": "node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test lib/openingScore/__tests__/*.test.ts",
     "test:openings-lot12d": "node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs lib/openings/__tests__/openingsLot12d.test.ts",
     "test:quiz": "node --experimental-strip-types --test lib/chessCulture/__tests__/*.test.ts lib/chessCulture/__tests__/*.test.mjs",

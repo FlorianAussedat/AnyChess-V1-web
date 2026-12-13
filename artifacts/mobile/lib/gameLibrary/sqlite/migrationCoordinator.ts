@@ -15,6 +15,7 @@ import {
   estimateMigrationResources,
   sampleProcessMemory,
 } from './migrationResources.ts';
+import { isStorageLabRuntime } from '../../storageLab/environment.ts';
 
 export type Point =
   | 'before_prepare'
@@ -27,6 +28,10 @@ export type Point =
   | 'before_publish'
   | 'publishing'
   | 'published';
+
+/** Where the synthetic migration is allowed to run. Never opens for distributed clients. */
+export type MigrationLabKind = 'node' | 'android_storage_lab';
+
 type Port = {
   db: Db;
   kv: KeyValueStorage;
@@ -35,6 +40,12 @@ type Port = {
   point?: (stage: Point, cursor: number) => Promise<void>;
   /** Injectable free-space probe (bytes). When set, refuse if below estimate. */
   freeBytes?: number | (() => number | Promise<number>);
+  /**
+   * `node` (default): MemoryKV + Node + fixture seal (existing 02C harness).
+   * `android_storage_lab`: EXPO_PUBLIC_APP_CLIENT=storagelab + fixture seal only.
+   * Distributed app/preview/dev clients always fail synthetic_only.
+   */
+  labKind?: MigrationLabKind;
 };
 type Journal = {
   operation_id: string;
@@ -119,15 +130,26 @@ export async function migrateSynthetic(port: Port) {
   let operation = '',
     cursor = 0;
   const point = async (stage: Point) => port.point?.(stage, cursor);
+  const labKind: MigrationLabKind = port.labKind ?? 'node';
   const inspect = async (tx: Db) => {
-    check(
-      kv instanceof MemoryKeyValueStorage &&
-        typeof process !== 'undefined' &&
-        process.release?.name === 'node' &&
-        (await tx.getFirst<{ value: string }>("SELECT value FROM meta WHERE key='fixture.02c'"))
-          ?.value === 'isolated',
-      'synthetic_only',
-    );
+    const fixture =
+      (
+        await tx.getFirst<{ value: string }>("SELECT value FROM meta WHERE key='fixture.02c'")
+      )?.value === 'isolated';
+    if (labKind === 'node') {
+      check(
+        kv instanceof MemoryKeyValueStorage &&
+          typeof process !== 'undefined' &&
+          process.release?.name === 'node' &&
+          fixture,
+        'synthetic_only',
+      );
+    } else if (labKind === 'android_storage_lab') {
+      // Storage Lab only — never grant this path to app/preview/dev.
+      check(isStorageLabRuntime() && fixture, 'synthetic_only');
+    } else {
+      check(false, 'synthetic_only');
+    }
     const row = await tx.getFirst<{ n: number }>(
       "SELECT count(*) n FROM meta WHERE (key='engine' AND value='sqlite_v1') OR (key='library.schema' AND value='1') OR (key='library.active_backend' AND value='async_v1')",
     );

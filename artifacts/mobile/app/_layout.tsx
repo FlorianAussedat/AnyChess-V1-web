@@ -42,10 +42,13 @@ import { loadActivitySessions } from '@/lib/activitySessions';
 import { bindPgnTranslationLifecycle, reconcilePgnTranslationAfterBoot } from '@/lib/pgnComments';
 import { useReleaseEphemeralOpeningSession } from '@/hooks/useReleaseEphemeralOpeningSession';
 import { runPersonalBackupBootGate } from '@/lib/personalBackup/bootResume';
+import { isStorageLabRuntime } from '@/lib/storageLab/environment.ts';
+import { StorageLabScreen } from '@/components/storageLab/StorageLabScreen.tsx';
 
 holdNativeSplash();
 
 const queryClient = new QueryClient();
+const STORAGE_LAB = isStorageLabRuntime();
 
 /**
  * Root navigator. Each game mode is its own route with its own isolated
@@ -60,6 +63,14 @@ const queryClient = new QueryClient();
  */
 function RootLayoutNav() {
   useReleaseEphemeralOpeningSession();
+  if (STORAGE_LAB) {
+    return (
+      <Stack screenOptions={{ headerShown: false }}>
+        <Stack.Screen name="index" />
+        <Stack.Screen name="storage-lab" />
+      </Stack>
+    );
+  }
   return (
     <Stack screenOptions={{ headerShown: false }}>
       <Stack.Screen name="index" />
@@ -75,6 +86,7 @@ function RootLayoutNav() {
       <Stack.Screen name="creer-compte" />
       <Stack.Screen name="parametres" />
       <Stack.Screen name="profil" />
+      <Stack.Screen name="storage-lab" />
       {typeof __DEV__ !== 'undefined' && __DEV__ ? (
         <Stack.Screen name="dev/voice-parser" options={{ headerShown: true }} />
       ) : null}
@@ -192,15 +204,19 @@ export default function RootLayout() {
     ...Feather.font,
   });
 
-  const [ready, setReady] = useState(false);
+  const [ready, setReady] = useState(STORAGE_LAB);
   const [failure, setFailure] = useState<Reason | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [recoveryBusy, setRecoveryBusy] = useState(false);
-  const [introDone, setIntroDone] = useState(false);
+  const [introDone, setIntroDone] = useState(STORAGE_LAB);
 
   const appReady = Boolean(fontsLoaded || fontError) && ready;
 
   useEffect(() => {
+    if (STORAGE_LAB) {
+      void SplashScreen.hideAsync().catch(() => {});
+      return;
+    }
     installPersonalPgnGuard(() => {
       const state = getActiveCloudEngine().getState();
       if (!personalPgnWritesBlocked(state)) return;
@@ -210,6 +226,7 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
+    if (STORAGE_LAB) return;
     let cancelled = false;
     void startLocalWorkspace({
       inspect: runStorageMigrations,
@@ -256,6 +273,19 @@ export default function RootLayout() {
   const onIntroFinished = useCallback(() => {
     setIntroDone(true);
   }, []);
+
+  if (STORAGE_LAB) {
+    return (
+      <SafeAreaProvider>
+        <ErrorBoundary>
+          <View style={[styles.root, { backgroundColor: '#F3F4F6' }]}>
+            <StatusBar style="dark" />
+            {fontsLoaded || fontError ? <StorageLabScreen /> : null}
+          </View>
+        </ErrorBoundary>
+      </SafeAreaProvider>
+    );
+  }
 
   return (
     <SafeAreaProvider>

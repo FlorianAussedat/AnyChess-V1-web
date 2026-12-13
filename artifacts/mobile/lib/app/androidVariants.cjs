@@ -18,6 +18,7 @@ const { expo: base } = require('../../app.json');
 const STABLE_PACKAGE = 'com.anychess.app';
 const DEV_PACKAGE = 'com.anychess.dev';
 const PREVIEW_PACKAGE = 'com.anychess.preview';
+const STORAGE_LAB_PACKAGE = 'com.anychess.storagelab';
 const PREVIEW_EAS_OWNER = 'anychess';
 const PREVIEW_EAS_PROJECT_ID = 'f42b44f4-73ce-4752-82d9-38d12f094d55';
 const STANDALONE_PACKAGE = 'com.anychess.standalone';
@@ -72,12 +73,19 @@ function resolveGitSha(env = process.env) {
 }
 
 function resolveAndroidVariant(variant, env = process.env) {
-  if (variant !== 'development' && variant !== 'stable' && variant !== 'standalone' && variant !== 'preview') {
+  if (
+    variant !== 'development' &&
+    variant !== 'stable' &&
+    variant !== 'standalone' &&
+    variant !== 'preview' &&
+    variant !== 'storagelab'
+  ) {
     throw new Error(`Unknown Android variant: ${variant}`);
   }
   const development = variant === 'development';
   const stable = variant === 'stable';
   const preview = variant === 'preview';
+  const storagelab = variant === 'storagelab';
   const projectId = preview ? (env.ANYCHESS_PREVIEW_EAS_PROJECT_ID?.trim() || PREVIEW_EAS_PROJECT_ID) : undefined;
   const owner = preview ? (env.ANYCHESS_PREVIEW_EAS_OWNER?.trim() || PREVIEW_EAS_OWNER) : undefined;
   if (preview && projectId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(projectId)) {
@@ -85,49 +93,89 @@ function resolveAndroidVariant(variant, env = process.env) {
   }
   const plugins = development ? base.plugins : withoutDevClient(base.plugins);
   const gitSha = resolveGitSha(env);
+  const packageName = development
+    ? DEV_PACKAGE
+    : preview
+      ? PREVIEW_PACKAGE
+      : storagelab
+        ? STORAGE_LAB_PACKAGE
+        : stable
+          ? STABLE_PACKAGE
+          : STANDALONE_PACKAGE;
+  const versionCode = development ? 1 : preview ? 30 : storagelab ? 1 : stable ? 8 : 2;
   return {
     expo: {
       ...base,
-      name: development ? 'AnyChess Dev' : preview ? 'AnyChess Preview' : 'AnyChess',
+      name: development
+        ? 'AnyChess Dev'
+        : preview
+          ? 'AnyChess Preview'
+          : storagelab
+            ? 'AnyChess Storage Lab'
+            : 'AnyChess',
       ...(preview && owner ? { owner } : {}),
-      slug: development ? 'anychessdev' : preview ? 'anychess' : base.slug,
-      scheme: development ? 'anychessdev' : preview ? 'anychesspreview' : stable ? 'mobile' : 'anychess',
-      icon: development ? './assets/icon/android-dev-icon.png' : base.icon,
+      slug: development ? 'anychessdev' : preview ? 'anychess' : storagelab ? 'anychessstoragelab' : base.slug,
+      scheme: development
+        ? 'anychessdev'
+        : preview
+          ? 'anychesspreview'
+          : storagelab
+            ? 'anychessstoragelab'
+            : stable
+              ? 'mobile'
+              : 'anychess',
+      icon: development || storagelab ? './assets/icon/android-dev-icon.png' : base.icon,
       splash: base.splash,
-      ...(preview ? { updates: { enabled: false } } : {}),
+      ...((preview || storagelab) ? { updates: { enabled: false } } : {}),
       android: {
         ...base.android,
-        package: development ? DEV_PACKAGE : preview ? PREVIEW_PACKAGE : stable ? STABLE_PACKAGE : STANDALONE_PACKAGE,
+        package: packageName,
         // Preview last distributed release was versionCode 29 — vc30 must stay > 29 for in-place upgrade.
-        versionCode: development ? 1 : preview ? 30 : stable ? 8 : 2,
+        // Storage Lab is an independent package; its versionCode never touches app/preview/dev.
+        versionCode,
         adaptiveIcon: {
           ...base.android.adaptiveIcon,
-          foregroundImage: development
-            ? './assets/icon/android-dev-foreground.png'
-            : base.android.adaptiveIcon.foregroundImage,
+          foregroundImage:
+            development || storagelab
+              ? './assets/icon/android-dev-foreground.png'
+              : base.android.adaptiveIcon.foregroundImage,
         },
       },
       plugins: development
         ? [...plugins, './plugins/withAsyncStorageCapacity.js']
-        : [
-            ...plugins,
-            ...(preview
-              ? [
-                  './plugins/withAsyncStorageCapacity.js',
-                  './plugins/withPreviewGitSha.js',
-                ]
-              : []),
-            './plugins/withStandaloneAutolinking.js',
-            preview ? './plugins/withPreviewSigning.js' : './plugins/withReleaseSigning.js',
-            './plugins/withStandaloneSchemes.js',
-          ],
+        : storagelab
+          ? [
+              ...plugins,
+              './plugins/withAsyncStorageCapacity.js',
+              './plugins/withStandaloneAutolinking.js',
+              './plugins/withStandaloneSchemes.js',
+            ]
+          : [
+              ...plugins,
+              ...(preview
+                ? [
+                    './plugins/withAsyncStorageCapacity.js',
+                    './plugins/withPreviewGitSha.js',
+                  ]
+                : []),
+              './plugins/withStandaloneAutolinking.js',
+              preview ? './plugins/withPreviewSigning.js' : './plugins/withReleaseSigning.js',
+              './plugins/withStandaloneSchemes.js',
+            ],
       autolinking: development ? undefined : { exclude: [...DEV_CLIENT_MODULES] },
       extra: {
         ...(base.extra || {}),
         ...(preview && projectId ? { eas: { projectId } } : {}),
         anychessVariant: variant,
         gitSha,
-        ...(preview ? {} : { easUpdateChannel: variant }),
+        ...(preview || storagelab ? {} : { easUpdateChannel: variant }),
+        ...(storagelab
+          ? {
+              storageLab: true,
+              supabaseDisabled: true,
+              cloudSyncDisabled: true,
+            }
+          : {}),
       },
     },
   };
@@ -137,6 +185,7 @@ module.exports = {
   STABLE_PACKAGE,
   DEV_PACKAGE,
   PREVIEW_PACKAGE,
+  STORAGE_LAB_PACKAGE,
   STANDALONE_PACKAGE,
   DEV_CLIENT_MODULES,
   PREVIEW_APP_GIT_SHA_FILE,

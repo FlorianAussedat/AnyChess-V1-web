@@ -213,4 +213,19 @@ expoAutolinking.useExpoModules()
       'https',
     );
   });
+
+  it('adds Storage Lab as an isolated offline package beside Preview and Dev', () => {
+    const lab = resolveAndroidVariant('storagelab');
+    const preview = resolveAndroidVariant('preview');
+    assert.equal(lab.expo.android.package, 'com.anychess.storagelab');
+    assert.equal(lab.expo.scheme, 'anychessstoragelab');
+    assert.equal(lab.expo.android.versionCode, 1);
+    assert.equal(preview.expo.android.versionCode, 30);
+    assert.equal(lab.expo.extra.storageLab, true);
+    assert.equal(lab.expo.extra.supabaseDisabled, true);
+    assert.ok(pluginNames(lab).includes('./plugins/withStandaloneAutolinking.js'));
+    assert.equal(pluginNames(lab).includes('./plugins/withReleaseSigning.js'), false);
+    assert.equal(pluginNames(lab).includes('./plugins/withPreviewSigning.js'), false);
+    assert.throws(() => resolveAndroidVariant('unknown'), /Unknown Android variant/);
+  });
 });

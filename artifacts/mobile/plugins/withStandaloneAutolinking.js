@@ -8,7 +8,12 @@ const {
 
 /** Standalone builds must not link the Metro development client. */
 function withStandaloneAutolinking(config) {
-  if (process.env.ANYCHESS_VARIANT !== 'standalone' && process.env.ANYCHESS_VARIANT !== 'stable' && process.env.ANYCHESS_VARIANT !== 'preview') {
+  if (
+    process.env.ANYCHESS_VARIANT !== 'standalone' &&
+    process.env.ANYCHESS_VARIANT !== 'stable' &&
+    process.env.ANYCHESS_VARIANT !== 'preview' &&
+    process.env.ANYCHESS_VARIANT !== 'storagelab'
+  ) {
     return config;
   }
   config = withSettingsGradle(config, (cfg) => {
