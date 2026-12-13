@@ -1,48 +1,32 @@
 # Storage Lab · Rapport de livraison APK
 
-## Identité
-
 | Champ | Valeur |
 | --- | --- |
-| PR | [#231](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/231) (brouillon) |
 | Package | `com.anychess.storagelab` |
-| versionCode | `11` (vc1…vc10 — même signature, maj in-place) |
-| versionName | `0.0.8` |
-| ABI | `arm64-v8a` (Pixel 8 Pro) |
-| SHA Git embarqué | `c61de60c46a4e6a104e002489874ff2bb1bc883f` |
-| Fichier | `AnyChess-StorageLab-arm64-v8a-vc11.apk` |
-| SHA-256 APK | `8bc757849bf9c01c6528d5b48e16af82d615e5b88bfa7730db4ff49ffae7497b` |
-| Signature | CN=AnyChess Storage Lab · cert `ea287e0c…6f07` (identique vc1–vc10) |
-| Tag prérelease | [`storage-lab-vc11`](https://github.com/FlorianAussedat/AnyChess-V1-web/releases/tag/storage-lab-vc11) |
-| Lien APK direct | https://github.com/FlorianAussedat/AnyChess-V1-web/releases/download/storage-lab-vc11/AnyChess-StorageLab-arm64-v8a-vc11.apk |
-| Cause / preuve | [lot02c-storage-lab-vc11-reopen.md](lot02c-storage-lab-vc11-reopen.md) |
+| versionCode | `12` (vc1…vc12 — même signature, maj in-place) |
+| Variante | `storagelab` · `EXPO_PUBLIC_APP_CLIENT=storagelab` |
+| Architecture | arm64-v8a |
+| Fichier | `AnyChess-StorageLab-arm64-v8a-vc12.apk` |
+| SHA-256 APK | `d8abbf5492f9c30fd36e861add6360cdab076eb470af2c195c70c1c9694acd20` |
+| Git SHA (bundle) | `3dabef8814a8af1e18f0409b27d60ad469de9651` |
+| Certificat SHA-256 | `ea287e0cbe0bc45b4a543cc1e0f42a0ed6359dec78cd738f3f6a9c67cf5c6f07` |
+| Tag prérelease | [`storage-lab-vc12`](https://github.com/FlorianAussedat/AnyChess-V1-web/releases/tag/storage-lab-vc12) |
+| Lien APK direct | https://github.com/FlorianAussedat/AnyChess-V1-web/releases/download/storage-lab-vc12/AnyChess-StorageLab-arm64-v8a-vc12.apk |
+| Cause / preuve | [lot02c-storage-lab-vc12-instrumentation.md](lot02c-storage-lab-vc12-instrumentation.md) |
+| Bench Node | [lot02c-storage-lab-vc12-node-bench.md](lot02c-storage-lab-vc12-node-bench.md) |
+| Protocole Pixel | [lot02c-storage-lab-vc12-pixel-protocol.md](lot02c-storage-lab-vc12-pixel-protocol.md) |
 
-## Correctifs cumulés
+## Historique récent
 
-- **vc3–vc6** : entrée, SHA, workspace, integrity reopen
-- **vc7** : tailles exactes, matrice native, PSS, UX
-- **vc8** : interblocage force-stop
-- **vc9** : preuves integrityAfterReopen, vérif. publiée, classification reprises
-- **vc10** : cycle de vie reset (gate, close-before-delete, arm-after-init)
-- **vc11** : double fermeture à la reprise / reopen synchronisé
+| Tag | versionCode | SHA-256 APK (abrégé) |
+| --- | ---: | --- |
+| storage-lab-vc12 | 12 | `d8abbf54…4acd20` |
+| storage-lab-vc11 | 11 | `8bc75784…ae7497b` |
+| storage-lab-vc10 | 10 | (voir tag) |
 
-## Validation hors Pixel
+## Notes
 
-- `test:storage-lab` : **79/79**
-- Typecheck : OK
-- Certificat = vc10
-
-## Protocole Pixel (vc11)
-
-1. Installer vc11 **par-dessus** vc10 — conserver l’opération armée (preuve cursor=100).
-2. **Ne pas** recliquer Préparer.
-3. **Reprendre** → 202 parties, integrity ok.
-4. Exporter le rapport consolidé vc11.
-
-## Limite
-
-Pas de `/dev/kvm` ici.
-
-## Hors scope
-
-#230/#231 brouillon · pas d’activation · pas de Supabase · Stable/Preview inchangés · pas de lot 03.
+- Même package et certificat que vc1–vc11 — installation in-place.
+- Build local `assembleRelease` (pas EAS).
+- #230 / #231 restent **brouillon**.
+- Pas d’optimisation structurelle moteur dans vc12 — attendre mesures Pixel 1k/5k.
