@@ -18,6 +18,7 @@ Laboratoire de stockage Android indépendant pour la recette native 02C et les l
 |SHA tip|`c61de60c46a4e6a104e002489874ff2bb1bc883f` (vc11)|
 |APK|voir [lot02c-storage-lab-apk-delivery.md](lot02c-storage-lab-apk-delivery.md)|
 |Cycle de vie|voir [lot02c-storage-lab-vc10-lifecycle.md](lot02c-storage-lab-vc10-lifecycle.md) · [vc11 reopen](lot02c-storage-lab-vc11-reopen.md)|
+|Perf (post vc11)|voir [lot02c-storage-lab-perf-audit-vc11.md](lot02c-storage-lab-perf-audit-vc11.md) — audit seulement, pas d’APK|
 
 Installation simultanée possible avec AnyChess, Preview et Dev. Sandbox Android distincte. Hors ligne. Pas de Supabase, pas de sync, pas de compte réel. Données synthétiques uniquement.
 
