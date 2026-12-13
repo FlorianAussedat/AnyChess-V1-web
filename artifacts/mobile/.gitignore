@@ -61,3 +61,4 @@ modules/stockfish-uci/android/stockfish-binary.version
 modules/vosk-asr/.cache/
 modules/vosk-asr/android/src/main/assets/vosk/
 modules/vosk-asr/android/vosk-models.version
+dist-storagelab/

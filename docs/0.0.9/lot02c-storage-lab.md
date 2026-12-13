@@ -1,6 +1,6 @@
 # 02C · AnyChess Storage Lab (préparation Android)
 
-Laboratoire de stockage Android indépendant pour la recette native 02C et les lots de fiabilisation suivants. **Aucune APK n’a été compilée dans cette livraison** (arrêt avant build).
+Laboratoire de stockage Android indépendant pour la recette native 02C et les lots de fiabilisation suivants. APK autonome arm64 publiée en prérelease GitHub `storage-lab-vc1` — voir [lot02c-storage-lab-apk-delivery.md](lot02c-storage-lab-apk-delivery.md).
 
 ## Identité
 
@@ -33,23 +33,25 @@ Installation simultanée possible avec AnyChess, Preview et Dev. Sandbox Android
 - UI `StorageLabScreen` : tailles 0…50k, matrice, guide d’interruption forcée, export rapport.
 - Instrumentation : phases, decode mémoire Node si dispo, disque injecté, tailles SQLite ; **PSS Android = unavailable** (pas d’estimation substituée).
 
-## Procédure de build APK (documentée, non exécutée)
+## Procédure de build APK (locale)
 
-1. Depuis `artifacts/mobile` :
+1. Placer le keystore lab dans `.signing/` + `storagelab-release.env` (voir fingerprints dans `signing/storagelab-release-cert.json`).
+2. Depuis `artifacts/mobile` :
    ```bash
-   ANYCHESS_VARIANT=storagelab EXPO_PUBLIC_APP_CLIENT=storagelab \
-     npx expo prebuild --platform android --clean
-   ANYCHESS_VARIANT=storagelab EXPO_PUBLIC_APP_CLIENT=storagelab \
-     cd android && ./gradlew :app:assembleDebug
+   unset EXPO_PUBLIC_SUPABASE_URL EXPO_PUBLIC_SUPABASE_ANON_KEY
+   export ANYCHESS_VARIANT=storagelab EXPO_PUBLIC_APP_CLIENT=storagelab
+   export EAS_BUILD_GIT_COMMIT_HASH=$(git rev-parse HEAD)
+   source .signing/storagelab-release.env
+   npx expo prebuild --platform android --clean
+   cd android && ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a
    ```
-2. Signature : keystore **debug** Android (package lab indépendant). Ne pas utiliser les keystores Preview/Stable.
-3. Profil EAS `storagelab` présent dans `eas.json` pour référence — **ne pas déclencher EAS** dans ce lot.
-4. Vérifier `applicationId=com.anychess.storagelab` et l’absence de `EXPO_PUBLIC_SUPABASE_*` requis au runtime.
+3. Signature : keystore **Storage Lab** uniquement. Ne jamais réutiliser Preview/Stable.
+4. Profil EAS `storagelab` = référence ; cette livraison a été compilée **en local**.
 
 ## Checklist manuelle (Pixel)
 
-Voir [lot02c-storage-lab-checklist.md](lot02c-storage-lab-checklist.md).
+Voir [lot02c-storage-lab-checklist.md](lot02c-storage-lab-checklist.md) et [lot02c-storage-lab-apk-delivery.md](lot02c-storage-lab-apk-delivery.md).
 
 ## Limites
 
-#230 non fusionnée. PR lab en brouillon. Pas d’activation réelle, pas de données utilisateur, pas de Supabase, pas de versionCode produit, pas de lot 03, pas d’EAS, pas d’APK dans cette passe.
+#230 et #231 non fusionnées. Pas d’activation réelle, pas de données utilisateur, pas de modification Supabase, pas de versionCode produit, pas de lot 03.
