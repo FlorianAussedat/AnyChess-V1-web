@@ -6,11 +6,11 @@
 | --- | --- |
 | PR | [#231](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/231) (brouillon) |
 | Package | `com.anychess.storagelab` |
-| versionCode | `3` (vc1=1, vc2=2 — même signature, maj in-place) |
+| versionCode | `4` (vc1=1 … vc3=3 — même signature, maj in-place) |
 | versionName | `0.0.8` |
 | ABI | `arm64-v8a` (Pixel 8 Pro) |
 | SHA Git embarqué | `d77da59eefd7515162a09ed59a70be1c641b827e` |
-| Fichier | `AnyChess-StorageLab-arm64-v8a-vc3.apk` |
+| Fichier | `AnyChess-StorageLab-arm64-v8a-vc4.apk` |
 | SHA-256 APK | `24ae34deb4fc7d8a67c3ee96de865c08789d856d3d3488b4f3af49da6ac9c3f4` |
 | Signature | CN=AnyChess Storage Lab · cert `EA:28:7E:…:6F:07` (identique vc1/vc2) |
 | Tag prérelease | [`storage-lab-vc3`](https://github.com/FlorianAussedat/AnyChess-V1-web/releases/tag/storage-lab-vc3) |

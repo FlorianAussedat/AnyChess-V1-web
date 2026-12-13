@@ -9,7 +9,13 @@ import { syntheticLibrary } from './syntheticLibrary.ts';
 import {
   migrateSynthetic,
   libraryRoute,
+  type LabFailureCapture,
+  type Point,
 } from '../gameLibrary/sqlite/migrationCoordinator.ts';
+import { sha256Hex, probeSha256Backend } from '../personalBackup/integrity.ts';
+import { emptyMigrationCounters } from '../gameLibrary/sqlite/migrationContract.ts';
+import { lengthOf, verifyRows } from '../gameLibrary/sqlite/migrationRows.ts';
+import { historicalLibrary, parseHistorical } from '../gameLibrary/sqlite/historicalLibrary.ts';
 import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { recordWorkspace, readControl } from '../openingsSqlite/workspaceControl.ts';
 import { OpeningsCorpusKeyValueStorage } from '../openingsSqlite/OpeningsCorpusKeyValueStorage.ts';
@@ -17,36 +23,66 @@ import { createMemoryLabKv } from './labKv.ts';
 import { openNativeStorageLab } from './nativeSession.ts';
 import { createLabMetrics, MetricsClock } from './metrics.ts';
 import { emptyResults, type ScenarioId, type ScenarioResult } from './scenarios.ts';
-import { buildReport, type StorageLabReport } from './report.ts';
+import { buildReport, type LabDiagnostics, type StorageLabReport } from './report.ts';
 import { isStorageLabRuntime } from './environment.ts';
 import { readStorageLabGitSha } from './buildInfo.ts';
 import { readNativeFreeDiskBytes } from './diskSpace.ts';
 
-function mark(
+function upsert(
   results: ScenarioResult[],
   id: ScenarioId,
-  patch: Partial<ScenarioResult>,
+  patch: Partial<ScenarioResult> & { size?: number },
 ): ScenarioResult[] {
-  return results.map((r) => (r.id === id ? { ...r, ...patch } : r));
+  const runKey =
+    patch.runKey ?? (patch.size != null ? `${id}@${patch.size}` : id);
+  const idx = results.findIndex((r) => (r.runKey ?? r.id) === runKey);
+  const next: ScenarioResult = {
+    id,
+    status: 'not_run',
+    detail: '',
+    startedAt: null,
+    endedAt: null,
+    runKey,
+    execution: 'android',
+    ...patch,
+  };
+  if (idx >= 0) {
+    const copy = results.slice();
+    copy[idx] = { ...copy[idx], ...next, runKey };
+    return copy;
+  }
+  // Drop the placeholder not_run row for this id when adding sized runs.
+  const withoutPlaceholder = results.filter(
+    (r) => !(r.id === id && (r.runKey == null || r.runKey === id) && r.status === 'not_run'),
+  );
+  return [...withoutPlaceholder, next];
 }
 
 async function readPublishedDigests(db: OpeningsSqlDatabase, owner: string) {
-  const pub = await db.getFirst<{ digests_json: string }>(
-    "SELECT digests_json FROM migration_operations WHERE owner_id=? AND state='published' ORDER BY target_generation DESC LIMIT 1",
+  const pub = await db.getFirst<{
+    digests_json: string;
+    counters_json: string;
+    target_generation: number;
+  }>(
+    "SELECT digests_json, counters_json, target_generation FROM migration_operations WHERE owner_id=? AND state='published' ORDER BY target_generation DESC LIMIT 1",
     [owner],
   );
-  if (!pub?.digests_json) return { source: null, target: null };
+  if (!pub?.digests_json) return { source: null, target: null, counters: null, generation: null };
   try {
     const parsed = JSON.parse(pub.digests_json) as {
       sourceDocumentSha256?: string;
       targetGenerationSha256?: string;
+      lastBatchSha256?: string;
     };
     return {
       source: parsed.sourceDocumentSha256 ?? null,
       target: parsed.targetGenerationSha256 ?? null,
+      lastBatch: parsed.lastBatchSha256 ?? null,
+      counters: JSON.parse(pub.counters_json),
+      generation: pub.target_generation,
     };
   } catch {
-    return { source: null, target: null };
+    return { source: null, target: null, counters: null, generation: null, lastBatch: null };
   }
 }
 
@@ -59,30 +95,102 @@ export async function runNativeAutomatedScenarios(opts: {
   freeBytesInject?: number | null;
 }): Promise<{ results: ScenarioResult[]; report: StorageLabReport }> {
   if (!isStorageLabRuntime()) throw new Error('storage_lab_runtime_required');
-  let results = emptyResults();
+  let results: ScenarioResult[] = emptyResults().map((r) => {
+    const execution: ScenarioResult['execution'] =
+      r.id === 'resume_after_forced_close'
+        ? 'manual'
+        : r.id === 'incomplete_source' ||
+            r.id === 'owner_switch_aba' ||
+            r.id === 'consumer_suspended_under_lock' ||
+            r.id === 'synthetic_backup_roundtrip'
+          ? 'node_only'
+          : 'android';
+    return { ...r, execution };
+  });
   const sizes = opts.sizes ?? [0, 100];
   const metrics = createLabMetrics();
   const clock = new MetricsClock(metrics);
   let lastSqlite: StorageLabReport['sqlite'] | undefined;
+  const labCaptureRef: { current: LabFailureCapture | null } = { current: null };
+  const readLabCapture = (): LabFailureCapture | null => labCaptureRef.current;
+  let lastPhase: Point | 'inspect' | 'source' | 'unknown' | null = null;
+  const diagnostics: LabDiagnostics = {
+    api: await probeSha256Backend(),
+    sha256SelfTest: null,
+    lastFailure: null,
+    journalState: null,
+    backend: null,
+    cursor: null,
+    elapsedMs: null,
+  };
+
+  try {
+    const empty = await sha256Hex('');
+    diagnostics.sha256SelfTest = {
+      ok: empty === 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+      emptyDigest: empty,
+      backend: diagnostics.api.backend,
+    };
+  } catch (e) {
+    diagnostics.sha256SelfTest = {
+      ok: false,
+      emptyDigest: null,
+      backend: diagnostics.api.backend,
+      error: e instanceof Error ? e.message : String(e),
+    };
+  }
 
   const disk = await readNativeFreeDiskBytes();
   clock.setNativeFreeDisk(disk.freeBytes);
   metrics.notes.push(disk.note);
 
-  results = mark(results, 'generate_library', {
-    status: 'passed',
-    detail: `sizes ${sizes.join(',')}`,
-    startedAt: new Date().toISOString(),
-    endedAt: new Date().toISOString(),
-  });
+  // generate_library — verify fixtures before marking passed
+  {
+    const startedAt = new Date().toISOString();
+    const details: string[] = [];
+    let ok = true;
+    for (const n of sizes) {
+      try {
+        const lib = syntheticLibrary(n);
+        if (lib.games.length !== n) {
+          ok = false;
+          details.push(`n=${n} games=${lib.games.length}`);
+          continue;
+        }
+        const text = JSON.stringify(lib);
+        const digest = await sha256Hex(text);
+        if (!/^[a-f0-9]{64}$/.test(digest)) {
+          ok = false;
+          details.push(`n=${n} bad_digest`);
+          continue;
+        }
+        details.push(`n=${n} digest=${digest.slice(0, 12)}…`);
+      } catch (e) {
+        ok = false;
+        details.push(`n=${n} ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    results = upsert(results, 'generate_library', {
+      status: ok ? 'passed' : 'failed',
+      detail: details.join('; '),
+      startedAt,
+      endedAt: new Date().toISOString(),
+      execution: 'android',
+      runKey: 'generate_library',
+    });
+  }
 
   for (const n of sizes) {
     const startedAt = new Date().toISOString();
+    const t0 = Date.now();
+    labCaptureRef.current = null;
     const session = await openNativeStorageLab('guest', { reset: true });
     const kv = createMemoryLabKv();
     await kv.setItem(StorageKeys.schemaVersion.key, '2');
     await kv.setItem(CLOUD_ACTIVE_USER_KEY, 'guest');
-    await kv.inject(sourceKey, JSON.stringify(syntheticLibrary(n)));
+    const sourceText = JSON.stringify(syntheticLibrary(n));
+    const independentSourceDigest = await sha256Hex(sourceText);
+    await kv.inject(sourceKey, sourceText);
     kv.locked = true;
     try {
       clock.start('total');
@@ -91,15 +199,26 @@ export async function runNativeAutomatedScenarios(opts: {
         kv,
         db: session.db,
         labKind: 'android_storage_lab',
-        freeBytes: opts.freeBytesInject ?? undefined,
+        // Normal preflight uses measured native free disk (never the 64-byte injection).
+        freeBytes: opts.freeBytesInject ?? disk.freeBytes ?? undefined,
         reopen: session.reopen,
+        labCapture: (info) => {
+          labCaptureRef.current = info;
+          lastPhase = info.phase;
+          diagnostics.lastFailure = info;
+          diagnostics.cursor = info.cursor;
+          diagnostics.elapsedMs = info.elapsedMs;
+        },
         point: async (s) => {
+          lastPhase = s;
           clock.start(s);
           clock.end(s);
         },
       });
       clock.end('total');
+      diagnostics.elapsedMs = Date.now() - t0;
       const route = await libraryRoute(session.db, 'guest');
+      diagnostics.backend = route.backend;
       if (route.backend !== 'sqlite_v1') throw new Error('backend_not_published');
       const integrity =
         (await session.db.getFirst<{ integrity_check: string }>('PRAGMA integrity_check'))
@@ -110,6 +229,9 @@ export async function runNativeAutomatedScenarios(opts: {
       const digests = await readPublishedDigests(session.db, 'guest');
       if (!digests.source || !digests.target) {
         throw new Error('independent_manifest_digests_missing');
+      }
+      if (digests.source !== independentSourceDigest) {
+        throw new Error('source_digest_mismatch_vs_independent_hash');
       }
       lastSqlite = {
         integrityCheck: integrity,
@@ -122,50 +244,89 @@ export async function runNativeAutomatedScenarios(opts: {
           (
             await session.db.getFirst<{ n: number }>('SELECT COUNT(*) n FROM game_annotations')
           )?.n ?? null,
-        digests,
+        digests: { source: digests.source, target: digests.target },
       };
-      results = mark(results, 'migrate_happy', {
+      results = upsert(results, 'migrate_happy', {
         status: 'passed',
         detail: `n=${n} source=${digests.source.slice(0, 12)}… target=${digests.target.slice(0, 12)}…`,
         size: n,
         startedAt,
         endedAt: new Date().toISOString(),
+        execution: 'android',
       });
+
+      // integrity_after_reopen — recompute from re-read data, not journal alone
       await session.close();
       const reopened = await openNativeStorageLab('guest', { reset: false });
-      const games2 =
-        (await reopened.db.getFirst<{ n: number }>('SELECT COUNT(*) n FROM games'))?.n ?? null;
-      const digests2 = await readPublishedDigests(reopened.db, 'guest');
-      await reopened.close();
-      results = mark(results, 'integrity_after_reopen', {
-        status:
+      try {
+        const integrity2 =
+          (await reopened.db.getFirst<{ integrity_check: string }>('PRAGMA integrity_check'))
+            ?.integrity_check ?? null;
+        const games2 =
+          (await reopened.db.getFirst<{ n: number }>('SELECT COUNT(*) n FROM games'))?.n ?? null;
+        const digests2 = await readPublishedDigests(reopened.db, 'guest');
+        const sourceAgain = await sha256Hex(sourceText);
+        let verifiedTarget: string | null = null;
+        let verifyOk = false;
+        if (
+          digests2.generation != null &&
+          digests2.target &&
+          digests2.lastBatch &&
+          digests2.counters
+        ) {
+          const lib = historicalLibrary(parseHistorical(sourceText));
+          verifiedTarget = await verifyRows(
+            reopened.db,
+            ['guest', digests2.generation],
+            lib,
+            digests2.counters ?? emptyMigrationCounters(),
+            digests2.target,
+            digests2.lastBatch,
+          );
+          verifyOk = verifiedTarget === digests2.target && lengthOf(lib) === n;
+        }
+        const pass =
           games2 === n &&
-          integrity === 'ok' &&
-          digests2.source === digests.source &&
-          digests2.target === digests.target
-            ? 'passed'
-            : 'failed',
-        detail: `games=${games2} integrity=${integrity} digests_match=${digests2.target === digests.target}`,
-        size: n,
-        startedAt,
-        endedAt: new Date().toISOString(),
-      });
+          integrity2 === 'ok' &&
+          digests2.source === independentSourceDigest &&
+          digests2.source === sourceAgain &&
+          digests2.target === digests.target &&
+          verifyOk;
+        results = upsert(results, 'integrity_after_reopen', {
+          status: pass ? 'passed' : 'failed',
+          detail: `games=${games2} integrity=${integrity2} source_match=${digests2.source === independentSourceDigest} verify=${verifyOk}`,
+          size: n,
+          startedAt,
+          endedAt: new Date().toISOString(),
+          execution: 'android',
+        });
+      } finally {
+        await reopened.close().catch(() => {});
+      }
     } catch (e) {
-      results = mark(results, 'migrate_happy', {
+      diagnostics.elapsedMs = Date.now() - t0;
+      diagnostics.cursor = readLabCapture()?.cursor ?? diagnostics.cursor;
+      const msg = e instanceof Error ? e.message : String(e);
+      const cap = readLabCapture();
+      results = upsert(results, 'migrate_happy', {
         status: 'failed',
-        detail: String(e),
-        error: e instanceof Error ? e.message : String(e),
+        detail: cap
+          ? `${msg} · phase=${cap.phase} · fn=${cap.functionName} · orig=${cap.originalMessage}`
+          : String(e),
+        error: msg,
         size: n,
         startedAt,
         endedAt: new Date().toISOString(),
+        execution: 'android',
       });
       await session.close().catch(() => {});
     }
   }
 
-  // disk full simulation (injected freeBytes — does not fill the phone)
+  // disk full simulation (injected freeBytes=64 — does not fill the phone)
   {
     const startedAt = new Date().toISOString();
+    labCaptureRef.current = null;
     const session = await openNativeStorageLab('guest', { reset: true });
     const kv = createMemoryLabKv();
     await kv.setItem(StorageKeys.schemaVersion.key, '2');
@@ -181,29 +342,38 @@ export async function runNativeAutomatedScenarios(opts: {
         labKind: 'android_storage_lab',
         freeBytes: 64,
         reopen: session.reopen,
+        labCapture: (info) => {
+          labCaptureRef.current = info;
+          diagnostics.lastFailure = info;
+        },
       });
-      results = mark(results, 'disk_full_preflight', {
+      results = upsert(results, 'disk_full_preflight', {
         status: 'failed',
         detail: 'expected disk_full',
         startedAt,
         endedAt: new Date().toISOString(),
+        execution: 'android',
+        runKey: 'disk_full_preflight',
       });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      results = mark(results, 'disk_full_preflight', {
+      results = upsert(results, 'disk_full_preflight', {
         status: msg === 'disk_full' ? 'passed' : 'failed',
-        detail: `${msg}; nativeFree=${disk.freeBytes ?? 'n/a'}`,
+        detail: `${msg}; nativeFree=${disk.freeBytes ?? 'n/a'}; phase=${readLabCapture()?.phase ?? lastPhase ?? 'n/a'}`,
         startedAt,
         endedAt: new Date().toISOString(),
+        execution: 'android',
+        runKey: 'disk_full_preflight',
       });
     } finally {
       await session.close().catch(() => {});
     }
   }
 
-  // corrupt source
+  // corrupt source — must refuse with corrupt specifically (not generic unreadable)
   {
     const startedAt = new Date().toISOString();
+    labCaptureRef.current = null;
     const session = await openNativeStorageLab('guest', { reset: true });
     const kv = createMemoryLabKv();
     await kv.setItem(StorageKeys.schemaVersion.key, '2');
@@ -216,72 +386,95 @@ export async function runNativeAutomatedScenarios(opts: {
         kv,
         db: session.db,
         labKind: 'android_storage_lab',
+        freeBytes: disk.freeBytes ?? undefined,
         reopen: session.reopen,
+        labCapture: (info) => {
+          labCaptureRef.current = info;
+          diagnostics.lastFailure = info;
+        },
       });
-      results = mark(results, 'corrupt_source', {
+      results = upsert(results, 'corrupt_source', {
         status: 'failed',
-        detail: 'expected refusal',
+        detail: 'expected corrupt refusal',
         startedAt,
         endedAt: new Date().toISOString(),
+        execution: 'android',
+        runKey: 'corrupt_source',
       });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      results = mark(results, 'corrupt_source', {
-        status: /corrupt|unreadable/.test(msg) ? 'passed' : 'failed',
-        detail: msg,
+      const cap = readLabCapture();
+      const proved =
+        msg === 'corrupt' &&
+        (cap == null || /corrupt/i.test(cap.originalMessage) || cap.phase === 'source');
+      results = upsert(results, 'corrupt_source', {
+        status: proved ? 'passed' : 'failed',
+        detail: proved
+          ? `corrupt (injected JSON); phase=${cap?.phase ?? 'source'}`
+          : `expected corrupt, got ${msg}; phase=${cap?.phase ?? 'n/a'}; orig=${cap?.originalMessage ?? 'n/a'}`,
         startedAt,
         endedAt: new Date().toISOString(),
+        execution: 'android',
+        runKey: 'corrupt_source',
       });
     } finally {
       await session.close().catch(() => {});
     }
   }
 
-  results = mark(results, 'incomplete_source', {
-    status: 'not_run',
-    detail: 'covered by Node harness; optional on device',
-    startedAt: null,
-    endedAt: null,
-  });
-  results = mark(results, 'owner_switch_aba', {
-    status: 'not_run',
-    detail: 'covered by Node harness; optional on device',
-    startedAt: null,
-    endedAt: null,
-  });
-  results = mark(results, 'consumer_suspended_under_lock', {
-    status: 'not_run',
-    detail: 'covered by Node harness; optional on device',
-    startedAt: null,
-    endedAt: null,
-  });
-  results = mark(results, 'synthetic_backup_roundtrip', {
-    status: 'not_run',
-    detail: 'covered by Node harness; optional on device',
-    startedAt: null,
-    endedAt: null,
-  });
-  results = mark(results, 'resume_after_forced_close', {
+  for (const id of [
+    'incomplete_source',
+    'owner_switch_aba',
+    'consumer_suspended_under_lock',
+    'synthetic_backup_roundtrip',
+  ] as ScenarioId[]) {
+    results = upsert(results, id, {
+      status: 'not_run',
+      detail: 'exécuté uniquement sur Node (harness) — non exécuté sur Android',
+      startedAt: null,
+      endedAt: null,
+      execution: 'node_only',
+      runKey: id,
+    });
+  }
+  results = upsert(results, 'resume_after_forced_close', {
     status: 'needs_manual',
     detail: 'Use Préparer / Reprendre below — AsyncStorage KV survives force-stop',
     startedAt: null,
     endedAt: null,
+    execution: 'manual',
+    runKey: 'resume_after_forced_close',
   });
 
-  const failed = results.some(
+  const requiredAndroid = results.filter(
     (r) =>
+      r.execution === 'android' &&
       (r.id === 'migrate_happy' ||
         r.id === 'integrity_after_reopen' ||
         r.id === 'disk_full_preflight' ||
         r.id === 'corrupt_source' ||
-        r.id === 'generate_library') &&
-      r.status === 'failed',
+        r.id === 'generate_library'),
   );
-  results = mark(results, 'automated_matrix', {
+  const failed =
+    requiredAndroid.some((r) => r.status === 'failed' || r.status === 'not_run') ||
+    !diagnostics.sha256SelfTest?.ok ||
+    sizes.some(
+      (n) => !requiredAndroid.some((r) => r.id === 'migrate_happy' && r.size === n),
+    ) ||
+    sizes.some(
+      (n) =>
+        !requiredAndroid.some((r) => r.id === 'integrity_after_reopen' && r.size === n),
+    );
+
+  results = upsert(results, 'automated_matrix', {
     status: failed ? 'failed' : 'passed',
-    detail: failed ? 'device matrix failed' : 'device matrix OK (subset)',
+    detail: failed
+      ? 'device matrix failed (required Android scenario failed/missing)'
+      : 'device matrix OK (Android subset)',
     startedAt: new Date().toISOString(),
     endedAt: new Date().toISOString(),
+    execution: 'android',
+    runKey: 'automated_matrix',
   });
 
   void recordWorkspace;
@@ -296,6 +489,7 @@ export async function runNativeAutomatedScenarios(opts: {
       metrics,
       gitSha: readStorageLabGitSha(),
       sqlite: lastSqlite,
+      diagnostics,
     }),
   };
 }

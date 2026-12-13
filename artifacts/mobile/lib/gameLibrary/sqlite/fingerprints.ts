@@ -2,7 +2,7 @@
  * Multi-level fingerprints for product-safe deduplication.
  * A moves-only match must never overwrite an annotated game.
  *
- * Digests use personalBackup/integrity sha256Hex (WebCrypto / RN / Node) —
+ * Digests use personalBackup/integrity sha256Hex (WebCrypto / expo-crypto / Node) —
  * never a static node:crypto import in the mobile graph.
  */
 import { sha256Hex as integritySha256Hex } from '../../personalBackup/integrity.ts';

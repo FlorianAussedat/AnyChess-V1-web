@@ -1,6 +1,28 @@
 import type { LabMetrics } from './metrics.ts';
 import type { ScenarioResult } from './scenarios.ts';
+import type { LabFailureCapture } from '../gameLibrary/sqlite/migrationCoordinator.ts';
 import { STORAGE_LAB_PACKAGE } from './constants.ts';
+
+export type LabDiagnostics = {
+  api: {
+    textEncoder: boolean;
+    webCryptoSubtle: boolean;
+    expoCrypto: boolean;
+    nodeCrypto: boolean;
+    backend: 'webcrypto' | 'expo-crypto' | 'node-crypto' | 'unavailable';
+  };
+  sha256SelfTest: {
+    ok: boolean;
+    emptyDigest: string | null;
+    backend: string;
+    error?: string;
+  } | null;
+  lastFailure: LabFailureCapture | null;
+  journalState: string | null;
+  backend: string | null;
+  cursor: number | null;
+  elapsedMs: number | null;
+};
 
 export type StorageLabReport = {
   kind: 'anychess.storage_lab.report.v1';
@@ -18,6 +40,7 @@ export type StorageLabReport = {
     annotations: number | null;
     digests: { source: string | null; target: string | null };
   };
+  diagnostics?: LabDiagnostics;
   risks: string[];
 };
 
@@ -26,6 +49,7 @@ export function buildReport(input: {
   metrics: LabMetrics;
   gitSha?: string | null;
   sqlite?: StorageLabReport['sqlite'];
+  diagnostics?: LabDiagnostics;
 }): StorageLabReport {
   return {
     kind: 'anychess.storage_lab.report.v1',
@@ -43,6 +67,7 @@ export function buildReport(input: {
       annotations: null,
       digests: { source: null, target: null },
     },
+    diagnostics: input.diagnostics,
     risks: [
       'Android PSS unavailable — memory recipe NOT validated on device.',
       'Forced process death must be performed manually on device (AsyncStorage KV for resume).',
@@ -64,7 +89,10 @@ export function reportToText(report: StorageLabReport): string {
   lines.push('');
   lines.push('Scénarios:');
   for (const s of report.scenarios) {
-    lines.push(`- [${s.status}] ${s.id}${s.size != null ? ` (n=${s.size})` : ''}`);
+    const exec = s.execution ? ` {${s.execution}}` : '';
+    lines.push(
+      `- [${s.status}] ${s.id}${s.size != null ? ` (n=${s.size})` : ''}${exec}`,
+    );
     if (s.detail) lines.push(`    ${s.detail}`);
     if (s.error) lines.push(`    erreur: ${s.error}`);
   }
@@ -87,6 +115,35 @@ export function reportToText(report: StorageLabReport): string {
   }
   for (const t of report.metrics.timings) {
     lines.push(`- phase ${t.stage}: ${t.durationMs ?? '?'} ms`);
+  }
+  if (report.diagnostics) {
+    const d = report.diagnostics;
+    lines.push('');
+    lines.push('Diagnostics (lab):');
+    lines.push(
+      `- API SHA: backend=${d.api.backend} TextEncoder=${d.api.textEncoder} subtle=${d.api.webCryptoSubtle} expo-crypto=${d.api.expoCrypto} node:crypto=${d.api.nodeCrypto}`,
+    );
+    if (d.sha256SelfTest) {
+      lines.push(
+        `- autotest SHA-256: ${d.sha256SelfTest.ok ? 'ok' : 'FAILED'} empty=${d.sha256SelfTest.emptyDigest?.slice(0, 12) ?? 'n/d'}…`,
+      );
+      if (d.sha256SelfTest.error) lines.push(`    ${d.sha256SelfTest.error}`);
+    }
+    lines.push(`- backend publication: ${d.backend ?? 'n/d'}`);
+    lines.push(`- curseur: ${d.cursor ?? 'n/d'}`);
+    lines.push(`- durée écoulée: ${d.elapsedMs != null ? `${d.elapsedMs} ms` : 'n/d'}`);
+    if (d.lastFailure) {
+      lines.push(
+        `- échec: phase=${d.lastFailure.phase} fn=${d.lastFailure.functionName} type=${d.lastFailure.originalName}`,
+      );
+      lines.push(`    message: ${d.lastFailure.originalMessage}`);
+      if (d.lastFailure.stack) {
+        lines.push('    stack:');
+        for (const line of d.lastFailure.stack.split('\n')) {
+          lines.push(`      ${line}`);
+        }
+      }
+    }
   }
   lines.push('');
   lines.push('SQLite:');

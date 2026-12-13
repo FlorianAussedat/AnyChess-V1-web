@@ -182,7 +182,27 @@ function mark(
   id: ScenarioId,
   patch: Partial<ScenarioResult>,
 ): ScenarioResult[] {
-  return results.map((r) => (r.id === id ? { ...r, ...patch } : r));
+  const runKey = patch.runKey ?? (patch.size != null ? `${id}@${patch.size}` : id);
+  const idx = results.findIndex((r) => (r.runKey ?? r.id) === runKey);
+  const next: ScenarioResult = {
+    id,
+    status: 'not_run',
+    detail: '',
+    startedAt: null,
+    endedAt: null,
+    runKey,
+    execution: patch.execution ?? 'node',
+    ...patch,
+  };
+  if (idx >= 0) {
+    const copy = results.slice();
+    copy[idx] = { ...copy[idx], ...next, runKey };
+    return copy;
+  }
+  const without = results.filter(
+    (r) => !(r.id === id && (r.runKey == null || r.runKey === id) && r.status === 'not_run'),
+  );
+  return [...without, next];
 }
 
 export async function runAutomatedScenarios(opts: {
@@ -274,8 +294,8 @@ export async function runAutomatedScenarios(opts: {
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       results = mark(results, 'corrupt_source', {
-        status: /corrupt|unreadable/.test(msg) ? 'passed' : 'failed',
-        detail: msg,
+        status: msg === 'corrupt' ? 'passed' : 'failed',
+        detail: msg === 'corrupt' ? 'corrupt (injected JSON)' : `expected corrupt, got ${msg}`,
         startedAt,
         endedAt: new Date().toISOString(),
       });
@@ -441,17 +461,23 @@ export async function runAutomatedScenarios(opts: {
     endedAt: null,
   });
 
-  const automatedFailed = results.some(
+  const required = results.filter(
     (r) =>
       r.id !== 'resume_after_forced_close' &&
-      r.id !== 'automated_matrix' &&
-      r.status === 'failed',
+      r.id !== 'automated_matrix',
   );
+  const automatedFailed =
+    required.some((r) => r.status === 'failed' || r.status === 'not_run') ||
+    sizes.some((n) => !required.some((r) => r.id === 'migrate_happy' && r.size === n));
   results = mark(results, 'automated_matrix', {
     status: automatedFailed ? 'failed' : 'passed',
-    detail: automatedFailed ? 'an automated scenario failed' : 'matrix OK',
+    detail: automatedFailed
+      ? 'an automated scenario failed or a required size was not run'
+      : 'matrix OK',
     startedAt: new Date().toISOString(),
     endedAt: new Date().toISOString(),
+    execution: 'node',
+    runKey: 'automated_matrix',
   });
 
   return {

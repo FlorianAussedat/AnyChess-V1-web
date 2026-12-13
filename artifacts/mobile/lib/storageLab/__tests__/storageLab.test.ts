@@ -21,7 +21,7 @@ describe('AnyChess Storage Lab isolation', () => {
     assert.equal(lab.expo.android.package, 'com.anychess.storagelab');
     assert.equal(PKG, STORAGE_LAB_PACKAGE);
     assert.equal(lab.expo.name, 'AnyChess Storage Lab');
-    assert.equal(lab.expo.android.versionCode, 3);
+    assert.equal(lab.expo.android.versionCode, 4);
     assert.equal(preview.expo.android.versionCode, 30);
     assert.equal(stable.expo.android.versionCode, 8);
     assert.equal(dev.expo.android.versionCode, 1);
@@ -85,18 +85,19 @@ describe('Storage Lab Node harness (android_storage_lab seal)', () => {
   it('runs the automated matrix without weakening node-only migrateSynthetic defaults', async () => {
     const { runAutomatedScenarios } = await import('../harnessNode.ts');
     const { results } = await runAutomatedScenarios({ sizes: [0, 20] });
-    const byId = Object.fromEntries(results.map((r) => [r.id, r]));
-    assert.equal(byId.generate_library.status, 'passed');
-    assert.equal(byId.migrate_happy.status, 'passed');
-    assert.equal(byId.integrity_after_reopen.status, 'passed');
-    assert.equal(byId.corrupt_source.status, 'passed');
-    assert.equal(byId.incomplete_source.status, 'passed');
-    assert.equal(byId.disk_full_preflight.status, 'passed');
-    assert.equal(byId.owner_switch_aba.status, 'passed');
-    assert.equal(byId.consumer_suspended_under_lock.status, 'passed');
-    assert.equal(byId.synthetic_backup_roundtrip.status, 'passed');
-    assert.equal(byId.resume_after_forced_close.status, 'needs_manual');
-    assert.equal(byId.automated_matrix.status, 'passed');
+    const of = (id: string) => results.filter((r) => r.id === id);
+    assert.equal(of('generate_library')[0]?.status, 'passed');
+    assert.ok(of('migrate_happy').every((r) => r.status === 'passed'));
+    assert.equal(of('migrate_happy').length, 2);
+    assert.ok(of('integrity_after_reopen').every((r) => r.status === 'passed'));
+    assert.equal(of('corrupt_source')[0]?.status, 'passed');
+    assert.equal(of('incomplete_source')[0]?.status, 'passed');
+    assert.equal(of('disk_full_preflight')[0]?.status, 'passed');
+    assert.equal(of('owner_switch_aba')[0]?.status, 'passed');
+    assert.equal(of('consumer_suspended_under_lock')[0]?.status, 'passed');
+    assert.equal(of('synthetic_backup_roundtrip')[0]?.status, 'passed');
+    assert.equal(of('resume_after_forced_close')[0]?.status, 'needs_manual');
+    assert.equal(of('automated_matrix')[0]?.status, 'passed');
   });
 
   it('keeps the classic node labKind closed without MemoryKV+Node', async () => {

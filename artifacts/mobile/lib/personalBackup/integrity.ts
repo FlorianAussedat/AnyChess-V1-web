@@ -21,22 +21,73 @@ function bufferToHex(buf: ArrayBuffer | Uint8Array): string {
   return out;
 }
 
-/** SHA-256 hex of UTF-8 text. Not authentication or encryption. */
-export async function sha256Hex(text: string): Promise<string> {
-  const data =
-    typeof TextEncoder !== 'undefined'
-      ? new TextEncoder().encode(text)
-      : Buffer.from(text, 'utf8');
-  if (globalThis.crypto?.subtle) {
-    const digest = await globalThis.crypto.subtle.digest('SHA-256', data);
+/**
+ * Prefer WebCrypto when present (web / some Node builds), then Expo Crypto
+ * (Hermes / React Native), then Node `node:crypto`. Never a weaker digest.
+ */
+async function digestSha256Utf8(text: string): Promise<string> {
+  const subtle = globalThis.crypto?.subtle;
+  if (subtle && typeof TextEncoder !== 'undefined') {
+    const digest = await subtle.digest('SHA-256', new TextEncoder().encode(text));
     return bufferToHex(digest);
   }
+
+  try {
+    const { digestSha256WithExpoCrypto } = await import('./sha256Expo.ts');
+    return await digestSha256WithExpoCrypto(text);
+  } catch {
+    // Expo Crypto unavailable in this runtime — fall through.
+  }
+
   try {
     const { createHash } = await import('node:crypto');
     return createHash('sha256').update(text, 'utf8').digest('hex');
   } catch {
     throw new Error('sha256_unavailable');
   }
+}
+
+/** SHA-256 hex of UTF-8 text. Not authentication or encryption. */
+export async function sha256Hex(text: string): Promise<string> {
+  return digestSha256Utf8(text);
+}
+
+/** Which backend `sha256Hex` would prefer in this runtime (best-effort probe). */
+export async function probeSha256Backend(): Promise<{
+  textEncoder: boolean;
+  webCryptoSubtle: boolean;
+  expoCrypto: boolean;
+  nodeCrypto: boolean;
+  backend: 'webcrypto' | 'expo-crypto' | 'node-crypto' | 'unavailable';
+}> {
+  const textEncoder = typeof TextEncoder !== 'undefined';
+  const webCryptoSubtle = Boolean(globalThis.crypto?.subtle);
+  let expoCrypto = false;
+  try {
+    const { digestSha256WithExpoCrypto } = await import('./sha256Expo.ts');
+    expoCrypto = typeof digestSha256WithExpoCrypto === 'function';
+    if (expoCrypto) {
+      // Touch the adapter once so a broken native module is reported.
+      await digestSha256WithExpoCrypto('');
+    }
+  } catch {
+    expoCrypto = false;
+  }
+  let nodeCrypto = false;
+  try {
+    const { createHash } = await import('node:crypto');
+    nodeCrypto = typeof createHash === 'function';
+  } catch {
+    nodeCrypto = false;
+  }
+  const backend = webCryptoSubtle
+    ? 'webcrypto'
+    : expoCrypto
+      ? 'expo-crypto'
+      : nodeCrypto
+        ? 'node-crypto'
+        : 'unavailable';
+  return { textEncoder, webCryptoSubtle, expoCrypto, nodeCrypto, backend };
 }
 
 /** Legacy FNV-1a 32-bit (decimal string) — read-only compatibility. */

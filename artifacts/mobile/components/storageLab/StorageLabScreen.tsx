@@ -31,6 +31,11 @@ import {
   resumeForcedCloseMigration,
   type ForcedCloseStatus,
 } from '@/lib/storageLab/forcedClose.ts';
+import {
+  envProbeToText,
+  runAndroidEnvironmentProbe,
+  type EnvProbeReport,
+} from '@/lib/storageLab/envProbe.ts';
 
 const STATUS_COLOR: Record<string, string> = {
   passed: '#1B7F4E',
@@ -61,6 +66,7 @@ export function StorageLabScreen() {
   const [freeDisk, setFreeDisk] = useState<number | null>(null);
   const [diskAvail, setDiskAvail] = useState<'native' | 'unavailable'>('unavailable');
   const [forced, setForced] = useState<ForcedCloseStatus | null>(null);
+  const [envProbe, setEnvProbe] = useState<EnvProbeReport | null>(null);
   const offline = useMemo(() => storageLabOfflinePolicy(), []);
   const gitSha = useMemo(() => readStorageLabGitSha(), []);
   const pkg = useMemo(() => readStorageLabPackage(), []);
@@ -166,15 +172,41 @@ export function StorageLabScreen() {
     }
   }, []);
 
+  const runEnvProbe = useCallback(async () => {
+    if (!isStorageLabRuntime()) {
+      setError('storage_lab_runtime_required');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const out = await runAndroidEnvironmentProbe();
+      setEnvProbe(out);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
   const shareReport = useCallback(async () => {
-    if (!report) return;
-    const text = reportToText(report);
-    const json = reportToJson(report);
+    const parts: string[] = [];
+    if (envProbe) {
+      parts.push(envProbeToText(envProbe));
+      parts.push('--- ENV JSON ---');
+      parts.push(JSON.stringify(envProbe, null, 2));
+    }
+    if (report) {
+      parts.push(reportToText(report));
+      parts.push('--- JSON ---');
+      parts.push(reportToJson(report));
+    }
+    if (!parts.length) return;
     await Share.share({
       title: 'AnyChess Storage Lab',
-      message: `${text}\n\n--- JSON ---\n${json}`,
+      message: parts.join('\n\n'),
     });
-  }, [report]);
+  }, [report, envProbe]);
 
   if (!isStorageLabRuntime()) {
     return (
@@ -239,6 +271,38 @@ export function StorageLabScreen() {
       <Pressable
         accessibilityRole="button"
         disabled={busy}
+        onPress={() => void runEnvProbe()}
+        style={[styles.btnSecondary, busy && styles.btnDisabled]}
+        testID="storage-lab-env-probe"
+      >
+        <Text style={styles.btnText}>
+          {fr ? 'Vérifier l’environnement Android' : 'Check Android environment'}
+        </Text>
+      </Pressable>
+      {envProbe ? (
+        <View style={styles.card} testID="storage-lab-env-probe-result">
+          <Text
+            style={[
+              styles.status,
+              { color: envProbe.passed ? STATUS_COLOR.passed : STATUS_COLOR.failed },
+            ]}
+          >
+            {envProbe.passed ? 'passed' : 'failed'}
+          </Text>
+          <Text style={styles.cardTitle}>
+            SHA backend={envProbe.api.backend}
+          </Text>
+          {envProbe.checks.map((c) => (
+            <Text key={c.id} style={styles.body} selectable>
+              [{c.status}] {c.id} — {c.detail}
+            </Text>
+          ))}
+        </View>
+      ) : null}
+
+      <Pressable
+        accessibilityRole="button"
+        disabled={busy}
         onPress={() => void runMatrix()}
         style={[styles.btn, busy && styles.btnDisabled]}
         testID="storage-lab-run-matrix"
@@ -264,21 +328,22 @@ export function StorageLabScreen() {
       ) : null}
 
       <Text style={styles.section}>{fr ? 'Scénarios' : 'Scenarios'}</Text>
-      {(
-        results ??
-        SCENARIOS.map((s) => ({
+      {(results ?? (SCENARIOS.map((s): ScenarioResult => ({
           id: s.id,
-          status: 'not_run' as const,
+          status: 'not_run',
           detail: '',
           startedAt: null,
           endedAt: null,
-        }))
-      ).map((r) => (
-        <View key={r.id} style={styles.card}>
+        })))).map((r) => (
+        <View key={r.runKey ?? `${r.id}-${r.size ?? 'x'}-${r.startedAt ?? ''}`} style={styles.card}>
           <Text style={[styles.status, { color: STATUS_COLOR[r.status] ?? '#000' }]}>
             {r.status}
           </Text>
-          <Text style={styles.cardTitle}>{r.id}</Text>
+          <Text style={styles.cardTitle}>
+            {r.id}
+            {r.size != null ? ` · n=${r.size}` : ''}
+            {r.execution ? ` · ${r.execution}` : ''}
+          </Text>
           {r.detail ? (
             <Text style={styles.body} selectable>
               {r.detail}
@@ -345,13 +410,15 @@ export function StorageLabScreen() {
       </Text>
 
       <Pressable
-        disabled={!report}
+        disabled={!report && !envProbe}
         onPress={() => void shareReport()}
-        style={[styles.btnSecondary, !report && styles.btnDisabled]}
+        style={[styles.btnSecondary, !report && !envProbe && styles.btnDisabled]}
         testID="storage-lab-share-report"
       >
         <Text style={styles.btnText}>
-          {fr ? 'Exporter le rapport (texte + JSON)' : 'Export report (text + JSON)'}
+          {fr
+            ? 'Exporter le rapport (env + matrice)'
+            : 'Export report (env + matrix)'}
         </Text>
       </Pressable>
     </ScrollView>

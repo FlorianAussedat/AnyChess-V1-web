@@ -98,6 +98,9 @@ export const SCENARIOS: ScenarioDefinition[] = [
   },
 ];
 
+/** Where the scenario actually executes. */
+export type ScenarioExecution = 'android' | 'node' | 'node_only' | 'manual' | 'not_run';
+
 export type ScenarioResult = {
   id: ScenarioId;
   status: ScenarioStatus;
@@ -106,6 +109,9 @@ export type ScenarioResult = {
   endedAt: string | null;
   size?: number;
   error?: string;
+  /** Distinguishes per-size / per-run rows that share an id. */
+  runKey?: string;
+  execution?: ScenarioExecution;
 };
 
 export function emptyResults(): ScenarioResult[] {

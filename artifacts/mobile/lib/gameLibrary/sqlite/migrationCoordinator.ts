@@ -32,6 +32,18 @@ export type Point =
 /** Where the synthetic migration is allowed to run. Never opens for distributed clients. */
 export type MigrationLabKind = 'node' | 'android_storage_lab';
 
+/** Lab-only failure capture — never exported by distributed product clients. */
+export type LabFailureCapture = {
+  phase: Point | 'inspect' | 'source' | 'unknown';
+  functionName: string;
+  cursor: number;
+  operationId: string;
+  elapsedMs: number;
+  originalName: string;
+  originalMessage: string;
+  stack: string | null;
+};
+
 type Port = {
   db: Db;
   kv: KeyValueStorage;
@@ -46,6 +58,11 @@ type Port = {
    * Distributed app/preview/dev clients always fail synthetic_only.
    */
   labKind?: MigrationLabKind;
+  /**
+   * Storage Lab only: capture the technical exception before `safeFailure`
+   * maps it to a protective business code. Product clients must omit this.
+   */
+  labCapture?: (info: LabFailureCapture) => void;
 };
 type Journal = {
   operation_id: string;
@@ -124,14 +141,50 @@ export async function libraryRoute(tx: Db, owner: string) {
 }
 
 // Only wired from the Node fixture harness. No app lifecycle or default DB provider.
+function anonymizeLabMessage(error: unknown): {
+  originalName: string;
+  originalMessage: string;
+  stack: string | null;
+} {
+  const name = error instanceof Error ? error.name : typeof error;
+  let message = error instanceof Error ? error.message : String(error);
+  // Strip likely personal payloads while keeping technical tokens.
+  message = message
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted-email]')
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/gi, '[redacted-uuid]')
+    .replace(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, '[redacted-jwt]');
+  let stack: string | null = error instanceof Error && error.stack ? error.stack : null;
+  if (stack) {
+    stack = stack
+      .split('\n')
+      .slice(0, 12)
+      .map((line) =>
+        line
+          .replace(/\/Users\/[^:\s]+/g, '[path]')
+          .replace(/\/home\/[^:\s]+/g, '[path]')
+          .replace(/[A-Z]:\\[^:\s]+/gi, '[path]'),
+      )
+      .join('\n');
+  }
+  return { originalName: name, originalMessage: message.slice(0, 500), stack };
+}
+
 export async function migrateSynthetic(port: Port) {
   let db = port.db;
   const { owner, kv } = port;
   let operation = '',
     cursor = 0;
-  const point = async (stage: Point) => port.point?.(stage, cursor);
+  let lastPhase: LabFailureCapture['phase'] = 'unknown';
+  let lastFunction = 'migrateSynthetic';
+  const startedMs = Date.now();
+  const point = async (stage: Point) => {
+    lastPhase = stage;
+    await port.point?.(stage, cursor);
+  };
   const labKind: MigrationLabKind = port.labKind ?? 'node';
   const inspect = async (tx: Db) => {
+    lastPhase = 'inspect';
+    lastFunction = 'inspect';
     const fixture =
       (
         await tx.getFirst<{ value: string }>("SELECT value FROM meta WHERE key='fixture.02c'")
@@ -177,6 +230,8 @@ export async function migrateSynthetic(port: Port) {
     check(Number.isSafeInteger(target), 'generation_changed');
     const scope: [string, number] = [owner, target];
     const beforeDecode = sampleProcessMemory();
+    lastPhase = 'source';
+    lastFunction = 'source';
     const { digest, lib, proof, sourceUtf16Units, sourceUtf8Bytes } = await source(kv);
     const afterDecode = sampleProcessMemory();
     check(lib);
@@ -343,10 +398,12 @@ export async function migrateSynthetic(port: Port) {
       await point('after_commit');
       if (done) break;
     }
+    const closedHandle = db;
     await db.close();
     await point('closed');
+    lastFunction = 'reopen';
     db = await port.reopen();
-    check(db !== port.db, 'integrity');
+    check(db !== closedHandle && db.usable !== false, 'integrity');
     await point('validating');
     await db.withTransaction(async (tx) => {
       const { j, counts, proofs } = await load(tx);
@@ -404,6 +461,17 @@ export async function migrateSynthetic(port: Port) {
     await point('published');
     return await db.withTransaction(inspect);
   } catch (error) {
+    if (port.labCapture) {
+      const anon = anonymizeLabMessage(error);
+      port.labCapture({
+        phase: lastPhase,
+        functionName: lastFunction,
+        cursor,
+        operationId: operation,
+        elapsedMs: Date.now() - startedMs,
+        ...anon,
+      });
+    }
     const code = safeFailure(error);
     if (operation && db.usable !== false)
       await db
