@@ -1,17 +1,22 @@
 /**
  * Device-side Storage Lab runner (Expo SQLite). Safe for Metro / React Native.
  * Simulated faults only — physical force-stop is guided separately (forcedClose.ts).
+ *
+ * Scenarios formerly Node-only (incomplete_source, owner_switch_aba,
+ * consumer_suspended_under_lock, synthetic_backup_roundtrip) run here against
+ * the real migrateSynthetic engine with synthetic data. They are isolated-engine
+ * tests, not live AnyChess product-consumer integration.
  */
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import { CLOUD_ACTIVE_USER_KEY, CLOUD_SESSION_KEY } from '../cloud/syncableKeys.ts';
 import { sourceKey } from '../gameLibrary/sqlite/migrationSource.ts';
-import { syntheticLibrary } from './syntheticLibrary.ts';
 import {
   migrateSynthetic,
   libraryRoute,
   type LabFailureCapture,
   type Point,
 } from '../gameLibrary/sqlite/migrationCoordinator.ts';
+import { syntheticLibrary } from './syntheticLibrary.ts';
 import { sha256Hex, probeSha256Backend } from '../personalBackup/integrity.ts';
 import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { recordWorkspace, readControl } from '../openingsSqlite/workspaceControl.ts';
@@ -20,13 +25,36 @@ import { createMemoryLabKv } from './labKv.ts';
 import { openNativeStorageLab } from './nativeSession.ts';
 import { createLabMetrics, MetricsClock } from './metrics.ts';
 import { emptyResults, type ScenarioId, type ScenarioResult } from './scenarios.ts';
-import { buildReport, type LabDiagnostics, type StorageLabReport } from './report.ts';
+import {
+  buildReport,
+  type LabDiagnostics,
+  type LabProgressEvent,
+  type StorageLabReport,
+} from './report.ts';
 import { isStorageLabRuntime } from './environment.ts';
 import { readStorageLabGitSha } from './buildInfo.ts';
 import { readNativeFreeDiskBytes, readLabSqliteFileBytes } from './diskSpace.ts';
 import { evaluateIntegrityAfterReopen } from './integrityAfterReopen.ts';
 import { lengthOf } from '../gameLibrary/sqlite/migrationRows.ts';
 import { historicalLibrary, parseHistorical } from '../gameLibrary/sqlite/historicalLibrary.ts';
+import { STORAGE_LAB_DB_NAME, type LibrarySize } from './constants.ts';
+import { resolveExactMatrixSizes } from './sizes.ts';
+import { evaluateVolumePreflight } from './budgets.ts';
+import {
+  detectCursorWindowLimit,
+  isMemoryProbeAvailable,
+  probeMemoryAvailability,
+  startMemorySampling,
+  stopMemorySampling,
+} from './memoryProbe.ts';
+
+export type NativeProgress = {
+  phase: string;
+  size?: number;
+  batch?: number | null;
+  cursor?: number | null;
+  message?: string;
+};
 
 function upsert(
   results: ScenarioResult[],
@@ -51,7 +79,6 @@ function upsert(
     copy[idx] = { ...copy[idx], ...next, runKey };
     return copy;
   }
-  // Drop the placeholder not_run row for this id when adding sized runs.
   const withoutPlaceholder = results.filter(
     (r) => !(r.id === id && (r.runKey == null || r.runKey === id) && r.status === 'not_run'),
   );
@@ -87,33 +114,57 @@ async function readPublishedDigests(db: OpeningsSqlDatabase, owner: string) {
 }
 
 /**
- * Runs a reduced automated matrix on device using Expo SQLite.
- * Large sizes (10k/50k) are opt-in and may be slow / memory-heavy.
+ * Runs the automated matrix on device using Expo SQLite.
+ * `sizes` must be exact selected volumes — never silently remapped.
  */
 export async function runNativeAutomatedScenarios(opts: {
   sizes?: number[];
+  /** Preferred: single selected LibrarySize — resolved exactly. */
+  selectedSize?: LibrarySize;
   freeBytesInject?: number | null;
+  onProgress?: (p: NativeProgress) => void;
 }): Promise<{ results: ScenarioResult[]; report: StorageLabReport }> {
   if (!isStorageLabRuntime()) throw new Error('storage_lab_runtime_required');
+
+  const sizes =
+    opts.selectedSize != null
+      ? resolveExactMatrixSizes(opts.selectedSize)
+      : (opts.sizes ?? [0, 100]);
+  // Guard: refuse any silent remap if caller passed sizes that look remapped.
+  if (opts.selectedSize != null && (sizes.length !== 1 || sizes[0] !== opts.selectedSize)) {
+    throw new Error('size_selection_tampered');
+  }
+
   let results: ScenarioResult[] = emptyResults().map((r) => {
     const execution: ScenarioResult['execution'] =
-      r.id === 'resume_after_forced_close'
-        ? 'manual'
-        : r.id === 'incomplete_source' ||
-            r.id === 'owner_switch_aba' ||
-            r.id === 'consumer_suspended_under_lock' ||
-            r.id === 'synthetic_backup_roundtrip'
-          ? 'node_only'
-          : 'android';
+      r.id === 'resume_after_forced_close' ? 'manual' : 'android';
     return { ...r, execution };
   });
-  const sizes = opts.sizes ?? [0, 100];
+
   const metrics = createLabMetrics();
   const clock = new MetricsClock(metrics);
   let lastSqlite: StorageLabReport['sqlite'] | undefined;
   const labCaptureRef: { current: LabFailureCapture | null } = { current: null };
   const readLabCapture = (): LabFailureCapture | null => labCaptureRef.current;
   let lastPhase: Point | 'inspect' | 'source' | 'unknown' | null = null;
+  const progressLog: LabProgressEvent[] = [];
+  let cursorWindowHit: { suspected: boolean; evidence: string | null } = {
+    suspected: false,
+    evidence: null,
+  };
+
+  const emit = (p: NativeProgress) => {
+    progressLog.push({
+      at: new Date().toISOString(),
+      phase: p.phase,
+      size: p.size,
+      batch: p.batch ?? null,
+      cursor: p.cursor ?? null,
+      message: p.message,
+    });
+    opts.onProgress?.(p);
+  };
+
   const diagnostics: LabDiagnostics = {
     api: await probeSha256Backend(),
     sha256SelfTest: null,
@@ -122,6 +173,10 @@ export async function runNativeAutomatedScenarios(opts: {
     backend: null,
     cursor: null,
     elapsedMs: null,
+    selectedSize: opts.selectedSize ?? (sizes.length === 1 ? sizes[0] : null),
+    testedSizes: sizes,
+    preflight: null,
+    progress: progressLog,
   };
 
   try {
@@ -143,21 +198,68 @@ export async function runNativeAutomatedScenarios(opts: {
   const disk = await readNativeFreeDiskBytes();
   clock.setNativeFreeDisk(disk.freeBytes);
   metrics.notes.push(disk.note);
-  metrics.notes.push(
-    'Android PSS peak is NOT instrumented in this lab build (no Debug.MemoryInfo module). Memory recipe remains unvalidated.',
-  );
-  const sqliteSizes = await readLabSqliteFileBytes(
-    (await import('./constants.ts')).STORAGE_LAB_DB_NAME,
-  );
-  const walJournal =
-    sqliteSizes.dbBytes == null
-      ? null
-      : (sqliteSizes.walBytes ?? 0) + (sqliteSizes.journalBytes ?? 0);
-  clock.setSqliteSizes(sqliteSizes.dbBytes, walJournal);
+
+  const memAvail = isMemoryProbeAvailable();
+  const primarySize = (opts.selectedSize ?? sizes[0] ?? 100) as LibrarySize;
+  const preflight = evaluateVolumePreflight({
+    size: primarySize,
+    freeDiskBytes: disk.freeBytes,
+    memoryProbeAvailable: memAvail,
+  });
+  diagnostics.preflight = preflight;
+  emit({
+    phase: 'preflight',
+    size: primarySize,
+    message: preflight.ok ? 'ok' : preflight.reasons.join(','),
+  });
+
+  if (!preflight.ok) {
+    results = upsert(results, 'automated_matrix', {
+      status: 'failed',
+      detail: `preflight_blocked: ${preflight.reasons.join('; ')}`,
+      startedAt: new Date().toISOString(),
+      endedAt: new Date().toISOString(),
+      execution: 'android',
+      runKey: 'automated_matrix',
+    });
+    clock.setAndroidPss(null);
+    return {
+      results,
+      report: buildReport({
+        scenarios: results,
+        metrics,
+        gitSha: readStorageLabGitSha(),
+        diagnostics,
+      }),
+    };
+  }
+
+  let beforePss: number | null = null;
+  let sampleInterval: number | null = null;
+  if (memAvail) {
+    const probe = await probeMemoryAvailability();
+    if (probe.available) {
+      beforePss = probe.sample.pssKb;
+      const started = await startMemorySampling(250);
+      if ('ok' in started && started.ok) sampleInterval = started.intervalMs;
+    }
+  } else {
+    metrics.notes.push(
+      'Android PSS probe unavailable — memory recipe remains NOT validated (failed/not_run).',
+    );
+    clock.setAndroidPss(null);
+  }
+
+  const sqliteSizes = await readLabSqliteFileBytes(STORAGE_LAB_DB_NAME);
+  clock.setSqliteSizes(sqliteSizes.dbBytes, sqliteSizes.journalBytes, {
+    walBytes: sqliteSizes.walBytes,
+    shmBytes: sqliteSizes.shmBytes,
+  });
   metrics.notes.push(sqliteSizes.note);
 
-  // generate_library — verify fixtures before marking passed
+  // generate_library
   {
+    emit({ phase: 'generate_library', message: `sizes=${sizes.join(',')}` });
     const startedAt = new Date().toISOString();
     const details: string[] = [];
     let ok = true;
@@ -193,6 +295,7 @@ export async function runNativeAutomatedScenarios(opts: {
   }
 
   for (const n of sizes) {
+    emit({ phase: 'migrate_happy', size: n, message: 'start' });
     const startedAt = new Date().toISOString();
     const t0 = Date.now();
     labCaptureRef.current = null;
@@ -212,22 +315,29 @@ export async function runNativeAutomatedScenarios(opts: {
         kv,
         db: session.db,
         labKind: 'android_storage_lab',
-        // Normal preflight uses measured native free disk (never the 64-byte injection).
         freeBytes: opts.freeBytesInject ?? disk.freeBytes ?? undefined,
         reopen: session.reopen,
         labCapture: (info) => {
           labCaptureRef.current = info;
           lastPhase = info.phase;
-          // Keep first failure of this size — do not let later negative scenarios overwrite.
           if (!diagnostics.lastFailure) diagnostics.lastFailure = info;
           diagnostics.cursor = info.cursor;
           diagnostics.elapsedMs = info.elapsedMs;
+          const cw = detectCursorWindowLimit(info.originalMessage);
+          if (cw.suspected) cursorWindowHit = cw;
         },
-        point: async (s) => {
+        point: async (s, cursor) => {
           if (openPhase) clock.end(openPhase);
           lastPhase = s;
           clock.start(s);
           openPhase = s;
+          emit({
+            phase: s,
+            size: n,
+            cursor,
+            batch: cursor,
+            message: `migrate n=${n}`,
+          });
         },
       });
       if (openPhase) clock.end(openPhase);
@@ -286,7 +396,7 @@ export async function runNativeAutomatedScenarios(opts: {
         },
       });
 
-      // integrity_after_reopen — recompute from re-read data; games ≠ lengthOf(lib)
+      emit({ phase: 'integrity_after_reopen', size: n, message: 'reopen' });
       await session.close();
       const reopened = await openNativeStorageLab('guest', { reset: false });
       try {
@@ -335,6 +445,8 @@ export async function runNativeAutomatedScenarios(opts: {
       diagnostics.elapsedMs = Date.now() - t0;
       diagnostics.cursor = readLabCapture()?.cursor ?? diagnostics.cursor;
       const msg = e instanceof Error ? e.message : String(e);
+      const cw = detectCursorWindowLimit(msg);
+      if (cw.suspected) cursorWindowHit = cw;
       const cap = readLabCapture();
       if (cap && !diagnostics.lastFailure) diagnostics.lastFailure = cap;
       results = upsert(results, 'migrate_happy', {
@@ -359,8 +471,9 @@ export async function runNativeAutomatedScenarios(opts: {
     }
   }
 
-  // disk full simulation (injected freeBytes=64 — does not fill the phone)
+  // disk full simulation
   {
+    emit({ phase: 'disk_full_preflight', message: 'inject freeBytes=64' });
     const startedAt = new Date().toISOString();
     labCaptureRef.current = null;
     const session = await openNativeStorageLab('guest', { reset: true });
@@ -380,8 +493,6 @@ export async function runNativeAutomatedScenarios(opts: {
         reopen: session.reopen,
         labCapture: (info) => {
           labCaptureRef.current = info;
-          // Negative-scenario capture stays on the scenario artifacts — do not
-          // overwrite a prior integrity / migrate failure diagnostic.
         },
       });
       results = upsert(results, 'disk_full_preflight', {
@@ -413,8 +524,9 @@ export async function runNativeAutomatedScenarios(opts: {
     }
   }
 
-  // corrupt source — must refuse with corrupt specifically (not generic unreadable)
+  // corrupt source
   {
+    emit({ phase: 'corrupt_source' });
     const startedAt = new Date().toISOString();
     labCaptureRef.current = null;
     const session = await openNativeStorageLab('guest', { reset: true });
@@ -469,29 +581,257 @@ export async function runNativeAutomatedScenarios(opts: {
     }
   }
 
-  for (const id of [
-    'incomplete_source',
-    'owner_switch_aba',
-    'consumer_suspended_under_lock',
-    'synthetic_backup_roundtrip',
-  ] as ScenarioId[]) {
-    results = upsert(results, id, {
-      status: 'not_run',
-      detail: 'exécuté uniquement sur Node (harness) — non exécuté sur Android',
-      startedAt: null,
-      endedAt: null,
-      execution: 'node_only',
-      runKey: id,
-    });
+  // incomplete_source (ported from Node — isolated engine)
+  {
+    emit({ phase: 'incomplete_source', message: 'isolated_engine' });
+    const startedAt = new Date().toISOString();
+    const session = await openNativeStorageLab('guest', { reset: true });
+    const kv = createMemoryLabKv();
+    await kv.setItem(StorageKeys.schemaVersion.key, '2');
+    await kv.setItem(CLOUD_ACTIVE_USER_KEY, 'guest');
+    // no source inject
+    kv.locked = true;
+    try {
+      await migrateSynthetic({
+        owner: 'guest',
+        kv,
+        db: session.db,
+        labKind: 'android_storage_lab',
+        freeBytes: disk.freeBytes ?? undefined,
+        reopen: session.reopen,
+      });
+      results = upsert(results, 'incomplete_source', {
+        status: 'failed',
+        detail: 'expected refusal',
+        startedAt,
+        endedAt: new Date().toISOString(),
+        execution: 'android',
+        runKey: 'incomplete_source',
+        outcomeKind: 'negative_expected',
+      });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      results = upsert(results, 'incomplete_source', {
+        status: /absent|unreadable|corrupt/.test(msg) ? 'passed' : 'failed',
+        detail: `${msg} · isolated_engine (not product consumer)`,
+        startedAt,
+        endedAt: new Date().toISOString(),
+        execution: 'android',
+        runKey: 'incomplete_source',
+        outcomeKind: 'negative_expected',
+      });
+    } finally {
+      await session.close().catch(() => {});
+    }
   }
+
+  // owner_switch_aba (isolated engine)
+  {
+    emit({ phase: 'owner_switch_aba', message: 'isolated_engine' });
+    const startedAt = new Date().toISOString();
+    const session = await openNativeStorageLab('A', { reset: true });
+    const kv = createMemoryLabKv();
+    await kv.setItem(StorageKeys.schemaVersion.key, '2');
+    await kv.setItem(CLOUD_ACTIVE_USER_KEY, 'A');
+    await kv.setItem(
+      CLOUD_SESSION_KEY,
+      JSON.stringify({
+        user: { id: 'A', email: 'lab@example.invalid' },
+        accessToken: 'offline',
+      }),
+    );
+    await kv.inject(sourceKey, JSON.stringify(syntheticLibrary(2)));
+    kv.locked = true;
+    try {
+      await migrateSynthetic({
+        owner: 'A',
+        kv,
+        db: session.db,
+        labKind: 'android_storage_lab',
+        freeBytes: disk.freeBytes ?? undefined,
+        reopen: session.reopen,
+        point: async (stage) => {
+          if (stage === 'prepared') {
+            for (const owner of ['B', 'A']) {
+              await recordWorkspace(session.db, await readControl(session.db), owner, null);
+            }
+          }
+        },
+      });
+      results = upsert(results, 'owner_switch_aba', {
+        status: 'failed',
+        detail: 'expected owner_changed',
+        startedAt,
+        endedAt: new Date().toISOString(),
+        execution: 'android',
+        runKey: 'owner_switch_aba',
+        outcomeKind: 'negative_expected',
+      });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      results = upsert(results, 'owner_switch_aba', {
+        status: /owner_changed|journal_conflict/.test(msg) ? 'passed' : 'failed',
+        detail: `${msg} · isolated_engine (not product consumer)`,
+        startedAt,
+        endedAt: new Date().toISOString(),
+        execution: 'android',
+        runKey: 'owner_switch_aba',
+        outcomeKind: 'negative_expected',
+      });
+    } finally {
+      await session.close().catch(() => {});
+    }
+  }
+
+  // consumer_suspended_under_lock (isolated engine — OpeningsCorpusKeyValueStorage)
+  {
+    emit({ phase: 'consumer_suspended_under_lock', message: 'isolated_engine' });
+    const startedAt = new Date().toISOString();
+    const session = await openNativeStorageLab('guest', { reset: true });
+    const kv = createMemoryLabKv();
+    await kv.setItem(StorageKeys.schemaVersion.key, '2');
+    await kv.setItem(CLOUD_ACTIVE_USER_KEY, 'guest');
+    await kv.inject(sourceKey, JSON.stringify(syntheticLibrary(5)));
+    kv.locked = true;
+    const legacy = new OpeningsCorpusKeyValueStorage(kv, async () => session.db);
+    try {
+      await migrateSynthetic({
+        owner: 'guest',
+        kv,
+        db: session.db,
+        labKind: 'android_storage_lab',
+        freeBytes: disk.freeBytes ?? undefined,
+        reopen: session.reopen,
+        point: async (stage) => {
+          if (stage === 'prepared') {
+            try {
+              await legacy.getItem(sourceKey);
+            } catch (err) {
+              if (err instanceof Error && err.message === 'consumer_suspended') {
+                throw new Error('interrupted');
+              }
+              throw err;
+            }
+            throw new Error('expected_suspend');
+          }
+        },
+      });
+      results = upsert(results, 'consumer_suspended_under_lock', {
+        status: 'failed',
+        detail: 'expected consumer_suspended',
+        startedAt,
+        endedAt: new Date().toISOString(),
+        execution: 'android',
+        runKey: 'consumer_suspended_under_lock',
+        outcomeKind: 'negative_expected',
+      });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      results = upsert(results, 'consumer_suspended_under_lock', {
+        status: msg === 'interrupted' ? 'passed' : 'failed',
+        detail: `${msg} · isolated_engine (OpeningsCorpusKeyValueStorage under lock — not live product UI)`,
+        startedAt,
+        endedAt: new Date().toISOString(),
+        execution: 'android',
+        runKey: 'consumer_suspended_under_lock',
+        outcomeKind: 'negative_expected',
+      });
+    } finally {
+      await session.close().catch(() => {});
+    }
+  }
+
+  // synthetic_backup_roundtrip (isolated engine — historical KV preserved)
+  {
+    emit({ phase: 'synthetic_backup_roundtrip', message: 'isolated_engine' });
+    const startedAt = new Date().toISOString();
+    const session = await openNativeStorageLab('guest', { reset: true });
+    const kv = createMemoryLabKv();
+    await kv.setItem(StorageKeys.schemaVersion.key, '2');
+    await kv.setItem(CLOUD_ACTIVE_USER_KEY, 'guest');
+    await kv.inject(sourceKey, JSON.stringify(syntheticLibrary(4)));
+    kv.locked = true;
+    try {
+      const beforeKeys = await kv.getAllKeys();
+      const before = await Promise.all(
+        beforeKeys.map(async (k) => [k, await kv.getItem(k)] as const),
+      );
+      await migrateSynthetic({
+        owner: 'guest',
+        kv,
+        db: session.db,
+        labKind: 'android_storage_lab',
+        freeBytes: disk.freeBytes ?? undefined,
+        reopen: session.reopen,
+      });
+      const afterKeys = await kv.getAllKeys();
+      const after = await Promise.all(
+        afterKeys.map(async (k) => [k, await kv.getItem(k)] as const),
+      );
+      if (JSON.stringify(before) !== JSON.stringify(after)) throw new Error('historical_mutated');
+      if (kv.writes !== 0) throw new Error('historical_writes');
+      results = upsert(results, 'synthetic_backup_roundtrip', {
+        status: 'passed',
+        detail: 'historical KV preserved · isolated_engine',
+        startedAt,
+        endedAt: new Date().toISOString(),
+        execution: 'android',
+        runKey: 'synthetic_backup_roundtrip',
+        outcomeKind: 'positive',
+      });
+    } catch (e) {
+      results = upsert(results, 'synthetic_backup_roundtrip', {
+        status: 'failed',
+        detail: String(e),
+        error: e instanceof Error ? e.message : String(e),
+        startedAt,
+        endedAt: new Date().toISOString(),
+        execution: 'android',
+        runKey: 'synthetic_backup_roundtrip',
+        outcomeKind: 'positive',
+      });
+    } finally {
+      await session.close().catch(() => {});
+    }
+  }
+
   results = upsert(results, 'resume_after_forced_close', {
     status: 'needs_manual',
-    detail: 'Use Préparer / Reprendre below — AsyncStorage KV survives force-stop',
+    detail:
+      'Use Préparer / Reprendre — physical force-stop (AsyncStorage KV); distinct from simulated disk_full',
     startedAt: null,
     endedAt: null,
     execution: 'manual',
     runKey: 'resume_after_forced_close',
+    outcomeKind: 'manual',
   });
+
+  // Finalize memory + disk after
+  const afterDisk = await readNativeFreeDiskBytes();
+  clock.setNativeFreeDiskAfter(afterDisk.freeBytes);
+  const afterSqlite = await readLabSqliteFileBytes(STORAGE_LAB_DB_NAME);
+  clock.setSqliteSizes(afterSqlite.dbBytes, afterSqlite.journalBytes, {
+    walBytes: afterSqlite.walBytes,
+    shmBytes: afterSqlite.shmBytes,
+  });
+
+  if (memAvail) {
+    const stopped = await stopMemorySampling();
+    clock.setAndroidPss({
+      beforePssKb: beforePss,
+      afterPssKb: stopped?.pssKb ?? null,
+      observedPeakPssKb: stopped?.peakPssKb ?? null,
+      sampleCount: stopped?.sampleCount ?? 0,
+      intervalMs: sampleInterval,
+      cursorWindowSuspected: cursorWindowHit.suspected,
+      cursorWindowEvidence: cursorWindowHit.evidence,
+      note:
+        stopped?.note ??
+        'Observed peak across samples only — not a guaranteed absolute peak',
+    });
+  } else if (preflight.memoryValidation === 'failed') {
+    clock.setAndroidPss(null);
+  }
 
   const requiredAndroid = results.filter(
     (r) =>
@@ -500,6 +840,10 @@ export async function runNativeAutomatedScenarios(opts: {
         r.id === 'integrity_after_reopen' ||
         r.id === 'disk_full_preflight' ||
         r.id === 'corrupt_source' ||
+        r.id === 'incomplete_source' ||
+        r.id === 'owner_switch_aba' ||
+        r.id === 'consumer_suspended_under_lock' ||
+        r.id === 'synthetic_backup_roundtrip' ||
         r.id === 'generate_library'),
   );
   const failed =
@@ -517,17 +861,15 @@ export async function runNativeAutomatedScenarios(opts: {
     status: failed ? 'failed' : 'passed',
     detail: failed
       ? 'device matrix failed (required Android scenario failed/missing)'
-      : 'device matrix OK (Android subset)',
+      : `device matrix OK · tested exact sizes=[${sizes.join(',')}] · isolated_engine extras included`,
     startedAt: new Date().toISOString(),
     endedAt: new Date().toISOString(),
     execution: 'android',
     runKey: 'automated_matrix',
   });
 
-  void recordWorkspace;
-  void readControl;
-  void OpeningsCorpusKeyValueStorage;
-  void CLOUD_SESSION_KEY;
+  emit({ phase: 'done', message: failed ? 'failed' : 'passed' });
+  diagnostics.progress = progressLog;
 
   return {
     results,

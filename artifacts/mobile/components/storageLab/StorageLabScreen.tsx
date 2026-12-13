@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Pressable,
   ScrollView,
   Share,
@@ -13,6 +14,9 @@ import { isStorageLabRuntime, storageLabOfflinePolicy } from '@/lib/storageLab/e
 import { SCENARIOS, type ScenarioResult } from '@/lib/storageLab/scenarios.ts';
 import { FORCED_CLOSE_GUIDE, distinguishFailureKinds } from '@/lib/storageLab/interruptGuide.ts';
 import {
+  buildConsolidatedReport,
+  consolidatedToText,
+  remainingValidations,
   reportToJson,
   reportToText,
   type StorageLabReport,
@@ -27,8 +31,10 @@ import { readNativeFreeDiskBytes } from '@/lib/storageLab/diskSpace.ts';
 import {
   FORCED_CLOSE_SIZE,
   prepareAndHoldForcedClose,
+  readForcedCloseReport,
   readForcedCloseStatus,
   resumeForcedCloseMigration,
+  type ForcedCloseReport,
   type ForcedCloseStatus,
 } from '@/lib/storageLab/forcedClose.ts';
 import {
@@ -36,6 +42,13 @@ import {
   runAndroidEnvironmentProbe,
   type EnvProbeReport,
 } from '@/lib/storageLab/envProbe.ts';
+import {
+  requiresLargeVolumeConfirm,
+  resolveExactMatrixSizes,
+} from '@/lib/storageLab/sizes.ts';
+import { evaluateVolumePreflight, VOLUME_BUDGETS } from '@/lib/storageLab/budgets.ts';
+import { isMemoryProbeAvailable } from '@/lib/storageLab/memoryProbe.ts';
+import { appendLabHistory, readLabHistory, type HistoryEntry } from '@/lib/storageLab/history.ts';
 
 const STATUS_COLOR: Record<string, string> = {
   passed: '#1B7F4E',
@@ -53,6 +66,24 @@ function formatBytes(n: number | null): string {
   return `${(n / 1024 ** 3).toFixed(2)} Go`;
 }
 
+function confirmLargeVolume(size: LibrarySize, fr: boolean): Promise<boolean> {
+  if (!requiresLargeVolumeConfirm(size)) return Promise.resolve(true);
+  const budget = VOLUME_BUDGETS[size];
+  return new Promise((resolve) => {
+    Alert.alert(
+      fr ? `Confirmer ${size} parties` : `Confirm ${size} games`,
+      fr
+        ? `Volume exact testé : ${size}.\nDisque mini : ${formatBytes(budget.minFreeDiskBytes)}.\n${budget.noteFr}\nAucune substitution silencieuse.`
+        : `Exact volume tested: ${size}.\nMin disk: ${formatBytes(budget.minFreeDiskBytes)}.\n${budget.noteEn}\nNo silent size substitution.`,
+      [
+        { text: fr ? 'Annuler' : 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+        { text: fr ? 'Lancer' : 'Run', onPress: () => resolve(true) },
+      ],
+      { cancelable: true, onDismiss: () => resolve(false) },
+    );
+  });
+}
+
 export function StorageLabScreen() {
   const [lang, setLang] = useState<'fr' | 'en'>('fr');
   const fr = lang === 'fr';
@@ -66,14 +97,20 @@ export function StorageLabScreen() {
   const [freeDisk, setFreeDisk] = useState<number | null>(null);
   const [diskAvail, setDiskAvail] = useState<'native' | 'unavailable'>('unavailable');
   const [forced, setForced] = useState<ForcedCloseStatus | null>(null);
+  const [forcedReport, setForcedReport] = useState<ForcedCloseReport | null>(null);
   const [envProbe, setEnvProbe] = useState<EnvProbeReport | null>(null);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [memProbe, setMemProbe] = useState(false);
   const offline = useMemo(() => storageLabOfflinePolicy(), []);
   const gitSha = useMemo(() => readStorageLabGitSha(), []);
   const pkg = useMemo(() => readStorageLabPackage(), []);
   const versionCode = useMemo(() => readStorageLabVersionCode(), []);
+  const exactSizes = useMemo(() => resolveExactMatrixSizes(size), [size]);
+  const budget = VOLUME_BUDGETS[size];
 
   useEffect(() => {
     if (!isStorageLabRuntime()) return;
+    setMemProbe(isMemoryProbeAvailable());
     void readNativeFreeDiskBytes().then((d) => {
       setFreeDisk(d.freeBytes);
       setDiskAvail(d.availability);
@@ -81,19 +118,57 @@ export function StorageLabScreen() {
     void readForcedCloseStatus()
       .then(setForced)
       .catch(() => setForced(null));
+    void readForcedCloseReport()
+      .then(setForcedReport)
+      .catch(() => setForcedReport(null));
+    void readLabHistory().then(setHistory).catch(() => setHistory([]));
   }, []);
+
+  const remaining = useMemo(
+    () => remainingValidations({ matrix: report, forcedClose: forcedReport, envProbe }),
+    [report, forcedReport, envProbe],
+  );
 
   const runMatrix = useCallback(async () => {
     if (!isStorageLabRuntime()) {
       setError('storage_lab_runtime_required');
       return;
     }
+    const confirmed = await confirmLargeVolume(size, fr);
+    if (!confirmed) return;
+
+    const disk = await readNativeFreeDiskBytes();
+    setFreeDisk(disk.freeBytes);
+    setDiskAvail(disk.availability);
+    const probeOk = isMemoryProbeAvailable();
+    setMemProbe(probeOk);
+    const pre = evaluateVolumePreflight({
+      size,
+      freeDiskBytes: disk.freeBytes,
+      memoryProbeAvailable: probeOk,
+    });
+    if (!pre.ok) {
+      setError(`preflight_blocked: ${pre.reasons.join('; ')}`);
+      return;
+    }
+
     setBusy(true);
     setError(null);
+    setLiveStage(`volume exact=${exactSizes.join(',')} · démarrage`);
     try {
       const out = await runNativeAutomatedScenarios({
-        // Avoid duplicating size 0 when the chip is 0; keep 0+N otherwise.
-        sizes: size >= 1000 ? [0, 100] : size === 0 ? [0] : [0, size],
+        selectedSize: size,
+        sizes: exactSizes,
+        onProgress: (p) => {
+          const bits = [
+            p.phase,
+            p.size != null ? `n=${p.size}` : null,
+            p.cursor != null ? `cursor=${p.cursor}` : null,
+            p.batch != null ? `lot=${p.batch}` : null,
+            p.message,
+          ].filter(Boolean);
+          setLiveStage(bits.join(' · '));
+        },
       });
       setResults(out.results);
       setReport(out.report);
@@ -103,12 +178,19 @@ export function StorageLabScreen() {
           out.report.metrics.availability.freeDiskBytes === 'native' ? 'native' : 'unavailable',
         );
       }
+      const hist = await appendLabHistory({
+        kind: 'matrix',
+        summary: `matrix n=${size} · ${out.report.scenarios.find((s) => s.id === 'automated_matrix')?.status ?? '?'}`,
+        report: out.report,
+        envProbe: envProbe ?? undefined,
+      });
+      setHistory(hist);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
-  }, [size]);
+  }, [size, exactSizes, fr, envProbe]);
 
   const armForcedClose = useCallback(async () => {
     setBusy(true);
@@ -121,13 +203,74 @@ export function StorageLabScreen() {
       });
       setLiveStage('hold ended without force-stop — migration may have finished');
       setForced(await readForcedCloseStatus());
+      setForcedReport(await readForcedCloseReport());
     } catch (e) {
-      // Force-stop kills the process; on relaunch this catch may never run.
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
   }, []);
+
+  const applyForcedResumeResult = useCallback(
+    async (out: Awaited<ReturnType<typeof resumeForcedCloseMigration>>) => {
+      setLiveStage(
+        `resume · backend=${out.backend} games=${out.games} sameOp=${out.sameOperationId} notZero=${out.resumedNotFromZero} dupOk=${out.noDuplication} integrity=${out.integrityAfterReopen?.passed ?? '?'}`,
+      );
+      setForced(await readForcedCloseStatus());
+      const frReport = await readForcedCloseReport();
+      setForcedReport(frReport);
+      const passed =
+        out.backend === 'sqlite_v1' &&
+        out.games === FORCED_CLOSE_SIZE &&
+        out.integrityCheck === 'ok' &&
+        out.digests.source &&
+        out.digests.target &&
+        out.sameOperationId &&
+        out.resumedNotFromZero &&
+        out.noDuplication &&
+        (out.integrityAfterReopen?.passed ?? false);
+      setResults((prev) => {
+        const base =
+          prev ??
+          SCENARIOS.map((s) => ({
+            id: s.id,
+            status: 'not_run' as const,
+            detail: '',
+            startedAt: null,
+            endedAt: null,
+          }));
+        return base.map((r) =>
+          r.id === 'resume_after_forced_close'
+            ? {
+                ...r,
+                status: passed ? 'passed' : 'failed',
+                detail: `backend=${out.backend} games=${out.games} op=${out.operationId} cursorResume=${out.resumeStartCursor} pre=${out.preInterruptCursor} sameOp=${out.sameOperationId} notZero=${out.resumedNotFromZero} noDup=${out.noDuplication} reopen=${out.integrityAfterReopen?.detail ?? 'n/a'}`,
+                endedAt: new Date().toISOString(),
+                execution: 'manual',
+                outcomeKind: 'manual',
+                artifacts: {
+                  sourceDigest: out.digests.source,
+                  targetDigest: out.digests.target,
+                  backend: out.backend,
+                  games: out.games,
+                },
+              }
+            : r,
+        );
+      });
+      if (frReport) {
+        const hist = await appendLabHistory({
+          kind: 'forced_close',
+          summary: `force-stop resume · ${passed ? 'passed' : 'failed'} · interrupts=${out.interruptCount}`,
+          forcedClose: frReport,
+          report: report ?? undefined,
+          envProbe: envProbe ?? undefined,
+        });
+        setHistory(hist);
+      }
+    },
+    [report, envProbe],
+  );
 
   const resumeForced = useCallback(async () => {
     setBusy(true);
@@ -136,42 +279,31 @@ export function StorageLabScreen() {
       const out = await resumeForcedCloseMigration({
         onStage: (stage, cursor) => setLiveStage(`${stage} · cursor=${cursor}`),
       });
-      setLiveStage(
-        `resume done · backend=${out.backend} games=${out.games} integrity=${out.integrityCheck}`,
-      );
-      setForced(await readForcedCloseStatus());
-      setResults((prev) => {
-        const base = prev ?? SCENARIOS.map((s) => ({
-          id: s.id,
-          status: 'not_run' as const,
-          detail: '',
-          startedAt: null,
-          endedAt: null,
-        }));
-        return base.map((r) =>
-          r.id === 'resume_after_forced_close'
-            ? {
-                ...r,
-                status:
-                  out.backend === 'sqlite_v1' &&
-                  out.games === FORCED_CLOSE_SIZE &&
-                  out.integrityCheck === 'ok' &&
-                  out.digests.source &&
-                  out.digests.target
-                    ? 'passed'
-                    : 'failed',
-                detail: `backend=${out.backend} games=${out.games} integrity=${out.integrityCheck}`,
-                endedAt: new Date().toISOString(),
-              }
-            : r,
-        );
-      });
+      await applyForcedResumeResult(out);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [applyForcedResumeResult]);
+
+  const resumeForcedWithHold = useCallback(async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const out = await resumeForcedCloseMigration({
+        holdAt: 'after_commit',
+        holdMs: 180_000,
+        onStage: (stage, cursor) =>
+          setLiveStage(`resume+hold · ${stage} · cursor=${cursor}`),
+      });
+      await applyForcedResumeResult(out);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [applyForcedResumeResult]);
 
   const runEnvProbe = useCallback(async () => {
     if (!isStorageLabRuntime()) {
@@ -183,6 +315,13 @@ export function StorageLabScreen() {
     try {
       const out = await runAndroidEnvironmentProbe();
       setEnvProbe(out);
+      setMemProbe(isMemoryProbeAvailable());
+      const hist = await appendLabHistory({
+        kind: 'env_probe',
+        summary: `env ${out.passed ? 'passed' : 'failed'} · sha=${out.api.backend}`,
+        envProbe: out,
+      });
+      setHistory(hist);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -191,23 +330,35 @@ export function StorageLabScreen() {
   }, []);
 
   const shareReport = useCallback(async () => {
-    const parts: string[] = [];
+    const fc = forcedReport ?? (await readForcedCloseReport().catch(() => null));
+    const consolidated = buildConsolidatedReport({
+      gitSha,
+      environment: envProbe,
+      matrix: report,
+      forcedClose: fc,
+    });
+    const parts: string[] = [consolidatedToText(consolidated)];
     if (envProbe) {
+      parts.push('--- ENV TEXT ---');
       parts.push(envProbeToText(envProbe));
-      parts.push('--- ENV JSON ---');
-      parts.push(JSON.stringify(envProbe, null, 2));
     }
     if (report) {
-      parts.push(reportToText(report));
-      parts.push('--- JSON ---');
+      parts.push('--- MATRIX JSON ---');
       parts.push(reportToJson(report));
     }
-    if (!parts.length) return;
+    if (!envProbe && !report && !fc) return;
     await Share.share({
       title: 'AnyChess Storage Lab',
       message: parts.join('\n\n'),
     });
-  }, [report, envProbe]);
+    await appendLabHistory({
+      kind: 'consolidated',
+      summary: `export · remaining=${consolidated.remainingValidations.length}`,
+      report: report ?? undefined,
+      envProbe: envProbe ?? undefined,
+      forcedClose: fc ?? undefined,
+    }).then(setHistory);
+  }, [report, envProbe, forcedReport, gitSha]);
 
   if (!isStorageLabRuntime()) {
     return (
@@ -239,10 +390,14 @@ export function StorageLabScreen() {
         supabase={String(!offline.supabaseDisabled)} · sync={String(!offline.cloudSyncDisabled)} ·
         disque={diskAvail}:{formatBytes(freeDisk)}
       </Text>
-      <Text style={styles.warn}>
-        {fr
-          ? 'PSS Android indisponible — la recette mémoire n’est PAS validée sur cet appareil.'
-          : 'Android PSS unavailable — memory recipe is NOT validated on this device.'}
+      <Text style={memProbe ? styles.ok : styles.warn}>
+        {memProbe
+          ? fr
+            ? 'Sonde PSS Android liée — pic observé (pas un max absolu garanti).'
+            : 'Android PSS probe linked — observed peak (not a guaranteed absolute max).'
+          : fr
+            ? 'PSS Android indisponible — la recette mémoire reste en échec / non exécutée.'
+            : 'Android PSS unavailable — memory recipe stays failed / not run.'}
       </Text>
 
       <Pressable onPress={() => setLang(fr ? 'en' : 'fr')} style={styles.btnSecondary}>
@@ -261,11 +416,23 @@ export function StorageLabScreen() {
           </Pressable>
         ))}
       </View>
-      {size >= 10000 ? (
+      <Text style={styles.ok} testID="storage-lab-tested-volume">
+        {fr ? 'Volume réellement testé : ' : 'Volume actually tested: '}
+        {exactSizes.join(', ')}
+      </Text>
+      <Text style={styles.meta}>
+        {fr ? budget.noteFr : budget.noteEn} · min disque={formatBytes(budget.minFreeDiskBytes)}
+        {budget.requireMemoryProbe
+          ? fr
+            ? ' · PSS obligatoire'
+            : ' · PSS required'
+          : ''}
+      </Text>
+      {requiresLargeVolumeConfirm(size) ? (
         <Text style={styles.warn}>
           {fr
-            ? 'Les tailles 10k/50k sont longues ; la matrice automatisée utilise 0 et 100 par défaut si ≥1000.'
-            : '10k/50k are slow; the automated matrix uses 0 and 100 by default when size ≥1000.'}
+            ? 'Confirmation requise avant lancement — aucune substitution silencieuse de taille.'
+            : 'Confirmation required before launch — no silent size substitution.'}
         </Text>
       ) : null}
 
@@ -290,9 +457,7 @@ export function StorageLabScreen() {
           >
             {envProbe.passed ? 'passed' : 'failed'}
           </Text>
-          <Text style={styles.cardTitle}>
-            SHA backend={envProbe.api.backend}
-          </Text>
+          <Text style={styles.cardTitle}>SHA backend={envProbe.api.backend}</Text>
           {envProbe.checks.map((c) => (
             <Text key={c.id} style={styles.body} selectable>
               [{c.status}] {c.id} — {c.detail}
@@ -312,7 +477,9 @@ export function StorageLabScreen() {
           <ActivityIndicator color="#fff" />
         ) : (
           <Text style={styles.btnText}>
-            {fr ? 'Lancer la matrice automatisée' : 'Run automated matrix'}
+            {fr
+              ? `Lancer la matrice (n=${size})`
+              : `Run automated matrix (n=${size})`}
           </Text>
         )}
       </Pressable>
@@ -323,20 +490,49 @@ export function StorageLabScreen() {
         </Text>
       ) : null}
       {liveStage ? (
-        <Text style={styles.meta} selectable>
+        <Text style={styles.meta} selectable testID="storage-lab-progress">
           {liveStage}
         </Text>
       ) : null}
 
+      {report?.metrics.androidPss ? (
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>
+            {fr ? 'Mémoire (pic observé)' : 'Memory (observed peak)'}
+          </Text>
+          <Text style={styles.body} selectable>
+            before={report.metrics.androidPss.beforePssKb ?? '—'} KiB · after=
+            {report.metrics.androidPss.afterPssKb ?? '—'} KiB · peak=
+            {report.metrics.androidPss.observedPeakPssKb ?? '—'} KiB · samples=
+            {report.metrics.androidPss.sampleCount} · interval=
+            {report.metrics.androidPss.intervalMs ?? '—'} ms
+          </Text>
+          <Text style={styles.meta}>{report.metrics.androidPss.note}</Text>
+        </View>
+      ) : null}
+
       <Text style={styles.section}>{fr ? 'Scénarios' : 'Scenarios'}</Text>
-      {(results ?? (SCENARIOS.map((s): ScenarioResult => ({
-          id: s.id,
-          status: 'not_run',
-          detail: '',
-          startedAt: null,
-          endedAt: null,
-        })))).map((r) => (
-        <View key={r.runKey ?? `${r.id}-${r.size ?? 'x'}-${r.startedAt ?? ''}`} style={styles.card}>
+      <Text style={styles.meta}>
+        {fr
+          ? 'Moteur isolé (synthetic) vs interruption physique manuelle — pas d’intégration consommateurs produit.'
+          : 'Isolated engine (synthetic) vs manual physical interrupt — not live product-consumer integration.'}
+      </Text>
+      {(
+        results ??
+        SCENARIOS.map(
+          (s): ScenarioResult => ({
+            id: s.id,
+            status: 'not_run',
+            detail: '',
+            startedAt: null,
+            endedAt: null,
+          }),
+        )
+      ).map((r) => (
+        <View
+          key={r.runKey ?? `${r.id}-${r.size ?? 'x'}-${r.startedAt ?? ''}`}
+          style={styles.card}
+        >
           <Text style={[styles.status, { color: STATUS_COLOR[r.status] ?? '#000' }]}>
             {r.status}
           </Text>
@@ -358,8 +554,8 @@ export function StorageLabScreen() {
       </Text>
       <Text style={styles.body}>
         {fr
-          ? `KV AsyncStorage durable · ${FORCED_CLOSE_SIZE} parties · distinct de disk_full simulé`
-          : `Durable AsyncStorage KV · ${FORCED_CLOSE_SIZE} games · distinct from simulated disk_full`}
+          ? `Physique · KV AsyncStorage · ${FORCED_CLOSE_SIZE} parties · distinct de disk_full simulé`
+          : `Physical · AsyncStorage KV · ${FORCED_CLOSE_SIZE} games · distinct from simulated disk_full`}
       </Text>
       {FORCED_CLOSE_GUIDE.map((step, i) => (
         <Pressable
@@ -394,10 +590,31 @@ export function StorageLabScreen() {
           {fr ? '4. Reprendre la migration' : '4. Resume migration'}
         </Text>
       </Pressable>
+      <Pressable
+        disabled={busy}
+        onPress={() => void resumeForcedWithHold()}
+        style={[styles.btnSecondary, busy && styles.btnDisabled]}
+        testID="storage-lab-resume-forced-hold"
+      >
+        <Text style={styles.btnText}>
+          {fr
+            ? '4b. Reprendre + hold (interruptions successives)'
+            : '4b. Resume + hold (successive interrupts)'}
+        </Text>
+      </Pressable>
       {forced ? (
         <Text style={styles.meta} selectable>
           armed={String(forced.armed)} stage={forced.lastStage ?? '—'} cursor=
-          {forced.lastCursor ?? '—'} backend={forced.backend ?? '—'} games={forced.games ?? '—'}
+          {forced.lastCursor ?? '—'} op={forced.operationId ?? '—'} interrupts=
+          {forced.interruptCount} backend={forced.backend ?? '—'} games=
+          {forced.games ?? '—'}
+        </Text>
+      ) : null}
+      {forcedReport?.lastResume ? (
+        <Text style={styles.meta} selectable>
+          resumeProof sameOp={String(forcedReport.lastResume.sameOperationId)} notZero=
+          {String(forcedReport.lastResume.resumedNotFromZero)} noDup=
+          {String(forcedReport.lastResume.noDuplication)}
         </Text>
       ) : null}
       <Text style={styles.body}>{kinds.note}</Text>
@@ -410,18 +627,52 @@ export function StorageLabScreen() {
         {kinds.physical.join(' · ')}
       </Text>
 
+      <Text style={styles.section}>
+        {fr ? 'Validations restantes' : 'Remaining validations'}
+      </Text>
+      {remaining.length === 0 ? (
+        <Text style={styles.ok}>
+          {fr ? 'Dossier lab complet (côté appareil).' : 'Lab dossier complete (device-side).'}
+        </Text>
+      ) : (
+        remaining.map((r) => (
+          <Text key={r} style={styles.warn}>
+            • {r}
+          </Text>
+        ))
+      )}
+
+      <Text style={styles.section}>{fr ? 'Historique' : 'History'}</Text>
+      {history.length === 0 ? (
+        <Text style={styles.meta}>{fr ? 'Aucun résultat persisté.' : 'No persisted results.'}</Text>
+      ) : (
+        history.slice(0, 8).map((h) => (
+          <Text key={h.id} style={styles.meta} selectable>
+            {h.savedAt.slice(0, 19)} · {h.kind} · {h.summary}
+          </Text>
+        ))
+      )}
+
       <Pressable
-        disabled={!report && !envProbe}
+        disabled={!report && !envProbe && !forcedReport}
         onPress={() => void shareReport()}
-        style={[styles.btnSecondary, !report && !envProbe && styles.btnDisabled]}
+        style={[
+          styles.btnSecondary,
+          !report && !envProbe && !forcedReport && styles.btnDisabled,
+        ]}
         testID="storage-lab-share-report"
       >
         <Text style={styles.btnText}>
           {fr
-            ? 'Exporter le rapport (env + matrice)'
-            : 'Export report (env + matrix)'}
+            ? 'Exporter le rapport consolidé (env + matrice + force-stop)'
+            : 'Export consolidated report (env + matrix + force-stop)'}
         </Text>
       </Pressable>
+      {report ? (
+        <Text style={styles.meta} selectable>
+          {reportToText(report).slice(0, 280)}…
+        </Text>
+      ) : null}
     </ScrollView>
   );
 }
@@ -434,6 +685,7 @@ const styles = StyleSheet.create({
   body: { fontSize: 14, color: '#374151', lineHeight: 20 },
   meta: { fontSize: 12, color: '#6B7280' },
   warn: { fontSize: 12, color: '#B45309', fontWeight: '600' },
+  ok: { fontSize: 12, color: '#1B7F4E', fontWeight: '600' },
   fail: { color: '#A12828', fontSize: 13 },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {

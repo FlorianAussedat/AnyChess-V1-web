@@ -41,6 +41,7 @@ export async function readNativeFreeDiskBytes(): Promise<{
 export async function readLabSqliteFileBytes(dbName: string): Promise<{
   dbBytes: number | null;
   walBytes: number | null;
+  shmBytes: number | null;
   journalBytes: number | null;
   note: string;
 }> {
@@ -54,6 +55,7 @@ export async function readLabSqliteFileBytes(dbName: string): Promise<{
       return {
         dbBytes: null,
         walBytes: null,
+        shmBytes: null,
         journalBytes: null,
         note: 'SQLite directory / getInfoAsync unavailable',
       };
@@ -62,11 +64,13 @@ export async function readLabSqliteFileBytes(dbName: string): Promise<{
     const sizes: Record<string, number | null> = {
       db: null,
       wal: null,
+      shm: null,
       journal: null,
     };
     for (const [key, name] of [
       ['db', dbName],
       ['wal', `${dbName}-wal`],
+      ['shm', `${dbName}-shm`],
       ['journal', `${dbName}-journal`],
     ] as const) {
       try {
@@ -84,16 +88,18 @@ export async function readLabSqliteFileBytes(dbName: string): Promise<{
     return {
       dbBytes: sizes.db,
       walBytes: sizes.wal,
+      shmBytes: sizes.shm,
       journalBytes: sizes.journal,
       note:
         sizes.db == null
           ? 'SQLite file size unavailable (path probe failed)'
-          : 'Point sample of SQLite/WAL/journal file sizes (not a memory peak)',
+          : 'Point sample of SQLite/WAL/SHM/journal file sizes (not a memory peak)',
     };
   } catch (e) {
     return {
       dbBytes: null,
       walBytes: null,
+      shmBytes: null,
       journalBytes: null,
       note: e instanceof Error ? e.message : String(e),
     };

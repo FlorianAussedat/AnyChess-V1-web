@@ -2,6 +2,9 @@ import type { LabMetrics } from './metrics.ts';
 import type { ScenarioResult } from './scenarios.ts';
 import type { LabFailureCapture } from '../gameLibrary/sqlite/migrationCoordinator.ts';
 import { STORAGE_LAB_PACKAGE } from './constants.ts';
+import type { EnvProbeReport } from './envProbe.ts';
+import type { ForcedCloseReport } from './forcedClose.ts';
+import type { PreflightResult } from './budgets.ts';
 
 export type LabDiagnostics = {
   api: {
@@ -22,6 +25,19 @@ export type LabDiagnostics = {
   backend: string | null;
   cursor: number | null;
   elapsedMs: number | null;
+  selectedSize?: number | null;
+  testedSizes?: number[];
+  preflight?: PreflightResult | null;
+  progress?: LabProgressEvent[];
+};
+
+export type LabProgressEvent = {
+  at: string;
+  phase: string;
+  size?: number;
+  batch?: number | null;
+  cursor?: number | null;
+  message?: string;
 };
 
 export type StorageLabReport = {
@@ -44,6 +60,18 @@ export type StorageLabReport = {
   risks: string[];
 };
 
+/** Consolidated export: environment + matrix + forced-close + remaining validations. */
+export type ConsolidatedLabReport = {
+  kind: 'anychess.storage_lab.consolidated.v1';
+  package: string;
+  generatedAt: string;
+  gitSha: string | null;
+  environment: EnvProbeReport | null;
+  matrix: StorageLabReport | null;
+  forcedClose: ForcedCloseReport | null;
+  remainingValidations: string[];
+};
+
 export function buildReport(input: {
   scenarios: ScenarioResult[];
   metrics: LabMetrics;
@@ -51,6 +79,15 @@ export function buildReport(input: {
   sqlite?: StorageLabReport['sqlite'];
   diagnostics?: LabDiagnostics;
 }): StorageLabReport {
+  const pssNative = input.metrics.availability.androidPss === 'native';
+  const risks = [
+    pssNative
+      ? 'Android PSS sampled (observed peak across interval — not a guaranteed absolute max).'
+      : 'Android PSS unavailable — memory recipe NOT validated on device.',
+    'Forced process death must be performed manually on device (AsyncStorage KV for resume) — distinct from simulated disk_full.',
+    'This lab never activates migration in distributed AnyChess builds.',
+    'Isolated engine scenarios (incomplete_source, owner_switch_aba, consumer_suspended_under_lock, synthetic_backup_roundtrip) use synthetic data + migrateSynthetic — not live AnyChess product consumers.',
+  ];
   return {
     kind: 'anychess.storage_lab.report.v1',
     package: STORAGE_LAB_PACKAGE,
@@ -68,16 +105,113 @@ export function buildReport(input: {
       digests: { source: null, target: null },
     },
     diagnostics: input.diagnostics,
-    risks: [
-      'Android PSS unavailable — memory recipe NOT validated on device.',
-      'Forced process death must be performed manually on device (AsyncStorage KV for resume).',
-      'This lab never activates migration in distributed AnyChess builds.',
-    ],
+    risks,
+  };
+}
+
+export function remainingValidations(input: {
+  matrix: StorageLabReport | null;
+  forcedClose: ForcedCloseReport | null;
+  envProbe: EnvProbeReport | null;
+}): string[] {
+  const left: string[] = [];
+  if (!input.envProbe) left.push('environment_probe');
+  else if (!input.envProbe.passed) left.push('environment_probe_failed');
+  if (!input.matrix) left.push('automated_matrix');
+  else {
+    const failed = input.matrix.scenarios.filter(
+      (s) => s.status === 'failed' || s.status === 'not_run',
+    );
+    if (failed.length) {
+      left.push(`matrix_gaps:${failed.map((f) => f.id).join(',')}`);
+    }
+    if (!input.matrix.metrics.availability.memoryRecipeValidated) {
+      left.push('memory_recipe_not_validated');
+    }
+  }
+  if (!input.forcedClose?.lastResume) {
+    left.push('physical_force_stop_resume');
+  } else {
+    const r = input.forcedClose.lastResume;
+    if (!r.sameOperationId) left.push('forced_close_operation_id');
+    if (!r.resumedNotFromZero) left.push('forced_close_resume_cursor');
+    if (!r.noDuplication) left.push('forced_close_duplication');
+    if (!r.integrityAfterReopen?.passed) left.push('forced_close_integrity_reopen');
+  }
+  return left;
+}
+
+export function buildConsolidatedReport(input: {
+  gitSha?: string | null;
+  environment?: EnvProbeReport | null;
+  matrix?: StorageLabReport | null;
+  forcedClose?: ForcedCloseReport | null;
+}): ConsolidatedLabReport {
+  const environment = input.environment ?? null;
+  const matrix = input.matrix ?? null;
+  const forcedClose = input.forcedClose ?? null;
+  return {
+    kind: 'anychess.storage_lab.consolidated.v1',
+    package: STORAGE_LAB_PACKAGE,
+    generatedAt: new Date().toISOString(),
+    gitSha: input.gitSha ?? matrix?.gitSha ?? null,
+    environment,
+    matrix,
+    forcedClose,
+    remainingValidations: remainingValidations({ matrix, forcedClose, envProbe: environment }),
   };
 }
 
 export function reportToJson(report: StorageLabReport): string {
   return JSON.stringify(report, null, 2);
+}
+
+export function consolidatedToText(report: ConsolidatedLabReport): string {
+  const lines: string[] = [];
+  lines.push('AnyChess Storage Lab — rapport consolidé vc7');
+  lines.push(`package: ${report.package}`);
+  lines.push(`généré: ${report.generatedAt}`);
+  lines.push(`git: ${report.gitSha ?? 'indisponible'}`);
+  lines.push('');
+  lines.push(
+    `Environnement: ${report.environment ? (report.environment.passed ? 'passed' : 'failed') : 'non exécuté'}`,
+  );
+  lines.push(`Matrice: ${report.matrix ? 'présente' : 'absente'}`);
+  lines.push(
+    `Interruption physique: ${
+      report.forcedClose?.lastResume
+        ? `reprise ok=${report.forcedClose.lastResume.backend} games=${report.forcedClose.lastResume.games}`
+        : 'non complétée'
+    }`,
+  );
+  if (report.forcedClose) {
+    lines.push(
+      `  (distinct de panne simulée · interruptions=${report.forcedClose.preInterruptProofs.length})`,
+    );
+  }
+  lines.push('');
+  lines.push('Validations restantes:');
+  if (!report.remainingValidations.length) {
+    lines.push('- (aucune — dossier complet côté lab)');
+  } else {
+    for (const r of report.remainingValidations) lines.push(`- ${r}`);
+  }
+  if (report.matrix) {
+    lines.push('');
+    lines.push('--- Matrice ---');
+    lines.push(reportToText(report.matrix));
+  }
+  if (report.forcedClose) {
+    lines.push('');
+    lines.push('--- Force-stop / reprise ---');
+    lines.push(JSON.stringify(report.forcedClose, null, 2));
+  }
+  if (report.environment) {
+    lines.push('');
+    lines.push('--- Environnement (JSON) ---');
+    lines.push(JSON.stringify(report.environment, null, 2));
+  }
+  return lines.join('\n');
 }
 
 export function reportToText(report: StorageLabReport): string {
@@ -86,6 +220,14 @@ export function reportToText(report: StorageLabReport): string {
   lines.push(`package: ${report.package}`);
   lines.push(`généré: ${report.generatedAt}`);
   lines.push(`git: ${report.gitSha ?? 'indisponible'}`);
+  if (report.diagnostics?.selectedSize != null) {
+    lines.push(
+      `volume sélectionné / testé: ${report.diagnostics.selectedSize} (exact — pas de substitution silencieuse)`,
+    );
+  }
+  if (report.diagnostics?.testedSizes?.length) {
+    lines.push(`volumes exécutés: ${report.diagnostics.testedSizes.join(', ')}`);
+  }
   lines.push('');
   lines.push('Scénarios:');
   for (const s of report.scenarios) {
@@ -125,11 +267,32 @@ export function reportToText(report: StorageLabReport): string {
   lines.push(
     `- recette mémoire validée: ${report.metrics.availability.memoryRecipeValidated}`,
   );
+  if (report.metrics.androidPss) {
+    const p = report.metrics.androidPss;
+    lines.push(
+      `- PSS observé: before=${p.beforePssKb ?? 'n/d'} after=${p.afterPssKb ?? 'n/d'} peak_observé=${p.observedPeakPssKb ?? 'n/d'} KiB · samples=${p.sampleCount} · interval=${p.intervalMs ?? 'n/d'} ms`,
+    );
+    lines.push(`    note: ${p.note}`);
+    if (p.cursorWindowSuspected) {
+      lines.push(`- CursorWindow suspecté: ${p.cursorWindowEvidence}`);
+    }
+  }
   lines.push(
-    `- disque libre: ${report.metrics.availability.freeDiskBytes}${
+    `- disque libre avant: ${report.metrics.availability.freeDiskBytes}${
       report.metrics.freeDiskBytes != null ? ` (${report.metrics.freeDiskBytes} octets)` : ''
     }`,
   );
+  if (report.metrics.freeDiskBytesAfter != null) {
+    lines.push(`- disque libre après: ${report.metrics.freeDiskBytesAfter} octets`);
+  }
+  if (report.metrics.sqliteFileBytes != null) {
+    lines.push(`- SQLite db: ${report.metrics.sqliteFileBytes} o`);
+  }
+  if (report.metrics.walBytes != null) lines.push(`- WAL: ${report.metrics.walBytes} o`);
+  if (report.metrics.shmBytes != null) lines.push(`- SHM: ${report.metrics.shmBytes} o`);
+  if (report.metrics.journalBytes != null) {
+    lines.push(`- journal: ${report.metrics.journalBytes} o`);
+  }
   if (report.metrics.decodeMemory) {
     lines.push(
       `- decode Δheap=${report.metrics.decodeMemory.heapDelta} Δrss=${report.metrics.decodeMemory.rssDelta}`,
@@ -154,6 +317,12 @@ export function reportToText(report: StorageLabReport): string {
     lines.push(`- backend publication: ${d.backend ?? 'n/d'}`);
     lines.push(`- curseur: ${d.cursor ?? 'n/d'}`);
     lines.push(`- durée écoulée: ${d.elapsedMs != null ? `${d.elapsedMs} ms` : 'n/d'}`);
+    if (d.preflight) {
+      lines.push(
+        `- préflight volume n=${d.preflight.size}: ${d.preflight.ok ? 'ok' : 'bloqué'} · mémoire=${d.preflight.memoryValidation}`,
+      );
+      for (const reason of d.preflight.reasons) lines.push(`    ${reason}`);
+    }
     if (d.lastFailure) {
       lines.push(
         `- échec: phase=${d.lastFailure.phase} fn=${d.lastFailure.functionName} type=${d.lastFailure.originalName}`,

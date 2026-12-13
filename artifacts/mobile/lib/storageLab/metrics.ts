@@ -13,8 +13,26 @@ export type MetricAvailability = {
   freeDiskBytes: 'native' | 'injected' | 'unavailable';
   sqliteFileBytes: 'native' | 'unavailable';
   journalBytes: 'native' | 'unavailable';
-  androidPss: 'unavailable';
-  memoryRecipeValidated: false;
+  androidPss: 'native' | 'unavailable';
+  /**
+   * True only when native PSS sampling ran for the recipe.
+   * Never true when the probe is missing — keep false / do not claim pass.
+   */
+  memoryRecipeValidated: boolean;
+};
+
+export type AndroidPssMetrics = {
+  /** Point sample before migration — not a peak. */
+  beforePssKb: number | null;
+  /** Point sample after migration — not a peak. */
+  afterPssKb: number | null;
+  /** Observed max across the sampling window (not a guaranteed absolute peak). */
+  observedPeakPssKb: number | null;
+  sampleCount: number;
+  intervalMs: number | null;
+  cursorWindowSuspected: boolean;
+  cursorWindowEvidence: string | null;
+  note: string;
 };
 
 export type LabMetrics = {
@@ -23,6 +41,10 @@ export type LabMetrics = {
   freeDiskBytes: number | null;
   sqliteFileBytes: number | null;
   journalBytes: number | null;
+  shmBytes: number | null;
+  walBytes: number | null;
+  freeDiskBytesAfter: number | null;
+  androidPss: AndroidPssMetrics | null;
   availability: MetricAvailability;
   notes: string[];
 };
@@ -35,6 +57,10 @@ export function createLabMetrics(): LabMetrics {
     freeDiskBytes: null,
     sqliteFileBytes: null,
     journalBytes: null,
+    shmBytes: null,
+    walBytes: null,
+    freeDiskBytesAfter: null,
+    androidPss: null,
     availability: {
       processMemory: nodeMemory ? 'native' : 'unavailable',
       freeDiskBytes: 'unavailable',
@@ -44,8 +70,8 @@ export function createLabMetrics(): LabMetrics {
       memoryRecipeValidated: false,
     },
     notes: [
-      'Android PSS / CursorWindow peak is unavailable — no dedicated native probe in this lab build.',
-      'Memory recipe is NOT validated on Android (PSS unavailable; do not treat as passed).',
+      'Android PSS: use StorageLabMemory module when linked; a sample is never a guaranteed absolute peak.',
+      'Memory recipe stays failed/not_run when the PSS probe is unavailable.',
       'Do not treat Node heap deltas as Pixel budgets.',
       'Native free disk (expo-file-system) is separate from injected freeBytes used only for disk_full simulation.',
     ],
@@ -107,10 +133,37 @@ export class MetricsClock {
     this.metrics.availability.freeDiskBytes = bytes == null ? 'unavailable' : 'native';
   }
 
-  setSqliteSizes(fileBytes: number | null, journalBytes: number | null) {
+  setSqliteSizes(
+    fileBytes: number | null,
+    journalBytes: number | null,
+    extras?: { walBytes?: number | null; shmBytes?: number | null },
+  ) {
     this.metrics.sqliteFileBytes = fileBytes;
     this.metrics.journalBytes = journalBytes;
+    if (extras?.walBytes !== undefined) this.metrics.walBytes = extras.walBytes;
+    if (extras?.shmBytes !== undefined) this.metrics.shmBytes = extras.shmBytes;
     this.metrics.availability.sqliteFileBytes = fileBytes == null ? 'unavailable' : 'native';
     this.metrics.availability.journalBytes = journalBytes == null ? 'unavailable' : 'native';
+  }
+
+  setAndroidPss(sample: AndroidPssMetrics | null) {
+    this.metrics.androidPss = sample;
+    if (!sample || sample.observedPeakPssKb == null) {
+      this.metrics.availability.androidPss = 'unavailable';
+      this.metrics.availability.memoryRecipeValidated = false;
+      this.metrics.notes.push(
+        'Android PSS unavailable or empty — memory recipe NOT validated (do not treat as passed).',
+      );
+      return;
+    }
+    this.metrics.availability.androidPss = 'native';
+    this.metrics.availability.memoryRecipeValidated = true;
+    this.metrics.notes.push(
+      `Android PSS observedPeak=${sample.observedPeakPssKb} KiB over ${sample.sampleCount} samples @ ${sample.intervalMs ?? '?'} ms — observed peak only, not a guaranteed absolute max.`,
+    );
+  }
+
+  setNativeFreeDiskAfter(bytes: number | null) {
+    this.metrics.freeDiskBytesAfter = bytes;
   }
 }

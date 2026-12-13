@@ -12,9 +12,18 @@ export {
   prepareAndHoldForcedClose,
   resumeForcedCloseMigration,
   readForcedCloseStatus,
+  readForcedCloseReport,
 } from './forcedClose.ts';
 export { readStorageLabGitSha } from './buildInfo.ts';
 export { readNativeFreeDiskBytes } from './diskSpace.ts';
+export { resolveExactMatrixSizes, requiresLargeVolumeConfirm } from './sizes.ts';
+export { VOLUME_BUDGETS, evaluateVolumePreflight } from './budgets.ts';
+export { isMemoryProbeAvailable } from './memoryProbe.ts';
+export {
+  buildConsolidatedReport,
+  consolidatedToText,
+  remainingValidations,
+} from './report.ts';
 export {
   isStorageLabRuntime,
   shouldBypassProductBootstrap,
