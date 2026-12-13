@@ -44,8 +44,8 @@ export function buildReport(input: {
       digests: { source: null, target: null },
     },
     risks: [
-      'Native PSS peak unavailable without a dedicated probe.',
-      'Forced process death must be performed manually on device.',
+      'Android PSS unavailable — memory recipe NOT validated on device.',
+      'Forced process death must be performed manually on device (AsyncStorage KV for resume).',
       'This lab never activates migration in distributed AnyChess builds.',
     ],
   };
@@ -72,7 +72,14 @@ export function reportToText(report: StorageLabReport): string {
   lines.push('Métriques:');
   lines.push(`- mémoire process: ${report.metrics.availability.processMemory}`);
   lines.push(`- PSS Android: ${report.metrics.availability.androidPss}`);
-  lines.push(`- disque libre: ${report.metrics.availability.freeDiskBytes}`);
+  lines.push(
+    `- recette mémoire validée: ${report.metrics.availability.memoryRecipeValidated}`,
+  );
+  lines.push(
+    `- disque libre: ${report.metrics.availability.freeDiskBytes}${
+      report.metrics.freeDiskBytes != null ? ` (${report.metrics.freeDiskBytes} octets)` : ''
+    }`,
+  );
   if (report.metrics.decodeMemory) {
     lines.push(
       `- decode Δheap=${report.metrics.decodeMemory.heapDelta} Δrss=${report.metrics.decodeMemory.rssDelta}`,

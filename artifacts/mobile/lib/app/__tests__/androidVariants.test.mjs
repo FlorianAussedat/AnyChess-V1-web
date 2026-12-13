@@ -224,6 +224,8 @@ expoAutolinking.useExpoModules()
     assert.equal(lab.expo.extra.storageLab, true);
     assert.equal(lab.expo.extra.supabaseDisabled, true);
     assert.ok(pluginNames(lab).includes('./plugins/withStandaloneAutolinking.js'));
+    assert.ok(pluginNames(lab).includes('./plugins/withStorageLabSigning.js'));
+    assert.ok(pluginNames(lab).includes('./plugins/withStorageLabGitSha.js'));
     assert.equal(pluginNames(lab).includes('./plugins/withReleaseSigning.js'), false);
     assert.equal(pluginNames(lab).includes('./plugins/withPreviewSigning.js'), false);
     assert.throws(() => resolveAndroidVariant('unknown'), /Unknown Android variant/);

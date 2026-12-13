@@ -73,7 +73,7 @@
       },
       "android": {
         "buildType": "apk",
-        "gradleCommand": ":app:assembleDebug",
+        "gradleCommand": ":app:assembleRelease -PreactNativeArchitectures=arm64-v8a",
         "withoutCredentials": true
       }
     }

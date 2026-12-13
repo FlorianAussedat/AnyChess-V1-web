@@ -29,6 +29,8 @@ describe('AnyChess Storage Lab isolation', () => {
     assert.equal(lab.expo.extra.supabaseDisabled, true);
     assert.equal(lab.expo.extra.cloudSyncDisabled, true);
     assert.equal(lab.expo.updates?.enabled, false);
+    assert.ok(lab.expo.plugins.some((p) => String(p).includes('withStorageLabSigning')));
+    assert.ok(lab.expo.plugins.some((p) => String(p).includes('withStorageLabGitSha')));
     assert.ok(!lab.expo.plugins.some((p) => String(p).includes('withReleaseSigning')));
     assert.ok(!lab.expo.plugins.some((p) => String(p).includes('withPreviewSigning')));
   });
@@ -58,6 +60,7 @@ describe('AnyChess Storage Lab isolation', () => {
     );
     assert.match(text, /AnyChess Storage Lab/);
     assert.match(text, /PSS Android: unavailable/);
+    assert.match(text, /recette mémoire validée: false/);
   });
 
   it('documents simulated vs physical interrupt kinds', () => {

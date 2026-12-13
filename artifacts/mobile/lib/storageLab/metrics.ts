@@ -10,10 +10,11 @@ export type PhaseTiming = {
 
 export type MetricAvailability = {
   processMemory: 'native' | 'unavailable';
-  freeDiskBytes: 'injected' | 'unavailable';
+  freeDiskBytes: 'native' | 'injected' | 'unavailable';
   sqliteFileBytes: 'native' | 'unavailable';
   journalBytes: 'native' | 'unavailable';
   androidPss: 'unavailable';
+  memoryRecipeValidated: false;
 };
 
 export type LabMetrics = {
@@ -40,11 +41,13 @@ export function createLabMetrics(): LabMetrics {
       sqliteFileBytes: 'unavailable',
       journalBytes: 'unavailable',
       androidPss: 'unavailable',
+      memoryRecipeValidated: false,
     },
     notes: [
-      'Android PSS / CursorWindow peak is not available without a dedicated native probe.',
+      'Android PSS / CursorWindow peak is unavailable — no dedicated native probe in this lab build.',
+      'Memory recipe is NOT validated on Android (PSS unavailable; do not treat as passed).',
       'Do not treat Node heap deltas as Pixel budgets.',
-      'Free disk is only reported when an injectable probe is provided (never fill the phone).',
+      'Native free disk (expo-file-system) is separate from injected freeBytes used only for disk_full simulation.',
     ],
   };
 }
@@ -88,8 +91,20 @@ export class MetricsClock {
   }
 
   setInjectedFreeDisk(bytes: number | null) {
+    // Simulation only — never overwrite a native free-disk sample.
+    this.metrics.notes.push(
+      bytes == null
+        ? 'disk_full injection cleared'
+        : `disk_full injection freeBytes=${bytes} (simulation, not phone fill)`,
+    );
+    if (this.metrics.availability.freeDiskBytes === 'native') return;
     this.metrics.freeDiskBytes = bytes;
     this.metrics.availability.freeDiskBytes = bytes == null ? 'unavailable' : 'injected';
+  }
+
+  setNativeFreeDisk(bytes: number | null) {
+    this.metrics.freeDiskBytes = bytes;
+    this.metrics.availability.freeDiskBytes = bytes == null ? 'unavailable' : 'native';
   }
 
   setSqliteSizes(fileBytes: number | null, journalBytes: number | null) {

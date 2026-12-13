@@ -1,6 +1,6 @@
 /**
  * Device-side Storage Lab runner (Expo SQLite). Safe for Metro / React Native.
- * Simulated faults only — physical force-stop is guided separately.
+ * Simulated faults only — physical force-stop is guided separately (forcedClose.ts).
  */
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import { CLOUD_ACTIVE_USER_KEY, CLOUD_SESSION_KEY } from '../cloud/syncableKeys.ts';
@@ -10,6 +10,7 @@ import {
   migrateSynthetic,
   libraryRoute,
 } from '../gameLibrary/sqlite/migrationCoordinator.ts';
+import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { recordWorkspace, readControl } from '../openingsSqlite/workspaceControl.ts';
 import { OpeningsCorpusKeyValueStorage } from '../openingsSqlite/OpeningsCorpusKeyValueStorage.ts';
 import { createMemoryLabKv } from './labKv.ts';
@@ -18,6 +19,8 @@ import { createLabMetrics, MetricsClock } from './metrics.ts';
 import { emptyResults, type ScenarioId, type ScenarioResult } from './scenarios.ts';
 import { buildReport, type StorageLabReport } from './report.ts';
 import { isStorageLabRuntime } from './environment.ts';
+import { readStorageLabGitSha } from './buildInfo.ts';
+import { readNativeFreeDiskBytes } from './diskSpace.ts';
 
 function mark(
   results: ScenarioResult[],
@@ -25,6 +28,26 @@ function mark(
   patch: Partial<ScenarioResult>,
 ): ScenarioResult[] {
   return results.map((r) => (r.id === id ? { ...r, ...patch } : r));
+}
+
+async function readPublishedDigests(db: OpeningsSqlDatabase, owner: string) {
+  const pub = await db.getFirst<{ digests_json: string }>(
+    "SELECT digests_json FROM migration_operations WHERE owner_id=? AND state='published' ORDER BY target_generation DESC LIMIT 1",
+    [owner],
+  );
+  if (!pub?.digests_json) return { source: null, target: null };
+  try {
+    const parsed = JSON.parse(pub.digests_json) as {
+      sourceDocumentSha256?: string;
+      targetGenerationSha256?: string;
+    };
+    return {
+      source: parsed.sourceDocumentSha256 ?? null,
+      target: parsed.targetGenerationSha256 ?? null,
+    };
+  } catch {
+    return { source: null, target: null };
+  }
 }
 
 /**
@@ -41,6 +64,10 @@ export async function runNativeAutomatedScenarios(opts: {
   const metrics = createLabMetrics();
   const clock = new MetricsClock(metrics);
   let lastSqlite: StorageLabReport['sqlite'] | undefined;
+
+  const disk = await readNativeFreeDiskBytes();
+  clock.setNativeFreeDisk(disk.freeBytes);
+  metrics.notes.push(disk.note);
 
   results = mark(results, 'generate_library', {
     status: 'passed',
@@ -80,6 +107,10 @@ export async function runNativeAutomatedScenarios(opts: {
       const fk = await session.db.getAll('PRAGMA foreign_key_check');
       const games =
         (await session.db.getFirst<{ n: number }>('SELECT COUNT(*) n FROM games'))?.n ?? null;
+      const digests = await readPublishedDigests(session.db, 'guest');
+      if (!digests.source || !digests.target) {
+        throw new Error('independent_manifest_digests_missing');
+      }
       lastSqlite = {
         integrityCheck: integrity,
         foreignKeyCheckCount: fk.length,
@@ -91,11 +122,11 @@ export async function runNativeAutomatedScenarios(opts: {
           (
             await session.db.getFirst<{ n: number }>('SELECT COUNT(*) n FROM game_annotations')
           )?.n ?? null,
-        digests: { source: null, target: null },
+        digests,
       };
       results = mark(results, 'migrate_happy', {
         status: 'passed',
-        detail: `n=${n}`,
+        detail: `n=${n} source=${digests.source.slice(0, 12)}… target=${digests.target.slice(0, 12)}…`,
         size: n,
         startedAt,
         endedAt: new Date().toISOString(),
@@ -104,10 +135,17 @@ export async function runNativeAutomatedScenarios(opts: {
       const reopened = await openNativeStorageLab('guest', { reset: false });
       const games2 =
         (await reopened.db.getFirst<{ n: number }>('SELECT COUNT(*) n FROM games'))?.n ?? null;
+      const digests2 = await readPublishedDigests(reopened.db, 'guest');
       await reopened.close();
       results = mark(results, 'integrity_after_reopen', {
-        status: games2 === n && integrity === 'ok' ? 'passed' : 'failed',
-        detail: `games=${games2} integrity=${integrity}`,
+        status:
+          games2 === n &&
+          integrity === 'ok' &&
+          digests2.source === digests.source &&
+          digests2.target === digests.target
+            ? 'passed'
+            : 'failed',
+        detail: `games=${games2} integrity=${integrity} digests_match=${digests2.target === digests.target}`,
         size: n,
         startedAt,
         endedAt: new Date().toISOString(),
@@ -125,7 +163,7 @@ export async function runNativeAutomatedScenarios(opts: {
     }
   }
 
-  // disk full simulation
+  // disk full simulation (injected freeBytes — does not fill the phone)
   {
     const startedAt = new Date().toISOString();
     const session = await openNativeStorageLab('guest', { reset: true });
@@ -154,7 +192,7 @@ export async function runNativeAutomatedScenarios(opts: {
       const msg = e instanceof Error ? e.message : String(e);
       results = mark(results, 'disk_full_preflight', {
         status: msg === 'disk_full' ? 'passed' : 'failed',
-        detail: msg,
+        detail: `${msg}; nativeFree=${disk.freeBytes ?? 'n/a'}`,
         startedAt,
         endedAt: new Date().toISOString(),
       });
@@ -225,7 +263,7 @@ export async function runNativeAutomatedScenarios(opts: {
   });
   results = mark(results, 'resume_after_forced_close', {
     status: 'needs_manual',
-    detail: 'Follow the guided force-stop steps',
+    detail: 'Use Préparer / Reprendre below — AsyncStorage KV survives force-stop',
     startedAt: null,
     endedAt: null,
   });
@@ -256,7 +294,7 @@ export async function runNativeAutomatedScenarios(opts: {
     report: buildReport({
       scenarios: results,
       metrics,
-      gitSha: null,
+      gitSha: readStorageLabGitSha(),
       sqlite: lastSqlite,
     }),
   };

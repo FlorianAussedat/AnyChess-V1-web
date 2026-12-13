@@ -8,3 +8,10 @@ export * from './interruptGuide.ts';
 export { openNativeStorageLab } from './nativeSession.ts';
 export { runNativeAutomatedScenarios } from './nativeRunner.ts';
 export { createAsyncStorageLabKv } from './asyncLabKv.ts';
+export {
+  prepareAndHoldForcedClose,
+  resumeForcedCloseMigration,
+  readForcedCloseStatus,
+} from './forcedClose.ts';
+export { readStorageLabGitSha } from './buildInfo.ts';
+export { readNativeFreeDiskBytes } from './diskSpace.ts';

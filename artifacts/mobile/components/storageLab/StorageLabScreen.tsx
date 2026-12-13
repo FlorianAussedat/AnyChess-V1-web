@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -18,6 +18,19 @@ import {
   type StorageLabReport,
 } from '@/lib/storageLab/report.ts';
 import { runNativeAutomatedScenarios } from '@/lib/storageLab/nativeRunner.ts';
+import {
+  readStorageLabGitSha,
+  readStorageLabPackage,
+  readStorageLabVersionCode,
+} from '@/lib/storageLab/buildInfo.ts';
+import { readNativeFreeDiskBytes } from '@/lib/storageLab/diskSpace.ts';
+import {
+  FORCED_CLOSE_SIZE,
+  prepareAndHoldForcedClose,
+  readForcedCloseStatus,
+  resumeForcedCloseMigration,
+  type ForcedCloseStatus,
+} from '@/lib/storageLab/forcedClose.ts';
 
 const STATUS_COLOR: Record<string, string> = {
   passed: '#1B7F4E',
@@ -26,6 +39,14 @@ const STATUS_COLOR: Record<string, string> = {
   not_run: '#9CA3AF',
   needs_manual: '#B45309',
 };
+
+function formatBytes(n: number | null): string {
+  if (n == null) return 'indisponible';
+  if (n < 1024) return `${n} o`;
+  if (n < 1024 ** 2) return `${(n / 1024).toFixed(1)} Ko`;
+  if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} Mo`;
+  return `${(n / 1024 ** 3).toFixed(2)} Go`;
+}
 
 export function StorageLabScreen() {
   const [lang, setLang] = useState<'fr' | 'en'>('fr');
@@ -36,7 +57,25 @@ export function StorageLabScreen() {
   const [report, setReport] = useState<StorageLabReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [guideStep, setGuideStep] = useState(0);
+  const [liveStage, setLiveStage] = useState<string | null>(null);
+  const [freeDisk, setFreeDisk] = useState<number | null>(null);
+  const [diskAvail, setDiskAvail] = useState<'native' | 'unavailable'>('unavailable');
+  const [forced, setForced] = useState<ForcedCloseStatus | null>(null);
   const offline = useMemo(() => storageLabOfflinePolicy(), []);
+  const gitSha = useMemo(() => readStorageLabGitSha(), []);
+  const pkg = useMemo(() => readStorageLabPackage(), []);
+  const versionCode = useMemo(() => readStorageLabVersionCode(), []);
+
+  useEffect(() => {
+    if (!isStorageLabRuntime()) return;
+    void readNativeFreeDiskBytes().then((d) => {
+      setFreeDisk(d.freeBytes);
+      setDiskAvail(d.availability);
+    });
+    void readForcedCloseStatus()
+      .then(setForced)
+      .catch(() => setForced(null));
+  }, []);
 
   const runMatrix = useCallback(async () => {
     if (!isStorageLabRuntime()) {
@@ -51,12 +90,81 @@ export function StorageLabScreen() {
       });
       setResults(out.results);
       setReport(out.report);
+      if (out.report.metrics.freeDiskBytes != null) {
+        setFreeDisk(out.report.metrics.freeDiskBytes);
+        setDiskAvail(
+          out.report.metrics.availability.freeDiskBytes === 'native' ? 'native' : 'unavailable',
+        );
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
   }, [size]);
+
+  const armForcedClose = useCallback(async () => {
+    setBusy(true);
+    setError(null);
+    setLiveStage('prepare…');
+    try {
+      await prepareAndHoldForcedClose({
+        holdMs: 180_000,
+        onStage: (stage, cursor) => setLiveStage(`${stage} · cursor=${cursor}`),
+      });
+      setLiveStage('hold ended without force-stop — migration may have finished');
+      setForced(await readForcedCloseStatus());
+    } catch (e) {
+      // Force-stop kills the process; on relaunch this catch may never run.
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  const resumeForced = useCallback(async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const out = await resumeForcedCloseMigration({
+        onStage: (stage, cursor) => setLiveStage(`${stage} · cursor=${cursor}`),
+      });
+      setLiveStage(
+        `resume done · backend=${out.backend} games=${out.games} integrity=${out.integrityCheck}`,
+      );
+      setForced(await readForcedCloseStatus());
+      setResults((prev) => {
+        const base = prev ?? SCENARIOS.map((s) => ({
+          id: s.id,
+          status: 'not_run' as const,
+          detail: '',
+          startedAt: null,
+          endedAt: null,
+        }));
+        return base.map((r) =>
+          r.id === 'resume_after_forced_close'
+            ? {
+                ...r,
+                status:
+                  out.backend === 'sqlite_v1' &&
+                  out.games === FORCED_CLOSE_SIZE &&
+                  out.integrityCheck === 'ok' &&
+                  out.digests.source &&
+                  out.digests.target
+                    ? 'passed'
+                    : 'failed',
+                detail: `backend=${out.backend} games=${out.games} integrity=${out.integrityCheck}`,
+                endedAt: new Date().toISOString(),
+              }
+            : r,
+        );
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, []);
 
   const shareReport = useCallback(async () => {
     if (!report) return;
@@ -91,9 +199,17 @@ export function StorageLabScreen() {
           ? 'Laboratoire hors ligne, données synthétiques uniquement. Aucun compte réel, aucun Supabase.'
           : 'Offline lab, synthetic data only. No real accounts, no Supabase.'}
       </Text>
+      <Text style={styles.meta} selectable>
+        {pkg} · vc={versionCode ?? '?'} · git={gitSha ?? 'indisponible'}
+      </Text>
       <Text style={styles.meta}>
-        package com.anychess.storagelab · supabase={String(!offline.supabaseDisabled)} · sync=
-        {String(!offline.cloudSyncDisabled)}
+        supabase={String(!offline.supabaseDisabled)} · sync={String(!offline.cloudSyncDisabled)} ·
+        disque={diskAvail}:{formatBytes(freeDisk)}
+      </Text>
+      <Text style={styles.warn}>
+        {fr
+          ? 'PSS Android indisponible — la recette mémoire n’est PAS validée sur cet appareil.'
+          : 'Android PSS unavailable — memory recipe is NOT validated on this device.'}
       </Text>
 
       <Pressable onPress={() => setLang(fr ? 'en' : 'fr')} style={styles.btnSecondary}>
@@ -108,15 +224,15 @@ export function StorageLabScreen() {
             onPress={() => setSize(n)}
             style={[styles.chip, size === n && styles.chipOn]}
           >
-            <Text style={styles.chipText}>{n}</Text>
+            <Text style={[styles.chipText, size === n && styles.chipTextOn]}>{n}</Text>
           </Pressable>
         ))}
       </View>
       {size >= 10000 ? (
         <Text style={styles.warn}>
           {fr
-            ? 'Les tailles 10k/50k sont longues ; la matrice automatisée Node utilise 0 et 100 par défaut si ≥1000.'
-            : '10k/50k are slow; the automated Node matrix uses 0 and 100 by default when size ≥1000.'}
+            ? 'Les tailles 10k/50k sont longues ; la matrice automatisée utilise 0 et 100 par défaut si ≥1000.'
+            : '10k/50k are slow; the automated matrix uses 0 and 100 by default when size ≥1000.'}
         </Text>
       ) : null}
 
@@ -141,15 +257,23 @@ export function StorageLabScreen() {
           {error}
         </Text>
       ) : null}
+      {liveStage ? (
+        <Text style={styles.meta} selectable>
+          {liveStage}
+        </Text>
+      ) : null}
 
       <Text style={styles.section}>{fr ? 'Scénarios' : 'Scenarios'}</Text>
-      {(results ?? SCENARIOS.map((s) => ({
-        id: s.id,
-        status: 'not_run' as const,
-        detail: '',
-        startedAt: null,
-        endedAt: null,
-      }))).map((r) => (
+      {(
+        results ??
+        SCENARIOS.map((s) => ({
+          id: s.id,
+          status: 'not_run' as const,
+          detail: '',
+          startedAt: null,
+          endedAt: null,
+        }))
+      ).map((r) => (
         <View key={r.id} style={styles.card}>
           <Text style={[styles.status, { color: STATUS_COLOR[r.status] ?? '#000' }]}>
             {r.status}
@@ -166,6 +290,11 @@ export function StorageLabScreen() {
       <Text style={styles.section}>
         {fr ? 'Interruption manuelle (fermeture forcée)' : 'Manual interrupt (force-stop)'}
       </Text>
+      <Text style={styles.body}>
+        {fr
+          ? `KV AsyncStorage durable · ${FORCED_CLOSE_SIZE} parties · distinct de disk_full simulé`
+          : `Durable AsyncStorage KV · ${FORCED_CLOSE_SIZE} games · distinct from simulated disk_full`}
+      </Text>
       {FORCED_CLOSE_GUIDE.map((step, i) => (
         <Pressable
           key={step.id}
@@ -177,9 +306,35 @@ export function StorageLabScreen() {
           </Text>
         </Pressable>
       ))}
-      <Text style={styles.body}>
-        {fr ? kinds.note : kinds.note}
-      </Text>
+      <Pressable
+        disabled={busy}
+        onPress={() => void armForcedClose()}
+        style={[styles.btn, busy && styles.btnDisabled]}
+        testID="storage-lab-arm-forced-close"
+      >
+        <Text style={styles.btnText}>
+          {fr
+            ? '1–2. Préparer et tenir après after_commit'
+            : '1–2. Prepare and hold after after_commit'}
+        </Text>
+      </Pressable>
+      <Pressable
+        disabled={busy}
+        onPress={() => void resumeForced()}
+        style={[styles.btnSecondary, busy && styles.btnDisabled]}
+        testID="storage-lab-resume-forced-close"
+      >
+        <Text style={styles.btnText}>
+          {fr ? '4. Reprendre la migration' : '4. Resume migration'}
+        </Text>
+      </Pressable>
+      {forced ? (
+        <Text style={styles.meta} selectable>
+          armed={String(forced.armed)} stage={forced.lastStage ?? '—'} cursor=
+          {forced.lastCursor ?? '—'} backend={forced.backend ?? '—'} games={forced.games ?? '—'}
+        </Text>
+      ) : null}
+      <Text style={styles.body}>{kinds.note}</Text>
       <Text style={styles.meta}>
         {fr ? 'Simulé : ' : 'Simulated: '}
         {kinds.simulated.join(' · ')}
@@ -210,7 +365,7 @@ const styles = StyleSheet.create({
   section: { marginTop: 16, fontSize: 16, fontWeight: '700', color: '#0B1728' },
   body: { fontSize: 14, color: '#374151', lineHeight: 20 },
   meta: { fontSize: 12, color: '#6B7280' },
-  warn: { fontSize: 12, color: '#B45309' },
+  warn: { fontSize: 12, color: '#B45309', fontWeight: '600' },
   fail: { color: '#A12828', fontSize: 13 },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
@@ -221,6 +376,7 @@ const styles = StyleSheet.create({
   },
   chipOn: { backgroundColor: '#0B1728' },
   chipText: { color: '#111827', fontWeight: '600' },
+  chipTextOn: { color: '#fff' },
   btn: {
     marginTop: 8,
     backgroundColor: '#0B1728',

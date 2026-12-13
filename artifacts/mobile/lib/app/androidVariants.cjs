@@ -147,7 +147,9 @@ function resolveAndroidVariant(variant, env = process.env) {
           ? [
               ...plugins,
               './plugins/withAsyncStorageCapacity.js',
+              './plugins/withStorageLabGitSha.js',
               './plugins/withStandaloneAutolinking.js',
+              './plugins/withStorageLabSigning.js',
               './plugins/withStandaloneSchemes.js',
             ]
           : [
