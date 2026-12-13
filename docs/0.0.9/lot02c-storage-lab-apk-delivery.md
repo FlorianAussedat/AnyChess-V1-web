@@ -6,16 +6,16 @@
 | --- | --- |
 | PR | [#231](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/231) (brouillon) |
 | Package | `com.anychess.storagelab` |
-| versionCode | `1` |
+| versionCode | `2` (vc1 était `1` — même signature, mise à jour in-place) |
 | versionName | `0.0.8` |
 | ABI | `arm64-v8a` (Pixel 8 Pro) |
-| SHA Git embarqué | `70def5416298ae36cbd6bd99ac0d237004c1c6ab` |
-| Fichier | `AnyChess-StorageLab-arm64-v8a.apk` |
-| SHA-256 APK | `1382e1a9874624b0b92c871630717a5762c8d38ab9525b800b14f778921324ba` |
-| Signature | CN=AnyChess Storage Lab · SHA-256 cert `EA:28:7E:0C:BE:0B:C4:5B:4A:54:3C:C1:E0:F4:2A:0E:D6:35:9D:EC:78:CD:73:8F:3F:6A:9C:67:CF:5C:6F:07` |
-| Tag prérelease | [`storage-lab-vc1`](https://github.com/FlorianAussedat/AnyChess-V1-web/releases/tag/storage-lab-vc1) |
-| Lien APK direct | https://github.com/FlorianAussedat/AnyChess-V1-web/releases/download/storage-lab-vc1/AnyChess-StorageLab-arm64-v8a.apk |
-| Tip branche docs | `399403dd2b7b8ae4584f631ca921c1612c9c805b` |
+| SHA Git embarqué | `78db9c8b074ed539d8a4c7294d1081c908c85f91` |
+| Fichier | `AnyChess-StorageLab-arm64-v8a-vc2.apk` |
+| SHA-256 APK | `4be758a6438e34801fea10d514b1ea9de37bfbfc271b522937c9020480399cbf` |
+| Signature | CN=AnyChess Storage Lab · SHA-256 cert `EA:28:7E:0C:BE:0B:C4:5B:4A:54:3C:C1:E0:F4:2A:0E:D6:35:9D:EC:78:CD:73:8F:3F:6A:9C:67:CF:5C:6F:07` (identique vc1) |
+| Tag prérelease | [`storage-lab-vc2`](https://github.com/FlorianAussedat/AnyChess-V1-web/releases/tag/storage-lab-vc2) |
+| Lien APK direct | https://github.com/FlorianAussedat/AnyChess-V1-web/releases/download/storage-lab-vc2/AnyChess-StorageLab-arm64-v8a-vc2.apk |
+| Correctif boot | [lot02c-storage-lab-vc2-boot-fix.md](lot02c-storage-lab-vc2-boot-fix.md) |
 
 ## Autonomie vérifiée (hors Pixel)
 

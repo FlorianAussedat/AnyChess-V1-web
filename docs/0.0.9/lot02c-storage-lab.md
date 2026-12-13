@@ -10,7 +10,7 @@ Laboratoire de stockage Android indépendant pour la recette native 02C et les l
 |Package|`com.anychess.storagelab`|
 |Client|`EXPO_PUBLIC_APP_CLIENT=storagelab`|
 |Variante|`ANYCHESS_VARIANT=storagelab`|
-|versionCode|1 (indépendant — ne modifie pas app/preview/dev)|
+|versionCode|2 (indépendant — ne modifie pas app/preview/dev ; vc1=1)|
 |Scheme|`anychessstoragelab`|
 |Base Git|HEAD 02C `56b9468415eaa63cbe279e46bc022509318a8f27` (#229 merge `6761a35…`)|
 |PR|[#231](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/231) (brouillon)|
