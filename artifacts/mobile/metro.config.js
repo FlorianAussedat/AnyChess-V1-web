@@ -53,7 +53,43 @@ function ensurePublicSupabaseEnv(root) {
   applyPublicSupabaseEnv(root);
 }
 
-if (process.env.ANYCHESS_VARIANT === 'preview') {
+function applyStorageLabBundleEnv() {
+  const client = String(process.env.EXPO_PUBLIC_APP_CLIENT || '')
+    .trim()
+    .toLowerCase();
+  const variant = String(process.env.ANYCHESS_VARIANT || '')
+    .trim()
+    .toLowerCase();
+  // Also honour committed .env.storagelab when Gradle/Metro inherit a thin env.
+  if (!client && !variant) {
+    try {
+      const text = fs.readFileSync(path.join(__dirname, '.env.storagelab'), 'utf8');
+      if (/^EXPO_PUBLIC_APP_CLIENT\s*=\s*storagelab\s*$/m.test(text)) {
+        process.env.EXPO_PUBLIC_APP_CLIENT = 'storagelab';
+        process.env.ANYCHESS_VARIANT = 'storagelab';
+      }
+    } catch {
+      // optional
+    }
+  }
+  if (
+    process.env.ANYCHESS_VARIANT === 'storagelab' ||
+    process.env.EXPO_PUBLIC_APP_CLIENT === 'storagelab'
+  ) {
+    // Storage Lab is offline-only: never inject product Supabase credentials.
+    delete process.env.EXPO_PUBLIC_SUPABASE_URL;
+    delete process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+    delete process.env.EXPO_PUBLIC_AUTH_CONFIRM_URL;
+    process.env.EXPO_PUBLIC_APP_CLIENT = 'storagelab';
+    process.env.ANYCHESS_VARIANT = 'storagelab';
+    return true;
+  }
+  return false;
+}
+
+if (applyStorageLabBundleEnv()) {
+  // storagelab env locked above
+} else if (process.env.ANYCHESS_VARIANT === 'preview') {
   // Preview must never silently fall back to another project or Auth client.
   require('./lib/app/previewBuild.cjs').validatePreviewPublicEnv(process.env);
 } else {
@@ -66,6 +102,12 @@ if (process.env.ANYCHESS_VARIANT === 'preview') {
  * and it does not receive client=dev.
  */
 function applyDevConfirmBundleEnv() {
+  if (
+    process.env.ANYCHESS_VARIANT === 'storagelab' ||
+    process.env.EXPO_PUBLIC_APP_CLIENT === 'storagelab'
+  ) {
+    return;
+  }
   const production =
     process.env.NODE_ENV === 'production' && process.env.EAS_BUILD_PROFILE !== 'development';
   if (production) return;
@@ -82,6 +124,11 @@ function applyDevConfirmBundleEnv() {
 }
 
 applyDevConfirmBundleEnv();
+
+// Inline ANYCHESS_VARIANT for index.js compile-time branch (Expo only inlines EXPO_PUBLIC_*).
+if (process.env.ANYCHESS_VARIANT === 'storagelab') {
+  process.env.EXPO_PUBLIC_ANYCHESS_VARIANT = 'storagelab';
+}
 
 const config = getDefaultConfig(__dirname);
 

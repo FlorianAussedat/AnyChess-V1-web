@@ -53,6 +53,13 @@ function rewriteRelative(specifier, parentURL) {
 
 export async function resolve(specifier, context, nextResolve) {
   if (specifier === '@react-native-async-storage/async-storage') return { url: pathToFileURL(join(root, 'lib/storage/__tests__/asyncStorageShim.ts')).href, shortCircuit: true };
+  // expo-crypto pulls expo-modules-core TypeScript under strip-types; Node tests use a pure shim.
+  if (specifier === 'expo-crypto') {
+    return {
+      url: pathToFileURL(join(root, 'lib/personalBackup/__tests__/shims/expoCrypto.ts')).href,
+      shortCircuit: true,
+    };
+  }
   // Speech bridge imports Expo; unit tests inject a fake native module instead.
   if (
     specifier === 'expo' &&

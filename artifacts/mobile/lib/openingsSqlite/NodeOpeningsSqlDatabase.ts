@@ -3,12 +3,17 @@
  * Mirrors Expo: private write queue, BEGIN IMMEDIATE, rollback on failure.
  */
 import { DatabaseSync } from 'node:sqlite';
-import type { OpeningsSqlDatabase, SqlValue } from './OpeningsSqliteDatabase.ts';
+import type {
+  NativeCloseState,
+  OpeningsSqlDatabase,
+  SqlValue,
+} from './OpeningsSqliteDatabase.ts';
 
 export class NodeOpeningsSqlDatabase implements OpeningsSqlDatabase {
   private readonly db: DatabaseSync;
   private depth = 0;
   private valid = true;
+  private closeState: NativeCloseState = 'open';
   private rollbackOnly = false;
   private tail: Promise<void> = Promise.resolve();
 
@@ -28,7 +33,11 @@ export class NodeOpeningsSqlDatabase implements OpeningsSqlDatabase {
   }
 
   get usable(): boolean {
-    return this.valid;
+    return this.valid && this.closeState !== 'closed';
+  }
+
+  get nativeCloseState(): NativeCloseState {
+    return this.closeState;
   }
 
   private schedule<T>(operation: () => Promise<T>): Promise<T> {
@@ -112,7 +121,20 @@ export class NodeOpeningsSqlDatabase implements OpeningsSqlDatabase {
   }
 
   async close(): Promise<void> {
-    this.valid = false;
-    this.db.close();
+    if (this.closeState === 'closed') return;
+    try {
+      this.valid = false;
+      this.db.close();
+      this.closeState = 'closed';
+    } catch (error) {
+      this.valid = false;
+      const msg = error instanceof Error ? error.message : String(error);
+      if (/already been closed|database is not open|closed/i.test(msg)) {
+        this.closeState = 'closed';
+        return;
+      }
+      this.closeState = 'unknown';
+      throw error;
+    }
   }
 }

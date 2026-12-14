@@ -1,0 +1,102 @@
+{
+  "kind": "anychess.storage_lab.node_perf_bench.v1",
+  "stage": "step4",
+  "generatedAt": "2026-12-14T00:21:13.612Z",
+  "note": "Node timings are NOT representative of Pixel / Expo SQLite bridge.",
+  "volumes": [
+    1000
+  ],
+  "runsPerVolume": 3,
+  "rows": [
+    {
+      "n": 1000,
+      "instrumented": false,
+      "runs": [
+        396.47412699999995,
+        291.080426,
+        253.8101999999999
+      ],
+      "min": 253.8101999999999,
+      "max": 396.47412699999995,
+      "median": 291.080426,
+      "spread": 142.66392700000006,
+      "digest": "dba5023f720870d1401b04ba39d14b9b61a14ba0d4de37022553c352ffa5b553",
+      "target": "594c64c63731540c2bd0a2ceefb00a5c713f1b5c546744231d6afd272b881627",
+      "perf": null
+    },
+    {
+      "n": 1000,
+      "instrumented": true,
+      "runs": [
+        324.01546800000006,
+        345.765891,
+        302.74261599999977
+      ],
+      "min": 302.74261599999977,
+      "max": 345.765891,
+      "median": 324.01546800000006,
+      "spread": 43.02327500000024,
+      "digest": "dba5023f720870d1401b04ba39d14b9b61a14ba0d4de37022553c352ffa5b553",
+      "target": "594c64c63731540c2bd0a2ceefb00a5c713f1b5c546744231d6afd272b881627",
+      "perf": {
+        "instrumentationMs": 2.078447999947457,
+        "instrumentationCalls": 21020,
+        "top": [
+          {
+            "category": "sha256",
+            "exclusiveMs": 125.57003400001076,
+            "calls": 6084,
+            "avgMs": 0.020639387573966265
+          },
+          {
+            "category": "decode_validate",
+            "exclusiveMs": 35.38740900000016,
+            "calls": 1,
+            "avgMs": 35.38740900000016
+          },
+          {
+            "category": "verify_projections",
+            "exclusiveMs": 30.877709999998388,
+            "calls": 11,
+            "avgMs": 2.807064545454399
+          },
+          {
+            "category": "copy",
+            "exclusiveMs": 25.31529300001216,
+            "calls": 11,
+            "avgMs": 2.301390272728378
+          },
+          {
+            "category": "canonical",
+            "exclusiveMs": 21.418141999992258,
+            "calls": 2012,
+            "avgMs": 0.010645199801188995
+          },
+          {
+            "category": "sqlite_insert",
+            "exclusiveMs": 19.18170699999837,
+            "calls": 166,
+            "avgMs": 0.11555245180721908
+          },
+          {
+            "category": "sqlite_select",
+            "exclusiveMs": 13.760868000001665,
+            "calls": 183,
+            "avgMs": 0.0751960000000091
+          },
+          {
+            "category": "sqlite_tx",
+            "exclusiveMs": 12.827029999999922,
+            "calls": 13,
+            "avgMs": 0.9866946153846095
+          }
+        ],
+        "sha256Calls": 6084,
+        "sqliteInsertCalls": 166,
+        "sqliteSelectCalls": 183,
+        "copyExclusiveMs": 25.31529300001216,
+        "verifyExclusiveMs": 30.877709999998388
+      }
+    }
+  ]
+}

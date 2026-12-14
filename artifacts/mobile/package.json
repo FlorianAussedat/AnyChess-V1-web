@@ -2,7 +2,7 @@
   "name": "@workspace/mobile",
   "version": "0.0.8",
   "private": true,
-  "main": "expo-router/entry",
+  "main": "index.js",
   "scripts": {
     "dev": "node scripts/start-dev.mjs",
     "build": "node scripts/build.js",
@@ -20,6 +20,7 @@
     "serve": "node --experimental-strip-types server/serve.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:game-library-sqlite": "node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test lib/gameLibrary/sqlite/__tests__/*.test.ts",
+    "test:storage-lab": "node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test lib/storageLab/__tests__/*.test.ts lib/app/__tests__/androidVariants.test.mjs",
     "test:opening-score": "node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test lib/openingScore/__tests__/*.test.ts",
     "test:openings-lot12d": "node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs lib/openings/__tests__/openingsLot12d.test.ts",
     "test:quiz": "node --experimental-strip-types --test lib/chessCulture/__tests__/*.test.ts lib/chessCulture/__tests__/*.test.mjs",
@@ -97,18 +98,34 @@
   "dependencies": {
     "@react-native-community/slider": "5.0.1",
     "chess.js": "^1.4.0",
+    "expo": "~54.0.35",
     "expo-av": "^16.0.8",
     "expo-clipboard": "~8.0.8",
+    "expo-crypto": "~15.0.9",
     "expo-dev-client": "~6.0.21",
     "expo-document-picker": "^14.0.8",
+    "expo-file-system": "~19.0.24",
     "expo-image-manipulator": "~14.0.8",
     "expo-network": "~8.0.8",
+    "expo-sharing": "~14.0.8",
     "expo-speech": "^14.0.8",
     "expo-speech-recognition": "sdk-54",
     "expo-sqlite": "~16.0.10",
     "jpeg-js": "^0.4.4",
     "pako": "1.0.11",
+    "react": "19.1.0",
+    "react-native": "0.81.5",
     "stockfish": "^18.0.8",
     "upng-js": "^2.1.0"
+  },
+  "expo": {
+    "autolinking": {
+      "exclude": [
+        "expo-dev-client",
+        "expo-dev-launcher",
+        "expo-dev-menu",
+        "expo-dev-menu-interface"
+      ]
+    }
   }
 }

@@ -1,0 +1,767 @@
+{
+  "kind": "anychess.storage_lab.node_perf_bench.v1",
+  "stage": "final",
+  "generatedAt": "2026-12-14T00:24:29.004Z",
+  "note": "Node timings are NOT representative of Pixel / Expo SQLite bridge.",
+  "volumes": [
+    100,
+    1000,
+    5000,
+    10000
+  ],
+  "runsPerVolume": 3,
+  "rows": [
+    {
+      "n": 100,
+      "instrumented": false,
+      "runs": [
+        67.455064,
+        44.13866400000006,
+        57.22184400000003
+      ],
+      "min": 44.13866400000006,
+      "max": 67.455064,
+      "median": 57.22184400000003,
+      "spread": 23.31639999999993,
+      "digest": "2946ca984f0ca2bd9abfc143c0f6d52b5b43e1c0c5bb1cf2f1abd29690fc3813",
+      "target": "d1acb6cbca1c0f55c14b99617947f1adbc323711799fea6902ba889b37f7f18b",
+      "perf": null
+    },
+    {
+      "n": 1000,
+      "instrumented": false,
+      "runs": [
+        331.2091949999999,
+        306.35408800000005,
+        299.89362000000006
+      ],
+      "min": 299.89362000000006,
+      "max": 331.2091949999999,
+      "median": 306.35408800000005,
+      "spread": 31.315574999999853,
+      "digest": "dba5023f720870d1401b04ba39d14b9b61a14ba0d4de37022553c352ffa5b553",
+      "target": "594c64c63731540c2bd0a2ceefb00a5c713f1b5c546744231d6afd272b881627",
+      "perf": null
+    },
+    {
+      "n": 5000,
+      "instrumented": false,
+      "runs": [
+        1239.505436,
+        1129.0879200000004,
+        1528.2759170000008
+      ],
+      "min": 1129.0879200000004,
+      "max": 1528.2759170000008,
+      "median": 1239.505436,
+      "spread": 399.18799700000045,
+      "digest": "ce324f7b6aba80da4dfd0abd362d492045afdd28a8ed1fc8392207be52438686",
+      "target": "001947a0b956c088ed127818c9ee2dd7d1cab3d0ecb91f29517b27ef4cf495c5",
+      "perf": null
+    },
+    {
+      "n": 10000,
+      "instrumented": false,
+      "runs": [
+        2645.2600249999996,
+        2645.7829249999995,
+        2470.8870959999986
+      ],
+      "min": 2470.8870959999986,
+      "max": 2645.7829249999995,
+      "median": 2645.2600249999996,
+      "spread": 174.89582900000096,
+      "digest": "a10df7fa367aae9a4133a8a8e9bb5f714969fdcf892698abed97cf46de13d406",
+      "target": "d91c3562b1b34b37e12aec3adb4a5965a6954077c4c962f5986d16fed06744b7",
+      "perf": null
+    },
+    {
+      "n": 100,
+      "instrumented": true,
+      "runs": [
+        36.00458499999877,
+        30.669245000000956,
+        24.623210000001563
+      ],
+      "min": 24.623210000001563,
+      "max": 36.00458499999877,
+      "median": 30.669245000000956,
+      "spread": 11.381374999997206,
+      "digest": "2946ca984f0ca2bd9abfc143c0f6d52b5b43e1c0c5bb1cf2f1abd29690fc3813",
+      "target": "d1acb6cbca1c0f55c14b99617947f1adbc323711799fea6902ba889b37f7f18b",
+      "perf": {
+        "buckets": [
+          {
+            "category": "sha256",
+            "inclusiveMs": 7.921866000016962,
+            "exclusiveMs": 7.921866000016962,
+            "calls": 630
+          },
+          {
+            "category": "copy",
+            "inclusiveMs": 12.26101000000017,
+            "exclusiveMs": 3.770188999998936,
+            "calls": 2
+          },
+          {
+            "category": "verify_projections",
+            "inclusiveMs": 7.6788999999989755,
+            "exclusiveMs": 2.6445350000158214,
+            "calls": 2
+          },
+          {
+            "category": "canonical",
+            "inclusiveMs": 2.1462870000104886,
+            "exclusiveMs": 2.1462870000104886,
+            "calls": 212
+          },
+          {
+            "category": "sqlite_insert",
+            "inclusiveMs": 1.908462999996118,
+            "exclusiveMs": 1.908462999996118,
+            "calls": 22
+          },
+          {
+            "category": "decode_validate",
+            "inclusiveMs": 1.779710000000705,
+            "exclusiveMs": 1.779710000000705,
+            "calls": 1
+          },
+          {
+            "category": "sqlite_select",
+            "inclusiveMs": 1.2421899999899324,
+            "exclusiveMs": 1.2421899999899324,
+            "calls": 30
+          },
+          {
+            "category": "fingerprints",
+            "inclusiveMs": 5.0875579999883485,
+            "exclusiveMs": 0.9741509999657865,
+            "calls": 200
+          },
+          {
+            "category": "sqlite_tx",
+            "inclusiveMs": 21.883535999997548,
+            "exclusiveMs": 0.727364000005764,
+            "calls": 4
+          },
+          {
+            "category": "integrity_check",
+            "inclusiveMs": 0.319948000000295,
+            "exclusiveMs": 0.319948000000295,
+            "calls": 1
+          },
+          {
+            "category": "journal",
+            "inclusiveMs": 0.2888829999992595,
+            "exclusiveMs": 0.2888829999992595,
+            "calls": 3
+          },
+          {
+            "category": "close_reopen",
+            "inclusiveMs": 0.1979460000002291,
+            "exclusiveMs": 0.1979460000002291,
+            "calls": 1
+          },
+          {
+            "category": "publish",
+            "inclusiveMs": 0.4506339999988995,
+            "exclusiveMs": 0.1869799999985844,
+            "calls": 1
+          },
+          {
+            "category": "read_source",
+            "inclusiveMs": 0.5639430000010179,
+            "exclusiveMs": 0.05647300000055111,
+            "calls": 2
+          },
+          {
+            "category": "fk_check",
+            "inclusiveMs": 0.04651000000012573,
+            "exclusiveMs": 0.04651000000012573,
+            "calls": 1
+          },
+          {
+            "category": "recompute_digests",
+            "inclusiveMs": 0.020390999998198822,
+            "exclusiveMs": 0.0023839999976189574,
+            "calls": 2
+          }
+        ],
+        "instrumentationMs": 0.3491720000747591,
+        "instrumentationCalls": 2228,
+        "top": [
+          {
+            "category": "sha256",
+            "exclusiveMs": 7.921866000016962,
+            "calls": 630,
+            "avgMs": 0.0125743904762174
+          },
+          {
+            "category": "copy",
+            "exclusiveMs": 3.770188999998936,
+            "calls": 2,
+            "avgMs": 1.885094499999468
+          },
+          {
+            "category": "verify_projections",
+            "exclusiveMs": 2.6445350000158214,
+            "calls": 2,
+            "avgMs": 1.3222675000079107
+          },
+          {
+            "category": "canonical",
+            "exclusiveMs": 2.1462870000104886,
+            "calls": 212,
+            "avgMs": 0.010123995283068342
+          },
+          {
+            "category": "sqlite_insert",
+            "exclusiveMs": 1.908462999996118,
+            "calls": 22,
+            "avgMs": 0.08674831818164173
+          },
+          {
+            "category": "decode_validate",
+            "exclusiveMs": 1.779710000000705,
+            "calls": 1,
+            "avgMs": 1.779710000000705
+          },
+          {
+            "category": "sqlite_select",
+            "exclusiveMs": 1.2421899999899324,
+            "calls": 30,
+            "avgMs": 0.041406333332997744
+          },
+          {
+            "category": "fingerprints",
+            "exclusiveMs": 0.9741509999657865,
+            "calls": 200,
+            "avgMs": 0.004870754999828932
+          }
+        ],
+        "sha256Calls": 630,
+        "sqliteInsertCalls": 22,
+        "sqliteSelectCalls": 30,
+        "copyExclusiveMs": 3.770188999998936,
+        "verifyExclusiveMs": 2.6445350000158214
+      }
+    },
+    {
+      "n": 1000,
+      "instrumented": true,
+      "runs": [
+        196.749914,
+        203.96887500000048,
+        194.76306399999885
+      ],
+      "min": 194.76306399999885,
+      "max": 203.96887500000048,
+      "median": 196.749914,
+      "spread": 9.205811000001631,
+      "digest": "dba5023f720870d1401b04ba39d14b9b61a14ba0d4de37022553c352ffa5b553",
+      "target": "594c64c63731540c2bd0a2ceefb00a5c713f1b5c546744231d6afd272b881627",
+      "perf": {
+        "buckets": [
+          {
+            "category": "sha256",
+            "inclusiveMs": 67.49822200006201,
+            "exclusiveMs": 67.49822200006201,
+            "calls": 6084
+          },
+          {
+            "category": "verify_projections",
+            "inclusiveMs": 82.58611500000006,
+            "exclusiveMs": 27.696030000017345,
+            "calls": 11
+          },
+          {
+            "category": "copy",
+            "inclusiveMs": 78.15711100000408,
+            "exclusiveMs": 21.163442999961262,
+            "calls": 11
+          },
+          {
+            "category": "decode_validate",
+            "inclusiveMs": 18.76155800000015,
+            "exclusiveMs": 18.76155800000015,
+            "calls": 1
+          },
+          {
+            "category": "canonical",
+            "inclusiveMs": 18.07178799997564,
+            "exclusiveMs": 18.07178799997564,
+            "calls": 2012
+          },
+          {
+            "category": "sqlite_insert",
+            "inclusiveMs": 14.955809999999474,
+            "exclusiveMs": 14.955809999999474,
+            "calls": 166
+          },
+          {
+            "category": "sqlite_select",
+            "inclusiveMs": 10.903879000015877,
+            "exclusiveMs": 10.903879000015877,
+            "calls": 183
+          },
+          {
+            "category": "fingerprints",
+            "inclusiveMs": 44.86384300000282,
+            "exclusiveMs": 5.162999999985914,
+            "calls": 2000
+          },
+          {
+            "category": "sqlite_tx",
+            "inclusiveMs": 171.96433799999613,
+            "exclusiveMs": 3.553394999984448,
+            "calls": 13
+          },
+          {
+            "category": "integrity_check",
+            "inclusiveMs": 3.326973999999609,
+            "exclusiveMs": 3.326973999999609,
+            "calls": 1
+          },
+          {
+            "category": "close_reopen",
+            "inclusiveMs": 1.0014269999992393,
+            "exclusiveMs": 1.0014269999992393,
+            "calls": 1
+          },
+          {
+            "category": "journal",
+            "inclusiveMs": 0.806535999998232,
+            "exclusiveMs": 0.806535999998232,
+            "calls": 12
+          },
+          {
+            "category": "fk_check",
+            "inclusiveMs": 0.7124449999992066,
+            "exclusiveMs": 0.7124449999992066,
+            "calls": 1
+          },
+          {
+            "category": "publish",
+            "inclusiveMs": 2.3490320000000793,
+            "exclusiveMs": 0.357785000000149,
+            "calls": 1
+          },
+          {
+            "category": "read_source",
+            "inclusiveMs": 4.247509999999238,
+            "exclusiveMs": 0.1480519999986427,
+            "calls": 2
+          },
+          {
+            "category": "recompute_digests",
+            "inclusiveMs": 0.10820999999850756,
+            "exclusiveMs": 0.008919999998397543,
+            "calls": 11
+          }
+        ],
+        "instrumentationMs": 1.9088170001105027,
+        "instrumentationCalls": 21020,
+        "top": [
+          {
+            "category": "sha256",
+            "exclusiveMs": 67.49822200006201,
+            "calls": 6084,
+            "avgMs": 0.011094382314277123
+          },
+          {
+            "category": "verify_projections",
+            "exclusiveMs": 27.696030000017345,
+            "calls": 11,
+            "avgMs": 2.5178209090924857
+          },
+          {
+            "category": "copy",
+            "exclusiveMs": 21.163442999961262,
+            "calls": 11,
+            "avgMs": 1.923949363632842
+          },
+          {
+            "category": "decode_validate",
+            "exclusiveMs": 18.76155800000015,
+            "calls": 1,
+            "avgMs": 18.76155800000015
+          },
+          {
+            "category": "canonical",
+            "exclusiveMs": 18.07178799997564,
+            "calls": 2012,
+            "avgMs": 0.008982001988059464
+          },
+          {
+            "category": "sqlite_insert",
+            "exclusiveMs": 14.955809999999474,
+            "calls": 166,
+            "avgMs": 0.09009524096385226
+          },
+          {
+            "category": "sqlite_select",
+            "exclusiveMs": 10.903879000015877,
+            "calls": 183,
+            "avgMs": 0.05958403825145288
+          },
+          {
+            "category": "fingerprints",
+            "exclusiveMs": 5.162999999985914,
+            "calls": 2000,
+            "avgMs": 0.002581499999992957
+          }
+        ],
+        "sha256Calls": 6084,
+        "sqliteInsertCalls": 166,
+        "sqliteSelectCalls": 183,
+        "copyExclusiveMs": 21.163442999961262,
+        "verifyExclusiveMs": 27.696030000017345
+      }
+    },
+    {
+      "n": 5000,
+      "instrumented": true,
+      "runs": [
+        1121.2677019999992,
+        1130.2182040000007,
+        1129.5897189999996
+      ],
+      "min": 1121.2677019999992,
+      "max": 1130.2182040000007,
+      "median": 1129.5897189999996,
+      "spread": 8.950502000001507,
+      "digest": "ce324f7b6aba80da4dfd0abd362d492045afdd28a8ed1fc8392207be52438686",
+      "target": "001947a0b956c088ed127818c9ee2dd7d1cab3d0ecb91f29517b27ef4cf495c5",
+      "perf": {
+        "buckets": [
+          {
+            "category": "sha256",
+            "inclusiveMs": 398.6735769996121,
+            "exclusiveMs": 398.6735769996121,
+            "calls": 30324
+          },
+          {
+            "category": "verify_projections",
+            "inclusiveMs": 494.28691000000254,
+            "exclusiveMs": 154.16095399993355,
+            "calls": 51
+          },
+          {
+            "category": "copy",
+            "inclusiveMs": 456.57788500000606,
+            "exclusiveMs": 126.421436000026,
+            "calls": 51
+          },
+          {
+            "category": "canonical",
+            "inclusiveMs": 100.4286020001673,
+            "exclusiveMs": 100.4286020001673,
+            "calls": 10012
+          },
+          {
+            "category": "sqlite_insert",
+            "inclusiveMs": 98.07832999999664,
+            "exclusiveMs": 98.07832999999664,
+            "calls": 806
+          },
+          {
+            "category": "decode_validate",
+            "inclusiveMs": 94.2071509999987,
+            "exclusiveMs": 94.2071509999987,
+            "calls": 1
+          },
+          {
+            "category": "sqlite_select",
+            "inclusiveMs": 66.32517400001962,
+            "exclusiveMs": 66.32517400001962,
+            "calls": 863
+          },
+          {
+            "category": "sqlite_tx",
+            "inclusiveMs": 1022.2689670000073,
+            "exclusiveMs": 31.816379999985656,
+            "calls": 53
+          },
+          {
+            "category": "fingerprints",
+            "inclusiveMs": 251.97921600022528,
+            "exclusiveMs": 29.56896700024663,
+            "calls": 10000
+          },
+          {
+            "category": "integrity_check",
+            "inclusiveMs": 20.058643000000302,
+            "exclusiveMs": 20.058643000000302,
+            "calls": 1
+          },
+          {
+            "category": "fk_check",
+            "inclusiveMs": 3.4135329999990063,
+            "exclusiveMs": 3.4135329999990063,
+            "calls": 1
+          },
+          {
+            "category": "journal",
+            "inclusiveMs": 3.1520740000050864,
+            "exclusiveMs": 3.1520740000050864,
+            "calls": 52
+          },
+          {
+            "category": "close_reopen",
+            "inclusiveMs": 1.4957360000007611,
+            "exclusiveMs": 1.4957360000007611,
+            "calls": 1
+          },
+          {
+            "category": "publish",
+            "inclusiveMs": 10.325544999999693,
+            "exclusiveMs": 0.38489599999957136,
+            "calls": 1
+          },
+          {
+            "category": "read_source",
+            "inclusiveMs": 20.05450700000074,
+            "exclusiveMs": 0.08408499999859487,
+            "calls": 2
+          },
+          {
+            "category": "recompute_digests",
+            "inclusiveMs": 0.823052000010648,
+            "exclusiveMs": 0.03789500001948909,
+            "calls": 51
+          }
+        ],
+        "instrumentationMs": 9.828627999631863,
+        "instrumentationCalls": 104540,
+        "top": [
+          {
+            "category": "sha256",
+            "exclusiveMs": 398.6735769996121,
+            "calls": 30324,
+            "avgMs": 0.013147130226870207
+          },
+          {
+            "category": "verify_projections",
+            "exclusiveMs": 154.16095399993355,
+            "calls": 51,
+            "avgMs": 3.022763803920266
+          },
+          {
+            "category": "copy",
+            "exclusiveMs": 126.421436000026,
+            "calls": 51,
+            "avgMs": 2.4788516862750196
+          },
+          {
+            "category": "canonical",
+            "exclusiveMs": 100.4286020001673,
+            "calls": 10012,
+            "avgMs": 0.010030823212162136
+          },
+          {
+            "category": "sqlite_insert",
+            "exclusiveMs": 98.07832999999664,
+            "calls": 806,
+            "avgMs": 0.12168527295284944
+          },
+          {
+            "category": "decode_validate",
+            "exclusiveMs": 94.2071509999987,
+            "calls": 1,
+            "avgMs": 94.2071509999987
+          },
+          {
+            "category": "sqlite_select",
+            "exclusiveMs": 66.32517400001962,
+            "calls": 863,
+            "avgMs": 0.0768541993047736
+          },
+          {
+            "category": "sqlite_tx",
+            "exclusiveMs": 31.816379999985656,
+            "calls": 53,
+            "avgMs": 0.600309056603503
+          }
+        ],
+        "sha256Calls": 30324,
+        "sqliteInsertCalls": 806,
+        "sqliteSelectCalls": 863,
+        "copyExclusiveMs": 126.421436000026,
+        "verifyExclusiveMs": 154.16095399993355
+      }
+    },
+    {
+      "n": 10000,
+      "instrumented": true,
+      "runs": [
+        2544.330361999997,
+        2445.859504,
+        2856.1348560000006
+      ],
+      "min": 2445.859504,
+      "max": 2856.1348560000006,
+      "median": 2544.330361999997,
+      "spread": 410.27535200000057,
+      "digest": "a10df7fa367aae9a4133a8a8e9bb5f714969fdcf892698abed97cf46de13d406",
+      "target": "d91c3562b1b34b37e12aec3adb4a5965a6954077c4c962f5986d16fed06744b7",
+      "perf": {
+        "buckets": [
+          {
+            "category": "sha256",
+            "inclusiveMs": 1223.3885600001995,
+            "exclusiveMs": 1223.3885600001995,
+            "calls": 60624
+          },
+          {
+            "category": "verify_projections",
+            "inclusiveMs": 1136.9863519999963,
+            "exclusiveMs": 351.51240299987694,
+            "calls": 101
+          },
+          {
+            "category": "copy",
+            "inclusiveMs": 1351.9535310000065,
+            "exclusiveMs": 285.9714259995344,
+            "calls": 101
+          },
+          {
+            "category": "canonical",
+            "inclusiveMs": 245.3056370003651,
+            "exclusiveMs": 245.3056370003651,
+            "calls": 20012
+          },
+          {
+            "category": "sqlite_insert",
+            "inclusiveMs": 225.62391100005334,
+            "exclusiveMs": 225.62391100005334,
+            "calls": 1606
+          },
+          {
+            "category": "decode_validate",
+            "inclusiveMs": 200.34270299999844,
+            "exclusiveMs": 200.34270299999844,
+            "calls": 1
+          },
+          {
+            "category": "sqlite_select",
+            "inclusiveMs": 147.33474600002955,
+            "exclusiveMs": 147.33474600002955,
+            "calls": 1713
+          },
+          {
+            "category": "fingerprints",
+            "inclusiveMs": 766.643212999923,
+            "exclusiveMs": 68.71795499995278,
+            "calls": 20000
+          },
+          {
+            "category": "sqlite_tx",
+            "inclusiveMs": 2625.4312839999984,
+            "exclusiveMs": 52.21636299999227,
+            "calls": 103
+          },
+          {
+            "category": "integrity_check",
+            "inclusiveMs": 39.25106799999776,
+            "exclusiveMs": 39.25106799999776,
+            "calls": 1
+          },
+          {
+            "category": "fk_check",
+            "inclusiveMs": 7.121602999999595,
+            "exclusiveMs": 7.121602999999595,
+            "calls": 1
+          },
+          {
+            "category": "journal",
+            "inclusiveMs": 5.56312099999559,
+            "exclusiveMs": 5.56312099999559,
+            "calls": 102
+          },
+          {
+            "category": "close_reopen",
+            "inclusiveMs": 1.4389400000000023,
+            "exclusiveMs": 1.4389400000000023,
+            "calls": 1
+          },
+          {
+            "category": "publish",
+            "inclusiveMs": 24.149999999997817,
+            "exclusiveMs": 0.5347099999999045,
+            "calls": 1
+          },
+          {
+            "category": "read_source",
+            "inclusiveMs": 50.22967699999572,
+            "exclusiveMs": 0.11504199999399134,
+            "calls": 2
+          },
+          {
+            "category": "recompute_digests",
+            "inclusiveMs": 2.634406000015588,
+            "exclusiveMs": 0.10596800000712392,
+            "calls": 101
+          }
+        ],
+        "instrumentationMs": 24.276347000584792,
+        "instrumentationCalls": 208940,
+        "top": [
+          {
+            "category": "sha256",
+            "exclusiveMs": 1223.3885600001995,
+            "calls": 60624,
+            "avgMs": 0.020179937978361696
+          },
+          {
+            "category": "verify_projections",
+            "exclusiveMs": 351.51240299987694,
+            "calls": 101,
+            "avgMs": 3.4803208217809596
+          },
+          {
+            "category": "copy",
+            "exclusiveMs": 285.9714259995344,
+            "calls": 101,
+            "avgMs": 2.8314002574211328
+          },
+          {
+            "category": "canonical",
+            "exclusiveMs": 245.3056370003651,
+            "calls": 20012,
+            "avgMs": 0.012257927093761998
+          },
+          {
+            "category": "sqlite_insert",
+            "exclusiveMs": 225.62391100005334,
+            "calls": 1606,
+            "avgMs": 0.14048811394772937
+          },
+          {
+            "category": "decode_validate",
+            "exclusiveMs": 200.34270299999844,
+            "calls": 1,
+            "avgMs": 200.34270299999844
+          },
+          {
+            "category": "sqlite_select",
+            "exclusiveMs": 147.33474600002955,
+            "calls": 1713,
+            "avgMs": 0.08600977583189116
+          },
+          {
+            "category": "fingerprints",
+            "exclusiveMs": 68.71795499995278,
+            "calls": 20000,
+            "avgMs": 0.003435897749997639
+          }
+        ],
+        "sha256Calls": 60624,
+        "sqliteInsertCalls": 1606,
+        "sqliteSelectCalls": 1713,
+        "copyExclusiveMs": 285.9714259995344,
+        "verifyExclusiveMs": 351.51240299987694
+      }
+    }
+  ]
+}

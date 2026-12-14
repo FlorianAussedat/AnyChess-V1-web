@@ -1,0 +1,375 @@
+{
+  "kind": "anychess.storage_lab.node_perf_bench.v1",
+  "stage": "reference",
+  "generatedAt": "2026-12-14T00:20:24.313Z",
+  "note": "Node timings are NOT representative of Pixel / Expo SQLite bridge.",
+  "volumes": [
+    100,
+    1000,
+    5000,
+    10000
+  ],
+  "runsPerVolume": 3,
+  "rows": [
+    {
+      "n": 100,
+      "instrumented": false,
+      "runs": [
+        105.272603,
+        162.365134,
+        78.47425799999996
+      ],
+      "min": 78.47425799999996,
+      "max": 162.365134,
+      "median": 105.272603,
+      "spread": 83.89087600000005,
+      "digest": "2946ca984f0ca2bd9abfc143c0f6d52b5b43e1c0c5bb1cf2f1abd29690fc3813",
+      "target": "d1acb6cbca1c0f55c14b99617947f1adbc323711799fea6902ba889b37f7f18b",
+      "perf": null
+    },
+    {
+      "n": 1000,
+      "instrumented": false,
+      "runs": [
+        525.134683,
+        996.7876719999999,
+        480.48732299999983
+      ],
+      "min": 480.48732299999983,
+      "max": 996.7876719999999,
+      "median": 525.134683,
+      "spread": 516.3003490000001,
+      "digest": "dba5023f720870d1401b04ba39d14b9b61a14ba0d4de37022553c352ffa5b553",
+      "target": "594c64c63731540c2bd0a2ceefb00a5c713f1b5c546744231d6afd272b881627",
+      "perf": null
+    },
+    {
+      "n": 5000,
+      "instrumented": false,
+      "runs": [
+        1997.2121199999997,
+        2122.2190329999994,
+        2132.120089
+      ],
+      "min": 1997.2121199999997,
+      "max": 2132.120089,
+      "median": 2122.2190329999994,
+      "spread": 134.90796900000032,
+      "digest": "ce324f7b6aba80da4dfd0abd362d492045afdd28a8ed1fc8392207be52438686",
+      "target": "001947a0b956c088ed127818c9ee2dd7d1cab3d0ecb91f29517b27ef4cf495c5",
+      "perf": null
+    },
+    {
+      "n": 10000,
+      "instrumented": false,
+      "runs": [
+        4361.9358090000005,
+        4492.090496999999,
+        5611.767915
+      ],
+      "min": 4361.9358090000005,
+      "max": 5611.767915,
+      "median": 4492.090496999999,
+      "spread": 1249.8321059999998,
+      "digest": "a10df7fa367aae9a4133a8a8e9bb5f714969fdcf892698abed97cf46de13d406",
+      "target": "d91c3562b1b34b37e12aec3adb4a5965a6954077c4c962f5986d16fed06744b7",
+      "perf": null
+    },
+    {
+      "n": 100,
+      "instrumented": true,
+      "runs": [
+        67.26285199999984,
+        94.82561499999792,
+        54.200691999998526
+      ],
+      "min": 54.200691999998526,
+      "max": 94.82561499999792,
+      "median": 67.26285199999984,
+      "spread": 40.6249229999994,
+      "digest": "2946ca984f0ca2bd9abfc143c0f6d52b5b43e1c0c5bb1cf2f1abd29690fc3813",
+      "target": "d1acb6cbca1c0f55c14b99617947f1adbc323711799fea6902ba889b37f7f18b",
+      "perf": {
+        "instrumentationMs": 0.9368580000555085,
+        "instrumentationCalls": 6204,
+        "top": [
+          {
+            "category": "sha256",
+            "exclusiveMs": 27.319446999958018,
+            "calls": 1026,
+            "avgMs": 0.026627141325495145
+          },
+          {
+            "category": "canonical",
+            "exclusiveMs": 4.977125999957934,
+            "calls": 1030,
+            "avgMs": 0.004832161165007703
+          },
+          {
+            "category": "sqlite_insert",
+            "exclusiveMs": 4.971441000005143,
+            "calls": 409,
+            "avgMs": 0.012155112469450228
+          },
+          {
+            "category": "sqlite_select",
+            "exclusiveMs": 4.578037999992375,
+            "calls": 417,
+            "avgMs": 0.010978508393267087
+          },
+          {
+            "category": "copy",
+            "exclusiveMs": 2.2508060000036494,
+            "calls": 2,
+            "avgMs": 1.1254030000018247
+          },
+          {
+            "category": "decode_validate",
+            "exclusiveMs": 1.952926000001753,
+            "calls": 1,
+            "avgMs": 1.952926000001753
+          },
+          {
+            "category": "verify_projections",
+            "exclusiveMs": 1.8143470000723028,
+            "calls": 2,
+            "avgMs": 0.9071735000361514
+          },
+          {
+            "category": "close_reopen",
+            "exclusiveMs": 1.3744020000012824,
+            "calls": 1,
+            "avgMs": 1.3744020000012824
+          }
+        ],
+        "sha256Calls": 1026,
+        "sqliteInsertCalls": 409,
+        "sqliteSelectCalls": 417,
+        "copyExclusiveMs": 2.2508060000036494,
+        "verifyExclusiveMs": 1.8143470000723028
+      }
+    },
+    {
+      "n": 1000,
+      "instrumented": true,
+      "runs": [
+        546.5860009999997,
+        526.8193140000003,
+        401.1200979999994
+      ],
+      "min": 401.1200979999994,
+      "max": 546.5860009999997,
+      "median": 526.8193140000003,
+      "spread": 145.46590300000025,
+      "digest": "dba5023f720870d1401b04ba39d14b9b61a14ba0d4de37022553c352ffa5b553",
+      "target": "594c64c63731540c2bd0a2ceefb00a5c713f1b5c546744231d6afd272b881627",
+      "perf": {
+        "instrumentationMs": 5.915861999819754,
+        "instrumentationCalls": 60384,
+        "top": [
+          {
+            "category": "sha256",
+            "exclusiveMs": 168.41451000003872,
+            "calls": 10062,
+            "avgMs": 0.016737677400123108
+          },
+          {
+            "category": "canonical",
+            "exclusiveMs": 47.29549400007818,
+            "calls": 10030,
+            "avgMs": 0.0047154031904365085
+          },
+          {
+            "category": "sqlite_insert",
+            "exclusiveMs": 45.789609000192286,
+            "calls": 4009,
+            "avgMs": 0.011421703417359014
+          },
+          {
+            "category": "sqlite_select",
+            "exclusiveMs": 42.97258200008582,
+            "calls": 4026,
+            "avgMs": 0.010673766020885699
+          },
+          {
+            "category": "decode_validate",
+            "exclusiveMs": 18.79364599999826,
+            "calls": 1,
+            "avgMs": 18.79364599999826
+          },
+          {
+            "category": "copy",
+            "exclusiveMs": 18.610192999854917,
+            "calls": 11,
+            "avgMs": 1.691835727259538
+          },
+          {
+            "category": "verify_projections",
+            "exclusiveMs": 18.083902999871498,
+            "calls": 11,
+            "avgMs": 1.6439911818064998
+          },
+          {
+            "category": "sqlite_tx",
+            "exclusiveMs": 12.316731000006257,
+            "calls": 13,
+            "avgMs": 0.9474408461543274
+          }
+        ],
+        "sha256Calls": 10062,
+        "sqliteInsertCalls": 4009,
+        "sqliteSelectCalls": 4026,
+        "copyExclusiveMs": 18.610192999854917,
+        "verifyExclusiveMs": 18.083902999871498
+      }
+    },
+    {
+      "n": 5000,
+      "instrumented": true,
+      "runs": [
+        2286.4170049999993,
+        2463.1700850000016,
+        2333.487345999998
+      ],
+      "min": 2286.4170049999993,
+      "max": 2463.1700850000016,
+      "median": 2333.487345999998,
+      "spread": 176.75308000000223,
+      "digest": "ce324f7b6aba80da4dfd0abd362d492045afdd28a8ed1fc8392207be52438686",
+      "target": "001947a0b956c088ed127818c9ee2dd7d1cab3d0ecb91f29517b27ef4cf495c5",
+      "perf": {
+        "instrumentationMs": 27.394357000674063,
+        "instrumentationCalls": 301184,
+        "top": [
+          {
+            "category": "sha256",
+            "exclusiveMs": 1235.1844880006793,
+            "calls": 50222,
+            "avgMs": 0.024594490223421594
+          },
+          {
+            "category": "canonical",
+            "exclusiveMs": 249.7893929997008,
+            "calls": 50030,
+            "avgMs": 0.004992792184683206
+          },
+          {
+            "category": "sqlite_insert",
+            "exclusiveMs": 226.44911100005993,
+            "calls": 20009,
+            "avgMs": 0.011317362736771449
+          },
+          {
+            "category": "sqlite_select",
+            "exclusiveMs": 221.64866300003632,
+            "calls": 20066,
+            "avgMs": 0.01104598141134438
+          },
+          {
+            "category": "decode_validate",
+            "exclusiveMs": 106.82301099999677,
+            "calls": 1,
+            "avgMs": 106.82301099999677
+          },
+          {
+            "category": "verify_projections",
+            "exclusiveMs": 96.62385200030621,
+            "calls": 51,
+            "avgMs": 1.8945853333393377
+          },
+          {
+            "category": "copy",
+            "exclusiveMs": 91.3174299999555,
+            "calls": 51,
+            "avgMs": 1.7905378431363823
+          },
+          {
+            "category": "fingerprints",
+            "exclusiveMs": 49.32514499927129,
+            "calls": 10000,
+            "avgMs": 0.004932514499927129
+          }
+        ],
+        "sha256Calls": 50222,
+        "sqliteInsertCalls": 20009,
+        "sqliteSelectCalls": 20066,
+        "copyExclusiveMs": 91.3174299999555,
+        "verifyExclusiveMs": 96.62385200030621
+      }
+    },
+    {
+      "n": 10000,
+      "instrumented": true,
+      "runs": [
+        4507.547037000004,
+        4901.570297999999,
+        4772.089082999999
+      ],
+      "min": 4507.547037000004,
+      "max": 4901.570297999999,
+      "median": 4772.089082999999,
+      "spread": 394.0232609999948,
+      "digest": "a10df7fa367aae9a4133a8a8e9bb5f714969fdcf892698abed97cf46de13d406",
+      "target": "d91c3562b1b34b37e12aec3adb4a5965a6954077c4c962f5986d16fed06744b7",
+      "perf": {
+        "instrumentationMs": 56.248261000851926,
+        "instrumentationCalls": 602184,
+        "top": [
+          {
+            "category": "sha256",
+            "exclusiveMs": 2574.611042000266,
+            "calls": 100422,
+            "avgMs": 0.025637918404336362
+          },
+          {
+            "category": "canonical",
+            "exclusiveMs": 489.09775000008085,
+            "calls": 100030,
+            "avgMs": 0.004889510646806767
+          },
+          {
+            "category": "sqlite_insert",
+            "exclusiveMs": 457.0145399999674,
+            "calls": 40009,
+            "avgMs": 0.0114227933714906
+          },
+          {
+            "category": "sqlite_select",
+            "exclusiveMs": 453.22596999944653,
+            "calls": 40116,
+            "avgMs": 0.01129788538237727
+          },
+          {
+            "category": "decode_validate",
+            "exclusiveMs": 208.9655580000035,
+            "calls": 1,
+            "avgMs": 208.9655580000035
+          },
+          {
+            "category": "verify_projections",
+            "exclusiveMs": 192.92568999996,
+            "calls": 101,
+            "avgMs": 1.9101553465342576
+          },
+          {
+            "category": "copy",
+            "exclusiveMs": 174.05006899934233,
+            "calls": 101,
+            "avgMs": 1.7232680098944786
+          },
+          {
+            "category": "fingerprints",
+            "exclusiveMs": 98.69487900097738,
+            "calls": 20000,
+            "avgMs": 0.004934743950048869
+          }
+        ],
+        "sha256Calls": 100422,
+        "sqliteInsertCalls": 40009,
+        "sqliteSelectCalls": 40116,
+        "copyExclusiveMs": 174.05006899934233,
+        "verifyExclusiveMs": 192.92568999996
+      }
+    }
+  ]
+}
