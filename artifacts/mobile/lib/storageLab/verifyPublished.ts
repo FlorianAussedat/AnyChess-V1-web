@@ -55,6 +55,7 @@ export async function verifyPublishedLabMigration(opts?: {
   const session = await openNativeStorageLab(owner, { reset: false });
   try {
     const route = await libraryRoute(session.db, owner).catch(() => null);
+    const prior = await readPublishedDigests(session.db, owner);
     // Close and reopen physically before integrity (same path as recipe).
     await session.close();
     const reopened = await openNativeStorageLab(owner, { reset: false });
@@ -77,12 +78,12 @@ export async function verifyPublishedLabMigration(opts?: {
           counters: published.counters,
           generation: published.generation,
         },
-        priorTargetDigest: published.target,
+        priorTargetDigest: prior.target,
       });
       const sqliteFiles = await readLabSqliteFileBytes(STORAGE_LAB_DB_NAME);
       return {
         kind: 'anychess.storage_lab.verify_published.v1',
-        passed: integrity.passed && route?.backend === 'sqlite_v1',
+        passed: integrity.passed && route?.backend === 'sqlite_v1' && prior.generation === published.generation && prior.source === published.source,
         owner,
         expectedGames,
         backend: route?.backend ?? null,

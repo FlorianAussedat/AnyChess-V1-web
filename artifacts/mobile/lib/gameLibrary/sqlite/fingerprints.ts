@@ -168,7 +168,11 @@ export function classifyDuplicate(
   },
 ): DuplicateRelation {
   // Strict identity only — never claim identical from a subset of fingerprints.
-  if (candidate.identity && existing.identity && candidate.identity === existing.identity) {
+  if (
+    candidate.identity &&
+    existing.identity &&
+    candidate.identity === existing.identity
+  ) {
     return 'identical';
   }
   // Content/annotation/rawPgn match without a matching identity is a divergence
@@ -192,14 +196,20 @@ export function classifyDuplicate(
     existing.platform &&
     candidate.platform === existing.platform
   ) {
-    if (candidate.identity && existing.identity && candidate.identity === existing.identity) {
+    if (
+      candidate.identity &&
+      existing.identity &&
+      candidate.identity === existing.identity
+    ) {
       return 'identical';
     }
     if (
       candidate.annotation !== existing.annotation ||
       candidate.rawPgnSha256 !== existing.rawPgnSha256 ||
       candidate.content !== existing.content ||
-      (candidate.identity && existing.identity && candidate.identity !== existing.identity)
+      (candidate.identity &&
+        existing.identity &&
+        candidate.identity !== existing.identity)
     ) {
       return 'reimport_locally_modified';
     }
@@ -217,13 +227,22 @@ export function classifyDuplicate(
   if (candidate.moves === existing.moves && candidate.annotation !== existing.annotation) {
     return 'same_moves_different_annotations';
   }
-  if (candidate.content === existing.content && candidate.annotation !== existing.annotation) {
+  if (
+    candidate.content === existing.content &&
+    candidate.annotation !== existing.annotation
+  ) {
     return 'reimport_locally_modified';
   }
-  if (candidate.moves === existing.moves && candidate.content !== existing.content) {
+  if (
+    candidate.moves === existing.moves &&
+    candidate.content !== existing.content
+  ) {
     return 'fingerprint_collision';
   }
-  if (candidate.initialFen === existing.initialFen && candidate.moves !== existing.moves) {
+  if (
+    candidate.initialFen === existing.initialFen &&
+    candidate.moves !== existing.moves
+  ) {
     return 'same_initial_position_different_games';
   }
   return 'distinct';
@@ -236,7 +255,10 @@ export function mayOverwriteWithMovesOnlyMatch(
   emptyAnnotationFp: string,
 ): boolean {
   if (existingAnnotationFp === incomingAnnotationFp) return true;
-  if (existingAnnotationFp !== emptyAnnotationFp && incomingAnnotationFp === emptyAnnotationFp) {
+  if (
+    existingAnnotationFp !== emptyAnnotationFp &&
+    incomingAnnotationFp === emptyAnnotationFp
+  ) {
     return false;
   }
   return false;

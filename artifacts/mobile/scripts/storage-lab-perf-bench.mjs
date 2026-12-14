@@ -22,13 +22,13 @@ const { PerfProbe, withPerfProbe, summarizePerf } = await import('../lib/storage
 const { libraryRoute } = await import('../lib/gameLibrary/sqlite/migrationCoordinator.ts');
 
 const stage = process.argv[2] ?? 'final';
-const VOLUMES = stage.startsWith('step') ? [1000] : [100, 1000, 5000, 10000];
+const VOLUMES = stage === 'paired' ? [1000, 5000] : [100, 1000, 5000, 10000];
 const RUNS = 3;
-if (!/^(reference|step[1-4]|final)$/.test(stage)) throw Error('invalid stage');
-const reference =
-  stage === 'reference'
-    ? null
-    : JSON.parse(readFileSync(join(outDir, 'lot02c-storage-lab-vc13-reference.json'), 'utf8')).rows;
+if (!/^(paired|final)$/.test(stage))
+  throw Error('use final or paired; archived vc12/stages are read-only');
+const reference = JSON.parse(
+  readFileSync(join(outDir, 'lot02c-storage-lab-vc13-reference.json'), 'utf8'),
+).rows;
 
 function median(xs) {
   const s = [...xs].sort((a, b) => a - b);
@@ -86,6 +86,42 @@ for (const n of VOLUMES) {
   fixtures.set(n, { text, digest });
 }
 
+if (stage === 'paired') {
+  const pairs = [];
+  for (const n of VOLUMES) {
+    const fx = fixtures.get(n);
+    const measure = async (instrumented) => {
+      const r = await runOnce(n, instrumented, fx.text, fx.digest);
+      if (
+        !reference.some((row) => row.n === n && row.digest === fx.digest && row.target === r.target)
+      )
+        throw Error('digest drift');
+      return { ms: r.ms, instrumentationMs: r.snap?.instrumentationMs ?? 0 };
+    };
+    await measure(false);
+    await measure(true);
+    for (let i = 0; i < 6; i++) {
+      const onFirst = i % 2 === 1;
+      const first = await measure(onFirst);
+      const second = await measure(!onFirst);
+      const [on, off] = onFirst ? [first, second] : [second, first];
+      pairs.push({ n, onFirst, on, off, deltaMs: on.ms - off.ms });
+    }
+    const group = pairs.filter((p) => p.n === n);
+    console.log(
+      n,
+      'paired delta ms',
+      dispersion(group.map((p) => p.deltaMs)),
+      'median self ms',
+      median(group.map((p) => p.on.instrumentationMs)),
+    );
+  }
+  writeFileSync(
+    join(outDir, 'lot02c-storage-lab-vc13-paired.json'),
+    JSON.stringify({ node: process.version, pairs }, null, 2),
+  );
+  process.exit(0);
+}
 const rows = [];
 const targets = new Map();
 for (const instrumented of [false, true]) {
@@ -98,7 +134,6 @@ for (const instrumented of [false, true]) {
       if (targets.has(n) && targets.get(n) !== r.target) throw Error('target drift');
       targets.set(n, r.target);
       if (
-        reference &&
         !reference.some(
           (row) =>
             row.n === n &&

@@ -907,7 +907,7 @@ export async function resumeForcedCloseMigration(opts: {
             generation: published.generation,
             lastBatch: published.lastBatch,
           },
-          priorTargetDigest: published.target ?? snap.digests.target,
+          priorTargetDigest: snap.digests.target,
         });
         integrityAfterReopen = {
           passed: evaluated.passed,
