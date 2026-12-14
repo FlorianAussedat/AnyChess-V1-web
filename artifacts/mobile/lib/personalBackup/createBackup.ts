@@ -78,7 +78,13 @@ async function collectCoherentDocs(
   throw lastError ?? new PersonalBackupConcurrentMutationError();
 }
 
-export async function createPersonalBackup(input?: {
+export async function createPersonalBackup(...args: Parameters<typeof createPersonalBackupAdmitted>) {
+  const storage = args[0]?.storage ?? defaultKeyValueStorage;
+  const action = () => createPersonalBackupAdmitted(...args);
+  return storage.withLibraryDocuments ? storage.withLibraryDocuments(action) : action();
+}
+
+async function createPersonalBackupAdmitted(input?: {
   storage?: KeyValueStorage;
   onProgress?: (p: BackupCreateProgress) => void;
   compression?: 'none' | 'gzip';

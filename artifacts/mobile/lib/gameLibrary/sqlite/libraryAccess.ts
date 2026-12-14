@@ -23,6 +23,7 @@ type Local = Pick<
   | 'search'
   | 'getFolder'
   | 'listFolders'
+  | 'folderSlice'
   | 'count'
   | 'updateGame'
 >;

@@ -1,8 +1,10 @@
+import { LibraryPager } from '@/components/LibraryPager';
 /**
  * Pick a saved game from the parties library as a pedagogical reference.
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   FlatList,
   Modal,
   Pressable,
@@ -32,45 +34,41 @@ export function FolderSheetGamePickModal({ visible, onClose, onPick }: Props) {
   const colors = useColors();
   const { t } = useTranslation();
   const { contentTop } = useAppSafeInsets();
+  const [history, setHistory] = useState<string[]>([]);
+  const [next, setNext] = useState<string | null>(null);
+  const cursor = history[history.length - 1] ?? null;
   const [games, setGames] = useState<ImportedChessGame[]>([]);
+  const [loading, setLoading] = useState(true);
   const [readFailed, setReadFailed] = useState(false);
   const [query, setQuery] = useState('');
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      setHistory([]);
+      setQuery('');
+      return;
+    }
     let cancelled = false;
     const present = gameLibraryStore.capturePresentation();
+    setLoading(true);
     setGames([]);
     setReadFailed(false);
-    void gameLibraryStore.listGames().then(listed => present(() => {
-      if (cancelled) return;
-      setGames(listed);
-      setQuery('');
-    })).catch(() => {
-      if (!cancelled) setReadFailed(true);
-    });
+    setNext(null);
+    const timer = setTimeout(() => {
+      void gameLibraryStore.browse(undefined, cursor, query).then(page => present(() => {
+        if (cancelled) return;
+        setLoading(false);
+        setGames(page.games);
+        setNext(page.nextCursor);
+      })).catch(() => {
+        if (!cancelled) { setReadFailed(true); setLoading(false); }
+      });
+    }, query ? 180 : 0);
     return () => {
+      clearTimeout(timer);
       cancelled = true;
     };
-  }, [visible]);
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return games;
-    return games.filter((g) => {
-      const hay = [
-        gameLibraryTitle(g),
-        g.headers.white,
-        g.headers.black,
-        g.headers.event,
-        g.headers.date,
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase();
-      return hay.includes(q);
-    });
-  }, [games, query]);
+  }, [visible, cursor, query]);
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
@@ -78,7 +76,7 @@ export function FolderSheetGamePickModal({ visible, onClose, onPick }: Props) {
         <ScreenHeader onBack={onClose} title={t('openings.folderSheetPickGame')} />
         <TextInput
           value={query}
-          onChangeText={setQuery}
+          onChangeText={text => { setHistory([]); setQuery(text); }}
           placeholder={t('openings.folderSheetPickGame')}
           placeholderTextColor={colors.mutedForeground}
           style={[
@@ -91,13 +89,14 @@ export function FolderSheetGamePickModal({ visible, onClose, onPick }: Props) {
           ]}
           testID="folder-sheet-game-search"
         />
-        {filtered.length === 0 ? (
+        {loading ? <ActivityIndicator color={colors.primary} /> : games.length === 0 ? (
           <Text style={[styles.empty, { color: colors.mutedForeground }]}>
             {readFailed ? t('errors.generic') : t('openings.folderSheetNoGames')}
           </Text>
         ) : (
           <FlatList
-            data={filtered}
+            key={cursor ?? "first"}
+            data={games}
             keyExtractor={(item) => item.id}
             contentContainerStyle={{ padding: 14, gap: 8 }}
             renderItem={({ item }) => (
@@ -121,6 +120,7 @@ export function FolderSheetGamePickModal({ visible, onClose, onPick }: Props) {
             )}
           />
         )}
+        <LibraryPager history={history} next={next} change={setHistory} />
       </View>
     </Modal>
   );

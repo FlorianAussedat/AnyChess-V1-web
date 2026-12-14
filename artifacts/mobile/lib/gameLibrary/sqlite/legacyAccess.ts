@@ -30,18 +30,57 @@ export async function hasLibrarySchema(tx: Db): Promise<boolean> {
 }
 
 /** Whole-document consumers cannot read or overwrite a reserved or published library. */
-export async function assertLegacyLibrary(db: Db): Promise<void> {
-  await db.withTransaction(async (tx) => {
-    if (!(await hasLibrarySchema(tx))) return;
-    const control = await readControl(tx);
-    if (!control || control.pending) throw Error('consumer_suspended');
-    const evidence = await tx.getFirst(
-      `SELECT 1 FROM game_library_meta WHERE workspace_id=? AND generation=0
+async function checkLegacy(tx: Db, switching = false) {
+  if (!(await hasLibrarySchema(tx))) return;
+  // No document-based workspace replacement after installation of the new schema.
+  if (switching) throw Error('consumer_suspended');
+  const control = await readControl(tx);
+  if (!control || control.pending) throw Error('consumer_suspended');
+  const evidence = await tx.getFirst(
+    `SELECT 1 FROM game_library_meta WHERE workspace_id=? AND generation=0
        AND (key IN ('migration_lock','publication_proof','preparing_generation','validated_generation')
          OR (key='active_backend' AND value<>'async_v1'))
        UNION ALL SELECT 1 FROM migration_operations WHERE owner_id=? LIMIT 1`,
-      [control.owner, control.owner],
-    );
-    if (evidence) throw Error('consumer_suspended');
+    [control.owner, control.owner],
+  );
+  if (evidence) throw Error('consumer_suspended');
+}
+
+export function assertLegacyLibrary(db: Db): Promise<void> {
+  return db.withTransaction((tx) => checkLegacy(tx));
+}
+
+// Only call the raw fallback here. Re-entering the corpus facade would deadlock.
+// BEGIN IMMEDIATE serializes the entire KV call with migration reservation.
+export function legacyItem<T>(db: Db, action: () => Promise<T>) {
+  return db.withTransaction(async (tx) => {
+    await checkLegacy(tx);
+    return action();
   });
+}
+
+// Multi-document callers also use SQLite, so they cannot hold an outer transaction.
+// Admission is local to the JS runtime. Durable evidence takes over at prepare commit.
+let activeDocuments = 0;
+let reservations = 0;
+
+export async function legacyDocuments<T>(db: Db, action: () => Promise<T>, switching = false) {
+  if (reservations) throw Error('consumer_suspended');
+  activeDocuments++;
+  try {
+    await db.withTransaction((tx) => checkLegacy(tx, switching));
+    return await action();
+  } finally {
+    activeDocuments--;
+  }
+}
+
+export async function reserveLibrary<T>(action: () => Promise<T>) {
+  if (activeDocuments) throw Error('consumer_suspended');
+  reservations++;
+  try {
+    return await action();
+  } finally {
+    reservations--;
+  }
 }

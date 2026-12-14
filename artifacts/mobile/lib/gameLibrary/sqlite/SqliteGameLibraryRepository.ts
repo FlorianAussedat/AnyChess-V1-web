@@ -407,6 +407,20 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
     });
   }
 
+  async folderSlice(parentId: string | null, offset: number) {
+    if (!Number.isSafeInteger(offset) || offset < 0) throw Error('page_cursor_invalid');
+    return this.scoped(async (tx, scope) => {
+      const rows = await tx.getAll<FolderRow>(
+        `SELECT * FROM game_folders
+         WHERE workspace_id = ? AND generation = ? AND parent_id IS ?
+         ORDER BY CASE WHEN system_key = 'unfiled' THEN 0 ELSE 1 END, name COLLATE NOCASE, id
+         LIMIT 26 OFFSET ?`,
+        [scope.workspaceId, scope.generation, parentId, offset],
+      );
+      return rows.map(folderFromRow);
+    });
+  }
+
   async listFolders(parentId: string | null = null): Promise<GameLibraryFolder[]> {
     return this.scoped(async (tx, scope) => {
       const rows = await tx.getAll<FolderRow>(
@@ -1393,10 +1407,9 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
         const [importedAtRaw, ...idParts] = page.cursor.split(':');
         const importedAt = Number(importedAtRaw);
         const id = idParts.join(':');
-        if (Number.isFinite(importedAt) && id) {
-          where.push('(imported_at < ? OR (imported_at = ? AND id < ?))');
-          params.push(importedAt, importedAt, id);
-        }
+        if (!importedAtRaw || !Number.isFinite(importedAt) || !id) throw Error('page_cursor_invalid');
+        where.push('(imported_at < ? OR (imported_at = ? AND id < ?))');
+        params.push(importedAt, importedAt, id);
       }
 
       const sql = `SELECT id, folder_id, display_name, content_fingerprint, moves_fingerprint,

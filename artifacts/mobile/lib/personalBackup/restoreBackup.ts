@@ -160,7 +160,13 @@ async function restorePriorHold(
  * Full replace restore with mandatory verified safety copy, durable journal,
  * staging, post-write verification, and crash recovery.
  */
-export async function restorePersonalBackup(input: {
+export async function restorePersonalBackup(...args: Parameters<typeof restorePersonalBackupAdmitted>) {
+  const storage = args[0]?.storage ?? defaultKeyValueStorage;
+  const action = () => restorePersonalBackupAdmitted(...args);
+  return storage.withLibraryDocuments ? storage.withLibraryDocuments(action) : action();
+}
+
+async function restorePersonalBackupAdmitted(input: {
   raw: string;
   storage?: KeyValueStorage;
   /** Required when preview.accountMismatch. */

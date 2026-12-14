@@ -1,3 +1,5 @@
+import { matchesLibraryPick } from '../display.ts';
+import type { ImportedChessGame } from '../types.ts';
 import type { OpeningsSqlDatabase as Db } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { MemoryKeyValueStorage, type KeyValueStorage } from '../../storage/KeyValueStorage.ts';
 import { isStorageLabRuntime } from '../../storageLab/environment.ts';
@@ -45,6 +47,38 @@ export async function openPublishedStore(db: Db, owner: string, kv: KeyValueStor
     present: access.present,
     page(filter: GameSearchFilter, page: PageRequest) {
       return access.run('search', (repo) => repo.search(filter, page));
+    },
+    browse(folderId: string | null | undefined, cursor: string | null, query: string) {
+      return access.run('library', async (repo) => {
+        const offset = cursor?.startsWith('f:') ? Number(cursor.slice(2)) : 0;
+        const folders =
+          folderId !== undefined && (!cursor || cursor.startsWith('f:'))
+            ? await repo.folderSlice(folderId, offset)
+            : [];
+        const games: ImportedChessGame[] = [];
+        if (folders.length > 25)
+          return { folders: folders.slice(0, 25), games, nextCursor: 'f:' + (offset + 25) };
+        // Match on summaries, including event/date and literal %/_, just like the KV picker.
+        // Fetch verified PGNs only for visible rows. The extra match proves another page.
+        let after = cursor?.startsWith('f:') ? null : cursor;
+        let last: string | null = null;
+        do {
+          const result = await repo.listGamesPage(
+            { folderId },
+            { limit: query ? 100 : 26, cursor: after },
+          );
+          for (const row of result.items) {
+            if (query && !matchesLibraryPick(row, query)) continue;
+            if (games.length === 25) return { folders, games, nextCursor: last };
+            const game = await repo.getGame(row.id);
+            if (!game) throw Error('projection_mismatch');
+            games.push(game);
+            last = row.importedAt + ':' + row.id;
+          }
+          after = result.nextCursor;
+        } while (after);
+        return { folders, games, nextCursor: null };
+      });
     },
     game(id: string) {
       return access.run('reader', (repo) => repo.getGame(id));

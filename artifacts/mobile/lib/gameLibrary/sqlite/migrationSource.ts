@@ -88,6 +88,7 @@ export function safeFailure(error: unknown) {
     'locked',
     'memory',
     'synthetic_only',
+    'consumer_suspended',
     'backend_invalid',
     'interrupted',
   ].includes(m)

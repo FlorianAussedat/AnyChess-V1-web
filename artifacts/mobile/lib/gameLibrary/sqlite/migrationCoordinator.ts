@@ -1,3 +1,4 @@
+import { reserveLibrary } from './legacyAccess.ts';
 import type { OpeningsSqlDatabase as Db } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { MemoryKeyValueStorage, type KeyValueStorage } from '../../storage/KeyValueStorage.ts';
 import { readControl } from '../../openingsSqlite/workspaceControl.ts';
@@ -276,8 +277,10 @@ export async function migrateSynthetic(port: Port) {
     await point('before_prepare');
     {
       const probe = getActivePerfProbe();
-      const prepareTx = async () => {
+      const prepareTx = () => reserveLibrary(async () => {
         await db.withTransaction(async (tx) => {
+          // A legacy writer may have completed after the first source read.
+          await source(kv, proof);
           const live = await guard(tx);
           if (live.lock) {
             check(live.lock === id, 'modified_during_copy');
@@ -341,7 +344,7 @@ export async function migrateSynthetic(port: Port) {
           await put(tx, owner, 'migration_lock', id);
           await put(tx, owner, 'preparing_generation', String(target));
         });
-      };
+      });
       if (probe) {
         await probe.span('sqlite_tx', () => probe.span('journal', prepareTx));
       } else {

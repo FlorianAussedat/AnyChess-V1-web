@@ -11,7 +11,7 @@ import {
   listKvKeysByPrefix,
   readKvDoc,
 } from './openingsCorpus.ts';
-import { assertLegacyLibrary } from '../gameLibrary/sqlite/legacyAccess.ts';
+import { legacyItem, legacyDocuments } from '../gameLibrary/sqlite/legacyAccess.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import { OPENING_STATS_META_KEY } from '../openingStats/types.ts';
 
@@ -27,6 +27,10 @@ export class OpeningsCorpusKeyValueStorage implements KeyValueStorage {
     this.dbProvider = dbProvider;
   }
 
+  async withLibraryDocuments<T>(action: () => Promise<T>, switching = false) {
+    return legacyDocuments(await this.dbProvider(), action, switching);
+  }
+
   async diagnoseStorage() {
     if (!this.fallback.diagnoseStorage) {
       throw new Error('diagnoseStorage_unavailable');
@@ -35,20 +39,23 @@ export class OpeningsCorpusKeyValueStorage implements KeyValueStorage {
   }
 
   async compactItem(key: string): Promise<void> {
-    if (key === StorageKeys.gameLibrary.key) await assertLegacyLibrary(await this.dbProvider());
+    if (key === StorageKeys.gameLibrary.key)
+      return legacyItem(await this.dbProvider(), async () => { await this.fallback.compactItem?.(key); });
     if (isOpeningsCorpusStorageKey(key)) return;
     await this.fallback.compactItem?.(key);
   }
 
   async getItem(key: string): Promise<string | null> {
-    if (key === StorageKeys.gameLibrary.key) await assertLegacyLibrary(await this.dbProvider());
+    if (key === StorageKeys.gameLibrary.key)
+      return legacyItem(await this.dbProvider(), () => this.fallback.getItem(key));
     if (!isOpeningsCorpusStorageKey(key)) return this.fallback.getItem(key);
     const db = await this.dbProvider();
     return readKvDoc(db, key);
   }
 
   async setItem(key: string, value: string): Promise<void> {
-    if (key === StorageKeys.gameLibrary.key) await assertLegacyLibrary(await this.dbProvider());
+    if (key === StorageKeys.gameLibrary.key)
+      return legacyItem(await this.dbProvider(), () => this.fallback.setItem(key, value));
     if (!isOpeningsCorpusStorageKey(key)) {
       await this.fallback.setItem(key, value);
       return;
@@ -59,7 +66,8 @@ export class OpeningsCorpusKeyValueStorage implements KeyValueStorage {
   }
 
   async removeItem(key: string): Promise<void> {
-    if (key === StorageKeys.gameLibrary.key) await assertLegacyLibrary(await this.dbProvider());
+    if (key === StorageKeys.gameLibrary.key)
+      return legacyItem(await this.dbProvider(), () => this.fallback.removeItem(key));
     if (!isOpeningsCorpusStorageKey(key)) {
       await this.fallback.removeItem(key);
       return;
@@ -74,8 +82,7 @@ export class OpeningsCorpusKeyValueStorage implements KeyValueStorage {
     updater: (current: string | null) => string | null,
     source?: 'cloud',
   ): Promise<void> {
-    if (key === StorageKeys.gameLibrary.key) await assertLegacyLibrary(await this.dbProvider());
-    if (!isOpeningsCorpusStorageKey(key)) {
+    const updateFallback = async () => {
       if (this.fallback.updateItem) {
         await this.fallback.updateItem(key, updater, source);
         return;
@@ -84,8 +91,10 @@ export class OpeningsCorpusKeyValueStorage implements KeyValueStorage {
       const next = updater(current);
       if (next == null) await this.fallback.removeItem(key);
       else await this.fallback.setItem(key, next);
-      return;
-    }
+    };
+    if (key === StorageKeys.gameLibrary.key)
+      return legacyItem(await this.dbProvider(), updateFallback);
+    if (!isOpeningsCorpusStorageKey(key)) return updateFallback();
     const db = await this.dbProvider();
     const changed = await db.withTransaction(async (tx) => {
       const current = await readKvDoc(tx, key);
@@ -99,8 +108,10 @@ export class OpeningsCorpusKeyValueStorage implements KeyValueStorage {
 
   async multiRemove(keys: string[]): Promise<void> {
     // Refuse before touching any sibling document in an incompatible batch.
-    if (keys.includes(StorageKeys.gameLibrary.key)) await assertLegacyLibrary(await this.dbProvider());
-    for (const key of keys) await this.removeItem(key);
+    const remove = async () => {
+      for (const key of keys) await this.removeItem(key);
+    };
+    return keys.includes(StorageKeys.gameLibrary.key) ? this.withLibraryDocuments(remove) : remove();
   }
 
   async getAllKeys(): Promise<readonly string[]> {

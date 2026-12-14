@@ -5,6 +5,7 @@ import { serializedUpdate } from './serializedUpdate.ts';
  * Future Android native storage can implement the same contract.
  */
 export interface KeyValueStorage {
+  withLibraryDocuments?<T>(action: () => Promise<T>, switching?: boolean): Promise<T>;
   /** Optional verified representation compaction; preserves the logical value. */
   compactItem?(key:string):Promise<void>;
   diagnoseStorage?(): Promise<import('./storageDiagnostics.ts').StorageReport>;

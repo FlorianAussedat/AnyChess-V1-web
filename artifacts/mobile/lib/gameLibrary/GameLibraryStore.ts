@@ -1,3 +1,4 @@
+import { matchesLibraryPick } from './display.ts';
 import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase.ts';
 import type { GameSearchFilter, PageRequest } from './sqlite/types.ts';
 import type { openPublishedStore } from './sqlite/publishedStore.ts';
@@ -267,6 +268,28 @@ export class GameLibraryStore {
   async listFolders(parentId: string | null = null): Promise<GameLibraryFolder[]> {
     const snap = await this.getSnapshot();
     return this.foldersIn(snap, parentId);
+  }
+
+  get supportsDocumentEdits() {
+    return !this.published;
+  }
+
+  async browse(folderId: string | null | undefined, cursor: string | null, query = '') {
+    if (this.published) {
+      const page = await this.published.browse(folderId, cursor, query);
+      return { ...page, allFolders: [] as GameLibraryFolder[] };
+    }
+    const snap = await this.getSnapshot();
+    const offset = Number(cursor ?? 0);
+    if (!Number.isSafeInteger(offset) || offset < 0) throw Error('page_cursor_invalid');
+    const rows = this.gamesIn(snap, folderId);
+    const matches = query ? rows.filter(game => matchesLibraryPick(game, query)) : rows;
+    return {
+      folders: folderId === undefined || cursor ? [] : this.foldersIn(snap, folderId),
+      allFolders: snap.folders,
+      games: matches.slice(offset, offset + 25),
+      nextCursor: matches.length > offset + 25 ? String(offset + 25) : null,
+    };
   }
 
   async readFolderView(folderId: string | null) {
