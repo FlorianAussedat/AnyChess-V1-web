@@ -164,51 +164,54 @@ export default function GameWorkspaceScreen() {
     if (gameId) {
       void (async () => {
         try {
+          const present = gameLibraryStore.capturePresentation();
           const [imported, session] = await Promise.all([
             gameLibraryStore.getGame(gameId),
             loadSharedGameSession(gameId),
           ]);
-          if (cancelled) return;
-          if (session && session.gameId === gameId) {
-            setPgnDraft(
-              session.game.rawPgn?.trim() ||
-                session.game.source?.rawPgn?.trim() ||
-                '',
-            );
-            setError(null);
-            setGame(session.game);
-            setShowPaste(false);
-            setSavedLibraryId(gameId);
-            setRestoreNodeId(paramNodeId ?? session.currentNodeId);
-            setRestoreFlipped(paramFlipped || session.boardFlipped);
-            setRestoreOrigin(session.explorationOriginNodeId);
-          } else if (imported) {
-            setPgnDraft(imported.source.rawPgn?.trim() || '');
-            setError(null);
-            setGame(
-              readerGameFromImported({
-                id: imported.id,
-                fingerprint: imported.fingerprint,
-                headers: imported.headers,
-                initialFen: imported.initialFen,
-                moves: imported.moves,
-                hasVariations: imported.hasVariations,
-                rawPgn: imported.source.rawPgn,
-                source: imported.source,
-              }),
-            );
-            setShowPaste(false);
-            setSavedLibraryId(gameId);
-            if (paramNodeId) setRestoreNodeId(paramNodeId);
-            if (paramFlipped) setRestoreFlipped(true);
-          } else {
-            // Lot 13C bis: never look like a successful open when the id is missing.
-            setError(t('parties.importFailed'));
-            setShowPaste(true);
+          await present(() => {
+            if (cancelled) return;
+            if (session && session.gameId === gameId) {
+              setPgnDraft(
+                session.game.rawPgn?.trim() ||
+                  session.game.source?.rawPgn?.trim() ||
+                  '',
+              );
+              setError(null);
+              setGame(session.game);
+              setShowPaste(false);
+              setSavedLibraryId(gameId);
+              setRestoreNodeId(paramNodeId ?? session.currentNodeId);
+              setRestoreFlipped(paramFlipped || session.boardFlipped);
+              setRestoreOrigin(session.explorationOriginNodeId);
+            } else if (imported) {
+              setPgnDraft(imported.source.rawPgn?.trim() || '');
+              setError(null);
+              setGame(
+                readerGameFromImported({
+                  id: imported.id,
+                  fingerprint: imported.fingerprint,
+                  headers: imported.headers,
+                  initialFen: imported.initialFen,
+                  moves: imported.moves,
+                  hasVariations: imported.hasVariations,
+                  rawPgn: imported.source.rawPgn,
+                  source: imported.source,
+                }),
+              );
+              setShowPaste(false);
+              setSavedLibraryId(gameId);
+              if (paramNodeId) setRestoreNodeId(paramNodeId);
+              if (paramFlipped) setRestoreFlipped(true);
+            } else {
+              // Lot 13C bis: never look like a successful open when the id is missing.
+              setError(t('parties.importFailed'));
+              setShowPaste(true);
+              setSessionReady(true);
+              return;
+            }
             setSessionReady(true);
-            return;
-          }
-          setSessionReady(true);
+          });
         } catch {
           if (cancelled) return;
           setError(t('errors.generic'));

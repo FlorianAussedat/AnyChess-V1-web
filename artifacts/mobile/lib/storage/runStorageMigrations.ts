@@ -1,3 +1,4 @@
+import { assertLegacyLibrary } from '../gameLibrary/sqlite/legacyAccess.ts';
 import type { KeyValueStorage } from './KeyValueStorage.ts';
 import { nativeStartupStorage } from './AsyncKeyValueStorage.ts';
 import {
@@ -449,6 +450,14 @@ export async function runStorageMigrations(
       throw new StartupBlocked('interrupted');
     const control = await readControl(db);
     if (control && (control.pending || control.owner !== owner)) throw new StartupBlocked('owner');
+    // Until activation is authorized, never bootstrap stores or sync from a stale KV copy.
+    try {
+      await assertLegacyLibrary(db);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'consumer_suspended')
+        throw new StartupBlocked('interrupted');
+      throw error;
+    }
     if (!control && restoring && !active) throw new StartupBlocked('owner');
     const corpus = restoring ? null : await db.withTransaction(inspectCorpus);
     if (from === null && (control || corpus?.present || restoring || active !== null))

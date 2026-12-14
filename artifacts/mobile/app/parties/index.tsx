@@ -2,7 +2,7 @@ import { useSmartBack } from '@/lib/navigation/useSmartBack';
 /**
  * Game analysis library — folders + saved analyses.
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -132,28 +132,33 @@ export default function PartiesLibraryScreen() {
     });
   }, []);
 
+  const lastRead = useRef(0);
   const reload = useCallback(async () => {
+    const request = ++lastRead.current;
+    const present = gameLibraryStore.capturePresentation();
     try {
-      const [folderList, gameList, snap] = await Promise.all([
-        gameLibraryStore.listFolders(folderId),
-        gameLibraryStore.listGames(folderId),
-        gameLibraryStore.getSnapshot(),
-      ]);
-      setFolders(folderList);
-      setGames(gameList);
-      setAllFolders(snap.folders);
+      const view = await gameLibraryStore.readFolderView(folderId);
+      await present(() => {
+        if (request !== lastRead.current) return;
+        setFolders(view.folders);
+        setGames(view.games);
+        setAllFolders(view.allFolders);
+      });
     } catch {
+      if (request !== lastRead.current) return;
       setFolders([]);
       setGames([]);
+      setAllFolders([]);
       setStatus(t('errors.generic'));
     } finally {
-      setLoading(false);
+      if (request === lastRead.current) setLoading(false);
     }
   }, [folderId, t]);
 
   useEffect(() => {
     setLoading(true);
     void reload();
+    return () => { lastRead.current++; };
   }, [reload]);
 
   // Deep-link into À classer (or any folder) after import — games never live at root.
@@ -162,23 +167,26 @@ export default function PartiesLibraryScreen() {
     let cancelled = false;
     void (async () => {
       try {
-        const folder = await gameLibraryStore.getFolder(folderParam);
-        if (cancelled || !folder) return;
-        setFolderId(folder.id);
-        if (isUnfiledGameFolder(folder) || folder.parentId == null) {
-          setFolderStack([folder]);
-          return;
-        }
+        const present = gameLibraryStore.capturePresentation();
         const snap = await gameLibraryStore.getSnapshot();
+        const byId = new Map(snap.folders.map(folder => [folder.id, folder]));
+        const folder = byId.get(folderParam);
+        if (cancelled || !folder) return;
         const chain: GameLibraryFolder[] = [folder];
-        let parentId: string | null = folder.parentId ?? null;
+        byId.delete(folder.id);
+        let parentId = folder.parentId;
         while (parentId) {
-          const parent = snap.folders.find((f) => f.id === parentId);
+          const parent = byId.get(parentId);
           if (!parent) break;
+          byId.delete(parentId);
           chain.unshift(parent);
-          parentId = parent.parentId ?? null;
+          parentId = parent.parentId;
         }
-        if (!cancelled) setFolderStack(chain);
+        await present(() => {
+          if (cancelled) return;
+          setFolderId(folder.id);
+          setFolderStack(chain);
+        });
       } catch {
         /* keep current folder */
       }

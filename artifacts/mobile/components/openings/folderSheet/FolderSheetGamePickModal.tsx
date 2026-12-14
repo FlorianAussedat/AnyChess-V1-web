@@ -33,17 +33,22 @@ export function FolderSheetGamePickModal({ visible, onClose, onPick }: Props) {
   const { t } = useTranslation();
   const { contentTop } = useAppSafeInsets();
   const [games, setGames] = useState<ImportedChessGame[]>([]);
+  const [readFailed, setReadFailed] = useState(false);
   const [query, setQuery] = useState('');
 
   useEffect(() => {
     if (!visible) return;
     let cancelled = false;
-    void (async () => {
-      const listed = await gameLibraryStore.listGames();
+    const present = gameLibraryStore.capturePresentation();
+    setGames([]);
+    setReadFailed(false);
+    void gameLibraryStore.listGames().then(listed => present(() => {
       if (cancelled) return;
       setGames(listed);
       setQuery('');
-    })();
+    })).catch(() => {
+      if (!cancelled) setReadFailed(true);
+    });
     return () => {
       cancelled = true;
     };
@@ -88,7 +93,7 @@ export function FolderSheetGamePickModal({ visible, onClose, onPick }: Props) {
         />
         {filtered.length === 0 ? (
           <Text style={[styles.empty, { color: colors.mutedForeground }]}>
-            {t('openings.folderSheetNoGames')}
+            {readFailed ? t('errors.generic') : t('openings.folderSheetNoGames')}
           </Text>
         ) : (
           <FlatList

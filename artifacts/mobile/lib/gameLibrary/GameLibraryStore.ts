@@ -1,3 +1,6 @@
+import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase.ts';
+import type { GameSearchFilter, PageRequest } from './sqlite/types.ts';
+import type { openPublishedStore } from './sqlite/publishedStore.ts';
 /**
  * Persistent Game Library store (dedicated versioned key).
  * v2 adds folders/subfolders; v1 snapshots migrate automatically.
@@ -79,6 +82,36 @@ export function validateGameLibrarySnapshot(
 }
 
 export class GameLibraryStore {
+  private published?: Awaited<ReturnType<typeof openPublishedStore>>;
+
+  /** Exercise the real store against a published, isolated 02C generation only. */
+  static async forPublishedFixture(db: OpeningsSqlDatabase, owner: string, kv: KeyValueStorage) {
+    const { openPublishedStore } = await import('./sqlite/publishedStore.ts');
+    const store = new GameLibraryStore(kv);
+    store.published = await openPublishedStore(db, owner, kv);
+    return store;
+  }
+
+  async searchPage(filter: GameSearchFilter, page: PageRequest) {
+    if (!this.published) throw Error('consumer_suspended');
+    return this.published.page(filter, page);
+  }
+
+  private viewEpoch = 0;
+
+  /** Capture before starting asynchronous work, including reads of a shared reader session. */
+  capturePresentation() {
+    const epoch = this.viewEpoch;
+    return async (commit: () => void) => {
+      const present = () => {
+        if (epoch !== this.viewEpoch) throw Error('stale_library');
+        commit();
+      };
+      if (this.published) await this.published.present(present);
+      else present();
+    };
+  }
+
   private cache: GameLibrarySnapshot | null = null;
   private baseline: string | null = null;
   /** Set when a read is invalid; never treat that as a durable empty snapshot. */
@@ -99,19 +132,25 @@ export class GameLibraryStore {
 
   /** Drop cached snapshot so the next getSnapshot() re-reads storage. */
   discardCachedSnapshot(): void {
+    this.viewEpoch++;
+    this.published?.retire();
     this.cache = null;
     this.baseline = null;
     this.loadError = null;
   }
 
   async getSnapshot(): Promise<GameLibrarySnapshot> {
-    if (this.cache && !this.loadError && (await this.storage.getItem(GAME_LIBRARY_STORAGE_KEY)) === this.baseline) return this.cache;
+    if (this.published) return this.published.snapshot();
 
+    const epoch = this.viewEpoch;
     let raw: string | null;
     try {
       raw = await this.storage.getItem(GAME_LIBRARY_STORAGE_KEY);
+      if (epoch !== this.viewEpoch) throw Error('stale_library');
+      if (this.cache && !this.loadError && raw === this.baseline) return this.cache;
       this.baseline = raw;
     } catch (cause) {
+      if (epoch !== this.viewEpoch) throw Error('stale_library');
       this.cache = null;
       this.loadError = new GameLibraryUnreadableError('read_failed', { cause });
       throw this.loadError;
@@ -167,6 +206,7 @@ export class GameLibraryStore {
   private async persist(
     next: GameLibrarySnapshot,
   ): Promise<GameLibrarySnapshot> {
+    if (this.published) throw Error('consumer_suspended');
     if (this.loadError) {
       throw this.loadError;
     }
@@ -186,6 +226,7 @@ export class GameLibraryStore {
   async ensureUnfiledFolder(
     snap?: GameLibrarySnapshot,
   ): Promise<GameLibrarySnapshot> {
+    if (this.published) throw Error('consumer_suspended');
     const current = snap ?? (this.cache && !this.loadError ? this.cache : await this.getSnapshot());
     const ensured = ensureUnfiledGameFolderInSnapshot(current.folders);
     const unfiledId = ensured.unfiled.id;
@@ -210,7 +251,10 @@ export class GameLibraryStore {
 
   async listGames(folderId?: string | null): Promise<ImportedChessGame[]> {
     const snap = await this.getSnapshot();
-    const target = folderId === undefined ? undefined : folderId;
+    return this.gamesIn(snap, folderId);
+  }
+
+  private gamesIn(snap: GameLibrarySnapshot, target?: string | null) {
     const games =
       target === undefined
         ? snap.games
@@ -222,6 +266,19 @@ export class GameLibraryStore {
 
   async listFolders(parentId: string | null = null): Promise<GameLibraryFolder[]> {
     const snap = await this.getSnapshot();
+    return this.foldersIn(snap, parentId);
+  }
+
+  async readFolderView(folderId: string | null) {
+    const snap = await this.getSnapshot();
+    return {
+      folders: this.foldersIn(snap, folderId),
+      games: this.gamesIn(snap, folderId),
+      allFolders: snap.folders,
+    };
+  }
+
+  private foldersIn(snap: GameLibrarySnapshot, parentId: string | null) {
     return snap.folders
       .filter((f) => (f.parentId ?? null) === parentId)
       .sort((a, b) => {
@@ -232,11 +289,13 @@ export class GameLibraryStore {
   }
 
   async getGame(id: string): Promise<ImportedChessGame | null> {
+    if (this.published) return this.published.game(id);
     const snap = await this.getSnapshot();
     return snap.games.find((g) => g.id === id) ?? null;
   }
 
   async getFolder(id: string): Promise<GameLibraryFolder | null> {
+    if (this.published) return this.published.folder(id);
     const snap = await this.getSnapshot();
     return snap.folders.find((f) => f.id === id) ?? null;
   }
@@ -245,6 +304,7 @@ export class GameLibraryStore {
     name: string,
     parentId: string | null = null,
   ): Promise<GameLibraryFolder> {
+    if (this.published) throw Error('consumer_suspended');
     const snap = await this.getSnapshot();
     const trimmed = name.trim();
     if (!trimmed) throw new Error(tMsg('errors.folderEmptyName'));
@@ -268,6 +328,7 @@ export class GameLibraryStore {
   }
 
   async renameFolder(id: string, name: string): Promise<GameLibraryFolder | null> {
+    if (this.published) throw Error('consumer_suspended');
     const snap = await this.getSnapshot();
     const current = snap.folders.find((f) => f.id === id);
     if (!current || isUnfiledGameFolder(current)) return null;
@@ -284,6 +345,7 @@ export class GameLibraryStore {
     id: string,
     options?: { deleteContents?: boolean },
   ): Promise<GameLibrarySnapshot> {
+    if (this.published) throw Error('consumer_suspended');
     const snap = await this.getSnapshot();
     const target = snap.folders.find((f) => f.id === id);
     if (target && isUnfiledGameFolder(target)) {
@@ -325,6 +387,7 @@ export class GameLibraryStore {
     gameId: string,
     folderId: string | null,
   ): Promise<ImportedChessGame | null> {
+    if (this.published) throw Error('consumer_suspended');
     const snap = await this.getSnapshot();
     const unfiledId =
       snap.folders.find((f) => isUnfiledGameFolder(f))?.id ?? UNFILED_GAME_FOLDER_ID;
@@ -345,6 +408,7 @@ export class GameLibraryStore {
     gameId: string,
     displayName: string,
   ): Promise<ImportedChessGame | null> {
+    if (this.published) return this.published.rename(gameId, displayName);
     const snap = await this.getSnapshot();
     const index = snap.games.findIndex((g) => g.id === gameId);
     if (index < 0) return null;
@@ -377,6 +441,7 @@ export class GameLibraryStore {
       indexEntries?: PgnGameIndexEntry[];
     },
   ): Promise<ImportPgnResult & { snapshot: GameLibrarySnapshot; parsedCount?: number }> {
+    if (this.published) throw Error('consumer_suspended');
     const snap = await this.getSnapshot();
     const existing = new Set(snap.games.map((g) => g.fingerprint));
 
@@ -437,6 +502,7 @@ export class GameLibraryStore {
 
   /** Persist already-built imported games (after naming prompts). */
   async addGames(games: ImportedChessGame[]): Promise<GameLibrarySnapshot> {
+    if (this.published) throw Error('consumer_suspended');
     if (games.length === 0) {
       return this.getSnapshot();
     }
@@ -470,6 +536,7 @@ export class GameLibraryStore {
   }
 
   async deleteGame(id: string): Promise<GameLibrarySnapshot> {
+    if (this.published) throw Error('consumer_suspended');
     const snap = await this.getSnapshot();
     const next: GameLibrarySnapshot = {
       version: 2,
@@ -490,6 +557,7 @@ export class GameLibraryStore {
     id: string,
     _meta: { profileId: string; analyzedAt?: number },
   ): Promise<ImportedChessGame | null> {
+    if (this.published) throw Error('consumer_suspended');
     const snap = await this.getSnapshot();
     const index = snap.games.findIndex((g) => g.id === id);
     if (index < 0) return null;

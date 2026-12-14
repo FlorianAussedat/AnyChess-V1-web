@@ -82,8 +82,7 @@ export default function GameRepertoireAnalysisScreen() {
   const [storeEpoch, setStoreEpoch] = useState(0);
 
   const reloadGame = useCallback(async () => {
-    const snap = await gameLibraryStore.getSnapshot();
-    return snap.games.find((g) => g.id === gameId) ?? null;
+    return gameLibraryStore.getGame(gameId);
   }, [gameId]);
 
   useEffect(() => {
@@ -111,13 +110,15 @@ export default function GameRepertoireAnalysisScreen() {
       let cancelled = false;
       void (async () => {
         setLoading(true);
+        const present = gameLibraryStore.capturePresentation();
         try {
           await Promise.all([
             openingReviewLineActivationStore.ensureLoaded().catch(() => {}),
             openingEnrichmentStore.ensureLoaded().catch(() => {}),
           ]);
           const found = await reloadGame();
-          if (!cancelled) {
+          await present(() => {
+            if (cancelled) return;
             setGame((prev) => {
               if (
                 prev &&
@@ -132,9 +133,10 @@ export default function GameRepertoireAnalysisScreen() {
               }
               return found;
             });
-          }
+          });
         } catch (e) {
           if (!cancelled) {
+            setGame(null);
             setError(e instanceof Error ? e.message : String(e));
           }
         } finally {

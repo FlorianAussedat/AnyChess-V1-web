@@ -16,14 +16,26 @@ type Consumer =
   | 'account';
 type Local = Pick<
   SqliteGameLibraryRepository,
-  'getGame' | 'listGamesPage' | 'search' | 'getFolder' | 'listFolders' | 'count' | 'updateGame'
+  | 'localSnapshot'
+  | 'renameGame'
+  | 'getGame'
+  | 'listGamesPage'
+  | 'search'
+  | 'getFolder'
+  | 'listFolders'
+  | 'count'
+  | 'updateGame'
 >;
 
 // Capture before scheduling work, never after the callback resumes. Only pass
 // synchronous UI commits to present(), not an async function that can outlive tx.
-export async function bindLibrary(db: Db, owner: string) {
-  const token = await db.withTransaction((tx) => libraryRoute(tx, owner));
+export async function bindLibrary(db: Db, owner: string, guard?: (tx: Db) => Promise<void>) {
+  const token = await db.withTransaction(async (tx) => {
+    await guard?.(tx);
+    return libraryRoute(tx, owner);
+  });
   async function current(tx: Db) {
+    await guard?.(tx);
     const live = await libraryRoute(tx, owner);
     check(
       live.epoch === token.epoch &&
