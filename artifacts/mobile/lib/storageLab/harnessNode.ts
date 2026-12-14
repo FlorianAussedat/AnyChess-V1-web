@@ -153,7 +153,7 @@ async function inspectSqlite(db: OpeningsSqlDatabase) {
   const integrity =
     (await db.getFirst<{ integrity_check: string }>('PRAGMA integrity_check'))
       ?.integrity_check ?? null;
-  const fk = await db.getAll('PRAGMA foreign_key_check');
+  const fkCount = (await db.getFirst<{ n: number }>('SELECT COUNT(*) n FROM pragma_foreign_key_check'))?.n ?? -1;
   const games = (await db.getFirst<{ n: number }>('SELECT COUNT(*) n FROM games'))?.n ?? null;
   const folders =
     (await db.getFirst<{ n: number }>('SELECT COUNT(*) n FROM game_folders'))?.n ?? null;
@@ -170,7 +170,7 @@ async function inspectSqlite(db: OpeningsSqlDatabase) {
   }
   return {
     integrityCheck: integrity,
-    foreignKeyCheckCount: fk.length,
+    foreignKeyCheckCount: fkCount,
     games,
     folders,
     annotations,

@@ -49,7 +49,18 @@ const STALL_FLAG = 'anychess.storagelab.forced_close.stall';
 /** Failed resume/prepare attempts (durable) — distinct from successful resumes. */
 const ATTEMPTS_FLAG = 'anychess.storagelab.forced_close.failed_attempts';
 
-export type ForcedCloseProof = {
+// A proof restored in the same JS session cannot demonstrate process death.
+const sessionId = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+type Origin = { gitSha?: string | null; versionCode?: number | null; size?: number };
+
+async function captureOrigin(): Promise<Origin> {
+  const info = await import('./buildInfo.ts');
+  return { gitSha: info.readStorageLabGitSha(), versionCode: info.readStorageLabVersionCode(), size: FORCED_CLOSE_SIZE };
+}
+
+export type ForcedCloseProof = Origin & {
+  journalState?: string;
+  sessionId?: string;
   capturedAt: string;
   stage: string;
   cursor: number;
@@ -62,7 +73,7 @@ export type ForcedCloseProof = {
   postCommitVerified: boolean;
 };
 
-export type ForcedCloseResumeResult = {
+export type ForcedCloseResumeResult = Origin & {
   backend: string;
   games: number | null;
   integrityCheck: string | null;
@@ -96,7 +107,7 @@ export type ForcedCloseResumeResult = {
   error?: string;
 };
 
-export type ForcedCloseFailedAttempt = {
+export type ForcedCloseFailedAttempt = Origin & {
   at: string;
   kind: 'prepare' | 'resume';
   operationId: string | null;
@@ -224,7 +235,10 @@ export async function readOperationSnapshot(db: OpeningsSqlDatabase): Promise<{
     [FORCED_CLOSE_OWNER],
   );
   const games =
-    (await db.getFirst<{ n: number }>('SELECT COUNT(*) n FROM games'))?.n ?? null;
+    (await db.getFirst<{ n: number }>(
+      'SELECT COUNT(*) n FROM games WHERE workspace_id=? AND generation=(SELECT target_generation FROM migration_operations WHERE operation_id=?)',
+      [FORCED_CLOSE_OWNER, row?.operation_id ?? null],
+    ))?.n ?? null;
   let digests = { source: null as string | null, target: null as string | null };
   let counters: unknown | null = null;
   if (row?.digests_json) {
@@ -258,6 +272,13 @@ export async function readOperationSnapshot(db: OpeningsSqlDatabase): Promise<{
   };
 }
 
+export function isCommittedPartialCopy(snap: Awaited<ReturnType<typeof readOperationSnapshot>>, cursor: number) {
+  return snap.state === 'copying' && !!snap.operationId && cursor > 0 && cursor === snap.cursor &&
+    snap.games != null && snap.games > 0 && snap.games < FORCED_CLOSE_SIZE &&
+    (snap.counters as {gamesCopied?: number} | null)?.gamesCopied === snap.games &&
+    [snap.digests.source, snap.digests.target].every(d => d && /^[a-f0-9]{64}$/.test(d));
+}
+
 /**
  * TX-safe point handler factory. Flags always update; outer DB reads only on
  * safe stages. Hold + durable proof only after commit.
@@ -273,7 +294,7 @@ export function createForcedClosePointHandler(opts: {
   /** First hold only when undefined/null heldAt tracker. */
   heldRef?: { current: Point | null };
   /** Invoked after a durable post-commit proof is persisted. */
-  onProof?: (proof: ForcedCloseProof) => void;
+  onProof?: (proof: ForcedCloseProof, status: ForcedCloseStatus) => void;
 }): (stage: Point, cursor: number) => Promise<void> {
   const getDb = typeof opts.db === 'function' ? opts.db : () => opts.db as OpeningsSqlDatabase;
   return async (stage, cursor) => {
@@ -331,10 +352,15 @@ export function createForcedClosePointHandler(opts: {
 
     if (!shouldHold) return;
 
+    if (snap?.state === 'validating') return; // no partial batch left to interrupt
+    if (!snap || !isCommittedPartialCopy(snap, cursor)) throw Error('partial_copy_not_verified');
     if (opts.heldRef) opts.heldRef.current = stage;
     const interruptIndex = Number((await flags.get(INTERRUPT_COUNT_FLAG)) ?? '0') + 1;
     await flags.set(INTERRUPT_COUNT_FLAG, String(interruptIndex));
     const proof: ForcedCloseProof = {
+      ...await captureOrigin(),
+      journalState: 'copying',
+      sessionId,
       capturedAt: new Date().toISOString(),
       stage,
       cursor,
@@ -346,10 +372,17 @@ export function createForcedClosePointHandler(opts: {
       postCommitVerified: true,
     };
     await appendProof(proof);
-    opts.onProof?.(proof);
     // Persist report from flags + proof only — do not open a second lab session
     // while this migration connection is still live.
     await persistForcedCloseReportLight({ statusHint: null });
+    const status = await readForcedCloseStatus({ flagsOnly: true });
+    const proofs = await readForcedCloseProofs();
+    const saved = proofs[proofs.length - 1];
+    if (!status.armed || status.lastStage !== 'after_commit' || status.lastCursor !== cursor ||
+        status.operationId !== proof.operationId || JSON.stringify(saved) !== JSON.stringify(proof)) {
+      throw Error('hold_proof_not_durable');
+    }
+    opts.onProof?.(proof, status);
     await new Promise((r) => setTimeout(r, opts.holdMs ?? 120_000));
   };
 }
@@ -607,7 +640,7 @@ export async function prepareAndHoldForcedClose(opts: {
   holdMs?: number;
   onStage?: (stage: Point, cursor: number) => void;
   /** Fired once the durable after_commit proof is persisted — operator may force-stop. */
-  onProofReady?: (proof: ForcedCloseProof) => void;
+  onProofReady?: (proof: ForcedCloseProof, status: ForcedCloseStatus) => void;
 }): Promise<{
   heldAt: Point;
   cursor: number;
@@ -631,6 +664,9 @@ export async function prepareAndHoldForcedClose(opts: {
   }
 
   const stale = await clearStaleArmedFromFailedPrepare();
+  if ((await flags.get(ARM_FLAG)) === '1' && (await readForcedCloseProofs()).length) {
+    throw Error('storage_lab_prepare_refused_armed: resume without reset');
+  }
 
   // Reset FIRST — no ARM_FLAG, no source inject until workspace is ready.
   const session = await openNativeStorageLab(FORCED_CLOSE_OWNER, {
@@ -678,10 +714,10 @@ export async function prepareAndHoldForcedClose(opts: {
           holdMs,
           operationIdRef,
           heldRef,
-          onProof: (proof) => {
+          onProof: (proof, status) => {
             heldProof = proof;
             heldCursor = proof.cursor;
-            opts.onProofReady?.(proof);
+            opts.onProofReady?.(proof, status);
           },
         }),
       });
@@ -689,6 +725,7 @@ export async function prepareAndHoldForcedClose(opts: {
       const code = error instanceof Error ? error.message : String(error);
       await appendFailedAttempt({
         at: new Date().toISOString(),
+        ...await captureOrigin(),
         kind: 'prepare',
         operationId: operationIdRef.current,
         journalState: null,
@@ -703,6 +740,9 @@ export async function prepareAndHoldForcedClose(opts: {
       await persistForcedCloseReportLight({ statusHint: null }).catch(() => {});
       throw error;
     }
+    // The operator missed the hold. Publication after timeout is not a kill.
+    await flags.set(ARM_FLAG, '0');
+    await persistForcedCloseReportLight({ statusHint: null });
     return {
       heldAt: heldRef.current ?? 'after_commit',
       cursor: heldCursor,
@@ -739,6 +779,7 @@ export async function prepareAndHoldForcedClose(opts: {
 export async function resumeForcedCloseMigration(opts: {
   onStage?: (stage: Point, cursor: number) => void;
   holdAt?: Point;
+  onProofReady?: (proof: ForcedCloseProof, status: ForcedCloseStatus) => void;
   holdMs?: number;
 } = {}): Promise<ForcedCloseResumeResult> {
   if (!isStorageLabRuntime()) throw new Error('storage_lab_runtime_required');
@@ -824,6 +865,7 @@ export async function resumeForcedCloseMigration(opts: {
           opts.onStage?.(stage, cursor);
         },
         holdAt: opts.holdAt,
+        onProof: opts.onProofReady,
         holdMs: opts.holdMs,
         operationIdRef,
         heldRef: opts.holdAt ? heldRef : undefined,
@@ -896,6 +938,17 @@ export async function resumeForcedCloseMigration(opts: {
       games: snap.games,
       expectedGames: FORCED_CLOSE_SIZE,
     });
+    if (lastProof?.sessionId && (
+      lastProof.sessionId === sessionId || !prior.status.armed ||
+      !isCommittedPartialCopy(beforeSnap, lastProof.cursor) ||
+      beforeSnap.operationId !== lastProof.operationId || beforeSnap.games !== lastProof.games ||
+      beforeSnap.digests.source !== independentSourceDigest ||
+      beforeSnap.digests.source !== lastProof.digests.source ||
+      beforeSnap.digests.target !== lastProof.digests.target
+    )) {
+      classification.physicalInterruptValidated = false;
+      classification.detail = 'No matching committed partial copy from a previous session';
+    }
     // recovery_blocked_before_first_commit: integrity OK is enough (not a physical claim).
     // physical_* kinds: require durable proof + resumedNotFromZero.
     // published_without_sufficient_physical_proof: never resumeOk for physical recipe.
@@ -915,6 +968,7 @@ export async function resumeForcedCloseMigration(opts: {
             classification.resumedNotFromZero;
 
     const result: ForcedCloseResumeResult = {
+      ...await captureOrigin(),
       backend: route.backend,
       games: snap.games,
       integrityCheck,
@@ -930,7 +984,7 @@ export async function resumeForcedCloseMigration(opts: {
       preInterruptProof: allProofs.length ? allProofs[allProofs.length - 1]! : lastProof,
       preInterruptProofs: allProofs,
       resumeKind: classification.kind,
-      physicalInterruptValidated: classification.physicalInterruptValidated,
+      physicalInterruptValidated: resumeOkFinal && classification.physicalInterruptValidated,
       resumeClassificationDetail: classification.detail,
       resumeOk: resumeOkFinal,
       journalStateBeforeResume,
@@ -954,7 +1008,7 @@ export async function resumeForcedCloseMigration(opts: {
             .join(' · ') || classification.detail,
     };
 
-    if (published && !opts.holdAt) {
+    if (published) {
       await flags.clearFlags();
     }
 
@@ -965,6 +1019,7 @@ export async function resumeForcedCloseMigration(opts: {
     const cap = labCaptureRef.current;
     await appendFailedAttempt({
       at: new Date().toISOString(),
+      ...await captureOrigin(),
       kind: 'resume',
       operationId: operationIdRef.current ?? expectedOp,
       journalState: journalStateBeforeResume,
@@ -980,6 +1035,7 @@ export async function resumeForcedCloseMigration(opts: {
     await persistForcedCloseReportLight({
       statusHint: null,
       lastResume: {
+        ...await captureOrigin(),
         backend: 'async_v1',
         games: null,
         integrityCheck: null,

@@ -3,7 +3,7 @@ import type {
   OpeningsSqlDatabase as Db,
 } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { utf8ByteLength } from '../../personalBackup/integrity.ts';
-import { fingerprintsForGame, sha256Hex } from './fingerprints.ts';
+import { projectionFingerprints, sha256Hex } from './fingerprints.ts';
 import { historicalLibrary, requireProof as check } from './historicalLibrary.ts';
 import { emptyMigrationCounters } from './migrationContract.ts';
 import { getActivePerfProbe } from '../../storageLab/perfProbe.ts';
@@ -64,63 +64,87 @@ export async function batch(
     let end = start,
       bytes = 0;
     const hashes: string[] = [];
-    async function row(table: string, keys: Columns, fields: Columns) {
-      const data: Columns = { workspace_id: scope[0], generation: scope[1], ...keys, ...fields };
-      if (verify) {
-        const where = { workspace_id: scope[0], generation: scope[1], ...keys };
-        const actual = probe
-          ? await probe.span('sqlite_select', () =>
-              db.getFirst<Columns>(
-                'SELECT * FROM ' +
-                  table +
-                  ' WHERE ' +
-                  Object.keys(where)
-                    .map((k) => k + '=?')
-                    .join(' AND '),
-                Object.values(where),
-              ),
-            )
-          : await db.getFirst<Columns>(
-              'SELECT * FROM ' +
-                table +
-                ' WHERE ' +
-                Object.keys(where)
-                  .map((k) => k + '=?')
-                  .join(' AND '),
-              Object.values(where),
-            );
-        check(actual && canonical(actual) === canonical(data), 'projection_mismatch');
-        return actual;
-      }
-      if (probe) {
-        await probe.span('sqlite_insert', () =>
-          db.run(
+    const fingerprint = projectionFingerprints();
+    // Subpages never span a journal commit. Fixed table/column names come
+    // exclusively from the projection below, never from document contents.
+    const pending = new Map<string, { keys: string[]; rows: Columns[] }>();
+    let queuedBytes = 0;
+    async function flush() {
+      // A flush can split annotations from their parent. Always write parents first.
+      for (const table of [
+        'game_library_meta',
+        'game_folders',
+        'games',
+        'game_sources',
+        'game_annotations',
+        'game_deleted_entities',
+      ]) {
+        const group = pending.get(table);
+        if (!group) continue;
+        const { keys, rows } = group;
+        if (!verify) {
+          const columns = Object.keys(rows[0]);
+          const tuple = '(' + columns.map(() => '?').join(',') + ')';
+          const sql =
             'INSERT INTO ' +
-              table +
-              ' (' +
-              Object.keys(data).join(',') +
-              ') VALUES (' +
-              Object.keys(data)
-                .map(() => '?')
-                .join(',') +
-              ')',
-            Object.values(data),
-          ),
-        );
-      } else {
-        await db.run(
-          'INSERT INTO ' +
             table +
             ' (' +
-            Object.keys(data).join(',') +
-            ') VALUES (' +
-            Object.keys(data)
-              .map(() => '?')
-              .join(',') +
-            ')',
-          Object.values(data),
-        );
+            columns.join(',') +
+            ') VALUES ' +
+            rows.map(() => tuple).join(',');
+          const insert = () =>
+            db.run(
+              sql,
+              rows.flatMap((row) => columns.map((k) => row[k])),
+            );
+          if (probe) await probe.span('sqlite_insert', insert);
+          else await insert();
+          continue;
+        }
+        const tuple = '(' + keys.map(() => '?').join(',') + ')';
+        const sql =
+          'SELECT * FROM ' +
+          table +
+          ' WHERE workspace_id=? AND generation=? AND (' +
+          keys.join(',') +
+          ') IN (VALUES ' +
+          rows.map(() => tuple).join(',') +
+          ') LIMIT ' +
+          (rows.length + 1);
+        const read = () =>
+          db.getAll<Columns>(sql, [...scope, ...rows.flatMap((row) => keys.map((k) => row[k]))]);
+        const actual = probe ? await probe.span('sqlite_select', read) : await read();
+        check(actual.length === rows.length, 'projection_mismatch');
+        const key = (r: Columns) => JSON.stringify(keys.map((k) => r[k]));
+        const byKey = new Map(actual.map((row) => [key(row), row]));
+        for (const data of rows) {
+          const id = key(data),
+            stored = byKey.get(id);
+          check(
+            stored &&
+              Object.keys(stored).length === Object.keys(data).length &&
+              Object.keys(data).every((k) => Object.is(stored[k], data[k])),
+            'projection_mismatch',
+          );
+          byKey.delete(id);
+          if (table === 'game_library_meta')
+            hashes.push(await sha256Hex(canonical(JSON.parse(String(stored.value)))));
+        }
+        check(byKey.size === 0, 'projection_mismatch');
       }
+      pending.clear();
+      queuedBytes = 0;
+    }
+    async function row(table: string, keys: Columns, fields: Columns) {
+      const data: Columns = { workspace_id: scope[0], generation: scope[1], ...keys, ...fields };
+      const size = Object.values(data).reduce<number>(
+        (sum, v) => sum + (typeof v === 'string' ? utf8ByteLength(v) : 8),
+        0,
+      );
+      if (pending.get(table)?.rows.length === 32 || queuedBytes + size > 256 * 1024) await flush();
+      if (!pending.has(table)) pending.set(table, { keys: Object.keys(keys), rows: [] });
+      pending.get(table)!.rows.push(data);
+      queuedBytes += size;
       return data;
     }
     while (end < lengthOf(lib) && end - start < batchSize) {
@@ -133,7 +157,7 @@ export async function batch(
       bytes += size;
       end++;
       const stored = await row('game_library_meta', { key: 'archive.' + i }, { value: text });
-      hashes.push(await sha256Hex(canonical(JSON.parse(String(stored.value)))));
+      if (!verify) hashes.push(await sha256Hex(canonical(JSON.parse(String(stored.value)))));
       if (i === 0) continue;
       if (i <= lib.folders.length) {
         const f = lib.folders[i - 1];
@@ -164,7 +188,7 @@ export async function batch(
         continue;
       }
       const g = lib.games[index],
-        fp = await fingerprintsForGame(g);
+        fp = await fingerprint(g);
       await row(
         'games',
         { id: g.id },
@@ -212,6 +236,7 @@ export async function batch(
         counts.annotationsCopied++;
       }
     }
+    await flush();
     counts.bytesCopied += bytes;
     return { end, digest: await sha256Hex(JSON.stringify([start, end, hashes])) };
   };

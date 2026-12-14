@@ -110,6 +110,7 @@ export function StorageLabScreen() {
   const [lang, setLang] = useState<'fr' | 'en'>('fr');
   const fr = lang === 'fr';
   const [size, setSize] = useState<LibrarySize>(100);
+  const [instrumented, setInstrumented] = useState(true);
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<ScenarioResult[] | null>(null);
   const [report, setReport] = useState<StorageLabReport | null>(null);
@@ -128,6 +129,7 @@ export function StorageLabScreen() {
   const [matrixBySize, setMatrixBySize] = useState<Record<string, StorageLabReport>>({});
   const [matrixIsHistorical, setMatrixIsHistorical] = useState(false);
   const [includeJsonExport, setIncludeJsonExport] = useState(false);
+  const [holding, setHolding] = useState(false);
   const [holdProof, setHoldProof] = useState<ForcedCloseProof | null>(null);
   const [sqliteDiag, setSqliteDiag] = useState<LabSqliteDiagnostics | null>(null);
   const offline = useMemo(() => storageLabOfflinePolicy(), []);
@@ -196,8 +198,8 @@ export function StorageLabScreen() {
   }, [gitSha]);
 
   const remaining = useMemo(
-    () => remainingValidations({ matrix: report, forcedClose: forcedReport, envProbe }),
-    [report, forcedReport, envProbe],
+    () => remainingValidations({ matrix: report, matrixBySize, forcedClose: forcedReport, envProbe, currentSha: gitSha, verification: verifyPub }),
+    [report, matrixBySize, forcedReport, envProbe, gitSha, verifyPub],
   );
 
   const runMatrix = useCallback(async () => {
@@ -228,6 +230,7 @@ export function StorageLabScreen() {
     setLiveStage(`volume exact=${exactSizes.join(',')} · démarrage`);
     try {
       const out = await runNativeAutomatedScenarios({
+        instrumented,
         selectedSize: size,
         sizes: exactSizes,
         onProgress: (p) => {
@@ -265,7 +268,7 @@ export function StorageLabScreen() {
     } finally {
       setBusy(false);
     }
-  }, [size, exactSizes, fr, envProbe, gitSha]);
+  }, [size, exactSizes, fr, envProbe, gitSha, instrumented]);
 
   const runStallDiagnose = useCallback(async () => {
     setError(null);
@@ -300,12 +303,15 @@ export function StorageLabScreen() {
     setBusy(true);
     setError(null);
     setHoldProof(null);
+    setVerifyPub(null);
     setLiveStage('prepare… reset SQLite (fermeture handles → delete)');
     try {
       const prepared = await prepareAndHoldForcedClose({
         holdMs: 180_000,
-        onStage: (stage, cursor) => setLiveStage(`${stage} · cursor=${cursor}`),
-        onProofReady: (proof) => {
+        onStage: (stage, cursor) => { setHolding(false); setLiveStage(`${stage} · cursor=${cursor}`); },
+        onProofReady: (proof, status) => {
+          setHolding(true);
+          setForced(status);
           setHoldProof(proof);
           setLiveStage(
             fr
@@ -346,6 +352,7 @@ export function StorageLabScreen() {
       setForced(await readForcedCloseStatus({ flagsOnly: true }).catch(() => null));
     } finally {
       setSqliteDiag(readLabSqliteDiagnostics(STORAGE_LAB_DB_NAME));
+      setHolding(false);
       setBusy(false);
     }
   }, [fr, busy]);
@@ -427,13 +434,21 @@ export function StorageLabScreen() {
       const out = await resumeForcedCloseMigration({
         holdAt: 'after_commit',
         holdMs: 180_000,
-        onStage: (stage, cursor) =>
-          setLiveStage(`resume+hold · ${stage} · cursor=${cursor}`),
+        onProofReady: (proof, status) => {
+          setHolding(true);
+          setForced(status);
+          setHoldProof(proof);
+        },
+        onStage: (stage, cursor) => {
+          setHolding(false);
+          setLiveStage(`resume+hold · ${stage} · cursor=${cursor}`);
+        },
       });
       await applyForcedResumeResult(out);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      setHolding(false);
       setBusy(false);
     }
   }, [applyForcedResumeResult]);
@@ -471,7 +486,7 @@ export function StorageLabScreen() {
     setError(null);
     setLiveStage('verify published…');
     try {
-      const out = await verifyPublishedLabMigration();
+      const out = { ...await verifyPublishedLabMigration(), gitSha, versionCode };
       setVerifyPub(out);
       setLiveStage(
         `verify · ${out.passed ? 'passed' : 'FAILED'} · ${out.integrity.detail}`,
@@ -488,7 +503,7 @@ export function StorageLabScreen() {
     } finally {
       setBusy(false);
     }
-  }, [gitSha]);
+  }, [gitSha, versionCode]);
 
   const shareReport = useCallback(async () => {
     // Durable report wins over in-memory (may be stale after relaunch / history).
@@ -504,6 +519,8 @@ export function StorageLabScreen() {
       matrix: report,
       matrixBySize,
       matrixIsHistorical,
+      interruptionHistory: history.flatMap(h => h.kind === 'forced_close' && h.forcedClose
+        ? [{ savedAt: h.savedAt, resumeGitSha: h.gitSha ?? null, report: h.forcedClose }] : []),
       forcedClose: fc,
       verifyPublished: verifyPub,
     });
@@ -545,6 +562,7 @@ export function StorageLabScreen() {
     envProbe,
     forcedReport,
     holdProof,
+    history,
     gitSha,
     versionCode,
     matrixBySize,
@@ -660,6 +678,10 @@ export function StorageLabScreen() {
         </View>
       ) : null}
 
+      <Pressable accessibilityRole="switch" accessibilityState={{ checked: instrumented }}
+        disabled={busy} style={styles.btnSecondary} onPress={() => setInstrumented(v => !v)}>
+        <Text style={styles.btnText}>PerfProbe {instrumented ? 'ON' : 'OFF'}</Text>
+      </Pressable>
       <Pressable
         accessibilityRole="button"
         disabled={busy}
@@ -679,8 +701,8 @@ export function StorageLabScreen() {
       </Pressable>
       <Text style={styles.meta}>
         {fr
-          ? `Recette Pixel vc12 recommandée: ${VC12_PIXEL_RECIPE_SIZES.join(' puis ')} (éviter 10k/50k avant analyse).`
-          : `Recommended Pixel vc12 recipe: ${VC12_PIXEL_RECIPE_SIZES.join(' then ')} (avoid 10k/50k before analysis).`}
+          ? `Recette Pixel vc13 recommandée: ${VC12_PIXEL_RECIPE_SIZES.join(' puis ')} (éviter 10k/50k avant analyse).`
+          : `Recommended Pixel vc13 recipe: ${VC12_PIXEL_RECIPE_SIZES.join(' then ')} (avoid 10k/50k before analysis).`}
       </Text>
       <View style={styles.row}>
         {VC12_PIXEL_RECIPE_SIZES.map((n) => (
@@ -730,7 +752,7 @@ export function StorageLabScreen() {
       {report?.perf?.enabled ? (
         <View style={styles.card} testID="storage-lab-perf">
           <Text style={styles.cardTitle}>
-            {fr ? 'Perf instrumentée (vc12)' : 'Instrumented perf (vc12)'}
+            {fr ? 'Perf instrumentée' : 'Instrumented perf'}
           </Text>
           <Text style={styles.body} selectable>
             {(() => {
@@ -926,7 +948,7 @@ export function StorageLabScreen() {
             : '4b. Resume + hold (successive interrupts)'}
         </Text>
       </Pressable>
-      {holdProof?.postCommitVerified &&
+      {holding && holdProof?.postCommitVerified &&
       forced?.armed === true &&
       forced.lastStage === 'after_commit' ? (
         <View style={styles.card} testID="storage-lab-proof-ready">

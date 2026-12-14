@@ -18,6 +18,8 @@ import { readLabSqliteFileBytes } from './diskSpace.ts';
 import { STORAGE_LAB_DB_NAME } from './constants.ts';
 
 export type VerifyPublishedResult = {
+  gitSha?: string | null;
+  versionCode?: number | null;
   kind: 'anychess.storage_lab.verify_published.v1';
   passed: boolean;
   owner: string;

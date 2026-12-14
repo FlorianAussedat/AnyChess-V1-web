@@ -58,8 +58,8 @@ export const VOLUME_BUDGETS: Record<LibrarySize, VolumeBudget> = {
     advisoryPeakPssKb: 1_000_000,
     requireMemoryProbe: true,
     confirmRequired: true,
-    noteFr: '5 000 parties — recette vc12 ; confirmation + PSS + disque.',
-    noteEn: '5 000 games — vc12 recipe; confirmation + PSS + disk.',
+    noteFr: '5 000 parties — recette vc13 ; confirmation + PSS + disque.',
+    noteEn: '5 000 games — vc13 recipe; confirmation + PSS + disk.',
   },
   10000: {
     size: 10000,

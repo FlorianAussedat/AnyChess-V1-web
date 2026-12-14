@@ -32,7 +32,8 @@ import {
   type StorageLabReport,
 } from './report.ts';
 import { isStorageLabRuntime } from './environment.ts';
-import { readStorageLabGitSha } from './buildInfo.ts';
+import { assertLabReference } from './referenceDigests.ts';
+import { readStorageLabGitSha, readStorageLabVersionCode } from './buildInfo.ts';
 import { readNativeFreeDiskBytes, readLabSqliteFileBytes } from './diskSpace.ts';
 import { evaluateIntegrityAfterReopen } from './integrityAfterReopen.ts';
 import { lengthOf } from '../gameLibrary/sqlite/migrationRows.ts';
@@ -97,6 +98,7 @@ function upsert(
  * `sizes` must be exact selected volumes — never silently remapped.
  */
 export async function runNativeAutomatedScenarios(opts: {
+  instrumented?: boolean;
   sizes?: number[];
   /** Preferred: single selected LibrarySize — resolved exactly. */
   selectedSize?: LibrarySize;
@@ -226,6 +228,8 @@ export async function runNativeAutomatedScenarios(opts: {
         scenarios: results,
         metrics,
         gitSha: readStorageLabGitSha(),
+        versionCode: readStorageLabVersionCode(),
+        instrumented: opts.instrumented !== false,
         diagnostics,
       }),
     };
@@ -260,11 +264,11 @@ export async function runNativeAutomatedScenarios(opts: {
     const startedAt = new Date().toISOString();
     const details: string[] = [];
     let ok = true;
-    const genProbe = new PerfProbe();
+    const genProbe = opts.instrumented === false ? null : new PerfProbe();
     await withPerfProbe(genProbe, async () => {
       for (const n of sizes) {
         try {
-          await genProbe.span('generate_library', async () => {
+          const generate = async () => {
             const lib = syntheticLibrary(n);
             if (lib.games.length !== n) {
               ok = false;
@@ -279,14 +283,16 @@ export async function runNativeAutomatedScenarios(opts: {
               return;
             }
             details.push(`n=${n} digest=${digest.slice(0, 12)}…`);
-          });
+          };
+          if (genProbe) await genProbe.span('generate_library', generate);
+          else await generate();
         } catch (e) {
           ok = false;
           details.push(`n=${n} ${e instanceof Error ? e.message : String(e)}`);
         }
       }
     });
-    const genSnap = genProbe.finish();
+    const genSnap = genProbe?.finish() ?? null;
     aggregatedPerf = genSnap;
     results = upsert(results, 'generate_library', {
       status: ok ? 'passed' : 'failed',
@@ -312,7 +318,7 @@ export async function runNativeAutomatedScenarios(opts: {
     const independentSourceDigest = await sha256Hex(sourceText);
     await kv.inject(sourceKey, sourceText);
     kv.locked = true;
-    const volumeProbe = new PerfProbe();
+    const volumeProbe = opts.instrumented === false ? null : new PerfProbe();
     try {
       clock.start('total');
       let openPhase: Point | null = null;
@@ -365,8 +371,8 @@ export async function runNativeAutomatedScenarios(opts: {
       });
       if (openPhase) clock.end(openPhase);
       clock.end('total');
-      const volumeSnap = volumeProbe.finish();
-      aggregatedPerf = mergePerfSnapshots(aggregatedPerf, volumeSnap);
+      const volumeSnap = volumeProbe?.finish();
+      if (volumeSnap) aggregatedPerf = mergePerfSnapshots(aggregatedPerf, volumeSnap);
       await recordSqlitePhase('after_migrate', n);
       const durationMs = Date.now() - t0;
       diagnostics.elapsedMs = durationMs;
@@ -376,7 +382,7 @@ export async function runNativeAutomatedScenarios(opts: {
       const integrity =
         (await session.db.getFirst<{ integrity_check: string }>('PRAGMA integrity_check'))
           ?.integrity_check ?? null;
-      const fk = await session.db.getAll('PRAGMA foreign_key_check');
+      const fkCount = (await session.db.getFirst<{ n: number }>('SELECT COUNT(*) n FROM pragma_foreign_key_check'))?.n ?? -1;
       const games =
         (await session.db.getFirst<{ n: number }>('SELECT COUNT(*) n FROM games'))?.n ?? null;
       const digests = await readPublishedDigests(session.db, 'guest');
@@ -386,6 +392,7 @@ export async function runNativeAutomatedScenarios(opts: {
       if (digests.source !== independentSourceDigest) {
         throw new Error('source_digest_mismatch_vs_independent_hash');
       }
+      assertLabReference(n, digests.source, digests.target);
       const folders =
         (await session.db.getFirst<{ n: number }>('SELECT COUNT(*) n FROM game_folders'))?.n ??
         null;
@@ -395,13 +402,13 @@ export async function runNativeAutomatedScenarios(opts: {
       const libShape = historicalLibrary(parseHistorical(sourceText));
       lastSqlite = {
         integrityCheck: integrity,
-        foreignKeyCheckCount: fk.length,
+        foreignKeyCheckCount: fkCount,
         games,
         folders,
         annotations,
         digests: { source: digests.source, target: digests.target },
       };
-      const volSummary = volumeSnap.buckets
+      const volSummary = (volumeSnap?.buckets ?? [])
         .slice(0, 5)
         .map((b) => `${b.category}=${b.exclusiveMs.toFixed(0)}ms/${b.calls}`)
         .join(',');
@@ -915,6 +922,8 @@ export async function runNativeAutomatedScenarios(opts: {
       scenarios: results,
       metrics,
       gitSha: readStorageLabGitSha(),
+      versionCode: readStorageLabVersionCode(),
+      instrumented: opts.instrumented !== false,
       sqlite: lastSqlite,
       diagnostics,
       perf: aggregatedPerf,

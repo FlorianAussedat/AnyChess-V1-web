@@ -83,8 +83,8 @@ export async function evaluateIntegrityAfterReopen(
       ?.integrity_check ?? null;
   add(assertions, 'integrity_check', integrity === 'ok', 'ok', integrity);
 
-  const fk = await input.db.getAll('PRAGMA foreign_key_check');
-  add(assertions, 'foreign_key_check', fk.length === 0, 0, fk.length);
+  const fkCount = (await input.db.getFirst<{ n: number }>('SELECT COUNT(*) n FROM pragma_foreign_key_check'))?.n ?? -1;
+  add(assertions, 'foreign_key_check', fkCount === 0, 0, fkCount);
 
   const games =
     (await input.db.getFirst<{ n: number }>('SELECT COUNT(*) n FROM games'))?.n ?? null;

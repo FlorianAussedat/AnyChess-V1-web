@@ -86,7 +86,7 @@ export function matrixReportsBySizeFromHistory(
     const key = String(
       h.size ?? h.report.diagnostics?.selectedSize ?? 'unknown',
     );
-    if (!out[key]) out[key] = h.report;
+    if (!out[key]) out[key] = h.report.gitSha || !h.gitSha ? h.report : { ...h.report, gitSha: h.gitSha };
   }
   return out;
 }

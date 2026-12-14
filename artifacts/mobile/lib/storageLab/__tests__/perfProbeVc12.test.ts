@@ -107,11 +107,11 @@ describe('Storage Lab vc12 perfProbe + export prep', () => {
     assert.ok(proofs.historicalHoldProof);
   });
 
-  it('exposes 5000 volume + vc12 recipe sizes and versionCode 12', () => {
+  it('exposes 5000 volume + vc12 recipe sizes and versionCode 13', () => {
     assert.ok((LIBRARY_SIZES as readonly number[]).includes(5000));
     assert.deepEqual([...VC12_PIXEL_RECIPE_SIZES], [1000, 5000]);
     assert.ok(VOLUME_BUDGETS[5000]);
-    assert.equal(resolveAndroidVariant('storagelab').expo.android.versionCode, 12);
+    assert.equal(resolveAndroidVariant('storagelab').expo.android.versionCode, 13);
     assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 30);
     assert.equal(resolveAndroidVariant('stable').expo.android.versionCode, 8);
   });
