@@ -95,7 +95,7 @@ Matrice native exécutée (force-stop aux frontières, relecture indépendante),
 
 ### 12. SHA final vérifié sur GitHub
 
-Consigne après push sur `cursor/library-product-02c-252d` / PR #233 (brouillon). Remplacer cette ligne par le SHA exact retourné par GitHub au moment du push.
+`804530c67b0428c581a366341a2a1bc9f4b8587a` sur `cursor/library-product-02c-252d` / PR #233 (brouillon).
 
 ## Verdict
 
