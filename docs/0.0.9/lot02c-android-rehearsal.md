@@ -1,8 +1,8 @@
 # 02C · recette Android isolée — Storage Rehearsal
 
-APK vc1 livrée. Storage Lab vc13 non modifié. `ANDROID_PRODUCT_REHEARSAL = false` dans les variantes distribuées.
+APK vc2 livrée (correctif démarrage). Storage Lab vc13 non modifié. `ANDROID_PRODUCT_REHEARSAL = false` dans les variantes distribuées.
 
-Livraison : [lot02c-product-rehearsal-vc1.md](lot02c-product-rehearsal-vc1.md) · Protocole : [lot02c-product-rehearsal-pixel-protocol.md](lot02c-product-rehearsal-pixel-protocol.md).
+Livraison : [lot02c-product-rehearsal-vc2.md](lot02c-product-rehearsal-vc2.md) · Boot fix : [lot02c-product-rehearsal-vc2-boot-fix.md](lot02c-product-rehearsal-vc2-boot-fix.md) · Protocole : [lot02c-product-rehearsal-pixel-protocol.md](lot02c-product-rehearsal-pixel-protocol.md).
 
 ## Cible isolée
 
@@ -13,7 +13,7 @@ Variante Expo / EAS : `resolveAndroidVariant('rehearsal')` + profil `eas.json` �
 |---|---|
 | applicationId | `com.anychess.storage.rehearsal` |
 | scheme | `anychessstoragerehearsal` |
-| version / versionCode | `0.0.9` / `1` (indépendant de Stable 8 / Preview 30 / Lab 13) |
+| version / versionCode | `0.0.9` / `2` (indépendant de Stable 8 / Preview 30 / Lab 13) |
 | répertoire de données (hint) | `anychess-rehearsal` |
 | DB openings | `rehearsal-openings.db` |
 | DB score | `rehearsal-score-<owner>.db` |

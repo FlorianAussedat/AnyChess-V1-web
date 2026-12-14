@@ -6,9 +6,9 @@ Recette produit isolée. **Aucun ADB requis.** Ne pas toucher Stable, Preview, D
 | --- | --- |
 | Application | AnyChess Storage Rehearsal |
 | Package | `com.anychess.storage.rehearsal` |
-| Version | `0.0.9` · versionCode `1` |
-| Fichier | `AnyChess-Storage-Rehearsal-0.0.9-vc1.apk` |
-| Tag | `v0.0.9-storage-rehearsal-vc1` |
+| Version | `0.0.9` · versionCode `2` (installer **par-dessus** vc1, même signature) |
+| Fichier | `AnyChess-Storage-Rehearsal-0.0.9-vc2.apk` |
+| Tag | `v0.0.9-storage-rehearsal-vc2` |
 | Données | synthétiques uniquement |
 | Réseau | services distants désactivés dans le binaire ; mode avion recommandé en plus |
 
