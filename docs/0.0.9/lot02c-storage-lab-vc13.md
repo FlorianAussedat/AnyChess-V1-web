@@ -2,20 +2,26 @@
 
 ## Décision de livraison
 
-Code candidat `fda93fdfba99dd2ad7201742e6562b9e38b7ba0e`, PR #231 brouillon. La configuration Android résolue donne `com.anychess.storagelab`, versionCode **13**, mises à jour OTA désactivées. Preview reste à 30 et Stable à 8. Aucun changement de schéma, de format de bibliothèque ou de journal, de backend produit ou de Supabase. Tests sur données synthétiques uniquement.
+**Qualification synthétique Pixel clôturée le 14 décembre 2026.** La migration reste désactivée dans AnyChess. Aucun build vc14 prévu. Les PR #231 (Lab) et #230 (moteur) restent en brouillon.
 
-**APK en attente de signature.** Le prébuild isolé échoue dans `withStorageLabSigning` faute de configuration du keystore Lab. L'environnement ne fournit ni SDK Android, ni adb, ni Pixel. Le SHA du certificat public ne permet pas de signer. Aucun APK de substitution, aucune mesure Pixel vc13 et aucune interruption physique revendiquée. La validation de la mise à jour sur le certificat historique reste obligatoire.
+[Livraison vc13](https://github.com/FlorianAussedat/AnyChess-V1-web/releases/tag/storage-lab-vc13) · `com.anychess.storagelab` · arm64-v8a · Git embarqué `63b5d48da85a02a9dc64b29d0a3474af10ac76f5`. Le commit fda93fd contient le code, le suivant ajoute la documentation. Le compte rendu de compilation indique une signature identique à vc12 et un SHA-256 APK `02b198ef4de733e24e09a4a93477ba57e1ed9d3dc3626b7378a228a17b3f42b5`. Les exports confirment le SHA Git. La signature et le fichier APK n’ont pas été revérifiés ici.
 
-## Référence Pixel
+## Résultats Pixel
 
-| Parties | Git Android | vc | ms | PSS observée KiB | État |
-|---:|---|---:|---:|---:|---|
-| 100 | à lire dans la matrice d'origine | inconnue | — | — | historique exclu |
-| 1 000 | 3dabef8814a8af1e18f0409b27d60ad469de9651 | 12 | 49 716 | — | validé |
-| 5 000 | 3dabef8814a8af1e18f0409b27d60ad469de9651 | 12 | 288 384 | 304 722 | validé |
-| 10 000 | à lire dans la matrice d'origine | inconnue | — | — | historique exclu |
-| 1 000 | à vérifier dans l'APK | 13 | — | — | cible indicative 10–15 s |
-| 5 000 | à vérifier dans l'APK | 13 | — | — | cible indicative 30–60 s |
+[Extrait des cinq exports consolidés](lot02c-storage-lab-vc13-pixel.json), PerfProbe activé. Une mesure de migration par volume, distincte de la durée de la matrice complète. Les anciennes lignes 100 et 10 000 du premier export venaient de vc11. Seuls les deux volumes validés sous vc12 servent de référence Android.
+
+| Parties | vc12 (ms) | vc13 (ms) | Validation vc13 (ms) | PSS maximale observée vc13 (Kio) | Interprétation |
+|---:|---:|---:|---:|---:|---|
+| 1 000 | 49 716 | 15 095 | 6 095 | 183 313 | −69,6 %, cible haute dépassée de 95 ms |
+| 5 000 | 288 384 | 79 607 | 33 205 | 183 313 | −72,4 %, cible de 60 s dépassée |
+| 10 000 | — | 291 541 | 191 351 | 260 291 | verrouillage signalé, essai non répété |
+| 50 000 | — | 784 339 | 331 623 | 784 444 | essai de charge synthétique |
+
+Les quatre matrices comptent dix scénarios automatiques réussis, intégrité SQLite OK, zéro violation FK, relecture après réouverture réussie. Les paires de digests source et cible concordent avec la référence Node vc12 jusqu’à 10 000 et avec un rejeu Node vc13 au même SHA à 50 000. À ce dernier palier, la base atteint 179 470 336 octets. Aucun plafond de capacité utilisateur ne découle de ces fixtures.
+
+**Interruption physique distincte, 202 parties invité.** Après commit en phase de copie, curseur 100, deux dossiers, un en-tête et 97 parties. Après arrêt forcé rapporté par Florian et relance, même opération au curseur 100. Publication de la génération 1 sans doublon, 202 parties, autant de sources et d’annotations, deux dossiers et deux suppressions. Reprise à 03:00:31 UTC, contrôle indépendant à 03:01:09 UTC, 14 assertions réussies. Le JSON final ne signale aucun contrôle Lab restant. Les PID externes ne sont pas documentés. Le bandeau historique « armed=false » contredisait le diagnostic avant reprise. Distinguer preuve passée, attente active et reprise possible lors du prochain travail sur le diagnostic.
+
+**Limites.** L’écart entre durée et PerfProbe atteint 86,50 s à 10 000 avec 366 échantillons mémoire manqués, contre 0,60 s et zéro à 50 000. Le verrouillage est une explication plausible. La PSS identique à 1 000 et 5 000 ne démontre aucun gain mémoire. À 50 000, environ 766 Mio observés justifient une étude ultérieure. Le test de charge ne remplace ni une copie depuis un AsyncStorage natif saturé ni la validation de parties longues et fortement annotées. Voir les [conditions de passage](roadmap.md#décisions-de-passage).
 
 À 5 000 sur vc12, validation 147 963 ms, lectures 85 684 ms, écritures 67 544 ms, SHA-256 66 946 ms, canonicalisation 19 417 ms. Ces temps inclusifs se chevauchent. Ne pas les additionner. Les mesures 100 et 10 000 ci-dessous sont de nouvelles exécutions Node.
 
@@ -104,7 +110,7 @@ Dans les deux suites, arrêt du seul processus enfant syncResilience après plus
 - `lib/theoreticalEndgame/analysis/__tests__/postGameGrade.engine.test.ts`
 - `lib/ui/__tests__/appDialog.test.ts`
 
-## Recette Pixel à exécuter après signature
+## Protocole de reproduction sur Pixel
 
 1. Dans un checkout propre du SHA candidat, utiliser le [profil de construction Storage Lab](lot02c-storage-lab.md) et son keystore historique. Vérifier avec `apksigner verify --print-certs`, `aapt dump badging` et `unzip -p app-release.apk assets/anychess-git-sha.txt`. Exiger SHA-256 certificat `EA:28:7E:0C:BE:0B:C4:5B:4A:54:3C:C1:E0:F4:2A:0E:D6:35:9D:EC:78:CD:73:8F:3F:6A:9C:67:CF:5C:6F:07`, package Lab et code 13. Vérifier aussi le SHA embarqué et calculer le SHA-256 de l'APK. Installer en mise à jour sans désinstallation, sans purge.
 2. Exporter d'abord l'historique vc12. Relever la version, le SHA, la température, l'espace libre et l'état mémoire. Lancer hors ligne 1 000 puis 5 000 avec PerfProbe ON, même appareil et même scénario que vc12. Exporter TXT et JSON après chaque volume. Vérifier chaque paire complète, la phase validating, les compteurs, PSS, la mémoire disponible et la réouverture. Calculer pour chaque volume 100 × (1 − durée vc13 / durée vc12). Refaire OFF après refroidissement puis ON en inversant l'ordre pour tester l'effet de chauffe. Une nouvelle matrice du même volume remplace la précédente dans l'historique.

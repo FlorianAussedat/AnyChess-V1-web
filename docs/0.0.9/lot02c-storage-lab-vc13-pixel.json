@@ -1,0 +1,136 @@
+{
+  "gitSha": "63b5d48da85a02a9dc64b29d0a3474af10ac76f5",
+  "versionCode": 13,
+  "instrumented": true,
+  "matrices": {
+    "1000": {
+      "generatedAt": "2026-12-14T01:45:36.070Z",
+      "durationMs": 15095,
+      "perfMs": 14971.194749981165,
+      "validatingMs": 6095,
+      "pss": {
+        "observedPeakPssKb": 183313,
+        "sampleCount": 99,
+        "missedSampleEstimate": 0
+      },
+      "sqlite": {
+        "integrityCheck": "ok",
+        "foreignKeyCheckCount": 0,
+        "games": 1000,
+        "folders": 2,
+        "annotations": 1000,
+        "digests": {
+          "source": "dba5023f720870d1401b04ba39d14b9b61a14ba0d4de37022553c352ffa5b553",
+          "target": "594c64c63731540c2bd0a2ceefb00a5c713f1b5c546744231d6afd272b881627"
+        }
+      }
+    },
+    "5000": {
+      "generatedAt": "2026-12-14T01:47:56.827Z",
+      "durationMs": 79607,
+      "perfMs": 79478.59736900032,
+      "validatingMs": 33205,
+      "pss": {
+        "observedPeakPssKb": 183313,
+        "sampleCount": 446,
+        "missedSampleEstimate": 20
+      },
+      "sqlite": {
+        "integrityCheck": "ok",
+        "foreignKeyCheckCount": 0,
+        "games": 5000,
+        "folders": 2,
+        "annotations": 5000,
+        "digests": {
+          "source": "ce324f7b6aba80da4dfd0abd362d492045afdd28a8ed1fc8392207be52438686",
+          "target": "001947a0b956c088ed127818c9ee2dd7d1cab3d0ecb91f29517b27ef4cf495c5"
+        }
+      }
+    },
+    "10000": {
+      "generatedAt": "2026-12-14T03:09:43.878Z",
+      "durationMs": 291541,
+      "perfMs": 205037.8134150058,
+      "validatingMs": 191351,
+      "pss": {
+        "observedPeakPssKb": 260291,
+        "sampleCount": 1249,
+        "missedSampleEstimate": 366
+      },
+      "sqlite": {
+        "integrityCheck": "ok",
+        "foreignKeyCheckCount": 0,
+        "games": 10000,
+        "folders": 2,
+        "annotations": 10000,
+        "digests": {
+          "source": "a10df7fa367aae9a4133a8a8e9bb5f714969fdcf892698abed97cf46de13d406",
+          "target": "d91c3562b1b34b37e12aec3adb4a5965a6954077c4c962f5986d16fed06744b7"
+        }
+      }
+    },
+    "50000": {
+      "generatedAt": "2026-12-14T04:26:20.098Z",
+      "durationMs": 784339,
+      "perfMs": 783737.9804849774,
+      "validatingMs": 331623,
+      "pss": {
+        "observedPeakPssKb": 784444,
+        "sampleCount": 4745,
+        "missedSampleEstimate": 0
+      },
+      "sqlite": {
+        "integrityCheck": "ok",
+        "foreignKeyCheckCount": 0,
+        "games": 50000,
+        "folders": 2,
+        "annotations": 50000,
+        "digests": {
+          "source": "019c0064abc854ec12d6ca20fb5e9cf3907979c2b7c18b73274c94925ba411e3",
+          "target": "3ea73c83aa4a120a51b85cad58c79a440da14c3f53b16536da87cefe1840f188"
+        }
+      }
+    }
+  },
+  "forcedClose": {
+    "capturedAt": "2026-12-14T02:56:13.814Z",
+    "journalState": "copying",
+    "cursor": 100,
+    "before": {
+      "foldersCopied": 2,
+      "gamesCopied": 97,
+      "sourcesCopied": 97,
+      "annotationsCopied": 97,
+      "deletedCopied": 0,
+      "bytesCopied": 123918
+    },
+    "resumeStartCursor": 100,
+    "sameOperationId": true,
+    "noDuplication": true,
+    "after": {
+      "foldersCopied": 2,
+      "gamesCopied": 202,
+      "sourcesCopied": 202,
+      "annotationsCopied": 202,
+      "deletedCopied": 2,
+      "bytesCopied": 259436
+    },
+    "verifiedAt": "2026-12-14T03:01:09.088Z",
+    "passedAssertions": [
+      "fixture_games_match_size",
+      "integrity_check",
+      "foreign_key_check",
+      "games_count",
+      "folders_count",
+      "source_digest_independent",
+      "source_digest_reread",
+      "target_digest_stable",
+      "backend_published",
+      "generation_published",
+      "migrated_records_expected",
+      "target_digest_recomputed",
+      "verify_rows_projections_counters",
+      "annotations_count"
+    ]
+  }
+}

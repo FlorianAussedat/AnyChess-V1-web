@@ -1,4 +1,6 @@
-# Storage Lab · Rapport de livraison APK
+# Storage Lab · Historique de livraison APK vc12
+
+La [livraison vc13 et sa qualification Pixel](lot02c-storage-lab-vc13.md) sont documentées séparément.
 
 | Champ | Valeur |
 | --- | --- |
