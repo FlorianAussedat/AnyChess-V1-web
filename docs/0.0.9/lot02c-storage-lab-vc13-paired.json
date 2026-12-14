@@ -1,0 +1,161 @@
+{
+  "node": "v24.19.0",
+  "pairs": [
+    {
+      "n": 1000,
+      "onFirst": false,
+      "on": {
+        "ms": 333.116796,
+        "instrumentationMs": 4.241966000003458
+      },
+      "off": {
+        "ms": 256.34389999999996,
+        "instrumentationMs": 0
+      },
+      "deltaMs": 76.77289600000006
+    },
+    {
+      "n": 1000,
+      "onFirst": true,
+      "on": {
+        "ms": 253.06319899999994,
+        "instrumentationMs": 2.1264949999952023
+      },
+      "off": {
+        "ms": 265.5123980000001,
+        "instrumentationMs": 0
+      },
+      "deltaMs": -12.449199000000135
+    },
+    {
+      "n": 1000,
+      "onFirst": false,
+      "on": {
+        "ms": 221.96529999999984,
+        "instrumentationMs": 1.964375999987169
+      },
+      "off": {
+        "ms": 209.18098999999984,
+        "instrumentationMs": 0
+      },
+      "deltaMs": 12.784310000000005
+    },
+    {
+      "n": 1000,
+      "onFirst": true,
+      "on": {
+        "ms": 244.76092599999993,
+        "instrumentationMs": 1.9811930000073517
+      },
+      "off": {
+        "ms": 212.20708100000002,
+        "instrumentationMs": 0
+      },
+      "deltaMs": 32.55384499999991
+    },
+    {
+      "n": 1000,
+      "onFirst": false,
+      "on": {
+        "ms": 369.22295699999995,
+        "instrumentationMs": 2.577772000024197
+      },
+      "off": {
+        "ms": 222.05224899999985,
+        "instrumentationMs": 0
+      },
+      "deltaMs": 147.1707080000001
+    },
+    {
+      "n": 1000,
+      "onFirst": true,
+      "on": {
+        "ms": 285.83884499999976,
+        "instrumentationMs": 1.86360500004821
+      },
+      "off": {
+        "ms": 334.4112699999996,
+        "instrumentationMs": 0
+      },
+      "deltaMs": -48.57242499999984
+    },
+    {
+      "n": 5000,
+      "onFirst": false,
+      "on": {
+        "ms": 1572.2303460000003,
+        "instrumentationMs": 11.254228999709085
+      },
+      "off": {
+        "ms": 1452.0819700000002,
+        "instrumentationMs": 0
+      },
+      "deltaMs": 120.1483760000001
+    },
+    {
+      "n": 5000,
+      "onFirst": true,
+      "on": {
+        "ms": 1285.349033999999,
+        "instrumentationMs": 9.56142699985321
+      },
+      "off": {
+        "ms": 1173.4876700000004,
+        "instrumentationMs": 0
+      },
+      "deltaMs": 111.8613639999985
+    },
+    {
+      "n": 5000,
+      "onFirst": false,
+      "on": {
+        "ms": 1400.9270270000015,
+        "instrumentationMs": 9.790463999721396
+      },
+      "off": {
+        "ms": 1518.981353000001,
+        "instrumentationMs": 0
+      },
+      "deltaMs": -118.05432599999949
+    },
+    {
+      "n": 5000,
+      "onFirst": true,
+      "on": {
+        "ms": 1384.5060289999983,
+        "instrumentationMs": 11.850628999905894
+      },
+      "off": {
+        "ms": 1561.7728090000019,
+        "instrumentationMs": 0
+      },
+      "deltaMs": -177.26678000000356
+    },
+    {
+      "n": 5000,
+      "onFirst": false,
+      "on": {
+        "ms": 1245.936303999999,
+        "instrumentationMs": 9.0596659997791
+      },
+      "off": {
+        "ms": 1373.9933779999992,
+        "instrumentationMs": 0
+      },
+      "deltaMs": -128.05707400000028
+    },
+    {
+      "n": 5000,
+      "onFirst": true,
+      "on": {
+        "ms": 1409.6018629999999,
+        "instrumentationMs": 10.213970999982848
+      },
+      "off": {
+        "ms": 1101.5998059999984,
+        "instrumentationMs": 0
+      },
+      "deltaMs": 308.0020570000015
+    }
+  ]
+}
