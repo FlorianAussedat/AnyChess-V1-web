@@ -574,7 +574,14 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
         'UPDATE games SET display_name=?, updated_at=?, revision=revision+1 WHERE workspace_id=? AND generation=? AND id=?',
         [name.trim() || null, Date.now(), scope.workspaceId, scope.generation, id],
       );
-      return this.loadGameTx(tx, scope, id, true);
+      const game = await this.loadGameTx(tx, scope, id, true);
+      if (game) {
+        const { sealTitle } = await import('./publishedArchive.ts');
+        await sealTitle(tx, scope.workspaceId, scope.generation, id, {
+          display_name: game.displayName ?? null, updated_at: game.updatedAt!, revision: game.revision,
+        });
+      }
+      return game;
     });
   }
 

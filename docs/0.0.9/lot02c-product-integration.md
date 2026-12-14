@@ -57,6 +57,44 @@ La création et l'application d'une sauvegarde personnelle, la synchronisation e
 4. Reprendre puis vérifier indépendamment génération, digests, projections, intégrité et clés étrangères après réouverture. Refuser toute lecture historique après renommage SQLite. Suspendre si le propriétaire, la sauvegarde restaurable ou l'exclusion des autres écrivains restent incertains.
 5. Conserver les deux sources. Une qualification native sur fixture et une décision distincte sont nécessaires avant toute activation réelle. La recette vc13 antérieure ne couvre pas ces changements.
 
+## Troisième passe sur #233 — sauvegardes et comptes
+
+Départ vérifié à `bd1959e6861f0c1921f81a7f7dc342270ae2960e`. Le périmètre est la bibliothèque de parties dans un fichier SQLite synthétique, sous Node. Les espaces invités et de comptes ont chacun un stockage mémoire isolé. Leurs générations SQLite sont déjà publiées et identifiées. La façade documentaire distribuée reste bloquée sur un espace migré. Aucun changement de schéma, de format de fichier ou d'activation.
+
+### Sauvegarder une bibliothèque publiée
+
+`backupPublishedFixture` reconstruit le document depuis les lignes immuables `archive.*` de la génération active. Le document historique de la bibliothèque peut être illisible. Les lectures SQLite sont groupées par 32 clés. L'ordre original des dossiers, les champs inconnus, les valeurs nulles ou absentes, les annotations, analyses, suppressions et PGN sont conservés. La comparaison porte sur le contenu JSON, sans garantie de reproduction des espaces ni de l'ordre des propriétés.
+
+Le renommage est la seule édition SQLite prise en charge ici. La même transaction inscrit sous `title.<génération>.<id>` une empreinte du propriétaire, de la génération, de l'identifiant et des trois colonnes modifiées. L'export contrôle cette empreinte, la progression de la révision et les autres projections, puis vérifie compteurs, chaîne des lots, intégrité et clés étrangères. Toute divergence inexpliquée suspend l'export, y compris un renommage ancien sans preuve. Les vérifications de migration et de publication n'acceptent aucun écart de projection.
+
+Le créateur de sauvegarde personnelle lit ce document et les autres documents de la fixture, sans accéder au profil global. L'archive compressée est redécodée et soumise à la validation métier. Le document extrait doit correspondre exactement au texte fourni. Les limites existantes s'appliquent, dont 16 Mio par document. Le traitement matérialise encore le document et maintient une transaction pendant l'encodage. Une archive en mémoire ne prouve pas que le fichier a été enregistré durablement sur Android. Les digests détectent les altérations accidentelles, sans authentifier l'auteur du fichier.
+
+### Restaurer uniquement la bibliothèque
+
+1. Conserver le fichier cible et une sauvegarde de sécurité récente avec son jeton de génération, d'opération et d'époque. `restorePublishedLibraryFixture` valide les deux archives et leur propriétaire. Une bibliothèque absente entraîne un refus. Les répertoires, préférences et événements de score ne sont pas appliqués.
+2. Vérifier le document actif contre la copie de sécurité sous transaction. Refuser une modification concurrente. Réserver une génération distincte avec `restore_lock`. Le pointeur de publication existant reste intact et les consommateurs sont suspendus.
+3. Réutiliser le journal et les lots de 100, la fermeture physique, la réouverture et la vérification indépendante du coordinateur. Recontrôler la copie de sécurité avant de publier atomiquement le nouveau pointeur, la preuve, le journal et la levée du verrou.
+4. Après une interruption, représenter les mêmes archives et le même jeton. Le curseur validé est réutilisé. Après publication, un rejeu vérifie l'opération publiée sans réappliquer le fichier. Les anciens journaux et générations sont conservés. Une nouvelle restauration explicite de la copie de sécurité peut récupérer les modifications antérieures. Aucun retour automatique.
+5. Si les fichiers ou le jeton sont perdus après réservation, laisser la restauration suspendue. La conservation durable des entrées, le parcours de récupération et la preuve de sauvegarde sur support externe restent indispensables avant activation.
+
+### Changer d'espace
+
+`switchPublishedFixture` vérifie les espaces source et cible et leur identité durable dans une seule transaction SQLite. Le changement d'époque invalide les lecteurs précédents, même après retour au premier compte. Un échec de contrôle de la cible annule aussi le changement d'époque. Les espaces mémoire restent séparés et ne sont jamais recopiés. Cela ne qualifie pas la transition entre session native, espaces historiques stationnés, ouvertures et documents partagés de l'application. Le changement d'espace relit actuellement les deux bibliothèques et reste soumis aux limites de l'export.
+
+### Vérification reproductible
+
+Depuis `artifacts/mobile`, exécuter `node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs lib/gameLibrary/sqlite/__tests__/workspace02c.test.ts`. Les cinq scénarios couvrent les points suivants.
+
+- Comparaison complète de 1 001 parties avec source compressée puis rendue illisible, réouverture, renommage, refus de projection altérée et conservation des clés.
+- Restauration de 103 parties avec deux interruptions injectées, après commit et pendant publication, refus d'une autre archive à la reprise, réouverture et rejeu sans duplication.
+- Trois espaces dans le même fichier, retour A → invité → B → A sans fermeture intermédiaire, ancienne lecture refusée, mauvais propriétaire rejeté et contrôle après réouverture.
+- Enveloppes personnelles v1 et v2, bibliothèque historique v1, contrôle du digest, préférence inchangée, édition concurrente et restauration de la copie de sécurité.
+- Refus de rattachement après changement de génération d'espace avec le même propriétaire.
+
+Le contrôle TypeScript sans émission passe. Les 37 fichiers ciblés passent, dont 9 SQLite, 14 Storage Lab et 14 pour le démarrage, les comptes, les sauvegardes, les parties et l'analyse. Le fichier supplémentaire `analysesLibraryUi.test.ts` conserve 7 cas réussis sur 8 avec la même assertion `importPgnText`. Suite générale non rejouée.
+
+Les interruptions sont des exceptions contrôlées sous Node. La validation Android devra inclure un arrêt physique, la reprise depuis des fichiers persistés hors du processus et le contrôle indépendant des autres données de chaque compte. Pas de validation sur données personnelles.
+
 ## Avant activation
 
 - Éprouver le routage dans les écrans natifs avec des comptes isolés, notamment les sessions de lecteur, la navigation après changement de compte et les listes paginées.

@@ -1,3 +1,4 @@
+import type { TitleEdit } from './publishedArchive.ts';
 import type {
   SqlValue,
   OpeningsSqlDatabase as Db,
@@ -57,6 +58,7 @@ export async function batch(
   start: number,
   counts: Counters,
   verify: boolean,
+  verifiedTitles?: ReadonlyMap<string, TitleEdit>,
 ) {
   const probe = getActivePerfProbe();
   const outer = verify ? 'verify_projections' : 'copy';
@@ -213,6 +215,7 @@ export async function batch(
           platform: g.platform ?? null,
           external_id: g.externalId ?? null,
           unknown_fields_json: g.unknownFields == null ? null : JSON.stringify(g.unknownFields),
+          ...(verify ? verifiedTitles?.get(g.id) : undefined),
           analysis_meta_json: g.analysis == null ? null : JSON.stringify(g.analysis),
         },
       );
@@ -250,6 +253,7 @@ export async function verifyRows(
   expected: Counters,
   chain: string,
   last: string,
+  verifiedTitles?: ReadonlyMap<string, TitleEdit>,
 ) {
   const probe = getActivePerfProbe();
   const counts = emptyMigrationCounters();
@@ -258,7 +262,7 @@ export async function verifyRows(
     tail = '',
     batches = 0;
   while (cursor < lengthOf(lib)) {
-    const page = await batch(db, scope, lib, cursor, counts, true);
+    const page = await batch(db, scope, lib, cursor, counts, true, verifiedTitles);
     batches++;
     const proof = probe
       ? await probe.span('sqlite_select', () =>

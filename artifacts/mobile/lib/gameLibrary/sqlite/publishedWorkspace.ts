@@ -1,0 +1,106 @@
+import type { OpeningsSqlDatabase as Db } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
+import { readControl, recordWorkspace } from '../../openingsSqlite/workspaceControl.ts';
+import { MemoryKeyValueStorage, type KeyValueStorage } from '../../storage/KeyValueStorage.ts';
+import { createPersonalBackup } from '../../personalBackup/createBackup.ts';
+import { previewPersonalBackup } from '../../personalBackup/restoreBackup.ts';
+import { sha256Hex } from './fingerprints.ts';
+import { requireProof as check } from './historicalLibrary.ts';
+import { libraryRoute } from './migrationCoordinator.ts';
+import { identity, sourceKey } from './migrationSource.ts';
+import { publishedDocument } from './publishedArchive.ts';
+import { openPublishedStore } from './publishedStore.ts';
+
+export type FixtureSpace = { owner: string; kv: MemoryKeyValueStorage };
+export type SafetyCopy = {
+  fileText: string;
+  generation: number;
+  epoch: number;
+  workspace: string | null;
+  operation: string;
+};
+export async function checkedLibrary(raw: string, owner: string) {
+  const result = await previewPersonalBackup(raw, owner);
+  check(result.ok, 'backup_invalid');
+  check(!result.preview.accountMismatch, 'owner_changed');
+  const text = result.preview.envelope.docs[sourceKey];
+  check(typeof text === 'string', 'backup_library_missing');
+  return text;
+}
+
+async function current(tx: Db, { owner, kv }: FixtureSpace) {
+  check(
+    kv instanceof MemoryKeyValueStorage &&
+      typeof process !== 'undefined' &&
+      process.release?.name === 'node',
+    'synthetic_only',
+  );
+  await openPublishedStore(tx, owner, kv);
+  const route = await libraryRoute(tx, owner);
+  check(route.lock && route.generation, 'backend_invalid');
+  const generation = Number(route.generation);
+  const workspace = await identity(kv, owner);
+  const text = await publishedDocument(tx, owner, generation, route.lock, workspace);
+  return { operation: route.lock, epoch: route.epoch, generation, workspace, text };
+}
+
+// One owner-specific memory fixture per space. Never pass raw storage to a
+// document writer. The archive reader cannot reach the historical library.
+export function backupPublishedFixture(db: Db, space: FixtureSpace) {
+  return db.withTransaction(async (tx) => {
+    const { owner, kv } = space;
+    const { text, ...token } = await current(tx, space);
+    const deny = async () => {
+      throw Error('consumer_suspended');
+    };
+    const storage: KeyValueStorage = {
+      getAllKeys: () => kv.getAllKeys(),
+      getItem: (key) => (key === sourceKey ? Promise.resolve(text) : kv.getItem(key)),
+      setItem: deny,
+      removeItem: deny,
+    };
+    const backup = await createPersonalBackup({ storage, omitProfile: true });
+    check((await checkedLibrary(backup.fileText, owner)) === text, 'digest_mismatch');
+    check((await identity(kv, owner)) === token.workspace, 'owner_changed');
+    return { ...token, ...backup };
+  });
+}
+
+// The transaction only changes the active SQL owner. Both KV namespaces stay
+// parked in place. A target failure rolls back the epoch as well as the pointer.
+export function switchPublishedFixture(
+  db: Db,
+  from: FixtureSpace,
+  expectedEpoch: number,
+  to: FixtureSpace,
+) {
+  return db.withTransaction(async (tx) => {
+    check(from.owner !== to.owner && from.kv !== to.kv, 'owner_changed');
+    const initial = await current(tx, from);
+    check(initial.epoch === expectedEpoch, 'stale_library');
+    const control = await readControl(tx);
+    check(control && control.owner === from.owner && !control.pending, 'owner_changed');
+    await recordWorkspace(tx, control, to.owner, null);
+    const target = await current(tx, to);
+    check(
+      (await identity(from.kv, from.owner)) === initial.workspace &&
+        (await identity(to.kv, to.owner)) === target.workspace,
+      'owner_changed',
+    );
+    check(target.epoch === expectedEpoch + 1, 'stale_library');
+    return target.epoch;
+  });
+}
+
+export async function checkedRestore(owner: string, raw: string, safety: SafetyCopy) {
+  const { fileText, epoch, generation, workspace, operation } = safety;
+  const document = await checkedLibrary(raw, owner);
+  const previous = await checkedLibrary(fileText, owner);
+  return {
+    document,
+    previousDigest: await sha256Hex(previous),
+    epoch,
+    generation,
+    workspace,
+    operation,
+  };
+}

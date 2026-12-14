@@ -4,6 +4,8 @@ import type { OpeningsSqlDatabase as Db } from '../../openingsSqlite/OpeningsSql
 import { MemoryKeyValueStorage, type KeyValueStorage } from '../../storage/KeyValueStorage.ts';
 import { isStorageLabRuntime } from '../../storageLab/environment.ts';
 import { requireProof as check } from './historicalLibrary.ts';
+import { sha256Hex } from './fingerprints.ts';
+import { libraryRoute } from './migrationCoordinator.ts';
 import { bindLibrary } from './libraryAccess.ts';
 import { hasLibrarySchema } from './legacyAccess.ts';
 import { identity } from './migrationSource.ts';
@@ -34,7 +36,19 @@ export async function openPublishedStore(db: Db, owner: string, kv: KeyValueStor
       'library_schema_invalid',
     );
     const live = await identity(kv, owner);
-    if (generation === undefined) generation = live;
+    if (generation === undefined) {
+      const route = await libraryRoute(tx, owner);
+      check(route.backend === 'sqlite_v1' && route.lock, 'consumer_suspended');
+      const row = await tx.getFirst<{ detail_json: string }>(
+        'SELECT detail_json FROM migration_operations WHERE owner_id=? AND operation_id=?',
+        [owner, route.lock],
+      );
+      check(
+        row && JSON.parse(row.detail_json).remote === (await sha256Hex(live ?? '')),
+        'stale_library',
+      );
+      generation = live;
+    }
     check(live === generation, 'stale_library');
     check(!retired, 'stale_library');
   };

@@ -90,6 +90,8 @@ async function createPersonalBackupAdmitted(input?: {
   compression?: 'none' | 'gzip';
   now?: Date;
   includeScore?: boolean;
+  /** Isolated workspaces must not inherit the global profile. */
+  omitProfile?: boolean;
 }): Promise<CreatePersonalBackupResult> {
   const storage = input?.storage ?? defaultKeyValueStorage;
   const onProgress = input?.onProgress;
@@ -98,7 +100,7 @@ async function createPersonalBackupAdmitted(input?: {
 
   let username: string | null = null;
   try {
-    username = profileStore.getProfile()?.username ?? null;
+    if (!input?.omitProfile) username = profileStore.getProfile()?.username ?? null;
   } catch {
     username = null;
   }
