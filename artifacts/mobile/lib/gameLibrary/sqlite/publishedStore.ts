@@ -116,5 +116,30 @@ export async function openPublishedStore(db: Db, owner: string, kv: KeyValueStor
     rename(id: string, name: string) {
       return access.run('library', (repo) => repo.renameGame(id, name));
     },
+    createFolder(
+      name: string,
+      parentId: string | null = null,
+      options?: { systemKey?: 'unfiled'; id?: string },
+    ) {
+      return access.run('mutate', (repo) => repo.createFolder(name, parentId, options));
+    },
+    renameFolder(id: string, name: string) {
+      return access.run('mutate', (repo) => repo.updateFolder(id, { name }));
+    },
+    deleteFolder(id: string, options?: { deleteContents?: boolean }) {
+      return access.run('mutate', (repo) => repo.deleteFolder(id, options));
+    },
+    moveGame(id: string, folderId: string | null) {
+      return access.run('mutate', (repo) => repo.moveGame(id, folderId));
+    },
+    deleteGame(id: string) {
+      return access.run('mutate', (repo) => repo.deleteGame(id));
+    },
+    createGame(game: import('./types.ts').StoredGameRecord) {
+      return access.run('mutate', (repo) => repo.createGame(game));
+    },
+    updateGame(id: string, patch: Partial<import('./types.ts').StoredGameRecord>) {
+      return access.run('mutate', (repo) => repo.updateGame(id, patch));
+    },
   };
 }

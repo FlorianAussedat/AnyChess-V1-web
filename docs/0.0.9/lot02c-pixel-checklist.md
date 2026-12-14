@@ -44,3 +44,7 @@
 5. Injecter sur copies de travail un segment manquant, une archive altérée, un conflit de préférence et de score, une lecture native impossible et un budget disque insuffisant. Conserver preuves et sauvegardes. Mesurer durée, mémoire observée et croissance disque par édition. Aucune réussite partielle, aucune synchronisation et aucun nettoyage.
 
 Un écart de propriétaire, un accès au stockage distribué, une perte de champ, une reprise ambiguë ou un envoi réseau arrête la recette. Conserver les fichiers isolés pour analyse.
+
+## Passe 5 · préparation sans APK
+
+Voir [lot02c-android-rehearsal.md](lot02c-android-rehearsal.md). Checklist logicielle prête (`inspectAndroidRehearsalPrep`) ; package Expo, injection d’écrans et points d’arrêt natifs encore ouverts. `ANDROID_PRODUCT_REHEARSAL=false`. **Verdict B** : ne pas construire l’APK de recette tant que les blocages listés dans le [rapport](lot02c-readiness-report.md) ne sont pas levés.

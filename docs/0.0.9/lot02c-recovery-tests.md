@@ -125,3 +125,9 @@ Le cas 1 utilise le store de score et une seconde base SQLite sur fichier derri�
 - En cas de quota ou de manque de disque, préserver les deux images et attendre des ressources suffisantes. En cas d’identité incertaine, exiger le retour à la liaison vérifiée. Un changement d’époque requiert une résolution explicite.
 - En cas de copie absente, tronquée, illisible ou de digest divergent, garder la route fermée. Une remise à disposition contrôlée des octets de même empreinte nécessitera un outil dédié. Aucune réparation automatique.
 - Face à un troisième contenu, garder les versions en conflit et demander une décision de rapprochement. Ne jamais annoncer la réussite sur le seul pointeur publié. Voir le [rapport](lot02c-readiness-report.md) pour les limites inter-moteurs.
+
+## Passe 5 · diagnostic de démarrage et mutations
+
+- `runStorageMigrations` appelle `inspectDurableStorageBarrier` avant le routage legacy. Une intention de restore / prepare non publié produit `StartupBlocked` avec `diagnosis` FR/EN (`recoverable`, `publication_uncertain`, `owner_mismatch`, etc.). Aucune reprise automatique, aucun reset.
+- Le cas 7 de recovery04 utilise désormais des mutations ciblées (même génération). Les tombstones et extensions restent vérifiés via backup live. Ordonnancement des tombstones comparé après tri.
+- Nouveaux tests : `storageCoordination.test.ts`, `pass5MutationPerf.test.ts`, `pass5ScaleBench.test.ts`, `androidRehearsalPrep.test.ts`.

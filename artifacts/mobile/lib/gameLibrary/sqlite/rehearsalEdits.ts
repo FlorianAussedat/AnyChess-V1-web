@@ -1,16 +1,19 @@
+/**
+ * Lot 02C pass 5 — targeted post-publication library edits.
+ *
+ * Ordinary edits mutate the active SQL generation in place. Sealed migration
+ * archives stay untouched; each edit records a durable mutation seal.
+ * Full-generation restore remains available for workspace restore only.
+ */
 import type { GameLibrarySnapshot, ImportedChessGame } from '../types.ts';
-import { ensureUnfiledGameFolderInSnapshot, isUnfiledGameFolder } from '../unfiledFolder.ts';
-import { collectDescendantFolderIds, newLibraryFolderId } from '../folders.ts';
-import { sourceKey } from './migrationSource.ts';
-import { parseHistorical, historicalLibrary, requireProof as check } from './historicalLibrary.ts';
-import { buildEnvelope, encodeBackupFile } from '../../personalBackup/format.ts';
-import { buildBackupInventory } from '../../personalBackup/inventory.ts';
-import {
-  workspaceBackup,
-  prepareWorkspaceRestore,
-  resumeWorkspaceRestore,
-  type RecoveryPort,
-} from './workspaceRecovery.ts';
+import { isUnfiledGameFolder, UNFILED_GAME_FOLDER_ID } from '../unfiledFolder.ts';
+import { requireProof as check } from './historicalLibrary.ts';
+import { openPublishedStore } from './publishedStore.ts';
+import { libraryRoute } from './migrationCoordinator.ts';
+import { sealMutation } from './publishedArchive.ts';
+import { runStorageExclusive } from '../../storage/storageCoordination.ts';
+import type { RecoveryPort } from './workspaceRecovery.ts';
+import type { StoredGameRecord } from './types.ts';
 
 export type Edit =
   | { kind: 'unfiled' }
@@ -19,106 +22,130 @@ export type Edit =
   | { kind: 'deleteFolder'; id: string; contents: boolean }
   | { kind: 'move'; id: string; folderId: string | null }
   | { kind: 'delete'; id: string }
-  | { kind: 'add'; games: ImportedChessGame[] };
+  | { kind: 'add'; games: ImportedChessGame[] }
+  | {
+      kind: 'annotate';
+      id: string;
+      annotations: NonNullable<StoredGameRecord['annotations']>;
+    };
 
-// Deliberately expensive, isolated compatibility path. A mutation never
-// rewrites a published archive or invalidates its existing migration proof.
+function asStored(game: ImportedChessGame): StoredGameRecord {
+  return {
+    ...game,
+    revision: game.updatedAt ? 1 : 1,
+  };
+}
+
+/**
+ * Apply one structural edit without rebuilding the library generation.
+ * Returns the same generation; archives remain the historical migration proof.
+ */
 export async function applyRehearsalEdit(
   port: RecoveryPort,
   edit: Edit,
   assertCurrent: () => Promise<void>,
 ) {
-  await assertCurrent();
-  const safety = await workspaceBackup(port);
-  await assertCurrent();
-  const snapshot: GameLibrarySnapshot = parseHistorical(safety.envelope.docs[sourceKey]!);
-  check(snapshot.version === 2, 'consumer_suspended');
-  const { games, folders } = snapshot;
-  const deleted = new Set(snapshot.syncDeletedIds);
-  const now = Date.now();
-  const unfiled = () => {
-    const next = ensureUnfiledGameFolderInSnapshot(snapshot.folders);
-    snapshot.folders = next.folders;
-    return next.unfiled.id;
-  };
-  let id =
-    edit.kind === 'unfiled' || edit.kind === 'add' || edit.kind === 'createFolder' ? '' : edit.id;
-  switch (edit.kind) {
-    case 'unfiled':
-      id = unfiled();
-      break;
-    case 'createFolder':
-      id = newLibraryFolderId();
-      folders.push({
-        id,
-        name: edit.name.trim(),
-        parentId: edit.parentId,
-        createdAt: now,
-        updatedAt: now,
-      });
-      break;
-    case 'renameFolder': {
-      const folder = folders.find((f) => f.id === id);
-      check(folder && !isUnfiledGameFolder(folder), 'folder_locked');
-      folder.name = edit.name.trim();
-      folder.updatedAt = now;
-      break;
-    }
-    case 'deleteFolder': {
-      check(
-        folders.some((f) => f.id === id),
-        'folder_missing',
-      );
-      const ids = new Set(collectDescendantFolderIds(folders, id));
-      check(!folders.some((f) => ids.has(f.id) && isUnfiledGameFolder(f)), 'folder_locked');
-      ids.forEach((k) => deleted.add(k));
-      snapshot.folders = folders.filter((f) => !ids.has(f.id));
-      for (const game of games)
-        if (game.folderId && ids.has(game.folderId)) {
-          if (edit.contents) deleted.add(game.id);
-          else {
-            game.folderId = unfiled();
-            game.updatedAt = now;
+  return runStorageExclusive(
+    'library-mutation',
+    port.owner,
+    async (assertOwner) => {
+      await assertCurrent();
+      await assertOwner();
+      const store = await openPublishedStore(port.db, port.owner, port.kv);
+      const route = await port.db.withTransaction((tx) => libraryRoute(tx, port.owner));
+      check(route.backend === 'sqlite_v1' && route.generation, 'consumer_suspended');
+      const generation = Number(route.generation);
+      let id =
+        edit.kind === 'unfiled' || edit.kind === 'add' || edit.kind === 'createFolder'
+          ? ''
+          : edit.id;
+
+      await assertCurrent();
+      await assertOwner();
+
+      switch (edit.kind) {
+        case 'unfiled': {
+          const existing = await store.folder(UNFILED_GAME_FOLDER_ID);
+          if (existing) {
+            id = existing.id;
+            break;
           }
+          const folder = await store.createFolder('Non classées', null, {
+            systemKey: 'unfiled',
+            id: UNFILED_GAME_FOLDER_ID,
+          });
+          id = folder.id;
+          break;
         }
-      break;
-    }
-    case 'move': {
-      const game = games.find((g) => g.id === id);
-      check(game, 'game_missing');
-      game.folderId = edit.folderId ?? unfiled();
-      game.updatedAt = now;
-      break;
-    }
-    case 'delete':
-      check(
-        games.some((g) => g.id === id),
-        'game_missing',
-      );
-      deleted.add(id);
-      break;
-    case 'add':
-      for (const game of edit.games) {
-        check(!deleted.has(game.id), 'deleted_id');
-        games.push({ ...game, folderId: game.folderId ?? unfiled() });
+        case 'createFolder': {
+          const folder = await store.createFolder(edit.name, edit.parentId);
+          id = folder.id;
+          break;
+        }
+        case 'renameFolder': {
+          const folder = await store.folder(id);
+          check(folder && !isUnfiledGameFolder(folder), 'folder_locked');
+          const updated = await store.renameFolder(id, edit.name);
+          check(updated, 'folder_missing');
+          break;
+        }
+        case 'deleteFolder': {
+          check(await store.folder(id), 'folder_missing');
+          await store.deleteFolder(id, { deleteContents: edit.contents });
+          break;
+        }
+        case 'move': {
+          const game = await store.game(id);
+          check(game, 'game_missing');
+          const moved = await store.moveGame(id, edit.folderId);
+          check(moved, 'game_missing');
+          break;
+        }
+        case 'delete': {
+          check(await store.game(id), 'game_missing');
+          await store.deleteGame(id);
+          break;
+        }
+        case 'add': {
+          for (const game of edit.games) {
+            const created = await store.createGame(asStored(game));
+            id = created.id;
+          }
+          break;
+        }
+        case 'annotate': {
+          const updated = await store.updateGame(id, { annotations: edit.annotations });
+          check(updated, 'game_missing');
+          break;
+        }
       }
-      break;
-  }
-  if (edit.kind === 'delete' || edit.kind === 'deleteFolder') {
-    snapshot.games = games.filter((g) => !deleted.has(g.id));
-    snapshot.syncDeletedIds = [...deleted];
-  }
-  const text = JSON.stringify(snapshot);
-  historicalLibrary(parseHistorical(text));
-  const docs = { ...safety.envelope.docs, [sourceKey]: text };
-  const target = await buildEnvelope({
-    docs,
-    inventory: buildBackupInventory(docs),
-    accountScope: { ownerId: port.owner },
-    scoreJournal: safety.envelope.scoreJournal,
-  });
-  await assertCurrent();
-  await prepareWorkspaceRestore(port, encodeBackupFile(target), safety);
-  const result = await resumeWorkspaceRestore(port);
-  return { id, snapshot, epoch: safety.epoch, generation: result.generation };
+
+      await port.db.withTransaction(async (tx) => {
+        await sealMutation(tx, port.owner, generation, {
+          kind: edit.kind,
+          id,
+          at: Date.now(),
+        });
+      });
+
+      await assertCurrent();
+      await assertOwner();
+      // Never force a full localSnapshot here — large corpora refuse page budgets.
+      // Callers re-read the touched entity via published store APIs.
+      const live = await port.db.withTransaction((tx) => libraryRoute(tx, port.owner));
+      check(
+        live.epoch === route.epoch && live.generation === route.generation,
+        'stale_library',
+      );
+      store.retire();
+      const empty: GameLibrarySnapshot = {
+        version: 2,
+        folders: [],
+        games: [],
+        syncDeletedIds: [],
+      };
+      return { id, snapshot: empty, epoch: route.epoch, generation };
+    },
+    { liveStorage: port.kv, db: port.db, detail: edit.kind },
+  );
 }

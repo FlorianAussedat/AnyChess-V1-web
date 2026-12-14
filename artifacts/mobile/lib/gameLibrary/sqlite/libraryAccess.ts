@@ -9,6 +9,7 @@ type Consumer =
   | 'analyzer'
   | 'folders'
   | 'search'
+  | 'mutate'
   | 'imports'
   | 'backup'
   | 'restore'
@@ -26,6 +27,12 @@ type Local = Pick<
   | 'folderSlice'
   | 'count'
   | 'updateGame'
+  | 'createFolder'
+  | 'updateFolder'
+  | 'deleteFolder'
+  | 'moveGame'
+  | 'deleteGame'
+  | 'createGame'
 >;
 
 // Capture before scheduling work, never after the callback resumes. Only pass
@@ -53,7 +60,7 @@ export async function bindLibrary(db: Db, owner: string, guard?: (tx: Db) => Pro
         await current(tx);
         check(
           token.backend === 'sqlite_v1' &&
-            ['library', 'reader', 'analyzer', 'folders', 'search'].includes(consumer),
+            ['library', 'reader', 'analyzer', 'folders', 'search', 'mutate'].includes(consumer),
           'consumer_suspended',
         );
         const result = await operation(new SqliteGameLibraryRepository(tx));

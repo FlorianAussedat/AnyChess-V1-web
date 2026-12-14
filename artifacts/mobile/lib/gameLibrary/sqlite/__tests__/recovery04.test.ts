@@ -370,7 +370,7 @@ test('CloudSyncEngine offline published paths, per-owner parked corpus, stale ca
   }
 });
 
-test('explicit store edits preserve extensions and tombstones across generations without legacy writes', async () => {
+test('explicit store edits preserve extensions and tombstones with targeted mutations without legacy writes', async () => {
   const d = await lab(2);
   try {
     const source = await d.kv.getItem(sourceKey);
@@ -389,7 +389,10 @@ test('explicit store edits preserve extensions and tombstones across generations
     await store.deleteGame('fresh');
     await d.reopen();
     const after = JSON.parse((await workspaceBackup(d)).envelope.docs[sourceKey]!);
-    assert.deepEqual(after.syncDeletedIds, ['old', 'removed', folder.id, child.id, 'fresh']);
+    assert.deepEqual(
+      [...after.syncDeletedIds].sort(),
+      ['old', 'removed', folder.id, child.id, 'fresh'].sort(),
+    );
     assert.equal(after.games[0].source.rawPgn, original.source.rawPgn);
     assert.deepEqual(after.games[0].extra, { future: [1, 2] });
     assert.equal(after.games[0].annotations[0].payload.comment, 'é♞0');

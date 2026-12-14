@@ -77,10 +77,27 @@ export async function legacyDocuments<T>(db: Db, action: () => Promise<T>, switc
 
 export async function reserveLibrary<T>(action: () => Promise<T>) {
   if (activeDocuments) throw Error('consumer_suspended');
+  const { getCombinedBusyLock } = await import('../../storage/storageCoordination.ts');
+  const busy = getCombinedBusyLock();
+  if (busy && !('kind' in busy && String(busy.kind).startsWith('library'))) {
+    // Cloud exclusive ops (restore/account/sync) must outrank a new library reservation.
+    if (
+      busy.kind === 'personal-restore' ||
+      busy.kind === 'boot-recovery' ||
+      busy.kind === 'workspace-restore' ||
+      busy.kind === 'account-switch'
+    )
+      throw Error('consumer_suspended');
+  }
   reservations++;
   try {
     return await action();
   } finally {
     reservations--;
   }
+}
+
+/** True while a multi-document legacy writer or a library reservation is live. */
+export function libraryAdmissionBusy(): boolean {
+  return activeDocuments > 0 || reservations > 0;
 }

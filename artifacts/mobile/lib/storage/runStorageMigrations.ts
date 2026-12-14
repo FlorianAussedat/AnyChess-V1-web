@@ -92,9 +92,15 @@ export function recoveryReason(reason: Reason, language: 'fr' | 'en') {
 }
 export class StartupBlocked extends Error {
   readonly reason: Reason;
-  constructor(reason: Reason) {
+  /** Optional durable coordination diagnosis (never implies auto-reset). */
+  readonly diagnosis?: import('./storageCoordination.ts').StorageBarrierDiagnosis;
+  constructor(
+    reason: Reason,
+    diagnosis?: import('./storageCoordination.ts').StorageBarrierDiagnosis,
+  ) {
     super(reasons[reason]);
     this.reason = reason;
+    this.diagnosis = diagnosis;
   }
 }
 export function startupFailure(error: unknown, fallback: Reason = 'unknown'): StartupBlocked {
@@ -451,11 +457,38 @@ export async function runStorageMigrations(
     const control = await readControl(db);
     if (control && (control.pending || control.owner !== owner)) throw new StartupBlocked('owner');
     // Until activation is authorized, never bootstrap stores or sync from a stale KV copy.
+    // Inspect durable barriers first so an interrupted restore is diagnosed, never reset.
+    {
+      const { inspectDurableStorageBarrier, storageBarrierCopy } = await import(
+        './storageCoordination.ts'
+      );
+      const barrier = await inspectDurableStorageBarrier(db, owner);
+      if (barrier.reason !== 'none' && barrier.reason !== 'busy') {
+        const detail = `${storageBarrierCopy(barrier.reason, 'fr')} / ${storageBarrierCopy(barrier.reason, 'en')}`;
+        throw new StartupBlocked(
+          barrier.reason === 'owner_mismatch'
+            ? 'owner'
+            : barrier.reason === 'sqlite_locked'
+              ? 'locked'
+              : barrier.reason === 'async_quota'
+                ? 'quota'
+                : barrier.reason === 'disk_full'
+                  ? 'full'
+                  : 'interrupted',
+          { ...barrier, detail: barrier.detail ?? detail },
+        );
+      }
+    }
     try {
       await assertLegacyLibrary(db);
     } catch (error) {
-      if (error instanceof Error && error.message === 'consumer_suspended')
-        throw new StartupBlocked('interrupted');
+      if (error instanceof Error && error.message === 'consumer_suspended') {
+        const { inspectDurableStorageBarrier } = await import('./storageCoordination.ts');
+        throw new StartupBlocked(
+          'interrupted',
+          await inspectDurableStorageBarrier(db, owner),
+        );
+      }
       throw error;
     }
     if (!control && restoring && !active) throw new StartupBlocked('owner');

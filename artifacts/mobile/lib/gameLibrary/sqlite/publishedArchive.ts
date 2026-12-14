@@ -7,8 +7,8 @@ import { sha256Hex } from './fingerprints.ts';
 
 export type TitleEdit = { display_name: string | null; updated_at: number; revision: number };
 
-// The migration archive is immutable. Seal the only post-publication change currently
-// supported by the store separately, in the same transaction as the game row.
+// The migration archive is immutable. Seal post-publication title edits separately
+// in the same transaction as the game row.
 export async function sealTitle(
   tx: Db,
   owner: string,
@@ -23,7 +23,42 @@ export async function sealTitle(
   );
 }
 
-export async function publishedDocument(
+export type MutationSeal = {
+  kind: string;
+  id: string;
+  at: number;
+};
+
+/**
+ * Durable proof of a legitimate post-migration structural edit.
+ * Does not rewrite sealed archive.* keys — historical migration integrity stays intact.
+ */
+export async function sealMutation(
+  tx: Db,
+  owner: string,
+  generation: number,
+  edit: MutationSeal,
+) {
+  const seqRow = await tx.getFirst<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM game_library_meta
+     WHERE workspace_id=? AND generation=0 AND key GLOB ?`,
+    [owner, 'mutation.' + generation + '.*'],
+  );
+  const seq = Number(seqRow?.n ?? 0) + 1;
+  const key = 'mutation.' + generation + '.' + seq;
+  await tx.run(
+    'INSERT INTO game_library_meta VALUES(?,0,?,?) ON CONFLICT(workspace_id,generation,key) DO UPDATE SET value=excluded.value',
+    [owner, key, await sha256Hex(JSON.stringify([owner, generation, seq, edit]))],
+  );
+  await tx.run(
+    `INSERT INTO game_library_meta VALUES(?,0,'mutation_revision',?)
+     ON CONFLICT(workspace_id,generation,key) DO UPDATE SET value=excluded.value`,
+    [owner, String(seq)],
+  );
+}
+
+/** Read sealed migration archives without comparing them to live SQL rows. */
+export async function readSealedMigrationDocument(
   tx: Db,
   owner: string,
   generation: number,
@@ -90,7 +125,23 @@ export async function publishedDocument(
     games: records.slice(firstGame, firstDelete),
     ...(header.hasDeleted ? { syncDeletedIds: records.slice(firstDelete) } : {}),
   };
-  const lib = historicalLibrary(doc);
+  return { doc, lib: historicalLibrary(doc), counts, proofs, max, scope };
+}
+
+export async function publishedDocument(
+  tx: Db,
+  owner: string,
+  generation: number,
+  operation: string,
+  workspace: string | null,
+) {
+  const { doc, lib, counts, proofs, max, scope } = await readSealedMigrationDocument(
+    tx,
+    owner,
+    generation,
+    operation,
+    workspace,
+  );
   const edits = new Map<string, TitleEdit>();
   const prefix = 'title.' + generation + '.';
   for (let i = 0; i < lib.games.length; i += 32) {

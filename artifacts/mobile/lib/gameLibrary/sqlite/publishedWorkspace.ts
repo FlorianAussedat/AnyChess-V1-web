@@ -10,7 +10,7 @@ import { sha256Hex } from './fingerprints.ts';
 import { requireProof as check } from './historicalLibrary.ts';
 import { libraryRoute } from './migrationCoordinator.ts';
 import { identity, sourceKey } from './migrationSource.ts';
-import { publishedDocument } from './publishedArchive.ts';
+import { publishedDocument, readSealedMigrationDocument } from './publishedArchive.ts';
 import { openPublishedStore } from './publishedStore.ts';
 
 export type FixtureSpace = { owner: string; kv: KeyValueStorage };
@@ -32,12 +32,58 @@ export async function checkedLibrary(raw: string, owner: string) {
 
 async function current(tx: Db, { owner, kv }: FixtureSpace) {
   rehearsalKind(kv);
-  await openPublishedStore(tx, owner, kv);
   const route = await libraryRoute(tx, owner);
   check(route.lock && route.generation, 'backend_invalid');
   const generation = Number(route.generation);
   const workspace = await identity(kv, owner);
-  const text = await publishedDocument(tx, owner, generation, route.lock, workspace);
+  const mutated = await tx.getFirst<{ value: string }>(
+    `SELECT value FROM game_library_meta
+     WHERE workspace_id=? AND generation=0 AND key='mutation_revision'`,
+    [owner],
+  );
+  // Unchanged generation: archive + title seals remain the backup source.
+  if (!mutated?.value) {
+    await openPublishedStore(tx, owner, kv);
+    const text = await publishedDocument(tx, owner, generation, route.lock, workspace);
+    return { operation: route.lock, epoch: route.epoch, generation, workspace, text };
+  }
+  // After targeted edits, project live SQL. Sealed archives stay the migration
+  // proof and only contribute document/game extras that SQL does not store.
+  const store = await openPublishedStore(tx, owner, kv);
+  const { doc: archived } = await readSealedMigrationDocument(
+    tx,
+    owner,
+    generation,
+    route.lock,
+    workspace,
+  );
+  const live = await store.snapshot();
+  const byId = new Map(
+    (archived.games as Array<{ id: string; extra?: unknown }>).map((g) => [g.id, g]),
+  );
+  const { version: _v, folders: _f, games: _g, syncDeletedIds: _d, ...docExtra } = archived as Record<
+    string,
+    unknown
+  > & {
+    version: number;
+    folders: unknown;
+    games: unknown;
+    syncDeletedIds?: unknown;
+  };
+  const merged = {
+    ...docExtra,
+    version: 2 as const,
+    folders: live.folders,
+    games: live.games.map((game) => {
+      const prior = byId.get(game.id);
+      return prior && Object.prototype.hasOwnProperty.call(prior, 'extra')
+        ? { ...game, extra: prior.extra }
+        : game;
+    }),
+    syncDeletedIds: live.syncDeletedIds,
+  };
+  store.retire();
+  const text = JSON.stringify(merged);
   return { operation: route.lock, epoch: route.epoch, generation, workspace, text };
 }
 

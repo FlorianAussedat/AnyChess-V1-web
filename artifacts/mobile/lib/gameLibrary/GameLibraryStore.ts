@@ -109,16 +109,11 @@ export class GameLibraryStore {
     const epoch = this.viewEpoch;
     const present = this.capturePresentation();
     const { applyRehearsalEdit } = await import('./sqlite/rehearsalEdits.ts');
-    let db = port.db;
-    const result = await applyRehearsalEdit(
-      { ...port, reopen: async () => (db = await port.reopen()) },
-      edit,
-      () => present(() => {}),
-    );
+    const result = await applyRehearsalEdit(port, edit, () => present(() => {}));
     const { openPublishedStore } = await import('./sqlite/publishedStore.ts');
     const { libraryRoute } = await import('./sqlite/migrationCoordinator.ts');
-    const next = await openPublishedStore(db, port.owner, port.kv);
-    const live = await db.withTransaction((tx) => libraryRoute(tx, port.owner));
+    const next = await openPublishedStore(port.db, port.owner, port.kv);
+    const live = await port.db.withTransaction((tx) => libraryRoute(tx, port.owner));
     if (
       epoch !== this.viewEpoch ||
       live.epoch !== result.epoch ||
@@ -128,7 +123,6 @@ export class GameLibraryStore {
     this.published.retire();
     this.viewEpoch++;
     this.published = next;
-    this.rehearsal = { ...port, db };
     return result;
   }
 
@@ -371,8 +365,10 @@ export class GameLibraryStore {
 
   async createFolder(name: string, parentId: string | null = null): Promise<GameLibraryFolder> {
     if (this.published) {
-      const { id, snapshot } = await this.editPublished({ kind: 'createFolder', name, parentId });
-      return snapshot.folders.find((f) => f.id === id)!;
+      const { id } = await this.editPublished({ kind: 'createFolder', name, parentId });
+      const folder = await this.published!.folder(id);
+      if (!folder) throw Error('folder_missing');
+      return folder;
     }
     const snap = await this.getSnapshot();
     const trimmed = name.trim();
@@ -397,12 +393,10 @@ export class GameLibraryStore {
   }
 
   async renameFolder(id: string, name: string): Promise<GameLibraryFolder | null> {
-    if (this.published)
-      return (
-        (await this.editPublished({ kind: 'renameFolder', id, name })).snapshot.folders.find(
-          (f) => f.id === id,
-        ) ?? null
-      );
+    if (this.published) {
+      await this.editPublished({ kind: 'renameFolder', id, name });
+      return this.published!.folder(id);
+    }
     const snap = await this.getSnapshot();
     const current = snap.folders.find((f) => f.id === id);
     if (!current || isUnfiledGameFolder(current)) return null;
@@ -419,14 +413,20 @@ export class GameLibraryStore {
     id: string,
     options?: { deleteContents?: boolean },
   ): Promise<GameLibrarySnapshot> {
-    if (this.published)
-      return (
-        await this.editPublished({
-          kind: 'deleteFolder',
-          id,
-          contents: options?.deleteContents !== false,
-        })
-      ).snapshot;
+    if (this.published) {
+      await this.editPublished({
+        kind: 'deleteFolder',
+        id,
+        contents: options?.deleteContents !== false,
+      });
+      // Full snapshot may refuse large corpora; return a typed empty marker for callers
+      // that only need confirmation. Prefer getSnapshot when under budget.
+      try {
+        return await this.getSnapshot();
+      } catch {
+        return { version: 2, folders: [], games: [], syncDeletedIds: [id] };
+      }
+    }
     const snap = await this.getSnapshot();
     const target = snap.folders.find((f) => f.id === id);
     if (target && isUnfiledGameFolder(target)) {
@@ -461,12 +461,10 @@ export class GameLibraryStore {
   }
 
   async moveGame(gameId: string, folderId: string | null): Promise<ImportedChessGame | null> {
-    if (this.published)
-      return (
-        (await this.editPublished({ kind: 'move', id: gameId, folderId })).snapshot.games.find(
-          (g) => g.id === gameId,
-        ) ?? null
-      );
+    if (this.published) {
+      await this.editPublished({ kind: 'move', id: gameId, folderId });
+      return this.published!.game(gameId);
+    }
     const snap = await this.getSnapshot();
     const unfiledId =
       snap.folders.find((f) => isUnfiledGameFolder(f))?.id ?? UNFILED_GAME_FOLDER_ID;
@@ -581,7 +579,14 @@ export class GameLibraryStore {
 
   /** Persist already-built imported games (after naming prompts). */
   async addGames(games: ImportedChessGame[]): Promise<GameLibrarySnapshot> {
-    if (this.published) return (await this.editPublished({ kind: 'add', games })).snapshot;
+    if (this.published) {
+      await this.editPublished({ kind: 'add', games });
+      try {
+        return await this.getSnapshot();
+      } catch {
+        return { version: 2, folders: [], games, syncDeletedIds: [] };
+      }
+    }
     if (games.length === 0) {
       return this.getSnapshot();
     }
@@ -613,7 +618,14 @@ export class GameLibraryStore {
   }
 
   async deleteGame(id: string): Promise<GameLibrarySnapshot> {
-    if (this.published) return (await this.editPublished({ kind: 'delete', id })).snapshot;
+    if (this.published) {
+      await this.editPublished({ kind: 'delete', id });
+      try {
+        return await this.getSnapshot();
+      } catch {
+        return { version: 2, folders: [], games: [], syncDeletedIds: [id] };
+      }
+    }
     const snap = await this.getSnapshot();
     const next: GameLibrarySnapshot = {
       version: 2,

@@ -123,3 +123,14 @@ Le [rapport de maturité](lot02c-readiness-report.md) remplace les conclusions d
 Le store renvoyé par cette session est la vue publiée restreinte. `GameLibraryStore.forWorkspaceRehearsal` ouvre séparément les éditions étendues v2. Dossiers, déplacement, ajout de parties déjà constituées et suppression explicite avec tombstones passent par une génération vérifiée complète. Le renommage d’une partie utilise le sceau du titre existant. Les dossiers de destination sont lus par pages SQL de 25 puis réunis en mémoire. Les champs historiques sont contrôlés dans l’archive complète. La vue typée du lecteur ignore les extensions libres et fournit notamment la date d’import en l’absence de date de modification. Ne jamais reconstruire une sauvegarde depuis cette vue.
 
 La synchronisation documentaire attend une bibliothèque entière et engage une résolution de conflit par document. Elle ne connaît ni génération publiée ni opérations de reprise. L’instance isolée ne pousse rien. Les anciens accès restent protégés par `legacyAccess.ts`. Imports directs, remplacement global du snapshot et consommateurs sans liaison valide doivent rester suspendus sur SQLite. L’injection dans les écrans et l’invalidation de tous les caches restent à vérifier avant toute activation.
+
+## Passe 5 · coordination, mutations ciblées et préparation Android
+
+Voir [lot02c-storage-coordination.md](lot02c-storage-coordination.md), [lot02c-mutation-performance.md](lot02c-mutation-performance.md), [lot02c-android-rehearsal.md](lot02c-android-rehearsal.md) et le [rapport de maturité](lot02c-readiness-report.md).
+
+- `runStorageExclusive` / `inspectDurableStorageBarrier` coordonnent les opérations exclusives et diagnostiquent une restore interrompue au démarrage sans reset.
+- `applyRehearsalEdit` mutes la génération active via SQL (`publishedStore` consommateur `mutate`) et scelle `mutation.*` sans réécrire `archive.*`.
+- Les sauvegardes live projettent l’état SQL après mutations ; les extras documentaires restent lus depuis les archives scellées.
+- `createPublishedStorageBundle` unifie library + corpus pour un espace isolé. Les écrans distribués restent sur le singleton historique.
+- `androidRehearsalPrep` documente package, DB et KV isolés ; `ANDROID_PRODUCT_REHEARSAL` reste `false`. Aucun APK.
+- Verdict : **B — encore bloqué avant APK de recette** (écrans natifs, package Expo, preuves physiques).
