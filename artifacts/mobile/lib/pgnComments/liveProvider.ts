@@ -34,6 +34,16 @@ function hostFromDomain(domain: string): string {
 }
 
 function resolveSupabaseFunctionsTranslateUrl(): string | null {
+  // Rehearsal / Lab / disabled extras must never call real Edge Functions.
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { isSupabaseConfigured } = require('../cloud/supabaseConfig.ts') as {
+      isSupabaseConfigured: () => boolean;
+    };
+    if (!isSupabaseConfigured()) return null;
+  } catch {
+    /* continue with env reads for Node tests without Expo */
+  }
   const url =
     readPublic(process.env.EXPO_PUBLIC_SUPABASE_URL) ??
     readPublic(process.env.ANYCHESS_SUPABASE_URL);
@@ -42,6 +52,15 @@ function resolveSupabaseFunctionsTranslateUrl(): string | null {
 }
 
 function resolveSupabaseAnonKey(): string | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { isSupabaseConfigured } = require('../cloud/supabaseConfig.ts') as {
+      isSupabaseConfigured: () => boolean;
+    };
+    if (!isSupabaseConfigured()) return null;
+  } catch {
+    /* Node tests */
+  }
   return (
     readPublic(process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY) ??
     readPublic(process.env.ANYCHESS_SUPABASE_ANON_KEY)
@@ -50,6 +69,19 @@ function resolveSupabaseAnonKey(): string | null {
 
 /** Public URL only — never a DeepL key. */
 export function resolvePgnTranslateUrl(): string | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { isSupabaseConfigured } = require('../cloud/supabaseConfig.ts') as {
+      isSupabaseConfigured: () => boolean;
+    };
+    // Rehearsal / Lab: ignore any leftover explicit translate hosts.
+    if (!isSupabaseConfigured()) {
+      const client = readPublic(process.env.EXPO_PUBLIC_APP_CLIENT)?.toLowerCase();
+      if (client === 'rehearsal' || client === 'storagelab') return null;
+    }
+  } catch {
+    /* continue */
+  }
   const explicit =
     readPublic(process.env.EXPO_PUBLIC_PGN_TRANSLATE_URL) ??
     readPublic(process.env.ANYCHESS_PGN_TRANSLATE_URL);

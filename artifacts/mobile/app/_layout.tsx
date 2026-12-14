@@ -253,14 +253,22 @@ export default function RootLayout() {
       enable: () => {
         setFailure(null);
         setReady(true);
-        bindCloudLifecycle();
-        void hydrateCloudSession()
-          .then(async () => {
+        void (async () => {
+          const { isProductRehearsalRuntime } = await import(
+            '@/lib/gameLibrary/sqlite/productRehearsalRuntime.ts'
+          );
+          // Rehearsal must stay offline even if the phone has Internet / env secrets.
+          if (isProductRehearsalRuntime()) return;
+          bindCloudLifecycle();
+          try {
+            await hydrateCloudSession();
             if (cancelled) return;
             bindPgnTranslationLifecycle();
             await reconcilePgnTranslationAfterBoot();
-          })
-          .catch((error) => getActiveCloudEngine().noteBackgroundFailure('boot.hydrate', error));
+          } catch (error) {
+            getActiveCloudEngine().noteBackgroundFailure('boot.hydrate', error);
+          }
+        })();
       },
     }).catch((error) => {
       if (cancelled) return;

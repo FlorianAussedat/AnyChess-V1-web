@@ -1,109 +1,37 @@
 /**
- * Lot 02C pass 6 — boot the isolated product-rehearsal package onto real
- * AnyChess screens with a published SQLite library.
+ * Lot 02C — boot the isolated product-rehearsal package onto real AnyChess screens.
  *
  * Never runs on Stable / Preview / Dev. Does not flip ANDROID_PRODUCT_REHEARSAL.
  * Does not build an APK, touch Storage Lab, or talk to Supabase.
  */
 import type { OpeningsSqlDatabase } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
 import type { KeyValueStorage } from '../../storage/KeyValueStorage.ts';
+import { MemoryKeyValueStorage } from '../../storage/KeyValueStorage.ts';
 import { StorageKeys } from '../../storage/StorageKeys.ts';
 import { CLOUD_ACTIVE_USER_KEY } from '../../cloud/syncableKeys.ts';
 import { createSqliteGameLibraryRepository } from './createSqliteGameLibrary.ts';
 import { readControl, recordWorkspace } from '../../openingsSqlite/workspaceControl.ts';
-import { libraryRoute, migrateSynthetic } from './migrationCoordinator.ts';
-import { sourceKey } from './migrationSource.ts';
 import {
-  isProductRehearsalRuntime,
-  rehearsalKind,
-} from './isolatedRuntime.ts';
+  libraryRoute,
+  migrateSynthetic,
+  restorePublishedLibraryFixture,
+} from './migrationCoordinator.ts';
+import { sourceKey } from './migrationSource.ts';
+import { isProductRehearsalRuntime, rehearsalKind } from './isolatedRuntime.ts';
 import {
   createPublishedStorageBundle,
   type ProductStorageBundle,
 } from '../../storage/productStorageServices.ts';
-import { buildAnonymizedRehearsalReport, rememberVerify, verifyIndependentlyAfterReopen } from './physicalRehearsal.ts';
+import {
+  buildAnonymizedRehearsalReport,
+  rememberVerify,
+  verifyIndependentlyAfterReopen,
+} from './physicalRehearsal.ts';
+import { buildRehearsalLibraryJson } from './productRehearsalFixtures.ts';
+import type { RecoveryPort, ScorePort } from './workspaceRecovery.ts';
 
 const REHEARSAL_OWNER = 'guest';
-
-const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
-
-/** Tiny synthetic library — valid historical shape, no real user content. */
-function syntheticLibraryJson(gameCount = 8): string {
-  const folder = (id: string, parentId: string | null) => ({
-    id,
-    name: id,
-    parentId,
-    createdAt: 1,
-    updatedAt: 2,
-    extension: null,
-  });
-  const games = Array.from({ length: gameCount }, (_, i) => {
-    const white = `White_${i}`;
-    const black = `Black_${i}`;
-    const rawPgn = [
-      `[Event "Rehearsal ${i}"]`,
-      `[White "${white}"]`,
-      `[Black "${black}"]`,
-      `[Result "*"]`,
-      '',
-      '1. e4 e5 2. Nf3 Nc6 *',
-    ].join('\n');
-    return {
-      id: `rehearsal-g${i}`,
-      displayName: `Rehearsal ${i}`,
-      fingerprint: `${white}|${black}|*|Rehearsal ${i}|${START}|e4 e5 Nf3 Nc6`,
-      headers: {
-        white,
-        black,
-        result: '*',
-        event: `Rehearsal ${i}`,
-        date: `2024.01.${String((i % 28) + 1).padStart(2, '0')}`,
-      },
-      initialFen: START,
-      moves: [
-        {
-          ply: 1,
-          san: 'e4',
-          fenAfter: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1',
-        },
-        {
-          ply: 2,
-          san: 'e5',
-          fenAfter: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2',
-        },
-        {
-          ply: 3,
-          san: 'Nf3',
-          fenAfter: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2',
-        },
-        {
-          ply: 4,
-          san: 'Nc6',
-          fenAfter: 'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3',
-        },
-      ],
-      hasVariations: false,
-      folderId: 'child',
-      source: {
-        fileName: `rehearsal-${i}.pgn`,
-        importedAt: 1_700_000_000_000 + i,
-        rawPgn,
-      },
-      revision: 1,
-      platform: 'pgn',
-      externalId: null,
-      unknownFields: null,
-      annotations: null,
-    };
-  });
-  return JSON.stringify({
-    version: 2,
-    folders: [folder('child', 'root'), folder('root', null)],
-    games,
-    syncDeletedIds: [],
-    future: null,
-  });
-}
+const FIXTURE_SIZE_KEY = 'anychess.rehearsal.fixtureSize.v1';
 
 export type ProductRehearsalSessionReport = {
   kind: 'anychess.product-rehearsal.session.v1';
@@ -111,13 +39,65 @@ export type ProductRehearsalSessionReport = {
   owner: string;
   generation: string | null;
   migrated: boolean;
+  gameCountHint: number | null;
   skippedReason: string | null;
 };
 
 let sessionBundle: ProductStorageBundle | null = null;
+let sessionPort: RecoveryPort | null = null;
 
 export function getProductRehearsalBundle(): ProductStorageBundle | null {
   return sessionBundle;
+}
+
+export function getProductRehearsalPort(): RecoveryPort | null {
+  return sessionPort;
+}
+
+async function preferredFixtureSize(kv: KeyValueStorage, fallback: number): Promise<number> {
+  const raw = await kv.getItem(FIXTURE_SIZE_KEY);
+  const n = raw == null ? fallback : Number(raw);
+  return Number.isInteger(n) && n >= 0 && n <= 50_000 ? n : fallback;
+}
+
+export async function setPreferredRehearsalFixtureSize(
+  size: number,
+  kv?: KeyValueStorage,
+): Promise<void> {
+  if (!isProductRehearsalRuntime()) throw new Error('not_product_rehearsal_runtime');
+  if (!Number.isInteger(size) || size < 0 || size > 50_000) throw new Error('fixture_size_invalid');
+  const { defaultKeyValueStorage } = await import('../../storage/AsyncKeyValueStorage.ts');
+  await (kv ?? defaultKeyValueStorage).setItem(FIXTURE_SIZE_KEY, String(size));
+}
+
+function scorePort(): ScorePort {
+  return {
+    snapshot: async (owner) => {
+      const { snapshotScoreForBackup } = await import('../../openingScore/store.ts');
+      return snapshotScoreForBackup(owner);
+    },
+    stage: async (owner, id, events) => {
+      const { stageScoreRestore } = await import('../../openingScore/store.ts');
+      await stageScoreRestore(owner, id, events);
+    },
+    commit: async (owner, id, generation, expected) => {
+      const { commitScoreRestore } = await import('../../openingScore/store.ts');
+      await commitScoreRestore(owner, id, generation, expected);
+    },
+  };
+}
+
+async function personalBackupWithLibrary(libraryJson: string, scoreEvents: unknown[] = []) {
+  const mem = new MemoryKeyValueStorage();
+  await mem.setItem(StorageKeys.schemaVersion.key, '2');
+  await mem.setItem(CLOUD_ACTIVE_USER_KEY, REHEARSAL_OWNER);
+  await mem.setItem(sourceKey, libraryJson);
+  const { createPersonalBackup } = await import('../../personalBackup/createBackup.ts');
+  return createPersonalBackup({
+    storage: mem,
+    omitProfile: true,
+    isolatedScoreEvents: scoreEvents as never,
+  });
 }
 
 /**
@@ -137,6 +117,7 @@ export async function ensureProductRehearsalSession(opts?: {
       owner: REHEARSAL_OWNER,
       generation: null,
       migrated: false,
+      gameCountHint: null,
       skippedReason: 'not_product_rehearsal_runtime',
     };
   }
@@ -156,7 +137,6 @@ export async function ensureProductRehearsalSession(opts?: {
       return db;
     });
 
-  // Refuse if somehow a non-rehearsal kind is resolved.
   const kind = rehearsalKind(kv);
   if (kind !== 'android_product_rehearsal' && kind !== 'node') {
     return {
@@ -165,6 +145,7 @@ export async function ensureProductRehearsalSession(opts?: {
       owner: REHEARSAL_OWNER,
       generation: null,
       migrated: false,
+      gameCountHint: null,
       skippedReason: `rehearsal_kind_refused:${kind}`,
     };
   }
@@ -193,13 +174,13 @@ export async function ensureProductRehearsalSession(opts?: {
     await kv.setItem(CLOUD_ACTIVE_USER_KEY, REHEARSAL_OWNER);
   }
 
+  const gameCount = opts?.gameCount ?? (await preferredFixtureSize(kv, 100));
   let migrated = false;
   let route = await db.withTransaction((tx) => libraryRoute(tx, REHEARSAL_OWNER));
   if (route.backend !== 'sqlite_v1') {
-    // Full repository bootstrap is only valid while the historical backend is still active.
     await createSqliteGameLibraryRepository(db);
     if ((await kv.getItem(sourceKey)) == null) {
-      await kv.setItem(sourceKey, syntheticLibraryJson(opts?.gameCount ?? 8));
+      await kv.setItem(sourceKey, buildRehearsalLibraryJson(gameCount));
     }
     await migrateSynthetic({
       owner: REHEARSAL_OWNER,
@@ -215,18 +196,19 @@ export async function ensureProductRehearsalSession(opts?: {
     route = await db.withTransaction((tx) => libraryRoute(tx, REHEARSAL_OWNER));
   }
 
-  const bundle = await createPublishedStorageBundle(
-    {
-      owner: REHEARSAL_OWNER,
-      kv,
-      db,
-      reopen: async () => {
-        db = await reopen();
-        return db;
-      },
+  const port: RecoveryPort = {
+    owner: REHEARSAL_OWNER,
+    kv,
+    db,
+    reopen: async () => {
+      db = await reopen();
+      return db;
     },
-    'rehearsal',
-  );
+    score: scorePort(),
+  };
+  sessionPort = port;
+
+  const bundle = await createPublishedStorageBundle(port, 'rehearsal');
   sessionBundle = bundle;
 
   const verify = await verifyIndependentlyAfterReopen(db, REHEARSAL_OWNER);
@@ -239,8 +221,50 @@ export async function ensureProductRehearsalSession(opts?: {
     owner: REHEARSAL_OWNER,
     generation: route.generation,
     migrated,
+    gameCountHint: gameCount,
     skippedReason: null,
   };
+}
+
+/**
+ * Replace the published synthetic library with a new deterministic size via the
+ * real library-restore path (safety = current, target = new fixture).
+ */
+export async function reloadRehearsalFixture(size: number): Promise<ProductRehearsalSessionReport> {
+  if (!isProductRehearsalRuntime()) throw new Error('not_product_rehearsal_runtime');
+  await setPreferredRehearsalFixtureSize(size);
+  const attached = await ensureProductRehearsalSession({ gameCount: size });
+  if (!attached.attached) return attached;
+
+  const port = sessionPort;
+  if (!port) throw new Error('rehearsal_port_missing');
+  const route = await port.db.withTransaction((tx) => libraryRoute(tx, REHEARSAL_OWNER));
+  if (route.backend !== 'sqlite_v1') {
+    return ensureProductRehearsalSession({ gameCount: size });
+  }
+
+  const { workspaceBackup } = await import('./workspaceRecovery.ts');
+  const safety = await workspaceBackup(port);
+  const target = await personalBackupWithLibrary(buildRehearsalLibraryJson(size));
+  clearProductRehearsalSession();
+  await restorePublishedLibraryFixture(
+    {
+      owner: port.owner,
+      kv: port.kv,
+      db: port.db,
+      reopen: port.reopen,
+      labKind: 'android_product_rehearsal',
+    },
+    target.fileText,
+    {
+      fileText: safety.fileText,
+      generation: safety.generation,
+      epoch: safety.epoch,
+      workspace: safety.workspace,
+      operation: safety.operation,
+    },
+  );
+  return ensureProductRehearsalSession({ gameCount: size });
 }
 
 /** Drop the injected store — used by tests and session teardown. */
@@ -251,4 +275,5 @@ export function clearProductRehearsalSession(): void {
     /* ignore */
   }
   sessionBundle = null;
+  sessionPort = null;
 }

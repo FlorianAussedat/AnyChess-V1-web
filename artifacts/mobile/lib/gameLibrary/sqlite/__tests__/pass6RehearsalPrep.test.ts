@@ -126,6 +126,7 @@ test('pass6: prep report, physical harness, active store injection and gates', a
     assert.equal(report.attached, true);
     assert.equal(report.migrated, true);
     assert.ok(report.generation);
+    assert.equal(report.gameCountHint, 4);
     assert.equal(hasInjectedGameLibraryStore(), true);
     const page = await getActiveGameLibraryStore().browse('child', null);
     assert.equal(page.games.length, 4);

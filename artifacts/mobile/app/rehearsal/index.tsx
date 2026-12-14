@@ -1,0 +1,432 @@
+/**
+ * Isolated product-rehearsal console — only meaningful when
+ * `isProductRehearsalRuntime()` is true.
+ */
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import Constants from 'expo-constants';
+import { Stack, useRouter } from 'expo-router';
+import { isProductRehearsalRuntime } from '@/lib/gameLibrary/sqlite/productRehearsalRuntime.ts';
+import {
+  ensureProductRehearsalSession,
+  getProductRehearsalPort,
+  reloadRehearsalFixture,
+} from '@/lib/gameLibrary/sqlite/productRehearsalSession.ts';
+import { REHEARSAL_FIXTURE_SIZES } from '@/lib/gameLibrary/sqlite/productRehearsalFixtures.ts';
+import {
+  armPhysicalBreakpoint,
+  buildAnonymizedRehearsalReport,
+  clearPhysicalBreakpoint,
+  getArmedPhysicalBreakpoint,
+  listPhysicalFrontiers,
+  type PhysicalFrontier,
+  verifyIndependentlyAfterReopen,
+  rememberVerify,
+} from '@/lib/gameLibrary/sqlite/physicalRehearsal.ts';
+import { getActiveGameLibraryStore } from '@/lib/gameLibrary/activeLibraryStore.ts';
+import { getCombinedBusyLock } from '@/lib/storage/storageCoordination.ts';
+import { copyToClipboard } from '@/lib/clipboard';
+import { readNativeFreeDiskBytes } from '@/lib/storageLab/diskSpace.ts';
+
+type Status = {
+  variant: string;
+  packageName: string;
+  gitSha: string;
+  generation: string | null;
+  gameCount: number | null;
+  folderCount: number | null;
+  backend: string | null;
+  barrier: string;
+  busy: string | null;
+  armed: string | null;
+  integrityOk: boolean | null;
+  freeDiskBytes: number | null;
+  lastMs: number | null;
+  message: string;
+};
+
+export default function RehearsalConsoleScreen() {
+  const router = useRouter();
+  const allowed = isProductRehearsalRuntime();
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<Status | null>(null);
+  const [reportJson, setReportJson] = useState<string>('');
+
+  const refresh = useCallback(async () => {
+    const extra = (Constants.expoConfig?.extra ?? {}) as Record<string, unknown>;
+    const store = getActiveGameLibraryStore();
+    let gameCount: number | null = null;
+    let folderCount: number | null = null;
+    let generation: string | null = null;
+    let backend: string | null = null;
+    try {
+      const snap = await store.getSnapshot();
+      gameCount = snap.games.length;
+      folderCount = snap.folders.length;
+    } catch {
+      /* store may still be historical before attach */
+    }
+    const port = getProductRehearsalPort();
+    let integrityOk: boolean | null = null;
+    if (port) {
+      try {
+        const verify = await verifyIndependentlyAfterReopen(port.db, port.owner);
+        rememberVerify(verify);
+        generation = verify.generation;
+        backend = verify.backend;
+        integrityOk = verify.integrityOk;
+      } catch {
+        /* ignore */
+      }
+    }
+    let freeDiskBytes: number | null = null;
+    try {
+      const disk = await readNativeFreeDiskBytes();
+      freeDiskBytes = typeof disk.freeBytes === 'number' ? disk.freeBytes : null;
+    } catch {
+      freeDiskBytes = null;
+    }
+    const lock = getCombinedBusyLock();
+    setStatus({
+      variant: String(extra.anychessVariant ?? 'unknown'),
+      packageName: Constants.expoConfig?.android?.package ?? 'unknown',
+      gitSha: String(extra.gitSha ?? 'local'),
+      generation,
+      gameCount,
+      folderCount,
+      backend,
+      barrier: lock ? `${lock.kind}` : 'none',
+      busy: lock?.kind ?? null,
+      armed: getArmedPhysicalBreakpoint()?.frontier ?? null,
+      integrityOk,
+      freeDiskBytes,
+      lastMs: null,
+      message: 'Prêt',
+    });
+    setReportJson(JSON.stringify(buildAnonymizedRehearsalReport(), null, 2));
+  }, []);
+
+  useEffect(() => {
+    if (!allowed) return;
+    void ensureProductRehearsalSession()
+      .then(() => refresh())
+      .catch((error) => {
+        setStatus({
+          variant: 'rehearsal',
+          packageName: Constants.expoConfig?.android?.package ?? 'unknown',
+          gitSha: String(Constants.expoConfig?.extra?.gitSha ?? 'local'),
+          generation: null,
+          gameCount: null,
+          folderCount: null,
+          backend: null,
+          barrier: 'error',
+          busy: null,
+          armed: null,
+          integrityOk: null,
+          freeDiskBytes: null,
+          lastMs: null,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      });
+  }, [allowed, refresh]);
+
+  const run = async (label: string, fn: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    const started = Date.now();
+    try {
+      await fn();
+      await refresh();
+      setStatus((prev) =>
+        prev
+          ? { ...prev, lastMs: Date.now() - started, message: `${label} OK` }
+          : prev,
+      );
+    } catch (error) {
+      setStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              lastMs: Date.now() - started,
+              message: `${label}: ${error instanceof Error ? error.message : String(error)}`,
+            }
+          : prev,
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!allowed) {
+    return (
+      <View style={styles.block}>
+        <Stack.Screen options={{ title: 'Recette' }} />
+        <Text style={styles.blockTitle}>Console réservée à Storage Rehearsal</Text>
+        <Pressable onPress={() => router.back()} style={styles.btn}>
+          <Text style={styles.btnText}>Retour</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  return (
+    <ScrollView style={styles.root} contentContainerStyle={styles.content}>
+      <Stack.Screen options={{ title: 'Console recette' }} />
+      <Text style={styles.hero}>Recette — données synthétiques</Text>
+      <Text style={styles.lead}>
+        Package isolé. Aucun compte réel. Aucune synchro. Les parcours utilisent les écrans
+        AnyChess.
+      </Text>
+
+      {status ? (
+        <View style={styles.card}>
+          <Row label="Variante" value={status.variant} />
+          <Row label="Package" value={status.packageName} />
+          <Row label="SHA" value={status.gitSha} />
+          <Row label="Backend" value={status.backend ?? '—'} />
+          <Row label="Génération" value={status.generation ?? '—'} />
+          <Row label="Parties" value={status.gameCount == null ? '—' : String(status.gameCount)} />
+          <Row label="Dossiers" value={status.folderCount == null ? '—' : String(status.folderCount)} />
+          <Row label="Intégrité" value={status.integrityOk == null ? '—' : status.integrityOk ? 'ok' : 'ko'} />
+          <Row label="Barrière" value={status.barrier} />
+          <Row label="Breakpoint" value={status.armed ?? 'aucun'} />
+          <Row
+            label="Disque libre"
+            value={
+              status.freeDiskBytes == null
+                ? '—'
+                : `${(status.freeDiskBytes / (1024 * 1024)).toFixed(1)} Mo`
+            }
+          />
+          <Row label="Dernière durée" value={status.lastMs == null ? '—' : `${status.lastMs} ms`} />
+          <Text style={styles.message}>{status.message}</Text>
+        </View>
+      ) : (
+        <ActivityIndicator color="#E8B84A" />
+      )}
+
+      <Text style={styles.section}>Jeux synthétiques</Text>
+      <View style={styles.rowBtns}>
+        {REHEARSAL_FIXTURE_SIZES.map((size) => (
+          <Pressable
+            key={size}
+            disabled={busy}
+            style={styles.btn}
+            onPress={() =>
+              void run(`Fixture ${size}`, async () => {
+                await reloadRehearsalFixture(size);
+              })
+            }
+          >
+            <Text style={styles.btnText}>{size}</Text>
+          </Pressable>
+        ))}
+      </View>
+
+      <Text style={styles.section}>Parcours produit</Text>
+      <Pressable style={styles.btn} onPress={() => router.push('/parties')}>
+        <Text style={styles.btnText}>Bibliothèque / dossiers</Text>
+      </Pressable>
+      <Pressable style={styles.btn} onPress={() => router.push('/parametres')}>
+        <Text style={styles.btnText}>Préférences</Text>
+      </Pressable>
+      <Pressable style={styles.btn} onPress={() => router.push('/parties/analyzer')}>
+        <Text style={styles.btnText}>Analyseur</Text>
+      </Pressable>
+      <Pressable style={styles.btn} onPress={() => router.push('/sauvegardes')}>
+        <Text style={styles.btnText}>Sauvegardes personnelles</Text>
+      </Pressable>
+      <Pressable style={styles.btn} onPress={() => router.push('/openings')}>
+        <Text style={styles.btnText}>Ouvertures / score</Text>
+      </Pressable>
+      <Pressable
+        disabled={busy}
+        style={styles.btnSecondary}
+        onPress={() =>
+          void run('Backup personnel', async () => {
+            const port = getProductRehearsalPort();
+            if (!port) throw new Error('port_missing');
+            const { workspaceBackup } = await import(
+              '@/lib/gameLibrary/sqlite/workspaceRecovery.ts'
+            );
+            const backup = await workspaceBackup(port);
+            await copyToClipboard(
+              JSON.stringify(
+                {
+                  kind: 'anychess.rehearsal.personal-backup.meta.v1',
+                  generation: backup.generation,
+                  epoch: backup.epoch,
+                  bytes: backup.fileText.length,
+                  note: 'Métadonnées seules — le contenu reste local à l’appareil.',
+                },
+                null,
+                2,
+              ),
+            );
+          })
+        }
+      >
+        <Text style={styles.btnText}>Sauvegarde personnelle (méta)</Text>
+      </Pressable>
+      <Pressable
+        disabled={busy}
+        style={styles.btnSecondary}
+        onPress={() =>
+          void run('Restore round-trip', async () => {
+            const port = getProductRehearsalPort();
+            if (!port) throw new Error('port_missing');
+            const size = status?.gameCount && status.gameCount > 0 ? status.gameCount : 100;
+            await reloadRehearsalFixture(size);
+          })
+        }
+      >
+        <Text style={styles.btnText}>Restauration (même fixture)</Text>
+      </Pressable>
+
+      <Text style={styles.section}>Points d’interruption physiques</Text>
+      <Text style={styles.hint}>
+        Armer une frontière, lancer une restauration ou une édition, puis forcer l’arrêt Android
+        (Paramètres système → Applications → Storage Rehearsal → Forcer l’arrêt).
+      </Text>
+      <View style={styles.rowBtns}>
+        {listPhysicalFrontiers().map((frontier) => (
+          <Pressable
+            key={frontier}
+            disabled={busy}
+            style={styles.chip}
+            onPress={() =>
+              void run(`Arm ${frontier}`, async () => {
+                armPhysicalBreakpoint(frontier as PhysicalFrontier);
+              })
+            }
+          >
+            <Text style={styles.chipText}>{frontier}</Text>
+          </Pressable>
+        ))}
+      </View>
+      <Pressable
+        disabled={busy}
+        style={styles.btnSecondary}
+        onPress={() =>
+          void run('Clear breakpoint', async () => {
+            clearPhysicalBreakpoint();
+          })
+        }
+      >
+        <Text style={styles.btnText}>Désarmer</Text>
+      </Pressable>
+
+      <Text style={styles.section}>Vérification / rapport</Text>
+      <Pressable
+        disabled={busy}
+        style={styles.btn}
+        onPress={() =>
+          void run('Verify', async () => {
+            const port = getProductRehearsalPort();
+            if (!port) throw new Error('port_missing');
+            const verify = await verifyIndependentlyAfterReopen(port.db, port.owner);
+            rememberVerify(verify);
+          })
+        }
+      >
+        <Text style={styles.btnText}>Vérifier après réouverture</Text>
+      </Pressable>
+      <Pressable
+        disabled={busy || !reportJson}
+        style={styles.btnSecondary}
+        onPress={() => void copyToClipboard(reportJson)}
+      >
+        <Text style={styles.btnText}>Copier le rapport anonymisé</Text>
+      </Pressable>
+      {!!reportJson && <Text style={styles.report}>{reportJson}</Text>}
+
+      <Text style={styles.limit}>
+        Limitation vc1 : reprise workspace depuis l’écran de démarrage produit reste absente. Les
+        restaurations s’exercent via cette console et les frontiers restore. Aucun reset silencieux.
+      </Text>
+    </ScrollView>
+  );
+}
+
+function Row({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.row}>
+      <Text style={styles.label}>{label}</Text>
+      <Text style={styles.value} selectable>
+        {value}
+      </Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#0B1728' },
+  content: { padding: 16, gap: 10, paddingBottom: 48 },
+  hero: { color: '#FFF7E8', fontSize: 22, fontWeight: '700' },
+  lead: { color: 'rgba(255,247,232,0.8)', fontSize: 14, lineHeight: 20 },
+  section: {
+    color: '#E8B84A',
+    fontSize: 15,
+    fontWeight: '700',
+    marginTop: 12,
+  },
+  hint: { color: 'rgba(255,255,255,0.7)', fontSize: 12, lineHeight: 18 },
+  card: {
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderRadius: 10,
+    padding: 12,
+    gap: 6,
+  },
+  row: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
+  label: { color: 'rgba(255,255,255,0.55)', fontSize: 12 },
+  value: { color: '#fff', fontSize: 12, flexShrink: 1, textAlign: 'right' },
+  message: { color: '#E8B84A', marginTop: 8, fontSize: 13 },
+  rowBtns: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  btn: {
+    backgroundColor: '#E8B84A',
+    borderRadius: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  btnSecondary: {
+    backgroundColor: 'rgba(232,184,74,0.2)',
+    borderRadius: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  btnText: { color: '#0B1728', fontWeight: '700' },
+  chip: {
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+  },
+  chipText: { color: '#fff', fontSize: 11 },
+  report: {
+    color: 'rgba(255,255,255,0.65)',
+    fontSize: 10,
+    fontFamily: 'monospace',
+  },
+  limit: {
+    color: 'rgba(255,255,255,0.55)',
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: 16,
+  },
+  block: {
+    flex: 1,
+    backgroundColor: '#0B1728',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+    gap: 16,
+  },
+  blockTitle: { color: '#fff', fontSize: 16, textAlign: 'center' },
+});

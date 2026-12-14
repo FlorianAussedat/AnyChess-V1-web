@@ -125,6 +125,8 @@ function resolveAndroidVariant(variant, env = process.env) {
   return {
     expo: {
       ...base,
+      // Rehearsal ships as 0.0.9 on its own package; distributed variants keep base.version.
+      version: rehearsal ? '0.0.9' : base.version,
       name: development
         ? 'AnyChess Dev'
         : preview
@@ -164,6 +166,12 @@ function resolveAndroidVariant(variant, env = process.env) {
         // Preview last distributed release was versionCode 29 — vc30 must stay > 29 for in-place upgrade.
         // Storage Lab / rehearsal are independent packages; their versionCodes never touch app/preview/dev.
         versionCode,
+        ...(rehearsal
+          ? {
+              // No cloud/auto backup of the synthetic sandbox onto Google/device transfer.
+              allowBackup: false,
+            }
+          : {}),
         adaptiveIcon: {
           ...base.android.adaptiveIcon,
           foregroundImage: isolatedIcon
@@ -185,10 +193,12 @@ function resolveAndroidVariant(variant, env = process.env) {
             ]
           : rehearsal
             ? [
-                // Product entry (not Storage Lab). No release signing plugin — EAS withoutCredentials.
+                // Product entry (not Storage Lab). Dedicated rehearsal signing for in-place vc bumps.
                 ...plugins,
                 './plugins/withAsyncStorageCapacity.js',
+                './plugins/withRehearsalGitSha.js',
                 './plugins/withStandaloneAutolinking.js',
+                './plugins/withRehearsalSigning.js',
                 './plugins/withStandaloneSchemes.js',
               ]
             : [
