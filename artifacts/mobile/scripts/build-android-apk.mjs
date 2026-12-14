@@ -136,6 +136,19 @@ if (variant === 'development') {
 
 if (variant === 'rehearsal') {
   run(process.execPath, [path.join(MOBILE_ROOT, 'scripts', 'create-rehearsal-release-keystore.mjs')], env);
+  // Cloud/CI shells may export a stale GITHUB_SHA / EAS hash from an earlier tip.
+  // Bake the worktree HEAD so diagnostics match the APK under test.
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], {
+    cwd: MOBILE_ROOT,
+    encoding: 'utf8',
+  });
+  const sha = String(head.stdout || '').trim();
+  if (/^[0-9a-f]{40}$/i.test(sha)) {
+    env.GITHUB_SHA = sha;
+    env.EAS_BUILD_GIT_COMMIT_HASH = sha;
+    env.ANYCHESS_PREVIEW_APP_GIT_SHA = sha;
+    console.log(`[anychess] rehearsal gitSha bake ${sha}`);
+  }
 }
 
 const packageJson = path.join(MOBILE_ROOT, 'package.json');
