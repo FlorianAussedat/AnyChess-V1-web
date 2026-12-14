@@ -119,7 +119,19 @@ function PersonalBackupRecoveryScreen({
   const [page, setPage] = useState<Awaited<ReturnType<typeof readRescuePage>> | null>(null);
   const [reading, setReading] = useState(false);
   const [denied, setDenied] = useState(false);
+  const [diagnosticBusy, setDiagnosticBusy] = useState(false);
+  const [diagnosticCopied, setDiagnosticCopied] = useState(false);
+  const [rehearsalRuntime, setRehearsalRuntime] = useState(false);
   const fr = language === 'fr';
+  useEffect(() => {
+    let cancelled = false;
+    void import('@/lib/gameLibrary/sqlite/productRehearsalRuntime.ts').then((mod) => {
+      if (!cancelled) setRehearsalRuntime(mod.isProductRehearsalRuntime());
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const consult = async (index: number) => {
     setPage(null);
     setReading(true);
@@ -131,12 +143,29 @@ function PersonalBackupRecoveryScreen({
       setReading(false);
     }
   };
+  const copyRehearsalDiagnostic = async () => {
+    if (diagnosticBusy) return;
+    setDiagnosticBusy(true);
+    setDiagnosticCopied(false);
+    try {
+      const { buildRehearsalBlockedDiagnostic } = await import(
+        '@/lib/gameLibrary/sqlite/productRehearsalBootstrap.ts'
+      );
+      const { copyToClipboard } = await import('@/lib/clipboard');
+      await copyToClipboard(await buildRehearsalBlockedDiagnostic({ reason }));
+      setDiagnosticCopied(true);
+    } catch {
+      setDiagnosticCopied(false);
+    } finally {
+      setDiagnosticBusy(false);
+    }
+  };
   const button = (label: string, action: () => void, id?: string) => (
     <Pressable
       accessibilityRole="button"
       onPress={action}
-      disabled={busy || reading}
-      style={[styles.recoveryButton, (busy || reading) && { opacity: 0.6 }]}
+      disabled={busy || reading || diagnosticBusy}
+      style={[styles.recoveryButton, (busy || reading || diagnosticBusy) && { opacity: 0.6 }]}
       testID={id}
     >
       <Text style={styles.recoveryButtonText}>{label}</Text>
@@ -165,6 +194,22 @@ function PersonalBackupRecoveryScreen({
         },
         'personal-backup-recovery-retry',
       )}
+      {rehearsalRuntime &&
+        button(
+          diagnosticBusy
+            ? fr
+              ? 'Préparation…'
+              : 'Preparing…'
+            : diagnosticCopied
+              ? fr
+                ? 'Diagnostic copié'
+                : 'Diagnostic copied'
+              : fr
+                ? 'Copier le diagnostic recette'
+                : 'Copy recipe diagnostic',
+          () => void copyRehearsalDiagnostic(),
+          'rehearsal-blocked-diagnostic-copy',
+        )}
       {!page &&
         !denied &&
         !busy &&
@@ -232,51 +277,59 @@ export default function RootLayout() {
   useEffect(() => {
     if (STORAGE_LAB) return;
     let cancelled = false;
-    void startLocalWorkspace({
-      inspect: runStorageMigrations,
-      recover: runPersonalBackupBootGate,
-      cancelled: () => cancelled,
-      load: async () => {
-        await loadActivitySessions();
-        await preferencesStore.loadForStartup();
-        // Isolated recipe package only — attaches published SQLite store to product screens.
+    void (async () => {
+      try {
+        // Storage Lab vc2/vc3 lesson: detect the isolated package before product
+        // marker protections. Rehearsal keeps real product screens after bootstrap.
         const { isProductRehearsalRuntime } = await import(
           '@/lib/gameLibrary/sqlite/productRehearsalRuntime.ts'
         );
         if (isProductRehearsalRuntime()) {
-          const { ensureProductRehearsalSession } = await import(
-            '@/lib/gameLibrary/sqlite/productRehearsalSession.ts'
+          const { bootstrapProductRehearsalWorkspace } = await import(
+            '@/lib/gameLibrary/sqlite/productRehearsalBootstrap.ts'
           );
-          await ensureProductRehearsalSession();
+          await bootstrapProductRehearsalWorkspace();
+          if (cancelled) return;
+          await loadActivitySessions();
+          await preferencesStore.loadForStartup();
+          if (cancelled) return;
+          setFailure(null);
+          setReady(true);
+          // Never hydrate cloud / remote services on the recipe package.
+          return;
         }
-      },
-      enable: () => {
-        setFailure(null);
-        setReady(true);
-        void (async () => {
-          const { isProductRehearsalRuntime } = await import(
-            '@/lib/gameLibrary/sqlite/productRehearsalRuntime.ts'
-          );
-          // Rehearsal must stay offline even if the phone has Internet / env secrets.
-          if (isProductRehearsalRuntime()) return;
-          bindCloudLifecycle();
-          try {
-            await hydrateCloudSession();
-            if (cancelled) return;
-            bindPgnTranslationLifecycle();
-            await reconcilePgnTranslationAfterBoot();
-          } catch (error) {
-            getActiveCloudEngine().noteBackgroundFailure('boot.hydrate', error);
-          }
-        })();
-      },
-    }).catch((error) => {
-      if (cancelled) return;
-      const issue = startupFailure(error);
-      setFailure(issue.reason);
-      setRecoveryBusy(false);
-      void SplashScreen.hideAsync().catch(() => {});
-    });
+        await startLocalWorkspace({
+          inspect: runStorageMigrations,
+          recover: runPersonalBackupBootGate,
+          cancelled: () => cancelled,
+          load: async () => {
+            await loadActivitySessions();
+            await preferencesStore.loadForStartup();
+          },
+          enable: () => {
+            setFailure(null);
+            setReady(true);
+            void (async () => {
+              bindCloudLifecycle();
+              try {
+                await hydrateCloudSession();
+                if (cancelled) return;
+                bindPgnTranslationLifecycle();
+                await reconcilePgnTranslationAfterBoot();
+              } catch (error) {
+                getActiveCloudEngine().noteBackgroundFailure('boot.hydrate', error);
+              }
+            })();
+          },
+        });
+      } catch (error) {
+        if (cancelled) return;
+        const issue = startupFailure(error);
+        setFailure(issue.reason);
+        setRecoveryBusy(false);
+        void SplashScreen.hideAsync().catch(() => {});
+      }
+    })();
     return () => {
       cancelled = true;
     };

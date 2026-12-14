@@ -29,11 +29,14 @@ export type ProductRehearsalExtras = {
 
 function readExpoExtra(): ProductRehearsalExtras {
   try {
+    // Lab vc2: prefer .default, fall back to module namespace under Hermes.
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const Constants = require('expo-constants').default as {
+    const mod = require('expo-constants') as {
+      default?: { expoConfig?: { extra?: ProductRehearsalExtras } };
       expoConfig?: { extra?: ProductRehearsalExtras };
     };
-    return Constants.expoConfig?.extra ?? {};
+    const Constants = mod?.default ?? mod;
+    return Constants?.expoConfig?.extra ?? {};
   } catch {
     return {};
   }

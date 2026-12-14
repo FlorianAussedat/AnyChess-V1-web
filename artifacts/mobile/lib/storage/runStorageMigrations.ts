@@ -379,21 +379,47 @@ export async function readRescuePage(
 }
 
 /** Opening SQLite itself can create an empty file. Check the native directory first. */
-export function verifyDatabaseInventory(names: readonly string[], fresh: boolean) {
-  if (!fresh && !names.includes(OPENINGS_DB_NAME)) throw new StartupBlocked('sqlite');
+export function verifyDatabaseInventory(
+  names: readonly string[],
+  fresh: boolean,
+  openingsDbName: string = OPENINGS_DB_NAME,
+) {
+  const allowed = [
+    openingsDbName,
+    ...['-wal', '-shm', '-journal'].map((ext) => openingsDbName + ext),
+  ];
+  // Product path still recognizes the historical default name during transition.
+  if (openingsDbName !== OPENINGS_DB_NAME) {
+    allowed.push(
+      OPENINGS_DB_NAME,
+      ...['-wal', '-shm', '-journal'].map((ext) => OPENINGS_DB_NAME + ext),
+    );
+  }
+  if (!fresh && !names.includes(openingsDbName) && !names.includes(OPENINGS_DB_NAME)) {
+    throw new StartupBlocked('sqlite');
+  }
   if (
     fresh &&
-    names.some(
-      (name) =>
-        name.startsWith('anychess') &&
-        ![
-          OPENINGS_DB_NAME,
-          ...['-wal', '-shm', '-journal'].map((ext) => OPENINGS_DB_NAME + ext),
-        ].includes(name),
-    )
+    names.some((name) => {
+      if (allowed.includes(name)) return false;
+      // Rehearsal crash window may leave score siblings before the marker stamp.
+      if (
+        openingsDbName !== OPENINGS_DB_NAME &&
+        (name.startsWith('rehearsal-score-') || name.startsWith('anychess-opening-score-'))
+      ) {
+        return false;
+      }
+      return name.startsWith('anychess');
+    })
   )
     throw new StartupBlocked('marker_missing');
   if (
+    !names.includes(openingsDbName) &&
+    names.some((name) => name.startsWith(openingsDbName + '-'))
+  )
+    throw new StartupBlocked('sqlite');
+  if (
+    openingsDbName === OPENINGS_DB_NAME &&
     !names.includes(OPENINGS_DB_NAME) &&
     names.some((name) => name.startsWith(OPENINGS_DB_NAME + '-'))
   )
@@ -412,13 +438,14 @@ async function inspectNativeDirectory(fresh: boolean) {
   const info = await fs.getInfoAsync(uri, {});
   if (typeof info?.exists !== 'boolean') throw new StartupBlocked('unavailable');
   const names = info.exists ? await fs.readDirectoryAsync(uri) : [];
-  verifyDatabaseInventory(names, fresh);
+  const { resolveOpeningsDbName } = await import(
+    '../gameLibrary/sqlite/productRehearsalRuntime.ts'
+  );
+  const dbName = resolveOpeningsDbName(OPENINGS_DB_NAME);
+  verifyDatabaseInventory(names, fresh, dbName);
   if (!fresh) {
-    const { resolveOpeningsDbName } = await import(
-      '../gameLibrary/sqlite/productRehearsalRuntime.ts'
-    );
-    const dbName = resolveOpeningsDbName(OPENINGS_DB_NAME);
-    const file = await fs.getInfoAsync(uri.replace(/\/$/, '') + '/' + dbName, {});
+    const primary = names.includes(dbName) ? dbName : OPENINGS_DB_NAME;
+    const file = await fs.getInfoAsync(uri.replace(/\/$/, '') + '/' + primary, {});
     if (!file.exists || !file.size) throw new StartupBlocked('sqlite');
   }
 }
@@ -488,17 +515,35 @@ export async function runStorageMigrations(
         );
       }
     }
+    // Rehearsal only: a valid published SQLite library uses the real store path and
+    // must not re-enter the historical document consumer. Distributed variants keep
+    // assertLegacyLibrary so suspended consumers stay blocked (product02c).
+    let skipLegacyAssert = false;
     try {
-      await assertLegacyLibrary(db);
-    } catch (error) {
-      if (error instanceof Error && error.message === 'consumer_suspended') {
-        const { inspectDurableStorageBarrier } = await import('./storageCoordination.ts');
-        throw new StartupBlocked(
-          'interrupted',
-          await inspectDurableStorageBarrier(db, owner),
-        );
+      const { isProductRehearsalRuntime } = await import(
+        '../gameLibrary/sqlite/productRehearsalRuntime.ts'
+      );
+      if (isProductRehearsalRuntime()) {
+        const { libraryRoute } = await import('../gameLibrary/sqlite/migrationCoordinator.ts');
+        const route = await db.withTransaction((tx) => libraryRoute(tx, owner));
+        skipLegacyAssert = route.backend === 'sqlite_v1';
       }
-      throw error;
+    } catch {
+      skipLegacyAssert = false;
+    }
+    if (!skipLegacyAssert) {
+      try {
+        await assertLegacyLibrary(db);
+      } catch (error) {
+        if (error instanceof Error && error.message === 'consumer_suspended') {
+          const { inspectDurableStorageBarrier } = await import('./storageCoordination.ts');
+          throw new StartupBlocked(
+            'interrupted',
+            await inspectDurableStorageBarrier(db, owner),
+          );
+        }
+        throw error;
+      }
     }
     if (!control && restoring && !active) throw new StartupBlocked('owner');
     const corpus = restoring ? null : await db.withTransaction(inspectCorpus);

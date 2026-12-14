@@ -19,28 +19,93 @@ export function __setProductRehearsalRuntimeForTests(value: boolean | null): voi
   productRehearsalOverride = value;
 }
 
+type RehearsalIdentity = {
+  productRehearsal?: boolean;
+  anychessVariant?: string;
+  androidPackage?: string;
+};
+
 /**
- * True only on the dedicated rehearsal package (`extra.productRehearsal`) or
- * under an explicit Node test override. Public EXPO_PUBLIC_* cannot flip this.
+ * Baked Expo identity (assets/app.config). Mirrors Storage Lab vc2: Hermes may
+ * omit EXPO_PUBLIC_* inlining, and `require('expo-constants').default` can be
+ * undefined — fall back to the module namespace.
+ */
+function readRehearsalIdentity(): RehearsalIdentity | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('expo-constants') as {
+      default?: {
+        expoConfig?: {
+          android?: { package?: string };
+          extra?: { productRehearsal?: boolean; anychessVariant?: string };
+        };
+      };
+      expoConfig?: {
+        android?: { package?: string };
+        extra?: { productRehearsal?: boolean; anychessVariant?: string };
+      };
+    };
+    const Constants = mod?.default ?? mod;
+    const cfg = Constants?.expoConfig;
+    if (!cfg) return null;
+    return {
+      productRehearsal: cfg.extra?.productRehearsal === true ? true : undefined,
+      anychessVariant:
+        typeof cfg.extra?.anychessVariant === 'string' ? cfg.extra.anychessVariant : undefined,
+      androidPackage: typeof cfg.android?.package === 'string' ? cfg.android.package : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function envSaysRehearsal(): boolean {
+  const client = String(process.env.EXPO_PUBLIC_APP_CLIENT ?? '')
+    .trim()
+    .toLowerCase();
+  if (client === 'rehearsal') return true;
+  const variant = String(
+    process.env.EXPO_PUBLIC_ANYCHESS_VARIANT ?? process.env.ANYCHESS_VARIANT ?? '',
+  )
+    .trim()
+    .toLowerCase();
+  return variant === 'rehearsal';
+}
+
+function identitySaysRehearsal(identity: RehearsalIdentity | null): boolean {
+  if (!identity) return false;
+  // Unique applicationId unlocks the recipe package (Lab vc2 package pin).
+  if (identity.androidPackage === ANDROID_REHEARSAL_APPLICATION_ID) {
+    if (identity.productRehearsal === false) return false;
+    if (identity.anychessVariant != null && identity.anychessVariant !== 'rehearsal') {
+      return false;
+    }
+    return true;
+  }
+  // Flag alone only when package is absent (Node / partial mocks) or already matches.
+  if (identity.productRehearsal === true) {
+    if (!identity.androidPackage || identity.androidPackage === ANDROID_REHEARSAL_APPLICATION_ID) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * True only on the dedicated rehearsal package.
+ *
+ * Detection order (Storage Lab vc2 lessons, product screens kept):
+ * 1. Test override
+ * 2. EXPO_PUBLIC_APP_CLIENT / EXPO_PUBLIC_ANYCHESS_VARIANT = rehearsal (release inline)
+ * 3. Baked expo config package / productRehearsal flag
+ *
+ * Public deep links cannot flip Stable/Preview/Dev — those builds never set
+ * APP_CLIENT=rehearsal nor the rehearsal applicationId.
  */
 export function isProductRehearsalRuntime(): boolean {
   if (productRehearsalOverride != null) return productRehearsalOverride;
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const Constants = require('expo-constants').default as {
-      expoConfig?: {
-        extra?: { productRehearsal?: boolean };
-        android?: { package?: string };
-      };
-    };
-    const extra = Constants.expoConfig?.extra;
-    if (extra?.productRehearsal !== true) return false;
-    const pkg = Constants.expoConfig?.android?.package ?? null;
-    if (pkg && pkg !== ANDROID_REHEARSAL_APPLICATION_ID) return false;
-    return true;
-  } catch {
-    return false;
-  }
+  if (envSaysRehearsal()) return true;
+  return identitySaysRehearsal(readRehearsalIdentity());
 }
 
 export function rehearsalKind(kv: KeyValueStorage): RehearsalKind {
