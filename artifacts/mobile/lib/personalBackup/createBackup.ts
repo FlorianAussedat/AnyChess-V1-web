@@ -92,11 +92,21 @@ async function createPersonalBackupAdmitted(input?: {
   includeScore?: boolean;
   /** Isolated workspaces must not inherit the global profile. */
   omitProfile?: boolean;
+  isolatedScoreEvents?: import('../openingScore/score.ts').ScoreEvent[];
 }): Promise<CreatePersonalBackupResult> {
   const storage = input?.storage ?? defaultKeyValueStorage;
   const onProgress = input?.onProgress;
 
-  const { ownerId, docs, scoreJournal } = await collectCoherentDocs(storage, onProgress, input?.includeScore);
+  const {
+    ownerId,
+    docs,
+    scoreJournal: collected,
+  } = await collectCoherentDocs(storage, onProgress, input?.includeScore);
+  if (input?.isolatedScoreEvents && (storage === defaultKeyValueStorage || collected))
+    throw Error('synthetic_only');
+  const scoreJournal = input?.isolatedScoreEvents
+    ? await buildScoreAttachment(ownerId, input.isolatedScoreEvents)
+    : collected;
 
   let username: string | null = null;
   try {

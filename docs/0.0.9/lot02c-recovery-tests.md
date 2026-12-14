@@ -100,3 +100,28 @@ Un rejeu antérieur limité à 16 fichiers avec `--test-isolation=none` et timeo
 |Interruptions successives (curseurs 100 puis 200)|Reprise idempotente, une seule opération, 250 parties, backend sqlite_v1|
 |Lecture KV sous `migration_lock`|`consumer_suspended` sur get/set|
 |Reprise après decodeMemory volatile|Le détail scellé est réutilisé ; plus de faux `journal_conflict`|
+
+## Passe 4 · reprise de l’espace sans jeton en mémoire
+
+Depuis `artifacts/mobile`, exécuter sous Node 24.19.0 le fichier `node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs lib/gameLibrary/sqlite/__tests__/recovery04.test.ts`. Les huit cas sont également inclus dans `npm run test:game-library-sqlite`. SQLite utilise des fichiers temporaires synthétiques. Aucune session réseau.
+
+| Cas | Interruption ou conflit | Preuve demandée et observée sous Node |
+|---|---|---|
+| 1 | Quota KV, puis arrêt après commit du score | Aucun succès partiel, route bloquée, dossier récent conservé après rollback. Après reprise, égalité des documents et du score, PGN avec commentaire et variante. Un événement intercalé avant commit invalide la comparaison sous verrou et survit. |
+| 2 | 101 parties, processus indépendants tués par SIGKILL après un lot, après publication, après écriture KV puis après finalisation | SQLite et KV synthétique sur fichier, aucun jeton ni archive transmis. Même identifiant, curseur 100, générations 1 et 2, phase documents en attente après publication. Après la dernière mort, preuve terminée, intention levée, égalité de tous les documents et source intacte. |
+| 3 | Modification des préférences avant confirmation puis après préparation, interrogation par un autre propriétaire | Conflit refusé, valeur tardive conservée, statut initial scellé au curseur zéro, mauvais propriétaire rejeté. |
+| 4 | Budget disque injecté à zéro, puis manifeste de sécurité inaccessible | Blocage, intention intacte et génération initiale conservée. |
+| 5 | Même budget puis fragment cible altéré | Digest refusé, aucune publication. |
+| 6 | Invité → A → B → A → invité, réouverture hors ligne avec jeton expiré | Archives complètes des comptes comparées aux sources, projection du lecteur vérifiée champ par champ, dossiers distincts, ancien store invalidé, zéro envoi. |
+| 7 | Création, renommage, hiérarchie, déplacement, ajout, retrait de dossier sans perte de parties et suppression explicite de partie | Après réouverture, vérification exacte des identifiants supprimés, de l’extension, des annotations, du PGN et du champ nul. Zéro écriture historique. |
+| 8 | SIGKILL pendant la transition d’espace | Après redémarrage, propriétaire et époque précédents, liaison SQL exploitable. |
+
+Le cas 1 utilise le store de score et une seconde base SQLite sur fichier derrière une ouverture Expo substituée. Il inclut maîtrise, lot mensuel d’événements et sessions, préférences et répertoire. Le cas 2 simule la durabilité KV par un fichier JSON réécrit après chaque écriture. Il ne simule ni déchirure du fichier ni perte du disque. Les tests de quota et de disque sont des injections. Le score n’a pas subi de SIGKILL pendant son propre commit. Le cas 6 emprunte la branche isolée de CloudSyncEngine avec auth et transport mémoire.
+
+### Décision de reprise
+
+- Lire `workspaceRestoreStatus` avant d’ouvrir le store isolé. Un statut sans intention indique seulement l’absence de ce journal. Le contrôle normal de la route reste obligatoire.
+- Si l’intention est valide, reprendre explicitement avec les mêmes espaces et ports. Les segments privés et le journal remplacent le jeton de l’appel initial. Ne pas réimporter un fichier différent.
+- En cas de quota ou de manque de disque, préserver les deux images et attendre des ressources suffisantes. En cas d’identité incertaine, exiger le retour à la liaison vérifiée. Un changement d’époque requiert une résolution explicite.
+- En cas de copie absente, tronquée, illisible ou de digest divergent, garder la route fermée. Une remise à disposition contrôlée des octets de même empreinte nécessitera un outil dédié. Aucune réparation automatique.
+- Face à un troisième contenu, garder les versions en conflit et demander une décision de rapprochement. Ne jamais annoncer la réussite sur le seul pointeur publié. Voir le [rapport](lot02c-readiness-report.md) pour les limites inter-moteurs.

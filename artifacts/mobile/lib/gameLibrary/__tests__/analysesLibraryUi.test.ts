@@ -75,7 +75,10 @@ describe('shared PGN import panel', () => {
     assert.match(personal, /allowFen/);
     assert.match(personal, /autoCommitSingleGame/);
     assert.match(personal, /setParkedAnalyzerDraft/);
-    assert.match(personal, /importPgnText/);
+    // The panel delegates both local and platform imports to the verified pipeline.
+    assert.equal(personal.match(/await persistPgnImportVerified\(\{\s*store: gameLibraryStore,/g)?.length, 2);
+    const pipeline = read('lib/gameLibrary/importPipeline.ts');
+    assert.match(pipeline, /await input\.store\.importPgnText\([\s\S]*input\.store\.discardCachedSnapshot\(\)[\s\S]*await input\.store\.getSnapshot\(\)[\s\S]*confirmed\.games\.some\(\(g\) => g\.id === id\)/);
     assert.match(personal, /parseReaderPgn/);
     assert.match(personal, /fetchLichessPublicGamesPgn/);
     assert.match(personal, /fetchChessComPublicGamesPgn/);

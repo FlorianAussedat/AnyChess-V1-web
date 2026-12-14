@@ -1,4 +1,4 @@
-import { MAX_SCORE_ATTACHMENT_BYTES, MAX_SCORE_ATTACHMENT_EVENTS } from '../personalBackup/scoreAttachment';
+import { buildScoreAttachment, MAX_SCORE_ATTACHMENT_BYTES, MAX_SCORE_ATTACHMENT_EVENTS } from '../personalBackup/scoreAttachment';
 import { utf8ByteLength } from '../personalBackup/integrity';
 import { isScoreEvent } from './eventValidation';
 import { documentPayloadsEqual } from '../cloud/documentEquality';
@@ -493,7 +493,10 @@ export function stageScoreRestore(owner: string, id: string, events: readonly Sc
 }
 
 /** Called only after the document journal reaches its durable commit decision. */
-export async function commitScoreRestore(owner: string, id: string, generation?: number) {
+export async function commitScoreRestore(
+  owner: string, id: string, generation?: number,
+  expected?: { current: string; staged: string },
+) {
   await flushScore(owner);
   return enqueueJournal(owner, async (db, journal) => {
     if (journal.pending.size) throw new Error('score_unconfirmed');
@@ -501,6 +504,30 @@ export async function commitScoreRestore(owner: string, id: string, generation?:
       const state = await db.getFirst<{ status: string }>('SELECT status FROM score_restore_state WHERE id = ?', [id]);
       if (state?.status === 'applied') return;
       if (state?.status !== 'staged') throw new Error('score_restore_stage_missing');
+      if (expected) {
+        // Compare under the same writer lock as publication, including the staged image.
+        if (await db.getFirst('SELECT 1 AS conflict FROM score_event_conflicts LIMIT 1')) {
+          throw new Error('score_changed');
+        }
+        for (const [table, digest] of [
+          ['score_events', expected.current], ['score_restore_events', expected.staged],
+        ] as const) {
+          const filter = table === 'score_events' ? '' : ' WHERE restore_id = ?';
+          const args = filter ? [id] : [];
+          const size = await db.getFirst<{ n: number; bytes: number }>(
+            `SELECT count(*) AS n, sum(length(CAST(payload AS BLOB))) AS bytes FROM ${table}${filter}`, args,
+          );
+          if (!size || size.n > MAX_SCORE_ATTACHMENT_EVENTS || size.bytes > MAX_SCORE_ATTACHMENT_BYTES) {
+            throw new Error('score_attachment_too_large');
+          }
+          const rows = await db.getAll<{ payload: string }>(
+            `SELECT payload FROM ${table}${filter} ORDER BY attempt_id, sequence`, args,
+          );
+          if ((await buildScoreAttachment(owner, rows.map(r => JSON.parse(r.payload)))).digest !== digest) {
+            throw new Error('score_changed');
+          }
+        }
+      }
       const checkpoint = await db.getAll('SELECT * FROM score_sync_checkpoint');
       const binding = await db.getAll('SELECT * FROM score_workspace_binding');
       await db.run('DELETE FROM score_restore_safety_events', []);

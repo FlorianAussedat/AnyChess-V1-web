@@ -97,6 +97,16 @@ export async function openPublishedStore(db: Db, owner: string, kv: KeyValueStor
     game(id: string) {
       return access.run('reader', (repo) => repo.getGame(id));
     },
+    moveTargets() {
+      return access.run('folders', async (repo) => {
+        const folders = [];
+        for (;;) {
+          const rows = await repo.folderSlice(undefined, folders.length);
+          folders.push(...rows.slice(0, 25));
+          if (rows.length <= 25) return folders;
+        }
+      });
+    },
     folder(id: string) {
       return access.run('folders', (repo) => repo.getFolder(id));
     },

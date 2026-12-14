@@ -50,7 +50,7 @@ export type LabFailureCapture = {
   connectionId?: string | null;
 };
 
-type Port = {
+export type Port = {
   db: Db;
   kv: KeyValueStorage;
   owner: string;
@@ -101,7 +101,10 @@ const journal = (db: Db, id: string) =>
   db.getFirst<Journal>('SELECT * FROM migration_operations WHERE operation_id=?', [id]);
 
 export async function libraryRoute(tx: Db, owner: string) {
-  check(!(await meta(tx, owner, 'restore_lock')), 'restore_pending');
+  check(
+    !(await meta(tx, owner, 'restore_lock')) && !(await meta(tx, owner, 'restore_intent')),
+    'restore_pending',
+  );
   return inspectRoute(tx, owner);
 }
 
@@ -191,13 +194,37 @@ export function migrateSynthetic(port: Port) {
 
 // Explicit library-only restore. Never replay the other documents of the
 // personal backup into a partially migrated workspace.
-export async function restorePublishedLibraryFixture(port: Port, raw: string, safety: SafetyCopy) {
-  check(!port.labKind || port.labKind === 'node', 'synthetic_only');
+export async function restorePublishedLibraryFixture(
+  port: Port,
+  raw: string,
+  safety: SafetyCopy,
+  intent?: string,
+) {
+  const { rehearsalKind } = await import('./isolatedRuntime.ts');
+  check((port.labKind ?? 'node') === rehearsalKind(port.kv), 'synthetic_only');
+  if (intent) {
+    const { recover } = await import('./recoveryBlobs.ts');
+    const plan = JSON.parse(await recover(port.db, port.owner, intent));
+    check(
+      plan.owner === port.owner &&
+        plan.target === (await sha256Hex(raw)) &&
+        plan.safety === (await sha256Hex(safety.fileText)) &&
+        plan.operation === safety.operation &&
+        plan.epoch === safety.epoch &&
+        plan.generation === safety.generation &&
+        plan.workspace === safety.workspace,
+      'journal_conflict',
+    );
+  }
   const { checkedRestore } = await import('./publishedWorkspace.ts');
-  return runMigration(port, await checkedRestore(port.owner, raw, safety));
+  return runMigration(port, await checkedRestore(port.owner, raw, safety), intent);
 }
 
-async function runMigration(port: Port, restore?: Awaited<ReturnType<typeof checkedRestore>>) {
+async function runMigration(
+  port: Port,
+  restore?: Awaited<ReturnType<typeof checkedRestore>>,
+  intent?: string,
+) {
   let db = port.db;
   const { owner, kv } = port;
   let operation = '',
@@ -239,6 +266,8 @@ async function runMigration(port: Port, restore?: Awaited<ReturnType<typeof chec
         (await tx.getFirst('PRAGMA foreign_keys'))?.foreign_keys === 1,
       'schema',
     );
+    if (restore)
+      check(((await meta(tx, owner, 'restore_intent')) || undefined) === intent, 'restore_pending');
     const route = await (restore ? inspectRoute : libraryRoute)(tx, owner);
     const remote = await identity(kv, owner);
     return { ...route, remote };

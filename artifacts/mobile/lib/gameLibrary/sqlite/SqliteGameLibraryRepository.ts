@@ -407,15 +407,15 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
     });
   }
 
-  async folderSlice(parentId: string | null, offset: number) {
+  async folderSlice(parentId: string | null | undefined, offset: number) {
     if (!Number.isSafeInteger(offset) || offset < 0) throw Error('page_cursor_invalid');
     return this.scoped(async (tx, scope) => {
       const rows = await tx.getAll<FolderRow>(
         `SELECT * FROM game_folders
-         WHERE workspace_id = ? AND generation = ? AND parent_id IS ?
+         WHERE workspace_id = ? AND generation = ? ${parentId === undefined ? '' : 'AND parent_id IS ?'}
          ORDER BY CASE WHEN system_key = 'unfiled' THEN 0 ELSE 1 END, name COLLATE NOCASE, id
          LIMIT 26 OFFSET ?`,
-        [scope.workspaceId, scope.generation, parentId, offset],
+        [scope.workspaceId, scope.generation, ...(parentId === undefined ? [] : [parentId]), offset],
       );
       return rows.map(folderFromRow);
     });

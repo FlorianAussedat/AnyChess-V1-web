@@ -93,6 +93,45 @@ export class GameLibraryStore {
     return store;
   }
 
+  private rehearsal?: import('./sqlite/workspaceRecovery.ts').RecoveryPort;
+
+  static async forWorkspaceRehearsal(port: import('./sqlite/workspaceRecovery.ts').RecoveryPort) {
+    const { rehearsalKind } = await import('./sqlite/isolatedRuntime.ts');
+    rehearsalKind(port.kv);
+    const store = await this.forPublishedFixture(port.db, port.owner, port.kv);
+    store.rehearsal = port;
+    return store;
+  }
+
+  private async editPublished(edit: import('./sqlite/rehearsalEdits.ts').Edit) {
+    const port = this.rehearsal;
+    if (!port || !this.published) throw Error('consumer_suspended');
+    const epoch = this.viewEpoch;
+    const present = this.capturePresentation();
+    const { applyRehearsalEdit } = await import('./sqlite/rehearsalEdits.ts');
+    let db = port.db;
+    const result = await applyRehearsalEdit(
+      { ...port, reopen: async () => (db = await port.reopen()) },
+      edit,
+      () => present(() => {}),
+    );
+    const { openPublishedStore } = await import('./sqlite/publishedStore.ts');
+    const { libraryRoute } = await import('./sqlite/migrationCoordinator.ts');
+    const next = await openPublishedStore(db, port.owner, port.kv);
+    const live = await db.withTransaction((tx) => libraryRoute(tx, port.owner));
+    if (
+      epoch !== this.viewEpoch ||
+      live.epoch !== result.epoch ||
+      live.generation !== String(result.generation)
+    )
+      throw Error('stale_library');
+    this.published.retire();
+    this.viewEpoch++;
+    this.published = next;
+    this.rehearsal = { ...port, db };
+    return result;
+  }
+
   async searchPage(filter: GameSearchFilter, page: PageRequest) {
     if (!this.published) throw Error('consumer_suspended');
     return this.published.page(filter, page);
@@ -246,6 +285,11 @@ export class GameLibraryStore {
   }
 
   async getUnfiledFolderId(): Promise<string> {
+    if (this.rehearsal && this.published) {
+      const existing = await this.published.folder(UNFILED_GAME_FOLDER_ID);
+      if (existing) return existing.id;
+      return (await this.editPublished({ kind: 'unfiled' })).id;
+    }
     const snap = await this.ensureUnfiledFolder();
     return snap.folders.find((f) => isUnfiledGameFolder(f))?.id ?? UNFILED_GAME_FOLDER_ID;
   }
@@ -271,19 +315,21 @@ export class GameLibraryStore {
   }
 
   get supportsDocumentEdits() {
-    return !this.published;
+    return !this.published || !!this.rehearsal;
   }
 
   async browse(folderId: string | null | undefined, cursor: string | null, query = '') {
     if (this.published) {
       const page = await this.published.browse(folderId, cursor, query);
-      return { ...page, allFolders: [] as GameLibraryFolder[] };
+      const allFolders =
+        this.rehearsal && folderId !== undefined ? await this.published.moveTargets() : [];
+      return { ...page, allFolders };
     }
     const snap = await this.getSnapshot();
     const offset = Number(cursor ?? 0);
     if (!Number.isSafeInteger(offset) || offset < 0) throw Error('page_cursor_invalid');
     const rows = this.gamesIn(snap, folderId);
-    const matches = query ? rows.filter(game => matchesLibraryPick(game, query)) : rows;
+    const matches = query ? rows.filter((game) => matchesLibraryPick(game, query)) : rows;
     return {
       folders: folderId === undefined || cursor ? [] : this.foldersIn(snap, folderId),
       allFolders: snap.folders,
@@ -323,11 +369,11 @@ export class GameLibraryStore {
     return snap.folders.find((f) => f.id === id) ?? null;
   }
 
-  async createFolder(
-    name: string,
-    parentId: string | null = null,
-  ): Promise<GameLibraryFolder> {
-    if (this.published) throw Error('consumer_suspended');
+  async createFolder(name: string, parentId: string | null = null): Promise<GameLibraryFolder> {
+    if (this.published) {
+      const { id, snapshot } = await this.editPublished({ kind: 'createFolder', name, parentId });
+      return snapshot.folders.find((f) => f.id === id)!;
+    }
     const snap = await this.getSnapshot();
     const trimmed = name.trim();
     if (!trimmed) throw new Error(tMsg('errors.folderEmptyName'));
@@ -351,7 +397,12 @@ export class GameLibraryStore {
   }
 
   async renameFolder(id: string, name: string): Promise<GameLibraryFolder | null> {
-    if (this.published) throw Error('consumer_suspended');
+    if (this.published)
+      return (
+        (await this.editPublished({ kind: 'renameFolder', id, name })).snapshot.folders.find(
+          (f) => f.id === id,
+        ) ?? null
+      );
     const snap = await this.getSnapshot();
     const current = snap.folders.find((f) => f.id === id);
     if (!current || isUnfiledGameFolder(current)) return null;
@@ -368,7 +419,14 @@ export class GameLibraryStore {
     id: string,
     options?: { deleteContents?: boolean },
   ): Promise<GameLibrarySnapshot> {
-    if (this.published) throw Error('consumer_suspended');
+    if (this.published)
+      return (
+        await this.editPublished({
+          kind: 'deleteFolder',
+          id,
+          contents: options?.deleteContents !== false,
+        })
+      ).snapshot;
     const snap = await this.getSnapshot();
     const target = snap.folders.find((f) => f.id === id);
     if (target && isUnfiledGameFolder(target)) {
@@ -388,11 +446,7 @@ export class GameLibraryStore {
           g.folderId && ids.has(g.folderId) ? { ...g, folderId: unfiledId } : g,
         );
     const tombstones = [
-      ...new Set([
-        ...(snap.syncDeletedIds ?? []),
-        ...[...ids],
-        ...removed.map((game) => game.id),
-      ]),
+      ...new Set([...(snap.syncDeletedIds ?? []), ...[...ids], ...removed.map((game) => game.id)]),
     ];
     const persisted = await this.persist({
       version: 2,
@@ -406,11 +460,13 @@ export class GameLibraryStore {
     return persisted;
   }
 
-  async moveGame(
-    gameId: string,
-    folderId: string | null,
-  ): Promise<ImportedChessGame | null> {
-    if (this.published) throw Error('consumer_suspended');
+  async moveGame(gameId: string, folderId: string | null): Promise<ImportedChessGame | null> {
+    if (this.published)
+      return (
+        (await this.editPublished({ kind: 'move', id: gameId, folderId })).snapshot.games.find(
+          (g) => g.id === gameId,
+        ) ?? null
+      );
     const snap = await this.getSnapshot();
     const unfiledId =
       snap.folders.find((f) => isUnfiledGameFolder(f))?.id ?? UNFILED_GAME_FOLDER_ID;
@@ -525,7 +581,7 @@ export class GameLibraryStore {
 
   /** Persist already-built imported games (after naming prompts). */
   async addGames(games: ImportedChessGame[]): Promise<GameLibrarySnapshot> {
-    if (this.published) throw Error('consumer_suspended');
+    if (this.published) return (await this.editPublished({ kind: 'add', games })).snapshot;
     if (games.length === 0) {
       return this.getSnapshot();
     }
@@ -540,9 +596,7 @@ export class GameLibraryStore {
           snap.folders.find((f) => isUnfiledGameFolder(f))?.id ??
           UNFILED_GAME_FOLDER_ID,
         displayName:
-          g.displayName?.trim() ||
-          displayNameFromFilename(g.source.fileName) ||
-          undefined,
+          g.displayName?.trim() || displayNameFromFilename(g.source.fileName) || undefined,
       }));
     const next: GameLibrarySnapshot = {
       version: 2,
@@ -559,7 +613,7 @@ export class GameLibraryStore {
   }
 
   async deleteGame(id: string): Promise<GameLibrarySnapshot> {
-    if (this.published) throw Error('consumer_suspended');
+    if (this.published) return (await this.editPublished({ kind: 'delete', id })).snapshot;
     const snap = await this.getSnapshot();
     const next: GameLibrarySnapshot = {
       version: 2,

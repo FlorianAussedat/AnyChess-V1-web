@@ -147,6 +147,76 @@ export class CloudSyncEngine {
     if (!this.syncAudit.pending.some(row => row.category === category && row.reason === reason))
       this.syncAudit.pending.push({ category, reason });
   }
+  private isolated?: import('../gameLibrary/sqlite/isolatedSession.ts').IsolatedSession;
+  /** Explicit rehearsal only. No production transport, global storage or automatic provisioning. */
+  static async forPublishedRehearsal(
+    db: typeof getOpeningsSqliteDb,
+    spaces: import('../gameLibrary/sqlite/publishedWorkspace.ts').FixtureSpace[],
+    auth: import('./MemoryCloud.ts').MemoryCloudAuth,
+  ) {
+    const { MemoryCloudAuth, MemoryCloudRemote } = await import('./MemoryCloud.ts');
+    const { IsolatedSession } = await import('../gameLibrary/sqlite/isolatedSession.ts');
+    if (!(auth instanceof MemoryCloudAuth)) throw Error('synthetic_only');
+    const deny = async (): Promise<never> => {
+      throw Error('consumer_suspended');
+    };
+    const engine = new CloudSyncEngine(
+      { getItem: deny, setItem: deny, removeItem: deny },
+      auth,
+      new MemoryCloudRemote(),
+      db,
+    );
+    engine.isolated = new IsolatedSession(db, spaces);
+    await engine.hydrate();
+    return engine;
+  }
+
+  publishedRehearsalStore() {
+    if (!this.isolated || this.state.switchingWorkspace || !this.state.sessionReady)
+      throw Error('consumer_suspended');
+    return this.isolated.store;
+  }
+
+  private async selectIsolated(credentials?: { email: string; password: string } | null) {
+    if (!this.isolated || this.state.switchingWorkspace || this.disposed)
+      throw Error('consumer_suspended');
+    const epoch = this.bumpSession();
+    this.setState({ switchingWorkspace: true, sessionReady: false, verifiedGuest: false });
+    try {
+      let target: CloudUser | null | undefined;
+      if (credentials) {
+        const login = await this.auth.signIn(credentials.email, credentials.password);
+        if (!login.ok) throw Error(login.error);
+        target = login.user;
+      } else if (credentials === null) {
+        await this.auth.signOut();
+        target = null;
+      }
+      if (!this.sessionIsCurrent(epoch)) throw Error('stale_library');
+      const user = await this.isolated.select(target);
+      if (!this.sessionIsCurrent(epoch)) throw Error('stale_library');
+      this.setState({
+        ...emptyState(),
+        user,
+        verifiedGuest: !user,
+        sessionReady: true,
+        switchingWorkspace: false,
+        status: user ? 'offline' : 'signed_out',
+      });
+      return user;
+    } catch (error) {
+      this.isolated.retire();
+      this.setState({
+        ...emptyState(),
+        status: 'error',
+        switchingWorkspace: false,
+        verifiedGuest: false,
+        lastError: 'workspace_changed',
+      });
+      throw error;
+    }
+  }
+
   private readonly storage: KeyValueStorage;
   private readonly auth: CloudAuth;
   private readonly remote: CloudRemote;
@@ -166,6 +236,7 @@ export class CloudSyncEngine {
 
   /** End an engine lifetime without signing out or changing persistent documents. */
   dispose():void {
+    this.isolated?.retire();
     this.disposed=true;
     this.bumpSession();
     this.listeners.clear();
@@ -782,6 +853,10 @@ export class CloudSyncEngine {
   }
 
   async hydrate(): Promise<CloudEngineState> {
+    if (this.isolated) {
+      await this.selectIsolated();
+      return this.getState();
+    }
     const epoch = this.sessionEpoch;
     const current = () => this.sessionEpoch === epoch;
     try {
@@ -856,6 +931,15 @@ export class CloudSyncEngine {
     password: string,
     options?: { abandoned?: () => boolean },
   ) {
+    if (this.isolated) {
+      try {
+        const user = await this.selectIsolated({ email, password });
+        if (!user) throw Error('owner_changed');
+        return { ok: true as const, user };
+      } catch {
+        return { ok: false as const, error: 'unexpected' as const };
+      }
+    }
     return this.authenticate(email, () => this.auth.signIn(email, password, options), 'signin', options);
   }
 
@@ -880,6 +964,14 @@ export class CloudSyncEngine {
   }
 
   async signOut(): Promise<{ ok: true } | { ok: false; error: 'unexpected'; reason?: CloudErrorKind }> {
+    if (this.isolated) {
+      try {
+        await this.selectIsolated(null);
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'unexpected' };
+      }
+    }
     if (!this.storage.withLibraryDocuments) return this.signOutAdmitted();
     try {
       return await this.storage.withLibraryDocuments(() => this.signOutAdmitted(), true);
@@ -1105,7 +1197,7 @@ export class CloudSyncEngine {
   }
 
   sync(options?: { allowCellular?: boolean; automatic?: boolean }): Promise<CloudEngineState> {
-    if(this.disposed || this.state.switchingWorkspace)return Promise.resolve(this.getState());
+    if(this.isolated || this.disposed || this.state.switchingWorkspace)return Promise.resolve(this.getState());
     if (this.personalBackupHold) return Promise.resolve(this.getState());
     if (options?.automatic && this.quotaBlocked) return Promise.resolve(this.getState());
     // A manual/network request replaces a scheduled retry, rather than leaving
