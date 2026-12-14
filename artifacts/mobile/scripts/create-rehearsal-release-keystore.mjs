@@ -91,14 +91,18 @@ if (fs.existsSync(STORE_PATH) && existing?.storePassword && existing?.keyPasswor
   process.exit(0);
 }
 
+// PKCS12 (Java 9+ keytool default) requires store and key passwords to match
+// for Android Gradle signing; mismatched passwords fail at packageRelease.
 const storePassword = randomSecret();
-const keyPassword = randomSecret();
+const keyPassword = storePassword;
 fs.mkdirSync(SIGNING_DIR, { recursive: true, mode: 0o700 });
 const created = spawnSync(
   'keytool',
   [
     '-genkeypair',
     '-v',
+    '-storetype',
+    'PKCS12',
     '-keystore',
     STORE_PATH,
     '-storepass',

@@ -1,8 +1,10 @@
-# 02C · préparation de la recette Android isolée (passe 6)
+# 02C · recette Android isolée — Storage Rehearsal
 
-Aucun APK dans cette passe. Storage Lab vc13 non modifié. `ANDROID_PRODUCT_REHEARSAL = false` dans les variantes distribuées.
+APK vc1 livrée. Storage Lab vc13 non modifié. `ANDROID_PRODUCT_REHEARSAL = false` dans les variantes distribuées.
 
-## Cible isolée (configurée)
+Livraison : [lot02c-product-rehearsal-vc1.md](lot02c-product-rehearsal-vc1.md) · Protocole : [lot02c-product-rehearsal-pixel-protocol.md](lot02c-product-rehearsal-pixel-protocol.md).
+
+## Cible isolée
 
 Constantes : `artifacts/mobile/lib/gameLibrary/sqlite/androidRehearsalPrep.ts`  
 Variante Expo / EAS : `resolveAndroidVariant('rehearsal')` + profil `eas.json` → `rehearsal`.
@@ -11,15 +13,18 @@ Variante Expo / EAS : `resolveAndroidVariant('rehearsal')` + profil `eas.json` �
 |---|---|
 | applicationId | `com.anychess.storage.rehearsal` |
 | scheme | `anychessstoragerehearsal` |
-| versionCode | 1 (indépendant de Stable 8 / Preview 30 / Lab 13) |
+| version / versionCode | `0.0.9` / `1` (indépendant de Stable 8 / Preview 30 / Lab 13) |
 | répertoire de données (hint) | `anychess-rehearsal` |
 | DB openings | `rehearsal-openings.db` |
 | DB score | `rehearsal-score-<owner>.db` |
 | préfixe AsyncStorage (hint) | `anychess.rehearsal.` |
 | `extra.productRehearsal` | `true` (uniquement cette variante) |
-| réseau / Supabase / cloud sync | désactivés dans `extra` |
-| entry | produit (pas Storage Lab) ; sans `withReleaseSigning` ; `withoutCredentials` |
+| réseau / Supabase / cloud sync | désactivés (`extra` + Metro offline + hydrate skip) |
+| allowBackup | `false` |
+| updates | `enabled: false` |
+| entry | produit (pas Storage Lab) ; signature `withRehearsalSigning` |
 | services | `ensureProductRehearsalSession` → `ProductStorageBundle` → écrans via `getActiveGameLibraryStore()` |
+| console | `/rehearsal` + bandeau « Recette — données synthétiques » |
 
 ## Surfaces d’activation interdites
 
@@ -27,24 +32,11 @@ Variante Expo / EAS : `resolveAndroidVariant('rehearsal')` + profil `eas.json` �
 
 ## Harnais physique
 
-`physicalRehearsal.ts` : frontiers `before_prepare` … `after_finalize`, `armPhysicalBreakpoint` / `maybeForceCloseAt`, `verifyIndependentlyAfterReopen`, rapport `anychess.product-rehearsal.report.v1` (anonymisé). Accroché dans `workspaceRecovery` aux phases prepare / publish / score / finalize.
-
-## Checklist logicielle
-
-`inspectAndroidRehearsalPrep({ expoVariantWired: true })` attend :
-
-- `expoVariantWired`, `screensInjected`, `scorePrefsGated`, `physicalHarnessReady` = true
-- `apkBuilt` = false
-- blocker restant : décision utilisateur pour construire l’APK
-
-## Blocages restants avant construction d’APK
-
-1. Accord explicite de Florian.
-2. Exécution de la [checklist Pixel passe 6](lot02c-pixel-checklist.md) après install.
+`physicalRehearsal.ts` : frontiers `before_prepare` … `after_finalize`, armement depuis la console UI, `verifyIndependentlyAfterReopen`, rapport anonymisé.
 
 ## Non-objectifs
 
 - Pas de second moteur de migration productif.
 - Pas de modification Storage Lab.
 - Pas d’activation sur installations existantes.
-- Pas d’APK sans accord.
+- Pas de validation physique déclarée sans exécution Pixel.

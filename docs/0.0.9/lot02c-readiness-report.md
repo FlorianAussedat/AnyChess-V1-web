@@ -2,7 +2,7 @@
 
 Base de départ vérifiée sur GitHub avant écriture : `1c2f0b72cee988b305e09a65d545219abb4502ff`, branche `cursor/library-product-02c-252d`. PR brouillon. Aucun changement de schéma incompatible, de version distribuée Stable/Preview/Lab, de Supabase ou de politique d’activation. SHA final consigné sur la PR et au point 12.
 
-**Décision — A · PRÊT POUR UNE APK DE RECETTE ANDROID ISOLÉE.** Les quatre blocages de la passe 5 (package Expo isolé, injection des écrans, gates score/préférences, harnais de preuves physiques) sont levés sous Node et raccordés aux parcours produit. Aucun APK n’a été construit : la construction reste une décision explicite de Florian. L’activation sur installations existantes reste refusée.
+**Décision — APK de recette isolée réalisée (vc1).** Les blocages passe 5/6 sont levés ; Florian a autorisé la construction. Artefact : [lot02c-product-rehearsal-vc1.md](lot02c-product-rehearsal-vc1.md). Validation physique Android en attente. Activation sur installations existantes toujours refusée. Lot 02C ouvert.
 
 ## Maturité (passe 6)
 
@@ -74,31 +74,30 @@ Hors périmètre de verdissage forcé (héritage passes 4–5) : authReliability
 
 - Aucune preuve encore prise sur téléphone (force-stop PID, digests natifs).
 - UI de reprise workspace au boot toujours absente (diagnostic seulement).
-- Hydrate cloud au boot produit toujours appelé ; réseau doit rester coupé en recette.
-- Préfixe KV documenté dans extras mais isolation réelle = package Android séparé.
+- Hydrate cloud : court-circuité sur runtime rehearsal ; Metro ne réinjecte plus les hosts produit. Mode avion reste une protection supplémentaire.
+- Préfixe KV documenté dans extras ; isolation réelle = package Android séparé.
+- UI de reprise workspace au boot toujours absente (limitation vc1 documentée).
 
 ### 9. Arbitrages produit
 
 - Recette sur package dédié plutôt que Preview/Lab : parcours UI produit sans contaminer Lab vc13 ni Stable.
 - Migration synthétique `android_product_rehearsal` autorisée uniquement avec sceau `fixture.02c` + runtime rehearsal.
-- Décision APK séparée de toute activation réelle.
+- APK construite après autorisation explicite ; activation réelle toujours séparée / interdite.
 
-### 10. Conditions restantes avant APK de recette
+### 10. Conditions restantes avant clôture du lot 02C
 
-1. Accord explicite de Florian pour construire l’APK `rehearsal` (sansCredentials).
-2. Consiger SHA, appareil, espace libre, mode avion avant install.
-3. Suivre [lot02c-pixel-checklist.md](lot02c-pixel-checklist.md) passe 6.
+1. Exécution Pixel par Florian selon [lot02c-product-rehearsal-pixel-protocol.md](lot02c-product-rehearsal-pixel-protocol.md).
+2. Matrice native (force-stop aux frontières, relecture indépendante).
+3. UI de reprise explicite si retenue (sans reset silencieux).
+4. Décision sur échecs préexistants restants, puis décision séparée d’activation. Lot 03 non démarré.
 
-### 11. Conditions restantes avant clôture du lot 02C
+### 11. SHA / APK
 
-Matrice native exécutée (force-stop aux frontières, relecture indépendante), UI de reprise explicite si retenue, décision sur échecs préexistants restants, puis décision séparée d’activation. Lot 03 non démarré.
-
-### 12. SHA final vérifié sur GitHub
-
-Livrable fonctionnel passe 6 : `804530c67b0428c581a366341a2a1bc9f4b8587a`. Le HEAD exact de `cursor/library-product-02c-252d` / PR #233 (brouillon) est consigné dans le corps de la PR après push (vérifié sur GitHub).
+Départ vérifié : `47d8f248573fedac9d6e3ee9de2120925684a19d`. SHA embarqué dans l’APK vc1 : `da2bb4fcfdeb75384ffc49d879c8a38d0ab4608b`. Détail livraison : [lot02c-product-rehearsal-vc1.md](lot02c-product-rehearsal-vc1.md).
 
 ## Verdict
 
-**A — PRÊT POUR UNE APK DE RECETTE ANDROID ISOLÉE.**
-
-Attendre la décision explicite de Florian avant toute construction d’APK. Activation sur installations existantes toujours refusée.
+- Construction APK isolée : **réalisée**.
+- Validation physique Android : **en attente de Florian**.
+- Activation réelle : **interdite**.
+- Lot 02C : **ouvert**.
