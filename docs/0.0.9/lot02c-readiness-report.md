@@ -95,7 +95,7 @@ Matrice native exécutée (force-stop aux frontières, relecture indépendante),
 
 ### 12. SHA final vérifié sur GitHub
 
-`804530c67b0428c581a366341a2a1bc9f4b8587a` sur `cursor/library-product-02c-252d` / PR #233 (brouillon).
+Tip vérifié sur GitHub : `960015fc259d87d93d19b5f64b137aae1a67c121` (`cursor/library-product-02c-252d` / PR #233 brouillon). Livrable fonctionnel passe 6 : `804530c67b0428c581a366341a2a1bc9f4b8587a`.
 
 ## Verdict
 
