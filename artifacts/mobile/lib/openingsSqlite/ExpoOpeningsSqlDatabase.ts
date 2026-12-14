@@ -33,6 +33,10 @@ export class ExpoOpeningsSqlDatabase implements OpeningsSqlDatabase {
   }
 
   static async open(databaseName = OPENINGS_DB_NAME) {
+    if (databaseName === OPENINGS_DB_NAME) {
+      const { resolveOpeningsDbName } = await import('../gameLibrary/sqlite/productRehearsalRuntime.ts');
+      databaseName = resolveOpeningsDbName(OPENINGS_DB_NAME);
+    }
     const sqlite = await import('expo-sqlite');
     const db = await sqlite.openDatabaseAsync(databaseName, { useNewConnection: true });
     const path =

@@ -48,6 +48,8 @@ export async function createPublishedStorageBundle(
       ? await GameLibraryStore.forWorkspaceRehearsal(port)
       : await GameLibraryStore.forPublishedFixture(port.db, port.owner, port.kv);
   const corpus = new OpeningsCorpusKeyValueStorage(port.kv, async () => port.db);
+  const { setActiveGameLibraryStore } = await import('../gameLibrary/activeLibraryStore.ts');
+  setActiveGameLibraryStore(library);
   return {
     owner: port.owner,
     kv: port.kv,
@@ -57,6 +59,7 @@ export async function createPublishedStorageBundle(
     invalidate() {
       const published = (library as unknown as { published?: { retire: () => void } }).published;
       published?.retire();
+      setActiveGameLibraryStore(null);
     },
   };
 }

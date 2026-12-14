@@ -59,3 +59,7 @@ En cas de doute sur l’identité, l’intégrité ou la reprise, conserver les 
 ### Point de décision 02C après la cinquième passe de #233
 
 **B — encore bloqué avant APK de recette.** Coordination commune, mutations ciblées, diagnostic de démarrage et checklist Android sont en place sous Node ([coordination](lot02c-storage-coordination.md), [perf mutations](lot02c-mutation-performance.md), [recette Android](lot02c-android-rehearsal.md)). Reste : package Expo isolé, injection des écrans, gate score/préférences distribués, preuves physiques. Activation réelle toujours refusée. Lot 03 non démarré.
+
+### Point de décision 02C après la sixième passe de #233
+
+**A — prêt pour une APK de recette Android isolée.** Package Expo `rehearsal`, injection des écrans produit, gates score/préférences, session boot synthétique et harnais de frontiers physiques sont en place ([recette Android](lot02c-android-rehearsal.md), [maturité](lot02c-readiness-report.md)). Aucun APK construit : attendre l’accord explicite de Florian. Activation réelle toujours refusée. Lot 03 non démarré.

@@ -19,6 +19,8 @@ const STABLE_PACKAGE = 'com.anychess.app';
 const DEV_PACKAGE = 'com.anychess.dev';
 const PREVIEW_PACKAGE = 'com.anychess.preview';
 const STORAGE_LAB_PACKAGE = 'com.anychess.storagelab';
+/** Isolated product-path recipe — never shares storage with Stable/Preview/Lab. */
+const REHEARSAL_PACKAGE = 'com.anychess.storage.rehearsal';
 const PREVIEW_EAS_OWNER = 'anychess';
 const PREVIEW_EAS_PROJECT_ID = 'f42b44f4-73ce-4752-82d9-38d12f094d55';
 const STANDALONE_PACKAGE = 'com.anychess.standalone';
@@ -78,7 +80,8 @@ function resolveAndroidVariant(variant, env = process.env) {
     variant !== 'stable' &&
     variant !== 'standalone' &&
     variant !== 'preview' &&
-    variant !== 'storagelab'
+    variant !== 'storagelab' &&
+    variant !== 'rehearsal'
   ) {
     throw new Error(`Unknown Android variant: ${variant}`);
   }
@@ -86,6 +89,7 @@ function resolveAndroidVariant(variant, env = process.env) {
   const stable = variant === 'stable';
   const preview = variant === 'preview';
   const storagelab = variant === 'storagelab';
+  const rehearsal = variant === 'rehearsal';
   const projectId = preview ? (env.ANYCHESS_PREVIEW_EAS_PROJECT_ID?.trim() || PREVIEW_EAS_PROJECT_ID) : undefined;
   const owner = preview ? (env.ANYCHESS_PREVIEW_EAS_OWNER?.trim() || PREVIEW_EAS_OWNER) : undefined;
   if (preview && projectId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(projectId)) {
@@ -99,11 +103,25 @@ function resolveAndroidVariant(variant, env = process.env) {
       ? PREVIEW_PACKAGE
       : storagelab
         ? STORAGE_LAB_PACKAGE
-        : stable
-          ? STABLE_PACKAGE
-          : STANDALONE_PACKAGE;
+        : rehearsal
+          ? REHEARSAL_PACKAGE
+          : stable
+            ? STABLE_PACKAGE
+            : STANDALONE_PACKAGE;
   // Storage Lab: vc1=1 … vc13=13 — same package/signature, monotonic versionCode.
-  const versionCode = development ? 1 : preview ? 30 : storagelab ? 13 : stable ? 8 : 2;
+  // Rehearsal is an independent package; versionCode starts at 1 and never bumps Stable/Preview/Lab.
+  const versionCode = development
+    ? 1
+    : preview
+      ? 30
+      : storagelab
+        ? 13
+        : rehearsal
+          ? 1
+          : stable
+            ? 8
+            : 2;
+  const isolatedIcon = development || storagelab || rehearsal;
   return {
     expo: {
       ...base,
@@ -113,33 +131,44 @@ function resolveAndroidVariant(variant, env = process.env) {
           ? 'AnyChess Preview'
           : storagelab
             ? 'AnyChess Storage Lab'
-            : 'AnyChess',
+            : rehearsal
+              ? 'AnyChess Storage Rehearsal'
+              : 'AnyChess',
       ...(preview && owner ? { owner } : {}),
-      slug: development ? 'anychessdev' : preview ? 'anychess' : storagelab ? 'anychessstoragelab' : base.slug,
+      slug: development
+        ? 'anychessdev'
+        : preview
+          ? 'anychess'
+          : storagelab
+            ? 'anychessstoragelab'
+            : rehearsal
+              ? 'anychessstoragerehearsal'
+              : base.slug,
       scheme: development
         ? 'anychessdev'
         : preview
           ? 'anychesspreview'
           : storagelab
             ? 'anychessstoragelab'
-            : stable
-              ? 'mobile'
-              : 'anychess',
-      icon: development || storagelab ? './assets/icon/android-dev-icon.png' : base.icon,
+            : rehearsal
+              ? 'anychessstoragerehearsal'
+              : stable
+                ? 'mobile'
+                : 'anychess',
+      icon: isolatedIcon ? './assets/icon/android-dev-icon.png' : base.icon,
       splash: base.splash,
-      ...((preview || storagelab) ? { updates: { enabled: false } } : {}),
+      ...((preview || storagelab || rehearsal) ? { updates: { enabled: false } } : {}),
       android: {
         ...base.android,
         package: packageName,
         // Preview last distributed release was versionCode 29 — vc30 must stay > 29 for in-place upgrade.
-        // Storage Lab is an independent package; its versionCode never touches app/preview/dev.
+        // Storage Lab / rehearsal are independent packages; their versionCodes never touch app/preview/dev.
         versionCode,
         adaptiveIcon: {
           ...base.android.adaptiveIcon,
-          foregroundImage:
-            development || storagelab
-              ? './assets/icon/android-dev-foreground.png'
-              : base.android.adaptiveIcon.foregroundImage,
+          foregroundImage: isolatedIcon
+            ? './assets/icon/android-dev-foreground.png'
+            : base.android.adaptiveIcon.foregroundImage,
         },
       },
       plugins: development
@@ -154,30 +183,49 @@ function resolveAndroidVariant(variant, env = process.env) {
               './plugins/withStorageLabSigning.js',
               './plugins/withStandaloneSchemes.js',
             ]
-          : [
-              ...plugins,
-              ...(preview
-                ? [
-                    './plugins/withAsyncStorageCapacity.js',
-                    './plugins/withPreviewGitSha.js',
-                  ]
-                : []),
-              './plugins/withStandaloneAutolinking.js',
-              preview ? './plugins/withPreviewSigning.js' : './plugins/withReleaseSigning.js',
-              './plugins/withStandaloneSchemes.js',
-            ],
+          : rehearsal
+            ? [
+                // Product entry (not Storage Lab). No release signing plugin — EAS withoutCredentials.
+                ...plugins,
+                './plugins/withAsyncStorageCapacity.js',
+                './plugins/withStandaloneAutolinking.js',
+                './plugins/withStandaloneSchemes.js',
+              ]
+            : [
+                ...plugins,
+                ...(preview
+                  ? [
+                      './plugins/withAsyncStorageCapacity.js',
+                      './plugins/withPreviewGitSha.js',
+                    ]
+                  : []),
+                './plugins/withStandaloneAutolinking.js',
+                preview ? './plugins/withPreviewSigning.js' : './plugins/withReleaseSigning.js',
+                './plugins/withStandaloneSchemes.js',
+              ],
       autolinking: development ? undefined : { exclude: [...DEV_CLIENT_MODULES] },
       extra: {
         ...(base.extra || {}),
         ...(preview && projectId ? { eas: { projectId } } : {}),
         anychessVariant: variant,
         gitSha,
-        ...(preview || storagelab ? {} : { easUpdateChannel: variant }),
+        ...(preview || storagelab || rehearsal ? {} : { easUpdateChannel: variant }),
         ...(storagelab
           ? {
               storageLab: true,
               supabaseDisabled: true,
               cloudSyncDisabled: true,
+            }
+          : {}),
+        ...(rehearsal
+          ? {
+              productRehearsal: true,
+              supabaseDisabled: true,
+              cloudSyncDisabled: true,
+              openingsDbName: 'rehearsal-openings.db',
+              scoreDbPrefix: 'rehearsal-score-',
+              rehearsalDataDir: 'anychess-rehearsal',
+              rehearsalKvPrefix: 'anychess.rehearsal.',
             }
           : {}),
       },
@@ -190,6 +238,7 @@ module.exports = {
   DEV_PACKAGE,
   PREVIEW_PACKAGE,
   STORAGE_LAB_PACKAGE,
+  REHEARSAL_PACKAGE,
   STANDALONE_PACKAGE,
   DEV_CLIENT_MODULES,
   PREVIEW_APP_GIT_SHA_FILE,

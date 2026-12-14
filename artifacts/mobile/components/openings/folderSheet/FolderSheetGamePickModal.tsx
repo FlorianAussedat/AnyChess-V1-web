@@ -19,7 +19,7 @@ import { useTranslation } from '@/hooks/useTranslation';
 import { DesignTokens } from '@/constants/designTokens';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import {
-  gameLibraryStore,
+  getActiveGameLibraryStore,
   gameLibraryTitle,
   type ImportedChessGame,
 } from '@/lib/gameLibrary';
@@ -49,13 +49,13 @@ export function FolderSheetGamePickModal({ visible, onClose, onPick }: Props) {
       return;
     }
     let cancelled = false;
-    const present = gameLibraryStore.capturePresentation();
+    const present = getActiveGameLibraryStore().capturePresentation();
     setLoading(true);
     setGames([]);
     setReadFailed(false);
     setNext(null);
     const timer = setTimeout(() => {
-      void gameLibraryStore.browse(undefined, cursor, query).then(page => present(() => {
+      void getActiveGameLibraryStore().browse(undefined, cursor, query).then(page => present(() => {
         if (cancelled) return;
         setLoading(false);
         setGames(page.games);

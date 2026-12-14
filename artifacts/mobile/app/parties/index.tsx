@@ -26,7 +26,7 @@ import { DesignTokens } from '@/constants/designTokens';
 import { confirmAction } from '@/lib/openings/confirmAction';
 import {
   countFolderContents,
-  gameLibraryStore,
+  getActiveGameLibraryStore,
   gameLibraryTitle,
   gameSubtitle,
   isUnfiledGameFolder,
@@ -144,9 +144,9 @@ export default function PartiesLibraryScreen() {
   const lastRead = useRef(0);
   const reload = useCallback(async () => {
     const request = ++lastRead.current;
-    const present = gameLibraryStore.capturePresentation();
+    const present = getActiveGameLibraryStore().capturePresentation();
     try {
-      const view = await gameLibraryStore.browse(folderId, cursor);
+      const view = await getActiveGameLibraryStore().browse(folderId, cursor);
       await present(() => {
         if (request !== lastRead.current) return;
         if (cursor && !view.games.length && !view.folders.length) {
@@ -177,8 +177,8 @@ export default function PartiesLibraryScreen() {
     let cancelled = false;
     void (async () => {
       try {
-        const present = gameLibraryStore.capturePresentation();
-        const folder = await gameLibraryStore.getFolder(folderParam);
+        const present = getActiveGameLibraryStore().capturePresentation();
+        const folder = await getActiveGameLibraryStore().getFolder(folderParam);
         if (cancelled || !folder) return;
         const chain: GameLibraryFolder[] = [folder];
         const seen = new Set([folder.id]);
@@ -186,7 +186,7 @@ export default function PartiesLibraryScreen() {
         while (parentId) {
           if (cancelled || seen.has(parentId)) return;
           seen.add(parentId);
-          const parent = await gameLibraryStore.getFolder(parentId);
+          const parent = await getActiveGameLibraryStore().getFolder(parentId);
           if (!parent) return;
           chain.unshift(parent);
           parentId = parent.parentId;
@@ -224,7 +224,7 @@ export default function PartiesLibraryScreen() {
       t('parties.deleteTitle'),
       t('parties.deleteConfirmMessage'),
       () => {
-        void gameLibraryStore.deleteGame(game.id).then(reload);
+        void getActiveGameLibraryStore().deleteGame(game.id).then(reload);
       },
       { destructive: true, confirmLabel: t('parties.deleteConfirm') },
     );
@@ -318,7 +318,7 @@ export default function PartiesLibraryScreen() {
   const createFolder = async () => {
     const name = newFolderDraft.trim();
     if (!name) return;
-    await gameLibraryStore.createFolder(name, folderId);
+    await getActiveGameLibraryStore().createFolder(name, folderId);
     setNewFolderOpen(false);
     setNewFolderDraft('');
     await reload();
@@ -326,7 +326,7 @@ export default function PartiesLibraryScreen() {
 
   const onDeleteFolder = async (folder: GameLibraryFolder) => {
     if (isUnfiledGameFolder(folder)) return;
-    const snap = await gameLibraryStore.getSnapshot();
+    const snap = await getActiveGameLibraryStore().getSnapshot();
     const counts = countFolderContents(snap, folder.id);
     const message = t('parties.folderDeleteConfirm', {
       games: String(counts.games),
@@ -336,7 +336,7 @@ export default function PartiesLibraryScreen() {
       t('parties.folderDeleteTitle'),
       message,
       () => {
-        void gameLibraryStore
+        void getActiveGameLibraryStore()
           .deleteFolder(folder.id, { deleteContents: true })
           .then(reload);
       },
@@ -346,7 +346,7 @@ export default function PartiesLibraryScreen() {
 
   const confirmMove = async (targetFolderId: string) => {
     if (!moveGame) return;
-    await gameLibraryStore.moveGame(moveGame.id, targetFolderId);
+    await getActiveGameLibraryStore().moveGame(moveGame.id, targetFolderId);
     setMoveGame(null);
     await reload();
   };
@@ -455,7 +455,7 @@ export default function PartiesLibraryScreen() {
                   </View>
                 ) : (
                   <Pressable
-                    disabled={!gameLibraryStore.supportsDocumentEdits}
+                    disabled={!getActiveGameLibraryStore().supportsDocumentEdits}
                     testID={`parties-folder-delete-${folder.id}`}
                     onPress={() => void onDeleteFolder(folder)}
                     style={styles.deleteBtn}
@@ -533,7 +533,7 @@ export default function PartiesLibraryScreen() {
                 <Ionicons name="pencil-outline" size={18} color={colors.foreground} />
               </Pressable>
               <Pressable
-                disabled={!gameLibraryStore.supportsDocumentEdits}
+                disabled={!getActiveGameLibraryStore().supportsDocumentEdits}
                 testID={`parties-move-${game.id}`}
                 onPress={() => setMoveGame(game)}
                 style={styles.deleteBtn}
@@ -565,7 +565,7 @@ export default function PartiesLibraryScreen() {
                 <Ionicons name="library-outline" size={18} color={colors.foreground} />
               </Pressable>
               <Pressable
-                disabled={!gameLibraryStore.supportsDocumentEdits}
+                disabled={!getActiveGameLibraryStore().supportsDocumentEdits}
                 testID={`parties-delete-${game.id}`}
                 onPress={() => onDeleteGame(game)}
                 style={styles.deleteBtn}
@@ -578,7 +578,7 @@ export default function PartiesLibraryScreen() {
         </ScrollView>
       )}
 
-      {!readFailed && gameLibraryStore.supportsDocumentEdits && <LibraryFolderFab
+      {!readFailed && getActiveGameLibraryStore().supportsDocumentEdits && <LibraryFolderFab
         label={t('parties.createFolderFab')}
         accessibilityLabel={t('parties.createFolderA11y')}
         onPress={() => setNewFolderOpen(true)}
@@ -631,7 +631,7 @@ export default function PartiesLibraryScreen() {
                 onPress={() => {
                   void (async () => {
                     if (!renameEdit) return;
-                    await gameLibraryStore.renameGame(renameEdit.gameId, renameEdit.draft);
+                    await getActiveGameLibraryStore().renameGame(renameEdit.gameId, renameEdit.draft);
                     setRenameEdit(null);
                     await reload();
                   })();

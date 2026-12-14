@@ -376,6 +376,8 @@ export class PreferencesStore {
   }
 
   private async writeDocument(prefs: UserPreferences): Promise<void> {
+    const { gateStorageWrite } = await import('../storage/storageGates.ts');
+    gateStorageWrite('preferences.writeDocument');
     await this.storage.setItem(StorageKeys.userPreferences.key, JSON.stringify(prefs));
     // Mirror Wi-Fi-only onto the device-local bag so account swaps keep the phone setting.
     try {

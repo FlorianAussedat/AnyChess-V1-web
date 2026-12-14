@@ -414,7 +414,11 @@ async function inspectNativeDirectory(fresh: boolean) {
   const names = info.exists ? await fs.readDirectoryAsync(uri) : [];
   verifyDatabaseInventory(names, fresh);
   if (!fresh) {
-    const file = await fs.getInfoAsync(uri.replace(/\/$/, '') + '/' + OPENINGS_DB_NAME, {});
+    const { resolveOpeningsDbName } = await import(
+      '../gameLibrary/sqlite/productRehearsalRuntime.ts'
+    );
+    const dbName = resolveOpeningsDbName(OPENINGS_DB_NAME);
+    const file = await fs.getInfoAsync(uri.replace(/\/$/, '') + '/' + dbName, {});
     if (!file.exists || !file.size) throw new StartupBlocked('sqlite');
   }
 }
@@ -451,9 +455,14 @@ export async function runStorageMigrations(
     if (storage === nativeStartupStorage && open === getOpeningsSqliteDb)
       await inspectNativeDirectory(from === null);
     const db = await open();
-    // 02C synthetic databases must never enter the normal UI / sync lifecycle.
-    if (await db.getFirst('SELECT value FROM meta WHERE key = ?', ['fixture.02c']))
-      throw new StartupBlocked('interrupted');
+    // 02C synthetic databases must never enter the normal UI / sync lifecycle,
+    // except on the isolated product-rehearsal package (real screens + synthetic seal).
+    if (await db.getFirst('SELECT value FROM meta WHERE key = ?', ['fixture.02c'])) {
+      const { isProductRehearsalRuntime } = await import(
+        '../gameLibrary/sqlite/productRehearsalRuntime.ts'
+      );
+      if (!isProductRehearsalRuntime()) throw new StartupBlocked('interrupted');
+    }
     const control = await readControl(db);
     if (control && (control.pending || control.owner !== owner)) throw new StartupBlocked('owner');
     // Until activation is authorized, never bootstrap stores or sync from a stale KV copy.

@@ -133,4 +133,15 @@ Voir [lot02c-storage-coordination.md](lot02c-storage-coordination.md), [lot02c-m
 - Les sauvegardes live projettent l’état SQL après mutations ; les extras documentaires restent lus depuis les archives scellées.
 - `createPublishedStorageBundle` unifie library + corpus pour un espace isolé. Les écrans distribués restent sur le singleton historique.
 - `androidRehearsalPrep` documente package, DB et KV isolés ; `ANDROID_PRODUCT_REHEARSAL` reste `false`. Aucun APK.
-- Verdict : **B — encore bloqué avant APK de recette** (écrans natifs, package Expo, preuves physiques).
+- Verdict passe 5 : **B — encore bloqué avant APK de recette** (écrans natifs, package Expo, preuves physiques).
+
+## Passe 6 · recette physique rendue possible
+
+Voir [lot02c-android-rehearsal.md](lot02c-android-rehearsal.md) et le [rapport de maturité](lot02c-readiness-report.md).
+
+- Variante Expo/EAS `rehearsal` : package `com.anychess.storage.rehearsal`, DB/score isolés, Supabase/cloud off, entry produit.
+- Écrans bibliothèque / import / sélecteur / lecteur / analyseur via `getActiveGameLibraryStore()`.
+- `ensureProductRehearsalSession` au boot (`_layout`) publie une bibliothèque synthétique et injecte `ProductStorageBundle` uniquement si `isProductRehearsalRuntime()`.
+- Gates `gateStorageWrite` sur score et préférences ; frontiers `physicalRehearsal` sur restore.
+- Boot produit : sceau `fixture.02c` accepté seulement en runtime rehearsal ; inventaire natif résout `rehearsal-openings.db`.
+- Aucun APK. **Verdict A — prêt pour une APK de recette isolée**, sous accord explicite.

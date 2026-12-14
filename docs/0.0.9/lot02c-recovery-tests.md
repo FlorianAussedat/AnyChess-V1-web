@@ -131,3 +131,11 @@ Le cas 1 utilise le store de score et une seconde base SQLite sur fichier derri�
 - `runStorageMigrations` appelle `inspectDurableStorageBarrier` avant le routage legacy. Une intention de restore / prepare non publié produit `StartupBlocked` avec `diagnosis` FR/EN (`recoverable`, `publication_uncertain`, `owner_mismatch`, etc.). Aucune reprise automatique, aucun reset.
 - Le cas 7 de recovery04 utilise désormais des mutations ciblées (même génération). Les tombstones et extensions restent vérifiés via backup live. Ordonnancement des tombstones comparé après tri.
 - Nouveaux tests : `storageCoordination.test.ts`, `pass5MutationPerf.test.ts`, `pass5ScaleBench.test.ts`, `androidRehearsalPrep.test.ts`.
+
+## Passe 6 · frontiers physiques et session rehearsal
+
+- `maybeForceCloseAt` accroché dans `workspaceRecovery` (prepare, publish, score, finalize). `verifyIndependentlyAfterReopen` lit barrière + route sans reprendre.
+- `MigrationLabKind` / `rehearsalKind` : `android_product_rehearsal` (package isolé + sceau `fixture.02c` uniquement).
+- `ensureProductRehearsalSession` : migration synthétique si besoin, injection store, rapport anonymisé.
+- Boot : `fixture.02c` ne bloque plus `runStorageMigrations` lorsque `isProductRehearsalRuntime()` ; sinon toujours `StartupBlocked('interrupted')`.
+- Tests : `pass6RehearsalPrep.test.ts` (variante, gates, session boot Node). Suite `game-library-sqlite` 120/120.

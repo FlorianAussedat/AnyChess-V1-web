@@ -34,7 +34,7 @@ export type Point =
   | 'published';
 
 /** Where the synthetic migration is allowed to run. Never opens for distributed clients. */
-export type MigrationLabKind = 'node' | 'android_storage_lab';
+export type MigrationLabKind = 'node' | 'android_storage_lab' | 'android_product_rehearsal';
 
 /** Lab-only failure capture — never exported by distributed product clients. */
 export type LabFailureCapture = {
@@ -61,6 +61,7 @@ export type Port = {
   /**
    * `node` (default): MemoryKV + Node + fixture seal (existing 02C harness).
    * `android_storage_lab`: EXPO_PUBLIC_APP_CLIENT=storagelab + fixture seal only.
+   * `android_product_rehearsal`: isolated `com.anychess.storage.rehearsal` package only.
    * Distributed app/preview/dev clients always fail synthetic_only.
    */
   labKind?: MigrationLabKind;
@@ -254,6 +255,10 @@ async function runMigration(
     } else if (labKind === 'android_storage_lab') {
       // Storage Lab only — never grant this path to app/preview/dev.
       check(isStorageLabRuntime() && fixture, 'synthetic_only');
+    } else if (labKind === 'android_product_rehearsal') {
+      const { isProductRehearsalRuntime } = await import('./isolatedRuntime.ts');
+      // Isolated recipe package only — never Stable / Preview / Dev.
+      check(isProductRehearsalRuntime() && fixture, 'synthetic_only');
     } else {
       check(false, 'synthetic_only');
     }

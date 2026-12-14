@@ -47,6 +47,12 @@ export {
   gameLibraryStore,
 } from './GameLibraryStore.ts';
 export type { GameLibraryLoadFailure } from './GameLibraryStore.ts';
+export {
+  getActiveGameLibraryStore,
+  setActiveGameLibraryStore,
+  subscribeActiveGameLibraryStore,
+  hasInjectedGameLibraryStore,
+} from './activeLibraryStore.ts';
 
 export {
   persistPgnImportVerified,

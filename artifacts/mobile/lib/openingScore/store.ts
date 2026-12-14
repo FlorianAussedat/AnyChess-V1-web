@@ -9,6 +9,8 @@ import { ExpoOpeningsSqlDatabase } from '../openingsSqlite/ExpoOpeningsSqlDataba
 import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase';
 import { projectScores, type ScoreEvent, type ScoreSummary } from './score';
 import { getActiveCloudEngine } from '../cloud/cloudStore';
+import { gateStorageWrite } from '../storage/storageGates.ts';
+import { resolveScoreDbFileName } from '../gameLibrary/sqlite/productRehearsalRuntime.ts';
 
 type ScoreLineKey = { fileId: string; pathId: string };
 
@@ -36,7 +38,9 @@ function journalFor(owner: string) {
 
 async function open(owner: string) {
   const safeOwner = [...owner].map(c => c.codePointAt(0)!.toString(16)).join('-');
-  const db = await ExpoOpeningsSqlDatabase.open(`anychess-opening-score-${safeOwner}.db`);
+  const defaultName = `anychess-opening-score-${safeOwner}.db`;
+  const filename = resolveScoreDbFileName(safeOwner, defaultName);
+  const db = await ExpoOpeningsSqlDatabase.open(filename);
   try {
     await db.exec(SCORE_SCHEMA);
     return db;
@@ -209,6 +213,7 @@ async function projectFromEvents(db: OpeningsSqlDatabase, line?: ScoreLineKey) {
 }
 
 export function flushScore(owner = activeScoreOwner()) {
+  // User appends are gated; flush itself must remain usable during an admitted restore.
   const flush = enqueueJournal(owner, async (db, journal) => {
     if (journal.pending.size === 0) return;
     const batch = [...journal.pending.entries()];
@@ -237,6 +242,8 @@ export function flushScore(owner = activeScoreOwner()) {
 }
 
 export function appendScoreEvent(event: ScoreEvent, owner: string) {
+  // Refuse writes while an exclusive restore/migration holds the common barrier.
+  gateStorageWrite('openingScore.append');
   const key = JSON.stringify([event.attemptId, event.sequence]);
   const pending = journalFor(owner).pending;
   if (!pending.has(key)) pending.set(key, event);

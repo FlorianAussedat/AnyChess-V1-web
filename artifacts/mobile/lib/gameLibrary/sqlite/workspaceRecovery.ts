@@ -102,6 +102,8 @@ function same(a: Docs, b: Docs) {
 
 // Explicit confirmation binds the complete current backup, not just the game count.
 export async function prepareWorkspaceRestore(p: RecoveryPort, raw: string, confirmed: SafetyCopy) {
+  const { maybeForceCloseAt } = await import('./physicalRehearsal.ts');
+  await maybeForceCloseAt('before_prepare');
   rehearsalKind(p.kv);
   const { epoch, generation, workspace, operation, fileText: safety } = confirmed;
   const target = await decode(raw, p.owner);
@@ -140,6 +142,7 @@ export async function prepareWorkspaceRestore(p: RecoveryPort, raw: string, conf
     return id;
   });
   await p.point?.('sealed', 0);
+  await maybeForceCloseAt('after_prepare');
   return id;
 }
 async function readPlan(tx: Db, p: RecoveryPort) {
@@ -222,6 +225,7 @@ function view(tx: Db, p: RecoveryPort, text: string) {
 // Only this path can resume an admitted multi-document restore. The route
 // stays blocked across KV commits, SQL rollback, score commit and cold restart.
 export async function resumeWorkspaceRestore(p: RecoveryPort) {
+  const { maybeForceCloseAt } = await import('./physicalRehearsal.ts');
   const labKind = rehearsalKind(p.kv);
   let db = p.db;
   const { id, plan, raw, fileText } = await db.withTransaction((tx) => readPlan(tx, p));
@@ -230,6 +234,7 @@ export async function resumeWorkspaceRestore(p: RecoveryPort) {
   const next = target.docs,
     old = before.docs;
   check(!target.scoreJournal || p.score, 'score_unavailable');
+  await maybeForceCloseAt('before_publish');
   const result = await restorePublishedLibraryFixture(
     { ...p, labKind, reopen: async () => (db = await p.reopen()) },
     raw,
@@ -238,6 +243,7 @@ export async function resumeWorkspaceRestore(p: RecoveryPort) {
   );
   const gen = plan.generation + 1;
   check(result.generation === String(gen) && result.lock, 'generation_changed');
+  await maybeForceCloseAt('after_publish');
   const lock = result.lock;
   const verify = async (tx: Db) => {
     const live = await readPlan(tx, p);
@@ -305,7 +311,9 @@ export async function resumeWorkspaceRestore(p: RecoveryPort) {
           live.digest,
         'score_changed',
       );
+      await maybeForceCloseAt('before_score_commit');
       await p.score.commit(p.owner, id, undefined, { current: live.digest, staged: scores.digest });
+      await maybeForceCloseAt('after_score_commit');
     }
     await p.point?.('score', 0);
   }
@@ -334,6 +342,8 @@ export async function resumeWorkspaceRestore(p: RecoveryPort) {
     );
     await setControl(tx, p.owner, 'restore_intent', '');
   });
+  await maybeForceCloseAt('before_finalize');
   await p.point?.('finalized', 0);
+  await maybeForceCloseAt('after_finalize');
   return { id, generation: gen, verified: true };
 }

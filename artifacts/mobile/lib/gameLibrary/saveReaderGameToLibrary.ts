@@ -6,7 +6,8 @@
 import { serializeReaderGamePgn } from '../analysis/exportEnrichedPgn.ts';
 import type { ReaderGame, ReaderNode } from '../gameReader/types.ts';
 import { fingerprintGame } from './importPgnGames.ts';
-import { GameLibraryStore, gameLibraryStore } from './GameLibraryStore.ts';
+import { GameLibraryStore } from './GameLibraryStore.ts';
+import { getActiveGameLibraryStore } from './activeLibraryStore.ts';
 import type { ImportedChessGame, ImportedGameMove } from './types.ts';
 
 function mainLineMoves(game: ReaderGame): ImportedGameMove[] {
@@ -37,7 +38,7 @@ export async function saveReaderGameToLibrary(input: {
   folderId?: string | null;
   store?: GameLibraryStore;
 }): Promise<ImportedChessGame | null> {
-  const store = input.store ?? gameLibraryStore;
+  const store = input.store ?? getActiveGameLibraryStore();
   const folderId = input.folderId ?? (await store.getUnfiledFolderId());
   const pgnText = serializeReaderGamePgn(input.game, {
     includeEvals: false,

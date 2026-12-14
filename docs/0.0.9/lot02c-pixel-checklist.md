@@ -47,4 +47,16 @@ Un écart de propriétaire, un accès au stockage distribué, une perte de champ
 
 ## Passe 5 · préparation sans APK
 
-Voir [lot02c-android-rehearsal.md](lot02c-android-rehearsal.md). Checklist logicielle prête (`inspectAndroidRehearsalPrep`) ; package Expo, injection d’écrans et points d’arrêt natifs encore ouverts. `ANDROID_PRODUCT_REHEARSAL=false`. **Verdict B** : ne pas construire l’APK de recette tant que les blocages listés dans le [rapport](lot02c-readiness-report.md) ne sont pas levés.
+Voir [lot02c-android-rehearsal.md](lot02c-android-rehearsal.md). Checklist logicielle initiale ; à l’époque package Expo / écrans / frontiers encore ouverts. `ANDROID_PRODUCT_REHEARSAL=false`. Verdict B historique.
+
+## Passe 6 · prêt logiciel, APK sur accord uniquement
+
+Voir [lot02c-android-rehearsal.md](lot02c-android-rehearsal.md) et [rapport](lot02c-readiness-report.md). **Verdict A** : config Expo `rehearsal`, injection écrans, gates score/prefs et harnais physiques sont en place sous Node. **Ne pas construire l’APK** tant que Florian n’a pas donné son accord explicite.
+
+### Après accord et install (à exécuter plus tard)
+
+- [ ] Mode avion ; confirmer package `com.anychess.storage.rehearsal` et absence de secrets.
+- [ ] Boot : bibliothèque synthétique visible dans les écrans parties / import / sélecteur.
+- [ ] Armer chaque frontier ; force-stop Android ; rouvrir ; comparer `verifyIndependentlyAfterReopen` et digests.
+- [ ] Pendant restore exclusive : écriture score / préférences refusée.
+- [ ] Exporter le rapport anonymisé ; aucun envoi réseau.

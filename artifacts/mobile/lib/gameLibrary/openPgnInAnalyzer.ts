@@ -2,7 +2,8 @@
  * Save a finished game into the library and build the unified analyzer route.
  * Prefer `/parties/analyzer` over the legacy `/parties/[gameId]` redirect.
  */
-import { GameLibraryStore, gameLibraryStore } from './GameLibraryStore.ts';
+import { GameLibraryStore } from './GameLibraryStore.ts';
+import { getActiveGameLibraryStore } from './activeLibraryStore.ts';
 import { fingerprintGame, importPgnGames } from './importPgnGames.ts';
 import type { ImportedChessGame } from './types.ts';
 
@@ -76,7 +77,7 @@ export async function openPgnInAnalyzer(input: {
   source?: string;
   store?: GameLibraryStore;
 }): Promise<{ gameId: string; href: AnalyzerHref; game: ImportedChessGame } | null> {
-  const store = input.store ?? gameLibraryStore;
+  const store = input.store ?? getActiveGameLibraryStore();
   const game = await resolveImportedGame(
     store,
     input.pgnText,

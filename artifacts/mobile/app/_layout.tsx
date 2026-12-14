@@ -239,6 +239,16 @@ export default function RootLayout() {
       load: async () => {
         await loadActivitySessions();
         await preferencesStore.loadForStartup();
+        // Isolated recipe package only — attaches published SQLite store to product screens.
+        const { isProductRehearsalRuntime } = await import(
+          '@/lib/gameLibrary/sqlite/productRehearsalRuntime.ts'
+        );
+        if (isProductRehearsalRuntime()) {
+          const { ensureProductRehearsalSession } = await import(
+            '@/lib/gameLibrary/sqlite/productRehearsalSession.ts'
+          );
+          await ensureProductRehearsalSession();
+        }
       },
       enable: () => {
         setFailure(null);
