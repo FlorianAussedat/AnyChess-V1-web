@@ -240,7 +240,7 @@ expoAutolinking.useExpoModules()
     assert.equal(rehearsal.expo.name, 'AnyChess Storage Rehearsal');
     assert.equal(rehearsal.expo.version, '0.0.9');
     assert.equal(rehearsal.expo.scheme, 'anychessstoragerehearsal');
-    assert.equal(rehearsal.expo.android.versionCode, 2);
+    assert.equal(rehearsal.expo.android.versionCode, 3);
     assert.equal(rehearsal.expo.android.allowBackup, false);
     assert.equal(rehearsal.expo.extra.productRehearsal, true);
     assert.equal(rehearsal.expo.extra.supabaseDisabled, true);

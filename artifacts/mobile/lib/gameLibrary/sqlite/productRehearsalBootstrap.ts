@@ -1,13 +1,12 @@
 /**
- * Isolated product-rehearsal first-boot protocol (vc2).
+ * Isolated product-rehearsal first-boot protocol (vc3).
  *
- * Lessons from Storage Lab vc2/vc3: product `runStorageMigrations` must not be
- * the first gate on the dedicated package — detection and synthetic stamp have
- * to precede Stable/Preview marker protections. Rehearsal keeps real product
- * screens (unlike Lab's dedicated entry), so this bootstrap prepares a safe
- * synthetic workspace then returns into the product UI.
+ * vc2 Pixel residue: product preference keys written before the schema marker
+ * were classified as foreign → marker_missing. Recovery accepts only an exact
+ * allow-list of preference keys after format validation, never a blind stamp.
  *
- * Never stamps unknown storage. Never weakens Stable/Preview/Dev.
+ * Boot boundary: detect → inspect → classify → stamp/owner → migrate/publish →
+ * preference persistence → product screens.
  */
 import type { KeyValueStorage } from '../../storage/KeyValueStorage.ts';
 import { StorageKeys } from '../../storage/StorageKeys.ts';
@@ -17,9 +16,19 @@ import {
   writeStorageSchemaVersion,
 } from '../../storage/schemaVersion.ts';
 import { StartupBlocked } from '../../storage/runStorageMigrations.ts';
-import { CLOUD_ACTIVE_USER_KEY } from '../../cloud/syncableKeys.ts';
+import {
+  CLOUD_ACTIVE_USER_KEY,
+  CLOUD_SESSION_KEY,
+} from '../../cloud/syncableKeys.ts';
 import { OPENINGS_DB_NAME } from '../../openingsSqlite/schema.ts';
 import { readControl, recordWorkspace } from '../../openingsSqlite/workspaceControl.ts';
+import {
+  PERSONAL_CLOUD_HOLD_KEY,
+  PERSONAL_RESTORE_JOURNAL_KEY,
+  PERSONAL_RESTORE_STAGING_KEY,
+  KEEP_LOCAL_REPLACE_INTENT_KEY,
+} from '../../personalBackup/restoreJournal.ts';
+import { COMMUNITY_DOWNLOAD_JOURNAL_KEY } from '../../communityRepertoires/downloadJournal.ts';
 import {
   ANDROID_REHEARSAL_APPLICATION_ID,
   isProductRehearsalRuntime,
@@ -30,6 +39,12 @@ import {
   clearProductRehearsalSession,
 } from './productRehearsalSession.ts';
 import { libraryRoute } from './migrationCoordinator.ts';
+import { GAME_LIBRARY_TABLES } from './schema.ts';
+import {
+  assessPreferenceKeys,
+  isRehearsalProductPreferenceKey,
+  type PreferenceKeyAssessment,
+} from './rehearsalPreferenceKeys.ts';
 
 const REHEARSAL_OWNER = 'guest';
 const FIXTURE_SIZE_KEY = 'anychess.rehearsal.fixtureSize.v1';
@@ -41,8 +56,21 @@ const REHEARSAL_KNOWN_KEYS = new Set([
   StorageKeys.gameLibrary.key,
 ]);
 
+/** Hard blockers — never treat as recoverable preference residue. */
+const REHEARSAL_BLOCKER_KEYS = new Set([
+  CLOUD_SESSION_KEY,
+  PERSONAL_RESTORE_JOURNAL_KEY,
+  PERSONAL_RESTORE_STAGING_KEY,
+  PERSONAL_CLOUD_HOLD_KEY,
+  KEEP_LOCAL_REPLACE_INTENT_KEY,
+  COMMUNITY_DOWNLOAD_JOURNAL_KEY,
+  StorageKeys.userProfile.key,
+  StorageKeys.gameSession.key,
+]);
+
 export type RehearsalBootStage =
   | 'detect'
+  | 'inspect'
   | 'classify'
   | 'stamp'
   | 'session'
@@ -54,7 +82,19 @@ export type RehearsalBootClassification =
   | 'virgin'
   | 'stamped'
   | 'blocked_vc1_synthetic'
+  | 'blocked_vc2_preferences'
   | 'unknown';
+
+export type RejectedKeyInfo = {
+  key: string;
+  reason: string;
+};
+
+export type SqliteTableProbe = {
+  table: string;
+  rowCount: number | null;
+  error: string | null;
+};
 
 export type RehearsalBootReport = {
   kind: 'anychess.product-rehearsal.boot.v1';
@@ -67,10 +107,18 @@ export type RehearsalBootReport = {
   markerValue: string | null;
   kvKeyNames: string[];
   sqliteFileNames: string[];
+  sqliteInventoryStatus: 'ok' | 'empty' | 'unreadable' | 'skipped';
+  sqliteTables: SqliteTableProbe[];
+  syntheticSeal: string | null;
   owner: string | null;
   published: boolean;
   recoveredFromVc1: boolean;
+  recoveredFromVc2Preferences: boolean;
+  preferenceAssessments: PreferenceKeyAssessment[];
+  rejectedKeys: RejectedKeyInfo[];
+  blockedBeforeStage: RehearsalBootStage | null;
   error: string | null;
+  technicalCause: string | null;
 };
 
 let lastBootReport: RehearsalBootReport | null = null;
@@ -79,7 +127,7 @@ export function getLastRehearsalBootReport(): RehearsalBootReport | null {
   return lastBootReport;
 }
 
-function isRehearsalKnownKey(key: string): boolean {
+function isRehearsalRecipeKey(key: string): boolean {
   if (REHEARSAL_KNOWN_KEYS.has(key)) return true;
   if (key.startsWith('anychess.rehearsal.')) return true;
   return false;
@@ -116,8 +164,13 @@ function readBakedIdentity(): {
   }
 }
 
-async function listSqliteNames(): Promise<string[]> {
-  if (typeof navigator === 'undefined' || navigator.product !== 'ReactNative') return [];
+async function listSqliteNames(): Promise<{
+  names: string[];
+  status: 'ok' | 'empty' | 'unreadable' | 'skipped';
+}> {
+  if (typeof navigator === 'undefined' || navigator.product !== 'ReactNative') {
+    return { names: [], status: 'skipped' };
+  }
   try {
     const { defaultDatabaseDirectory } = await import('expo-sqlite');
     // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -126,16 +179,17 @@ async function listSqliteNames(): Promise<string[]> {
       readDirectoryAsync?: (uri: string) => Promise<string[]>;
     };
     if (!defaultDatabaseDirectory || !FileSystem?.getInfoAsync || !FileSystem.readDirectoryAsync) {
-      return [];
+      return { names: [], status: 'unreadable' };
     }
     const uri = defaultDatabaseDirectory.startsWith('file:')
       ? defaultDatabaseDirectory
       : `file://${defaultDatabaseDirectory}`;
     const info = await FileSystem.getInfoAsync(uri, {});
-    if (!info?.exists) return [];
-    return await FileSystem.readDirectoryAsync(uri);
+    if (!info?.exists) return { names: [], status: 'empty' };
+    const names = await FileSystem.readDirectoryAsync(uri);
+    return { names, status: names.length ? 'ok' : 'empty' };
   } catch {
-    return [];
+    return { names: [], status: 'unreadable' };
   }
 }
 
@@ -150,7 +204,6 @@ function inventoryAllowsFresh(names: readonly string[], openingsDb: string): boo
     `${OPENINGS_DB_NAME}-shm`,
     `${OPENINGS_DB_NAME}-journal`,
   ]);
-  // Score DBs created mid-session before marker stamp (vc1 crash window).
   for (const name of names) {
     if (allowed.has(name)) continue;
     if (name.startsWith('rehearsal-score-') && name.endsWith('.db')) continue;
@@ -159,6 +212,41 @@ function inventoryAllowsFresh(names: readonly string[], openingsDb: string): boo
     if (name.startsWith('anychess')) return false;
   }
   return true;
+}
+
+async function probeSqliteTables(
+  db: import('../../openingsSqlite/OpeningsSqliteDatabase.ts').OpeningsSqlDatabase,
+): Promise<{ tables: SqliteTableProbe[]; syntheticSeal: string | null; gameRows: number | null }> {
+  const tables: SqliteTableProbe[] = [];
+  let syntheticSeal: string | null = null;
+  let gameRows: number | null = null;
+  try {
+    const fixture = await db.getFirst<{ value: string }>(
+      "SELECT value FROM meta WHERE key='fixture.02c'",
+    );
+    syntheticSeal = fixture?.value ?? null;
+  } catch (error) {
+    tables.push({
+      table: 'meta',
+      rowCount: null,
+      error: error instanceof Error ? error.message : 'meta_unreadable',
+    });
+  }
+  for (const table of GAME_LIBRARY_TABLES) {
+    try {
+      const row = await db.getFirst<{ c: number }>(`SELECT COUNT(*) AS c FROM ${table}`);
+      const count = typeof row?.c === 'number' ? row.c : Number(row?.c ?? 0);
+      tables.push({ table, rowCount: Number.isFinite(count) ? count : null, error: null });
+      if (table === 'games') gameRows = Number.isFinite(count) ? count : null;
+    } catch (error) {
+      tables.push({
+        table,
+        rowCount: null,
+        error: error instanceof Error ? error.message : 'unreadable',
+      });
+    }
+  }
+  return { tables, syntheticSeal, gameRows };
 }
 
 async function classify(
@@ -171,6 +259,12 @@ async function classify(
   owner: string | null;
   published: boolean;
   sqliteFileNames: string[];
+  sqliteInventoryStatus: RehearsalBootReport['sqliteInventoryStatus'];
+  sqliteTables: SqliteTableProbe[];
+  syntheticSeal: string | null;
+  preferenceAssessments: PreferenceKeyAssessment[];
+  rejectedKeys: RejectedKeyInfo[];
+  technicalCause: string | null;
 }> {
   if (!storage.getAllKeys) throw new StartupBlocked('unavailable');
   const keys = [...(await storage.getAllKeys())];
@@ -178,12 +272,11 @@ async function classify(
   const from = await readStorageSchemaVersion(storage);
   const markerValue = markerRaw;
   const openingsDb = resolveOpeningsDbName(OPENINGS_DB_NAME);
-  const sqliteFileNames = await listSqliteNames();
+  const inventory = await listSqliteNames();
+  const sqliteFileNames = inventory.names;
   const db = await open();
-  const fixture = await db.getFirst<{ value: string }>(
-    "SELECT value FROM meta WHERE key='fixture.02c'",
-  );
-  const control = await readControl(db);
+  const probe = await probeSqliteTables(db);
+  const control = await readControl(db).catch(() => null);
   let published = false;
   let owner: string | null = control?.owner ?? null;
   try {
@@ -194,61 +287,112 @@ async function classify(
     published = false;
   }
 
-  if (from === CURRENT_STORAGE_SCHEMA_VERSION) {
-    return {
-      classification: 'stamped',
-      keys,
-      markerValue,
-      owner,
-      published,
-      sqliteFileNames,
-    };
-  }
+  const preferenceAssessments = await assessPreferenceKeys(storage, keys);
+  const rejectedKeys: RejectedKeyInfo[] = [];
 
-  const foreignKeys = keys.filter((k) => k !== StorageKeys.schemaVersion.key && !isRehearsalKnownKey(k));
-  const syntheticEvidence =
-    fixture?.value === 'isolated' ||
-    published ||
-    keys.some((k) => k.startsWith('anychess.rehearsal.')) ||
-    sqliteFileNames.some((n) => n.startsWith('rehearsal-'));
-
-  if (from === null && foreignKeys.length === 0 && inventoryAllowsFresh(sqliteFileNames, openingsDb)) {
-    // vc1 crash window: known rehearsal keys / synthetic DB / guest control without marker.
-    if (
-      syntheticEvidence ||
-      keys.length > 0 ||
-      control?.owner === REHEARSAL_OWNER ||
-      fixture?.value === 'isolated'
-    ) {
-      return {
-        classification: 'blocked_vc1_synthetic',
-        keys,
-        markerValue,
-        owner: owner ?? REHEARSAL_OWNER,
-        published,
-        sqliteFileNames,
-      };
-    }
-    // Truly empty sandbox (or empty openings file only).
-    if (!control && !published) {
-      return {
-        classification: 'virgin',
-        keys,
-        markerValue,
-        owner,
-        published,
-        sqliteFileNames,
-      };
-    }
-  }
-
-  return {
-    classification: 'unknown',
+  const emptyBase = {
     keys,
     markerValue,
     owner,
     published,
     sqliteFileNames,
+    sqliteInventoryStatus: inventory.status,
+    sqliteTables: probe.tables,
+    syntheticSeal: probe.syntheticSeal,
+    preferenceAssessments,
+    rejectedKeys,
+    technicalCause: null as string | null,
+  };
+
+  if (from === CURRENT_STORAGE_SCHEMA_VERSION) {
+    return { classification: 'stamped', ...emptyBase };
+  }
+
+  for (const key of keys) {
+    if (key === StorageKeys.schemaVersion.key) continue;
+    if (REHEARSAL_BLOCKER_KEYS.has(key)) {
+      rejectedKeys.push({ key, reason: 'blocker_key' });
+    } else if (isRehearsalRecipeKey(key)) {
+      continue;
+    } else if (isRehearsalProductPreferenceKey(key)) {
+      const assessment = preferenceAssessments.find((row) => row.key === key);
+      if (!assessment?.accepted) {
+        rejectedKeys.push({
+          key,
+          reason: assessment?.reason ?? 'preference_format_rejected',
+        });
+      }
+    } else {
+      rejectedKeys.push({ key, reason: 'unknown_key' });
+    }
+  }
+
+  const unexpectedGames =
+    probe.gameRows != null && probe.gameRows > 0 && probe.syntheticSeal !== 'isolated' && !published;
+  if (unexpectedGames) {
+    rejectedKeys.push({
+      key: 'sqlite:games',
+      reason: 'unexpected_game_rows_without_seal',
+    });
+  }
+  if (control?.pending) {
+    rejectedKeys.push({ key: 'sqlite:workspace.control', reason: 'pending_owner_switch' });
+  }
+  if (control && control.owner !== REHEARSAL_OWNER) {
+    rejectedKeys.push({
+      key: 'sqlite:workspace.control',
+      reason: `owner_mismatch:${control.owner}`,
+    });
+  }
+  if (!inventoryAllowsFresh(sqliteFileNames, openingsDb)) {
+    rejectedKeys.push({ key: 'sqlite:inventory', reason: 'foreign_sqlite_file' });
+  }
+
+  if (rejectedKeys.length > 0) {
+    return {
+      classification: 'unknown',
+      ...emptyBase,
+      rejectedKeys,
+      technicalCause: rejectedKeys.map((row) => `${row.key}:${row.reason}`).join(';'),
+    };
+  }
+
+  const hasPreferenceResidue = preferenceAssessments.some((row) => row.accepted);
+  const syntheticEvidence =
+    probe.syntheticSeal === 'isolated' ||
+    published ||
+    keys.some((k) => k.startsWith('anychess.rehearsal.') || isRehearsalRecipeKey(k)) ||
+    sqliteFileNames.some((n) => n.startsWith('rehearsal-'));
+
+  if (from === null && inventoryAllowsFresh(sqliteFileNames, openingsDb)) {
+    if (hasPreferenceResidue) {
+      return {
+        classification: 'blocked_vc2_preferences',
+        ...emptyBase,
+        owner: owner ?? REHEARSAL_OWNER,
+      };
+    }
+    if (
+      syntheticEvidence ||
+      keys.length > 0 ||
+      control?.owner === REHEARSAL_OWNER ||
+      probe.syntheticSeal === 'isolated'
+    ) {
+      return {
+        classification: 'blocked_vc1_synthetic',
+        ...emptyBase,
+        owner: owner ?? REHEARSAL_OWNER,
+      };
+    }
+    if (!control && !published) {
+      return { classification: 'virgin', ...emptyBase };
+    }
+  }
+
+  return {
+    classification: 'unknown',
+    ...emptyBase,
+    technicalCause: 'unclassified_storage_state',
   };
 }
 
@@ -275,17 +419,31 @@ export async function bootstrapProductRehearsalWorkspace(opts?: {
     markerValue: null,
     kvKeyNames: [],
     sqliteFileNames: [],
+    sqliteInventoryStatus: 'skipped',
+    sqliteTables: [],
+    syntheticSeal: null,
     owner: null,
     published: false,
     recoveredFromVc1: false,
+    recoveredFromVc2Preferences: false,
+    preferenceAssessments: [],
+    rejectedKeys: [],
+    blockedBeforeStage: null,
     error: null,
+    technicalCause: null,
   });
 
   let report = base();
   lastBootReport = report;
 
   if (!isProductRehearsalRuntime()) {
-    report = { ...report, stage: 'blocked', error: 'not_product_rehearsal_runtime' };
+    report = {
+      ...report,
+      stage: 'blocked',
+      blockedBeforeStage: 'detect',
+      error: 'not_product_rehearsal_runtime',
+      technicalCause: 'runtime_not_rehearsal',
+    };
     lastBootReport = report;
     throw new StartupBlocked('interrupted');
   }
@@ -294,6 +452,9 @@ export async function bootstrapProductRehearsalWorkspace(opts?: {
   const { getOpeningsSqliteDb } = await import('../../openingsSqlite/openingsDbSingleton.ts');
   const storage = opts?.kv ?? defaultKeyValueStorage;
   const open = opts?.openDb ?? getOpeningsSqliteDb;
+
+  report = { ...report, stage: 'inspect' };
+  lastBootReport = report;
 
   report = { ...report, stage: 'classify' };
   lastBootReport = report;
@@ -306,8 +467,14 @@ export async function bootstrapProductRehearsalWorkspace(opts?: {
     markerValue: classified.markerValue,
     kvKeyNames: classified.keys.slice().sort(),
     sqliteFileNames: classified.sqliteFileNames.slice().sort(),
+    sqliteInventoryStatus: classified.sqliteInventoryStatus,
+    sqliteTables: classified.sqliteTables,
+    syntheticSeal: classified.syntheticSeal,
     owner: classified.owner,
     published: classified.published,
+    preferenceAssessments: classified.preferenceAssessments,
+    rejectedKeys: classified.rejectedKeys,
+    technicalCause: classified.technicalCause,
   };
   lastBootReport = report;
 
@@ -315,7 +482,9 @@ export async function bootstrapProductRehearsalWorkspace(opts?: {
     report = {
       ...report,
       stage: 'blocked',
+      blockedBeforeStage: 'classify',
       error: 'marker_missing_unknown_storage',
+      technicalCause: classified.technicalCause ?? 'unknown_storage',
     };
     lastBootReport = report;
     throw new StartupBlocked('marker_missing');
@@ -323,7 +492,8 @@ export async function bootstrapProductRehearsalWorkspace(opts?: {
 
   if (
     classified.classification === 'virgin' ||
-    classified.classification === 'blocked_vc1_synthetic'
+    classified.classification === 'blocked_vc1_synthetic' ||
+    classified.classification === 'blocked_vc2_preferences'
   ) {
     report = { ...report, stage: 'stamp' };
     lastBootReport = report;
@@ -332,16 +502,36 @@ export async function bootstrapProductRehearsalWorkspace(opts?: {
       throw new StartupBlocked(from === 0 ? 'version_0' : from === 1 ? 'version_1' : 'future');
     }
     if (from === null) {
-      // Re-check: never stamp if foreign keys appeared.
+      // Re-check: never stamp if foreign / invalid keys appeared.
       const keysNow = storage.getAllKeys ? await storage.getAllKeys() : [];
-      const foreign = keysNow.filter((k) => k !== StorageKeys.schemaVersion.key && !isRehearsalKnownKey(k));
+      const reassess = await assessPreferenceKeys(storage, keysNow);
+      const foreign: RejectedKeyInfo[] = [];
+      for (const key of keysNow) {
+        if (key === StorageKeys.schemaVersion.key) continue;
+        if (REHEARSAL_BLOCKER_KEYS.has(key)) {
+          foreign.push({ key, reason: 'blocker_key' });
+        } else if (isRehearsalRecipeKey(key)) {
+          continue;
+        } else if (isRehearsalProductPreferenceKey(key)) {
+          const row = reassess.find((item) => item.key === key);
+          if (!row?.accepted) {
+            foreign.push({ key, reason: row?.reason ?? 'preference_format_rejected' });
+          }
+        } else {
+          foreign.push({ key, reason: 'unknown_key' });
+        }
+      }
       if (foreign.length) {
         report = {
           ...report,
           stage: 'blocked',
+          blockedBeforeStage: 'stamp',
           classification: 'unknown',
           kvKeyNames: [...keysNow].sort(),
+          rejectedKeys: foreign,
+          preferenceAssessments: reassess,
           error: 'foreign_keys_before_stamp',
+          technicalCause: foreign.map((row) => `${row.key}:${row.reason}`).join(';'),
         };
         lastBootReport = report;
         throw new StartupBlocked('marker_missing');
@@ -366,6 +556,7 @@ export async function bootstrapProductRehearsalWorkspace(opts?: {
     report = {
       ...report,
       recoveredFromVc1: classified.classification === 'blocked_vc1_synthetic',
+      recoveredFromVc2Preferences: classified.classification === 'blocked_vc2_preferences',
       markerPresent: true,
       markerValue: String(CURRENT_STORAGE_SCHEMA_VERSION),
       owner: REHEARSAL_OWNER,
@@ -385,7 +576,9 @@ export async function bootstrapProductRehearsalWorkspace(opts?: {
     report = {
       ...report,
       stage: 'blocked',
+      blockedBeforeStage: 'session',
       error: session.skippedReason ?? 'session_not_attached',
+      technicalCause: session.skippedReason ?? 'session_not_attached',
     };
     lastBootReport = report;
     throw new StartupBlocked('interrupted');
@@ -396,7 +589,14 @@ export async function bootstrapProductRehearsalWorkspace(opts?: {
   const db = await open();
   const route = await db.withTransaction((tx) => libraryRoute(tx, REHEARSAL_OWNER));
   if (route.backend !== 'sqlite_v1') {
-    report = { ...report, stage: 'blocked', error: 'not_published', published: false };
+    report = {
+      ...report,
+      stage: 'blocked',
+      blockedBeforeStage: 'verify',
+      error: 'not_published',
+      published: false,
+      technicalCause: 'library_not_sqlite_v1',
+    };
     lastBootReport = report;
     throw new StartupBlocked('interrupted');
   }
@@ -408,6 +608,8 @@ export async function bootstrapProductRehearsalWorkspace(opts?: {
     owner: REHEARSAL_OWNER,
     markerPresent: true,
     error: null,
+    technicalCause: null,
+    blockedBeforeStage: null,
   };
   lastBootReport = report;
   return report;
@@ -421,19 +623,24 @@ export async function buildRehearsalBlockedDiagnostic(opts?: {
   const identity = readBakedIdentity();
   let kvKeyNames: string[] = [];
   let markerValue: string | null = null;
+  let preferenceAssessments: PreferenceKeyAssessment[] = [];
   try {
     const { defaultKeyValueStorage } = await import('../../storage/AsyncKeyValueStorage.ts');
     const storage = opts?.kv ?? defaultKeyValueStorage;
     if (storage.getAllKeys) kvKeyNames = [...(await storage.getAllKeys())].sort();
     markerValue = await storage.getItem(StorageKeys.schemaVersion.key);
+    preferenceAssessments = await assessPreferenceKeys(storage, kvKeyNames);
   } catch {
     /* keep empty */
   }
   let sqliteFileNames: string[] = [];
+  let sqliteInventoryStatus: RehearsalBootReport['sqliteInventoryStatus'] = 'skipped';
   try {
-    sqliteFileNames = (await listSqliteNames()).sort();
+    const inventory = await listSqliteNames();
+    sqliteFileNames = inventory.names.sort();
+    sqliteInventoryStatus = inventory.status;
   } catch {
-    /* keep empty */
+    sqliteInventoryStatus = 'unreadable';
   }
   const last = lastBootReport;
   const payload = {
@@ -458,13 +665,22 @@ export async function buildRehearsalBlockedDiagnostic(opts?: {
     variant: identity.variant,
     productRehearsalDetected: isProductRehearsalRuntime(),
     bootStage: last?.stage ?? null,
+    blockedBeforeStage: last?.blockedBeforeStage ?? null,
     classification: last?.classification ?? null,
     markerPresent: markerValue != null,
     markerValue,
     kvKeyNames,
     sqliteFileNames,
+    sqliteInventoryStatus: last?.sqliteInventoryStatus ?? sqliteInventoryStatus,
+    sqliteTables: last?.sqliteTables ?? [],
+    syntheticSeal: last?.syntheticSeal ?? null,
     owner: last?.owner ?? null,
     published: last?.published ?? null,
+    preferenceAssessments: last?.preferenceAssessments?.length
+      ? last.preferenceAssessments
+      : preferenceAssessments,
+    rejectedKeys: last?.rejectedKeys ?? [],
+    technicalCause: last?.technicalCause ?? null,
     note: 'Read-only. No PGN, emails, tokens or absolute paths.',
   };
   return JSON.stringify(payload, null, 2);

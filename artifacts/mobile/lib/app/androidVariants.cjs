@@ -117,7 +117,7 @@ function resolveAndroidVariant(variant, env = process.env) {
       : storagelab
         ? 13
         : rehearsal
-          ? 2
+          ? 3
           : stable
             ? 8
             : 2;
