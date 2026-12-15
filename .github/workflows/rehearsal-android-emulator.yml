@@ -170,7 +170,7 @@ jobs:
             sleep $((attempt * 120))
           done
           test "${ok}" -eq 1
-          APK="${HOME}/.anychess-release/apk/AnyChess-Storage-Rehearsal-0.0.9-vc5.apk"
+          APK="${HOME}/.anychess-release/apk/AnyChess-Storage-Rehearsal-0.0.9-vc6.apk"
           # build script names by current vc; accept any rehearsal apk produced
           if [ ! -f "${APK}" ]; then
             APK="$(ls -1 "${HOME}/.anychess-release/apk"/AnyChess-Storage-Rehearsal-*.apk | head -n1)"
