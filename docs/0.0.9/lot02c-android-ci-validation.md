@@ -2,8 +2,8 @@
 
 **Date :** 2026-12-15  
 **Branche :** `cursor/library-product-02c-252d` (PR #233, brouillon)  
-**SHA courant :** `8b8042da3f26e90a5ed0019309bcf36e3ddbb0d9`  
-**Run partiel (C/D/E verts, B flake adb) :** [49491050173](https://github.com/FlorianAussedat/AnyChess-V1-web/actions/runs/49491050173)  
+**SHA final vérifié :** `72c91d371209a6f2475d8e6d1a561748ebc3b0b6`  
+**Run :** [49494708950](https://github.com/FlorianAussedat/AnyChess-V1-web/actions/runs/49494708950) — **success A+B+C+D+E**  
 **vc5 :** **non autorisée** — aucune publication à Florian.
 
 ## 1. Solution Android retenue
@@ -15,31 +15,39 @@ Pixel ARM64 **non remplacé**. Stockfish arm64-only → moteur analyseur limité
 
 `.github/workflows/rehearsal-android-emulator.yml`  
 Déclenchement : `push` filtré (`TRIGGER`). Scénarios défaut : `A,B,C,D,E`.  
-Backoff Maven 429 + dismiss ANR + settle/retry adb (device offline).
+Backoff Maven 429 + dismiss ANR + `settle_adb` + 1 retry Maestro (device offline).
 
-## 3. Résultats (run 49491050173 / SHA `8b8042d`)
+## 3. Résultats (run 49494708950)
 
 | Scénario | Résultat | Preuve |
 | --- | --- | --- |
-| A virgin | **PASS** | home + console |
-| B 2e boot | **FAIL flake** | Maestro `device offline` au `launchApp` (~1 s) — hors produit |
-| C lib / rename / prefs / openings | **PASS** | g99 lisible + rename + paramètres + openings hub |
-| D force-stop | **PASS** | rename `D-Persist-98` → `am force-stop` → titre + verify OK |
-| E backup / restore | **PASS** | sauvegardes UI + backup méta + fixture 100↔20↔100 + restore |
+| A virgin | **PASS** | home + console `sqlite_v1` / 100 / 2 |
+| B 2e boot | **PASS** | home + console ; génération set |
+| C lib / rename / prefs / openings | **PASS** | g99 lisible → rename → paramètres → openings hub |
+| D force-stop | **PASS** | rename `D-Persist-98` → `am force-stop` (pid gone) → titre + Verify OK |
+| E backup / restore | **PASS** | sauvegardes UI + backup méta + fixture 100↔20↔100 + restore + Verify OK |
 
-Artefacts partiels : `docs/0.0.9/rehearsal-ci-8b8042d-evidence/`  
-Correctif en cours : retry Maestro + `settle_adb` avant chaque scénario.
+Artefacts : `docs/0.0.9/rehearsal-ci-72c91d3-evidence/`  
+APK sha256 : `c1a1a0188db3b8368eb0177883312140854403a15eac42870852baf4cad6ee16` — abi x86_64, `notPixelDelivery: true`.  
+Force-stop D : `pid_before=5897`, `pid_after=` (vide).
 
-## 4. Défauts découverts / corrigés
+### Correctifs produit / CI validés
 
-1. Store actif vs singleton (corrigé antérieurement).  
-2. Contrôles Maestro hors écran (scrollUntilVisible + `rehearsal-last-result`).  
-3. Flake adb `device offline` entre A et B (retry recipe).  
-4. Stockfish arm64-only sur CI x86 (attendu).
+- `getActiveGameLibraryStore()` pour lecteur / analyseur.
+- Console rehearsal : testIDs parcours + `rehearsal-last-result` (messages visibles après scroll).
+- Fixture size `20` pour round-trip restore CI.
+- Recipe D : mutate → `adb am force-stop` → verify (pas `killApp` Maestro).
+- Flake adb : settle + retry Maestro.
+
+## 4. Limites restantes
+
+1. x86_64 ≠ Pixel ARM64.  
+2. Stockfish arm64-only sur CI.  
+3. Restore file-picker système hors Maestro (couvert via console `reloadRehearsalFixture`).  
+4. **Accord Florian** requis avant vc5.
 
 ## 5. Verdict
 
-**C, D et E démontrés sur émulateur x86_64** dans le même run que le flake B.  
-Relance A–E avec settle/retry pour verdir B. Pixel ARM64 + **accord Florian** toujours requis avant vc5.
+**Émulateur A–E vert.** Encore **bloqué avant livraison vc5** (Pixel + accord explicite).
 
 **Ne pas demander vc5 maintenant.**

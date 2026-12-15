@@ -1,0 +1,6 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<testsuites>
+  <testsuite name="Test Suite" device="test" tests="1" failures="0" time="192.37" timestamp="2026-12-15T08:27:03">
+    <testcase id="scenario-a-virgin-boot" name="scenario-a-virgin-boot" classname="scenario-a-virgin-boot" file="artifacts/mobile/ci/android-rehearsal/maestro/scenario-a-virgin-boot.yaml" time="192.332" timestamp="2026-12-15T08:27:03" status="SUCCESS"/>
+  </testsuite>
+</testsuites>
