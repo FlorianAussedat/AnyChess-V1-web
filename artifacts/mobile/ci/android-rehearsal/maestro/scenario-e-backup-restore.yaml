@@ -69,22 +69,33 @@ appId: com.anychess.storage.rehearsal
     timeout: 60000
 - tapOn:
     id: "rehearsal-personal-anychess"
-# Footer last-result sits above Verify — scroll there (not the top status card).
-# Scrolling DOWN looking for raw text overshoots into the report JSON blob.
+# Wait for the action to finish before scrolling (avoids asserting a stale footer).
+- extendedWaitUntil:
+    visible:
+      text: "Personal .anychess OK"
+    timeout: 300000
+# Footer last-result sits above Verify — ensure it is on screen for a stable assert.
 - scrollUntilVisible:
     element:
       id: "rehearsal-last-result"
     direction: DOWN
-    timeout: 300000
+    timeout: 120000
 - assertVisible:
     id: "rehearsal-last-result"
 - assertVisible: "Personal .anychess OK"
-# Backend / handle chips live in the top status card — scroll back UP.
+# Status chips are in the UPPER part of the status card. Scrolling only until
+# rehearsal-console-status can stop on the card's lower rows (disk/duration/message)
+# while backend/handle remain clipped above the viewport.
 - scrollUntilVisible:
     element:
-      id: "rehearsal-console-status"
+      id: "rehearsal-console-title"
     direction: UP
     timeout: 120000
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-backend-sqlite_v1"
+    direction: DOWN
+    timeout: 60000
 - assertVisible:
     id: "rehearsal-backend-sqlite_v1"
 - assertVisible:
