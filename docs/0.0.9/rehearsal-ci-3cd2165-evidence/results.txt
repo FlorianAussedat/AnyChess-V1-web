@@ -1,0 +1,2 @@
+PASS scenario A
+PASS scenario B

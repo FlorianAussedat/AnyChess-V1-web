@@ -1,4 +1,6 @@
-# Scenario C — product library navigation (partial). Analyzer engine limited on x86_64 (Stockfish arm64-only).
+# Scenario C — product library navigation (partial).
+# Analyzer Stockfish engine limited on x86_64 (arm64-only jni).
+# Rename/move/annotate/delete deeper UI flows still partial — AsyncLike covers mutations.
 appId: com.anychess.storage.rehearsal
 ---
 - launchApp:
@@ -7,8 +9,11 @@ appId: com.anychess.storage.rehearsal
     visible:
       id: "home-scroll"
     timeout: 180000
-- tapOn:
-    id: "rehearsal-banner"
+- openLink: anychessstoragerehearsal://rehearsal
+- extendedWaitUntil:
+    visible:
+      id: "rehearsal-console"
+    timeout: 120000
 - tapOn:
     id: "rehearsal-open-library"
 - extendedWaitUntil:
@@ -33,6 +38,12 @@ appId: com.anychess.storage.rehearsal
     timeout: 60000
 - tapOn:
     id: "parties-game-rehearsal-g0"
+- extendedWaitUntil:
+    visible:
+      id: "game-workspace"
+    timeout: 120000
+- assertVisible:
+    id: "game-workspace"
 - takeScreenshot: scenario-c-reader
-# Remaining C steps (analyzer engine, annotate, rename, move, score) need deeper Maestro
-# flows + x86 Stockfish strategy — tracked as partial coverage in the audit report.
+# Remaining C steps (prefs, openings/score, annotate, rename, move, delete synthetic)
+# tracked as partial — extend after this library path is green.

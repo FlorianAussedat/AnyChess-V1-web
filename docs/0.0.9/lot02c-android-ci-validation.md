@@ -3,7 +3,8 @@
 **Date :** 2026-12-15  
 **Branche :** `cursor/library-product-02c-252d` (PR #233, brouillon)  
 **HEAD vérifié avant intervention :** `185a21e493a54658af92fe3383a8ac1fe6ffe39a`  
-**SHA final de ce chantier :** voir tip après push (ce document + workflow).  
+**SHA final vérifié (A/B verts) :** `3cd2165dfb364fd640c03e70a71523e9fa5d0e59`  
+**Run Actions :** [49459219733](https://github.com/FlorianAussedat/AnyChess-V1-web/actions/runs/49459219733) — **success**  
 **vc5 :** **non autorisée** — aucune publication à Florian.
 
 ## 1. Solution Android retenue
@@ -16,7 +17,7 @@
 - APK rehearsal **interne** compilée en **`x86_64`** (`ANYCHESS_ANDROID_ABI`)
 - **Maestro** pour assertions UI (pas seulement « pas de crash »)
 
-**Hors pod Cursor :** le pod n’a pas de KVM ni d’image x86_64 accélérée — confirmé dans l’audit pré-vc5.
+**Hors pod Cursor :** le pod n’a pas de KVM — confirmé.
 
 **Pixel ARM64 :** non remplacé. La livraison Florian reste une APK `arm64-v8a` séparée, uniquement après accord.
 
@@ -27,8 +28,8 @@
 | Hermes + JS embarqué | Oui (release assemble) |
 | Expo SQLite natif | Oui (chemin produit) |
 | AsyncStorage natif | Oui |
-| Vosk | AAR multi-ABI attendu ; non critique pour A/B bibliothèque |
-| Stockfish | **arm64-only** (`stockfish-android-manifest.json`) — moteur analyseur **limité** sur émulateur x86_64 |
+| Vosk | AAR multi-ABI ; non critique pour A/B |
+| Stockfish | **arm64-only** — moteur analyseur **limité** sur émulateur x86_64 |
 
 ## 2. Workflow GitHub Actions créé
 
@@ -39,104 +40,111 @@ Support : `artifacts/mobile/ci/android-rehearsal/` (Maestro, `run-emulator-recip
 
 | Mode | Statut |
 | --- | --- |
-| `workflow_dispatch` | Présent dans le YAML ; **non utilisable depuis ce bot** (`gh workflow run` → **HTTP 403** Resource not accessible by integration). Invisible dans l’UI Actions tant que le fichier n’est pas sur la branche par défaut. |
-| `push` filtré | **Retenu** : branches `cursor/library-product-02c-252d` / `cursor/android-rehearsal-ci-*` + chemins `TRIGGER` / workflow / `ci/android-rehearsal/**` |
-| Modifier `main` | **Interdit** (Florian) |
+| `workflow_dispatch` | Présent ; **403** pour le bot (`gh workflow run`). Invisible dans l’UI tant que le fichier n’est pas sur la branche par défaut. |
+| `push` filtré | **Retenu** : branche PR + chemins `TRIGGER` / workflow / `ci/android-rehearsal/**` |
+| Modifier `main` | **Interdit** |
 
-Pour lancer : bumper `artifacts/mobile/ci/android-rehearsal/TRIGGER` et pousser.
-
-Workflows de distribution existants (`preview-apk.yml`, etc.) : **non modifiés**.
+Pour lancer : bumper `artifacts/mobile/ci/android-rehearsal/TRIGGER` et pousser.  
+Workflows de distribution existants : **non modifiés**.
 
 ## 3. Résultats des exécutions réelles
 
 | Exécution | Résultat |
 | --- | --- |
-| Pod Cursor (émulateur local) | Impossible (pas de KVM) — déjà documenté |
-| `gh workflow run` depuis l’agent | **403** — pas d’accès dispatch |
-| Run `49452154065` (`b8635fb`) | **Échec** infra : exports multi-ligne perdus (corrigé `f8cd077`) |
-| Run `49454418158` (`f8cd077`) | **Échec Maestro** mais **preuve produit majeure** |
-| Run `49456620113` (`e97be01`) | **A+B : home-scroll + bandeau OK** (captures home produit) ; FAIL uniquement à l’ouverture console (texte non trouvé) |
-| Correctif console | `openLink anychessstoragerehearsal://rehearsal` + `accessibilityLabel` sur le bandeau |
+| Pod Cursor | Impossible (pas de KVM) |
+| `gh workflow run` | **403** |
+| `49452154065` (`b8635fb`) | FAIL infra exports multi-ligne |
+| `49454418158` (`f8cd077`) | FAIL Maestro ; B home OK |
+| `49456620113` (`e97be01`) | A+B home OK ; FAIL console text tap |
+| **`49459219733` (`3cd2165`)** | **PASS A + PASS B** (exit 0) |
 
-### Preuve run 49454418158 (captures dans `docs/0.0.9/rehearsal-ci-f8cd077-evidence/`)
+### Preuve run 49459219733 (`docs/0.0.9/rehearsal-ci-3cd2165-evidence/`)
 
 | Étape | Résultat |
 | --- | --- |
-| APK x86_64 build | OK (~10 min) |
-| KVM + émulateur API 35 | OK |
-| Scénario A | FAIL rapide : `launchApp clearState` → `device offline` (après `pm clear` adb) — capture = lanceur Android |
-| Scénario B | **home-scroll OK**, **rehearsal-banner OK**, **pas Stockage protégé** — capture = **accueil produit réel** avec bandeau rouge Recette |
-| Console après tap `rehearsal-banner` | FAIL — `rehearsal-console` non visible (tap id flaky sous barre système) |
+| Build APK x86_64 | OK — sha256 `c82ee7ef226e047af9fd22505ac13004b3d6b657a3f5ffdd11997f682f33d6dd` |
+| KVM + émulateur API 35 Pixel_6 | OK |
+| Scénario A virgin | **PASS** (~55 s) — home + bandeau Recette + console deep link |
+| Scénario B 2e démarrage | **PASS** (~42 s) — home + console ; génération affichée |
+| Assertions console A | `sqlite_v1`, **100** parties, **2** dossiers, intégrité ok, barrière none |
+| Assertions console B | idem + `rehearsal-generation-set` (génération **1**) |
+| Stockage protégé / recovery | Absent (assertNotVisible) |
+| Chronologie | `boot-timeline.ndjson` : install → A passed → B passed |
 
-**Interprétation :** le correctif `openPublishedStore` + boot rehearsal **atteint l’accueil produit sur émulateur x86_64**. Ce n’est plus un splash infini ni `unknown`. Il reste à stabiliser Maestro (virgin clear + navigation console) et à prouver 100 parties / sqlite_v1 dans l’UI.
+Captures : `scenario-a-home.png`, `scenario-a-console.png`, `scenario-b-home.png`, `scenario-b-console.png`.
+
+**Interprétation :** le correctif `openPublishedStore` + boot rehearsal **atteint l’accueil produit** et la console montre le backend / bibliothèque synthétique sur émulateur x86_64. Ce n’est **pas** une validation Pixel ARM64.
 
 **Ne pas assimiler les tests Node/AsyncLike à une validation Android.**
 
 ## 4. Défauts supplémentaires découverts
 
-1. **Stockfish arm64-only** bloque une recette analyseur native complète sur émulateur x86_64 (pas un nouveau bug produit Pixel).
-2. APK release **non débuggable** → scénarios D (force-stop + empreintes via `run-as`) et E (frontières restore) non instrumentables sans harnais dédié.
-3. Token agent Cursor : **lecture** des runs OK, **dispatch** Actions **refusé**.
+1. **Stockfish arm64-only** — analyseur moteur incomplet sur x86_64 CI.
+2. APK release **non débuggable** → D (force-stop + empreintes `run-as`) et E (restore interrupt) **NOT_IMPLEMENTED**.
+3. Token agent : lecture OK, **dispatch** Actions refusé.
+4. Tap bandeau sous barre système flaky → contournement deep link `anychessstoragerehearsal://rehearsal`.
 
-Aucun nouveau gate Lab/Node trouvé sur rename/move/delete/annotate au-delà de `openPublishedStore` (déjà corrigé en `185a21e`).
+Aucun nouveau gate Lab/Node au-delà de `openPublishedStore` (corrigé `185a21e`).
 
 ## 5. Corrections réalisées (sans APK Florian)
 
-- `ANYCHESS_ANDROID_ABI` dans `build-android-apk.mjs` (défaut `arm64-v8a`)
-- testIDs : `home-root`, console rehearsal (backend / games / folders / generation), boutons parcours
-- Workflow + Maestro A/B (+ C partiel) ; D/E marqués `NOT_IMPLEMENTED`
-- Tests AsyncLike mutations : rename, move, annotate, delete, prefs (`rehearsalProductPathMutations.test.ts`)
+- Autorisation rehearsal dans `openPublishedStore` + diagnostics techniques (préalable `185a21e`)
+- `ANYCHESS_ANDROID_ABI` dans `build-android-apk.mjs`
+- testIDs home / console / parcours ; `accessibilityLabel` bandeau
+- Workflow KVM + Maestro A/B verts ; C défini (à activer) ; D/E `NOT_IMPLEMENTED`
+- Tests AsyncLike mutations produit
 
 ## 6. Captures des véritables écrans
 
-Produites **uniquement** si le job GitHub Actions s’exécute (artefact `rehearsal-android-evidence-*`).  
-Dans ce pod : **aucune** capture native.
+Artefacts run + copies : `docs/0.0.9/rehearsal-ci-3cd2165-evidence/`  
+Store : `/cursor/stores/bc-ee8c893a-95d5-4369-ab66-69304582538d/media/rehearsal-ci-3cd2165/`
+
+- Accueil produit avec bandeau rouge Recette (A et B)
+- Console : Backend `sqlite_v1`, Parties 100, Dossiers 2, Génération 1, Status Prêt
 
 ## 7. Couverture des parcours produit
 
 | Scénario | CI Maestro | AsyncLike Node | Natif Pixel |
 | --- | --- | --- | --- |
-| A virgin boot → home + banner + sqlite_v1 + 100/2 | Défini | Partiel (bootstrap) | Non (vc5 non autorisée) |
-| B 2e démarrage / génération | Défini | Oui | Non |
-| C bibliothèque / dossiers / ouverture partie | Partiel | rename/move/annotate/delete | Non |
-| D persistance force-stop | NOT_IMPLEMENTED | 2e boot partiel | Non |
-| E backup / restore | NOT_IMPLEMENTED | Non | Non |
-| Score / ouvertures UI | Non | Prefs only | Non |
+| A virgin → home + banner + sqlite_v1 + 100/2 | **PASS** (`3cd2165`) | Partiel | Non |
+| B 2e démarrage / génération | **PASS** | Oui | Non |
+| C bibliothèque / dossiers / lecteur | Défini, pas encore dans le run vert | rename/move/annotate/delete | Non |
+| D persistance force-stop | **NOT_IMPLEMENTED** | 2e boot partiel | Non |
+| E backup / restore | **NOT_IMPLEMENTED** | Non | Non |
+| Score / ouvertures UI | Non (UI) | Prefs only | Non |
 
 ## 8. Risques résiduels
 
-- Premier run GHA peut échouer (temps boot 100 parties, Maestro timeouts, Gradle/Vosk fetch).
-- Émulateur x86_64 ≠ Pixel ARM64 (ABI translation / perf / Stockfish).
-- Pushes du bot Cursor peuvent ne pas déclencher Actions selon la politique du dépôt.
-- Scénarios D/E absents → persistance native et restore non prouvés automatiquement.
+- Émulateur **x86_64 ≠ Pixel ARM64** (ABI, perf, Stockfish).
+- Scénarios **C partiel / D–E absents** → parcours produit et persistance native non entièrement prouvés automatiquement.
+- Recette finale Pixel **toujours nécessaire** avant livraison.
 
 ## 9. Coût éventuel
 
-Estimatif **par run** (ordre de grandeur, minutes GitHub Actions standard) :
-
-| Étape | Minutes (approx.) |
-| --- | --- |
-| Setup + deps | 3–8 |
-| Prebuild + assembleRelease x86_64 | 15–40 |
-| Emulator boot + Maestro A/B | 10–25 |
-| **Total** | **~30–70 min** / run |
-
-Pas de runner larger payant requis pour démarrer (`ubuntu-latest` + KVM).  
-**Aucune dépense supplémentaire engagée** (pas de Firebase Test Lab, pas de compte facturé).
+Run vert observé ~**16–18 min** wall-clock pour A+B (build + émulateur).  
+Estimatif A–E futurs : **~30–70 min** / run.  
+**Aucune dépense supplémentaire** (pas de Firebase Test Lab, pas de runner larger).
 
 ## 10. SHA final vérifié
 
 - Départ : `185a21e493a54658af92fe3383a8ac1fe6ffe39a`
-- Tip après ce chantier : consigner le SHA du commit « Android CI scaffold » sur la PR.
+- Tip A/B verts : **`3cd2165dfb364fd640c03e70a71523e9fa5d0e59`**
 
 ## 11. Verdict
 
-**Encore bloqué avant livraison vc5.**
+**Encore bloqué avant livraison vc5** — mais la validation Android automatisée **fonctionne** hors pod.
 
-Raisons :
+Déjà démontré (émulateur x86_64 uniquement) :
 
-1. Validation Android automatisée **mise en place** (workflow + recettes) mais **exécution native réelle non encore démontrée** depuis cet environnement (403 dispatch ; run post-push à confirmer).
-2. Scénarios D/E et analyseur Stockfish non couverts sur x86_64.
-3. Recette Pixel ARM64 toujours obligatoire avant d’annoncer vc5 « fonctionnelle ».
+1. Premier démarrage → accueil réel  
+2. Bandeau rehearsal + console `sqlite_v1` / 100 / 2  
+3. Deuxième démarrage réussi, génération 1  
 
-**Ne pas demander vc5** tant qu’un run Actions n’a pas produit : home visible, bibliothèque 100 parties, 2e démarrage, artefact evidence, et qu’un humain a lu les captures/logcat.
+Encore manquant avant de **demander** vc5 :
+
+1. Scénario C (bibliothèque / lecteur / mutations UI) vert en CI  
+2. Au minimum un plan clair pour D (persistance) — ou harnais dédié  
+3. Distinction explicite x86_64 vs ARM64 ; recette Pixel Florian  
+4. Accord explicite de Florian  
+
+**Ne pas demander vc5 maintenant.**
