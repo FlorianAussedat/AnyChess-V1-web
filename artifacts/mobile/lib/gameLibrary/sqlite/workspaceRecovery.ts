@@ -74,7 +74,11 @@ async function guard(tx: Db, p: RecoveryPort, plan: Plan) {
     (await tx.getFirst("SELECT value FROM meta WHERE key='fixture.02c'"))?.value === 'isolated',
     'synthetic_only',
   );
-  check((await identity(p.kv, p.owner)) === plan.workspace, 'owner_changed');
+  const { resolveMigrationKeyValueStorage } = await import('./migrationKv.ts');
+  check(
+    (await identity(resolveMigrationKeyValueStorage(p.kv), p.owner)) === plan.workspace,
+    'owner_changed',
+  );
 }
 export async function workspaceBackup(p: RecoveryPort) {
   const kind = rehearsalKind(p.kv);

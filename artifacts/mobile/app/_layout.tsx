@@ -47,12 +47,16 @@ import {
   shouldBypassProductBootstrap,
 } from '@/lib/storageLab/environment.ts';
 import { StorageLabScreen } from '@/components/storageLab/StorageLabScreen.tsx';
+import { isProductRehearsalRuntime } from '@/lib/gameLibrary/sqlite/productRehearsalRuntime.ts';
+import { RehearsalBootScreen } from '@/components/rehearsal/RehearsalBootScreen.tsx';
 
 holdNativeSplash();
 
 const queryClient = new QueryClient();
 /** Evaluated once at module load — uses EXPO_PUBLIC_* and/or baked expo config. */
 const STORAGE_LAB = shouldBypassProductBootstrap();
+/** Isolated recipe package — instrumented boot UI instead of an indefinite splash. */
+const PRODUCT_REHEARSAL = !STORAGE_LAB && isProductRehearsalRuntime();
 
 /**
  * Root navigator. Each game mode is its own route with its own isolated
@@ -258,11 +262,14 @@ export default function RootLayout() {
   const [attempt, setAttempt] = useState(0);
   const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [introDone, setIntroDone] = useState(STORAGE_LAB);
+  const [rehearsalBooting, setRehearsalBooting] = useState(PRODUCT_REHEARSAL);
 
   const appReady = Boolean(fontsLoaded || fontError) && ready;
+  const fontsReady = Boolean(fontsLoaded || fontError);
 
   useEffect(() => {
-    if (STORAGE_LAB) {
+    if (STORAGE_LAB || PRODUCT_REHEARSAL) {
+      // Rehearsal: hide native splash immediately so the instrumented boot UI can paint.
       void SplashScreen.hideAsync().catch(() => {});
       return;
     }
@@ -281,20 +288,27 @@ export default function RootLayout() {
       try {
         // Storage Lab vc2/vc3 lesson: detect the isolated package before product
         // marker protections. Rehearsal keeps real product screens after bootstrap.
-        const { isProductRehearsalRuntime } = await import(
-          '@/lib/gameLibrary/sqlite/productRehearsalRuntime.ts'
-        );
-        if (isProductRehearsalRuntime()) {
+        if (PRODUCT_REHEARSAL || isProductRehearsalRuntime()) {
+          setRehearsalBooting(true);
           const { bootstrapProductRehearsalWorkspace } = await import(
             '@/lib/gameLibrary/sqlite/productRehearsalBootstrap.ts'
           );
+          const {
+            beginRehearsalBootStep,
+            endRehearsalBootStep,
+          } = await import('@/lib/gameLibrary/sqlite/productRehearsalBootProgress.ts');
           await bootstrapProductRehearsalWorkspace();
           if (cancelled) return;
+          beginRehearsalBootStep('load_preferences', 'Chargement des préférences');
           await loadActivitySessions();
           await preferencesStore.loadForStartup();
+          endRehearsalBootStep('load_preferences');
           if (cancelled) return;
+          beginRehearsalBootStep('mount_ui', 'Montage de l’interface produit');
           setFailure(null);
           setReady(true);
+          setRehearsalBooting(false);
+          endRehearsalBootStep('mount_ui');
           // Never hydrate cloud / remote services on the recipe package.
           return;
         }
@@ -327,6 +341,7 @@ export default function RootLayout() {
         const issue = startupFailure(error);
         setFailure(issue.reason);
         setRecoveryBusy(false);
+        setRehearsalBooting(false);
         void SplashScreen.hideAsync().catch(() => {});
       }
     })();
@@ -387,7 +402,9 @@ export default function RootLayout() {
                 {appReady ? <OfflineModelBanner /> : null}
                 {appReady ? <AppDialogHost /> : null}
 
-                {!introDone && !failure ? (
+                {rehearsalBooting && !failure ? (
+                  <RehearsalBootScreen fontsReady={fontsReady} />
+                ) : !introDone && !failure ? (
                   <AnyChessSplashScreen
                     appReady={appReady}
                     onPainted={hideNativeSplash}

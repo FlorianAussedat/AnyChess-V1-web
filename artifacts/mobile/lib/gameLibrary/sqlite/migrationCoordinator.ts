@@ -13,6 +13,7 @@ import {
 import { requireProof as check } from './historicalLibrary.ts';
 import { sha256Hex } from './fingerprints.ts';
 import { identity, safeFailure, source, sourceKey } from './migrationSource.ts';
+import { resolveMigrationKeyValueStorage } from './migrationKv.ts';
 import {
   assertMigrationDiskBudget,
   estimateMigrationResources,
@@ -227,7 +228,9 @@ async function runMigration(
   intent?: string,
 ) {
   let db = port.db;
-  const { owner, kv } = port;
+  const { owner } = port;
+  // Never re-enter SQLite via OpeningsCorpusKeyValueStorage while holding BEGIN IMMEDIATE.
+  const kv = resolveMigrationKeyValueStorage(port.kv);
   let operation = '',
     cursor = 0;
   let lastPhase: LabFailureCapture['phase'] = 'unknown';

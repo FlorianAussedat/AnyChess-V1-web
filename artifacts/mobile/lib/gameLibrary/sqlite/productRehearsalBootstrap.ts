@@ -436,7 +436,16 @@ export async function bootstrapProductRehearsalWorkspace(opts?: {
   let report = base();
   lastBootReport = report;
 
+  const {
+    resetRehearsalBootProgress,
+    beginRehearsalBootStep,
+    endRehearsalBootStep,
+  } = await import('./productRehearsalBootProgress.ts');
+  resetRehearsalBootProgress({ enableWatchdog: true });
+  beginRehearsalBootStep('detect', 'Détection de la variante rehearsal');
+
   if (!isProductRehearsalRuntime()) {
+    endRehearsalBootStep('detect', 'error', 'not_product_rehearsal_runtime');
     report = {
       ...report,
       stage: 'blocked',
@@ -447,19 +456,26 @@ export async function bootstrapProductRehearsalWorkspace(opts?: {
     lastBootReport = report;
     throw new StartupBlocked('interrupted');
   }
+  endRehearsalBootStep('detect');
 
-  const { defaultKeyValueStorage } = await import('../../storage/AsyncKeyValueStorage.ts');
+  const { rawAsyncKeyValueStorage } = await import('../../storage/AsyncKeyValueStorage.ts');
+  const { resolveMigrationKeyValueStorage } = await import('./migrationKv.ts');
   const { getOpeningsSqliteDb } = await import('../../openingsSqlite/openingsDbSingleton.ts');
-  const storage = opts?.kv ?? defaultKeyValueStorage;
+  // Prefer raw AsyncStorage for boot classification / stamp — never the corpus facade.
+  const storage = resolveMigrationKeyValueStorage(opts?.kv ?? rawAsyncKeyValueStorage);
   const open = opts?.openDb ?? getOpeningsSqliteDb;
 
+  beginRehearsalBootStep('inspect', 'Inspection du stockage');
   report = { ...report, stage: 'inspect' };
   lastBootReport = report;
 
+  beginRehearsalBootStep('classify', 'Classification de l’installation');
   report = { ...report, stage: 'classify' };
   lastBootReport = report;
 
   const classified = await classify(storage, open);
+  endRehearsalBootStep('inspect');
+  endRehearsalBootStep('classify', 'done', classified.classification);
   report = {
     ...report,
     classification: classified.classification,
@@ -479,6 +495,7 @@ export async function bootstrapProductRehearsalWorkspace(opts?: {
   lastBootReport = report;
 
   if (classified.classification === 'unknown') {
+    beginRehearsalBootStep('blocked', 'Stockage protégé', classified.technicalCause);
     report = {
       ...report,
       stage: 'blocked',
@@ -495,6 +512,7 @@ export async function bootstrapProductRehearsalWorkspace(opts?: {
     classified.classification === 'blocked_vc1_synthetic' ||
     classified.classification === 'blocked_vc2_preferences'
   ) {
+    beginRehearsalBootStep('stamp_marker', 'Initialisation du marqueur de version');
     report = { ...report, stage: 'stamp' };
     lastBootReport = report;
     const from = await readStorageSchemaVersion(storage);
@@ -541,6 +559,8 @@ export async function bootstrapProductRehearsalWorkspace(opts?: {
         throw new StartupBlocked('marker_unreadable');
       }
     }
+    endRehearsalBootStep('stamp_marker');
+    beginRehearsalBootStep('stamp_owner', 'Initialisation du propriétaire synthétique');
     if ((await storage.getItem(CLOUD_ACTIVE_USER_KEY)) == null) {
       await storage.setItem(CLOUD_ACTIVE_USER_KEY, REHEARSAL_OWNER);
     }
@@ -551,8 +571,10 @@ export async function bootstrapProductRehearsalWorkspace(opts?: {
         await recordWorkspace(tx, null, REHEARSAL_OWNER, null);
       });
     } else if (control.owner !== REHEARSAL_OWNER || control.pending) {
+      endRehearsalBootStep('stamp_owner', 'error', 'owner');
       throw new StartupBlocked('owner');
     }
+    endRehearsalBootStep('stamp_owner');
     report = {
       ...report,
       recoveredFromVc1: classified.classification === 'blocked_vc1_synthetic',
@@ -564,6 +586,7 @@ export async function bootstrapProductRehearsalWorkspace(opts?: {
     lastBootReport = report;
   }
 
+  beginRehearsalBootStep('read_source', 'Lecture de la source / session rehearsal');
   report = { ...report, stage: 'session' };
   lastBootReport = report;
   clearProductRehearsalSession();
@@ -573,6 +596,7 @@ export async function bootstrapProductRehearsalWorkspace(opts?: {
     reopen: opts?.reopen,
   });
   if (!session.attached) {
+    endRehearsalBootStep('read_source', 'error', session.skippedReason);
     report = {
       ...report,
       stage: 'blocked',
@@ -583,12 +607,15 @@ export async function bootstrapProductRehearsalWorkspace(opts?: {
     lastBootReport = report;
     throw new StartupBlocked('interrupted');
   }
+  endRehearsalBootStep('read_source', 'done', session.migrated ? 'migrated' : 'already_published');
 
+  beginRehearsalBootStep('validate', 'Validation de la publication SQLite');
   report = { ...report, stage: 'verify' };
   lastBootReport = report;
   const db = await open();
   const route = await db.withTransaction((tx) => libraryRoute(tx, REHEARSAL_OWNER));
   if (route.backend !== 'sqlite_v1') {
+    endRehearsalBootStep('validate', 'error', 'not_published');
     report = {
       ...report,
       stage: 'blocked',
@@ -600,6 +627,11 @@ export async function bootstrapProductRehearsalWorkspace(opts?: {
     lastBootReport = report;
     throw new StartupBlocked('interrupted');
   }
+  endRehearsalBootStep('validate');
+  beginRehearsalBootStep('inject_store', 'Injection du store actif');
+  endRehearsalBootStep('inject_store');
+  beginRehearsalBootStep('ready', 'Démarrage prêt');
+  endRehearsalBootStep('ready');
 
   report = {
     ...report,

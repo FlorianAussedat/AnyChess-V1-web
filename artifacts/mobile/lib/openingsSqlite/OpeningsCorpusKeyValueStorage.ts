@@ -27,6 +27,14 @@ export class OpeningsCorpusKeyValueStorage implements KeyValueStorage {
     this.dbProvider = dbProvider;
   }
 
+  /**
+   * Raw AsyncStorage (or Memory) backend — never the SQLite-routed facade.
+   * Migration coordinators must use this inside SQLite transactions.
+   */
+  getFallback(): KeyValueStorage {
+    return this.fallback;
+  }
+
   async withLibraryDocuments<T>(action: () => Promise<T>, switching = false) {
     return legacyDocuments(await this.dbProvider(), action, switching);
   }

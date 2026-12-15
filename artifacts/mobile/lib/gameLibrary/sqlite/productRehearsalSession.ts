@@ -122,11 +122,14 @@ export async function ensureProductRehearsalSession(opts?: {
     };
   }
 
-  const { defaultKeyValueStorage } = await import('../../storage/AsyncKeyValueStorage.ts');
+  // Migration identity/source must use raw AsyncStorage — defaultKeyValueStorage is the
+  // corpus facade and would re-enter the Expo SQLite queue from inside withTransaction.
+  const { rawAsyncKeyValueStorage } = await import('../../storage/AsyncKeyValueStorage.ts');
+  const { resolveMigrationKeyValueStorage } = await import('./migrationKv.ts');
   const { getOpeningsSqliteDb, resetOpeningsSqliteSingletonForTests } = await import(
     '../../openingsSqlite/openingsDbSingleton.ts'
   );
-  const kv = opts?.kv ?? defaultKeyValueStorage;
+  const kv = resolveMigrationKeyValueStorage(opts?.kv ?? rawAsyncKeyValueStorage);
   const openDb = opts?.openDb ?? getOpeningsSqliteDb;
   let db = await openDb();
   const reopen =
@@ -182,15 +185,38 @@ export async function ensureProductRehearsalSession(opts?: {
     if ((await kv.getItem(sourceKey)) == null) {
       await kv.setItem(sourceKey, buildRehearsalLibraryJson(gameCount));
     }
+    const {
+      beginRehearsalBootStep,
+      endRehearsalBootStep,
+      noteRehearsalBootDetail,
+    } = await import('./productRehearsalBootProgress.ts');
+    beginRehearsalBootStep('prepare_migration', 'Préparation de la migration synthétique');
     await migrateSynthetic({
       owner: REHEARSAL_OWNER,
       kv,
       db,
       reopen: async () => {
+        beginRehearsalBootStep('sqlite_reopen', 'Fermeture / réouverture SQLite');
         db = await reopen();
+        endRehearsalBootStep('sqlite_reopen');
         return db;
       },
       labKind: 'android_product_rehearsal',
+      point: async (stage, cursor) => {
+        if (stage === 'before_prepare' || stage === 'prepared') {
+          noteRehearsalBootDetail(`${stage} cursor=${cursor}`);
+        } else if (stage === 'inside_batch' || stage === 'before_commit' || stage === 'after_commit') {
+          beginRehearsalBootStep('copy_progress', `Copie migration (${stage})`, `cursor=${cursor}`);
+        } else if (stage === 'validating' || stage === 'before_publish' || stage === 'publishing') {
+          beginRehearsalBootStep('publish', `Publication (${stage})`, `cursor=${cursor}`);
+        } else if (stage === 'published') {
+          endRehearsalBootStep('publish');
+          endRehearsalBootStep('prepare_migration');
+          endRehearsalBootStep('copy_progress');
+        } else {
+          noteRehearsalBootDetail(`${stage} cursor=${cursor}`);
+        }
+      },
     });
     migrated = true;
     route = await db.withTransaction((tx) => libraryRoute(tx, REHEARSAL_OWNER));

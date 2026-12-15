@@ -219,7 +219,7 @@ const outName =
   variant === 'stable'
     ? 'AnyChess-Stable-V0.0.7.apk'
     : variant === 'rehearsal'
-      ? 'AnyChess-Storage-Rehearsal-0.0.9-vc3.apk'
+      ? 'AnyChess-Storage-Rehearsal-0.0.9-vc4.apk'
       : 'AnyChess-Dev.apk';
 const out = path.join(outDir, outName);
 fs.copyFileSync(built, out);

@@ -45,7 +45,7 @@ test('pass6: rehearsal Expo variant is isolated beside Lab/Preview', () => {
   assert.equal(cfg.expo.android.package, REHEARSAL_PACKAGE);
   assert.equal(cfg.expo.android.package, ANDROID_REHEARSAL_APPLICATION_ID);
   assert.equal(cfg.expo.scheme, 'anychessstoragerehearsal');
-  assert.equal(cfg.expo.android.versionCode, 3);
+  assert.equal(cfg.expo.android.versionCode, 4);
   assert.equal(cfg.expo.extra.productRehearsal, true);
   assert.equal(cfg.expo.extra.supabaseDisabled, true);
   assert.equal(cfg.expo.extra.cloudSyncDisabled, true);
