@@ -24,6 +24,11 @@ appId: com.anychess.storage.rehearsal
     id: "rehearsal-games-100"
 - assertVisible:
     id: "rehearsal-generation-set"
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-verify"
+    direction: DOWN
+    timeout: 60000
 - tapOn:
     id: "rehearsal-verify"
 - extendedWaitUntil:
@@ -31,6 +36,11 @@ appId: com.anychess.storage.rehearsal
     timeout: 120000
 - assertVisible:
     id: "rehearsal-integrity-ok"
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-open-library"
+    direction: UP
+    timeout: 60000
 - tapOn:
     id: "rehearsal-open-library"
 - extendedWaitUntil:

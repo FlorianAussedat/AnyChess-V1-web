@@ -95,6 +95,11 @@ appId: com.anychess.storage.rehearsal
     id: "parametres-screen"
 - assertVisible:
     id: "profil-pref-coordinates"
+- scrollUntilVisible:
+    element:
+      id: "parametres-sauvegardes"
+    direction: DOWN
+    timeout: 60000
 - assertVisible:
     id: "parametres-sauvegardes"
 - takeScreenshot: scenario-c-prefs
@@ -103,6 +108,11 @@ appId: com.anychess.storage.rehearsal
     visible:
       id: "rehearsal-console"
     timeout: 120000
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-open-openings"
+    direction: DOWN
+    timeout: 60000
 - tapOn:
     id: "rehearsal-open-openings"
 - extendedWaitUntil:
