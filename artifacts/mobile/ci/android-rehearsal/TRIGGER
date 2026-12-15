@@ -2,4 +2,4 @@
 # Rehearsal Android Emulator workflow on branch cursor/library-product-02c-252d
 # without touching main and without workflow_dispatch on the default branch.
 #
-# token: 2026-12-15T04-ci-enable-scenario-c-1
+# token: 2026-12-15T04-ci-fix-c-open-g99-1

@@ -1,0 +1,8 @@
+{
+  "gitSha": "9d9a705faf6c707c1c75fc3271bbd558e4a1c7d9",
+  "finishedAtIso": "2026-12-15T04:34:39Z",
+  "lastPassedScenario": "B",
+  "firstFailedScenario": "C",
+  "exitCode": 1,
+  "verdict": "emulator_blocked"
+}

@@ -57,6 +57,7 @@ Workflows de distribution existants : **non modifiés**.
 | `49454418158` (`f8cd077`) | FAIL Maestro ; B home OK |
 | `49456620113` (`e97be01`) | A+B home OK ; FAIL console text tap |
 | **`49459219733` (`3cd2165`)** | **PASS A + PASS B** (exit 0) |
+| `49461727707` (`9d9a705`) | A+B PASS ; **FAIL C** : `parties-game-rehearsal-g0` hors écran (liste 99→0) — correctif ouvrir `g99` |
 
 ### Preuve run 49459219733 (`docs/0.0.9/rehearsal-ci-3cd2165-evidence/`)
 
