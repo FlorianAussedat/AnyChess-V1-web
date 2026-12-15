@@ -1,14 +1,15 @@
 # Scenario B — second launch after published synthetic library (vc4-like resume).
 # Do NOT call stopApp before launchApp: double-stop races adb ("device offline").
-# launchApp already stops the process once when restarting.
 appId: com.anychess.storage.rehearsal
 ---
 - launchApp:
     clearState: false
+- runFlow: dismiss-system-anr.yaml
 - extendedWaitUntil:
     visible:
       id: "home-scroll"
     timeout: 300000
+- runFlow: dismiss-system-anr.yaml
 - assertVisible:
     id: "home-scroll"
 - assertVisible:

@@ -132,11 +132,16 @@ for raw in "${LIST[@]}"; do
   # Settle adb between Maestro sessions (stop/launch races → "device offline").
   adb wait-for-device
   sleep 3
+  # Pixel Launcher ANR dialogs block the accessibility tree (home visible underneath
+  # but Maestro cannot see home-scroll). Soft-stop launchers; Maestro also taps Wait.
+  adb shell am force-stop com.google.android.apps.nexuslauncher >/dev/null 2>&1 || true
+  adb shell am force-stop com.android.launcher3 >/dev/null 2>&1 || true
   if ! run_flow "${id}" "${flow}"; then
     FAIL=1
     FIRST_FAIL="${FIRST_FAIL:-${id}}"
     # Recover adb before the next scenario when possible.
     adb wait-for-device || true
+    adb shell am force-stop com.google.android.apps.nexuslauncher >/dev/null 2>&1 || true
     sleep 2
   else
     LAST_OK="${id}"

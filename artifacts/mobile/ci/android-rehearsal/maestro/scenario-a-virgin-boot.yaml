@@ -3,15 +3,18 @@ appId: com.anychess.storage.rehearsal
 ---
 - launchApp:
     clearState: true
+- runFlow: dismiss-system-anr.yaml
 - extendedWaitUntil:
     visible:
       id: "rehearsal-boot-screen"
     timeout: 180000
     optional: true
+- runFlow: dismiss-system-anr.yaml
 - extendedWaitUntil:
     visible:
       id: "home-scroll"
     timeout: 600000
+- runFlow: dismiss-system-anr.yaml
 - assertVisible:
     id: "home-scroll"
 - assertVisible:
@@ -20,7 +23,6 @@ appId: com.anychess.storage.rehearsal
 - assertNotVisible:
     id: "personal-backup-recovery-screen"
 - takeScreenshot: scenario-a-home
-# Deep link avoids status-bar / text-hierarchy flakiness on the banner strip.
 - openLink: anychessstoragerehearsal://rehearsal
 - extendedWaitUntil:
     visible:

@@ -4,10 +4,12 @@ appId: com.anychess.storage.rehearsal
 ---
 - launchApp:
     clearState: false
+- runFlow: dismiss-system-anr.yaml
 - extendedWaitUntil:
     visible:
       id: "home-scroll"
     timeout: 180000
+- runFlow: dismiss-system-anr.yaml
 - openLink: anychessstoragerehearsal://rehearsal
 - extendedWaitUntil:
     visible:
@@ -46,7 +48,6 @@ appId: com.anychess.storage.rehearsal
     timeout: 120000
 - assertVisible:
     id: "game-workspace"
-# Must load the SQLite fixture game — not the historical singleton blank board.
 - assertNotVisible:
     id: "game-analyzer-error"
 - assertNotVisible: "Something went wrong"
