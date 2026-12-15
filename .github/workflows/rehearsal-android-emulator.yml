@@ -159,14 +159,18 @@ jobs:
         run: |
           set -euo pipefail
           # Cool down after prior 429s from rapid TRIGGER pushes, then retry the assemble.
+          # Cap each attempt so a silent Gradle hang cannot burn the whole 180m job budget
+          # (observed on tip c8d6062: daemon started, then no output until job cancel).
           sleep 90
           ok=0
           for attempt in 1 2 3 4 5; do
-            if node scripts/build-android-apk.mjs rehearsal; then
+            if timeout --signal=TERM --kill-after=2m 40m \
+              node scripts/build-android-apk.mjs rehearsal; then
               ok=1
               break
             fi
-            echo "Build attempt ${attempt} failed (often Maven 429). Backing off."
+            ec=$?
+            echo "Build attempt ${attempt} failed (exit ${ec}; often Maven 429 or hung download). Backing off."
             sleep $((attempt * 120))
           done
           test "${ok}" -eq 1
