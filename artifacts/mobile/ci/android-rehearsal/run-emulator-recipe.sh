@@ -40,8 +40,24 @@ cat > "${EVIDENCE_DIR}/run-meta.json" <<EOF
 }
 EOF
 
+wait_for_device() {
+  adb wait-for-device
+  # After pm clear / install, adb can briefly report offline — poll boot_completed.
+  local i=0
+  while [ "${i}" -lt 60 ]; do
+    if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+      return 0
+    fi
+    sleep 2
+    i=$((i + 1))
+  done
+  echo "device not ready" >&2
+  return 1
+}
+
 write_timeline "install" "running" "adb install"
 adb install -r "${APK_PATH}"
+wait_for_device
 write_timeline "install" "done" "ok"
 
 dump_evidence() {
@@ -91,9 +107,8 @@ run_flow() {
   echo "PASS scenario ${id}" | tee -a "${EVIDENCE_DIR}/results.txt"
 }
 
-# Fresh install state for scenario A
-adb shell pm clear "${PACKAGE}" || true
-write_timeline "pm_clear" "done" "virgin"
+# Do NOT adb pm clear here — it races Maestro (device offline). Scenario A uses
+# launchApp.clearState instead, then B reuses the same install without wipe.
 
 IFS=',' read -ra LIST <<< "${SCENARIOS}"
 FAIL=0

@@ -53,15 +53,21 @@ Workflows de distribution existants (`preview-apk.yml`, etc.) : **non modifiés*
 | --- | --- |
 | Pod Cursor (émulateur local) | Impossible (pas de KVM) — déjà documenté |
 | `gh workflow run` depuis l’agent | **403** — pas d’accès dispatch |
-| Run `49452154065` (`b8635fb`) | **Échec** après build APK x86_64 OK + KVM/émulateur boot OK |
-| Cause | `android-emulator-runner` exécute **chaque ligne** du `script:` dans un `sh -c` séparé → `export EVIDENCE_DIR=…` perdu → `mkdir ''` |
-| Correctif | `script:` = une seule commande ; env via `env:` du step ; re-TRIGGER |
+| Run `49452154065` (`b8635fb`) | **Échec** infra : exports multi-ligne perdus (corrigé `f8cd077`) |
+| Run `49454418158` (`f8cd077`) | **Échec Maestro** mais **preuve produit majeure** |
+| Correctifs suivants | Retirer `adb pm clear` (race device offline) ; tap console via texte « ouvrir la console » |
 
-Preuve partielle du run 49452154065 :
+### Preuve run 49454418158 (captures dans `docs/0.0.9/rehearsal-ci-f8cd077-evidence/`)
 
-- KVM présent / émulateur API 35 x86_64 booté (~41 s)
-- APK rehearsal x86_64 compilée (~12 min)
-- Maestro **non atteint** (échec avant `run-emulator-recipe.sh`)
+| Étape | Résultat |
+| --- | --- |
+| APK x86_64 build | OK (~10 min) |
+| KVM + émulateur API 35 | OK |
+| Scénario A | FAIL rapide : `launchApp clearState` → `device offline` (après `pm clear` adb) — capture = lanceur Android |
+| Scénario B | **home-scroll OK**, **rehearsal-banner OK**, **pas Stockage protégé** — capture = **accueil produit réel** avec bandeau rouge Recette |
+| Console après tap `rehearsal-banner` | FAIL — `rehearsal-console` non visible (tap id flaky sous barre système) |
+
+**Interprétation :** le correctif `openPublishedStore` + boot rehearsal **atteint l’accueil produit sur émulateur x86_64**. Ce n’est plus un splash infini ni `unknown`. Il reste à stabiliser Maestro (virgin clear + navigation console) et à prouver 100 parties / sqlite_v1 dans l’UI.
 
 **Ne pas assimiler les tests Node/AsyncLike à une validation Android.**
 

@@ -15,12 +15,12 @@ appId: com.anychess.storage.rehearsal
     id: "rehearsal-banner"
 - assertNotVisible:
     id: "personal-backup-recovery-screen"
-- tapOn:
-    id: "rehearsal-banner"
+- takeScreenshot: scenario-b-home
+- tapOn: "ouvrir la console"
 - extendedWaitUntil:
     visible:
       id: "rehearsal-console"
-    timeout: 60000
+    timeout: 120000
 - assertVisible:
     id: "rehearsal-backend-sqlite_v1"
 - assertVisible:

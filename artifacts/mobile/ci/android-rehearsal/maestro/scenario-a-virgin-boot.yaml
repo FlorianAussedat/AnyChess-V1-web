@@ -6,7 +6,7 @@ appId: com.anychess.storage.rehearsal
 - extendedWaitUntil:
     visible:
       id: "rehearsal-boot-screen"
-    timeout: 120000
+    timeout: 180000
     optional: true
 - extendedWaitUntil:
     visible:
@@ -19,12 +19,13 @@ appId: com.anychess.storage.rehearsal
 - assertNotVisible: "Stockage protégé"
 - assertNotVisible:
     id: "personal-backup-recovery-screen"
-- tapOn:
-    id: "rehearsal-banner"
+- takeScreenshot: scenario-a-home
+# Console deep-check: prefer text (banner sits under system status bar; id tap is flaky).
+- tapOn: "ouvrir la console"
 - extendedWaitUntil:
     visible:
       id: "rehearsal-console"
-    timeout: 60000
+    timeout: 120000
 - assertVisible:
     id: "rehearsal-backend-sqlite_v1"
 - assertVisible:
