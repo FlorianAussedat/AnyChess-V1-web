@@ -180,8 +180,17 @@ jobs:
           echo "list=${RAW}" >> "$GITHUB_OUTPUT"
           echo "- scenarios: \`${RAW}\`" >> "$GITHUB_STEP_SUMMARY"
 
+      # NOTE: android-emulator-runner executes each script line in a fresh `sh -c`.
+      # Do not rely on `export` across lines — pass env via the step `env:` block and
+      # keep `script` as a single command.
       - name: Run emulator + Maestro recipe
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          REHEARSAL_PACKAGE: ${{ env.REHEARSAL_PACKAGE }}
+          APK_PATH: /tmp/rehearsal-ci/rehearsal-x86_64.apk
+          GIT_SHA: ${{ steps.meta.outputs.sha }}
+          SCENARIOS: ${{ steps.scenarios.outputs.list }}
+          EVIDENCE_DIR: /tmp/rehearsal-ci/evidence
         with:
           api-level: ${{ github.event.inputs.api_level || 35 }}
           target: google_apis
@@ -191,15 +200,7 @@ jobs:
           disable-animations: true
           emulator-boot-timeout: 900
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
-          script: |
-            set -euo pipefail
-            export REHEARSAL_PACKAGE="${REHEARSAL_PACKAGE}"
-            export APK_PATH="/tmp/rehearsal-ci/rehearsal-x86_64.apk"
-            export GIT_SHA="${{ steps.meta.outputs.sha }}"
-            export SCENARIOS="${{ steps.scenarios.outputs.list }}"
-            export EVIDENCE_DIR="/tmp/rehearsal-ci/evidence"
-            mkdir -p "${EVIDENCE_DIR}"
-            bash artifacts/mobile/ci/android-rehearsal/run-emulator-recipe.sh
+          script: bash artifacts/mobile/ci/android-rehearsal/run-emulator-recipe.sh
 
       - name: Upload evidence artifacts
         if: ${{ always() }}

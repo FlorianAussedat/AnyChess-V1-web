@@ -27,6 +27,11 @@ Optional later: `gh workflow run rehearsal-android-emulator.yml --ref <branch>` 
 | Vosk | Depends on vosk-android AARs (multi-ABI typical) |
 | Scenarios D/E | Marked `NOT_IMPLEMENTED` until instrumented/debuggable hooks |
 | Cursor bot `workflow_dispatch` | Often **403** — use TRIGGER push instead |
+| `android-emulator-runner` `script:` | **Each YAML line is a separate `sh -c`** — keep a single command; pass env via step `env:` |
+
+## Known failure (run 49452154065)
+
+APK build + KVM boot succeeded; recipe failed because multi-line `export` did not persist. Fixed by single-line `script: bash …/run-emulator-recipe.sh`.
 
 ## Evidence
 

@@ -53,9 +53,15 @@ Workflows de distribution existants (`preview-apk.yml`, etc.) : **non modifiés*
 | --- | --- |
 | Pod Cursor (émulateur local) | Impossible (pas de KVM) — déjà documenté |
 | `gh workflow run` depuis l’agent | **403** — pas d’accès dispatch |
-| Run GitHub après push TRIGGER | À vérifier sur l’onglet Actions de la PR / repo après push de ce chantier |
+| Run `49452154065` (`b8635fb`) | **Échec** après build APK x86_64 OK + KVM/émulateur boot OK |
+| Cause | `android-emulator-runner` exécute **chaque ligne** du `script:` dans un `sh -c` séparé → `export EVIDENCE_DIR=…` perdu → `mkdir ''` |
+| Correctif | `script:` = une seule commande ; env via `env:` du step ; re-TRIGGER |
 
-Si aucun run n’apparaît : causes possibles — Actions désactivées pour les pushes bot, ou workflow pas encore évalué ; Florian peut re-pousser le TRIGGER depuis un compte avec droits Actions, ou merger le seul fichier workflow sur `main` plus tard (décision séparée).
+Preuve partielle du run 49452154065 :
+
+- KVM présent / émulateur API 35 x86_64 booté (~41 s)
+- APK rehearsal x86_64 compilée (~12 min)
+- Maestro **non atteint** (échec avant `run-emulator-recipe.sh`)
 
 **Ne pas assimiler les tests Node/AsyncLike à une validation Android.**
 
