@@ -289,7 +289,7 @@ test('vc3: PreferencesStore does not invent keys before rehearsal marker', async
 test('vc3: versionCode keeps package; Stable/Preview/Lab untouched', () => {
   const cfg = resolveAndroidVariant('rehearsal');
   assert.equal(cfg.expo.android.package, ANDROID_REHEARSAL_APPLICATION_ID);
-  assert.equal(cfg.expo.android.versionCode, 4);
+  assert.equal(cfg.expo.android.versionCode, 5);
   assert.equal(cfg.expo.version, '0.0.9');
   assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 30);
   assert.equal(resolveAndroidVariant('storagelab').expo.android.versionCode, 13);

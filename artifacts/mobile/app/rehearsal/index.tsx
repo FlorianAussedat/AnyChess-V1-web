@@ -26,10 +26,12 @@ import {
   clearPhysicalBreakpoint,
   getArmedPhysicalBreakpoint,
   listPhysicalFrontiers,
+  rememberConsoleSnapshot,
   type PhysicalFrontier,
   verifyIndependentlyAfterReopen,
   rememberVerify,
 } from '@/lib/gameLibrary/sqlite/physicalRehearsal.ts';
+import { exportAndShareRehearsalReport } from '@/lib/gameLibrary/sqlite/exportRehearsalReport.ts';
 import { getActiveGameLibraryStore } from '@/lib/gameLibrary/activeLibraryStore.ts';
 import { getCombinedBusyLock } from '@/lib/storage/storageCoordination.ts';
 import { copyToClipboard } from '@/lib/clipboard';
@@ -94,7 +96,7 @@ export default function RehearsalConsoleScreen() {
       freeDiskBytes = null;
     }
     const lock = getCombinedBusyLock();
-    setStatus({
+    const next: Status = {
       variant: String(extra.anychessVariant ?? 'unknown'),
       packageName: Constants.expoConfig?.android?.package ?? 'unknown',
       gitSha: String(extra.gitSha ?? 'local'),
@@ -109,8 +111,30 @@ export default function RehearsalConsoleScreen() {
       freeDiskBytes,
       lastMs: null,
       message: 'Prêt',
-    });
-    setReportJson(JSON.stringify(buildAnonymizedRehearsalReport(), null, 2));
+    };
+    setStatus(next);
+    const snap = {
+      variant: next.variant,
+      packageName: next.packageName,
+      gitSha: next.gitSha,
+      versionCode:
+        typeof Constants.expoConfig?.android?.versionCode === 'number'
+          ? Constants.expoConfig.android.versionCode
+          : null,
+      generation: next.generation,
+      gameCount: next.gameCount,
+      folderCount: next.folderCount,
+      backend: next.backend,
+      barrier: next.barrier,
+      busy: next.busy,
+      armed: next.armed,
+      integrityOk: next.integrityOk,
+      freeDiskBytes: next.freeDiskBytes,
+      lastMs: next.lastMs,
+      message: next.message,
+    };
+    rememberConsoleSnapshot(snap);
+    setReportJson(JSON.stringify(buildAnonymizedRehearsalReport(snap), null, 2));
   }, []);
 
   useEffect(() => {
@@ -403,9 +427,50 @@ export default function RehearsalConsoleScreen() {
       <Pressable
         disabled={busy || !reportJson}
         style={styles.btnSecondary}
+        testID="rehearsal-copy-report"
         onPress={() => void copyToClipboard(reportJson)}
       >
         <Text style={styles.btnText}>Copier le rapport anonymisé</Text>
+      </Pressable>
+      <Pressable
+        disabled={busy || !reportJson}
+        style={styles.btn}
+        testID="rehearsal-export-report"
+        onPress={() =>
+          void run('Export rapport', async () => {
+            const snap = status
+              ? {
+                  variant: status.variant,
+                  packageName: status.packageName,
+                  gitSha: status.gitSha,
+                  versionCode:
+                    typeof Constants.expoConfig?.android?.versionCode === 'number'
+                      ? Constants.expoConfig.android.versionCode
+                      : null,
+                  generation: status.generation,
+                  gameCount: status.gameCount,
+                  folderCount: status.folderCount,
+                  backend: status.backend,
+                  barrier: status.barrier,
+                  busy: status.busy,
+                  armed: status.armed,
+                  integrityOk: status.integrityOk,
+                  freeDiskBytes: status.freeDiskBytes,
+                  lastMs: status.lastMs,
+                  message: status.message,
+                }
+              : null;
+            rememberConsoleSnapshot(snap);
+            const report = buildAnonymizedRehearsalReport(snap);
+            setReportJson(JSON.stringify(report, null, 2));
+            const exported = await exportAndShareRehearsalReport(report, {
+              copyFallback: copyToClipboard,
+            });
+            if (!exported.ok) throw new Error(exported.detail);
+          })
+        }
+      >
+        <Text style={styles.btnText}>Exporter / partager le rapport</Text>
       </Pressable>
       {!!reportJson && <Text style={styles.report}>{reportJson}</Text>}
 

@@ -140,10 +140,29 @@ export async function verifyIndependentlyAfterReopen(
   };
 }
 
+export type RehearsalConsoleSnapshot = {
+  variant?: string;
+  packageName?: string;
+  gitSha?: string;
+  versionCode?: number | null;
+  generation?: string | null;
+  gameCount?: number | null;
+  folderCount?: number | null;
+  backend?: string | null;
+  barrier?: string;
+  busy?: string | null;
+  armed?: string | null;
+  integrityOk?: boolean | null;
+  freeDiskBytes?: number | null;
+  lastMs?: number | null;
+  message?: string;
+};
+
 export type AnonymizedRehearsalReport = {
   kind: 'anychess.product-rehearsal.report.v1';
   generatedAtIso: string;
   productRehearsalRuntime: boolean;
+  console: RehearsalConsoleSnapshot | null;
   frontiers: readonly PhysicalFrontier[];
   armed: Armed | null;
   hits: ReadonlyArray<Armed & { hitAtIso: string }>;
@@ -152,25 +171,34 @@ export type AnonymizedRehearsalReport = {
 };
 
 let lastVerify: IndependentVerifyResult | null = null;
+let lastConsole: RehearsalConsoleSnapshot | null = null;
 
 export function rememberVerify(result: IndependentVerifyResult): void {
   lastVerify = result;
 }
 
+export function rememberConsoleSnapshot(snapshot: RehearsalConsoleSnapshot | null): void {
+  lastConsole = snapshot;
+}
+
 /** Synthetic anonymized report — no PGN, emails, tokens or absolute paths. */
-export function buildAnonymizedRehearsalReport(): AnonymizedRehearsalReport {
+export function buildAnonymizedRehearsalReport(
+  consoleSnapshot?: RehearsalConsoleSnapshot | null,
+): AnonymizedRehearsalReport {
+  const console = consoleSnapshot === undefined ? lastConsole : consoleSnapshot;
   return {
     kind: 'anychess.product-rehearsal.report.v1',
     generatedAtIso: new Date().toISOString(),
     productRehearsalRuntime: isProductRehearsalRuntime(),
+    console,
     frontiers: FRONTIERS,
     armed,
     hits: [...hits],
     lastVerify,
     notes: [
       'No real user credentials or network hosts included.',
-      'APK build requires an explicit separate decision.',
-      'Activation on existing installs remains refused.',
+      'Synthetic rehearsal data only — cloud disabled.',
+      'Activation on existing product installs remains refused.',
     ],
   };
 }
@@ -180,4 +208,5 @@ export function __resetPhysicalRehearsalForTests(): void {
   armed = null;
   hits.length = 0;
   lastVerify = null;
+  lastConsole = null;
 }
