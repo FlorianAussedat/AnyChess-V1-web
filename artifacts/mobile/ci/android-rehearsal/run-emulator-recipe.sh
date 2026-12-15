@@ -55,6 +55,27 @@ wait_for_device() {
   return 1
 }
 
+# Maestro launchApp races adb "device offline" between scenarios — settle hard.
+settle_adb() {
+  local i=0
+  adb wait-for-device || true
+  while [ "${i}" -lt 30 ]; do
+    local state
+    state="$(adb get-state 2>/dev/null | tr -d '\r' || true)"
+    if [ "${state}" = "device" ] \
+      && [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] \
+      && adb shell echo ok >/dev/null 2>&1; then
+      sleep 2
+      return 0
+    fi
+    sleep 2
+    i=$((i + 1))
+    adb wait-for-device || true
+  done
+  echo "adb settle failed" >&2
+  return 1
+}
+
 write_timeline "install" "running" "adb install"
 adb install -r "${APK_PATH}"
 wait_for_device
@@ -78,14 +99,32 @@ run_maestro_file() {
   local id="$1"
   local file="$2"
   local out_id="${3:-${id}}"
-  set +e
-  maestro test "${FLOWS_DIR}/${file}" \
-    --format junit \
-    --output "${EVIDENCE_DIR}/maestro/${out_id}.xml" \
-    --test-output-dir "${EVIDENCE_DIR}/maestro/${out_id}"
-  local code=$?
-  set -e
-  dump_evidence "scenario-${out_id}"
+  local attempt=1
+  local code=1
+  while [ "${attempt}" -le 2 ]; do
+    settle_adb || true
+    set +e
+    maestro test "${FLOWS_DIR}/${file}" \
+      --format junit \
+      --output "${EVIDENCE_DIR}/maestro/${out_id}.xml" \
+      --test-output-dir "${EVIDENCE_DIR}/maestro/${out_id}-attempt${attempt}"
+    code=$?
+    set -e
+    dump_evidence "scenario-${out_id}-a${attempt}"
+    if [ "${code}" -eq 0 ]; then
+      return 0
+    fi
+    # Retry once on transient adb/Maestro transport failures (device offline).
+    if [ "${attempt}" -eq 1 ]; then
+      write_timeline "scenario_${id}_retry" "running" "maestro_exit=${code}"
+      echo "RETRY scenario ${id} after maestro exit=${code}" | tee -a "${EVIDENCE_DIR}/results.txt"
+      adb shell am force-stop com.google.android.apps.nexuslauncher >/dev/null 2>&1 || true
+      adb shell am force-stop com.android.launcher3 >/dev/null 2>&1 || true
+      settle_adb || true
+      sleep 5
+    fi
+    attempt=$((attempt + 1))
+  done
   return "${code}"
 }
 
@@ -184,8 +223,8 @@ for raw in "${LIST[@]}"; do
       ;;
   esac
   # Settle adb between Maestro sessions (stop/launch races → "device offline").
-  adb wait-for-device
-  sleep 3
+  settle_adb || true
+  sleep 5
   # Pixel Launcher ANR dialogs block the accessibility tree (home visible underneath
   # but Maestro cannot see home-scroll). Soft-stop launchers; Maestro also taps Wait.
   adb shell am force-stop com.google.android.apps.nexuslauncher >/dev/null 2>&1 || true
@@ -194,9 +233,9 @@ for raw in "${LIST[@]}"; do
     FAIL=1
     FIRST_FAIL="${FIRST_FAIL:-${id}}"
     # Recover adb before the next scenario when possible.
-    adb wait-for-device || true
+    settle_adb || true
     adb shell am force-stop com.google.android.apps.nexuslauncher >/dev/null 2>&1 || true
-    sleep 2
+    sleep 3
   else
     LAST_OK="${id}"
   fi

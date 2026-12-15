@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<testsuites>
+  <testsuite name="Test Suite" device="test" tests="1" failures="1" time="1.0" timestamp="2026-12-15T08:03:51">
+    <testcase id="scenario-b-vc4-resume" name="scenario-b-vc4-resume" classname="scenario-b-vc4-resume" file="artifacts/mobile/ci/android-rehearsal/maestro/scenario-b-vc4-resume.yaml" time="0.983" timestamp="2026-12-15T08:03:51" status="ERROR">
+      <failure>Unknown error</failure>
+    </testcase>
+  </testsuite>
+</testsuites>

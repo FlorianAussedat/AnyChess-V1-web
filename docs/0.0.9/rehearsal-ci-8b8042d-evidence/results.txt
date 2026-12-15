@@ -1,0 +1,5 @@
+PASS scenario A
+FAIL scenario B
+PASS scenario C
+PASS scenario D
+PASS scenario E
