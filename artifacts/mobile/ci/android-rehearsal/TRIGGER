@@ -1,5 +1,1 @@
-# Bump this file (change the token below) to manually trigger the
-# Rehearsal Android Emulator workflow on branch cursor/library-product-02c-252d
-# without touching main and without workflow_dispatch on the default branch.
-#
-# token: 2026-12-15T04-ci-fix-b-no-double-stop-1
+token: 2026-12-15T05-ci-fix-analyzer-active-store-1

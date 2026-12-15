@@ -19,7 +19,7 @@ import { useTranslation } from '@/hooks/useTranslation';
 import { useRepertoireLibrary } from '@/hooks/useRepertoireLibrary';
 import { DesignTokens } from '@/constants/designTokens';
 import {
-  gameLibraryStore,
+  getActiveGameLibraryStore,
   gamePlayersTitle,
   type ImportedChessGame,
 } from '@/lib/gameLibrary';
@@ -82,7 +82,7 @@ export default function GameRepertoireAnalysisScreen() {
   const [storeEpoch, setStoreEpoch] = useState(0);
 
   const reloadGame = useCallback(async () => {
-    return gameLibraryStore.getGame(gameId);
+    return getActiveGameLibraryStore().getGame(gameId);
   }, [gameId]);
 
   useEffect(() => {
@@ -110,7 +110,7 @@ export default function GameRepertoireAnalysisScreen() {
       let cancelled = false;
       void (async () => {
         setLoading(true);
-        const present = gameLibraryStore.capturePresentation();
+        const present = getActiveGameLibraryStore().capturePresentation();
         try {
           await Promise.all([
             openingReviewLineActivationStore.ensureLoaded().catch(() => {}),

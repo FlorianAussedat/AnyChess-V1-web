@@ -1,6 +1,5 @@
-# Scenario C — product library navigation (partial).
-# Fixture games sort high→low in the UI (Rehearsal 99 … 0); g0 is off-screen.
-# Analyzer Stockfish engine limited on x86_64 (arm64-only jni).
+# Scenario C — product library navigation + open readable game.
+# Fixture games sort high→low (Rehearsal 99 … 0). Stockfish unavailable on x86_64 is OK.
 appId: com.anychess.storage.rehearsal
 ---
 - launchApp:
@@ -32,7 +31,6 @@ appId: com.anychess.storage.rehearsal
     timeout: 60000
 - tapOn:
     id: "parties-folder-child"
-# Top of child folder list (descending ids).
 - extendedWaitUntil:
     visible:
       id: "parties-game-rehearsal-g99"
@@ -48,6 +46,11 @@ appId: com.anychess.storage.rehearsal
     timeout: 120000
 - assertVisible:
     id: "game-workspace"
+# Must load the SQLite fixture game — not the historical singleton blank board.
+- assertNotVisible:
+    id: "game-analyzer-error"
+- assertNotVisible: "Something went wrong"
+- assertNotVisible: "Une erreur est survenue"
+- assertNotVisible: "PGN import failed"
+- assertNotVisible: "Échec de l’import PGN"
 - takeScreenshot: scenario-c-reader
-# Remaining C (search, annotate, rename, move, delete, prefs, openings/score):
-# partial — AsyncLike covers mutations; extend Maestro after this path is green.

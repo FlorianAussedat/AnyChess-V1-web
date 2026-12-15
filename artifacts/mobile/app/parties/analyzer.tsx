@@ -60,7 +60,10 @@ import {
   computeBoardSize,
   fitBoardSizeToViewport,
 } from '@/lib/game/boardSize';
-import { gameLibraryStore, saveReaderGameToLibrary } from '@/lib/gameLibrary';
+import {
+  getActiveGameLibraryStore,
+  saveReaderGameToLibrary,
+} from '@/lib/gameLibrary';
 import {
   ANALYZER_DRAFT_HANDOFF,
   takeParkedAnalyzerDraft,
@@ -164,9 +167,12 @@ export default function GameWorkspaceScreen() {
     if (gameId) {
       void (async () => {
         try {
-          const present = gameLibraryStore.capturePresentation();
+          // Must use the injected published store on Rehearsal — the historical
+          // singleton cannot read SQLite-backed fixture games.
+          const library = getActiveGameLibraryStore();
+          const present = library.capturePresentation();
           const [imported, session] = await Promise.all([
-            gameLibraryStore.getGame(gameId),
+            library.getGame(gameId),
             loadSharedGameSession(gameId),
           ]);
           await present(() => {
