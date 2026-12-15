@@ -14,6 +14,7 @@ import {
   type StorageBarrierDiagnosis,
 } from '../../storage/storageCoordination.ts';
 import { assertStorageWritable } from '../../storage/productStorageServices.ts';
+import { libraryAdmissionBusy } from './legacyAccess.ts';
 import { isProductRehearsalRuntime } from './productRehearsalRuntime.ts';
 
 export type PhysicalFrontier =
@@ -95,13 +96,39 @@ export type IndependentVerifyResult = {
   busy: string | null;
   writableBlocked: boolean;
   integrityOk: boolean;
+  /** Wall-clock of this sample — lastVerify is historical once remembered. */
+  capturedAtIso: string;
+  /** True when the SQLite handle itself was unusable at sample time. */
+  handleExpired: boolean;
 };
+
+/** Non-empty durable restore markers only — empty string means cleared. */
+function liveRestoreIntent(value: string | null | undefined): string | null {
+  return value != null && value !== '' ? value : null;
+}
 
 /** Read-only verification after cold reopen — never resumes, never resets. */
 export async function verifyIndependentlyAfterReopen(
   db: Db,
   owner: string,
 ): Promise<IndependentVerifyResult> {
+  const capturedAtIso = new Date().toISOString();
+  if (db.usable === false) {
+    const busy = getCombinedBusyLock();
+    return {
+      owner,
+      backend: null,
+      generation: null,
+      epoch: 0,
+      restorePending: false,
+      barrier: classifyStorageFailure(new Error('sqlite_handle_expired')),
+      busy: busy?.kind ?? null,
+      writableBlocked: true,
+      integrityOk: false,
+      capturedAtIso,
+      handleExpired: true,
+    };
+  }
   const barrier = await inspectDurableStorageBarrier(db, owner);
   const busy = getCombinedBusyLock();
   let writableBlocked = false;
@@ -114,6 +141,8 @@ export async function verifyIndependentlyAfterReopen(
   try {
     route = await db.withTransaction((tx: Db) => libraryRoute(tx, owner));
   } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const handleExpired = /sqlite_handle_expired/i.test(message);
     return {
       owner,
       backend: null,
@@ -122,11 +151,15 @@ export async function verifyIndependentlyAfterReopen(
       restorePending: barrier.recoverable,
       barrier: barrier.reason === 'none' ? classifyStorageFailure(error) : barrier,
       busy: busy?.kind ?? null,
-      writableBlocked,
+      writableBlocked: writableBlocked || barrier.recoverable || handleExpired,
       integrityOk: false,
+      capturedAtIso,
+      handleExpired,
     };
   }
-  const intent = await db.withTransaction((tx: Db) => control(tx, owner, 'restore_intent'));
+  const intent = liveRestoreIntent(
+    await db.withTransaction((tx: Db) => control(tx, owner, 'restore_intent')),
+  );
   return {
     owner,
     backend: route.backend,
@@ -135,8 +168,12 @@ export async function verifyIndependentlyAfterReopen(
     restorePending: Boolean(intent) || barrier.recoverable,
     barrier,
     busy: busy?.kind ?? null,
+    // Live admission only — do not OR historical barrier into writableBlocked
+    // when the durable marker is already cleared (empty restore_intent).
     writableBlocked: writableBlocked || barrier.recoverable,
-    integrityOk: route.backend === 'sqlite_v1' && !intent,
+    integrityOk: route.backend === 'sqlite_v1' && !intent && !barrier.recoverable,
+    capturedAtIso,
+    handleExpired: false,
   };
 }
 
@@ -151,11 +188,23 @@ export type RehearsalConsoleSnapshot = {
   backend?: string | null;
   barrier?: string;
   busy?: string | null;
+  restorePending?: boolean | null;
+  writableBlocked?: boolean | null;
+  handleExpired?: boolean | null;
+  verifyCapturedAtIso?: string | null;
   armed?: string | null;
   integrityOk?: boolean | null;
   freeDiskBytes?: number | null;
   lastMs?: number | null;
   message?: string;
+};
+
+/** Process-local locks sampled at report build — not the historical lastVerify. */
+export type LiveLockSnapshot = {
+  sampledAtIso: string;
+  processBusy: string | null;
+  libraryAdmissionBusy: boolean;
+  note: string;
 };
 
 export type AnonymizedRehearsalReport = {
@@ -166,7 +215,10 @@ export type AnonymizedRehearsalReport = {
   frontiers: readonly PhysicalFrontier[];
   armed: Armed | null;
   hits: ReadonlyArray<Armed & { hitAtIso: string }>;
+  /** Historical sample from the last explicit Verify / attach — may lag live locks. */
   lastVerify: IndependentVerifyResult | null;
+  /** Fresh process-local locks at report build time (not durable SQLite markers). */
+  liveLocks: LiveLockSnapshot;
   notes: string[];
 };
 
@@ -177,8 +229,22 @@ export function rememberVerify(result: IndependentVerifyResult): void {
   lastVerify = result;
 }
 
+export function getLastVerify(): IndependentVerifyResult | null {
+  return lastVerify;
+}
+
 export function rememberConsoleSnapshot(snapshot: RehearsalConsoleSnapshot | null): void {
   lastConsole = snapshot;
+}
+
+export function sampleLiveLocks(): LiveLockSnapshot {
+  const busy = getCombinedBusyLock();
+  return {
+    sampledAtIso: new Date().toISOString(),
+    processBusy: busy?.kind ?? null,
+    libraryAdmissionBusy: libraryAdmissionBusy(),
+    note: 'Process-local only. Durable restore_intent/barrier require a fresh Verify on a live db handle.',
+  };
 }
 
 /** Synthetic anonymized report — no PGN, emails, tokens or absolute paths. */
@@ -195,10 +261,13 @@ export function buildAnonymizedRehearsalReport(
     armed,
     hits: [...hits],
     lastVerify,
+    liveLocks: sampleLiveLocks(),
     notes: [
       'No real user credentials or network hosts included.',
       'Synthetic rehearsal data only — cloud disabled.',
       'Activation on existing product installs remains refused.',
+      'lastVerify is historical (last Verify/attach). liveLocks is process-local at export time.',
+      'Empty restore_intent after a completed restore is not a live barrier.',
     ],
   };
 }

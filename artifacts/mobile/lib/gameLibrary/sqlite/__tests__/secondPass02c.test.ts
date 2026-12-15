@@ -146,8 +146,17 @@ for (const interrupted of [true, false])
           async () => d.db,
         );
         try {
-          await assert.rejects(createPersonalBackup({ storage }), /consumer_suspended/);
-          await assert.rejects(restorePersonalBackup({ storage, raw: '{}' }), /consumer_suspended/);
+          // Published library refuses legacy admission; without a rehearsal RecoveryPort
+          // create/restore surface library_published_backup_requires_workspace_port
+          // (wrapped from consumer_suspended).
+          await assert.rejects(
+            createPersonalBackup({ storage }),
+            /consumer_suspended|library_published_backup_requires_workspace_port/,
+          );
+          await assert.rejects(
+            restorePersonalBackup({ storage, raw: '{}' }),
+            /consumer_suspended|library_published_backup_requires_workspace_port/,
+          );
           await assert.rejects(engine.parkWorkspace('A'), /consumer_suspended/);
           await assert.rejects(engine.restoreWorkspace('B'), /consumer_suspended/);
           assert.equal((await engine.signOut()).ok, false);

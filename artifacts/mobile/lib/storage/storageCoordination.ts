@@ -242,7 +242,13 @@ export async function inspectDurableStorageBarrier(
     const map = new Map(rows.map((r) => [r.key, r.value]));
     const evidence = [...map.keys()];
     // Incomplete multi-doc restore always wins — never treat as a normal published space.
-    if (map.has('restore_intent') || map.has('restore_lock')) {
+    // Cleared markers keep the key with an empty value (resume sets restore_intent='').
+    // An empty value is not a live barrier — otherwise lastVerify stays sticky forever.
+    const liveMarker = (key: string) => {
+      const value = map.get(key);
+      return value != null && value !== '';
+    };
+    if (liveMarker('restore_intent') || liveMarker('restore_lock')) {
       return diagnosis('recoverable', evidence, 'workspace_restore');
     }
     // migration_lock alone may identify the published operation. Only an open

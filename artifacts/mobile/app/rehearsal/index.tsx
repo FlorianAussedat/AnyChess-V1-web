@@ -45,8 +45,14 @@ type Status = {
   gameCount: number | null;
   folderCount: number | null;
   backend: string | null;
+  /** Durable SQLite barrier reason from the latest live Verify sample. */
   barrier: string;
+  /** Process-local exclusive lock only — not durable restore_intent. */
   busy: string | null;
+  restorePending: boolean | null;
+  writableBlocked: boolean | null;
+  handleExpired: boolean | null;
+  verifyCapturedAtIso: string | null;
   armed: string | null;
   integrityOk: boolean | null;
   freeDiskBytes: number | null;
@@ -77,6 +83,11 @@ export default function RehearsalConsoleScreen() {
     }
     const port = getProductRehearsalPort();
     let integrityOk: boolean | null = null;
+    let durableBarrier = 'none';
+    let restorePending: boolean | null = null;
+    let writableBlocked: boolean | null = null;
+    let handleExpired: boolean | null = null;
+    let verifyCapturedAtIso: string | null = null;
     if (port) {
       try {
         const verify = await verifyIndependentlyAfterReopen(port.db, port.owner);
@@ -84,8 +95,19 @@ export default function RehearsalConsoleScreen() {
         generation = verify.generation;
         backend = verify.backend;
         integrityOk = verify.integrityOk;
-      } catch {
-        /* ignore */
+        durableBarrier = verify.barrier.reason;
+        restorePending = verify.restorePending;
+        writableBlocked = verify.writableBlocked;
+        handleExpired = verify.handleExpired;
+        verifyCapturedAtIso = verify.capturedAtIso;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (/sqlite_handle_expired/i.test(message)) {
+          handleExpired = true;
+          writableBlocked = true;
+          integrityOk = false;
+          durableBarrier = 'sqlite_handle_expired';
+        }
       }
     }
     let freeDiskBytes: number | null = null;
@@ -96,6 +118,12 @@ export default function RehearsalConsoleScreen() {
       freeDiskBytes = null;
     }
     const lock = getCombinedBusyLock();
+    const ready =
+      integrityOk === true &&
+      restorePending !== true &&
+      writableBlocked !== true &&
+      handleExpired !== true &&
+      !lock;
     const next: Status = {
       variant: String(extra.anychessVariant ?? 'unknown'),
       packageName: Constants.expoConfig?.android?.package ?? 'unknown',
@@ -104,13 +132,27 @@ export default function RehearsalConsoleScreen() {
       gameCount,
       folderCount,
       backend,
-      barrier: lock ? `${lock.kind}` : 'none',
+      barrier: durableBarrier,
       busy: lock?.kind ?? null,
+      restorePending,
+      writableBlocked,
+      handleExpired,
+      verifyCapturedAtIso,
       armed: getArmedPhysicalBreakpoint()?.frontier ?? null,
       integrityOk,
       freeDiskBytes,
       lastMs: null,
-      message: 'Prêt',
+      message: ready
+        ? 'Prêt'
+        : handleExpired
+          ? 'Handle SQLite périmé'
+          : restorePending
+            ? 'Restauration en attente'
+            : writableBlocked
+              ? 'Écriture bloquée'
+              : lock
+                ? `Busy: ${lock.kind}`
+                : 'État à vérifier',
     };
     setStatus(next);
     const snap = {
@@ -127,6 +169,10 @@ export default function RehearsalConsoleScreen() {
       backend: next.backend,
       barrier: next.barrier,
       busy: next.busy,
+      restorePending: next.restorePending,
+      writableBlocked: next.writableBlocked,
+      handleExpired: next.handleExpired,
+      verifyCapturedAtIso: next.verifyCapturedAtIso,
       armed: next.armed,
       integrityOk: next.integrityOk,
       freeDiskBytes: next.freeDiskBytes,
@@ -152,6 +198,10 @@ export default function RehearsalConsoleScreen() {
           backend: null,
           barrier: 'error',
           busy: null,
+          restorePending: null,
+          writableBlocked: null,
+          handleExpired: null,
+          verifyCapturedAtIso: null,
           armed: null,
           integrityOk: null,
           freeDiskBytes: null,
@@ -245,7 +295,60 @@ export default function RehearsalConsoleScreen() {
               value={status.integrityOk == null ? '—' : status.integrityOk ? 'ok' : 'ko'}
             />
           </View>
-          <Row label="Barrière" value={status.barrier} />
+          <View testID={`rehearsal-barrier-${status.barrier}`}>
+            <Row label="Barrière durable" value={status.barrier} />
+          </View>
+          <View testID={`rehearsal-busy-${status.busy ?? 'none'}`}>
+            <Row label="Verrou process" value={status.busy ?? 'aucun'} />
+          </View>
+          <View
+            testID={`rehearsal-restore-pending-${
+              status.restorePending == null ? 'na' : status.restorePending ? 'yes' : 'no'
+            }`}
+          >
+            <Row
+              label="Restore pending"
+              value={
+                status.restorePending == null ? '—' : status.restorePending ? 'oui' : 'non'
+              }
+            />
+          </View>
+          <View
+            testID={`rehearsal-writable-${
+              status.writableBlocked == null
+                ? 'na'
+                : status.writableBlocked
+                  ? 'blocked'
+                  : 'ok'
+            }`}
+          >
+            <Row
+              label="Écriture"
+              value={
+                status.writableBlocked == null
+                  ? '—'
+                  : status.writableBlocked
+                    ? 'bloquée'
+                    : 'ok'
+              }
+            />
+          </View>
+          <View
+            testID={`rehearsal-handle-${
+              status.handleExpired == null ? 'na' : status.handleExpired ? 'expired' : 'live'
+            }`}
+          >
+            <Row
+              label="Handle SQLite"
+              value={
+                status.handleExpired == null
+                  ? '—'
+                  : status.handleExpired
+                    ? 'périmé'
+                    : 'vivant'
+              }
+            />
+          </View>
           <View testID={`rehearsal-armed-${status.armed ?? 'none'}`}>
             <Row label="Breakpoint" value={status.armed ?? 'aucun'} />
           </View>
@@ -353,6 +456,65 @@ export default function RehearsalConsoleScreen() {
       </Pressable>
       <Pressable
         disabled={busy}
+        style={styles.btn}
+        testID="rehearsal-personal-anychess"
+        onPress={() =>
+          void run('Personal .anychess', async () => {
+            const port = getProductRehearsalPort();
+            if (!port) throw new Error('port_missing');
+            const library = getActiveGameLibraryStore();
+            const marker = `CI-AnyChess-${Date.now()}`;
+            const beforeSnap = await library.getSnapshot();
+            const targetId = beforeSnap.games[0]?.id;
+            if (!targetId) throw new Error('no_games');
+            await library.renameGame(targetId, marker);
+
+            const { createPersonalBackup } = await import(
+              '@/lib/personalBackup/createBackup.ts'
+            );
+            const created = await createPersonalBackup({ includeScore: true });
+            if (!created.fileText.includes('anychess') && created.fileText.length < 80) {
+              throw new Error('anychess_file_empty');
+            }
+            if (created.envelope.inventory.gameCount < 1) {
+              throw new Error('anychess_inventory_empty');
+            }
+
+            // Drift after export, then restore the real file (not fixture reload).
+            await library.renameGame(targetId, 'CI-Drift-Should-Revert');
+            const { workspaceBackup, prepareWorkspaceRestore, resumeWorkspaceRestore } =
+              await import('@/lib/gameLibrary/sqlite/workspaceRecovery.ts');
+            const safety = await workspaceBackup(port);
+            const {
+              clearProductRehearsalSession,
+              ensureProductRehearsalSession,
+            } = await import('@/lib/gameLibrary/sqlite/productRehearsalSession.ts');
+            clearProductRehearsalSession();
+            await prepareWorkspaceRestore(port, created.fileText, safety);
+            await resumeWorkspaceRestore(port);
+            await ensureProductRehearsalSession();
+
+            const after = getActiveGameLibraryStore();
+            const restored = await after.getGame(targetId);
+            if (restored?.displayName !== marker) {
+              throw new Error(
+                `anychess_restore_mismatch:${restored?.displayName ?? 'missing'}`,
+              );
+            }
+            const verify = await verifyIndependentlyAfterReopen(port.db, port.owner);
+            rememberVerify(verify);
+            if (verify.handleExpired || verify.restorePending || !verify.integrityOk) {
+              throw new Error(
+                `post_restore_verify:${verify.handleExpired}:${verify.restorePending}:${verify.integrityOk}`,
+              );
+            }
+          })
+        }
+      >
+        <Text style={styles.btnText}>Créer + restaurer .anychess (preuve)</Text>
+      </Pressable>
+      <Pressable
+        disabled={busy}
         style={styles.btnSecondary}
         testID="rehearsal-restore-fixture"
         onPress={() =>
@@ -453,6 +615,10 @@ export default function RehearsalConsoleScreen() {
                   backend: status.backend,
                   barrier: status.barrier,
                   busy: status.busy,
+                  restorePending: status.restorePending,
+                  writableBlocked: status.writableBlocked,
+                  handleExpired: status.handleExpired,
+                  verifyCapturedAtIso: status.verifyCapturedAtIso,
                   armed: status.armed,
                   integrityOk: status.integrityOk,
                   freeDiskBytes: status.freeDiskBytes,

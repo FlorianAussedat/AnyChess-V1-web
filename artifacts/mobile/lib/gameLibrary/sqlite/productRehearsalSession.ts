@@ -227,11 +227,22 @@ export async function ensureProductRehearsalSession(opts?: {
     route = await db.withTransaction((tx) => libraryRoute(tx, REHEARSAL_OWNER));
   }
 
+  // db must be a getter: restore/migration close+reopen updates the local handle.
+  // A frozen port.db snapshot is what produced Pixel sqlite_handle_expired after restore.
   const port: RecoveryPort = {
     owner: REHEARSAL_OWNER,
     kv,
-    db,
+    get db() {
+      return db;
+    },
     reopen: async () => {
+      if (db.usable !== false) {
+        try {
+          await db.close();
+        } catch {
+          /* already closed / native race */
+        }
+      }
       db = await reopen();
       return db;
     },

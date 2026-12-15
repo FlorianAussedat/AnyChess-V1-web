@@ -1,6 +1,6 @@
-# Scenario E — sauvegardes UI + workspace backup meta + fixture restore round-trip.
-# File-picker restore stays out of CI (system picker). Console uses real
-# workspaceBackup + restorePublishedLibraryFixture via reloadRehearsalFixture.
+# Scenario E — real .anychess personal backup create+restore (not fixture-only).
+# Also exercises sauvegardes UI surface + fixture size switch as non-regression.
+# File-picker restore stays out of CI (system picker).
 appId: com.anychess.storage.rehearsal
 ---
 - launchApp:
@@ -59,6 +59,29 @@ appId: com.anychess.storage.rehearsal
     timeout: 180000
 - assertVisible: "Backup personnel OK"
 - takeScreenshot: scenario-e-backup-meta
+# Real personal .anychess create → mutate → restore (not fixture reload).
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-personal-anychess"
+    direction: DOWN
+    timeout: 60000
+- tapOn:
+    id: "rehearsal-personal-anychess"
+- scrollUntilVisible:
+    element:
+      text: "Personal .anychess OK"
+    direction: DOWN
+    timeout: 300000
+- assertVisible: "Personal .anychess OK"
+- assertVisible:
+    id: "rehearsal-backend-sqlite_v1"
+- assertVisible:
+    id: "rehearsal-handle-live"
+- assertVisible:
+    id: "rehearsal-restore-pending-no"
+- assertVisible:
+    id: "rehearsal-writable-ok"
+- takeScreenshot: scenario-e-personal-anychess
 - scrollUntilVisible:
     element:
       id: "rehearsal-fixture-20"
@@ -128,4 +151,8 @@ appId: com.anychess.storage.rehearsal
     timeout: 60000
 - assertVisible:
     id: "rehearsal-integrity-ok"
+- assertVisible:
+    id: "rehearsal-handle-live"
+- assertVisible:
+    id: "rehearsal-restore-pending-no"
 - takeScreenshot: scenario-e-restored
