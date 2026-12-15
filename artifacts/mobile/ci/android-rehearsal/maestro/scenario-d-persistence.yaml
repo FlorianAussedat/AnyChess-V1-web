@@ -1,0 +1,10 @@
+# Scenario D — force-stop persistence.
+# NOT_IMPLEMENTED: full fingerprint/counter matrix needs ADB run-as hooks on a
+# debuggable build or instrumented harness; release rehearsal APK is not debuggable.
+# Skeleton kept so CI can report the gap explicitly.
+appId: com.anychess.storage.rehearsal
+# NOT_IMPLEMENTED
+---
+- launchApp
+- assertVisible:
+    id: "home-scroll"

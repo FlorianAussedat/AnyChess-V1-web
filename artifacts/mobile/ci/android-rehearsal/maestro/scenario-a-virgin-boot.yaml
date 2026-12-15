@@ -1,0 +1,34 @@
+# Scenario A — virgin install: boot must reach product home (not protected storage / not infinite splash).
+appId: com.anychess.storage.rehearsal
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible:
+      id: "rehearsal-boot-screen"
+    timeout: 120000
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "home-scroll"
+    timeout: 600000
+- assertVisible:
+    id: "home-scroll"
+- assertVisible:
+    id: "rehearsal-banner"
+- assertNotVisible: "Stockage protégé"
+- assertNotVisible:
+    id: "personal-backup-recovery-screen"
+- tapOn:
+    id: "rehearsal-banner"
+- extendedWaitUntil:
+    visible:
+      id: "rehearsal-console"
+    timeout: 60000
+- assertVisible:
+    id: "rehearsal-backend-sqlite_v1"
+- assertVisible:
+    id: "rehearsal-games-100"
+- assertVisible:
+    id: "rehearsal-folders-2"
+- takeScreenshot: scenario-a-console

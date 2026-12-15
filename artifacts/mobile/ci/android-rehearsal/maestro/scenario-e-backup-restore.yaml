@@ -1,0 +1,8 @@
+# Scenario E — personal backup / restore frontiers.
+# NOT_IMPLEMENTED: needs Maestro coverage of sauvegardes screens + interrupt hooks.
+appId: com.anychess.storage.rehearsal
+# NOT_IMPLEMENTED
+---
+- launchApp
+- assertVisible:
+    id: "home-scroll"

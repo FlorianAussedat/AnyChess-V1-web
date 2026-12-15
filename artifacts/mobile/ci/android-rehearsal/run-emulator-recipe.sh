@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# Internal emulator recipe for Storage Rehearsal (x86_64). Not a Florian delivery.
+set -euo pipefail
+
+PACKAGE="${REHEARSAL_PACKAGE:?}"
+APK_PATH="${APK_PATH:?}"
+GIT_SHA="${GIT_SHA:?}"
+SCENARIOS="${SCENARIOS:-A,B}"
+EVIDENCE_DIR="${EVIDENCE_DIR:?}"
+# From artifacts/mobile/ci/android-rehearsal → repo root is ../../../..
+FLOWS_DIR="$(cd "$(dirname "$0")/maestro" && pwd)"
+
+mkdir -p "${EVIDENCE_DIR}/screenshots" "${EVIDENCE_DIR}/maestro" "${EVIDENCE_DIR}/logcat"
+STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+write_timeline() {
+  local step="$1"
+  local status="$2"
+  local detail="${3:-}"
+  printf '{"atIso":"%s","step":"%s","status":"%s","detail":%s}\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    "${step}" \
+    "${status}" \
+    "$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "${detail}")" \
+    >> "${EVIDENCE_DIR}/boot-timeline.ndjson"
+}
+
+cat > "${EVIDENCE_DIR}/run-meta.json" <<EOF
+{
+  "kind": "anychess.product-rehearsal.android-ci.v1",
+  "gitSha": "${GIT_SHA}",
+  "package": "${PACKAGE}",
+  "abi": "x86_64",
+  "apkPath": "${APK_PATH}",
+  "apkSha256": "$(sha256sum "${APK_PATH}" | awk '{print $1}')",
+  "scenarios": "${SCENARIOS}",
+  "startedAtIso": "${STARTED_AT}",
+  "nativeNote": "x86_64 emulator. Stockfish jniLib is arm64-only — engine analyzer steps limited.",
+  "notPixelDelivery": true
+}
+EOF
+
+write_timeline "install" "running" "adb install"
+adb install -r "${APK_PATH}"
+write_timeline "install" "done" "ok"
+
+dump_evidence() {
+  local tag="$1"
+  adb shell screencap -p "/sdcard/anychess-${tag}.png" || true
+  adb pull "/sdcard/anychess-${tag}.png" "${EVIDENCE_DIR}/screenshots/${tag}.png" || true
+  adb logcat -d > "${EVIDENCE_DIR}/logcat/${tag}.txt" || true
+  # Anonymize obvious tokens / emails if any leak into logcat (best-effort).
+  if [ -f "${EVIDENCE_DIR}/logcat/${tag}.txt" ]; then
+    sed -E \
+      -e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/[redacted-email]/g' \
+      -e 's/(eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)/[redacted-jwt]/g' \
+      -i "${EVIDENCE_DIR}/logcat/${tag}.txt" || true
+  fi
+}
+
+run_flow() {
+  local id="$1"
+  local file="$2"
+  write_timeline "scenario_${id}" "running" "${file}"
+  if [ ! -f "${FLOWS_DIR}/${file}" ]; then
+    write_timeline "scenario_${id}" "skipped" "flow missing"
+    echo "SKIP scenario ${id}: ${file} missing" | tee -a "${EVIDENCE_DIR}/results.txt"
+    return 0
+  fi
+  # Maestro marks unimplemented flows with assert that fails intentionally? We use tags.
+  if grep -q 'NOT_IMPLEMENTED' "${FLOWS_DIR}/${file}"; then
+    write_timeline "scenario_${id}" "skipped" "NOT_IMPLEMENTED"
+    echo "SKIP scenario ${id}: NOT_IMPLEMENTED" | tee -a "${EVIDENCE_DIR}/results.txt"
+    dump_evidence "skip-${id}"
+    return 0
+  fi
+  set +e
+  maestro test "${FLOWS_DIR}/${file}" \
+    --format junit \
+    --output "${EVIDENCE_DIR}/maestro/${id}.xml" \
+    --test-output-dir "${EVIDENCE_DIR}/maestro/${id}"
+  code=$?
+  set -e
+  dump_evidence "scenario-${id}"
+  if [ "${code}" -ne 0 ]; then
+    write_timeline "scenario_${id}" "failed" "exit=${code}"
+    echo "FAIL scenario ${id} exit=${code}" | tee -a "${EVIDENCE_DIR}/results.txt"
+    return "${code}"
+  fi
+  write_timeline "scenario_${id}" "passed" "ok"
+  echo "PASS scenario ${id}" | tee -a "${EVIDENCE_DIR}/results.txt"
+}
+
+# Fresh install state for scenario A
+adb shell pm clear "${PACKAGE}" || true
+write_timeline "pm_clear" "done" "virgin"
+
+IFS=',' read -ra LIST <<< "${SCENARIOS}"
+FAIL=0
+LAST_OK=""
+FIRST_FAIL=""
+for raw in "${LIST[@]}"; do
+  id="$(echo "${raw}" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')"
+  case "${id}" in
+    A) flow="scenario-a-virgin-boot.yaml" ;;
+    B) flow="scenario-b-vc4-resume.yaml" ;;
+    C) flow="scenario-c-product-paths.yaml" ;;
+    D) flow="scenario-d-persistence.yaml" ;;
+    E) flow="scenario-e-backup-restore.yaml" ;;
+    *)
+      echo "Unknown scenario ${id}" | tee -a "${EVIDENCE_DIR}/results.txt"
+      FAIL=1
+      FIRST_FAIL="${FIRST_FAIL:-${id}}"
+      continue
+      ;;
+  esac
+  if ! run_flow "${id}" "${flow}"; then
+    FAIL=1
+    FIRST_FAIL="${FIRST_FAIL:-${id}}"
+  else
+    LAST_OK="${id}"
+  fi
+done
+
+cat > "${EVIDENCE_DIR}/summary.json" <<EOF
+{
+  "gitSha": "${GIT_SHA}",
+  "finishedAtIso": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+  "lastPassedScenario": "${LAST_OK}",
+  "firstFailedScenario": "${FIRST_FAIL}",
+  "exitCode": ${FAIL},
+  "verdict": $([ "${FAIL}" -eq 0 ] && echo '"emulator_pass_pending_review"' || echo '"emulator_blocked"')
+}
+EOF
+
+exit "${FAIL}"

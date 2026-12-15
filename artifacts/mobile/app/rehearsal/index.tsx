@@ -177,23 +177,40 @@ export default function RehearsalConsoleScreen() {
   }
 
   return (
-    <ScrollView style={styles.root} contentContainerStyle={styles.content}>
+    <ScrollView
+      style={styles.root}
+      contentContainerStyle={styles.content}
+      testID="rehearsal-console"
+    >
       <Stack.Screen options={{ title: 'Console recette' }} />
-      <Text style={styles.hero}>Recette — données synthétiques</Text>
+      <Text style={styles.hero} testID="rehearsal-console-title">
+        Recette — données synthétiques
+      </Text>
       <Text style={styles.lead}>
         Package isolé. Aucun compte réel. Aucune synchro. Les parcours utilisent les écrans
         AnyChess.
       </Text>
 
       {status ? (
-        <View style={styles.card}>
+        <View style={styles.card} testID="rehearsal-console-status">
           <Row label="Variante" value={status.variant} />
           <Row label="Package" value={status.packageName} />
           <Row label="SHA" value={status.gitSha} />
-          <Row label="Backend" value={status.backend ?? '—'} />
-          <Row label="Génération" value={status.generation ?? '—'} />
-          <Row label="Parties" value={status.gameCount == null ? '—' : String(status.gameCount)} />
-          <Row label="Dossiers" value={status.folderCount == null ? '—' : String(status.folderCount)} />
+          <View testID={`rehearsal-backend-${status.backend ?? 'none'}`}>
+            <Row label="Backend" value={status.backend ?? '—'} />
+          </View>
+          <View testID={`rehearsal-generation-${status.generation ? 'set' : 'none'}`}>
+            <Row label="Génération" value={status.generation ?? '—'} />
+          </View>
+          <View testID={`rehearsal-games-${status.gameCount == null ? 'na' : status.gameCount}`}>
+            <Row label="Parties" value={status.gameCount == null ? '—' : String(status.gameCount)} />
+          </View>
+          <View testID={`rehearsal-folders-${status.folderCount == null ? 'na' : status.folderCount}`}>
+            <Row
+              label="Dossiers"
+              value={status.folderCount == null ? '—' : String(status.folderCount)}
+            />
+          </View>
           <Row label="Intégrité" value={status.integrityOk == null ? '—' : status.integrityOk ? 'ok' : 'ko'} />
           <Row label="Barrière" value={status.barrier} />
           <Row label="Breakpoint" value={status.armed ?? 'aucun'} />
@@ -231,10 +248,18 @@ export default function RehearsalConsoleScreen() {
       </View>
 
       <Text style={styles.section}>Parcours produit</Text>
-      <Pressable style={styles.btn} onPress={() => router.push('/parties')}>
+      <Pressable
+        style={styles.btn}
+        testID="rehearsal-open-library"
+        onPress={() => router.push('/parties')}
+      >
         <Text style={styles.btnText}>Bibliothèque / dossiers</Text>
       </Pressable>
-      <Pressable style={styles.btn} onPress={() => router.push('/parametres')}>
+      <Pressable
+        style={styles.btn}
+        testID="rehearsal-open-preferences"
+        onPress={() => router.push('/parametres')}
+      >
         <Text style={styles.btnText}>Préférences</Text>
       </Pressable>
       <Pressable style={styles.btn} onPress={() => router.push('/parties/analyzer')}>

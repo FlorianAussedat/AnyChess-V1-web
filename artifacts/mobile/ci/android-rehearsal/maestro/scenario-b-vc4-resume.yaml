@@ -1,0 +1,30 @@
+# Scenario B — second launch after published synthetic library (vc4-like resume).
+# Prerequisite: scenario A already published on this install (same CI job, no pm clear).
+appId: com.anychess.storage.rehearsal
+---
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: "home-scroll"
+    timeout: 300000
+- assertVisible:
+    id: "home-scroll"
+- assertVisible:
+    id: "rehearsal-banner"
+- assertNotVisible:
+    id: "personal-backup-recovery-screen"
+- tapOn:
+    id: "rehearsal-banner"
+- extendedWaitUntil:
+    visible:
+      id: "rehearsal-console"
+    timeout: 60000
+- assertVisible:
+    id: "rehearsal-backend-sqlite_v1"
+- assertVisible:
+    id: "rehearsal-games-100"
+- assertVisible:
+    id: "rehearsal-generation-set"
+- takeScreenshot: scenario-b-console

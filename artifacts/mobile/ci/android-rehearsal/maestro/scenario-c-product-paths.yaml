@@ -1,0 +1,38 @@
+# Scenario C — product library navigation (partial). Analyzer engine limited on x86_64 (Stockfish arm64-only).
+appId: com.anychess.storage.rehearsal
+---
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: "home-scroll"
+    timeout: 180000
+- tapOn:
+    id: "rehearsal-banner"
+- tapOn:
+    id: "rehearsal-open-library"
+- extendedWaitUntil:
+    visible:
+      id: "parties-library"
+    timeout: 120000
+- assertVisible:
+    id: "parties-library"
+- assertVisible:
+    id: "parties-folder-root"
+- tapOn:
+    id: "parties-folder-root"
+- extendedWaitUntil:
+    visible:
+      id: "parties-folder-child"
+    timeout: 60000
+- tapOn:
+    id: "parties-folder-child"
+- extendedWaitUntil:
+    visible:
+      id: "parties-game-rehearsal-g0"
+    timeout: 60000
+- tapOn:
+    id: "parties-game-rehearsal-g0"
+- takeScreenshot: scenario-c-reader
+# Remaining C steps (analyzer engine, annotate, rename, move, score) need deeper Maestro
+# flows + x86 Stockfish strategy — tracked as partial coverage in the audit report.

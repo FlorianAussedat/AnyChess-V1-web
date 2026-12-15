@@ -189,9 +189,18 @@ try {
   }
   const task =
     variant === 'development' ? ':app:assembleDebug' : ':app:assembleRelease';
+  // Pixel / physical APKs stay arm64-v8a. CI emulator builds may set
+  // ANYCHESS_ANDROID_ABI=x86_64 (never publish that ABI to Florian).
+  const abi = String(process.env.ANYCHESS_ANDROID_ABI || 'arm64-v8a').trim();
+  if (!/^(arm64-v8a|x86_64|armeabi-v7a|x86)(,(arm64-v8a|x86_64|armeabi-v7a|x86))*$/.test(abi)) {
+    throw new Error(`Unsupported ANYCHESS_ANDROID_ABI=${abi}`);
+  }
+  if (abi !== 'arm64-v8a') {
+    console.log(`[anychess] internal ABI override ${abi} (not for Pixel delivery)`);
+  }
   run(
     path.join(MOBILE_ROOT, 'android', 'gradlew'),
-    [task, '-PreactNativeArchitectures=arm64-v8a', '--no-daemon'],
+    [task, `-PreactNativeArchitectures=${abi}`, '--no-daemon'],
     gradleEnv,
     path.join(MOBILE_ROOT, 'android'),
   );

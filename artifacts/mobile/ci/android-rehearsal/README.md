@@ -1,0 +1,33 @@
+# Android emulator CI — Storage Rehearsal (internal)
+
+Automated validation **outside** the Cursor pod (GitHub-hosted `ubuntu-latest` + KVM).  
+**Not** a Florian APK delivery. Pixel APKs remain **arm64-v8a**.
+
+## Trigger (without touching `main`)
+
+`workflow_dispatch` only appears for workflows present on the default branch. Until this workflow is on `main` (Florian must approve that separately), run via:
+
+1. Edit / bump `TRIGGER` on `cursor/library-product-02c-252d` (or `cursor/android-rehearsal-ci-*`).
+2. Push — path filter starts `.github/workflows/rehearsal-android-emulator.yml`.
+
+Optional later: `gh workflow run rehearsal-android-emulator.yml --ref <branch>` once the file exists on the default branch **and** the caller has `actions: write`.
+
+## What it builds
+
+- Rehearsal release APK via `node scripts/build-android-apk.mjs rehearsal`
+- `ANYCHESS_ANDROID_ABI=x86_64` (internal only)
+- Hermes + Expo SQLite + AsyncStorage + product screens; Supabase off
+
+## Limits
+
+| Topic | Status |
+| --- | --- |
+| KVM on GitHub ubuntu-latest | Expected present after udev rule |
+| Stockfish jniLib | **arm64-only** — analyzer engine limited on x86_64 |
+| Vosk | Depends on vosk-android AARs (multi-ABI typical) |
+| Scenarios D/E | Marked `NOT_IMPLEMENTED` until instrumented/debuggable hooks |
+| Cursor bot `workflow_dispatch` | Often **403** — use TRIGGER push instead |
+
+## Evidence
+
+Uploaded as Actions artifact `rehearsal-android-evidence-<shortsha>`: screenshots, anonymized logcat, Maestro JUnit, `boot-timeline.ndjson`, `summary.json`.

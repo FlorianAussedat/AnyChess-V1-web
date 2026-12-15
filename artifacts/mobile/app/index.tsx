@@ -67,8 +67,9 @@ export default function MainMenu() {
       ]}
       showsVerticalScrollIndicator={false}
       testID="home-scroll"
+      accessibilityLabel="anychess-home"
     >
-      <View style={styles.headerBlock}>
+      <View style={styles.headerBlock} testID="home-root">
         <View style={styles.headerRow}>
           <View style={styles.brand}>
             <View
