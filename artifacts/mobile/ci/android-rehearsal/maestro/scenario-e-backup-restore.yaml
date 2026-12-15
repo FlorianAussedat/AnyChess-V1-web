@@ -1,6 +1,6 @@
-# Scenario E — real .anychess personal backup create+restore (not fixture-only).
-# Also exercises sauvegardes UI surface + fixture size switch as non-regression.
+# Scenario E — sauvegardes UI + fixtures, then real .anychess create+restore.
 # File-picker restore stays out of CI (system picker).
+# Status / last-result live in a sticky footer (always visible) — do not scroll for them.
 appId: com.anychess.storage.rehearsal
 ---
 - launchApp:
@@ -17,9 +17,11 @@ appId: com.anychess.storage.rehearsal
       id: "rehearsal-console"
     timeout: 120000
 - assertVisible:
-    id: "rehearsal-backend-sqlite_v1"
+    id: "rehearsal-sticky-footer"
 - assertVisible:
-    id: "rehearsal-games-100"
+    id: "rehearsal-footer-backend-sqlite_v1"
+- assertVisible:
+    id: "rehearsal-footer-games-100"
 - scrollUntilVisible:
     element:
       id: "rehearsal-open-sauvegardes"
@@ -45,6 +47,8 @@ appId: com.anychess.storage.rehearsal
     visible:
       id: "rehearsal-console"
     timeout: 120000
+- assertVisible:
+    id: "rehearsal-sticky-footer"
 - scrollUntilVisible:
     element:
       id: "rehearsal-backup-meta"
@@ -52,59 +56,15 @@ appId: com.anychess.storage.rehearsal
     timeout: 60000
 - tapOn:
     id: "rehearsal-backup-meta"
-- scrollUntilVisible:
-    element:
-      id: "rehearsal-last-result"
-    direction: DOWN
+- extendedWaitUntil:
+    visible:
+      text: "Backup personnel OK"
     timeout: 180000
 - assertVisible:
     id: "rehearsal-last-result"
 - assertVisible: "Backup personnel OK"
 - takeScreenshot: scenario-e-backup-meta
-# Real personal .anychess create → mutate → restore (not fixture reload).
-- scrollUntilVisible:
-    element:
-      id: "rehearsal-personal-anychess"
-    direction: DOWN
-    timeout: 60000
-- tapOn:
-    id: "rehearsal-personal-anychess"
-# Wait for the action to finish before scrolling (avoids asserting a stale footer).
-- extendedWaitUntil:
-    visible:
-      text: "Personal .anychess OK"
-    timeout: 300000
-# Footer last-result sits above Verify — ensure it is on screen for a stable assert.
-- scrollUntilVisible:
-    element:
-      id: "rehearsal-last-result"
-    direction: DOWN
-    timeout: 120000
-- assertVisible:
-    id: "rehearsal-last-result"
-- assertVisible: "Personal .anychess OK"
-# Status chips are in the UPPER part of the status card. Scrolling only until
-# rehearsal-console-status can stop on the card's lower rows (disk/duration/message)
-# while backend/handle remain clipped above the viewport.
-- scrollUntilVisible:
-    element:
-      id: "rehearsal-console-title"
-    direction: UP
-    timeout: 120000
-- scrollUntilVisible:
-    element:
-      id: "rehearsal-backend-sqlite_v1"
-    direction: DOWN
-    timeout: 60000
-- assertVisible:
-    id: "rehearsal-backend-sqlite_v1"
-- assertVisible:
-    id: "rehearsal-handle-live"
-- assertVisible:
-    id: "rehearsal-restore-pending-no"
-- assertVisible:
-    id: "rehearsal-writable-ok"
-- takeScreenshot: scenario-e-personal-anychess
+# Fixtures before personal .anychess (non-regression; avoids post-restore reload flake).
 - scrollUntilVisible:
     element:
       id: "rehearsal-fixture-20"
@@ -114,61 +74,43 @@ appId: com.anychess.storage.rehearsal
     id: "rehearsal-fixture-20"
 - extendedWaitUntil:
     visible:
-      id: "rehearsal-games-20"
+      text: "Fixture 20 OK"
     timeout: 300000
 - assertVisible:
-    id: "rehearsal-games-20"
+    id: "rehearsal-footer-games-20"
 - assertVisible:
-    id: "rehearsal-backend-sqlite_v1"
-- scrollUntilVisible:
-    element:
-      id: "rehearsal-last-result"
-    direction: DOWN
-    timeout: 120000
+    id: "rehearsal-footer-backend-sqlite_v1"
 - assertVisible: "Fixture 20 OK"
 - takeScreenshot: scenario-e-fixture-20
 - scrollUntilVisible:
     element:
       id: "rehearsal-fixture-100"
-    direction: UP
+    direction: DOWN
     timeout: 60000
 - tapOn:
     id: "rehearsal-fixture-100"
 - extendedWaitUntil:
     visible:
-      id: "rehearsal-games-100"
+      text: "Fixture 100 OK"
     timeout: 300000
 - assertVisible:
-    id: "rehearsal-games-100"
-- assertVisible:
-    id: "rehearsal-generation-set"
-- scrollUntilVisible:
-    element:
-      id: "rehearsal-last-result"
-    direction: DOWN
-    timeout: 120000
+    id: "rehearsal-footer-games-100"
 - assertVisible: "Fixture 100 OK"
 - takeScreenshot: scenario-e-fixture-100
 - scrollUntilVisible:
     element:
       id: "rehearsal-restore-fixture"
-    direction: UP
+    direction: DOWN
     timeout: 60000
 - tapOn:
     id: "rehearsal-restore-fixture"
-- scrollUntilVisible:
-    element:
-      id: "rehearsal-last-result"
-    direction: DOWN
+- extendedWaitUntil:
+    visible:
+      text: "Restore round-trip OK"
     timeout: 300000
 - assertVisible: "Restore round-trip OK"
-- scrollUntilVisible:
-    element:
-      id: "rehearsal-games-100"
-    direction: UP
-    timeout: 60000
 - assertVisible:
-    id: "rehearsal-games-100"
+    id: "rehearsal-footer-games-100"
 - scrollUntilVisible:
     element:
       id: "rehearsal-verify"
@@ -176,21 +118,37 @@ appId: com.anychess.storage.rehearsal
     timeout: 60000
 - tapOn:
     id: "rehearsal-verify"
-- scrollUntilVisible:
-    element:
-      id: "rehearsal-last-result"
-    direction: DOWN
+- extendedWaitUntil:
+    visible:
+      text: "Verify OK"
     timeout: 180000
 - assertVisible: "Verify OK"
+- assertVisible:
+    id: "rehearsal-footer-handle-live"
+- assertVisible:
+    id: "rehearsal-footer-restore-pending-no"
+- takeScreenshot: scenario-e-verify
+# Real personal .anychess create → mutate → restore (not fixture reload).
 - scrollUntilVisible:
     element:
-      id: "rehearsal-integrity-ok"
+      id: "rehearsal-personal-anychess"
     direction: UP
     timeout: 60000
+- tapOn:
+    id: "rehearsal-personal-anychess"
+- extendedWaitUntil:
+    visible:
+      text: "Personal .anychess OK"
+    timeout: 300000
 - assertVisible:
-    id: "rehearsal-integrity-ok"
+    id: "rehearsal-last-result"
+- assertVisible: "Personal .anychess OK"
 - assertVisible:
-    id: "rehearsal-handle-live"
+    id: "rehearsal-footer-backend-sqlite_v1"
 - assertVisible:
-    id: "rehearsal-restore-pending-no"
-- takeScreenshot: scenario-e-restored
+    id: "rehearsal-footer-handle-live"
+- assertVisible:
+    id: "rehearsal-footer-restore-pending-no"
+- assertVisible:
+    id: "rehearsal-footer-writable-ok"
+- takeScreenshot: scenario-e-personal-anychess

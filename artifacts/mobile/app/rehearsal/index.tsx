@@ -253,11 +253,12 @@ export default function RehearsalConsoleScreen() {
   }
 
   return (
-    <ScrollView
-      style={styles.root}
-      contentContainerStyle={styles.content}
-      testID="rehearsal-console"
-    >
+    <View style={styles.root} testID="rehearsal-console-shell">
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.content}
+        testID="rehearsal-console"
+      >
       <Stack.Screen options={{ title: 'Console recette' }} />
       <Text style={styles.hero} testID="rehearsal-console-title">
         Recette — données synthétiques
@@ -567,12 +568,6 @@ export default function RehearsalConsoleScreen() {
       </Pressable>
 
       <Text style={styles.section}>Vérification / rapport</Text>
-      {/* Footer copy keeps the last result visible after scrolling to actions (Maestro). */}
-      {status ? (
-        <Text style={styles.message} testID="rehearsal-last-result">
-          {status.message}
-        </Text>
-      ) : null}
       <Pressable
         disabled={busy}
         style={styles.btn}
@@ -676,7 +671,67 @@ export default function RehearsalConsoleScreen() {
         Limitation vc1 : reprise workspace depuis l’écran de démarrage produit reste absente. Les
         restaurations s’exercent via cette console et les frontiers restore. Aucun reset silencieux.
       </Text>
-    </ScrollView>
+      </ScrollView>
+      {/* Sticky footer: always on-screen for Maestro (scroll position cannot hide it). */}
+      <View style={styles.stickyFooter} testID="rehearsal-sticky-footer">
+        {status ? (
+          <>
+            <Text style={styles.message} testID="rehearsal-last-result">
+              {status.message}
+            </Text>
+            <View style={styles.stickyChips}>
+              <View testID={`rehearsal-footer-backend-${status.backend ?? 'none'}`}>
+                <Text style={styles.stickyChipText}>{status.backend ?? '—'}</Text>
+              </View>
+              <View
+                testID={`rehearsal-footer-games-${status.gameCount == null ? 'na' : status.gameCount}`}
+              >
+                <Text style={styles.stickyChipText}>
+                  {status.gameCount == null ? '—' : `${status.gameCount} parties`}
+                </Text>
+              </View>
+              <View
+                testID={`rehearsal-footer-handle-${
+                  status.handleExpired == null ? 'na' : status.handleExpired ? 'expired' : 'live'
+                }`}
+              >
+                <Text style={styles.stickyChipText}>
+                  {status.handleExpired == null
+                    ? 'handle?'
+                    : status.handleExpired
+                      ? 'handle périmé'
+                      : 'handle ok'}
+                </Text>
+              </View>
+              <View
+                testID={`rehearsal-footer-restore-pending-${
+                  status.restorePending == null ? 'na' : status.restorePending ? 'yes' : 'no'
+                }`}
+              >
+                <Text style={styles.stickyChipText}>
+                  {status.restorePending ? 'restore oui' : 'restore non'}
+                </Text>
+              </View>
+              <View
+                testID={`rehearsal-footer-writable-${
+                  status.writableBlocked == null
+                    ? 'na'
+                    : status.writableBlocked
+                      ? 'blocked'
+                      : 'ok'
+                }`}
+              >
+                <Text style={styles.stickyChipText}>
+                  {status.writableBlocked ? 'écriture bloquée' : 'écriture ok'}
+                </Text>
+              </View>
+            </View>
+          </>
+        ) : (
+          <Text style={styles.message}>…</Text>
+        )}
+      </View>
+    </View>
   );
 }
 
@@ -693,7 +748,19 @@ function Row({ label, value }: { label: string; value: string }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#0B1728' },
-  content: { padding: 16, gap: 10, paddingBottom: 48 },
+  scroll: { flex: 1 },
+  content: { padding: 16, gap: 10, paddingBottom: 24 },
+  stickyFooter: {
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(232,184,74,0.35)',
+    backgroundColor: '#0B1728',
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 12,
+    gap: 6,
+  },
+  stickyChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  stickyChipText: { color: 'rgba(255,247,232,0.85)', fontSize: 11 },
   hero: { color: '#FFF7E8', fontSize: 22, fontWeight: '700' },
   lead: { color: 'rgba(255,247,232,0.8)', fontSize: 14, lineHeight: 20 },
   section: {
@@ -712,7 +779,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
   label: { color: 'rgba(255,255,255,0.55)', fontSize: 12 },
   value: { color: '#fff', fontSize: 12, flexShrink: 1, textAlign: 'right' },
-  message: { color: '#E8B84A', marginTop: 8, fontSize: 13 },
+  message: { color: '#E8B84A', marginTop: 0, fontSize: 13 },
   rowBtns: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   btn: {
     backgroundColor: '#E8B84A',
