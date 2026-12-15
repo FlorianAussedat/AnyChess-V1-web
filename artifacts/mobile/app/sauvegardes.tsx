@@ -40,7 +40,9 @@ import { buildBackupInventory } from '@/lib/personalBackup/inventory';
 import {
   classifyPersonalBackupFailure,
   formatPersonalBackupFailure,
+  isPersonalBackupAdmissionSuspended,
 } from '@/lib/personalBackup/backupFailure';
+import { writePersonalBackupCreateArtifact } from '@/lib/personalBackup/createArtifact';
 import { readSyncableDocs } from '@/lib/cloud/accountSpace';
 import { getActiveGameLibraryStore } from '@/lib/gameLibrary/activeLibraryStore';
 
@@ -78,45 +80,64 @@ export default function SauvegardesScreen() {
   const [previewRaw, setPreviewRaw] = useState<string | null>(null);
   const [syncHeld, setSyncHeld] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Create phase succeeded (validated .anychess) — independent of Android transfer. */
+  const [createProof, setCreateProof] = useState<{
+    filename: string;
+    byteSize: number;
+    artifactName: string;
+  } | null>(null);
+  const [transferPhase, setTransferPhase] = useState<
+    'idle' | 'pending' | 'ok' | 'cancelled' | 'failed'
+  >('idle');
 
-  const refresh = useCallback(async () => {
-    const last = await readLastPersonalBackupMeta(defaultKeyValueStorage);
-    setMeta(last);
-    setLastFileSize(last?.byteSize ?? null);
-    setSyncHeld(cloudSyncEngine.isPersonalBackupHold());
-    try {
-      const docs = await readSyncableDocs(defaultKeyValueStorage);
-      setLiveInventory(buildBackupInventory(docs));
-      return;
-    } catch (error) {
-      const failure = classifyPersonalBackupFailure(error, 'admission');
-      if (failure.code !== 'consumer_suspended') {
-        setError(
-          formatPersonalBackupFailure(failure, t('backup.createFailed')),
-        );
+  const refresh = useCallback(
+    async (opts?: { retainError?: boolean }) => {
+      const last = await readLastPersonalBackupMeta(defaultKeyValueStorage);
+      setMeta(last);
+      setLastFileSize(last?.byteSize ?? null);
+      setSyncHeld(cloudSyncEngine.isPersonalBackupHold());
+      try {
+        const docs = await readSyncableDocs(defaultKeyValueStorage);
+        setLiveInventory(buildBackupInventory(docs));
         return;
+      } catch (error) {
+        // Published / suspended admission: soft inventory — never report as createFailed.
+        if (isPersonalBackupAdmissionSuspended(error)) {
+          /* fall through to published store inventory */
+        } else if (!opts?.retainError) {
+          // Inventory probe only — do not masquerade as a create failure when
+          // retainError (post-create/finally) must keep the operation diagnostic.
+          const failure = classifyPersonalBackupFailure(error, 'admission');
+          setError(
+            formatPersonalBackupFailure(failure, t('backup.createFailed')),
+          );
+          return;
+        } else {
+          // retainError: skip clobbering; still try published inventory below.
+        }
       }
-    }
-    // Published SQLite rehearsal: legacy document read is suspended — inventory
-    // from the active library store (games/folders) plus last-export meta.
-    try {
-      const store = getActiveGameLibraryStore();
-      const snap = await store.getSnapshot();
-      setLiveInventory({
-        folderCount: snap.folders.length,
-        fileCount: 0,
-        lineCount: 0,
-        sheetCount: 0,
-        attemptCount: 0,
-        gameCount: snap.games.length,
-        preferencesIncluded: last?.inventory.preferencesIncluded ?? false,
-        docKeyCount: last?.inventory.docKeyCount ?? 0,
-        scoreEventCount: last?.inventory.scoreEventCount,
-      });
-    } catch {
-      setLiveInventory(last?.inventory ?? null);
-    }
-  }, [t]);
+      // Published SQLite: legacy document read is suspended — inventory
+      // from the active library store (games/folders) plus last-export meta.
+      try {
+        const store = getActiveGameLibraryStore();
+        const snap = await store.getSnapshot();
+        setLiveInventory({
+          folderCount: snap.folders.length,
+          fileCount: 0,
+          lineCount: 0,
+          sheetCount: 0,
+          attemptCount: 0,
+          gameCount: snap.games.length,
+          preferencesIncluded: last?.inventory.preferencesIncluded ?? false,
+          docKeyCount: last?.inventory.docKeyCount ?? 0,
+          scoreEventCount: last?.inventory.scoreEventCount,
+        });
+      } catch {
+        setLiveInventory(last?.inventory ?? null);
+      }
+    },
+    [t],
+  );
 
   useEffect(() => {
     void refresh();
@@ -138,6 +159,8 @@ export default function SauvegardesScreen() {
     if (busy) return;
     setBusy(true);
     setError(null);
+    setCreateProof(null);
+    setTransferPhase('idle');
     setProgressLabel(t('backup.progressCollect'));
     try {
       const created = await createPersonalBackup({
@@ -148,6 +171,19 @@ export default function SauvegardesScreen() {
           if (p.phase === 'write') setProgressLabel(t('backup.progressWrite'));
         },
       });
+      // Create phase: validated .anychess exists in memory — prove before transfer.
+      const artifact = await writePersonalBackupCreateArtifact(
+        created.filename,
+        created.fileText,
+      );
+      setCreateProof({
+        filename: created.filename,
+        byteSize: created.byteSize,
+        artifactName: artifact?.artifactName ?? created.filename,
+      });
+      setLiveInventory(created.meta.inventory);
+      setLastFileSize(created.byteSize);
+      setTransferPhase('pending');
       setProgressLabel(t('files.export'));
       let transfer = await transferPersonalBackupFile(
         'file',
@@ -162,12 +198,14 @@ export default function SauvegardesScreen() {
         );
       }
       if (transfer.kind === 'cancelled') {
+        setTransferPhase('cancelled');
         return;
       }
       // Verified on-disk / file-attachment delivery only — not web download or raw text share.
       const verifiedSave =
         transfer.kind === 'saved' || transfer.kind === 'sharedFile';
       if (verifiedSave) {
+        setTransferPhase('ok');
         await writeLastPersonalBackupMeta(defaultKeyValueStorage, created.meta);
         setMeta(created.meta);
         setLastFileSize(created.byteSize);
@@ -179,6 +217,7 @@ export default function SauvegardesScreen() {
           actions: [{ label: t('common.close'), onPress: () => {} }],
         });
       } else if (transfer.kind === 'downloadStarted') {
+        setTransferPhase('ok');
         presentAppDialog({
           title: t('backup.title'),
           message: t('backup.downloadStarted', {
@@ -188,6 +227,7 @@ export default function SauvegardesScreen() {
           actions: [{ label: t('common.close'), onPress: () => {} }],
         });
       } else {
+        setTransferPhase('failed');
         const failure = classifyPersonalBackupFailure(
           transfer.kind === 'unavailable'
             ? 'transfer_unavailable'
@@ -198,6 +238,7 @@ export default function SauvegardesScreen() {
         return;
       }
     } catch (error) {
+      setTransferPhase('failed');
       const failure = classifyPersonalBackupFailure(error);
       const userKey =
         failure.code === 'score_attachment_too_large'
@@ -207,7 +248,8 @@ export default function SauvegardesScreen() {
     } finally {
       setBusy(false);
       setProgressLabel(null);
-      await refresh();
+      // Never let inventory probe overwrite create/transfer diagnostics.
+      await refresh({ retainError: true });
     }
   };
 
@@ -406,6 +448,40 @@ export default function SauvegardesScreen() {
         <Text style={{ color: colors.destructive }} testID="sauvegardes-error">
           {error}
         </Text>
+      ) : null}
+
+      {createProof ? (
+        <View style={{ marginBottom: 8 }} testID="sauvegardes-create-ok">
+          <Text
+            style={{
+              color: colors.foreground,
+              fontFamily: DesignTokens.typography.weightSemiBold,
+            }}
+            testID="sauvegardes-create-filename"
+          >
+            {createProof.filename}
+          </Text>
+          <Text
+            style={{ color: colors.mutedForeground, marginTop: 2, fontSize: 13 }}
+            testID="sauvegardes-create-artifact"
+          >
+            {createProof.artifactName} · {formatBytes(createProof.byteSize)}
+          </Text>
+          <Text
+            style={{ color: colors.mutedForeground, marginTop: 2, fontSize: 12 }}
+            testID={`sauvegardes-transfer-${transferPhase}`}
+          >
+            {transferPhase === 'ok'
+              ? 'transfer:ok'
+              : transferPhase === 'cancelled'
+                ? 'transfer:cancelled'
+                : transferPhase === 'failed'
+                  ? 'transfer:failed'
+                  : transferPhase === 'pending'
+                    ? 'transfer:pending'
+                    : 'transfer:idle'}
+          </Text>
+        </View>
       ) : null}
 
       <Pressable

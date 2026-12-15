@@ -200,6 +200,33 @@ run_flow() {
     echo "FAIL scenario ${id}" | tee -a "${EVIDENCE_DIR}/results.txt"
     return 1
   fi
+  # Scenario E: prove create wrote a real .anychess artifact (create ≠ transfer ≠ restore).
+  if [ "${id}" = "E" ]; then
+    local artifact_probe="${EVIDENCE_DIR}/anychess-last-create.anychess"
+    if ! adb exec-out run-as "${PACKAGE}" cat files/anychess-last-create.anychess \
+      > "${artifact_probe}" 2>/dev/null \
+      && [ -s "${artifact_probe}" ]; then
+      # Expo documentDirectory is typically under files/ or app_webview; also try files/.
+      adb exec-out run-as "${PACKAGE}" sh -c \
+        'find . -name anychess-last-create.anychess 2>/dev/null | head -1 | xargs -r cat' \
+        > "${artifact_probe}" 2>/dev/null || true
+    fi
+    if [ ! -s "${artifact_probe}" ]; then
+      write_timeline "scenario_${id}" "failed" "create_artifact_missing"
+      echo "FAIL scenario ${id}: anychess-last-create.anychess missing after sauvegardes-create" \
+        | tee -a "${EVIDENCE_DIR}/results.txt"
+      return 1
+    fi
+    if ! grep -q 'anychess' "${artifact_probe}"; then
+      write_timeline "scenario_${id}" "failed" "create_artifact_invalid"
+      echo "FAIL scenario ${id}: create artifact is not a valid .anychess payload" \
+        | tee -a "${EVIDENCE_DIR}/results.txt"
+      return 1
+    fi
+    write_timeline "scenario_${id}" "create_artifact" "bytes=$(wc -c < "${artifact_probe}" | tr -d ' ')"
+    echo "PASS scenario ${id} create-artifact ($(wc -c < "${artifact_probe}" | tr -d ' ') bytes)" \
+      | tee -a "${EVIDENCE_DIR}/results.txt"
+  fi
   write_timeline "scenario_${id}" "passed" "ok"
   echo "PASS scenario ${id}" | tee -a "${EVIDENCE_DIR}/results.txt"
 }

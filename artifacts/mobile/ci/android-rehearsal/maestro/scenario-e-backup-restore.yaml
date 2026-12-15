@@ -41,7 +41,41 @@ appId: com.anychess.storage.rehearsal
     id: "sauvegardes-create"
 - assertVisible:
     id: "sauvegardes-restore"
+# Real user path: tap Créer — create phase must succeed before Android transfer.
+# Distinguishes create (.anychess validated + artifact) from transfer (SAF/Share).
+- tapOn:
+    id: "sauvegardes-create"
+# Create builds .anychess first; SAF/Share are transfer-only — dismiss them.
+- runFlow: dismiss-system-anr.yaml
+- tapOn:
+    text: "Cancel"
+    optional: true
+- tapOn:
+    text: "Annuler"
+    optional: true
+- tapOn:
+    text: "CLOSE"
+    optional: true
+- tapOn:
+    text: "Close"
+    optional: true
+- back
+- runFlow: dismiss-system-anr.yaml
+- extendedWaitUntil:
+    visible:
+      id: "sauvegardes-create-ok"
+    timeout: 300000
+- assertVisible:
+    id: "sauvegardes-create-ok"
+- assertVisible:
+    id: "sauvegardes-create-filename"
+- assertVisible:
+    id: "sauvegardes-create-artifact"
+# Must not surface the vc6 masked diagnostic after create.
+- assertNotVisible: "local_storage"
+- takeScreenshot: scenario-e-sauvegardes-create
 - takeScreenshot: scenario-e-sauvegardes
+# Create ≠ restore: restore proof stays on console personal .anychess below.
 - openLink: anychessstoragerehearsal://rehearsal
 - extendedWaitUntil:
     visible:

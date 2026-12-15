@@ -11,6 +11,28 @@ export type CloudErrorKind =
   | 'remote_service'
   | 'offline'
   | 'unexpected';
+
+/**
+ * Product admission / control errors are not cloud I/O failures. cloudStep must
+ * not rewrite them into opaque kinds (e.g. consumer_suspended → local_storage).
+ */
+const PRESERVED_LOCAL_DOMAIN_MESSAGE =
+  /^(consumer_suspended|storage_busy|synthetic_only|stale_library|library_schema_invalid|library_published_backup_requires_workspace_port|sqlite_handle_expired|concurrent_mutation_during_export|concurrent_mutation|docs_changed_during_collect|account_changed|score_attachment_too_large|score_unavailable|cloud_op_blocked:busy|diagnoseStorage_unavailable)$/;
+
+export function isPreservedLocalDomainError(error: unknown): boolean {
+  if (error instanceof CloudOperationError) return false;
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : '';
+  if (!message) return false;
+  if (PRESERVED_LOCAL_DOMAIN_MESSAGE.test(message)) return true;
+  if (/^export_self_invalid:/.test(message)) return true;
+  return false;
+}
+
 export class CloudOperationError extends Error {
   readonly kind: CloudErrorKind;
   readonly stage: string;
@@ -23,8 +45,12 @@ export class CloudOperationError extends Error {
     domain: 'local' | 'remote',
     httpStatus?: number,
     serverCode?: string,
+    options?: { cause?: unknown },
   ) {
-    super(kind);
+    super(
+      kind,
+      options?.cause !== undefined ? { cause: options.cause } : undefined,
+    );
     this.name = 'CloudOperationError';
     this.kind = kind;
     this.stage = stage;
@@ -55,7 +81,14 @@ export function reportCloudError(
   const safe =
     error instanceof CloudOperationError
       ? error
-      : new CloudOperationError(classifyCloudError(error, domain), stage, domain);
+      : new CloudOperationError(
+          classifyCloudError(error, domain),
+          stage,
+          domain,
+          undefined,
+          undefined,
+          { cause: error },
+        );
   if (typeof __DEV__ !== 'undefined' && __DEV__) {
     console.warn('[AnyChess cloud]', {
       stage,
@@ -77,6 +110,9 @@ export async function cloudStep<T>(
   try {
     return await action();
   } catch (error) {
+    // Admission / product-domain errors must surface unchanged so callers can
+    // branch (workspace backup fallback, soft inventory, etc.).
+    if (domain === 'local' && isPreservedLocalDomainError(error)) throw error;
     throw reportCloudError(stage, domain, error);
   }
 }

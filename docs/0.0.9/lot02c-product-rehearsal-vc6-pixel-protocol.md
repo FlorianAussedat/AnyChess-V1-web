@@ -14,9 +14,13 @@
 
 ---
 
-## Priorité vc6 — sauvegarde personnelle `.anychess`
+## NO GO vc6 (Pixel) — `[admission/unknown] local_storage`
 
-Régression Pixel vc5 : « La sauvegarde n'a pas pu être créée » (`consumer_suspended`). Correctifs dans vc6 + passe de fiabilisation.
+Recette physique : création sur **Mes sauvegardes** échoue encore. RCA + correctifs architecturaux : [lot02c-product-rehearsal-vc6-local-storage-rca.md](./lot02c-product-rehearsal-vc6-local-storage-rca.md). **Pas de vc7** avant preuves (Maestro `sauvegardes-create` + artifact `.anychess` + tests wrap).
+
+## Priorité — sauvegarde personnelle `.anychess`
+
+Régression Pixel vc5 : `consumer_suspended`. vc6 a masqué le diagnostic en `local_storage` via `cloudStep` + `refresh()` finally.
 
 1. Console → **Sauvegardes personnelles** : statut + Créer / Restaurer visibles.
 2. **Créer** une sauvegarde (écran Sauvegardes ou console **Sauvegarde personnelle**).

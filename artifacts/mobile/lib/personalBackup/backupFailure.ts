@@ -1,6 +1,8 @@
 /**
  * Map personal-backup failures to stable codes for UI diagnostics.
  * Never invent success: unknown messages stay `unknown` with the raw detail.
+ * Walk Error.cause so CloudOperationError('local_storage') wrapping
+ * consumer_suspended still classifies as admission/consumer_suspended.
  */
 
 export type PersonalBackupFailurePhase =
@@ -78,22 +80,54 @@ function matchCode(message: string): PersonalBackupFailureCode {
   return 'unknown';
 }
 
+/** Flatten message + Error.cause chain (CloudOperationError wrappers included). */
+export function collectErrorMessages(error: unknown): string[] {
+  const out: string[] = [];
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (current != null && !seen.has(current)) {
+    seen.add(current);
+    if (current instanceof Error) {
+      if (current.message) out.push(current.message);
+      current = 'cause' in current ? current.cause : undefined;
+      continue;
+    }
+    if (typeof current === 'string') {
+      out.push(current);
+      break;
+    }
+    out.push(String(current));
+    break;
+  }
+  return out;
+}
+
 export function classifyPersonalBackupFailure(
   error: unknown,
   phaseHint?: PersonalBackupFailurePhase,
 ): PersonalBackupFailure {
-  const detail =
-    error instanceof Error
-      ? error.message || error.name
-      : typeof error === 'string'
-        ? error
-        : String(error);
-  const code = matchCode(detail);
+  const messages = collectErrorMessages(error);
+  const detail = messages.length > 0 ? messages.join(' ← ') : String(error);
+  for (const message of messages) {
+    const code = matchCode(message);
+    if (code !== 'unknown') {
+      return {
+        code,
+        phase: phaseHint ?? CODE_PHASE[code] ?? 'unknown',
+        detail,
+      };
+    }
+  }
   return {
-    code,
-    phase: phaseHint ?? CODE_PHASE[code] ?? 'unknown',
+    code: 'unknown',
+    phase: phaseHint ?? 'unknown',
     detail,
   };
+}
+
+/** True when admission suspended the legacy document path (incl. wrapped causes). */
+export function isPersonalBackupAdmissionSuspended(error: unknown): boolean {
+  return classifyPersonalBackupFailure(error).code === 'consumer_suspended';
 }
 
 /** One-line diagnostic for the Sauvegardes error strip (human + machine). */

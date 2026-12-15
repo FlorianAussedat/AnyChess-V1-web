@@ -7,6 +7,7 @@ import {
 } from '../cloud/syncableKeys.ts';
 import { docsEqual, readSyncableDocs } from '../cloud/accountSpace.ts';
 import { profileStore } from '../profile/ProfileStore.ts';
+import { isPersonalBackupAdmissionSuspended } from './backupFailure.ts';
 import { buildBackupInventory } from './inventory.ts';
 import { backupFilename, buildEnvelope, encodeBackupFile } from './format.ts';
 import { canonicalDocsJson, utf8ByteLength } from './integrity.ts';
@@ -91,8 +92,9 @@ export async function createPersonalBackup(...args: Parameters<typeof createPers
   try {
     return await storage.withLibraryDocuments(action);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (message !== 'consumer_suspended') throw error;
+    // Match admission across CloudOperationError wrappers (cause chain), not
+    // an exact top-level message === 'consumer_suspended' compare.
+    if (!isPersonalBackupAdmissionSuspended(error)) throw error;
     // Published SQLite library: only the rehearsal RecoveryPort may export.
     // Isolated Memory fixtures used by backupPublishedFixture have no
     // withLibraryDocuments and never reach this catch.

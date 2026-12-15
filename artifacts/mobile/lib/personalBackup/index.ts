@@ -82,7 +82,14 @@ export { validateBackupBusinessDocs } from './validateBusiness.ts';
 export {
   classifyPersonalBackupFailure,
   formatPersonalBackupFailure,
+  collectErrorMessages,
+  isPersonalBackupAdmissionSuspended,
   type PersonalBackupFailure,
   type PersonalBackupFailureCode,
   type PersonalBackupFailurePhase,
 } from './backupFailure.ts';
+export {
+  writePersonalBackupCreateArtifact,
+  LAST_CREATED_BACKUP_ARTIFACT_NAME,
+  type PersonalBackupCreateArtifact,
+} from './createArtifact.ts';

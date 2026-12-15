@@ -172,8 +172,9 @@ export async function restorePersonalBackup(...args: Parameters<typeof restorePe
   try {
     return await storage.withLibraryDocuments(action);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (message !== 'consumer_suspended') throw error;
+    const { isPersonalBackupAdmissionSuspended } = await import('./backupFailure.ts');
+    // Match admission across CloudOperationError wrappers (cause chain).
+    if (!isPersonalBackupAdmissionSuspended(error)) throw error;
     const input = args[0];
     if (!input?.raw) throw error;
     const { getProductRehearsalPort, clearProductRehearsalSession, ensureProductRehearsalSession } =
