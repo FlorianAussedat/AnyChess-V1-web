@@ -119,12 +119,86 @@ export type RehearsalBootReport = {
   blockedBeforeStage: RehearsalBootStage | null;
   error: string | null;
   technicalCause: string | null;
+  technicalFunction: string | null;
+  technicalStep: string | null;
 };
 
 let lastBootReport: RehearsalBootReport | null = null;
 
 export function getLastRehearsalBootReport(): RehearsalBootReport | null {
   return lastBootReport;
+}
+
+function formatTechnicalCause(error: unknown): string {
+  if (error instanceof Error) {
+    const name = error.name && error.name !== 'Error' ? `${error.name}: ` : '';
+    return `${name}${error.message}`.slice(0, 500);
+  }
+  return String(error).slice(0, 500);
+}
+
+function formatTechnicalFunction(error: unknown): string | null {
+  if (!(error instanceof Error) || !error.stack) return null;
+  const line = error.stack
+    .split('\n')
+    .map((row) => row.trim())
+    .find((row) => row.startsWith('at ') && !row.includes('node:internal'));
+  return line ? line.slice(0, 240) : null;
+}
+
+/** Persist a boot failure so blocked diagnostics never show reason/cause as null/unknown-only. */
+export function recordRehearsalBootFailure(
+  error: unknown,
+  opts?: { stage?: RehearsalBootStage; function?: string | null; step?: string | null },
+): void {
+  const cause = formatTechnicalCause(error);
+  const technicalFunction = opts?.function ?? formatTechnicalFunction(error);
+  const technicalStep = opts?.step ?? opts?.stage ?? lastBootReport?.stage ?? null;
+  const stage = opts?.stage ?? lastBootReport?.stage ?? 'blocked';
+  reportPatch({
+    stage: 'blocked',
+    blockedBeforeStage: stage === 'blocked' ? lastBootReport?.blockedBeforeStage ?? stage : stage,
+    error: cause,
+    technicalCause: cause,
+    technicalFunction,
+    technicalStep,
+  });
+  void import('./productRehearsalBootProgress.ts').then((mod) => {
+    mod.noteRehearsalBootDetail(`failure ${technicalStep ?? 'boot'}: ${cause}`);
+    if (technicalFunction) mod.noteRehearsalBootDetail(`at ${technicalFunction}`);
+  });
+}
+
+function reportPatch(patch: Partial<RehearsalBootReport>): void {
+  lastBootReport = {
+    ...(lastBootReport ?? {
+      kind: 'anychess.product-rehearsal.boot.v1',
+      stage: 'blocked',
+      classification: 'unknown',
+      packageName: null,
+      variant: null,
+      productRehearsal: true,
+      markerPresent: false,
+      markerValue: null,
+      kvKeyNames: [],
+      sqliteFileNames: [],
+      sqliteInventoryStatus: 'skipped',
+      sqliteTables: [],
+      syntheticSeal: null,
+      owner: null,
+      published: false,
+      recoveredFromVc1: false,
+      recoveredFromVc2Preferences: false,
+      preferenceAssessments: [],
+      rejectedKeys: [],
+      blockedBeforeStage: null,
+      error: null,
+      technicalCause: null,
+      technicalFunction: null,
+      technicalStep: null,
+    }),
+    ...patch,
+  };
 }
 
 function isRehearsalRecipeKey(key: string): boolean {
@@ -431,6 +505,8 @@ export async function bootstrapProductRehearsalWorkspace(opts?: {
     blockedBeforeStage: null,
     error: null,
     technicalCause: null,
+    technicalFunction: null,
+    technicalStep: null,
   });
 
   let report = base();
@@ -587,14 +663,37 @@ export async function bootstrapProductRehearsalWorkspace(opts?: {
   }
 
   beginRehearsalBootStep('read_source', 'Lecture de la source / session rehearsal');
-  report = { ...report, stage: 'session' };
+  report = { ...report, stage: 'session', technicalStep: 'ensureProductRehearsalSession' };
   lastBootReport = report;
   clearProductRehearsalSession();
-  const session = await ensureProductRehearsalSession({
-    kv: storage,
-    openDb: open,
-    reopen: opts?.reopen,
-  });
+  let session;
+  try {
+    session = await ensureProductRehearsalSession({
+      kv: storage,
+      openDb: open,
+      reopen: opts?.reopen,
+    });
+  } catch (error) {
+    const cause = formatTechnicalCause(error);
+    endRehearsalBootStep('read_source', 'error', cause);
+    report = {
+      ...report,
+      stage: 'blocked',
+      blockedBeforeStage: 'session',
+      error: cause,
+      technicalCause: cause,
+      technicalFunction:
+        formatTechnicalFunction(error) ??
+        'ensureProductRehearsalSession→createPublishedStorageBundle→openPublishedStore',
+      technicalStep: 'openPublishedStore',
+    };
+    lastBootReport = report;
+    throw new StartupBlocked('interrupted', undefined, {
+      cause,
+      function: report.technicalFunction,
+      step: 'openPublishedStore',
+    });
+  }
   if (!session.attached) {
     endRehearsalBootStep('read_source', 'error', session.skippedReason);
     report = {
@@ -603,14 +702,20 @@ export async function bootstrapProductRehearsalWorkspace(opts?: {
       blockedBeforeStage: 'session',
       error: session.skippedReason ?? 'session_not_attached',
       technicalCause: session.skippedReason ?? 'session_not_attached',
+      technicalFunction: 'ensureProductRehearsalSession',
+      technicalStep: 'attach_session',
     };
     lastBootReport = report;
-    throw new StartupBlocked('interrupted');
+    throw new StartupBlocked('interrupted', undefined, {
+      cause: session.skippedReason ?? 'session_not_attached',
+      function: 'ensureProductRehearsalSession',
+      step: 'attach_session',
+    });
   }
   endRehearsalBootStep('read_source', 'done', session.migrated ? 'migrated' : 'already_published');
 
   beginRehearsalBootStep('validate', 'Validation de la publication SQLite');
-  report = { ...report, stage: 'verify' };
+  report = { ...report, stage: 'verify', technicalStep: 'libraryRoute' };
   lastBootReport = report;
   const db = await open();
   const route = await db.withTransaction((tx) => libraryRoute(tx, REHEARSAL_OWNER));
@@ -623,9 +728,15 @@ export async function bootstrapProductRehearsalWorkspace(opts?: {
       error: 'not_published',
       published: false,
       technicalCause: 'library_not_sqlite_v1',
+      technicalFunction: 'libraryRoute',
+      technicalStep: 'verify_published',
     };
     lastBootReport = report;
-    throw new StartupBlocked('interrupted');
+    throw new StartupBlocked('interrupted', undefined, {
+      cause: 'library_not_sqlite_v1',
+      function: 'libraryRoute',
+      step: 'verify_published',
+    });
   }
   endRehearsalBootStep('validate');
   beginRehearsalBootStep('inject_store', 'Injection du store actif');
@@ -641,6 +752,8 @@ export async function bootstrapProductRehearsalWorkspace(opts?: {
     markerPresent: true,
     error: null,
     technicalCause: null,
+    technicalFunction: null,
+    technicalStep: null,
     blockedBeforeStage: null,
   };
   lastBootReport = report;
@@ -713,7 +826,17 @@ export async function buildRehearsalBlockedDiagnostic(opts?: {
       : preferenceAssessments,
     rejectedKeys: last?.rejectedKeys ?? [],
     technicalCause: last?.technicalCause ?? null,
-    note: 'Read-only. No PGN, emails, tokens or absolute paths.',
+    technicalFunction: last?.technicalFunction ?? null,
+    technicalStep: last?.technicalStep ?? null,
+    bootProgress: await (async () => {
+      try {
+        const { getRehearsalBootProgress } = await import('./productRehearsalBootProgress.ts');
+        return getRehearsalBootProgress();
+      } catch {
+        return null;
+      }
+    })(),
+    note: 'Read-only. No PGN, emails, tokens or absolute paths. technicalCause retains the original exception.',
   };
   return JSON.stringify(payload, null, 2);
 }

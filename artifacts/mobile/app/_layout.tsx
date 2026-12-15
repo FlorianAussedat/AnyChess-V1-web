@@ -338,6 +338,23 @@ export default function RootLayout() {
         });
       } catch (error) {
         if (cancelled) return;
+        if (PRODUCT_REHEARSAL || isProductRehearsalRuntime()) {
+          try {
+            const { recordRehearsalBootFailure } = await import(
+              '@/lib/gameLibrary/sqlite/productRehearsalBootstrap.ts'
+            );
+            recordRehearsalBootFailure(error, {
+              stage: 'blocked',
+              function:
+                error instanceof Error
+                  ? error.stack?.split('\n')[1]?.trim() ?? 'bootstrapProductRehearsalWorkspace'
+                  : 'bootstrapProductRehearsalWorkspace',
+              step: 'boot_catch',
+            });
+          } catch {
+            /* diagnostic best-effort */
+          }
+        }
         const issue = startupFailure(error);
         setFailure(issue.reason);
         setRecoveryBusy(false);

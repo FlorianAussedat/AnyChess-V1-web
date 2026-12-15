@@ -229,16 +229,37 @@ export async function buildRehearsalBootProgressDiagnostic(opts?: {
   } catch {
     identity = {};
   }
+  let lastBoot: {
+    technicalCause?: string | null;
+    technicalFunction?: string | null;
+    technicalStep?: string | null;
+    stage?: string | null;
+    error?: string | null;
+  } | null = null;
+  try {
+    const { getLastRehearsalBootReport } = await import('./productRehearsalBootstrap.ts');
+    lastBoot = getLastRehearsalBootReport();
+  } catch {
+    lastBoot = null;
+  }
   return JSON.stringify(
     {
       kind: 'anychess.product-rehearsal.boot-progress-diagnostic.v1',
       generatedAtIso: new Date().toISOString(),
-      reason: opts?.reason ?? (snap.stalled ? 'boot_stalled' : null),
+      reason:
+        opts?.reason ??
+        lastBoot?.error ??
+        lastBoot?.technicalCause ??
+        (snap.stalled ? 'boot_stalled' : null),
       version: '0.0.9',
       ...identity,
+      technicalCause: lastBoot?.technicalCause ?? null,
+      technicalFunction: lastBoot?.technicalFunction ?? null,
+      technicalStep: lastBoot?.technicalStep ?? lastBoot?.stage ?? snap.currentStep,
+      bootStage: lastBoot?.stage ?? null,
       progress: snap,
       priorBootTrace: prior,
-      note: 'Read-only. No PGN, emails, tokens or absolute paths. Safe while boot awaits.',
+      note: 'Read-only. No PGN, emails, tokens or absolute paths. Safe while boot awaits. Exports even when a step is stalled.',
     },
     null,
     2,

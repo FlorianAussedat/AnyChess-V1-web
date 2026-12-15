@@ -94,13 +94,25 @@ export class StartupBlocked extends Error {
   readonly reason: Reason;
   /** Optional durable coordination diagnosis (never implies auto-reset). */
   readonly diagnosis?: import('./storageCoordination.ts').StorageBarrierDiagnosis;
+  /** Original technical exception / code — never drop this into opaque "unknown". */
+  readonly technicalCause: string | null;
+  readonly technicalFunction: string | null;
+  readonly technicalStep: string | null;
   constructor(
     reason: Reason,
     diagnosis?: import('./storageCoordination.ts').StorageBarrierDiagnosis,
+    technical?: {
+      cause?: string | null;
+      function?: string | null;
+      step?: string | null;
+    },
   ) {
     super(reasons[reason]);
     this.reason = reason;
     this.diagnosis = diagnosis;
+    this.technicalCause = technical?.cause ?? null;
+    this.technicalFunction = technical?.function ?? null;
+    this.technicalStep = technical?.step ?? null;
   }
 }
 export function startupFailure(error: unknown, fallback: Reason = 'unknown'): StartupBlocked {
@@ -117,8 +129,14 @@ export function startupFailure(error: unknown, fallback: Reason = 'unknown'): St
     [/workspace_/, 'owner'],
     [/SQLITE_CANTOPEN|EACCES/i, 'unavailable'],
     [/sqlite_/i, 'sqlite'],
+    // Product rehearsal / published-store gates — must not collapse to opaque "unknown".
+    [/synthetic_only|consumer_suspended|stale_library|storage_busy/, 'interrupted'],
   ];
-  return new StartupBlocked(patterns.find(([pattern]) => pattern.test(message))?.[1] ?? fallback);
+  const reason = patterns.find(([pattern]) => pattern.test(message))?.[1] ?? fallback;
+  return new StartupBlocked(reason, undefined, {
+    cause: message || null,
+    function: error instanceof Error && error.stack ? error.stack.split('\n')[1]?.trim() ?? null : null,
+  });
 }
 
 function parse(text: string) {

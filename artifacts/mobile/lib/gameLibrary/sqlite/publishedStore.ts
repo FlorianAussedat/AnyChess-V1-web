@@ -4,6 +4,7 @@ import type { OpeningsSqlDatabase as Db } from '../../openingsSqlite/OpeningsSql
 import { MemoryKeyValueStorage, type KeyValueStorage } from '../../storage/KeyValueStorage.ts';
 import { isStorageLabRuntime } from '../../storageLab/environment.ts';
 import { requireProof as check } from './historicalLibrary.ts';
+import { isProductRehearsalRuntime } from './isolatedRuntime.ts';
 import { sha256Hex } from './fingerprints.ts';
 import { libraryRoute } from './migrationCoordinator.ts';
 import { bindLibrary } from './libraryAccess.ts';
@@ -13,9 +14,16 @@ import type { GameSearchFilter, PageRequest } from './types.ts';
 
 // Explicit isolated entry only. No default DB, migration, schema creation,
 // legacy snapshot fallback or implicit rebind on an account change.
+//
+// Allowed runtimes:
+// - Storage Lab (android lab package)
+// - Product Rehearsal (com.anychess.storage.rehearsal) — real AsyncStorage, not MemoryKV
+// - Node + MemoryKeyValueStorage (unit / CI harness only)
+// Stable / Preview / Dev never set product-rehearsal identity, so they stay refused.
 export async function openPublishedStore(db: Db, owner: string, kv: KeyValueStorage) {
   check(
     isStorageLabRuntime() ||
+      isProductRehearsalRuntime() ||
       (kv instanceof MemoryKeyValueStorage &&
         typeof process !== 'undefined' &&
         process.release?.name === 'node'),
