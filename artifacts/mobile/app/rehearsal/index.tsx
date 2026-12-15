@@ -379,6 +379,12 @@ export default function RehearsalConsoleScreen() {
       </Pressable>
 
       <Text style={styles.section}>Vérification / rapport</Text>
+      {/* Footer copy keeps the last result visible after scrolling to actions (Maestro). */}
+      {status ? (
+        <Text style={styles.message} testID="rehearsal-last-result">
+          {status.message}
+        </Text>
+      ) : null}
       <Pressable
         disabled={busy}
         style={styles.btn}

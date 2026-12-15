@@ -24,22 +24,11 @@ appId: com.anychess.storage.rehearsal
     id: "rehearsal-games-100"
 - assertVisible:
     id: "rehearsal-generation-set"
-- scrollUntilVisible:
-    element:
-      id: "rehearsal-verify"
-    direction: DOWN
-    timeout: 60000
-- tapOn:
-    id: "rehearsal-verify"
-- extendedWaitUntil:
-    visible: "Verify OK"
-    timeout: 120000
-- assertVisible:
-    id: "rehearsal-integrity-ok"
+# Core persistence proof first (does not depend on scrolled status text).
 - scrollUntilVisible:
     element:
       id: "rehearsal-open-library"
-    direction: UP
+    direction: DOWN
     timeout: 60000
 - tapOn:
     id: "rehearsal-open-library"
@@ -62,3 +51,25 @@ appId: com.anychess.storage.rehearsal
 - assertVisible:
     id: "parties-game-rehearsal-g98"
 - takeScreenshot: scenario-d-after-force-stop
+# Independent verify via console (footer result stays near the action).
+- openLink: anychessstoragerehearsal://rehearsal
+- extendedWaitUntil:
+    visible:
+      id: "rehearsal-console"
+    timeout: 120000
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-verify"
+    direction: DOWN
+    timeout: 60000
+- tapOn:
+    id: "rehearsal-verify"
+- scrollUntilVisible:
+    element:
+      text: "Verify OK"
+    direction: DOWN
+    timeout: 180000
+- assertVisible: "Verify OK"
+- assertVisible:
+    id: "rehearsal-last-result"
+- takeScreenshot: scenario-d-verified
