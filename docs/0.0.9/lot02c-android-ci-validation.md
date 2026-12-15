@@ -55,7 +55,8 @@ Workflows de distribution existants (`preview-apk.yml`, etc.) : **non modifiés*
 | `gh workflow run` depuis l’agent | **403** — pas d’accès dispatch |
 | Run `49452154065` (`b8635fb`) | **Échec** infra : exports multi-ligne perdus (corrigé `f8cd077`) |
 | Run `49454418158` (`f8cd077`) | **Échec Maestro** mais **preuve produit majeure** |
-| Correctifs suivants | Retirer `adb pm clear` (race device offline) ; tap console via texte « ouvrir la console » |
+| Run `49456620113` (`e97be01`) | **A+B : home-scroll + bandeau OK** (captures home produit) ; FAIL uniquement à l’ouverture console (texte non trouvé) |
+| Correctif console | `openLink anychessstoragerehearsal://rehearsal` + `accessibilityLabel` sur le bandeau |
 
 ### Preuve run 49454418158 (captures dans `docs/0.0.9/rehearsal-ci-f8cd077-evidence/`)
 

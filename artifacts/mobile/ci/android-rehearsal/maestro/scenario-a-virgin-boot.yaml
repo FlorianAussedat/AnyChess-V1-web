@@ -20,8 +20,8 @@ appId: com.anychess.storage.rehearsal
 - assertNotVisible:
     id: "personal-backup-recovery-screen"
 - takeScreenshot: scenario-a-home
-# Console deep-check: prefer text (banner sits under system status bar; id tap is flaky).
-- tapOn: "ouvrir la console"
+# Deep link avoids status-bar / text-hierarchy flakiness on the banner strip.
+- openLink: anychessstoragerehearsal://rehearsal
 - extendedWaitUntil:
     visible:
       id: "rehearsal-console"

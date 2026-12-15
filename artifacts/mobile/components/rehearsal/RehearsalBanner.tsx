@@ -10,6 +10,8 @@ export function RehearsalBanner() {
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel="ouvrir la console"
+      accessibilityHint="Ouvre la console de recette Storage Rehearsal"
       onPress={() => router.push('/rehearsal')}
       style={styles.banner}
       testID="rehearsal-banner"

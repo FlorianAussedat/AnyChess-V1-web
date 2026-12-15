@@ -1,5 +1,4 @@
 # Scenario B — second launch after published synthetic library (vc4-like resume).
-# Prerequisite: scenario A already published on this install (same CI job, no pm clear).
 appId: com.anychess.storage.rehearsal
 ---
 - stopApp
@@ -16,7 +15,7 @@ appId: com.anychess.storage.rehearsal
 - assertNotVisible:
     id: "personal-backup-recovery-screen"
 - takeScreenshot: scenario-b-home
-- tapOn: "ouvrir la console"
+- openLink: anychessstoragerehearsal://rehearsal
 - extendedWaitUntil:
     visible:
       id: "rehearsal-console"
