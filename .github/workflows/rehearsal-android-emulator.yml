@@ -17,7 +17,7 @@ on:
       scenarios:
         description: Comma-separated Maestro scenario ids (A,B,C,D,E) or "all"
         required: true
-        default: "A,B"
+        default: "A,B,C,D,E"
         type: string
       api_level:
         description: Android API level for emulator
@@ -195,7 +195,7 @@ jobs:
       - name: Resolve scenarios
         id: scenarios
         env:
-          INPUT: ${{ github.event.inputs.scenarios || 'A,B,C' }}
+          INPUT: ${{ github.event.inputs.scenarios || 'A,B,C,D,E' }}
         run: |
           set -euo pipefail
           RAW="${INPUT}"

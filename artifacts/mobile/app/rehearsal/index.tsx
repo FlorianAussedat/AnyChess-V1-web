@@ -211,9 +211,20 @@ export default function RehearsalConsoleScreen() {
               value={status.folderCount == null ? '—' : String(status.folderCount)}
             />
           </View>
-          <Row label="Intégrité" value={status.integrityOk == null ? '—' : status.integrityOk ? 'ok' : 'ko'} />
+          <View
+            testID={`rehearsal-integrity-${
+              status.integrityOk == null ? 'na' : status.integrityOk ? 'ok' : 'ko'
+            }`}
+          >
+            <Row
+              label="Intégrité"
+              value={status.integrityOk == null ? '—' : status.integrityOk ? 'ok' : 'ko'}
+            />
+          </View>
           <Row label="Barrière" value={status.barrier} />
-          <Row label="Breakpoint" value={status.armed ?? 'aucun'} />
+          <View testID={`rehearsal-armed-${status.armed ?? 'none'}`}>
+            <Row label="Breakpoint" value={status.armed ?? 'aucun'} />
+          </View>
           <Row
             label="Disque libre"
             value={
@@ -223,7 +234,9 @@ export default function RehearsalConsoleScreen() {
             }
           />
           <Row label="Dernière durée" value={status.lastMs == null ? '—' : `${status.lastMs} ms`} />
-          <Text style={styles.message}>{status.message}</Text>
+          <Text style={styles.message} testID="rehearsal-console-message">
+            {status.message}
+          </Text>
         </View>
       ) : (
         <ActivityIndicator color="#E8B84A" />
@@ -236,6 +249,7 @@ export default function RehearsalConsoleScreen() {
             key={size}
             disabled={busy}
             style={styles.btn}
+            testID={`rehearsal-fixture-${size}`}
             onPress={() =>
               void run(`Fixture ${size}`, async () => {
                 await reloadRehearsalFixture(size);
@@ -262,18 +276,31 @@ export default function RehearsalConsoleScreen() {
       >
         <Text style={styles.btnText}>Préférences</Text>
       </Pressable>
-      <Pressable style={styles.btn} onPress={() => router.push('/parties/analyzer')}>
+      <Pressable
+        style={styles.btn}
+        testID="rehearsal-open-analyzer"
+        onPress={() => router.push('/parties/analyzer')}
+      >
         <Text style={styles.btnText}>Analyseur</Text>
       </Pressable>
-      <Pressable style={styles.btn} onPress={() => router.push('/sauvegardes')}>
+      <Pressable
+        style={styles.btn}
+        testID="rehearsal-open-sauvegardes"
+        onPress={() => router.push('/sauvegardes')}
+      >
         <Text style={styles.btnText}>Sauvegardes personnelles</Text>
       </Pressable>
-      <Pressable style={styles.btn} onPress={() => router.push('/openings')}>
+      <Pressable
+        style={styles.btn}
+        testID="rehearsal-open-openings"
+        onPress={() => router.push('/openings')}
+      >
         <Text style={styles.btnText}>Ouvertures / score</Text>
       </Pressable>
       <Pressable
         disabled={busy}
         style={styles.btnSecondary}
+        testID="rehearsal-backup-meta"
         onPress={() =>
           void run('Backup personnel', async () => {
             const port = getProductRehearsalPort();
@@ -303,6 +330,7 @@ export default function RehearsalConsoleScreen() {
       <Pressable
         disabled={busy}
         style={styles.btnSecondary}
+        testID="rehearsal-restore-fixture"
         onPress={() =>
           void run('Restore round-trip', async () => {
             const port = getProductRehearsalPort();
@@ -326,6 +354,7 @@ export default function RehearsalConsoleScreen() {
             key={frontier}
             disabled={busy}
             style={styles.chip}
+            testID={`rehearsal-arm-${frontier}`}
             onPress={() =>
               void run(`Arm ${frontier}`, async () => {
                 armPhysicalBreakpoint(frontier as PhysicalFrontier);
@@ -339,6 +368,7 @@ export default function RehearsalConsoleScreen() {
       <Pressable
         disabled={busy}
         style={styles.btnSecondary}
+        testID="rehearsal-clear-breakpoint"
         onPress={() =>
           void run('Clear breakpoint', async () => {
             clearPhysicalBreakpoint();
@@ -352,6 +382,7 @@ export default function RehearsalConsoleScreen() {
       <Pressable
         disabled={busy}
         style={styles.btn}
+        testID="rehearsal-verify"
         onPress={() =>
           void run('Verify', async () => {
             const port = getProductRehearsalPort();

@@ -4,7 +4,8 @@
  */
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
-export const REHEARSAL_FIXTURE_SIZES = [100, 1000, 5000] as const;
+/** 20 is CI-only for fast restore round-trips; Pixel recipes still use 100+. */
+export const REHEARSAL_FIXTURE_SIZES = [20, 100, 1000, 5000] as const;
 export type RehearsalFixtureSize = (typeof REHEARSAL_FIXTURE_SIZES)[number];
 
 function folder(id: string, parentId: string | null) {

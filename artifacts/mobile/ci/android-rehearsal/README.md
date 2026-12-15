@@ -25,7 +25,7 @@ Optional later: `gh workflow run rehearsal-android-emulator.yml --ref <branch>` 
 | KVM on GitHub ubuntu-latest | Expected present after udev rule |
 | Stockfish jniLib | **arm64-only** — analyzer engine limited on x86_64 |
 | Vosk | Depends on vosk-android AARs (multi-ABI typical) |
-| Scenarios D/E | Marked `NOT_IMPLEMENTED` until instrumented/debuggable hooks |
+| Scenarios D/E | Implemented: D = mutate + `am force-stop` + verify; E = sauvegardes UI + fixture restore |
 | Cursor bot `workflow_dispatch` | Often **403** — use TRIGGER push instead |
 | `android-emulator-runner` `script:` | **Each YAML line is a separate `sh -c`** — keep a single command; pass env via step `env:` |
 

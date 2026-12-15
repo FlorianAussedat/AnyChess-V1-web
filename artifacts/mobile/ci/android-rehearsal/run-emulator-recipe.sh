@@ -74,6 +74,64 @@ dump_evidence() {
   fi
 }
 
+run_maestro_file() {
+  local id="$1"
+  local file="$2"
+  local out_id="${3:-${id}}"
+  set +e
+  maestro test "${FLOWS_DIR}/${file}" \
+    --format junit \
+    --output "${EVIDENCE_DIR}/maestro/${out_id}.xml" \
+    --test-output-dir "${EVIDENCE_DIR}/maestro/${out_id}"
+  local code=$?
+  set -e
+  dump_evidence "scenario-${out_id}"
+  return "${code}"
+}
+
+# Scenario D: mutate → adb am force-stop → verify persistence (not Maestro killApp).
+run_scenario_d() {
+  write_timeline "scenario_D" "running" "mutate+force-stop+verify"
+  if [ ! -f "${FLOWS_DIR}/scenario-d-mutate.yaml" ] || [ ! -f "${FLOWS_DIR}/scenario-d-verify.yaml" ]; then
+    write_timeline "scenario_D" "skipped" "D flows missing"
+    echo "SKIP scenario D: mutate/verify flows missing" | tee -a "${EVIDENCE_DIR}/results.txt"
+    return 0
+  fi
+  if ! run_maestro_file "D" "scenario-d-mutate.yaml" "D-mutate"; then
+    write_timeline "scenario_D" "failed" "mutate"
+    echo "FAIL scenario D (mutate)" | tee -a "${EVIDENCE_DIR}/results.txt"
+    return 1
+  fi
+
+  local pid_before
+  pid_before="$(adb shell pidof "${PACKAGE}" 2>/dev/null | tr -d '\r' || true)"
+  printf '%s\n' "pid_before=${pid_before}" | tee -a "${EVIDENCE_DIR}/force-stop-d.txt"
+  write_timeline "scenario_D_force_stop" "running" "pid=${pid_before}"
+  adb shell am force-stop "${PACKAGE}"
+  sleep 3
+  local pid_after
+  pid_after="$(adb shell pidof "${PACKAGE}" 2>/dev/null | tr -d '\r' || true)"
+  printf '%s\n' "pid_after=${pid_after}" | tee -a "${EVIDENCE_DIR}/force-stop-d.txt"
+  if [ -n "${pid_after}" ]; then
+    write_timeline "scenario_D" "failed" "process_still_alive=${pid_after}"
+    echo "FAIL scenario D: process still alive after force-stop (${pid_after})" | tee -a "${EVIDENCE_DIR}/results.txt"
+    dump_evidence "scenario-D-force-stop-failed"
+    return 1
+  fi
+  write_timeline "scenario_D_force_stop" "done" "process_gone"
+  dump_evidence "scenario-D-force-stopped"
+
+  adb wait-for-device
+  sleep 2
+  if ! run_maestro_file "D" "scenario-d-verify.yaml" "D-verify"; then
+    write_timeline "scenario_D" "failed" "verify"
+    echo "FAIL scenario D (verify after force-stop)" | tee -a "${EVIDENCE_DIR}/results.txt"
+    return 1
+  fi
+  write_timeline "scenario_D" "passed" "ok"
+  echo "PASS scenario D" | tee -a "${EVIDENCE_DIR}/results.txt"
+}
+
 run_flow() {
   local id="$1"
   local file="$2"
@@ -90,18 +148,14 @@ run_flow() {
     dump_evidence "skip-${id}"
     return 0
   fi
-  set +e
-  maestro test "${FLOWS_DIR}/${file}" \
-    --format junit \
-    --output "${EVIDENCE_DIR}/maestro/${id}.xml" \
-    --test-output-dir "${EVIDENCE_DIR}/maestro/${id}"
-  code=$?
-  set -e
-  dump_evidence "scenario-${id}"
-  if [ "${code}" -ne 0 ]; then
-    write_timeline "scenario_${id}" "failed" "exit=${code}"
-    echo "FAIL scenario ${id} exit=${code}" | tee -a "${EVIDENCE_DIR}/results.txt"
-    return "${code}"
+  if [ "${id}" = "D" ]; then
+    run_scenario_d
+    return $?
+  fi
+  if ! run_maestro_file "${id}" "${file}"; then
+    write_timeline "scenario_${id}" "failed" "maestro"
+    echo "FAIL scenario ${id}" | tee -a "${EVIDENCE_DIR}/results.txt"
+    return 1
   fi
   write_timeline "scenario_${id}" "passed" "ok"
   echo "PASS scenario ${id}" | tee -a "${EVIDENCE_DIR}/results.txt"

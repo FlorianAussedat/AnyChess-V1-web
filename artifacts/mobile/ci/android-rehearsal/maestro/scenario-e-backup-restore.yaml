@@ -1,8 +1,87 @@
-# Scenario E — personal backup / restore frontiers.
-# NOT_IMPLEMENTED: needs Maestro coverage of sauvegardes screens + interrupt hooks.
+# Scenario E — sauvegardes UI + workspace backup meta + fixture restore round-trip.
+# File-picker restore stays out of CI (system picker). Console uses real
+# workspaceBackup + restorePublishedLibraryFixture via reloadRehearsalFixture.
 appId: com.anychess.storage.rehearsal
-# NOT_IMPLEMENTED
 ---
-- launchApp
+- launchApp:
+    clearState: false
+- runFlow: dismiss-system-anr.yaml
+- extendedWaitUntil:
+    visible:
+      id: "home-scroll"
+    timeout: 180000
+- runFlow: dismiss-system-anr.yaml
+- openLink: anychessstoragerehearsal://rehearsal
+- extendedWaitUntil:
+    visible:
+      id: "rehearsal-console"
+    timeout: 120000
 - assertVisible:
-    id: "home-scroll"
+    id: "rehearsal-backend-sqlite_v1"
+- assertVisible:
+    id: "rehearsal-games-100"
+- tapOn:
+    id: "rehearsal-open-sauvegardes"
+- extendedWaitUntil:
+    visible:
+      id: "sauvegardes-screen"
+    timeout: 120000
+- assertVisible:
+    id: "sauvegardes-screen"
+- assertVisible:
+    id: "sauvegardes-status"
+- assertVisible:
+    id: "sauvegardes-create"
+- assertVisible:
+    id: "sauvegardes-restore"
+- takeScreenshot: scenario-e-sauvegardes
+- openLink: anychessstoragerehearsal://rehearsal
+- extendedWaitUntil:
+    visible:
+      id: "rehearsal-console"
+    timeout: 120000
+- tapOn:
+    id: "rehearsal-backup-meta"
+- extendedWaitUntil:
+    visible: "Backup personnel OK"
+    timeout: 180000
+- assertVisible: "Backup personnel OK"
+- takeScreenshot: scenario-e-backup-meta
+- tapOn:
+    id: "rehearsal-fixture-20"
+- extendedWaitUntil:
+    visible:
+      id: "rehearsal-games-20"
+    timeout: 300000
+- assertVisible:
+    id: "rehearsal-games-20"
+- assertVisible:
+    id: "rehearsal-backend-sqlite_v1"
+- takeScreenshot: scenario-e-fixture-20
+- tapOn:
+    id: "rehearsal-fixture-100"
+- extendedWaitUntil:
+    visible:
+      id: "rehearsal-games-100"
+    timeout: 300000
+- assertVisible:
+    id: "rehearsal-games-100"
+- assertVisible:
+    id: "rehearsal-generation-set"
+- takeScreenshot: scenario-e-fixture-100
+- tapOn:
+    id: "rehearsal-restore-fixture"
+- extendedWaitUntil:
+    visible: "Restore round-trip OK"
+    timeout: 300000
+- assertVisible: "Restore round-trip OK"
+- assertVisible:
+    id: "rehearsal-games-100"
+- tapOn:
+    id: "rehearsal-verify"
+- extendedWaitUntil:
+    visible: "Verify OK"
+    timeout: 120000
+- assertVisible:
+    id: "rehearsal-integrity-ok"
+- takeScreenshot: scenario-e-restored

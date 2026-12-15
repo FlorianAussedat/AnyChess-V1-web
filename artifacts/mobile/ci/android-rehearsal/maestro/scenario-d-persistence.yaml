@@ -1,10 +1,6 @@
-# Scenario D — force-stop persistence.
-# NOT_IMPLEMENTED: full fingerprint/counter matrix needs ADB run-as hooks on a
-# debuggable build or instrumented harness; release rehearsal APK is not debuggable.
-# Skeleton kept so CI can report the gap explicitly.
+# Scenario D — force-stop persistence (orchestrated by run-emulator-recipe.sh).
+# This file is the mutate half; the recipe force-stops then runs scenario-d-verify.yaml.
+# Kept as the canonical D entry so SCENARIOS=D resolves here.
 appId: com.anychess.storage.rehearsal
-# NOT_IMPLEMENTED
 ---
-- launchApp
-- assertVisible:
-    id: "home-scroll"
+- runFlow: scenario-d-mutate.yaml

@@ -1,0 +1,54 @@
+# Scenario D (part 2) — after recipe `am force-stop`, renamed game must still be present.
+appId: com.anychess.storage.rehearsal
+---
+- launchApp:
+    clearState: false
+- runFlow: dismiss-system-anr.yaml
+- extendedWaitUntil:
+    visible:
+      id: "home-scroll"
+    timeout: 300000
+- runFlow: dismiss-system-anr.yaml
+- assertVisible:
+    id: "home-scroll"
+- assertVisible:
+    id: "rehearsal-banner"
+- openLink: anychessstoragerehearsal://rehearsal
+- extendedWaitUntil:
+    visible:
+      id: "rehearsal-console"
+    timeout: 120000
+- assertVisible:
+    id: "rehearsal-backend-sqlite_v1"
+- assertVisible:
+    id: "rehearsal-games-100"
+- assertVisible:
+    id: "rehearsal-generation-set"
+- tapOn:
+    id: "rehearsal-verify"
+- extendedWaitUntil:
+    visible: "Verify OK"
+    timeout: 120000
+- assertVisible:
+    id: "rehearsal-integrity-ok"
+- tapOn:
+    id: "rehearsal-open-library"
+- extendedWaitUntil:
+    visible:
+      id: "parties-library"
+    timeout: 120000
+- tapOn:
+    id: "parties-folder-root"
+- extendedWaitUntil:
+    visible:
+      id: "parties-folder-child"
+    timeout: 60000
+- tapOn:
+    id: "parties-folder-child"
+- extendedWaitUntil:
+    visible: "D-Persist-98"
+    timeout: 120000
+- assertVisible: "D-Persist-98"
+- assertVisible:
+    id: "parties-game-rehearsal-g98"
+- takeScreenshot: scenario-d-after-force-stop
