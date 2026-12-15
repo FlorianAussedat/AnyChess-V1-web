@@ -54,9 +54,11 @@ appId: com.anychess.storage.rehearsal
     id: "rehearsal-backup-meta"
 - scrollUntilVisible:
     element:
-      text: "Backup personnel OK"
+      id: "rehearsal-last-result"
     direction: DOWN
     timeout: 180000
+- assertVisible:
+    id: "rehearsal-last-result"
 - assertVisible: "Backup personnel OK"
 - takeScreenshot: scenario-e-backup-meta
 # Real personal .anychess create → mutate → restore (not fixture reload).
@@ -67,12 +69,22 @@ appId: com.anychess.storage.rehearsal
     timeout: 60000
 - tapOn:
     id: "rehearsal-personal-anychess"
+# Footer last-result sits above Verify — scroll there (not the top status card).
+# Scrolling DOWN looking for raw text overshoots into the report JSON blob.
 - scrollUntilVisible:
     element:
-      text: "Personal .anychess OK"
+      id: "rehearsal-last-result"
     direction: DOWN
     timeout: 300000
+- assertVisible:
+    id: "rehearsal-last-result"
 - assertVisible: "Personal .anychess OK"
+# Backend / handle chips live in the top status card — scroll back UP.
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-console-status"
+    direction: UP
+    timeout: 120000
 - assertVisible:
     id: "rehearsal-backend-sqlite_v1"
 - assertVisible:
@@ -97,8 +109,18 @@ appId: com.anychess.storage.rehearsal
     id: "rehearsal-games-20"
 - assertVisible:
     id: "rehearsal-backend-sqlite_v1"
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-last-result"
+    direction: DOWN
+    timeout: 120000
 - assertVisible: "Fixture 20 OK"
 - takeScreenshot: scenario-e-fixture-20
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-fixture-100"
+    direction: UP
+    timeout: 60000
 - tapOn:
     id: "rehearsal-fixture-100"
 - extendedWaitUntil:
@@ -109,18 +131,23 @@ appId: com.anychess.storage.rehearsal
     id: "rehearsal-games-100"
 - assertVisible:
     id: "rehearsal-generation-set"
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-last-result"
+    direction: DOWN
+    timeout: 120000
 - assertVisible: "Fixture 100 OK"
 - takeScreenshot: scenario-e-fixture-100
 - scrollUntilVisible:
     element:
       id: "rehearsal-restore-fixture"
-    direction: DOWN
+    direction: UP
     timeout: 60000
 - tapOn:
     id: "rehearsal-restore-fixture"
 - scrollUntilVisible:
     element:
-      text: "Restore round-trip OK"
+      id: "rehearsal-last-result"
     direction: DOWN
     timeout: 300000
 - assertVisible: "Restore round-trip OK"
@@ -140,7 +167,7 @@ appId: com.anychess.storage.rehearsal
     id: "rehearsal-verify"
 - scrollUntilVisible:
     element:
-      text: "Verify OK"
+      id: "rehearsal-last-result"
     direction: DOWN
     timeout: 180000
 - assertVisible: "Verify OK"

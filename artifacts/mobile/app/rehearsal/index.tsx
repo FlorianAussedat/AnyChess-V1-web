@@ -180,7 +180,9 @@ export default function RehearsalConsoleScreen() {
       message: next.message,
     };
     rememberConsoleSnapshot(snap);
-    setReportJson(JSON.stringify(buildAnonymizedRehearsalReport(snap), null, 2));
+    // Do not embed the full report JSON in the ScrollView on every refresh —
+    // the blob pushed Maestro past footer results (scenario E). Export still
+    // materializes a preview below.
   }, []);
 
   useEffect(() => {
@@ -587,10 +589,40 @@ export default function RehearsalConsoleScreen() {
         <Text style={styles.btnText}>Vérifier après réouverture</Text>
       </Pressable>
       <Pressable
-        disabled={busy || !reportJson}
+        disabled={busy || !status}
         style={styles.btnSecondary}
         testID="rehearsal-copy-report"
-        onPress={() => void copyToClipboard(reportJson)}
+        onPress={() => {
+          if (!status) return;
+          const snap = {
+            variant: status.variant,
+            packageName: status.packageName,
+            gitSha: status.gitSha,
+            versionCode:
+              typeof Constants.expoConfig?.android?.versionCode === 'number'
+                ? Constants.expoConfig.android.versionCode
+                : null,
+            generation: status.generation,
+            gameCount: status.gameCount,
+            folderCount: status.folderCount,
+            backend: status.backend,
+            barrier: status.barrier,
+            busy: status.busy,
+            restorePending: status.restorePending,
+            writableBlocked: status.writableBlocked,
+            handleExpired: status.handleExpired,
+            verifyCapturedAtIso: status.verifyCapturedAtIso,
+            armed: status.armed,
+            integrityOk: status.integrityOk,
+            freeDiskBytes: status.freeDiskBytes,
+            lastMs: status.lastMs,
+            message: status.message,
+          };
+          const report = buildAnonymizedRehearsalReport(snap);
+          const text = JSON.stringify(report, null, 2);
+          setReportJson(text);
+          void copyToClipboard(text);
+        }}
       >
         <Text style={styles.btnText}>Copier le rapport anonymisé</Text>
       </Pressable>
