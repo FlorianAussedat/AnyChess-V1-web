@@ -100,8 +100,9 @@ run_maestro_file() {
   local file="$2"
   local out_id="${3:-${id}}"
   local attempt=1
+  local max_attempts=3
   local code=1
-  while [ "${attempt}" -le 2 ]; do
+  while [ "${attempt}" -le "${max_attempts}" ]; do
     settle_adb || true
     set +e
     maestro test "${FLOWS_DIR}/${file}" \
@@ -114,14 +115,17 @@ run_maestro_file() {
     if [ "${code}" -eq 0 ]; then
       return 0
     fi
-    # Retry once on transient adb/Maestro transport failures (device offline).
-    if [ "${attempt}" -eq 1 ]; then
-      write_timeline "scenario_${id}_retry" "running" "maestro_exit=${code}"
-      echo "RETRY scenario ${id} after maestro exit=${code}" | tee -a "${EVIDENCE_DIR}/results.txt"
+    # Retry on transient adb/Maestro transport failures (device offline).
+    if [ "${attempt}" -lt "${max_attempts}" ]; then
+      write_timeline "scenario_${id}_retry" "running" "maestro_exit=${code};attempt=${attempt}"
+      echo "RETRY scenario ${id} after maestro exit=${code} (attempt ${attempt}/${max_attempts})" | tee -a "${EVIDENCE_DIR}/results.txt"
       adb shell am force-stop com.google.android.apps.nexuslauncher >/dev/null 2>&1 || true
       adb shell am force-stop com.android.launcher3 >/dev/null 2>&1 || true
+      # Harder recovery than force-stop alone — "device offline" often needs reconnect.
+      adb reconnect >/dev/null 2>&1 || true
+      adb wait-for-device || true
       settle_adb || true
-      sleep 5
+      sleep 12
     fi
     attempt=$((attempt + 1))
   done

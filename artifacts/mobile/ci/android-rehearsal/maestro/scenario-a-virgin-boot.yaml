@@ -29,9 +29,11 @@ appId: com.anychess.storage.rehearsal
       id: "rehearsal-console"
     timeout: 120000
 - assertVisible:
-    id: "rehearsal-backend-sqlite_v1"
+    id: "rehearsal-sticky-footer"
 - assertVisible:
-    id: "rehearsal-games-100"
+    id: "rehearsal-footer-backend-sqlite_v1"
+- assertVisible:
+    id: "rehearsal-footer-games-100"
 - assertVisible:
     id: "rehearsal-folders-2"
 - takeScreenshot: scenario-a-console
