@@ -54,6 +54,11 @@ export function getProductRehearsalPort(): RecoveryPort | null {
   return sessionPort;
 }
 
+/** Test-only: register a RecoveryPort without full Android rehearsal bootstrap. */
+export function __setProductRehearsalPortForTests(port: RecoveryPort | null): void {
+  sessionPort = port;
+}
+
 async function preferredFixtureSize(kv: KeyValueStorage, fallback: number): Promise<number> {
   const raw = await kv.getItem(FIXTURE_SIZE_KEY);
   const n = raw == null ? fallback : Number(raw);

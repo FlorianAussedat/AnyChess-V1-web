@@ -37,7 +37,12 @@ import {
   type LastPersonalBackupMeta,
 } from '@/lib/personalBackup';
 import { buildBackupInventory } from '@/lib/personalBackup/inventory';
+import {
+  classifyPersonalBackupFailure,
+  formatPersonalBackupFailure,
+} from '@/lib/personalBackup/backupFailure';
 import { readSyncableDocs } from '@/lib/cloud/accountSpace';
+import { getActiveGameLibraryStore } from '@/lib/gameLibrary/activeLibraryStore';
 
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} o`;
@@ -78,10 +83,40 @@ export default function SauvegardesScreen() {
     const last = await readLastPersonalBackupMeta(defaultKeyValueStorage);
     setMeta(last);
     setLastFileSize(last?.byteSize ?? null);
-    const docs = await readSyncableDocs(defaultKeyValueStorage);
-    setLiveInventory(buildBackupInventory(docs));
     setSyncHeld(cloudSyncEngine.isPersonalBackupHold());
-  }, []);
+    try {
+      const docs = await readSyncableDocs(defaultKeyValueStorage);
+      setLiveInventory(buildBackupInventory(docs));
+      return;
+    } catch (error) {
+      const failure = classifyPersonalBackupFailure(error, 'admission');
+      if (failure.code !== 'consumer_suspended') {
+        setError(
+          formatPersonalBackupFailure(failure, t('backup.createFailed')),
+        );
+        return;
+      }
+    }
+    // Published SQLite rehearsal: legacy document read is suspended — inventory
+    // from the active library store (games/folders) plus last-export meta.
+    try {
+      const store = getActiveGameLibraryStore();
+      const snap = await store.getSnapshot();
+      setLiveInventory({
+        folderCount: snap.folders.length,
+        fileCount: 0,
+        lineCount: 0,
+        sheetCount: 0,
+        attemptCount: 0,
+        gameCount: snap.games.length,
+        preferencesIncluded: last?.inventory.preferencesIncluded ?? false,
+        docKeyCount: last?.inventory.docKeyCount ?? 0,
+        scoreEventCount: last?.inventory.scoreEventCount,
+      });
+    } catch {
+      setLiveInventory(last?.inventory ?? null);
+    }
+  }, [t]);
 
   useEffect(() => {
     void refresh();
@@ -153,13 +188,22 @@ export default function SauvegardesScreen() {
           actions: [{ label: t('common.close'), onPress: () => {} }],
         });
       } else {
-        setError(t('backup.createFailed'));
+        const failure = classifyPersonalBackupFailure(
+          transfer.kind === 'unavailable'
+            ? 'transfer_unavailable'
+            : 'transfer_failed',
+          'transfer',
+        );
+        setError(formatPersonalBackupFailure(failure, t('backup.createFailed')));
         return;
       }
     } catch (error) {
-      setError(t(error instanceof Error && error.message === 'score_attachment_too_large'
-        ? 'backup.scoreBackupTooLarge'
-        : 'backup.createFailed'));
+      const failure = classifyPersonalBackupFailure(error);
+      const userKey =
+        failure.code === 'score_attachment_too_large'
+          ? 'backup.scoreBackupTooLarge'
+          : 'backup.createFailed';
+      setError(formatPersonalBackupFailure(failure, t(userKey)));
     } finally {
       setBusy(false);
       setProgressLabel(null);
@@ -211,7 +255,11 @@ export default function SauvegardesScreen() {
       setPreview(null);
       setPreviewRaw(null);
       if (!report.ok) {
-        setError(t('backup.restoreFailed'));
+        const failure = classifyPersonalBackupFailure(
+          report.detail ?? report.reason,
+          'restore_apply',
+        );
+        setError(formatPersonalBackupFailure(failure, t('backup.restoreFailed')));
         return;
       }
       setSyncHeld(true);
@@ -222,8 +270,9 @@ export default function SauvegardesScreen() {
         actions: [{ label: t('common.close'), onPress: () => {} }],
       });
       await refresh();
-    } catch {
-      setError(t('backup.restoreFailed'));
+    } catch (error) {
+      const failure = classifyPersonalBackupFailure(error, 'restore_apply');
+      setError(formatPersonalBackupFailure(failure, t('backup.restoreFailed')));
     } finally {
       setBusy(false);
       setProgressLabel(null);

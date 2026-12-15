@@ -78,10 +78,46 @@ async function collectCoherentDocs(
   throw lastError ?? new PersonalBackupConcurrentMutationError();
 }
 
+/**
+ * When the live corpus facade suspends document writers (published SQLite
+ * library), route through the rehearsal RecoveryPort → workspaceBackup path.
+ * Isolated Memory fixtures used by backupPublishedFixture have no
+ * withLibraryDocuments and never enter this branch.
+ */
 export async function createPersonalBackup(...args: Parameters<typeof createPersonalBackupAdmitted>) {
   const storage = args[0]?.storage ?? defaultKeyValueStorage;
   const action = () => createPersonalBackupAdmitted(...args);
-  return storage.withLibraryDocuments ? storage.withLibraryDocuments(action) : action();
+  if (!storage.withLibraryDocuments) return action();
+  try {
+    return await storage.withLibraryDocuments(action);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message !== 'consumer_suspended') throw error;
+    // Published SQLite library: only the rehearsal RecoveryPort may export.
+    // Isolated Memory fixtures used by backupPublishedFixture have no
+    // withLibraryDocuments and never reach this catch.
+    const { getProductRehearsalPort } = await import(
+      '../gameLibrary/sqlite/productRehearsalSession.ts'
+    );
+    const port = getProductRehearsalPort();
+    if (!port) {
+      throw Object.assign(new Error('library_published_backup_requires_workspace_port'), {
+        code: 'library_published_backup_requires_workspace_port',
+        cause: error,
+      });
+    }
+    const { workspaceBackup } = await import(
+      '../gameLibrary/sqlite/workspaceRecovery.ts'
+    );
+    const backup = await workspaceBackup(port);
+    return {
+      envelope: backup.envelope,
+      fileText: backup.fileText,
+      filename: backup.filename,
+      byteSize: backup.byteSize,
+      meta: backup.meta,
+    };
+  }
 }
 
 async function createPersonalBackupAdmitted(input?: {

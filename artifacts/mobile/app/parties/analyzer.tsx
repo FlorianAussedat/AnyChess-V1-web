@@ -11,6 +11,7 @@ import { useSmartBack } from '@/lib/navigation/useSmartBack';
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Modal,
   Pressable,
   StyleSheet,
   Text,
@@ -61,9 +62,12 @@ import {
   fitBoardSizeToViewport,
 } from '@/lib/game/boardSize';
 import {
+  gameHasUsableName,
+  gameLibraryTitle,
   getActiveGameLibraryStore,
   saveReaderGameToLibrary,
 } from '@/lib/gameLibrary';
+import { presentAppDialog } from '@/lib/ui/appDialogStore';
 import {
   ANALYZER_DRAFT_HANDOFF,
   takeParkedAnalyzerDraft,
@@ -148,6 +152,7 @@ export default function GameWorkspaceScreen() {
   const [savedLibraryId, setSavedLibraryId] = useState<string | null>(
     gameId || null,
   );
+  const [saveNameDraft, setSaveNameDraft] = useState<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -565,6 +570,41 @@ export default function GameWorkspaceScreen() {
     router.push('/parties/import' as Href);
   }, [persistPosition, router]);
 
+  const commitSaveToLibrary = useCallback(
+    async (displayName?: string) => {
+      const current = reader?.game ?? game;
+      if (!current) return;
+      if (savedLibraryId) {
+        setExportStatus(t('parties.alreadySaved'));
+        return;
+      }
+      try {
+        const saved = await saveReaderGameToLibrary({
+          game: current,
+          displayName: displayName?.trim() || undefined,
+        });
+        if (saved) {
+          setSavedLibraryId(saved.id);
+          const title = gameLibraryTitle(saved);
+          setExportStatus(
+            t('parties.savedNamedToUnfiled', { name: title }),
+          );
+          presentAppDialog({
+            title: t('parties.saveAnalysis'),
+            message: t('parties.savedNamedToUnfiled', { name: title }),
+            variant: 'info',
+            actions: [{ label: t('common.close'), onPress: () => {} }],
+          });
+        } else {
+          setExportStatus(t('parties.pgnInvalid'));
+        }
+      } catch (e) {
+        setExportStatus(e instanceof Error ? e.message : t('errors.generic'));
+      }
+    },
+    [game, reader?.game, savedLibraryId, t],
+  );
+
   const onSaveToLibrary = useCallback(async () => {
     const current = reader?.game ?? game;
     if (!current) return;
@@ -572,18 +612,14 @@ export default function GameWorkspaceScreen() {
       setExportStatus(t('parties.alreadySaved'));
       return;
     }
-    try {
-      const saved = await saveReaderGameToLibrary({ game: current });
-      if (saved) {
-        setSavedLibraryId(saved.id);
-        setExportStatus(t('parties.savedToUnfiled'));
-      } else {
-        setExportStatus(t('parties.pgnInvalid'));
-      }
-    } catch (e) {
-      setExportStatus(e instanceof Error ? e.message : t('errors.generic'));
+    if (!gameHasUsableName(current.headers)) {
+      setSaveNameDraft(
+        gameLibraryTitle({ headers: current.headers, displayName: undefined }),
+      );
+      return;
     }
-  }, [game, reader?.game, savedLibraryId, t]);
+    await commitSaveToLibrary();
+  }, [commitSaveToLibrary, game, reader?.game, savedLibraryId, t]);
 
   const onProfileChange = useCallback(
     (id: AnalysisProfileId) => {
@@ -1127,6 +1163,76 @@ export default function GameWorkspaceScreen() {
           }}
         />
       ) : null}
+
+      <Modal
+        visible={saveNameDraft != null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSaveNameDraft(null)}
+      >
+        <View style={styles.saveNameBackdrop}>
+          <View
+            style={[
+              styles.saveNameCard,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+            testID="anyliseur-save-name"
+          >
+            <Text
+              style={{
+                color: colors.foreground,
+                fontFamily: DesignTokens.typography.weightSemiBold,
+                fontSize: 16,
+              }}
+            >
+              {t('parties.saveNameTitle')}
+            </Text>
+            <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
+              {t('parties.saveNameHint')}
+            </Text>
+            <TextInput
+              testID="anyliseur-save-name-input"
+              value={saveNameDraft ?? ''}
+              onChangeText={setSaveNameDraft}
+              placeholder={t('parties.gameNamePlaceholder')}
+              placeholderTextColor={colors.mutedForeground}
+              style={[
+                styles.saveNameInput,
+                {
+                  color: colors.foreground,
+                  borderColor: colors.border,
+                  backgroundColor: colors.background,
+                },
+              ]}
+              autoFocus
+            />
+            <View style={styles.saveNameActions}>
+              <Pressable
+                testID="anyliseur-save-name-cancel"
+                onPress={() => setSaveNameDraft(null)}
+                style={[styles.saveNameBtn, { borderColor: colors.border }]}
+              >
+                <Text style={{ color: colors.foreground }}>{t('common.cancel')}</Text>
+              </Pressable>
+              <Pressable
+                testID="anyliseur-save-name-confirm"
+                onPress={() => {
+                  const name = saveNameDraft?.trim() ?? '';
+                  setSaveNameDraft(null);
+                  if (!name || name === '?' || name === '? – ?' || name === '? - ?') {
+                    setExportStatus(t('parties.saveNameHint'));
+                    return;
+                  }
+                  void commitSaveToLibrary(name);
+                }}
+                style={[styles.saveNameBtnPrimary, { backgroundColor: colors.primary }]}
+              >
+                <Text style={{ color: '#fff' }}>{t('common.save')}</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </ChessScreenScaffold>
   );
 }
@@ -1215,6 +1321,42 @@ const styles = StyleSheet.create({
     fontSize: 12,
     textAlign: 'center',
     fontFamily: DesignTokens.typography.weightSemiBold,
+  },
+  saveNameBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  saveNameCard: {
+    borderWidth: 1,
+    borderRadius: DesignTokens.radius.md,
+    padding: 16,
+    gap: 10,
+  },
+  saveNameInput: {
+    borderWidth: 1,
+    borderRadius: DesignTokens.radius.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 15,
+  },
+  saveNameActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 8,
+    marginTop: 4,
+  },
+  saveNameBtn: {
+    borderWidth: 1,
+    borderRadius: DesignTokens.radius.sm,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  saveNameBtnPrimary: {
+    borderRadius: DesignTokens.radius.sm,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
   },
   compareBox: {
     width: '100%',

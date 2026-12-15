@@ -79,3 +79,10 @@ export {
   __resetPersonalBackupBootGateForTests,
 } from './bootResume.ts';
 export { validateBackupBusinessDocs } from './validateBusiness.ts';
+export {
+  classifyPersonalBackupFailure,
+  formatPersonalBackupFailure,
+  type PersonalBackupFailure,
+  type PersonalBackupFailureCode,
+  type PersonalBackupFailurePhase,
+} from './backupFailure.ts';

@@ -1248,6 +1248,9 @@ export type MessageKey =
   | 'parties.fenInvalid'
   | 'parties.saveAnalysis'
   | 'parties.savedToUnfiled'
+  | 'parties.savedNamedToUnfiled'
+  | 'parties.saveNameTitle'
+  | 'parties.saveNameHint'
   | 'parties.alreadySaved'
   | 'parties.importTitle'
   | 'parties.importLibraryNotice'
@@ -4069,6 +4072,9 @@ const fr: Dict = {
   'parties.fenInvalid': 'FEN invalide. Vérifie la position saisie.',
   'parties.saveAnalysis': 'Sauvegarder',
   'parties.savedToUnfiled': 'Enregistrée dans « À classer ».',
+  'parties.savedNamedToUnfiled': '« {name} » enregistrée dans « À classer ».',
+  'parties.saveNameTitle': 'Nommer la partie',
+  'parties.saveNameHint': 'Choisis un nom avant l’enregistrement. Sans nom utilisable, la bibliothèque affiche « ? – ? ».',
   'parties.alreadySaved': 'Cette analyse est déjà enregistrée.',
   'parties.importTitle': 'Importer mes parties',
   'parties.importLibraryNotice':
@@ -6991,6 +6997,9 @@ const en: Dict = {
   'parties.fenInvalid': 'Invalid FEN. Check the position you entered.',
   'parties.saveAnalysis': 'Save',
   'parties.savedToUnfiled': 'Saved to “Unsorted”.',
+  'parties.savedNamedToUnfiled': '“{name}” saved to “Unsorted”.',
+  'parties.saveNameTitle': 'Name this game',
+  'parties.saveNameHint': 'Choose a name before saving. Without a usable name the library shows “? – ?”.',
   'parties.alreadySaved': 'This analysis is already saved.',
   'parties.importTitle': 'Import my games',
   'parties.importLibraryNotice':
