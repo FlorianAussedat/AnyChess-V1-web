@@ -1,0 +1,12 @@
+{
+  "kind": "anychess.product-rehearsal.android-ci.v1",
+  "gitSha": "012d707f406a8ada90a448d808793f311694d290",
+  "package": "com.anychess.storage.rehearsal",
+  "abi": "x86_64",
+  "apkPath": "/tmp/rehearsal-ci/rehearsal-x86_64.apk",
+  "apkSha256": "393cbc571529d4d137f5575e2b265f536cb72540dbd1bb28a9ee786cb3fefde6",
+  "scenarios": "A,B,C",
+  "startedAtIso": "2026-12-15T04:51:01Z",
+  "nativeNote": "x86_64 emulator. Stockfish jniLib is arm64-only — engine analyzer steps limited.",
+  "notPixelDelivery": true
+}

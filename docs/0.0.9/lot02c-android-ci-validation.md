@@ -58,6 +58,7 @@ Workflows de distribution existants : **non modifiés**.
 | `49456620113` (`e97be01`) | A+B home OK ; FAIL console text tap |
 | **`49459219733` (`3cd2165`)** | **PASS A + PASS B** (exit 0) |
 | `49461727707` (`9d9a705`) | A+B PASS ; **FAIL C** : `parties-game-rehearsal-g0` hors écran (liste 99→0) — correctif ouvrir `g99` |
+| `49464347227` (`012d707`) | **A PASS, C PASS** (bibliothèque → g99 → game-workspace) ; **FAIL B** flaky `device offline` après double stopApp |
 
 ### Preuve run 49459219733 (`docs/0.0.9/rehearsal-ci-3cd2165-evidence/`)
 
@@ -109,7 +110,7 @@ Store : `/cursor/stores/bc-ee8c893a-95d5-4369-ab66-69304582538d/media/rehearsal-
 | --- | --- | --- | --- |
 | A virgin → home + banner + sqlite_v1 + 100/2 | **PASS** (`3cd2165`) | Partiel | Non |
 | B 2e démarrage / génération | **PASS** | Oui | Non |
-| C bibliothèque / dossiers / lecteur | Défini, pas encore dans le run vert | rename/move/annotate/delete | Non |
+| C bibliothèque / dossiers / lecteur | **PASS partiel** (`012d707`, g99→workspace) | rename/move/annotate/delete | Non |
 | D persistance force-stop | **NOT_IMPLEMENTED** | 2e boot partiel | Non |
 | E backup / restore | **NOT_IMPLEMENTED** | Non | Non |
 | Score / ouvertures UI | Non (UI) | Prefs only | Non |

@@ -129,9 +129,15 @@ for raw in "${LIST[@]}"; do
       continue
       ;;
   esac
+  # Settle adb between Maestro sessions (stop/launch races → "device offline").
+  adb wait-for-device
+  sleep 3
   if ! run_flow "${id}" "${flow}"; then
     FAIL=1
     FIRST_FAIL="${FIRST_FAIL:-${id}}"
+    # Recover adb before the next scenario when possible.
+    adb wait-for-device || true
+    sleep 2
   else
     LAST_OK="${id}"
   fi
