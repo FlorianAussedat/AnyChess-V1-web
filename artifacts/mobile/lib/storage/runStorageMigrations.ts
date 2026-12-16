@@ -1,3 +1,4 @@
+import { assertLegacyLibrary } from '../gameLibrary/sqlite/legacyAccess.ts';
 import type { KeyValueStorage } from './KeyValueStorage.ts';
 import { nativeStartupStorage } from './AsyncKeyValueStorage.ts';
 import {
@@ -91,9 +92,27 @@ export function recoveryReason(reason: Reason, language: 'fr' | 'en') {
 }
 export class StartupBlocked extends Error {
   readonly reason: Reason;
-  constructor(reason: Reason) {
+  /** Optional durable coordination diagnosis (never implies auto-reset). */
+  readonly diagnosis?: import('./storageCoordination.ts').StorageBarrierDiagnosis;
+  /** Original technical exception / code — never drop this into opaque "unknown". */
+  readonly technicalCause: string | null;
+  readonly technicalFunction: string | null;
+  readonly technicalStep: string | null;
+  constructor(
+    reason: Reason,
+    diagnosis?: import('./storageCoordination.ts').StorageBarrierDiagnosis,
+    technical?: {
+      cause?: string | null;
+      function?: string | null;
+      step?: string | null;
+    },
+  ) {
     super(reasons[reason]);
     this.reason = reason;
+    this.diagnosis = diagnosis;
+    this.technicalCause = technical?.cause ?? null;
+    this.technicalFunction = technical?.function ?? null;
+    this.technicalStep = technical?.step ?? null;
   }
 }
 export function startupFailure(error: unknown, fallback: Reason = 'unknown'): StartupBlocked {
@@ -110,8 +129,14 @@ export function startupFailure(error: unknown, fallback: Reason = 'unknown'): St
     [/workspace_/, 'owner'],
     [/SQLITE_CANTOPEN|EACCES/i, 'unavailable'],
     [/sqlite_/i, 'sqlite'],
+    // Product rehearsal / published-store gates — must not collapse to opaque "unknown".
+    [/synthetic_only|consumer_suspended|stale_library|storage_busy/, 'interrupted'],
   ];
-  return new StartupBlocked(patterns.find(([pattern]) => pattern.test(message))?.[1] ?? fallback);
+  const reason = patterns.find(([pattern]) => pattern.test(message))?.[1] ?? fallback;
+  return new StartupBlocked(reason, undefined, {
+    cause: message || null,
+    function: error instanceof Error && error.stack ? error.stack.split('\n')[1]?.trim() ?? null : null,
+  });
 }
 
 function parse(text: string) {
@@ -372,21 +397,47 @@ export async function readRescuePage(
 }
 
 /** Opening SQLite itself can create an empty file. Check the native directory first. */
-export function verifyDatabaseInventory(names: readonly string[], fresh: boolean) {
-  if (!fresh && !names.includes(OPENINGS_DB_NAME)) throw new StartupBlocked('sqlite');
+export function verifyDatabaseInventory(
+  names: readonly string[],
+  fresh: boolean,
+  openingsDbName: string = OPENINGS_DB_NAME,
+) {
+  const allowed = [
+    openingsDbName,
+    ...['-wal', '-shm', '-journal'].map((ext) => openingsDbName + ext),
+  ];
+  // Product path still recognizes the historical default name during transition.
+  if (openingsDbName !== OPENINGS_DB_NAME) {
+    allowed.push(
+      OPENINGS_DB_NAME,
+      ...['-wal', '-shm', '-journal'].map((ext) => OPENINGS_DB_NAME + ext),
+    );
+  }
+  if (!fresh && !names.includes(openingsDbName) && !names.includes(OPENINGS_DB_NAME)) {
+    throw new StartupBlocked('sqlite');
+  }
   if (
     fresh &&
-    names.some(
-      (name) =>
-        name.startsWith('anychess') &&
-        ![
-          OPENINGS_DB_NAME,
-          ...['-wal', '-shm', '-journal'].map((ext) => OPENINGS_DB_NAME + ext),
-        ].includes(name),
-    )
+    names.some((name) => {
+      if (allowed.includes(name)) return false;
+      // Rehearsal crash window may leave score siblings before the marker stamp.
+      if (
+        openingsDbName !== OPENINGS_DB_NAME &&
+        (name.startsWith('rehearsal-score-') || name.startsWith('anychess-opening-score-'))
+      ) {
+        return false;
+      }
+      return name.startsWith('anychess');
+    })
   )
     throw new StartupBlocked('marker_missing');
   if (
+    !names.includes(openingsDbName) &&
+    names.some((name) => name.startsWith(openingsDbName + '-'))
+  )
+    throw new StartupBlocked('sqlite');
+  if (
+    openingsDbName === OPENINGS_DB_NAME &&
     !names.includes(OPENINGS_DB_NAME) &&
     names.some((name) => name.startsWith(OPENINGS_DB_NAME + '-'))
   )
@@ -405,9 +456,14 @@ async function inspectNativeDirectory(fresh: boolean) {
   const info = await fs.getInfoAsync(uri, {});
   if (typeof info?.exists !== 'boolean') throw new StartupBlocked('unavailable');
   const names = info.exists ? await fs.readDirectoryAsync(uri) : [];
-  verifyDatabaseInventory(names, fresh);
+  const { resolveOpeningsDbName } = await import(
+    '../gameLibrary/sqlite/productRehearsalRuntime.ts'
+  );
+  const dbName = resolveOpeningsDbName(OPENINGS_DB_NAME);
+  verifyDatabaseInventory(names, fresh, dbName);
   if (!fresh) {
-    const file = await fs.getInfoAsync(uri.replace(/\/$/, '') + '/' + OPENINGS_DB_NAME, {});
+    const primary = names.includes(dbName) ? dbName : OPENINGS_DB_NAME;
+    const file = await fs.getInfoAsync(uri.replace(/\/$/, '') + '/' + primary, {});
     if (!file.exists || !file.size) throw new StartupBlocked('sqlite');
   }
 }
@@ -444,11 +500,69 @@ export async function runStorageMigrations(
     if (storage === nativeStartupStorage && open === getOpeningsSqliteDb)
       await inspectNativeDirectory(from === null);
     const db = await open();
-    // 02C synthetic databases must never enter the normal UI / sync lifecycle.
-    if (await db.getFirst('SELECT value FROM meta WHERE key = ?', ['fixture.02c']))
-      throw new StartupBlocked('interrupted');
+    // 02C synthetic databases must never enter the normal UI / sync lifecycle,
+    // except on the isolated product-rehearsal package (real screens + synthetic seal).
+    if (await db.getFirst('SELECT value FROM meta WHERE key = ?', ['fixture.02c'])) {
+      const { isProductRehearsalRuntime } = await import(
+        '../gameLibrary/sqlite/productRehearsalRuntime.ts'
+      );
+      if (!isProductRehearsalRuntime()) throw new StartupBlocked('interrupted');
+    }
     const control = await readControl(db);
     if (control && (control.pending || control.owner !== owner)) throw new StartupBlocked('owner');
+    // Until activation is authorized, never bootstrap stores or sync from a stale KV copy.
+    // Inspect durable barriers first so an interrupted restore is diagnosed, never reset.
+    {
+      const { inspectDurableStorageBarrier, storageBarrierCopy } = await import(
+        './storageCoordination.ts'
+      );
+      const barrier = await inspectDurableStorageBarrier(db, owner);
+      if (barrier.reason !== 'none' && barrier.reason !== 'busy') {
+        const detail = `${storageBarrierCopy(barrier.reason, 'fr')} / ${storageBarrierCopy(barrier.reason, 'en')}`;
+        throw new StartupBlocked(
+          barrier.reason === 'owner_mismatch'
+            ? 'owner'
+            : barrier.reason === 'sqlite_locked'
+              ? 'locked'
+              : barrier.reason === 'async_quota'
+                ? 'quota'
+                : barrier.reason === 'disk_full'
+                  ? 'full'
+                  : 'interrupted',
+          { ...barrier, detail: barrier.detail ?? detail },
+        );
+      }
+    }
+    // Rehearsal only: a valid published SQLite library uses the real store path and
+    // must not re-enter the historical document consumer. Distributed variants keep
+    // assertLegacyLibrary so suspended consumers stay blocked (product02c).
+    let skipLegacyAssert = false;
+    try {
+      const { isProductRehearsalRuntime } = await import(
+        '../gameLibrary/sqlite/productRehearsalRuntime.ts'
+      );
+      if (isProductRehearsalRuntime()) {
+        const { libraryRoute } = await import('../gameLibrary/sqlite/migrationCoordinator.ts');
+        const route = await db.withTransaction((tx) => libraryRoute(tx, owner));
+        skipLegacyAssert = route.backend === 'sqlite_v1';
+      }
+    } catch {
+      skipLegacyAssert = false;
+    }
+    if (!skipLegacyAssert) {
+      try {
+        await assertLegacyLibrary(db);
+      } catch (error) {
+        if (error instanceof Error && error.message === 'consumer_suspended') {
+          const { inspectDurableStorageBarrier } = await import('./storageCoordination.ts');
+          throw new StartupBlocked(
+            'interrupted',
+            await inspectDurableStorageBarrier(db, owner),
+          );
+        }
+        throw error;
+      }
+    }
     if (!control && restoring && !active) throw new StartupBlocked('owner');
     const corpus = restoring ? null : await db.withTransaction(inspectCorpus);
     if (from === null && (control || corpus?.present || restoring || active !== null))

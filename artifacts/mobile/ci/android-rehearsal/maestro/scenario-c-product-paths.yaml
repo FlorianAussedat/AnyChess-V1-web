@@ -1,0 +1,124 @@
+# Scenario C — product paths: library → readable game → rename → prefs → openings.
+# Stockfish unavailable on x86_64 is OK (no engine asserts).
+appId: com.anychess.storage.rehearsal
+---
+- launchApp:
+    clearState: false
+- runFlow: dismiss-system-anr.yaml
+- extendedWaitUntil:
+    visible:
+      id: "home-scroll"
+    timeout: 180000
+- runFlow: dismiss-system-anr.yaml
+- openLink: anychessstoragerehearsal://rehearsal
+- extendedWaitUntil:
+    visible:
+      id: "rehearsal-console"
+    timeout: 120000
+- tapOn:
+    id: "rehearsal-open-library"
+- extendedWaitUntil:
+    visible:
+      id: "parties-library"
+    timeout: 120000
+- assertVisible:
+    id: "parties-library"
+- assertVisible:
+    id: "parties-folder-root"
+- tapOn:
+    id: "parties-folder-root"
+- extendedWaitUntil:
+    visible:
+      id: "parties-folder-child"
+    timeout: 60000
+- tapOn:
+    id: "parties-folder-child"
+- extendedWaitUntil:
+    visible:
+      id: "parties-game-rehearsal-g99"
+    timeout: 60000
+- assertVisible:
+    id: "parties-game-rehearsal-g99"
+- takeScreenshot: scenario-c-library-child
+- tapOn:
+    id: "parties-game-rehearsal-g99"
+- extendedWaitUntil:
+    visible:
+      id: "game-workspace"
+    timeout: 120000
+- assertVisible:
+    id: "game-workspace"
+- assertNotVisible:
+    id: "game-analyzer-error"
+- assertNotVisible: "Something went wrong"
+- assertNotVisible: "Une erreur est survenue"
+- assertNotVisible: "PGN import failed"
+- assertNotVisible: "Échec de l’import PGN"
+- takeScreenshot: scenario-c-reader
+- tapOn:
+    id: "back-btn"
+- extendedWaitUntil:
+    visible:
+      id: "parties-game-rehearsal-g99"
+    timeout: 120000
+- tapOn:
+    id: "parties-rename-rehearsal-g99"
+- extendedWaitUntil:
+    visible:
+      id: "parties-rename-edit"
+    timeout: 60000
+- tapOn:
+    id: "parties-name-input"
+- eraseText: 40
+- inputText: "C-Renamed-99"
+- tapOn:
+    id: "parties-name-save"
+- extendedWaitUntil:
+    visible: "C-Renamed-99"
+    timeout: 120000
+- assertVisible: "C-Renamed-99"
+- assertVisible:
+    id: "parties-game-rehearsal-g99"
+- takeScreenshot: scenario-c-renamed
+- openLink: anychessstoragerehearsal://rehearsal
+- extendedWaitUntil:
+    visible:
+      id: "rehearsal-console"
+    timeout: 120000
+- tapOn:
+    id: "rehearsal-open-preferences"
+- extendedWaitUntil:
+    visible:
+      id: "parametres-screen"
+    timeout: 120000
+- assertVisible:
+    id: "parametres-screen"
+- assertVisible:
+    id: "profil-pref-coordinates"
+- scrollUntilVisible:
+    element:
+      id: "parametres-sauvegardes"
+    direction: DOWN
+    timeout: 60000
+- assertVisible:
+    id: "parametres-sauvegardes"
+- takeScreenshot: scenario-c-prefs
+- openLink: anychessstoragerehearsal://rehearsal
+- extendedWaitUntil:
+    visible:
+      id: "rehearsal-console"
+    timeout: 120000
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-open-openings"
+    direction: DOWN
+    timeout: 60000
+- tapOn:
+    id: "rehearsal-open-openings"
+- extendedWaitUntil:
+    visible:
+      id: "openings-hub-root"
+    timeout: 180000
+- assertVisible:
+    id: "openings-hub-root"
+- takeScreenshot: scenario-c-openings

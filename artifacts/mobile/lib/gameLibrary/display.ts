@@ -37,7 +37,7 @@ export function gameHasUsableName(headers: ImportedGameHeaders): boolean {
 }
 
 /** Title shown in the library: displayName, else players, else event. */
-export function gameLibraryTitle(game: ImportedChessGame): string {
+export function gameLibraryTitle(game: Pick<ImportedChessGame, 'headers' | 'displayName'>): string {
   const named = game.displayName?.trim();
   if (named) return named;
   if (hasUsablePlayers(game.headers)) {
@@ -46,4 +46,10 @@ export function gameLibraryTitle(game: ImportedChessGame): string {
   const event = usableEvent(game.headers);
   if (event) return event;
   return gamePlayersTitle(game.headers);
+}
+
+export function matchesLibraryPick(game: Pick<ImportedChessGame, 'headers' | 'displayName'>, query: string) {
+  const { white, black, event, date } = game.headers;
+  return [gameLibraryTitle(game), white, black, event, date]
+    .filter(Boolean).join(' ').toLowerCase().includes(query.trim().toLowerCase());
 }

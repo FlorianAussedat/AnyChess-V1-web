@@ -11,7 +11,7 @@ import {
   listKvKeysByPrefix,
   readKvDoc,
 } from './openingsCorpus.ts';
-import { readControl } from './workspaceControl.ts';
+import { legacyItem, legacyDocuments } from '../gameLibrary/sqlite/legacyAccess.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import { OPENING_STATS_META_KEY } from '../openingStats/types.ts';
 
@@ -27,6 +27,18 @@ export class OpeningsCorpusKeyValueStorage implements KeyValueStorage {
     this.dbProvider = dbProvider;
   }
 
+  /**
+   * Raw AsyncStorage (or Memory) backend — never the SQLite-routed facade.
+   * Migration coordinators must use this inside SQLite transactions.
+   */
+  getFallback(): KeyValueStorage {
+    return this.fallback;
+  }
+
+  async withLibraryDocuments<T>(action: () => Promise<T>, switching = false) {
+    return legacyDocuments(await this.dbProvider(), action, switching);
+  }
+
   async diagnoseStorage() {
     if (!this.fallback.diagnoseStorage) {
       throw new Error('diagnoseStorage_unavailable');
@@ -34,38 +46,24 @@ export class OpeningsCorpusKeyValueStorage implements KeyValueStorage {
     return this.fallback.diagnoseStorage();
   }
 
-  private async assertLegacyLibrary(write = false) {
-    const db = await this.dbProvider();
-    if (await db.getFirst('SELECT value FROM meta WHERE key = ?', ['fixture.02c'])) {
-      await db.withTransaction(async (tx) => {
-        const control = await readControl(tx);
-        if (!control || control.pending) throw Error('consumer_suspended');
-        // Suspend writes once reserved; suspend reads once published or while
-        // a lock is held so no legacy path races the coordinator.
-        const blocked = await tx.getFirst(
-          "SELECT 1 FROM game_library_meta WHERE workspace_id=? AND generation=0 AND key IN ('migration_lock', 'publication_proof', ?) LIMIT 1",
-          [control.owner, write ? 'migration_lock' : 'active_backend'],
-        );
-        if (blocked) throw Error('consumer_suspended');
-      });
-    }
-  }
-
   async compactItem(key: string): Promise<void> {
-    if (key === StorageKeys.gameLibrary.key) await this.assertLegacyLibrary(true);
+    if (key === StorageKeys.gameLibrary.key)
+      return legacyItem(await this.dbProvider(), async () => { await this.fallback.compactItem?.(key); });
     if (isOpeningsCorpusStorageKey(key)) return;
     await this.fallback.compactItem?.(key);
   }
 
   async getItem(key: string): Promise<string | null> {
-    if (key === StorageKeys.gameLibrary.key) await this.assertLegacyLibrary(false);
+    if (key === StorageKeys.gameLibrary.key)
+      return legacyItem(await this.dbProvider(), () => this.fallback.getItem(key));
     if (!isOpeningsCorpusStorageKey(key)) return this.fallback.getItem(key);
     const db = await this.dbProvider();
     return readKvDoc(db, key);
   }
 
   async setItem(key: string, value: string): Promise<void> {
-    if (key === StorageKeys.gameLibrary.key) await this.assertLegacyLibrary(true);
+    if (key === StorageKeys.gameLibrary.key)
+      return legacyItem(await this.dbProvider(), () => this.fallback.setItem(key, value));
     if (!isOpeningsCorpusStorageKey(key)) {
       await this.fallback.setItem(key, value);
       return;
@@ -76,7 +74,8 @@ export class OpeningsCorpusKeyValueStorage implements KeyValueStorage {
   }
 
   async removeItem(key: string): Promise<void> {
-    if (key === StorageKeys.gameLibrary.key) await this.assertLegacyLibrary(true);
+    if (key === StorageKeys.gameLibrary.key)
+      return legacyItem(await this.dbProvider(), () => this.fallback.removeItem(key));
     if (!isOpeningsCorpusStorageKey(key)) {
       await this.fallback.removeItem(key);
       return;
@@ -91,8 +90,7 @@ export class OpeningsCorpusKeyValueStorage implements KeyValueStorage {
     updater: (current: string | null) => string | null,
     source?: 'cloud',
   ): Promise<void> {
-    if (key === StorageKeys.gameLibrary.key) await this.assertLegacyLibrary(true);
-    if (!isOpeningsCorpusStorageKey(key)) {
+    const updateFallback = async () => {
       if (this.fallback.updateItem) {
         await this.fallback.updateItem(key, updater, source);
         return;
@@ -101,8 +99,10 @@ export class OpeningsCorpusKeyValueStorage implements KeyValueStorage {
       const next = updater(current);
       if (next == null) await this.fallback.removeItem(key);
       else await this.fallback.setItem(key, next);
-      return;
-    }
+    };
+    if (key === StorageKeys.gameLibrary.key)
+      return legacyItem(await this.dbProvider(), updateFallback);
+    if (!isOpeningsCorpusStorageKey(key)) return updateFallback();
     const db = await this.dbProvider();
     const changed = await db.withTransaction(async (tx) => {
       const current = await readKvDoc(tx, key);
@@ -115,7 +115,11 @@ export class OpeningsCorpusKeyValueStorage implements KeyValueStorage {
   }
 
   async multiRemove(keys: string[]): Promise<void> {
-    for (const key of keys) await this.removeItem(key);
+    // Refuse before touching any sibling document in an incompatible batch.
+    const remove = async () => {
+      for (const key of keys) await this.removeItem(key);
+    };
+    return keys.includes(StorageKeys.gameLibrary.key) ? this.withLibraryDocuments(remove) : remove();
   }
 
   async getAllKeys(): Promise<readonly string[]> {

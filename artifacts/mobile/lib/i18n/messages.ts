@@ -1008,7 +1008,10 @@ export type MessageKey =
   | 'backup.scoreRestoreCount'
   | 'backup.scoreRestoreKeep'
   | 'backup.folders'
+  | 'backup.libraryFolders'
+  | 'backup.repertoireFolders'
   | 'backup.lines'
+  | 'backup.openingLines'
   | 'backup.sheets'
   | 'backup.attempts'
   | 'backup.games'
@@ -1021,6 +1024,8 @@ export type MessageKey =
   | 'backup.restoring'
   | 'backup.createSuccess'
   | 'backup.downloadStarted'
+  | 'backup.savedToFolder'
+  | 'backup.sharedFile'
   | 'backup.createFailed'
   | 'backup.restorePreviewTitle'
   | 'backup.restoreWarning'
@@ -1028,6 +1033,8 @@ export type MessageKey =
   | 'backup.restoreCancel'
   | 'backup.restoreSuccess'
   | 'backup.restoreFailed'
+  | 'backup.restoreFailedVerified'
+  | 'backup.restoreFailedUnconfirmed'
   | 'backup.accountMismatch'
   | 'backup.acceptMismatch'
   | 'backup.privacyNote'
@@ -1248,6 +1255,9 @@ export type MessageKey =
   | 'parties.fenInvalid'
   | 'parties.saveAnalysis'
   | 'parties.savedToUnfiled'
+  | 'parties.savedNamedToUnfiled'
+  | 'parties.saveNameTitle'
+  | 'parties.saveNameHint'
   | 'parties.alreadySaved'
   | 'parties.importTitle'
   | 'parties.importLibraryNotice'
@@ -3796,7 +3806,10 @@ const fr: Dict = {
   'backup.scoreRestoreCount': 'Le journal du score sera remplacé par celui du fichier ({count} événements). Une copie du journal actuel sera gardée sur cet appareil.',
   'backup.scoreRestoreKeep': 'Le score actuel sera conservé.',
   'backup.folders': 'Répertoires',
+  'backup.libraryFolders': 'Dossiers de bibliothèque',
+  'backup.repertoireFolders': 'Dossiers de répertoire',
   'backup.lines': 'Variantes d’ouverture',
+  'backup.openingLines': 'Lignes d’ouverture',
   'backup.sheets': 'Fiches pédagogiques',
   'backup.attempts': 'Historique d’entraînement',
   'backup.games': 'Parties personnelles',
@@ -3810,6 +3823,10 @@ const fr: Dict = {
   'backup.createSuccess': 'Sauvegarde créée : {filename}',
   'backup.downloadStarted':
     'Téléchargement démarré ({filename}). Ce n’est pas une confirmation d’enregistrement sur le disque.',
+  'backup.savedToFolder':
+    'Fichier enregistré et relu dans le dossier choisi : {filename}.',
+  'backup.sharedFile':
+    'Fichier {filename} proposé au partage Android. Ce n’est pas une preuve d’enregistrement dans Drive ou le dossier choisi.',
   'backup.createFailed': 'La sauvegarde n’a pas pu être créée.',
   'backup.restorePreviewTitle': 'Aperçu de la sauvegarde',
   'backup.restoreWarning':
@@ -3817,7 +3834,11 @@ const fr: Dict = {
   'backup.restoreConfirm': 'Remplacer mes données',
   'backup.restoreCancel': 'Annuler',
   'backup.restoreSuccess': 'Restauration terminée.',
-  'backup.restoreFailed': 'Restauration impossible. Tes données précédentes ont été conservées ou restaurées.',
+  'backup.restoreFailed': 'Restauration impossible.',
+  'backup.restoreFailedVerified':
+    'Restauration impossible. La génération précédente a été vérifiée et reste active.',
+  'backup.restoreFailedUnconfirmed':
+    'Restauration interrompue. L’état des données précédentes n’a pas pu être confirmé.',
   'backup.accountMismatch':
     'Cette sauvegarde appartient à un autre espace compte. Confirme explicitement pour l’appliquer ici.',
   'backup.acceptMismatch': 'Restaurer dans mon espace actuel',
@@ -3835,7 +3856,7 @@ const fr: Dict = {
   'backup.resumeOnMesDonnees': 'Ouvrir Mes données (choix A / B / C)',
   'backup.recoveryTitle': 'Récupération de sauvegarde',
   'backup.recoveryBody':
-    'Une restauration a été interrompue. Tes protections et la copie de sécurité sont conservées. Réessaie la récupération avant d’utiliser l’application.',
+    'Une restauration a été interrompue. Aucune conservation ni restauration n’est affirmée sans vérification. Réessaie la récupération avant d’utiliser l’application.',
   'backup.recoveryRetry': 'Réessayer la récupération',
   'backup.recoveryBusy': 'Récupération…',
   'backup.invalidFile': 'Fichier de sauvegarde invalide ou incompatible.',
@@ -4069,6 +4090,9 @@ const fr: Dict = {
   'parties.fenInvalid': 'FEN invalide. Vérifie la position saisie.',
   'parties.saveAnalysis': 'Sauvegarder',
   'parties.savedToUnfiled': 'Enregistrée dans « À classer ».',
+  'parties.savedNamedToUnfiled': '« {name} » enregistrée dans « À classer ».',
+  'parties.saveNameTitle': 'Nommer la partie',
+  'parties.saveNameHint': 'Choisis un nom avant l’enregistrement. Sans nom utilisable, la bibliothèque affiche « ? – ? ».',
   'parties.alreadySaved': 'Cette analyse est déjà enregistrée.',
   'parties.importTitle': 'Importer mes parties',
   'parties.importLibraryNotice':
@@ -6718,7 +6742,10 @@ const en: Dict = {
   'backup.scoreRestoreCount': 'The file will replace the score journal ({count} events). A copy of the current journal will stay on this device.',
   'backup.scoreRestoreKeep': 'Your current score will be kept.',
   'backup.folders': 'Repertoires',
+  'backup.libraryFolders': 'Library folders',
+  'backup.repertoireFolders': 'Repertoire folders',
   'backup.lines': 'Opening lines',
+  'backup.openingLines': 'Opening lines',
   'backup.sheets': 'Pedagogical sheets',
   'backup.attempts': 'Training history',
   'backup.games': 'Personal games',
@@ -6732,6 +6759,10 @@ const en: Dict = {
   'backup.createSuccess': 'Backup created: {filename}',
   'backup.downloadStarted':
     'Download started ({filename}). This is not a verified on-disk save.',
+  'backup.savedToFolder':
+    'File saved and re-read in the chosen folder: {filename}.',
+  'backup.sharedFile':
+    'File {filename} offered to Android share. This is not proof that Drive or the chosen folder stored it.',
   'backup.createFailed': 'Could not create the backup.',
   'backup.restorePreviewTitle': 'Backup preview',
   'backup.restoreWarning':
@@ -6739,7 +6770,11 @@ const en: Dict = {
   'backup.restoreConfirm': 'Replace my data',
   'backup.restoreCancel': 'Cancel',
   'backup.restoreSuccess': 'Restore complete.',
-  'backup.restoreFailed': 'Restore failed. Your previous data was kept or rolled back.',
+  'backup.restoreFailed': 'Restore failed.',
+  'backup.restoreFailedVerified':
+    'Restore failed. The previous generation was verified and remains active.',
+  'backup.restoreFailedUnconfirmed':
+    'Restore interrupted. The previous data state could not be confirmed.',
   'backup.accountMismatch':
     'This backup belongs to another account space. Confirm explicitly to apply it here.',
   'backup.acceptMismatch': 'Restore into my current space',
@@ -6757,7 +6792,7 @@ const en: Dict = {
   'backup.resumeOnMesDonnees': 'Open My data (A / B / C choice)',
   'backup.recoveryTitle': 'Backup recovery',
   'backup.recoveryBody':
-    'A restore was interrupted. Protections and the safety copy are kept. Retry recovery before using the app.',
+    'A restore was interrupted. Nothing is claimed kept or restored without verification. Retry recovery before using the app.',
   'backup.recoveryRetry': 'Retry recovery',
   'backup.recoveryBusy': 'Recovering…',
   'backup.invalidFile': 'Invalid or incompatible backup file.',
@@ -6991,6 +7026,9 @@ const en: Dict = {
   'parties.fenInvalid': 'Invalid FEN. Check the position you entered.',
   'parties.saveAnalysis': 'Save',
   'parties.savedToUnfiled': 'Saved to “Unsorted”.',
+  'parties.savedNamedToUnfiled': '“{name}” saved to “Unsorted”.',
+  'parties.saveNameTitle': 'Name this game',
+  'parties.saveNameHint': 'Choose a name before saving. Without a usable name the library shows “? – ?”.',
   'parties.alreadySaved': 'This analysis is already saved.',
   'parties.importTitle': 'Import my games',
   'parties.importLibraryNotice':
@@ -8540,10 +8578,13 @@ export type MessageParams = Record<string, string | number>;
 
 function applyParams(template: string, params?: MessageParams): string {
   if (!params) return template;
-  return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => {
+  const replaceToken = (_: string, key: string) => {
     const value = params[key];
     return value == null ? '' : String(value);
-  });
+  };
+  return template
+    .replace(/\{\{(\w+)\}\}/g, replaceToken)
+    .replace(/\{(\w+)\}/g, replaceToken);
 }
 
 export function translate(

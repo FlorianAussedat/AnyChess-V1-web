@@ -4,6 +4,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -37,7 +38,16 @@ import {
   type LastPersonalBackupMeta,
 } from '@/lib/personalBackup';
 import { buildBackupInventory } from '@/lib/personalBackup/inventory';
+import { StorageKeys } from '@/lib/storage/StorageKeys';
+import {
+  classifyPersonalBackupFailure,
+  formatPersonalBackupFailure,
+  isPersonalBackupAdmissionSuspended,
+} from '@/lib/personalBackup/backupFailure';
+import { writePersonalBackupCreateArtifact } from '@/lib/personalBackup/createArtifact';
+import { decodeAndValidateBackup } from '@/lib/personalBackup/format';
 import { readSyncableDocs } from '@/lib/cloud/accountSpace';
+import { getActiveGameLibraryStore } from '@/lib/gameLibrary/activeLibraryStore';
 
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} o`;
@@ -73,15 +83,89 @@ export default function SauvegardesScreen() {
   const [previewRaw, setPreviewRaw] = useState<string | null>(null);
   const [syncHeld, setSyncHeld] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Create phase succeeded (validated .anychess) — independent of Android transfer. */
+  const [createProof, setCreateProof] = useState<{
+    filename: string;
+    byteSize: number;
+    artifactName: string;
+  } | null>(null);
+  const [createPhase, setCreatePhase] = useState<'idle' | 'ok' | 'failed'>(
+    'idle',
+  );
+  const [exportPhase, setExportPhase] = useState<
+    'idle' | 'pending' | 'saved' | 'unavailable' | 'failed' | 'cancelled'
+  >('idle');
+  const [sharePhase, setSharePhase] = useState<
+    'idle' | 'skipped' | 'file' | 'cancelled' | 'failed' | 'unavailable'
+  >('idle');
+  const [transferPhase, setTransferPhase] = useState<
+    | 'idle'
+    | 'pending'
+    | 'saved'
+    | 'shared-file'
+    | 'download-started'
+    | 'cancelled'
+    | 'failed'
+  >('idle');
 
-  const refresh = useCallback(async () => {
-    const last = await readLastPersonalBackupMeta(defaultKeyValueStorage);
-    setMeta(last);
-    setLastFileSize(last?.byteSize ?? null);
-    const docs = await readSyncableDocs(defaultKeyValueStorage);
-    setLiveInventory(buildBackupInventory(docs));
-    setSyncHeld(cloudSyncEngine.isPersonalBackupHold());
-  }, []);
+  const refresh = useCallback(
+    async (opts?: { retainError?: boolean }) => {
+      const last = await readLastPersonalBackupMeta(defaultKeyValueStorage);
+      setMeta(last);
+      setLastFileSize(last?.byteSize ?? null);
+      setSyncHeld(cloudSyncEngine.isPersonalBackupHold());
+      try {
+        const docs = await readSyncableDocs(defaultKeyValueStorage);
+        setLiveInventory(buildBackupInventory(docs));
+        return;
+      } catch (error) {
+        // Published / suspended admission: soft inventory — never report as createFailed.
+        if (isPersonalBackupAdmissionSuspended(error)) {
+          /* fall through to published store inventory */
+        } else if (!opts?.retainError) {
+          // Inventory probe only — do not masquerade as a create failure when
+          // retainError (post-create/finally) must keep the operation diagnostic.
+          const failure = classifyPersonalBackupFailure(error, 'admission');
+          setError(
+            formatPersonalBackupFailure(failure, t('backup.createFailed')),
+          );
+          return;
+        } else {
+          // retainError: skip clobbering; still try published inventory below.
+        }
+      }
+      // Published SQLite: legacy document read is suspended — inventory
+      // from the active library store (games/folders) plus last-export meta.
+      try {
+        const store = getActiveGameLibraryStore();
+        const counts = await store.libraryCounts();
+        const repertoireDocs: Record<string, string | null> = {
+          [StorageKeys.repertoires.key]: await defaultKeyValueStorage.getItem(
+            StorageKeys.repertoires.key,
+          ),
+          [StorageKeys.openingReviewLineActivation.key]: await defaultKeyValueStorage.getItem(
+            StorageKeys.openingReviewLineActivation.key,
+          ),
+        };
+        const repertoire = buildBackupInventory(repertoireDocs);
+        setLiveInventory({
+          folderCount: repertoire.folderCount,
+          libraryFolderCount: counts.folders,
+          fileCount: repertoire.fileCount,
+          lineCount: repertoire.lineCount,
+          sheetCount: repertoire.sheetCount,
+          attemptCount: repertoire.attemptCount,
+          gameCount: counts.games,
+          preferencesIncluded: last?.inventory.preferencesIncluded ?? false,
+          docKeyCount: last?.inventory.docKeyCount ?? 0,
+          scoreEventCount: last?.inventory.scoreEventCount,
+        });
+      } catch {
+        setLiveInventory(last?.inventory ?? null);
+      }
+    },
+    [t],
+  );
 
   useEffect(() => {
     void refresh();
@@ -103,6 +187,11 @@ export default function SauvegardesScreen() {
     if (busy) return;
     setBusy(true);
     setError(null);
+    setCreateProof(null);
+    setCreatePhase('idle');
+    setExportPhase('idle');
+    setSharePhase('idle');
+    setTransferPhase('idle');
     setProgressLabel(t('backup.progressCollect'));
     try {
       const created = await createPersonalBackup({
@@ -113,37 +202,64 @@ export default function SauvegardesScreen() {
           if (p.phase === 'write') setProgressLabel(t('backup.progressWrite'));
         },
       });
+      const decoded = await decodeAndValidateBackup(created.fileText);
+      if (!decoded.ok) {
+        throw new Error(`export_self_invalid:${decoded.issue}`);
+      }
+      // Create phase: write + read back the internal .anychess before any SAF / share.
+      const artifact = await writePersonalBackupCreateArtifact(
+        created.filename,
+        created.fileText,
+      );
+      if (Platform.OS !== 'web' && !artifact) {
+        throw new Error('create_artifact_missing');
+      }
+      setCreateProof({
+        filename: created.filename,
+        byteSize: artifact?.byteSize ?? created.byteSize,
+        artifactName: artifact?.artifactName ?? created.filename,
+      });
+      setCreatePhase('ok');
+      setLiveInventory(created.meta.inventory);
+      setLastFileSize(artifact?.byteSize ?? created.byteSize);
+      await writeLastPersonalBackupMeta(defaultKeyValueStorage, {
+        ...created.meta,
+        byteSize: artifact?.byteSize ?? created.byteSize,
+      });
+      setMeta({
+        ...created.meta,
+        byteSize: artifact?.byteSize ?? created.byteSize,
+      });
+      setExportPhase('pending');
+      setTransferPhase('pending');
       setProgressLabel(t('files.export'));
-      let transfer = await transferPersonalBackupFile(
+      const exported = await transferPersonalBackupFile(
         'file',
         created.filename,
         created.fileText,
       );
-      if (transfer.kind === 'unavailable' || transfer.kind === 'failed') {
-        transfer = await transferPersonalBackupFile(
-          'share',
-          created.filename,
-          created.fileText,
-        );
-      }
-      if (transfer.kind === 'cancelled') {
-        return;
-      }
-      // Verified on-disk / file-attachment delivery only — not web download or raw text share.
-      const verifiedSave =
-        transfer.kind === 'saved' || transfer.kind === 'sharedFile';
-      if (verifiedSave) {
-        await writeLastPersonalBackupMeta(defaultKeyValueStorage, created.meta);
-        setMeta(created.meta);
-        setLastFileSize(created.byteSize);
-        setLiveInventory(created.meta.inventory);
+      if (exported.kind === 'saved') {
+        setExportPhase('saved');
+        setSharePhase('skipped');
+        setTransferPhase('saved');
         presentAppDialog({
           title: t('backup.title'),
-          message: t('backup.createSuccess', { filename: created.filename }),
+          message: t('backup.savedToFolder', { filename: created.filename }),
           variant: 'info',
           actions: [{ label: t('common.close'), onPress: () => {} }],
         });
-      } else if (transfer.kind === 'downloadStarted') {
+        return;
+      }
+      if (exported.kind === 'cancelled') {
+        setExportPhase('cancelled');
+        setSharePhase('skipped');
+        setTransferPhase('cancelled');
+        return;
+      }
+      if (exported.kind === 'downloadStarted') {
+        setExportPhase('unavailable');
+        setSharePhase('skipped');
+        setTransferPhase('download-started');
         presentAppDialog({
           title: t('backup.title'),
           message: t('backup.downloadStarted', {
@@ -152,18 +268,54 @@ export default function SauvegardesScreen() {
           variant: 'info',
           actions: [{ label: t('common.close'), onPress: () => {} }],
         });
-      } else {
-        setError(t('backup.createFailed'));
         return;
       }
+      setExportPhase(exported.kind === 'failed' ? 'failed' : 'unavailable');
+      const shared = await transferPersonalBackupFile(
+        'share',
+        created.filename,
+        created.fileText,
+      );
+      if (shared.kind === 'sharedFile') {
+        setSharePhase('file');
+        setTransferPhase('shared-file');
+        presentAppDialog({
+          title: t('backup.title'),
+          message: t('backup.sharedFile', { filename: created.filename }),
+          variant: 'info',
+          actions: [{ label: t('common.close'), onPress: () => {} }],
+        });
+        return;
+      }
+      if (shared.kind === 'cancelled') {
+        setSharePhase('cancelled');
+        setTransferPhase('cancelled');
+        return;
+      }
+      setSharePhase(shared.kind === 'failed' ? 'failed' : 'unavailable');
+      setTransferPhase('failed');
+      const failure = classifyPersonalBackupFailure(
+        shared.kind === 'unavailable' || exported.kind === 'unavailable'
+          ? 'transfer_unavailable'
+          : 'transfer_failed',
+        'transfer',
+      );
+      setError(formatPersonalBackupFailure(failure, t('backup.createFailed')));
+      return;
     } catch (error) {
-      setError(t(error instanceof Error && error.message === 'score_attachment_too_large'
-        ? 'backup.scoreBackupTooLarge'
-        : 'backup.createFailed'));
+      setCreatePhase((prev) => (prev === 'ok' ? prev : 'failed'));
+      setTransferPhase('failed');
+      const failure = classifyPersonalBackupFailure(error);
+      const userKey =
+        failure.code === 'score_attachment_too_large'
+          ? 'backup.scoreBackupTooLarge'
+          : 'backup.createFailed';
+      setError(formatPersonalBackupFailure(failure, t(userKey)));
     } finally {
       setBusy(false);
       setProgressLabel(null);
-      await refresh();
+      // Never let inventory probe overwrite create/transfer diagnostics.
+      await refresh({ retainError: true });
     }
   };
 
@@ -210,8 +362,16 @@ export default function SauvegardesScreen() {
       });
       setPreview(null);
       setPreviewRaw(null);
-      if (!report.ok) {
-        setError(t('backup.restoreFailed'));
+      const publishedRestore =
+        report.ok && 'workspaceRestore' in report
+          ? (report as { workspaceRestore?: { verified?: boolean } }).workspaceRestore
+          : null;
+      if (!report.ok || (publishedRestore && publishedRestore.verified !== true)) {
+        const failure = classifyPersonalBackupFailure(
+          report.ok ? 'workspace_restore_unverified' : (report.detail ?? report.reason),
+          'restore_apply',
+        );
+        setError(formatPersonalBackupFailure(failure, t('backup.restoreFailedUnconfirmed')));
         return;
       }
       setSyncHeld(true);
@@ -222,8 +382,18 @@ export default function SauvegardesScreen() {
         actions: [{ label: t('common.close'), onPress: () => {} }],
       });
       await refresh();
-    } catch {
-      setError(t('backup.restoreFailed'));
+    } catch (error) {
+      const failure = classifyPersonalBackupFailure(error, 'restore_apply');
+      const recovery = (error as { restoreRecovery?: { outcome?: string; previousGenerationVerified?: boolean } })
+        .restoreRecovery;
+      const verified =
+        recovery?.outcome === 'aborted' && recovery.previousGenerationVerified === true;
+      setError(
+        formatPersonalBackupFailure(
+          failure,
+          t(verified ? 'backup.restoreFailedVerified' : 'backup.restoreFailedUnconfirmed'),
+        ),
+      );
     } finally {
       setBusy(false);
       setProgressLabel(null);
@@ -235,12 +405,19 @@ export default function SauvegardesScreen() {
     return [
       {
         key: 'folders',
-        label: t('backup.folders'),
+        label: t('backup.libraryFolders'),
+        value: t('backup.folderCount', {
+          count: inventory.libraryFolderCount ?? 0,
+        }),
+      },
+      {
+        key: 'repertoire-folders',
+        label: t('backup.repertoireFolders'),
         value: t('backup.folderCount', { count: inventory.folderCount }),
       },
       {
         key: 'lines',
-        label: t('backup.lines'),
+        label: t('backup.openingLines'),
         value: t('backup.lineCount', { count: inventory.lineCount }),
       },
       {
@@ -359,6 +536,50 @@ export default function SauvegardesScreen() {
         </Text>
       ) : null}
 
+      {createProof ? (
+        <View style={{ marginBottom: 8 }} testID="sauvegardes-create-ok">
+          <Text
+            style={{
+              color: colors.foreground,
+              fontFamily: DesignTokens.typography.weightSemiBold,
+            }}
+            testID="sauvegardes-create-filename"
+          >
+            {createProof.filename}
+          </Text>
+          <Text
+            style={{ color: colors.mutedForeground, marginTop: 2, fontSize: 13 }}
+            testID="sauvegardes-create-artifact"
+          >
+            {createProof.artifactName} · {formatBytes(createProof.byteSize)}
+          </Text>
+          <Text
+            style={{ color: colors.mutedForeground, marginTop: 2, fontSize: 12 }}
+            testID={`sauvegardes-create-${createPhase}`}
+          >
+            {`create:${createPhase}`}
+          </Text>
+          <Text
+            style={{ color: colors.mutedForeground, marginTop: 2, fontSize: 12 }}
+            testID={`sauvegardes-export-${exportPhase}`}
+          >
+            {`export:${exportPhase}`}
+          </Text>
+          <Text
+            style={{ color: colors.mutedForeground, marginTop: 2, fontSize: 12 }}
+            testID={`sauvegardes-share-${sharePhase}`}
+          >
+            {`share:${sharePhase}`}
+          </Text>
+          <Text
+            style={{ color: colors.mutedForeground, marginTop: 2, fontSize: 12 }}
+            testID={`sauvegardes-transfer-${transferPhase}`}
+          >
+            {`transfer:${transferPhase}`}
+          </Text>
+        </View>
+      ) : null}
+
       <Pressable
         onPress={() => void onCreate()}
         disabled={busy}
@@ -449,12 +670,21 @@ export default function SauvegardesScreen() {
         body={
           preview
             ? [
-                t('backup.folderCount', {
-                  count: preview.envelope.inventory.folderCount,
-                }),
-                t('backup.lineCount', {
-                  count: preview.envelope.inventory.lineCount,
-                }),
+                t('backup.libraryFolders') +
+                  ': ' +
+                  t('backup.folderCount', {
+                    count: preview.envelope.inventory.libraryFolderCount ?? 0,
+                  }),
+                t('backup.repertoireFolders') +
+                  ': ' +
+                  t('backup.folderCount', {
+                    count: preview.envelope.inventory.folderCount,
+                  }),
+                t('backup.openingLines') +
+                  ': ' +
+                  t('backup.lineCount', {
+                    count: preview.envelope.inventory.lineCount,
+                  }),
                 t('backup.gameCount', {
                   count: preview.envelope.inventory.gameCount,
                 }),

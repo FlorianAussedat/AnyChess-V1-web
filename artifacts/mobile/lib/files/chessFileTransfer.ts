@@ -18,6 +18,10 @@ export type FileTransferRuntime = {
   document?: Pick<Document, 'createElement' | 'body'>;
   urls?: Pick<typeof URL, 'createObjectURL' | 'revokeObjectURL'>;
   shareText: (text: string) => Promise<'shared' | 'cancelled'>;
+  shareFile?: (
+    uri: string,
+    options: { mimeType: string; dialogTitle: string },
+  ) => Promise<'shared' | 'cancelled' | 'unavailable'>;
   copyText: (text: string) => Promise<boolean>;
 };
 let injected: FileTransferRuntime | null = null;
@@ -38,6 +42,25 @@ export function fileTransferRuntime(): FileTransferRuntime {
     shareText: async (text) => {
       const result = await Share.share({ message: text });
       return result.action === Share.dismissedAction ? 'cancelled' : 'shared';
+    },
+    shareFile: async (uri, options) => {
+      // expo-sharing attaches the file URI. RN Share.share({ url, message })
+      // is ignored as an attachment on Android and shares `message` as text.
+      const Sharing = await import('expo-sharing');
+      if (!(await Sharing.isAvailableAsync())) return 'unavailable';
+      try {
+        await Sharing.shareAsync(uri, {
+          mimeType: options.mimeType,
+          dialogTitle: options.dialogTitle,
+          UTI: 'public.data',
+        });
+        return 'shared';
+      } catch (error) {
+        if (error instanceof Error && /cancel|dismiss/i.test(error.message)) {
+          return 'cancelled';
+        }
+        return 'unavailable';
+      }
     },
     copyText: async (text) =>
       (await import('../clipboard.ts')).copyToClipboard(text),

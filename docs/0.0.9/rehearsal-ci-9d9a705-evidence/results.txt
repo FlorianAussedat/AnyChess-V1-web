@@ -1,0 +1,3 @@
+PASS scenario A
+PASS scenario B
+FAIL scenario C exit=1

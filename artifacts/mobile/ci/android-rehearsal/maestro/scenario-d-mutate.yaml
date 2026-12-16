@@ -1,0 +1,68 @@
+# Scenario D (part 1) — mutate published library before Android force-stop.
+# Recipe runs `am force-stop` then scenario-d-verify.yaml.
+appId: com.anychess.storage.rehearsal
+---
+- launchApp:
+    clearState: false
+- runFlow: dismiss-system-anr.yaml
+- extendedWaitUntil:
+    visible:
+      id: "home-scroll"
+    timeout: 180000
+- runFlow: dismiss-system-anr.yaml
+- openLink: anychessstoragerehearsal://rehearsal
+- extendedWaitUntil:
+    visible:
+      id: "rehearsal-console"
+    timeout: 120000
+- assertVisible:
+    id: "rehearsal-sticky-footer"
+- assertVisible:
+    id: "rehearsal-footer-backend-sqlite_v1"
+- assertVisible:
+    id: "rehearsal-footer-games-100"
+- tapOn:
+    id: "rehearsal-open-library"
+- extendedWaitUntil:
+    visible:
+      id: "parties-library"
+    timeout: 120000
+- tapOn:
+    id: "parties-folder-root"
+- extendedWaitUntil:
+    visible:
+      id: "parties-folder-child"
+    timeout: 60000
+- tapOn:
+    id: "parties-folder-child"
+- extendedWaitUntil:
+    visible:
+      id: "parties-game-rehearsal-g98"
+    timeout: 60000
+- tapOn:
+    id: "parties-rename-rehearsal-g98"
+- extendedWaitUntil:
+    visible:
+      id: "parties-rename-edit"
+    timeout: 60000
+- tapOn:
+    id: "parties-name-input"
+- eraseText: 40
+- inputText: "D-Persist-98"
+- tapOn:
+    id: "parties-name-save"
+- extendedWaitUntil:
+    visible: "D-Persist-98"
+    timeout: 120000
+- assertVisible: "D-Persist-98"
+- assertVisible:
+    id: "parties-game-rehearsal-g98"
+- takeScreenshot: scenario-d-mutated
+- openLink: anychessstoragerehearsal://rehearsal
+- extendedWaitUntil:
+    visible:
+      id: "rehearsal-console"
+    timeout: 120000
+- assertVisible:
+    id: "rehearsal-footer-games-100"
+- takeScreenshot: scenario-d-pre-force-stop

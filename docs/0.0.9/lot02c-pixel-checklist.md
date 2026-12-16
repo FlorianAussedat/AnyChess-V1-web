@@ -23,3 +23,40 @@
 ## Critères de refus
 
 Écart de contenu même unique, attribution ambiguë, mutation de la source, double écriture, publication incomplète, dépôt obsolète accepté, restauration non démontrée, régression inexpliquée ou budgets non approuvés interdisent l’activation. Geler l’espace concerné et conserver toutes les représentations. Aucune désinstallation, rétrogradation, purge, réinitialisation ou resynchronisation forcée.
+
+## Passe 4 · future recette des services AnyChess isolés
+
+**Aucune exécution autorisée par cette passe.** vc13 qualifie le moteur Storage Lab. Elle ne contient pas ces chemins. Aucun besoin de réinstaller le Lab. Ne jamais sélectionner le répertoire de données d’AnyChess ou un compte personnel.
+
+### Avant de demander une APK de recette
+
+- [ ] Revue indépendante des accès natifs. Garder `ANDROID_PRODUCT_REHEARSAL=false` dans les clients distribués. Préparer une cible exclusivement de recette avec identité, répertoire privé, KV préfixés et bases corpus et score synthétiques disjoints. Vérifier les refus sur client ordinaire, namespace inconnu et base sans sceau.
+- [ ] Brancher une fabrique unique des stores et de la session isolée dans les écrans concernés. Aucun singleton global, fournisseur de profil ou transport réel. Préparer des comptes mémoire et une sentinelle qui échoue sur tout accès réseau.
+- [ ] Préparer les écrans de statut et de reprise explicite, l’exclusion des lecteurs et écrivains concurrents de tous les moteurs, le contrôle des fichiers après redémarrage et une estimation de l’espace pour deux archives, générations, corpus stationnés et journaux SQLite.
+- [ ] Faire valider la liste des échecs préexistants et les limites connues. L’autorisation de construire une APK de recette doit être distincte de toute activation.
+
+### Séquence à exécuter ultérieurement
+
+1. Noter SHA, variante, version Android, identités synthétiques, empreintes par document et espace disponible. Démarrer en mode avion en invité, puis ouvrir les vraies vues bibliothèque, recherche, dossiers, lecteur, analyseur et sélecteur. Vérifier qu’une erreur ne donne jamais une liste vide publiée.
+2. Préparer des espaces déjà liés avec PGN annotés, variantes, analyses, score, historique mensuel, SRS et préférences distinctes. Comparer les archives v1 et v2 avant et après les éditions, vérifier les tombstones, le retour invité, A → B → A, puis un jeton expiré. Retarder une lecture et une écriture de A jusqu’au retour à A. Elles doivent être refusées.
+3. Restaurer avec une sauvegarde de sécurité confirmée. Arrêter le processus Android à chaque point contrôlé dans des essais distincts, après préparation, lot validé, publication SQL, écriture KV, commit du score, puis décision finale. Consigner le changement de PID et le curseur à la reprise. Après publication seule, les écrans doivent encore rester bloqués.
+4. Rouvrir sans jeton, lire l’état, reprendre explicitement, fermer et relire indépendamment. Contrôler digests, relations, contenu et ordre, projections, compteurs, score, absence de doublons et de source réécrite, `integrity_check` et `foreign_key_check`. Refaire la coupure pendant une transition de compte.
+5. Injecter sur copies de travail un segment manquant, une archive altérée, un conflit de préférence et de score, une lecture native impossible et un budget disque insuffisant. Conserver preuves et sauvegardes. Mesurer durée, mémoire observée et croissance disque par édition. Aucune réussite partielle, aucune synchronisation et aucun nettoyage.
+
+Un écart de propriétaire, un accès au stockage distribué, une perte de champ, une reprise ambiguë ou un envoi réseau arrête la recette. Conserver les fichiers isolés pour analyse.
+
+## Passe 5 · préparation sans APK
+
+Voir [lot02c-android-rehearsal.md](lot02c-android-rehearsal.md). Checklist logicielle initiale ; à l’époque package Expo / écrans / frontiers encore ouverts. `ANDROID_PRODUCT_REHEARSAL=false`. Verdict B historique.
+
+## Passe 6 · prêt logiciel, APK sur accord uniquement
+
+Voir [lot02c-android-rehearsal.md](lot02c-android-rehearsal.md) et [rapport](lot02c-readiness-report.md). **Verdict A** : config Expo `rehearsal`, injection écrans, gates score/prefs et harnais physiques sont en place sous Node. **Ne pas construire l’APK** tant que Florian n’a pas donné son accord explicite.
+
+### Après accord et install (à exécuter plus tard)
+
+- [ ] Mode avion ; confirmer package `com.anychess.storage.rehearsal` et absence de secrets.
+- [ ] Boot : bibliothèque synthétique visible dans les écrans parties / import / sélecteur.
+- [ ] Armer chaque frontier ; force-stop Android ; rouvrir ; comparer `verifyIndependentlyAfterReopen` et digests.
+- [ ] Pendant restore exclusive : écriture score / préférences refusée.
+- [ ] Exporter le rapport anonymisé ; aucun envoi réseau.

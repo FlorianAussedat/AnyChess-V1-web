@@ -47,12 +47,25 @@ import {
   shouldBypassProductBootstrap,
 } from '@/lib/storageLab/environment.ts';
 import { StorageLabScreen } from '@/components/storageLab/StorageLabScreen.tsx';
+import { isProductRehearsalRuntime } from '@/lib/gameLibrary/sqlite/productRehearsalRuntime.ts';
+import { RehearsalBootScreen } from '@/components/rehearsal/RehearsalBootScreen.tsx';
+import { RehearsalIdentityCard } from '@/components/rehearsal/RehearsalIdentityCard';
+import {
+  readRehearsalBuildIdentity,
+  type RehearsalBuildIdentity,
+} from '@/lib/gameLibrary/sqlite/rehearsalBuildIdentity.ts';
+import {
+  readRehearsalRestoreDiagnostics,
+  type RehearsalRestoreDiagnostics,
+} from '@/lib/gameLibrary/sqlite/productRehearsalSession.ts';
 
 holdNativeSplash();
 
 const queryClient = new QueryClient();
 /** Evaluated once at module load — uses EXPO_PUBLIC_* and/or baked expo config. */
 const STORAGE_LAB = shouldBypassProductBootstrap();
+/** Isolated recipe package — instrumented boot UI instead of an indefinite splash. */
+const PRODUCT_REHEARSAL = !STORAGE_LAB && isProductRehearsalRuntime();
 
 /**
  * Root navigator. Each game mode is its own route with its own isolated
@@ -119,7 +132,37 @@ function PersonalBackupRecoveryScreen({
   const [page, setPage] = useState<Awaited<ReturnType<typeof readRescuePage>> | null>(null);
   const [reading, setReading] = useState(false);
   const [denied, setDenied] = useState(false);
+  const [diagnosticBusy, setDiagnosticBusy] = useState(false);
+  const [diagnosticCopied, setDiagnosticCopied] = useState(false);
+  const [rehearsalRuntime, setRehearsalRuntime] = useState(false);
+  const [identity, setIdentity] = useState<RehearsalBuildIdentity | null>(null);
+  const [restoreDiag, setRestoreDiag] = useState<RehearsalRestoreDiagnostics | null>(null);
   const fr = language === 'fr';
+  useEffect(() => {
+    let cancelled = false;
+    void import('@/lib/gameLibrary/sqlite/productRehearsalRuntime.ts').then((mod) => {
+      const rehearsal = mod.isProductRehearsalRuntime();
+      if (!cancelled) setRehearsalRuntime(rehearsal);
+      if (!rehearsal) return;
+      void readRehearsalBuildIdentity()
+        .then((next) => {
+          if (!cancelled) setIdentity(next);
+        })
+        .catch(() => {
+          if (!cancelled) setIdentity(null);
+        });
+      void readRehearsalRestoreDiagnostics()
+        .then((next) => {
+          if (!cancelled) setRestoreDiag(next);
+        })
+        .catch(() => {
+          if (!cancelled) setRestoreDiag(null);
+        });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const consult = async (index: number) => {
     setPage(null);
     setReading(true);
@@ -131,12 +174,29 @@ function PersonalBackupRecoveryScreen({
       setReading(false);
     }
   };
+  const copyRehearsalDiagnostic = async () => {
+    if (diagnosticBusy) return;
+    setDiagnosticBusy(true);
+    setDiagnosticCopied(false);
+    try {
+      const { buildRehearsalBlockedDiagnostic } = await import(
+        '@/lib/gameLibrary/sqlite/productRehearsalBootstrap.ts'
+      );
+      const { copyToClipboard } = await import('@/lib/clipboard');
+      await copyToClipboard(await buildRehearsalBlockedDiagnostic({ reason }));
+      setDiagnosticCopied(true);
+    } catch {
+      setDiagnosticCopied(false);
+    } finally {
+      setDiagnosticBusy(false);
+    }
+  };
   const button = (label: string, action: () => void, id?: string) => (
     <Pressable
       accessibilityRole="button"
       onPress={action}
-      disabled={busy || reading}
-      style={[styles.recoveryButton, (busy || reading) && { opacity: 0.6 }]}
+      disabled={busy || reading || diagnosticBusy}
+      style={[styles.recoveryButton, (busy || reading || diagnosticBusy) && { opacity: 0.6 }]}
       testID={id}
     >
       <Text style={styles.recoveryButtonText}>{label}</Text>
@@ -152,9 +212,20 @@ function PersonalBackupRecoveryScreen({
       </Text>
       <Text style={styles.recoveryBody}>
         {fr
-          ? 'Chargement et synchronisation suspendus. Conservez les fichiers et l’installation. Si le problème persiste, demandez une récupération assistée avec le code ci-dessus.'
-          : 'Loading and sync are paused. Keep your files and the app installed. If the issue persists, request assisted recovery with the code above.'}
+          ? 'Chargement et synchronisation suspendus. Ne désinstallez pas l’application et n’effacez pas ses données. Aucune conservation ni restauration n’est affirmée sans vérification. Si le problème persiste, demandez une récupération assistée avec le code ci-dessus.'
+          : 'Loading and sync are paused. Do not uninstall the app or clear its data. Nothing is claimed kept or restored without verification. If the issue persists, request assisted recovery with the code above.'}
       </Text>
+      {rehearsalRuntime ? <RehearsalIdentityCard identity={identity} compact /> : null}
+      {rehearsalRuntime ? (
+        <Text selectable style={styles.recoveryBody}>
+          {fr ? 'Récupération' : 'Recovery'}: {restoreDiag?.recovery.state ?? '—'}
+          {'\n'}
+          {restoreDiag?.detail ??
+            (fr
+              ? 'État de restauration non lu.'
+              : 'Restore state not read.')}
+        </Text>
+      ) : null}
       {button(fr ? 'English' : 'Français', () => setLanguage(fr ? 'en' : 'fr'))}
       {button(
         busy ? (fr ? 'Vérification…' : 'Checking…') : fr ? 'Réessayer' : 'Retry',
@@ -165,6 +236,22 @@ function PersonalBackupRecoveryScreen({
         },
         'personal-backup-recovery-retry',
       )}
+      {rehearsalRuntime &&
+        button(
+          diagnosticBusy
+            ? fr
+              ? 'Préparation…'
+              : 'Preparing…'
+            : diagnosticCopied
+              ? fr
+                ? 'Diagnostic copié'
+                : 'Diagnostic copied'
+              : fr
+                ? 'Copier le diagnostic recette'
+                : 'Copy recipe diagnostic',
+          () => void copyRehearsalDiagnostic(),
+          'rehearsal-blocked-diagnostic-copy',
+        )}
       {!page &&
         !denied &&
         !busy &&
@@ -213,11 +300,14 @@ export default function RootLayout() {
   const [attempt, setAttempt] = useState(0);
   const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [introDone, setIntroDone] = useState(STORAGE_LAB);
+  const [rehearsalBooting, setRehearsalBooting] = useState(PRODUCT_REHEARSAL);
 
   const appReady = Boolean(fontsLoaded || fontError) && ready;
+  const fontsReady = Boolean(fontsLoaded || fontError);
 
   useEffect(() => {
-    if (STORAGE_LAB) {
+    if (STORAGE_LAB || PRODUCT_REHEARSAL) {
+      // Rehearsal: hide native splash immediately so the instrumented boot UI can paint.
       void SplashScreen.hideAsync().catch(() => {});
       return;
     }
@@ -232,33 +322,84 @@ export default function RootLayout() {
   useEffect(() => {
     if (STORAGE_LAB) return;
     let cancelled = false;
-    void startLocalWorkspace({
-      inspect: runStorageMigrations,
-      recover: runPersonalBackupBootGate,
-      cancelled: () => cancelled,
-      load: async () => {
-        await loadActivitySessions();
-        await preferencesStore.loadForStartup();
-      },
-      enable: () => {
-        setFailure(null);
-        setReady(true);
-        bindCloudLifecycle();
-        void hydrateCloudSession()
-          .then(async () => {
-            if (cancelled) return;
-            bindPgnTranslationLifecycle();
-            await reconcilePgnTranslationAfterBoot();
-          })
-          .catch((error) => getActiveCloudEngine().noteBackgroundFailure('boot.hydrate', error));
-      },
-    }).catch((error) => {
-      if (cancelled) return;
-      const issue = startupFailure(error);
-      setFailure(issue.reason);
-      setRecoveryBusy(false);
-      void SplashScreen.hideAsync().catch(() => {});
-    });
+    void (async () => {
+      try {
+        // Storage Lab vc2/vc3 lesson: detect the isolated package before product
+        // marker protections. Rehearsal keeps real product screens after bootstrap.
+        if (PRODUCT_REHEARSAL || isProductRehearsalRuntime()) {
+          setRehearsalBooting(true);
+          const { bootstrapProductRehearsalWorkspace } = await import(
+            '@/lib/gameLibrary/sqlite/productRehearsalBootstrap.ts'
+          );
+          const {
+            beginRehearsalBootStep,
+            endRehearsalBootStep,
+          } = await import('@/lib/gameLibrary/sqlite/productRehearsalBootProgress.ts');
+          await bootstrapProductRehearsalWorkspace();
+          if (cancelled) return;
+          beginRehearsalBootStep('load_preferences', 'Chargement des préférences');
+          await loadActivitySessions();
+          await preferencesStore.loadForStartup();
+          endRehearsalBootStep('load_preferences');
+          if (cancelled) return;
+          beginRehearsalBootStep('mount_ui', 'Montage de l’interface produit');
+          setFailure(null);
+          setReady(true);
+          setRehearsalBooting(false);
+          endRehearsalBootStep('mount_ui');
+          // Never hydrate cloud / remote services on the recipe package.
+          return;
+        }
+        await startLocalWorkspace({
+          inspect: runStorageMigrations,
+          recover: runPersonalBackupBootGate,
+          cancelled: () => cancelled,
+          load: async () => {
+            await loadActivitySessions();
+            await preferencesStore.loadForStartup();
+          },
+          enable: () => {
+            setFailure(null);
+            setReady(true);
+            void (async () => {
+              bindCloudLifecycle();
+              try {
+                await hydrateCloudSession();
+                if (cancelled) return;
+                bindPgnTranslationLifecycle();
+                await reconcilePgnTranslationAfterBoot();
+              } catch (error) {
+                getActiveCloudEngine().noteBackgroundFailure('boot.hydrate', error);
+              }
+            })();
+          },
+        });
+      } catch (error) {
+        if (cancelled) return;
+        if (PRODUCT_REHEARSAL || isProductRehearsalRuntime()) {
+          try {
+            const { recordRehearsalBootFailure } = await import(
+              '@/lib/gameLibrary/sqlite/productRehearsalBootstrap.ts'
+            );
+            recordRehearsalBootFailure(error, {
+              stage: 'blocked',
+              function:
+                error instanceof Error
+                  ? error.stack?.split('\n')[1]?.trim() ?? 'bootstrapProductRehearsalWorkspace'
+                  : 'bootstrapProductRehearsalWorkspace',
+              step: 'boot_catch',
+            });
+          } catch {
+            /* diagnostic best-effort */
+          }
+        }
+        const issue = startupFailure(error);
+        setFailure(issue.reason);
+        setRecoveryBusy(false);
+        setRehearsalBooting(false);
+        void SplashScreen.hideAsync().catch(() => {});
+      }
+    })();
     return () => {
       cancelled = true;
     };
@@ -316,7 +457,9 @@ export default function RootLayout() {
                 {appReady ? <OfflineModelBanner /> : null}
                 {appReady ? <AppDialogHost /> : null}
 
-                {!introDone && !failure ? (
+                {rehearsalBooting && !failure ? (
+                  <RehearsalBootScreen fontsReady={fontsReady} />
+                ) : !introDone && !failure ? (
                   <AnyChessSplashScreen
                     appReady={appReady}
                     onPainted={hideNativeSplash}

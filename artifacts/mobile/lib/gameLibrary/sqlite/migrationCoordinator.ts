@@ -1,3 +1,6 @@
+import type { SafetyCopy, checkedRestore } from './publishedWorkspace.ts';
+import { publishedDocument } from './publishedArchive.ts';
+import { reserveLibrary } from './legacyAccess.ts';
 import type { OpeningsSqlDatabase as Db } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { MemoryKeyValueStorage, type KeyValueStorage } from '../../storage/KeyValueStorage.ts';
 import { readControl } from '../../openingsSqlite/workspaceControl.ts';
@@ -9,7 +12,8 @@ import {
 } from './migrationContract.ts';
 import { requireProof as check } from './historicalLibrary.ts';
 import { sha256Hex } from './fingerprints.ts';
-import { identity, safeFailure, source } from './migrationSource.ts';
+import { identity, safeFailure, source, sourceKey } from './migrationSource.ts';
+import { resolveMigrationKeyValueStorage } from './migrationKv.ts';
 import {
   assertMigrationDiskBudget,
   estimateMigrationResources,
@@ -31,7 +35,7 @@ export type Point =
   | 'published';
 
 /** Where the synthetic migration is allowed to run. Never opens for distributed clients. */
-export type MigrationLabKind = 'node' | 'android_storage_lab';
+export type MigrationLabKind = 'node' | 'android_storage_lab' | 'android_product_rehearsal';
 
 /** Lab-only failure capture — never exported by distributed product clients. */
 export type LabFailureCapture = {
@@ -47,7 +51,7 @@ export type LabFailureCapture = {
   connectionId?: string | null;
 };
 
-type Port = {
+export type Port = {
   db: Db;
   kv: KeyValueStorage;
   owner: string;
@@ -58,6 +62,7 @@ type Port = {
   /**
    * `node` (default): MemoryKV + Node + fixture seal (existing 02C harness).
    * `android_storage_lab`: EXPO_PUBLIC_APP_CLIENT=storagelab + fixture seal only.
+   * `android_product_rehearsal`: isolated `com.anychess.storage.rehearsal` package only.
    * Distributed app/preview/dev clients always fail synthetic_only.
    */
   labKind?: MigrationLabKind;
@@ -98,18 +103,32 @@ const journal = (db: Db, id: string) =>
   db.getFirst<Journal>('SELECT * FROM migration_operations WHERE operation_id=?', [id]);
 
 export async function libraryRoute(tx: Db, owner: string) {
+  check(
+    !(await meta(tx, owner, 'restore_lock')) && !(await meta(tx, owner, 'restore_intent')),
+    'restore_pending',
+  );
+  return inspectRoute(tx, owner);
+}
+
+/** Restore coordinator only. Product screens stay blocked by libraryRoute. */
+export async function inspectLibraryRoute(tx: Db, owner: string) {
+  return inspectRoute(tx, owner);
+}
+
+// Only the restoring coordinator may inspect the active generation behind a restore lock.
+async function inspectRoute(tx: Db, owner: string) {
   const control = await readControl(tx);
   check(control && control.owner === owner && !control.pending, 'owner_changed');
   const epoch = control.epoch ?? 0;
   const generation = await meta(tx, owner, 'active_generation');
   const backend = await meta(tx, owner, 'active_backend');
   const lock = await meta(tx, owner, 'migration_lock');
-  const published = await tx.getFirst<{ operation_id: string; target_generation: number }>(
-    "SELECT operation_id,target_generation FROM migration_operations WHERE owner_id=? AND state='published'",
+  const [published, prior] = await tx.getAll<{ operation_id: string; target_generation: number }>(
+    "SELECT operation_id,target_generation FROM migration_operations WHERE owner_id=? AND state='published' ORDER BY target_generation DESC LIMIT 2",
     [owner],
   );
   if (backend === 'sqlite_v1') {
-    check(published, 'backend_invalid');
+    check(published && prior?.target_generation !== published.target_generation, 'backend_invalid');
     const j = await journal(tx, published.operation_id);
     check(
       j &&
@@ -154,7 +173,10 @@ function anonymizeLabMessage(error: unknown): {
   // Strip likely personal payloads while keeping technical tokens.
   message = message
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted-email]')
-    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/gi, '[redacted-uuid]')
+    .replace(
+      /\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/gi,
+      '[redacted-uuid]',
+    )
     .replace(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, '[redacted-jwt]');
   let stack: string | null = error instanceof Error && error.stack ? error.stack : null;
   if (stack) {
@@ -173,9 +195,47 @@ function anonymizeLabMessage(error: unknown): {
   return { originalName: name, originalMessage: message.slice(0, 4000), stack };
 }
 
-export async function migrateSynthetic(port: Port) {
+export function migrateSynthetic(port: Port) {
+  return runMigration(port);
+}
+
+// Explicit library-only restore. Never replay the other documents of the
+// personal backup into a partially migrated workspace.
+export async function restorePublishedLibraryFixture(
+  port: Port,
+  raw: string,
+  safety: SafetyCopy,
+  intent?: string,
+) {
+  const { rehearsalKind } = await import('./isolatedRuntime.ts');
+  check((port.labKind ?? 'node') === rehearsalKind(port.kv), 'synthetic_only');
+  if (intent) {
+    const { recover } = await import('./recoveryBlobs.ts');
+    const plan = JSON.parse(await recover(port.db, port.owner, intent));
+    check(
+      plan.owner === port.owner &&
+        plan.target === (await sha256Hex(raw)) &&
+        plan.safety === (await sha256Hex(safety.fileText)) &&
+        plan.operation === safety.operation &&
+        plan.epoch === safety.epoch &&
+        plan.generation === safety.generation &&
+        plan.workspace === safety.workspace,
+      'journal_conflict',
+    );
+  }
+  const { checkedRestore } = await import('./publishedWorkspace.ts');
+  return runMigration(port, await checkedRestore(port.owner, raw, safety), intent);
+}
+
+async function runMigration(
+  port: Port,
+  restore?: Awaited<ReturnType<typeof checkedRestore>>,
+  intent?: string,
+) {
   let db = port.db;
-  const { owner, kv } = port;
+  const { owner } = port;
+  // Never re-enter SQLite via OpeningsCorpusKeyValueStorage while holding BEGIN IMMEDIATE.
+  const kv = resolveMigrationKeyValueStorage(port.kv);
   let operation = '',
     cursor = 0;
   let lastPhase: LabFailureCapture['phase'] = 'unknown';
@@ -190,9 +250,8 @@ export async function migrateSynthetic(port: Port) {
     lastPhase = 'inspect';
     lastFunction = 'inspect';
     const fixture =
-      (
-        await tx.getFirst<{ value: string }>("SELECT value FROM meta WHERE key='fixture.02c'")
-      )?.value === 'isolated';
+      (await tx.getFirst<{ value: string }>("SELECT value FROM meta WHERE key='fixture.02c'"))
+        ?.value === 'isolated';
     if (labKind === 'node') {
       check(
         kv instanceof MemoryKeyValueStorage &&
@@ -204,6 +263,10 @@ export async function migrateSynthetic(port: Port) {
     } else if (labKind === 'android_storage_lab') {
       // Storage Lab only — never grant this path to app/preview/dev.
       check(isStorageLabRuntime() && fixture, 'synthetic_only');
+    } else if (labKind === 'android_product_rehearsal') {
+      const { isProductRehearsalRuntime } = await import('./isolatedRuntime.ts');
+      // Isolated recipe package only — never Stable / Preview / Dev.
+      check(isProductRehearsalRuntime() && fixture, 'synthetic_only');
     } else {
       check(false, 'synthetic_only');
     }
@@ -216,13 +279,73 @@ export async function migrateSynthetic(port: Port) {
         (await tx.getFirst('PRAGMA foreign_keys'))?.foreign_keys === 1,
       'schema',
     );
-    const route = await libraryRoute(tx, owner);
+    if (restore)
+      check(((await meta(tx, owner, 'restore_intent')) || undefined) === intent, 'restore_pending');
+    const route = await (restore ? inspectRoute : libraryRoute)(tx, owner);
     const remote = await identity(kv, owner);
     return { ...route, remote };
   };
   try {
     const initial = await db.withTransaction(inspect);
-    if (initial.backend === 'sqlite_v1') return initial;
+    if (!restore && initial.backend === 'sqlite_v1') return initial;
+    const input = restore ? new MemoryKeyValueStorage() : kv;
+    if (restore) {
+      check(
+        initial.backend === 'sqlite_v1' &&
+          initial.epoch === restore.epoch &&
+          initial.remote === restore.workspace,
+        'owner_changed',
+      );
+      await input.setItem(sourceKey, restore.document);
+      if (Number(initial.generation) === restore.generation + 1) {
+        const expected = await buildMigrationOperationId(
+          owner,
+          await sha256Hex(restore.document),
+          restore.generation + 1,
+        );
+        check(initial.lock === expected, 'generation_changed');
+        return await db.withTransaction(async (tx) => {
+          const live = await inspect(tx);
+          check(
+            live.epoch === restore.epoch &&
+              live.remote === restore.workspace &&
+              live.lock === expected,
+            'generation_changed',
+          );
+          check(!(await meta(tx, owner, 'restore_lock')), 'restore_pending');
+          const completed = await journal(tx, expected);
+          check(completed, 'journal_conflict');
+          const detail = JSON.parse(completed.detail_json);
+          check(
+            detail.previousDigest === restore.previousDigest &&
+              detail.previousOperation === restore.operation,
+            'journal_conflict',
+          );
+          await publishedDocument(tx, owner, restore.generation + 1, expected, restore.workspace);
+          return live;
+        });
+      }
+      check(
+        initial.lock === restore.operation && Number(initial.generation) === restore.generation,
+        'generation_changed',
+      );
+    }
+    const confirmSafety = async (tx: Db) => {
+      if (!restore) return;
+      // Same projection the safety export hashed. After a structural mutation
+      // that projection is live SQL, verified against the live rows. The sealed
+      // archive stays the migration proof and is not reused as the live library.
+      const { publishedLibraryText } = await import('./liveLibraryProjection.ts');
+      const live = await publishedLibraryText(
+        tx,
+        { owner, kv },
+        { restoreInspection: true },
+      );
+      check(live.generation === restore.generation, 'generation_changed');
+      check(live.operation === restore.operation, 'generation_changed');
+      check((await sha256Hex(live.text)) === restore.previousDigest, 'modified_during_copy');
+    };
+    const reservationKey = restore ? 'restore_lock' : 'migration_lock';
     const active = Number(initial.generation ?? 0);
     check(
       Number.isSafeInteger(active) &&
@@ -236,21 +359,23 @@ export async function migrateSynthetic(port: Port) {
     const beforeDecode = sampleProcessMemory();
     lastPhase = 'source';
     lastFunction = 'source';
-    const { digest, lib, proof, sourceUtf16Units, sourceUtf8Bytes } = await source(kv);
+    const { digest, lib, proof, sourceUtf16Units, sourceUtf8Bytes } = await source(input);
     const afterDecode = sampleProcessMemory();
     check(lib);
     const resources = estimateMigrationResources({
       sourceUtf16Units,
       sourceUtf8Bytes,
     });
-    const free =
-      typeof port.freeBytes === 'function' ? await port.freeBytes() : port.freeBytes;
+    const free = typeof port.freeBytes === 'function' ? await port.freeBytes() : port.freeBytes;
     assertMigrationDiskBudget(resources, free);
     const id = await buildMigrationOperationId(owner, digest, target);
     // decodeMemory is volatile across resumes; pin the first sample into the journal
     // and reuse that exact detail_json so idempotent restarts stay conflict-free.
     let detail = JSON.stringify({
       protocol: '02C',
+      ...(restore
+        ? { previousDigest: restore.previousDigest, previousOperation: restore.operation }
+        : {}),
       proof,
       epoch: initial.epoch,
       active,
@@ -276,72 +401,89 @@ export async function migrateSynthetic(port: Port) {
     await point('before_prepare');
     {
       const probe = getActivePerfProbe();
-      const prepareTx = async () => {
-        await db.withTransaction(async (tx) => {
-          const live = await guard(tx);
-          if (live.lock) {
-            check(live.lock === id, 'modified_during_copy');
-            const existing = await journal(tx, id);
-            check(existing && existing.detail_json, 'journal_conflict');
-            let sealed: {
-              protocol?: string;
-              proof?: string;
-              epoch?: number;
-              active?: number;
-              remote?: string;
-            };
-            try {
-              sealed = JSON.parse(existing.detail_json);
-            } catch {
-              check(false, 'journal_conflict');
+      const prepareTx = () =>
+        reserveLibrary(async () => {
+          await db.withTransaction(async (tx) => {
+            // A legacy writer may have completed after the first source read.
+            await source(input, proof);
+            const live = await guard(tx);
+            await confirmSafety(tx);
+            const reserved = restore ? await meta(tx, owner, reservationKey) : live.lock;
+            if (reserved) {
+              check(reserved === id, 'modified_during_copy');
+              const existing = await journal(tx, id);
+              check(existing && existing.detail_json, 'journal_conflict');
+              let sealed: {
+                previousDigest?: string;
+                previousOperation?: string;
+                protocol?: string;
+                proof?: string;
+                epoch?: number;
+                active?: number;
+                remote?: string;
+              };
+              try {
+                sealed = JSON.parse(existing.detail_json);
+              } catch {
+                check(false, 'journal_conflict');
+                return;
+              }
+              // Owner/epoch churn (A→B→A) or a rewritten source must not resume a
+              // journal sealed against a different control plane / document proof.
+              check(
+                sealed.protocol === '02C' &&
+                  sealed.previousDigest === restore?.previousDigest &&
+                  sealed.previousOperation === restore?.operation &&
+                  sealed.proof === proof &&
+                  sealed.epoch === live.epoch &&
+                  sealed.active === active &&
+                  sealed.remote === (await sha256Hex(live.remote ?? '')),
+                'journal_conflict',
+              );
+              detail = existing.detail_json;
               return;
             }
-            // Owner/epoch churn (A→B→A) or a rewritten source must not resume a
-            // journal sealed against a different control plane / document proof.
-            check(
-              sealed.protocol === '02C' &&
-                sealed.proof === proof &&
-                sealed.epoch === live.epoch &&
-                sealed.active === active &&
-                sealed.remote === (await sha256Hex(live.remote ?? '')),
-              'journal_conflict',
-            );
-            detail = existing.detail_json;
-            return;
-          }
-          check(!(await meta(tx, owner, 'preparing_generation')), 'journal_conflict');
-          for (const table of ['games', 'game_folders', 'game_library_meta', 'game_deleted_entities']) {
+            check(!(await meta(tx, owner, 'preparing_generation')), 'journal_conflict');
+            for (const table of [
+              'games',
+              'game_folders',
+              'game_library_meta',
+              'game_deleted_entities',
+            ]) {
+              check(
+                !(await tx.getFirst(
+                  'SELECT 1 FROM ' + table + ' WHERE workspace_id=? AND generation=? LIMIT 1',
+                  scope,
+                )),
+                'journal_conflict',
+              );
+            }
             check(
               !(await tx.getFirst(
-                'SELECT 1 FROM ' + table + ' WHERE workspace_id=? AND generation=? LIMIT 1',
+                'SELECT 1 FROM migration_operations WHERE owner_id=? AND target_generation=?',
                 scope,
               )),
               'journal_conflict',
             );
-          }
-          check(
-            !(await tx.getFirst(
-              'SELECT 1 FROM migration_operations WHERE owner_id=? AND target_generation=?',
-              scope,
-            )),
-            'journal_conflict',
-          );
-          const now = Date.now();
-          await tx.run("INSERT INTO migration_operations VALUES(?,?,?,?,'prepared','0',?,?,?,?,?)", [
-            id,
-            owner,
-            digest,
-            target,
-            JSON.stringify(emptyMigrationCounters()),
-            JSON.stringify({ sourceDocumentSha256: digest }),
-            now,
-            now,
-            detail,
-          ]);
-          await put(tx, owner, 'migration_lock', id);
-          await put(tx, owner, 'preparing_generation', String(target));
+            const now = Date.now();
+            await tx.run(
+              "INSERT INTO migration_operations VALUES(?,?,?,?,'prepared','0',?,?,?,?,?)",
+              [
+                id,
+                owner,
+                digest,
+                target,
+                JSON.stringify(emptyMigrationCounters()),
+                JSON.stringify({ sourceDocumentSha256: digest }),
+                now,
+                now,
+                detail,
+              ],
+            );
+            await put(tx, owner, reservationKey, id);
+            await put(tx, owner, 'preparing_generation', String(target));
+          });
         });
-      };
       if (probe) {
         await probe.span('sqlite_tx', () => probe.span('journal', prepareTx));
       } else {
@@ -353,7 +495,9 @@ export async function migrateSynthetic(port: Port) {
       const live = await guard(tx);
       const j = await journal(tx, id);
       check(
-        live.lock === id &&
+        (restore
+          ? live.lock === restore.operation && (await meta(tx, owner, reservationKey)) === id
+          : live.lock === id) &&
           (await meta(tx, owner, 'preparing_generation')) === String(target) &&
           j &&
           j.owner_id === owner &&
@@ -464,6 +608,11 @@ export async function migrateSynthetic(port: Port) {
             'digest_mismatch',
           );
           const publishBody = async () => {
+            await confirmSafety(tx);
+            if (restore) {
+              await put(tx, owner, 'migration_lock', id);
+              await put(tx, owner, reservationKey, '');
+            }
             await put(tx, owner, 'publication_proof', verified);
             await put(tx, owner, 'active_generation', String(decision.targetGeneration));
             await put(tx, owner, 'active_backend', 'sqlite_v1');
@@ -479,7 +628,7 @@ export async function migrateSynthetic(port: Port) {
               ],
             );
             await point('publishing');
-            await source(kv, proof);
+            await source(input, proof);
             const final = await inspect(tx);
             check(
               final.epoch === initial.epoch &&

@@ -1,0 +1,2 @@
+FAIL scenario A exit=1
+FAIL scenario B exit=1

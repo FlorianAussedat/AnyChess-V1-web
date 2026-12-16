@@ -1,0 +1,8 @@
+{
+  "gitSha": "9bd0f63e336f044651b5057daa1c05f849211838",
+  "finishedAtIso": "2026-12-15T06:12:26Z",
+  "lastPassedScenario": "C",
+  "firstFailedScenario": "",
+  "exitCode": 0,
+  "verdict": "emulator_pass_pending_review"
+}

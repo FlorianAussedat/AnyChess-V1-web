@@ -1,0 +1,15 @@
+# Shared: dismiss Pixel Launcher / system ANR dialogs that block the accessibility tree.
+appId: com.anychess.storage.rehearsal
+---
+- tapOn:
+    id: "android:id/aerr_wait"
+    optional: true
+- tapOn:
+    id: "android:id/aerr_close"
+    optional: true
+- tapOn:
+    text: "Wait"
+    optional: true
+- tapOn:
+    text: "Close app"
+    optional: true

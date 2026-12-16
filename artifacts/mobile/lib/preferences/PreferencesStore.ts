@@ -375,7 +375,30 @@ export class PreferencesStore {
     return { voiceEnabled, coordinatesEnabled, voiceSpeed };
   }
 
+  /**
+   * Rehearsal must not invent preference documents before the schema marker
+   * exists (Pixel vc2: five preference keys classified as foreign → marker_missing).
+   * Stable / Preview / Dev keep their existing write behaviour.
+   */
+  private async mayPersistPreferences(): Promise<boolean> {
+    try {
+      const { isProductRehearsalRuntime } = await import(
+        '../gameLibrary/sqlite/isolatedRuntime.ts'
+      );
+      if (!isProductRehearsalRuntime()) return true;
+      const { readStorageSchemaVersion, CURRENT_STORAGE_SCHEMA_VERSION } = await import(
+        '../storage/schemaVersion.ts'
+      );
+      return (await readStorageSchemaVersion(this.storage)) === CURRENT_STORAGE_SCHEMA_VERSION;
+    } catch {
+      return false;
+    }
+  }
+
   private async writeDocument(prefs: UserPreferences): Promise<void> {
+    if (!(await this.mayPersistPreferences())) return;
+    const { gateStorageWrite } = await import('../storage/storageGates.ts');
+    gateStorageWrite('preferences.writeDocument');
     await this.storage.setItem(StorageKeys.userPreferences.key, JSON.stringify(prefs));
     // Mirror Wi-Fi-only onto the device-local bag so account swaps keep the phone setting.
     try {
@@ -402,6 +425,7 @@ export class PreferencesStore {
 
   /** Keep legacy keys in sync for older helpers / tests during transition. */
   private async writeLegacyMirrors(prefs: UserPreferences): Promise<void> {
+    if (!(await this.mayPersistPreferences())) return;
     try {
       await this.storage.setItem(
         StorageKeys.voiceEnabled.key,

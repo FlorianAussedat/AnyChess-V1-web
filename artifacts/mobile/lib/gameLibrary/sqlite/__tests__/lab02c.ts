@@ -127,6 +127,7 @@ export async function lab(
   metrics.sql = 0;
   return {
     path,
+    async reopen() { if (db.usable) await db.close(); return (db = await open()); },
     owner,
     kv,
     metrics,

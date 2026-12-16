@@ -1,10 +1,14 @@
 /**
  * Save / share / pick .anychess files via existing native file helpers.
- * Android share attaches a real file URI — not gzip text in the message body.
+ * Android share uses expo-sharing of a real file URI. React Native Share
+ * with `message` is text-only and must not be treated as a file transfer.
  */
 import { fileTransferRuntime } from '../files/chessFileTransfer.ts';
 import { ANYCHESS_BACKUP_EXTENSION } from './types.ts';
 import { utf8ByteLength } from './integrity.ts';
+import { decodeAndValidateBackup } from './format.ts';
+
+export const PERSONAL_BACKUP_FILE_SHARE_MARKER = 'personal-backup-file-share';
 
 export type PersonalBackupFileResult =
   | { kind: 'saved'; filename: string; byteSize: number }
@@ -28,78 +32,119 @@ function safeFilename(filename: string): string {
     : `${safe || 'AnyChess-sauvegarde'}${ANYCHESS_BACKUP_EXTENSION}`;
 }
 
+function nativeDirs(nativeFs: unknown): {
+  cacheDirectory?: string | null;
+  documentDirectory?: string | null;
+  readAsStringAsync?: (
+    uri: string,
+    options: { encoding: string },
+  ) => Promise<string>;
+  writeAsStringAsync?: (
+    uri: string,
+    text: string,
+    options: { encoding: string },
+  ) => Promise<void>;
+} {
+  return (nativeFs ?? {}) as {
+    cacheDirectory?: string | null;
+    documentDirectory?: string | null;
+    readAsStringAsync?: (
+      uri: string,
+      options: { encoding: string },
+    ) => Promise<string>;
+    writeAsStringAsync?: (
+      uri: string,
+      text: string,
+      options: { encoding: string },
+    ) => Promise<void>;
+  };
+}
+
+async function resolveShareFs(): Promise<{
+  base: string;
+  writeAsStringAsync: (
+    uri: string,
+    text: string,
+    options: { encoding: string },
+  ) => Promise<void>;
+  readAsStringAsync: (
+    uri: string,
+    options: { encoding: string },
+  ) => Promise<string>;
+} | null> {
+  const runtime = fileTransferRuntime();
+  const native = nativeDirs(runtime.files);
+  let writeAsStringAsync = native.writeAsStringAsync;
+  let readAsStringAsync =
+    runtime.files?.readAsStringAsync ?? native.readAsStringAsync;
+  let base = native.cacheDirectory ?? native.documentDirectory ?? null;
+  try {
+    const expoFs = require('expo-file-system') as {
+      cacheDirectory?: string | null;
+      documentDirectory?: string | null;
+      writeAsStringAsync?: (
+        uri: string,
+        text: string,
+        options: { encoding: string },
+      ) => Promise<void>;
+      readAsStringAsync?: (
+        uri: string,
+        options: { encoding: string },
+      ) => Promise<string>;
+    };
+    base = base ?? expoFs.cacheDirectory ?? expoFs.documentDirectory ?? null;
+    writeAsStringAsync = writeAsStringAsync ?? expoFs.writeAsStringAsync;
+    readAsStringAsync = readAsStringAsync ?? expoFs.readAsStringAsync;
+  } catch {
+    /* optional */
+  }
+  if (!base || !writeAsStringAsync || !readAsStringAsync) return null;
+  return { base, writeAsStringAsync, readAsStringAsync };
+}
+
 async function shareAsFileAttachment(
   name: string,
   text: string,
   mime: string,
 ): Promise<'shared' | 'cancelled' | 'unavailable'> {
   const runtime = fileTransferRuntime();
+  if (runtime.platform === 'web') return 'unavailable';
+  if (!runtime.shareFile) return 'unavailable';
   try {
-    const { Share, Platform } = require('react-native') as {
-      Share: {
-        share: (content: {
-          url?: string;
-          message?: string;
-          title?: string;
-        }) => Promise<{ action: string; dismissedAction?: string }>;
-        dismissedAction: string;
-      };
-      Platform: { OS: string };
-    };
-    if (Platform.OS === 'web') return 'unavailable';
-    const nativeFs = runtime.files;
-    let writeAsStringAsync = nativeFs?.writeAsStringAsync;
-    let deleteAsync = nativeFs?.deleteAsync;
-    let base =
-      (nativeFs as { cacheDirectory?: string } | null)?.cacheDirectory ??
-      (nativeFs as { documentDirectory?: string } | null)?.documentDirectory ??
-      null;
-    try {
-      const expoFs = require('expo-file-system') as {
-        cacheDirectory?: string | null;
-        documentDirectory?: string | null;
-        writeAsStringAsync?: (
-          uri: string,
-          text: string,
-          options: { encoding: string },
-        ) => Promise<void>;
-        deleteAsync?: (
-          uri: string,
-          options: { idempotent: boolean },
-        ) => Promise<void>;
-        EncodingType?: { UTF8: string };
-      };
-      base = base ?? expoFs.cacheDirectory ?? expoFs.documentDirectory ?? null;
-      writeAsStringAsync = writeAsStringAsync ?? expoFs.writeAsStringAsync;
-      deleteAsync = deleteAsync ?? expoFs.deleteAsync;
-    } catch {
-      /* optional */
-    }
-    if (!base || !writeAsStringAsync) return 'unavailable';
-    const uri = `${base}${name}`;
-    await writeAsStringAsync(uri, text, { encoding: 'utf8' });
-    try {
-      const result = await Share.share({
-        url: uri,
-        title: name,
-        // Some Android targets require a message; keep it as the filename only
-        // so the attachment remains the .anychess file, not the body payload.
-        message: name,
-      });
-      return result.action === Share.dismissedAction ? 'cancelled' : 'shared';
-    } finally {
-      try {
-        await deleteAsync?.(uri, { idempotent: true });
-      } catch {
-        /* temp cache cleanup best-effort */
-      }
-    }
+    const fs = await resolveShareFs();
+    if (!fs) return 'unavailable';
+    const uri = `${fs.base}${name}`;
+    await fs.writeAsStringAsync(uri, text, { encoding: 'utf8' });
+    const readBack = await fs.readAsStringAsync(uri, { encoding: 'utf8' });
+    if (readBack !== text) return 'unavailable';
+    const decoded = await decodeAndValidateBackup(readBack);
+    if (!decoded.ok) return 'unavailable';
+    // Keep the cache file: Android targets may read it after the sheet closes.
+    return await runtime.shareFile(uri, {
+      mimeType: mime,
+      dialogTitle: name,
+    });
   } catch (error) {
     if (error instanceof Error && /cancel|dismiss/i.test(error.message)) {
       return 'cancelled';
     }
     return 'unavailable';
   }
+}
+
+async function verifyWrittenBackup(
+  uri: string,
+  expected: string,
+  readAsStringAsync:
+    | ((uri: string, options: { encoding: string }) => Promise<string>)
+    | undefined,
+): Promise<boolean> {
+  if (!readAsStringAsync) return false;
+  const readBack = await readAsStringAsync(uri, { encoding: 'utf8' });
+  if (readBack !== expected) return false;
+  if (utf8ByteLength(readBack) !== utf8ByteLength(expected)) return false;
+  const decoded = await decodeAndValidateBackup(readBack);
+  return decoded.ok;
 }
 
 export async function transferPersonalBackupFile(
@@ -130,10 +175,9 @@ export async function transferPersonalBackupFile(
         return { kind: 'sharedFile', filename: name, byteSize };
       }
       if (attached === 'cancelled') return { kind: 'cancelled' };
-      // Last resort: text share (not a verified disk save).
-      const shared = await runtime.shareText(text);
-      if (shared === 'cancelled') return { kind: 'cancelled' };
-      return { kind: 'sharedText', filename: name, byteSize };
+      // Do not fall back to RN Share text: Android then shares the filename
+      // or gzip body, never a Drive-retrievable .anychess file.
+      return { kind: 'unavailable' };
     }
 
     if (runtime.platform === 'web') {
@@ -175,6 +219,20 @@ export async function transferPersonalBackupFile(
       mime,
     );
     await fs.writeAsStringAsync(created, text, { encoding: 'utf8' });
+    const verified = await verifyWrittenBackup(
+      created,
+      text,
+      fs.readAsStringAsync,
+    );
+    if (!verified) {
+      try {
+        await fs.deleteAsync?.(created, { idempotent: true });
+      } catch {
+        /* never delete unrelated files */
+      }
+      created = null;
+      return { kind: 'failed' };
+    }
     return { kind: 'saved', filename: name, byteSize };
   } catch (error) {
     if (created) {

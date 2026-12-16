@@ -24,7 +24,7 @@ import {
   ANALYZER_DRAFT_HANDOFF,
   GAME_LIBRARY_STORAGE_KEY,
   buildAnalyzerHref,
-  gameLibraryStore,
+  getActiveGameLibraryStore,
   importPgnGames,
   setParkedAnalyzerDraft,
   UNFILED_GAME_FOLDER_ID,
@@ -225,14 +225,14 @@ export function PersonalGameImport({ fromOpenings = false }: { fromOpenings?: bo
       setSaveBusy(true);
       setDiagnosticCopied(false);
       try {
-        await gameLibraryStore.getSnapshot();
+        await getActiveGameLibraryStore().getSnapshot();
         const chunks = payload.games.map((g) => g.pgnText);
         const pgnText = chunks.join('\n\n');
         const fileName = payload.games[0]?.filename;
         let outcome;
         try {
           outcome = await persistPgnImportVerified({
-            store: gameLibraryStore,
+            store: getActiveGameLibraryStore(),
             pgnText,
             fileName,
             displayNames: Object.fromEntries(
@@ -403,7 +403,7 @@ export function PersonalGameImport({ fromOpenings = false }: { fromOpenings?: bo
       }
       await savePlatformUsername(activePlatform, activeUser);
       if (!mountedRef.current || gen !== fetchGen.current) return;
-      const snap = await gameLibraryStore.getSnapshot();
+      const snap = await getActiveGameLibraryStore().getSnapshot();
       if (!mountedRef.current || gen !== fetchGen.current) return;
       const existing = new Set(snap.games.map((g) => g.fingerprint));
       const rows: SelectableGame[] = [];
@@ -490,12 +490,12 @@ export function PersonalGameImport({ fromOpenings = false }: { fromOpenings?: bo
     const source: ImportPipelineSource =
       activePlatform === 'lichess' ? 'lichess' : 'chesscom';
     try {
-      await gameLibraryStore.getSnapshot();
+      await getActiveGameLibraryStore().getSnapshot();
       const pgnText = chosen.map((g) => g.pgnText).join('\n\n');
       let outcome;
       try {
         outcome = await persistPgnImportVerified({
-          store: gameLibraryStore,
+          store: getActiveGameLibraryStore(),
           pgnText,
           fileName: `${username.trim()}-${activePlatform}.pgn`,
           source,

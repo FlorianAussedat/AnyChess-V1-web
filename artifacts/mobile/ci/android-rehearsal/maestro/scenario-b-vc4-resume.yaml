@@ -1,0 +1,33 @@
+# Scenario B — second launch after published synthetic library (vc4-like resume).
+# Do NOT call stopApp before launchApp: double-stop races adb ("device offline").
+appId: com.anychess.storage.rehearsal
+---
+- launchApp:
+    clearState: false
+- runFlow: dismiss-system-anr.yaml
+- extendedWaitUntil:
+    visible:
+      id: "home-scroll"
+    timeout: 300000
+- runFlow: dismiss-system-anr.yaml
+- assertVisible:
+    id: "home-scroll"
+- assertVisible:
+    id: "rehearsal-banner"
+- assertNotVisible:
+    id: "personal-backup-recovery-screen"
+- takeScreenshot: scenario-b-home
+- openLink: anychessstoragerehearsal://rehearsal
+- extendedWaitUntil:
+    visible:
+      id: "rehearsal-console"
+    timeout: 120000
+- assertVisible:
+    id: "rehearsal-sticky-footer"
+- assertVisible:
+    id: "rehearsal-footer-backend-sqlite_v1"
+- assertVisible:
+    id: "rehearsal-footer-games-100"
+- assertVisible:
+    id: "rehearsal-generation-set"
+- takeScreenshot: scenario-b-console

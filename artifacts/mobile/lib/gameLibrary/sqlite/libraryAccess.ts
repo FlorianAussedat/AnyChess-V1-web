@@ -1,5 +1,5 @@
 import type { OpeningsSqlDatabase as Db } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
-import { libraryRoute } from './migrationCoordinator.ts';
+import { inspectLibraryRoute, libraryRoute } from './migrationCoordinator.ts';
 import { SqliteGameLibraryRepository } from './SqliteGameLibraryRepository.ts';
 import { requireProof as check } from './historicalLibrary.ts';
 
@@ -9,6 +9,7 @@ type Consumer =
   | 'analyzer'
   | 'folders'
   | 'search'
+  | 'mutate'
   | 'imports'
   | 'backup'
   | 'restore'
@@ -16,15 +17,41 @@ type Consumer =
   | 'account';
 type Local = Pick<
   SqliteGameLibraryRepository,
-  'getGame' | 'listGamesPage' | 'search' | 'getFolder' | 'listFolders' | 'count' | 'updateGame'
+  | 'localSnapshot'
+  | 'renameGame'
+  | 'getGame'
+  | 'listGamesPage'
+  | 'search'
+  | 'getFolder'
+  | 'listFolders'
+  | 'folderSlice'
+  | 'listDeletedPage'
+  | 'count'
+  | 'updateGame'
+  | 'createFolder'
+  | 'updateFolder'
+  | 'deleteFolder'
+  | 'moveGame'
+  | 'deleteGame'
+  | 'createGame'
 >;
 
 // Capture before scheduling work, never after the callback resumes. Only pass
 // synchronous UI commits to present(), not an async function that can outlive tx.
-export async function bindLibrary(db: Db, owner: string) {
-  const token = await db.withTransaction((tx) => libraryRoute(tx, owner));
+export async function bindLibrary(
+  db: Db,
+  owner: string,
+  guard?: (tx: Db) => Promise<void>,
+  restoreInspection = false,
+) {
+  const routeOf = restoreInspection ? inspectLibraryRoute : libraryRoute;
+  const token = await db.withTransaction(async (tx) => {
+    await guard?.(tx);
+    return routeOf(tx, owner);
+  });
   async function current(tx: Db) {
-    const live = await libraryRoute(tx, owner);
+    await guard?.(tx);
+    const live = await routeOf(tx, owner);
     check(
       live.epoch === token.epoch &&
         live.backend === token.backend &&
@@ -40,7 +67,7 @@ export async function bindLibrary(db: Db, owner: string) {
         await current(tx);
         check(
           token.backend === 'sqlite_v1' &&
-            ['library', 'reader', 'analyzer', 'folders', 'search'].includes(consumer),
+            ['library', 'reader', 'analyzer', 'folders', 'search', 'mutate'].includes(consumer),
           'consumer_suspended',
         );
         const result = await operation(new SqliteGameLibraryRepository(tx));

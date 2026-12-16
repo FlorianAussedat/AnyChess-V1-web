@@ -15,7 +15,11 @@ import { classifyStorageCause } from './storageCauseAnalysis.ts';
  * AsyncStorage implementation of KeyValueStorage (React Native / Expo).
  * Keep AsyncStorage imports here — not in mode business logic.
  */
-import { cloudStep, reportCloudError } from '../cloud/diagnostics.ts';
+import {
+  cloudStep,
+  isPreservedLocalDomainError,
+  reportCloudError,
+} from '../cloud/diagnostics.ts';
 import { serializedUpdate } from './serializedUpdate.ts';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { KeyValueStorage } from './KeyValueStorage.ts';
@@ -128,6 +132,7 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
           compactSharedDocument(this.backend, key),
         );
       } catch (error) {
+        if (isPreservedLocalDomainError(error)) throw error;
         const safe = reportCloudError('storage.compact', 'local', error);
         try {
           const value = await readSharedDocument(this.backend, key);
@@ -179,6 +184,7 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
             : this.backend.setItem(key, next));
       } catch (error) {
         notifyError(key);
+        if (isPreservedLocalDomainError(error)) throw error;
         const safe = reportCloudError('storage.update', 'local', error);
         if (attempted !== undefined)
           recordFailure(this.backend, key, attempted, safe);
@@ -212,6 +218,7 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
         );
       } catch (error) {
         notifyError(key);
+        if (isPreservedLocalDomainError(error)) throw error;
         const safe = reportCloudError(
           'storage.snapshot.refused',
           'local',

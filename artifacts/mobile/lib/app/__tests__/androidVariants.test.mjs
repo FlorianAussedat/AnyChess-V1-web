@@ -233,4 +233,29 @@ expoAutolinking.useExpoModules()
     assert.equal(pluginNames(stable).includes('./plugins/withStorageLabEntry.js'), false);
     assert.throws(() => resolveAndroidVariant('unknown'), /Unknown Android variant/);
   });
+
+  it('adds product Storage Rehearsal as an isolated package using product entry', () => {
+    const rehearsal = resolveAndroidVariant('rehearsal');
+    assert.equal(rehearsal.expo.android.package, 'com.anychess.storage.rehearsal');
+    assert.equal(rehearsal.expo.name, 'AnyChess Storage Rehearsal');
+    assert.equal(rehearsal.expo.version, '0.0.9');
+    assert.equal(rehearsal.expo.scheme, 'anychessstoragerehearsal');
+    assert.equal(rehearsal.expo.android.versionCode, 11);
+    assert.equal(rehearsal.expo.android.allowBackup, false);
+    assert.equal(rehearsal.expo.extra.productRehearsal, true);
+    assert.equal(rehearsal.expo.extra.supabaseDisabled, true);
+    assert.equal(rehearsal.expo.extra.cloudSyncDisabled, true);
+    assert.equal(rehearsal.expo.extra.openingsDbName, 'rehearsal-openings.db');
+    assert.equal(rehearsal.expo.extra.storageLab, undefined);
+    assert.equal(rehearsal.expo.updates?.enabled, false);
+    assert.equal(pluginNames(rehearsal).includes('./plugins/withStorageLabEntry.js'), false);
+    assert.equal(pluginNames(rehearsal).includes('./plugins/withReleaseSigning.js'), false);
+    assert.ok(pluginNames(rehearsal).includes('./plugins/withStandaloneAutolinking.js'));
+    assert.ok(pluginNames(rehearsal).includes('./plugins/withRehearsalSigning.js'));
+    assert.ok(pluginNames(rehearsal).includes('./plugins/withRehearsalGitSha.js'));
+    assert.ok(pluginNames(rehearsal).includes('./plugins/withRehearsalBundleIdentity.js'));
+    // Must not perturb distributed versionCodes
+    assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 30);
+    assert.equal(resolveAndroidVariant('storagelab').expo.android.versionCode, 13);
+  });
 });

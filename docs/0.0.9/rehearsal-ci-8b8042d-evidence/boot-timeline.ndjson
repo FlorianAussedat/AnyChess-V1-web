@@ -1,0 +1,15 @@
+{"atIso":"2026-12-15T07:59:49Z","step":"install","status":"running","detail":"adb install"}
+{"atIso":"2026-12-15T08:00:04Z","step":"install","status":"done","detail":"ok"}
+{"atIso":"2026-12-15T08:00:08Z","step":"scenario_A","status":"running","detail":"scenario-a-virgin-boot.yaml"}
+{"atIso":"2026-12-15T08:03:40Z","step":"scenario_A","status":"passed","detail":"ok"}
+{"atIso":"2026-12-15T08:03:43Z","step":"scenario_B","status":"running","detail":"scenario-b-vc4-resume.yaml"}
+{"atIso":"2026-12-15T08:03:53Z","step":"scenario_B","status":"failed","detail":"maestro"}
+{"atIso":"2026-12-15T08:03:58Z","step":"scenario_C","status":"running","detail":"scenario-c-product-paths.yaml"}
+{"atIso":"2026-12-15T08:05:17Z","step":"scenario_C","status":"passed","detail":"ok"}
+{"atIso":"2026-12-15T08:05:20Z","step":"scenario_D","status":"running","detail":"scenario-d-persistence.yaml"}
+{"atIso":"2026-12-15T08:05:20Z","step":"scenario_D","status":"running","detail":"mutate+force-stop+verify"}
+{"atIso":"2026-12-15T08:06:14Z","step":"scenario_D_force_stop","status":"running","detail":"pid=5909"}
+{"atIso":"2026-12-15T08:06:17Z","step":"scenario_D_force_stop","status":"done","detail":"process_gone"}
+{"atIso":"2026-12-15T08:07:01Z","step":"scenario_D","status":"passed","detail":"ok"}
+{"atIso":"2026-12-15T08:07:04Z","step":"scenario_E","status":"running","detail":"scenario-e-backup-restore.yaml"}
+{"atIso":"2026-12-15T08:08:13Z","step":"scenario_E","status":"passed","detail":"ok"}

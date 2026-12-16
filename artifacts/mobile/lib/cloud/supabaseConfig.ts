@@ -3,8 +3,27 @@ function readPublic(value: string | undefined): string | null {
   return trimmed || null;
 }
 
+/** Isolated recipe / Storage Lab must never talk to real Supabase hosts. */
+function remoteServicesHardDisabled(): boolean {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const Constants = require('expo-constants').default as {
+      expoConfig?: { extra?: { supabaseDisabled?: boolean; productRehearsal?: boolean; storageLab?: boolean } };
+    };
+    const extra = Constants.expoConfig?.extra;
+    if (extra?.supabaseDisabled === true) return true;
+    if (extra?.productRehearsal === true) return true;
+    if (extra?.storageLab === true) return true;
+  } catch {
+    /* Node / tests without Expo Constants */
+  }
+  const client = readPublic(process.env.EXPO_PUBLIC_APP_CLIENT)?.toLowerCase();
+  return client === 'rehearsal' || client === 'storagelab';
+}
+
 /** Public project URL — not a secret. DeepL key must never be read here. */
 export function resolveSupabaseUrl(): string | null {
+  if (remoteServicesHardDisabled()) return null;
   return (
     readPublic(process.env.EXPO_PUBLIC_SUPABASE_URL) ??
     readPublic(process.env.ANYCHESS_SUPABASE_URL)
@@ -13,6 +32,7 @@ export function resolveSupabaseUrl(): string | null {
 
 /** Anon key is designed for clients and is gated by RLS. Not the service role. */
 export function resolveSupabaseAnonKey(): string | null {
+  if (remoteServicesHardDisabled()) return null;
   return (
     readPublic(process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY) ??
     readPublic(process.env.ANYCHESS_SUPABASE_ANON_KEY)
@@ -20,6 +40,7 @@ export function resolveSupabaseAnonKey(): string | null {
 }
 
 export function isSupabaseConfigured(): boolean {
+  if (remoteServicesHardDisabled()) return false;
   return Boolean(resolveSupabaseUrl() && resolveSupabaseAnonKey());
 }
 

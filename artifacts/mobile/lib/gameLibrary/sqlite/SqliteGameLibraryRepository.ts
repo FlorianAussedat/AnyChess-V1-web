@@ -1,3 +1,4 @@
+import { checkSnapshotBudget } from './snapshotBudget.ts';
 import type { OpeningsSqlDatabase, SqlValue } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { readControl } from '../../openingsSqlite/workspaceControl.ts';
 import { newLibraryFolderId } from '../folders.ts';
@@ -406,6 +407,37 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
     });
   }
 
+  /** Page tombstones for backup export. UI snapshots stay budget-gated. */
+  async listDeletedPage(offset: number, limit = 100) {
+    if (!Number.isSafeInteger(offset) || offset < 0) throw Error('page_cursor_invalid');
+    if (!Number.isFinite(limit)) throw new Error('page_limit_invalid');
+    const size = Math.max(1, Math.min(Math.floor(limit), 500));
+    return this.scoped(async (tx, scope) => {
+      const rows = await tx.getAll<{ id: string }>(
+        `SELECT id FROM game_deleted_entities
+         WHERE workspace_id = ? AND generation = ?
+         ORDER BY id
+         LIMIT ? OFFSET ?`,
+        [scope.workspaceId, scope.generation, size + 1, offset],
+      );
+      return rows.map((row) => row.id);
+    });
+  }
+
+  async folderSlice(parentId: string | null | undefined, offset: number) {
+    if (!Number.isSafeInteger(offset) || offset < 0) throw Error('page_cursor_invalid');
+    return this.scoped(async (tx, scope) => {
+      const rows = await tx.getAll<FolderRow>(
+        `SELECT * FROM game_folders
+         WHERE workspace_id = ? AND generation = ? ${parentId === undefined ? '' : 'AND parent_id IS ?'}
+         ORDER BY CASE WHEN system_key = 'unfiled' THEN 0 ELSE 1 END, name COLLATE NOCASE, id
+         LIMIT 26 OFFSET ?`,
+        [scope.workspaceId, scope.generation, ...(parentId === undefined ? [] : [parentId]), offset],
+      );
+      return rows.map(folderFromRow);
+    });
+  }
+
   async listFolders(parentId: string | null = null): Promise<GameLibraryFolder[]> {
     return this.scoped(async (tx, scope) => {
       const rows = await tx.getAll<FolderRow>(
@@ -541,6 +573,32 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
         }
       }
       return this.loadGameTx(tx, scope, id, true);
+    });
+  }
+
+  async localSnapshot() {
+    return this.scoped(async (tx, scope) => {
+      await checkSnapshotBudget(tx, scope.workspaceId, scope.generation);
+      // Stay on this transaction handle from the size check through projection.
+      return new SqliteGameLibraryRepository(tx).projectSnapshotV2({ includePgn: true });
+    });
+  }
+
+  async renameGame(id: string, name: string) {
+    return this.scoped(async (tx, scope) => {
+      // Do not reconstruct a historical source or annotation from a UI snapshot.
+      await tx.run(
+        'UPDATE games SET display_name=?, updated_at=?, revision=revision+1 WHERE workspace_id=? AND generation=? AND id=?',
+        [name.trim() || null, Date.now(), scope.workspaceId, scope.generation, id],
+      );
+      const game = await this.loadGameTx(tx, scope, id, true);
+      if (game) {
+        const { sealTitle } = await import('./publishedArchive.ts');
+        await sealTitle(tx, scope.workspaceId, scope.generation, id, {
+          display_name: game.displayName ?? null, updated_at: game.updatedAt!, revision: game.revision,
+        });
+      }
+      return game;
     });
   }
 
@@ -1301,13 +1359,16 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
     if (includePgn) {
       const source = await tx.getFirst<{
         raw_pgn: string;
+        raw_pgn_sha256: string;
         provenance_json: string | null;
       }>(
-        `SELECT raw_pgn, provenance_json FROM game_sources
+        `SELECT raw_pgn, raw_pgn_sha256, provenance_json FROM game_sources
          WHERE workspace_id = ? AND generation = ? AND game_id = ?`,
         [scope.workspaceId, scope.generation, id],
       );
       if (!source) throw new Error(`source_missing:${id}`);
+      if ((await sha256Hex(source.raw_pgn)) !== source.raw_pgn_sha256)
+        throw new Error('source_digest_mismatch');
       rawPgn = source.raw_pgn;
       provenance = optionalJson<Provenance>(
         source.provenance_json,
@@ -1370,10 +1431,9 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
         const [importedAtRaw, ...idParts] = page.cursor.split(':');
         const importedAt = Number(importedAtRaw);
         const id = idParts.join(':');
-        if (Number.isFinite(importedAt) && id) {
-          where.push('(imported_at < ? OR (imported_at = ? AND id < ?))');
-          params.push(importedAt, importedAt, id);
-        }
+        if (!importedAtRaw || !Number.isFinite(importedAt) || !id) throw Error('page_cursor_invalid');
+        where.push('(imported_at < ? OR (imported_at = ? AND id < ?))');
+        params.push(importedAt, importedAt, id);
       }
 
       const sql = `SELECT id, folder_id, display_name, content_fingerprint, moves_fingerprint,

@@ -7,6 +7,7 @@ import {
 } from '../cloud/syncableKeys.ts';
 import { docsEqual, readSyncableDocs } from '../cloud/accountSpace.ts';
 import { profileStore } from '../profile/ProfileStore.ts';
+import { isPersonalBackupAdmissionSuspended } from './backupFailure.ts';
 import { buildBackupInventory } from './inventory.ts';
 import { backupFilename, buildEnvelope, encodeBackupFile } from './format.ts';
 import { canonicalDocsJson, utf8ByteLength } from './integrity.ts';
@@ -78,21 +79,78 @@ async function collectCoherentDocs(
   throw lastError ?? new PersonalBackupConcurrentMutationError();
 }
 
-export async function createPersonalBackup(input?: {
+/**
+ * When the live corpus facade suspends document writers (published SQLite
+ * library), route through the rehearsal RecoveryPort → workspaceBackup path.
+ * Isolated Memory fixtures used by backupPublishedFixture have no
+ * withLibraryDocuments and never enter this branch.
+ */
+export async function createPersonalBackup(
+  ...args: Parameters<typeof createPersonalBackupAdmitted>
+): Promise<CreatePersonalBackupResult> {
+  const storage = args[0]?.storage ?? defaultKeyValueStorage;
+  const action = () => createPersonalBackupAdmitted(...args);
+  if (!storage.withLibraryDocuments) return action();
+  try {
+    return await storage.withLibraryDocuments(action);
+  } catch (error) {
+    // Match admission across CloudOperationError wrappers (cause chain), not
+    // an exact top-level message === 'consumer_suspended' compare.
+    if (!isPersonalBackupAdmissionSuspended(error)) throw error;
+    // Published SQLite library: only the rehearsal RecoveryPort may export.
+    // Isolated Memory fixtures used by backupPublishedFixture have no
+    // withLibraryDocuments and never reach this catch.
+    const { getProductRehearsalPort } = await import(
+      '../gameLibrary/sqlite/productRehearsalSession.ts'
+    );
+    const port = getProductRehearsalPort();
+    if (!port) {
+      throw Object.assign(new Error('library_published_backup_requires_workspace_port'), {
+        code: 'library_published_backup_requires_workspace_port',
+        cause: error,
+      });
+    }
+    const { workspaceBackup } = await import(
+      '../gameLibrary/sqlite/workspaceRecovery.ts'
+    );
+    const backup = await workspaceBackup(port);
+    return {
+      envelope: backup.envelope,
+      fileText: backup.fileText,
+      filename: backup.filename,
+      byteSize: backup.byteSize,
+      meta: backup.meta,
+    };
+  }
+}
+
+async function createPersonalBackupAdmitted(input?: {
   storage?: KeyValueStorage;
   onProgress?: (p: BackupCreateProgress) => void;
   compression?: 'none' | 'gzip';
   now?: Date;
   includeScore?: boolean;
+  /** Isolated workspaces must not inherit the global profile. */
+  omitProfile?: boolean;
+  isolatedScoreEvents?: import('../openingScore/score.ts').ScoreEvent[];
 }): Promise<CreatePersonalBackupResult> {
   const storage = input?.storage ?? defaultKeyValueStorage;
   const onProgress = input?.onProgress;
 
-  const { ownerId, docs, scoreJournal } = await collectCoherentDocs(storage, onProgress, input?.includeScore);
+  const {
+    ownerId,
+    docs,
+    scoreJournal: collected,
+  } = await collectCoherentDocs(storage, onProgress, input?.includeScore);
+  if (input?.isolatedScoreEvents && (storage === defaultKeyValueStorage || collected))
+    throw Error('synthetic_only');
+  const scoreJournal = input?.isolatedScoreEvents
+    ? await buildScoreAttachment(ownerId, input.isolatedScoreEvents)
+    : collected;
 
   let username: string | null = null;
   try {
-    username = profileStore.getProfile()?.username ?? null;
+    if (!input?.omitProfile) username = profileStore.getProfile()?.username ?? null;
   } catch {
     username = null;
   }

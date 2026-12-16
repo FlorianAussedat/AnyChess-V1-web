@@ -1,0 +1,6 @@
+# Scenario D — force-stop persistence (orchestrated by run-emulator-recipe.sh).
+# This file is the mutate half; the recipe force-stops then runs scenario-d-verify.yaml.
+# Kept as the canonical D entry so SCENARIOS=D resolves here.
+appId: com.anychess.storage.rehearsal
+---
+- runFlow: scenario-d-mutate.yaml

@@ -32,3 +32,22 @@ export type { StorageMigration } from './schemaVersion.ts';
 export { STORAGE_MIGRATIONS } from './migrations.ts';
 export { runStorageMigrations } from './runStorageMigrations.ts';
 export type { RunMigrationsResult } from './runStorageMigrations.ts';
+export {
+  runStorageExclusive,
+  inspectDurableStorageBarrier,
+  classifyStorageFailure,
+  storageBarrierCopy,
+  getCombinedBusyLock,
+  __resetStorageCoordinationForTests,
+} from './storageCoordination.ts';
+export type {
+  StorageExclusiveKind,
+  StorageBarrierReason,
+  StorageBarrierDiagnosis,
+} from './storageCoordination.ts';
+export {
+  createPublishedStorageBundle,
+  assertStorageWritable,
+  withProductExclusive,
+} from './productStorageServices.ts';
+export type { ProductStorageBundle } from './productStorageServices.ts';

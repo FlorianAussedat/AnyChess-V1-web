@@ -1,0 +1,8 @@
+{"atIso":"2026-12-15T04:51:01Z","step":"install","status":"running","detail":"adb install"}
+{"atIso":"2026-12-15T04:51:21Z","step":"install","status":"done","detail":"ok"}
+{"atIso":"2026-12-15T04:51:21Z","step":"scenario_A","status":"running","detail":"scenario-a-virgin-boot.yaml"}
+{"atIso":"2026-12-15T04:52:15Z","step":"scenario_A","status":"passed","detail":"ok"}
+{"atIso":"2026-12-15T04:52:15Z","step":"scenario_B","status":"running","detail":"scenario-b-vc4-resume.yaml"}
+{"atIso":"2026-12-15T04:52:38Z","step":"scenario_B","status":"failed","detail":"exit=1"}
+{"atIso":"2026-12-15T04:52:38Z","step":"scenario_C","status":"running","detail":"scenario-c-product-paths.yaml"}
+{"atIso":"2026-12-15T04:53:15Z","step":"scenario_C","status":"passed","detail":"ok"}

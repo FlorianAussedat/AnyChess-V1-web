@@ -76,6 +76,24 @@
         "gradleCommand": ":app:assembleRelease -PreactNativeArchitectures=arm64-v8a",
         "withoutCredentials": true
       }
+    },
+    "rehearsal": {
+      "developmentClient": false,
+      "distribution": "internal",
+      "env": {
+        "ANYCHESS_VARIANT": "rehearsal",
+        "EXPO_PUBLIC_APP_CLIENT": "rehearsal",
+        "EXPO_PUBLIC_SUPABASE_URL": "",
+        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "",
+        "EXPO_PUBLIC_PGN_TRANSLATE_URL": "",
+        "EXPO_PUBLIC_DOMAIN": "",
+        "EXPO_NO_TELEMETRY": "1"
+      },
+      "android": {
+        "buildType": "apk",
+        "gradleCommand": ":app:assembleRelease -PreactNativeArchitectures=arm64-v8a",
+        "withoutCredentials": true
+      }
     }
   }
 }

@@ -84,11 +84,14 @@ export function buildBackupInventory(
 
   const gamesRaw = parseJson(docs[StorageKeys.gameLibrary.key]) as {
     games?: unknown[];
+    folders?: unknown[];
   } | null;
   const gameCount = Array.isArray(gamesRaw?.games) ? gamesRaw!.games!.length : 0;
+  const libraryFolderCount = Array.isArray(gamesRaw?.folders) ? gamesRaw!.folders!.length : 0;
 
   return {
     folderCount: folders,
+    libraryFolderCount,
     fileCount: files.length,
     lineCount,
     sheetCount,

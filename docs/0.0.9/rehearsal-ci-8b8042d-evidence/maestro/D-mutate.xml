@@ -1,0 +1,6 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<testsuites>
+  <testsuite name="Test Suite" device="test" tests="1" failures="0" time="44.629" timestamp="2026-12-15T08:05:28">
+    <testcase id="scenario-d-mutate" name="scenario-d-mutate" classname="scenario-d-mutate" file="artifacts/mobile/ci/android-rehearsal/maestro/scenario-d-mutate.yaml" time="44.612" timestamp="2026-12-15T08:05:28" status="SUCCESS"/>
+  </testsuite>
+</testsuites>

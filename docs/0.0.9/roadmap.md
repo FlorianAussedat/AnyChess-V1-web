@@ -47,3 +47,19 @@ Aucune vc14 demandée. Reporter la réduction de la PSS des très gros corpus, l
 Avant 04–05, choisir périmètre des analyses et favoris, compatibilité des anciens lecteurs, confidentialité, rétention et comportement par défaut pour les ajouts récents. Avant 07, définir les budgets Pixel et le niveau de durabilité web. Avant 09, confirmer la matrice de versions réellement distribuées.
 
 En cas de doute sur l’identité, l’intégrité ou la reprise, conserver les deux états, bloquer la publication et documenter le cas. Aucune reconstruction intermédiaire pour une modification documentaire ou JS testable dans le client disponible.
+
+### Point de décision 02C après la quatrième passe de #233
+
+**Intégration en cours, activation bloquée.** La qualification vc13 du moteur reste acquise. Les services isolés disposent maintenant d’un journal de restauration multi-documents, d’un contrôle après arrêt de processus Node et de transitions de compte synthétiques via CloudSyncEngine. Voir le [tableau de maturité](lot02c-readiness-report.md).
+
+1. Terminer la fabrique native isolée, le branchement des écrans et la barrière commune KV, corpus, bibliothèque et score. Traiter la récupération des copies indisponibles et le coût des éditions par génération.
+2. Soumettre séparément la décision de produire une APK de recette isolée après revue de ces protections. Appliquer la [checklist Pixel](lot02c-pixel-checklist.md), sans toucher aux installations existantes.
+3. Exiger les preuves de conservation, de reprise, de non-régression et de suspension des consommateurs incompatibles avant de clore 02C. L’activation réelle reste une décision distincte. Les importations du lot 03 et le contrat cloud du lot 06 restent différés.
+
+### Point de décision 02C après la cinquième passe de #233
+
+**B — encore bloqué avant APK de recette.** Coordination commune, mutations ciblées, diagnostic de démarrage et checklist Android sont en place sous Node ([coordination](lot02c-storage-coordination.md), [perf mutations](lot02c-mutation-performance.md), [recette Android](lot02c-android-rehearsal.md)). Reste : package Expo isolé, injection des écrans, gate score/préférences distribués, preuves physiques. Activation réelle toujours refusée. Lot 03 non démarré.
+
+### Point de décision 02C après la sixième passe de #233
+
+**A — prêt pour une APK de recette Android isolée.** Package Expo `rehearsal`, injection des écrans produit, gates score/préférences, session boot synthétique et harnais de frontiers physiques sont en place ([recette Android](lot02c-android-rehearsal.md), [maturité](lot02c-readiness-report.md)). Aucun APK construit : attendre l’accord explicite de Florian. Activation réelle toujours refusée. Lot 03 non démarré.

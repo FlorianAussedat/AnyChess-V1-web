@@ -1,8 +1,9 @@
+import { LibraryPager } from '@/components/LibraryPager';
 import { useSmartBack } from '@/lib/navigation/useSmartBack';
 /**
  * Game analysis library — folders + saved analyses.
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -25,7 +26,7 @@ import { DesignTokens } from '@/constants/designTokens';
 import { confirmAction } from '@/lib/openings/confirmAction';
 import {
   countFolderContents,
-  gameLibraryStore,
+  getActiveGameLibraryStore,
   gameLibraryTitle,
   gameSubtitle,
   isUnfiledGameFolder,
@@ -102,11 +103,15 @@ export default function PartiesLibraryScreen() {
       ? params.highlight
       : null;
 
-  const [folderId, setFolderId] = useState<string | null>(folderParam);
+  const [folderId, selectFolder] = useState<string | null>(folderParam);
   const [folderStack, setFolderStack] = useState<GameLibraryFolder[]>([]);
   const [folders, setFolders] = useState<GameLibraryFolder[]>([]);
   const [allFolders, setAllFolders] = useState<GameLibraryFolder[]>([]);
+  const [history, setHistory] = useState<string[]>([]);
+  const [next, setNext] = useState<string | null>(null);
+  const cursor = history[history.length - 1] ?? null;
   const [games, setGames] = useState<ImportedChessGame[]>([]);
+  const [readFailed, setReadFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState<string | null>(null);
   const [renameEdit, setRenameEdit] = useState<RenameEdit | null>(null);
@@ -132,29 +137,39 @@ export default function PartiesLibraryScreen() {
     });
   }, []);
 
+  const setFolderId = useCallback((id: string | null) => {
+    setHistory([]);
+    selectFolder(id);
+  }, []);
+  const lastRead = useRef(0);
   const reload = useCallback(async () => {
+    const request = ++lastRead.current;
+    const present = getActiveGameLibraryStore().capturePresentation();
     try {
-      const [folderList, gameList, snap] = await Promise.all([
-        gameLibraryStore.listFolders(folderId),
-        gameLibraryStore.listGames(folderId),
-        gameLibraryStore.getSnapshot(),
-      ]);
-      setFolders(folderList);
-      setGames(gameList);
-      setAllFolders(snap.folders);
+      const view = await getActiveGameLibraryStore().browse(folderId, cursor);
+      await present(() => {
+        if (request !== lastRead.current) return;
+        if (cursor && !view.games.length && !view.folders.length) {
+          setHistory([]);
+          return;
+        }
+        setReadFailed(false);
+        setNext(view.nextCursor);
+        setFolders(view.folders);
+        setGames(view.games);
+        setAllFolders(view.allFolders);
+      });
     } catch {
+      if (request !== lastRead.current) return;
+      setNext(null);
       setFolders([]);
       setGames([]);
-      setStatus(t('errors.generic'));
+      setAllFolders([]);
+      setReadFailed(true);
     } finally {
-      setLoading(false);
+      if (request === lastRead.current) setLoading(false);
     }
-  }, [folderId, t]);
-
-  useEffect(() => {
-    setLoading(true);
-    void reload();
-  }, [reload]);
+  }, [folderId, cursor, t]);
 
   // Deep-link into À classer (or any folder) after import — games never live at root.
   useEffect(() => {
@@ -162,23 +177,25 @@ export default function PartiesLibraryScreen() {
     let cancelled = false;
     void (async () => {
       try {
-        const folder = await gameLibraryStore.getFolder(folderParam);
+        const present = getActiveGameLibraryStore().capturePresentation();
+        const folder = await getActiveGameLibraryStore().getFolder(folderParam);
         if (cancelled || !folder) return;
-        setFolderId(folder.id);
-        if (isUnfiledGameFolder(folder) || folder.parentId == null) {
-          setFolderStack([folder]);
-          return;
-        }
-        const snap = await gameLibraryStore.getSnapshot();
         const chain: GameLibraryFolder[] = [folder];
-        let parentId: string | null = folder.parentId ?? null;
+        const seen = new Set([folder.id]);
+        let parentId = folder.parentId;
         while (parentId) {
-          const parent = snap.folders.find((f) => f.id === parentId);
-          if (!parent) break;
+          if (cancelled || seen.has(parentId)) return;
+          seen.add(parentId);
+          const parent = await getActiveGameLibraryStore().getFolder(parentId);
+          if (!parent) return;
           chain.unshift(parent);
-          parentId = parent.parentId ?? null;
+          parentId = parent.parentId;
         }
-        if (!cancelled) setFolderStack(chain);
+        await present(() => {
+          if (cancelled) return;
+          setFolderId(folder.id);
+          setFolderStack(chain);
+        });
       } catch {
         /* keep current folder */
       }
@@ -186,11 +203,13 @@ export default function PartiesLibraryScreen() {
     return () => {
       cancelled = true;
     };
-  }, [folderParam]);
+  }, [folderParam, setFolderId]);
 
   useFocusEffect(
     useCallback(() => {
+      setLoading(true);
       void reload();
+      return () => { lastRead.current++; };
     }, [reload]),
   );
 
@@ -205,7 +224,7 @@ export default function PartiesLibraryScreen() {
       t('parties.deleteTitle'),
       t('parties.deleteConfirmMessage'),
       () => {
-        void gameLibraryStore.deleteGame(game.id).then(reload);
+        void getActiveGameLibraryStore().deleteGame(game.id).then(reload);
       },
       { destructive: true, confirmLabel: t('parties.deleteConfirm') },
     );
@@ -291,17 +310,15 @@ export default function PartiesLibraryScreen() {
   };
 
   const goUp = () => {
-    setFolderStack((s) => {
-      const next = s.slice(0, -1);
-      setFolderId(next.length ? next[next.length - 1]!.id : null);
-      return next;
-    });
+    const parent = folderStack.slice(0, -1);
+    setFolderId(parent.length ? parent[parent.length - 1]!.id : null);
+    setFolderStack(parent);
   };
 
   const createFolder = async () => {
     const name = newFolderDraft.trim();
     if (!name) return;
-    await gameLibraryStore.createFolder(name, folderId);
+    await getActiveGameLibraryStore().createFolder(name, folderId);
     setNewFolderOpen(false);
     setNewFolderDraft('');
     await reload();
@@ -309,7 +326,7 @@ export default function PartiesLibraryScreen() {
 
   const onDeleteFolder = async (folder: GameLibraryFolder) => {
     if (isUnfiledGameFolder(folder)) return;
-    const snap = await gameLibraryStore.getSnapshot();
+    const snap = await getActiveGameLibraryStore().getSnapshot();
     const counts = countFolderContents(snap, folder.id);
     const message = t('parties.folderDeleteConfirm', {
       games: String(counts.games),
@@ -319,7 +336,7 @@ export default function PartiesLibraryScreen() {
       t('parties.folderDeleteTitle'),
       message,
       () => {
-        void gameLibraryStore
+        void getActiveGameLibraryStore()
           .deleteFolder(folder.id, { deleteContents: true })
           .then(reload);
       },
@@ -329,7 +346,7 @@ export default function PartiesLibraryScreen() {
 
   const confirmMove = async (targetFolderId: string) => {
     if (!moveGame) return;
-    await gameLibraryStore.moveGame(moveGame.id, targetFolderId);
+    await getActiveGameLibraryStore().moveGame(moveGame.id, targetFolderId);
     setMoveGame(null);
     await reload();
   };
@@ -393,7 +410,9 @@ export default function PartiesLibraryScreen() {
         <Text style={[styles.status, { color: colors.mutedForeground }]}>{status}</Text>
       ) : null}
 
-      {loading ? (
+      {readFailed && !loading ? (
+        <Text style={[styles.status, { color: colors.foreground }]}>{t('errors.generic')}</Text>
+      ) : loading ? (
         <ActivityIndicator color={colors.primary} style={{ marginTop: 24 }} />
       ) : (
         <ScrollView
@@ -436,6 +455,7 @@ export default function PartiesLibraryScreen() {
                   </View>
                 ) : (
                   <Pressable
+                    disabled={!getActiveGameLibraryStore().supportsDocumentEdits}
                     testID={`parties-folder-delete-${folder.id}`}
                     onPress={() => void onDeleteFolder(folder)}
                     style={styles.deleteBtn}
@@ -513,6 +533,7 @@ export default function PartiesLibraryScreen() {
                 <Ionicons name="pencil-outline" size={18} color={colors.foreground} />
               </Pressable>
               <Pressable
+                disabled={!getActiveGameLibraryStore().supportsDocumentEdits}
                 testID={`parties-move-${game.id}`}
                 onPress={() => setMoveGame(game)}
                 style={styles.deleteBtn}
@@ -544,6 +565,7 @@ export default function PartiesLibraryScreen() {
                 <Ionicons name="library-outline" size={18} color={colors.foreground} />
               </Pressable>
               <Pressable
+                disabled={!getActiveGameLibraryStore().supportsDocumentEdits}
                 testID={`parties-delete-${game.id}`}
                 onPress={() => onDeleteGame(game)}
                 style={styles.deleteBtn}
@@ -552,15 +574,16 @@ export default function PartiesLibraryScreen() {
               </Pressable>
             </View>
           ))}
+          <LibraryPager history={history} next={next} change={setHistory} />
         </ScrollView>
       )}
 
-      <LibraryFolderFab
+      {!readFailed && getActiveGameLibraryStore().supportsDocumentEdits && <LibraryFolderFab
         label={t('parties.createFolderFab')}
         accessibilityLabel={t('parties.createFolderA11y')}
         onPress={() => setNewFolderOpen(true)}
         testID="parties-new-folder"
-      />
+      />}
 
       <Modal
         visible={renameEdit != null}
@@ -608,7 +631,7 @@ export default function PartiesLibraryScreen() {
                 onPress={() => {
                   void (async () => {
                     if (!renameEdit) return;
-                    await gameLibraryStore.renameGame(renameEdit.gameId, renameEdit.draft);
+                    await getActiveGameLibraryStore().renameGame(renameEdit.gameId, renameEdit.draft);
                     setRenameEdit(null);
                     await reload();
                   })();

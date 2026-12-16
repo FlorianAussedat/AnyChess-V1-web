@@ -53,15 +53,29 @@ function ensurePublicSupabaseEnv(root) {
   applyPublicSupabaseEnv(root);
 }
 
-function applyStorageLabBundleEnv() {
+function applyOfflineOnlyBundleEnv() {
   const client = String(process.env.EXPO_PUBLIC_APP_CLIENT || '')
     .trim()
     .toLowerCase();
   const variant = String(process.env.ANYCHESS_VARIANT || '')
     .trim()
     .toLowerCase();
-  // Also honour committed .env.storagelab when Gradle/Metro inherit a thin env.
+  // Honour committed offline env files when Gradle/Metro inherit a thin env.
   if (!client && !variant) {
+    try {
+      const rehearsalText = fs.readFileSync(path.join(__dirname, '.env.rehearsal'), 'utf8');
+      if (/^EXPO_PUBLIC_APP_CLIENT\s*=\s*rehearsal\s*$/m.test(rehearsalText)) {
+        process.env.EXPO_PUBLIC_APP_CLIENT = 'rehearsal';
+        process.env.ANYCHESS_VARIANT = 'rehearsal';
+      }
+    } catch {
+      // optional
+    }
+  }
+  if (
+    !process.env.EXPO_PUBLIC_APP_CLIENT?.trim() &&
+    !process.env.ANYCHESS_VARIANT?.trim()
+  ) {
     try {
       const text = fs.readFileSync(path.join(__dirname, '.env.storagelab'), 'utf8');
       if (/^EXPO_PUBLIC_APP_CLIENT\s*=\s*storagelab\s*$/m.test(text)) {
@@ -80,15 +94,32 @@ function applyStorageLabBundleEnv() {
     delete process.env.EXPO_PUBLIC_SUPABASE_URL;
     delete process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
     delete process.env.EXPO_PUBLIC_AUTH_CONFIRM_URL;
+    delete process.env.EXPO_PUBLIC_PGN_TRANSLATE_URL;
+    delete process.env.EXPO_PUBLIC_DOMAIN;
     process.env.EXPO_PUBLIC_APP_CLIENT = 'storagelab';
     process.env.ANYCHESS_VARIANT = 'storagelab';
+    return true;
+  }
+  if (
+    process.env.ANYCHESS_VARIANT === 'rehearsal' ||
+    process.env.EXPO_PUBLIC_APP_CLIENT === 'rehearsal'
+  ) {
+    // Product rehearsal APK is offline-only: never inject or recover product hosts.
+    delete process.env.EXPO_PUBLIC_SUPABASE_URL;
+    delete process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+    delete process.env.EXPO_PUBLIC_AUTH_CONFIRM_URL;
+    delete process.env.EXPO_PUBLIC_PGN_TRANSLATE_URL;
+    delete process.env.EXPO_PUBLIC_DOMAIN;
+    process.env.EXPO_PUBLIC_APP_CLIENT = 'rehearsal';
+    process.env.ANYCHESS_VARIANT = 'rehearsal';
+    process.env.EXPO_PUBLIC_ANYCHESS_VARIANT = 'rehearsal';
     return true;
   }
   return false;
 }
 
-if (applyStorageLabBundleEnv()) {
-  // storagelab env locked above
+if (applyOfflineOnlyBundleEnv()) {
+  // storagelab / rehearsal env locked above — no public Supabase recovery
 } else if (process.env.ANYCHESS_VARIANT === 'preview') {
   // Preview must never silently fall back to another project or Auth client.
   require('./lib/app/previewBuild.cjs').validatePreviewPublicEnv(process.env);
@@ -104,7 +135,9 @@ if (applyStorageLabBundleEnv()) {
 function applyDevConfirmBundleEnv() {
   if (
     process.env.ANYCHESS_VARIANT === 'storagelab' ||
-    process.env.EXPO_PUBLIC_APP_CLIENT === 'storagelab'
+    process.env.EXPO_PUBLIC_APP_CLIENT === 'storagelab' ||
+    process.env.ANYCHESS_VARIANT === 'rehearsal' ||
+    process.env.EXPO_PUBLIC_APP_CLIENT === 'rehearsal'
   ) {
     return;
   }
@@ -128,6 +161,9 @@ applyDevConfirmBundleEnv();
 // Inline ANYCHESS_VARIANT for index.js compile-time branch (Expo only inlines EXPO_PUBLIC_*).
 if (process.env.ANYCHESS_VARIANT === 'storagelab') {
   process.env.EXPO_PUBLIC_ANYCHESS_VARIANT = 'storagelab';
+}
+if (process.env.ANYCHESS_VARIANT === 'rehearsal') {
+  process.env.EXPO_PUBLIC_ANYCHESS_VARIANT = 'rehearsal';
 }
 
 const config = getDefaultConfig(__dirname);

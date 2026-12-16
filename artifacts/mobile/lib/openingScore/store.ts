@@ -1,4 +1,4 @@
-import { MAX_SCORE_ATTACHMENT_BYTES, MAX_SCORE_ATTACHMENT_EVENTS } from '../personalBackup/scoreAttachment';
+import { buildScoreAttachment, MAX_SCORE_ATTACHMENT_BYTES, MAX_SCORE_ATTACHMENT_EVENTS } from '../personalBackup/scoreAttachment';
 import { utf8ByteLength } from '../personalBackup/integrity';
 import { isScoreEvent } from './eventValidation';
 import { documentPayloadsEqual } from '../cloud/documentEquality';
@@ -9,6 +9,8 @@ import { ExpoOpeningsSqlDatabase } from '../openingsSqlite/ExpoOpeningsSqlDataba
 import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase';
 import { projectScores, type ScoreEvent, type ScoreSummary } from './score';
 import { getActiveCloudEngine } from '../cloud/cloudStore';
+import { gateStorageWrite } from '../storage/storageGates.ts';
+import { resolveScoreDbFileName } from '../gameLibrary/sqlite/productRehearsalRuntime.ts';
 
 type ScoreLineKey = { fileId: string; pathId: string };
 
@@ -36,7 +38,9 @@ function journalFor(owner: string) {
 
 async function open(owner: string) {
   const safeOwner = [...owner].map(c => c.codePointAt(0)!.toString(16)).join('-');
-  const db = await ExpoOpeningsSqlDatabase.open(`anychess-opening-score-${safeOwner}.db`);
+  const defaultName = `anychess-opening-score-${safeOwner}.db`;
+  const filename = resolveScoreDbFileName(safeOwner, defaultName);
+  const db = await ExpoOpeningsSqlDatabase.open(filename);
   try {
     await db.exec(SCORE_SCHEMA);
     return db;
@@ -209,6 +213,7 @@ async function projectFromEvents(db: OpeningsSqlDatabase, line?: ScoreLineKey) {
 }
 
 export function flushScore(owner = activeScoreOwner()) {
+  // User appends are gated; flush itself must remain usable during an admitted restore.
   const flush = enqueueJournal(owner, async (db, journal) => {
     if (journal.pending.size === 0) return;
     const batch = [...journal.pending.entries()];
@@ -237,6 +242,8 @@ export function flushScore(owner = activeScoreOwner()) {
 }
 
 export function appendScoreEvent(event: ScoreEvent, owner: string) {
+  // Refuse writes while an exclusive restore/migration holds the common barrier.
+  gateStorageWrite('openingScore.append');
   const key = JSON.stringify([event.attemptId, event.sequence]);
   const pending = journalFor(owner).pending;
   if (!pending.has(key)) pending.set(key, event);
@@ -493,7 +500,10 @@ export function stageScoreRestore(owner: string, id: string, events: readonly Sc
 }
 
 /** Called only after the document journal reaches its durable commit decision. */
-export async function commitScoreRestore(owner: string, id: string, generation?: number) {
+export async function commitScoreRestore(
+  owner: string, id: string, generation?: number,
+  expected?: { current: string; staged: string },
+) {
   await flushScore(owner);
   return enqueueJournal(owner, async (db, journal) => {
     if (journal.pending.size) throw new Error('score_unconfirmed');
@@ -501,6 +511,30 @@ export async function commitScoreRestore(owner: string, id: string, generation?:
       const state = await db.getFirst<{ status: string }>('SELECT status FROM score_restore_state WHERE id = ?', [id]);
       if (state?.status === 'applied') return;
       if (state?.status !== 'staged') throw new Error('score_restore_stage_missing');
+      if (expected) {
+        // Compare under the same writer lock as publication, including the staged image.
+        if (await db.getFirst('SELECT 1 AS conflict FROM score_event_conflicts LIMIT 1')) {
+          throw new Error('score_changed');
+        }
+        for (const [table, digest] of [
+          ['score_events', expected.current], ['score_restore_events', expected.staged],
+        ] as const) {
+          const filter = table === 'score_events' ? '' : ' WHERE restore_id = ?';
+          const args = filter ? [id] : [];
+          const size = await db.getFirst<{ n: number; bytes: number }>(
+            `SELECT count(*) AS n, sum(length(CAST(payload AS BLOB))) AS bytes FROM ${table}${filter}`, args,
+          );
+          if (!size || size.n > MAX_SCORE_ATTACHMENT_EVENTS || size.bytes > MAX_SCORE_ATTACHMENT_BYTES) {
+            throw new Error('score_attachment_too_large');
+          }
+          const rows = await db.getAll<{ payload: string }>(
+            `SELECT payload FROM ${table}${filter} ORDER BY attempt_id, sequence`, args,
+          );
+          if ((await buildScoreAttachment(owner, rows.map(r => JSON.parse(r.payload)))).digest !== digest) {
+            throw new Error('score_changed');
+          }
+        }
+      }
       const checkpoint = await db.getAll('SELECT * FROM score_sync_checkpoint');
       const binding = await db.getAll('SELECT * FROM score_workspace_binding');
       await db.run('DELETE FROM score_restore_safety_events', []);

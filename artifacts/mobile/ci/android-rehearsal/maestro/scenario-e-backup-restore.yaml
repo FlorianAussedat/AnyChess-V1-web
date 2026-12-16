@@ -1,0 +1,195 @@
+# Scenario E — sauvegardes UI + fixtures, then real .anychess create+restore.
+# File-picker restore stays out of CI (system picker).
+# Status / last-result live in a sticky footer (always visible) — do not scroll for them.
+appId: com.anychess.storage.rehearsal
+---
+- launchApp:
+    clearState: false
+- runFlow: dismiss-system-anr.yaml
+- extendedWaitUntil:
+    visible:
+      id: "home-scroll"
+    timeout: 180000
+- runFlow: dismiss-system-anr.yaml
+- openLink: anychessstoragerehearsal://rehearsal
+- extendedWaitUntil:
+    visible:
+      id: "rehearsal-console"
+    timeout: 120000
+- assertVisible:
+    id: "rehearsal-sticky-footer"
+- assertVisible:
+    id: "rehearsal-footer-backend-sqlite_v1"
+- assertVisible:
+    id: "rehearsal-footer-games-100"
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-open-sauvegardes"
+    direction: DOWN
+    timeout: 60000
+- tapOn:
+    id: "rehearsal-open-sauvegardes"
+- extendedWaitUntil:
+    visible:
+      id: "sauvegardes-screen"
+    timeout: 120000
+- assertVisible:
+    id: "sauvegardes-screen"
+- assertVisible:
+    id: "sauvegardes-status"
+- assertVisible:
+    id: "sauvegardes-create"
+- assertVisible:
+    id: "sauvegardes-restore"
+# Real user path: tap Créer — create phase must succeed before Android transfer.
+# Distinguishes create (.anychess validated + artifact) from transfer (SAF/Share).
+- tapOn:
+    id: "sauvegardes-create"
+# Create builds .anychess first; SAF/Share are transfer-only — dismiss them.
+- runFlow: dismiss-system-anr.yaml
+- tapOn:
+    text: "Cancel"
+    optional: true
+- tapOn:
+    text: "Annuler"
+    optional: true
+- tapOn:
+    text: "CLOSE"
+    optional: true
+- tapOn:
+    text: "Close"
+    optional: true
+- back
+- runFlow: dismiss-system-anr.yaml
+- extendedWaitUntil:
+    visible:
+      id: "sauvegardes-create-ok"
+    timeout: 300000
+- assertVisible:
+    id: "sauvegardes-create-ok"
+- assertVisible:
+    id: "sauvegardes-create-filename"
+- assertVisible:
+    id: "sauvegardes-create-artifact"
+# Maestro text selectors are full-string regex. Do not use ".anychess" (CSS class)
+# or an unanchored substring; the artifact line is "anychess-last-create.anychess · …".
+- assertVisible: ".*anychess-last-create.*"
+# Transfer may be cancelled (SAF/Share dismissed); create still counts.
+- assertVisible:
+    id: "sauvegardes-transfer-cancelled"
+    optional: true
+# Must not surface the vc6 masked diagnostic after create.
+- assertNotVisible: "local_storage"
+- takeScreenshot: scenario-e-sauvegardes-create
+- takeScreenshot: scenario-e-sauvegardes
+# Create ≠ restore: restore proof stays on console personal .anychess below.
+- openLink: anychessstoragerehearsal://rehearsal
+- extendedWaitUntil:
+    visible:
+      id: "rehearsal-console"
+    timeout: 120000
+- assertVisible:
+    id: "rehearsal-sticky-footer"
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-backup-meta"
+    direction: DOWN
+    timeout: 60000
+- tapOn:
+    id: "rehearsal-backup-meta"
+- extendedWaitUntil:
+    visible:
+      text: "Backup personnel OK"
+    timeout: 180000
+- assertVisible:
+    id: "rehearsal-last-result"
+- assertVisible: "Backup personnel OK"
+- takeScreenshot: scenario-e-backup-meta
+# Fixtures before personal .anychess (non-regression; avoids post-restore reload flake).
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-fixture-20"
+    direction: UP
+    timeout: 60000
+- tapOn:
+    id: "rehearsal-fixture-20"
+- extendedWaitUntil:
+    visible:
+      text: "Fixture 20 OK"
+    timeout: 300000
+- assertVisible:
+    id: "rehearsal-footer-games-20"
+- assertVisible:
+    id: "rehearsal-footer-backend-sqlite_v1"
+- assertVisible: "Fixture 20 OK"
+- takeScreenshot: scenario-e-fixture-20
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-fixture-100"
+    direction: DOWN
+    timeout: 60000
+- tapOn:
+    id: "rehearsal-fixture-100"
+- extendedWaitUntil:
+    visible:
+      text: "Fixture 100 OK"
+    timeout: 300000
+- assertVisible:
+    id: "rehearsal-footer-games-100"
+- assertVisible: "Fixture 100 OK"
+- takeScreenshot: scenario-e-fixture-100
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-restore-fixture"
+    direction: DOWN
+    timeout: 60000
+- tapOn:
+    id: "rehearsal-restore-fixture"
+- extendedWaitUntil:
+    visible:
+      text: "Restore round-trip OK"
+    timeout: 300000
+- assertVisible: "Restore round-trip OK"
+- assertVisible:
+    id: "rehearsal-footer-games-100"
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-verify"
+    direction: DOWN
+    timeout: 60000
+- tapOn:
+    id: "rehearsal-verify"
+- extendedWaitUntil:
+    visible:
+      text: "Verify OK"
+    timeout: 180000
+- assertVisible: "Verify OK"
+- assertVisible:
+    id: "rehearsal-footer-handle-live"
+- assertVisible:
+    id: "rehearsal-footer-restore-pending-no"
+- takeScreenshot: scenario-e-verify
+# Real personal .anychess create → mutate → restore (not fixture reload).
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-personal-anychess"
+    direction: UP
+    timeout: 60000
+- tapOn:
+    id: "rehearsal-personal-anychess"
+- extendedWaitUntil:
+    visible:
+      text: "Personal .anychess OK"
+    timeout: 300000
+- assertVisible:
+    id: "rehearsal-last-result"
+- assertVisible: "Personal .anychess OK"
+- assertVisible:
+    id: "rehearsal-footer-backend-sqlite_v1"
+- assertVisible:
+    id: "rehearsal-footer-handle-live"
+- assertVisible:
+    id: "rehearsal-footer-restore-pending-no"
+- assertVisible:
+    id: "rehearsal-footer-writable-ok"
+- takeScreenshot: scenario-e-personal-anychess

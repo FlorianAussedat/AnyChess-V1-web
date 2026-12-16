@@ -160,7 +160,92 @@ async function restorePriorHold(
  * Full replace restore with mandatory verified safety copy, durable journal,
  * staging, post-write verification, and crash recovery.
  */
-export async function restorePersonalBackup(input: {
+/**
+ * Published SQLite rehearsal cannot admit legacy multi-document restore.
+ * Route through prepareWorkspaceRestore + resumeWorkspaceRestore, then rebind
+ * the product rehearsal session so screens see the new generation.
+ */
+export async function restorePersonalBackup(...args: Parameters<typeof restorePersonalBackupAdmitted>) {
+  const storage = args[0]?.storage ?? defaultKeyValueStorage;
+  const action = () => restorePersonalBackupAdmitted(...args);
+  if (!storage.withLibraryDocuments) return action();
+  try {
+    return await storage.withLibraryDocuments(action);
+  } catch (error) {
+    const { isPersonalBackupAdmissionSuspended } = await import('./backupFailure.ts');
+    // Match admission across CloudOperationError wrappers (cause chain).
+    if (!isPersonalBackupAdmissionSuspended(error)) throw error;
+    const input = args[0];
+    if (!input?.raw) throw error;
+    const { getProductRehearsalPort, clearProductRehearsalSession, ensureProductRehearsalSession } =
+      await import('../gameLibrary/sqlite/productRehearsalSession.ts');
+    const port = getProductRehearsalPort();
+    if (!port) {
+      throw Object.assign(new Error('library_published_backup_requires_workspace_port'), {
+        code: 'library_published_backup_requires_workspace_port',
+        cause: error,
+      });
+    }
+    input.onProgress?.({ phase: 'safety', ratio: 0.2 });
+    const { workspaceBackup, prepareWorkspaceRestore, resumeWorkspaceRestore } = await import(
+      '../gameLibrary/sqlite/workspaceRecovery.ts'
+    );
+    const safety = await workspaceBackup(port);
+    input.onProgress?.({ phase: 'validate', ratio: 0.4 });
+    await prepareWorkspaceRestore(port, input.raw, safety);
+    input.onProgress?.({ phase: 'apply', ratio: 0.6 });
+    clearProductRehearsalSession();
+    let result: { generation: number; verified: boolean };
+    try {
+      result = await resumeWorkspaceRestore(port);
+    } catch (applyError) {
+      const { recoverWorkspaceRestore } = await import(
+        '../gameLibrary/sqlite/workspaceRecovery.ts'
+      );
+      let recovery: Awaited<ReturnType<typeof recoverWorkspaceRestore>> | null = null;
+      try {
+        recovery = await recoverWorkspaceRestore(port);
+      } catch {
+        recovery = null;
+      }
+      if (recovery?.outcome === 'resumed') {
+        result = { generation: recovery.generation, verified: recovery.verified };
+      } else {
+        throw Object.assign(
+          applyError instanceof Error ? applyError : new Error(String(applyError)),
+          { restoreRecovery: recovery },
+        );
+      }
+    }
+    input.onProgress?.({ phase: 'reload', ratio: 0.85 });
+    await ensureProductRehearsalSession();
+    const previewed = await previewPersonalBackup(input.raw, port.owner);
+    if (!previewed.ok) {
+      return {
+        ok: false as const,
+        reason: 'verify-failed' as const,
+        detail: 'workspace_restore_preview_failed',
+        rolledBack: false,
+        safetyBackupKey: null,
+      };
+    }
+    input.onProgress?.({ phase: 'reload', ratio: 1 });
+    return {
+      ok: true as const,
+      backupId: previewed.preview.envelope.backupId,
+      safetyBackupKey: null,
+      inventory: previewed.preview.envelope.inventory,
+      restoredDocKeys: Object.keys(previewed.preview.envelope.docs).length,
+      rolledBack: false as const,
+      workspaceRestore: {
+        generation: result.generation,
+        verified: result.verified,
+      },
+    };
+  }
+}
+
+async function restorePersonalBackupAdmitted(input: {
   raw: string;
   storage?: KeyValueStorage;
   /** Required when preview.accountMismatch. */
