@@ -6,14 +6,15 @@
  * same transaction as the SQL writes.
  * Full-generation restore remains available for workspace restore only.
  */
-import type { GameLibrarySnapshot, ImportedChessGame } from '../types.ts';
+import type { GameLibrarySnapshot } from '../types.ts';
 import type { OpeningsSqlDatabase as Db } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { isUnfiledGameFolder, UNFILED_GAME_FOLDER_ID } from '../unfiledFolder.ts';
 import { requireProof as check } from './historicalLibrary.ts';
 import { openPublishedStore } from './publishedStore.ts';
 import { libraryRoute } from './migrationCoordinator.ts';
 import { sealMutation } from './publishedArchive.ts';
-import { sha256Hex } from './fingerprints.ts';
+import { importDoneKey, importJournalKey } from './importAdmission.ts';
+import { importDigest, sameDurableImport, type DurableImportGame } from './importIdentity.ts';
 import { runStorageExclusive } from '../../storage/storageCoordination.ts';
 import type { RecoveryPort } from './workspaceRecovery.ts';
 import type { StoredGameRecord } from './types.ts';
@@ -25,7 +26,7 @@ export type Edit =
   | { kind: 'deleteFolder'; id: string; contents: boolean }
   | { kind: 'move'; id: string; folderId: string | null }
   | { kind: 'delete'; id: string }
-  | { kind: 'add'; games: ImportedChessGame[] }
+  | { kind: 'add'; games: DurableImportGame[] }
   | {
       kind: 'annotate';
       id: string;
@@ -53,36 +54,17 @@ type ImportJournal = {
   ids: string[];
 };
 
-function asStored(game: ImportedChessGame): StoredGameRecord {
+function asStored(game: DurableImportGame): StoredGameRecord {
   return {
     ...game,
-    revision: game.updatedAt ? 1 : 1,
+    revision: 1,
   };
-}
-
-function journalKey(generation: number) {
-  return 'import.journal.' + generation;
-}
-
-function importIdentity(game: ImportedChessGame) {
-  return {
-    id: game.id,
-    fingerprint: game.fingerprint,
-    folderId: game.folderId ?? null,
-    displayName: game.displayName ?? null,
-    rawPgn: game.source?.rawPgn ?? null,
-    annotations: 'annotations' in game ? (game.annotations ?? null) : null,
-  };
-}
-
-async function importDigest(games: ImportedChessGame[]) {
-  return sha256Hex(JSON.stringify(games.map(importIdentity)));
 }
 
 async function readJournal(tx: Db, owner: string, generation: number): Promise<ImportJournal | null> {
   const row = await tx.getFirst<{ value: string }>(
     'SELECT value FROM game_library_meta WHERE workspace_id=? AND generation=0 AND key=?',
-    [owner, journalKey(generation)],
+    [owner, importJournalKey(generation)],
   );
   if (!row) return null;
   const parsed = JSON.parse(row.value) as ImportJournal;
@@ -98,13 +80,35 @@ async function readJournal(tx: Db, owner: string, generation: number): Promise<I
   return parsed;
 }
 
-function sameImport(existing: StoredGameRecord, incoming: ImportedChessGame) {
-  return (
-    (existing.source?.rawPgn ?? null) === (incoming.source?.rawPgn ?? null) &&
-    JSON.stringify(existing.annotations ?? null) ===
-      JSON.stringify(('annotations' in incoming ? incoming.annotations : undefined) ?? null) &&
-    (incoming.folderId == null || (existing.folderId ?? null) === incoming.folderId)
+async function resolveImportFolders(
+  store: Awaited<ReturnType<typeof openPublishedStore>>,
+  games: DurableImportGame[],
+) {
+  const ids = new Set<string>();
+  const folders: Array<string | null> = [];
+  for (const game of games) {
+    check(typeof game.id === 'string' && game.id.length > 0, 'game_id_required');
+    check(!ids.has(game.id), 'import_conflict');
+    ids.add(game.id);
+    if (game.folderId) {
+      check(await store.folder(game.folderId), 'folder_not_found');
+      folders.push(game.folderId);
+    } else {
+      const unfiled = await store.folder(UNFILED_GAME_FOLDER_ID);
+      check(unfiled, 'folder_unfiled_missing');
+      folders.push(unfiled.id);
+    }
+  }
+  return folders;
+}
+
+async function readDone(tx: Db, owner: string, generation: number, digest: string) {
+  const row = await tx.getFirst<{ value: string }>(
+    'SELECT value FROM game_library_meta WHERE workspace_id=? AND generation=0 AND key=?',
+    [owner, importDoneKey(generation, digest)],
   );
+  if (!row) return null;
+  return JSON.parse(row.value) as { digest: string; operation: string; ids: string[]; total: number };
 }
 
 async function assertRoute(
@@ -271,37 +275,48 @@ export async function applyRehearsalEdit(
 
 async function applyJournaledAdd(
   port: RecoveryPort,
-  games: ImportedChessGame[],
+  games: DurableImportGame[],
   generation: number,
   route: { epoch: number; generation: string | null; backend: string },
   assertCurrent: () => Promise<void>,
   assertOwner: () => Promise<void> | void,
 ) {
-  const digest = await importDigest(games);
-  const operation = digest;
   const ids = games.map((game) => game.id);
-
-  const resumed = await port.db.withTransaction(async (tx) => {
+  const prepared = await port.db.withTransaction(async (tx) => {
     await assertRoute(tx, port.owner, route);
     const journal = await readJournal(tx, port.owner, generation);
-    if (journal) {
-      check(journal.digest === digest && journal.operation === operation, 'import_conflict');
-      check(journal.total === games.length && journal.ids.join('\0') === ids.join('\0'), 'import_conflict');
-      return journal;
-    }
-    const store = await openPublishedStore(tx, port.owner, port.kv);
+    const store = await openPublishedStore(tx, port.owner, port.kv, { importResume: true });
     try {
-      let present = 0;
-      for (const game of games) {
-        const existing = await store.game(game.id);
-        if (!existing) continue;
-        check(sameImport(existing, game), 'import_conflict');
-        present += 1;
+      const folders = await resolveImportFolders(store, games);
+      const digest = await importDigest(games, folders);
+      if (journal) {
+        check(journal.digest === digest && journal.operation === digest, 'import_conflict');
+        check(journal.total === games.length && journal.ids.join('\0') === ids.join('\0'), 'import_conflict');
+        return { journal, digest, folders };
       }
-      if (present === games.length) return null;
+      const done = await readDone(tx, port.owner, generation, digest);
+      let present = 0;
+      for (let i = 0; i < games.length; i++) {
+        const existing = await store.game(games[i]!.id);
+        if (!existing) continue;
+        present += 1;
+        if (!done) check(sameDurableImport(existing, games[i]!, folders[i] ?? null), 'import_conflict');
+      }
+      if (done) {
+        check(done.digest === digest && done.ids.join('\0') === ids.join('\0'), 'import_conflict');
+        check(present === games.length, 'import_conflict');
+        return { journal: null, digest, folders };
+      }
+      if (present === games.length) {
+        for (let i = 0; i < games.length; i++) {
+          const existing = await store.game(games[i]!.id);
+          check(existing && sameDurableImport(existing, games[i]!, folders[i] ?? null), 'import_conflict');
+        }
+        return { journal: null, digest, folders };
+      }
       check(present === 0, 'import_conflict');
       const next: ImportJournal = {
-        operation,
+        operation: digest,
         digest,
         cursor: 0,
         total: games.length,
@@ -309,18 +324,19 @@ async function applyJournaledAdd(
       };
       await tx.run('INSERT INTO game_library_meta VALUES(?,0,?,?)', [
         port.owner,
-        journalKey(generation),
+        importJournalKey(generation),
         JSON.stringify(next),
       ]);
-      return next;
+      return { journal: next, digest, folders };
     } finally {
       store.retire();
     }
   });
 
-  if (!resumed) return games[games.length - 1]?.id ?? '';
+  if (!prepared.journal) return games[games.length - 1]?.id ?? '';
+  const { digest, folders } = prepared;
 
-  for (let start = resumed.cursor; start < games.length; start += IMPORT_BATCH) {
+  for (let start = prepared.journal.cursor; start < games.length; start += IMPORT_BATCH) {
     await assertCurrent();
     await assertOwner();
     const batch = games.slice(start, start + IMPORT_BATCH);
@@ -328,20 +344,25 @@ async function applyJournaledAdd(
       await assertRoute(tx, port.owner, route);
       const journal = await readJournal(tx, port.owner, generation);
       check(journal && journal.digest === digest && journal.cursor === start, 'import_conflict');
-      const store = await openPublishedStore(tx, port.owner, port.kv);
+      const store = await openPublishedStore(tx, port.owner, port.kv, { importResume: true });
       try {
-        for (const game of batch) {
+        await resolveImportFolders(store, batch);
+        for (let i = 0; i < batch.length; i++) {
+          const game = batch[i]!;
+          const folderId = folders[start + i] ?? null;
           const existing = await store.game(game.id);
           if (existing) {
-            check(sameImport(existing, game), 'import_conflict');
+            check(sameDurableImport(existing, game, folderId), 'import_conflict');
             continue;
           }
-          await store.createGame(asStored(game));
+          await store.createGame(asStored({ ...game, folderId }));
+          const stored = await store.game(game.id);
+          check(stored && sameDurableImport(stored, game, folderId), 'import_conflict');
         }
         const next: ImportJournal = { ...journal, cursor: start + batch.length };
         await tx.run(
           'UPDATE game_library_meta SET value=? WHERE workspace_id=? AND generation=0 AND key=?',
-          [JSON.stringify(next), port.owner, journalKey(generation)],
+          [JSON.stringify(next), port.owner, importJournalKey(generation)],
         );
       } finally {
         store.retire();
@@ -354,21 +375,26 @@ async function applyJournaledAdd(
     await assertRoute(tx, port.owner, route);
     const journal = await readJournal(tx, port.owner, generation);
     check(journal && journal.digest === digest && journal.cursor === games.length, 'import_conflict');
-    const store = await openPublishedStore(tx, port.owner, port.kv);
+    const store = await openPublishedStore(tx, port.owner, port.kv, { importResume: true });
     try {
-      for (const game of games) {
-        const existing = await store.game(game.id);
-        check(existing && sameImport(existing, game), 'import_conflict');
-        id = game.id;
+      for (let i = 0; i < games.length; i++) {
+        const existing = await store.game(games[i]!.id);
+        check(existing && sameDurableImport(existing, games[i]!, folders[i] ?? null), 'import_conflict');
+        id = games[i]!.id;
       }
       await sealMutation(tx, port.owner, generation, {
         kind: 'add',
         id,
         at: Date.now(),
       });
+      await tx.run('INSERT INTO game_library_meta VALUES(?,0,?,?)', [
+        port.owner,
+        importDoneKey(generation, digest),
+        JSON.stringify({ digest, operation: digest, ids, total: games.length }),
+      ]);
       await tx.run(
         'DELETE FROM game_library_meta WHERE workspace_id=? AND generation=0 AND key=?',
-        [port.owner, journalKey(generation)],
+        [port.owner, importJournalKey(generation)],
       );
       await assertRoute(tx, port.owner, route);
     } finally {

@@ -570,11 +570,11 @@ async function mutatePublishedFixture(revision: Lot0Revision, resume: boolean) {
   }
 }
 
-test('vc10 published fixture keeps its rows through a published move or a refusal', async () => {
+test('vc10 published fixture accepts a published move and keeps the moved row', async () => {
   const result = await mutatePublishedFixture('vc10', false);
   assert.equal(result.revision, 'vc10');
-  console.log('lot1 vc10 published', JSON.stringify(result));
-  if (!result.moved) assert.ok(result.refused);
+  assert.equal(result.moved, true);
+  assert.equal(result.refused, null);
 });
 
 test('vc10 sealed fixture resumes, then a move stays durable across reopen', async () => {

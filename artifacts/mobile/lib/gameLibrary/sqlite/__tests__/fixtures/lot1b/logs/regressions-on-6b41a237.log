@@ -1,0 +1,110 @@
+TAP version 13
+# (node:20733) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///tmp/lot1b-head/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/lot1bRegression.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /tmp/lot1b-head/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:20733) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# [anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+# Subtest: legacy seals from the Lot 0 revision stay readable and accept the next mutation
+not ok 1 - legacy seals from the Lot 0 revision stay readable and accept the next mutation
+  ---
+  duration_ms: 812.274416
+  type: 'test'
+  location: '/tmp/lot1b-head/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/lot1bRegression.test.ts:218:1'
+  failureType: 'testCodeFailure'
+  error: 'mutation_sequence_gap'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    requireProof (file:///tmp/lot1b-head/artifacts/mobile/lib/gameLibrary/sqlite/historicalLibrary.ts:13:18)
+    sealMutation (file:///tmp/lot1b-head/artifacts/mobile/lib/gameLibrary/sqlite/publishedArchive.ts:116:3)
+    async file:///tmp/lot1b-head/artifacts/mobile/lib/gameLibrary/sqlite/rehearsalEdits.ts:248:13
+    async file:///tmp/lot1b-head/artifacts/mobile/lib/openingsSqlite/ExpoOpeningsSqlDatabase.ts:120:24
+  ...
+# Subtest: interrupted import closes readers, mutations, backup and restore until the same digest resumes
+not ok 2 - interrupted import closes readers, mutations, backup and restore until the same digest resumes
+  ---
+  duration_ms: 125.537309
+  type: 'test'
+  location: '/tmp/lot1b-head/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/lot1bRegression.test.ts:307:1'
+  failureType: 'testCodeFailure'
+  error: 'Missing expected rejection.'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  operator: 'rejects'
+  stack: |-
+    async TestContext.<anonymous> (file:///tmp/lot1b-head/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/lot1bRegression.test.ts:321:5)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: resume refuses a header change and keeps the stored header
+not ok 3 - resume refuses a header change and keeps the stored header
+  ---
+  duration_ms: 102.462944
+  type: 'test'
+  location: '/tmp/lot1b-head/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/lot1bRegression.test.ts:371:1'
+  failureType: 'testCodeFailure'
+  error: 'Missing expected rejection.'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  operator: 'rejects'
+  stack: |-
+    async TestContext.<anonymous> (file:///tmp/lot1b-head/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/lot1bRegression.test.ts:387:5)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: completed import replay distinguishes identity, conflict, and a later rename
+not ok 4 - completed import replay distinguishes identity, conflict, and a later rename
+  ---
+  duration_ms: 73.038645
+  type: 'test'
+  location: '/tmp/lot1b-head/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/lot1bRegression.test.ts:424:1'
+  failureType: 'testCodeFailure'
+  error: 'Missing expected rejection.'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  operator: 'rejects'
+  stack: |-
+    async TestContext.<anonymous> (file:///tmp/lot1b-head/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/lot1bRegression.test.ts:450:7)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: invalid import folder is refused before the journal, and a corrected import can proceed
+not ok 5 - invalid import folder is refused before the journal, and a corrected import can proceed
+  ---
+  duration_ms: 68.851486
+  type: 'test'
+  location: '/tmp/lot1b-head/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/lot1bRegression.test.ts:522:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    + actual - expected
+    
+    + [Object: null prototype] {
+    +   value: '{"operation":"e6305a294c03a24e43e30061724a9e8c0d6ff4393a1645eea7fbff4adccef319","digest":"e6305a294c03a24e43e30061724a9e8c0d6ff4393a1645eea7fbff4adccef319","cursor":8,"total":9,"ids":["bad-0","bad-1","bad-2","bad-3","bad-4","bad-5","bad-6","bad-7","bad-8"]}'
+    + }
+    - null
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: ~
+  actual:
+    value: '{"operation":"e6305a294c03a24e43e30061724a9e8c0d6ff4393a1645eea7fbff4adccef319","digest":"e6305a294c03a24e43e30061724a9e8c0d6ff4393a1645eea7fbff4adccef319","cursor":8,"total":9,"ids":["bad-0","bad-1","bad-2","bad-3","bad-4","bad-5","bad-6","bad-7","bad-8"]}'
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///tmp/lot1b-head/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/lot1bRegression.test.ts:536:12)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+1..5
+# tests 5
+# suites 0
+# pass 0
+# fail 5
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1709.388879

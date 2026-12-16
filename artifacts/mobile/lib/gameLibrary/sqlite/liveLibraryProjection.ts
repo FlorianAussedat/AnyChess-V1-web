@@ -6,6 +6,7 @@ import { historicalLibrary, parseHistorical, requireProof as check } from './his
 import { inspectLibraryRoute, libraryRoute } from './migrationCoordinator.ts';
 import { identity } from './migrationSource.ts';
 import { mutationSequence, publishedDocument, readSealedMigrationDocument } from './publishedArchive.ts';
+import { assertImportIdle } from './importAdmission.ts';
 import { openPublishedStore } from './publishedStore.ts';
 import { projectionFingerprints } from './fingerprints.ts';
 import type { StoredGameRecord } from './types.ts';
@@ -30,11 +31,7 @@ export async function publishedLibraryText(
   check(route.lock && route.generation, 'backend_invalid');
   const generation = Number(route.generation);
   const workspace = await identity(kv, owner);
-  const pendingImport = await tx.getFirst<{ value: string }>(
-    'SELECT value FROM game_library_meta WHERE workspace_id=? AND generation=0 AND key=?',
-    [owner, 'import.journal.' + generation],
-  );
-  check(!pendingImport, 'import_pending');
+  await assertImportIdle(tx, owner, generation);
   const sealCount = await mutationSequence(tx, owner, generation);
   if (!sealCount) {
     await openPublishedStore(tx, owner, kv, { restoreInspection });

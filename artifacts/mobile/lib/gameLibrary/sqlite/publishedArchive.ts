@@ -101,8 +101,23 @@ export async function sealMutation(
     await sha256Hex(JSON.stringify([owner, generation, seq, edit])),
   ]);
   const generationKey = generationRevisionKey(generation);
-  if (current === 0) {
-    await tx.run('INSERT INTO game_library_meta VALUES(?,0,?,?)', [owner, generationKey, String(seq)]);
+  const generationRevision = await tx.getFirst<{ value: string }>(
+    'SELECT value FROM game_library_meta WHERE workspace_id=? AND generation=0 AND key=?',
+    [owner, generationKey],
+  );
+  if (!generationRevision) {
+    // Adopt the verified legacy revision. Do not reset it. The new seal then advances it.
+    await tx.run('INSERT INTO game_library_meta VALUES(?,0,?,?)', [
+      owner,
+      generationKey,
+      String(current),
+    ]);
+  }
+  if (current === 0 && !generationRevision) {
+    await tx.run(
+      'UPDATE game_library_meta SET value=? WHERE workspace_id=? AND generation=0 AND key=? AND value=?',
+      [String(seq), owner, generationKey, '0'],
+    );
   } else {
     await tx.run(
       'UPDATE game_library_meta SET value=? WHERE workspace_id=? AND generation=0 AND key=? AND value=?',

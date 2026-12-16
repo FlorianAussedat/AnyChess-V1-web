@@ -8,6 +8,7 @@ import { isProductRehearsalRuntime } from './isolatedRuntime.ts';
 import { sha256Hex } from './fingerprints.ts';
 import { inspectLibraryRoute, libraryRoute } from './migrationCoordinator.ts';
 import { bindLibrary } from './libraryAccess.ts';
+import { assertImportIdle } from './importAdmission.ts';
 import { hasLibrarySchema } from './legacyAccess.ts';
 import { identity } from './migrationSource.ts';
 import type { GameSearchFilter, PageRequest } from './types.ts';
@@ -24,9 +25,10 @@ export async function openPublishedStore(
   db: Db,
   owner: string,
   kv: KeyValueStorage,
-  opts?: { restoreInspection?: boolean },
+  opts?: { restoreInspection?: boolean; importResume?: boolean },
 ) {
   const restoreInspection = opts?.restoreInspection === true;
+  const importResume = opts?.importResume === true;
   const routeOf = restoreInspection ? inspectLibraryRoute : libraryRoute;
   check(
     isStorageLabRuntime() ||
@@ -65,6 +67,10 @@ export async function openPublishedStore(
       generation = live;
     }
     check(live === generation, 'stale_library');
+    if (!importResume) {
+      const route = await routeOf(tx, owner);
+      await assertImportIdle(tx, owner, route.generation);
+    }
     check(!retired, 'stale_library');
   };
   const access = await bindLibrary(db, owner, guard, restoreInspection);
