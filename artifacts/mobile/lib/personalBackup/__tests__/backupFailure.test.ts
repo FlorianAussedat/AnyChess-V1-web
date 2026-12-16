@@ -66,6 +66,19 @@ test('wrapped CloudOperationError(local_storage) retains consumer_suspended via 
   assert.doesNotMatch(formatted, /\[admission\/unknown\]/);
 });
 
+test('create artifact integrity is write, not unknown/unknown', () => {
+  const failure = classifyPersonalBackupFailure(
+    new Error('create_artifact_integrity:readback_mismatch'),
+  );
+  assert.equal(failure.code, 'create_artifact_integrity');
+  assert.equal(failure.phase, 'write');
+  const formatted = formatPersonalBackupFailure(
+    failure,
+    'La sauvegarde n’a pas pu être créée.',
+  );
+  assert.match(formatted, /\[write\/create_artifact_integrity\]/);
+});
+
 test('Pixel vc7 library_page_required is collect, not unknown/unknown', () => {
   const failure = classifyPersonalBackupFailure(new Error('library_page_required'));
   assert.equal(failure.code, 'library_page_required');

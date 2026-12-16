@@ -142,6 +142,39 @@ describe('i18n dictionaries', () => {
       'Reconnu : Cf3',
     );
   });
+
+  it('replaces backup placeholders that Pixel showed as {count}/{size}/{when}/{filename}', () => {
+    assert.equal(
+      translate('fr', 'backup.lastBackup', { when: '16 déc. 2026, 15:10' }),
+      'Dernière sauvegarde : 16 déc. 2026, 15:10',
+    );
+    assert.equal(
+      translate('fr', 'backup.fileSize', { size: '77,5 Ko' }),
+      'Taille du fichier : 77,5 Ko',
+    );
+    assert.equal(
+      translate('fr', 'backup.createSuccess', {
+        filename: 'AnyChess-sauvegarde-20261216-151053.anychess',
+      }),
+      'Sauvegarde créée : AnyChess-sauvegarde-20261216-151053.anychess',
+    );
+    assert.equal(translate('fr', 'backup.folderCount', { count: 4 }), '4 dossiers');
+    assert.equal(translate('fr', 'backup.gameCount', { count: 12 }), '12 parties');
+    assert.doesNotMatch(
+      translate('fr', 'backup.lastBackup', { when: 'now' }),
+      /\{when\}/,
+    );
+    assert.doesNotMatch(
+      translate('en', 'backup.fileSize', { size: '77.5 KB' }),
+      /\{size\}/,
+    );
+    assert.equal(
+      translate('fr', 'backup.savedToFolder', {
+        filename: 'AnyChess-sauvegarde-20261216-151053.anychess',
+      }),
+      'Fichier enregistré et relu dans le dossier choisi : AnyChess-sauvegarde-20261216-151053.anychess.',
+    );
+  });
 });
 
 describe('notation display and unified preference', () => {

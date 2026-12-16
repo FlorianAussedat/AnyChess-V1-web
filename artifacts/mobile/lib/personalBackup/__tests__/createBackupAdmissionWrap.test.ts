@@ -75,6 +75,8 @@ test('sauvegardes.tsx retains create diagnostic across refresh finally', () => {
   assert.match(src, /isPersonalBackupAdmissionSuspended/);
   assert.match(src, /sauvegardes-create-ok/);
   assert.match(src, /writePersonalBackupCreateArtifact/);
+  assert.match(src, /decodeAndValidateBackup/);
+  assert.doesNotMatch(src, /transfer:ok/);
   assert.doesNotMatch(src, /await refresh\(\);\s*\n\s*\}\s*;/);
 });
 

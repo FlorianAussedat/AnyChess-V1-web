@@ -82,7 +82,7 @@ test('vc2: detection uses APP_CLIENT inline (Lab vc2 lesson) without Constants',
 test('vc2: versionCode keeps package and does not bump distributed codes', () => {
   const cfg = resolveAndroidVariant('rehearsal');
   assert.equal(cfg.expo.android.package, ANDROID_REHEARSAL_APPLICATION_ID);
-  assert.equal(cfg.expo.android.versionCode, 9);
+  assert.equal(cfg.expo.android.versionCode, 10);
   assert.equal(cfg.expo.version, '0.0.9');
   assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 30);
   assert.equal(resolveAndroidVariant('storagelab').expo.android.versionCode, 13);

@@ -4,6 +4,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -43,6 +44,7 @@ import {
   isPersonalBackupAdmissionSuspended,
 } from '@/lib/personalBackup/backupFailure';
 import { writePersonalBackupCreateArtifact } from '@/lib/personalBackup/createArtifact';
+import { decodeAndValidateBackup } from '@/lib/personalBackup/format';
 import { readSyncableDocs } from '@/lib/cloud/accountSpace';
 import { getActiveGameLibraryStore } from '@/lib/gameLibrary/activeLibraryStore';
 
@@ -86,8 +88,23 @@ export default function SauvegardesScreen() {
     byteSize: number;
     artifactName: string;
   } | null>(null);
+  const [createPhase, setCreatePhase] = useState<'idle' | 'ok' | 'failed'>(
+    'idle',
+  );
+  const [exportPhase, setExportPhase] = useState<
+    'idle' | 'pending' | 'saved' | 'unavailable' | 'failed' | 'cancelled'
+  >('idle');
+  const [sharePhase, setSharePhase] = useState<
+    'idle' | 'skipped' | 'file' | 'cancelled' | 'failed' | 'unavailable'
+  >('idle');
   const [transferPhase, setTransferPhase] = useState<
-    'idle' | 'pending' | 'ok' | 'cancelled' | 'failed'
+    | 'idle'
+    | 'pending'
+    | 'saved'
+    | 'shared-file'
+    | 'download-started'
+    | 'cancelled'
+    | 'failed'
   >('idle');
 
   const refresh = useCallback(
@@ -160,6 +177,9 @@ export default function SauvegardesScreen() {
     setBusy(true);
     setError(null);
     setCreateProof(null);
+    setCreatePhase('idle');
+    setExportPhase('idle');
+    setSharePhase('idle');
     setTransferPhase('idle');
     setProgressLabel(t('backup.progressCollect'));
     try {
@@ -171,53 +191,64 @@ export default function SauvegardesScreen() {
           if (p.phase === 'write') setProgressLabel(t('backup.progressWrite'));
         },
       });
-      // Create phase: validated .anychess exists in memory — prove before transfer.
+      const decoded = await decodeAndValidateBackup(created.fileText);
+      if (!decoded.ok) {
+        throw new Error(`export_self_invalid:${decoded.issue}`);
+      }
+      // Create phase: write + read back the internal .anychess before any SAF / share.
       const artifact = await writePersonalBackupCreateArtifact(
         created.filename,
         created.fileText,
       );
+      if (Platform.OS !== 'web' && !artifact) {
+        throw new Error('create_artifact_missing');
+      }
       setCreateProof({
         filename: created.filename,
-        byteSize: created.byteSize,
+        byteSize: artifact?.byteSize ?? created.byteSize,
         artifactName: artifact?.artifactName ?? created.filename,
       });
+      setCreatePhase('ok');
       setLiveInventory(created.meta.inventory);
-      setLastFileSize(created.byteSize);
+      setLastFileSize(artifact?.byteSize ?? created.byteSize);
+      await writeLastPersonalBackupMeta(defaultKeyValueStorage, {
+        ...created.meta,
+        byteSize: artifact?.byteSize ?? created.byteSize,
+      });
+      setMeta({
+        ...created.meta,
+        byteSize: artifact?.byteSize ?? created.byteSize,
+      });
+      setExportPhase('pending');
       setTransferPhase('pending');
       setProgressLabel(t('files.export'));
-      let transfer = await transferPersonalBackupFile(
+      const exported = await transferPersonalBackupFile(
         'file',
         created.filename,
         created.fileText,
       );
-      if (transfer.kind === 'unavailable' || transfer.kind === 'failed') {
-        transfer = await transferPersonalBackupFile(
-          'share',
-          created.filename,
-          created.fileText,
-        );
-      }
-      if (transfer.kind === 'cancelled') {
-        setTransferPhase('cancelled');
-        return;
-      }
-      // Verified on-disk / file-attachment delivery only — not web download or raw text share.
-      const verifiedSave =
-        transfer.kind === 'saved' || transfer.kind === 'sharedFile';
-      if (verifiedSave) {
-        setTransferPhase('ok');
-        await writeLastPersonalBackupMeta(defaultKeyValueStorage, created.meta);
-        setMeta(created.meta);
-        setLastFileSize(created.byteSize);
-        setLiveInventory(created.meta.inventory);
+      if (exported.kind === 'saved') {
+        setExportPhase('saved');
+        setSharePhase('skipped');
+        setTransferPhase('saved');
         presentAppDialog({
           title: t('backup.title'),
-          message: t('backup.createSuccess', { filename: created.filename }),
+          message: t('backup.savedToFolder', { filename: created.filename }),
           variant: 'info',
           actions: [{ label: t('common.close'), onPress: () => {} }],
         });
-      } else if (transfer.kind === 'downloadStarted') {
-        setTransferPhase('ok');
+        return;
+      }
+      if (exported.kind === 'cancelled') {
+        setExportPhase('cancelled');
+        setSharePhase('skipped');
+        setTransferPhase('cancelled');
+        return;
+      }
+      if (exported.kind === 'downloadStarted') {
+        setExportPhase('unavailable');
+        setSharePhase('skipped');
+        setTransferPhase('download-started');
         presentAppDialog({
           title: t('backup.title'),
           message: t('backup.downloadStarted', {
@@ -226,18 +257,42 @@ export default function SauvegardesScreen() {
           variant: 'info',
           actions: [{ label: t('common.close'), onPress: () => {} }],
         });
-      } else {
-        setTransferPhase('failed');
-        const failure = classifyPersonalBackupFailure(
-          transfer.kind === 'unavailable'
-            ? 'transfer_unavailable'
-            : 'transfer_failed',
-          'transfer',
-        );
-        setError(formatPersonalBackupFailure(failure, t('backup.createFailed')));
         return;
       }
+      setExportPhase(exported.kind === 'failed' ? 'failed' : 'unavailable');
+      const shared = await transferPersonalBackupFile(
+        'share',
+        created.filename,
+        created.fileText,
+      );
+      if (shared.kind === 'sharedFile') {
+        setSharePhase('file');
+        setTransferPhase('shared-file');
+        presentAppDialog({
+          title: t('backup.title'),
+          message: t('backup.sharedFile', { filename: created.filename }),
+          variant: 'info',
+          actions: [{ label: t('common.close'), onPress: () => {} }],
+        });
+        return;
+      }
+      if (shared.kind === 'cancelled') {
+        setSharePhase('cancelled');
+        setTransferPhase('cancelled');
+        return;
+      }
+      setSharePhase(shared.kind === 'failed' ? 'failed' : 'unavailable');
+      setTransferPhase('failed');
+      const failure = classifyPersonalBackupFailure(
+        shared.kind === 'unavailable' || exported.kind === 'unavailable'
+          ? 'transfer_unavailable'
+          : 'transfer_failed',
+        'transfer',
+      );
+      setError(formatPersonalBackupFailure(failure, t('backup.createFailed')));
+      return;
     } catch (error) {
+      setCreatePhase((prev) => (prev === 'ok' ? prev : 'failed'));
       setTransferPhase('failed');
       const failure = classifyPersonalBackupFailure(error);
       const userKey =
@@ -469,17 +524,27 @@ export default function SauvegardesScreen() {
           </Text>
           <Text
             style={{ color: colors.mutedForeground, marginTop: 2, fontSize: 12 }}
+            testID={`sauvegardes-create-${createPhase}`}
+          >
+            {`create:${createPhase}`}
+          </Text>
+          <Text
+            style={{ color: colors.mutedForeground, marginTop: 2, fontSize: 12 }}
+            testID={`sauvegardes-export-${exportPhase}`}
+          >
+            {`export:${exportPhase}`}
+          </Text>
+          <Text
+            style={{ color: colors.mutedForeground, marginTop: 2, fontSize: 12 }}
+            testID={`sauvegardes-share-${sharePhase}`}
+          >
+            {`share:${sharePhase}`}
+          </Text>
+          <Text
+            style={{ color: colors.mutedForeground, marginTop: 2, fontSize: 12 }}
             testID={`sauvegardes-transfer-${transferPhase}`}
           >
-            {transferPhase === 'ok'
-              ? 'transfer:ok'
-              : transferPhase === 'cancelled'
-                ? 'transfer:cancelled'
-                : transferPhase === 'failed'
-                  ? 'transfer:failed'
-                  : transferPhase === 'pending'
-                    ? 'transfer:pending'
-                    : 'transfer:idle'}
+            {`transfer:${transferPhase}`}
           </Text>
         </View>
       ) : null}

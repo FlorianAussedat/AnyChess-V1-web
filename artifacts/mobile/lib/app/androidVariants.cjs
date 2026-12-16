@@ -110,6 +110,7 @@ function resolveAndroidVariant(variant, env = process.env) {
             : STANDALONE_PACKAGE;
   // Storage Lab: vc1=1 … vc13=13 — same package/signature, monotonic versionCode.
   // Rehearsal is an independent package; versionCode starts at 1 and never bumps Stable/Preview/Lab.
+  // vc10: verified SAF write, expo-sharing file attachment, distinct create/export/share status.
   const versionCode = development
     ? 1
     : preview
@@ -117,7 +118,7 @@ function resolveAndroidVariant(variant, env = process.env) {
       : storagelab
         ? 13
         : rehearsal
-          ? 9
+          ? 10
           : stable
             ? 8
             : 2;

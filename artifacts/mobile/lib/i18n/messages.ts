@@ -1021,6 +1021,8 @@ export type MessageKey =
   | 'backup.restoring'
   | 'backup.createSuccess'
   | 'backup.downloadStarted'
+  | 'backup.savedToFolder'
+  | 'backup.sharedFile'
   | 'backup.createFailed'
   | 'backup.restorePreviewTitle'
   | 'backup.restoreWarning'
@@ -3813,6 +3815,10 @@ const fr: Dict = {
   'backup.createSuccess': 'Sauvegarde créée : {filename}',
   'backup.downloadStarted':
     'Téléchargement démarré ({filename}). Ce n’est pas une confirmation d’enregistrement sur le disque.',
+  'backup.savedToFolder':
+    'Fichier enregistré et relu dans le dossier choisi : {filename}.',
+  'backup.sharedFile':
+    'Fichier {filename} proposé au partage Android. Ce n’est pas une preuve d’enregistrement dans Drive ou le dossier choisi.',
   'backup.createFailed': 'La sauvegarde n’a pas pu être créée.',
   'backup.restorePreviewTitle': 'Aperçu de la sauvegarde',
   'backup.restoreWarning':
@@ -6738,6 +6744,10 @@ const en: Dict = {
   'backup.createSuccess': 'Backup created: {filename}',
   'backup.downloadStarted':
     'Download started ({filename}). This is not a verified on-disk save.',
+  'backup.savedToFolder':
+    'File saved and re-read in the chosen folder: {filename}.',
+  'backup.sharedFile':
+    'File {filename} offered to Android share. This is not proof that Drive or the chosen folder stored it.',
   'backup.createFailed': 'Could not create the backup.',
   'backup.restorePreviewTitle': 'Backup preview',
   'backup.restoreWarning':
@@ -8549,10 +8559,13 @@ export type MessageParams = Record<string, string | number>;
 
 function applyParams(template: string, params?: MessageParams): string {
   if (!params) return template;
-  return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => {
+  const replaceToken = (_: string, key: string) => {
     const value = params[key];
     return value == null ? '' : String(value);
-  });
+  };
+  return template
+    .replace(/\{\{(\w+)\}\}/g, replaceToken)
+    .replace(/\{(\w+)\}/g, replaceToken);
 }
 
 export function translate(

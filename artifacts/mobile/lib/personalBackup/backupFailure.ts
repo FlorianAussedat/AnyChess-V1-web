@@ -9,6 +9,7 @@ export type PersonalBackupFailurePhase =
   | 'admission'
   | 'collect'
   | 'encode'
+  | 'write'
   | 'transfer'
   | 'restore_prepare'
   | 'restore_apply'
@@ -23,6 +24,8 @@ export type PersonalBackupFailureCode =
   | 'score_unavailable'
   | 'score_attachment_too_large'
   | 'export_self_invalid'
+  | 'create_artifact_missing'
+  | 'create_artifact_integrity'
   | 'concurrent_mutation'
   | 'transfer_failed'
   | 'transfer_unavailable'
@@ -50,6 +53,8 @@ const CODE_PHASE: Partial<
   score_unavailable: 'collect',
   score_attachment_too_large: 'encode',
   export_self_invalid: 'encode',
+  create_artifact_missing: 'write',
+  create_artifact_integrity: 'write',
   concurrent_mutation: 'collect',
   transfer_failed: 'transfer',
   transfer_unavailable: 'transfer',
@@ -71,6 +76,8 @@ function matchCode(message: string): PersonalBackupFailureCode {
   if (/score_unavailable/.test(message)) return 'score_unavailable';
   if (/score_attachment_too_large/.test(message)) return 'score_attachment_too_large';
   if (/export_self_invalid/.test(message)) return 'export_self_invalid';
+  if (/create_artifact_missing/.test(message)) return 'create_artifact_missing';
+  if (/create_artifact_integrity/.test(message)) return 'create_artifact_integrity';
   if (/concurrent_mutation|docs_changed_during_collect|account_changed/.test(message))
     return 'concurrent_mutation';
   if (/transfer_unavailable/.test(message)) return 'transfer_unavailable';
