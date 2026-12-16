@@ -1,5 +1,7 @@
 # Lot 0 — passe complémentaire 0A et 0B
 
+La levée des réserves du deuxième contre-audit est dans [`LOT0-RESERVES.md`](LOT0-RESERVES.md).
+
 Branche de consolidation : `cursor/sqlite-lot0-test-reliability-7282`.
 Point de départ de cette passe : `5bd69577e32bff8fad33280a6a29d0c59fa61c52`.
 Parent et HEAD de #234 : `b54566b69f0160d0c59d9df5a8a01b0a1a347427`.

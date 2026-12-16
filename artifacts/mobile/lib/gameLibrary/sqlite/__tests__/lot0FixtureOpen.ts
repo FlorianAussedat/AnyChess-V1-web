@@ -38,6 +38,7 @@ export type Lot0Manifest = {
     gamesG8: number;
     sourceTitle: string;
     targetTitle: string;
+    targetDigest: string;
     journalState: string | null;
     journalCursor: string | null;
     scoreEvents: number;

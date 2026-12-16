@@ -11,20 +11,14 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, test } from 'node:test';
 import { __setProductRehearsalRuntimeForTests } from '../isolatedRuntime.ts';
-import { resumeWorkspaceRestore, workspaceRestoreStatus } from '../workspaceRecovery.ts';
+import { resumeWorkspaceRestore, workspaceBackup, workspaceRestoreStatus } from '../workspaceRecovery.ts';
 import { control } from '../recoveryBlobs.ts';
-import { libraryRoute } from '../migrationCoordinator.ts';
+import { createHash } from 'node:crypto';
 import {
   clearProductRehearsalSession,
   ensureProductRehearsalSession,
-  getProductRehearsalPort,
 } from '../productRehearsalSession.ts';
-import {
-  getActiveGameLibraryStore,
-  hasInjectedGameLibraryStore,
-  setActiveGameLibraryStore,
-} from '../../activeLibraryStore.ts';
-import { gameLibraryStore } from '../../GameLibraryStore.ts';
+import { setActiveGameLibraryStore } from '../../activeLibraryStore.ts';
 import { setOpeningsSqliteForTests } from '../../../openingsSqlite/openingsDbSingleton.ts';
 import { rawAsyncKeyValueStorage } from '../../../storage/AsyncKeyValueStorage.ts';
 import { snapshotScoreForBackup } from '../../../openingScore/store.ts';
@@ -36,8 +30,13 @@ import {
   assertRestoredTitle,
   assertScoreEvents,
   bounded,
-  businessDigest,
+  canonicalBusinessDigestFromBackup,
+  canonicalBusinessDigestFromDb,
+  observeGameTitle,
+  observeJournal,
+  observeReattachment,
   readJournal,
+  readPendingTargetText,
   scoreDigest,
 } from './lot0Assertions.ts';
 
@@ -62,7 +61,22 @@ function assertProvenance(revision: 'vc10' | 'vc10-sealed' | 'vc11', expectedHea
   assert.match(manifest.command ?? '', /\S+\/\S+/);
 }
 
-async function attachAfterResume(fixture: Awaited<ReturnType<typeof openLot0Fixture>>) {
+async function referenceBeforeResume(fixture: Awaited<ReturnType<typeof openLot0Fixture>>) {
+  const targetText = await readPendingTargetText(fixture.d.db);
+  const fileDigest = createHash('sha256').update(targetText).digest('hex');
+  assert.equal(fileDigest, fixture.manifest.state.targetDigest);
+  return {
+    fileDigest,
+    businessDigest: await canonicalBusinessDigestFromBackup(targetText),
+    scoreDigest: scoreDigest(await snapshotScoreForBackup('guest')),
+    scoreCount: (await snapshotScoreForBackup('guest')).length,
+  };
+}
+
+async function attachAfterResume(
+  fixture: Awaited<ReturnType<typeof openLot0Fixture>>,
+  referenceDigest: string,
+) {
   for (const key of await fixture.kv.getAllKeys()) {
     const value = await fixture.kv.getItem(key);
     if (value != null) await rawAsyncKeyValueStorage.setItem(key, value);
@@ -71,27 +85,20 @@ async function attachAfterResume(fixture: Awaited<ReturnType<typeof openLot0Fixt
   setActiveGameLibraryStore(null);
   const session = await ensureProductRehearsalSession();
   assert.equal(session.attached, true);
-  const route = await fixture.d.db.withTransaction((tx) => libraryRoute(tx, 'guest'));
-  const store = getActiveGameLibraryStore();
-  const digest = await businessDigest(fixture.d.db, '8');
+  const observed = await observeReattachment(fixture.d.db, '8');
   assertReattachedSession({
-    portPresent: Boolean(getProductRehearsalPort()),
-    injectedStore: hasInjectedGameLibraryStore(),
-    storeIsHistoricalSingleton: store === gameLibraryStore,
-    route: route.backend,
-    generation: (await control(fixture.d.db, 'guest', 'active_generation')) ?? null,
+    ...observed,
     expectedGeneration: '8',
-    title: (await store.getGame('g0'))?.displayName,
     expectedTitle: 'Lot0-Target-Title',
     driftTitle: 'Lot0-Drift-Title',
-    digest,
-    expectedDigest: digest,
+    expectedDigest: referenceDigest,
   });
-  return digest;
 }
 
-async function coldReopen(fixture: Awaited<ReturnType<typeof openLot0Fixture>>, digest: string) {
-  const events = await snapshotScoreForBackup('guest');
+async function coldReopen(
+  fixture: Awaited<ReturnType<typeof openLot0Fixture>>,
+  reference: { businessDigest: string; scoreDigest: string; scoreCount: number },
+) {
   const specDir = mkdtempSync(join(tmpdir(), 'lot0-fixture-cold-'));
   const specPath = join(specDir, 'spec.json');
   writeFileSync(
@@ -101,10 +108,10 @@ async function coldReopen(fixture: Awaited<ReturnType<typeof openLot0Fixture>>, 
       generation: '8',
       title: 'Lot0-Target-Title',
       gameCount: 1001,
-      businessDigest: digest,
+      businessDigest: reference.businessDigest,
       score: fixture.scorePath,
-      scoreDigest: scoreDigest(events),
-      scoreCount: events.length,
+      scoreDigest: reference.scoreDigest,
+      scoreCount: reference.scoreCount,
     }),
   );
   const child = await bounded(
@@ -178,17 +185,18 @@ test('vc10 sealed fixture stays distinct from the published vc10 cut', async () 
       "SELECT COUNT(*) AS n FROM games WHERE workspace_id='guest' AND generation=8",
     );
     assert.equal(gamesG8?.n, 0);
+    const reference = await referenceBeforeResume(fixture);
     followLabConnections(fixture.d);
     const resumed = await resumeWorkspaceRestore(fixture.port);
     assert.equal(resumed.verified, true);
     assert.equal(resumed.generation, 8);
     assert.equal(await control(fixture.d.db, 'guest', 'restore_intent'), '');
-    const title = await fixture.d.db.getFirst<{ name: string }>(
-      "SELECT display_name AS name FROM games WHERE workspace_id='guest' AND generation=8 AND id='g0'",
-    );
-    assertRestoredTitle(title?.name, 'Lot0-Target-Title', 'Lot0-Drift-Title');
-    const digest = await attachAfterResume(fixture);
-    await coldReopen(fixture, digest);
+    assert.equal(await canonicalBusinessDigestFromDb(fixture.d.db, '8'), reference.businessDigest);
+    const live = await workspaceBackup(fixture.port);
+    assert.equal(await canonicalBusinessDigestFromBackup(live.fileText), reference.businessDigest);
+    assertRestoredTitle(await observeGameTitle(fixture.d.db, '8'), 'Lot0-Target-Title', 'Lot0-Drift-Title');
+    await attachAfterResume(fixture, reference.businessDigest);
+    await coldReopen(fixture, reference);
   } finally {
     await fixture.close();
   }
@@ -221,53 +229,51 @@ test('vc11 fixture resumes G7 to G8 from durable cursor 500', async () => {
     const scoreBefore = await snapshotScoreForBackup('guest');
     assert.equal(scoreBefore.length, 1);
     assert.equal(scoreBefore[0]?.attemptId, 'lot0-a');
-    const journal = await readJournal(fixture.d.db, 8);
-    assert.ok(journal?.operation_id);
-    assert.equal(journal?.progress_cursor, '500');
+    const initial = await observeJournal(fixture.d.db, 8);
+    assert.equal(initial.cursor, 500);
+    assert.equal(initial.generation, '7');
+    const reference = await referenceBeforeResume(fixture);
     const commits: Array<{ operationId: string; cursor: number; phase: string; generation: string }> = [];
     followLabConnections(fixture.d);
     const resumed = await resumeWorkspaceRestore({
       ...fixture.port,
-      point: async (stage, cursor) => {
+      point: async (stage) => {
         if (stage !== 'after_commit') return;
-        const current = await readJournal(fixture.d.db, 8);
+        const current = await observeJournal(fixture.d.db, 8);
+        if (current.generation !== initial.generation) return;
         commits.push({
-          operationId: current?.operation_id ?? '',
-          cursor,
-          phase: 'after_commit',
-          generation: (await control(fixture.d.db, 'guest', 'active_generation')) ?? '',
+          operationId: current.operationId,
+          cursor: current.cursor,
+          phase: current.phase,
+          generation: current.generation,
         });
       },
     });
     assert.equal(resumed.verified, true);
     assert.equal(resumed.generation, 8);
-    const published = await readJournal(fixture.d.db, 8);
+    const published = await observeJournal(fixture.d.db, 8);
     assertDurableProgress({
-      operationId: journal!.operation_id,
-      initialCursor: 500,
+      operationId: initial.operationId,
+      initialCursor: initial.cursor,
       initialPhase: 'copying',
-      initialGeneration: '7',
+      initialGeneration: initial.generation,
       commits,
-      reread: {
-        operationId: published?.operation_id ?? '',
-        cursor: Number(published?.progress_cursor ?? '0'),
-        phase: published?.state ?? '',
-        generation: (await control(fixture.d.db, 'guest', 'active_generation')) ?? '',
-      },
+      reread: published,
       targetGeneration: '8',
+      expectedPhase: 'published',
     });
     assert.equal(await control(fixture.d.db, 'guest', 'restore_intent'), '');
-    const title = await fixture.d.db.getFirst<{ name: string }>(
-      "SELECT display_name AS name FROM games WHERE workspace_id='guest' AND generation=8 AND id='g0'",
-    );
-    assertRestoredTitle(title?.name, 'Lot0-Target-Title', 'Lot0-Drift-Title');
+    assert.equal(await canonicalBusinessDigestFromDb(fixture.d.db, '8'), reference.businessDigest);
+    const live = await workspaceBackup(fixture.port);
+    assert.equal(await canonicalBusinessDigestFromBackup(live.fileText), reference.businessDigest);
+    assertRestoredTitle(await observeGameTitle(fixture.d.db, '8'), 'Lot0-Target-Title', 'Lot0-Drift-Title');
     const kept = await fixture.d.db.getFirst<{ n: number }>(
       "SELECT COUNT(*) AS n FROM games WHERE workspace_id='guest' AND generation=7",
     );
     assert.equal(kept?.n, 1001);
     assertScoreEvents(await snapshotScoreForBackup('guest'), scoreBefore);
-    const digest = await attachAfterResume(fixture);
-    await coldReopen(fixture, digest);
+    await attachAfterResume(fixture, reference.businessDigest);
+    await coldReopen(fixture, reference);
   } finally {
     await fixture.close();
   }

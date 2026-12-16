@@ -63,7 +63,9 @@ import {
   assertReattachedSession,
   assertRestoredTitle,
   bounded,
-  businessDigest,
+  canonicalBusinessDigestFromBackup,
+  canonicalBusinessDigestFromDb,
+  observeReattachment,
 } from './lot0Assertions.ts';
 
 const mobileRoot = join(dirname(fileURLToPath(import.meta.url)), '../../../..');
@@ -722,7 +724,7 @@ test('published restore entry point restores a mutated real .anychess file', asy
     const expected = await proofFromBackup(target.fileText);
     const expectedTitle = expected.games.find((game) => game.id === 'g0')?.displayName ?? null;
     assert.ok(expectedTitle);
-    const beforeBusiness = await businessDigest(port.db, '1');
+    const referenceDigest = await canonicalBusinessDigestFromBackup(target.fileText);
     await library.renameGame('g0', 'Entry drift');
     assert.equal((await library.getGame('g0'))?.displayName, 'Entry drift');
     const corpus = new OpeningsCorpusKeyValueStorage(port.kv, async () => port.db);
@@ -760,9 +762,7 @@ test('published restore entry point restores a mutated real .anychess file', asy
     const selected = await getOpeningsSqliteDb();
     assert.equal(selected, port.db);
     assert.equal(selected.usable, true);
-    const afterBusiness = await businessDigest(port.db, '2');
-    assert.equal(afterBusiness, beforeBusiness);
-    const route = await port.db.withTransaction((tx) => libraryRoute(tx, 'guest'));
+    assert.equal(await canonicalBusinessDigestFromDb(port.db, '2'), referenceDigest);
     const attached = getActiveGameLibraryStore();
     let historicalTitle: string | null = null;
     try {
@@ -772,20 +772,16 @@ test('published restore entry point restores a mutated real .anychess file', asy
       assert.match(String(error), /Game library storage could not be read/);
     }
     assert.notEqual(historicalTitle, expectedTitle);
+    const observed = await observeReattachment(port.db, '2');
     assertReattachedSession({
-      portPresent: Boolean(getProductRehearsalPort()),
-      injectedStore: hasInjectedGameLibraryStore(),
-      storeIsHistoricalSingleton: attached === gameLibraryStore,
-      route: route.backend,
-      generation: (await control(port.db, 'guest', 'active_generation')) ?? null,
+      ...observed,
       expectedGeneration: '2',
-      title: (await attached.getGame('g0'))?.displayName,
       expectedTitle,
       driftTitle: 'Entry drift',
-      digest: live.digest,
-      expectedDigest: expected.digest,
+      expectedDigest: referenceDigest,
     });
-    assertRestoredTitle((await attached.getGame('g0'))?.displayName, expectedTitle, 'Entry drift');
+    assert.equal(live.digest, expected.digest);
+    assertRestoredTitle(observed.title, expectedTitle, 'Entry drift');
 
     const specDir = mkdtempSync(join(tmpdir(), 'lot0-cold-'));
     const specPath = join(specDir, 'spec.json');
@@ -796,7 +792,7 @@ test('published restore entry point restores a mutated real .anychess file', asy
         generation: '2',
         title: expectedTitle,
         gameCount: expected.gameCount,
-        businessDigest: afterBusiness,
+        businessDigest: referenceDigest,
       }),
     );
     const child = await bounded(
@@ -828,7 +824,7 @@ test('published restore entry point restores a mutated real .anychess file', asy
     assert.equal(cold.intent, '');
     assert.equal(cold.title, expectedTitle);
     assert.equal(cold.gameCount, expected.gameCount);
-    assert.equal(cold.businessDigest, afterBusiness);
+    assert.equal(cold.businessDigest, referenceDigest);
   } finally {
     bundle.invalidate();
     setActiveGameLibraryStore(null);

@@ -8,6 +8,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import { canonicalBusinessDigest } from '../lib/gameLibrary/sqlite/__tests__/lot0Assertions.ts';
 
 const specPath = process.argv[2];
 if (!specPath) throw new Error('usage: lot0-cold-reopen.ts <spec.json>');
@@ -43,19 +44,41 @@ const games = db
   .get('guest', Number(spec.generation)) as { n?: number } | undefined;
 const gameRows = db
   .prepare(
-    `SELECT id, folder_id, display_name, moves_fingerprint, content_fingerprint, annotation_fingerprint, moves_json
+    `SELECT id, folder_id, display_name, moves_json
      FROM games WHERE workspace_id='guest' AND generation=? ORDER BY id`,
   )
-  .all(Number(spec.generation));
+  .all(Number(spec.generation)) as Array<{
+  id: string;
+  folder_id: string | null;
+  display_name: string | null;
+  moves_json: string;
+}>;
 const annotations = db
   .prepare(
-    `SELECT game_id, kind, payload_json FROM game_annotations
+    `SELECT game_id, kind, payload_json, updated_at FROM game_annotations
      WHERE workspace_id='guest' AND generation=? ORDER BY game_id, kind`,
   )
-  .all(Number(spec.generation));
-const businessDigest = createHash('sha256')
-  .update(JSON.stringify({ games: gameRows, annotations }))
-  .digest('hex');
+  .all(Number(spec.generation)) as Array<{
+  game_id: string;
+  kind: string;
+  payload_json: string;
+  updated_at: number;
+}>;
+const byGame = new Map<string, Array<{ kind: string; updatedAt: number; payload: unknown }>>();
+for (const row of annotations) {
+  const list = byGame.get(row.game_id) ?? [];
+  list.push({ kind: row.kind, updatedAt: row.updated_at, payload: JSON.parse(row.payload_json) });
+  byGame.set(row.game_id, list);
+}
+const businessDigest = canonicalBusinessDigest(
+  gameRows.map((game) => ({
+    id: game.id,
+    folderId: game.folder_id,
+    displayName: game.display_name,
+    moves: JSON.parse(game.moves_json),
+    annotations: byGame.get(game.id) ?? [],
+  })),
+);
 db.close();
 
 let scoreDigest: string | null = null;

@@ -8,23 +8,17 @@
  *   scripts/lot0-negative-controls.mjs
  */
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
 import { __setProductRehearsalRuntimeForTests } from '../lib/gameLibrary/sqlite/isolatedRuntime.ts';
 import { resumeWorkspaceRestore } from '../lib/gameLibrary/sqlite/workspaceRecovery.ts';
 import {
   clearProductRehearsalSession,
   ensureProductRehearsalSession,
-  getProductRehearsalPort,
 } from '../lib/gameLibrary/sqlite/productRehearsalSession.ts';
-import {
-  getActiveGameLibraryStore,
-  hasInjectedGameLibraryStore,
-  setActiveGameLibraryStore,
-} from '../lib/gameLibrary/activeLibraryStore.ts';
-import { gameLibraryStore } from '../lib/gameLibrary/GameLibraryStore.ts';
+import { setActiveGameLibraryStore } from '../lib/gameLibrary/activeLibraryStore.ts';
 import { setOpeningsSqliteForTests } from '../lib/openingsSqlite/openingsDbSingleton.ts';
 import { rawAsyncKeyValueStorage } from '../lib/storage/AsyncKeyValueStorage.ts';
 import { snapshotScoreForBackup } from '../lib/openingScore/store.ts';
-import { libraryRoute } from '../lib/gameLibrary/sqlite/migrationCoordinator.ts';
 import { openLot0Fixture } from '../lib/gameLibrary/sqlite/__tests__/lot0FixtureOpen.ts';
 import { followLabConnections } from '../lib/gameLibrary/sqlite/__tests__/lot0Connections.ts';
 import {
@@ -32,8 +26,11 @@ import {
   assertReattachedSession,
   assertRestoredTitle,
   assertScoreEvents,
-  businessDigest,
-  readJournal,
+  canonicalBusinessDigestFromBackup,
+  observeGameTitle,
+  observeJournal,
+  observeReattachment,
+  readPendingTargetText,
   requireExactAssertion,
 } from '../lib/gameLibrary/sqlite/__tests__/lot0Assertions.ts';
 
@@ -44,18 +41,29 @@ function record(name, message) {
   console.error('NEGATIVE_FAIL', name, message);
 }
 
+async function resumeVc11(fixture) {
+  followLabConnections(fixture.d);
+  const resumed = await resumeWorkspaceRestore(fixture.port);
+  assert.equal(resumed.verified, true);
+  assert.equal(resumed.generation, 8);
+}
+
 __setProductRehearsalRuntimeForTests(true);
 
 {
   const fixture = await openLot0Fixture('vc11');
   try {
-    const drift = await fixture.d.db.getFirst(
-      "SELECT display_name AS name FROM games WHERE workspace_id='guest' AND generation=7 AND id='g0'",
+    await resumeVc11(fixture);
+    assertRestoredTitle(await observeGameTitle(fixture.d.db, '8'), 'Lot0-Target-Title', 'Lot0-Drift-Title');
+    await fixture.d.db.run(
+      "UPDATE games SET display_name=? WHERE workspace_id='guest' AND generation=8 AND id='g0'",
+      ['Lot0-Drift-Title'],
     );
+    const observedTitle = await observeGameTitle(fixture.d.db, '8');
     record(
       'rename',
       requireExactAssertion(() => {
-        assertRestoredTitle(drift?.name, 'Lot0-Target-Title', 'Lot0-Drift-Title');
+        assertRestoredTitle(observedTitle, 'Lot0-Target-Title', 'Lot0-Drift-Title');
       }, 'field=display_name'),
     );
   } finally {
@@ -66,36 +74,44 @@ __setProductRehearsalRuntimeForTests(true);
 {
   const fixture = await openLot0Fixture('vc11');
   try {
-    const journal = await readJournal(fixture.d.db, 8);
+    const initial = await observeJournal(fixture.d.db, 8);
+    const commits = [];
+    followLabConnections(fixture.d);
     await resumeWorkspaceRestore({
       ...fixture.port,
       point: async (stage, cursor) => {
+        if (stage === 'after_commit') {
+          const current = await observeJournal(fixture.d.db, 8);
+          if (current.generation === initial.generation) {
+            commits.push({
+              operationId: current.operationId,
+              cursor: current.cursor,
+              phase: current.phase,
+              generation: current.generation,
+            });
+          }
+        }
         if (stage === 'before_commit' && cursor > 500) throw new Error('precommit_rollback');
       },
     }).catch((error) => {
       if (!(error instanceof Error) || error.message !== 'unreadable') throw error;
     });
-    const rolled = await readJournal(fixture.d.db, 8);
-    if (rolled?.progress_cursor !== '500') {
-      throw new Error(`precommit fault left cursor ${rolled?.progress_cursor ?? 'missing'}`);
+    const reread = await observeJournal(fixture.d.db, 8);
+    if (reread.cursor !== 500) {
+      throw new Error(`precommit fault left cursor ${reread.cursor}`);
     }
-    const reread = await readJournal(fixture.d.db, 8);
     record(
       'progress',
       requireExactAssertion(() => {
         assertDurableProgress({
-          operationId: journal.operation_id,
-          initialCursor: 500,
+          operationId: initial.operationId,
+          initialCursor: initial.cursor,
           initialPhase: 'copying',
-          initialGeneration: '7',
-          commits: [],
-          reread: {
-            operationId: reread?.operation_id ?? '',
-            cursor: Number(reread?.progress_cursor ?? '0'),
-            phase: reread?.state ?? '',
-            generation: '7',
-          },
+          initialGeneration: initial.generation,
+          commits,
+          reread,
           targetGeneration: '8',
+          expectedPhase: 'published',
         });
       }, 'field=after_commit'),
     );
@@ -107,34 +123,36 @@ __setProductRehearsalRuntimeForTests(true);
 {
   const fixture = await openLot0Fixture('vc11');
   try {
-    followLabConnections(fixture.d);
-    await resumeWorkspaceRestore(fixture.port);
+    const expectedDigest = await canonicalBusinessDigestFromBackup(await readPendingTargetText(fixture.d.db));
+    await resumeVc11(fixture);
     for (const key of await fixture.kv.getAllKeys()) {
       const value = await fixture.kv.getItem(key);
       if (value != null) await rawAsyncKeyValueStorage.setItem(key, value);
     }
     clearProductRehearsalSession();
     setActiveGameLibraryStore(null);
-    await ensureProductRehearsalSession();
-    const digest = await businessDigest(fixture.d.db, '8');
+    const session = await ensureProductRehearsalSession();
+    assert.equal(session.attached, true);
+    const attached = await observeReattachment(fixture.d.db, '8');
+    assertReattachedSession({
+      ...attached,
+      expectedGeneration: '8',
+      expectedTitle: 'Lot0-Target-Title',
+      driftTitle: 'Lot0-Drift-Title',
+      expectedDigest,
+    });
     clearProductRehearsalSession();
     setActiveGameLibraryStore(null);
-    const route = await fixture.d.db.withTransaction((tx) => libraryRoute(tx, 'guest'));
+    const observed = await observeReattachment(fixture.d.db, '8');
     record(
       'reattachment',
       requireExactAssertion(() => {
         assertReattachedSession({
-          portPresent: Boolean(getProductRehearsalPort()),
-          injectedStore: hasInjectedGameLibraryStore(),
-          storeIsHistoricalSingleton: getActiveGameLibraryStore() === gameLibraryStore,
-          route: route.backend,
-          generation: '8',
+          ...observed,
           expectedGeneration: '8',
-          title: null,
           expectedTitle: 'Lot0-Target-Title',
           driftTitle: 'Lot0-Drift-Title',
-          digest,
-          expectedDigest: digest,
+          expectedDigest,
         });
       }, 'field=session_port'),
     );
@@ -146,12 +164,25 @@ __setProductRehearsalRuntimeForTests(true);
 {
   const fixture = await openLot0Fixture('vc11');
   try {
-    const events = await snapshotScoreForBackup('guest');
-    const altered = events.map((event) => ({ ...event, kind: 'hint' }));
+    const expected = await snapshotScoreForBackup('guest');
+    await resumeVc11(fixture);
+    assertScoreEvents(await snapshotScoreForBackup('guest'), expected);
+    await fixture.closeScore();
+    const score = new DatabaseSync(fixture.scorePath);
+    const rows = score.prepare('SELECT rowid, payload FROM score_events').all();
+    if (rows.length !== 1) throw new Error(`score rows ${rows.length}`);
+    const payload = JSON.parse(rows[0].payload);
+    payload.kind = 'hint';
+    score.prepare('UPDATE score_events SET payload=? WHERE rowid=?').run(JSON.stringify(payload), rows[0].rowid);
+    score.close();
+    const actual = await snapshotScoreForBackup('guest');
+    if (actual.length !== expected.length) {
+      throw new Error(`score count changed ${actual.length}`);
+    }
     record(
       'score',
       requireExactAssertion(() => {
-        assertScoreEvents(altered, events);
+        assertScoreEvents(actual, expected);
       }, 'field=score_digest'),
     );
   } finally {

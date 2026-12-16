@@ -65,6 +65,7 @@ import {
   assertScoreEvents,
   bounded,
   businessDigest,
+  observeJournal,
   readJournal,
   scoreDigest,
 } from './lot0Assertions.ts';
@@ -242,16 +243,6 @@ async function bootWithDiagnostics(ctx: Awaited<ReturnType<typeof published>>) {
   }
 }
 
-function afterCommitCursors(trace: Array<{ id: string; detail?: string | null }>) {
-  return trace
-    .filter((row) => row.id === 'session_restore_progress' && /^after_commit cursor=/.test(row.detail ?? ''))
-    .map((row) => {
-      const match = /cursor=(\d+)/.exec(row.detail ?? '');
-      return match ? Number(match[1]) : null;
-    })
-    .filter((cursor): cursor is number => cursor != null);
-}
-
 async function countPortlessReads(db: {
   withTransaction: <T>(fn: (tx: unknown) => Promise<T>) => Promise<T>;
 }) {
@@ -280,17 +271,36 @@ async function countPortlessReads(db: {
     reads += 1;
     throw new Error('lot0_diag_reject');
   };
+  const beforeReject = reads;
+  const rejectedOnce = await bounded(
+    readRehearsalRestoreDiagnostics(),
+    5000,
+    'diagnostic_reject_once_timeout',
+  );
+  const readsPerReject = reads - beforeReject;
+  assert.ok(readsPerReject >= 1, `rejected diagnostic read count ${readsPerReject}`);
+  assert.equal(rejectedOnce.phase, null);
+  assert.equal(rejectedOnce.cursor, null);
+  const beforeBatch = reads;
   const rejected = await bounded(
     Promise.all(Array.from({ length: 20 }, () => readRehearsalRestoreDiagnostics())),
     5000,
     'diagnostic_reject_external_timeout',
   );
   assert.equal(rejected.length, 20);
+  assert.equal(reads - beforeBatch, readsPerReject);
+  assert.ok(readsPerReject < 20, 'rejected diagnostics did not share one underlying read');
+  assert.equal(getRehearsalRestoreDiagnosticSample().inFlight, false);
+  db.withTransaction = async (fn) => {
+    reads += 1;
+    return original(fn);
+  };
+  const beforeLater = reads;
+  const recovered = await bounded(readRehearsalRestoreDiagnostics(), 5000, 'diagnostic_release_timeout');
+  assert.ok(reads > beforeLater, 'later diagnostic did not perform an underlying read');
   assert.equal(getRehearsalRestoreDiagnosticSample().inFlight, false);
   db.withTransaction = original;
-  const recovered = await bounded(readRehearsalRestoreDiagnostics(), 5000, 'diagnostic_release_timeout');
-  assert.equal(getRehearsalRestoreDiagnosticSample().inFlight, false);
-  return { readsBeforeRelease: 1, recovered };
+  return { readsBeforeRelease: 1, readsPerReject, recovered };
 }
 
 test('stall watchdog stays 15s and a completed boot has not stalled', async () => {
@@ -432,6 +442,9 @@ test('product boot resumes a mid-copy restore left at cursor 500', async () => {
     assert.ok((copied?.n ?? 0) > 0 && (copied?.n ?? 0) < 1001);
     const journal = await readJournal(ctx.d.db, 2);
     assert.equal(journal?.progress_cursor, '500');
+    const initial = await observeJournal(ctx.d.db, 2);
+    assert.equal(initial.cursor, 500);
+    assert.equal(initial.generation, '1');
     const scoreBefore = await snapshotScoreForBackup('guest');
 
     for (const key of await ctx.kv.getAllKeys()) {
@@ -449,7 +462,38 @@ test('product boot resumes a mid-copy restore left at cursor 500', async () => {
     assert.equal(duringReopen.recovered.pending, true);
     assert.equal(duringReopen.recovered.cursor, 500);
 
-    const boot = await bounded(bootWithDiagnostics(ctx), 20_000, 'boot_external_timeout');
+    const observer = NodeOpeningsSqlDatabase.open(ctx.d.path);
+    const commits: Array<{ operationId: string; cursor: number; phase: string; generation: string }> = [];
+    let polling = true;
+    const observed = (async () => {
+      while (polling) {
+        const current = await observeJournal(observer, 2);
+        if (
+          current.operationId === initial.operationId &&
+          current.generation === initial.generation &&
+          current.cursor > initial.cursor
+        ) {
+          const last = commits.at(-1);
+          if (!last || last.cursor !== current.cursor || last.phase !== current.phase) {
+            commits.push({
+              operationId: current.operationId,
+              cursor: current.cursor,
+              phase: current.phase,
+              generation: current.generation,
+            });
+          }
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    })();
+    let boot: Awaited<ReturnType<typeof bootWithDiagnostics>>;
+    try {
+      boot = await bounded(bootWithDiagnostics(ctx), 20_000, 'boot_external_timeout');
+    } finally {
+      polling = false;
+      await observed;
+      await observer.close();
+    }
     assert.equal(boot.report.stage, 'ready');
     assert.equal(getLastRehearsalRestoreRecovery().state, 'resumed');
     assert.equal(await control(ctx.d.db, 'guest', 'restore_intent'), '');
@@ -463,26 +507,16 @@ test('product boot resumes a mid-copy restore left at cursor 500', async () => {
     );
     assertRestoredTitle(restored?.name, beforeTitle ?? '', 'Mid-Copy');
     assertScoreEvents(await snapshotScoreForBackup('guest'), scoreBefore);
-    const published = await readJournal(ctx.d.db, 2);
-    const commits = afterCommitCursors(getRehearsalBootProgress().sessionTrace).map((cursor) => ({
-      operationId: journal!.operation_id,
-      cursor,
-      phase: 'after_commit',
-      generation: '1',
-    }));
+    const published = await observeJournal(ctx.d.db, 2);
     assertDurableProgress({
-      operationId: journal!.operation_id,
-      initialCursor: 500,
+      operationId: initial.operationId,
+      initialCursor: initial.cursor,
       initialPhase: 'copying',
-      initialGeneration: '1',
+      initialGeneration: initial.generation,
       commits,
-      reread: {
-        operationId: published?.operation_id ?? '',
-        cursor: Number(published?.progress_cursor ?? '0'),
-        phase: published?.state ?? '',
-        generation: (await control(ctx.d.db, 'guest', 'active_generation')) ?? '',
-      },
+      reread: published,
       targetGeneration: '2',
+      expectedPhase: 'published',
     });
   } finally {
     ctx.scoreDb.restore();
