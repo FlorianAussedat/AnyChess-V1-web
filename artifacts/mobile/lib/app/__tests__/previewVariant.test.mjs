@@ -17,7 +17,7 @@ const {
 } = require('../androidVariants.cjs');
 const { validatePreviewPublicEnv, assertPreviewWithoutOta, PUBLIC_PROJECT_URL, CONFIRM_PAGE_URL } = require('../previewBuild.cjs');
 const { injectPreviewSigningGuard } = require('../../../plugins/previewSigning.cjs');
-const read = p => JSON.parse(readFileSync(new URL(p, import.meta.url), 'utf8'));
+const read = p => JSON.parse(readFileSync(fileURLToPath(new URL(p, import.meta.url).href), 'utf8'));
 const oldEnv = { ...process.env };
 const committedShaFile = readFileSync(PREVIEW_APP_GIT_SHA_FILE, 'utf8');
 afterEach(() => {
@@ -216,7 +216,7 @@ it('rejects OTA channels, inherited profiles, plugins and dependencies for Previ
   ]) assert.throws(bad, /Preview/);
 });
 it('keeps the shared pnpm build approvals and the SDK 54 lockfile without installing OTA', () => {
-  const workspace = readFileSync(new URL('../../../../../pnpm-workspace.yaml', import.meta.url), 'utf8');
+  const workspace = readFileSync(fileURLToPath(new URL('../../../../../pnpm-workspace.yaml', import.meta.url).href), 'utf8');
   assert.match(workspace, /^allowBuilds:/m);
   assert.doesNotMatch(workspace, /^onlyBuiltDependencies:/m);
   for (const name of ['esbuild', 'stockfish', 'msw', 'unrs-resolver']) assert.match(workspace, new RegExp('^  ' + name + ': true$', 'm'));
@@ -224,7 +224,7 @@ it('keeps the shared pnpm build approvals and the SDK 54 lockfile without instal
   const manifest = read('../../../package.json');
   assert.equal(manifest.devDependencies.expo, '~54.0.27');
   assert.equal(manifest.devDependencies['react-native'], '0.81.5');
-  const lock = readFileSync(new URL('../../../../../pnpm-lock.yaml', import.meta.url), 'utf8');
+  const lock = readFileSync(fileURLToPath(new URL('../../../../../pnpm-lock.yaml', import.meta.url).href), 'utf8');
   assert.match(lock, /^lockfileVersion: '9.0'$/m);
   assert.doesNotMatch(lock, /^  expo-updates@/m);
   // expo-updates-interface belongs to the existing Dev Client; it is not expo-updates.

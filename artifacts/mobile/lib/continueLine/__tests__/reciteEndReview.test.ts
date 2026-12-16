@@ -17,7 +17,7 @@ import { RECITE_LINE_MODE_ID } from '../reciteTelemetry.ts';
 const START =
   'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
-function fixedPath(sans: string[]) {
+function fixedPath(sans: string[]): import('../types.ts').ContinueLinePath {
   const board = new Chess();
   const fensBefore: string[] = [];
   for (const san of sans) {
@@ -28,7 +28,16 @@ function fixedPath(sans: string[]) {
     id: sans.join(' '),
     sans,
     fensBefore,
-    choices: sans.map(() => ({ san: '', fen: '', uci: '' })),
+    choices: sans.map(() => ({
+      san: '',
+      uci: '',
+      from: '',
+      to: '',
+      nags: [],
+      weight: 1,
+      tags: [],
+      fenAfter: '',
+    })),
   };
 }
 

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MemoryKeyValueStorage } from '../KeyValueStorage.ts';
@@ -436,9 +437,9 @@ test('enumeration failure cannot publish a partially empty workspace', async () 
 
 test('normal startup wiring has no reset step, and retry uses the same gate', async () => {
   const { readFileSync } = await import('node:fs');
-  const layout = readFileSync(new URL('../../../app/_layout.tsx', import.meta.url), 'utf8');
-  const migrations = readFileSync(new URL('../migrations.ts', import.meta.url), 'utf8');
-  const runner = readFileSync(new URL('../runStorageMigrations.ts', import.meta.url), 'utf8');
+  const layout = readFileSync(fileURLToPath(new URL('../../../app/_layout.tsx', import.meta.url).href), 'utf8');
+  const migrations = readFileSync(fileURLToPath(new URL('../migrations.ts', import.meta.url).href), 'utf8');
+  const runner = readFileSync(fileURLToPath(new URL('../runStorageMigrations.ts', import.meta.url).href), 'utf8');
   assert.doesNotMatch(
     migrations + runner,
     /wipeLegacy|clearOpeningsCorpus|\.removeItem\(|\.multiRemove\(/,

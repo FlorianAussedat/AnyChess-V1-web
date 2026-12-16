@@ -1,0 +1,37 @@
+{
+  "revision": "vc11",
+  "sourceRevision": "c954aa3a604db928238ed7bb62fb4c6f061c5115",
+  "generator": "artifacts/mobile/scripts/generate-lot0-revision-fixture.ts",
+  "command": "node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs generate-lot0-revision-fixture.ts vc11",
+  "files": {
+    "corpus.db": "29c5a068b2a62a6e8588aefe4e69519dd7648fa498b269340e2136192c660b0f",
+    "kv.json": "d3fe35507a93f9f1bdeef39aa5dae64416d3e0c735a098e3c574be9738f65efe",
+    "async-storage.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "score.db": "c25e3bf0f552e110390b709acfad1f7b0697c6f68564161aa5623013a300094d",
+    "state.json": "7b3d4b8ad1ae3e636ccf0c3b81852adbb51c9231246ac640b908ad9799296370"
+  },
+  "state": {
+    "revision": "vc11",
+    "generatorCwd": "/tmp/anychess-vc11/artifacts/mobile",
+    "restoreError": "interrupted",
+    "intentPresent": true,
+    "status": {
+      "pending": true,
+      "id": "840cfa199598d120e670177e0c9bb0c761d6b52a49a8b063f1bfd573798a957a",
+      "source": 7,
+      "target": 8,
+      "cursor": 500,
+      "phase": "copying"
+    },
+    "generation": "7",
+    "gamesG7": 1001,
+    "gamesG8": 497,
+    "sourceTitle": "Lot0-Drift-Title",
+    "targetTitle": "Lot0-Target-Title",
+    "targetDigest": "58617b2c70a0d41dbf01cf882175e3af5d727c23b9cfe187212d564d4fd5322a",
+    "driftDigest": "6ed411516c720ea31001cc8eaa089edb08404d4961e7c9fc6950963fbe5e24b6",
+    "journalState": "copying",
+    "journalCursor": "500",
+    "scoreEvents": 1
+  }
+}

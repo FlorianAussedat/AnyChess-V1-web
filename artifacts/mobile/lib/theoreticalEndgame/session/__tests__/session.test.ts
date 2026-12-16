@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 import { Chess } from 'chess.js';
 import { createMockDefenseAnalyzer } from '../../../defendDraw/mockDefenseAnalyzer.ts';
 import type { DefenseAnalysis } from '../../../defendDraw/defenseTypes.ts';
-import type { TheoreticalEndgamePosition } from '../domain/types.ts';
+import type { TheoreticalEndgamePosition } from '../../domain/types.ts';
 import { TheoreticalEndgameSession } from '../TheoreticalEndgameSession.ts';
 import { gradeQuality } from '../../domain/comprehensionScore.ts';
 import { THEORETICAL_ENDGAME_POOL } from '../../data/pool.generated.ts';
@@ -157,18 +157,18 @@ describe('TheoreticalEndgameSession', () => {
   });
 
   it('a late engine reply does not change a locked result', async () => {
-    let release: ((value: DefenseAnalysis) => void) | null = null;
+    const analysisControl: { release: ((value: DefenseAnalysis) => void) | null } = { release: null };
     const analyzer = createMockDefenseAnalyzer(
       () =>
         new Promise((resolve) => {
-          release = resolve;
+          analysisControl.release = resolve;
         }),
     );
     const session = new TheoreticalEndgameSession(analyzer);
     await session.start(samplePosition());
     const pending = session.attemptMove('h1', 'h2');
     session.abandon();
-    release?.(baseAnalysis({ bestMove: firstLegalBest(session.snapshot().fen) }));
+    analysisControl.release?.(baseAnalysis({ bestMove: firstLegalBest(session.snapshot().fen) }));
     const snap = await pending;
     assert.equal(snap.phase, 'abandoned');
     assert.equal(snap.result?.attemptScore, null);

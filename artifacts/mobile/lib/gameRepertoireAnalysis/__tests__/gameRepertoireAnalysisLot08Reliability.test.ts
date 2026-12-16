@@ -259,10 +259,12 @@ describe('Lot 08 reliability — transposition & variants', () => {
       },
     ];
     const withPref = selectAlternateContinuation(candidates, {
+      historySans: ['e4', 'c5'],
       preferActivated: true,
     });
     assert.equal(withPref?.pathId, 'on');
     const noPref = selectAlternateContinuation(candidates, {
+      historySans: ['e4', 'c5'],
       preferActivated: false,
     });
     // Stable tie-break by lineKey — must not systematically exclude deactivated.

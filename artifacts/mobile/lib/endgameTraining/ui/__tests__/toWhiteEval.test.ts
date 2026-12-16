@@ -54,8 +54,8 @@ describe('timelineToEvalCurvePoints', () => {
     ];
     const pts = timelineToEvalCurvePoints(timeline, 'black');
     assert.equal(pts.length, 2);
-    assert.equal(pts[0]!.analysis.evaluation, 40);
-    assert.equal(pts[1]!.analysis.evaluation, 120);
+    assert.equal(pts[0]!.analysis?.evaluation, 40);
+    assert.equal(pts[1]!.analysis?.evaluation, 120);
     assert.equal(pts[0]!.nodeId, 'endgame-0-0');
   });
 });

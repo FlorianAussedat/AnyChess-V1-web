@@ -18,7 +18,7 @@
     "optimize:brand:resize": "node scripts/optimize-brand-assets.mjs --resize",
     "optimize:brand-display": "node scripts/optimize-brand-display-assets.mjs",
     "serve": "node --experimental-strip-types server/serve.js",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
     "test:game-library-sqlite": "node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test lib/gameLibrary/sqlite/__tests__/*.test.ts",
     "test:storage-lab": "node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test lib/storageLab/__tests__/*.test.ts lib/app/__tests__/androidVariants.test.mjs",
     "test:opening-score": "node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test lib/openingScore/__tests__/*.test.ts",

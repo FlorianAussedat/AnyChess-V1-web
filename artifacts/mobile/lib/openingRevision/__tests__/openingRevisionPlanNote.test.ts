@@ -26,11 +26,14 @@ function candidate(pathId: string): OpeningRevisionCandidate {
     pathId,
     side: 'white',
     contentRevision: 1,
+    displayName: pathId,
+    pathSans: [],
     state: {
       fileId: 'file',
       pathId,
       exerciseMode: 'review',
       contentRevision: 1,
+      trainingSide: 'white',
       scorePercent: null,
       status: 'new',
       intervalIndex: -1,
@@ -41,6 +44,8 @@ function candidate(pathId: string): OpeningRevisionCandidate {
       independentSuccessCount: 0,
       consecutiveIndependentPerfect: 0,
       outcomeHistory: [],
+      selectionHint: null,
+      algorithmVersion: 1,
     },
   };
 }

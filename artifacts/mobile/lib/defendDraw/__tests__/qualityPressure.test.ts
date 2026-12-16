@@ -166,6 +166,7 @@ describe('practical-pressure policy', () => {
         wdl: { win: 100, draw: 800, loss: 100 },
         depth: 20,
         bestMove: { from: 'c7', to: 'g3', uci: 'c7g3' }, // check / keep queens
+        pv: [],
       },
       {
         multipv: 2,
@@ -174,6 +175,7 @@ describe('practical-pressure policy', () => {
         wdl: { win: 80, draw: 840, loss: 80 },
         depth: 20,
         bestMove: { from: 'c7', to: 'g7', uci: 'c7g7' }, // also non-trade
+        pv: [],
       },
     ];
     // Add a liquidating alternative with same CP
@@ -184,6 +186,7 @@ describe('practical-pressure policy', () => {
       wdl: { win: 50, draw: 900, loss: 50 },
       depth: 20,
       bestMove: { from: 'c7', to: 'g3', promotion: undefined, uci: 'c7g3' },
+      pv: [],
     });
 
     // Synthetic: liquidating capture of queen if available
@@ -196,6 +199,7 @@ describe('practical-pressure policy', () => {
         depth: 18,
         // Qg8xc7 would trade — use a move that captures queen if legal
         bestMove: { from: 'g8', to: 'c4', uci: 'g8c4' },
+        pv: [],
       },
       {
         multipv: 2,
@@ -204,6 +208,7 @@ describe('practical-pressure policy', () => {
         wdl: { win: 80, draw: 850, loss: 70 },
         depth: 18,
         bestMove: { from: 'g8', to: 'a2', uci: 'g8a2' },
+        pv: [],
       },
     ];
 
@@ -217,6 +222,7 @@ describe('practical-pressure policy', () => {
         wdl: { win: 100, draw: 800, loss: 100 },
         depth: 16,
         bestMove: { from: 'a1', to: 'b2', uci: 'a1b2' }, // captures queen → K vs K
+        pv: [],
       },
       {
         multipv: 2,
@@ -225,6 +231,7 @@ describe('practical-pressure policy', () => {
         wdl: { win: 80, draw: 820, loss: 100 },
         depth: 16,
         bestMove: { from: 'a1', to: 'a2', uci: 'a1a2' }, // keeps queens
+        pv: [],
       },
     ];
     const pick = pickPracticalPressureMove(tradeFen, tradeLines, {
@@ -245,6 +252,7 @@ describe('practical-pressure policy', () => {
         wdl: { win: 100, draw: 800, loss: 100 },
         depth: 12,
         bestMove: { from: 'e3', to: 'e4', uci: 'e3e4' },
+        pv: [],
       },
       {
         multipv: 2,
@@ -253,6 +261,7 @@ describe('practical-pressure policy', () => {
         wdl: { win: 10, draw: 100, loss: 890 },
         depth: 12,
         bestMove: { from: 'e3', to: 'd3', uci: 'e3d3' },
+        pv: [],
       },
     ];
     const pick = pickPracticalPressureMove(fen, lines, { maxCpGapFromBest: 30 });
@@ -270,6 +279,7 @@ describe('practical-pressure policy', () => {
         wdl: null,
         depth: 12,
         bestMove: { from: 'e3', to: 'e2', uci: 'e3e2' },
+        pv: [],
       },
       {
         multipv: 2,
@@ -278,6 +288,7 @@ describe('practical-pressure policy', () => {
         wdl: { win: 100, draw: 800, loss: 100 },
         depth: 12,
         bestMove: { from: 'e3', to: 'd3', uci: 'e3d3' },
+        pv: [],
       },
     ];
     const pick = pickPracticalPressureMove(fen, lines);
@@ -295,6 +306,7 @@ describe('practical-pressure policy', () => {
         wdl: { win: 100, draw: 800, loss: 100 },
         depth: 12,
         bestMove: { from: 'e3', to: 'e4', uci: 'e3e4' },
+        pv: [],
       },
     ];
     const pick = pickPracticalPressureMove(fen, lines);
@@ -334,6 +346,7 @@ describe('practical-pressure policy', () => {
           wdl: null,
           depth: 12,
           bestMove: { from: 'a1', to: 'b2', uci: 'a1b2' },
+          pv: [],
         },
         {
           multipv: 2,
@@ -342,6 +355,7 @@ describe('practical-pressure policy', () => {
           wdl: null,
           depth: 12,
           bestMove: { from: 'a1', to: 'a2', uci: 'a1a2' },
+          pv: [],
         },
       ],
     };

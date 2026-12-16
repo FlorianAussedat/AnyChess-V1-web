@@ -448,11 +448,11 @@ describe('Lot 09 restore safety', () => {
     });
     // Force verifiedBackup failure: MemoryKV routes setItem → updateItem.
     const originalUpdate = storage.updateItem.bind(storage);
-    storage.updateItem = async (key, update, source) => {
+    storage.updateItem = async (key: string, update: (current: string | null) => string | null) => {
       if (key.startsWith('anychess.cloud.backup.')) {
         throw new Error('ENOSPC');
       }
-      return originalUpdate(key, update, source);
+      return originalUpdate(key, update);
     };
     const ctrl = syncControl(storage);
     const report = await restorePersonalBackup({

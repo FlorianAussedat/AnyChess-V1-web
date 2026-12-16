@@ -17,6 +17,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const { create, act } = await import('react-test-renderer');
 const { PgnImportPanel } =
   await import('../../../components/library/PgnImportPanel.tsx');
+type PgnImportPayload = import('../../../components/library/PgnImportPanel.tsx').PgnImportPayload;
 const { PgnGameSelectModal } =
   await import('../../../components/parties/PgnGameSelectModal.tsx');
 const { preparePickedPgnAssets } =
@@ -209,13 +210,13 @@ describe('complete multi-file import panel', () => {
     );
   });
   it('validates pasted FEN and reads Android file/content URIs locally with size limits', async () => {
-    let loaded: any;
+    const loaded: { current?: PgnImportPayload } = {};
     await act(async () => {
       view = create(
         <PgnImportPanel
           allowFen
           onLoad={(payload) => {
-            loaded = payload;
+            loaded.current = payload;
           }}
         />,
       );
@@ -227,7 +228,7 @@ describe('complete multi-file import panel', () => {
         .props.onChangeText('bad FEN'),
     );
     await press('pgn-import-load');
-    assert.equal(loaded, undefined);
+    assert.equal(loaded.current ?? null, null);
     const fen = '8/8/8/8/8/8/4K3/7k b - - 4 42';
     await act(async () =>
       view.root
@@ -235,7 +236,10 @@ describe('complete multi-file import panel', () => {
         .props.onChangeText(fen),
     );
     await press('pgn-import-load');
-    assert.equal(loaded.fen, fen);
+    const accepted = loaded.current;
+    assert.ok(accepted && accepted.kind === 'fen');
+    if (!accepted || accepted.kind !== 'fen') throw new Error('expected fen payload');
+    assert.equal(accepted.fen, fen);
     for (const uri of ['file://cache/drive.pgn', 'content://downloads/42']) {
       let read = '';
       const picked = await readPgnAsset(

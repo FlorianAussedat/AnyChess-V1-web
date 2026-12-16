@@ -137,9 +137,9 @@ describe('hydrate unblocks session before remote sync finishes', () => {
   it('sets sessionReady while a slow remote sync is still in flight', async () => {
     const storage = new MemoryKeyValueStorage();
     const user: CloudUser = { id: 'u-hub', email: 'hub@anychess.test' };
-    let releaseList: (() => void) | null = null;
+    const listGateControl: { release: (() => void) | null } = { release: null };
     const listGate = new Promise<void>((resolve) => {
-      releaseList = resolve;
+      listGateControl.release = resolve;
     });
 
     const auth: CloudAuth = {
@@ -194,7 +194,7 @@ describe('hydrate unblocks session before remote sync finishes', () => {
     assert.equal(engine.getState().sessionReady, true, 'sessionReady before remote sync');
     assert.equal(engine.getState().user?.id, user.id);
 
-    releaseList?.();
+    listGateControl.release?.();
     const state = await hydratePromise;
     assert.equal(state.sessionReady, true);
   });

@@ -210,7 +210,7 @@ test('structural move: sealed archive and live SQL differ on g1 folder_id, revis
        WHERE workspace_id='guest' AND generation=? AND id='g1'`,
       [Number(route.generation)],
     );
-    const archived = sealed.doc.games.find((game) => game.id === 'g1');
+    const archived = sealed.doc.games.find((game: { id: string }) => game.id === 'g1');
     const exported = live.games.find((game) => game.id === 'g1');
     assert.equal(archived?.folderId, 'child');
     assert.equal(sql?.folder_id, 'root');
@@ -240,7 +240,8 @@ test('structural move: sealed archive and live SQL differ on g1 folder_id, revis
     assert.equal(libraryDoc.games.find((game: { id: string }) => game.id === 'g1')?.folderId, 'root');
     assert.equal(libraryDoc.games.length, 1001);
     const decodedLibrary = decoded.ok ? decoded.envelope.docs[sourceKey] : '';
-    assert.equal(await sha256Hex(decodedLibrary), await sha256Hex(backup.envelope.docs[sourceKey]!));
+    assert.equal(typeof decodedLibrary, 'string');
+    assert.equal(await sha256Hex(decodedLibrary ?? ''), await sha256Hex(backup.envelope.docs[sourceKey]!));
   } finally {
     bundle.invalidate();
     setActiveGameLibraryStore(null);
@@ -296,7 +297,7 @@ test('mutated 1001 .anychess restore verifies the live projection and restores t
     const live = getActiveGameLibraryStore();
     assert.equal((await live.getGame('g0'))?.displayName, 'Synth 0');
     assert.equal((await live.getGame('g1'))?.folderId, 'root');
-    assert.equal((await live.getGame('g1'))?.revision, 2);
+    assert.equal((await live.getGame('g1') as { revision?: number } | null)?.revision, 2);
     const verify = await verifyIndependentlyAfterReopen(port.db, 'guest');
     assert.equal(verify.restorePending, false);
     assert.equal(verify.integrityOk, true);

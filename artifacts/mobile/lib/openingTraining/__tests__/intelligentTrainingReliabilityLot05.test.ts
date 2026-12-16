@@ -84,7 +84,7 @@ function makeEvent(partial: {
   pathId: string;
   sessionId: string;
   plyIndex?: number;
-  outcome?: OpeningMoveAttemptEvent['outcome'];
+  outcome?: OpeningMoveAttemptEvent['outcome'] | 'perfect';
   exerciseMode?: OpeningMoveAttemptEvent['exerciseMode'];
   atIso?: string;
 }): OpeningMoveAttemptEvent {
@@ -100,7 +100,7 @@ function makeEvent(partial: {
     expectedSan: 'e4',
     proposedSan: partial.outcome === 'perfect' ? 'e4' : 'd4',
     fenBefore: 'start',
-    outcome: partial.outcome ?? 'wrong-legal',
+    outcome: (partial.outcome ?? 'wrong-legal') as OpeningMoveAttemptEvent['outcome'],
     revealed: false,
     hintUsed: false,
     assisted: false,
@@ -113,6 +113,8 @@ function makeEvent(partial: {
       fileId: partial.fileId,
       pathId: partial.pathId,
       contentRevision: 1,
+      chessFingerprint: null,
+      side: 'white',
     },
   };
 }

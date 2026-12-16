@@ -55,7 +55,8 @@ describe('defend-draw review diagnostic', () => {
 
   it('shows mate as mate and keeps a missing eval distinct from equality', () => {
     assert.equal(formatReviewEval(0, null).kind, 'score');
-    assert.equal(formatReviewEval(0, null).kind === 'score' && formatReviewEval(0, null).text, '0.00');
+    const zero = formatReviewEval(0, null);
+    assert.equal(zero.kind === 'score' && 'text' in zero ? zero.text : null, '0.00');
     assert.equal(formatReviewEval(undefined, null).kind, 'missing');
     assert.equal(formatReviewEval(null, undefined).kind, 'missing');
     const mate = formatReviewEval(-99998, -2);

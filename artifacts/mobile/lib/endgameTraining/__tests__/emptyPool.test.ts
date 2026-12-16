@@ -111,6 +111,11 @@ describe('persistence migration', () => {
       showGauge: true,
       recentFamilies: [],
       recentSignatures: [],
+      history: [],
+      favorites: [],
+      favoriteTombstones: [],
+      favoriteDeletedAt: {},
+      recordedAttemptIds: [],
     };
     assert.equal(sanitizeStoreAgainstPool(store), true);
     assert.deepEqual(store.tryAgainIds, []);

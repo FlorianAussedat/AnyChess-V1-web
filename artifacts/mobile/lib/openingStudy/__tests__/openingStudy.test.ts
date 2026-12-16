@@ -148,7 +148,7 @@ describe('comment SAN detection', () => {
 
     const tokens = annotatePlayableCommentTokens('Nf3 and d4', afterE4E5);
     const nf3 = tokens.find((t) => t.kind === 'san' && t.text === 'Nf3');
-    assert.equal(nf3?.playable, true);
+    assert.equal(nf3 && 'playable' in nf3 ? nf3.playable : null, true);
   });
 
   it('does not invent a move for an ambiguous / illegal token', () => {
@@ -156,7 +156,7 @@ describe('comment SAN detection', () => {
     const tokens = annotatePlayableCommentTokens('Maybe Nf4 here.', start);
     const nf4 = tokens.find((t) => t.kind === 'san' && t.text === 'Nf4');
     assert.ok(nf4);
-    assert.equal(nf4!.playable, false);
+    assert.equal(nf4 && 'playable' in nf4 ? nf4.playable : null, false);
   });
 });
 

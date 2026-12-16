@@ -51,7 +51,7 @@ test('pass6: rehearsal Expo variant is isolated beside Lab/Preview', () => {
   assert.equal(cfg.expo.extra.cloudSyncDisabled, true);
   assert.equal(cfg.expo.extra.openingsDbName, 'rehearsal-openings.db');
   assert.equal(cfg.expo.extra.storageLab, undefined);
-  const plugins = cfg.expo.plugins.map((p) => (Array.isArray(p) ? p[0] : p));
+  const plugins = cfg.expo.plugins.map((p: string | [string, unknown]) => (Array.isArray(p) ? p[0] : p));
   assert.equal(plugins.includes('./plugins/withStorageLabEntry.js'), false);
   assert.equal(plugins.includes('./plugins/withReleaseSigning.js'), false);
   const eas = JSON.parse(readFileSync(join(root, 'eas.json'), 'utf8'));

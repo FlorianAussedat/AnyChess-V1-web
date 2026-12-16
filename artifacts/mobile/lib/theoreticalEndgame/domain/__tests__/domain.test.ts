@@ -430,7 +430,7 @@ describe('pool integrity', () => {
         assert.equal(proof.dtm, null, p.id);
         assert.equal(proof.dtmReported, null, p.id);
         assert.equal(proof.source, 'stockfish-18-lite', p.id);
-        assert.equal(typeof proof.centipawn, 'number', true, p.id);
+        assert.equal(typeof proof.centipawn, 'number', p.id);
       }
     }
   });

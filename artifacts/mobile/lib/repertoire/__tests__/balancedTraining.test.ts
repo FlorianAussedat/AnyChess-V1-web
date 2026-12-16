@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { buildRepertoire } from '../repertoireTree.ts';
 import { sampleRandomPath } from '../../continueLine/RepertoireBranchSelector.ts';
 import { pickMixedLine } from '../MixedRepertoireTraining.ts';
@@ -48,7 +49,7 @@ describe('balanced training and imports', () => {
     assert.equal(buildRepertoire(items[1]!.pgnText).trainingPaths!.length, 1);
   });
   it('hint does not move, undo, or trigger opponent play', () => {
-    const src = readFileSync(new URL('../../../contexts/OpeningGameContext.tsx', import.meta.url), 'utf8');
+    const src = readFileSync(fileURLToPath(new URL('../../../contexts/OpeningGameContext.tsx', import.meta.url).href), 'utf8');
     const action = src.split('const showExpectedMove =')[1]!.split('const markContinuationRevealed =')[0]!;
     assert.doesNotMatch(action, /game\.move|undoPlayerTurn|opponentMoveRef|syncState|setPlayTurn/);
     // Reveal paints an assist arrow + status; it must never advance the board.

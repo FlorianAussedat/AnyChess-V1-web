@@ -95,6 +95,7 @@ function buildLargeSnapshot(fileCount: number, pad = 800): RepertoireStoreSnapsh
       importedAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',
       pgnText: `[Event "L${i}"]\n1. e4 ${comment} e5 2. Nf3 Nc6 *`,
+      summary: { gameCount: 1, positionCount: 0, branchCount: 0, parseSucceeded: true, errors: [], warnings: [] },
       enabled: true,
     });
   }
@@ -287,6 +288,7 @@ describe('import plan + duplicate policies', () => {
       filename: 'w.pgn',
       importedAt: '2026-01-01T00:00:00.000Z',
       pgnText: '1. e4 e5 2. Nf3 Nc6 *',
+      summary: { gameCount: 1, positionCount: 0, branchCount: 0, parseSucceeded: true, errors: [], warnings: [] },
       enabled: true,
     };
     const plan = planOpeningPgnImport({

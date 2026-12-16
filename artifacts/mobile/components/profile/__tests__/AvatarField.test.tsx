@@ -229,7 +229,7 @@ describe('avatar crop dialog', () => {
         <AvatarField
           username="Ada"
           imageUri="previous"
-          onChange={async () => 'sync_failed'}
+          onChange={async () => 'sync_failed' as const}
           pickImage={async () => ({ uri: PHOTO, mime: 'image/jpeg' })}
           prepareImage={async () => ({ dataUrl: 'data:image/png;base64,next' })}
         />,

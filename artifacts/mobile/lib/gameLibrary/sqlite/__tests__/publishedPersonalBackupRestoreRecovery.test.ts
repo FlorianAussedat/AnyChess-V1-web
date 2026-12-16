@@ -20,6 +20,7 @@ import {
   __setProductRehearsalPortForTests,
   clearProductRehearsalSession,
   ensureProductRehearsalSession,
+  getProductRehearsalPort,
   getLastRehearsalRestoreRecovery,
   readRehearsalRestoreDiagnostics,
 } from '../productRehearsalSession.ts';
@@ -45,6 +46,8 @@ import { decodeAndValidateBackup } from '../../../personalBackup/format.ts';
 import { classifyPersonalBackupFailure } from '../../../personalBackup/backupFailure.ts';
 import { restorePersonalBackup } from '../../../personalBackup/restoreBackup.ts';
 import { OpeningsCorpusKeyValueStorage } from '../../../openingsSqlite/OpeningsCorpusKeyValueStorage.ts';
+import { setOpeningsSqliteForTests } from '../../../openingsSqlite/openingsDbSingleton.ts';
+import { rawAsyncKeyValueStorage } from '../../../storage/AsyncKeyValueStorage.ts';
 
 afterEach(() => {
   clearPhysicalBreakpoint();
@@ -679,34 +682,32 @@ test('published restore entry point restores a mutated real .anychess file', asy
     const expected = await proofFromBackup(target.fileText);
     await library.renameGame('g0', 'Entry drift');
     const corpus = new OpeningsCorpusKeyValueStorage(port.kv, async () => port.db);
+    if (port.kv.getAllKeys) {
+      for (const key of await port.kv.getAllKeys()) {
+        const value = await port.kv.getItem(key);
+        if (value != null) await rawAsyncKeyValueStorage.setItem(key, value);
+      }
+    }
+    setOpeningsSqliteForTests(port.db);
     clearProductRehearsalSession();
     __setProductRehearsalPortForTests(port);
     bundle.invalidate();
     setActiveGameLibraryStore(null);
-    let report: Awaited<ReturnType<typeof restorePersonalBackup>> | null = null;
-    let failure: unknown = null;
-    try {
-      report = await restorePersonalBackup({
-        storage: corpus,
-        raw: target.fileText,
-        expectedOwnerId: 'guest',
-      });
-    } catch (error) {
-      failure = error;
-    }
+    const report = await restorePersonalBackup({
+      storage: corpus,
+      raw: target.fileText,
+      expectedOwnerId: 'guest',
+    });
+    assert.equal(report.ok, true);
+    assert.equal(report.ok && 'workspaceRestore' in report ? report.workspaceRestore?.verified : false, true);
     assert.equal(await control(port.db, 'guest', 'restore_intent'), '');
     assert.equal(await control(port.db, 'guest', 'active_generation'), '2');
-    const rebound = await createPublishedStorageBundle(port, 'rehearsal');
     assert.deepEqual(await liveProof(port), expected);
-    // Node ensureProductRehearsalSession opens the process memory singleton,
-    // not the lab file. The restore itself has already published generation 2.
-    if (failure) {
-      assert.match(String(failure), /unsupported WHERE clause: key='fixture\.02c'/);
-      assert.equal(report, null);
-    } else {
-      assert.equal(report?.ok, true);
-    }
-    rebound.invalidate();
+    // TEST-01: the product entry must leave a session and a store the caller
+    // can use. The test does not rebuild the bundle after restore.
+    assert.ok(getProductRehearsalPort());
+    const attached = getActiveGameLibraryStore();
+    assert.equal((await attached.getGame('g0'))?.displayName, expected.games.find((game) => game.id === 'g0')?.displayName);
   } finally {
     bundle.invalidate();
     setActiveGameLibraryStore(null);

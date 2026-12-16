@@ -217,6 +217,7 @@ describe('practical-pressure policy', () => {
         wdl: { win: 100, draw: 800, loss: 100 },
         depth: 12,
         bestMove: { from: 'e3', to: 'e4', uci: 'e3e4' },
+        pv: [],
       },
       {
         multipv: 2,
@@ -225,6 +226,7 @@ describe('practical-pressure policy', () => {
         wdl: { win: 10, draw: 50, loss: 940 },
         depth: 12,
         bestMove: { from: 'e3', to: 'd2', uci: 'e3d2' },
+        pv: [],
       },
     ];
     const safe = filterSafeCandidates(lines, 40);
@@ -242,6 +244,7 @@ describe('practical-pressure policy', () => {
         wdl: { win: 50, draw: 900, loss: 50 },
         depth: 14,
         bestMove: { from: 'a1', to: 'b2', uci: 'a1b2' },
+        pv: [],
       },
       {
         multipv: 2,
@@ -250,6 +253,7 @@ describe('practical-pressure policy', () => {
         wdl: { win: 60, draw: 880, loss: 60 },
         depth: 14,
         bestMove: { from: 'a1', to: 'a2', uci: 'a1a2' },
+        pv: [],
       },
     ];
     const pick = pickPracticalPressureMove(fen, lines);

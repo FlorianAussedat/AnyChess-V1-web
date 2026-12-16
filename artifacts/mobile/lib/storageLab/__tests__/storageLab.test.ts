@@ -29,10 +29,10 @@ describe('AnyChess Storage Lab isolation', () => {
     assert.equal(lab.expo.extra.supabaseDisabled, true);
     assert.equal(lab.expo.extra.cloudSyncDisabled, true);
     assert.equal(lab.expo.updates?.enabled, false);
-    assert.ok(lab.expo.plugins.some((p) => String(p).includes('withStorageLabSigning')));
-    assert.ok(lab.expo.plugins.some((p) => String(p).includes('withStorageLabGitSha')));
-    assert.ok(!lab.expo.plugins.some((p) => String(p).includes('withReleaseSigning')));
-    assert.ok(!lab.expo.plugins.some((p) => String(p).includes('withPreviewSigning')));
+    assert.ok(lab.expo.plugins.some((p: unknown) => String(p).includes('withStorageLabSigning')));
+    assert.ok(lab.expo.plugins.some((p: unknown) => String(p).includes('withStorageLabGitSha')));
+    assert.ok(!lab.expo.plugins.some((p: unknown) => String(p).includes('withReleaseSigning')));
+    assert.ok(!lab.expo.plugins.some((p: unknown) => String(p).includes('withPreviewSigning')));
   });
 
   it('refuses the lab runtime unless EXPO_PUBLIC_APP_CLIENT=storagelab', () => {

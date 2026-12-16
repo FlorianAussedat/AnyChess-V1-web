@@ -1,0 +1,32 @@
+{
+  "revision": "vc10",
+  "sourceRevision": "6e587308e503809bc928bcff43bd73cf51256fbf",
+  "generator": "artifacts/mobile/scripts/generate-lot0-revision-fixture.ts",
+  "command": "node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs generate-lot0-revision-fixture.ts vc10",
+  "files": {
+    "corpus.db": "417d8fe1c271505e0ef30e449f66d4b266853e35e25d121a347c06def7c9a598",
+    "kv.json": "b8cc34e9de1e811c7886068c97098f70f929ee580e85aa132431f94a4b5bc94a",
+    "async-storage.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "score.db": "81da94eff9d1df68ebd7718afbed7d53626ee9022ad3d375795218ece2a75f64",
+    "state.json": "31419230f906d371cb023f2f2caefdc2533dc04930178896bdd7206bc97b6d6d"
+  },
+  "state": {
+    "revision": "vc10",
+    "generatorCwd": "/tmp/anychess-vc10/artifacts/mobile",
+    "restoreError": "unsupported WHERE clause: key='fixture.02c'",
+    "intentPresent": false,
+    "status": {
+      "pending": false
+    },
+    "generation": "8",
+    "gamesG7": 1001,
+    "gamesG8": 1001,
+    "sourceTitle": "Lot0-Drift-Title",
+    "targetTitle": "Lot0-Target-Title",
+    "targetDigest": "a270187736258542d14abf67da5283de97e545088057e88028a961960f2e5b56",
+    "driftDigest": "fe21e4a868717c4f17cbf0004ef3e32c2060f6b9a52f492dc52fc892d885d3c6",
+    "journalState": "published",
+    "journalCursor": "1006",
+    "scoreEvents": 1
+  }
+}

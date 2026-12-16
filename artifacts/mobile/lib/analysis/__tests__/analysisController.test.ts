@@ -85,6 +85,7 @@ describe('mapEngineAnalysisToPosition MultiPV', () => {
   it('maps 3 lines ordered and White-centric', () => {
     const raw = analysis(42, null, ['e2e4', 'd2d4', 'g1f3']);
     const mapped = mapEngineAnalysisToPosition(START, raw, 'normal');
+    assert.ok(mapped);
     assert.equal(mapped.lines.length, 3);
     assert.equal(mapped.lines[0]?.rank, 1);
     assert.equal(mapped.lines[0]?.bestMove, 'e2e4');
@@ -102,6 +103,7 @@ describe('AnalysisCache', () => {
       analysis(10, null, ['e2e4', 'd2d4', 'g1f3']),
       'normal',
     );
+    assert.ok(pos);
     cache.set(key, pos);
     assert.equal(cache.get(key)?.evaluation, 10);
     assert.equal(cache.size, 1);

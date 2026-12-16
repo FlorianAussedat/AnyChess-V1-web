@@ -3,6 +3,7 @@ import { beforeEach, describe, it } from 'node:test';
 import { register, createRequire } from 'node:module';
 import React from 'react';
 import { readFileSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { MAIN_ROUTES, backFallback, backToPrevious, navigateMainTab, resolveActiveTab } from '../routes.ts';
 
@@ -294,7 +295,7 @@ describe('general menu and translations', () => {
     }
   }
   it('keeps an explicit existing account section on both user screen branches', () => {
-    const source = readFileSync(new URL('app/utilisateur.tsx', mobile), 'utf8');
+    const source = readFileSync(fileURLToPath(new URL('app/utilisateur.tsx', mobile).href), 'utf8');
     assert.equal(source.match(/<CloudAccountSection/g)?.length, 2);
     assert.equal(source.match(/<GeneralMenu/g)?.length, 2);
   });

@@ -272,9 +272,9 @@ describe('confirmation page', () => {
       assert.equal(page, readFileSync(join(repoRoot, 'site/auth/confirm.html'), 'utf8'));
       const logo = await readFile(join(dir, 'brand/anychess-logo.png'));
       assert.ok(logo.byteLength > 1000);
-      async function names(path, prefix = '') {
+      async function names(path: string, prefix = ''): Promise<string[]> {
         const entries = await readdir(path, { withFileTypes: true });
-        const found = [];
+        const found: string[] = [];
         for (const entry of entries) {
           const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
           if (entry.isDirectory()) found.push(...(await names(join(path, entry.name), rel)));
@@ -562,7 +562,7 @@ describe('AnyChess Dev confirmation redirect', () => {
     );
     for (const url of calls) {
       const redirect = new URL(url).searchParams.get('redirect_to');
-      assert.ok(redirect?.startsWith(expected), redirect);
+      assert.ok(redirect?.startsWith(expected), redirect ?? undefined);
       assert.equal(new URL(redirect!).searchParams.get('client'), 'dev');
       assert.match(redirect!, /[?&]lang=(fr|en)$/);
       assert.equal(redirect!.includes('access_token'), false);

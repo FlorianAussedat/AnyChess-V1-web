@@ -43,7 +43,7 @@ async function openPath(path: string) {
       return handle.prepare(q).all(...p) as T[];
     },
     async runAsync(q, p = []) {
-      handle.prepare(q).run(...p);
+      handle.prepare(q).run(...(Array.isArray(p) ? p : Object.values(p)));
     },
     async closeAsync() {
       handle.close();

@@ -74,7 +74,7 @@ async function publishedBundle(n = 20) {
 }
 
 test('AsyncLike product path: rename + move + annotate + delete synthetic game', async () => {
-  const { d, library, bundle } = await publishedBundle(8);
+  const { d, kv, library, bundle } = await publishedBundle(8);
   try {
     const before = await library.getGame('g0');
     assert.ok(before);
@@ -108,15 +108,21 @@ test('AsyncLike product path: rename + move + annotate + delete synthetic game',
       },
       async () => {},
     );
-    // Rebind published handle after external edit (store keeps a retired handle otherwise).
-    bundle.invalidate();
-    const rebound = await createPublishedStorageBundle(
-      { owner: 'guest', kv: await AsyncLikeKeyValueStorage.from(d.kv), db: d.db, reopen: () => d.reopen() },
-      'rehearsal',
+    // TEST-11: the product session must reattach the store. The test does not
+    // rebuild the published bundle after the annotation.
+    const { ensureProductRehearsalSession, getProductRehearsalPort } = await import(
+      '../productRehearsalSession.ts'
     );
+    const session = await ensureProductRehearsalSession({
+      kv,
+      openDb: async () => d.db,
+      reopen: () => d.reopen(),
+    });
+    assert.equal(session.attached, true);
+    assert.ok(getProductRehearsalPort());
     const library2 = getActiveGameLibraryStore();
     const annotated = await library2.getGame('g2');
-    assert.ok(annotated?.annotations?.length);
+    assert.ok((annotated as { annotations?: unknown[] } | null)?.annotations?.length);
 
     await library2.deleteGame('g3');
     assert.equal(await library2.getGame('g3'), null);
@@ -124,7 +130,7 @@ test('AsyncLike product path: rename + move + annotate + delete synthetic game',
     // Generation / published backend still live after mutations.
     const page = await library2.browse('child', null);
     assert.ok(page.games.length >= 1);
-    rebound.invalidate();
+    bundle.invalidate();
   } finally {
     setActiveGameLibraryStore(null);
     await d.db.close();

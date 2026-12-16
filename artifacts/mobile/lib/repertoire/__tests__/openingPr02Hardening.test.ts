@@ -390,8 +390,22 @@ describe('PR02 hardening — atomic move, DnD, sync', () => {
   });
 
   it('migration is idempotent, deterministic, and stable on large trees', () => {
-    const folders = [];
-    const files = [];
+    const folders: Array<{
+      id: string;
+      name: string;
+      parentId: string | null;
+      side: 'white';
+      createdAt: string;
+      updatedAt: string;
+      sortIndex?: number;
+    }> = [];
+    const files: Array<{
+      id: string;
+      folderId: string;
+      filename: string;
+      pgnText: string;
+      importedAt: string;
+    }> = [];
     for (let i = 0; i < 40; i += 1) {
       folders.push({
         id: `f${i}`,
