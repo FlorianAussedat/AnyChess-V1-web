@@ -12,6 +12,7 @@ import { StorageKeys } from '../../storage/StorageKeys.ts';
 import { previewPersonalBackup } from '../../personalBackup/restoreBackup.ts';
 import { buildScoreAttachment } from '../../personalBackup/scoreAttachment.ts';
 import type { ScoreEvent } from '../../openingScore/score.ts';
+import type { CreatePersonalBackupResult } from '../../personalBackup/createBackup.ts';
 import { identity, sourceKey } from './migrationSource.ts';
 import {
   backupPublishedFixture,
@@ -80,7 +81,9 @@ async function guard(tx: Db, p: RecoveryPort, plan: Plan) {
     'owner_changed',
   );
 }
-export async function workspaceBackup(p: RecoveryPort) {
+export async function workspaceBackup(
+  p: RecoveryPort,
+): Promise<SafetyCopy & CreatePersonalBackupResult> {
   const kind = rehearsalKind(p.kv);
   check(kind === 'node' || p.score, 'score_unavailable');
   check(
@@ -88,7 +91,11 @@ export async function workspaceBackup(p: RecoveryPort) {
     'synthetic_only',
   );
   const events = await p.score?.snapshot(p.owner);
-  const backup = await backupPublishedFixture(p.db, p, events);
+  const backup: SafetyCopy & CreatePersonalBackupResult = await backupPublishedFixture(
+    p.db,
+    p,
+    events,
+  );
   if (p.score)
     check(
       (await buildScoreAttachment(p.owner, await p.score.snapshot(p.owner))).digest ===

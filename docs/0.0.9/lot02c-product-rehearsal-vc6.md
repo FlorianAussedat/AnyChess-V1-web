@@ -49,4 +49,4 @@ Voir [lot02c-product-rehearsal-vc6-pixel-protocol.md](./lot02c-product-rehearsal
 
 ## Verdict
 
-APK vc6 publiée (prerelease). **NO GO Pixel** : création Mes sauvegardes → `[admission/unknown] local_storage` (masquage `consumer_suspended` + `refresh()` finally). Voir [lot02c-product-rehearsal-vc6-local-storage-rca.md](./lot02c-product-rehearsal-vc6-local-storage-rca.md). **Pas de vc7** avant preuves. Activation interdite. PR #233 reste brouillon.
+APK vc6 publiée (prerelease). **NO GO Pixel** : création Mes sauvegardes → `[admission/unknown] local_storage`. Correctifs applicatifs dans **vc7** ([lot02c-product-rehearsal-vc7.md](./lot02c-product-rehearsal-vc7.md)). Maestro complet = jalon de stabilisation, pas bloquant pour la recette Pixel intermédiaire. Activation interdite. PR #233 reste brouillon.

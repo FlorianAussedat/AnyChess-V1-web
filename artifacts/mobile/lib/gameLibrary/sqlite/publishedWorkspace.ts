@@ -4,7 +4,10 @@ import { rehearsalKind } from './isolatedRuntime.ts';
 import { OpeningsCorpusKeyValueStorage } from '../../openingsSqlite/OpeningsCorpusKeyValueStorage.ts';
 import type { ScoreEvent } from '../../openingScore/score.ts';
 import { type KeyValueStorage } from '../../storage/KeyValueStorage.ts';
-import { createPersonalBackup } from '../../personalBackup/createBackup.ts';
+import {
+  createPersonalBackup,
+  type CreatePersonalBackupResult,
+} from '../../personalBackup/createBackup.ts';
 import { previewPersonalBackup } from '../../personalBackup/restoreBackup.ts';
 import { sha256Hex } from './fingerprints.ts';
 import { requireProof as check } from './historicalLibrary.ts';
@@ -89,7 +92,11 @@ async function current(tx: Db, { owner, kv }: FixtureSpace) {
 
 // One owner-specific memory fixture per space. Never pass raw storage to a
 // document writer. The archive reader cannot reach the historical library.
-export function backupPublishedFixture(db: Db, space: FixtureSpace, scoreEvents?: ScoreEvent[]) {
+export function backupPublishedFixture(
+  db: Db,
+  space: FixtureSpace,
+  scoreEvents?: ScoreEvent[],
+): Promise<SafetyCopy & CreatePersonalBackupResult> {
   return db.withTransaction(async (tx) => {
     const { owner, kv } = space;
     const { text, ...token } = await current(tx, space);
@@ -105,7 +112,7 @@ export function backupPublishedFixture(db: Db, space: FixtureSpace, scoreEvents?
       setItem: deny,
       removeItem: deny,
     };
-    const backup = await createPersonalBackup({
+    const backup: CreatePersonalBackupResult = await createPersonalBackup({
       storage,
       omitProfile: true,
       isolatedScoreEvents: scoreEvents,

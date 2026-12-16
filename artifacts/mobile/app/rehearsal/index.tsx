@@ -657,7 +657,9 @@ export default function RehearsalConsoleScreen() {
             const report = buildAnonymizedRehearsalReport(snap);
             setReportJson(JSON.stringify(report, null, 2));
             const exported = await exportAndShareRehearsalReport(report, {
-              copyFallback: copyToClipboard,
+              copyFallback: async (text) => {
+                await copyToClipboard(text);
+              },
             });
             if (!exported.ok) throw new Error(exported.detail);
           })

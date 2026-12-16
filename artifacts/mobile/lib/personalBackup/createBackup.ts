@@ -85,7 +85,9 @@ async function collectCoherentDocs(
  * Isolated Memory fixtures used by backupPublishedFixture have no
  * withLibraryDocuments and never enter this branch.
  */
-export async function createPersonalBackup(...args: Parameters<typeof createPersonalBackupAdmitted>) {
+export async function createPersonalBackup(
+  ...args: Parameters<typeof createPersonalBackupAdmitted>
+): Promise<CreatePersonalBackupResult> {
   const storage = args[0]?.storage ?? defaultKeyValueStorage;
   const action = () => createPersonalBackupAdmitted(...args);
   if (!storage.withLibraryDocuments) return action();
