@@ -71,9 +71,9 @@ appId: com.anychess.storage.rehearsal
     id: "sauvegardes-create-filename"
 - assertVisible:
     id: "sauvegardes-create-artifact"
-# Filename/artifact TextViews contain the extension (do not use assertVisible: ".anychess"
-# — Maestro treats a leading '.' as a CSS class selector).
-- assertVisible: "anychess-last-create"
+# Maestro text selectors are full-string regex. Do not use ".anychess" (CSS class)
+# or an unanchored substring; the artifact line is "anychess-last-create.anychess · …".
+- assertVisible: ".*anychess-last-create.*"
 # Transfer may be cancelled (SAF/Share dismissed); create still counts.
 - assertVisible:
     id: "sauvegardes-transfer-cancelled"
