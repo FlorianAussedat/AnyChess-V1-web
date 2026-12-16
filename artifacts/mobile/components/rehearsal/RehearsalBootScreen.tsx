@@ -38,13 +38,19 @@ export function RehearsalBootScreen({ fontsReady }: { fontsReady: boolean }) {
 
   useEffect(() => {
     let cancelled = false;
+    let sampling = false;
     const sample = () => {
+      if (sampling) return;
+      sampling = true;
       void readRehearsalRestoreDiagnostics()
         .then((next) => {
           if (!cancelled) setRestoreDiag(next);
         })
         .catch(() => {
           if (!cancelled) setRestoreDiag(null);
+        })
+        .finally(() => {
+          sampling = false;
         });
     };
     sample();
@@ -95,6 +101,10 @@ export function RehearsalBootScreen({ fontsReady }: { fontsReady: boolean }) {
         </Text>
         <Text style={styles.meta}>
           {restoreDiag?.detail ?? 'État de restauration en cours de lecture.'}
+        </Text>
+        <Text style={styles.meta}>
+          Sous-étape session : {snap.sessionSubstep?.label ?? '—'}
+          {snap.sessionSubstep?.detail ? ` — ${snap.sessionSubstep.detail}` : ''}
         </Text>
         <Text style={styles.meta}>
           Dernière opération : {snap.lastStartedLabel ?? '—'}

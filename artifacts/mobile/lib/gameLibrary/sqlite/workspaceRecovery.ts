@@ -329,9 +329,11 @@ function resumeMayRetry(reason: string) {
  */
 export async function recoverWorkspaceRestore(p: RecoveryPort): Promise<WorkspaceRestoreRecovery> {
   rehearsalKind(p.kv);
+  await p.point?.('sealed', 0);
   const intent = await control(p.db, p.owner, 'restore_intent');
   if (!intent) return { outcome: 'idle' };
   try {
+    await p.point?.('before_prepare', 0);
     const resumed = await resumeWorkspaceRestore(p);
     return { outcome: 'resumed', id: resumed.id, generation: resumed.generation, verified: true };
   } catch (error) {
