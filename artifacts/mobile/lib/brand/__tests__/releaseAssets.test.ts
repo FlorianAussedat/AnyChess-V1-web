@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { readFileSync, existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { transformSync } from 'esbuild';
 import { DesignTokens } from '../../../constants/designTokens.ts';
@@ -8,7 +9,7 @@ import * as mascotCatalog from '../../profile/mascotCatalog.ts';
 import { MAIN_MODE_CARD_META } from '../../app/mainModeCards.ts';
 const mobile = new URL('../../../', import.meta.url);
 function bundledModule(relative: string): any {
-  const source = readFileSync(new URL(relative, mobile), 'utf8');
+  const source = readFileSync(fileURLToPath(new URL(relative, mobile).href), 'utf8');
   const code = transformSync(source, { loader: 'ts', format: 'cjs' }).code;
   const module = { exports: {} as any };
   runInNewContext(code, {
@@ -16,7 +17,7 @@ function bundledModule(relative: string): any {
     require(id: string) {
       if (id === '@/lib/profile/mascotCatalog') return mascotCatalog;
       assert.ok(id.startsWith('@/assets/'));
-      assert.ok(existsSync(new URL(id.slice(2), mobile)), `missing asset ${id}`);
+      assert.ok(existsSync(fileURLToPath(new URL(id.slice(2), mobile).href)), `missing asset ${id}`);
       return id;
     },
   });
@@ -29,10 +30,10 @@ describe('release brand asset and route integrity', () => {
     assert.equal(BrandAssets.difficulty, undefined);
     for (const mode of MAIN_MODE_CARD_META) {
       assert.match(modeCardIllustration(mode.id), /assets\/brand\/display\/mascots\/.*\.webp$/);
-      const route = mode.route.slice(1);
+      const route = String(mode.route).slice(1);
       assert.ok(
-        existsSync(new URL(`app/${route}.tsx`, mobile)) ||
-          existsSync(new URL(`app/${route}/index.tsx`, mobile)),
+        existsSync(fileURLToPath(new URL(`app/${route}.tsx`, mobile).href)) ||
+          existsSync(fileURLToPath(new URL(`app/${route}/index.tsx`, mobile).href)),
         `missing route ${mode.route}`,
       );
     }
@@ -66,7 +67,7 @@ it('keeps secondary text readable at WCAG AA normal-text contrast on shared surf
 });
 
 it('keeps all French/English dictionary keys and substitution variables aligned', () => {
-  const source = readFileSync(new URL('lib/i18n/messages.ts', mobile), 'utf8');
+  const source = readFileSync(fileURLToPath(new URL('lib/i18n/messages.ts', mobile).href), 'utf8');
   const module = { exports: {} as any };
   // Expose dictionaries only in this isolated evaluation, never in the shipped bundle.
   const code = transformSync(source + '\nexport { fr, en };', { loader: 'ts', format: 'cjs' }).code;

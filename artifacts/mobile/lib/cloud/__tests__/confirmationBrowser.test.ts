@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { runInNewContext } from 'node:vm';
@@ -205,10 +206,7 @@ it('clears password fields on pagehide and masks them again', () => {
   assert.equal(page.nodes.get('password').type, 'password');
 });
 it('keeps the published Netlify artifact in exact agreement with the tested renderer', () => {
-  const html = readFileSync(
-    new URL('../../../../../site/auth/confirm.html', import.meta.url),
-    'utf8',
-  );
+  const html = readFileSync(fileURLToPath(new URL('../../../../../site/auth/confirm.html', import.meta.url).href), 'utf8');
   assert.match(html, /if \(submit.disabled\) return/);
   assert.match(html, /stripTokens\(\);/);
   assert.match(html, /requestWithTimeout/);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { ExpoOpeningsSqlDatabase } from '../../openingsSqlite/ExpoOpeningsSqlDatabase.ts';
-import { afterEach, beforeEach, it } from 'node:test';
+import { afterEach, beforeEach, it, type SuiteContext, type TestContext } from 'node:test';
 import { CloudSyncEngine } from '../CloudSyncEngine.ts';
 import { SupabaseCloudRemote } from '../SupabaseCloud.ts';
 import type { SupabaseCloudAuth } from '../SupabaseCloud.ts';
@@ -20,7 +20,8 @@ const requests:string[]=[];
 const key=StorageKeys.repertoires.key;
 const file=(id:string,text='1. e4 {demo} (1. d4 d5) e5 $1 *')=>({id,filename:'same.pgn',folderId:'nested',pgnText:text,importedAt:'2026-01-01'});
 const library=(...files:ReturnType<typeof file>[])=>JSON.stringify({version:2,folders:[{id:'root',name:'Demo',parentId:null},{id:'nested',name:'Nested',parentId:'root'}],files});
-beforeEach((t)=>{
+beforeEach((t: SuiteContext | TestContext)=>{
+  if (!('mock' in t)) throw new Error('expected test mock context');
   t.mock.method(ExpoOpeningsSqlDatabase, 'open', async () => {
     const db = new DatabaseSync(':memory:');
     return {

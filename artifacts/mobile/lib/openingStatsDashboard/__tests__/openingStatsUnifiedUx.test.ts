@@ -207,7 +207,7 @@ describe('unified rate aggregation', () => {
     ];
     const overview = buildOpeningStatsOverview({
       lines: [line],
-      sessions: [session()],
+      sessions: [session({})],
       events,
       masteryStates: [],
       period: { kind: 'all' },

@@ -164,7 +164,7 @@ describe('account isolation', () => {
     let block = false;
     const uploads: { userId: string; payload: string | null }[] = [];
     const remote = {
-      async listDocuments(userId: string) {
+      async listDocuments(userId: string): Promise<Awaited<ReturnType<MemoryCloudRemote['listDocuments']>>> {
         if (block && userId === aliceId) {
           listed = true;
           await new Promise<void>((resolve) => {
@@ -178,11 +178,11 @@ describe('account isolation', () => {
         await inner.upsertDocument(userId, doc);
       },
     };
-    const engine = new CloudSyncEngine(storage, auth, remote);
+    const engine = new CloudSyncEngine(storage, auth, remote as never);
     const alice = await engine.signUp('alice@example.com', 'secret1');
     assert.equal(alice.ok, true);
     if (!alice.ok) return;
-    const aliceId = alice.user.id;
+    const aliceId: string = alice.user.id;
     await inner.upsertDocument(alice.user.id, {
       docKey: StorageKeys.repertoires.key,
       payload: repertoire('alice-remote', '1. e4 e5 *'),

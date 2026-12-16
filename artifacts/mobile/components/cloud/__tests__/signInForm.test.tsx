@@ -64,6 +64,7 @@ describe('sign-in form', () => {
     const recover = renderer.root.findByProps({ testID: 'cloud-recover' });
     assert.equal(signin.parent, signup.parent);
     assert.equal(recover.parent, signin.parent);
+    assert.ok(signin.parent);
     const order = ids(signin.parent);
     assert.ok(order.indexOf('cloud-signin') < order.indexOf('cloud-recover'));
     assert.ok(order.indexOf('cloud-recover') < order.indexOf('cloud-signup'));
@@ -88,6 +89,7 @@ describe('sign-in form', () => {
     const shown = renderer.root
       .findAllByProps({ testID: 'cloud-password' })
       .find((node) => node.props.secureTextEntry != null);
+    assert.ok(shown);
     assert.equal(shown.props.secureTextEntry, false);
     assert.equal(shown.props.value, 'secret1');
     assert.equal(renderer.root.findAllByProps({ testID: 'cloud-signin-busy' }).length, 0);

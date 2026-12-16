@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -153,7 +154,7 @@ test('a newly generated keystore does not match the installed certificate', () =
 });
 
 test('release signing plugin asks for the original certificate before injecting a keystore', () => {
-  const plugin = readFileSync(new URL('../../plugins/withReleaseSigning.js', import.meta.url), 'utf8');
+  const plugin = readFileSync(fileURLToPath(new URL('../../plugins/withReleaseSigning.js', import.meta.url).href), 'utf8');
   assert.match(plugin, /verify-release-keystore\.mjs/);
   assert.match(plugin, /assertOriginalReleaseCertificate\(\)/);
 });

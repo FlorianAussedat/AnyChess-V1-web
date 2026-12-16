@@ -95,7 +95,8 @@ export async function lab(
       },
       async runAsync(q, p = []) {
         metrics.sql++;
-        handle.prepare(q).run(...p);
+        const params = Array.isArray(p) ? p : Object.values(p);
+        handle.prepare(q).run(...params);
       },
       async closeAsync() {
         handle.close();

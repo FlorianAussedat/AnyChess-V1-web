@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 /**
  * Lot 02B reliability pass — reproduction tests for owner isolation,
  * generations, transaction hygiene, folder integrity, JSON integrity,
@@ -104,18 +105,12 @@ function movesGame(index: number): StoredGameRecord {
 
 describe('lot 02B reliability: source hygiene', () => {
   it('fingerprints.ts has no static node:crypto import', () => {
-    const source = readFileSync(
-      new URL('../fingerprints.ts', import.meta.url),
-      'utf8',
-    );
+    const source = readFileSync(fileURLToPath(new URL('../fingerprints.ts', import.meta.url).href), 'utf8');
     assert.equal(STATIC_NODE_CRYPTO.test(source), false);
   });
 
   it('SqliteGameLibraryRepository.ts has no node:crypto or parameter properties', () => {
-    const source = readFileSync(
-      new URL('../SqliteGameLibraryRepository.ts', import.meta.url),
-      'utf8',
-    );
+    const source = readFileSync(fileURLToPath(new URL('../SqliteGameLibraryRepository.ts', import.meta.url).href), 'utf8');
     assert.equal(STATIC_NODE_CRYPTO.test(source), false);
     assert.equal(/constructor\(\s*(private|public|protected|readonly)\s/.test(source), false);
   });

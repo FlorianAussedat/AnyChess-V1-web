@@ -1,0 +1,234 @@
+TAP version 13
+# (node:12368) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/cloud/__tests__/authReliability.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: authentication requests and persistence
+    # Subtest: validates email without a request and leaves the previous session alone
+    ok 1 - validates email without a request and leaves the previous session alone
+      ---
+      duration_ms: 1.461908
+      type: 'test'
+      ...
+# (node:12368) ExperimentalWarning: The MockTimers API is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+    # Subtest: publishes only a durable session and never stores the password
+    ok 2 - publishes only a durable session and never stores the password
+      ---
+      duration_ms: 23.610515
+      type: 'test'
+      ...
+    # Subtest: reports a local persistence failure without a connected in-memory account
+    ok 3 - reports a local persistence failure without a connected in-memory account
+      ---
+      duration_ms: 1.442575
+      type: 'test'
+      ...
+    # Subtest: ignores a response after the form has been abandoned, including durable storage
+    ok 4 - ignores a response after the form has been abandoned, including durable storage
+      ---
+      duration_ms: 0.870824
+      type: 'test'
+      ...
+    # Subtest: undoes a session write if abandonment occurs while storage is committing
+    ok 5 - undoes a session write if abandonment occurs while storage is committing
+      ---
+      duration_ms: 0.694605
+      type: 'test'
+      ...
+    # Subtest: does not let an older login overwrite B after sign-out and a new login
+    ok 6 - does not let an older login overwrite B after sign-out and a new login
+      ---
+      duration_ms: 0.908119
+      type: 'test'
+      ...
+    # Subtest: bounds a stalled fetch and its late completion cannot publish a session
+    ok 7 - bounds a stalled fetch and its late completion cannot publish a session
+      ---
+      duration_ms: 2.355772
+      type: 'test'
+      ...
+    # Subtest: bounds the response body as well as fetch
+    ok 8 - bounds the response body as well as fetch
+      ---
+      duration_ms: 0.717403
+      type: 'test'
+      ...
+    # Subtest: distinguishes invalid credentials, confirmation, service outage and offline
+    ok 9 - distinguishes invalid credentials, confirmation, service outage and offline
+      ---
+      duration_ms: 2.485952
+      type: 'test'
+      ...
+    # Subtest: restores a saved session without requiring the network
+    ok 10 - restores a saved session without requiring the network
+      ---
+      duration_ms: 0.401901
+      type: 'test'
+      ...
+    # Subtest: refreshes an expired token and retries the HTTP request under the same owner
+    ok 11 - refreshes an expired token and retries the HTTP request under the same owner
+      ---
+      duration_ms: 1.191025
+      type: 'test'
+      ...
+    # Subtest: coalesces double sign-in submissions in the complete engine
+    ok 12 - coalesces double sign-in submissions in the complete engine
+      ---
+      duration_ms: 27.360722
+      type: 'test'
+      ...
+    1..12
+ok 1 - authentication requests and persistence
+  ---
+  duration_ms: 64.885766
+  type: 'suite'
+  ...
+# Subtest: signup identity and return destination
+    # Subtest: leaves profile and avatar untouched for rejected and ambiguous signup responses
+    ok 1 - leaves profile and avatar untouched for rejected and ambiguous signup responses
+      ---
+      duration_ms: 0.269332
+      type: 'test'
+      ...
+    # Subtest: binds the confirmation profile to the server identity and applies it only after matching sign-in
+    ok 2 - binds the confirmation profile to the server identity and applies it only after matching sign-in
+      ---
+      duration_ms: 0.303846
+      type: 'test'
+      ...
+    # Subtest: keeps an abandoned signup out of all local profile and avatar documents
+    ok 3 - keeps an abandoned signup out of all local profile and avatar documents
+      ---
+      duration_ms: 0.142919
+      type: 'test'
+      ...
+    # Subtest: accepts an internal return once and rejects external URLs, tokens and authentication loops
+    ok 4 - accepts an internal return once and rejects external URLs, tokens and authentication loops
+      ---
+      duration_ms: 0.198303
+      type: 'test'
+      ...
+    1..4
+ok 2 - signup identity and return destination
+  ---
+  duration_ms: 1.027818
+  type: 'suite'
+  ...
+# Subtest: deletion confirmation, uncertain results and account boundaries
+    # Subtest: never treats an isolated 401, a 500 message or a false success flag as deletion proof
+    ok 1 - never treats an isolated 401, a 500 message or a false success flag as deletion proof
+      ---
+      duration_ms: 0.23808
+      type: 'test'
+      ...
+    # Subtest: keeps data and a durable marker after network interruption and blocks document uploads
+    ok 2 - keeps data and a durable marker after network interruption and blocks document uploads
+      ---
+      duration_ms: 7.661142
+      type: 'test'
+      ...
+    # Subtest: coalesces double deletion and keeps the account on failed password verification
+    ok 3 - coalesces double deletion and keeps the account on failed password verification
+      ---
+      duration_ms: 2.806362
+      type: 'test'
+      ...
+    # Subtest: waits for an existing upload to settle before sending the deletion request
+    ok 4 - waits for an existing upload to settle before sending the deletion request
+      ---
+      duration_ms: 4.290818
+      type: 'test'
+      ...
+    # Subtest: keeps B visible and untouched when the response for deletion of A arrives late
+    ok 5 - keeps B visible and untouched when the response for deletion of A arrives late
+      ---
+      duration_ms: 11.589094
+      type: 'test'
+      ...
+    1..5
+ok 3 - deletion confirmation, uncertain results and account boundaries
+  ---
+  duration_ms: 26.856657
+  type: 'suite'
+  ...
+# Subtest: persists refresh-token rotation while verifying an uncertain deletion
+ok 4 - persists refresh-token rotation while verifying an uncertain deletion
+  ---
+  duration_ms: 0.876932
+  type: 'test'
+  ...
+# Subtest: shares a single token refresh across concurrent authenticated requests
+ok 5 - shares a single token refresh across concurrent authenticated requests
+  ---
+  duration_ms: 0.373669
+  type: 'test'
+  ...
+# Subtest: does not let a delayed startup hydration replace a newer account
+ok 6 - does not let a delayed startup hydration replace a newer account
+  ---
+  duration_ms: 3.124385
+  type: 'test'
+  ...
+# Subtest: discards account A translation caches when switching to B, and restores A from its own workspace
+ok 7 - discards account A translation caches when switching to B, and restores A from its own workspace
+  ---
+  duration_ms: 258.352369
+  type: 'test'
+  ...
+# Subtest: allows retry after abandonment without sharing the old result or clearing the new account
+not ok 8 - allows retry after abandonment without sharing the old result or clearing the new account
+  ---
+  duration_ms: 1.714824
+  type: 'test'
+  location: '/agent/repos/AnyChess-V1-web/artifacts/mobile/lib/cloud/__tests__/authReliability.test.ts:594:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    false !== true
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/cloud/__tests__/authReliability.test.ts:613:10)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: cancels a scheduled retry when a manual synchronization has already completed
+not ok 9 - cancels a scheduled retry when a manual synchronization has already completed
+  ---
+  duration_ms: 0.652686
+  type: 'test'
+  location: '/agent/repos/AnyChess-V1-web/artifacts/mobile/lib/cloud/__tests__/authReliability.test.ts:620:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    + actual - expected
+    
+    + 'signed_out'
+    - 'synced'
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 'synced'
+  actual: 'signed_out'
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/cloud/__tests__/authReliability.test.ts:631:10)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+1..9
+# tests 27
+# suites 3
+# pass 25
+# fail 2
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 20779.300496
+auth:1

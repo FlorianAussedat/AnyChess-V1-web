@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { buildOpeningLineIdentity } from '../../openingStats/identity.ts';
 import { ExpoOpeningsSqlDatabase } from '../../openingsSqlite/ExpoOpeningsSqlDatabase.ts';
-import type { SqlValue } from '../../openingsSqlite/OpeningsSqlDatabase.ts';
+import type { SqlValue } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { defaultKeyValueStorage } from '../../storage/AsyncKeyValueStorage.ts';
 import { appendScoreEvent, flushScore, loadScore, mergeScoreEvents, loadScoreCheckpoint } from '../store.ts';
 import type { ScoreEvent } from '../score.ts';
@@ -601,7 +601,7 @@ test('private cloud v2 verifies its digest and restores a negative journal', asy
 
   const restore = () => restorePrivateCloudBackup({ storage, remote, userId: owner, backupId: created.meta.id });
   const getPrivateBackup = remote.getPrivateBackup.bind(remote);
-  const tampered = t.mock.method(remote, 'getPrivateBackup', async (userId, id) => {
+  const tampered = t.mock.method(remote, 'getPrivateBackup', async (userId: string, id: string) => {
     const record = await getPrivateBackup(userId, id);
     return record && { ...record, contentSha256: 'invalid' };
   });
@@ -813,16 +813,17 @@ test('workspace decisions keep, defer and restore the score generation under the
   let interruptedToken: string | undefined;
   const replace = remote.replaceWorkspaceAtomic.bind(remote);
   t.mock.method(remote, 'replaceWorkspaceAtomic', async (userId: string, input: Parameters<typeof replace>[1]) => {
-    assert.equal(input.score?.expectedGeneration, generation);
-    assert.ok(input.score);
+    const score = (input as { score?: { expectedGeneration: number; token: string; events: readonly ScoreEvent[] } }).score;
+    assert.equal(score?.expectedGeneration, generation);
+    assert.ok(score);
     if (interruptedToken === undefined) {
-      interruptedToken = input.score.token;
+      interruptedToken = score.token;
       throw new Error('interrupted-during-staging');
     }
-    assert.equal(input.score.token, interruptedToken);
+    assert.equal(score.token, interruptedToken);
     const result = await replace(userId, input);
     generation = input.newGeneration;
-    published = input.score.events;
+    published = score.events;
     return result;
   });
   Object.assign(remote, {

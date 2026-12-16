@@ -144,11 +144,11 @@ test('Pixel published state: 100 games / 2 folders / marker 2 / seal / prefs via
     assert.ok(child.nextCursor);
     // Walk pages until all 100 games are visible (Pixel checklist: library readable).
     let seen = child.games.length;
-    let cursor = child.nextCursor;
+    let cursor: string | null = child.nextCursor ?? null;
     while (cursor) {
       const page = await library.browse('child', cursor);
       seen += page.games.length;
-      cursor = page.nextCursor;
+      cursor = page.nextCursor ?? null;
     }
     assert.equal(seen, 100);
     const search = await library.searchPage({}, { limit: 10 });

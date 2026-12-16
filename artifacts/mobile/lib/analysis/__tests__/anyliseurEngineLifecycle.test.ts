@@ -115,6 +115,7 @@ describe('replaceAnalysisController', () => {
     const created: Array<{ disposed: number }> = [];
     const next = await replaceAnalysisController({
       previous: {
+        disposed: 0,
         async init() {},
         async dispose() {
           stale = true;

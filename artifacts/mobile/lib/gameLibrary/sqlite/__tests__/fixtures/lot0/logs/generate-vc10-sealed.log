@@ -1,0 +1,53 @@
+(node:10640) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/scripts/generate-lot0-revision-fixture.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:10640) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///tmp/anychess-vc10/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/lab02c.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /tmp/anychess-vc10/artifacts/mobile/package.json.
+(node:10640) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+{
+  "revision": "vc10-sealed",
+  "sourceRevision": "6e587308e503809bc928bcff43bd73cf51256fbf",
+  "gitHead": "6e587308e503809bc928bcff43bd73cf51256fbf",
+  "gitStatus": "",
+  "generator": "artifacts/mobile/scripts/generate-lot0-revision-fixture.ts",
+  "generatorPath": "/agent/repos/AnyChess-V1-web/artifacts/mobile/scripts/generate-lot0-revision-fixture.ts",
+  "generatorSha256": "32a10a48112fc2c4a0d17c0569d0364d0e48a4bbe5f74891966f2e713770dd4e",
+  "command": "node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs /agent/repos/AnyChess-V1-web/artifacts/mobile/scripts/generate-lot0-revision-fixture.ts vc10-sealed /tmp/lot0-gen/vc10-sealed",
+  "cwd": "/tmp/anychess-vc10/artifacts/mobile",
+  "files": {
+    "corpus.db": "1c7ce4997c5c038ffa77c51bc4be1264311470f1e79d255547314f7a11df7e50",
+    "kv.json": "cd82309f83c67e2b237587f9c3e65a0b6e9f12f409e1310651c60564025a895c",
+    "async-storage.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "score.db": "492f4d170d5db5c3b81b65757baeaa89727473740af2cef12df8817244081dce",
+    "state.json": "e5750e247b33a1faf320a216b2ea50f05356bae3c35f3ad1cb9ad9fadcb0969e"
+  },
+  "state": {
+    "revision": "vc10-sealed",
+    "generatorCwd": "/tmp/anychess-vc10/artifacts/mobile",
+    "restoreError": "sealed_cut",
+    "intentPresent": true,
+    "status": {
+      "pending": true,
+      "id": "24fdbcbcbd8eefde23cbec2ab33d303c9a6af65218a05ee03a7f12bdff75c9c8",
+      "source": 7,
+      "target": 8,
+      "cursor": 0,
+      "phase": "sealed"
+    },
+    "generation": "7",
+    "gamesG7": 1001,
+    "gamesG8": 0,
+    "sourceTitle": "Lot0-Drift-Title",
+    "targetTitle": "Lot0-Target-Title",
+    "targetDigest": "cd70d861666494d13a0bbeb5ca3027562a9f0fcab9a6ab3f9081cbf2de1c245d",
+    "driftDigest": "285df06586f375bee73cb04465c1086551272911bba4d23401fac6ccfe5eacd6",
+    "journalState": null,
+    "journalCursor": null,
+    "scoreEvents": 1
+  }
+}
+sealed:0

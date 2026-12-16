@@ -115,7 +115,7 @@ for (const interrupted of [false, true])
         const kv = legacy(d);
         await assert.rejects(open(d), /synthetic_only/);
         await assert.rejects(kv.getItem(sourceKey), /consumer_suspended/);
-        await assert.rejects(kv.setItem(sourceKey, 'bad', 'cloud'), /consumer_suspended/);
+        await assert.rejects(kv.setItem(sourceKey, 'bad'), /consumer_suspended/);
         await assert.rejects(
           kv.updateItem(sourceKey, () => assert.fail()),
           /consumer_suspended/,

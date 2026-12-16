@@ -1,0 +1,119 @@
+TAP version 13
+# (node:14824) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/repertoire/__tests__/openingPr02Hardening.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: PR02 hardening — atomic move, DnD, sync
+    # Subtest: reorders to an absolute index and persists sortIndex
+    ok 1 - reorders to an absolute index and persists sortIndex
+      ---
+      duration_ms: 2.650544
+      type: 'test'
+      ...
+    # Subtest: keeps manual sortIndex after display sort name-asc
+    ok 2 - keeps manual sortIndex after display sort name-asc
+      ---
+      duration_ms: 6.632223
+      type: 'test'
+      ...
+    # Subtest: moves mixed folders+files atomically
+    ok 3 - moves mixed folders+files atomically
+      ---
+      duration_ms: 9.275178
+      type: 'test'
+      ...
+    # Subtest: rolls back memory when persistence fails mid atomic move
+    ok 4 - rolls back memory when persistence fails mid atomic move
+      ---
+      duration_ms: 11.757416
+      type: 'test'
+      ...
+    # Subtest: blocks all invalid destinations for multi-branch folder selection
+    ok 5 - blocks all invalid destinations for multi-branch folder selection
+      ---
+      duration_ms: 0.29409
+      type: 'test'
+      ...
+    # Subtest: does not resurrect deleted folders and drops orphan parents
+    ok 6 - does not resurrect deleted folders and drops orphan parents
+      ---
+      duration_ms: 1.060324
+      type: 'test'
+      ...
+    # Subtest: preserves sortIndex when a newer 0.0.7-shaped rename omits it
+    ok 7 - preserves sortIndex when a newer 0.0.7-shaped rename omits it
+      ---
+      duration_ms: 0.337913
+      type: 'test'
+      ...
+    # Subtest: concurrent reorder: newer updatedAt wins sortIndex (LWW)
+    ok 8 - concurrent reorder: newer updatedAt wins sortIndex (LWW)
+      ---
+      duration_ms: 0.268486
+      type: 'test'
+      ...
+    # Subtest: move on one device and rename on another converge without orphaning
+    ok 9 - move on one device and rename on another converge without orphaning
+      ---
+      duration_ms: 0.363786
+      type: 'test'
+      ...
+    # Subtest: migration is idempotent, deterministic, and stable on large trees
+    ok 10 - migration is idempotent, deterministic, and stable on large trees
+      ---
+      duration_ms: 0.885898
+      type: 'test'
+      ...
+    # Subtest: planOpeningSelectionMove fails closed without mutating caller snapshot
+    ok 11 - planOpeningSelectionMove fails closed without mutating caller snapshot
+      ---
+      duration_ms: 0.365232
+      type: 'test'
+      ...
+    # Subtest: review pool still sees every study after folder moves
+    not ok 12 - review pool still sees every study after folder moves
+      ---
+      duration_ms: 3.087746
+      type: 'test'
+      location: '/agent/repos/AnyChess-V1-web/artifacts/mobile/lib/repertoire/__tests__/openingPr02Hardening.test.ts:471:3'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected values to be strictly equal:
+        
+        0 !== 2
+        
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected: 2
+      actual: 0
+      operator: 'strictEqual'
+      stack: |-
+        TestContext.<anonymous> (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/repertoire/__tests__/openingPr02Hardening.test.ts:479:12)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async Suite.processPendingSubtests (node:internal/test_runner/test:744:7)
+      ...
+    # Subtest: full 0.0.8 → 0.0.7 → 0.0.8 sync cycle recovers sortIndex in the merge result
+    ok 13 - full 0.0.8 → 0.0.7 → 0.0.8 sync cycle recovers sortIndex in the merge result
+      ---
+      duration_ms: 0.522842
+      type: 'test'
+      ...
+    1..13
+not ok 1 - PR02 hardening — atomic move, DnD, sync
+  ---
+  duration_ms: 38.784796
+  type: 'suite'
+  location: '/agent/repos/AnyChess-V1-web/artifacts/mobile/lib/repertoire/__tests__/openingPr02Hardening.test.ts:58:1'
+  failureType: 'subtestsFailed'
+  error: '1 subtest failed'
+  code: 'ERR_TEST_FAILURE'
+  ...
+1..1
+# tests 13
+# suites 1
+# pass 12
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 508.097169

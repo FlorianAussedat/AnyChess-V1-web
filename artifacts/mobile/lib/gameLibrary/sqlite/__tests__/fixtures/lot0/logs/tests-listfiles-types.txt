@@ -1,0 +1,2 @@
+/agent/repos/AnyChess-V1-web/artifacts/mobile/types/react-test-renderer.d.ts
+/agent/repos/AnyChess-V1-web/artifacts/mobile/types/test-globals.d.ts

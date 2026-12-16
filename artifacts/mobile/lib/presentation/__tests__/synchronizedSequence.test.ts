@@ -80,7 +80,7 @@ describe('playSynchronizedSequence', () => {
 
   it('cancel prevents the next move', async () => {
     const events: string[] = [];
-    let releaseSpeak: (() => void) | null = null;
+    const speakControl: { release: (() => void) | null } = { release: null };
     const handle = playSynchronizedSequence({
       moves: [
         { san: 'e4', verbal: 'a' },
@@ -91,7 +91,7 @@ describe('playSynchronizedSequence', () => {
       speakAndWait: () =>
         new Promise<void>((resolve) => {
           events.push('speak');
-          releaseSpeak = resolve;
+          speakControl.release = resolve;
         }),
       onBoardMove: (m) => {
         events.push(`board:${m.san}`);
@@ -104,7 +104,7 @@ describe('playSynchronizedSequence', () => {
     await new Promise((r) => setImmediate(r));
     assert.deepEqual(events, ['board:e4', 'speak']);
     handle.cancel();
-    releaseSpeak?.();
+    speakControl.release?.();
     await handle.done;
     assert.ok(!events.includes('board:e5'));
     assert.ok(!events.includes('pause'));

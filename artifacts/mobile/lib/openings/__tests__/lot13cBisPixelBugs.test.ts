@@ -42,11 +42,8 @@ function session(
   partial: Partial<OpeningTrainingSession> & Pick<OpeningTrainingSession, 'id'>,
 ): OpeningTrainingSession {
   return {
-    fileId: 'f1',
-    pathId: 'p1',
-    contentRevision: 0,
     exerciseMode: 'play',
-    side: 'white',
+    trainingSide: 'white',
     status: 'completed',
     startedAtIso: '2026-01-01T00:00:00.000Z',
     endedAtIso: '2026-01-01T00:01:00.000Z',
@@ -148,7 +145,7 @@ describe('Lot 13C bis — analyze from course', () => {
       store: failingStore,
     });
     assert.ok(opened);
-    assert.equal(opened!.href.params.draft, ANALYZER_DRAFT_HANDOFF);
+    assert.equal((opened!.href.params as Record<string, string | undefined>).draft, ANALYZER_DRAFT_HANDOFF);
     assert.equal(opened!.href.params.tab, 'analysis');
     const parked = peekParkedAnalyzerDraft();
     assert.ok(parked?.pgnText?.includes('1. e4'));

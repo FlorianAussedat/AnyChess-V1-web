@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import {
   sha256Hex,
   utf8ByteLength,
@@ -33,11 +34,11 @@ describe('SHA-256 cross-platform digests', () => {
   it('ships an Expo Crypto adapter and keeps node:crypto dynamic-only', async () => {
     const fs = await import('node:fs');
     const integrity = fs.readFileSync(
-      new URL('../../personalBackup/integrity.ts', import.meta.url),
+      fileURLToPath(new URL('../../personalBackup/integrity.ts', import.meta.url).href),
       'utf8',
     );
     const expo = fs.readFileSync(
-      new URL('../../personalBackup/sha256Expo.ts', import.meta.url),
+      fileURLToPath(new URL('../../personalBackup/sha256Expo.ts', import.meta.url).href),
       'utf8',
     );
     assert.match(integrity, /sha256Expo/);

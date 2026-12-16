@@ -423,6 +423,8 @@ describe('telemetry helpers', () => {
       firstTryCorrect: 2,
       totalErrors: 1,
       revealedCount: 0,
+      hintsUsed: 0,
+      fullSolutionRequested: false,
       firstTryRatePercent: 67,
       elapsedMs: 12_000,
       lineCompleted: true,

@@ -54,12 +54,12 @@ class FakeScheduler implements MoveNamingScheduler {
   setTimeout(fn: () => void, ms: number): ReturnType<typeof setTimeout> {
     const id = this.nextId++;
     this.tasks.push({ id, due: this.time + ms, fn });
-    return id as ReturnType<typeof setTimeout>;
+    return id as unknown as ReturnType<typeof setTimeout>;
   }
 
   clearTimeout(handle: ReturnType<typeof setTimeout> | null): void {
     if (handle === null) return;
-    const hid = handle as number;
+    const hid = handle as unknown as number;
     this.tasks = this.tasks.filter((task) => task.id !== hid);
   }
 

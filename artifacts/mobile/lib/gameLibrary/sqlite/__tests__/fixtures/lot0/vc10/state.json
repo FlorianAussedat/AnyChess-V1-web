@@ -1,0 +1,19 @@
+{
+  "revision": "vc10",
+  "generatorCwd": "/tmp/anychess-vc10/artifacts/mobile",
+  "restoreError": "unsupported WHERE clause: key='fixture.02c'",
+  "intentPresent": false,
+  "status": {
+    "pending": false
+  },
+  "generation": "8",
+  "gamesG7": 1001,
+  "gamesG8": 1001,
+  "sourceTitle": "Lot0-Drift-Title",
+  "targetTitle": "Lot0-Target-Title",
+  "targetDigest": "b42cbebffee0c3a206fb997bebff2bac38f12071e9282fed42d6bf5a6f7020ec",
+  "driftDigest": "d9afad128b02df5d5e4f0756d0780468f5bddcd082062862ecfdc5e360905125",
+  "journalState": "published",
+  "journalCursor": "1006",
+  "scoreEvents": 1
+}

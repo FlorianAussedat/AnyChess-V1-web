@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import {
   ANDROID_PRODUCT_REHEARSAL,
@@ -27,6 +28,6 @@ test('android rehearsal prep stays inactive and documents isolation', () => {
   assert.ok(report.blockers.length >= 1);
   assert.ok(FORBIDDEN_PUBLIC_ACTIVATION_KEYS.length >= 2);
   assert.doesNotThrow(() => assertNoPublicActivationSurface('product-build'));
-  const runtime = readFileSync(new URL('../isolatedRuntime.ts', import.meta.url), 'utf8');
+  const runtime = readFileSync(fileURLToPath(new URL('../isolatedRuntime.ts', import.meta.url).href), 'utf8');
   assert.match(runtime, /ANDROID_PRODUCT_REHEARSAL:\s*boolean\s*=\s*false/);
 });

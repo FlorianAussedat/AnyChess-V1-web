@@ -1,0 +1,1 @@
+app listFiles contains artifacts/mobile/types: no

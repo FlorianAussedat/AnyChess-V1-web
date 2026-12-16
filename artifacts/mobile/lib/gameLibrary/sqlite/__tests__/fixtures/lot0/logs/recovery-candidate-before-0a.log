@@ -1,0 +1,90 @@
+TAP version 13
+# (node:10263) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/publishedPersonalBackupRestoreRecovery.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:10263) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# [anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+# Subtest: mutation matrix restores exported rows, not only counts
+ok 1 - mutation matrix restores exported rows, not only counts
+  ---
+  duration_ms: 4620.646423
+  type: 'test'
+  ...
+# Subtest: mutated 1001 .anychess restore matches exported rows and digest
+ok 2 - mutated 1001 .anychess restore matches exported rows and digest
+  ---
+  duration_ms: 5359.861873
+  type: 'test'
+  ...
+# Subtest: mutated 5000 .anychess restore matches exported rows and digest
+ok 3 - mutated 5000 .anychess restore matches exported rows and digest
+  ---
+  duration_ms: 27194.827548
+  type: 'test'
+  ...
+# Subtest: successive restores and reopen keep each target digest
+ok 4 - successive restores and reopen keep each target digest
+  ---
+  duration_ms: 582.008689
+  type: 'test'
+  ...
+# Subtest: failures before copy, during copy, before publication and after publication resume or roll back
+ok 5 - failures before copy, during copy, before publication and after publication resume or roll back
+  ---
+  duration_ms: 658.321609
+  type: 'test'
+  ...
+# Subtest: retryable restore failure keeps the intent; abort needs active-generation proof
+ok 6 - retryable restore failure keeps the intent; abort needs active-generation proof
+  ---
+  duration_ms: 147.565127
+  type: 'test'
+  ...
+# Subtest: controlled abort requires a live projection that still verifies
+ok 7 - controlled abort requires a live projection that still verifies
+  ---
+  duration_ms: 213.47227
+  type: 'test'
+  ...
+# Subtest: vc10 blocked sealed restore resumes on the fix path without wiping the active generation
+ok 8 - vc10 blocked sealed restore resumes on the fix path without wiping the active generation
+  ---
+  duration_ms: 587.944822
+  type: 'test'
+  ...
+# Subtest: published restore entry point restores a mutated real .anychess file
+not ok 9 - published restore entry point restores a mutated real .anychess file
+  ---
+  duration_ms: 449.226133
+  type: 'test'
+  location: '/agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/publishedPersonalBackupRestoreRecovery.test.ts:677:1'
+  failureType: 'testCodeFailure'
+  error: 'sqlite_handle_expired'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    checked (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/openingsSqlite/ExpoOpeningsSqlDatabase.ts:74:30)
+  ...
+# Subtest: pending sealed restore exposes real phase and cursor without opening the product route
+ok 10 - pending sealed restore exposes real phase and cursor without opening the product route
+  ---
+  duration_ms: 461.945335
+  type: 'test'
+  ...
+# Subtest: projection_mismatch and count_mismatch keep restore_apply classification
+ok 11 - projection_mismatch and count_mismatch keep restore_apply classification
+  ---
+  duration_ms: 0.515859
+  type: 'test'
+  ...
+1..11
+# tests 11
+# suites 0
+# pass 10
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 40937.015311
+candidate:1

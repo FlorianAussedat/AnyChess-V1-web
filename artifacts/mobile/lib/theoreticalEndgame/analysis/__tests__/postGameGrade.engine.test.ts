@@ -513,7 +513,7 @@ describe('theoretical score with Stockfish', { concurrency: 1 }, () => {
           capInterrupted: played.outcome === 'interrupted' && played.cause === 'cap',
           scoredSuccess: false,
           attemptScore: played.outcome === 'theoretical-loss' ? 0 : null,
-          analysisStatus: played.outcome === 'theoretical-loss' ? 'not-needed' : played.outcome === 'success' ? 'pending' : 'not-started',
+          analysisStatus: played.outcome === 'theoretical-loss' ? 'not-needed' : String(played.outcome) === 'success' ? 'pending' : 'not-started',
           gradeCause: played.cause,
           playMs,
           gradeMs: 0,

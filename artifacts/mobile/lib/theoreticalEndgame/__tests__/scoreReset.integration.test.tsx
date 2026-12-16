@@ -330,7 +330,7 @@ describe('theoretical score display and reset', { concurrency: 1 }, () => {
     const stored = await getThemeAttempts('queen-mate');
     assert.equal(stored.length, 1);
     assert.equal(stored[0]?.finishedAt, '2026-10-14T11:00:00.000Z');
-    assert.equal(stored[0]?.finishedAt === finishedAt, false);
+    assert.equal(String(stored[0]?.finishedAt) === finishedAt, false);
     const summary = await getThemeComprehension('queen-mate');
     assert.equal(summary.attemptCount, 1);
     assert.equal(after.rescored <= 1, true);

@@ -54,7 +54,7 @@ describe('real file actions and explicit outcomes', () => {
             return 'blob:test';
           },
           revokeObjectURL() {},
-        } as typeof URL,
+        } as unknown as typeof URL,
       }),
     );
     assert.equal(

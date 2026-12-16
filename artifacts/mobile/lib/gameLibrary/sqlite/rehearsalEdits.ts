@@ -118,6 +118,10 @@ export async function applyRehearsalEdit(
           check(updated, 'game_missing');
           break;
         }
+        default: {
+          const unknown = edit as { kind?: string };
+          throw Object.assign(new Error('unknown_edit'), { kind: unknown.kind ?? null });
+        }
       }
 
       await port.db.withTransaction(async (tx) => {

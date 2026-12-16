@@ -1,0 +1,42 @@
+{
+  "revision": "vc11",
+  "sourceRevision": "c954aa3a604db928238ed7bb62fb4c6f061c5115",
+  "gitHead": "c954aa3a604db928238ed7bb62fb4c6f061c5115",
+  "gitStatus": "",
+  "generator": "artifacts/mobile/scripts/generate-lot0-revision-fixture.ts",
+  "generatorPath": "/agent/repos/AnyChess-V1-web/artifacts/mobile/scripts/generate-lot0-revision-fixture.ts",
+  "generatorSha256": "32a10a48112fc2c4a0d17c0569d0364d0e48a4bbe5f74891966f2e713770dd4e",
+  "command": "node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs /agent/repos/AnyChess-V1-web/artifacts/mobile/scripts/generate-lot0-revision-fixture.ts vc11 /tmp/lot0-gen/vc11",
+  "cwd": "/tmp/anychess-vc11/artifacts/mobile",
+  "files": {
+    "corpus.db": "20809f141ad0f3a8c53174181a4515e1ad11a78c1cb96448273229ebf768e0bf",
+    "kv.json": "0c433ddb18c378e542f488299978516366b75750520b937cd1144d7a0d8b7e06",
+    "async-storage.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "score.db": "f668ce6ccfa7467a3a3d83caf3e5854e297fe6832e599d4799f72a226d631e3c",
+    "state.json": "aed928f2c9bb98829038fe4bdad4fdc4a6ea9c2b7c5dd99df195856ee11c0410"
+  },
+  "state": {
+    "revision": "vc11",
+    "generatorCwd": "/tmp/anychess-vc11/artifacts/mobile",
+    "restoreError": "interrupted",
+    "intentPresent": true,
+    "status": {
+      "pending": true,
+      "id": "8d18f2b7f655b462a54a174b80712d7d16ff4d085d8b4a56699ad229e3831075",
+      "source": 7,
+      "target": 8,
+      "cursor": 500,
+      "phase": "copying"
+    },
+    "generation": "7",
+    "gamesG7": 1001,
+    "gamesG8": 497,
+    "sourceTitle": "Lot0-Drift-Title",
+    "targetTitle": "Lot0-Target-Title",
+    "targetDigest": "177fdab35984cea95ab64edc8d773e3d405d5872a1bec64881ab1a6b645b48d5",
+    "driftDigest": "638d6b1b975b6d756dad941959de7fdbe08d080d83df72e90360d858a0f688c6",
+    "journalState": "copying",
+    "journalCursor": "500",
+    "scoreEvents": 1
+  }
+}

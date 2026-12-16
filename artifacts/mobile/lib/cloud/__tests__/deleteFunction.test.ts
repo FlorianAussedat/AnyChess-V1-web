@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { webcrypto } from 'node:crypto';
 import { transformSync } from 'esbuild';
-const source = readFileSync(
-  new URL('../../../../../supabase/functions/delete-account/index.ts', import.meta.url),
-  'utf8',
-);
+const source = readFileSync(fileURLToPath(new URL('../../../../../supabase/functions/delete-account/index.ts', import.meta.url).href), 'utf8');
 const code = transformSync(source, { loader: 'ts', format: 'esm' }).code;
 function handler(fetchImpl: typeof fetch) {
   let serve!: (request: Request) => Promise<Response>;

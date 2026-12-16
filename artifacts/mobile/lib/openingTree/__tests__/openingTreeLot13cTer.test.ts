@@ -44,13 +44,13 @@ function line(
 function ped(
   fileId: string,
   pathId: string,
-  state: PedagogicalLineState['state'],
+  state: string,
 ): PedagogicalLineState {
   return {
     fileId,
     pathId,
     contentRevision: 0,
-    state,
+    state: state as PedagogicalLineState['state'],
     independentRcaCount: 0,
     everAcquired: state === 'acquired',
     presentations: [],

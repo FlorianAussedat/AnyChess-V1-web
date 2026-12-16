@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -434,13 +435,7 @@ test('V2 uses its scoped palette and keeps gold selection above the semantic fil
   assert.equal(EclipseFocusTokens.color.background, '#1C3045');
   assert.equal(EclipseFocusTokens.color.primary, '#E4B360');
   for (const name of ['Graphic', 'Vertical']) {
-    const source = readFileSync(
-      new URL(
-        `../../../components/openings/tree/OpeningTree${name}.tsx`,
-        import.meta.url,
-      ),
-      'utf8',
-    );
+    const source = readFileSync(fileURLToPath(new URL(`../../../components/openings/tree/OpeningTree${name}.tsx`, import.meta.url).href), 'utf8');
     assert.match(source, /backgroundColor: tint\s*\? tint/);
     assert.match(source, /borderWidth: (?:node\.)?isActive/);
   }

@@ -76,7 +76,7 @@ async function pixelVc2Residue(opts?: { prefs?: Partial<Record<string, string>> 
       },
       async runAsync(q, p = []) {
         metrics.sql++;
-        handle.prepare(q).run(...p);
+        handle.prepare(q).run(...(Array.isArray(p) ? p : Object.values(p)));
       },
       async closeAsync() {
         handle.close();

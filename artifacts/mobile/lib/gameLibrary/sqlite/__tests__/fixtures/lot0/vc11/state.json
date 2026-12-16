@@ -1,0 +1,24 @@
+{
+  "revision": "vc11",
+  "generatorCwd": "/tmp/anychess-vc11/artifacts/mobile",
+  "restoreError": "interrupted",
+  "intentPresent": true,
+  "status": {
+    "pending": true,
+    "id": "8d18f2b7f655b462a54a174b80712d7d16ff4d085d8b4a56699ad229e3831075",
+    "source": 7,
+    "target": 8,
+    "cursor": 500,
+    "phase": "copying"
+  },
+  "generation": "7",
+  "gamesG7": 1001,
+  "gamesG8": 497,
+  "sourceTitle": "Lot0-Drift-Title",
+  "targetTitle": "Lot0-Target-Title",
+  "targetDigest": "177fdab35984cea95ab64edc8d773e3d405d5872a1bec64881ab1a6b645b48d5",
+  "driftDigest": "638d6b1b975b6d756dad941959de7fdbe08d080d83df72e90360d858a0f688c6",
+  "journalState": "copying",
+  "journalCursor": "500",
+  "scoreEvents": 1
+}

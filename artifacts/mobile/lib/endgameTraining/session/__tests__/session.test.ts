@@ -52,8 +52,10 @@ function samplePosition(
       license: 'internal',
       importedAt: '2026-08-20',
     },
+    objective: 'DRAW',
     family: 'pawn',
     materialSignature: 'KP-k',
+    tags: [],
     quality: { initialEvaluation: 0, validationKind: 'syzygy', defensiveMoveCount: 3 },
     ...overrides,
   };

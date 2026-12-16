@@ -1,0 +1,5 @@
+
+> @workspace/mobile@0.0.8 typecheck /agent/repos/AnyChess-V1-web/artifacts/mobile
+> tsc -p tsconfig.json --noEmit && tsc -p tsconfig.tests.json --noEmit
+
+typecheck:0

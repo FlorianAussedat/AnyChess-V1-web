@@ -94,6 +94,8 @@ function reciteSummary(partial: Partial<ReciteSessionSummary> = {}): ReciteSessi
     firstTryCorrect: 1,
     totalErrors: 0,
     revealedCount: 0,
+    hintsUsed: 0,
+    fullSolutionRequested: false,
     firstTryRatePercent: 100,
     elapsedMs: 5_000,
     lineCompleted: true,
@@ -446,7 +448,7 @@ describe('multi-device sync convergence', () => {
       hintsUsed: 0,
       revealedCount: 0,
       eventIds: ['e1'],
-      feeling: 'good',
+      feeling: 'good' as unknown as OpeningTrainingSession['feeling'],
     };
     const interrupted: OpeningTrainingSession = {
       ...completed,
@@ -475,8 +477,8 @@ describe('multi-device sync convergence', () => {
     assert.equal(ba.sessions.length, 1);
     assert.equal(ab.sessions[0]!.status, 'completed');
     assert.equal(ba.sessions[0]!.status, 'completed');
-    assert.equal(ab.sessions[0]!.feeling, 'good');
-    assert.equal(ba.sessions[0]!.feeling, 'good');
+    assert.equal(ab.sessions[0]!.feeling, 'good' as unknown as OpeningTrainingSession['feeling']);
+    assert.equal(ba.sessions[0]!.feeling, 'good' as unknown as OpeningTrainingSession['feeling']);
     assert.equal(ab.sessions[0]!.fullSolutionRequested, true);
     assert.equal(ba.sessions[0]!.fullSolutionRequested, true);
   });

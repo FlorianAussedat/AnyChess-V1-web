@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { buildOpeningLineIdentity } from '../../openingStats/identity.ts';
 import { ExpoOpeningsSqlDatabase } from '../../openingsSqlite/ExpoOpeningsSqlDatabase.ts';
-import type { SqlValue } from '../../openingsSqlite/OpeningsSqlDatabase.ts';
+import type { SqlValue } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { OPENING_SRS_INDEPENDENT_GAP_MS } from '../../openingRevision/config.ts';
 import { INSERT_SCORE_EVENT, SCORE_SCHEMA } from '../schema.ts';
 import { appendScoreEvent, loadScore, rebuildScoreProjection } from '../store.ts';

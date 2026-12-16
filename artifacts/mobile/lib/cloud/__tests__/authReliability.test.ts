@@ -529,7 +529,9 @@ it('does not let a delayed startup hydration replace a newer account', async () 
   const storage = new MemoryKeyValueStorage(),
     hold = gate(),
     entered = gate();
-  const auth = new MemoryCloudAuth();
+  const auth = new MemoryCloudAuth() as MemoryCloudAuth & {
+    hydrate?: () => Promise<null>;
+  };
   auth.hydrate = async () => {
     entered.release();
     await hold.promise;

@@ -127,7 +127,7 @@ describe('createNativeUciTransport contract', () => {
     const bridge = createFakeBridge();
     bridge.start = () =>
       new Promise((resolve) => {
-        resolveStart = () => resolve();
+        resolveStart = () => resolve(undefined);
       });
     const transport = createNativeUciTransport(bridge);
     const pending = transport.start(() => {});

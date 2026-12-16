@@ -198,7 +198,7 @@ test('published library: full .anychess content compare (games/moves/folders/ann
   try {
     await library.renameGame('g0', 'Before Export');
     // Fixture games already carry board annotations + moves — assert they survive.
-    assert.ok(((await library.getGame('g2'))?.annotations?.length ?? 0) >= 1);
+    assert.ok((((await library.getGame('g2')) as { annotations?: unknown[] } | null)?.annotations?.length ?? 0) >= 1);
     assert.ok(((await library.getGame('g0'))?.moves?.length ?? 0) >= 1);
     const folderBefore = (await library.getGame('g1'))?.folderId ?? null;
 
@@ -235,7 +235,7 @@ test('published library: full .anychess content compare (games/moves/folders/ann
     assert.equal((await after.getGame('g0'))?.displayName, 'Before Export');
     assert.equal((await after.getGame('g1'))?.folderId, folderBefore);
     const annotated = await after.getGame('g2');
-    assert.ok((annotated?.annotations?.length ?? 0) >= 1);
+    assert.ok((((annotated as { annotations?: unknown[] } | null)?.annotations?.length ?? 0) >= 1));
     assert.ok(((await after.getGame('g0'))?.moves?.length ?? 0) >= 1);
 
     const final = await workspaceBackup(port);
@@ -385,7 +385,7 @@ test('Pixel vc7: published SQLite + mutation + snapshot budget still exports a c
       libraryDoc.games.find((g: { id: string }) => g.id === 'g1')?.folderId,
       'root',
     );
-    assert.ok(libraryDoc.games.find((g: { extra?: unknown }) => g.id === 'g0')?.extra);
+    assert.ok(libraryDoc.games.find((g: { id: string; extra?: unknown }) => g.id === 'g0')?.extra);
 
     const live = await walkPublishedIds(library);
     const backupGameIds = new Set(libraryDoc.games.map((g: { id: string }) => g.id));

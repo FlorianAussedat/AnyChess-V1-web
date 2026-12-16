@@ -174,7 +174,26 @@ describe('opening library sort & selection (PR02)', () => {
   });
 
   it('migrates missing sortIndex idempotently without changing ids or PGN', () => {
-    const legacy = {
+    const legacy: {
+      version: 2;
+      folders: Array<{
+        id: string;
+        name: string;
+        parentId: string | null;
+        side: 'white';
+        createdAt: string;
+        updatedAt: string;
+        sortIndex?: number;
+      }>;
+      files: Array<{
+        id: string;
+        folderId: string;
+        filename: string;
+        displayName: string;
+        importedAt: string;
+        pgnText: string;
+      }>;
+    } = {
       version: 2 as const,
       folders: [
         {

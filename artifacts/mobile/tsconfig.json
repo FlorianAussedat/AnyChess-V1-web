@@ -18,7 +18,8 @@
     "expo-env.d.ts"
   ],
   "exclude": [
-    "**/__tests__/**"
+    "**/__tests__/**",
+    "types"
   ],
   "references": [
     {

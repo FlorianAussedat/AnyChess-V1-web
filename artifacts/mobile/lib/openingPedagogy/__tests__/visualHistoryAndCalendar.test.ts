@@ -522,7 +522,7 @@ describe('activity calendar month', () => {
     assert.equal(d2.activityCount, 12);
     assert.equal(d2.perfect, 0);
     assert.equal(d2.intensity, 'high');
-    assert.ok(d2.intensity !== 'none');
+    assert.ok(String(d2.intensity) !== 'none');
     assert.notEqual(d1.intensity, d2.intensity);
   });
 

@@ -1,0 +1,24 @@
+{
+  "revision": "vc10-sealed",
+  "generatorCwd": "/tmp/anychess-vc10/artifacts/mobile",
+  "restoreError": "sealed_cut",
+  "intentPresent": true,
+  "status": {
+    "pending": true,
+    "id": "24fdbcbcbd8eefde23cbec2ab33d303c9a6af65218a05ee03a7f12bdff75c9c8",
+    "source": 7,
+    "target": 8,
+    "cursor": 0,
+    "phase": "sealed"
+  },
+  "generation": "7",
+  "gamesG7": 1001,
+  "gamesG8": 0,
+  "sourceTitle": "Lot0-Drift-Title",
+  "targetTitle": "Lot0-Target-Title",
+  "targetDigest": "cd70d861666494d13a0bbeb5ca3027562a9f0fcab9a6ab3f9081cbf2de1c245d",
+  "driftDigest": "285df06586f375bee73cb04465c1086551272911bba4d23401fac6ccfe5eacd6",
+  "journalState": null,
+  "journalCursor": null,
+  "scoreEvents": 1
+}

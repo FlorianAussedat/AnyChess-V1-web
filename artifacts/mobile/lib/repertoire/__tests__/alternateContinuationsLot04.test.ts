@@ -433,13 +433,22 @@ describe('Lot 04 alternate continuations', () => {
       uci: 'e7e5',
       san: 'e5',
       commonPrefixLength: 1,
+      reviewEligible: true as boolean | null,
       reviewActivated: true as boolean | null,
+      isTransposition: false,
+      lineKey: 'f:x',
     };
-    const inactive = { ...base, pathId: 'y', reviewActivated: false as boolean | null };
+    const inactive = {
+      ...base,
+      pathId: 'y',
+      reviewEligible: false as boolean | null,
+      reviewActivated: false as boolean | null,
+      lineKey: 'f:y',
+    };
     const pick = selectAlternateContinuation(
       [
         { ...inactive, commonPrefixLength: 1 },
-        { ...base, pathId: 'z', commonPrefixLength: 1 },
+        { ...base, pathId: 'z', commonPrefixLength: 1, lineKey: 'f:z' },
       ],
       { historySans: history, preferActivated: true },
     );
