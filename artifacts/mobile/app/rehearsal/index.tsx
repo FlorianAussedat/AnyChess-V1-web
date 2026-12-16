@@ -64,6 +64,7 @@ type Status = {
   freeDiskBytes: number | null;
   lastMs: number | null;
   message: string;
+  sessionError: string | null;
 };
 
 export default function RehearsalConsoleScreen() {
@@ -155,6 +156,7 @@ export default function RehearsalConsoleScreen() {
       integrityOk,
       freeDiskBytes,
       lastMs: null,
+      sessionError: null,
       message: ready
         ? 'Prêt'
         : handleExpired
@@ -208,31 +210,66 @@ export default function RehearsalConsoleScreen() {
 
   useEffect(() => {
     if (!allowed) return;
-    void ensureProductRehearsalSession()
-      .then(() => refresh())
-      .catch((error) => {
+    void (async () => {
+      let identity: RehearsalBuildIdentity | null = null;
+      try {
+        identity = await readRehearsalBuildIdentity();
+      } catch {
+        identity = null;
+      }
+      try {
+        await ensureProductRehearsalSession();
+        await refresh();
+      } catch (error) {
+        const sessionError = error instanceof Error ? error.message : String(error);
+        let barrier = 'session_error';
+        let restorePending: boolean | null = null;
+        let writableBlocked: boolean | null = null;
+        let handleExpired: boolean | null = null;
+        let integrityOk: boolean | null = null;
+        let generation: string | null = null;
+        let backend: string | null = null;
+        let verifyCapturedAtIso: string | null = null;
+        try {
+          const { getOpeningsSqliteDb } = await import('@/lib/openingsSqlite/openingsDbSingleton');
+          const db = await getOpeningsSqliteDb();
+          const verify = await verifyIndependentlyAfterReopen(db, 'guest');
+          rememberVerify(verify);
+          barrier = verify.barrier.reason;
+          restorePending = verify.restorePending;
+          writableBlocked = verify.writableBlocked;
+          handleExpired = verify.handleExpired;
+          integrityOk = verify.integrityOk;
+          generation = verify.generation;
+          backend = verify.backend;
+          verifyCapturedAtIso = verify.capturedAtIso;
+        } catch {
+          barrier = 'session_error';
+        }
         setStatus({
           variant: 'rehearsal',
           packageName: Constants.expoConfig?.android?.package ?? 'unknown',
-          gitSha: String(Constants.expoConfig?.extra?.gitSha ?? 'local'),
-          identity: null,
-          generation: null,
+          gitSha: String(identity?.jsGitSha ?? Constants.expoConfig?.extra?.gitSha ?? 'local'),
+          identity,
+          generation,
           gameCount: null,
           folderCount: null,
-          backend: null,
-          barrier: 'error',
+          backend,
+          barrier,
           busy: null,
-          restorePending: null,
-          writableBlocked: null,
-          handleExpired: null,
-          verifyCapturedAtIso: null,
+          restorePending,
+          writableBlocked,
+          handleExpired,
+          verifyCapturedAtIso,
           armed: null,
-          integrityOk: null,
+          integrityOk,
           freeDiskBytes: null,
           lastMs: null,
-          message: error instanceof Error ? error.message : String(error),
+          sessionError,
+          message: sessionError,
         });
-      });
+      }
+    })();
   }, [allowed, refresh]);
 
   const run = async (label: string, fn: () => Promise<void>) => {
@@ -343,6 +380,9 @@ export default function RehearsalConsoleScreen() {
           </View>
           <View testID={`rehearsal-barrier-${status.barrier}`}>
             <Row label="Barrière durable" value={status.barrier} />
+          </View>
+          <View testID={`rehearsal-session-error-${status.sessionError ? 'set' : 'none'}`}>
+            <Row label="Erreur de session" value={status.sessionError ?? 'aucune'} />
           </View>
           <View testID={`rehearsal-busy-${status.busy ?? 'none'}`}>
             <Row label="Verrou process" value={status.busy ?? 'aucun'} />
@@ -462,6 +502,18 @@ export default function RehearsalConsoleScreen() {
         onPress={() => router.push('/sauvegardes')}
       >
         <Text style={styles.btnText}>Sauvegardes personnelles</Text>
+      </Pressable>
+      <Pressable
+        style={styles.btn}
+        disabled={busy}
+        testID="rehearsal-recover-restore"
+        onPress={() =>
+          void run('Récupération restauration', async () => {
+            await ensureProductRehearsalSession();
+          })
+        }
+      >
+        <Text style={styles.btnText}>Reprendre ou abandonner la restauration</Text>
       </Pressable>
       <Pressable
         style={styles.btn}

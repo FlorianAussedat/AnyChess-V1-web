@@ -10,13 +10,9 @@ import {
 } from '../../personalBackup/createBackup.ts';
 import { previewPersonalBackup } from '../../personalBackup/restoreBackup.ts';
 import { sha256Hex } from './fingerprints.ts';
-import { ANYCHESS_BACKUP_LIMITS } from '../../personalBackup/types.ts';
-import { utf8ByteLength } from '../../personalBackup/integrity.ts';
 import { requireProof as check } from './historicalLibrary.ts';
-import { libraryRoute } from './migrationCoordinator.ts';
 import { identity, sourceKey } from './migrationSource.ts';
-import { publishedDocument, readSealedMigrationDocument } from './publishedArchive.ts';
-import { openPublishedStore } from './publishedStore.ts';
+import { publishedLibraryText } from './liveLibraryProjection.ts';
 
 export type FixtureSpace = { owner: string; kv: KeyValueStorage };
 export type SafetyCopy = {
@@ -35,65 +31,10 @@ export async function checkedLibrary(raw: string, owner: string) {
   return text;
 }
 
-async function current(tx: Db, { owner, kv }: FixtureSpace) {
-  rehearsalKind(kv);
-  const route = await libraryRoute(tx, owner);
-  check(route.lock && route.generation, 'backend_invalid');
-  const generation = Number(route.generation);
-  const workspace = await identity(kv, owner);
-  const mutated = await tx.getFirst<{ value: string }>(
-    `SELECT value FROM game_library_meta
-     WHERE workspace_id=? AND generation=0 AND key='mutation_revision'`,
-    [owner],
-  );
-  // Unchanged generation: archive + title seals remain the backup source.
-  if (!mutated?.value) {
-    await openPublishedStore(tx, owner, kv);
-    const text = await publishedDocument(tx, owner, generation, route.lock, workspace);
-    return { operation: route.lock, epoch: route.epoch, generation, workspace, text };
-  }
-  // After targeted edits, project live SQL through paginated reads + per-game
-  // PGN checks. The UI snapshot budget (`library_page_required`) must not
-  // truncate or refuse a personal backup of a corpus that product screens
-  // already browse by pages. Sealed archives stay the migration proof and
-  // only contribute document/game extras that SQL does not store.
-  const store = await openPublishedStore(tx, owner, kv);
-  const { doc: archived } = await readSealedMigrationDocument(
-    tx,
-    owner,
-    generation,
-    route.lock,
-    workspace,
-  );
-  const live = await store.exportLiveLibrary();
-  const byId = new Map(
-    (archived.games as Array<{ id: string; extra?: unknown }>).map((g) => [g.id, g]),
-  );
-  const { version: _v, folders: _f, games: _g, syncDeletedIds: _d, ...docExtra } = archived as Record<
-    string,
-    unknown
-  > & {
-    version: number;
-    folders: unknown;
-    games: unknown;
-    syncDeletedIds?: unknown;
-  };
-  const merged = {
-    ...docExtra,
-    version: 2 as const,
-    folders: live.folders,
-    games: live.games.map((game) => {
-      const prior = byId.get(game.id);
-      return prior && Object.prototype.hasOwnProperty.call(prior, 'extra')
-        ? { ...game, extra: prior.extra }
-        : game;
-    }),
-    syncDeletedIds: live.syncDeletedIds,
-  };
-  store.retire();
-  const text = JSON.stringify(merged);
-  check(utf8ByteLength(text) <= ANYCHESS_BACKUP_LIMITS.maxSingleDocBytes, 'record_too_large');
-  return { operation: route.lock, epoch: route.epoch, generation, workspace, text };
+async function current(tx: Db, space: FixtureSpace) {
+  rehearsalKind(space.kv);
+  const { operation, epoch, generation, workspace, text } = await publishedLibraryText(tx, space);
+  return { operation, epoch, generation, workspace, text };
 }
 
 // One owner-specific memory fixture per space. Never pass raw storage to a

@@ -184,6 +184,28 @@ export async function ensureProductRehearsalSession(opts?: {
 
   const gameCount = opts?.gameCount ?? (await preferredFixtureSize(kv, 100));
   let migrated = false;
+  // vc10 can leave restore_intent set after a failed apply. Recover before the
+  // product route is opened. Resume when the pending plan still verifies;
+  // otherwise abort only after the active generation re-verifies.
+  const pendingIntent = await db.withTransaction(async (tx) => {
+    const { control } = await import('./recoveryBlobs.ts');
+    return control(tx, REHEARSAL_OWNER, 'restore_intent');
+  });
+  if (pendingIntent) {
+    const { recoverWorkspaceRestore } = await import('./workspaceRecovery.ts');
+    await recoverWorkspaceRestore({
+      owner: REHEARSAL_OWNER,
+      kv,
+      get db() {
+        return db;
+      },
+      reopen: async () => {
+        db = await reopen();
+        return db;
+      },
+      score: scorePort(),
+    });
+  }
   let route = await db.withTransaction((tx) => libraryRoute(tx, REHEARSAL_OWNER));
   if (route.backend !== 'sqlite_v1') {
     await createSqliteGameLibraryRepository(db);

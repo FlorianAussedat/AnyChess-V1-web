@@ -254,7 +254,7 @@ export default function MesDonneesScreen() {
               userId: cloud.user!.id,
             });
             if (!report.ok) {
-              setError(t('backup.restoreFailed'));
+              setError(t('backup.restoreFailedUnconfirmed'));
               return;
             }
             presentAppDialog({

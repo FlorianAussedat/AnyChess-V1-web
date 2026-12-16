@@ -1008,7 +1008,10 @@ export type MessageKey =
   | 'backup.scoreRestoreCount'
   | 'backup.scoreRestoreKeep'
   | 'backup.folders'
+  | 'backup.libraryFolders'
+  | 'backup.repertoireFolders'
   | 'backup.lines'
+  | 'backup.openingLines'
   | 'backup.sheets'
   | 'backup.attempts'
   | 'backup.games'
@@ -1030,6 +1033,8 @@ export type MessageKey =
   | 'backup.restoreCancel'
   | 'backup.restoreSuccess'
   | 'backup.restoreFailed'
+  | 'backup.restoreFailedVerified'
+  | 'backup.restoreFailedUnconfirmed'
   | 'backup.accountMismatch'
   | 'backup.acceptMismatch'
   | 'backup.privacyNote'
@@ -3801,7 +3806,10 @@ const fr: Dict = {
   'backup.scoreRestoreCount': 'Le journal du score sera remplacé par celui du fichier ({count} événements). Une copie du journal actuel sera gardée sur cet appareil.',
   'backup.scoreRestoreKeep': 'Le score actuel sera conservé.',
   'backup.folders': 'Répertoires',
+  'backup.libraryFolders': 'Dossiers de bibliothèque',
+  'backup.repertoireFolders': 'Dossiers de répertoire',
   'backup.lines': 'Variantes d’ouverture',
+  'backup.openingLines': 'Lignes d’ouverture',
   'backup.sheets': 'Fiches pédagogiques',
   'backup.attempts': 'Historique d’entraînement',
   'backup.games': 'Parties personnelles',
@@ -3826,7 +3834,11 @@ const fr: Dict = {
   'backup.restoreConfirm': 'Remplacer mes données',
   'backup.restoreCancel': 'Annuler',
   'backup.restoreSuccess': 'Restauration terminée.',
-  'backup.restoreFailed': 'Restauration impossible. Tes données précédentes ont été conservées ou restaurées.',
+  'backup.restoreFailed': 'Restauration impossible.',
+  'backup.restoreFailedVerified':
+    'Restauration impossible. La génération précédente a été vérifiée et reste active.',
+  'backup.restoreFailedUnconfirmed':
+    'Restauration interrompue. L’état des données précédentes n’a pas pu être confirmé.',
   'backup.accountMismatch':
     'Cette sauvegarde appartient à un autre espace compte. Confirme explicitement pour l’appliquer ici.',
   'backup.acceptMismatch': 'Restaurer dans mon espace actuel',
@@ -6730,7 +6742,10 @@ const en: Dict = {
   'backup.scoreRestoreCount': 'The file will replace the score journal ({count} events). A copy of the current journal will stay on this device.',
   'backup.scoreRestoreKeep': 'Your current score will be kept.',
   'backup.folders': 'Repertoires',
+  'backup.libraryFolders': 'Library folders',
+  'backup.repertoireFolders': 'Repertoire folders',
   'backup.lines': 'Opening lines',
+  'backup.openingLines': 'Opening lines',
   'backup.sheets': 'Pedagogical sheets',
   'backup.attempts': 'Training history',
   'backup.games': 'Personal games',
@@ -6755,7 +6770,11 @@ const en: Dict = {
   'backup.restoreConfirm': 'Replace my data',
   'backup.restoreCancel': 'Cancel',
   'backup.restoreSuccess': 'Restore complete.',
-  'backup.restoreFailed': 'Restore failed. Your previous data was kept or rolled back.',
+  'backup.restoreFailed': 'Restore failed.',
+  'backup.restoreFailedVerified':
+    'Restore failed. The previous generation was verified and remains active.',
+  'backup.restoreFailedUnconfirmed':
+    'Restore interrupted. The previous data state could not be confirmed.',
   'backup.accountMismatch':
     'This backup belongs to another account space. Confirm explicitly to apply it here.',
   'backup.acceptMismatch': 'Restore into my current space',

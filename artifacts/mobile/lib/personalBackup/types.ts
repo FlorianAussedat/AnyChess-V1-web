@@ -25,8 +25,12 @@ export const ANYCHESS_BACKUP_LIMITS = {
 } as const;
 
 export type BackupInventory = {
+  /** Repertoire folders. Kept for existing backup envelopes. */
   folderCount: number;
+  /** Game-library folders. Absent on older envelopes. */
+  libraryFolderCount?: number;
   fileCount: number;
+  /** Opening training lines. */
   lineCount: number;
   sheetCount: number;
   attemptCount: number;

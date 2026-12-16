@@ -110,6 +110,11 @@ export async function libraryRoute(tx: Db, owner: string) {
   return inspectRoute(tx, owner);
 }
 
+/** Restore coordinator only. Product screens stay blocked by libraryRoute. */
+export async function inspectLibraryRoute(tx: Db, owner: string) {
+  return inspectRoute(tx, owner);
+}
+
 // Only the restoring coordinator may inspect the active generation behind a restore lock.
 async function inspectRoute(tx: Db, owner: string) {
   const control = await readControl(tx);
@@ -327,14 +332,18 @@ async function runMigration(
     }
     const confirmSafety = async (tx: Db) => {
       if (!restore) return;
-      const live = await publishedDocument(
+      // Same projection the safety export hashed. After a structural mutation
+      // that projection is live SQL, verified against the live rows. The sealed
+      // archive stays the migration proof and is not reused as the live library.
+      const { publishedLibraryText } = await import('./liveLibraryProjection.ts');
+      const live = await publishedLibraryText(
         tx,
-        owner,
-        restore.generation,
-        restore.operation,
-        restore.workspace,
+        { owner, kv },
+        { restoreInspection: true },
       );
-      check((await sha256Hex(live)) === restore.previousDigest, 'modified_during_copy');
+      check(live.generation === restore.generation, 'generation_changed');
+      check(live.operation === restore.operation, 'generation_changed');
+      check((await sha256Hex(live.text)) === restore.previousDigest, 'modified_during_copy');
     };
     const reservationKey = restore ? 'restore_lock' : 'migration_lock';
     const active = Number(initial.generation ?? 0);

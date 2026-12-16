@@ -14,6 +14,8 @@ import { buildScoreAttachment } from '../../personalBackup/scoreAttachment.ts';
 import type { ScoreEvent } from '../../openingScore/score.ts';
 import type { CreatePersonalBackupResult } from '../../personalBackup/createBackup.ts';
 import { identity, sourceKey } from './migrationSource.ts';
+import { sha256Hex } from './fingerprints.ts';
+import { publishedLibraryText } from './liveLibraryProjection.ts';
 import {
   backupPublishedFixture,
   type FixtureSpace,
@@ -231,6 +233,118 @@ function view(tx: Db, p: RecoveryPort, text: string) {
       throw Error('read_only');
     },
   });
+}
+
+export type WorkspaceRestoreRecovery =
+  | { outcome: 'idle' }
+  | { outcome: 'resumed'; id: string; generation: number; verified: true }
+  | {
+      outcome: 'aborted';
+      id: string;
+      generation: number;
+      previousGenerationVerified: true;
+      digest: string;
+      reason: string;
+    };
+
+async function activeProjectionDigest(p: RecoveryPort) {
+  return p.db.withTransaction(async (tx) => {
+    const live = await publishedLibraryText(
+      tx,
+      { owner: p.owner, kv: p.kv },
+      { restoreInspection: true },
+    );
+    return { generation: live.generation, digest: await sha256Hex(live.text), text: live.text };
+  });
+}
+
+/**
+ * Drop a restore that never published, only after the active generation
+ * re-verifies. Does not delete library rows, regenerate a fixture, or clear
+ * restore_intent when that proof fails.
+ */
+export async function abortUnpublishedWorkspaceRestore(p: RecoveryPort, reason: string) {
+  rehearsalKind(p.kv);
+  const status = await workspaceRestoreStatus(p);
+  if (!status.pending) return null;
+  if (status.phase === 'documents_pending') return null;
+  const active = await control(p.db, p.owner, 'active_generation');
+  check(active === String(status.source), 'generation_changed');
+  const before = await activeProjectionDigest(p);
+  check(before.generation === status.source, 'generation_changed');
+  await p.db.withTransaction(async (tx) => {
+    const again = await publishedLibraryText(
+      tx,
+      { owner: p.owner, kv: p.kv },
+      { restoreInspection: true },
+    );
+    check(again.generation === status.source, 'generation_changed');
+    check((await sha256Hex(again.text)) === before.digest, 'digest_mismatch');
+    check((await control(tx, p.owner, 'active_generation')) === String(status.source), 'generation_changed');
+    const published = await control(tx, p.owner, 'active_generation');
+    check(published !== String(status.target), 'generation_changed');
+    await setControl(
+      tx,
+      p.owner,
+      'aborted.' + status.id,
+      JSON.stringify({
+        generation: status.source,
+        digest: before.digest,
+        reason,
+        target: status.target,
+        phase: status.phase,
+        cursor: status.cursor,
+      }),
+    );
+    if (await control(tx, p.owner, 'restore_lock')) await setControl(tx, p.owner, 'restore_lock', '');
+    const preparing = await control(tx, p.owner, 'preparing_generation');
+    if (preparing === String(status.target)) await setControl(tx, p.owner, 'preparing_generation', '');
+    await setControl(tx, p.owner, 'restore_intent', '');
+  });
+  const after = await activeProjectionDigest(p);
+  check(after.digest === before.digest && after.generation === before.generation, 'digest_mismatch');
+  const barrierIntent = await control(p.db, p.owner, 'restore_intent');
+  check(!barrierIntent, 'restore_pending');
+  return {
+    outcome: 'aborted' as const,
+    id: status.id,
+    generation: status.source,
+    previousGenerationVerified: true as const,
+    digest: before.digest,
+    reason,
+  };
+}
+
+/** A pending restore can still resume after these failures. Keep the intent. */
+function resumeMayRetry(reason: string) {
+  return /disk_full|document_changed|archive_unavailable|physical_force_close|storage_busy|sqlite_handle_expired|interrupted|score_changed|score_unavailable/.test(
+    reason,
+  );
+}
+
+/**
+ * Idempotent recovery for a durable restore_intent.
+ * Validated resume first. Abort only when resume cannot safely finish and
+ * the active generation still re-verifies. Retryable failures keep the intent.
+ */
+export async function recoverWorkspaceRestore(p: RecoveryPort): Promise<WorkspaceRestoreRecovery> {
+  rehearsalKind(p.kv);
+  const intent = await control(p.db, p.owner, 'restore_intent');
+  if (!intent) return { outcome: 'idle' };
+  try {
+    const resumed = await resumeWorkspaceRestore(p);
+    return { outcome: 'resumed', id: resumed.id, generation: resumed.generation, verified: true };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    if (resumeMayRetry(reason)) throw error;
+    try {
+      const aborted = await abortUnpublishedWorkspaceRestore(p, reason);
+      if (aborted) return aborted;
+    } catch {
+      // Proof failed or the target already published. Leave the barrier.
+    }
+    throw error;
+  }
 }
 
 // Only this path can resume an admitted multi-document restore. The route

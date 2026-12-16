@@ -1,5 +1,5 @@
 import type { OpeningsSqlDatabase as Db } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
-import { libraryRoute } from './migrationCoordinator.ts';
+import { inspectLibraryRoute, libraryRoute } from './migrationCoordinator.ts';
 import { SqliteGameLibraryRepository } from './SqliteGameLibraryRepository.ts';
 import { requireProof as check } from './historicalLibrary.ts';
 
@@ -38,14 +38,20 @@ type Local = Pick<
 
 // Capture before scheduling work, never after the callback resumes. Only pass
 // synchronous UI commits to present(), not an async function that can outlive tx.
-export async function bindLibrary(db: Db, owner: string, guard?: (tx: Db) => Promise<void>) {
+export async function bindLibrary(
+  db: Db,
+  owner: string,
+  guard?: (tx: Db) => Promise<void>,
+  restoreInspection = false,
+) {
+  const routeOf = restoreInspection ? inspectLibraryRoute : libraryRoute;
   const token = await db.withTransaction(async (tx) => {
     await guard?.(tx);
-    return libraryRoute(tx, owner);
+    return routeOf(tx, owner);
   });
   async function current(tx: Db) {
     await guard?.(tx);
-    const live = await libraryRoute(tx, owner);
+    const live = await routeOf(tx, owner);
     check(
       live.epoch === token.epoch &&
         live.backend === token.backend &&

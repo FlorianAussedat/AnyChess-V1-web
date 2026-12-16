@@ -34,6 +34,8 @@ export type PersonalBackupFailureCode =
   | 'backup_invalid'
   | 'owner_changed'
   | 'stale_library'
+  | 'projection_mismatch'
+  | 'count_mismatch'
   | 'unknown';
 
 export type PersonalBackupFailure = {
@@ -63,6 +65,8 @@ const CODE_PHASE: Partial<
   backup_invalid: 'restore_prepare',
   owner_changed: 'restore_prepare',
   stale_library: 'restore_prepare',
+  projection_mismatch: 'restore_apply',
+  count_mismatch: 'restore_apply',
 };
 
 function matchCode(message: string): PersonalBackupFailureCode {
@@ -87,6 +91,8 @@ function matchCode(message: string): PersonalBackupFailureCode {
   if (/backup_invalid|backup_library_missing/.test(message)) return 'backup_invalid';
   if (/owner_changed/.test(message)) return 'owner_changed';
   if (/stale_library/.test(message)) return 'stale_library';
+  if (/projection_mismatch/.test(message)) return 'projection_mismatch';
+  if (/count_mismatch/.test(message)) return 'count_mismatch';
   return 'unknown';
 }
 

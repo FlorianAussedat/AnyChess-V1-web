@@ -195,7 +195,28 @@ export async function restorePersonalBackup(...args: Parameters<typeof restorePe
     await prepareWorkspaceRestore(port, input.raw, safety);
     input.onProgress?.({ phase: 'apply', ratio: 0.6 });
     clearProductRehearsalSession();
-    const result = await resumeWorkspaceRestore(port);
+    let result: { generation: number; verified: boolean };
+    try {
+      result = await resumeWorkspaceRestore(port);
+    } catch (applyError) {
+      const { recoverWorkspaceRestore } = await import(
+        '../gameLibrary/sqlite/workspaceRecovery.ts'
+      );
+      let recovery: Awaited<ReturnType<typeof recoverWorkspaceRestore>> | null = null;
+      try {
+        recovery = await recoverWorkspaceRestore(port);
+      } catch {
+        recovery = null;
+      }
+      if (recovery?.outcome === 'resumed') {
+        result = { generation: recovery.generation, verified: recovery.verified };
+      } else {
+        throw Object.assign(
+          applyError instanceof Error ? applyError : new Error(String(applyError)),
+          { restoreRecovery: recovery },
+        );
+      }
+    }
     input.onProgress?.({ phase: 'reload', ratio: 0.85 });
     await ensureProductRehearsalSession();
     const previewed = await previewPersonalBackup(input.raw, port.owner);

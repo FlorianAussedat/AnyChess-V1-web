@@ -1,13 +1,10 @@
 /**
- * Pixel vc10 restore RCA.
+ * Pixel vc10 restore path.
  *
- * Drive export of the real ANYCHESS1 file succeeds. Restore then throws
- * projection_mismatch when the published generation was structurally mutated
- * after migration. confirmSafety rebuilds the live library with
- * publishedDocument, which still verifies SQL against the sealed migration
- * archive plus title seals. A move changes games.folder_id, revision and
- * updated_at. The check stays in place: these tests record the mismatch and
- * the post-failure durable state. They do not skip verification.
+ * Drive export of the real ANYCHESS1 file succeeds. After a structural
+ * mutation, the sealed archive still differs from live SQL. Restore must
+ * verify the live projection used by export, then restore that file.
+ * Sealed checks stay in place for an unmutated generation.
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -150,11 +147,12 @@ test('Sauvegardes summary and restore preview count different categories', async
     const inventory = preview.preview.envelope.inventory;
     const rebuilt = buildBackupInventory(preview.preview.envelope.docs);
 
-    // Live published summary: game-library folders, games, lines forced to 0.
     assert.equal(counts.folders, 2);
     assert.equal(counts.games, 8);
-    // Preview: repertoire folders, opening training lines, library games.
+    // Preview inventory keeps repertoire folders and opening lines separate
+    // from library folders.
     assert.equal(inventory.folderCount, 1);
+    assert.equal(inventory.libraryFolderCount, 2);
     assert.equal(inventory.lineCount, 2);
     assert.equal(inventory.gameCount, 8);
     assert.deepEqual(
@@ -162,21 +160,23 @@ test('Sauvegardes summary and restore preview count different categories', async
         folderCount: rebuilt.folderCount,
         lineCount: rebuilt.lineCount,
         gameCount: rebuilt.gameCount,
+        libraryFolderCount: rebuilt.libraryFolderCount,
       },
       {
         folderCount: inventory.folderCount,
         lineCount: inventory.lineCount,
         gameCount: inventory.gameCount,
+        libraryFolderCount: inventory.libraryFolderCount,
       },
     );
     assert.notEqual(counts.folders, inventory.folderCount);
-    assert.notEqual(0, inventory.lineCount);
 
     const sauvegardes = readFileSync(join(root, 'app/sauvegardes.tsx'), 'utf8');
-    assert.match(sauvegardes, /folderCount: counts\.folders/);
-    assert.match(sauvegardes, /lineCount: 0/);
-    assert.match(sauvegardes, /preview\.envelope\.inventory\.folderCount/);
-    assert.match(sauvegardes, /preview\.envelope\.inventory\.lineCount/);
+    assert.match(sauvegardes, /libraryFolderCount: counts\.folders/);
+    assert.match(sauvegardes, /backup\.libraryFolders/);
+    assert.match(sauvegardes, /backup\.repertoireFolders/);
+    assert.match(sauvegardes, /backup\.openingLines/);
+    assert.doesNotMatch(sauvegardes, /lineCount: 0/);
   } finally {
     bundle.invalidate();
     setActiveGameLibraryStore(null);
@@ -248,7 +248,7 @@ test('structural move: sealed archive and live SQL differ on g1 folder_id, revis
   }
 });
 
-test('mutated 1001 .anychess restore fails projection_mismatch and leaves the live generation', async () => {
+test('mutated 1001 .anychess restore verifies the live projection and restores the export', async () => {
   const { d, port, library, bundle } = await publishedLab(1001);
   try {
     await seedTwoOpeningLines(d.db);
@@ -279,82 +279,33 @@ test('mutated 1001 .anychess restore fails projection_mismatch and leaves the li
     assert.notEqual(beforeRestore.digest, beforeExport.digest);
     assert.equal(beforeRestore.games.find((game) => game.id === 'g0')?.display_name, 'Pixel-Drift');
 
-    const corpus = new OpeningsCorpusKeyValueStorage(d.kv, async () => d.db);
-    const { restorePersonalBackup } = await import('../../../personalBackup/restoreBackup.ts');
-    await assert.rejects(
-      () =>
-        restorePersonalBackup({
-          storage: corpus,
-          raw: created.fileText,
-          expectedOwnerId: 'guest',
-        }),
-      (error: unknown) => {
-        assert.equal(error instanceof Error ? error.message : String(error), 'projection_mismatch');
-        const failure = classifyPersonalBackupFailure(error, 'restore_apply');
-        assert.equal(failure.phase, 'restore_apply');
-        assert.equal(failure.code, 'unknown');
-        assert.equal(failure.detail, 'projection_mismatch');
-        return true;
-      },
+    clearProductRehearsalSession();
+    __setProductRehearsalPortForTests(port);
+    bundle.invalidate();
+    setActiveGameLibraryStore(null);
+    await prepareWorkspaceRestore(port, created.fileText, await workspaceBackup(port));
+    const resumed = await resumeWorkspaceRestore(port);
+    assert.equal(resumed.verified, true);
+    assert.equal(await control(port.db, 'guest', 'restore_intent'), '');
+    const rebound = await createPublishedStorageBundle(port, 'rehearsal');
+    const restored = await workspaceBackup(port);
+    assert.equal(
+      await sha256Hex(restored.envelope.docs[sourceKey]!),
+      await sha256Hex(created.envelope.docs[sourceKey]!),
     );
-
-    // Apply never published generation 2. The post-export rename is still there.
-    const after = await sqlProjection(d.db, 1);
-    assert.equal(after.digest, beforeRestore.digest);
-    assert.equal(after.games.find((game) => game.id === 'g0')?.display_name, 'Pixel-Drift');
-    assert.equal(after.games.find((game) => game.id === 'g1')?.folder_id, 'root');
-    const target = await d.db.getFirst<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM games WHERE workspace_id='guest' AND generation=2",
-    );
-    assert.equal(target?.n, 0);
-    assert.equal(await control(d.db, 'guest', 'active_generation'), '1');
-
-    const intent = await control(d.db, 'guest', 'restore_intent');
-    assert.ok(intent);
-    const status = await workspaceRestoreStatus(port);
-    assert.equal(status.pending, true);
-    if (status.pending) {
-      assert.equal(status.source, 1);
-      assert.equal(status.target, 2);
-      assert.equal(status.cursor, 0);
-      assert.equal(status.phase, 'sealed');
-    }
-    const barrier = await inspectDurableStorageBarrier(d.db, 'guest');
-    assert.equal(barrier.reason, 'recoverable');
-    assert.equal(barrier.detail, 'workspace_restore');
-    assert.equal(getCombinedBusyLock(), null);
-
-    const verify = await verifyIndependentlyAfterReopen(d.db, 'guest');
-    assert.equal(verify.restorePending, true);
-    assert.equal(verify.integrityOk, false);
+    const live = getActiveGameLibraryStore();
+    assert.equal((await live.getGame('g0'))?.displayName, 'Synth 0');
+    assert.equal((await live.getGame('g1'))?.folderId, 'root');
+    assert.equal((await live.getGame('g1'))?.revision, 2);
+    const verify = await verifyIndependentlyAfterReopen(port.db, 'guest');
+    assert.equal(verify.restorePending, false);
+    assert.equal(verify.integrityOk, true);
     assert.equal(verify.handleExpired, false);
-    assert.equal(verify.backend, null);
-    assert.equal(verify.generation, null);
-    assert.equal(d.db.usable !== false, true);
-
-    await assert.rejects(
-      () =>
-        ensureProductRehearsalSession({
-          kv: d.kv,
-          openDb: async () => d.db,
-          reopen: async () => d.reopen(),
-        }),
-      /restore_pending/,
-    );
-
-    // Full reopen does not lift the durable intent. Resume retries the same check.
-    await d.reopen();
-    assert.equal(d.db.usable !== false, true);
-    assert.ok(await control(d.db, 'guest', 'restore_intent'));
-    const afterReopen = await verifyIndependentlyAfterReopen(d.db, 'guest');
-    assert.equal(afterReopen.restorePending, true);
-    assert.equal(afterReopen.integrityOk, false);
-    assert.equal(afterReopen.handleExpired, false);
-    const afterRestart = await sqlProjection(d.db, 1);
-    assert.equal(afterRestart.digest, beforeRestore.digest);
-    await assert.rejects(() => resumeWorkspaceRestore(port), /projection_mismatch/);
-    assert.ok(await control(d.db, 'guest', 'restore_intent'));
-    assert.equal((await sqlProjection(d.db, 1)).digest, beforeRestore.digest);
+    assert.equal(verify.generation, '2');
+    const barrier = await inspectDurableStorageBarrier(port.db, 'guest');
+    assert.equal(barrier.recoverable, false);
+    assert.equal(getCombinedBusyLock(), null);
+    rebound.invalidate();
   } finally {
     bundle.invalidate();
     setActiveGameLibraryStore(null);
@@ -398,7 +349,7 @@ test('rename-only 1001 restore reverts drift and restores the export digest', as
   }
 });
 
-test('added folder fails count_mismatch, which is a different restore rejection', async () => {
+test('added folder still fails the sealed projection, and live restore succeeds', async () => {
   const { d, port, library, bundle } = await publishedLab(8);
   try {
     await library.createFolder('Non classées', null);
@@ -412,17 +363,21 @@ test('added folder fails count_mismatch, which is a different restore rejection'
       /count_mismatch/,
     );
     const created = await workspaceBackup(port);
+    const exportDigest = await sha256Hex(created.envelope.docs[sourceKey]!);
     await library.renameGame('g0', 'Pixel-Drift');
     const safety = await workspaceBackup(port);
     clearProductRehearsalSession();
     __setProductRehearsalPortForTests(port);
     await prepareWorkspaceRestore(port, created.fileText, safety);
-    await assert.rejects(() => resumeWorkspaceRestore(port), /count_mismatch/);
-    assert.ok(await control(port.db, 'guest', 'restore_intent'));
-    assert.equal((await getActiveGameLibraryStore().getGame('g0').catch(() => null))?.displayName ?? null, null);
-    const sql = await sqlProjection(port.db, 1);
-    assert.equal(sql.games.find((game) => game.id === 'g0')?.display_name, 'Pixel-Drift');
-    assert.equal(sql.folders.length, 3);
+    const resumed = await resumeWorkspaceRestore(port);
+    assert.equal(resumed.verified, true);
+    assert.equal(await control(port.db, 'guest', 'restore_intent'), '');
+    const rebound = await createPublishedStorageBundle(port, 'rehearsal');
+    const restored = await workspaceBackup(port);
+    assert.equal(await sha256Hex(restored.envelope.docs[sourceKey]!), exportDigest);
+    assert.equal((await getActiveGameLibraryStore().libraryCounts()).folders, 3);
+    assert.equal((await getActiveGameLibraryStore().getGame('g0'))?.displayName, 'Synth 0');
+    rebound.invalidate();
   } finally {
     bundle.invalidate();
     setActiveGameLibraryStore(null);
@@ -430,31 +385,27 @@ test('added folder fails count_mismatch, which is a different restore rejection'
   }
 });
 
-test('rehearsal console drops identity and paints barrier error when session attach fails', () => {
+test('rehearsal console reads identity before session attach and samples the durable barrier', () => {
   const src = readFileSync(join(root, 'app/rehearsal/index.tsx'), 'utf8');
-  assert.match(src, /ensureProductRehearsalSession\(\)/);
-  assert.match(src, /\.then\(\(\) => refresh\(\)\)/);
-  const catchBlock = src.slice(src.indexOf('.catch((error) => {'));
-  assert.match(catchBlock, /identity: null/);
-  assert.match(catchBlock, /barrier: 'error'/);
-  assert.match(catchBlock, /restorePending: null/);
-  assert.match(catchBlock, /handleExpired: null/);
-  assert.match(src, /readRehearsalBuildIdentity/);
-  // Identity is read inside refresh(). The mount catch never calls refresh,
-  // so a restore_pending attach failure hides native/JS identity even though
-  // the SQLite handle can still be live.
-  const refreshStart = src.indexOf('const refresh = useCallback');
-  const identityRead = src.indexOf('identity = await readRehearsalBuildIdentity()');
-  assert.ok(refreshStart >= 0 && identityRead > refreshStart);
+  const mount = src.slice(src.indexOf('useEffect(() => {'));
+  const identityAt = mount.indexOf('identity = await readRehearsalBuildIdentity()');
+  const ensureAt = mount.indexOf('await ensureProductRehearsalSession()');
+  assert.ok(identityAt >= 0 && ensureAt > identityAt);
+  assert.match(mount, /verifyIndependentlyAfterReopen/);
+  assert.match(mount, /sessionError/);
+  assert.match(src, /Erreur de session/);
+  assert.match(src, /Barrière durable/);
+  assert.doesNotMatch(mount, /barrier: 'error'/);
 });
 
-test('restore failure copy claims previous data without an integrity proof', () => {
+test('restore failure copy requires a verified previous generation', () => {
   const messages = readFileSync(join(root, 'lib/i18n/messages.ts'), 'utf8');
-  assert.match(
-    messages,
-    /backup\.restoreFailed': 'Restauration impossible\. Tes données précédentes ont été conservées ou restaurées\.'/,
-  );
+  assert.match(messages, /backup\.restoreFailedVerified/);
+  assert.match(messages, /La génération précédente a été vérifiée et reste active/);
+  assert.match(messages, /L’état des données précédentes n’a pas pu être confirmé/);
+  assert.doesNotMatch(messages, /conservées ou restaurées/);
   const sauvegardes = readFileSync(join(root, 'app/sauvegardes.tsx'), 'utf8');
-  assert.match(sauvegardes, /t\('backup\.restoreFailed'\)/);
-  assert.match(sauvegardes, /classifyPersonalBackupFailure\(error, 'restore_apply'\)/);
+  assert.match(sauvegardes, /backup\.restoreFailedVerified/);
+  assert.match(sauvegardes, /backup\.restoreFailedUnconfirmed/);
+  assert.match(sauvegardes, /previousGenerationVerified/);
 });

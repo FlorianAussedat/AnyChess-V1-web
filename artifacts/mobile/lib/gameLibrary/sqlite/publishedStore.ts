@@ -6,7 +6,7 @@ import { isStorageLabRuntime } from '../../storageLab/environment.ts';
 import { requireProof as check } from './historicalLibrary.ts';
 import { isProductRehearsalRuntime } from './isolatedRuntime.ts';
 import { sha256Hex } from './fingerprints.ts';
-import { libraryRoute } from './migrationCoordinator.ts';
+import { inspectLibraryRoute, libraryRoute } from './migrationCoordinator.ts';
 import { bindLibrary } from './libraryAccess.ts';
 import { hasLibrarySchema } from './legacyAccess.ts';
 import { identity } from './migrationSource.ts';
@@ -20,7 +20,14 @@ import type { GameSearchFilter, PageRequest } from './types.ts';
 // - Product Rehearsal (com.anychess.storage.rehearsal) — real AsyncStorage, not MemoryKV
 // - Node + MemoryKeyValueStorage (unit / CI harness only)
 // Stable / Preview / Dev never set product-rehearsal identity, so they stay refused.
-export async function openPublishedStore(db: Db, owner: string, kv: KeyValueStorage) {
+export async function openPublishedStore(
+  db: Db,
+  owner: string,
+  kv: KeyValueStorage,
+  opts?: { restoreInspection?: boolean },
+) {
+  const restoreInspection = opts?.restoreInspection === true;
+  const routeOf = restoreInspection ? inspectLibraryRoute : libraryRoute;
   check(
     isStorageLabRuntime() ||
       isProductRehearsalRuntime() ||
@@ -45,7 +52,7 @@ export async function openPublishedStore(db: Db, owner: string, kv: KeyValueStor
     );
     const live = await identity(kv, owner);
     if (generation === undefined) {
-      const route = await libraryRoute(tx, owner);
+      const route = await routeOf(tx, owner);
       check(route.backend === 'sqlite_v1' && route.lock, 'consumer_suspended');
       const row = await tx.getFirst<{ detail_json: string }>(
         'SELECT detail_json FROM migration_operations WHERE owner_id=? AND operation_id=?',
@@ -60,7 +67,7 @@ export async function openPublishedStore(db: Db, owner: string, kv: KeyValueStor
     check(live === generation, 'stale_library');
     check(!retired, 'stale_library');
   };
-  const access = await bindLibrary(db, owner, guard);
+  const access = await bindLibrary(db, owner, guard, restoreInspection);
   check(access.backend === 'sqlite_v1', 'consumer_suspended');
   return {
     retire() {

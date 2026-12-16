@@ -38,6 +38,7 @@ import {
   type LastPersonalBackupMeta,
 } from '@/lib/personalBackup';
 import { buildBackupInventory } from '@/lib/personalBackup/inventory';
+import { StorageKeys } from '@/lib/storage/StorageKeys';
 import {
   classifyPersonalBackupFailure,
   formatPersonalBackupFailure,
@@ -138,12 +139,22 @@ export default function SauvegardesScreen() {
       try {
         const store = getActiveGameLibraryStore();
         const counts = await store.libraryCounts();
+        const repertoireDocs: Record<string, string | null> = {
+          [StorageKeys.repertoires.key]: await defaultKeyValueStorage.getItem(
+            StorageKeys.repertoires.key,
+          ),
+          [StorageKeys.openingReviewLineActivation.key]: await defaultKeyValueStorage.getItem(
+            StorageKeys.openingReviewLineActivation.key,
+          ),
+        };
+        const repertoire = buildBackupInventory(repertoireDocs);
         setLiveInventory({
-          folderCount: counts.folders,
-          fileCount: 0,
-          lineCount: 0,
-          sheetCount: 0,
-          attemptCount: 0,
+          folderCount: repertoire.folderCount,
+          libraryFolderCount: counts.folders,
+          fileCount: repertoire.fileCount,
+          lineCount: repertoire.lineCount,
+          sheetCount: repertoire.sheetCount,
+          attemptCount: repertoire.attemptCount,
           gameCount: counts.games,
           preferencesIncluded: last?.inventory.preferencesIncluded ?? false,
           docKeyCount: last?.inventory.docKeyCount ?? 0,
@@ -356,7 +367,7 @@ export default function SauvegardesScreen() {
           report.detail ?? report.reason,
           'restore_apply',
         );
-        setError(formatPersonalBackupFailure(failure, t('backup.restoreFailed')));
+        setError(formatPersonalBackupFailure(failure, t('backup.restoreFailedUnconfirmed')));
         return;
       }
       setSyncHeld(true);
@@ -369,7 +380,16 @@ export default function SauvegardesScreen() {
       await refresh();
     } catch (error) {
       const failure = classifyPersonalBackupFailure(error, 'restore_apply');
-      setError(formatPersonalBackupFailure(failure, t('backup.restoreFailed')));
+      const recovery = (error as { restoreRecovery?: { outcome?: string; previousGenerationVerified?: boolean } })
+        .restoreRecovery;
+      const verified =
+        recovery?.outcome === 'aborted' && recovery.previousGenerationVerified === true;
+      setError(
+        formatPersonalBackupFailure(
+          failure,
+          t(verified ? 'backup.restoreFailedVerified' : 'backup.restoreFailedUnconfirmed'),
+        ),
+      );
     } finally {
       setBusy(false);
       setProgressLabel(null);
@@ -381,12 +401,19 @@ export default function SauvegardesScreen() {
     return [
       {
         key: 'folders',
-        label: t('backup.folders'),
+        label: t('backup.libraryFolders'),
+        value: t('backup.folderCount', {
+          count: inventory.libraryFolderCount ?? 0,
+        }),
+      },
+      {
+        key: 'repertoire-folders',
+        label: t('backup.repertoireFolders'),
         value: t('backup.folderCount', { count: inventory.folderCount }),
       },
       {
         key: 'lines',
-        label: t('backup.lines'),
+        label: t('backup.openingLines'),
         value: t('backup.lineCount', { count: inventory.lineCount }),
       },
       {
@@ -639,12 +666,21 @@ export default function SauvegardesScreen() {
         body={
           preview
             ? [
-                t('backup.folderCount', {
-                  count: preview.envelope.inventory.folderCount,
-                }),
-                t('backup.lineCount', {
-                  count: preview.envelope.inventory.lineCount,
-                }),
+                t('backup.libraryFolders') +
+                  ': ' +
+                  t('backup.folderCount', {
+                    count: preview.envelope.inventory.libraryFolderCount ?? 0,
+                  }),
+                t('backup.repertoireFolders') +
+                  ': ' +
+                  t('backup.folderCount', {
+                    count: preview.envelope.inventory.folderCount,
+                  }),
+                t('backup.openingLines') +
+                  ': ' +
+                  t('backup.lineCount', {
+                    count: preview.envelope.inventory.lineCount,
+                  }),
                 t('backup.gameCount', {
                   count: preview.envelope.inventory.gameCount,
                 }),
