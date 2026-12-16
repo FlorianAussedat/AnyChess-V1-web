@@ -40,12 +40,29 @@ function withRehearsalSigning(config) {
     if (!fs.existsSync(absolute)) {
       throw new Error(`Rehearsal keystore missing: ${absolute}`);
     }
-    cfg.modResults.contents = injectReleaseSigning(cfg.modResults.contents, {
+    let gradle = injectReleaseSigning(cfg.modResults.contents, {
       storeFile: absolute,
       storePassword,
       keyAlias,
       keyPassword,
     });
+    // Emulator CI only: debuggable release so adb run-as can pull create-phase
+    // .anychess evidence. Pixel delivery builds must omit REHEARSAL_CI_DEBUGGABLE.
+    if (process.env.REHEARSAL_CI_DEBUGGABLE === '1') {
+      const marker = 'signingConfig signingConfigs.release';
+      const at = gradle.indexOf(marker);
+      if (at < 0) {
+        throw new Error('rehearsal CI debuggable: release signingConfig marker missing');
+      }
+      if (!gradle.includes('debuggable true')) {
+        gradle =
+          gradle.slice(0, at + marker.length) +
+          '\n            debuggable true' +
+          gradle.slice(at + marker.length);
+      }
+      console.log('[anychess] rehearsal CI debuggable release (run-as evidence)');
+    }
+    cfg.modResults.contents = gradle;
     return cfg;
   });
 }

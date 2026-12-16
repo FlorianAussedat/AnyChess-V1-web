@@ -36,12 +36,12 @@ Le format Pixel `[admission/unknown] local_storage` pointe spécifiquement le wr
 | `sauvegardes.tsx` | `refresh({ retainError: true })` après create ; inventaire soft si admission suspendue ; **preuve create** (`sauvegardes-create-ok` + artifact app-local) **avant** transfert. |
 | `createArtifact.ts` | Persistance `anychess-last-create.anychess` = preuve create, sans prétendre que le transfert a réussi. |
 
-## Preuves attendues
+## Preuves
 
-- Tests Node : wrap `local_storage`+cause, `cloudStep` préserve, create route malgré wrap.
-- Maestro scénario E : **tap réel** `sauvegardes-create` → `sauvegardes-create-ok` / filename / artifact ; pas de `local_storage` masqué.
-- CI post-E : `adb run-as` lit `anychess-last-create.anychess` (bytes + magic).
-- Restore reste prouvée séparément (console `rehearsal-personal-anychess` / round-trip).
+- Tests Node : wrap `local_storage`+cause, `cloudStep` préserve, create route malgré wrap (vert local).
+- Maestro E sur `a82e34c` : **tap** `sauvegardes-create` → UI `AnyChess-sauvegarde-….anychess` · `anychess-last-create.anychess · 8.8 Ko` · `transfer:cancelled` · **pas** `local_storage`. Create ≠ transfer.
+- Sonde `adb run-as` initiale = **faux positif** (APK non debuggable → stderr `run-as: …com.anychess…` matchait `anychess`). Correctif : `REHEARSAL_CI_DEBUGGABLE=1` (CI emulator only) + validation magic `anychess.personal-backup` + taille min.
+- Restore prouvée séparément (console `rehearsal-personal-anychess`).
 
 ## Contraintes
 

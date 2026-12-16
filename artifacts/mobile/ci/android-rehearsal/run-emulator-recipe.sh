@@ -201,30 +201,43 @@ run_flow() {
     return 1
   fi
   # Scenario E: prove create wrote a real .anychess artifact (create ≠ transfer ≠ restore).
+  # Reject run-as stderr false-positives (package name contains "anychess").
   if [ "${id}" = "E" ]; then
     local artifact_probe="${EVIDENCE_DIR}/anychess-last-create.anychess"
-    if ! adb exec-out run-as "${PACKAGE}" cat files/anychess-last-create.anychess \
-      > "${artifact_probe}" 2>/dev/null \
-      && [ -s "${artifact_probe}" ]; then
-      # Expo documentDirectory is typically under files/ or app_webview; also try files/.
+    local artifact_err="${EVIDENCE_DIR}/anychess-last-create.run-as.err"
+    : > "${artifact_probe}"
+    : > "${artifact_err}"
+    adb exec-out run-as "${PACKAGE}" cat files/anychess-last-create.anychess \
+      > "${artifact_probe}" 2>"${artifact_err}" || true
+    if [ ! -s "${artifact_probe}" ] || grep -q 'run-as:' "${artifact_probe}" 2>/dev/null; then
       adb exec-out run-as "${PACKAGE}" sh -c \
         'find . -name anychess-last-create.anychess 2>/dev/null | head -1 | xargs -r cat' \
-        > "${artifact_probe}" 2>/dev/null || true
+        > "${artifact_probe}" 2>>"${artifact_err}" || true
     fi
-    if [ ! -s "${artifact_probe}" ]; then
-      write_timeline "scenario_${id}" "failed" "create_artifact_missing"
-      echo "FAIL scenario ${id}: anychess-last-create.anychess missing after sauvegardes-create" \
+    local bytes
+    bytes="$(wc -c < "${artifact_probe}" | tr -d ' ')"
+    if [ ! -s "${artifact_probe}" ] || grep -q 'run-as:' "${artifact_probe}" 2>/dev/null; then
+      write_timeline "scenario_${id}" "failed" "create_artifact_unreadable"
+      echo "FAIL scenario ${id}: cannot read anychess-last-create.anychess (run-as/debuggable?)" \
+        | tee -a "${EVIDENCE_DIR}/results.txt"
+      cat "${artifact_err}" >> "${EVIDENCE_DIR}/results.txt" || true
+      return 1
+    fi
+    # Wire format magic — package-name substrings must not pass.
+    if ! grep -q 'anychess.personal-backup' "${artifact_probe}"; then
+      write_timeline "scenario_${id}" "failed" "create_artifact_invalid_magic"
+      echo "FAIL scenario ${id}: create artifact missing anychess.personal-backup magic (${bytes} bytes)" \
         | tee -a "${EVIDENCE_DIR}/results.txt"
       return 1
     fi
-    if ! grep -q 'anychess' "${artifact_probe}"; then
-      write_timeline "scenario_${id}" "failed" "create_artifact_invalid"
-      echo "FAIL scenario ${id}: create artifact is not a valid .anychess payload" \
+    if [ "${bytes}" -lt 200 ]; then
+      write_timeline "scenario_${id}" "failed" "create_artifact_too_small"
+      echo "FAIL scenario ${id}: create artifact too small (${bytes} bytes)" \
         | tee -a "${EVIDENCE_DIR}/results.txt"
       return 1
     fi
-    write_timeline "scenario_${id}" "create_artifact" "bytes=$(wc -c < "${artifact_probe}" | tr -d ' ')"
-    echo "PASS scenario ${id} create-artifact ($(wc -c < "${artifact_probe}" | tr -d ' ') bytes)" \
+    write_timeline "scenario_${id}" "create_artifact" "bytes=${bytes}"
+    echo "PASS scenario ${id} create-artifact (${bytes} bytes, magic ok)" \
       | tee -a "${EVIDENCE_DIR}/results.txt"
   fi
   write_timeline "scenario_${id}" "passed" "ok"

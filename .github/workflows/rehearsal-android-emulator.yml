@@ -156,6 +156,9 @@ jobs:
         env:
           GITHUB_SHA: ${{ steps.meta.outputs.sha }}
           EAS_BUILD_GIT_COMMIT_HASH: ${{ steps.meta.outputs.sha }}
+          # Emulator evidence only — enables adb run-as for create-phase .anychess pull.
+          # Never set for Pixel delivery / release tags.
+          REHEARSAL_CI_DEBUGGABLE: '1'
         run: |
           set -euo pipefail
           # Cool down after prior 429s from rapid TRIGGER pushes, then retry the assemble.
