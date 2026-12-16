@@ -1,8 +1,8 @@
 # Protocole Pixel 8 Pro — Storage Rehearsal vc7
 
 **APK :** [téléchargement direct](https://github.com/FlorianAussedat/AnyChess-V1-web/releases/download/v0.0.9-storage-rehearsal-vc7/AnyChess-Storage-Rehearsal-0.0.9-vc7.apk)  
-**SHA-256 :** *(après build)*  
-**SHA embarqué :** *(après build)*  
+**SHA-256 :** `a62a60580fe1618cc59327b5261c71e633dc64e37c62ed0d8df3e930f693d7cb`  
+**SHA embarqué :** `78fd1dfd69881b86c850498b8efe093a1d99e010`  
 **Package :** `com.anychess.storage.rehearsal` · **versionCode 7** · arm64-v8a  
 **Certificat :** identique vc1–vc6 (`20:18:EA:7F:…:85:7F`)
 
