@@ -362,9 +362,13 @@ export default function SauvegardesScreen() {
       });
       setPreview(null);
       setPreviewRaw(null);
-      if (!report.ok) {
+      const publishedRestore =
+        report.ok && 'workspaceRestore' in report
+          ? (report as { workspaceRestore?: { verified?: boolean } }).workspaceRestore
+          : null;
+      if (!report.ok || (publishedRestore && publishedRestore.verified !== true)) {
         const failure = classifyPersonalBackupFailure(
-          report.detail ?? report.reason,
+          report.ok ? 'workspace_restore_unverified' : (report.detail ?? report.reason),
           'restore_apply',
         );
         setError(formatPersonalBackupFailure(failure, t('backup.restoreFailedUnconfirmed')));

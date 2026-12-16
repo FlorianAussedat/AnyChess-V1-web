@@ -3856,7 +3856,7 @@ const fr: Dict = {
   'backup.resumeOnMesDonnees': 'Ouvrir Mes données (choix A / B / C)',
   'backup.recoveryTitle': 'Récupération de sauvegarde',
   'backup.recoveryBody':
-    'Une restauration a été interrompue. Tes protections et la copie de sécurité sont conservées. Réessaie la récupération avant d’utiliser l’application.',
+    'Une restauration a été interrompue. Aucune conservation ni restauration n’est affirmée sans vérification. Réessaie la récupération avant d’utiliser l’application.',
   'backup.recoveryRetry': 'Réessayer la récupération',
   'backup.recoveryBusy': 'Récupération…',
   'backup.invalidFile': 'Fichier de sauvegarde invalide ou incompatible.',
@@ -6792,7 +6792,7 @@ const en: Dict = {
   'backup.resumeOnMesDonnees': 'Open My data (A / B / C choice)',
   'backup.recoveryTitle': 'Backup recovery',
   'backup.recoveryBody':
-    'A restore was interrupted. Protections and the safety copy are kept. Retry recovery before using the app.',
+    'A restore was interrupted. Nothing is claimed kept or restored without verification. Retry recovery before using the app.',
   'backup.recoveryRetry': 'Retry recovery',
   'backup.recoveryBusy': 'Recovering…',
   'backup.invalidFile': 'Invalid or incompatible backup file.',

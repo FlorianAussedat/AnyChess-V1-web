@@ -11,13 +11,49 @@ import {
   subscribeRehearsalBootProgress,
   type RehearsalBootProgressSnapshot,
 } from '@/lib/gameLibrary/sqlite/productRehearsalBootProgress.ts';
+import { RehearsalIdentityCard } from '@/components/rehearsal/RehearsalIdentityCard';
+import {
+  readRehearsalBuildIdentity,
+  type RehearsalBuildIdentity,
+} from '@/lib/gameLibrary/sqlite/rehearsalBuildIdentity.ts';
+import {
+  readRehearsalRestoreDiagnostics,
+  type RehearsalRestoreDiagnostics,
+} from '@/lib/gameLibrary/sqlite/productRehearsalSession.ts';
 
 export function RehearsalBootScreen({ fontsReady }: { fontsReady: boolean }) {
   const [snap, setSnap] = useState<RehearsalBootProgressSnapshot>(() => getRehearsalBootProgress());
   const [copied, setCopied] = useState(false);
   const [copyBusy, setCopyBusy] = useState(false);
+  const [identity, setIdentity] = useState<RehearsalBuildIdentity | null>(null);
+  const [restoreDiag, setRestoreDiag] = useState<RehearsalRestoreDiagnostics | null>(null);
 
   useEffect(() => subscribeRehearsalBootProgress(setSnap), []);
+
+  useEffect(() => {
+    void readRehearsalBuildIdentity()
+      .then(setIdentity)
+      .catch(() => setIdentity(null));
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const sample = () => {
+      void readRehearsalRestoreDiagnostics()
+        .then((next) => {
+          if (!cancelled) setRestoreDiag(next);
+        })
+        .catch(() => {
+          if (!cancelled) setRestoreDiag(null);
+        });
+    };
+    sample();
+    const id = setInterval(sample, 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, []);
 
   useEffect(() => {
     const id = setInterval(() => setSnap(getRehearsalBootProgress()), 250);
@@ -52,6 +88,13 @@ export function RehearsalBootScreen({ fontsReady }: { fontsReady: boolean }) {
         </Text>
         <Text style={styles.meta}>
           {fontsReady ? 'Polices prêtes' : 'Chargement des polices…'} · {elapsedSec}s
+        </Text>
+        <RehearsalIdentityCard identity={identity} compact />
+        <Text style={styles.meta}>
+          Récupération : {restoreDiag?.recovery.state ?? 'lecture…'}
+        </Text>
+        <Text style={styles.meta}>
+          {restoreDiag?.detail ?? 'État de restauration en cours de lecture.'}
         </Text>
         <Text style={styles.meta}>
           Dernière opération : {snap.lastStartedLabel ?? '—'}

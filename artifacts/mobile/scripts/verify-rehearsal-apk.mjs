@@ -17,7 +17,7 @@ const EXPECTED_CERT = require('../signing/rehearsal-release-cert.json');
 export const REHEARSAL_DEFAULTS = {
   packageName: 'com.anychess.storage.rehearsal',
   versionName: '0.0.9',
-  versionCode: 10,
+  versionCode: 11,
   abi: 'arm64-v8a',
   certSha256: EXPECTED_CERT.certSha256,
   requiredBundleStrings: [
@@ -27,6 +27,10 @@ export const REHEARSAL_DEFAULTS = {
     'library_page_required|sqlite_handle_expired',
     'personal-backup-file-share',
     'create_artifact_integrity',
+    'Barrière durable',
+    'Détail récupération',
+    'Aucune conservation ni restauration',
+    'versionCode natif',
   ],
 };
 

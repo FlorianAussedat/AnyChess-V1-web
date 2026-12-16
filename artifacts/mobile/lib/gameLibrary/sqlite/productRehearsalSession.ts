@@ -29,9 +29,133 @@ import {
 } from './physicalRehearsal.ts';
 import { buildRehearsalLibraryJson } from './productRehearsalFixtures.ts';
 import type { RecoveryPort, ScorePort } from './workspaceRecovery.ts';
+import { control } from './recoveryBlobs.ts';
 
 const REHEARSAL_OWNER = 'guest';
 const FIXTURE_SIZE_KEY = 'anychess.rehearsal.fixtureSize.v1';
+
+export type RehearsalRestoreRecoveryView = {
+  state: 'none' | 'resumed' | 'aborted' | 'blocked';
+  detail: string;
+};
+
+let lastRecovery: RehearsalRestoreRecoveryView = {
+  state: 'none',
+  detail: 'aucune récupération au dernier attachement',
+};
+
+export function getLastRehearsalRestoreRecovery(): RehearsalRestoreRecoveryView {
+  return lastRecovery;
+}
+
+export type RehearsalRestoreDiagnostics = {
+  recovery: RehearsalRestoreRecoveryView;
+  pending: boolean | null;
+  phase: string | null;
+  cursor: number | null;
+  source: number | null;
+  target: number | null;
+  detail: string;
+};
+
+function liveMarker(value: string | null | undefined): string | null {
+  return value != null && value !== '' ? value : null;
+}
+
+/**
+ * Read-only recovery sample. Never resumes, aborts, or invents a pending state.
+ * Readable even when product libraryRoute is blocked by restore_intent.
+ */
+export async function readRehearsalRestoreDiagnostics(
+  port?: RecoveryPort | null,
+): Promise<RehearsalRestoreDiagnostics> {
+  const recovery = lastRecovery;
+  let resolved = port ?? sessionPort;
+  if (!resolved) {
+    try {
+      const { rawAsyncKeyValueStorage } = await import('../../storage/AsyncKeyValueStorage.ts');
+      const { resolveMigrationKeyValueStorage } = await import('./migrationKv.ts');
+      const { getOpeningsSqliteDb } = await import('../../openingsSqlite/openingsDbSingleton.ts');
+      const db = await getOpeningsSqliteDb();
+      const kv = resolveMigrationKeyValueStorage(rawAsyncKeyValueStorage);
+      resolved = {
+        owner: REHEARSAL_OWNER,
+        kv,
+        get db() {
+          return db;
+        },
+        reopen: async () => db,
+        score: scorePort(),
+      };
+    } catch {
+      resolved = null;
+    }
+  }
+  if (!resolved) {
+    return {
+      recovery,
+      pending: null,
+      phase: null,
+      cursor: null,
+      source: null,
+      target: null,
+      detail: 'stockage indisponible pour lire l’état de restauration',
+    };
+  }
+  try {
+    const { workspaceRestoreStatus } = await import('./workspaceRecovery.ts');
+    const status = await workspaceRestoreStatus(resolved);
+    if (!status.pending) {
+      return {
+        recovery,
+        pending: false,
+        phase: null,
+        cursor: null,
+        source: null,
+        target: null,
+        detail: recovery.detail,
+      };
+    }
+    return {
+      recovery,
+      pending: true,
+      phase: status.phase,
+      cursor: status.cursor,
+      source: status.source,
+      target: status.target,
+      detail: `restauration en attente, phase ${status.phase}, curseur ${status.cursor}, génération ${status.source}→${status.target}`,
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    let pending: boolean | null = null;
+    try {
+      const intent = liveMarker(
+        await resolved.db.withTransaction((tx) =>
+          control(tx, resolved.owner, 'restore_intent'),
+        ),
+      );
+      const lock = liveMarker(
+        await resolved.db.withTransaction((tx) =>
+          control(tx, resolved.owner, 'restore_lock'),
+        ),
+      );
+      pending = Boolean(intent || lock);
+    } catch {
+      pending = null;
+    }
+    return {
+      recovery,
+      pending,
+      phase: null,
+      cursor: null,
+      source: null,
+      target: null,
+      detail: pending
+        ? `restauration en attente, statut incomplet : ${message}`
+        : `statut de restauration illisible : ${message}`,
+    };
+  }
+}
 
 export type ProductRehearsalSessionReport = {
   kind: 'anychess.product-rehearsal.session.v1';
@@ -193,18 +317,45 @@ export async function ensureProductRehearsalSession(opts?: {
   });
   if (pendingIntent) {
     const { recoverWorkspaceRestore } = await import('./workspaceRecovery.ts');
-    await recoverWorkspaceRestore({
-      owner: REHEARSAL_OWNER,
-      kv,
-      get db() {
-        return db;
-      },
-      reopen: async () => {
-        db = await reopen();
-        return db;
-      },
-      score: scorePort(),
-    });
+    try {
+      const recovery = await recoverWorkspaceRestore({
+        owner: REHEARSAL_OWNER,
+        kv,
+        get db() {
+          return db;
+        },
+        reopen: async () => {
+          db = await reopen();
+          return db;
+        },
+        score: scorePort(),
+      });
+      if (recovery.outcome === 'resumed') {
+        lastRecovery = {
+          state: 'resumed',
+          detail: `reprise validée, génération ${recovery.generation}`,
+        };
+      } else if (recovery.outcome === 'aborted') {
+        lastRecovery = {
+          state: 'aborted',
+          detail: `abandon après vérification de la génération ${recovery.generation}`,
+        };
+      } else {
+        lastRecovery = { state: 'none', detail: 'intention déjà absente' };
+      }
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      lastRecovery = {
+        state: 'blocked',
+        detail: `récupération non terminée : ${reason}`,
+      };
+      throw error;
+    }
+  } else {
+    lastRecovery = {
+      state: 'none',
+      detail: 'aucune restauration en attente',
+    };
   }
   let route = await db.withTransaction((tx) => libraryRoute(tx, REHEARSAL_OWNER));
   if (route.backend !== 'sqlite_v1') {

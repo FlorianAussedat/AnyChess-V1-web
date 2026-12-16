@@ -20,6 +20,8 @@ import {
   __setProductRehearsalPortForTests,
   clearProductRehearsalSession,
   ensureProductRehearsalSession,
+  getLastRehearsalRestoreRecovery,
+  readRehearsalRestoreDiagnostics,
 } from '../productRehearsalSession.ts';
 import { createPublishedStorageBundle } from '../../../storage/productStorageServices.ts';
 import {
@@ -705,6 +707,53 @@ test('published restore entry point restores a mutated real .anychess file', asy
       assert.equal(report?.ok, true);
     }
     rebound.invalidate();
+  } finally {
+    bundle.invalidate();
+    setActiveGameLibraryStore(null);
+    await d.db.close();
+  }
+});
+
+test('pending sealed restore exposes real phase and cursor without opening the product route', async () => {
+  const { d, port, library, bundle } = await publishedLab(100);
+  try {
+    await library.moveGame('g1', 'root');
+    const target = await workspaceBackup(port);
+    await library.renameGame('g0', 'Diag-Drift');
+    const safety = await workspaceBackup(port);
+    const id = await prepareWorkspaceRestore(port, target.fileText, safety);
+    const barrier = await inspectDurableStorageBarrier(port.db, 'guest');
+    assert.equal(barrier.reason, 'recoverable');
+    assert.equal(barrier.detail, 'workspace_restore');
+    assert.equal(barrier.recoverable, true);
+    await assert.rejects(
+      port.db.withTransaction((tx) => libraryRoute(tx, 'guest')),
+    );
+    const diag = await readRehearsalRestoreDiagnostics(port);
+    assert.equal(diag.pending, true);
+    assert.equal(diag.phase, 'sealed');
+    assert.equal(diag.cursor, 0);
+    assert.equal(diag.source, 1);
+    assert.equal(diag.target, 2);
+    assert.match(diag.detail, /phase sealed/);
+    assert.equal(await control(port.db, 'guest', 'restore_intent'), id);
+    const verify = await verifyIndependentlyAfterReopen(port.db, 'guest');
+    assert.equal(verify.restorePending, true);
+    assert.equal(verify.integrityOk, false);
+    assert.equal(verify.barrier.detail, 'workspace_restore');
+    clearProductRehearsalSession();
+    __setProductRehearsalPortForTests(null);
+    const session = await ensureProductRehearsalSession({
+      kv: port.kv,
+      openDb: async () => port.db,
+      reopen: async () => port.reopen(),
+      gameCount: 100,
+    });
+    assert.equal(session.attached, true);
+    assert.equal(getLastRehearsalRestoreRecovery().state, 'resumed');
+    const after = await readRehearsalRestoreDiagnostics(port);
+    assert.equal(after.pending, false);
+    assert.equal(await control(port.db, 'guest', 'restore_intent'), '');
   } finally {
     bundle.invalidate();
     setActiveGameLibraryStore(null);

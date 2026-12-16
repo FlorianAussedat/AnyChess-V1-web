@@ -2,7 +2,7 @@
  * Isolated product-rehearsal console — only meaningful when
  * `isProductRehearsalRuntime()` is true.
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -17,8 +17,10 @@ import { isProductRehearsalRuntime } from '@/lib/gameLibrary/sqlite/productRehea
 import {
   ensureProductRehearsalSession,
   getProductRehearsalPort,
+  readRehearsalRestoreDiagnostics,
   reloadRehearsalFixture,
 } from '@/lib/gameLibrary/sqlite/productRehearsalSession.ts';
+import { RehearsalIdentityCard } from '@/components/rehearsal/RehearsalIdentityCard';
 import { REHEARSAL_FIXTURE_SIZES } from '@/lib/gameLibrary/sqlite/productRehearsalFixtures.ts';
 import {
   armPhysicalBreakpoint,
@@ -36,7 +38,6 @@ import { getActiveGameLibraryStore } from '@/lib/gameLibrary/activeLibraryStore.
 import { getCombinedBusyLock } from '@/lib/storage/storageCoordination.ts';
 import { copyToClipboard } from '@/lib/clipboard';
 import { readNativeFreeDiskBytes } from '@/lib/storageLab/diskSpace.ts';
-import { formatIdentityValue } from '@/lib/gameLibrary/sqlite/rehearsalBuildIdentityCore.ts';
 import {
   readRehearsalBuildIdentity,
   type RehearsalBuildIdentity,
@@ -53,6 +54,13 @@ type Status = {
   backend: string | null;
   /** Durable SQLite barrier reason from the latest live Verify sample. */
   barrier: string;
+  barrierDetail: string | null;
+  barrierReasonFr: string;
+  barrierRecoverable: boolean | null;
+  recoveryState: string;
+  recoveryDetail: string;
+  restorePhase: string | null;
+  restoreCursor: number | null;
   /** Process-local exclusive lock only — not durable restore_intent. */
   busy: string | null;
   restorePending: boolean | null;
@@ -71,16 +79,30 @@ export default function RehearsalConsoleScreen() {
   const router = useRouter();
   const allowed = isProductRehearsalRuntime();
   const [busy, setBusy] = useState(false);
+  const [identity, setIdentity] = useState<RehearsalBuildIdentity | null>(null);
+  const [identityReady, setIdentityReady] = useState(false);
+  const identityRef = useRef<RehearsalBuildIdentity | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [reportJson, setReportJson] = useState<string>('');
 
+  const rememberIdentity = useCallback((next: RehearsalBuildIdentity | null) => {
+    if (next) {
+      identityRef.current = next;
+      setIdentity(next);
+      setIdentityReady(true);
+      return next;
+    }
+    setIdentityReady(true);
+    return identityRef.current;
+  }, []);
+
   const refresh = useCallback(async () => {
     const extra = (Constants.expoConfig?.extra ?? {}) as Record<string, unknown>;
-    let identity: RehearsalBuildIdentity | null = null;
+    let identity: RehearsalBuildIdentity | null = identityRef.current;
     try {
-      identity = await readRehearsalBuildIdentity();
+      identity = rememberIdentity(await readRehearsalBuildIdentity());
     } catch {
-      identity = null;
+      identity = rememberIdentity(null);
     }
     const store = getActiveGameLibraryStore();
     let gameCount: number | null = null;
@@ -97,10 +119,15 @@ export default function RehearsalConsoleScreen() {
     const port = getProductRehearsalPort();
     let integrityOk: boolean | null = null;
     let durableBarrier = 'none';
+    let barrierDetail: string | null = null;
+    let barrierReasonFr = 'aucune barrière durable observée';
+    let barrierRecoverable: boolean | null = null;
     let restorePending: boolean | null = null;
     let writableBlocked: boolean | null = null;
     let handleExpired: boolean | null = null;
     let verifyCapturedAtIso: string | null = null;
+    const restoreDiag = await readRehearsalRestoreDiagnostics(port);
+    const recovery = restoreDiag.recovery;
     if (port) {
       try {
         const verify = await verifyIndependentlyAfterReopen(port.db, port.owner);
@@ -109,6 +136,9 @@ export default function RehearsalConsoleScreen() {
         backend = verify.backend;
         integrityOk = verify.integrityOk;
         durableBarrier = verify.barrier.reason;
+        barrierDetail = verify.barrier.detail ?? null;
+        barrierReasonFr = verify.barrier.reasonFr;
+        barrierRecoverable = verify.barrier.recoverable;
         restorePending = verify.restorePending;
         writableBlocked = verify.writableBlocked;
         handleExpired = verify.handleExpired;
@@ -120,8 +150,13 @@ export default function RehearsalConsoleScreen() {
           writableBlocked = true;
           integrityOk = false;
           durableBarrier = 'sqlite_handle_expired';
+          barrierReasonFr = 'Le handle SQLite est périmé.';
+          barrierRecoverable = true;
         }
       }
+    }
+    if (restorePending == null && restoreDiag.pending != null) {
+      restorePending = restoreDiag.pending;
     }
     let freeDiskBytes: number | null = null;
     try {
@@ -147,6 +182,15 @@ export default function RehearsalConsoleScreen() {
       folderCount,
       backend,
       barrier: durableBarrier,
+      barrierDetail,
+      barrierReasonFr,
+      barrierRecoverable,
+      recoveryState: recovery.state,
+      recoveryDetail: restoreDiag.pending
+        ? restoreDiag.detail
+        : recovery.detail,
+      restorePhase: restoreDiag.phase,
+      restoreCursor: restoreDiag.cursor,
       busy: lock?.kind ?? null,
       restorePending,
       writableBlocked,
@@ -191,6 +235,13 @@ export default function RehearsalConsoleScreen() {
       folderCount: next.folderCount,
       backend: next.backend,
       barrier: next.barrier,
+      barrierDetail: next.barrierDetail,
+      barrierReasonFr: next.barrierReasonFr,
+      barrierRecoverable: next.barrierRecoverable,
+      recoveryState: next.recoveryState,
+      recoveryDetail: next.recoveryDetail,
+      restorePhase: next.restorePhase,
+      restoreCursor: next.restoreCursor,
       busy: next.busy,
       restorePending: next.restorePending,
       writableBlocked: next.writableBlocked,
@@ -206,23 +257,26 @@ export default function RehearsalConsoleScreen() {
     // Do not embed the full report JSON in the ScrollView on every refresh —
     // the blob pushed Maestro past footer results (scenario E). Export still
     // materializes a preview below.
-  }, []);
+  }, [rememberIdentity]);
 
   useEffect(() => {
     if (!allowed) return;
     void (async () => {
-      let identity: RehearsalBuildIdentity | null = null;
       try {
-        identity = await readRehearsalBuildIdentity();
+        rememberIdentity(await readRehearsalBuildIdentity());
       } catch {
-        identity = null;
+        rememberIdentity(null);
       }
+      const shown = identityRef.current;
       try {
         await ensureProductRehearsalSession();
         await refresh();
       } catch (error) {
         const sessionError = error instanceof Error ? error.message : String(error);
         let barrier = 'session_error';
+        let barrierDetail: string | null = null;
+        let barrierReasonFr = 'L’attachement de session a échoué.';
+        let barrierRecoverable: boolean | null = null;
         let restorePending: boolean | null = null;
         let writableBlocked: boolean | null = null;
         let handleExpired: boolean | null = null;
@@ -230,12 +284,16 @@ export default function RehearsalConsoleScreen() {
         let generation: string | null = null;
         let backend: string | null = null;
         let verifyCapturedAtIso: string | null = null;
+        const restoreDiag = await readRehearsalRestoreDiagnostics(getProductRehearsalPort());
         try {
           const { getOpeningsSqliteDb } = await import('@/lib/openingsSqlite/openingsDbSingleton');
           const db = await getOpeningsSqliteDb();
           const verify = await verifyIndependentlyAfterReopen(db, 'guest');
           rememberVerify(verify);
           barrier = verify.barrier.reason;
+          barrierDetail = verify.barrier.detail ?? null;
+          barrierReasonFr = verify.barrier.reasonFr;
+          barrierRecoverable = verify.barrier.recoverable;
           restorePending = verify.restorePending;
           writableBlocked = verify.writableBlocked;
           handleExpired = verify.handleExpired;
@@ -246,16 +304,26 @@ export default function RehearsalConsoleScreen() {
         } catch {
           barrier = 'session_error';
         }
+        if (restorePending == null && restoreDiag.pending != null) {
+          restorePending = restoreDiag.pending;
+        }
         setStatus({
           variant: 'rehearsal',
           packageName: Constants.expoConfig?.android?.package ?? 'unknown',
-          gitSha: String(identity?.jsGitSha ?? Constants.expoConfig?.extra?.gitSha ?? 'local'),
-          identity,
+          gitSha: String(shown?.jsGitSha ?? Constants.expoConfig?.extra?.gitSha ?? 'local'),
+          identity: shown,
           generation,
           gameCount: null,
           folderCount: null,
           backend,
           barrier,
+          barrierDetail,
+          barrierReasonFr,
+          barrierRecoverable,
+          recoveryState: restoreDiag.recovery.state,
+          recoveryDetail: restoreDiag.pending ? restoreDiag.detail : restoreDiag.recovery.detail,
+          restorePhase: restoreDiag.phase,
+          restoreCursor: restoreDiag.cursor,
           busy: null,
           restorePending,
           writableBlocked,
@@ -270,7 +338,7 @@ export default function RehearsalConsoleScreen() {
         });
       }
     })();
-  }, [allowed, refresh]);
+  }, [allowed, refresh, rememberIdentity]);
 
   const run = async (label: string, fn: () => Promise<void>) => {
     if (busy) return;
@@ -327,32 +395,16 @@ export default function RehearsalConsoleScreen() {
         AnyChess.
       </Text>
 
+      <RehearsalIdentityCard identity={identity} />
+      {!identityReady ? (
+        <Text style={styles.hint}>Lecture de l’identité native et JS…</Text>
+      ) : null}
+
       {status ? (
         <View style={styles.card} testID="rehearsal-console-status">
           <Row label="Variante" value={status.variant} />
           <Row label="Package" value={status.packageName} />
           <Row label="SHA" value={status.gitSha} />
-          <Row
-            label="versionCode natif"
-            value={formatIdentityValue(status.identity?.nativeVersionCode)}
-          />
-          <Row label="SHA build natif" value={formatIdentityValue(status.identity?.nativeGitSha)} />
-          <Row label="SHA JS config" value={formatIdentityValue(status.identity?.jsGitSha)} />
-          <Row
-            label="SHA bundle JS"
-            value={formatIdentityValue(
-              status.identity?.jsBundleSha256Executed ?? status.identity?.jsBundleSha256Packed,
-            )}
-          />
-          <Row
-            label="Origine bundle"
-            value={formatIdentityValue(status.identity?.bundleOriginDetail)}
-          />
-          {status.identity?.identityMismatch ? (
-            <Row label="Cohérence" value="écart natif / JS" />
-          ) : (
-            <Row label="Cohérence" value={status.identity ? 'natif = JS' : 'indisponible'} />
-          )}
           <View testID={`rehearsal-backend-${status.backend ?? 'none'}`}>
             <Row label="Backend" value={status.backend ?? '—'} />
           </View>
@@ -381,6 +433,36 @@ export default function RehearsalConsoleScreen() {
           <View testID={`rehearsal-barrier-${status.barrier}`}>
             <Row label="Barrière durable" value={status.barrier} />
           </View>
+          <Row label="Détail barrière" value={status.barrierDetail ?? 'aucun'} />
+          <Row label="Barrière (libellé)" value={status.barrierReasonFr} />
+          <Row
+            label="Barrière récupérable"
+            value={
+              status.barrierRecoverable == null
+                ? '—'
+                : status.barrierRecoverable
+                  ? 'oui, reprise possible'
+                  : 'non'
+            }
+          />
+          <View testID={`rehearsal-recovery-${status.recoveryState}`}>
+            <Row label="Récupération" value={status.recoveryState} />
+          </View>
+          <Row label="Détail récupération" value={status.recoveryDetail} />
+          <Row
+            label="Phase restauration"
+            value={
+              status.restorePhase == null
+                ? status.restorePending
+                  ? 'en attente, phase illisible'
+                  : 'aucune'
+                : status.restorePhase
+            }
+          />
+          <Row
+            label="Curseur restauration"
+            value={status.restoreCursor == null ? '—' : String(status.restoreCursor)}
+          />
           <View testID={`rehearsal-session-error-${status.sessionError ? 'set' : 'none'}`}>
             <Row label="Erreur de session" value={status.sessionError ?? 'aucune'} />
           </View>
@@ -452,7 +534,12 @@ export default function RehearsalConsoleScreen() {
           </Text>
         </View>
       ) : (
-        <ActivityIndicator color="#E8B84A" />
+        <>
+          <ActivityIndicator color="#E8B84A" />
+          <Text style={styles.hint}>
+            Attachement du stockage en cours. L’identité ci-dessus ne dépend pas de cet attachement.
+          </Text>
+        </>
       )}
 
       <Text style={styles.section}>Jeux synthétiques</Text>
@@ -705,6 +792,13 @@ export default function RehearsalConsoleScreen() {
             folderCount: status.folderCount,
             backend: status.backend,
             barrier: status.barrier,
+            barrierDetail: status.barrierDetail,
+            barrierReasonFr: status.barrierReasonFr,
+            barrierRecoverable: status.barrierRecoverable,
+            recoveryState: status.recoveryState,
+            recoveryDetail: status.recoveryDetail,
+            restorePhase: status.restorePhase,
+            restoreCursor: status.restoreCursor,
             busy: status.busy,
             restorePending: status.restorePending,
             writableBlocked: status.writableBlocked,
@@ -752,6 +846,13 @@ export default function RehearsalConsoleScreen() {
                   folderCount: status.folderCount,
                   backend: status.backend,
                   barrier: status.barrier,
+                  barrierDetail: status.barrierDetail,
+                  barrierReasonFr: status.barrierReasonFr,
+                  barrierRecoverable: status.barrierRecoverable,
+                  recoveryState: status.recoveryState,
+                  recoveryDetail: status.recoveryDetail,
+                  restorePhase: status.restorePhase,
+                  restoreCursor: status.restoreCursor,
                   busy: status.busy,
                   restorePending: status.restorePending,
                   writableBlocked: status.writableBlocked,
@@ -781,8 +882,9 @@ export default function RehearsalConsoleScreen() {
       {!!reportJson && <Text style={styles.report}>{reportJson}</Text>}
 
       <Text style={styles.limit}>
-        Limitation vc1 : reprise workspace depuis l’écran de démarrage produit reste absente. Les
-        restaurations s’exercent via cette console et les frontiers restore. Aucun reset silencieux.
+        Au démarrage, une restauration en attente est reprise si le plan se vérifie encore ; sinon
+        l’abandon n’a lieu qu’après vérification de la génération active. Aucun reset silencieux.
+        L’état affiché est celui observé, jamais une conservation supposée.
       </Text>
       </ScrollView>
       {/* Sticky footer: always on-screen for Maestro (scroll position cannot hide it). */}

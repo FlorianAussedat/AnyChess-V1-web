@@ -264,6 +264,8 @@ export default function MesDonneesScreen() {
               actions: [{ label: t('common.close'), onPress: () => {} }],
             });
             await refresh();
+          } catch {
+            setError(t('backup.restoreFailedUnconfirmed'));
           } finally {
             setBusy(false);
           }

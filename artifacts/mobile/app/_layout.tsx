@@ -49,6 +49,15 @@ import {
 import { StorageLabScreen } from '@/components/storageLab/StorageLabScreen.tsx';
 import { isProductRehearsalRuntime } from '@/lib/gameLibrary/sqlite/productRehearsalRuntime.ts';
 import { RehearsalBootScreen } from '@/components/rehearsal/RehearsalBootScreen.tsx';
+import { RehearsalIdentityCard } from '@/components/rehearsal/RehearsalIdentityCard';
+import {
+  readRehearsalBuildIdentity,
+  type RehearsalBuildIdentity,
+} from '@/lib/gameLibrary/sqlite/rehearsalBuildIdentity.ts';
+import {
+  readRehearsalRestoreDiagnostics,
+  type RehearsalRestoreDiagnostics,
+} from '@/lib/gameLibrary/sqlite/productRehearsalSession.ts';
 
 holdNativeSplash();
 
@@ -126,11 +135,29 @@ function PersonalBackupRecoveryScreen({
   const [diagnosticBusy, setDiagnosticBusy] = useState(false);
   const [diagnosticCopied, setDiagnosticCopied] = useState(false);
   const [rehearsalRuntime, setRehearsalRuntime] = useState(false);
+  const [identity, setIdentity] = useState<RehearsalBuildIdentity | null>(null);
+  const [restoreDiag, setRestoreDiag] = useState<RehearsalRestoreDiagnostics | null>(null);
   const fr = language === 'fr';
   useEffect(() => {
     let cancelled = false;
     void import('@/lib/gameLibrary/sqlite/productRehearsalRuntime.ts').then((mod) => {
-      if (!cancelled) setRehearsalRuntime(mod.isProductRehearsalRuntime());
+      const rehearsal = mod.isProductRehearsalRuntime();
+      if (!cancelled) setRehearsalRuntime(rehearsal);
+      if (!rehearsal) return;
+      void readRehearsalBuildIdentity()
+        .then((next) => {
+          if (!cancelled) setIdentity(next);
+        })
+        .catch(() => {
+          if (!cancelled) setIdentity(null);
+        });
+      void readRehearsalRestoreDiagnostics()
+        .then((next) => {
+          if (!cancelled) setRestoreDiag(next);
+        })
+        .catch(() => {
+          if (!cancelled) setRestoreDiag(null);
+        });
     });
     return () => {
       cancelled = true;
@@ -185,9 +212,20 @@ function PersonalBackupRecoveryScreen({
       </Text>
       <Text style={styles.recoveryBody}>
         {fr
-          ? 'Chargement et synchronisation suspendus. Conservez les fichiers et l’installation. Si le problème persiste, demandez une récupération assistée avec le code ci-dessus.'
-          : 'Loading and sync are paused. Keep your files and the app installed. If the issue persists, request assisted recovery with the code above.'}
+          ? 'Chargement et synchronisation suspendus. Ne désinstallez pas l’application et n’effacez pas ses données. Aucune conservation ni restauration n’est affirmée sans vérification. Si le problème persiste, demandez une récupération assistée avec le code ci-dessus.'
+          : 'Loading and sync are paused. Do not uninstall the app or clear its data. Nothing is claimed kept or restored without verification. If the issue persists, request assisted recovery with the code above.'}
       </Text>
+      {rehearsalRuntime ? <RehearsalIdentityCard identity={identity} compact /> : null}
+      {rehearsalRuntime ? (
+        <Text selectable style={styles.recoveryBody}>
+          {fr ? 'Récupération' : 'Recovery'}: {restoreDiag?.recovery.state ?? '—'}
+          {'\n'}
+          {restoreDiag?.detail ??
+            (fr
+              ? 'État de restauration non lu.'
+              : 'Restore state not read.')}
+        </Text>
+      ) : null}
       {button(fr ? 'English' : 'Français', () => setLanguage(fr ? 'en' : 'fr'))}
       {button(
         busy ? (fr ? 'Vérification…' : 'Checking…') : fr ? 'Réessayer' : 'Retry',

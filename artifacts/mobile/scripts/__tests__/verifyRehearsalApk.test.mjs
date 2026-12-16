@@ -15,7 +15,7 @@ function goodFacts(overrides = {}) {
   return {
     packageName: 'com.anychess.storage.rehearsal',
     versionName: '0.0.9',
-    versionCode: 10,
+    versionCode: 11,
     nativeCode: ['arm64-v8a'],
     certSha256: cert.certSha256,
     debuggable: false,
@@ -24,7 +24,7 @@ function goodFacts(overrides = {}) {
     fileSha256: 'aa'.repeat(32),
     nativeGitSha: GIT,
     configGitSha: GIT,
-    configVersionCode: 10,
+    configVersionCode: 11,
     configUpdatesEnabled: false,
     packedBundleSha256: BUNDLE,
     bundleShaAsset: BUNDLE,
@@ -35,7 +35,7 @@ function goodFacts(overrides = {}) {
 
 test('accepts a coherent rehearsal APK identity', () => {
   const summary = evaluateRehearsalApkFacts(goodFacts(), {
-    versionCode: 10,
+    versionCode: 11,
     expectedGitSha: GIT,
     abi: 'arm64-v8a',
   });
@@ -48,7 +48,7 @@ test('rejects vc7 SHA baked into a claimed later APK', () => {
       nativeGitSha: '78fd1dfd69881b86c850498b8efe093a1d99e010',
       configGitSha: '78fd1dfd69881b86c850498b8efe093a1d99e010',
     }),
-    { versionCode: 10, expectedGitSha: GIT },
+    { versionCode: 11, expectedGitSha: GIT },
   );
   assert.equal(summary.ok, false);
   assert.match(summary.errors.join('; '), /78fd1dfd69881b86c850498b8efe093a1d99e010/);
@@ -57,14 +57,14 @@ test('rejects vc7 SHA baked into a claimed later APK', () => {
 test('rejects native/config SHA split and stale Hermes hash', () => {
   const split = evaluateRehearsalApkFacts(
     goodFacts({ configGitSha: '78fd1dfd69881b86c850498b8efe093a1d99e010' }),
-    { versionCode: 10, expectedGitSha: GIT },
+    { versionCode: 11, expectedGitSha: GIT },
   );
   assert.equal(split.ok, false);
   assert.match(split.errors.join('; '), /native gitSha/);
 
   const stale = evaluateRehearsalApkFacts(
     goodFacts({ packedBundleSha256: '11'.repeat(32) }),
-    { versionCode: 10, expectedGitSha: GIT },
+    { versionCode: 11, expectedGitSha: GIT },
   );
   assert.equal(stale.ok, false);
   assert.match(stale.errors.join('; '), /packed JS bundle sha256/);
@@ -72,7 +72,7 @@ test('rejects native/config SHA split and stale Hermes hash', () => {
 
 test('rejects missing paginated-export strings in the Hermes bundle', () => {
   const summary = evaluateRehearsalApkFacts(goodFacts({ bundleStrings: ['libraryCounts'] }), {
-    versionCode: 10,
+    versionCode: 11,
     expectedGitSha: GIT,
   });
   assert.equal(summary.ok, false);

@@ -228,7 +228,7 @@ const outName =
   variant === 'stable'
     ? 'AnyChess-Stable-V0.0.7.apk'
     : variant === 'rehearsal'
-      ? 'AnyChess-Storage-Rehearsal-0.0.9-vc10.apk'
+      ? 'AnyChess-Storage-Rehearsal-0.0.9-vc11.apk'
       : 'AnyChess-Dev.apk';
 const out = path.join(outDir, outName);
 fs.copyFileSync(built, out);
@@ -245,7 +245,7 @@ if (variant === 'rehearsal') {
     path.join(MOBILE_ROOT, 'scripts', 'verify-rehearsal-apk.mjs'),
     out,
     '--version-code',
-    '10',
+    '11',
     '--abi',
     abi.split(',')[0],
   ];

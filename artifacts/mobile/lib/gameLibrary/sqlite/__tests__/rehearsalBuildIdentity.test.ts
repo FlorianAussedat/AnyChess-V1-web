@@ -91,9 +91,11 @@ test('identity mismatch flags native/JS SHA split and Expo update loads', () => 
 
 test('rehearsal console source exposes native/JS provenance rows', () => {
   const src = readFileSync(join(root, 'app/rehearsal/index.tsx'), 'utf8');
-  assert.match(src, /versionCode natif/);
-  assert.match(src, /SHA build natif/);
-  assert.match(src, /SHA bundle JS/);
-  assert.match(src, /Origine bundle/);
+  const card = readFileSync(join(root, 'components/rehearsal/RehearsalIdentityCard.tsx'), 'utf8');
+  assert.match(card, /versionCode natif/);
+  assert.match(card, /SHA build natif/);
+  assert.match(card, /SHA bundle JS/);
+  assert.match(card, /Origine bundle/);
+  assert.match(src, /RehearsalIdentityCard/);
   assert.match(src, /readRehearsalBuildIdentity/);
 });

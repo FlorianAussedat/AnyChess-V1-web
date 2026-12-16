@@ -195,6 +195,13 @@ export type RehearsalConsoleSnapshot = {
   folderCount?: number | null;
   backend?: string | null;
   barrier?: string;
+  barrierDetail?: string | null;
+  barrierReasonFr?: string | null;
+  barrierRecoverable?: boolean | null;
+  recoveryState?: string | null;
+  recoveryDetail?: string | null;
+  restorePhase?: string | null;
+  restoreCursor?: number | null;
   busy?: string | null;
   restorePending?: boolean | null;
   writableBlocked?: boolean | null;
