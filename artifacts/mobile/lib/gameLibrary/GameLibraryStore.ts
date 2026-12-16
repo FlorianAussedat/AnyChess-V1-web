@@ -107,9 +107,12 @@ export class GameLibraryStore {
     const port = this.rehearsal;
     if (!port || !this.published) throw Error('consumer_suspended');
     const epoch = this.viewEpoch;
-    const present = this.capturePresentation();
     const { applyRehearsalEdit } = await import('./sqlite/rehearsalEdits.ts');
-    const result = await applyRehearsalEdit(port, edit, () => present(() => {}));
+    // View epoch only. Identity, epoch and generation are checked by the edit coordinator.
+    // Consumer admission stays on the published store and does not gate this import.
+    const result = await applyRehearsalEdit(port, edit, async () => {
+      if (epoch !== this.viewEpoch) throw Error('stale_library');
+    });
     const { openPublishedStore } = await import('./sqlite/publishedStore.ts');
     const { libraryRoute } = await import('./sqlite/migrationCoordinator.ts');
     const next = await openPublishedStore(port.db, port.owner, port.kv);

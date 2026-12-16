@@ -10,7 +10,7 @@ import type { GameLibrarySnapshot } from '../types.ts';
 import type { OpeningsSqlDatabase as Db } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { isUnfiledGameFolder, UNFILED_GAME_FOLDER_ID } from '../unfiledFolder.ts';
 import { requireProof as check } from './historicalLibrary.ts';
-import { openPublishedStore } from './publishedStore.ts';
+import { assertLibraryContinuity, openPublishedStore, type LibraryContinuity } from './publishedStore.ts';
 import { libraryRoute } from './migrationCoordinator.ts';
 import { sealMutation } from './publishedArchive.ts';
 import { importDoneKey, importJournalKey } from './importAdmission.ts';
@@ -52,6 +52,10 @@ type ImportJournal = {
   cursor: number;
   total: number;
   ids: string[];
+  epoch: number;
+  generation: string;
+  lock: string;
+  identity: string | null;
 };
 
 function asStored(game: DurableImportGame): StoredGameRecord {
@@ -74,7 +78,10 @@ async function readJournal(tx: Db, owner: string, generation: number): Promise<I
       typeof parsed.digest === 'string' &&
       Number.isSafeInteger(parsed.cursor) &&
       Number.isSafeInteger(parsed.total) &&
-      Array.isArray(parsed.ids),
+      Array.isArray(parsed.ids) &&
+      Number.isSafeInteger(parsed.epoch) &&
+      typeof parsed.generation === 'string' &&
+      typeof parsed.lock === 'string',
     'import_conflict',
   );
   return parsed;
@@ -109,6 +116,12 @@ async function readDone(tx: Db, owner: string, generation: number, digest: strin
   );
   if (!row) return null;
   return JSON.parse(row.value) as { digest: string; operation: string; ids: string[]; total: number };
+}
+
+async function assertContinuity(port: RecoveryPort, continuity: LibraryContinuity) {
+  await port.db.withTransaction((tx) =>
+    assertLibraryContinuity(tx, port.owner, port.kv, continuity),
+  );
 }
 
 async function assertRoute(
@@ -228,12 +241,24 @@ export async function applyRehearsalEdit(
       const route = await port.db.withTransaction((tx) => libraryRoute(tx, port.owner));
       check(route.backend === 'sqlite_v1' && route.generation, 'consumer_suspended');
       const generation = Number(route.generation);
+      const continuity = await port.db.withTransaction((tx) =>
+        assertLibraryContinuity(tx, port.owner, port.kv),
+      );
 
       await assertCurrent();
       await assertOwner();
+      await assertContinuity(port, continuity);
 
       if (edit.kind === 'add' && edit.games.length > 1) {
-        const id = await applyJournaledAdd(port, edit.games, generation, route, assertCurrent, assertOwner);
+        const id = await applyJournaledAdd(
+          port,
+          edit.games,
+          generation,
+          route,
+          continuity,
+          assertCurrent,
+          assertOwner,
+        );
         await assertCurrent();
         await assertOwner();
         return emptyResult(id, route);
@@ -242,6 +267,7 @@ export async function applyRehearsalEdit(
       let id = '';
       await port.db.withTransaction(async (tx) => {
         await assertRoute(tx, port.owner, route);
+        await assertLibraryContinuity(tx, port.owner, port.kv, continuity);
         const pending = await readJournal(tx, port.owner, generation);
         check(!pending, 'import_pending');
         const store = await openPublishedStore(tx, port.owner, port.kv);
@@ -263,6 +289,7 @@ export async function applyRehearsalEdit(
 
       await assertCurrent();
       await assertOwner();
+      await assertContinuity(port, continuity);
       // Never force a full localSnapshot here — large corpora refuse page budgets.
       // Callers re-read the touched entity via published store APIs.
       const live = await port.db.withTransaction((tx) => libraryRoute(tx, port.owner));
@@ -278,12 +305,14 @@ async function applyJournaledAdd(
   games: DurableImportGame[],
   generation: number,
   route: { epoch: number; generation: string | null; backend: string },
+  continuity: LibraryContinuity,
   assertCurrent: () => Promise<void>,
   assertOwner: () => Promise<void> | void,
 ) {
   const ids = games.map((game) => game.id);
   const prepared = await port.db.withTransaction(async (tx) => {
     await assertRoute(tx, port.owner, route);
+    await assertLibraryContinuity(tx, port.owner, port.kv, continuity);
     const journal = await readJournal(tx, port.owner, generation);
     const store = await openPublishedStore(tx, port.owner, port.kv, { importResume: true });
     try {
@@ -292,6 +321,13 @@ async function applyJournaledAdd(
       if (journal) {
         check(journal.digest === digest && journal.operation === digest, 'import_conflict');
         check(journal.total === games.length && journal.ids.join('\0') === ids.join('\0'), 'import_conflict');
+        check(
+          journal.epoch === continuity.route.epoch &&
+            journal.generation === continuity.route.generation &&
+            journal.lock === continuity.route.lock &&
+            journal.identity === continuity.identity,
+          'stale_library',
+        );
         return { journal, digest, folders };
       }
       const done = await readDone(tx, port.owner, generation, digest);
@@ -321,6 +357,10 @@ async function applyJournaledAdd(
         cursor: 0,
         total: games.length,
         ids,
+        epoch: continuity.route.epoch,
+        generation: continuity.route.generation,
+        lock: continuity.route.lock,
+        identity: continuity.identity,
       };
       await tx.run('INSERT INTO game_library_meta VALUES(?,0,?,?)', [
         port.owner,
@@ -339,9 +379,11 @@ async function applyJournaledAdd(
   for (let start = prepared.journal.cursor; start < games.length; start += IMPORT_BATCH) {
     await assertCurrent();
     await assertOwner();
+    await assertContinuity(port, continuity);
     const batch = games.slice(start, start + IMPORT_BATCH);
     await port.db.withTransaction(async (tx) => {
       await assertRoute(tx, port.owner, route);
+      await assertLibraryContinuity(tx, port.owner, port.kv, continuity);
       const journal = await readJournal(tx, port.owner, generation);
       check(journal && journal.digest === digest && journal.cursor === start, 'import_conflict');
       const store = await openPublishedStore(tx, port.owner, port.kv, { importResume: true });
@@ -371,8 +413,12 @@ async function applyJournaledAdd(
   }
 
   let id = games[games.length - 1]?.id ?? '';
+  await assertCurrent();
+  await assertOwner();
+  await assertContinuity(port, continuity);
   await port.db.withTransaction(async (tx) => {
     await assertRoute(tx, port.owner, route);
+    await assertLibraryContinuity(tx, port.owner, port.kv, continuity);
     const journal = await readJournal(tx, port.owner, generation);
     check(journal && journal.digest === digest && journal.cursor === games.length, 'import_conflict');
     const store = await openPublishedStore(tx, port.owner, port.kv, { importResume: true });

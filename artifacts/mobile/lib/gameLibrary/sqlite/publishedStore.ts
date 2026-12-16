@@ -21,6 +21,74 @@ import type { GameSearchFilter, PageRequest } from './types.ts';
 // - Product Rehearsal (com.anychess.storage.rehearsal) — real AsyncStorage, not MemoryKV
 // - Node + MemoryKeyValueStorage (unit / CI harness only)
 // Stable / Preview / Dev never set product-rehearsal identity, so they stay refused.
+export type LibraryContinuity = {
+  identity: string | null;
+  route: { epoch: number; generation: string; backend: string; lock: string };
+};
+
+/**
+ * Identity, epoch, generation and publication lock.
+ * Consumer admission is a separate check and is not applied here.
+ */
+export async function assertLibraryContinuity(
+  tx: Db,
+  owner: string,
+  kv: KeyValueStorage,
+  expected?: LibraryContinuity,
+): Promise<LibraryContinuity> {
+  check(
+    isStorageLabRuntime() ||
+      isProductRehearsalRuntime() ||
+      (kv instanceof MemoryKeyValueStorage &&
+        typeof process !== 'undefined' &&
+        process.release?.name === 'node'),
+    'synthetic_only',
+  );
+  const seal = await tx.getFirst<{ value: string }>('SELECT value FROM meta WHERE key = ?', [
+    'fixture.02c',
+  ]);
+  check(seal?.value === 'isolated', 'synthetic_only');
+  check(await hasLibrarySchema(tx), 'library_schema_invalid');
+  check(
+    (await tx.getFirst('PRAGMA user_version'))?.user_version === 0 &&
+      (await tx.getFirst('PRAGMA foreign_keys'))?.foreign_keys === 1,
+    'library_schema_invalid',
+  );
+  const liveIdentity = await identity(kv, owner);
+  const route = await libraryRoute(tx, owner);
+  const lock = route.lock;
+  const generation = route.generation;
+  check(route.backend === 'sqlite_v1' && lock && generation, 'consumer_suspended');
+  const row = await tx.getFirst<{ detail_json: string }>(
+    'SELECT detail_json FROM migration_operations WHERE owner_id=? AND operation_id=?',
+    [owner, lock],
+  );
+  check(
+    row && JSON.parse(row.detail_json).remote === (await sha256Hex(liveIdentity ?? '')),
+    'stale_library',
+  );
+  const live: LibraryContinuity = {
+    identity: liveIdentity,
+    route: {
+      epoch: route.epoch,
+      generation,
+      backend: route.backend,
+      lock,
+    },
+  };
+  if (expected) {
+    check(live.identity === expected.identity, 'stale_library');
+    check(
+      live.route.epoch === expected.route.epoch &&
+        live.route.generation === expected.route.generation &&
+        live.route.backend === expected.route.backend &&
+        live.route.lock === expected.route.lock,
+      'stale_library',
+    );
+  }
+  return live;
+}
+
 export async function openPublishedStore(
   db: Db,
   owner: string,
