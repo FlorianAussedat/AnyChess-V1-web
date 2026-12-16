@@ -2,7 +2,8 @@
 
 Branche : `cursor/sqlite-lot0-test-reliability-7282`.
 HEAD de reprise : `0aa8ee030ff1bfdee411c87e41a2a6af84e40e4e`.
-SHA final : `PENDING_SHA`.
+SHA de la correction des tests : `942eed0d4c3e37fc030fbb3fe44a2ed34884ecb9`.
+SHA final de livraison : HEAD de la PR #235 après le commit qui inscrit ce SHA. Ce HEAD est reporté dans le corps de la PR.
 Passe 0A acceptée sur revue de code dans le périmètre Node. Elle n'a pas été refaite.
 
 Aucun fichier produit n'a été modifié. Aucun défaut produit n'a été découvert par ces contrôles.
