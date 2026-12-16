@@ -34,6 +34,14 @@ export const REHEARSAL_DEFAULTS = {
   ],
 };
 
+function bundleHasNeedle(bundleBuf, needle) {
+  // ASCII survives as UTF-8. Hermes stores accented JS strings as UTF-16LE.
+  return (
+    bundleBuf.includes(Buffer.from(needle)) ||
+    bundleBuf.includes(Buffer.from(needle, 'utf16le'))
+  );
+}
+
 function run(cmd, cmdArgs, options = {}) {
   const result = spawnSync(cmd, cmdArgs, { encoding: options.encoding ?? 'utf8', maxBuffer: 64 * 1024 * 1024 });
   if (result.error) throw result.error;
@@ -245,7 +253,7 @@ export function inspectRehearsalApk(apkPath) {
   const bundleBuf = Buffer.isBuffer(bundle.stdout) ? bundle.stdout : Buffer.from(bundle.stdout || '');
   const packedBundleSha256 = crypto.createHash('sha256').update(bundleBuf).digest('hex');
   const bundleStrings = REHEARSAL_DEFAULTS.requiredBundleStrings.filter((needle) =>
-    bundleBuf.includes(Buffer.from(needle)),
+    bundleHasNeedle(bundleBuf, needle),
   );
 
   const enabledBlock = xml.match(
