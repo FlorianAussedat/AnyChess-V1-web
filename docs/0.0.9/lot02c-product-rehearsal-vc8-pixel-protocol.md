@@ -1,11 +1,12 @@
 # Protocole Pixel 8 Pro — Storage Rehearsal vc8
 
+**APK :** [téléchargement direct](https://github.com/FlorianAussedat/AnyChess-V1-web/releases/download/v0.0.9-storage-rehearsal-vc8/AnyChess-Storage-Rehearsal-0.0.9-vc8.apk)  
+**SHA-256 :** `daf6ead1f5364fd5a08590cb7b9dbf9fdef0383e413b947be8a05789b8663e63`  
+**SHA embarqué :** `3fdb770cec2c3e60a596c7003fee56b36e28eac4`  
 **Package :** `com.anychess.storage.rehearsal` · **versionCode 8** · arm64-v8a  
-**Certificat :** identique vc1–vc7
+**Certificat :** identique vc1–vc7 (`20:18:EA:7F:…:85:7F`)
 
 Objectif : **créer** puis **restaurer** une vraie sauvegarde personnelle `.anychess` après le NO GO vc7 (`[unknown/unknown] library_page_required`). Distinguer create / transfert Android / restore.
-
-Les URL et empreintes APK sont celles de la release vc8 une fois publiée.
 
 ## Installation
 
