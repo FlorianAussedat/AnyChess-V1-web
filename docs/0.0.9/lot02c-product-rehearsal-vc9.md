@@ -8,18 +8,22 @@ RCA : [lot02c-product-rehearsal-vc8-delivery-rca.md](./lot02c-product-rehearsal-
 
 ## Artefact
 
-Les empreintes exactes sont écrites après vérification de l’APK **retéléchargée** depuis GitHub. Voir le protocole Pixel.
-
 | Champ | Valeur |
 | --- | --- |
 | Package | `com.anychess.storage.rehearsal` |
 | Version | `0.0.9` |
 | versionCode | **9** |
 | Arch | **arm64-v8a** |
-| Certificat | identique vc1–vc8 |
+| Tag | `v0.0.9-storage-rehearsal-vc9` |
+| SHA-256 APK (build local, avant publication) | `034161f7da0d529d54b85554ca4a19086bbbe2d6d7eab1d0df8c310060ca7f99` |
+| SHA embarqué | `6b91eb45ce8b54782c3cca2fcb7302aa432c3fb7` |
+| SHA-256 bundle Hermes | `1da3ba8cab1f67a06649c34e12493480d5e2e36df41814dad06dc7dbfcdf7e1f` |
+| Certificat | `20:18:EA:7F:…:85:7F` identique vc1–vc8 |
 | Cloud | désactivé |
 | allowBackup | false |
 | Debuggable | **non** |
+
+La publication n’est close qu’après retéléchargement GitHub et nouveau passage de `verify-rehearsal-apk.mjs`.
 
 Installation **par-dessus** l’existant — **aucune désinstallation**.
 

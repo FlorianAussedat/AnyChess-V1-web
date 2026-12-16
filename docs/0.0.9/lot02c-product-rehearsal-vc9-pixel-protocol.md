@@ -1,9 +1,11 @@
 # Protocole Pixel 8 Pro — Storage Rehearsal vc9
 
+**APK :** [téléchargement direct](https://github.com/FlorianAussedat/AnyChess-V1-web/releases/download/v0.0.9-storage-rehearsal-vc9/AnyChess-Storage-Rehearsal-0.0.9-vc9.apk)  
+**SHA-256 :** `034161f7da0d529d54b85554ca4a19086bbbe2d6d7eab1d0df8c310060ca7f99`  
+**SHA embarqué :** `6b91eb45ce8b54782c3cca2fcb7302aa432c3fb7`  
+**SHA-256 bundle Hermes :** `1da3ba8cab1f67a06649c34e12493480d5e2e36df41814dad06dc7dbfcdf7e1f`  
 **Package :** `com.anychess.storage.rehearsal` · **versionCode 9** · arm64-v8a  
 **Certificat :** identique vc1–vc8 (`20:18:EA:7F:…:85:7F`)
-
-Les URL, SHA-256 APK et SHA git embarqué sont ceux de la release GitHub vc9, vérifiés sur le fichier retéléchargé.
 
 Objectif : prouver d’abord **quel binaire tourne**, puis créer / restaurer un `.anychess`. Distinguer identité, create, transfert, restore.
 
@@ -14,9 +16,9 @@ Objectif : prouver d’abord **quel binaire tourne**, puis créer / restaurer un
 3. Ouvrir → console. Recopier **toutes** les lignes d’identité :
    - SHA
    - versionCode natif — attendu **9**
-   - SHA build natif
-   - SHA JS config
-   - SHA bundle JS
+   - SHA build natif — attendu `6b91eb45ce8b54782c3cca2fcb7302aa432c3fb7`
+   - SHA JS config — même valeur
+   - SHA bundle JS — attendu `1da3ba8cab1f67a06649c34e12493480d5e2e36df41814dad06dc7dbfcdf7e1f`
    - Origine bundle — attendu `apk-embedded…`
    - Cohérence — attendu `natif = JS`
 4. Si versionCode natif ≠ 9 **ou** SHA natif = `78fd1dfd…` / `3fdb770…` : l’APK vc9 n’est pas celle qui tourne. Arrêter la recette create. Joindre ces lignes.
