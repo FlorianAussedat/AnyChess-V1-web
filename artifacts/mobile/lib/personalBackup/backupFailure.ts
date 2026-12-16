@@ -17,6 +17,7 @@ export type PersonalBackupFailurePhase =
 export type PersonalBackupFailureCode =
   | 'consumer_suspended'
   | 'library_published_no_port'
+  | 'library_page_required'
   | 'sqlite_handle_expired'
   | 'synthetic_only'
   | 'score_unavailable'
@@ -43,6 +44,7 @@ const CODE_PHASE: Partial<
 > = {
   consumer_suspended: 'admission',
   library_published_no_port: 'admission',
+  library_page_required: 'collect',
   sqlite_handle_expired: 'admission',
   synthetic_only: 'admission',
   score_unavailable: 'collect',
@@ -62,6 +64,7 @@ function matchCode(message: string): PersonalBackupFailureCode {
   if (/consumer_suspended/.test(message)) return 'consumer_suspended';
   if (/library_published_backup_requires_workspace_port/.test(message))
     return 'library_published_no_port';
+  if (/library_page_required/.test(message)) return 'library_page_required';
   if (/sqlite_handle_expired|NullPointerException.*NativeDatabase/i.test(message))
     return 'sqlite_handle_expired';
   if (/synthetic_only/.test(message)) return 'synthetic_only';

@@ -120,14 +120,14 @@ export default function SauvegardesScreen() {
       // from the active library store (games/folders) plus last-export meta.
       try {
         const store = getActiveGameLibraryStore();
-        const snap = await store.getSnapshot();
+        const counts = await store.libraryCounts();
         setLiveInventory({
-          folderCount: snap.folders.length,
+          folderCount: counts.folders,
           fileCount: 0,
           lineCount: 0,
           sheetCount: 0,
           attemptCount: 0,
-          gameCount: snap.games.length,
+          gameCount: counts.games,
           preferencesIncluded: last?.inventory.preferencesIncluded ?? false,
           docKeyCount: last?.inventory.docKeyCount ?? 0,
           scoreEventCount: last?.inventory.scoreEventCount,

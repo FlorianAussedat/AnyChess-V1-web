@@ -173,6 +173,19 @@ export class GameLibraryStore {
     this.loadError = null;
   }
 
+  async libraryCounts(): Promise<{ games: number; folders: number; deleted: number }> {
+    if (this.published) {
+      const counts = await this.published.count();
+      return { games: counts.games, folders: counts.folders, deleted: counts.deleted };
+    }
+    const snap = await this.getSnapshot();
+    return {
+      games: snap.games.length,
+      folders: snap.folders.length,
+      deleted: snap.syncDeletedIds?.length ?? 0,
+    };
+  }
+
   async getSnapshot(): Promise<GameLibrarySnapshot> {
     if (this.published) return this.published.snapshot();
 

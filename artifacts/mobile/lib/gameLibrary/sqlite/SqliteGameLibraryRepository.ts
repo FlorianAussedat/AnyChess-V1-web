@@ -407,6 +407,23 @@ export class SqliteGameLibraryRepository implements GameLibraryRepository {
     });
   }
 
+  /** Page tombstones for backup export. UI snapshots stay budget-gated. */
+  async listDeletedPage(offset: number, limit = 100) {
+    if (!Number.isSafeInteger(offset) || offset < 0) throw Error('page_cursor_invalid');
+    if (!Number.isFinite(limit)) throw new Error('page_limit_invalid');
+    const size = Math.max(1, Math.min(Math.floor(limit), 500));
+    return this.scoped(async (tx, scope) => {
+      const rows = await tx.getAll<{ id: string }>(
+        `SELECT id FROM game_deleted_entities
+         WHERE workspace_id = ? AND generation = ?
+         ORDER BY id
+         LIMIT ? OFFSET ?`,
+        [scope.workspaceId, scope.generation, size + 1, offset],
+      );
+      return rows.map((row) => row.id);
+    });
+  }
+
   async folderSlice(parentId: string | null | undefined, offset: number) {
     if (!Number.isSafeInteger(offset) || offset < 0) throw Error('page_cursor_invalid');
     return this.scoped(async (tx, scope) => {

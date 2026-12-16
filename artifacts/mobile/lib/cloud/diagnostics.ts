@@ -17,7 +17,7 @@ export type CloudErrorKind =
  * not rewrite them into opaque kinds (e.g. consumer_suspended → local_storage).
  */
 const PRESERVED_LOCAL_DOMAIN_MESSAGE =
-  /^(consumer_suspended|storage_busy|synthetic_only|stale_library|library_schema_invalid|library_published_backup_requires_workspace_port|sqlite_handle_expired|concurrent_mutation_during_export|concurrent_mutation|docs_changed_during_collect|account_changed|score_attachment_too_large|score_unavailable|cloud_op_blocked:busy|diagnoseStorage_unavailable)$/;
+  /^(consumer_suspended|storage_busy|synthetic_only|stale_library|library_schema_invalid|library_published_backup_requires_workspace_port|library_page_required|sqlite_handle_expired|concurrent_mutation_during_export|concurrent_mutation|docs_changed_during_collect|account_changed|score_attachment_too_large|score_unavailable|cloud_op_blocked:busy|diagnoseStorage_unavailable)$/;
 
 export function isPreservedLocalDomainError(error: unknown): boolean {
   if (error instanceof CloudOperationError) return false;

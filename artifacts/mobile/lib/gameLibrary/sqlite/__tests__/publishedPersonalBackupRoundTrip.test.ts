@@ -317,6 +317,128 @@ test('RecoveryPort db getter survives close+reopen (sqlite_handle_expired root)'
   await d.db.close();
 });
 
+async function walkPublishedIds(library: ReturnType<typeof getActiveGameLibraryStore>) {
+  const folderIds = new Set<string>();
+  const gameIds = new Set<string>();
+  const walkFolders = async (parentId: string | null) => {
+    let cursor: string | null = null;
+    for (;;) {
+      const page = await library.browse(parentId, cursor);
+      for (const folder of page.folders) {
+        if (folderIds.has(folder.id)) continue;
+        folderIds.add(folder.id);
+        await walkFolders(folder.id);
+      }
+      if (!page.nextCursor?.startsWith('f:')) break;
+      cursor = page.nextCursor;
+    }
+  };
+  await walkFolders(null);
+  let cursor: string | null = null;
+  for (;;) {
+    const page = await library.browse(undefined, cursor);
+    for (const game of page.games) gameIds.add(game.id);
+    if (!page.nextCursor) break;
+    cursor = page.nextCursor;
+  }
+  return { folderIds, gameIds };
+}
+
+test('Pixel vc7: published SQLite + mutation + snapshot budget still exports a complete .anychess', async () => {
+  // Same admission as Pixel Mes sauvegardes: corpus facade suspends legacy
+  // docs (consumer_suspended), then workspaceBackup must collect by pages.
+  // 1001 games exceeds the UI snapshot budget; a structural move sets
+  // mutation_revision so the old path called store.snapshot() and threw
+  // library_page_required, classified as [unknown/unknown].
+  const { d, library, bundle } = await publishedLab(1001);
+  try {
+    await seedOpenings(d.db);
+    await assert.rejects(() => library.getSnapshot(), /library_page_required/);
+    await library.moveGame('g1', 'root');
+    const mutated = await d.db.getFirst<{ value: string }>(
+      "SELECT value FROM game_library_meta WHERE workspace_id='guest' AND generation=0 AND key='mutation_revision'",
+    );
+    assert.ok(mutated?.value);
+    await assert.rejects(() => library.getSnapshot(), /library_page_required/);
+
+    const { OpeningsCorpusKeyValueStorage } = await import(
+      '../../../openingsSqlite/OpeningsCorpusKeyValueStorage.ts'
+    );
+    const { createPersonalBackup } = await import(
+      '../../../personalBackup/createBackup.ts'
+    );
+    const corpus = new OpeningsCorpusKeyValueStorage(d.kv, async () => d.db);
+    const created = await createPersonalBackup({ storage: corpus, omitProfile: true });
+    assert.match(created.fileText, /^ANYCHESS1\n/);
+    assert.equal(created.envelope.magic, 'anychess.personal-backup');
+    assert.equal(created.envelope.inventory.gameCount, 1001);
+    assert.ok(created.envelope.docs[StorageKeys.repertoires.key]);
+    assert.ok(created.envelope.docs[StorageKeys.userPreferences.key]);
+    const libraryDoc = JSON.parse(created.envelope.docs[sourceKey]!);
+    assert.equal(libraryDoc.games.length, 1001);
+    assert.equal(libraryDoc.folders.length, 2);
+    assert.deepEqual(
+      [...libraryDoc.syncDeletedIds].sort(),
+      ['old', 'removed'],
+    );
+    assert.equal(
+      libraryDoc.games.find((g: { id: string }) => g.id === 'g1')?.folderId,
+      'root',
+    );
+    assert.ok(libraryDoc.games.find((g: { extra?: unknown }) => g.id === 'g0')?.extra);
+
+    const live = await walkPublishedIds(library);
+    const backupGameIds = new Set(libraryDoc.games.map((g: { id: string }) => g.id));
+    const backupFolderIds = new Set(libraryDoc.folders.map((f: { id: string }) => f.id));
+    assert.equal(backupGameIds.size, 1001);
+    for (const id of live.gameIds) assert.ok(backupGameIds.has(id), id);
+    for (const id of live.folderIds) assert.ok(backupFolderIds.has(id), id);
+    assert.equal(live.gameIds.size, 1001);
+    // UI pages are 25; a truncated first page must not be the export.
+    assert.ok(live.gameIds.size > 25);
+    const counts = await library.libraryCounts();
+    assert.equal(counts.games, 1001);
+    assert.equal(counts.folders, 2);
+  } finally {
+    bundle.invalidate();
+    setActiveGameLibraryStore(null);
+    await d.db.close();
+  }
+});
+
+test('published backup walks folder pages beyond the 25-row UI slice', async () => {
+  const { d, library, bundle } = await publishedLab(60);
+  try {
+    for (let i = 0; i < 26; i += 1) {
+      await library.createFolder(`Pager ${i}`, 'root');
+    }
+    const snap = await library.getSnapshot();
+    assert.equal(snap.games.length, 60);
+    const { OpeningsCorpusKeyValueStorage } = await import(
+      '../../../openingsSqlite/OpeningsCorpusKeyValueStorage.ts'
+    );
+    const { createPersonalBackup } = await import(
+      '../../../personalBackup/createBackup.ts'
+    );
+    const corpus = new OpeningsCorpusKeyValueStorage(d.kv, async () => d.db);
+    const created = await createPersonalBackup({ storage: corpus, omitProfile: true });
+    const libraryDoc = JSON.parse(created.envelope.docs[sourceKey]!);
+    const counts = await library.libraryCounts();
+    assert.equal(created.envelope.inventory.gameCount, 60);
+    assert.equal(libraryDoc.games.length, 60);
+    assert.equal(libraryDoc.folders.length, counts.folders);
+    assert.ok(libraryDoc.folders.length > 25);
+    const names = new Set(libraryDoc.folders.map((f: { name: string }) => f.name));
+    for (let i = 0; i < 26; i += 1) assert.ok(names.has(`Pager ${i}`), `Pager ${i}`);
+    const gameIds = new Set(libraryDoc.games.map((g: { id: string }) => g.id));
+    assert.equal(gameIds.size, 60);
+  } finally {
+    bundle.invalidate();
+    setActiveGameLibraryStore(null);
+    await d.db.close();
+  }
+});
+
 test('published library: move is visible in live .anychess export digest', async () => {
   const { d, port, library, bundle } = await publishedLab(6);
   try {

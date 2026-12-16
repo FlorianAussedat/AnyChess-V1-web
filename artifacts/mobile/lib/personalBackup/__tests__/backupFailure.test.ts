@@ -66,6 +66,18 @@ test('wrapped CloudOperationError(local_storage) retains consumer_suspended via 
   assert.doesNotMatch(formatted, /\[admission\/unknown\]/);
 });
 
+test('Pixel vc7 library_page_required is collect, not unknown/unknown', () => {
+  const failure = classifyPersonalBackupFailure(new Error('library_page_required'));
+  assert.equal(failure.code, 'library_page_required');
+  assert.equal(failure.phase, 'collect');
+  const formatted = formatPersonalBackupFailure(
+    failure,
+    'La sauvegarde n’a pas pu être créée.',
+  );
+  assert.match(formatted, /\[collect\/library_page_required\]/);
+  assert.doesNotMatch(formatted, /\[unknown\/unknown\]/);
+});
+
 test('exact-message-only compare would miss wrapped admission — helper does not', () => {
   const wrapped = new CloudOperationError(
     'local_storage',

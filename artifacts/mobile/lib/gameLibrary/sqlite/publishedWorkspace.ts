@@ -10,6 +10,8 @@ import {
 } from '../../personalBackup/createBackup.ts';
 import { previewPersonalBackup } from '../../personalBackup/restoreBackup.ts';
 import { sha256Hex } from './fingerprints.ts';
+import { ANYCHESS_BACKUP_LIMITS } from '../../personalBackup/types.ts';
+import { utf8ByteLength } from '../../personalBackup/integrity.ts';
 import { requireProof as check } from './historicalLibrary.ts';
 import { libraryRoute } from './migrationCoordinator.ts';
 import { identity, sourceKey } from './migrationSource.ts';
@@ -50,8 +52,11 @@ async function current(tx: Db, { owner, kv }: FixtureSpace) {
     const text = await publishedDocument(tx, owner, generation, route.lock, workspace);
     return { operation: route.lock, epoch: route.epoch, generation, workspace, text };
   }
-  // After targeted edits, project live SQL. Sealed archives stay the migration
-  // proof and only contribute document/game extras that SQL does not store.
+  // After targeted edits, project live SQL through paginated reads + per-game
+  // PGN checks. The UI snapshot budget (`library_page_required`) must not
+  // truncate or refuse a personal backup of a corpus that product screens
+  // already browse by pages. Sealed archives stay the migration proof and
+  // only contribute document/game extras that SQL does not store.
   const store = await openPublishedStore(tx, owner, kv);
   const { doc: archived } = await readSealedMigrationDocument(
     tx,
@@ -60,7 +65,7 @@ async function current(tx: Db, { owner, kv }: FixtureSpace) {
     route.lock,
     workspace,
   );
-  const live = await store.snapshot();
+  const live = await store.exportLiveLibrary();
   const byId = new Map(
     (archived.games as Array<{ id: string; extra?: unknown }>).map((g) => [g.id, g]),
   );
@@ -87,6 +92,7 @@ async function current(tx: Db, { owner, kv }: FixtureSpace) {
   };
   store.retire();
   const text = JSON.stringify(merged);
+  check(utf8ByteLength(text) <= ANYCHESS_BACKUP_LIMITS.maxSingleDocBytes, 'record_too_large');
   return { operation: route.lock, epoch: route.epoch, generation, workspace, text };
 }
 

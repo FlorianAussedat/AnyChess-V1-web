@@ -121,6 +121,65 @@ export async function openPublishedStore(db: Db, owner: string, kv: KeyValueStor
     snapshot() {
       return access.run('library', (repo) => repo.localSnapshot());
     },
+    count() {
+      return access.run('library', (repo) => repo.count());
+    },
+    /**
+     * Full live library for personal backup / workspace export.
+     * Walks folder, game and tombstone pages, then loads each game with
+     * PGN digest verification. Does not use the UI snapshot budget
+     * (`library_page_required`); a short page is not treated as the end
+     * of the corpus until SQL counts match.
+     */
+    exportLiveLibrary() {
+      return access.run('library', async (repo) => {
+        const counts = await repo.count();
+        const folders = [];
+        for (;;) {
+          const slice = await repo.folderSlice(undefined, folders.length);
+          folders.push(...slice.slice(0, 25));
+          if (slice.length <= 25) break;
+        }
+        const games = [];
+        let cursor: string | null = null;
+        for (;;) {
+          const page = await repo.listGamesPage({}, { limit: 100, cursor });
+          for (const row of page.items) {
+            const game = await repo.getGame(row.id);
+            if (!game) throw Error('projection_mismatch');
+            games.push(game);
+          }
+          if (!page.nextCursor) break;
+          cursor = page.nextCursor;
+        }
+        // listGamesPage is imported_at DESC; historical snapshots are ASC.
+        games.sort((a, b) => {
+          const left = a.source?.importedAt ?? 0;
+          const right = b.source?.importedAt ?? 0;
+          if (left !== right) return left - right;
+          return a.id.localeCompare(b.id);
+        });
+        const syncDeletedIds: string[] = [];
+        for (;;) {
+          const page = await repo.listDeletedPage(syncDeletedIds.length, 100);
+          syncDeletedIds.push(...page.slice(0, 100));
+          if (page.length <= 100) break;
+        }
+        if (
+          folders.length !== counts.folders ||
+          games.length !== counts.games ||
+          syncDeletedIds.length !== counts.deleted
+        ) {
+          throw Error('count_mismatch');
+        }
+        return {
+          version: 2 as const,
+          folders,
+          games,
+          syncDeletedIds,
+        };
+      });
+    },
     rename(id: string, name: string) {
       return access.run('library', (repo) => repo.renameGame(id, name));
     },

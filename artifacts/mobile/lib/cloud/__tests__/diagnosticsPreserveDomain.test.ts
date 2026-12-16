@@ -18,6 +18,7 @@ import {
 
 test('isPreservedLocalDomainError keeps consumer_suspended', () => {
   assert.equal(isPreservedLocalDomainError(new Error('consumer_suspended')), true);
+  assert.equal(isPreservedLocalDomainError(new Error('library_page_required')), true);
   assert.equal(isPreservedLocalDomainError(new Error('storage_busy')), true);
   assert.equal(isPreservedLocalDomainError(new Error('random_io_failure')), false);
   assert.equal(

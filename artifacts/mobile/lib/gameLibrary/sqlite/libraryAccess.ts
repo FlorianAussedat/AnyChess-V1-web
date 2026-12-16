@@ -25,6 +25,7 @@ type Local = Pick<
   | 'getFolder'
   | 'listFolders'
   | 'folderSlice'
+  | 'listDeletedPage'
   | 'count'
   | 'updateGame'
   | 'createFolder'
