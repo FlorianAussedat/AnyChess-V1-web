@@ -1,0 +1,84 @@
+TAP version 13
+# (node:18593) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/lot1Atomicity.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:18593) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# [anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+# Subtest: cut before a move commit keeps the old folder and a readable sealed projection
+ok 1 - cut before a move commit keeps the old folder and a readable sealed projection
+  ---
+  duration_ms: 56.660727
+  type: 'test'
+  ...
+# Subtest: committed move keeps the new folder, one seal, and historical folder extensions
+ok 2 - committed move keeps the new folder, one seal, and historical folder extensions
+  ---
+  duration_ms: 43.60857
+  type: 'test'
+  ...
+# Subtest: sequence gap refuses the next seal and leaves the existing marker
+ok 3 - sequence gap refuses the next seal and leaves the existing marker
+  ---
+  duration_ms: 39.40334
+  type: 'test'
+  ...
+# Subtest: interrupted multi-game add keeps a journaled prefix and resumes without duplicates
+ok 4 - interrupted multi-game add keeps a journaled prefix and resumes without duplicates
+  ---
+  duration_ms: 87.61033
+  type: 'test'
+  ...
+# Subtest: disk error during a move rolls back the folder and the seal
+ok 5 - disk error during a move rolls back the folder and the seal
+  ---
+  duration_ms: 29.350928
+  type: 'test'
+  ...
+# Subtest: concurrent reader sees a complete old or complete new move
+ok 6 - concurrent reader sees a complete old or complete new move
+  ---
+  duration_ms: 22.439634
+  type: 'test'
+  ...
+# Subtest: rename stays atomic with its title seal
+ok 7 - rename stays atomic with its title seal
+  ---
+  duration_ms: 25.754692
+  type: 'test'
+  ...
+# Subtest: structural edits commit with their seal and roll back together
+ok 8 - structural edits commit with their seal and roll back together
+  ---
+  duration_ms: 98.039482
+  type: 'test'
+  ...
+# lot1 vc10 published {"revision":"vc10","refused":null,"moved":true}
+# Subtest: vc10 published fixture keeps its rows through a published move or a refusal
+ok 9 - vc10 published fixture keeps its rows through a published move or a refusal
+  ---
+  duration_ms: 533.672745
+  type: 'test'
+  ...
+# Subtest: vc10 sealed fixture resumes, then a move stays durable across reopen
+ok 10 - vc10 sealed fixture resumes, then a move stays durable across reopen
+  ---
+  duration_ms: 2388.377671
+  type: 'test'
+  ...
+# Subtest: vc11 fixture resumes from cursor 500, then a move stays durable across reopen
+ok 11 - vc11 fixture resumes from cursor 500, then a move stays durable across reopen
+  ---
+  duration_ms: 2235.218355
+  type: 'test'
+  ...
+1..11
+# tests 11
+# suites 0
+# pass 11
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 6083.918973

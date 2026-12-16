@@ -5,7 +5,7 @@ import { utf8ByteLength } from '../../personalBackup/integrity.ts';
 import { historicalLibrary, parseHistorical, requireProof as check } from './historicalLibrary.ts';
 import { inspectLibraryRoute, libraryRoute } from './migrationCoordinator.ts';
 import { identity } from './migrationSource.ts';
-import { publishedDocument, readSealedMigrationDocument } from './publishedArchive.ts';
+import { mutationSequence, publishedDocument, readSealedMigrationDocument } from './publishedArchive.ts';
 import { openPublishedStore } from './publishedStore.ts';
 import { projectionFingerprints } from './fingerprints.ts';
 import type { StoredGameRecord } from './types.ts';
@@ -30,12 +30,13 @@ export async function publishedLibraryText(
   check(route.lock && route.generation, 'backend_invalid');
   const generation = Number(route.generation);
   const workspace = await identity(kv, owner);
-  const seals = await tx.getFirst<{ n: number }>(
-    `SELECT COUNT(*) AS n FROM game_library_meta
-     WHERE workspace_id=? AND generation=0 AND key GLOB ?`,
-    [owner, 'mutation.' + generation + '.*'],
+  const pendingImport = await tx.getFirst<{ value: string }>(
+    'SELECT value FROM game_library_meta WHERE workspace_id=? AND generation=0 AND key=?',
+    [owner, 'import.journal.' + generation],
   );
-  if (!seals?.n) {
+  check(!pendingImport, 'import_pending');
+  const sealCount = await mutationSequence(tx, owner, generation);
+  if (!sealCount) {
     await openPublishedStore(tx, owner, kv, { restoreInspection });
     const text = await publishedDocument(tx, owner, generation, route.lock, workspace);
     return {
@@ -47,12 +48,6 @@ export async function publishedLibraryText(
       source: 'sealed' as const,
     };
   }
-  const revision = await tx.getFirst<{ value: string }>(
-    `SELECT value FROM game_library_meta
-     WHERE workspace_id=? AND generation=0 AND key='mutation_revision'`,
-    [owner],
-  );
-  check(revision?.value && Number(revision.value) >= seals.n, 'projection_mismatch');
   const store = await openPublishedStore(tx, owner, kv, { restoreInspection });
   const { doc: archived } = await readSealedMigrationDocument(
     tx,
@@ -75,10 +70,19 @@ export async function publishedLibraryText(
     games: unknown;
     syncDeletedIds?: unknown;
   };
+  const archivedFolders = new Map(
+    ((archived.folders ?? []) as Array<Record<string, unknown> & { id: string }>).map((folder) => [
+      folder.id,
+      folder,
+    ]),
+  );
   const merged = {
     ...docExtra,
     version: 2 as const,
-    folders: live.folders,
+    folders: live.folders.map((folder) => {
+      const prior = archivedFolders.get(folder.id);
+      return prior ? { ...prior, ...folder } : folder;
+    }),
     games: live.games.map((game) => {
       const prior = byId.get(game.id);
       return prior && Object.prototype.hasOwnProperty.call(prior, 'extra')

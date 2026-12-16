@@ -29,9 +29,57 @@ export type MutationSeal = {
   at: number;
 };
 
+const REVISION_KEY = 'mutation_revision';
+
+function mutationPrefix(generation: number) {
+  return 'mutation.' + generation + '.';
+}
+
+function generationRevisionKey(generation: number) {
+  return REVISION_KEY + '.' + generation;
+}
+
+/**
+ * Contiguous seal count for one generation.
+ * A hole, a non-integer suffix, or a revision that does not match the count is refused.
+ */
+export async function mutationSequence(tx: Db, owner: string, generation: number) {
+  const prefix = mutationPrefix(generation);
+  const rows = await tx.getAll<{ key: string }>(
+    `SELECT key FROM game_library_meta
+     WHERE workspace_id=? AND generation=0 AND key GLOB ?`,
+    [owner, prefix + '*'],
+  );
+  const seqs = rows.map((row) => {
+    const suffix = row.key.slice(prefix.length);
+    check(/^[1-9][0-9]*$/.test(suffix), 'mutation_sequence_gap');
+    const seq = Number(suffix);
+    check(Number.isSafeInteger(seq), 'mutation_sequence_gap');
+    return seq;
+  });
+  seqs.sort((a, b) => a - b);
+  for (let i = 0; i < seqs.length; i++) check(seqs[i] === i + 1, 'mutation_sequence_gap');
+  const generationRevision = await tx.getFirst<{ value: string }>(
+    'SELECT value FROM game_library_meta WHERE workspace_id=? AND generation=0 AND key=?',
+    [owner, generationRevisionKey(generation)],
+  );
+  if (generationRevision) {
+    check(generationRevision.value === String(seqs.length), 'mutation_sequence_gap');
+  } else if (seqs.length > 0) {
+    // Libraries sealed before the per-generation key still carry the global revision.
+    const revision = await tx.getFirst<{ value: string }>(
+      'SELECT value FROM game_library_meta WHERE workspace_id=? AND generation=0 AND key=?',
+      [owner, REVISION_KEY],
+    );
+    check(revision?.value === String(seqs.length), 'mutation_sequence_gap');
+  }
+  return seqs.length;
+}
+
 /**
  * Durable proof of a legitimate post-migration structural edit.
  * Does not rewrite sealed archive.* keys — historical migration integrity stays intact.
+ * The next sequence is the contiguous revision plus one. An existing seal is never replaced.
  */
 export async function sealMutation(
   tx: Db,
@@ -39,22 +87,45 @@ export async function sealMutation(
   generation: number,
   edit: MutationSeal,
 ) {
-  const seqRow = await tx.getFirst<{ n: number }>(
-    `SELECT COUNT(*) AS n FROM game_library_meta
-     WHERE workspace_id=? AND generation=0 AND key GLOB ?`,
-    [owner, 'mutation.' + generation + '.*'],
+  const current = await mutationSequence(tx, owner, generation);
+  const seq = current + 1;
+  const key = mutationPrefix(generation) + seq;
+  const existing = await tx.getFirst<{ value: string }>(
+    'SELECT value FROM game_library_meta WHERE workspace_id=? AND generation=0 AND key=?',
+    [owner, key],
   );
-  const seq = Number(seqRow?.n ?? 0) + 1;
-  const key = 'mutation.' + generation + '.' + seq;
-  await tx.run(
-    'INSERT INTO game_library_meta VALUES(?,0,?,?) ON CONFLICT(workspace_id,generation,key) DO UPDATE SET value=excluded.value',
-    [owner, key, await sha256Hex(JSON.stringify([owner, generation, seq, edit]))],
+  check(!existing, 'mutation_seal_exists');
+  await tx.run('INSERT INTO game_library_meta VALUES(?,0,?,?)', [
+    owner,
+    key,
+    await sha256Hex(JSON.stringify([owner, generation, seq, edit])),
+  ]);
+  const generationKey = generationRevisionKey(generation);
+  if (current === 0) {
+    await tx.run('INSERT INTO game_library_meta VALUES(?,0,?,?)', [owner, generationKey, String(seq)]);
+  } else {
+    await tx.run(
+      'UPDATE game_library_meta SET value=? WHERE workspace_id=? AND generation=0 AND key=? AND value=?',
+      [String(seq), owner, generationKey, String(current)],
+    );
+  }
+  const generationWritten = await tx.getFirst<{ value: string }>(
+    'SELECT value FROM game_library_meta WHERE workspace_id=? AND generation=0 AND key=?',
+    [owner, generationKey],
   );
-  await tx.run(
-    `INSERT INTO game_library_meta VALUES(?,0,'mutation_revision',?)
-     ON CONFLICT(workspace_id,generation,key) DO UPDATE SET value=excluded.value`,
-    [owner, String(seq)],
+  check(generationWritten?.value === String(seq), 'mutation_sequence_gap');
+  const revision = await tx.getFirst<{ value: string }>(
+    'SELECT value FROM game_library_meta WHERE workspace_id=? AND generation=0 AND key=?',
+    [owner, REVISION_KEY],
   );
+  if (!revision) {
+    await tx.run('INSERT INTO game_library_meta VALUES(?,0,?,?)', [owner, REVISION_KEY, String(seq)]);
+  } else {
+    await tx.run(
+      'UPDATE game_library_meta SET value=? WHERE workspace_id=? AND generation=0 AND key=?',
+      [String(seq), owner, REVISION_KEY],
+    );
+  }
 }
 
 /** Read sealed migration archives without comparing them to live SQL rows. */
