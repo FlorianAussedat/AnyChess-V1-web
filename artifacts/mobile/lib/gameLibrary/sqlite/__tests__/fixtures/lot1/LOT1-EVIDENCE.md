@@ -3,7 +3,8 @@
 Branche : `cursor/sqlite-lot1-atomicity-7282`.
 Base : PR #235, SHA `c219d2971683f373ca16f7535417f8043eb84f5d`.
 Commit de reproduction, avant toute modification produit : `b16a6bc9f4fe1ad6327f398b3978b7e860ebf9a7`.
-SHA de livraison : HEAD de cette branche après le commit qui inscrit ce SHA. Ce HEAD est reporté dans le corps de la PR.
+SHA de la correction : `04aa27949c04f28dae867c0991c31cc8c9b772cb`.
+SHA de livraison : HEAD de cette branche après le commit qui inscrit le SHA de correction. Ce HEAD est reporté dans le corps de la PR.
 
 Périmètre : atomicité des mutations. Le lot 2, reprise et abandon, n'est pas commencé.
 Aucune fusion, aucune APK, aucun `versionCode`, aucune activation SQLite, aucune intervention Pixel, aucune CI Android.
