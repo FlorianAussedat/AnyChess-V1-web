@@ -23,7 +23,7 @@ Correction restauration : [lot02c-product-restore-correction.md](./lot02c-produc
 | allowBackup | false |
 | Debuggable | **non** |
 
-APK GitHub à retélécharger après publication : même SHA-256, `verify-rehearsal-apk.mjs` OK.
+APK GitHub retéléchargée : même SHA-256, `verify-rehearsal-apk.mjs` OK.
 
 Installation **par-dessus** vc10 — **aucune désinstallation**, **aucun effacement**.
 
