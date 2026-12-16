@@ -31,6 +31,14 @@ export type RehearsalBootStep = {
   detail: string | null;
 };
 
+export type RehearsalSessionSubstep = {
+  id: string;
+  label: string;
+  detail: string | null;
+  startedAtMs: number;
+  updatedAtMs: number;
+};
+
 export type RehearsalBootProgressSnapshot = {
   kind: 'anychess.product-rehearsal.boot-progress.v1';
   startedAtMs: number;
@@ -41,12 +49,17 @@ export type RehearsalBootProgressSnapshot = {
   stallAfterMs: number;
   steps: RehearsalBootStep[];
   durableLog: string[];
+  sessionSubstep: RehearsalSessionSubstep | null;
+  sessionTrace: RehearsalSessionSubstep[];
 };
 
 type Listener = (snap: RehearsalBootProgressSnapshot) => void;
 
 const STALL_MS = 15_000;
 const DURABLE_KEY = 'anychess.rehearsal.bootTrace.v1';
+/** Keep the attach start and the latest restore cursor. A 1001-game resume exceeds a short tail. */
+const SESSION_TRACE_HEAD = 12;
+const SESSION_TRACE_TAIL = 32;
 
 let startedAtMs = 0;
 let steps: RehearsalBootStep[] = [];
@@ -55,6 +68,8 @@ let stalled = false;
 let stallTimer: ReturnType<typeof setTimeout> | null = null;
 let listeners = new Set<Listener>();
 let watchdogEnabled = false;
+let sessionSubstep: RehearsalSessionSubstep | null = null;
+let sessionTrace: RehearsalSessionSubstep[] = [];
 
 function now() {
   return Date.now();
@@ -72,6 +87,8 @@ function snapshot(): RehearsalBootProgressSnapshot {
     stallAfterMs: STALL_MS,
     steps: steps.map((s) => ({ ...s })),
     durableLog: [...durableLog],
+    sessionSubstep: sessionSubstep ? { ...sessionSubstep } : null,
+    sessionTrace: sessionTrace.map((row) => ({ ...row })),
   };
 }
 
@@ -133,6 +150,8 @@ export function resetRehearsalBootProgress(opts?: { enableWatchdog?: boolean }) 
   startedAtMs = now();
   steps = [];
   durableLog = [];
+  sessionSubstep = null;
+  sessionTrace = [];
   stalled = false;
   watchdogEnabled = opts?.enableWatchdog !== false;
   emit();
@@ -182,6 +201,45 @@ export function endRehearsalBootStep(
   durableLog.push(`${new Date().toISOString()} end ${id} — ${status}`);
   void persistDurableLog();
   if (status === 'done') armWatchdog();
+  emit();
+}
+
+/**
+ * Internal ensureProductRehearsalSession marker.
+ * A changed substep or cursor re-arms the stall watchdog. An identical repeat does not.
+ * This records progress. It does not extend STALL_MS and does not skip a barrier.
+ */
+export function noteRehearsalSessionSubstep(
+  id: string,
+  label: string,
+  detail?: string | null,
+) {
+  const nextDetail = detail ?? null;
+  const changed =
+    !sessionSubstep || sessionSubstep.id !== id || sessionSubstep.detail !== nextDetail;
+  const stamp = now();
+  sessionSubstep = {
+    id,
+    label,
+    detail: nextDetail,
+    startedAtMs: changed || !sessionSubstep ? stamp : sessionSubstep.startedAtMs,
+    updatedAtMs: stamp,
+  };
+  if (changed) {
+    sessionTrace.push({ ...sessionSubstep });
+    if (sessionTrace.length > SESSION_TRACE_HEAD + SESSION_TRACE_TAIL) {
+      sessionTrace = sessionTrace
+        .slice(0, SESSION_TRACE_HEAD)
+        .concat(sessionTrace.slice(-SESSION_TRACE_TAIL));
+    }
+    durableLog.push(
+      `${new Date().toISOString()} session ${id}${nextDetail ? ` — ${nextDetail}` : ''}`,
+    );
+    const step = [...steps].reverse().find((s) => s.status === 'running' || s.status === 'stalled');
+    if (step) step.detail = `${label}${nextDetail ? ` — ${nextDetail}` : ''}`;
+    void persistDurableLog();
+    armWatchdog();
+  }
   emit();
 }
 
@@ -258,6 +316,18 @@ export async function buildRehearsalBootProgressDiagnostic(opts?: {
       technicalStep: lastBoot?.technicalStep ?? lastBoot?.stage ?? snap.currentStep,
       bootStage: lastBoot?.stage ?? null,
       progress: snap,
+      sessionSubstep: snap.sessionSubstep,
+      sessionTrace: snap.sessionTrace,
+      restoreDiagnostic: await (async () => {
+        try {
+          const { getRehearsalRestoreDiagnosticSample } = await import(
+            './productRehearsalSession.ts'
+          );
+          return getRehearsalRestoreDiagnosticSample();
+        } catch {
+          return null;
+        }
+      })(),
       priorBootTrace: prior,
       note: 'Read-only. No PGN, emails, tokens or absolute paths. Safe while boot awaits. Exports even when a step is stalled.',
     },

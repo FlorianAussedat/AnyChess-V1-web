@@ -62,11 +62,62 @@ function liveMarker(value: string | null | undefined): string | null {
   return value != null && value !== '' ? value : null;
 }
 
+async function noteSession(id: string, label: string, detail?: string | null) {
+  try {
+    const { noteRehearsalSessionSubstep } = await import('./productRehearsalBootProgress.ts');
+    noteRehearsalSessionSubstep(id, label, detail);
+  } catch {
+    /* boot UI is optional outside the rehearsal package */
+  }
+}
+
+let diagnosticInflight: Promise<RehearsalRestoreDiagnostics> | null = null;
+let lastDiagnostic: RehearsalRestoreDiagnostics | null = null;
+let diagnosticStartedAtMs: number | null = null;
+
+export function getRehearsalRestoreDiagnosticSample(): {
+  sample: RehearsalRestoreDiagnostics | null;
+  inFlight: boolean;
+  inFlightMs: number | null;
+} {
+  return {
+    sample: lastDiagnostic,
+    inFlight: diagnosticInflight != null,
+    inFlightMs:
+      diagnosticInflight && diagnosticStartedAtMs != null
+        ? Date.now() - diagnosticStartedAtMs
+        : null,
+  };
+}
+
 /**
  * Read-only recovery sample. Never resumes, aborts, or invents a pending state.
  * Readable even when product libraryRoute is blocked by restore_intent.
  */
 export async function readRehearsalRestoreDiagnostics(
+  port?: RecoveryPort | null,
+): Promise<RehearsalRestoreDiagnostics> {
+  // Boot screen polls without a port. Share one in-flight read so a slow
+  // workspaceRestoreStatus cannot enqueue another full archive recovery.
+  if (!port && diagnosticInflight) return diagnosticInflight;
+  const work = readRehearsalRestoreDiagnosticsNow(port);
+  if (!port) {
+    diagnosticStartedAtMs = Date.now();
+    // finally() returns a new promise. Compare against that promise, otherwise
+    // the in-flight slot is never cleared and later polls replay the first sample.
+    const pending = work.finally(() => {
+      if (diagnosticInflight === pending) {
+        diagnosticInflight = null;
+        diagnosticStartedAtMs = null;
+      }
+    });
+    diagnosticInflight = pending;
+    return pending;
+  }
+  return work;
+}
+
+async function readRehearsalRestoreDiagnosticsNow(
   port?: RecoveryPort | null,
 ): Promise<RehearsalRestoreDiagnostics> {
   const recovery = lastRecovery;
@@ -92,7 +143,7 @@ export async function readRehearsalRestoreDiagnostics(
     }
   }
   if (!resolved) {
-    return {
+    const unavailable = {
       recovery,
       pending: null,
       phase: null,
@@ -101,12 +152,14 @@ export async function readRehearsalRestoreDiagnostics(
       target: null,
       detail: 'stockage indisponible pour lire l’état de restauration',
     };
+    lastDiagnostic = unavailable;
+    return unavailable;
   }
   try {
     const { workspaceRestoreStatus } = await import('./workspaceRecovery.ts');
     const status = await workspaceRestoreStatus(resolved);
     if (!status.pending) {
-      return {
+      const idle = {
         recovery,
         pending: false,
         phase: null,
@@ -115,8 +168,10 @@ export async function readRehearsalRestoreDiagnostics(
         target: null,
         detail: recovery.detail,
       };
+      lastDiagnostic = idle;
+      return idle;
     }
-    return {
+    const pending = {
       recovery,
       pending: true,
       phase: status.phase,
@@ -125,6 +180,8 @@ export async function readRehearsalRestoreDiagnostics(
       target: status.target,
       detail: `restauration en attente, phase ${status.phase}, curseur ${status.cursor}, génération ${status.source}→${status.target}`,
     };
+    lastDiagnostic = pending;
+    return pending;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     let pending: boolean | null = null;
@@ -143,7 +200,7 @@ export async function readRehearsalRestoreDiagnostics(
     } catch {
       pending = null;
     }
-    return {
+    const incomplete = {
       recovery,
       pending,
       phase: null,
@@ -154,6 +211,8 @@ export async function readRehearsalRestoreDiagnostics(
         ? `restauration en attente, statut incomplet : ${message}`
         : `statut de restauration illisible : ${message}`,
     };
+    lastDiagnostic = incomplete;
+    return incomplete;
   }
 }
 
@@ -260,6 +319,7 @@ export async function ensureProductRehearsalSession(opts?: {
   );
   const kv = resolveMigrationKeyValueStorage(opts?.kv ?? rawAsyncKeyValueStorage);
   const openDb = opts?.openDb ?? getOpeningsSqliteDb;
+  await noteSession('session_open_db', 'Ouverture du handle SQLite produit');
   let db = await openDb();
   const reopen =
     opts?.reopen ??
@@ -283,6 +343,7 @@ export async function ensureProductRehearsalSession(opts?: {
   }
 
   const { ensureGameLibrarySchema } = await import('./ensureGameLibrarySchema.ts');
+  await noteSession('session_schema', 'Contrôle du schéma bibliothèque');
   await ensureGameLibrarySchema(db);
 
   const fixture = await db.getFirst<{ value: string }>(
@@ -293,6 +354,7 @@ export async function ensureProductRehearsalSession(opts?: {
       "INSERT INTO meta (key, value) VALUES ('fixture.02c', 'isolated') ON CONFLICT(key) DO UPDATE SET value=excluded.value",
     );
   }
+  await noteSession('session_owner', 'Lecture du propriétaire synthétique');
   const control = await readControl(db);
   if (!control) {
     await recordWorkspace(db, null, REHEARSAL_OWNER, null);
@@ -311,11 +373,13 @@ export async function ensureProductRehearsalSession(opts?: {
   // vc10 can leave restore_intent set after a failed apply. Recover before the
   // product route is opened. Resume when the pending plan still verifies;
   // otherwise abort only after the active generation re-verifies.
+  await noteSession('session_read_intent', 'Lecture de restore_intent');
   const pendingIntent = await db.withTransaction(async (tx) => {
     const { control } = await import('./recoveryBlobs.ts');
     return control(tx, REHEARSAL_OWNER, 'restore_intent');
   });
   if (pendingIntent) {
+    await noteSession('session_recover_restore', 'Récupération de restore_intent', 'début');
     const { recoverWorkspaceRestore } = await import('./workspaceRecovery.ts');
     try {
       const recovery = await recoverWorkspaceRestore({
@@ -325,10 +389,18 @@ export async function ensureProductRehearsalSession(opts?: {
           return db;
         },
         reopen: async () => {
+          await noteSession('session_sqlite_reopen', 'Réouverture du handle SQLite');
           db = await reopen();
           return db;
         },
         score: scorePort(),
+        point: async (stage, cursor) => {
+          await noteSession(
+            'session_restore_progress',
+            'Progression de la restauration',
+            `${stage} cursor=${cursor}`,
+          );
+        },
       });
       if (recovery.outcome === 'resumed') {
         lastRecovery = {
@@ -357,6 +429,7 @@ export async function ensureProductRehearsalSession(opts?: {
       detail: 'aucune restauration en attente',
     };
   }
+  await noteSession('session_library_route', 'Lecture de la route bibliothèque');
   let route = await db.withTransaction((tx) => libraryRoute(tx, REHEARSAL_OWNER));
   if (route.backend !== 'sqlite_v1') {
     await createSqliteGameLibraryRepository(db);
@@ -423,9 +496,11 @@ export async function ensureProductRehearsalSession(opts?: {
   };
   sessionPort = port;
 
+  await noteSession('session_bundle', 'Injection du bundle produit');
   const bundle = await createPublishedStorageBundle(port, 'rehearsal');
   sessionBundle = bundle;
 
+  await noteSession('session_verify', 'Vérification après réouverture');
   const verify = await verifyIndependentlyAfterReopen(db, REHEARSAL_OWNER);
   rememberVerify(verify);
   buildAnonymizedRehearsalReport();
