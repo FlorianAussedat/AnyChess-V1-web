@@ -4,128 +4,45 @@
  * regenerate the old state.
  */
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { copyFileSync, mkdtempSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, test } from 'node:test';
-import { lab } from './lab02c.ts';
 import { __setProductRehearsalRuntimeForTests } from '../isolatedRuntime.ts';
-import {
-  resumeWorkspaceRestore,
-  workspaceRestoreStatus,
-} from '../workspaceRecovery.ts';
+import { resumeWorkspaceRestore, workspaceRestoreStatus } from '../workspaceRecovery.ts';
 import { control } from '../recoveryBlobs.ts';
-import { MemoryKeyValueStorage, type KeyValueStorage } from '../../../storage/KeyValueStorage.ts';
-import { ExpoOpeningsSqlDatabase } from '../../../openingsSqlite/ExpoOpeningsSqlDatabase.ts';
-import { NodeOpeningsSqlDatabase } from '../../../openingsSqlite/NodeOpeningsSqlDatabase.ts';
-import {
-  snapshotScoreForBackup,
-  stageScoreRestore,
-  commitScoreRestore,
-} from '../../../openingScore/store.ts';
+import { libraryRoute } from '../migrationCoordinator.ts';
 import {
   clearProductRehearsalSession,
   ensureProductRehearsalSession,
   getProductRehearsalPort,
 } from '../productRehearsalSession.ts';
-import { getActiveGameLibraryStore, setActiveGameLibraryStore } from '../../activeLibraryStore.ts';
+import {
+  getActiveGameLibraryStore,
+  hasInjectedGameLibraryStore,
+  setActiveGameLibraryStore,
+} from '../../activeLibraryStore.ts';
+import { gameLibraryStore } from '../../GameLibraryStore.ts';
 import { setOpeningsSqliteForTests } from '../../../openingsSqlite/openingsDbSingleton.ts';
 import { rawAsyncKeyValueStorage } from '../../../storage/AsyncKeyValueStorage.ts';
+import { snapshotScoreForBackup } from '../../../openingScore/store.ts';
+import { loadLot0Manifest, openLot0Fixture, sha256File } from './lot0FixtureOpen.ts';
+import { followLabConnections } from './lot0Connections.ts';
+import {
+  assertDurableProgress,
+  assertReattachedSession,
+  assertRestoredTitle,
+  assertScoreEvents,
+  bounded,
+  businessDigest,
+  readJournal,
+  scoreDigest,
+} from './lot0Assertions.ts';
 
-const fixtureRoot = join(dirname(fileURLToPath(import.meta.url)), 'fixtures/lot0');
-
-class AsyncLikeKeyValueStorage implements KeyValueStorage {
-  private readonly inner = new MemoryKeyValueStorage();
-  getItem(key: string) {
-    return this.inner.getItem(key);
-  }
-  setItem(key: string, value: string) {
-    return this.inner.setItem(key, value);
-  }
-  removeItem(key: string) {
-    return this.inner.removeItem(key);
-  }
-  updateItem(key: string, update: (current: string | null) => string | null) {
-    return this.inner.updateItem(key, update);
-  }
-  multiRemove(keys: string[]) {
-    return this.inner.multiRemove(keys);
-  }
-  getAllKeys() {
-    return this.inner.getAllKeys();
-  }
-}
-
-function sha256(path: string) {
-  return createHash('sha256').update(readFileSync(path)).digest('hex');
-}
-
-function loadManifest(revision: 'vc10' | 'vc11') {
-  const dir = join(fixtureRoot, revision);
-  const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')) as {
-    sourceRevision: string;
-    files: Record<string, string>;
-    state: {
-      restoreError: string | null;
-      intentPresent: boolean;
-      generation: string;
-      gamesG7: number;
-      gamesG8: number;
-      sourceTitle: string;
-      targetTitle: string;
-      journalState: string | null;
-      journalCursor: string | null;
-      scoreEvents: number;
-      status: { pending: boolean; cursor?: number; phase?: string; source?: number; target?: number };
-    };
-  };
-  for (const [name, expected] of Object.entries(manifest.files)) {
-    assert.equal(sha256(join(dir, name)), expected, revision + ' ' + name);
-  }
-  return { dir, manifest };
-}
-
-function installScoreFile(scorePath: string) {
-  const original = ExpoOpeningsSqlDatabase.open;
-  let opened: NodeOpeningsSqlDatabase | null = null;
-  ExpoOpeningsSqlDatabase.open = (async () => {
-    if (opened?.usable) return opened as unknown as ExpoOpeningsSqlDatabase;
-    opened = NodeOpeningsSqlDatabase.open(scorePath);
-    return opened as unknown as ExpoOpeningsSqlDatabase;
-  }) as typeof ExpoOpeningsSqlDatabase.open;
-  return {
-    restore() {
-      ExpoOpeningsSqlDatabase.open = original;
-    },
-    async close() {
-      if (opened?.usable) await opened.close();
-    },
-  };
-}
-
-async function openFixture(revision: 'vc10' | 'vc11') {
-  const { dir, manifest } = loadManifest(revision);
-  const work = mkdtempSync(join(tmpdir(), 'lot0-' + revision + '-'));
-  for (const name of ['corpus.db', 'score.db']) copyFileSync(join(dir, name), join(work, name));
-  const kvDump = JSON.parse(readFileSync(join(dir, 'kv.json'), 'utf8')) as Record<string, string>;
-  const kv = new AsyncLikeKeyValueStorage();
-  for (const [key, value] of Object.entries(kvDump)) await kv.setItem(key, value);
-  const d = await lab(0, { path: join(work, 'corpus.db'), text: null });
-  d.kv.locked = false;
-  const score = installScoreFile(join(work, 'score.db'));
-  const port = Object.assign(d, {
-    owner: 'guest' as const,
-    kv,
-    score: {
-      snapshot: snapshotScoreForBackup,
-      stage: stageScoreRestore,
-      commit: commitScoreRestore,
-    },
-  });
-  return { d, kv, port, score, manifest, work };
-}
+const mobileRoot = join(dirname(fileURLToPath(import.meta.url)), '../../../..');
+const generatorPath = join(mobileRoot, 'scripts/generate-lot0-revision-fixture.ts');
 
 afterEach(() => {
   __setProductRehearsalRuntimeForTests(null);
@@ -134,40 +51,154 @@ afterEach(() => {
   setOpeningsSqliteForTests(null);
 });
 
-test('vc10 fixture keeps the durable state left by the old restore entry', async () => {
+function assertProvenance(revision: 'vc10' | 'vc10-sealed' | 'vc11', expectedHead: string) {
+  const { manifest } = loadLot0Manifest(revision);
+  assert.equal(manifest.sourceRevision, expectedHead);
+  assert.equal(manifest.gitHead, expectedHead);
+  assert.equal(manifest.gitStatus, '');
+  assert.equal(manifest.generatorSha256, sha256File(generatorPath));
+  assert.match(manifest.command ?? '', /generate-lot0-revision-fixture\.ts/);
+  assert.match(manifest.command ?? '', new RegExp(revision));
+  assert.match(manifest.command ?? '', /\S+\/\S+/);
+}
+
+async function attachAfterResume(fixture: Awaited<ReturnType<typeof openLot0Fixture>>) {
+  for (const key of await fixture.kv.getAllKeys()) {
+    const value = await fixture.kv.getItem(key);
+    if (value != null) await rawAsyncKeyValueStorage.setItem(key, value);
+  }
+  clearProductRehearsalSession();
+  setActiveGameLibraryStore(null);
+  const session = await ensureProductRehearsalSession();
+  assert.equal(session.attached, true);
+  const route = await fixture.d.db.withTransaction((tx) => libraryRoute(tx, 'guest'));
+  const store = getActiveGameLibraryStore();
+  const digest = await businessDigest(fixture.d.db, '8');
+  assertReattachedSession({
+    portPresent: Boolean(getProductRehearsalPort()),
+    injectedStore: hasInjectedGameLibraryStore(),
+    storeIsHistoricalSingleton: store === gameLibraryStore,
+    route: route.backend,
+    generation: (await control(fixture.d.db, 'guest', 'active_generation')) ?? null,
+    expectedGeneration: '8',
+    title: (await store.getGame('g0'))?.displayName,
+    expectedTitle: 'Lot0-Target-Title',
+    driftTitle: 'Lot0-Drift-Title',
+    digest,
+    expectedDigest: digest,
+  });
+  return digest;
+}
+
+async function coldReopen(fixture: Awaited<ReturnType<typeof openLot0Fixture>>, digest: string) {
+  const events = await snapshotScoreForBackup('guest');
+  const specDir = mkdtempSync(join(tmpdir(), 'lot0-fixture-cold-'));
+  const specPath = join(specDir, 'spec.json');
+  writeFileSync(
+    specPath,
+    JSON.stringify({
+      corpus: fixture.d.path,
+      generation: '8',
+      title: 'Lot0-Target-Title',
+      gameCount: 1001,
+      businessDigest: digest,
+      score: fixture.scorePath,
+      scoreDigest: scoreDigest(events),
+      scoreCount: events.length,
+    }),
+  );
+  const child = await bounded(
+    Promise.resolve().then(() =>
+      spawnSync(
+        process.execPath,
+        [
+          '--experimental-strip-types',
+          '--import',
+          './scripts/register-tsx-loader.mjs',
+          'scripts/lot0-cold-reopen.ts',
+          specPath,
+        ],
+        { cwd: mobileRoot, encoding: 'utf8', timeout: 15_000 },
+      ),
+    ),
+    16_000,
+    'cold_reopen_external_timeout',
+  );
+  assert.equal(child.status, 0, child.stderr || child.stdout);
+}
+
+test('vc10 published fixture keeps the durable state left by the old restore entry', async () => {
   __setProductRehearsalRuntimeForTests(true);
-  const fixture = await openFixture('vc10');
+  assertProvenance('vc10', '6e587308e503809bc928bcff43bd73cf51256fbf');
+  const fixture = await openLot0Fixture('vc10');
   try {
-    assert.equal(fixture.manifest.sourceRevision, '6e587308e503809bc928bcff43bd73cf51256fbf');
     assert.equal(fixture.manifest.state.restoreError, "unsupported WHERE clause: key='fixture.02c'");
     assert.equal(fixture.manifest.state.generation, '8');
     assert.equal(fixture.manifest.state.intentPresent, false);
+    assert.equal(fixture.manifest.state.journalState, 'published');
     assert.equal(await control(fixture.d.db, 'guest', 'active_generation'), '8');
     assert.equal(await control(fixture.d.db, 'guest', 'restore_intent'), '');
     const title = await fixture.d.db.getFirst<{ name: string }>(
       "SELECT display_name AS name FROM games WHERE workspace_id='guest' AND generation=8 AND id='g0'",
     );
-    assert.equal(title?.name, 'Lot0-Target-Title');
+    assertRestoredTitle(title?.name, 'Lot0-Target-Title', 'Lot0-Drift-Title');
     const drift = await fixture.d.db.getFirst<{ name: string }>(
       "SELECT display_name AS name FROM games WHERE workspace_id='guest' AND generation=7 AND id='g0'",
     );
     assert.equal(drift?.name, 'Lot0-Drift-Title');
-    assert.equal((await snapshotScoreForBackup('guest')).length, 1);
+    const events = await snapshotScoreForBackup('guest');
+    assert.equal(events.length, 1);
+    assert.equal(events[0]?.attemptId, 'lot0-a');
     const status = await workspaceRestoreStatus(fixture.port);
     assert.equal(status.pending, false);
   } finally {
-    fixture.score.restore();
-    await fixture.score.close();
-    await fixture.d.db.close();
+    await fixture.close();
+  }
+});
+
+test('vc10 sealed fixture stays distinct from the published vc10 cut', async () => {
+  __setProductRehearsalRuntimeForTests(true);
+  assertProvenance('vc10-sealed', '6e587308e503809bc928bcff43bd73cf51256fbf');
+  const fixture = await openLot0Fixture('vc10-sealed');
+  try {
+    assert.equal(fixture.manifest.state.generation, '7');
+    assert.equal(fixture.manifest.state.intentPresent, true);
+    assert.equal(fixture.manifest.state.gamesG8, 0);
+    const before = await workspaceRestoreStatus(fixture.port);
+    assert.equal(before.pending, true);
+    if (before.pending) {
+      assert.equal(before.phase, 'sealed');
+      assert.equal(before.cursor, 0);
+      assert.equal(before.source, 7);
+      assert.equal(before.target, 8);
+    }
+    assert.equal(await control(fixture.d.db, 'guest', 'active_generation'), '7');
+    assert.ok(await control(fixture.d.db, 'guest', 'restore_intent'));
+    const gamesG8 = await fixture.d.db.getFirst<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM games WHERE workspace_id='guest' AND generation=8",
+    );
+    assert.equal(gamesG8?.n, 0);
+    followLabConnections(fixture.d);
+    const resumed = await resumeWorkspaceRestore(fixture.port);
+    assert.equal(resumed.verified, true);
+    assert.equal(resumed.generation, 8);
+    assert.equal(await control(fixture.d.db, 'guest', 'restore_intent'), '');
+    const title = await fixture.d.db.getFirst<{ name: string }>(
+      "SELECT display_name AS name FROM games WHERE workspace_id='guest' AND generation=8 AND id='g0'",
+    );
+    assertRestoredTitle(title?.name, 'Lot0-Target-Title', 'Lot0-Drift-Title');
+    const digest = await attachAfterResume(fixture);
+    await coldReopen(fixture, digest);
+  } finally {
+    await fixture.close();
   }
 });
 
 test('vc11 fixture resumes G7 to G8 from durable cursor 500', async () => {
   __setProductRehearsalRuntimeForTests(true);
-  const fixture = await openFixture('vc11');
-  const copyCursors: number[] = [];
+  assertProvenance('vc11', 'c954aa3a604db928238ed7bb62fb4c6f061c5115');
+  const fixture = await openLot0Fixture('vc11');
   try {
-    assert.equal(fixture.manifest.sourceRevision, 'c954aa3a604db928238ed7bb62fb4c6f061c5115');
     const before = await workspaceRestoreStatus(fixture.port);
     assert.equal(before.pending, true);
     if (before.pending) {
@@ -176,54 +207,123 @@ test('vc11 fixture resumes G7 to G8 from durable cursor 500', async () => {
       assert.equal(before.source, 7);
       assert.equal(before.target, 8);
     }
+    const gamesG8 = await fixture.d.db.getFirst<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM games WHERE workspace_id='guest' AND generation=8",
+    );
+    assert.equal(gamesG8?.n, 497);
+    assert.equal(fixture.manifest.state.gamesG8, 497);
     assert.equal(await control(fixture.d.db, 'guest', 'active_generation'), '7');
     assert.ok(await control(fixture.d.db, 'guest', 'restore_intent'));
     const drift = await fixture.d.db.getFirst<{ name: string }>(
       "SELECT display_name AS name FROM games WHERE workspace_id='guest' AND generation=7 AND id='g0'",
     );
     assert.equal(drift?.name, 'Lot0-Drift-Title');
-    assert.equal((await snapshotScoreForBackup('guest')).length, 1);
-
+    const scoreBefore = await snapshotScoreForBackup('guest');
+    assert.equal(scoreBefore.length, 1);
+    assert.equal(scoreBefore[0]?.attemptId, 'lot0-a');
+    const journal = await readJournal(fixture.d.db, 8);
+    assert.ok(journal?.operation_id);
+    assert.equal(journal?.progress_cursor, '500');
+    const commits: Array<{ operationId: string; cursor: number; phase: string; generation: string }> = [];
+    followLabConnections(fixture.d);
     const resumed = await resumeWorkspaceRestore({
       ...fixture.port,
       point: async (stage, cursor) => {
-        if (stage === 'after_commit') copyCursors.push(cursor);
+        if (stage !== 'after_commit') return;
+        const current = await readJournal(fixture.d.db, 8);
+        commits.push({
+          operationId: current?.operation_id ?? '',
+          cursor,
+          phase: 'after_commit',
+          generation: (await control(fixture.d.db, 'guest', 'active_generation')) ?? '',
+        });
       },
     });
     assert.equal(resumed.verified, true);
     assert.equal(resumed.generation, 8);
-    assert.ok(copyCursors.includes(500) || before.pending && before.cursor === 500, 'resume did not read durable cursor 500');
-    assert.ok(copyCursors.some((cursor) => cursor > 500), 'resume did not commit past cursor 500');
-    for (let i = 1; i < copyCursors.length; i++) {
-      assert.ok(copyCursors[i]! >= copyCursors[i - 1]!, 'resume cursor regressed');
-    }
+    const published = await readJournal(fixture.d.db, 8);
+    assertDurableProgress({
+      operationId: journal!.operation_id,
+      initialCursor: 500,
+      initialPhase: 'copying',
+      initialGeneration: '7',
+      commits,
+      reread: {
+        operationId: published?.operation_id ?? '',
+        cursor: Number(published?.progress_cursor ?? '0'),
+        phase: published?.state ?? '',
+        generation: (await control(fixture.d.db, 'guest', 'active_generation')) ?? '',
+      },
+      targetGeneration: '8',
+    });
     assert.equal(await control(fixture.d.db, 'guest', 'restore_intent'), '');
-    assert.equal(await control(fixture.d.db, 'guest', 'active_generation'), '8');
     const title = await fixture.d.db.getFirst<{ name: string }>(
       "SELECT display_name AS name FROM games WHERE workspace_id='guest' AND generation=8 AND id='g0'",
     );
-    assert.equal(title?.name, 'Lot0-Target-Title');
+    assertRestoredTitle(title?.name, 'Lot0-Target-Title', 'Lot0-Drift-Title');
     const kept = await fixture.d.db.getFirst<{ n: number }>(
       "SELECT COUNT(*) AS n FROM games WHERE workspace_id='guest' AND generation=7",
     );
     assert.equal(kept?.n, 1001);
-    assert.equal((await snapshotScoreForBackup('guest')).length, 1);
-
-    for (const key of await fixture.kv.getAllKeys()) {
-      const value = await fixture.kv.getItem(key);
-      if (value != null) await rawAsyncKeyValueStorage.setItem(key, value);
-    }
-    setOpeningsSqliteForTests(fixture.d.db);
-    clearProductRehearsalSession();
-    setActiveGameLibraryStore(null);
-    const session = await ensureProductRehearsalSession();
-    assert.equal(session.attached, true);
-    assert.ok(getProductRehearsalPort());
-    const store = getActiveGameLibraryStore();
-    assert.equal((await store.getGame('g0'))?.displayName, 'Lot0-Target-Title');
+    assertScoreEvents(await snapshotScoreForBackup('guest'), scoreBefore);
+    const digest = await attachAfterResume(fixture);
+    await coldReopen(fixture, digest);
   } finally {
-    fixture.score.restore();
-    await fixture.score.close();
-    await fixture.d.db.close();
+    await fixture.close();
   }
+});
+
+test('vc11 resume after a precommit rollback keeps cursor 500 and then completes', async () => {
+  __setProductRehearsalRuntimeForTests(true);
+  const fixture = await openLot0Fixture('vc11');
+  try {
+    const journal = await readJournal(fixture.d.db, 8);
+    assert.equal(journal?.progress_cursor, '500');
+    await assert.rejects(
+      () =>
+        resumeWorkspaceRestore({
+          ...fixture.port,
+          point: async (stage, cursor) => {
+            if (stage === 'before_commit' && cursor > 500) throw new Error('precommit_rollback');
+          },
+        }),
+      (error: unknown) => {
+        assert.equal(error instanceof Error ? error.message : String(error), 'unreadable');
+        return true;
+      },
+    );
+    const afterRollback = await readJournal(fixture.d.db, 8);
+    assert.equal(afterRollback?.operation_id, journal?.operation_id);
+    assert.equal(afterRollback?.progress_cursor, '500');
+    assert.equal(await control(fixture.d.db, 'guest', 'active_generation'), '7');
+    assert.ok(await control(fixture.d.db, 'guest', 'restore_intent'));
+    followLabConnections(fixture.d);
+    const resumed = await resumeWorkspaceRestore(fixture.port);
+    assert.equal(resumed.verified, true);
+    assert.equal(await control(fixture.d.db, 'guest', 'active_generation'), '8');
+    const title = await fixture.d.db.getFirst<{ name: string }>(
+      "SELECT display_name AS name FROM games WHERE workspace_id='guest' AND generation=8 AND id='g0'",
+    );
+    assertRestoredTitle(title?.name, 'Lot0-Target-Title', 'Lot0-Drift-Title');
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('fixture generator refuses a checkout that is not the requested revision', async () => {
+  const out = mkdtempSync(join(tmpdir(), 'lot0-bad-revision-'));
+  const child = spawnSync(
+    process.execPath,
+    [
+      '--experimental-strip-types',
+      '--import',
+      './scripts/register-tsx-loader.mjs',
+      'scripts/generate-lot0-revision-fixture.ts',
+      'vc10',
+      out,
+    ],
+    { cwd: mobileRoot, encoding: 'utf8', timeout: 20_000 },
+  );
+  assert.notEqual(child.status, 0);
+  assert.match(`${child.stderr}\n${child.stdout}`, /unexpected_revision/);
 });

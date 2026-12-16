@@ -1,0 +1,69 @@
+(node:10490) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/lab02c.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:10490) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+{
+  "revision": "candidate-before-0a",
+  "nodeSelector": "memoryOverride, because Node is not ReactNative and the test set the override",
+  "nativePathTaken": false,
+  "injected": {
+    "label": "H-before-restore",
+    "id": 1,
+    "usable": true
+  },
+  "reopens": [
+    {
+      "previous": {
+        "label": "closed-by-reopen",
+        "id": 1,
+        "usable": false
+      },
+      "next": {
+        "label": "opened-by-reopen",
+        "id": 2,
+        "usable": true
+      },
+      "overrideStill": {
+        "label": "override-unchanged",
+        "id": 1,
+        "usable": false
+      }
+    },
+    {
+      "previous": {
+        "label": "closed-by-reopen",
+        "id": 2,
+        "usable": false
+      },
+      "next": {
+        "label": "opened-by-reopen",
+        "id": 3,
+        "usable": true
+      },
+      "overrideStill": {
+        "label": "override-unchanged",
+        "id": 1,
+        "usable": false
+      }
+    }
+  ],
+  "liveAfter": {
+    "label": "lab-live",
+    "id": 3,
+    "usable": true
+  },
+  "selected": null,
+  "selectedIsInjected": false,
+  "selectedError": "sqlite_handle_expired",
+  "failure": "sqlite_handle_expired",
+  "generation": "2",
+  "intent": "",
+  "title": {
+    "name": "Synth 0"
+  },
+  "productPort": false
+}
+exit:0

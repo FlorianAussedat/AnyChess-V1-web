@@ -3,23 +3,47 @@
  *
  * Run from artifacts/mobile of vc10 or vc11:
  *   node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs \
- *     /path/to/generate-lot0-revision-fixture.ts <vc10|vc11> <outDir>
+ *     /path/to/generate-lot0-revision-fixture.ts <vc10|vc10-sealed|vc11> <outDir>
  *
  * The recovery, backup and mutation code executed here is the old revision.
  * This script only sequences that code and writes the durable files.
  */
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const revision = process.argv[2];
 const outDir = process.argv[3];
-if ((revision !== 'vc10' && revision !== 'vc11') || !outDir) {
-  throw new Error('usage: generate-lot0-revision-fixture.ts <vc10|vc11> <outDir>');
+if ((revision !== 'vc10' && revision !== 'vc10-sealed' && revision !== 'vc11') || !outDir) {
+  throw new Error('usage: generate-lot0-revision-fixture.ts <vc10|vc10-sealed|vc11> <outDir>');
 }
 
 const mobile = process.cwd();
+const expectedHead =
+  revision === 'vc11'
+    ? 'c954aa3a604db928238ed7bb62fb4c6f061c5115'
+    : '6e587308e503809bc928bcff43bd73cf51256fbf';
+const gitHead = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: mobile, encoding: 'utf8' }).trim();
+if (gitHead !== expectedHead) {
+  throw new Error(`unexpected_revision head=${gitHead} expected=${expectedHead}`);
+}
+const gitStatus = execFileSync('git', ['status', '--porcelain'], { cwd: mobile, encoding: 'utf8' });
+if (gitStatus.trim()) {
+  throw new Error(`dirty_source\n${gitStatus}`);
+}
+const generatorPath = fileURLToPath(import.meta.url);
+const generatorSha256 = createHash('sha256').update(readFileSync(generatorPath)).digest('hex');
+const command = [
+  'node',
+  '--experimental-strip-types',
+  '--import',
+  './scripts/register-tsx-loader.mjs',
+  generatorPath,
+  revision,
+  outDir,
+].join(' ');
 const load = (rel: string) => import(pathToFileURL(join(mobile, rel)).href);
 
 mkdirSync(outDir, { recursive: true });
@@ -201,6 +225,21 @@ if (revision === 'vc10') {
   } catch (error) {
     restoreError = error instanceof Error ? error.message : String(error);
   }
+} else if (revision === 'vc10-sealed') {
+  try {
+    await prepareWorkspaceRestore(
+      {
+        ...port,
+        point: async (stage: string) => {
+          if (stage === 'sealed') throw new Error('sealed_cut');
+        },
+      },
+      target.fileText,
+      safety,
+    );
+  } catch (error) {
+    restoreError = error instanceof Error ? error.message : String(error);
+  }
 } else {
   await prepareWorkspaceRestore(port, target.fileText, safety);
   try {
@@ -299,14 +338,14 @@ writeFileSync(join(outDir, 'state.json'), JSON.stringify(state, null, 2));
 
 const manifest = {
   revision,
-  sourceRevision:
-    revision === 'vc10'
-      ? '6e587308e503809bc928bcff43bd73cf51256fbf'
-      : 'c954aa3a604db928238ed7bb62fb4c6f061c5115',
+  sourceRevision: expectedHead,
+  gitHead,
+  gitStatus: gitStatus.trim(),
   generator: 'artifacts/mobile/scripts/generate-lot0-revision-fixture.ts',
-  command:
-    'node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs generate-lot0-revision-fixture.ts ' +
-    revision,
+  generatorPath,
+  generatorSha256,
+  command,
+  cwd: mobile,
   files: Object.fromEntries(
     [...files, ...scoreFiles, 'state.json'].map((name) => [name, sha256File(join(outDir, name))]),
   ),

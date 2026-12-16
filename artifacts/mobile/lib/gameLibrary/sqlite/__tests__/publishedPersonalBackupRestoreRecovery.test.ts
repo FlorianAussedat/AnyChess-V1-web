@@ -6,6 +6,11 @@
  * generation re-verifies. Digests and row contents are compared, not counts alone.
  */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, test } from 'node:test';
 import { lab } from './lab02c.ts';
 import {
@@ -27,8 +32,10 @@ import {
 import { createPublishedStorageBundle } from '../../../storage/productStorageServices.ts';
 import {
   getActiveGameLibraryStore,
+  hasInjectedGameLibraryStore,
   setActiveGameLibraryStore,
 } from '../../activeLibraryStore.ts';
+import { gameLibraryStore } from '../../GameLibraryStore.ts';
 import { sourceKey } from '../migrationSource.ts';
 import { pixelVc2PreferenceFixtures } from '../rehearsalPreferenceKeys.ts';
 import { control } from '../recoveryBlobs.ts';
@@ -46,8 +53,20 @@ import { decodeAndValidateBackup } from '../../../personalBackup/format.ts';
 import { classifyPersonalBackupFailure } from '../../../personalBackup/backupFailure.ts';
 import { restorePersonalBackup } from '../../../personalBackup/restoreBackup.ts';
 import { OpeningsCorpusKeyValueStorage } from '../../../openingsSqlite/OpeningsCorpusKeyValueStorage.ts';
-import { setOpeningsSqliteForTests } from '../../../openingsSqlite/openingsDbSingleton.ts';
+import {
+  getOpeningsSqliteDb,
+  setOpeningsSqliteForTests,
+} from '../../../openingsSqlite/openingsDbSingleton.ts';
 import { rawAsyncKeyValueStorage } from '../../../storage/AsyncKeyValueStorage.ts';
+import { followLabConnections, handleId } from './lot0Connections.ts';
+import {
+  assertReattachedSession,
+  assertRestoredTitle,
+  bounded,
+  businessDigest,
+} from './lot0Assertions.ts';
+
+const mobileRoot = join(dirname(fileURLToPath(import.meta.url)), '../../../..');
 
 afterEach(() => {
   clearPhysicalBreakpoint();
@@ -56,6 +75,7 @@ afterEach(() => {
   __setProductRehearsalPortForTests(null);
   clearProductRehearsalSession();
   setActiveGameLibraryStore(null);
+  setOpeningsSqliteForTests(null);
 });
 
 async function publishedLab(n = 12) {
@@ -674,13 +694,37 @@ async function liveDigestDuringIntent(port: Awaited<ReturnType<typeof publishedL
   return sha256Hex(live.text);
 }
 
+test('a closed Node override stays expired and is not the native open path', async () => {
+  const { d, port, bundle } = await publishedLab(8);
+  try {
+    const stale = port.db;
+    setOpeningsSqliteForTests(stale);
+    await stale.close();
+    assert.equal(stale.usable, false);
+    assert.equal(handleId(port.db), handleId(stale));
+    await assert.rejects(() => getOpeningsSqliteDb(), /sqlite_handle_expired/);
+    assert.equal(
+      typeof navigator !== 'undefined' && (navigator as { product?: string }).product === 'ReactNative',
+      false,
+    );
+  } finally {
+    bundle.invalidate();
+    setActiveGameLibraryStore(null);
+    setOpeningsSqliteForTests(null);
+  }
+});
+
 test('published restore entry point restores a mutated real .anychess file', async () => {
   const { d, port, library, bundle } = await publishedLab(100);
   try {
     await library.moveGame('g1', 'root');
     const target = await workspaceBackup(port);
     const expected = await proofFromBackup(target.fileText);
+    const expectedTitle = expected.games.find((game) => game.id === 'g0')?.displayName ?? null;
+    assert.ok(expectedTitle);
+    const beforeBusiness = await businessDigest(port.db, '1');
     await library.renameGame('g0', 'Entry drift');
+    assert.equal((await library.getGame('g0'))?.displayName, 'Entry drift');
     const corpus = new OpeningsCorpusKeyValueStorage(port.kv, async () => port.db);
     if (port.kv.getAllKeys) {
       for (const key of await port.kv.getAllKeys()) {
@@ -688,7 +732,10 @@ test('published restore entry point restores a mutated real .anychess file', asy
         if (value != null) await rawAsyncKeyValueStorage.setItem(key, value);
       }
     }
-    setOpeningsSqliteForTests(port.db);
+    // Factory is installed before restore. Each lab reopen publishes the new
+    // handle into the Node override. No reinjection happens after a failure.
+    const connections = followLabConnections(port);
+    const firstHandle = port.db;
     clearProductRehearsalSession();
     __setProductRehearsalPortForTests(port);
     bundle.invalidate();
@@ -702,16 +749,91 @@ test('published restore entry point restores a mutated real .anychess file', asy
     assert.equal(report.ok && 'workspaceRestore' in report ? report.workspaceRestore?.verified : false, true);
     assert.equal(await control(port.db, 'guest', 'restore_intent'), '');
     assert.equal(await control(port.db, 'guest', 'active_generation'), '2');
-    assert.deepEqual(await liveProof(port), expected);
-    // TEST-01: the product entry must leave a session and a store the caller
-    // can use. The test does not rebuild the bundle after restore.
-    assert.ok(getProductRehearsalPort());
+    const live = await liveProof(port);
+    assert.deepEqual(live, expected);
+    assert.equal(firstHandle.usable, false);
+    assert.equal(port.db.usable, true);
+    assert.notEqual(handleId(port.db), handleId(firstHandle));
+    assert.ok(connections.trace.some((sample) => sample.source === 'reopen' && sample.usable));
+    assert.equal(connections.selector, 'memoryOverride');
+    assert.equal(connections.nativePath, false);
+    const selected = await getOpeningsSqliteDb();
+    assert.equal(selected, port.db);
+    assert.equal(selected.usable, true);
+    const afterBusiness = await businessDigest(port.db, '2');
+    assert.equal(afterBusiness, beforeBusiness);
+    const route = await port.db.withTransaction((tx) => libraryRoute(tx, 'guest'));
     const attached = getActiveGameLibraryStore();
-    assert.equal((await attached.getGame('g0'))?.displayName, expected.games.find((game) => game.id === 'g0')?.displayName);
+    let historicalTitle: string | null = null;
+    try {
+      historicalTitle = (await gameLibraryStore.getGame('g0'))?.displayName ?? null;
+    } catch (error) {
+      assert.equal((error as { code?: string }).code, 'read_failed');
+      assert.match(String(error), /Game library storage could not be read/);
+    }
+    assert.notEqual(historicalTitle, expectedTitle);
+    assertReattachedSession({
+      portPresent: Boolean(getProductRehearsalPort()),
+      injectedStore: hasInjectedGameLibraryStore(),
+      storeIsHistoricalSingleton: attached === gameLibraryStore,
+      route: route.backend,
+      generation: (await control(port.db, 'guest', 'active_generation')) ?? null,
+      expectedGeneration: '2',
+      title: (await attached.getGame('g0'))?.displayName,
+      expectedTitle,
+      driftTitle: 'Entry drift',
+      digest: live.digest,
+      expectedDigest: expected.digest,
+    });
+    assertRestoredTitle((await attached.getGame('g0'))?.displayName, expectedTitle, 'Entry drift');
+
+    const specDir = mkdtempSync(join(tmpdir(), 'lot0-cold-'));
+    const specPath = join(specDir, 'spec.json');
+    writeFileSync(
+      specPath,
+      JSON.stringify({
+        corpus: d.path,
+        generation: '2',
+        title: expectedTitle,
+        gameCount: expected.gameCount,
+        businessDigest: afterBusiness,
+      }),
+    );
+    const child = await bounded(
+      Promise.resolve().then(() =>
+        spawnSync(
+          process.execPath,
+          [
+            '--experimental-strip-types',
+            '--import',
+            './scripts/register-tsx-loader.mjs',
+            'scripts/lot0-cold-reopen.ts',
+            specPath,
+          ],
+          { cwd: mobileRoot, encoding: 'utf8', timeout: 15_000 },
+        ),
+      ),
+      16_000,
+      'cold_reopen_external_timeout',
+    );
+    assert.equal(child.status, 0, child.stderr || child.stdout);
+    const cold = JSON.parse(child.stdout.trim().split('\n').at(-1) ?? '{}') as {
+      generation: string;
+      title: string;
+      gameCount: number;
+      businessDigest: string;
+      intent: string;
+    };
+    assert.equal(cold.generation, '2');
+    assert.equal(cold.intent, '');
+    assert.equal(cold.title, expectedTitle);
+    assert.equal(cold.gameCount, expected.gameCount);
+    assert.equal(cold.businessDigest, afterBusiness);
   } finally {
     bundle.invalidate();
     setActiveGameLibraryStore(null);
-    await d.db.close();
+    setOpeningsSqliteForTests(null);
+    if (d.db.usable) await d.db.close();
   }
 });
 

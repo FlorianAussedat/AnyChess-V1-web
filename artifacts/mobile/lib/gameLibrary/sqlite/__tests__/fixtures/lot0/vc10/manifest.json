@@ -1,14 +1,19 @@
 {
   "revision": "vc10",
   "sourceRevision": "6e587308e503809bc928bcff43bd73cf51256fbf",
+  "gitHead": "6e587308e503809bc928bcff43bd73cf51256fbf",
+  "gitStatus": "",
   "generator": "artifacts/mobile/scripts/generate-lot0-revision-fixture.ts",
-  "command": "node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs generate-lot0-revision-fixture.ts vc10",
+  "generatorPath": "/agent/repos/AnyChess-V1-web/artifacts/mobile/scripts/generate-lot0-revision-fixture.ts",
+  "generatorSha256": "32a10a48112fc2c4a0d17c0569d0364d0e48a4bbe5f74891966f2e713770dd4e",
+  "command": "node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs /agent/repos/AnyChess-V1-web/artifacts/mobile/scripts/generate-lot0-revision-fixture.ts vc10 /tmp/lot0-gen/vc10",
+  "cwd": "/tmp/anychess-vc10/artifacts/mobile",
   "files": {
-    "corpus.db": "417d8fe1c271505e0ef30e449f66d4b266853e35e25d121a347c06def7c9a598",
-    "kv.json": "b8cc34e9de1e811c7886068c97098f70f929ee580e85aa132431f94a4b5bc94a",
+    "corpus.db": "6ddd9351ada8e117fd93986a58e456c23c7274a2c0fef3c1081618b4bbdff87e",
+    "kv.json": "920f19a8b1007e907d0d63afe59ae716d165a693665d1465988c2db45ff9020f",
     "async-storage.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "score.db": "81da94eff9d1df68ebd7718afbed7d53626ee9022ad3d375795218ece2a75f64",
-    "state.json": "31419230f906d371cb023f2f2caefdc2533dc04930178896bdd7206bc97b6d6d"
+    "score.db": "3f989b7bfd60536efa547c272e05e2a0ade290664b3e4eb411eb30181261eb44",
+    "state.json": "29aa4bcc40e060a58d00f9146c811d5a6a24a2c3a0332329bef0cafae7be4e7a"
   },
   "state": {
     "revision": "vc10",
@@ -23,8 +28,8 @@
     "gamesG8": 1001,
     "sourceTitle": "Lot0-Drift-Title",
     "targetTitle": "Lot0-Target-Title",
-    "targetDigest": "a270187736258542d14abf67da5283de97e545088057e88028a961960f2e5b56",
-    "driftDigest": "fe21e4a868717c4f17cbf0004ef3e32c2060f6b9a52f492dc52fc892d885d3c6",
+    "targetDigest": "b42cbebffee0c3a206fb997bebff2bac38f12071e9282fed42d6bf5a6f7020ec",
+    "driftDigest": "d9afad128b02df5d5e4f0756d0780468f5bddcd082062862ecfdc5e360905125",
     "journalState": "published",
     "journalCursor": "1006",
     "scoreEvents": 1

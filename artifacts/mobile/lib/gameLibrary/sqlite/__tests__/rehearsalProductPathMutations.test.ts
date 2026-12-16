@@ -122,7 +122,12 @@ test('AsyncLike product path: rename + move + annotate + delete synthetic game',
     assert.ok(getProductRehearsalPort());
     const library2 = getActiveGameLibraryStore();
     const annotated = await library2.getGame('g2');
-    assert.ok((annotated as { annotations?: unknown[] } | null)?.annotations?.length);
+    const annotations = (annotated as { annotations?: Array<{ payload?: { arrows?: string[]; squares?: string[]; comment?: string } }> } | null)?.annotations ?? [];
+    assert.equal(annotations.length, 1);
+    assert.deepEqual(annotations[0]?.payload?.arrows, ['Ge2e4']);
+    assert.deepEqual(annotations[0]?.payload?.squares, ['Re4']);
+    assert.equal(annotations[0]?.payload?.comment, 'async-like');
+    assert.equal(annotated?.id, 'g2');
 
     await library2.deleteGame('g3');
     assert.equal(await library2.getGame('g3'), null);

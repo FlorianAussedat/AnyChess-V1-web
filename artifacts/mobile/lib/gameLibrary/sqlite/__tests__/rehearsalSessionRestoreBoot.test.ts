@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, test } from 'node:test';
+import { afterEach, test, type TestContext } from 'node:test';
 import { lab } from './lab02c.ts';
 import { __setProductRehearsalRuntimeForTests } from '../isolatedRuntime.ts';
 import {
@@ -43,6 +43,7 @@ import { ExpoOpeningsSqlDatabase } from '../../../openingsSqlite/ExpoOpeningsSql
 import { NodeOpeningsSqlDatabase } from '../../../openingsSqlite/NodeOpeningsSqlDatabase.ts';
 import {
   getRehearsalBootProgress,
+  noteRehearsalSessionSubstep,
   resetRehearsalBootProgress,
 } from '../productRehearsalBootProgress.ts';
 import { mkdtempSync } from 'node:fs';
@@ -57,6 +58,16 @@ import { buildOpeningLineIdentity } from '../../../openingStats/identity.ts';
 import { sha256Hex } from '../fingerprints.ts';
 import { setOpeningsSqliteForTests } from '../../../openingsSqlite/openingsDbSingleton.ts';
 import { rawAsyncKeyValueStorage } from '../../../storage/AsyncKeyValueStorage.ts';
+import { followLabConnections } from './lot0Connections.ts';
+import {
+  assertDurableProgress,
+  assertRestoredTitle,
+  assertScoreEvents,
+  bounded,
+  businessDigest,
+  readJournal,
+  scoreDigest,
+} from './lot0Assertions.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../../../..');
 
@@ -95,19 +106,36 @@ class AsyncLikeKeyValueStorage implements KeyValueStorage {
 }
 
 function installScoreDb() {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-score-'));
+  const paths = new Map<string, string>();
   const opened = new Map<string, NodeOpeningsSqlDatabase>();
   const original = ExpoOpeningsSqlDatabase.open;
   ExpoOpeningsSqlDatabase.open = (async (filename?: string) => {
-    const key = String(filename ?? 'score');
+    const key = String(filename ?? 'score').replace(/[^\w.-]+/g, '_');
     const live = opened.get(key);
     if (live?.usable) return live as unknown as ExpoOpeningsSqlDatabase;
-    const path = mkdtempSync(join(tmpdir(), 'rehearsal-score-')) + '/' + key.replace(/[^\w.-]+/g, '_');
+    let path = paths.get(key);
+    if (!path) {
+      path = join(dir, key);
+      paths.set(key, path);
+    }
     const db = NodeOpeningsSqlDatabase.open(path);
     opened.set(key, db);
     return db as unknown as ExpoOpeningsSqlDatabase;
   }) as typeof ExpoOpeningsSqlDatabase.open;
-  return () => {
-    ExpoOpeningsSqlDatabase.open = original;
+  return {
+    dir,
+    pathFor(filename: string) {
+      return paths.get(filename.replace(/[^\w.-]+/g, '_')) ?? null;
+    },
+    async closeCurrent() {
+      for (const db of opened.values()) {
+        if (db.usable) await db.close();
+      }
+    },
+    restore() {
+      ExpoOpeningsSqlDatabase.open = original;
+    },
   };
 }
 
@@ -120,7 +148,7 @@ afterEach(() => {
 
 async function published(n: number) {
   __setProductRehearsalRuntimeForTests(true);
-  const restoreOpen = installScoreDb();
+  const scoreDb = installScoreDb();
   const d = await lab(n);
   await d.run();
   d.kv.locked = false;
@@ -152,7 +180,7 @@ async function published(n: number) {
   });
   const bundle = await createPublishedStorageBundle(port, 'rehearsal');
   assert.equal((await snapshotScoreForBackup('guest')).length, 1);
-  return { d, kv, port, bundle, restoreOpen, library: getActiveGameLibraryStore() };
+  return { d, kv, port, bundle, scoreDb, library: getActiveGameLibraryStore() };
 }
 
 async function rename(library: ReturnType<typeof getActiveGameLibraryStore>, id: string, name: string) {
@@ -214,35 +242,55 @@ async function bootWithDiagnostics(ctx: Awaited<ReturnType<typeof published>>) {
   }
 }
 
-function assertCursorProgress(
-  samples: Array<{ pending: boolean | null; phase?: string | null; cursor: number | null }>,
-  trace: Array<{ id: string; detail?: string | null }>,
-) {
-  const sampleCursors = samples
-    .filter((sample) => sample.pending === true && sample.phase === 'copying' && sample.cursor != null)
-    .map((sample) => sample.cursor as number);
-  const traceCursors = trace
-    .filter(
-      (row) =>
-        row.id === 'session_restore_progress' &&
-        /(?:inside_batch|before_commit|after_commit) cursor=/.test(row.detail ?? ''),
-    )
+function afterCommitCursors(trace: Array<{ id: string; detail?: string | null }>) {
+  return trace
+    .filter((row) => row.id === 'session_restore_progress' && /^after_commit cursor=/.test(row.detail ?? ''))
     .map((row) => {
       const match = /cursor=(\d+)/.exec(row.detail ?? '');
       return match ? Number(match[1]) : null;
     })
     .filter((cursor): cursor is number => cursor != null);
-  const observed = [...sampleCursors, ...traceCursors];
-  assert.ok(observed.includes(500), 'initial durable cursor 500 was not read');
-  assert.ok(
-    observed.some((cursor) => cursor > 500),
-    'no later commit advanced past cursor 500',
-  );
-  for (const series of [sampleCursors, traceCursors]) {
-    for (let i = 1; i < series.length; i++) {
-      assert.ok(series[i]! >= series[i - 1]!, 'durable cursor regressed');
-    }
+}
+
+async function countPortlessReads(db: {
+  withTransaction: <T>(fn: (tx: unknown) => Promise<T>) => Promise<T>;
+}) {
+  let reads = 0;
+  let release: (() => void) | undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const original = db.withTransaction.bind(db);
+  db.withTransaction = async (fn) => {
+    reads += 1;
+    if (reads === 1) await gate;
+    return original(fn);
+  };
+  const pending = Promise.all(Array.from({ length: 20 }, () => readRehearsalRestoreDiagnostics()));
+  const started = Date.now();
+  while (reads < 1 && Date.now() - started < 2000) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
   }
+  assert.equal(reads, 1, 'portless diagnostics started more than one underlying read');
+  release?.();
+  const samples = await bounded(pending, 5000, 'diagnostic_external_timeout');
+  assert.equal(reads, 1);
+  assert.equal(samples.length, 20);
+  db.withTransaction = async () => {
+    reads += 1;
+    throw new Error('lot0_diag_reject');
+  };
+  const rejected = await bounded(
+    Promise.all(Array.from({ length: 20 }, () => readRehearsalRestoreDiagnostics())),
+    5000,
+    'diagnostic_reject_external_timeout',
+  );
+  assert.equal(rejected.length, 20);
+  assert.equal(getRehearsalRestoreDiagnosticSample().inFlight, false);
+  db.withTransaction = original;
+  const recovered = await bounded(readRehearsalRestoreDiagnostics(), 5000, 'diagnostic_release_timeout');
+  assert.equal(getRehearsalRestoreDiagnosticSample().inFlight, false);
+  return { readsBeforeRelease: 1, recovered };
 }
 
 test('stall watchdog stays 15s and a completed boot has not stalled', async () => {
@@ -262,6 +310,7 @@ test('unknown rename edit is refused and does not seal a mutation', async () => 
     assert.ok(generation);
     const before = await mutationCount(ctx.d.db, generation);
     const title = (await ctx.library.getGame('g0'))?.displayName ?? null;
+    const digestBefore = await businessDigest(ctx.d.db, generation);
     await assert.rejects(
       () =>
         applyRehearsalEdit(
@@ -273,8 +322,10 @@ test('unknown rename edit is refused and does not seal a mutation', async () => 
     );
     assert.equal((await ctx.library.getGame('g0'))?.displayName ?? null, title);
     assert.equal(await mutationCount(ctx.d.db, generation), before);
+    assert.equal(await control(ctx.d.db, 'guest', 'active_generation'), generation);
+    assert.equal(await businessDigest(ctx.d.db, generation), digestBefore);
   } finally {
-    ctx.restoreOpen();
+    ctx.scoreDb.restore();
     setActiveGameLibraryStore(null);
     await ctx.d.db.close();
   }
@@ -311,9 +362,14 @@ test('product boot resumes a sealed 1001-game restore_intent while diagnostics p
     const restored = await ctx.d.db.getFirst<{ name: string | null }>(
       "SELECT display_name AS name FROM games WHERE workspace_id='guest' AND generation=2 AND id='g0'",
     );
-    assert.equal(restored?.name, pending.beforeTitle);
-    assert.notEqual(restored?.name, 'Pixel-Drift');
-    assert.equal((await snapshotScoreForBackup('guest')).length, 1);
+    assertRestoredTitle(restored?.name, pending.beforeTitle ?? '', 'Pixel-Drift');
+    const scoreAfter = await snapshotScoreForBackup('guest');
+    assert.equal(scoreAfter.length, 1);
+    assert.equal(scoreAfter[0]?.attemptId, 'lot0-boot-a');
+    await ctx.scoreDb.closeCurrent();
+    const reopenedScore = await snapshotScoreForBackup('guest');
+    assertScoreEvents(reopenedScore, scoreAfter);
+    assert.equal(scoreDigest(reopenedScore), scoreDigest(scoreAfter));
     assert.ok(boot.samples.some((sample) => sample.pending === true && sample.phase === 'sealed'));
     assert.ok(boot.samples.some((sample) => sample.cursor != null && sample.cursor > 0));
     const progress = getRehearsalBootProgress();
@@ -334,7 +390,7 @@ test('product boot resumes a sealed 1001-game restore_intent while diagnostics p
     await readRehearsalRestoreDiagnostics();
     assert.equal(getRehearsalRestoreDiagnosticSample().inFlight, false);
   } finally {
-    ctx.restoreOpen();
+    ctx.scoreDb.restore();
     setActiveGameLibraryStore(null);
     await ctx.d.db.close();
   }
@@ -374,25 +430,26 @@ test('product boot resumes a mid-copy restore left at cursor 500', async () => {
       "SELECT COUNT(*) AS n FROM games WHERE workspace_id='guest' AND generation=2",
     );
     assert.ok((copied?.n ?? 0) > 0 && (copied?.n ?? 0) < 1001);
+    const journal = await readJournal(ctx.d.db, 2);
+    assert.equal(journal?.progress_cursor, '500');
+    const scoreBefore = await snapshotScoreForBackup('guest');
 
     for (const key of await ctx.kv.getAllKeys()) {
       const value = await ctx.kv.getItem(key);
       if (value != null) await rawAsyncKeyValueStorage.setItem(key, value);
     }
-    setOpeningsSqliteForTests(ctx.d.db);
+    followLabConnections(ctx.d);
     clearProductRehearsalSession();
-    const concurrent = await Promise.all(
-      Array.from({ length: 20 }, () => readRehearsalRestoreDiagnostics()),
-    );
-    assert.equal(concurrent.length, 20);
-    for (const sample of concurrent) {
-      assert.equal(sample.pending, true);
-      assert.equal(sample.phase, 'copying');
-      assert.equal(sample.cursor, 500);
-    }
-    assert.equal(getRehearsalRestoreDiagnosticSample().inFlight, false);
+    const duringCopy = await countPortlessReads(ctx.d.db);
+    assert.equal(duringCopy.recovered.pending, true);
+    assert.equal(duringCopy.recovered.phase, 'copying');
+    assert.equal(duringCopy.recovered.cursor, 500);
+    await ctx.d.reopen();
+    const duringReopen = await countPortlessReads(ctx.d.db);
+    assert.equal(duringReopen.recovered.pending, true);
+    assert.equal(duringReopen.recovered.cursor, 500);
 
-    const boot = await bootWithDiagnostics(ctx);
+    const boot = await bounded(bootWithDiagnostics(ctx), 20_000, 'boot_external_timeout');
     assert.equal(boot.report.stage, 'ready');
     assert.equal(getLastRehearsalRestoreRecovery().state, 'resumed');
     assert.equal(await control(ctx.d.db, 'guest', 'restore_intent'), '');
@@ -404,12 +461,31 @@ test('product boot resumes a mid-copy restore left at cursor 500', async () => {
     const restored = await ctx.d.db.getFirst<{ name: string | null }>(
       "SELECT display_name AS name FROM games WHERE workspace_id='guest' AND generation=2 AND id='g0'",
     );
-    assert.equal(restored?.name, beforeTitle);
-    assert.notEqual(restored?.name, 'Mid-Copy');
-    assert.equal((await snapshotScoreForBackup('guest')).length, 1);
-    assertCursorProgress(boot.samples, getRehearsalBootProgress().sessionTrace);
+    assertRestoredTitle(restored?.name, beforeTitle ?? '', 'Mid-Copy');
+    assertScoreEvents(await snapshotScoreForBackup('guest'), scoreBefore);
+    const published = await readJournal(ctx.d.db, 2);
+    const commits = afterCommitCursors(getRehearsalBootProgress().sessionTrace).map((cursor) => ({
+      operationId: journal!.operation_id,
+      cursor,
+      phase: 'after_commit',
+      generation: '1',
+    }));
+    assertDurableProgress({
+      operationId: journal!.operation_id,
+      initialCursor: 500,
+      initialPhase: 'copying',
+      initialGeneration: '1',
+      commits,
+      reread: {
+        operationId: published?.operation_id ?? '',
+        cursor: Number(published?.progress_cursor ?? '0'),
+        phase: published?.state ?? '',
+        generation: (await control(ctx.d.db, 'guest', 'active_generation')) ?? '',
+      },
+      targetGeneration: '2',
+    });
   } finally {
-    ctx.restoreOpen();
+    ctx.scoreDb.restore();
     setActiveGameLibraryStore(null);
     await ctx.d.db.close();
   }
@@ -454,12 +530,65 @@ test('product boot resumes a generation 7 to 8 sealed restore without resetting 
     const restored = await ctx.d.db.getFirst<{ name: string | null }>(
       "SELECT display_name AS name FROM games WHERE workspace_id='guest' AND generation=8 AND id='g0'",
     );
-    assert.equal(restored?.name, pending.beforeTitle);
-    assert.notEqual(restored?.name, 'Pixel-Drift');
-    assert.equal((await snapshotScoreForBackup('guest')).length, 1);
+    assertRestoredTitle(restored?.name, pending.beforeTitle ?? '', 'Pixel-Drift');
+    const score = await snapshotScoreForBackup('guest');
+    assert.equal(score.length, 1);
+    assert.equal(score[0]?.attemptId, 'lot0-boot-a');
   } finally {
-    ctx.restoreOpen();
+    ctx.scoreDb.restore();
     setActiveGameLibraryStore(null);
     await ctx.d.db.close();
+  }
+});
+
+test('watchdog stays clear at 14999 ms and stalls at 15000 ms', (t: TestContext) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  resetRehearsalBootProgress({ enableWatchdog: true });
+  t.mock.timers.tick(14_999);
+  assert.equal(getRehearsalBootProgress().stalled, false);
+  t.mock.timers.tick(1);
+  assert.equal(getRehearsalBootProgress().stalled, true);
+  t.mock.timers.reset();
+});
+
+test('an identical progress repeat does not rearm the watchdog, and a verified cursor does', (t: TestContext) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  resetRehearsalBootProgress({ enableWatchdog: true });
+  noteRehearsalSessionSubstep('session_restore_progress', 'Progression', 'after_commit cursor=500');
+  t.mock.timers.tick(1_000);
+  noteRehearsalSessionSubstep('session_restore_progress', 'Progression', 'after_commit cursor=500');
+  t.mock.timers.tick(13_999);
+  assert.equal(getRehearsalBootProgress().stalled, false);
+  t.mock.timers.tick(1);
+  assert.equal(getRehearsalBootProgress().stalled, true);
+
+  resetRehearsalBootProgress({ enableWatchdog: true });
+  noteRehearsalSessionSubstep('session_restore_progress', 'Progression', 'after_commit cursor=500');
+  t.mock.timers.tick(1_000);
+  noteRehearsalSessionSubstep('session_restore_progress', 'Progression', 'after_commit cursor=600');
+  t.mock.timers.tick(14_999);
+  assert.equal(getRehearsalBootProgress().stalled, false);
+  t.mock.timers.tick(1);
+  assert.equal(getRehearsalBootProgress().stalled, true);
+  t.mock.timers.reset();
+});
+
+test('a never-finishing promise is bounded by an external timeout and is not a poller delay', async () => {
+  resetRehearsalBootProgress({ enableWatchdog: true });
+  const started = Date.now();
+  let polling = true;
+  const poller = (async () => {
+    while (polling) await new Promise((resolve) => setTimeout(resolve, 20));
+  })();
+  try {
+    await assert.rejects(
+      () => bounded(new Promise(() => {}), 80, 'external_timeout'),
+      /external_timeout/,
+    );
+    assert.equal(getRehearsalBootProgress().stalled, false);
+    assert.ok(Date.now() - started < 1_000);
+  } finally {
+    polling = false;
+    await bounded(poller, 1_000, 'poller_external_timeout');
   }
 });

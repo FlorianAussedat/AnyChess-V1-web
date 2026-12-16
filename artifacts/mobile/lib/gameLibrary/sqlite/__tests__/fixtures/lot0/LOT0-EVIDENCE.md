@@ -1,83 +1,111 @@
-# Lot 0 — fiabilisation des tests
+# Lot 0 — passe complémentaire 0A et 0B
 
 Branche de consolidation : `cursor/sqlite-lot0-test-reliability-7282`.
-Base auditée : PR #234 `b54566b69f0160d0c59d9df5a8a01b0a1a347427`.
-Les lots 1 et 2 ne sont pas commencés. Aucune APK, aucune compilation Android, aucune fusion, aucune activation SQLite.
+Point de départ de cette passe : `5bd69577e32bff8fad33280a6a29d0c59fa61c52`.
+Parent et HEAD de #234 : `b54566b69f0160d0c59d9df5a8a01b0a1a347427`.
+Arbre propre au relevé, `git diff --check` sans résultat.
+Les lots 1 et 2 ne sont pas commencés. Aucune APK, aucune compilation Android, aucune fusion, aucune activation SQLite, aucune intervention Pixel.
 
-## HEAD relevés avant modification, puis revérifiés après `git fetch`
+## Relevés avant modification
 
 | Référence | SHA |
 | --- | --- |
-| PR #230 `cursor/library-migration-02c-252d` | `56b9468415eaa63cbe279e46bc022509318a8f27` |
-| PR #231 `cursor/storage-lab-android-ea59` | `6c9b7dce7760bebacc22d73d4642836ec6c31bb1` |
-| PR #233 `cursor/library-product-02c-252d` | `83d2ce1de7d1c2de97342f50b0ab9456bd4dcb18` |
-| PR #234 `cursor/rehearsal-session-recovery-trace-7282` | `b54566b69f0160d0c59d9df5a8a01b0a1a347427` |
-| vc10 | `6e587308e503809bc928bcff43bd73cf51256fbf` |
-| vc11 | `c954aa3a604db928238ed7bb62fb4c6f061c5115` |
-| `origin/major-update/0.0.8` | `9ee178cb2eef3069c3692650988bf7215ace9035` |
-| `origin/main` | `9ce652c06fbcf8b5a3e5abf4c3b7068540330c6e` |
+| HEAD candidat | `5bd69577e32bff8fad33280a6a29d0c59fa61c52` |
+| Parent / #234 | `b54566b69f0160d0c59d9df5a8a01b0a1a347427` |
+| `origin/cursor/sqlite-lot0-test-reliability-7282` | `5bd69577e32bff8fad33280a6a29d0c59fa61c52` |
+| `origin/cursor/rehearsal-session-recovery-trace-7282` | `b54566b69f0160d0c59d9df5a8a01b0a1a347427` |
 
-Ces SHA correspondent à la section 1 de l'audit.
+Node de cette exécution : `v22.24.0`. Le contre-audit avait utilisé Node 24.19.0.
 
-## Correspondance avec les anomalies
+## Reproduction avant la fabrique
 
-| Anomalie | Correction lot 0 |
-| --- | --- |
-| TEST-01 | Le parcours produit exige `report.ok`, `workspaceRestore.verified`, un port de session et un store utilisable. Le fallback qui reconstruisait le bundle est retiré. Sur Node, ce test échoue avec `sqlite_handle_expired` après publication de la génération 2. |
-| TEST-06 | Les trois `kind: 'rename'` sont remplacés par `library.renameGame`. Le titre de dérive, la différence de digest et le titre restauré exact sont contrôlés. Une action inconnue lève `unknown_edit` avant le sceau de mutation. |
-| TEST-07 | Le OR permissif du curseur 500 est retiré. Le test exige la lecture de 500, un commit ultérieur strictement supérieur, et l'absence de régression sur les séries de copie. |
-| TEST-08/09 | Score non vide. Vingt lectures diagnostiques concurrentes sans port voient le même curseur 500 en phase `copying`. Le KV des tests de boot n'est plus un `MemoryKeyValueStorage` nu. |
-| TEST-10/17 | Le watchdog est lu à l'exécution (`stallAfterMs === 15000`). Le poller est arrêté dans `finally`. |
-| TEST-11 | Après annotation, la session est réattachée et l'annotation est lue sans reconstruire le bundle. Les handles Node restent injectés. |
-| TEST-02 à 04 | Les tests moteur restent. Le parcours produit autonome est séparé et n'accepte plus un échec masqué. |
-| TEST-05, 12, 14 | Hors du critère décisif de ce lot. Les assertions textuelles existantes ne sont pas devenues des preuves produit. |
-| TEST-13 | Le récepteur Android réel n'est pas exercé. |
-| TEST-15/16/18 | Les reproductions vc4 sont conservées. Le typecheck des tests est ajouté. Le repositionnement des coupures autour du commit final reste aux lots 1 et 2. |
+Recovery, base #234 : 11/11. Le test `published restore entry point restores a mutated real .anychess file` réussit encore par le contrat antérieur, qui accepte l'échec et reconstruit le bundle.
 
-## Fixtures
+Recovery, candidat #235 avant 0A : 10/11. Le même test échoue avec `sqlite_handle_expired` dans `ExpoOpeningsSqlDatabase.ts`.
 
-Générées en exécutant le code des révisions vc10 et vc11, puis copiées ici. Les empreintes SHA-256 du manifeste ont été revérifiées.
+Trace des handles sur le candidat, avant la fabrique (`logs/handle-trace-before-0a.log`) :
 
-- vc11 : génération 7, intention présente, journal `copying`, curseur 500, 497 lignes de génération 8, score non vide, titre de dérive `Lot0-Drift-Title`, titre cible `Lot0-Target-Title`.
-- vc10 : l'entrée de restauration de cette révision a laissé `unsupported WHERE clause: key='fixture.02c'`. La génération 8 était déjà publiée. Cet état est enregistré tel quel.
+- handle injecté 1, utilisable, publié dans `memoryOverride`
+- première réouverture : handle 1 fermé, handle 2 utilisable, override toujours le handle 1 fermé
+- seconde réouverture : handle 2 fermé, handle 3 utilisable, override toujours le handle 1 fermé
+- `getOpeningsSqliteDb()` lève `sqlite_handle_expired`
+- génération `2`, intention vide, titre de génération 2 `Synth 0`, port produit absent
+- le sélecteur observé est `memoryOverride`. Node n'est pas `ReactNative`, le chemin natif Expo n'est pas pris
+
+## 0A
+
+Le témoin `a closed Node override stays expired and is not the native open path` ferme le handle, conserve l'override, et exige `sqlite_handle_expired`.
+
+Le parcours positif installe `followLabConnections` avant `restorePersonalBackup`. Chaque `reopen` du laboratoire publie le handle vivant dans l'override. Le test n'attrape pas l'échec, ne réinjecte pas après coup et ne reconstruit pas le bundle.
+
+Après restauration, le test vérifie le port, `hasInjectedGameLibraryStore()`, le store injecté distinct du singleton historique, la route `sqlite_v1`, la génération 2, le titre restauré, l'absence de ce titre dans le store historique, le digest de bibliothèque et le digest métier. Un second processus, `scripts/lot0-cold-reopen.ts`, rouvre le même fichier sans l'override du parent et relit génération, intention, titre, nombre de parties et digest métier.
+
+Recovery après 0A : 12/12. Le parcours produit réussit avec la fabrique installée avant exécution.
+
+## 0B
+
+Les contrôles négatifs appellent les mêmes assertions que les parcours positifs. Le script sort 0 seulement si chaque faute produit l'`AssertionError` attendue. Une erreur SQL étrangère fait échouer le contrôle.
+
+Messages observés :
+
+- rename : `field=display_name value=Lot0-Drift-Title expected=Lot0-Target-Title`
+- progress : `phase=copying field=after_commit value=none initial=500`
+- reattachment : `field=session_port value=absent`
+- score : `field=score_digest` avec un compteur inchangé
+
+La faute précommit injectée est `precommit_rollback`. Le produit la rapporte `unreadable`. Le curseur durable reste `500`. Une reprise ultérieure termine la génération 8.
+
+La progression retenue est un `after_commit` de la même opération, confirmé par relecture du journal. `inside_batch` et `before_commit` ne comptent pas.
+
+Les diagnostics sans port sont comptés pendant la copie et après réouverture : vingt demandes, une lecture sous-jacente, rejet, libération.
+
+Le score garde un chemin par propriétaire. Après fermeture, la réouverture du même fichier rend les mêmes événements et le même digest.
+
+Le watchdog est simulé : clair à 14 999 ms, expiré à 15 000 ms. Une répétition identique ne réarme pas. Un curseur vérifié réarme. Une promesse jamais terminée est bornée par `external_timeout`, distincte du délai du poller.
+
+Le générateur refuse un HEAD inattendu. Les fixtures ont été régénérées depuis les arbres vc10 et vc11, statut Git vide. `PRAGMA integrity_check` vaut `ok` pour les six bases. vc11 a 497 lignes de génération 8 avant reprise. vc10 publiée et vc10 scellée sont séparées.
+
+`tsconfig.json` exclut `types`. La liste applicative ne contient plus `artifacts/mobile/types/test-globals.d.ts` ni `artifacts/mobile/types/react-test-renderer.d.ts`. La liste des tests les contient.
+
+## Conversions conservées
+
+Ces conversions restent dans le montage Node. Elles ne changent pas une protection produit.
+
+- `as unknown as ExpoOpeningsSqlDatabase` : le handle `node:sqlite` est présenté à l'ouvreur Expo mocké.
+- `as never` sur `setOpeningsSqliteForTests` : le handle du laboratoire est un `ExpoOpeningsSqlDatabase.connect`, pas le type du singleton.
+- `as never` sur l'édition inconnue : le test envoie un `kind` hors union pour exiger `unknown_edit`.
+- `as unknown as { rehearsal?: RecoveryPort }` dans le test de mutation : le store publié expose le port par un champ privé.
 
 ## Commandes
 
 ```bash
 cd artifacts/mobile
 pnpm typecheck
-node scripts/lot0-negative-controls.mjs
+pnpm test:lot0-negative-controls
 node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test lib/gameLibrary/sqlite/__tests__/*.test.ts
 ```
 
-## Résultats bruts retenus
+## Résultats
 
-`pnpm typecheck` : code 0. L'application et les tests passent le typecheck.
+`pnpm typecheck` : code 0.
 
-`node scripts/lot0-negative-controls.mjs` : code 0, parce que les trois garanties violées ont échoué :
+Suite SQLite, deux passages indépendants : 207 tests, 207 réussis, 0 échec, 0 ignoré.
 
-- rename : `'Lot0-Drift-Title' !== 'Lot0-Target-Title'`
-- progress : `no later commit advanced past cursor 500`
-- reattachment : `false !== true`
+Recovery candidat après 0A : 12/12.
 
-Suite SQLite : 197 tests, 196 réussis, 1 échec.
+Les quatre rouges antérieurs restent rouges :
 
-Échec conservé :
+- `authReliability.test.ts` : 25/27. `false !== true` après abandon. `signed_out` au lieu de `synced` après synchronisation manuelle.
+- `openingRevisionPlanNote.test.ts` : 3/4. `/strategyDescIntelligent/` absent de `review.tsx`.
+- `openingPr02Hardening.test.ts` : 12/13. pool `0 !== 2`.
 
-```text
-not ok 69 - published restore entry point restores a mutated real .anychess file
-error: 'sqlite_handle_expired'
-```
+Journaux : `logs/`.
 
-Sonde après cet échec : génération `2`, intention vide, titre de génération 2 `Synth 0`, port produit absent, exception `sqlite_handle_expired`.
+## Limites
 
-Les tests vc10, vc11 G7→G8 au curseur 500, contrôles négatifs, boot scellé, boot au curseur 500 et reprise G7→G8 ont réussi dans cette suite.
-
-## Limites restantes
-
-- Le parcours produit Node du TEST-01 reste rouge. Le fallback n'est pas rétabli.
-- Les boots Node injectent encore `openDb` et `reopen`, parce que le chargeur Node ne peut pas ouvrir Expo SQLite.
-- Le récepteur Android, Hermes, SAF et l'état actuel du Pixel ne sont pas couverts.
-- Un succès Node ne qualifie ni Android ni le Pixel.
-- Les coupures ne sont pas repositionnées autour du commit final. Ce travail appartient aux lots 1 et 2.
-- Quatre tests déjà rouges sur le HEAD audité restent rouges : `authReliability` retry/abandon, `authReliability` retry annulé, `openingRevisionPlanNote` texte de `review.tsx`, `openingPr02Hardening` pool de révision après déplacement de dossiers. Ils ont été rejoués sur ce HEAD sans les changements du lot 0.
+- Le chemin natif Expo SQLite, Hermes, SAF et l'état actuel du Pixel ne sont pas exercés.
+- Le boot Node injecte encore `openDb` et `reopen`, parce que le chargeur Node n'ouvre pas Expo SQLite.
+- Le poller du boot fournit encore le port au diagnostic. Le comptage sans port est fait avant le boot, pendant la copie et après réouverture.
+- Le store historique, sur ce shim Node, lève `read_failed`. Le titre restauré n'y est pas lu.
+- La certification du cycle de vie natif reste au lot 3. La frontière de finalisation reste au lot 2.
+- Point de contrôle A : le lot 0 attend un contre-audit indépendant avant toute modification des transactions.
