@@ -117,7 +117,7 @@ function resolveAndroidVariant(variant, env = process.env) {
       : storagelab
         ? 13
         : rehearsal
-          ? 8
+          ? 9
           : stable
             ? 8
             : 2;
@@ -197,6 +197,7 @@ function resolveAndroidVariant(variant, env = process.env) {
                 ...plugins,
                 './plugins/withAsyncStorageCapacity.js',
                 './plugins/withRehearsalGitSha.js',
+                './plugins/withRehearsalBundleIdentity.js',
                 './plugins/withStandaloneAutolinking.js',
                 './plugins/withRehearsalSigning.js',
                 './plugins/withStandaloneSchemes.js',

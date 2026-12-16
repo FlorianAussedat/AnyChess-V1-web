@@ -228,8 +228,32 @@ const outName =
   variant === 'stable'
     ? 'AnyChess-Stable-V0.0.7.apk'
     : variant === 'rehearsal'
-      ? 'AnyChess-Storage-Rehearsal-0.0.9-vc8.apk'
+      ? 'AnyChess-Storage-Rehearsal-0.0.9-vc9.apk'
       : 'AnyChess-Dev.apk';
 const out = path.join(outDir, outName);
 fs.copyFileSync(built, out);
 console.log(`[anychess] ${variant} apk ${out}`);
+
+if (variant === 'rehearsal') {
+  const shaFile = spawnSync('git', ['rev-parse', 'HEAD'], {
+    cwd: MOBILE_ROOT,
+    encoding: 'utf8',
+  });
+  const expectedGitSha = String(shaFile.stdout || '').trim();
+  const abi = String(process.env.ANYCHESS_ANDROID_ABI || 'arm64-v8a').trim();
+  const verifyArgs = [
+    path.join(MOBILE_ROOT, 'scripts', 'verify-rehearsal-apk.mjs'),
+    out,
+    '--version-code',
+    '9',
+    '--abi',
+    abi.split(',')[0],
+  ];
+  if (/^[0-9a-f]{40}$/i.test(expectedGitSha)) {
+    verifyArgs.push('--expected-git-sha', expectedGitSha);
+  }
+  if (process.env.REHEARSAL_CI_DEBUGGABLE === '1') {
+    verifyArgs.push('--allow-debuggable');
+  }
+  run(process.execPath, verifyArgs, env);
+}

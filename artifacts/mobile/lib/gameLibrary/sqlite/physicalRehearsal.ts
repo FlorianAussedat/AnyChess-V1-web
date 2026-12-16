@@ -182,6 +182,14 @@ export type RehearsalConsoleSnapshot = {
   packageName?: string;
   gitSha?: string;
   versionCode?: number | null;
+  nativeVersionCode?: number | null;
+  nativeGitSha?: string | null;
+  jsGitSha?: string | null;
+  jsBundleSha256Packed?: string | null;
+  jsBundleSha256Executed?: string | null;
+  bundleOrigin?: string | null;
+  bundleOriginDetail?: string | null;
+  identityMismatch?: boolean | null;
   generation?: string | null;
   gameCount?: number | null;
   folderCount?: number | null;

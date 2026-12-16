@@ -36,11 +36,17 @@ import { getActiveGameLibraryStore } from '@/lib/gameLibrary/activeLibraryStore.
 import { getCombinedBusyLock } from '@/lib/storage/storageCoordination.ts';
 import { copyToClipboard } from '@/lib/clipboard';
 import { readNativeFreeDiskBytes } from '@/lib/storageLab/diskSpace.ts';
+import { formatIdentityValue } from '@/lib/gameLibrary/sqlite/rehearsalBuildIdentityCore.ts';
+import {
+  readRehearsalBuildIdentity,
+  type RehearsalBuildIdentity,
+} from '@/lib/gameLibrary/sqlite/rehearsalBuildIdentity.ts';
 
 type Status = {
   variant: string;
   packageName: string;
   gitSha: string;
+  identity: RehearsalBuildIdentity | null;
   generation: string | null;
   gameCount: number | null;
   folderCount: number | null;
@@ -69,6 +75,12 @@ export default function RehearsalConsoleScreen() {
 
   const refresh = useCallback(async () => {
     const extra = (Constants.expoConfig?.extra ?? {}) as Record<string, unknown>;
+    let identity: RehearsalBuildIdentity | null = null;
+    try {
+      identity = await readRehearsalBuildIdentity();
+    } catch {
+      identity = null;
+    }
     const store = getActiveGameLibraryStore();
     let gameCount: number | null = null;
     let folderCount: number | null = null;
@@ -127,7 +139,8 @@ export default function RehearsalConsoleScreen() {
     const next: Status = {
       variant: String(extra.anychessVariant ?? 'unknown'),
       packageName: Constants.expoConfig?.android?.package ?? 'unknown',
-      gitSha: String(extra.gitSha ?? 'local'),
+      gitSha: String(identity?.jsGitSha ?? extra.gitSha ?? 'local'),
+      identity,
       generation,
       gameCount,
       folderCount,
@@ -159,10 +172,18 @@ export default function RehearsalConsoleScreen() {
       variant: next.variant,
       packageName: next.packageName,
       gitSha: next.gitSha,
-      versionCode:
-        typeof Constants.expoConfig?.android?.versionCode === 'number'
+      versionCode: next.identity?.nativeVersionCode ??
+        (typeof Constants.expoConfig?.android?.versionCode === 'number'
           ? Constants.expoConfig.android.versionCode
-          : null,
+          : null),
+      nativeVersionCode: next.identity?.nativeVersionCode ?? null,
+      nativeGitSha: next.identity?.nativeGitSha ?? null,
+      jsGitSha: next.identity?.jsGitSha ?? next.gitSha,
+      jsBundleSha256Packed: next.identity?.jsBundleSha256Packed ?? null,
+      jsBundleSha256Executed: next.identity?.jsBundleSha256Executed ?? null,
+      bundleOrigin: next.identity?.bundleOrigin ?? null,
+      bundleOriginDetail: next.identity?.bundleOriginDetail ?? null,
+      identityMismatch: next.identity?.identityMismatch ?? null,
       generation: next.generation,
       gameCount: next.gameCount,
       folderCount: next.folderCount,
@@ -194,6 +215,7 @@ export default function RehearsalConsoleScreen() {
           variant: 'rehearsal',
           packageName: Constants.expoConfig?.android?.package ?? 'unknown',
           gitSha: String(Constants.expoConfig?.extra?.gitSha ?? 'local'),
+          identity: null,
           generation: null,
           gameCount: null,
           folderCount: null,
@@ -273,6 +295,27 @@ export default function RehearsalConsoleScreen() {
           <Row label="Variante" value={status.variant} />
           <Row label="Package" value={status.packageName} />
           <Row label="SHA" value={status.gitSha} />
+          <Row
+            label="versionCode natif"
+            value={formatIdentityValue(status.identity?.nativeVersionCode)}
+          />
+          <Row label="SHA build natif" value={formatIdentityValue(status.identity?.nativeGitSha)} />
+          <Row label="SHA JS config" value={formatIdentityValue(status.identity?.jsGitSha)} />
+          <Row
+            label="SHA bundle JS"
+            value={formatIdentityValue(
+              status.identity?.jsBundleSha256Executed ?? status.identity?.jsBundleSha256Packed,
+            )}
+          />
+          <Row
+            label="Origine bundle"
+            value={formatIdentityValue(status.identity?.bundleOriginDetail)}
+          />
+          {status.identity?.identityMismatch ? (
+            <Row label="Cohérence" value="écart natif / JS" />
+          ) : (
+            <Row label="Cohérence" value={status.identity ? 'natif = JS' : 'indisponible'} />
+          )}
           <View testID={`rehearsal-backend-${status.backend ?? 'none'}`}>
             <Row label="Backend" value={status.backend ?? '—'} />
           </View>
@@ -593,10 +636,18 @@ export default function RehearsalConsoleScreen() {
             variant: status.variant,
             packageName: status.packageName,
             gitSha: status.gitSha,
-            versionCode:
-              typeof Constants.expoConfig?.android?.versionCode === 'number'
+            versionCode: status.identity?.nativeVersionCode ??
+              (typeof Constants.expoConfig?.android?.versionCode === 'number'
                 ? Constants.expoConfig.android.versionCode
-                : null,
+                : null),
+            nativeVersionCode: status.identity?.nativeVersionCode ?? null,
+            nativeGitSha: status.identity?.nativeGitSha ?? null,
+            jsGitSha: status.identity?.jsGitSha ?? status.gitSha,
+            jsBundleSha256Packed: status.identity?.jsBundleSha256Packed ?? null,
+            jsBundleSha256Executed: status.identity?.jsBundleSha256Executed ?? null,
+            bundleOrigin: status.identity?.bundleOrigin ?? null,
+            bundleOriginDetail: status.identity?.bundleOriginDetail ?? null,
+            identityMismatch: status.identity?.identityMismatch ?? null,
             generation: status.generation,
             gameCount: status.gameCount,
             folderCount: status.folderCount,
@@ -632,10 +683,18 @@ export default function RehearsalConsoleScreen() {
                   variant: status.variant,
                   packageName: status.packageName,
                   gitSha: status.gitSha,
-                  versionCode:
-                    typeof Constants.expoConfig?.android?.versionCode === 'number'
+                  versionCode: status.identity?.nativeVersionCode ??
+                    (typeof Constants.expoConfig?.android?.versionCode === 'number'
                       ? Constants.expoConfig.android.versionCode
-                      : null,
+                      : null),
+                  nativeVersionCode: status.identity?.nativeVersionCode ?? null,
+                  nativeGitSha: status.identity?.nativeGitSha ?? null,
+                  jsGitSha: status.identity?.jsGitSha ?? status.gitSha,
+                  jsBundleSha256Packed: status.identity?.jsBundleSha256Packed ?? null,
+                  jsBundleSha256Executed: status.identity?.jsBundleSha256Executed ?? null,
+                  bundleOrigin: status.identity?.bundleOrigin ?? null,
+                  bundleOriginDetail: status.identity?.bundleOriginDetail ?? null,
+                  identityMismatch: status.identity?.identityMismatch ?? null,
                   generation: status.generation,
                   gameCount: status.gameCount,
                   folderCount: status.folderCount,
