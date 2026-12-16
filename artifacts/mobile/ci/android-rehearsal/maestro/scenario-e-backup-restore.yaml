@@ -75,7 +75,7 @@ appId: com.anychess.storage.rehearsal
 # Transfer may be cancelled (SAF/Share dismissed); create still counts.
 - assertVisible:
     id: "sauvegardes-transfer-cancelled"
-  optional: true
+    optional: true
 # Must not surface the vc6 masked diagnostic after create.
 - assertNotVisible: "local_storage"
 - takeScreenshot: scenario-e-sauvegardes-create
