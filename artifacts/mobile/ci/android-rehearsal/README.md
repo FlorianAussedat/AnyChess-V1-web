@@ -26,7 +26,7 @@ Optional later: `gh workflow run rehearsal-android-emulator.yml --ref <branch>` 
 | Stockfish jniLib | **arm64-only** — analyzer engine limited on x86_64 |
 | Vosk | Depends on vosk-android AARs (multi-ABI typical) |
 | Scenarios D–J | D = mutate + `am force-stop`; E = sauvegardes; F/G = restore frontier `after_prepare`, exception then real force-stop; H/I = import journal `import.journal.*`, exception then real force-stop and resume; J = same journal cut, real force-stop, then abandon and keep the eight games through backup and restore |
-| Repair run | After A, B, D, E, H and I passed on `62d76365`, the push default is `C,F,G,J`. Those four are the failed or not-yet-run scenarios. |
+| Repair run | After C, F and J passed on `91cc08df`, the push default is `G`. G is the remaining scenario. |
 | Cursor bot `workflow_dispatch` | Often **403** — use TRIGGER push instead |
 | `android-emulator-runner` `script:` | **Each YAML line is a separate `sh -c`** — keep a single command; pass env via step `env:` |
 

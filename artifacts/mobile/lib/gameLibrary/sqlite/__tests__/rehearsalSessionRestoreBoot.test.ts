@@ -25,6 +25,7 @@ import {
 import { bootstrapProductRehearsalWorkspace } from '../productRehearsalBootstrap.ts';
 import {
   clearProductRehearsalSession,
+  ensureProductRehearsalSession,
   getLastRehearsalRestoreRecovery,
   getRehearsalRestoreDiagnosticSample,
   readRehearsalRestoreDiagnostics,
@@ -605,6 +606,31 @@ test('an identical progress repeat does not rearm the watchdog, and a verified c
   t.mock.timers.tick(1);
   assert.equal(getRehearsalBootProgress().stalled, true);
   t.mock.timers.reset();
+});
+
+test('console reattach keeps the boot resume after restore_intent is already cleared', async () => {
+  const ctx = await published(4);
+  try {
+    const pending = await sealPending(ctx);
+    assert.equal(pending.status.pending, true);
+    const boot = await bootWithDiagnostics(ctx);
+    assert.equal(boot.report.stage, 'ready');
+    assert.equal(getLastRehearsalRestoreRecovery().state, 'resumed');
+    assert.equal(await control(ctx.d.db, 'guest', 'restore_intent'), '');
+
+    const again = await ensureProductRehearsalSession({
+      kv: ctx.kv,
+      openDb: async () => ctx.d.db,
+      reopen: () => ctx.d.reopen(),
+    });
+    assert.equal(again.attached, true);
+    assert.equal(getLastRehearsalRestoreRecovery().state, 'resumed');
+    assert.match(getLastRehearsalRestoreRecovery().detail, /reprise validée/);
+  } finally {
+    ctx.scoreDb.restore();
+    setActiveGameLibraryStore(null);
+    await ctx.d.db.close();
+  }
 });
 
 test('a never-finishing promise is bounded by an external timeout and is not a poller delay', async () => {

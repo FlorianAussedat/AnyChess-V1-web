@@ -415,7 +415,7 @@ export async function ensureProductRehearsalSession(opts?: {
           state: 'aborted',
           detail: `abandon après vérification de la génération ${recovery.generation}`,
         };
-      } else {
+      } else if (lastRecovery.state === 'none') {
         lastRecovery = { state: 'none', detail: 'intention déjà absente' };
       }
     } catch (error) {
@@ -426,7 +426,9 @@ export async function ensureProductRehearsalSession(opts?: {
       };
       throw error;
     }
-  } else {
+  } else if (lastRecovery.state === 'none') {
+    // Boot already resumed this process. The console attaches again after that
+    // and must keep the observed resume instead of replacing it with none.
     lastRecovery = {
       state: 'none',
       detail: 'aucune restauration en attente',
