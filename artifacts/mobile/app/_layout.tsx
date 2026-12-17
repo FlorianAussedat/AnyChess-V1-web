@@ -137,6 +137,13 @@ function PersonalBackupRecoveryScreen({
   const [rehearsalRuntime, setRehearsalRuntime] = useState(false);
   const [identity, setIdentity] = useState<RehearsalBuildIdentity | null>(null);
   const [restoreDiag, setRestoreDiag] = useState<RehearsalRestoreDiagnostics | null>(null);
+  const [pendingImport, setPendingImport] = useState<{
+    digest: string;
+    cursor: number;
+    total: number;
+  } | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
   const fr = language === 'fr';
   useEffect(() => {
     let cancelled = false;
@@ -158,6 +165,30 @@ function PersonalBackupRecoveryScreen({
         .catch(() => {
           if (!cancelled) setRestoreDiag(null);
         });
+      void (async () => {
+        try {
+          const { getProductRehearsalPort } = await import(
+            '@/lib/gameLibrary/sqlite/productRehearsalSession.ts'
+          );
+          const { readOpenImportJournal } = await import(
+            '@/lib/gameLibrary/sqlite/importRecovery.ts'
+          );
+          const port = getProductRehearsalPort();
+          if (!port) return;
+          const journal = await port.db.withTransaction((tx) =>
+            readOpenImportJournal(tx, port.owner),
+          );
+          if (!cancelled && journal) {
+            setPendingImport({
+              digest: journal.digest,
+              cursor: journal.cursor,
+              total: journal.total,
+            });
+          }
+        } catch {
+          if (!cancelled) setPendingImport(null);
+        }
+      })();
     });
     return () => {
       cancelled = true;
@@ -191,17 +222,40 @@ function PersonalBackupRecoveryScreen({
       setDiagnosticBusy(false);
     }
   };
+  const blocked = busy || reading || diagnosticBusy || importBusy;
   const button = (label: string, action: () => void, id?: string) => (
     <Pressable
       accessibilityRole="button"
       onPress={action}
-      disabled={busy || reading || diagnosticBusy}
-      style={[styles.recoveryButton, (busy || reading || diagnosticBusy) && { opacity: 0.6 }]}
+      disabled={blocked}
+      style={[styles.recoveryButton, blocked && { opacity: 0.6 }]}
       testID={id}
     >
       <Text style={styles.recoveryButtonText}>{label}</Text>
     </Pressable>
   );
+  const runImportRecovery = async (action: 'resume' | 'abandon') => {
+    if (importBusy || !pendingImport) return;
+    setImportBusy(true);
+    setImportError(null);
+    try {
+      const { getProductRehearsalPort } = await import(
+        '@/lib/gameLibrary/sqlite/productRehearsalSession.ts'
+      );
+      const { resumeInterruptedImport, abandonInterruptedImport } = await import(
+        '@/lib/gameLibrary/sqlite/importRecovery.ts'
+      );
+      const port = getProductRehearsalPort();
+      if (!port) throw new Error('import_recovery_unavailable');
+      if (action === 'resume') await resumeInterruptedImport(port);
+      else await abandonInterruptedImport(port, pendingImport.digest);
+      onRetry();
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setImportBusy(false);
+    }
+  };
   return (
     <ScrollView contentContainerStyle={styles.recovery} testID="personal-backup-recovery-screen">
       <Text accessibilityRole="header" style={styles.recoveryTitle}>
@@ -225,6 +279,35 @@ function PersonalBackupRecoveryScreen({
               ? 'État de restauration non lu.'
               : 'Restore state not read.')}
         </Text>
+      ) : null}
+      {rehearsalRuntime && pendingImport ? (
+        <>
+          <Text selectable style={styles.recoveryBody}>
+            {fr ? 'Import interrompu' : 'Interrupted import'}: {pendingImport.cursor}/
+            {pendingImport.total}
+          </Text>
+          {button(
+            importBusy
+              ? fr
+                ? 'Traitement…'
+                : 'Working…'
+              : fr
+                ? 'Reprendre l’import interrompu'
+                : 'Resume the interrupted import',
+            () => void runImportRecovery('resume'),
+            'rehearsal-import-resume',
+          )}
+          {button(
+            fr ? 'Abandonner l’import interrompu' : 'Abandon the interrupted import',
+            () => void runImportRecovery('abandon'),
+            'rehearsal-import-abandon',
+          )}
+          {importError ? (
+            <Text selectable style={styles.recoveryBody}>
+              {importError}
+            </Text>
+          ) : null}
+        </>
       ) : null}
       {button(fr ? 'English' : 'Français', () => setLanguage(fr ? 'en' : 'fr'))}
       {button(

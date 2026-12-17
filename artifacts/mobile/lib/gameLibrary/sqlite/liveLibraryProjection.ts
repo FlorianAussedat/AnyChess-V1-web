@@ -20,6 +20,9 @@ type Space = { owner: string; kv: KeyValueStorage };
  * then verifyRows. After a sealed structural edit on this generation: live SQL,
  * checked against the exported rows, counts, fingerprints and SQLite integrity.
  * The sealed archive is read only for extras SQL does not store.
+ * An abandoned import keeps its committed prefix without a mutation seal.
+ * Those rows are exported from live SQL only when every extra id is named by
+ * an abandoned intention for this generation.
  */
 export async function publishedLibraryText(
   tx: Db,
@@ -33,7 +36,10 @@ export async function publishedLibraryText(
   const workspace = await identity(kv, owner);
   await assertImportIdle(tx, owner, generation);
   const sealCount = await mutationSequence(tx, owner, generation);
-  if (!sealCount) {
+  const abandonedLive =
+    !sealCount &&
+    (await abandonedImportExplainsLiveRows(tx, owner, generation, route.lock, workspace));
+  if (!sealCount && !abandonedLive) {
     await openPublishedStore(tx, owner, kv, { restoreInspection });
     const text = await publishedDocument(tx, owner, generation, route.lock, workspace);
     return {
@@ -100,6 +106,75 @@ export async function publishedLibraryText(
     text,
     source: 'live' as const,
   };
+}
+
+/**
+ * Abandoned imports keep the committed prefix and do not write a mutation seal.
+ * Live export is allowed only when those kept ids, and no others, explain the
+ * difference between the sealed archive and SQL.
+ */
+async function abandonedImportExplainsLiveRows(
+  tx: Db,
+  owner: string,
+  generation: number,
+  lock: string,
+  workspace: string | null,
+) {
+  const prefix = 'import.abandoned.' + generation + '.';
+  const rows = await tx.getAll<{ key: string; value: string }>(
+    `SELECT key, value FROM game_library_meta
+     WHERE workspace_id=? AND generation=0 AND key GLOB ?`,
+    [owner, prefix + '*'],
+  );
+  if (!rows.length) return false;
+  const { doc } = await readSealedMigrationDocument(tx, owner, generation, lock, workspace);
+  const archiveIds = new Set(
+    (doc.games as Array<{ id: string }>).map((game) => game.id),
+  );
+  const kept = new Set<string>();
+  const unfinished = new Set<string>();
+  for (const row of rows) {
+    const parsed = JSON.parse(row.value) as {
+      abandoned?: unknown;
+      generation?: unknown;
+      digest?: unknown;
+      cursor?: unknown;
+      total?: unknown;
+      ids?: unknown;
+    };
+    check(parsed?.abandoned === true, 'import_conflict');
+    check(String(parsed.generation) === String(generation), 'import_conflict');
+    check(typeof parsed.digest === 'string' && parsed.digest.length > 0, 'import_conflict');
+    check(row.key === prefix + parsed.digest, 'import_conflict');
+    check(
+      Number.isSafeInteger(parsed.cursor) &&
+        Number.isSafeInteger(parsed.total) &&
+        (parsed.cursor as number) >= 0 &&
+        (parsed.cursor as number) <= (parsed.total as number) &&
+        (parsed.total as number) > 1,
+      'import_conflict',
+    );
+    check(Array.isArray(parsed.ids) && parsed.ids.length === parsed.total, 'import_conflict');
+    const cursor = parsed.cursor as number;
+    for (let i = 0; i < parsed.ids.length; i++) {
+      const id = parsed.ids[i];
+      check(typeof id === 'string' && id.length > 0, 'import_conflict');
+      check(!archiveIds.has(id) && !kept.has(id) && !unfinished.has(id), 'import_conflict');
+      if (i < cursor) kept.add(id);
+      else unfinished.add(id);
+    }
+  }
+  if (!kept.size) return false;
+  const sql = await tx.getAll<{ id: string }>(
+    'SELECT id FROM games WHERE workspace_id=? AND generation=?',
+    [owner, generation],
+  );
+  const live = new Set(sql.map((row) => row.id));
+  for (const id of archiveIds) check(live.has(id), 'count_mismatch');
+  for (const id of kept) check(live.has(id), 'count_mismatch');
+  for (const id of unfinished) check(!live.has(id), 'import_conflict');
+  check(live.size === archiveIds.size + kept.size, 'count_mismatch');
+  return true;
 }
 
 async function verifyLiveSql(
