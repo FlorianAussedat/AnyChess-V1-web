@@ -1,0 +1,24 @@
+(node:30423) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/isolatedRuntime.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:30423) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+FINALIZE_CUT physical_force_close:before_finalize
+FINALIZE_INTENT "5482223539f8316359d4534998ddfa7965f6ab2e6d77bae1e8a8db1810a70b9d"
+FINALIZE_COMPLETED absent
+FINALIZE_ACTIVE 2
+FINALIZE_CUT_AFTER_COMMIT false
+ABORT_STATUS_BEFORE_COPY {"pending":true,"id":"a62c5dc42a00eed1b3d8159e180ab11f6198ab1020f5f493f32374934aa9b8d0","source":1,"target":2,"cursor":0,"phase":"sealed"}
+COPY_CUT interrupted
+ABORT_TARGET_AFTER_COPY {"games":0,"journal":{"operation_id":"3bb8efe10143b9f3c33625a570707ad8ab72a6cf61c08caa90a1a1f8fe71b475","state":"prepared","progress_cursor":"0"}}
+COPY_COMMIT_CUT interrupted
+ABORT_TARGET_AFTER_COMMIT {"games":24,"journal":{"operation_id":"3bb8efe10143b9f3c33625a570707ad8ab72a6cf61c08caa90a1a1f8fe71b475","state":"validating","progress_cursor":"29"}}
+RESUME_AFTER_DRIFT modified_during_copy
+ABORT_OUTCOME {"outcome":"aborted","id":"a62c5dc42a00eed1b3d8159e180ab11f6198ab1020f5f493f32374934aa9b8d0","generation":1,"previousGenerationVerified":true,"digest":"fdeefdcc2aab177e28c825a10da482f55ddf73d8c55d622ac7599191f759c89f","reason":"modified_during_copy"}
+ABORT_INTENT ""
+ABORT_TARGET_LEFT {"games":24,"journal":{"operation_id":"3bb8efe10143b9f3c33625a570707ad8ab72a6cf61c08caa90a1a1f8fe71b475","state":"validating","progress_cursor":"29"}}
+RETRY_AFTER_ABORT {"verified":true,"generation":3}
+ABORT_BLOCKS_NEXT_RESTORE false
+LOT2C_REPRODUCTION_INCOMPLETE

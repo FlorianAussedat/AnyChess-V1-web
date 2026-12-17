@@ -52,7 +52,66 @@ type Plan = Omit<SafetyCopy, 'fileText'> & {
   target: string;
   safety: string;
   version: 1;
+  /** Present on plans written after an abandoned target. Older plans stay G+1. */
+  targetGeneration?: number;
 };
+
+export function plannedRestoreTarget(plan: { generation: number; targetGeneration?: number }) {
+  if (plan.targetGeneration == null) return plan.generation + 1;
+  check(
+    Number.isSafeInteger(plan.targetGeneration) && plan.targetGeneration > plan.generation,
+    'generation_changed',
+  );
+  return plan.targetGeneration;
+}
+
+export function restoreAbandonedKey(generation: number, operation: string) {
+  return 'restore.abandoned.' + generation + '.' + operation;
+}
+
+const RESTORE_TARGET_TABLES = [
+  'games',
+  'game_folders',
+  'game_library_meta',
+  'game_deleted_entities',
+  'game_sources',
+  'game_annotations',
+] as const;
+
+async function restoreGenerationOccupied(tx: Db, owner: string, generation: number) {
+  for (const table of RESTORE_TARGET_TABLES) {
+    if (
+      await tx.getFirst('SELECT 1 FROM ' + table + ' WHERE workspace_id=? AND generation=? LIMIT 1', [
+        owner,
+        generation,
+      ])
+    )
+      return true;
+  }
+  if (
+    await tx.getFirst(
+      'SELECT 1 FROM migration_operations WHERE owner_id=? AND target_generation=? LIMIT 1',
+      [owner, generation],
+    )
+  )
+    return true;
+  const abandoned = await tx.getFirst(
+    "SELECT 1 FROM game_library_meta WHERE workspace_id=? AND generation=0 AND key GLOB ? LIMIT 1",
+    [owner, 'restore.abandoned.' + generation + '.*'],
+  );
+  return Boolean(abandoned);
+}
+
+/** Smallest generation above the active one that has no rows, journal, or abandoned identity. */
+export async function chooseRestoreTarget(tx: Db, owner: string, active: number) {
+  check(Number.isSafeInteger(active) && active > 0, 'generation_changed');
+  for (let generation = active + 1; generation <= active + 64; generation++) {
+    check(Number.isSafeInteger(generation), 'generation_changed');
+    if (!(await restoreGenerationOccupied(tx, owner, generation))) return generation;
+  }
+  check(false, 'journal_conflict');
+  return active + 1;
+}
 async function decode(raw: string, owner: string) {
   const result = await previewPersonalBackup(raw, owner);
   check(result.ok, 'backup_invalid');
@@ -148,6 +207,7 @@ export async function prepareWorkspaceRestore(p: RecoveryPort, raw: string, conf
       workspace,
       target: await keep(tx, p.owner, raw),
       safety: await keep(tx, p.owner, safety),
+      targetGeneration: await chooseRestoreTarget(tx, p.owner, generation),
     };
     await guard(tx, p, plan);
     const id = await keep(tx, p.owner, JSON.stringify(plan));
@@ -187,7 +247,7 @@ export async function workspaceRestoreStatus(p: RecoveryPort) {
       return { pending: false } as const;
     }
     const { id, plan } = await readPlan(tx, p);
-    const target = plan.generation + 1;
+    const target = plannedRestoreTarget(plan);
     const active = await control(tx, p.owner, 'active_generation');
     const published = active === String(target);
     check(published || active === String(plan.generation), 'generation_changed');
@@ -283,6 +343,22 @@ export async function abortUnpublishedWorkspaceRestore(p: RecoveryPort, reason: 
     check((await control(tx, p.owner, 'active_generation')) === String(status.source), 'generation_changed');
     const published = await control(tx, p.owner, 'active_generation');
     check(published !== String(status.target), 'generation_changed');
+    const live = await readPlan(tx, p);
+    check(live.id === status.id, 'journal_conflict');
+    check(plannedRestoreTarget(live.plan) === status.target, 'generation_changed');
+    const owner = await readControl(tx);
+    check(owner?.owner === p.owner && !owner.pending && (owner.epoch ?? 0) === live.plan.epoch, 'owner_changed');
+    const lock = await control(tx, p.owner, 'restore_lock');
+    const journal = await tx.getFirst<{ operation_id: string; detail_json: string }>(
+      'SELECT operation_id, detail_json FROM migration_operations WHERE owner_id=? AND target_generation=?',
+      [p.owner, status.target],
+    );
+    if (journal) {
+      check((lock || undefined) === journal.operation_id, 'journal_conflict');
+      check(JSON.parse(journal.detail_json).previousOperation === live.plan.operation, 'journal_conflict');
+    } else {
+      check(!lock, 'journal_conflict');
+    }
     await setControl(
       tx,
       p.owner,
@@ -296,7 +372,23 @@ export async function abortUnpublishedWorkspaceRestore(p: RecoveryPort, reason: 
         cursor: status.cursor,
       }),
     );
-    if (await control(tx, p.owner, 'restore_lock')) await setControl(tx, p.owner, 'restore_lock', '');
+    const abandonedOperation = journal?.operation_id ?? live.plan.operation;
+    await setControl(
+      tx,
+      p.owner,
+      restoreAbandonedKey(status.target, abandonedOperation),
+      JSON.stringify({
+        intent: status.id,
+        source: status.source,
+        target: status.target,
+        operation: abandonedOperation,
+        phase: status.phase,
+        cursor: status.cursor,
+        digest: before.digest,
+        reason,
+      }),
+    );
+    if (lock) await setControl(tx, p.owner, 'restore_lock', '');
     const preparing = await control(tx, p.owner, 'preparing_generation');
     if (preparing === String(status.target)) await setControl(tx, p.owner, 'preparing_generation', '');
     await setControl(tx, p.owner, 'restore_intent', '');
@@ -368,7 +460,7 @@ export async function resumeWorkspaceRestore(p: RecoveryPort) {
     { ...plan, fileText },
     id,
   );
-  const gen = plan.generation + 1;
+  const gen = plannedRestoreTarget(plan);
   check(result.generation === String(gen) && result.lock, 'generation_changed');
   await maybeForceCloseAt('after_publish');
   const lock = result.lock;
@@ -448,6 +540,7 @@ export async function resumeWorkspaceRestore(p: RecoveryPort) {
   const closed = db;
   db = await p.reopen();
   check(db !== closed && db.usable !== false, 'integrity');
+  await maybeForceCloseAt('before_finalize');
   await db.withTransaction(async (tx) => {
     const text = await verify(tx);
     const { inspectCorpus } = await import('../../storage/runStorageMigrations.ts');
@@ -469,7 +562,6 @@ export async function resumeWorkspaceRestore(p: RecoveryPort) {
     );
     await setControl(tx, p.owner, 'restore_intent', '');
   });
-  await maybeForceCloseAt('before_finalize');
   await p.point?.('finalized', 0);
   await maybeForceCloseAt('after_finalize');
   return { id, generation: gen, verified: true };

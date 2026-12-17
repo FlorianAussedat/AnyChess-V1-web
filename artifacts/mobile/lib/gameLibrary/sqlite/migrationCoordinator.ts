@@ -209,6 +209,7 @@ export async function restorePublishedLibraryFixture(
 ) {
   const { rehearsalKind } = await import('./isolatedRuntime.ts');
   check((port.labKind ?? 'node') === rehearsalKind(port.kv), 'synthetic_only');
+  const { checkedRestore } = await import('./publishedWorkspace.ts');
   if (intent) {
     const { recover } = await import('./recoveryBlobs.ts');
     const plan = JSON.parse(await recover(port.db, port.owner, intent));
@@ -222,14 +223,22 @@ export async function restorePublishedLibraryFixture(
         plan.workspace === safety.workspace,
       'journal_conflict',
     );
+    const restored = await checkedRestore(port.owner, raw, safety);
+    if (plan.targetGeneration != null) {
+      check(
+        Number.isSafeInteger(plan.targetGeneration) && plan.targetGeneration > plan.generation,
+        'generation_changed',
+      );
+      return runMigration(port, { ...restored, targetGeneration: plan.targetGeneration }, intent);
+    }
+    return runMigration(port, restored, intent);
   }
-  const { checkedRestore } = await import('./publishedWorkspace.ts');
   return runMigration(port, await checkedRestore(port.owner, raw, safety), intent);
 }
 
 async function runMigration(
   port: Port,
-  restore?: Awaited<ReturnType<typeof checkedRestore>>,
+  restore?: Awaited<ReturnType<typeof checkedRestore>> & { targetGeneration?: number },
   intent?: string,
 ) {
   let db = port.db;
@@ -297,11 +306,16 @@ async function runMigration(
         'owner_changed',
       );
       await input.setItem(sourceKey, restore.document);
-      if (Number(initial.generation) === restore.generation + 1) {
+      const plannedTarget = restore.targetGeneration ?? restore.generation + 1;
+      check(
+        Number.isSafeInteger(plannedTarget) && plannedTarget > restore.generation,
+        'generation_changed',
+      );
+      if (Number(initial.generation) === plannedTarget) {
         const expected = await buildMigrationOperationId(
           owner,
           await sha256Hex(restore.document),
-          restore.generation + 1,
+          plannedTarget,
         );
         check(initial.lock === expected, 'generation_changed');
         return await db.withTransaction(async (tx) => {
@@ -321,7 +335,7 @@ async function runMigration(
               detail.previousOperation === restore.operation,
             'journal_conflict',
           );
-          await publishedDocument(tx, owner, restore.generation + 1, expected, restore.workspace);
+          await publishedDocument(tx, owner, plannedTarget, expected, restore.workspace);
           return live;
         });
       }
@@ -353,8 +367,8 @@ async function runMigration(
         (!initial.generation || (String(active) === initial.generation && active > 0)),
       'generation_changed',
     );
-    const target = active + 1;
-    check(Number.isSafeInteger(target), 'generation_changed');
+    const target = restore ? (restore.targetGeneration ?? restore.generation + 1) : active + 1;
+    check(Number.isSafeInteger(target) && (!restore || target > active), 'generation_changed');
     const scope: [string, number] = [owner, target];
     const beforeDecode = sampleProcessMemory();
     lastPhase = 'source';
