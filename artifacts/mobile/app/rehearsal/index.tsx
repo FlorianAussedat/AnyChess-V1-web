@@ -946,8 +946,13 @@ export default function RehearsalConsoleScreen() {
         testID="rehearsal-verify"
         onPress={() =>
           void run('Verify', async () => {
-            const port = getProductRehearsalPort();
-            if (!port) throw new Error('port_missing');
+            let port = getProductRehearsalPort();
+            if (!port) {
+              const { reattachProductRehearsalPort } = await import(
+                '@/lib/gameLibrary/sqlite/productRehearsalSession.ts'
+              );
+              port = await reattachProductRehearsalPort();
+            }
             const verify = await verifyIndependentlyAfterReopen(port.db, port.owner);
             rememberVerify(verify);
           })

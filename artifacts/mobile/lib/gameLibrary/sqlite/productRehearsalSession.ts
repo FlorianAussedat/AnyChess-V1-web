@@ -579,6 +579,48 @@ export async function reloadRehearsalFixture(size: number): Promise<ProductRehea
   return ensureProductRehearsalSession({ gameCount: size });
 }
 
+/**
+ * Reopen the rehearsal port after a simulated restore cut cleared the session.
+ * Does not resume or abandon the pending restore. Verify can then read restore_intent.
+ */
+export async function reattachProductRehearsalPort(): Promise<RecoveryPort> {
+  if (!isProductRehearsalRuntime()) throw new Error('not_product_rehearsal_runtime');
+  if (sessionPort) return sessionPort;
+  const { rawAsyncKeyValueStorage } = await import('../../storage/AsyncKeyValueStorage.ts');
+  const { resolveMigrationKeyValueStorage } = await import('./migrationKv.ts');
+  const { getOpeningsSqliteDb, resetOpeningsSqliteSingletonForTests } = await import(
+    '../../openingsSqlite/openingsDbSingleton.ts'
+  );
+  const kv = resolveMigrationKeyValueStorage(rawAsyncKeyValueStorage);
+  let db = await getOpeningsSqliteDb();
+  if (db.usable === false) {
+    await resetOpeningsSqliteSingletonForTests();
+    db = await getOpeningsSqliteDb();
+  }
+  const port: RecoveryPort = {
+    owner: REHEARSAL_OWNER,
+    kv,
+    get db() {
+      return db;
+    },
+    reopen: async () => {
+      if (db.usable !== false) {
+        try {
+          await db.close();
+        } catch {
+          /* already closed / native race */
+        }
+      }
+      await resetOpeningsSqliteSingletonForTests();
+      db = await getOpeningsSqliteDb();
+      return db;
+    },
+    score: scorePort(),
+  };
+  sessionPort = port;
+  return port;
+}
+
 /** Drop the injected store — used by tests and session teardown. */
 export function clearProductRehearsalSession(): void {
   try {
