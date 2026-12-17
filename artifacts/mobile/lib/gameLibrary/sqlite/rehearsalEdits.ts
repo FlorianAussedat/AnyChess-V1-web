@@ -13,7 +13,7 @@ import { requireProof as check } from './historicalLibrary.ts';
 import { assertLibraryContinuity, openPublishedStore, type LibraryContinuity } from './publishedStore.ts';
 import { libraryRoute } from './migrationCoordinator.ts';
 import { sealMutation } from './publishedArchive.ts';
-import { importDoneKey, importJournalKey } from './importAdmission.ts';
+import { importDoneKey, importJournalKey, importPayloadKey } from './importAdmission.ts';
 import { importDigest, sameDurableImport, type DurableImportGame } from './importIdentity.ts';
 import { runStorageExclusive } from '../../storage/storageCoordination.ts';
 import type { RecoveryPort } from './workspaceRecovery.ts';
@@ -373,6 +373,11 @@ async function applyJournaledAdd(
         port.owner,
         importJournalKey(generation),
         JSON.stringify(next),
+      ]);
+      await tx.run('INSERT INTO game_library_meta VALUES(?,0,?,?)', [
+        port.owner,
+        importPayloadKey(generation, digest),
+        JSON.stringify(games),
       ]);
       return { journal: next, digest, folders };
     } finally {

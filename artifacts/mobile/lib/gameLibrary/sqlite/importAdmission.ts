@@ -9,6 +9,10 @@ export function importDoneKey(generation: number, digest: string) {
   return 'import.done.' + generation + '.' + digest;
 }
 
+export function importPayloadKey(generation: number | string, digest: string) {
+  return 'import.payload.' + generation + '.' + digest;
+}
+
 /**
  * Consumer admission while an import journal is open.
  * libraryRoute stays readable. The import coordinator resumes with its own handle.

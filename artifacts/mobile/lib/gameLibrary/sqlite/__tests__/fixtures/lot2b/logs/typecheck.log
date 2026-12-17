@@ -1,0 +1,4 @@
+
+> @workspace/mobile@0.0.8 typecheck
+> tsc -p tsconfig.json --noEmit && tsc -p tsconfig.tests.json --noEmit
+

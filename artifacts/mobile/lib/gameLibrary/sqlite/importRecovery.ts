@@ -1,6 +1,7 @@
 import type { OpeningsSqlDatabase as Db } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { requireProof as check } from './historicalLibrary.ts';
-import { importJournalKey } from './importAdmission.ts';
+import { importJournalKey, importPayloadKey } from './importAdmission.ts';
+import type { DurableImportGame } from './importIdentity.ts';
 import { assertLibraryContinuity, type LibraryContinuity } from './publishedStore.ts';
 import { libraryRoute } from './migrationCoordinator.ts';
 import { runStorageExclusive } from '../../storage/storageCoordination.ts';
@@ -94,6 +95,49 @@ export async function abandonInterruptedImport(port: RecoveryPort, digest: strin
     },
     { liveStorage: port.kv, db: port.db, detail: 'import-abandon' },
   );
+}
+
+export async function readImportPayload(
+  tx: Db,
+  owner: string,
+  generation: string,
+  digest: string,
+): Promise<DurableImportGame[] | null> {
+  const row = await tx.getFirst<{ value: string }>(
+    'SELECT value FROM game_library_meta WHERE workspace_id=? AND generation=0 AND key=?',
+    [owner, importPayloadKey(generation, digest)],
+  );
+  if (!row) return null;
+  const games = JSON.parse(row.value) as DurableImportGame[];
+  check(Array.isArray(games) && games.length > 1, 'import_conflict');
+  return games;
+}
+
+/**
+ * Finish an interrupted import from the durable payload written with the journal.
+ * Consumer admission stays closed until the same digest is fully resumed.
+ */
+export async function resumeInterruptedImport(port: RecoveryPort) {
+  const journal = await port.db.withTransaction((tx) => readOpenImportJournal(tx, port.owner));
+  check(journal, 'import_idle');
+  const games = await port.db.withTransaction((tx) =>
+    readImportPayload(tx, port.owner, journal.generation, journal.digest),
+  );
+  check(games, 'import_payload_missing');
+  check(games.length === journal.total && games.map((game) => game.id).join('\0') === journal.ids.join('\0'), 'import_conflict');
+  const { applyRehearsalEdit } = await import('./rehearsalEdits.ts');
+  const continuity = await port.db.withTransaction((tx) =>
+    assertLibraryContinuity(tx, port.owner, port.kv),
+  );
+  check(
+    continuity.route.epoch === journal.epoch &&
+      continuity.route.generation === journal.generation &&
+      continuity.route.lock === journal.lock &&
+      continuity.identity === journal.identity,
+    'stale_library',
+  );
+  await applyRehearsalEdit(port, { kind: 'add', games }, async () => {}, continuity);
+  return { digest: journal.digest, total: journal.total };
 }
 
 export type { LibraryContinuity };

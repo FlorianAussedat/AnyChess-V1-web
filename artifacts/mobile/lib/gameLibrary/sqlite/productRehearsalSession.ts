@@ -224,6 +224,9 @@ export type ProductRehearsalSessionReport = {
   migrated: boolean;
   gameCountHint: number | null;
   skippedReason: string | null;
+  importDigest?: string | null;
+  importCursor?: number | null;
+  importTotal?: number | null;
 };
 
 let sessionBundle: ProductStorageBundle | null = null;
@@ -495,6 +498,25 @@ export async function ensureProductRehearsalSession(opts?: {
     score: scorePort(),
   };
   sessionPort = port;
+
+  const { readOpenImportJournal } = await import('./importRecovery.ts');
+  const pendingImport = await db.withTransaction((tx) => readOpenImportJournal(tx, REHEARSAL_OWNER));
+  if (pendingImport) {
+    sessionBundle = null;
+    await noteSession('session_import_pending', 'Import interrompu, admission consommateur fermée');
+    return {
+      kind: 'anychess.product-rehearsal.session.v1',
+      attached: false,
+      owner: REHEARSAL_OWNER,
+      generation: route.generation,
+      migrated,
+      gameCountHint: gameCount,
+      skippedReason: 'import_pending',
+      importDigest: pendingImport.digest,
+      importCursor: pendingImport.cursor,
+      importTotal: pendingImport.total,
+    };
+  }
 
   await noteSession('session_bundle', 'Injection du bundle produit');
   const bundle = await createPublishedStorageBundle(port, 'rehearsal');
