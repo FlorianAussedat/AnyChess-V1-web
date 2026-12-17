@@ -115,7 +115,9 @@ async function backupIds(fileText: string, prefix: string) {
   const decoded = await decodeAndValidateBackup(fileText);
   assert.equal(decoded.ok, true);
   if (!decoded.ok) return [];
-  const doc = JSON.parse(decoded.envelope.docs[sourceKey]) as { games: Array<{ id: string }> };
+  const library = decoded.envelope.docs[sourceKey];
+  assert.equal(typeof library, 'string');
+  const doc = JSON.parse(library!) as { games: Array<{ id: string }> };
   return doc.games.map((game) => game.id).filter((id) => id.startsWith(prefix));
 }
 
