@@ -12,6 +12,8 @@ Nouvelle clé de signature Rehearsal : l’ancienne installation doit être **d�
 | Version | `0.0.9` |
 | versionCode | **11** |
 | Arch | **arm64-v8a** |
+| Tag | `v0.0.9-storage-rehearsal-vc11-cc26ea63` |
+| APK | [téléchargement direct](https://github.com/FlorianAussedat/AnyChess-V1-web/releases/download/v0.0.9-storage-rehearsal-vc11-cc26ea63/AnyChess-Storage-Rehearsal-0.0.9-vc11.apk) |
 | SHA embarqué | `cc26ea63534d1aa177ac161912ac29f505b1e552` |
 | SHA-256 APK | `d2b6e94b5d3fb12bbf141f4a734e44003a6c7b89a161c6f2537664a48ae1d3b0` |
 | SHA-256 bundle Hermes | `0df89a57d9ab69f081518c9eb621264a42d913bb21a8d65617ef290ea0b530ea` |
