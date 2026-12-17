@@ -248,6 +248,79 @@ run_scenario_g() {
   echo "PASS scenario G" | tee -a "${EVIDENCE_DIR}/results.txt"
 }
 
+# Scenario H: import journal cut. Simulated exception, process stays alive.
+run_scenario_h() {
+  write_timeline "scenario_H" "running" "import_journal_simulated_exception"
+  if [ ! -f "${FLOWS_DIR}/scenario-h-import-journal.yaml" ]; then
+    write_timeline "scenario_H" "skipped" "H flow missing"
+    echo "SKIP scenario H: import journal flow missing" | tee -a "${EVIDENCE_DIR}/results.txt"
+    return 0
+  fi
+  if ! run_maestro_file "H" "scenario-h-import-journal.yaml" "H"; then
+    write_timeline "scenario_H" "failed" "maestro"
+    echo "FAIL scenario H" | tee -a "${EVIDENCE_DIR}/results.txt"
+    return 1
+  fi
+  local pid
+  pid="$(adb shell pidof "${PACKAGE}" 2>/dev/null | tr -d '\r' || true)"
+  printf '%s\n' "kind=import_journal_simulated_exception" "pid_after_exception=${pid}" | tee -a "${EVIDENCE_DIR}/force-stop-h.txt"
+  if [ -z "${pid}" ]; then
+    write_timeline "scenario_H" "failed" "process_gone_after_import_journal_cut"
+    echo "FAIL scenario H: process died after the import journal cut" | tee -a "${EVIDENCE_DIR}/results.txt"
+    dump_evidence "scenario-H-process-gone"
+    return 1
+  fi
+  write_timeline "scenario_H" "passed" "pid=${pid}"
+  echo "PASS scenario H (import journal cut, pid ${pid} still alive)" | tee -a "${EVIDENCE_DIR}/results.txt"
+}
+
+# Scenario I: import journal cut, then a real force-stop.
+run_scenario_i() {
+  write_timeline "scenario_I" "running" "import_journal+force-stop+verify"
+  if [ ! -f "${FLOWS_DIR}/scenario-i-hit.yaml" ] || [ ! -f "${FLOWS_DIR}/scenario-i-verify.yaml" ]; then
+    write_timeline "scenario_I" "skipped" "I flows missing"
+    echo "SKIP scenario I: hit/verify flows missing" | tee -a "${EVIDENCE_DIR}/results.txt"
+    return 0
+  fi
+  if ! run_maestro_file "I" "scenario-i-hit.yaml" "I-hit"; then
+    write_timeline "scenario_I" "failed" "hit"
+    echo "FAIL scenario I (import journal hit)" | tee -a "${EVIDENCE_DIR}/results.txt"
+    return 1
+  fi
+  local pid_before
+  pid_before="$(adb shell pidof "${PACKAGE}" 2>/dev/null | tr -d '\r' || true)"
+  printf '%s\n' "kind=import_journal_force_stop" "pid_before=${pid_before}" | tee -a "${EVIDENCE_DIR}/force-stop-i.txt"
+  if [ -z "${pid_before}" ]; then
+    write_timeline "scenario_I" "failed" "process_already_gone_before_force_stop"
+    echo "FAIL scenario I: process was already gone before force-stop" | tee -a "${EVIDENCE_DIR}/results.txt"
+    dump_evidence "scenario-I-process-missing"
+    return 1
+  fi
+  write_timeline "scenario_I_force_stop" "running" "pid=${pid_before}"
+  adb shell am force-stop "${PACKAGE}"
+  sleep 3
+  local pid_after
+  pid_after="$(adb shell pidof "${PACKAGE}" 2>/dev/null | tr -d '\r' || true)"
+  printf '%s\n' "pid_after=${pid_after}" | tee -a "${EVIDENCE_DIR}/force-stop-i.txt"
+  if [ -n "${pid_after}" ]; then
+    write_timeline "scenario_I" "failed" "process_still_alive=${pid_after}"
+    echo "FAIL scenario I: process still alive after force-stop (${pid_after})" | tee -a "${EVIDENCE_DIR}/results.txt"
+    dump_evidence "scenario-I-force-stop-failed"
+    return 1
+  fi
+  write_timeline "scenario_I_force_stop" "done" "process_gone"
+  dump_evidence "scenario-I-force-stopped"
+  adb wait-for-device
+  sleep 2
+  if ! run_maestro_file "I" "scenario-i-verify.yaml" "I-verify"; then
+    write_timeline "scenario_I" "failed" "verify"
+    echo "FAIL scenario I (verify after force-stop)" | tee -a "${EVIDENCE_DIR}/results.txt"
+    return 1
+  fi
+  write_timeline "scenario_I" "passed" "ok"
+  echo "PASS scenario I" | tee -a "${EVIDENCE_DIR}/results.txt"
+}
+
 run_flow() {
   local id="$1"
   local file="$2"
@@ -274,6 +347,14 @@ run_flow() {
   fi
   if [ "${id}" = "G" ]; then
     run_scenario_g
+    return $?
+  fi
+  if [ "${id}" = "H" ]; then
+    run_scenario_h
+    return $?
+  fi
+  if [ "${id}" = "I" ]; then
+    run_scenario_i
     return $?
   fi
   if ! run_maestro_file "${id}" "${file}"; then
@@ -356,6 +437,8 @@ for raw in "${LIST[@]}"; do
     E) flow="scenario-e-backup-restore.yaml" ;;
     F) flow="scenario-f-simulated-exception.yaml" ;;
     G) flow="scenario-g-verify.yaml" ;;
+    H) flow="scenario-h-import-journal.yaml" ;;
+    I) flow="scenario-i-verify.yaml" ;;
     *)
       echo "Unknown scenario ${id}" | tee -a "${EVIDENCE_DIR}/results.txt"
       FAIL=1

@@ -422,6 +422,8 @@ async function applyJournaledAdd(
         store.retire();
       }
     });
+    const { maybeCutImportJournal } = await import('./importJournalCut.ts');
+    maybeCutImportJournal(start + batch.length, games.length);
   }
 
   let id = games[games.length - 1]?.id ?? '';

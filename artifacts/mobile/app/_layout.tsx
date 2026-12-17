@@ -139,6 +139,7 @@ function PersonalBackupRecoveryScreen({
   const [restoreDiag, setRestoreDiag] = useState<RehearsalRestoreDiagnostics | null>(null);
   const [pendingImport, setPendingImport] = useState<{
     digest: string;
+    generation: string;
     cursor: number;
     total: number;
   } | null>(null);
@@ -181,6 +182,7 @@ function PersonalBackupRecoveryScreen({
           if (!cancelled && journal) {
             setPendingImport({
               digest: journal.digest,
+              generation: journal.generation,
               cursor: journal.cursor,
               total: journal.total,
             });
@@ -282,6 +284,9 @@ function PersonalBackupRecoveryScreen({
       ) : null}
       {rehearsalRuntime && pendingImport ? (
         <>
+          <Text selectable style={styles.recoveryBody} testID="rehearsal-import-journal-open">
+            {`import.journal.${pendingImport.generation} ${pendingImport.cursor}/${pendingImport.total}`}
+          </Text>
           <Text selectable style={styles.recoveryBody}>
             {fr ? 'Import interrompu' : 'Interrupted import'}: {pendingImport.cursor}/
             {pendingImport.total}
