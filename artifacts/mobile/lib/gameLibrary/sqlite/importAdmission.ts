@@ -16,7 +16,7 @@ export function importDoneKey(generation: number, digest: string) {
  * Durable contract for an unpredictable interruption:
  * - the journal, the committed prefix, and the closed admission stay until the same digest resumes;
  * - resume of that digest continues from the journal cursor and seals only when every stored row matches;
- * - abandoning the journal, without deleting imported rows or the intention, is a Lot 2 task.
+ * - abandonment moves the journal to import.abandoned.<generation>.<digest> and does not delete imported rows.
  */
 export async function assertImportIdle(tx: Db, owner: string, generation: number | string | null) {
   if (generation == null) return;

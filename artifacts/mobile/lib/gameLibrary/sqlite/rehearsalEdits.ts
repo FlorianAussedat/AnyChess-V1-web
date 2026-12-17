@@ -227,6 +227,7 @@ export async function applyRehearsalEdit(
   port: RecoveryPort,
   edit: Edit,
   assertCurrent: () => Promise<void>,
+  session?: LibraryContinuity,
 ) {
   return runStorageExclusive(
     'library-mutation',
@@ -241,9 +242,15 @@ export async function applyRehearsalEdit(
       const route = await port.db.withTransaction((tx) => libraryRoute(tx, port.owner));
       check(route.backend === 'sqlite_v1' && route.generation, 'consumer_suspended');
       const generation = Number(route.generation);
-      const continuity = await port.db.withTransaction((tx) =>
-        assertLibraryContinuity(tx, port.owner, port.kv),
-      );
+      // A kept store stays bound to the continuity captured when its session opened.
+      // Sampling the live route here would let that store adopt a later generation.
+      const continuity = session
+        ? await port.db.withTransaction((tx) =>
+            assertLibraryContinuity(tx, port.owner, port.kv, session),
+          )
+        : await port.db.withTransaction((tx) =>
+            assertLibraryContinuity(tx, port.owner, port.kv),
+          );
 
       await assertCurrent();
       await assertOwner();

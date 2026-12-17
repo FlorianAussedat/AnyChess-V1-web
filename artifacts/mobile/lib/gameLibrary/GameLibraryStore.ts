@@ -84,12 +84,19 @@ export function validateGameLibrarySnapshot(
 
 export class GameLibraryStore {
   private published?: Awaited<ReturnType<typeof openPublishedStore>>;
+  private session?: import('./sqlite/publishedStore.ts').LibraryContinuity;
+  private resumeOnly = false;
+
+  private refuseResumeConsumer() {
+    if (this.resumeOnly && !this.published) throw Error('consumer_suspended');
+  }
 
   /** Exercise the real store against a published, isolated 02C generation only. */
   static async forPublishedFixture(db: OpeningsSqlDatabase, owner: string, kv: KeyValueStorage) {
-    const { openPublishedStore } = await import('./sqlite/publishedStore.ts');
+    const { assertLibraryContinuity, openPublishedStore } = await import('./sqlite/publishedStore.ts');
     const store = new GameLibraryStore(kv);
     store.published = await openPublishedStore(db, owner, kv);
+    store.session = await db.withTransaction((tx) => assertLibraryContinuity(tx, owner, kv));
     return store;
   }
 
@@ -103,29 +110,60 @@ export class GameLibraryStore {
     return store;
   }
 
-  private async editPublished(edit: import('./sqlite/rehearsalEdits.ts').Edit) {
-    const port = this.rehearsal;
-    if (!port || !this.published) throw Error('consumer_suspended');
-    const epoch = this.viewEpoch;
-    const { applyRehearsalEdit } = await import('./sqlite/rehearsalEdits.ts');
-    // View epoch only. Identity, epoch and generation are checked by the edit coordinator.
-    // Consumer admission stays on the published store and does not gate this import.
-    const result = await applyRehearsalEdit(port, edit, async () => {
-      if (epoch !== this.viewEpoch) throw Error('stale_library');
-    });
-    const { openPublishedStore } = await import('./sqlite/publishedStore.ts');
-    const { libraryRoute } = await import('./sqlite/migrationCoordinator.ts');
-    const next = await openPublishedStore(port.db, port.owner, port.kv);
-    const live = await port.db.withTransaction((tx) => libraryRoute(tx, port.owner));
+  /**
+   * Resume coordinator after a complete restart. Does not open consumer admission.
+   * The journal continuity must still match the live library.
+   */
+  static async forImportResume(port: import('./sqlite/workspaceRecovery.ts').RecoveryPort) {
+    const { rehearsalKind } = await import('./sqlite/isolatedRuntime.ts');
+    rehearsalKind(port.kv);
+    const { readOpenImportJournal } = await import('./sqlite/importRecovery.ts');
+    const journal = await port.db.withTransaction((tx) => readOpenImportJournal(tx, port.owner));
+    if (!journal) throw Error('import_idle');
+    const { assertLibraryContinuity } = await import('./sqlite/publishedStore.ts');
+    const session = await port.db.withTransaction((tx) =>
+      assertLibraryContinuity(tx, port.owner, port.kv),
+    );
     if (
-      epoch !== this.viewEpoch ||
-      live.epoch !== result.epoch ||
-      live.generation !== String(result.generation)
+      session.route.epoch !== journal.epoch ||
+      session.route.generation !== journal.generation ||
+      session.route.lock !== journal.lock ||
+      session.identity !== journal.identity
     )
       throw Error('stale_library');
-    this.published.retire();
+    const store = new GameLibraryStore(port.kv);
+    store.rehearsal = port;
+    store.session = session;
+    store.resumeOnly = true;
+    return store;
+  }
+
+  private async editPublished(edit: import('./sqlite/rehearsalEdits.ts').Edit) {
+    const port = this.rehearsal;
+    if (!port || !this.session || (!this.published && !this.resumeOnly)) throw Error('consumer_suspended');
+    const epoch = this.viewEpoch;
+    const session = this.session;
+    const { applyRehearsalEdit } = await import('./sqlite/rehearsalEdits.ts');
+    // View epoch only. Continuity stays the session captured at open, not the live route.
+    // Consumer admission stays on the published store and does not gate this import.
+    const result = await applyRehearsalEdit(
+      port,
+      edit,
+      async () => {
+        if (epoch !== this.viewEpoch) throw Error('stale_library');
+      },
+      session,
+    );
+    const { assertLibraryContinuity, openPublishedStore } = await import('./sqlite/publishedStore.ts');
+    const live = await port.db.withTransaction((tx) =>
+      assertLibraryContinuity(tx, port.owner, port.kv, session),
+    );
+    if (epoch !== this.viewEpoch || live.route.epoch !== result.epoch || live.route.generation !== String(result.generation))
+      throw Error('stale_library');
+    this.published?.retire();
     this.viewEpoch++;
-    this.published = next;
+    this.resumeOnly = false;
+    this.published = await openPublishedStore(port.db, port.owner, port.kv);
     return result;
   }
 
@@ -190,6 +228,7 @@ export class GameLibraryStore {
   }
 
   async getSnapshot(): Promise<GameLibrarySnapshot> {
+    this.refuseResumeConsumer();
     if (this.published) return this.published.snapshot();
 
     const epoch = this.viewEpoch;
@@ -368,12 +407,14 @@ export class GameLibraryStore {
   }
 
   async getGame(id: string): Promise<ImportedChessGame | null> {
+    this.refuseResumeConsumer();
     if (this.published) return this.published.game(id);
     const snap = await this.getSnapshot();
     return snap.games.find((g) => g.id === id) ?? null;
   }
 
   async getFolder(id: string): Promise<GameLibraryFolder | null> {
+    this.refuseResumeConsumer();
     if (this.published) return this.published.folder(id);
     const snap = await this.getSnapshot();
     return snap.folders.find((f) => f.id === id) ?? null;
@@ -501,6 +542,7 @@ export class GameLibraryStore {
     gameId: string,
     displayName: string,
   ): Promise<ImportedChessGame | null> {
+    this.refuseResumeConsumer();
     if (this.published) return this.published.rename(gameId, displayName);
     const snap = await this.getSnapshot();
     const index = snap.games.findIndex((g) => g.id === gameId);
@@ -595,7 +637,7 @@ export class GameLibraryStore {
 
   /** Persist already-built imported games (after naming prompts). */
   async addGames(games: ImportedChessGame[]): Promise<GameLibrarySnapshot> {
-    if (this.published) {
+    if (this.published || this.resumeOnly) {
       await this.editPublished({ kind: 'add', games });
       try {
         return await this.getSnapshot();
