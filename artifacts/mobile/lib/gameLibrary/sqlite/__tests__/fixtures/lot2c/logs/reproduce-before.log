@@ -1,0 +1,24 @@
+(node:30256) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/isolatedRuntime.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:30256) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+FINALIZE_CUT physical_force_close:before_finalize
+FINALIZE_INTENT ""
+FINALIZE_COMPLETED present
+FINALIZE_ACTIVE 2
+FINALIZE_CUT_AFTER_COMMIT true
+ABORT_STATUS_BEFORE_COPY {"pending":true,"id":"17cead867e625b881c3c3a2bfb5c6aafc63bba0e0805f947184ec1a8b78c7f1a","source":1,"target":2,"cursor":0,"phase":"sealed"}
+COPY_CUT interrupted
+ABORT_TARGET_AFTER_COPY {"games":0,"journal":{"operation_id":"eaffe942a701158683eef2eccd81a1297026ef0d5b25a33be382e05306d718f3","state":"prepared","progress_cursor":"0"}}
+COPY_COMMIT_CUT interrupted
+ABORT_TARGET_AFTER_COMMIT {"games":24,"journal":{"operation_id":"eaffe942a701158683eef2eccd81a1297026ef0d5b25a33be382e05306d718f3","state":"validating","progress_cursor":"29"}}
+RESUME_AFTER_DRIFT modified_during_copy
+ABORT_OUTCOME {"outcome":"aborted","id":"17cead867e625b881c3c3a2bfb5c6aafc63bba0e0805f947184ec1a8b78c7f1a","generation":1,"previousGenerationVerified":true,"digest":"873e1e1a23e93cb2ddf72d4ca770b82992ae4d0a8b67f2024c877307c4965634","reason":"modified_during_copy"}
+ABORT_INTENT ""
+ABORT_TARGET_LEFT {"games":24,"journal":{"operation_id":"eaffe942a701158683eef2eccd81a1297026ef0d5b25a33be382e05306d718f3","state":"validating","progress_cursor":"29"}}
+RETRY_AFTER_ABORT {"error":"journal_conflict"}
+ABORT_BLOCKS_NEXT_RESTORE true
+LOT2C_REPRODUCED
