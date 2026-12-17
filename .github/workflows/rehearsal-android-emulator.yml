@@ -3,7 +3,7 @@
 #
 # Trigger strategy (main must stay untouched):
 # - workflow_dispatch is included for the day this file lands on the default branch.
-# - Until then, runs on push to the product PR branch when the TRIGGER sentinel changes.
+# - Until then, runs on push to a listed product PR branch when the TRIGGER sentinel changes.
 # - Cursor bot cannot always dispatch workflows (403); bump the TRIGGER file to run.
 #
 # Architecture: ubuntu-latest + KVM + x86_64 system image + x86_64 rehearsal APK.
@@ -27,6 +27,7 @@ on:
   push:
     branches:
       - cursor/library-product-02c-252d
+      - cursor/sqlite-lot1-atomicity-7282
       - 'cursor/android-rehearsal-ci-*'
     paths:
       - artifacts/mobile/ci/android-rehearsal/TRIGGER

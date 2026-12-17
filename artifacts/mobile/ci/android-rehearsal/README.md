@@ -7,7 +7,7 @@ Automated validation **outside** the Cursor pod (GitHub-hosted `ubuntu-latest` +
 
 `workflow_dispatch` only appears for workflows present on the default branch. Until this workflow is on `main` (Florian must approve that separately), run via:
 
-1. Edit / bump `TRIGGER` on `cursor/library-product-02c-252d` (or `cursor/android-rehearsal-ci-*`).
+1. Edit / bump `TRIGGER` on `cursor/library-product-02c-252d`, `cursor/sqlite-lot1-atomicity-7282`, or `cursor/android-rehearsal-ci-*`.
 2. Push — path filter starts `.github/workflows/rehearsal-android-emulator.yml`.
 
 Optional later: `gh workflow run rehearsal-android-emulator.yml --ref <branch>` once the file exists on the default branch **and** the caller has `actions: write`.
