@@ -223,8 +223,22 @@ run_flow() {
       cat "${artifact_err}" >> "${EVIDENCE_DIR}/results.txt" || true
       return 1
     fi
-    # Wire format magic — package-name substrings must not pass.
-    if ! grep -q 'anychess.personal-backup' "${artifact_probe}"; then
+    # Wire format is ANYCHESS1 + gzip/base64. The envelope magic is inside the payload.
+    if ! python3 - "${artifact_probe}" <<'PY'
+import base64, gzip, pathlib, sys
+raw = pathlib.Path(sys.argv[1]).read_text(encoding='utf-8', errors='replace')
+if not raw.startswith('ANYCHESS1\n'):
+    raise SystemExit(2)
+body = raw[len('ANYCHESS1\n'):]
+if body.startswith('json:'):
+    text = body[len('json:'):]
+elif body.startswith('gzip:'):
+    text = gzip.decompress(base64.b64decode(body[len('gzip:'):])).decode('utf-8')
+else:
+    raise SystemExit(3)
+raise SystemExit(0 if 'anychess.personal-backup' in text else 4)
+PY
+    then
       write_timeline "scenario_${id}" "failed" "create_artifact_invalid_magic"
       echo "FAIL scenario ${id}: create artifact missing anychess.personal-backup magic (${bytes} bytes)" \
         | tee -a "${EVIDENCE_DIR}/results.txt"
