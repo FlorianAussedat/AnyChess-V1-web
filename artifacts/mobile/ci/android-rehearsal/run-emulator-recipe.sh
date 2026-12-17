@@ -321,6 +321,53 @@ run_scenario_i() {
   echo "PASS scenario I" | tee -a "${EVIDENCE_DIR}/results.txt"
 }
 
+# Scenario J: import journal cut, real force-stop, abandon. The eight games stay.
+run_scenario_j() {
+  write_timeline "scenario_J" "running" "import_journal+force-stop+abandon"
+  if [ ! -f "${FLOWS_DIR}/scenario-j-hit.yaml" ] || [ ! -f "${FLOWS_DIR}/scenario-j-verify.yaml" ]; then
+    write_timeline "scenario_J" "skipped" "J flows missing"
+    echo "SKIP scenario J: hit/verify flows missing" | tee -a "${EVIDENCE_DIR}/results.txt"
+    return 0
+  fi
+  if ! run_maestro_file "J" "scenario-j-hit.yaml" "J-hit"; then
+    write_timeline "scenario_J" "failed" "hit"
+    echo "FAIL scenario J (import journal hit)" | tee -a "${EVIDENCE_DIR}/results.txt"
+    return 1
+  fi
+  local pid_before
+  pid_before="$(adb shell pidof "${PACKAGE}" 2>/dev/null | tr -d '\r' || true)"
+  printf '%s\n' "kind=import_journal_abandon_force_stop" "pid_before=${pid_before}" | tee -a "${EVIDENCE_DIR}/force-stop-j.txt"
+  if [ -z "${pid_before}" ]; then
+    write_timeline "scenario_J" "failed" "process_already_gone_before_force_stop"
+    echo "FAIL scenario J: process was already gone before force-stop" | tee -a "${EVIDENCE_DIR}/results.txt"
+    dump_evidence "scenario-J-process-missing"
+    return 1
+  fi
+  write_timeline "scenario_J_force_stop" "running" "pid=${pid_before}"
+  adb shell am force-stop "${PACKAGE}"
+  sleep 3
+  local pid_after
+  pid_after="$(adb shell pidof "${PACKAGE}" 2>/dev/null | tr -d '\r' || true)"
+  printf '%s\n' "pid_after=${pid_after}" | tee -a "${EVIDENCE_DIR}/force-stop-j.txt"
+  if [ -n "${pid_after}" ]; then
+    write_timeline "scenario_J" "failed" "process_still_alive=${pid_after}"
+    echo "FAIL scenario J: process still alive after force-stop (${pid_after})" | tee -a "${EVIDENCE_DIR}/results.txt"
+    dump_evidence "scenario-J-force-stop-failed"
+    return 1
+  fi
+  write_timeline "scenario_J_force_stop" "done" "process_gone"
+  dump_evidence "scenario-J-force-stopped"
+  adb wait-for-device
+  sleep 2
+  if ! run_maestro_file "J" "scenario-j-verify.yaml" "J-verify"; then
+    write_timeline "scenario_J" "failed" "verify"
+    echo "FAIL scenario J (abandon after force-stop)" | tee -a "${EVIDENCE_DIR}/results.txt"
+    return 1
+  fi
+  write_timeline "scenario_J" "passed" "ok"
+  echo "PASS scenario J" | tee -a "${EVIDENCE_DIR}/results.txt"
+}
+
 run_flow() {
   local id="$1"
   local file="$2"
@@ -355,6 +402,10 @@ run_flow() {
   fi
   if [ "${id}" = "I" ]; then
     run_scenario_i
+    return $?
+  fi
+  if [ "${id}" = "J" ]; then
+    run_scenario_j
     return $?
   fi
   if ! run_maestro_file "${id}" "${file}"; then
@@ -439,6 +490,7 @@ for raw in "${LIST[@]}"; do
     G) flow="scenario-g-verify.yaml" ;;
     H) flow="scenario-h-import-journal.yaml" ;;
     I) flow="scenario-i-verify.yaml" ;;
+    J) flow="scenario-j-verify.yaml" ;;
     *)
       echo "Unknown scenario ${id}" | tee -a "${EVIDENCE_DIR}/results.txt"
       FAIL=1

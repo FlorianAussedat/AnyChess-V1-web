@@ -1,0 +1,71 @@
+# Scenario J (part 1) — cut the import journal at 8/9 and leave the process alive.
+# Standalone: starts from a cleared rehearsal install. Does not use after_prepare.
+appId: com.anychess.storage.rehearsal
+---
+- launchApp:
+    clearState: true
+- runFlow: dismiss-system-anr.yaml
+- extendedWaitUntil:
+    visible:
+      id: "home-scroll"
+    timeout: 600000
+- runFlow: dismiss-system-anr.yaml
+- assertVisible:
+    id: "home-scroll"
+- assertNotVisible:
+    id: "personal-backup-recovery-screen"
+- openLink: anychessstoragerehearsal://rehearsal
+- extendedWaitUntil:
+    visible:
+      id: "rehearsal-console"
+    timeout: 120000
+- assertVisible:
+    id: "rehearsal-footer-backend-sqlite_v1"
+- assertVisible:
+    id: "rehearsal-footer-games-100"
+- assertNotVisible:
+    id: "rehearsal-armed-after_prepare"
+- assertVisible:
+    id: "rehearsal-footer-import-journal-idle"
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-arm-import-journal"
+    direction: DOWN
+    timeout: 60000
+- tapOn:
+    id: "rehearsal-arm-import-journal"
+- extendedWaitUntil:
+    visible:
+      text: "Arm import journal OK"
+    timeout: 60000
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-import-nine-j"
+    direction: DOWN
+    timeout: 60000
+- tapOn:
+    id: "rehearsal-import-nine-j"
+- extendedWaitUntil:
+    visible:
+      text: ".*import_journal_cut:8.*"
+    timeout: 180000
+- assertVisible: ".*import_journal_cut:8.*"
+- assertVisible:
+    id: "rehearsal-console"
+- assertVisible:
+    id: "rehearsal-footer-handle-live"
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-read-import-journal"
+    direction: DOWN
+    timeout: 60000
+- tapOn:
+    id: "rehearsal-read-import-journal"
+- extendedWaitUntil:
+    visible:
+      text: "Journal import OK"
+    timeout: 60000
+- assertVisible:
+    id: "rehearsal-footer-import-journal-open"
+- assertVisible: ".*import\\.journal\\..*8/9.*"
+- takeScreenshot: scenario-j-journal-before-force-stop

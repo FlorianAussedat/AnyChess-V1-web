@@ -1,0 +1,110 @@
+# Scenario J (part 2) — after a real force-stop, abandon the import.
+# Abandon, not resume. The eight imported games stay, then backup and restore keep them.
+appId: com.anychess.storage.rehearsal
+---
+- launchApp:
+    clearState: false
+- runFlow: dismiss-system-anr.yaml
+- extendedWaitUntil:
+    visible:
+      id: "personal-backup-recovery-screen"
+    timeout: 300000
+- assertVisible:
+    id: "personal-backup-recovery-screen"
+- extendedWaitUntil:
+    visible:
+      id: "rehearsal-import-journal-open"
+    timeout: 180000
+- assertVisible:
+    id: "rehearsal-import-journal-open"
+- assertVisible: ".*import\\.journal\\..*8/9.*"
+- assertVisible:
+    id: "rehearsal-import-abandon"
+- assertVisible:
+    id: "rehearsal-import-resume"
+- takeScreenshot: scenario-j-journal-before-abandon
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-import-abandon"
+    direction: DOWN
+    timeout: 60000
+- tapOn:
+    id: "rehearsal-import-abandon"
+- extendedWaitUntil:
+    visible:
+      id: "home-scroll"
+    timeout: 300000
+- assertVisible:
+    id: "home-scroll"
+- assertNotVisible:
+    id: "personal-backup-recovery-screen"
+- openLink: anychessstoragerehearsal://rehearsal
+- extendedWaitUntil:
+    visible:
+      id: "rehearsal-console"
+    timeout: 120000
+- assertVisible:
+    id: "rehearsal-footer-games-108"
+- assertVisible:
+    id: "rehearsal-footer-handle-live"
+- assertVisible:
+    id: "rehearsal-footer-import-journal-idle"
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-verify-import-j-eight"
+    direction: DOWN
+    timeout: 60000
+- tapOn:
+    id: "rehearsal-verify-import-j-eight"
+- extendedWaitUntil:
+    visible:
+      text: "Huit parties J OK"
+    timeout: 180000
+- assertVisible: "Huit parties J OK"
+- takeScreenshot: scenario-j-eight-games-kept
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-backup-import-j-eight"
+    direction: DOWN
+    timeout: 60000
+- tapOn:
+    id: "rehearsal-backup-import-j-eight"
+- extendedWaitUntil:
+    visible:
+      text: "Sauvegarde huit parties J OK"
+    timeout: 180000
+- assertVisible: "Sauvegarde huit parties J OK"
+- takeScreenshot: scenario-j-backup-eight
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-personal-anychess"
+    direction: UP
+    timeout: 60000
+- tapOn:
+    id: "rehearsal-personal-anychess"
+- extendedWaitUntil:
+    visible:
+      text: "Personal .anychess OK"
+    timeout: 300000
+- assertVisible: "Personal .anychess OK"
+- assertVisible:
+    id: "rehearsal-footer-games-108"
+- assertVisible:
+    id: "rehearsal-footer-handle-live"
+- assertVisible:
+    id: "rehearsal-footer-restore-pending-no"
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-verify-import-j-eight"
+    direction: DOWN
+    timeout: 60000
+- tapOn:
+    id: "rehearsal-verify-import-j-eight"
+- extendedWaitUntil:
+    visible:
+      text: "Huit parties J OK"
+    timeout: 180000
+- assertVisible: "Huit parties J OK"
+- assertVisible:
+    id: "rehearsal-footer-games-108"
+- takeScreenshot: scenario-j-restored-eight

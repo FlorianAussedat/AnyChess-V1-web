@@ -25,7 +25,7 @@ Optional later: `gh workflow run rehearsal-android-emulator.yml --ref <branch>` 
 | KVM on GitHub ubuntu-latest | Expected present after udev rule |
 | Stockfish jniLib | **arm64-only** — analyzer engine limited on x86_64 |
 | Vosk | Depends on vosk-android AARs (multi-ABI typical) |
-| Scenarios D–I | D = mutate + `am force-stop`; E = sauvegardes; F/G = restore frontier `after_prepare`, exception then real force-stop; H/I = import journal `import.journal.*`, exception then real force-stop |
+| Scenarios D–J | D = mutate + `am force-stop`; E = sauvegardes; F/G = restore frontier `after_prepare`, exception then real force-stop; H/I = import journal `import.journal.*`, exception then real force-stop and resume; J = same journal cut, real force-stop, then abandon and keep the eight games through backup and restore |
 | Cursor bot `workflow_dispatch` | Often **403** — use TRIGGER push instead |
 | `android-emulator-runner` `script:` | **Each YAML line is a separate `sh -c`** — keep a single command; pass env via step `env:` |
 
