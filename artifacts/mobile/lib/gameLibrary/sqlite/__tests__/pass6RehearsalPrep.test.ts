@@ -76,9 +76,16 @@ test('pass6: prep report, physical harness, active store injection and gates', a
 
   __resetPhysicalRehearsalForTests();
   assert.ok(listPhysicalFrontiers().includes('before_score_commit'));
+  __setProductRehearsalRuntimeForTests(false);
+  assert.throws(() => armPhysicalBreakpoint('after_publish'), /rehearsal_only/);
+  await maybeForceCloseAt('after_publish');
+  __setProductRehearsalRuntimeForTests(true);
   armPhysicalBreakpoint('after_publish');
   await assert.rejects(() => maybeForceCloseAt('after_publish'), /physical_force_close/);
+  __setProductRehearsalRuntimeForTests(false);
+  await maybeForceCloseAt('after_publish');
   clearPhysicalBreakpoint();
+  __setProductRehearsalRuntimeForTests(null);
   const anon = buildAnonymizedRehearsalReport();
   assert.equal(anon.kind, 'anychess.product-rehearsal.report.v1');
   assert.equal(anon.hits.length, 1);

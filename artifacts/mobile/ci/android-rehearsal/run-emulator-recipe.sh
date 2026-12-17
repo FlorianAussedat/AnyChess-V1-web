@@ -175,6 +175,79 @@ run_scenario_d() {
   echo "PASS scenario D" | tee -a "${EVIDENCE_DIR}/results.txt"
 }
 
+# Scenario F: simulated rehearsal exception. The process must still be alive.
+run_scenario_f() {
+  write_timeline "scenario_F" "running" "simulated_exception_process_alive"
+  if [ ! -f "${FLOWS_DIR}/scenario-f-simulated-exception.yaml" ]; then
+    write_timeline "scenario_F" "skipped" "F flow missing"
+    echo "SKIP scenario F: simulated-exception flow missing" | tee -a "${EVIDENCE_DIR}/results.txt"
+    return 0
+  fi
+  if ! run_maestro_file "F" "scenario-f-simulated-exception.yaml" "F"; then
+    write_timeline "scenario_F" "failed" "maestro"
+    echo "FAIL scenario F" | tee -a "${EVIDENCE_DIR}/results.txt"
+    return 1
+  fi
+  local pid
+  pid="$(adb shell pidof "${PACKAGE}" 2>/dev/null | tr -d '\r' || true)"
+  printf '%s\n' "kind=simulated_exception" "pid_after_exception=${pid}" | tee -a "${EVIDENCE_DIR}/force-stop-f.txt"
+  if [ -z "${pid}" ]; then
+    write_timeline "scenario_F" "failed" "process_gone_after_simulated_exception"
+    echo "FAIL scenario F: process died after the simulated exception" | tee -a "${EVIDENCE_DIR}/results.txt"
+    dump_evidence "scenario-F-process-gone"
+    return 1
+  fi
+  write_timeline "scenario_F" "passed" "pid=${pid}"
+  echo "PASS scenario F (simulated exception, pid ${pid} still alive)" | tee -a "${EVIDENCE_DIR}/results.txt"
+}
+
+# Scenario G: same frontier, then a real force-stop. The exception is not the close.
+run_scenario_g() {
+  write_timeline "scenario_G" "running" "hit+force-stop+verify"
+  if [ ! -f "${FLOWS_DIR}/scenario-g-hit.yaml" ] || [ ! -f "${FLOWS_DIR}/scenario-g-verify.yaml" ]; then
+    write_timeline "scenario_G" "skipped" "G flows missing"
+    echo "SKIP scenario G: hit/verify flows missing" | tee -a "${EVIDENCE_DIR}/results.txt"
+    return 0
+  fi
+  if ! run_maestro_file "G" "scenario-g-hit.yaml" "G-hit"; then
+    write_timeline "scenario_G" "failed" "hit"
+    echo "FAIL scenario G (frontier hit)" | tee -a "${EVIDENCE_DIR}/results.txt"
+    return 1
+  fi
+  local pid_before
+  pid_before="$(adb shell pidof "${PACKAGE}" 2>/dev/null | tr -d '\r' || true)"
+  printf '%s\n' "kind=real_force_stop" "pid_before=${pid_before}" | tee -a "${EVIDENCE_DIR}/force-stop-g.txt"
+  if [ -z "${pid_before}" ]; then
+    write_timeline "scenario_G" "failed" "process_already_gone_before_force_stop"
+    echo "FAIL scenario G: process was already gone before force-stop" | tee -a "${EVIDENCE_DIR}/results.txt"
+    dump_evidence "scenario-G-process-missing"
+    return 1
+  fi
+  write_timeline "scenario_G_force_stop" "running" "pid=${pid_before}"
+  adb shell am force-stop "${PACKAGE}"
+  sleep 3
+  local pid_after
+  pid_after="$(adb shell pidof "${PACKAGE}" 2>/dev/null | tr -d '\r' || true)"
+  printf '%s\n' "pid_after=${pid_after}" | tee -a "${EVIDENCE_DIR}/force-stop-g.txt"
+  if [ -n "${pid_after}" ]; then
+    write_timeline "scenario_G" "failed" "process_still_alive=${pid_after}"
+    echo "FAIL scenario G: process still alive after force-stop (${pid_after})" | tee -a "${EVIDENCE_DIR}/results.txt"
+    dump_evidence "scenario-G-force-stop-failed"
+    return 1
+  fi
+  write_timeline "scenario_G_force_stop" "done" "process_gone"
+  dump_evidence "scenario-G-force-stopped"
+  adb wait-for-device
+  sleep 2
+  if ! run_maestro_file "G" "scenario-g-verify.yaml" "G-verify"; then
+    write_timeline "scenario_G" "failed" "verify"
+    echo "FAIL scenario G (verify after force-stop)" | tee -a "${EVIDENCE_DIR}/results.txt"
+    return 1
+  fi
+  write_timeline "scenario_G" "passed" "ok"
+  echo "PASS scenario G" | tee -a "${EVIDENCE_DIR}/results.txt"
+}
+
 run_flow() {
   local id="$1"
   local file="$2"
@@ -193,6 +266,14 @@ run_flow() {
   fi
   if [ "${id}" = "D" ]; then
     run_scenario_d
+    return $?
+  fi
+  if [ "${id}" = "F" ]; then
+    run_scenario_f
+    return $?
+  fi
+  if [ "${id}" = "G" ]; then
+    run_scenario_g
     return $?
   fi
   if ! run_maestro_file "${id}" "${file}"; then
@@ -273,6 +354,8 @@ for raw in "${LIST[@]}"; do
     C) flow="scenario-c-product-paths.yaml" ;;
     D) flow="scenario-d-persistence.yaml" ;;
     E) flow="scenario-e-backup-restore.yaml" ;;
+    F) flow="scenario-f-simulated-exception.yaml" ;;
+    G) flow="scenario-g-verify.yaml" ;;
     *)
       echo "Unknown scenario ${id}" | tee -a "${EVIDENCE_DIR}/results.txt"
       FAIL=1

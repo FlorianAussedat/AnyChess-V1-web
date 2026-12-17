@@ -1,0 +1,52 @@
+# Scenario G (part 2) — after a real force-stop, boot recovery must finish the restore.
+appId: com.anychess.storage.rehearsal
+---
+- launchApp:
+    clearState: false
+- runFlow: dismiss-system-anr.yaml
+- extendedWaitUntil:
+    visible:
+      id: "home-scroll"
+    timeout: 300000
+- runFlow: dismiss-system-anr.yaml
+- assertVisible:
+    id: "home-scroll"
+- assertVisible:
+    id: "rehearsal-banner"
+- openLink: anychessstoragerehearsal://rehearsal
+- extendedWaitUntil:
+    visible:
+      id: "rehearsal-console"
+    timeout: 120000
+- assertVisible:
+    id: "rehearsal-sticky-footer"
+- assertVisible:
+    id: "rehearsal-footer-backend-sqlite_v1"
+- assertVisible:
+    id: "rehearsal-footer-games-100"
+- assertVisible:
+    id: "rehearsal-footer-handle-live"
+- assertVisible:
+    id: "rehearsal-footer-restore-pending-no"
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-recovery-resumed"
+    direction: DOWN
+    timeout: 60000
+- assertVisible:
+    id: "rehearsal-recovery-resumed"
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-verify"
+    direction: DOWN
+    timeout: 60000
+- tapOn:
+    id: "rehearsal-verify"
+- extendedWaitUntil:
+    visible:
+      text: "Verify OK"
+    timeout: 180000
+- assertVisible: "Verify OK"
+- assertVisible:
+    id: "rehearsal-footer-restore-pending-no"
+- takeScreenshot: scenario-g-recovered-after-force-stop
