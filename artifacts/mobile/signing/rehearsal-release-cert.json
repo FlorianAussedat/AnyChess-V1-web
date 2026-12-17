@@ -1,6 +1,6 @@
 {
   "package": "com.anychess.storage.rehearsal",
   "alias": "anychess-rehearsal",
-  "certSha256": "20:18:EA:7F:58:52:F3:CD:D1:A0:1A:23:39:6A:E4:F1:CB:4B:BE:34:B5:09:B0:1B:A0:81:FB:7B:8B:D1:85:7F",
+  "certSha256": "F2:64:A3:FE:D2:0A:8E:43:0A:DD:2D:0A:49:2B:6E:75:F2:A9:27:27:B4:59:66:36:66:C1:60:CD:D4:FF:CC:80",
   "purpose": "AnyChess Storage Rehearsal release. Public certificate only."
 }
