@@ -1,0 +1,40 @@
+/**
+ * Preview startup hook for controlled SQLite library migration.
+ * Default path is a no-op: PREVIEW_LIBRARY_SQLITE_MIGRATE is false.
+ */
+import type { OpeningsSqlDatabase as Db } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
+import type { KeyValueStorage } from '../../storage/KeyValueStorage.ts';
+import { migrateExistingLibrary } from './migrateExistingLibrary.ts';
+import { libraryRoute } from './migrationCoordinator.ts';
+import { isPreviewLibrarySqliteMigrateEnabled } from './previewLibrarySqliteActivation.ts';
+
+export type PreviewMigrateOutcome =
+  | { status: 'skipped'; reason: 'flag_off' | 'already_sqlite' | 'not_preview' }
+  | { status: 'migrated'; backend: string; generation: string | null };
+
+export async function maybeMigratePreviewLibrary(input: {
+  db: Db;
+  kv: KeyValueStorage;
+  owner: string;
+  reopen: () => Promise<Db>;
+}): Promise<PreviewMigrateOutcome> {
+  if (!isPreviewLibrarySqliteMigrateEnabled()) {
+    return { status: 'skipped', reason: 'flag_off' };
+  }
+  const route = await input.db.withTransaction((tx) => libraryRoute(tx, input.owner));
+  if (route.backend === 'sqlite_v1') {
+    return { status: 'skipped', reason: 'already_sqlite' };
+  }
+  const published = await migrateExistingLibrary({
+    db: input.db,
+    kv: input.kv,
+    owner: input.owner,
+    reopen: input.reopen,
+    labKind: 'android_preview_isolated',
+  });
+  return {
+    status: 'migrated',
+    backend: published.backend,
+    generation: published.generation,
+  };
+}

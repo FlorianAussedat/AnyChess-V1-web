@@ -1,46 +1,42 @@
-# Verdict global — candidate Preview SQLite
+# Verdict — compilation d’une candidate Preview SQLite
 
 **Date :** 2026-12-18  
 **Branche :** `cursor/sqlite-lot1-atomicity-7282`  
-**PR :** [#236](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/236)  
-**Base Lot 03 :** `ef449ca0`
+**PR :** [#236](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/236)
 
-Aucune fusion. Aucune activation. Aucun bump `versionCode`. Aucune APK / candidate compilée.
+Aucune fusion. Aucune activation effective. Aucun bump `versionCode`. Aucune APK. Aucune modif base serveur production.
 
 ---
 
-## Synthèse des étapes
+## État des trois blocages
 
-| Étape | Verdict | Rapport |
+| Blocage | Livré | Verdict |
 | --- | --- | --- |
-| Lot 03 imports | **GO technique** | [lot03-import-sqlite-report.md](./lot03-import-sqlite-report.md) |
-| Migration réelle | **GO technique** (gates fermés) | [real-migration-report.md](./real-migration-report.md) |
-| Lot 06 sync | **GO garde** ; **NO GO** protocole paginé | [lot06-sync-report.md](./lot06-sync-report.md) |
-| Retour arrière | **GO** procédure testée | [sqlite-rollback-procedure.md](./sqlite-rollback-procedure.md) |
-| Compatibilité | **GO** matrice Node | [sqlite-compatibility-matrix.md](./sqlite-compatibility-matrix.md) |
+| Sync SQLite paginée (conflits / interrupt / reprise / doublons) | Protocole client + `MemoryLibrarySyncRemote` + hook engine | **GO technique** / **NO GO** serveur prod |
+| Migration Preview derrière activation contrôlée | Flags OFF + hook `_layout` no-op + `android_preview_isolated` | **GO mécanisme** / **NO GO** activation |
+| Qualification upgrade Preview | Harnais Node interrupt → resume → writes → sync → backup | **GO technique** / **NO GO** Pixel réel |
+
+Rapports : [lot06-paginated-sync](./lot06-paginated-sync-report.md) · [activation](./preview-sqlite-activation.md) · [upgrade](./preview-upgrade-qualification.md)
 
 ## Preuves Node (cette passe)
 
-Suites exécutées vertes : `realMigration`, `lot06SyncGate`, `compatibilityMatrix`, `lot03ImportPipeline`, `lot1cRegression`, `previewCompatibility` (27 tests dans le lot combiné ciblé).
+35/35 verts sur sync paginée, activation Preview, upgrade, startup 02A ; suites Lot 06 gate / real migration / previewCompatibility déjà vertes en non-régression.
 
-Preuves Rehearsal Android A–J / Pixel H–J déjà acquises (non rejouées).
+## Ce qui manque encore pour compiler une candidate « activation SQLite »
 
-## Blocages significatifs restants
+1. **GO Florian** pour basculer `PREVIEW_LIBRARY_SQLITE_MIGRATE` (et éventuellement `SYNC`) à `true` dans un binaire Preview isolé.  
+2. **GO serveur** si sync cloud réelle (RPC Supabase) — aujourd’hui Memory only.  
+3. **Campagne upgrade** sur install Preview personnelle (digests, froid, `.anychess`) — hors Node.  
+4. **Bump `versionCode`** + signature Preview — explicitement hors périmètre.
 
-1. **Sync bibliothèque SQLite paginée** non implémentée (serveur + client).  
-2. **Aucun branchement startup Preview** de `migrateExistingLibrary` (volontaire).  
-3. **Pas de preuve upgrade en place** sur une install Preview personnelle réelle (hors Lab) — exige GO + binaire isolé.  
-4. Un-publish automatique post-`sqlite_v1` volontairement absent.
+## Verdict argumenté — compilation candidate Preview
 
-## Verdict candidate Preview
+| Option | Verdict | Motif |
+| --- | --- | --- |
+| Candidate Preview avec **SQLite activé** (flags true) | **NO GO** | Activation interdite ; serveur sync prod absent ; pas de preuve Pixel upgrade |
+| Candidate Preview embarquant le code SQLite avec **flags OFF** (comportement actuel Preview) | **GO conditionnel** — seulement après GO Florian de *compilation* (pas d’activation) | Aucun changement de comportement runtime tant que les constantes restent `false` ; utile pour intégrer le code sous gates |
+| Fusion / bump `versionCode` / APK maintenant | **NO GO** | Arrêt obligatoire respecté |
 
-| Question | Verdict |
-| --- | --- |
-| Continuer l’intégration code sous gates fermés | **GO** |
-| Compiler / livrer une candidate Preview **avec activation SQLite** | **NO GO** |
-| Compiler une Preview qui embarque seulement le code SQLite **désactivé** | Décision séparée — **non demandée** ici ; n’équivaut pas à une activation |
-| Fusionner #236 / bumper `versionCode` | **NO GO** sans validation explicite Florian |
+**Verdict global pour une candidate Preview à activation SQLite : NO GO.**
 
-**Verdict global activation Preview SQLite : NO GO.**
-
-Prochaine action utile après GO Florian : preuve d’upgrade Preview isolée (point 4 du plan qualification) **ou** protocole Lot 06 paginé — selon priorité produit.
+**Verdict pour poursuivre sous gates fermés / préparer une future candidate désactivée : GO technique** — attendre le GO compilation de Florian.

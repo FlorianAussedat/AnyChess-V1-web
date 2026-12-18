@@ -73,3 +73,44 @@ export function isGameLibrarySyncSuspendedError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error ?? '');
   return /^(consumer_suspended|library_sync_not_ready)$/.test(message);
 }
+
+/**
+ * Paginated SQLite library sync may run when the library is published and the
+ * reviewed Preview sync flag (or test override) is on. The KV blob remains
+ * suspended either way.
+ */
+export async function probePaginatedLibrarySyncReadiness(
+  db: Db,
+  owner = 'guest',
+): Promise<
+  | { ready: true; backend: 'sqlite_v1'; generation: string }
+  | { ready: false; reason: string; backend: string | null }
+> {
+  const { isPreviewLibrarySqliteSyncEnabled } = await import('./previewLibrarySqliteActivation.ts');
+  if (!isPreviewLibrarySqliteSyncEnabled()) {
+    return { ready: false, reason: 'library_sync_flag_off', backend: null };
+  }
+  try {
+    return await db.withTransaction(async (tx) => {
+      if (!(await hasLibrarySchema(tx))) {
+        return { ready: false, reason: 'schema_missing', backend: null };
+      }
+      const control = await readControl(tx);
+      if (!control || control.pending || control.owner !== owner) {
+        return { ready: false, reason: 'consumer_suspended', backend: null };
+      }
+      const backend = (await meta(tx, owner, 'active_backend')) ?? 'async_v1';
+      const generation = await meta(tx, owner, 'active_generation');
+      if (backend !== 'sqlite_v1' || !generation) {
+        return { ready: false, reason: LIBRARY_SYNC_NOT_READY, backend };
+      }
+      return { ready: true, backend: 'sqlite_v1', generation };
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    if (message === 'library_schema_invalid') {
+      return { ready: false, reason: 'schema_missing', backend: null };
+    }
+    throw error;
+  }
+}

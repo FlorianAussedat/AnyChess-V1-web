@@ -1552,6 +1552,45 @@ export class CloudSyncEngine {
           throw new CloudOperationError('sync_conflict', 'score.collision', 'local');
         }
       }
+      // Lot 06 paginated SQLite library sync — optional remote, flag-gated; never KV blob.
+      const libraryRemote = this.remote.gameLibraryRemote?.(ownerId);
+      if (libraryRemote && this.workspaceDb) {
+        const db = await this.workspaceDb();
+        const { probePaginatedLibrarySyncReadiness } = await import(
+          '../gameLibrary/sqlite/publishedLibrarySync.ts'
+        );
+        const ready = await probePaginatedLibrarySyncReadiness(db, ownerId);
+        if (ready.ready) {
+          const { transferLibraryJournal, countLibrarySyncConflicts } = await import(
+            '../gameLibrary/sqlite/librarySyncProtocol.ts'
+          );
+          const assertCurrent = async () => {
+            if (
+              stale() ||
+              this.personalBackupHold ||
+              this.deletionLocked ||
+              (await this.activeOwnerId()) !== ownerId
+            ) {
+              throw new Error('account_changed');
+            }
+          };
+          const maxLibraryPages = 2_048;
+          for (let pass = 0; pass < maxLibraryPages; pass++) {
+            const page = await transferLibraryJournal({
+              db,
+              owner: ownerId,
+              generation: Number(ready.generation),
+              remote: libraryRemote,
+              assertCurrent,
+            });
+            if (!page.more) break;
+            if (pass === maxLibraryPages - 1) this.requireFollowUp('remote_differs');
+          }
+          if ((await countLibrarySyncConflicts(db, ownerId, Number(ready.generation))) > 0) {
+            throw new CloudOperationError('sync_conflict', 'library.collision', 'local');
+          }
+        }
+      }
       if (this.failedLocalKeys.size) this.noteLocalSaveFailure([...this.failedLocalKeys][0]);
       if (this.state.status === 'error' || this.state.status === 'offline') return this.getState();
       if (this.followUpSync) {

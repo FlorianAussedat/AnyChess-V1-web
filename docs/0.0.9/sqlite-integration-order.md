@@ -5,18 +5,20 @@ Objectif : Preview complète et fiable, sortie progressive de Rehearsal.
 
 ## Ordre
 
-| Étape | Contenu | Dépend de | Point de contrôle | État |
-| --- | --- | --- | --- | --- |
-| **Lot 03** | Imports produit PGN / Lichess / Chess.com → SQLite | Lots 1–2 | [lot03-import-sqlite-report.md](./lot03-import-sqlite-report.md) | **GO technique** |
-| **Migration réelle** | Bibliothèques AsyncStorage produit-shaped → SQLite (gates fermés) | Lot 03 | [real-migration-report.md](./real-migration-report.md) | **GO technique** |
-| **Lot 06** | Garde sync + suspension blob ; protocole paginé futur | Migration réelle | [lot06-sync-report.md](./lot06-sync-report.md) | **GO garde** / **NO GO** sync complète |
-| **Retour arrière** | Rester sur KV / ne pas publier / archives / `.anychess` | Lots ci-dessus | [sqlite-rollback-procedure.md](./sqlite-rollback-procedure.md) | **GO** procédure |
-| **Compatibilité** | Ouvertures, stats, progression, préférences, sauvegardes | Chemins ci-dessus | [sqlite-compatibility-matrix.md](./sqlite-compatibility-matrix.md) | **GO** matrice Node |
-| **Candidate Preview** | Binaire Preview ; SQLite encore **désactivé** sauf GO activation | GO Florian | [sqlite-preview-candidate-verdict.md](./sqlite-preview-candidate-verdict.md) | **NO GO** activation |
+| Étape | Contenu | Point de contrôle | État |
+| --- | --- | --- | --- |
+| **Lot 03** | Imports produit → SQLite | [lot03](./lot03-import-sqlite-report.md) | **GO technique** |
+| **Migration réelle** | Bibliothèques produit-shaped | [real-migration](./real-migration-report.md) | **GO technique** |
+| **Lot 06 garde blob** | Suspension KV + autres docs | [lot06](./lot06-sync-report.md) | **GO garde** |
+| **Lot 06 sync paginée** | Protocole client + Memory remote | [lot06-paginated](./lot06-paginated-sync-report.md) | **GO technique** / **NO GO** serveur |
+| **Activation contrôlée** | Flags Preview OFF + hook démarrage | [activation](./preview-sqlite-activation.md) | **GO mécanisme** / **NO GO** ON |
+| **Retour arrière** | Rester KV / archives / `.anychess` | [rollback](./sqlite-rollback-procedure.md) | **GO** |
+| **Compatibilité** | Matrice Node | [matrix](./sqlite-compatibility-matrix.md) | **GO** |
+| **Upgrade Preview** | Harnais interrupt/resume/sync | [upgrade](./preview-upgrade-qualification.md) | **GO technique** |
+| **Candidate Preview** | Compilation / activation | [verdict](./sqlite-preview-candidate-verdict.md) | **NO GO** activation |
 
-## Règles d’exécution
+## Règles
 
-1. Pas d’APK Rehearsal à chaque lot — tests locaux / CI automatisés d’abord.
-2. Réutiliser les preuves A–J émulateur et H–J/Stockfish Pixel ; ne pas rejouer sans cause.
-3. Rehearsal reste le banc de preuve produit isolé jusqu’à activation Preview.
-4. Arrêt obligatoire avant fusion, activation SQLite, bump `versionCode`, compilation candidate Preview.
+1. Pas d’APK à chaque lot — tests Node d’abord.  
+2. Réutiliser preuves Rehearsal A–J / Pixel H–J ; ne pas rejouer sans cause.  
+3. Arrêt avant fusion, activation, bump `versionCode`, compilation candidate sans GO.

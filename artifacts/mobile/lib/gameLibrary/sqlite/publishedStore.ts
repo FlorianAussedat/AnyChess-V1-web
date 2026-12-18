@@ -5,6 +5,10 @@ import { MemoryKeyValueStorage, type KeyValueStorage } from '../../storage/KeyVa
 import { isStorageLabRuntime } from '../../storageLab/environment.ts';
 import { requireProof as check } from './historicalLibrary.ts';
 import { isProductRehearsalRuntime } from './isolatedRuntime.ts';
+import {
+  isPreviewLibrarySqliteMigrateEnabled,
+  isPreviewLibrarySqliteSyncEnabled,
+} from './previewLibrarySqliteActivation.ts';
 import { sha256Hex } from './fingerprints.ts';
 import { inspectLibraryRoute, libraryRoute } from './migrationCoordinator.ts';
 import { bindLibrary } from './libraryAccess.ts';
@@ -20,11 +24,24 @@ import type { GameSearchFilter, PageRequest } from './types.ts';
 // - Storage Lab (android lab package)
 // - Product Rehearsal (com.anychess.storage.rehearsal) — real AsyncStorage, not MemoryKV
 // - Node + MemoryKeyValueStorage (unit / CI harness only)
-// Stable / Preview / Dev never set product-rehearsal identity, so they stay refused.
+// - Preview only when PREVIEW_LIBRARY_SQLITE_MIGRATE / SYNC is explicitly enabled (default OFF)
+// Stable / ordinary Preview / Dev stay refused.
 export type LibraryContinuity = {
   identity: string | null;
   route: { epoch: number; generation: string; backend: string; lock: string };
 };
+
+function allowsPublishedLibraryRuntime(kv: KeyValueStorage): boolean {
+  if (isStorageLabRuntime() || isProductRehearsalRuntime()) return true;
+  if (
+    kv instanceof MemoryKeyValueStorage &&
+    typeof process !== 'undefined' &&
+    process.release?.name === 'node'
+  ) {
+    return true;
+  }
+  return isPreviewLibrarySqliteMigrateEnabled() || isPreviewLibrarySqliteSyncEnabled();
+}
 
 /**
  * Identity, epoch, generation and publication lock.
@@ -36,14 +53,7 @@ export async function assertLibraryContinuity(
   kv: KeyValueStorage,
   expected?: LibraryContinuity,
 ): Promise<LibraryContinuity> {
-  check(
-    isStorageLabRuntime() ||
-      isProductRehearsalRuntime() ||
-      (kv instanceof MemoryKeyValueStorage &&
-        typeof process !== 'undefined' &&
-        process.release?.name === 'node'),
-    'synthetic_only',
-  );
+  check(allowsPublishedLibraryRuntime(kv), 'synthetic_only');
   const seal = await tx.getFirst<{ value: string }>('SELECT value FROM meta WHERE key = ?', [
     'fixture.02c',
   ]);
@@ -98,14 +108,7 @@ export async function openPublishedStore(
   const restoreInspection = opts?.restoreInspection === true;
   const importResume = opts?.importResume === true;
   const routeOf = restoreInspection ? inspectLibraryRoute : libraryRoute;
-  check(
-    isStorageLabRuntime() ||
-      isProductRehearsalRuntime() ||
-      (kv instanceof MemoryKeyValueStorage &&
-        typeof process !== 'undefined' &&
-        process.release?.name === 'node'),
-    'synthetic_only',
-  );
+  check(allowsPublishedLibraryRuntime(kv), 'synthetic_only');
   let retired = false;
   let generation: string | null | undefined;
   const guard = async (tx: Db) => {

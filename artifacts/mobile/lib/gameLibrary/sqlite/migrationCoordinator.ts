@@ -34,8 +34,16 @@ export type Point =
   | 'publishing'
   | 'published';
 
-/** Where the synthetic migration is allowed to run. Never opens for distributed clients. */
-export type MigrationLabKind = 'node' | 'android_storage_lab' | 'android_product_rehearsal';
+/**
+ * Where migration is allowed to run.
+ * `android_preview_isolated` requires PREVIEW_LIBRARY_SQLITE_MIGRATE (default OFF).
+ * Never Stable. Never accidental Preview without the reviewed flag.
+ */
+export type MigrationLabKind =
+  | 'node'
+  | 'android_storage_lab'
+  | 'android_product_rehearsal'
+  | 'android_preview_isolated';
 
 /** Lab-only failure capture — never exported by distributed product clients. */
 export type LabFailureCapture = {
@@ -63,7 +71,8 @@ export type Port = {
    * `node` (default): MemoryKV + Node + fixture seal (existing 02C harness).
    * `android_storage_lab`: EXPO_PUBLIC_APP_CLIENT=storagelab + fixture seal only.
    * `android_product_rehearsal`: isolated `com.anychess.storage.rehearsal` package only.
-   * Distributed app/preview/dev clients always fail synthetic_only.
+   * `android_preview_isolated`: Preview client + PREVIEW_LIBRARY_SQLITE_MIGRATE (default OFF).
+   * Distributed app/preview/dev clients always fail synthetic_only unless that flag is on.
    */
   labKind?: MigrationLabKind;
   /**
@@ -276,6 +285,12 @@ async function runMigration(
       const { isProductRehearsalRuntime } = await import('./isolatedRuntime.ts');
       // Isolated recipe package only — never Stable / Preview / Dev.
       check(isProductRehearsalRuntime() && fixture, 'synthetic_only');
+    } else if (labKind === 'android_preview_isolated') {
+      const { isPreviewLibrarySqliteMigrateEnabled } = await import(
+        './previewLibrarySqliteActivation.ts'
+      );
+      // Reviewed Preview flag only — still requires the fixture seal; never Stable.
+      check(isPreviewLibrarySqliteMigrateEnabled() && fixture, 'synthetic_only');
     } else {
       check(false, 'synthetic_only');
     }

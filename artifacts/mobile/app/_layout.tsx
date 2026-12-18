@@ -442,6 +442,34 @@ export default function RootLayout() {
           inspect: runStorageMigrations,
           recover: runPersonalBackupBootGate,
           cancelled: () => cancelled,
+          maybeMigratePreviewLibrary: async () => {
+            // Default OFF — PREVIEW_LIBRARY_SQLITE_MIGRATE stays false until Florian's GO.
+            const { isPreviewLibrarySqliteMigrateEnabled } = await import(
+              '@/lib/gameLibrary/sqlite/previewLibrarySqliteActivation'
+            );
+            if (!isPreviewLibrarySqliteMigrateEnabled()) return;
+            const { maybeMigratePreviewLibrary } = await import(
+              '@/lib/gameLibrary/sqlite/maybeMigratePreviewLibrary'
+            );
+            const { getOpeningsSqliteDb } = await import(
+              '@/lib/openingsSqlite/openingsDbSingleton'
+            );
+            const { defaultKeyValueStorage } = await import(
+              '@/lib/storage/AsyncKeyValueStorage'
+            );
+            const { CLOUD_ACTIVE_USER_KEY } = await import('@/lib/cloud/syncableKeys');
+            const owner = (await defaultKeyValueStorage.getItem(CLOUD_ACTIVE_USER_KEY)) ?? 'guest';
+            let db = await getOpeningsSqliteDb();
+            await maybeMigratePreviewLibrary({
+              db,
+              kv: defaultKeyValueStorage,
+              owner,
+              reopen: async () => {
+                db = await getOpeningsSqliteDb();
+                return db;
+              },
+            });
+          },
           load: async () => {
             await loadActivitySessions();
             await preferencesStore.loadForStartup();
