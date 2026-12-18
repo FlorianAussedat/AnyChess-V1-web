@@ -21,8 +21,13 @@ Détail d’identité : [lot02c-product-rehearsal-vc11-cc26ea63.md](./lot02c-pro
    - Cohérence — `natif = JS`
 4. Si ces valeurs ne correspondent pas : arrêter.
 
-## Recette
+## Recette exécutée (Pixel 8 Pro)
 
-Exécuter les parcours Pixel déjà prévus pour la validation (A–J côté produit / restauration / import). Ne pas confondre avec l’APK vc11 historique signée `20:18:EA:7F:…:85:7F` (SHA embarqué `c954aa3`).
+Rapport consolidé : [lot1-android-qualification-report.md](./lot1-android-qualification-report.md).
+
+Exécuté sur appareil : démarrage SQLite, **H**, **I**, **J** (abandon), vérification des huit parties, sauvegarde / restauration personnelle, Stockfish arm64.  
+**Non exécutés sur Pixel :** A–G. Ne pas confondre avec la qualification émulateur A–J.
+
+Anomalie non bloquante : boutons secondaires de la console visuellement grisés mais cliquables.
 
 Aucune fusion. Aucune activation SQLite en production. Aucune modification Preview.
