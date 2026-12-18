@@ -41,13 +41,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Refuse production project ref anywhere in this job env
+      - name: Refuse production Supabase URL / keys in job env
         run: |
           set -euo pipefail
-          if printenv | grep -F "${PRODUCTION_PROJECT_REF}"; then
-            echo "::error::Production project ref must not appear in job environment"
+          # PRODUCTION_PROJECT_REF itself is the allowlisted sentinel name — ignore it.
+          # Fail only if a *value* points at the production host or embeds the ref as a URL.
+          if printenv | grep -E 'https?://[^[:space:]]*zqfxnzwtptepulmgpxhb' >/dev/null; then
+            echo "::error::Production Supabase host must not appear in job environment values"
             exit 1
           fi
+          while IFS='=' read -r name value; do
+            case "$name" in
+              PRODUCTION_PROJECT_REF) continue ;;
+            esac
+            if [[ "$value" == *"${PRODUCTION_PROJECT_REF}"* ]]; then
+              echo "::error::Production project ref leaked into env ${name}"
+              exit 1
+            fi
+          done < <(printenv)
           echo "Production ref guard OK"
 
       - name: Setup Node / pnpm
