@@ -19,6 +19,18 @@ export type CloudErrorKind =
 const PRESERVED_LOCAL_DOMAIN_MESSAGE =
   /^(consumer_suspended|storage_busy|synthetic_only|stale_library|library_schema_invalid|library_published_backup_requires_workspace_port|library_page_required|sqlite_handle_expired|concurrent_mutation_during_export|concurrent_mutation|docs_changed_during_collect|account_changed|score_attachment_too_large|score_unavailable|cloud_op_blocked:busy|diagnoseStorage_unavailable)$/;
 
+/** Missing PostgREST table/RPC. Used when an optional journal schema is not applied yet. */
+export function isSchemaMissingError(error: unknown): boolean {
+  if (error instanceof CloudOperationError) return error.kind === 'schema_missing';
+  if (error instanceof Error && error.message === 'schema_missing') return true;
+  return Boolean(
+    error &&
+      typeof error === 'object' &&
+      'kind' in error &&
+      (error as { kind?: unknown }).kind === 'schema_missing',
+  );
+}
+
 export function isPreservedLocalDomainError(error: unknown): boolean {
   if (error instanceof CloudOperationError) return false;
   const message =

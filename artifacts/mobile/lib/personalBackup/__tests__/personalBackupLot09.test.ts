@@ -48,6 +48,7 @@ import {
 } from '../types.ts';
 import { cloudSyncEngine } from '../../cloud/cloudStore.ts';
 import { openingStatsBatchPartKey } from '../../openingStats/softLimits.ts';
+import type { OpeningMoveAttemptEvent } from '../../openingStats/types.ts';
 
 function syncControl(storage: MemoryKeyValueStorage) {
   let hold = false;
@@ -64,6 +65,40 @@ function syncControl(storage: MemoryKeyValueStorage) {
     currentOwnerId: async () =>
       (await storage.getItem(CLOUD_ACTIVE_USER_KEY)) ?? GUEST_OWNER_ID,
     isHeld: () => hold,
+  };
+}
+
+function realAttempt(
+  id: string,
+  atIso: string,
+): OpeningMoveAttemptEvent {
+  return {
+    id,
+    sessionId: 'sess1',
+    line: {
+      fileId: 'file-1',
+      pathId: 'p1',
+      contentRevision: 0,
+      chessFingerprint: null,
+      side: 'white',
+    },
+    exerciseMode: 'recite-line',
+    trainingSide: 'white',
+    plyIndex: 0,
+    fenBefore: null,
+    expectedSan: 'e4',
+    proposedSan: 'e4',
+    attemptsOnPly: 1,
+    wrongCountOnPly: 0,
+    firstTrySuccess: true,
+    autonomousSuccess: true,
+    assisted: false,
+    revealed: false,
+    hintUsed: false,
+    responseTimeMs: 400,
+    outcome: 'correct-first-try',
+    atMs: Date.parse(atIso),
+    atIso,
   };
 }
 
@@ -174,8 +209,8 @@ async function seedWorkspace(
       schemaVersion: 1,
       month: '2024-02',
       events: [
-        { id: 'ev1', type: 'attempt', at: '2024-02-01T00:00:00.000Z' },
-        { id: 'ev2', type: 'attempt', at: '2024-02-02T00:00:00.000Z' },
+        realAttempt('ev1', '2024-02-01T00:00:00.000Z'),
+        realAttempt('ev2', '2024-02-02T00:00:00.000Z'),
       ],
       sessions: [{ id: 'sess1' }],
     }),
@@ -1052,7 +1087,7 @@ describe('Lot 09 final validation', () => {
       JSON.stringify({
         schemaVersion: 1,
         month: '2024-06',
-        events: [{ id: 'e1', at: '2024-06-01T00:00:00.000Z', type: 'attempt' }],
+        events: [realAttempt('e1', '2024-06-01T00:00:00.000Z')],
         sessions: [],
         updatedAt: '2024-06-01T00:00:00.000Z',
       }),
@@ -1062,7 +1097,7 @@ describe('Lot 09 final validation', () => {
       JSON.stringify({
         schemaVersion: 1,
         month: '2024-06',
-        events: [{ id: 'e2', at: '2024-06-02T00:00:00.000Z', type: 'attempt' }],
+        events: [realAttempt('e2', '2024-06-02T00:00:00.000Z')],
         sessions: [],
         updatedAt: '2024-06-02T00:00:00.000Z',
       }),
@@ -1120,5 +1155,109 @@ describe('Lot 09 final validation', () => {
     // Inventory will mismatch too — either incomplete or inventory-mismatch is fine.
     const business = validateBackupBusinessDocs(envelope);
     assert.equal(business.ok, false);
+  });
+
+  it('round-trips real opening attempts with atIso/atMs and keeps every id', async () => {
+    const storage = new MemoryKeyValueStorage();
+    await seedWorkspace(storage, { ownerId: 'pixel-owner' });
+    const month = '2026-12';
+    const batchKey = `anychess.openingStats.batch.${month}.v1`;
+    const events = [
+      realAttempt('pixel-att-1', '2026-12-01T10:00:00.000Z'),
+      realAttempt('pixel-att-2', '2026-12-02T11:00:00.000Z'),
+      realAttempt('pixel-att-3', '2026-12-03T12:00:00.000Z'),
+    ];
+    await storage.setItem(
+      StorageKeys.openingStatsMeta.key,
+      JSON.stringify({
+        schemaVersion: 1,
+        batchMonths: [month],
+        tombstones: [],
+        updatedAt: '2026-12-03T12:00:00.000Z',
+      }),
+    );
+    await storage.setItem(
+      batchKey,
+      JSON.stringify({
+        schemaVersion: 1,
+        month,
+        events,
+        sessions: [],
+      }),
+    );
+
+    const created = await createPersonalBackup({
+      storage,
+      compression: 'none',
+    });
+    assert.equal(created.meta.inventory.attemptCount, 5);
+    const decoded = await decodeAndValidateBackup(created.fileText);
+    assert.equal(decoded.ok, true);
+    if (!decoded.ok) return;
+    const business = validateBackupBusinessDocs(decoded.envelope);
+    assert.equal(business.ok, true);
+
+    await storage.removeItem(batchKey);
+    const ctrl = syncControl(storage);
+    const report = await restorePersonalBackup({
+      raw: created.fileText,
+      storage,
+      expectedOwnerId: 'pixel-owner',
+      syncControl: ctrl,
+    });
+    assert.equal(report.ok, true);
+    const restored = JSON.parse((await storage.getItem(batchKey))!) as {
+      events: OpeningMoveAttemptEvent[];
+    };
+    assert.deepEqual(
+      restored.events.map((event) => event.id),
+      ['pixel-att-1', 'pixel-att-2', 'pixel-att-3'],
+    );
+    assert.equal(restored.events[0]?.atIso, '2026-12-01T10:00:00.000Z');
+    assert.equal(restored.events[2]?.atMs, Date.parse('2026-12-03T12:00:00.000Z'));
+  });
+
+  it('still accepts a legacy attempt timestamp field without rewriting history', async () => {
+    const storage = new MemoryKeyValueStorage();
+    await seedWorkspace(storage);
+    await storage.setItem(
+      'anychess.openingStats.batch.2024-02.v1',
+      JSON.stringify({
+        schemaVersion: 1,
+        month: '2024-02',
+        events: [{ id: 'legacy-1', at: '2024-02-01T00:00:00.000Z' }],
+        sessions: [],
+      }),
+    );
+    const created = await createPersonalBackup({
+      storage,
+      compression: 'none',
+    });
+    const decoded = await decodeAndValidateBackup(created.fileText);
+    assert.equal(decoded.ok, true);
+    if (!decoded.ok) return;
+    const batch = JSON.parse(
+      decoded.envelope.docs['anychess.openingStats.batch.2024-02.v1']!,
+    ) as { events: Array<{ id: string; at?: string }> };
+    assert.equal(batch.events[0]?.id, 'legacy-1');
+    assert.equal(batch.events[0]?.at, '2024-02-01T00:00:00.000Z');
+  });
+
+  it('rejects an opening attempt that has neither atIso nor a legacy at', async () => {
+    const storage = new MemoryKeyValueStorage();
+    await seedWorkspace(storage);
+    await storage.setItem(
+      'anychess.openingStats.batch.2024-02.v1',
+      JSON.stringify({
+        schemaVersion: 1,
+        month: '2024-02',
+        events: [{ id: 'missing-at', atMs: 1 }],
+        sessions: [],
+      }),
+    );
+    await assert.rejects(
+      () => createPersonalBackup({ storage, compression: 'none' }),
+      /export_self_invalid:business-invalid:attempt-at:anychess\.openingStats\.batch\.2024-02\.v1:missing-at/,
+    );
   });
 });

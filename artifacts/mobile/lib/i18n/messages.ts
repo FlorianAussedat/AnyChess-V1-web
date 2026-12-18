@@ -1076,6 +1076,7 @@ export type MessageKey =
   | 'mesData.synced'
   | 'mesData.scoreSynced'
   | 'mesData.syncMigration'
+  | 'mesData.scoreSyncMigration'
   | 'mesData.syncUnavailable'
   | 'mesData.syncSessionExpired'
   | 'mesData.syncConflict'
@@ -3896,6 +3897,8 @@ const fr: Dict = {
   'mesData.synced': 'Tout est synchronisé',
   'mesData.scoreSynced': 'Données et score synchronisés',
   'mesData.syncMigration': 'Le service de synchronisation doit être mis à jour',
+  'mesData.scoreSyncMigration':
+    'Les documents sont synchronisés. Le score cloud attend la migration distante.',
   'mesData.syncUnavailable': 'Service de synchronisation indisponible',
   'mesData.syncSessionExpired': 'Session expirée. Reconnecte-toi pour reprendre.',
   'mesData.syncConflict': 'Conflit de synchronisation. Consulte les diagnostics.',
@@ -6841,6 +6844,8 @@ const en: Dict = {
   'mesData.synced': 'Everything is synced',
   'mesData.scoreSynced': 'Data and score synced',
   'mesData.syncMigration': 'The sync service needs an update',
+  'mesData.scoreSyncMigration':
+    'Documents are synced. Cloud score waits for the remote migration.',
   'mesData.syncUnavailable': 'Sync service unavailable',
   'mesData.syncSessionExpired': 'Session expired. Sign in again to resume.',
   'mesData.syncConflict': 'Sync conflict. Check the diagnostics.',

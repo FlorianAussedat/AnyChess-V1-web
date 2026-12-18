@@ -135,7 +135,9 @@ export default function MesDonneesScreen() {
     void refresh();
   }, [refresh, cloud.status, cloud.lastSyncedAt, cloud.user?.id]);
 
-  const includesScore = Boolean(getActiveCloudEngine().remoteHandle().openingScoreRemote);
+  const includesScore =
+    Boolean(getActiveCloudEngine().remoteHandle().openingScoreRemote) &&
+    cloud.scoreSchemaPending !== true;
   const statusLabel = useMemo(() => {
     if (hold) return t('mesData.hold');
     if (conflicts.length > 0) {
@@ -355,6 +357,14 @@ export default function MesDonneesScreen() {
         <Text style={{ color: colors.mutedForeground, marginTop: 4 }}>
           {lastSyncLabel}
         </Text>
+        {cloud.scoreSchemaPending ? (
+          <Text
+            style={{ color: colors.mutedForeground, marginTop: 4 }}
+            testID="mes-donnees-score-schema-pending"
+          >
+            {t('mesData.scoreSyncMigration')}
+          </Text>
+        ) : null}
         {cloud.user ? (
           <Pressable
             testID="mes-donnees-sync-now"
