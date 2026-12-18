@@ -32,16 +32,14 @@ import { fixtureSealPresent } from '../publishedAdmission.ts';
 import { clearPreviewPublishedSession } from '../previewPublishedSession.ts';
 import { GameLibraryStore } from '../../GameLibraryStore.ts';
 import { lab } from './lab02c.ts';
-
-const prevClient = process.env.EXPO_PUBLIC_APP_CLIENT;
+import { enterPreviewTestRuntime, restorePreviewTestRuntime } from './previewTestEnv.ts';
 
 afterEach(() => {
   __setPreviewLibrarySqliteMigrateForTests(null);
   __setPreviewLibrarySqliteSyncForTests(null);
   clearPreviewPublishedSession();
   setActiveGameLibraryStore(null);
-  if (prevClient === undefined) delete process.env.EXPO_PUBLIC_APP_CLIENT;
-  else process.env.EXPO_PUBLIC_APP_CLIENT = prevClient;
+  restorePreviewTestRuntime();
 });
 
 const PGN = (n: number) => `[Event "Upg${n}"]
@@ -55,7 +53,7 @@ const PGN = (n: number) => `[Event "Upg${n}"]
 `;
 
 test('upgrade qualification: interrupt-safe migrate, new writes, offline sync, backup, rollback sources', async () => {
-  process.env.EXPO_PUBLIC_APP_CLIENT = 'preview';
+  enterPreviewTestRuntime();
   __setPreviewLibrarySqliteMigrateForTests(true);
   assert.equal(isProductRehearsalRuntime(), false);
 

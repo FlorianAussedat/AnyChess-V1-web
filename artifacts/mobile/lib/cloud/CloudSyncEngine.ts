@@ -785,8 +785,10 @@ export class CloudSyncEngine {
     try {
       // Lot 02B: game library shares the syncable workspace; drop its cache on
       // account/workspace switches like the openings stores (domain map gap).
-      const { gameLibraryStore } = await import('../gameLibrary/GameLibraryStore.ts');
-      gameLibraryStore.discardCachedSnapshot();
+      const { getActiveGameLibraryStore } = await import(
+        '../gameLibrary/activeLibraryStore.ts'
+      );
+      getActiveGameLibraryStore().discardCachedSnapshot();
     } catch {
       // The next parties screen load reads storage again.
     }

@@ -53,8 +53,10 @@ export async function collectLibraryPgns(): Promise<ExistingPgnRef[]> {
     // libraries stay usable even if one source cannot be listed
   }
   try {
-    const { gameLibraryStore } = await import('../gameLibrary/GameLibraryStore.ts');
-    const games = await gameLibraryStore.listGames();
+    const { getActiveGameLibraryStore } = await import(
+      '../gameLibrary/activeLibraryStore.ts'
+    );
+    const games = await getActiveGameLibraryStore().listGames();
     for (const game of games) {
       const pgn = game.source.rawPgn?.trim();
       if (pgn) out.push({ source: 'gameLibrary', fileId: game.id, pgnText: pgn });

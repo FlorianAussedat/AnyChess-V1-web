@@ -36,16 +36,17 @@ import { OPENING_STATS_META_KEY, openingStatsBatchKey } from '../../../openingSt
 import { applyCorpusKvWrite } from '../../../openingsSqlite/openingsCorpus.ts';
 import { repertoireBodyKey } from '../../../repertoire/storage/repertoireBodyShards.ts';
 import { lab } from './lab02c.ts';
-
-const prevClient = process.env.EXPO_PUBLIC_APP_CLIENT;
+import { enterPreviewTestRuntime, restorePreviewTestRuntime } from './previewTestEnv.ts';
+import { getActiveGameLibraryStore } from '../../activeLibraryStore.ts';
+import { collectLibraryPgns } from '../../../pgnComments/schedule.ts';
+import { reloadStoresAfterPersonalRestore } from '../../../personalBackup/reloadAfterRestore.ts';
 
 afterEach(() => {
   __setPreviewLibrarySqliteMigrateForTests(null);
   __setPreviewLibrarySqliteSyncForTests(null);
   clearPreviewPublishedSession();
   setActiveGameLibraryStore(null);
-  if (prevClient === undefined) delete process.env.EXPO_PUBLIC_APP_CLIENT;
-  else process.env.EXPO_PUBLIC_APP_CLIENT = prevClient;
+  restorePreviewTestRuntime();
 });
 
 const PGN = (n: number) => `[Event "Vc30-${n}"]
@@ -207,7 +208,7 @@ function previewPort(d: Awaited<ReturnType<typeof lab>>) {
 }
 
 test('vc30 Preview install: migrate without fixture or Rehearsal, keep representative data', async () => {
-  process.env.EXPO_PUBLIC_APP_CLIENT = 'preview';
+  enterPreviewTestRuntime();
   __setPreviewLibrarySqliteMigrateForTests(true);
   assert.equal(isProductRehearsalRuntime(), false);
 
@@ -260,6 +261,12 @@ test('vc30 Preview install: migrate without fixture or Rehearsal, keep represent
     const sync = await probeLibrarySyncReadiness(d.db, d.owner);
     assert.equal(sync.ready, false);
 
+    assert.equal((await getActiveGameLibraryStore().libraryCounts()).games, 4);
+    const pgns = await collectLibraryPgns();
+    assert.ok(pgns.some((row) => row.source === 'gameLibrary' && /Italian/.test(row.pgnText)));
+    await reloadStoresAfterPersonalRestore(d.kv);
+    assert.equal((await getActiveGameLibraryStore().libraryCounts()).games, 4);
+
     bundle.invalidate();
   } finally {
     setActiveGameLibraryStore(null);
@@ -269,7 +276,7 @@ test('vc30 Preview install: migrate without fixture or Rehearsal, keep represent
 });
 
 test('vc30 Preview: interrupt before publish stays on KV; resume publishes; backup and restore recover', async () => {
-  process.env.EXPO_PUBLIC_APP_CLIENT = 'preview';
+  enterPreviewTestRuntime();
   __setPreviewLibrarySqliteMigrateForTests(true);
   const d = await lab(0, { text: null, fixture: false });
   try {
@@ -350,7 +357,7 @@ test('vc30 Preview: interrupt before publish stays on KV; resume publishes; back
 });
 
 test('rollback A/B: flags OFF never publish; interrupted migrate keeps async_v1', async () => {
-  process.env.EXPO_PUBLIC_APP_CLIENT = 'preview';
+  enterPreviewTestRuntime();
   const d = await lab(0, { text: null, fixture: false });
   try {
     await seedVc30Install(d);

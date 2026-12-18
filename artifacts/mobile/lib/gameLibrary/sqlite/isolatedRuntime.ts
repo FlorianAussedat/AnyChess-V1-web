@@ -64,6 +64,18 @@ function envSaysRehearsal(): boolean {
     .trim()
     .toLowerCase();
   if (client === 'rehearsal') return true;
+  // Explicit Preview / Stable / Dev / Lab clients must not inherit a leftover
+  // ANYCHESS_VARIANT=rehearsal (CI emulator workflow, mixed shells).
+  if (
+    client === 'preview' ||
+    client === 'app' ||
+    client === 'dev' ||
+    client === 'stable' ||
+    client === 'standalone' ||
+    client === 'storagelab'
+  ) {
+    return false;
+  }
   const variant = String(
     process.env.EXPO_PUBLIC_ANYCHESS_VARIANT ?? process.env.ANYCHESS_VARIANT ?? '',
   )

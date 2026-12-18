@@ -39,14 +39,14 @@ function libraryDoc(id: string, white: string): string {
 }
 
 describe('game library cache on account change', () => {
-  it('CloudSyncEngine discards gameLibraryStore when invalidating workspace caches', () => {
+  it('CloudSyncEngine discards the active library store when invalidating workspace caches', () => {
     assert.match(
       engineSource,
-      /gameLibraryStore\.discardCachedSnapshot\s*\(/,
+      /getActiveGameLibraryStore\(\)\.discardCachedSnapshot\s*\(/,
     );
     assert.match(
       engineSource,
-      /discardRepertoireCache[\s\S]*gameLibraryStore\.discardCachedSnapshot/,
+      /discardRepertoireCache[\s\S]*getActiveGameLibraryStore\(\)\.discardCachedSnapshot/,
     );
   });
 

@@ -16,15 +16,14 @@ import { libraryRoute } from '../migrationCoordinator.ts';
 import { clearPreviewPublishedSession } from '../previewPublishedSession.ts';
 import { fixtureSealPresent } from '../publishedAdmission.ts';
 import { lab } from './lab02c.ts';
-
-const prevClient = process.env.EXPO_PUBLIC_APP_CLIENT;
+import { enterPreviewTestRuntime, restorePreviewTestRuntime } from './previewTestEnv.ts';
+import { isProductRehearsalRuntime } from '../isolatedRuntime.ts';
 
 afterEach(() => {
   __setPreviewLibrarySqliteMigrateForTests(null);
   clearPreviewPublishedSession();
   setActiveGameLibraryStore(null);
-  if (prevClient === undefined) delete process.env.EXPO_PUBLIC_APP_CLIENT;
-  else process.env.EXPO_PUBLIC_APP_CLIENT = prevClient;
+  restorePreviewTestRuntime();
 });
 
 const PGN = `[Event "PreviewMig"]
@@ -40,7 +39,7 @@ test('Preview migrate flag is compile-time OFF', () => {
 });
 
 test('maybeMigratePreviewLibrary is a no-op when the flag is off', async () => {
-  process.env.EXPO_PUBLIC_APP_CLIENT = 'preview';
+  enterPreviewTestRuntime();
   __setPreviewLibrarySqliteMigrateForTests(null);
   assert.equal(isPreviewLibrarySqliteMigrateEnabled(), false);
   const d = await lab(0, { text: null, fixture: false });
@@ -65,7 +64,7 @@ test('maybeMigratePreviewLibrary is a no-op when the flag is off', async () => {
 });
 
 test('maybeMigratePreviewLibrary migrates a real Preview install when the flag is explicitly enabled', async () => {
-  process.env.EXPO_PUBLIC_APP_CLIENT = 'preview';
+  enterPreviewTestRuntime();
   __setPreviewLibrarySqliteMigrateForTests(true);
   assert.equal(isPreviewLibrarySqliteMigrateEnabled(), true);
   const d = await lab(0, { text: null, fixture: false });
@@ -98,8 +97,15 @@ test('maybeMigratePreviewLibrary migrates a real Preview install when the flag i
   }
 });
 
-test('Preview migrate refuses a sealed synthetic DB and refuses Stable client', async () => {
+test('Preview client is not Rehearsal even if ANYCHESS_VARIANT leaked from CI', () => {
   process.env.EXPO_PUBLIC_APP_CLIENT = 'preview';
+  process.env.ANYCHESS_VARIANT = 'rehearsal';
+  process.env.EXPO_PUBLIC_ANYCHESS_VARIANT = 'rehearsal';
+  assert.equal(isProductRehearsalRuntime(), false);
+});
+
+test('Preview migrate refuses a sealed synthetic DB and refuses Stable client', async () => {
+  enterPreviewTestRuntime();
   __setPreviewLibrarySqliteMigrateForTests(true);
   const sealed = await lab(0, { text: null, fixture: true });
   try {
@@ -121,6 +127,7 @@ test('Preview migrate refuses a sealed synthetic DB and refuses Stable client', 
   }
 
   process.env.EXPO_PUBLIC_APP_CLIENT = 'app';
+  process.env.ANYCHESS_VARIANT = 'preview';
   __setPreviewLibrarySqliteMigrateForTests(true);
   assert.equal(isPreviewLibrarySqliteMigrateEnabled(), false);
 });

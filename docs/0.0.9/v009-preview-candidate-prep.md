@@ -32,3 +32,5 @@ HEAD de cette PR n’est sur aucune ref trusted. Compile = GO distinct.
 ## Migration réelle
 
 Le chemin Preview migre une install sans `fixture.02c` et sans runtime Rehearsal, uniquement si `PREVIEW_LIBRARY_SQLITE_MIGRATE` est activé. Preuves Node : `previewRealMigrationVc30.test.ts`.
+
+Après publication, les écrans, l’export PGN, les commentaires et le rechargement post-restore lisent le store publié (`getActiveGameLibraryStore`), pas le singleton KV historique.

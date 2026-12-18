@@ -16,9 +16,9 @@ Aucune de ces actions n’est autorisée par le GO de qualification du 2026-12-1
 
 | # | Autorisation | Pourquoi | État actuel |
 | --- | --- | --- | --- |
-| 1 | Bump Preview `versionCode` **30 → 31** | Android refuse une mise à jour in-place si le code n’augmente pas. Les sources sont encore à 30. | Non fait (GO manquant) |
-| 2 | `versionName` **0.0.8 → 0.0.9** | Identité produit V0.0.9. `app.json` et `verify-preview-apk.mjs` sont encore à 0.0.8. | Non fait |
-| 3 | Mettre à jour les tests / gates qui pinent vc30 et 0.0.8 | `androidVariants`, `verify-preview-apk.mjs` (défaut 30), workflow `expected_version_code`. | Non fait |
+| 1 | Bump Preview `versionCode` **30 → 31** | Android refuse une mise à jour in-place si le code n’augmente pas. | Sources candidate : **31** (non compilé) |
+| 2 | `versionName` **0.0.8 → 0.0.9** | Identité produit V0.0.9. | Sources candidate : **0.0.9** (Stable/Dev restent 0.0.8) |
+| 3 | Mettre à jour les tests / gates qui pinent vc30 et 0.0.8 | `androidVariants`, `verify-preview-apk.mjs`, workflow `expected_version_code`. | Fait dans les sources |
 | 4 | Rendre le SHA candidat **trusted** pour `preview-apk.yml` | Le workflow n’accepte que `main` ou `major-update/0.0.8`. HEAD `cursor/sqlite-lot1-atomicity-7282` n’est sur aucune des deux. | Bloquant compile |
 | 5 | Secret GitHub `EXPO_TOKEN` (compte Expo `anychess`) déjà présent et valide | `eas build --local` + credentials remote. Ne jamais coller le token dans un chat. | À confirmer par Florian au moment du dispatch |
 | 6 | Keystore EAS remote `iojq1fDJAw` | Seule clé dont le certificat SHA-256 est `83:CB:68:63:…:31:2C`. Obligatoire pour overlay vc30. | Historique, non exporté ici |
@@ -26,8 +26,8 @@ Aucune de ces actions n’est autorisée par le GO de qualification du 2026-12-1
 | 8 | Télécharger l’artefact Actions (rétention 7 j) et vérifier package / vc31 / cert / SHA APK | Preuve `preview_compatible` avant Pixel. | Pas d’APK candidate |
 | 9 | Installer **par-dessus** vc30 sur le Pixel (`adb install -r` ou installateur Android, sans uninstall) | Conservation des données. Même package + même cert + vc31. | Interdit sans GO distribution/test Pixel |
 | 10 | Recette Pixel lecture seule d’abord | Ouvrir l’app, bibliothèque, prefs, ouvertures, score local, sync documents. Flags SQLite encore OFF. | Après 9 |
-| 11 | GO **activation** `PREVIEW_LIBRARY_SQLITE_MIGRATE` | Aujourd’hui `false`. Même à `true`, le coordinateur exige encore `fixture.02c`. | Bloquant migration réelle |
-| 12 | Lever / remplacer le sceau `fixture.02c` pour une bibliothèque Preview réelle | Sans cela, migrate → `synthetic_only`. Tamponner `fixture.02c` ferait `StartupBlocked('interrupted')` hors Rehearsal. | Code produit à changer **avant** migrate Pixel |
+| 11 | GO **activation** `PREVIEW_LIBRARY_SQLITE_MIGRATE` | Aujourd’hui `false`. Le chemin Preview réel n’exige plus `fixture.02c`. | OFF jusqu’au GO |
+| 12 | Chemin migration Preview réelle sans sceau synthétique | Fait : `android_preview_isolated` refuse un DB scellé et n’emprunte pas Rehearsal. | Preuves Node |
 | 13 | GO `PREVIEW_LIBRARY_SQLITE_SYNC` | Paginated sync. Inutile tant que la bibliothèque n’est pas `sqlite_v1`. | OFF |
 | 14 | GO application RPC production | Voir [library-sync-production-runbook.md](./library-sync-production-runbook.md). | Non appliqué |
 | 15 | GO `publish_release=true` / distribution | Hors qualification interne Pixel. | Interdit |
@@ -51,7 +51,7 @@ Le bot Cursor n’a en général pas le droit `workflow_dispatch`. Florian décl
 3. Vérifier identité : `com.anychess.preview`, vc **31**, cert historique, SHA applicatif.
 4. Vérifier conservation : mêmes parties, dossiers, préférences, ouvertures.
 5. Ne basculer aucun flag SQLite pendant cette première recette.
-6. Migration SQLite réelle : seulement après GO 11 **et** correctif 12, avec backup préalable et digests avant/après.
+6. Migration SQLite réelle : seulement après GO 11, avec backup préalable et digests avant/après.
 
 ## Verdict
 

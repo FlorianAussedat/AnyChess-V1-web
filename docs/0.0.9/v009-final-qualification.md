@@ -5,7 +5,9 @@
 **PR :** [#236](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/236)  
 **Branche :** `cursor/sqlite-lot1-atomicity-7282`
 
-Aucune fusion. Aucune activation Preview. Aucun bump `versionCode`. Aucune compilation / distribution d’APK. Production Supabase non modifiée.
+Aucune fusion. Aucune activation Preview. Aucune compilation / distribution d’APK. Production Supabase non modifiée.
+
+**Addendum (même jour, après `4e3dbeca`) :** le chemin Preview réel n’exige plus `fixture.02c` et n’emprunte pas Rehearsal. Les sources candidate sont **0.0.9 / vc31**. Les flags restent OFF. Les sections ci-dessous décrivent l’état de la qualification `9aa6bb43` / `4e3dbeca`.
 
 Les qualifications Rehearsal déjà acquises ne sont **pas** rejouées.
 
