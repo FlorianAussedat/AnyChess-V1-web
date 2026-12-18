@@ -73,8 +73,9 @@ env:
   ORG_GRADLE_PROJECT_org.gradle.jvmargs: -Xmx4g -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8
   TRUSTED_BRANCHES: main major-update/0.0.8
   # Exact compile SHAs only. Do not add feature branch names here.
-  # aef63e81: Preview 0.0.9 vc31 candidate with post-install SQLite arming, still disarmed.
-  TRUSTED_SHAS: aef63e813ccd254e80caf9701243f0b61798c518
+  # 0fe70aad: Preview 0.0.9 vc31 candidate, post-install SQLite arming still disarmed,
+  # eas.json accepted by EAS CLI 28.2.0. CI 3/3 green.
+  TRUSTED_SHAS: 0fe70aaddd945d0dc6e0e3779633df3847c5fefe
   PREVIEW_EAS_PROJECT_ID: f42b44f4-73ce-4752-82d9-38d12f094d55
   EAS_LOCAL_BUILD_WORKINGDIR: /tmp/eas-local-preview-work
   EAS_LOCAL_BUILD_ARTIFACTS_DIR: /tmp/anychess-preview-out

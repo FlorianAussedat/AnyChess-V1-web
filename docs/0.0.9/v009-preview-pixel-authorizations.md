@@ -19,10 +19,10 @@ Aucune de ces actions n’est autorisée par le GO de qualification du 2026-12-1
 | 1 | Bump Preview `versionCode` **30 → 31** | Android refuse une mise à jour in-place si le code n’augmente pas. | Sources candidate : **31** (non compilé) |
 | 2 | `versionName` **0.0.8 → 0.0.9** | Identité produit V0.0.9. | Sources candidate : **0.0.9** (Stable/Dev restent 0.0.8) |
 | 3 | Mettre à jour les tests / gates qui pinent vc30 et 0.0.8 | `androidVariants`, `verify-preview-apk.mjs`, workflow `expected_version_code`. | Fait dans les sources |
-| 4 | Rendre le SHA candidat **trusted** pour `preview-apk.yml` | `TRUSTED_BRANCHES` inchangé. `aef63e81` listé dans `TRUSTED_SHAS` après CI 3/3 verte. | Fait, sans élargir les branches |
-| 5 | Secret GitHub `EXPO_TOKEN` (compte Expo `anychess`) déjà présent et valide | `eas build --local` + credentials remote. Ne jamais coller le token dans un chat. | À confirmer par Florian au moment du dispatch |
+| 4 | Rendre le SHA candidat **trusted** pour `preview-apk.yml` | `TRUSTED_BRANCHES` inchangé. `0fe70aad` listé dans `TRUSTED_SHAS` après CI 3/3 verte. | Fait, sans élargir les branches |
+| 5 | Secret GitHub `EXPO_TOKEN` (compte Expo `anychess`) déjà présent et valide | `eas build --local` + credentials remote. Ne jamais coller le token dans un chat. | Confirmé sur le run 50396321753 (`eas whoami` OK) |
 | 6 | Keystore EAS remote `iojq1fDJAw` | Seule clé dont le certificat SHA-256 est `83:CB:68:63:…:31:2C`. Obligatoire pour overlay vc30. | Historique, non exporté ici |
-| 7 | `workflow_dispatch` **Preview APK** `mode=build`, `publish_release=false` | Compile + verify, sans GitHub Release. | Non déclenché |
+| 7 | `workflow_dispatch` **Preview APK** `mode=build`, `publish_release=false` | Compile + verify, sans GitHub Release. | Run 50396321753 échoué avant compile (`eas.json`). Relance prête sur `0fe70aad` |
 | 8 | Télécharger l’artefact Actions (rétention 7 j) et vérifier package / vc31 / cert / SHA APK | Preuve `preview_compatible` avant Pixel. | Pas d’APK candidate |
 | 9 | Installer **par-dessus** vc30 sur le Pixel (`adb install -r` ou installateur Android, sans uninstall) | Conservation des données. Même package + même cert + vc31. | Interdit sans GO distribution/test Pixel |
 | 10 | Recette Pixel lecture seule d’abord | Ouvrir l’app, bibliothèque, prefs, ouvertures, score local, sync documents. Flags SQLite encore OFF. | Après 9 |
@@ -34,11 +34,11 @@ Aucune de ces actions n’est autorisée par le GO de qualification du 2026-12-1
 
 ## Compile — commande cible (après GO 1–7)
 
-Workflow : `.github/workflows/preview-apk.yml` sur une révision de workflow déjà sur `main`.
+Workflow : `.github/workflows/preview-apk.yml` depuis la branche qui contient le `TRUSTED_SHAS` à jour (pas `main`).
 
 - `mode` = `build`
-- `git_ref` = SHA candidat ancêtre de `main` / `major-update/0.0.8`, **ou** listé dans `TRUSTED_SHAS`
-- `expected_version_code` = `31` (après bump)
+- `git_ref` = `0fe70aaddd945d0dc6e0e3779633df3847c5fefe`
+- `expected_version_code` = `31`
 - `publish_release` = `false`
 - `run_tests` = `true`
 
