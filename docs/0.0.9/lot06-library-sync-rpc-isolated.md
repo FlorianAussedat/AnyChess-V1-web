@@ -12,10 +12,10 @@
 | `scripts/library-sync-postgres-check.sh` | Contrat SQL local (idempotence, conflit digest, isolation owner, pagination 50) |
 | `scripts/library-sync-isolated-e2e.mjs` | Postgres + shim RPC loopback + `transferLibraryJournal` (2 appareils, cross-owner 403, interrupt) |
 
-## Non-livré (bloqueurs d’infra)
+## Contournement infra (GO Florian)
 
-- Projet Supabase hébergé isolé via MCP (auth refusée).
-- Conteneurs GoTrue/PostgREST (`docker` absent) — recette `lot13d-auth-rest-local.sh` inutilisable ici.
+- Machine Cursor : MCP Supabase refusé + Docker absent → **non bloquant**.
+- GitHub Actions : `library-sync-isolated-supabase.yml` exécute `library-sync-auth-rest-local.sh` (Docker + GoTrue + PostgREST jetables).
 - Aucune écriture sur `zqfxnzwtptepulmgpxhb`.
 
 ## Sécurité (preuves SQL)
