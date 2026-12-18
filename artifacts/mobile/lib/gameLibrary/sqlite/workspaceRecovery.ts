@@ -24,7 +24,7 @@ import {
 import { restorePublishedLibraryFixture, type Point } from './migrationCoordinator.ts';
 import { requireProof as check, historicalLibrary, parseHistorical } from './historicalLibrary.ts';
 import { publishedDocument } from './publishedArchive.ts';
-import { rehearsalKind } from './isolatedRuntime.ts';
+import { assertPublishedLibraryAdmission, publishedWorkspaceKind } from './publishedAdmission.ts';
 import { control, setControl, keep, recover } from './recoveryBlobs.ts';
 
 export type ScorePort = {
@@ -132,10 +132,7 @@ async function guard(tx: Db, p: RecoveryPort, plan: Plan) {
       (c.epoch ?? 0) === plan.epoch,
     'owner_changed',
   );
-  check(
-    (await tx.getFirst("SELECT value FROM meta WHERE key='fixture.02c'"))?.value === 'isolated',
-    'synthetic_only',
-  );
+  await assertPublishedLibraryAdmission(tx);
   const { resolveMigrationKeyValueStorage } = await import('./migrationKv.ts');
   check(
     (await identity(resolveMigrationKeyValueStorage(p.kv), p.owner)) === plan.workspace,
@@ -145,12 +142,9 @@ async function guard(tx: Db, p: RecoveryPort, plan: Plan) {
 export async function workspaceBackup(
   p: RecoveryPort,
 ): Promise<SafetyCopy & CreatePersonalBackupResult> {
-  const kind = rehearsalKind(p.kv);
+  const kind = publishedWorkspaceKind(p.kv);
   check(kind === 'node' || p.score, 'score_unavailable');
-  check(
-    (await p.db.getFirst("SELECT value FROM meta WHERE key='fixture.02c'"))?.value === 'isolated',
-    'synthetic_only',
-  );
+  await assertPublishedLibraryAdmission(p.db);
   const events = await p.score?.snapshot(p.owner);
   const backup: SafetyCopy & CreatePersonalBackupResult = await backupPublishedFixture(
     p.db,
@@ -176,7 +170,7 @@ function same(a: Docs, b: Docs) {
 export async function prepareWorkspaceRestore(p: RecoveryPort, raw: string, confirmed: SafetyCopy) {
   const { maybeForceCloseAt } = await import('./physicalRehearsal.ts');
   await maybeForceCloseAt('before_prepare');
-  rehearsalKind(p.kv);
+  publishedWorkspaceKind(p.kv);
   const { epoch, generation, workspace, operation, fileText: safety } = confirmed;
   const target = await decode(raw, p.owner);
   const prior = await decode(safety, p.owner);
@@ -234,14 +228,11 @@ async function readPlan(tx: Db, p: RecoveryPort) {
 // Cold-start diagnostic. A published library is not proof of a complete restore.
 // No migration, score flush, new marker or archive import on this path.
 export async function workspaceRestoreStatus(p: RecoveryPort) {
-  rehearsalKind(p.kv);
+  publishedWorkspaceKind(p.kv);
   return p.db.withTransaction(async (tx) => {
     const c = await readControl(tx);
     check(c && c.owner === p.owner && !c.pending, 'owner_changed');
-    check(
-      (await tx.getFirst("SELECT value FROM meta WHERE key='fixture.02c'"))?.value === 'isolated',
-      'synthetic_only',
-    );
+    await assertPublishedLibraryAdmission(tx);
     if (!(await control(tx, p.owner, 'restore_intent'))) {
       check(!(await control(tx, p.owner, 'restore_lock')), 'restore_pending');
       return { pending: false } as const;
@@ -324,7 +315,7 @@ async function activeProjectionDigest(p: RecoveryPort) {
  * restore_intent when that proof fails.
  */
 export async function abortUnpublishedWorkspaceRestore(p: RecoveryPort, reason: string) {
-  rehearsalKind(p.kv);
+  publishedWorkspaceKind(p.kv);
   const status = await workspaceRestoreStatus(p);
   if (!status.pending) return null;
   if (status.phase === 'documents_pending') return null;
@@ -420,7 +411,7 @@ function resumeMayRetry(reason: string) {
  * the active generation still re-verifies. Retryable failures keep the intent.
  */
 export async function recoverWorkspaceRestore(p: RecoveryPort): Promise<WorkspaceRestoreRecovery> {
-  rehearsalKind(p.kv);
+  publishedWorkspaceKind(p.kv);
   await p.point?.('sealed', 0);
   const intent = await control(p.db, p.owner, 'restore_intent');
   if (!intent) return { outcome: 'idle' };
@@ -445,7 +436,7 @@ export async function recoverWorkspaceRestore(p: RecoveryPort): Promise<Workspac
 // stays blocked across KV commits, SQL rollback, score commit and cold restart.
 export async function resumeWorkspaceRestore(p: RecoveryPort) {
   const { maybeForceCloseAt } = await import('./physicalRehearsal.ts');
-  const labKind = rehearsalKind(p.kv);
+  const labKind = publishedWorkspaceKind(p.kv);
   let db = p.db;
   const { id, plan, raw, fileText } = await db.withTransaction((tx) => readPlan(tx, p));
   const target = await decode(raw, p.owner),

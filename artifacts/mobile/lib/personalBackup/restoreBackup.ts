@@ -179,7 +179,12 @@ export async function restorePersonalBackup(...args: Parameters<typeof restorePe
     if (!input?.raw) throw error;
     const { getProductRehearsalPort, clearProductRehearsalSession, ensureProductRehearsalSession } =
       await import('../gameLibrary/sqlite/productRehearsalSession.ts');
-    const port = getProductRehearsalPort();
+    const { getPreviewPublishedPort, clearPreviewPublishedSession } = await import(
+      '../gameLibrary/sqlite/previewPublishedSession.ts'
+    );
+    const rehearsalPort = getProductRehearsalPort();
+    const previewPort = rehearsalPort ? null : getPreviewPublishedPort();
+    const port = rehearsalPort ?? previewPort;
     if (!port) {
       throw Object.assign(new Error('library_published_backup_requires_workspace_port'), {
         code: 'library_published_backup_requires_workspace_port',
@@ -194,7 +199,8 @@ export async function restorePersonalBackup(...args: Parameters<typeof restorePe
     input.onProgress?.({ phase: 'validate', ratio: 0.4 });
     await prepareWorkspaceRestore(port, input.raw, safety);
     input.onProgress?.({ phase: 'apply', ratio: 0.6 });
-    clearProductRehearsalSession();
+    if (rehearsalPort) clearProductRehearsalSession();
+    else clearPreviewPublishedSession();
     let result: { generation: number; verified: boolean };
     try {
       result = await resumeWorkspaceRestore(port);
@@ -218,7 +224,13 @@ export async function restorePersonalBackup(...args: Parameters<typeof restorePe
       }
     }
     input.onProgress?.({ phase: 'reload', ratio: 0.85 });
-    await ensureProductRehearsalSession();
+    if (rehearsalPort) await ensureProductRehearsalSession();
+    else {
+      const { bindPreviewPublishedLibrary } = await import(
+        '../gameLibrary/sqlite/bindPreviewPublishedLibrary.ts'
+      );
+      await bindPreviewPublishedLibrary(port);
+    }
     const previewed = await previewPersonalBackup(input.raw, port.owner);
     if (!previewed.ok) {
       return {

@@ -100,10 +100,10 @@ export async function createPersonalBackup(
     // Published SQLite library: only the rehearsal RecoveryPort may export.
     // Isolated Memory fixtures used by backupPublishedFixture have no
     // withLibraryDocuments and never reach this catch.
-    const { getProductRehearsalPort } = await import(
-      '../gameLibrary/sqlite/productRehearsalSession.ts'
+    const { getPublishedWorkspacePort } = await import(
+      '../gameLibrary/sqlite/previewPublishedSession.ts'
     );
-    const port = getProductRehearsalPort();
+    const port = await getPublishedWorkspacePort();
     if (!port) {
       throw Object.assign(new Error('library_published_backup_requires_workspace_port'), {
         code: 'library_published_backup_requires_workspace_port',

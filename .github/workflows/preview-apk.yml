@@ -21,7 +21,7 @@ on:
       expected_version_code:
         description: Expected Android versionCode (must match checked-out sources)
         required: true
-        default: "28"
+        default: "31"
         type: string
       publish_release:
         description: After a successful build, also publish the GitHub prerelease
@@ -448,7 +448,7 @@ jobs:
             console.error('Source versionCode', config.android.versionCode, '!= expected', expected);
             process.exit(1);
           }
-          if (config.android.package !== 'com.anychess.preview' || config.version !== '0.0.8') {
+          if (config.android.package !== 'com.anychess.preview' || config.version !== '0.0.9') {
             console.error('Unexpected Preview identity', config.android.package, config.version);
             process.exit(1);
           }
@@ -637,7 +637,7 @@ jobs:
             --version-code "${EXPECTED_VERSION_CODE}" \
             --require-native \
             --expected-git-sha "${APP_SHA}"
-          FINAL="AnyChess-Preview-0.0.8-vc${EXPECTED_VERSION_CODE}-${SHORT_SHA}.apk"
+          FINAL="AnyChess-Preview-0.0.9-vc${EXPECTED_VERSION_CODE}-${SHORT_SHA}.apk"
           mv "$APK" "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}/${FINAL}"
           SHA256="$(sha256sum "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}/${FINAL}" | awk '{print $1}')"
           export FINAL SHA256
@@ -677,7 +677,7 @@ jobs:
           fs.writeFileSync(`${apk}.provenance.json`, `${JSON.stringify(provenance, null, 2)}\n`);
           console.log(`Provenance OK appSha=${provenance.appSha} embedded=${json.embeddedGitSha} via ${json.embeddedGitShaSource}`);
           NODE
-          ARTIFACT_NAME="AnyChess-Preview-0.0.8-vc${EXPECTED_VERSION_CODE}-${SHORT_SHA}"
+          ARTIFACT_NAME="AnyChess-Preview-0.0.9-vc${EXPECTED_VERSION_CODE}-${SHORT_SHA}"
           mkdir -p "/tmp/anychess-preview-artifact/${ARTIFACT_NAME}"
           cp "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}/${FINAL}" "/tmp/anychess-preview-artifact/${ARTIFACT_NAME}/"
           cp "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}/${FINAL}.provenance.json" "/tmp/anychess-preview-artifact/${ARTIFACT_NAME}/"
@@ -832,7 +832,7 @@ jobs:
             esac
             if [ -z "${NAME}" ]; then
               NAME="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts" \
-                --jq '.artifacts[].name' | grep -E '^AnyChess-Preview-0\.0\.8-vc[0-9]+-[0-9a-f]+$' | head -n1 || true)"
+                --jq '.artifacts[].name' | grep -E '^AnyChess-Preview-0\.0\.9-vc[0-9]+-[0-9a-f]+$' | head -n1 || true)"
             fi
             if [ -z "${NAME}" ]; then
               echo "::error::Could not resolve Preview artifact name for run ${RUN_ID}"
@@ -840,7 +840,7 @@ jobs:
             fi
           fi
           gh run download "${RUN_ID}" --repo "${GITHUB_REPOSITORY}" --name "${NAME}" --dir /tmp/anychess-preview-publish
-          APK="$(find /tmp/anychess-preview-publish -type f -name 'AnyChess-Preview-0.0.8-vc*.apk' | head -n1)"
+          APK="$(find /tmp/anychess-preview-publish -type f -name 'AnyChess-Preview-0.0.9-vc*.apk' | head -n1)"
           PROV="$(find /tmp/anychess-preview-publish -type f -name '*.provenance.json' | head -n1)"
           test -f "${APK}"
           test -f "${PROV}"
@@ -933,7 +933,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="v0.0.8-preview-${SHORT}"
+          TAG="v0.0.9-preview-${SHORT}"
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             echo "::error::Release ${TAG} already exists — refusing duplicate publish."
             exit 1
@@ -960,10 +960,10 @@ jobs:
           TAG: ${{ env.tag }}
         run: |
           set -euo pipefail
-          NAME="AnyChess Preview 0.0.8 vc${VC} (${SHORT})"
+          NAME="AnyChess Preview 0.0.9 vc${VC} (${SHORT})"
           NOTES_FILE="$(mktemp)"
           cat > "${NOTES_FILE}" <<EOF
-          AnyChess Preview **0.0.8** · versionCode **${VC}** · \`${SHORT}\`
+          AnyChess Preview **0.0.9** · versionCode **${VC}** · \`${SHORT}\`
 
           - Package: \`com.anychess.preview\`
           - App commit: \`${APP_SHA}\`

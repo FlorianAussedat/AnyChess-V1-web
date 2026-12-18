@@ -9,6 +9,7 @@ import {
   isPreviewLibrarySqliteMigrateEnabled,
   isPreviewLibrarySqliteSyncEnabled,
 } from './previewLibrarySqliteActivation.ts';
+import { assertPublishedLibraryAdmission } from './publishedAdmission.ts';
 import { sha256Hex } from './fingerprints.ts';
 import { inspectLibraryRoute, libraryRoute } from './migrationCoordinator.ts';
 import { bindLibrary } from './libraryAccess.ts';
@@ -54,10 +55,7 @@ export async function assertLibraryContinuity(
   expected?: LibraryContinuity,
 ): Promise<LibraryContinuity> {
   check(allowsPublishedLibraryRuntime(kv), 'synthetic_only');
-  const seal = await tx.getFirst<{ value: string }>('SELECT value FROM meta WHERE key = ?', [
-    'fixture.02c',
-  ]);
-  check(seal?.value === 'isolated', 'synthetic_only');
+  await assertPublishedLibraryAdmission(tx);
   check(await hasLibrarySchema(tx), 'library_schema_invalid');
   check(
     (await tx.getFirst('PRAGMA user_version'))?.user_version === 0 &&
@@ -113,10 +111,7 @@ export async function openPublishedStore(
   let generation: string | null | undefined;
   const guard = async (tx: Db) => {
     check(!retired, 'stale_library');
-    const seal = await tx.getFirst<{ value: string }>('SELECT value FROM meta WHERE key = ?', [
-      'fixture.02c',
-    ]);
-    check(seal?.value === 'isolated', 'synthetic_only');
+    await assertPublishedLibraryAdmission(tx);
     check(await hasLibrarySchema(tx), 'library_schema_invalid');
     check(
       (await tx.getFirst('PRAGMA user_version'))?.user_version === 0 &&

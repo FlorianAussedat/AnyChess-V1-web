@@ -1561,33 +1561,41 @@ export class CloudSyncEngine {
         );
         const ready = await probePaginatedLibrarySyncReadiness(db, ownerId);
         if (ready.ready) {
-          const { transferLibraryJournal, countLibrarySyncConflicts } = await import(
-            '../gameLibrary/sqlite/librarySyncProtocol.ts'
-          );
-          const assertCurrent = async () => {
-            if (
-              stale() ||
-              this.personalBackupHold ||
-              this.deletionLocked ||
-              (await this.activeOwnerId()) !== ownerId
-            ) {
-              throw new Error('account_changed');
+          try {
+            const { transferLibraryJournal, countLibrarySyncConflicts } = await import(
+              '../gameLibrary/sqlite/librarySyncProtocol.ts'
+            );
+            const assertCurrent = async () => {
+              if (
+                stale() ||
+                this.personalBackupHold ||
+                this.deletionLocked ||
+                (await this.activeOwnerId()) !== ownerId
+              ) {
+                throw new Error('account_changed');
+              }
+            };
+            const maxLibraryPages = 2_048;
+            for (let pass = 0; pass < maxLibraryPages; pass++) {
+              const page = await transferLibraryJournal({
+                db,
+                owner: ownerId,
+                generation: Number(ready.generation),
+                remote: libraryRemote,
+                assertCurrent,
+              });
+              if (!page.more) break;
+              if (pass === maxLibraryPages - 1) this.requireFollowUp('remote_differs');
             }
-          };
-          const maxLibraryPages = 2_048;
-          for (let pass = 0; pass < maxLibraryPages; pass++) {
-            const page = await transferLibraryJournal({
-              db,
-              owner: ownerId,
-              generation: Number(ready.generation),
-              remote: libraryRemote,
-              assertCurrent,
-            });
-            if (!page.more) break;
-            if (pass === maxLibraryPages - 1) this.requireFollowUp('remote_differs');
-          }
-          if ((await countLibrarySyncConflicts(db, ownerId, Number(ready.generation))) > 0) {
-            throw new CloudOperationError('sync_conflict', 'library.collision', 'local');
+            if ((await countLibrarySyncConflicts(db, ownerId, Number(ready.generation))) > 0) {
+              throw new CloudOperationError('sync_conflict', 'library.collision', 'local');
+            }
+          } catch (error) {
+            // Unapplied production RPCs must not break document sync (vc30 compat).
+            const { isLibrarySyncSchemaMissing } = await import(
+              '../gameLibrary/sqlite/publishedLibrarySync.ts'
+            );
+            if (!isLibrarySyncSchemaMissing(error)) throw error;
           }
         }
       }

@@ -168,13 +168,13 @@ function PersonalBackupRecoveryScreen({
         });
       void (async () => {
         try {
-          const { getProductRehearsalPort } = await import(
-            '@/lib/gameLibrary/sqlite/productRehearsalSession.ts'
+          const { getPublishedWorkspacePort } = await import(
+            '@/lib/gameLibrary/sqlite/previewPublishedSession.ts'
           );
           const { readOpenImportJournal } = await import(
             '@/lib/gameLibrary/sqlite/importRecovery.ts'
           );
-          const port = getProductRehearsalPort();
+          const port = await getPublishedWorkspacePort();
           if (!port) return;
           const journal = await port.db.withTransaction((tx) =>
             readOpenImportJournal(tx, port.owner),
@@ -241,13 +241,13 @@ function PersonalBackupRecoveryScreen({
     setImportBusy(true);
     setImportError(null);
     try {
-      const { getProductRehearsalPort } = await import(
-        '@/lib/gameLibrary/sqlite/productRehearsalSession.ts'
+      const { getPublishedWorkspacePort } = await import(
+        '@/lib/gameLibrary/sqlite/previewPublishedSession.ts'
       );
       const { resumeInterruptedImport, abandonInterruptedImport } = await import(
         '@/lib/gameLibrary/sqlite/importRecovery.ts'
       );
-      const port = getProductRehearsalPort();
+      const port = await getPublishedWorkspacePort();
       if (!port) throw new Error('import_recovery_unavailable');
       if (action === 'resume') await resumeInterruptedImport(port);
       else await abandonInterruptedImport(port, pendingImport.digest);
@@ -454,18 +454,32 @@ export default function RootLayout() {
             const { getOpeningsSqliteDb } = await import(
               '@/lib/openingsSqlite/openingsDbSingleton'
             );
-            const { defaultKeyValueStorage } = await import(
+            const { rawAsyncKeyValueStorage } = await import(
               '@/lib/storage/AsyncKeyValueStorage'
             );
+            const { resolveMigrationKeyValueStorage } = await import(
+              '@/lib/gameLibrary/sqlite/migrationKv'
+            );
             const { CLOUD_ACTIVE_USER_KEY } = await import('@/lib/cloud/syncableKeys');
-            const owner = (await defaultKeyValueStorage.getItem(CLOUD_ACTIVE_USER_KEY)) ?? 'guest';
+            const kv = resolveMigrationKeyValueStorage(rawAsyncKeyValueStorage);
+            const owner = (await kv.getItem(CLOUD_ACTIVE_USER_KEY)) ?? 'guest';
             let db = await getOpeningsSqliteDb();
-            await maybeMigratePreviewLibrary({
+            const previewPort = {
               db,
-              kv: defaultKeyValueStorage,
+              kv,
               owner,
               reopen: async () => {
                 db = await getOpeningsSqliteDb();
+                return db;
+              },
+            };
+            await maybeMigratePreviewLibrary(previewPort);
+            const { bindPreviewPublishedLibrary } = await import(
+              '@/lib/gameLibrary/sqlite/bindPreviewPublishedLibrary'
+            );
+            await bindPreviewPublishedLibrary({
+              ...previewPort,
+              get db() {
                 return db;
               },
             });

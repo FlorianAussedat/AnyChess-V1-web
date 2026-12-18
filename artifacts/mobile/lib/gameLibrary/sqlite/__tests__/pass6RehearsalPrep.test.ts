@@ -58,7 +58,7 @@ test('pass6: rehearsal Expo variant is isolated beside Lab/Preview', () => {
   assert.equal(eas.build.rehearsal.env.ANYCHESS_VARIANT, 'rehearsal');
   assert.equal(eas.build.rehearsal.android.withoutCredentials, true);
   // Distributed versionCodes unchanged
-  assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 30);
+  assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 31);
   assert.equal(resolveAndroidVariant('storagelab').expo.android.versionCode, 13);
   assert.equal(resolveAndroidVariant('stable').expo.android.versionCode, 8);
 });

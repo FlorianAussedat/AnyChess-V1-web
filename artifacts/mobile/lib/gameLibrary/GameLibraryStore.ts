@@ -110,13 +110,22 @@ export class GameLibraryStore {
     return store;
   }
 
+  /** Real Preview published library — no Rehearsal runtime, no synthetic seal. */
+  static async forPublishedPreview(port: import('./sqlite/workspaceRecovery.ts').RecoveryPort) {
+    const { isPreviewPublishedLibraryRuntime } = await import('./sqlite/publishedAdmission.ts');
+    if (!isPreviewPublishedLibraryRuntime()) throw Error('synthetic_only');
+    const store = await this.forPublishedFixture(port.db, port.owner, port.kv);
+    store.rehearsal = port;
+    return store;
+  }
+
   /**
    * Resume coordinator after a complete restart. Does not open consumer admission.
    * The journal continuity must still match the live library.
    */
   static async forImportResume(port: import('./sqlite/workspaceRecovery.ts').RecoveryPort) {
-    const { rehearsalKind } = await import('./sqlite/isolatedRuntime.ts');
-    rehearsalKind(port.kv);
+    const { publishedWorkspaceKind } = await import('./sqlite/publishedAdmission.ts');
+    publishedWorkspaceKind(port.kv);
     const { readOpenImportJournal } = await import('./sqlite/importRecovery.ts');
     const journal = await port.db.withTransaction((tx) => readOpenImportJournal(tx, port.owner));
     if (!journal) throw Error('import_idle');

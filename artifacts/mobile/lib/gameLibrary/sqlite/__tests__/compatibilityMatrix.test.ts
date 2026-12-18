@@ -87,7 +87,7 @@ test('compatibility matrix: prefs, openings facade, import, backup, sync gate af
       store,
       pgnText: PGN.replace('Compat', 'Compat2').replace('1. e4 e5', '1. d4 d5'),
       fileName: 'compat2.pgn',
-      source: 'file',
+      source: 'pgn-file',
       receivedCount: 1,
     });
     assert.equal(imported.verifiedIds.length, 1);

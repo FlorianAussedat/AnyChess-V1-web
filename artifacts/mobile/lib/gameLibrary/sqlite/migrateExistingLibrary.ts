@@ -2,9 +2,10 @@
  * Real (non-lab-synth) migration entry point.
  *
  * Reuses the journaled 02C engine (`migrateSynthetic`) after validating that
- * the KV source parses as a product historical library. Admission gates are
- * unchanged: Node / Storage Lab / Product Rehearsal only — Preview, Dev and
- * Stable still fail `synthetic_only`. Sources are never deleted.
+ * the KV source parses as a product historical library. Node / Storage Lab /
+ * Product Rehearsal keep the synthetic seal. Preview may migrate a real
+ * install when `labKind: 'android_preview_isolated'` and the reviewed flag
+ * are on. Dev and Stable still fail `synthetic_only`. Sources are never deleted.
  */
 import { migrateSynthetic, type Port } from './migrationCoordinator.ts';
 import { resolveMigrationKeyValueStorage } from './migrationKv.ts';

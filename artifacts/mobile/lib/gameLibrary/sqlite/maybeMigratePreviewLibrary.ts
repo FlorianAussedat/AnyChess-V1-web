@@ -23,6 +23,8 @@ export async function maybeMigratePreviewLibrary(input: {
   }
   const route = await input.db.withTransaction((tx) => libraryRoute(tx, input.owner));
   if (route.backend === 'sqlite_v1') {
+    const { bindPreviewPublishedLibrary } = await import('./bindPreviewPublishedLibrary.ts');
+    await bindPreviewPublishedLibrary(input);
     return { status: 'skipped', reason: 'already_sqlite' };
   }
   const published = await migrateExistingLibrary({
@@ -32,6 +34,10 @@ export async function maybeMigratePreviewLibrary(input: {
     reopen: input.reopen,
     labKind: 'android_preview_isolated',
   });
+  // migrateSynthetic closes and reopens the handle before publish.
+  const db = await input.reopen();
+  const { bindPreviewPublishedLibrary } = await import('./bindPreviewPublishedLibrary.ts');
+  await bindPreviewPublishedLibrary({ ...input, db });
   return {
     status: 'migrated',
     backend: published.backend,

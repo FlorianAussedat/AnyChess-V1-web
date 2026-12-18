@@ -1,10 +1,11 @@
 /**
  * Preview migration stays OFF by default; with explicit test activation it
- * migrates a product-shaped library under android_preview_isolated.
+ * migrates a real Preview-shaped library (no fixture.02c, no Rehearsal runtime).
  */
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { GameLibraryStore } from '../../GameLibraryStore.ts';
+import { setActiveGameLibraryStore } from '../../activeLibraryStore.ts';
 import { maybeMigratePreviewLibrary } from '../maybeMigratePreviewLibrary.ts';
 import {
   PREVIEW_LIBRARY_SQLITE_MIGRATE,
@@ -12,12 +13,16 @@ import {
   isPreviewLibrarySqliteMigrateEnabled,
 } from '../previewLibrarySqliteActivation.ts';
 import { libraryRoute } from '../migrationCoordinator.ts';
+import { clearPreviewPublishedSession } from '../previewPublishedSession.ts';
+import { fixtureSealPresent } from '../publishedAdmission.ts';
 import { lab } from './lab02c.ts';
 
 const prevClient = process.env.EXPO_PUBLIC_APP_CLIENT;
 
 afterEach(() => {
   __setPreviewLibrarySqliteMigrateForTests(null);
+  clearPreviewPublishedSession();
+  setActiveGameLibraryStore(null);
   if (prevClient === undefined) delete process.env.EXPO_PUBLIC_APP_CLIENT;
   else process.env.EXPO_PUBLIC_APP_CLIENT = prevClient;
 });
@@ -38,7 +43,7 @@ test('maybeMigratePreviewLibrary is a no-op when the flag is off', async () => {
   process.env.EXPO_PUBLIC_APP_CLIENT = 'preview';
   __setPreviewLibrarySqliteMigrateForTests(null);
   assert.equal(isPreviewLibrarySqliteMigrateEnabled(), false);
-  const d = await lab(0, { text: null });
+  const d = await lab(0, { text: null, fixture: false });
   try {
     d.kv.locked = false;
     const store = new GameLibraryStore(d.kv);
@@ -53,16 +58,17 @@ test('maybeMigratePreviewLibrary is a no-op when the flag is off', async () => {
     assert.deepEqual(outcome, { status: 'skipped', reason: 'flag_off' });
     const route = await d.db.withTransaction((tx) => libraryRoute(tx, d.owner));
     assert.equal(route.backend, 'async_v1');
+    assert.equal(await d.db.withTransaction((tx) => fixtureSealPresent(tx)), false);
   } finally {
     if (d.db.usable) await d.db.close();
   }
 });
 
-test('maybeMigratePreviewLibrary migrates when Preview flag is explicitly enabled', async () => {
+test('maybeMigratePreviewLibrary migrates a real Preview install when the flag is explicitly enabled', async () => {
   process.env.EXPO_PUBLIC_APP_CLIENT = 'preview';
   __setPreviewLibrarySqliteMigrateForTests(true);
   assert.equal(isPreviewLibrarySqliteMigrateEnabled(), true);
-  const d = await lab(0, { text: null });
+  const d = await lab(0, { text: null, fixture: false });
   try {
     d.kv.locked = false;
     const store = new GameLibraryStore(d.kv);
@@ -78,18 +84,43 @@ test('maybeMigratePreviewLibrary migrates when Preview flag is explicitly enable
     assert.equal(outcome.status, 'migrated');
     if (outcome.status !== 'migrated') throw new Error('expected migrated');
     assert.equal(outcome.backend, 'sqlite_v1');
-    const published = await GameLibraryStore.forPublishedFixture(d.db, d.owner, d.kv);
+    assert.equal(await d.db.withTransaction((tx) => fixtureSealPresent(tx)), false);
+    const published = await GameLibraryStore.forPublishedPreview({
+      db: d.db,
+      owner: d.owner,
+      kv: d.kv,
+      reopen: () => d.reopen(),
+    });
     assert.equal((await published.libraryCounts()).games, before.games.length);
-    // Source KV preserved (rollback posture).
     assert.ok(await d.kv.getItem('anychess.gameLibrary.v1'));
   } finally {
     if (d.db.usable) await d.db.close();
   }
 });
 
-test('Preview migrate refuses Stable client even with test override of migrate constant path', async () => {
+test('Preview migrate refuses a sealed synthetic DB and refuses Stable client', async () => {
+  process.env.EXPO_PUBLIC_APP_CLIENT = 'preview';
+  __setPreviewLibrarySqliteMigrateForTests(true);
+  const sealed = await lab(0, { text: null, fixture: true });
+  try {
+    sealed.kv.locked = false;
+    await new GameLibraryStore(sealed.kv).importPgnText(PGN, 'sealed.pgn');
+    sealed.kv.locked = true;
+    await assert.rejects(
+      () =>
+        maybeMigratePreviewLibrary({
+          db: sealed.db,
+          kv: sealed.kv,
+          owner: sealed.owner,
+          reopen: () => sealed.reopen(),
+        }),
+      /synthetic_only/,
+    );
+  } finally {
+    if (sealed.db.usable) await sealed.db.close();
+  }
+
   process.env.EXPO_PUBLIC_APP_CLIENT = 'app';
   __setPreviewLibrarySqliteMigrateForTests(true);
-  // Override alone is not enough — client must be preview.
   assert.equal(isPreviewLibrarySqliteMigrateEnabled(), false);
 });

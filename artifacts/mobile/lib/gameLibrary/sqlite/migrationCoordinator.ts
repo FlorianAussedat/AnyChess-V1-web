@@ -72,7 +72,8 @@ export type Port = {
    * `android_storage_lab`: EXPO_PUBLIC_APP_CLIENT=storagelab + fixture seal only.
    * `android_product_rehearsal`: isolated `com.anychess.storage.rehearsal` package only.
    * `android_preview_isolated`: Preview client + PREVIEW_LIBRARY_SQLITE_MIGRATE (default OFF).
-   * Distributed app/preview/dev clients always fail synthetic_only unless that flag is on.
+   * Real Preview installs have no `fixture.02c` seal. Sealed synthetic DBs stay refused.
+   * Distributed app/dev clients always fail synthetic_only.
    */
   labKind?: MigrationLabKind;
   /**
@@ -216,8 +217,8 @@ export async function restorePublishedLibraryFixture(
   safety: SafetyCopy,
   intent?: string,
 ) {
-  const { rehearsalKind } = await import('./isolatedRuntime.ts');
-  check((port.labKind ?? 'node') === rehearsalKind(port.kv), 'synthetic_only');
+  const { publishedWorkspaceKind } = await import('./publishedAdmission.ts');
+  check((port.labKind ?? 'node') === publishedWorkspaceKind(port.kv), 'synthetic_only');
   const { checkedRestore } = await import('./publishedWorkspace.ts');
   if (intent) {
     const { recover } = await import('./recoveryBlobs.ts');
@@ -289,8 +290,9 @@ async function runMigration(
       const { isPreviewLibrarySqliteMigrateEnabled } = await import(
         './previewLibrarySqliteActivation.ts'
       );
-      // Reviewed Preview flag only — still requires the fixture seal; never Stable.
-      check(isPreviewLibrarySqliteMigrateEnabled() && fixture, 'synthetic_only');
+      // Real Preview install: reviewed migrate flag, no synthetic seal, never Stable.
+      // A sealed fixture DB is Rehearsal/Lab evidence and must not migrate here.
+      check(isPreviewLibrarySqliteMigrateEnabled() && !fixture, 'synthetic_only');
     } else {
       check(false, 'synthetic_only');
     }

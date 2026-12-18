@@ -74,6 +74,20 @@ export function isGameLibrarySyncSuspendedError(error: unknown): boolean {
   return /^(consumer_suspended|library_sync_not_ready)$/.test(message);
 }
 
+/** Production RPCs not applied yet, or an older client talking to a missing schema. */
+export function isLibrarySyncSchemaMissing(error: unknown): boolean {
+  if (error instanceof Error && error.message === 'schema_missing') return true;
+  if (
+    error &&
+    typeof error === 'object' &&
+    'kind' in error &&
+    (error as { kind?: string }).kind === 'schema_missing'
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * Paginated SQLite library sync may run when the library is published and the
  * reviewed Preview sync flag (or test override) is on. The KV blob remains

@@ -19,7 +19,7 @@ Hook démarrage : `app/_layout.tsx` → `startLocalWorkspace.maybeMigratePreview
 
 1. Client doit être `EXPO_PUBLIC_APP_CLIENT=preview` **et** le flag compilé à true.  
 2. Stable / Dev restent refusés (`synthetic_only`).  
-3. Sceau `fixture.02c` toujours exigé par le coordinateur pour `android_preview_isolated`.  
+3. Une install Preview réelle n’a **pas** de sceau `fixture.02c`. Le chemin `android_preview_isolated` refuse un DB scellé et n’emprunte pas le runtime Rehearsal.  
 4. Sources KV **conservées**.  
 5. Basculer un flag à `true` = changement revu + **GO Florian** (pas un env var public).
 

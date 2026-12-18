@@ -67,7 +67,14 @@ class Saturated extends MemoryKeyValueStorage {
 }
 export async function lab(
   n: number,
-  opts: { path?: string; owner?: string; shared?: boolean; text?: string | null } = {},
+  opts: {
+    path?: string;
+    owner?: string;
+    shared?: boolean;
+    text?: string | null;
+    /** Default true. Real Preview installs must pass false — no synthetic seal. */
+    fixture?: boolean;
+  } = {},
 ) {
   const path = opts.path ?? mkdtempSync(tmpdir() + '/library02c-') + '/corpus.db';
   const owner = opts.owner ?? 'guest',
@@ -107,7 +114,9 @@ export async function lab(
   if (!opts.path) {
     await createSqliteGameLibraryRepository(db);
     await recordWorkspace(db, null, owner, null);
-    await db.run("INSERT INTO meta VALUES('fixture.02c','isolated')");
+    if (opts.fixture !== false) {
+      await db.run("INSERT INTO meta VALUES('fixture.02c','isolated')");
+    }
   }
   await kv.setItem(StorageKeys.schemaVersion.key, '2');
   await kv.setItem(CLOUD_ACTIVE_USER_KEY, owner);

@@ -545,6 +545,15 @@ export async function runStorageMigrations(
         const { libraryRoute } = await import('../gameLibrary/sqlite/migrationCoordinator.ts');
         const route = await db.withTransaction((tx) => libraryRoute(tx, owner));
         skipLegacyAssert = route.backend === 'sqlite_v1';
+      } else {
+        const { isPreviewPublishedLibraryRuntime } = await import(
+          '../gameLibrary/sqlite/publishedAdmission.ts'
+        );
+        if (isPreviewPublishedLibraryRuntime()) {
+          const { libraryRoute } = await import('../gameLibrary/sqlite/migrationCoordinator.ts');
+          const route = await db.withTransaction((tx) => libraryRoute(tx, owner));
+          skipLegacyAssert = route.backend === 'sqlite_v1';
+        }
       }
     } catch {
       skipLegacyAssert = false;

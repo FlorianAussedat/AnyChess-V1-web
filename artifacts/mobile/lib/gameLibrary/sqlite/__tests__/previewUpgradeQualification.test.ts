@@ -1,18 +1,16 @@
 /**
  * In-place Preview upgrade qualification harness (Node).
- * Simulates: KV library → interrupted migration → resume → new SQLite writes →
+ * Real Preview install: no fixture.02c, no Rehearsal runtime.
+ * KV library → interrupted migration → resume → new SQLite writes →
  * source still intact → sync offline interrupt → personal backup.
- * No APK. Flags off by default; tests opt in only for the migration/sync gates.
  */
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { StorageKeys } from '../../../storage/StorageKeys.ts';
 import { createPublishedStorageBundle } from '../../../storage/productStorageServices.ts';
-import { GameLibraryStore } from '../../GameLibraryStore.ts';
 import { persistPgnImportVerified } from '../../importPipeline.ts';
 import { setActiveGameLibraryStore } from '../../activeLibraryStore.ts';
-import { __setProductRehearsalRuntimeForTests } from '../isolatedRuntime.ts';
-import { clearProductRehearsalSession } from '../productRehearsalSession.ts';
+import { isProductRehearsalRuntime } from '../isolatedRuntime.ts';
 import { migrateExistingLibrary } from '../migrateExistingLibrary.ts';
 import { maybeMigratePreviewLibrary } from '../maybeMigratePreviewLibrary.ts';
 import {
@@ -30,15 +28,17 @@ import {
 import { pixelVc2PreferenceFixtures } from '../rehearsalPreferenceKeys.ts';
 import { workspaceBackup } from '../workspaceRecovery.ts';
 import { libraryRoute } from '../migrationCoordinator.ts';
+import { fixtureSealPresent } from '../publishedAdmission.ts';
+import { clearPreviewPublishedSession } from '../previewPublishedSession.ts';
+import { GameLibraryStore } from '../../GameLibraryStore.ts';
 import { lab } from './lab02c.ts';
 
 const prevClient = process.env.EXPO_PUBLIC_APP_CLIENT;
 
 afterEach(() => {
-  __setProductRehearsalRuntimeForTests(null);
   __setPreviewLibrarySqliteMigrateForTests(null);
   __setPreviewLibrarySqliteSyncForTests(null);
-  clearProductRehearsalSession();
+  clearPreviewPublishedSession();
   setActiveGameLibraryStore(null);
   if (prevClient === undefined) delete process.env.EXPO_PUBLIC_APP_CLIENT;
   else process.env.EXPO_PUBLIC_APP_CLIENT = prevClient;
@@ -57,9 +57,9 @@ const PGN = (n: number) => `[Event "Upg${n}"]
 test('upgrade qualification: interrupt-safe migrate, new writes, offline sync, backup, rollback sources', async () => {
   process.env.EXPO_PUBLIC_APP_CLIENT = 'preview';
   __setPreviewLibrarySqliteMigrateForTests(true);
-  __setProductRehearsalRuntimeForTests(true);
+  assert.equal(isProductRehearsalRuntime(), false);
 
-  const d = await lab(0, { text: null });
+  const d = await lab(0, { text: null, fixture: false });
   try {
     d.kv.locked = false;
     for (const [key, value] of Object.entries(pixelVc2PreferenceFixtures())) {
@@ -76,7 +76,6 @@ test('upgrade qualification: interrupt-safe migrate, new writes, offline sync, b
     const sourceBefore = await d.kv.getItem(StorageKeys.gameLibrary.key);
     d.kv.locked = true;
 
-    // Interrupted migration: cut before_publish leaves async_v1.
     let cut = false;
     await assert.rejects(
       () =>
@@ -100,7 +99,6 @@ test('upgrade qualification: interrupt-safe migrate, new writes, offline sync, b
     assert.equal(route.backend, 'async_v1');
     assert.equal(await d.kv.getItem(StorageKeys.gameLibrary.key), sourceBefore);
 
-    // Resume via startup hook.
     const migrated = await maybeMigratePreviewLibrary({
       db: d.db,
       kv: d.kv,
@@ -110,6 +108,7 @@ test('upgrade qualification: interrupt-safe migrate, new writes, offline sync, b
     assert.equal(migrated.status, 'migrated');
     route = await d.db.withTransaction((tx) => libraryRoute(tx, d.owner));
     assert.equal(route.backend, 'sqlite_v1');
+    assert.equal(await d.db.withTransaction((tx) => fixtureSealPresent(tx)), false);
     assert.ok(await d.kv.getItem(StorageKeys.gameLibrary.key));
 
     const port = {
@@ -119,25 +118,28 @@ test('upgrade qualification: interrupt-safe migrate, new writes, offline sync, b
         return d.db;
       },
       reopen: () => d.reopen(),
+      score: {
+        snapshot: async () => [],
+        stage: async () => undefined,
+        commit: async () => undefined,
+      },
     };
-    const bundle = await createPublishedStorageBundle(port, 'rehearsal');
-    const store = await GameLibraryStore.forWorkspaceRehearsal(port);
+    const bundle = await createPublishedStorageBundle(port, 'preview');
+    const store = bundle.library;
     setActiveGameLibraryStore(store);
     assert.equal((await store.libraryCounts()).games, 5);
 
-    // New writes after upgrade.
     const added = await persistPgnImportVerified({
       store,
       pgnText: PGN(9),
       fileName: 'post-upgrade.pgn',
-      source: 'file',
+      source: 'pgn-file',
       receivedCount: 1,
     });
     assert.equal(added.verifiedIds.length, 1);
     assert.equal((await store.libraryCounts()).games, 6);
     assert.match((await d.kv.getItem(StorageKeys.userPreferences.key)) ?? '', /upgrade/);
 
-    // Offline sync interrupt then resume (Memory remote — no production server).
     __setPreviewLibrarySqliteSyncForTests(true);
     await ensureLibrarySyncSchema(d.db);
     const generation = Number(route.generation ?? 0);
@@ -181,7 +183,6 @@ test('upgrade qualification: interrupt-safe migrate, new writes, offline sync, b
     }
     assert.equal(remote.peek(generation).length, 6);
 
-    // Rollback posture: historical source still present; backup after new writes.
     assert.ok(await d.kv.getItem(StorageKeys.gameLibrary.key));
     const backup = await workspaceBackup(port);
     assert.match(backup.fileText, /^ANYCHESS1\n/);
@@ -190,7 +191,7 @@ test('upgrade qualification: interrupt-safe migrate, new writes, offline sync, b
     bundle.invalidate();
   } finally {
     setActiveGameLibraryStore(null);
-    clearProductRehearsalSession();
+    clearPreviewPublishedSession();
     if (d.db.usable) await d.db.close();
   }
 });

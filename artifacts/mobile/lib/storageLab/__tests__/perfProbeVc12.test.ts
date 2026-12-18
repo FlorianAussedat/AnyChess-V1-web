@@ -112,7 +112,7 @@ describe('Storage Lab vc12 perfProbe + export prep', () => {
     assert.deepEqual([...VC12_PIXEL_RECIPE_SIZES], [1000, 5000]);
     assert.ok(VOLUME_BUDGETS[5000]);
     assert.equal(resolveAndroidVariant('storagelab').expo.android.versionCode, 13);
-    assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 30);
+    assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 31);
     assert.equal(resolveAndroidVariant('stable').expo.android.versionCode, 8);
   });
 
