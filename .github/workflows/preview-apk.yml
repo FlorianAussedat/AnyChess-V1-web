@@ -372,6 +372,27 @@ jobs:
         run: |
           set -euo pipefail
           eas whoami
+          # EAS CLI rejects empty env strings anywhere in eas.json, including unused profiles.
+          # Rehearsal isolation stays in scripts/build-android-apk.mjs (blank public hosts).
+          node <<'NODE'
+          const fs = require('fs');
+          const eas = JSON.parse(fs.readFileSync('eas.json', 'utf8'));
+          let stripped = 0;
+          for (const profile of Object.values(eas.build || {})) {
+            const env = profile && profile.env;
+            if (!env || typeof env !== 'object') continue;
+            for (const [key, value] of Object.entries(env)) {
+              if (value === '') {
+                delete env[key];
+                stripped += 1;
+              }
+            }
+          }
+          if (stripped) {
+            fs.writeFileSync('eas.json', JSON.stringify(eas, null, 2) + '\n');
+            console.log('Removed ' + stripped + ' empty eas.json env value(s) before EAS validation');
+          }
+          NODE
           ANYCHESS_VARIANT=preview eas init --id "${PREVIEW_EAS_PROJECT_ID}" --non-interactive
           ANYCHESS_VARIANT=preview eas env:pull --environment preview --path .env --non-interactive
           # Merge eas.json profile.env into .env. env:pull only covers the EAS "preview"

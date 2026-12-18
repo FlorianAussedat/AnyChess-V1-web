@@ -45,15 +45,11 @@ Workflow : `.github/workflows/preview-apk.yml`
 - `publish_release=false`
 - `git_ref` = SHA candidat
 
-`TRUSTED_BRANCHES` reste `main major-update/0.0.8`. SHA candidat listé dans `TRUSTED_SHAS` : `aef63e813ccd254e80caf9701243f0b61798c518` (CI 3/3 verte, armement post-install présent, toujours désarmé).
+`TRUSTED_BRANCHES` reste `main major-update/0.0.8`.
 
-Dispatch : workflow **Preview APK** depuis la révision qui contient ce `TRUSTED_SHAS` (pas `main`, dont le workflow attend encore 0.0.8).
+Le run Preview APK [50396321753](https://github.com/FlorianAussedat/AnyChess-V1-web/actions/runs/50396321753) a bien passé le contrôle `TRUSTED_SHAS` pour `aef63e81`, puis a échoué avant compile : EAS CLI 28.2.0 refuse les chaînes vides dans `eas.json` (`build.rehearsal.env.EXPO_PUBLIC_*`). L’isolation Rehearsal reste dans `.env.rehearsal` et `scripts/build-android-apk.mjs`. Les clés vides sont retirées du profil EAS. Le SHA de compile sera celui qui contient ce correctif, après CI verte et inscription dans `TRUSTED_SHAS`.
 
-- `mode` = `build`
-- `git_ref` = `aef63e813ccd254e80caf9701243f0b61798c518`
-- `expected_version_code` = `31`
-- `publish_release` = `false`
-- `run_tests` = `true`
+## Migration réelle
 
 ## Migration réelle
 

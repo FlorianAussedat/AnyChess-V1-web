@@ -57,6 +57,11 @@ test('pass6: rehearsal Expo variant is isolated beside Lab/Preview', () => {
   const eas = JSON.parse(readFileSync(join(root, 'eas.json'), 'utf8'));
   assert.equal(eas.build.rehearsal.env.ANYCHESS_VARIANT, 'rehearsal');
   assert.equal(eas.build.rehearsal.android.withoutCredentials, true);
+  for (const [profile, cfg] of Object.entries(eas.build as Record<string, { env?: Record<string, string> }>)) {
+    for (const [key, value] of Object.entries(cfg.env ?? {})) {
+      assert.notEqual(value, '', `${profile}.env.${key} must not be empty — EAS CLI rejects empty strings`);
+    }
+  }
   // Distributed versionCodes unchanged
   assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 31);
   assert.equal(resolveAndroidVariant('storagelab').expo.android.versionCode, 13);
