@@ -1,6 +1,10 @@
 import { cloudStep } from './diagnostics.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import {
+  GAME_LIBRARY_SYNC_KEY,
+  isGameLibrarySyncSuspendedError,
+} from '../gameLibrary/sqlite/publishedLibrarySync.ts';
+import {
   CLOUD_LEGACY_GUEST_KEY,
   GUEST_OWNER_ID,
   SYNCABLE_STORAGE_KEYS,
@@ -17,32 +21,67 @@ export type WorkspaceEnvelope = {
   parkedAt?: string;
 };
 
+/** Keys omitted from push/pull/apply because the published SQLite library owns them. */
+export type SyncableDocsRead = {
+  docs: Record<string, string | null>;
+  suspendedKeys: string[];
+};
+
 export async function readSyncableDocs(
   storage: KeyValueStorage,
 ): Promise<Record<string, string | null>> {
+  return (await readSyncableDocsWithSuspend(storage)).docs;
+}
+
+/**
+ * Lot 06: when the game-library KV blob is suspended (published sqlite_v1 /
+ * migration lock), continue reading other syncable documents instead of failing
+ * the whole sync pass. Suspended keys must not be pushed or applied.
+ */
+export async function readSyncableDocsWithSuspend(
+  storage: KeyValueStorage,
+): Promise<SyncableDocsRead> {
   const keys = await listExtendedSyncableStorageKeys(storage);
   const docs: Record<string, string | null> = {};
+  const suspendedKeys: string[] = [];
   for (const key of keys) {
     const labelIndex = (SYNCABLE_STORAGE_KEYS as readonly string[]).indexOf(key);
-    docs[key] = await cloudStep(
-      `workspace.read_document.${labelIndex >= 0 ? labelIndex : key}`,
-      'local',
-      () => storage.getItem(key),
-    );
+    try {
+      docs[key] = await cloudStep(
+        `workspace.read_document.${labelIndex >= 0 ? labelIndex : key}`,
+        'local',
+        () => storage.getItem(key),
+      );
+    } catch (error) {
+      if (key === GAME_LIBRARY_SYNC_KEY && isGameLibrarySyncSuspendedError(error)) {
+        docs[key] = null;
+        suspendedKeys.push(key);
+        continue;
+      }
+      throw error;
+    }
   }
-  return docs;
+  return { docs, suspendedKeys };
 }
 
 export async function writeSyncableDocs(
   storage: KeyValueStorage,
   docs: Record<string, string | null>,
+  suspendedKeys: readonly string[] = [],
 ): Promise<void> {
+  const suspended = new Set(suspendedKeys);
   const keys = await listExtendedSyncableStorageKeys(storage, Object.keys(docs));
   for (const key of keys) {
+    if (suspended.has(key)) continue;
     const value = docs[key];
-    if (storage.updateItem) await storage.updateItem(key, () => value ?? null, 'cloud');
-    else if (value == null) await storage.removeItem(key);
-    else await storage.setItem(key, value);
+    try {
+      if (storage.updateItem) await storage.updateItem(key, () => value ?? null, 'cloud');
+      else if (value == null) await storage.removeItem(key);
+      else await storage.setItem(key, value);
+    } catch (error) {
+      if (key === GAME_LIBRARY_SYNC_KEY && isGameLibrarySyncSuspendedError(error)) continue;
+      throw error;
+    }
   }
 }
 

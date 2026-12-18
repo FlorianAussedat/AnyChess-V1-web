@@ -18,6 +18,7 @@ import {
   parseWorkspace,
   quarantineLegacyGuest,
   readSyncableDocs,
+  readSyncableDocsWithSuspend,
   workspaceEnvelope,
   docsEqual,
   writeSyncableDocs,
@@ -101,14 +102,20 @@ const emptyState = (): CloudEngineState => ({
 });
 
 async function readDocs(storage: KeyValueStorage): Promise<Record<string, string | null>> {
-  return readSyncableDocs(storage);
+  return (await readDocsWithSuspend(storage)).docs;
+}
+
+async function readDocsWithSuspend(storage: KeyValueStorage) {
+  // Lot 06: published sqlite library suspends the KV blob without aborting sync.
+  return readSyncableDocsWithSuspend(storage);
 }
 
 async function writeDocs(
   storage: KeyValueStorage,
   docs: Record<string, string | null>,
+  suspendedKeys: readonly string[] = [],
 ): Promise<void> {
-  await writeSyncableDocs(storage, docs);
+  await writeSyncableDocs(storage, docs, suspendedKeys);
 }
 
 export class CloudSyncEngine {
@@ -1309,7 +1316,11 @@ export class CloudSyncEngine {
         this.storage,
         remoteDocs.map((d) => d.docKey),
       );
-      const localDocs = await cloudStep('sync.read_documents', 'local', () => readDocs(this.storage));
+      const localRead = await cloudStep('sync.read_documents', 'local', () =>
+        readDocsWithSuspend(this.storage),
+      );
+      const localDocs = localRead.docs;
+      const suspendedKeys = new Set(localRead.suspendedKeys);
       if (stale()) return this.getState();
       const localGen = parseWorkspaceGeneration(localDocs[WORKSPACE_GENERATION_DOC_KEY] ?? null);
       const remoteGen = parseWorkspaceGeneration(
@@ -1429,6 +1440,11 @@ export class CloudSyncEngine {
         !doc || doc.deletedAt ? null : doc.payload;
       for (const key of syncKeys) {
         if (stale()) return this.getState();
+        // Lot 06: never push/merge the suspended game-library KV blob.
+        if (suspendedKeys.has(key)) {
+          merged[key] = localDocs[key] ?? null;
+          continue;
+        }
         const local = localDocs[key] ?? null;
         const remote = remotePayloadOf(remoteMap.get(key));
         const next = mergeDocumentPayload(key, local, remote);
@@ -1438,9 +1454,14 @@ export class CloudSyncEngine {
       }
       if (stale()) return this.getState();
       const seen = this.mutationEpoch;
-      const fresh = await cloudStep('sync.reread_documents', 'local', () => readDocs(this.storage));
+      const freshRead = await cloudStep('sync.reread_documents', 'local', () =>
+        readDocsWithSuspend(this.storage),
+      );
+      const fresh = freshRead.docs;
+      for (const key of freshRead.suspendedKeys) suspendedKeys.add(key);
       for (const key of syncKeys) {
         if (stale()) return this.getState();
+        if (suspendedKeys.has(key)) continue;
         if (documentPayloadsEqual(fresh[key], localDocs[key])) continue;
         const next = mergeDocumentPayload(key, fresh[key] ?? null, merged[key] ?? null);
         merged[key] = next;
@@ -1461,12 +1482,14 @@ export class CloudSyncEngine {
       );
       if (stale()) return this.getState();
       for (const key of syncKeys) {
+        if (suspendedKeys.has(key)) continue;
         const combined = mergeDocumentPayload(key, merged[key] ?? null, confirmed.get(key) ?? null);
         if (!documentPayloadsEqual(combined, confirmed.get(key) ?? null)) this.requireFollowUp('remote_differs', key);
         merged[key] = combined;
       }
       for (const key of syncKeys) {
         if (stale()) return this.getState();
+        if (suspendedKeys.has(key)) continue;
         let repertoireChanged=false;
         const apply = (onDisk: string | null) => {
           if (stale()) return onDisk;
@@ -1476,11 +1499,22 @@ export class CloudSyncEngine {
           if (!documentPayloadsEqual(safe, onDisk)) this.syncAudit.applies++;
           return documentPayloadsEqual(safe, onDisk) ? onDisk : safe;
         };
-        if (this.storage.updateItem) await cloudStep('sync.apply_local', 'local', () => this.storage.updateItem!(key, apply, 'cloud'));
-        else {
-          const value = apply(await cloudStep('sync.apply_read', 'local', () => this.storage.getItem(key)));
-          if (stale()) return this.getState();
-          if (value != null) await cloudStep('sync.apply_write', 'local', () => this.storage.setItem(key, value));
+        try {
+          if (this.storage.updateItem) await cloudStep('sync.apply_local', 'local', () => this.storage.updateItem!(key, apply, 'cloud'));
+          else {
+            const value = apply(await cloudStep('sync.apply_read', 'local', () => this.storage.getItem(key)));
+            if (stale()) return this.getState();
+            if (value != null) await cloudStep('sync.apply_write', 'local', () => this.storage.setItem(key, value));
+          }
+        } catch (error) {
+          const { isGameLibrarySyncSuspendedError } = await import(
+            '../gameLibrary/sqlite/publishedLibrarySync.ts'
+          );
+          if (isGameLibrarySyncSuspendedError(error)) {
+            suspendedKeys.add(key);
+            continue;
+          }
+          throw error;
         }
         if(repertoireChanged && !stale()) {
           await this.discardRepertoireCache();
