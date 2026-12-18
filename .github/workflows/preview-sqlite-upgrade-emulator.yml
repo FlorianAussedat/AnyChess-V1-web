@@ -106,6 +106,7 @@ jobs:
           node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test \
             lib/gameLibrary/sqlite/__tests__/previewUpgradeQualification.test.ts \
             lib/gameLibrary/sqlite/__tests__/previewMigrateActivation.test.ts \
+            lib/gameLibrary/sqlite/__tests__/previewSqlitePostInstallActivation.test.ts \
             lib/gameLibrary/sqlite/__tests__/previewRealMigrationVc30.test.ts \
             lib/gameLibrary/sqlite/__tests__/previewLibraryRpcCompat.test.ts \
             lib/gameLibrary/sqlite/__tests__/librarySyncPaginated.test.ts

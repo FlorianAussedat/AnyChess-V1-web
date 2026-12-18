@@ -15,7 +15,7 @@ on:
           - build
           - publish-existing
       git_ref:
-        description: Required. Trusted branch name or commit SHA to build/publish (must be on main or major-update/0.0.8). Never leave empty — empty falls back is removed to avoid building the workflow tip (e.g. main merge).
+        description: Required. Trusted branch name or commit SHA to build/publish (must be on main, major-update/0.0.8, or an explicitly listed TRUSTED_SHAS commit). Never leave empty.
         required: true
         type: string
       expected_version_code:
@@ -72,6 +72,8 @@ env:
   GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.workers.max=3 -Dorg.gradle.caching=true -Dkotlin.compiler.execution.strategy=in-process
   ORG_GRADLE_PROJECT_org.gradle.jvmargs: -Xmx4g -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8
   TRUSTED_BRANCHES: main major-update/0.0.8
+  # Exact compile SHAs only. Do not add feature branch names here.
+  TRUSTED_SHAS: ""
   PREVIEW_EAS_PROJECT_ID: f42b44f4-73ce-4752-82d9-38d12f094d55
   EAS_LOCAL_BUILD_WORKINGDIR: /tmp/eas-local-preview-work
   EAS_LOCAL_BUILD_ARTIFACTS_DIR: /tmp/anychess-preview-out
@@ -149,7 +151,16 @@ jobs:
             fi
           done
           if [ "${ok}" != "1" ]; then
-            echo "::error::Refusing git_ref outside trusted branches (${TRUSTED_BRANCHES}). Resolved ${SHA}. Input was '${GIT_REF_INPUT}'."
+            for allowed in ${TRUSTED_SHAS}; do
+              if [ "${SHA}" = "${allowed}" ]; then
+                ok=1
+                echo "Trusted: ${SHA} is an explicitly allowed candidate SHA"
+                break
+              fi
+            done
+          fi
+          if [ "${ok}" != "1" ]; then
+            echo "::error::Refusing git_ref outside trusted branches (${TRUSTED_BRANCHES}) or TRUSTED_SHAS (${TRUSTED_SHAS}). Resolved ${SHA}. Input was '${GIT_REF_INPUT}'."
             exit 1
           fi
 
@@ -917,7 +928,16 @@ jobs:
               break;
             }
           }
-          if (!trusted) throw new Error('Provenance appSha is not on a trusted branch');
+          if (!trusted) {
+            const allowed = String(process.env.TRUSTED_SHAS || '')
+              .split(/\s+/)
+              .filter(Boolean);
+            if (allowed.includes(provenance.appSha)) {
+              trusted = true;
+              console.log(`Trusted appSha listed in TRUSTED_SHAS: ${provenance.appSha}`);
+            }
+          }
+          if (!trusted) throw new Error('Provenance appSha is not on a trusted branch or TRUSTED_SHAS');
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `app_sha=${provenance.appSha}\n`);
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `short=${provenance.appSha.slice(0, 7)}\n`);
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `version_code=${provenance.versionCode}\n`);

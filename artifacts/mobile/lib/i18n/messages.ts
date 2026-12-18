@@ -993,6 +993,15 @@ export type MessageKey =
   | 'settings.sessionDifficultyHint'
   | 'settings.resetSection'
   | 'settings.backupSection'
+  | 'settings.previewSqliteSection'
+  | 'settings.previewSqliteHint'
+  | 'settings.previewSqliteMigrateOff'
+  | 'settings.previewSqliteMigrateArmed'
+  | 'settings.previewSqliteArmMigrate'
+  | 'settings.previewSqliteArmMigrateTitle'
+  | 'settings.previewSqliteArmMigrateBody'
+  | 'settings.previewSqliteDisarm'
+  | 'settings.previewSqliteRestart'
   | 'backup.title'
   | 'backup.subtitle'
   | 'backup.statusOk'
@@ -3791,6 +3800,15 @@ const fr: Dict = {
   'settings.sessionDifficultyHint': 'Ces niveaux sont proposés pour les nouvelles activités. Un choix ponctuel ne change pas vos préférences ni une session en cours.',
   'settings.resetSection': 'Réinitialisation des préférences',
   'settings.backupSection': 'Sauvegardes et restauration',
+  'settings.previewSqliteSection': 'Bibliothèque SQLite (Preview)',
+  'settings.previewSqliteHint': 'Désactivé par défaut. L’activation reste sur cet appareil et n’exige pas de nouvelle APK. Redémarrez l’application après un changement.',
+  'settings.previewSqliteMigrateOff': 'Migration SQLite désarmée',
+  'settings.previewSqliteMigrateArmed': 'Migration SQLite armée — redémarrage requis',
+  'settings.previewSqliteArmMigrate': 'Armer la migration SQLite',
+  'settings.previewSqliteArmMigrateTitle': 'Armer SQLite sur cette Preview ?',
+  'settings.previewSqliteArmMigrateBody': 'Au prochain démarrage, la bibliothèque locale sera migrée vers SQLite. Faites d’abord une sauvegarde personnelle. Aucune publication distante n’est déclenchée.',
+  'settings.previewSqliteDisarm': 'Désarmer la migration SQLite',
+  'settings.previewSqliteRestart': 'Fermez complètement l’application, puis rouvrez-la pour appliquer ce changement.',
   'backup.title': 'Mes sauvegardes',
   'backup.subtitle': 'Sauvegardes et restauration',
   'backup.statusOk': 'Tes données sont sauvegardées',
@@ -6727,6 +6745,15 @@ const en: Dict = {
   'settings.sessionDifficultyHint': 'These levels are suggested for new activities. A session choice does not change your defaults or an existing session.',
   'settings.resetSection': 'Reset preferences',
   'settings.backupSection': 'Backup and restore',
+  'settings.previewSqliteSection': 'SQLite library (Preview)',
+  'settings.previewSqliteHint': 'Off by default. Arming stays on this device and does not require a new APK. Restart the app after a change.',
+  'settings.previewSqliteMigrateOff': 'SQLite migration disarmed',
+  'settings.previewSqliteMigrateArmed': 'SQLite migration armed — restart required',
+  'settings.previewSqliteArmMigrate': 'Arm SQLite migration',
+  'settings.previewSqliteArmMigrateTitle': 'Arm SQLite on this Preview?',
+  'settings.previewSqliteArmMigrateBody': 'On the next start, the local library will migrate to SQLite. Create a personal backup first. No remote publication is triggered.',
+  'settings.previewSqliteDisarm': 'Disarm SQLite migration',
+  'settings.previewSqliteRestart': 'Fully close the app, then reopen it to apply this change.',
   'backup.title': 'My backups',
   'backup.subtitle': 'Backup and restore',
   'backup.statusOk': 'Your data is backed up',

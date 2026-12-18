@@ -9,6 +9,7 @@ import { setActiveGameLibraryStore } from '../../activeLibraryStore.ts';
 import { maybeMigratePreviewLibrary } from '../maybeMigratePreviewLibrary.ts';
 import {
   PREVIEW_LIBRARY_SQLITE_MIGRATE,
+  __resetPreviewLibrarySqliteRuntimeForTests,
   __setPreviewLibrarySqliteMigrateForTests,
   isPreviewLibrarySqliteMigrateEnabled,
 } from '../previewLibrarySqliteActivation.ts';
@@ -21,6 +22,7 @@ import { isProductRehearsalRuntime } from '../isolatedRuntime.ts';
 
 afterEach(() => {
   __setPreviewLibrarySqliteMigrateForTests(null);
+  __resetPreviewLibrarySqliteRuntimeForTests();
   clearPreviewPublishedSession();
   setActiveGameLibraryStore(null);
   restorePreviewTestRuntime();

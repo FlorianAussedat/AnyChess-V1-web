@@ -6,7 +6,7 @@
 **Qualification V0.0.9 :** depuis `9aa6bb43`  
 **Rapport :** [v009-final-qualification.md](./v009-final-qualification.md)
 
-Aucune fusion. Aucune activation Preview. Sources candidate **0.0.9 / vc31** préparées, APK non compilée. Production Supabase (`zqfxnzwtptepulmgpxhb`) intacte.
+Aucune fusion. Aucune activation Preview. Sources candidate **0.0.9 / vc31** : armement post-install possible, toujours désarmé. Production Supabase (`zqfxnzwtptepulmgpxhb`) intacte.
 
 Les campagnes Rehearsal / CI infra déjà acquises ne sont pas rejouées.
 
@@ -34,7 +34,7 @@ Cette campagne émulateur **n’est pas** une mise à jour de la Preview vc30.
 | --- | --- | --- |
 | Produire la candidate Preview V0.0.9 | **Préparé, non compilé** | Sources 0.0.9 / vc31 ; SHA hors refs trusted ; compile = GO distinct |
 | Overlay identité-compatible (package + cert) | **GO documentaire** | Cible définie ; APK non compilée |
-| Migration SQLite sur vraie mise à jour Preview | **Prêt côté sources, flags OFF** | Chemin réel sans `fixture.02c` ; activation = GO distinct |
+| Migration SQLite sur vraie mise à jour Preview | **Prêt côté sources, désarmé** | Chemin réel sans `fixture.02c` ; armement appareil après install, sans nouvelle APK ; activation = GO distinct |
 | RPC bibliothèque production | **NO GO** application | Runbook prêt ; sonde lecture seule : RPC absentes |
 | Compatibilité vc30 si DDL bibliothèque additif | **GO** | vc30 n’appelle pas ces RPC |
 | Compile + test Pixel | **NO GO** | Autorisations listées, aucune accordée |

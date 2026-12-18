@@ -1,6 +1,7 @@
 /**
  * Preview startup hook for controlled SQLite library migration.
- * Default path is a no-op: PREVIEW_LIBRARY_SQLITE_MIGRATE is false.
+ * Default path is a no-op: compile-time flags stay false and the device record
+ * stays disarmed until an explicit Preview arm + restart.
  */
 import type { OpeningsSqlDatabase as Db } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
 import type { KeyValueStorage } from '../../storage/KeyValueStorage.ts';

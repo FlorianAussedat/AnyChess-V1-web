@@ -438,12 +438,21 @@ export default function RootLayout() {
           // Never hydrate cloud / remote services on the recipe package.
           return;
         }
+        {
+          const { loadPreviewLibrarySqliteActivation } = await import(
+            '@/lib/gameLibrary/sqlite/previewLibrarySqliteActivation'
+          );
+          const { rawAsyncKeyValueStorage } = await import(
+            '@/lib/storage/AsyncKeyValueStorage'
+          );
+          await loadPreviewLibrarySqliteActivation(rawAsyncKeyValueStorage);
+        }
         await startLocalWorkspace({
           inspect: runStorageMigrations,
           recover: runPersonalBackupBootGate,
           cancelled: () => cancelled,
           maybeMigratePreviewLibrary: async () => {
-            // Default OFF — PREVIEW_LIBRARY_SQLITE_MIGRATE stays false until Florian's GO.
+            // Default OFF — compile-time flags stay false; runtime arm is device-local.
             const { isPreviewLibrarySqliteMigrateEnabled } = await import(
               '@/lib/gameLibrary/sqlite/previewLibrarySqliteActivation'
             );

@@ -76,6 +76,9 @@ export function PgnTranslationTechnicalDiagnostic() {
 export function VoskTechnicalDiagnostic() {
   return null;
 }
+export function PreviewSqliteActivationSection() {
+  return null;
+}
 export default function VoskAsrStub() {
   return null;
 }
