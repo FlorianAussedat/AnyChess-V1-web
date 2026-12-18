@@ -15,7 +15,7 @@ Objectif : Preview complète et fiable, sortie progressive de Rehearsal.
 | **Retour arrière** | Rester KV / archives / `.anychess` | [rollback](./sqlite-rollback-procedure.md) | **GO** |
 | **Compatibilité** | Matrice Node | [matrix](./sqlite-compatibility-matrix.md) | **GO** |
 | **Upgrade Preview** | Harnais interrupt/resume/sync | [upgrade](./preview-upgrade-qualification.md) | **GO technique** |
-| **Candidate Preview** | Compilation / activation | [verdict](./sqlite-preview-candidate-verdict.md) | **NO GO** activation |
+| **Candidate Preview** | Compilation / activation | [qualification V0.0.9](./v009-final-qualification.md) | **NO GO** produire la candidate |
 
 ## Règles
 

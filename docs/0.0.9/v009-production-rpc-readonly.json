@@ -1,0 +1,26 @@
+{
+  "kind": "anychess.supabase-production-rpc-readonly.v1",
+  "verifiedAt": "2026-12-18",
+  "projectRef": "zqfxnzwtptepulmgpxhb",
+  "method": "anonymous PostgREST GET/POST with the public anon key already shipped in historical APKs; no writes, no service_role, no MCP",
+  "writes": false,
+  "tables": {
+    "user_documents": { "http": 401, "code": "42501", "interpretation": "table present; anon SELECT denied" },
+    "user_document_revisions": { "http": 404, "code": "PGRST205", "interpretation": "absent from schema cache" },
+    "user_private_backups": { "http": 404, "code": "PGRST205", "interpretation": "absent from schema cache" },
+    "community_publications": { "http": 404, "code": "PGRST205", "interpretation": "absent from schema cache" },
+    "community_repertoires": { "http": 404, "code": "PGRST205", "interpretation": "absent from schema cache" },
+    "opening_score_events": { "http": 404, "code": "PGRST205", "interpretation": "absent from schema cache" },
+    "library_sync_events": { "http": 404, "code": "PGRST205", "interpretation": "absent from schema cache" }
+  },
+  "rpcsNamedArgs": {
+    "replace_user_workspace_atomic": { "http": 404, "code": "PGRST202" },
+    "append_opening_score_events": { "http": 404, "code": "PGRST202" },
+    "pull_opening_score_events": { "http": 404, "code": "PGRST202" },
+    "stage_opening_score_replace": { "http": 404, "code": "PGRST202" },
+    "replace_workspace_with_score": { "http": 404, "code": "PGRST202" },
+    "append_library_sync_events": { "http": 404, "code": "PGRST202" },
+    "pull_library_sync_events": { "http": 404, "code": "PGRST202" }
+  },
+  "caveat": "Read-only schema-cache probe, not an admin SQL catalog dump. Admin confirmation is still required immediately before any production DDL."
+}

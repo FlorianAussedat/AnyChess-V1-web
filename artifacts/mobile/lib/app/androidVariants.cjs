@@ -164,7 +164,7 @@ function resolveAndroidVariant(variant, env = process.env) {
       android: {
         ...base.android,
         package: packageName,
-        // Preview last distributed release was versionCode 29 — vc30 must stay > 29 for in-place upgrade.
+        // Preview last distributed release is versionCode 30 — a future candidate must be > 30 for in-place upgrade.
         // Storage Lab / rehearsal are independent packages; their versionCodes never touch app/preview/dev.
         versionCode,
         ...(rehearsal

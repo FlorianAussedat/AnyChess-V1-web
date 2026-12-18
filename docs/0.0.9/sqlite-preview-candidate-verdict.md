@@ -3,13 +3,21 @@
 **Date :** 2026-12-18  
 **Branche :** `cursor/sqlite-lot1-atomicity-7282`  
 **PR :** [#236](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/236)  
-**Tip CI :** `9aa6bb438243d13fa5e92e72fa98f7333e9fb40e`
+**Qualification V0.0.9 :** depuis `9aa6bb43`  
+**Rapport :** [v009-final-qualification.md](./v009-final-qualification.md)
 
 Aucune fusion. Aucune activation Preview. Aucun bump `versionCode` Preview. Aucune distribution d’APK. Production Supabase (`zqfxnzwtptepulmgpxhb`) intacte.
 
+Les campagnes Rehearsal / CI infra déjà acquises ne sont pas rejouées.
+
 ---
 
-## Campagnes CI — résultats effectifs
+## Référence distribuée
+
+Dernière Preview réellement publiée : **0.0.8 vc30** `com.anychess.preview`, certificat historique, classée `preview_compatible`.  
+Détail : [v009-preview-vc30-reference.json](./v009-preview-vc30-reference.json).
+
+## Campagnes CI déjà acquises (tip `9aa6bb43`)
 
 | Check | Run | Résultat |
 | --- | --- | --- |
@@ -18,25 +26,17 @@ Aucune fusion. Aucune activation Preview. Aucun bump `versionCode` Preview. Aucu
 | Node Preview upgrade harness | idem | **success** — flags gated |
 | Emulator in-place upgrade (Rehearsal simulation) | idem | **success** — `upgradeKind=simulation_rehearsal` |
 
-Détail : [lot06-ci-infra-campaigns.md](./lot06-ci-infra-campaigns.md)
+Cette campagne émulateur **n’est pas** une mise à jour de la Preview vc30.
 
-## Blocages d’infra Cursor — levés via Actions
-
-| Ancien bloqueur machine Cursor | Contournement | Statut |
-| --- | --- | --- |
-| MCP Supabase refusé | Docker jetable sur Actions | **levé** |
-| Docker absent | Runner `ubuntu-latest` | **levé** |
-| Émulateur/AVD absent | `android-emulator-runner` + KVM | **levé** (simulation Rehearsal) |
-
-## Verdict argumenté — Pixel
+## Verdict argumenté
 
 | Option | Verdict | Motif |
 | --- | --- | --- |
-| Candidate Preview **activation SQLite** sur Pixel | **NO GO** | Flags OFF ; pas d’APK Preview signée `preview_compatible` ; pas de bump/distribution |
-| Infra sync RPC isolée (GoTrue/PostgREST) | **GO technique** | Smoke CI vert, prod intacte |
-| Upgrade install Preview **distribuée** | **NO GO** | Campagne = `simulation_rehearsal` uniquement (package/cert Rehearsal ≠ Preview) |
-| Poursuivre sous gates / préparer candidate désactivée | **GO technique** | Code + preuves CI ; activation réservée à un GO Florian |
+| Produire la candidate Preview V0.0.9 | **NO GO** | Sources encore vc30 / 0.0.8 ; SHA hors refs trusted ; pas de GO compile |
+| Overlay identité-compatible (package + cert) | **GO documentaire** | Cible définie ; APK non compilée |
+| Migration SQLite sur vraie mise à jour Preview | **NO GO** | Pas d’overlay réel ; sceau `fixture.02c` incompatible avec une install Pixel réelle |
+| RPC bibliothèque production | **NO GO** application | Runbook prêt ; sonde lecture seule : RPC absentes |
+| Compatibilité vc30 si DDL bibliothèque additif | **GO** | vc30 n’appelle pas ces RPC |
+| Compile + test Pixel | **NO GO** | Autorisations listées, aucune accordée |
 
-**Verdict global Pixel (activation SQLite Preview) : NO GO.**
-
-**GO technique** pour l’infra isolée et la simulation d’upgrade CI — en attente d’un GO explicite pour (1) APK Preview signée `preview_compatible`, (2) activation flags, (3) campagne device Pixel réelle.
+**Verdict global : NO GO pour produire la candidate Preview V0.0.9.**
