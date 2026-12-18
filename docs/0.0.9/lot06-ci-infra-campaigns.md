@@ -1,7 +1,8 @@
 # Lot 06 — Campagnes CI infra (post-15130116)
 
 **PR :** [#236](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/236)  
-**Déclenchement :** bump `scripts/library-sync-TRIGGER` + `artifacts/mobile/ci/preview-sqlite-upgrade/TRIGGER`
+**Tip vérifié :** `9aa6bb438243d13fa5e92e72fa98f7333e9fb40e`  
+**Date :** 2026-12-18
 
 ## Workflows
 
@@ -15,13 +16,24 @@
    - Émulateur : `artifacts/mobile/ci/preview-sqlite-upgrade/run-upgrade-recipe.sh`  
    - Classification : `classify-upgrade-kind.mjs` → attendu `simulation_rehearsal`
 
-## Résultats (à remplir après runs)
+## Résultats effectifs (tip `9aa6bb43`)
 
-| Campagne | Run | Conclusion | Notes |
+| Campagne | Run | Conclusion | Preuve |
 | --- | --- | --- | --- |
-| Library Sync Isolated Supabase | _pending_ | _pending_ | |
-| Preview SQLite Upgrade Emulator | _pending_ | _pending_ | |
+| Library Sync Isolated Supabase | [50248006156](https://github.com/FlorianAussedat/AnyChess-V1-web/actions/runs/50248006156) | **success** | `{"ok":true,"owners":2,"events":75,"auth":"gotrue","rest":"postgrest","production":false}` |
+| Certificate matrix | job in [50248006082](https://github.com/FlorianAussedat/AnyChess-V1-web/actions/runs/50248006082) | **success** | Preview ≠ Rehearsal pins |
+| Node Preview upgrade harness | idem | **success** | migrate/sync tests sous flags |
+| Emulator in-place upgrade | idem | **success** | classé `simulation_rehearsal` ; install/`-r` OK |
 
-## Verdict Pixel (slot)
+Checks tip : **4/4 success** (notification CI branch).
 
-_À compléter lorsque les deux campagnes sont terminales._
+## Distinction certificats
+
+| Kind | Package | Cert | Statut cette campagne |
+| --- | --- | --- | --- |
+| `preview_compatible` | `com.anychess.preview` | Preview release | **non produit** (pas d’APK Preview signée / distribuée) |
+| `simulation_rehearsal` | `com.anychess.storage.rehearsal` | Rehearsal release | **PASS** sur émulateur CI |
+
+## Verdict Pixel
+
+Voir [sqlite-preview-candidate-verdict.md](./sqlite-preview-candidate-verdict.md).
