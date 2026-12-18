@@ -1,0 +1,175 @@
+TAP version 13
+# (node:23445) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/lot1Atomicity.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:23445) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# [anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+# Subtest: cut before a move commit keeps the old folder and a readable sealed projection
+ok 1 - cut before a move commit keeps the old folder and a readable sealed projection
+  ---
+  duration_ms: 85.183624
+  type: 'test'
+  ...
+# Subtest: committed move keeps the new folder, one seal, and historical folder extensions
+ok 2 - committed move keeps the new folder, one seal, and historical folder extensions
+  ---
+  duration_ms: 59.683864
+  type: 'test'
+  ...
+# Subtest: sequence gap refuses the next seal and leaves the existing marker
+ok 3 - sequence gap refuses the next seal and leaves the existing marker
+  ---
+  duration_ms: 55.934989
+  type: 'test'
+  ...
+# Subtest: interrupted multi-game add keeps a journaled prefix and resumes without duplicates
+ok 4 - interrupted multi-game add keeps a journaled prefix and resumes without duplicates
+  ---
+  duration_ms: 237.382673
+  type: 'test'
+  ...
+# Subtest: disk error during a move rolls back the folder and the seal
+ok 5 - disk error during a move rolls back the folder and the seal
+  ---
+  duration_ms: 55.755261
+  type: 'test'
+  ...
+# Subtest: concurrent reader sees a complete old or complete new move
+ok 6 - concurrent reader sees a complete old or complete new move
+  ---
+  duration_ms: 42.975199
+  type: 'test'
+  ...
+# Subtest: rename stays atomic with its title seal
+ok 7 - rename stays atomic with its title seal
+  ---
+  duration_ms: 37.629908
+  type: 'test'
+  ...
+# Subtest: structural edits commit with their seal and roll back together
+ok 8 - structural edits commit with their seal and roll back together
+  ---
+  duration_ms: 155.667219
+  type: 'test'
+  ...
+# Subtest: vc10 published fixture accepts a published move and keeps the moved row
+ok 9 - vc10 published fixture accepts a published move and keeps the moved row
+  ---
+  duration_ms: 589.016084
+  type: 'test'
+  ...
+# Subtest: vc10 sealed fixture resumes, then a move stays durable across reopen
+ok 10 - vc10 sealed fixture resumes, then a move stays durable across reopen
+  ---
+  duration_ms: 2458.134874
+  type: 'test'
+  ...
+# Subtest: vc11 fixture resumes from cursor 500, then a move stays durable across reopen
+ok 11 - vc11 fixture resumes from cursor 500, then a move stays durable across reopen
+  ---
+  duration_ms: 2256.858955
+  type: 'test'
+  ...
+# (node:23446) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/lot1bRegression.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:23446) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# [anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+# Subtest: legacy seals from the Lot 0 revision stay readable and accept the next mutation
+ok 12 - legacy seals from the Lot 0 revision stay readable and accept the next mutation
+  ---
+  duration_ms: 715.26593
+  type: 'test'
+  ...
+# Subtest: interrupted import closes readers, mutations, backup and restore until the same digest resumes
+ok 13 - interrupted import closes readers, mutations, backup and restore until the same digest resumes
+  ---
+  duration_ms: 209.424819
+  type: 'test'
+  ...
+# Subtest: resume refuses a header change and keeps the stored header
+ok 14 - resume refuses a header change and keeps the stored header
+  ---
+  duration_ms: 117.455644
+  type: 'test'
+  ...
+# Subtest: completed import replay distinguishes identity, conflict, and a later rename
+ok 15 - completed import replay distinguishes identity, conflict, and a later rename
+  ---
+  duration_ms: 139.757526
+  type: 'test'
+  ...
+# Subtest: invalid import folder is refused before the journal, and a corrected import can proceed
+ok 16 - invalid import folder is refused before the journal, and a corrected import can proceed
+  ---
+  duration_ms: 96.34363
+  type: 'test'
+  ...
+# Subtest: disk error during seal write rolls back the move, and finalization error keeps the journal
+ok 17 - disk error during seal write rolls back the move, and finalization error keeps the journal
+  ---
+  duration_ms: 145.54746
+  type: 'test'
+  ...
+# (node:23452) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/lot1cRegression.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:23452) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# [anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+# Subtest: product addGames imports 2 games and keeps stored rows after reopen
+ok 18 - product addGames imports 2 games and keeps stored rows after reopen
+  ---
+  duration_ms: 97.968135
+  type: 'test'
+  ...
+# Subtest: product addGames imports 9 games and keeps stored rows after reopen
+ok 19 - product addGames imports 9 games and keeps stored rows after reopen
+  ---
+  duration_ms: 126.276886
+  type: 'test'
+  ...
+# Subtest: product addGames imports 17 games and keeps stored rows after reopen
+ok 20 - product addGames imports 17 games and keeps stored rows after reopen
+  ---
+  duration_ms: 173.140327
+  type: 'test'
+  ...
+# Subtest: product import cut before and after a batch resumes the same digest
+ok 21 - product import cut before and after a batch resumes the same digest
+  ---
+  duration_ms: 312.353893
+  type: 'test'
+  ...
+# Subtest: product resume refuses a different digest and keeps the journal
+ok 22 - product resume refuses a different digest and keeps the journal
+  ---
+  duration_ms: 130.913416
+  type: 'test'
+  ...
+# Subtest: product import refuses identity, epoch and generation changes without dropping the journal
+ok 23 - product import refuses identity, epoch and generation changes without dropping the journal
+  ---
+  duration_ms: 109.171932
+  type: 'test'
+  ...
+# Subtest: product import refuses a view epoch change and resumes only the same digest
+ok 24 - product import refuses a view epoch change and resumes only the same digest
+  ---
+  duration_ms: 108.433779
+  type: 'test'
+  ...
+1..24
+# tests 24
+# suites 0
+# pass 24
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 6791.323634

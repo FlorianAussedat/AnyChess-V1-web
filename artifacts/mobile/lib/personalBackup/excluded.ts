@@ -26,7 +26,10 @@ export const PERSONAL_BACKUP_EXCLUDED = {
     'anychess.openings.treeUiPrefs.v1',
   ],
   /** Phone-local prefs that must not follow account backup/restore. */
-  devicePreferences: ['anychess.device.preferences.v1'],
+  devicePreferences: [
+    'anychess.device.preferences.v1',
+    'anychess.preview.sqlite.activation.v1',
+  ],
   personalBackupControl: [
     'anychess.personalBackup.restoreJournal.v1',
     'anychess.personalBackup.stagingDocs.v1',

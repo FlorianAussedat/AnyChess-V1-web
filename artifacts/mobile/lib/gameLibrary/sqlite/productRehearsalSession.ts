@@ -224,6 +224,9 @@ export type ProductRehearsalSessionReport = {
   migrated: boolean;
   gameCountHint: number | null;
   skippedReason: string | null;
+  importDigest?: string | null;
+  importCursor?: number | null;
+  importTotal?: number | null;
 };
 
 let sessionBundle: ProductStorageBundle | null = null;
@@ -412,7 +415,7 @@ export async function ensureProductRehearsalSession(opts?: {
           state: 'aborted',
           detail: `abandon après vérification de la génération ${recovery.generation}`,
         };
-      } else {
+      } else if (lastRecovery.state === 'none') {
         lastRecovery = { state: 'none', detail: 'intention déjà absente' };
       }
     } catch (error) {
@@ -423,7 +426,9 @@ export async function ensureProductRehearsalSession(opts?: {
       };
       throw error;
     }
-  } else {
+  } else if (lastRecovery.state === 'none') {
+    // Boot already resumed this process. The console attaches again after that
+    // and must keep the observed resume instead of replacing it with none.
     lastRecovery = {
       state: 'none',
       detail: 'aucune restauration en attente',
@@ -496,6 +501,25 @@ export async function ensureProductRehearsalSession(opts?: {
   };
   sessionPort = port;
 
+  const { readOpenImportJournal } = await import('./importRecovery.ts');
+  const pendingImport = await db.withTransaction((tx) => readOpenImportJournal(tx, REHEARSAL_OWNER));
+  if (pendingImport) {
+    sessionBundle = null;
+    await noteSession('session_import_pending', 'Import interrompu, admission consommateur fermée');
+    return {
+      kind: 'anychess.product-rehearsal.session.v1',
+      attached: false,
+      owner: REHEARSAL_OWNER,
+      generation: route.generation,
+      migrated,
+      gameCountHint: gameCount,
+      skippedReason: 'import_pending',
+      importDigest: pendingImport.digest,
+      importCursor: pendingImport.cursor,
+      importTotal: pendingImport.total,
+    };
+  }
+
   await noteSession('session_bundle', 'Injection du bundle produit');
   const bundle = await createPublishedStorageBundle(port, 'rehearsal');
   sessionBundle = bundle;
@@ -555,6 +579,48 @@ export async function reloadRehearsalFixture(size: number): Promise<ProductRehea
     },
   );
   return ensureProductRehearsalSession({ gameCount: size });
+}
+
+/**
+ * Reopen the rehearsal port after a simulated restore cut cleared the session.
+ * Does not resume or abandon the pending restore. Verify can then read restore_intent.
+ */
+export async function reattachProductRehearsalPort(): Promise<RecoveryPort> {
+  if (!isProductRehearsalRuntime()) throw new Error('not_product_rehearsal_runtime');
+  if (sessionPort) return sessionPort;
+  const { rawAsyncKeyValueStorage } = await import('../../storage/AsyncKeyValueStorage.ts');
+  const { resolveMigrationKeyValueStorage } = await import('./migrationKv.ts');
+  const { getOpeningsSqliteDb, resetOpeningsSqliteSingletonForTests } = await import(
+    '../../openingsSqlite/openingsDbSingleton.ts'
+  );
+  const kv = resolveMigrationKeyValueStorage(rawAsyncKeyValueStorage);
+  let db = await getOpeningsSqliteDb();
+  if (db.usable === false) {
+    await resetOpeningsSqliteSingletonForTests();
+    db = await getOpeningsSqliteDb();
+  }
+  const port: RecoveryPort = {
+    owner: REHEARSAL_OWNER,
+    kv,
+    get db() {
+      return db;
+    },
+    reopen: async () => {
+      if (db.usable !== false) {
+        try {
+          await db.close();
+        } catch {
+          /* already closed / native race */
+        }
+      }
+      await resetOpeningsSqliteSingletonForTests();
+      db = await getOpeningsSqliteDb();
+      return db;
+    },
+    score: scorePort(),
+  };
+  sessionPort = port;
+  return port;
 }
 
 /** Drop the injected store — used by tests and session teardown. */

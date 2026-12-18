@@ -83,10 +83,6 @@
       "env": {
         "ANYCHESS_VARIANT": "rehearsal",
         "EXPO_PUBLIC_APP_CLIENT": "rehearsal",
-        "EXPO_PUBLIC_SUPABASE_URL": "",
-        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "",
-        "EXPO_PUBLIC_PGN_TRANSLATE_URL": "",
-        "EXPO_PUBLIC_DOMAIN": "",
         "EXPO_NO_TELEMETRY": "1"
       },
       "android": {

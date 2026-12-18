@@ -3,14 +3,14 @@ import { tMsg } from '../i18n/tMsg.ts';
 import type { ExportResult } from '../files/chessFileTransfer.ts';
 import { requestPgnExport } from '../files/presentChessExport.ts';
 import { repertoireService } from '../repertoire/index.ts';
-import { gameLibraryStore } from '../gameLibrary/GameLibraryStore.ts';
+import { getActiveGameLibraryStore } from '../gameLibrary/activeLibraryStore.ts';
 import { anyChessPgnFilename } from '../pgn/PgnExporter.ts';
 
 export async function accountHasExportablePgns(): Promise<boolean> {
   await repertoireService.ensureLoaded();
   if (repertoireService.getAllFiles().some((file) => file.pgnText.trim()))
     return true;
-  const games = await gameLibraryStore.listGames();
+  const games = await getActiveGameLibraryStore().listGames();
   return games.some((game) => Boolean(game.source.rawPgn?.trim()));
 }
 
@@ -26,7 +26,7 @@ export async function exportAccountPgns(): Promise<ExportResult> {
       const text = file.pgnText.trim();
       if (text) parts.push(text);
     }
-    const games = await gameLibraryStore.listGames();
+    const games = await getActiveGameLibraryStore().listGames();
     for (const game of games) {
       const text = game.source.rawPgn?.trim();
       if (text) parts.push(text);

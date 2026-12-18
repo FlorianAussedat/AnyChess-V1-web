@@ -545,6 +545,15 @@ export async function runStorageMigrations(
         const { libraryRoute } = await import('../gameLibrary/sqlite/migrationCoordinator.ts');
         const route = await db.withTransaction((tx) => libraryRoute(tx, owner));
         skipLegacyAssert = route.backend === 'sqlite_v1';
+      } else {
+        const { isPreviewPublishedLibraryRuntime } = await import(
+          '../gameLibrary/sqlite/publishedAdmission.ts'
+        );
+        if (isPreviewPublishedLibraryRuntime()) {
+          const { libraryRoute } = await import('../gameLibrary/sqlite/migrationCoordinator.ts');
+          const route = await db.withTransaction((tx) => libraryRoute(tx, owner));
+          skipLegacyAssert = route.backend === 'sqlite_v1';
+        }
       }
     } catch {
       skipLegacyAssert = false;
@@ -640,6 +649,11 @@ export async function startLocalWorkspace(steps: {
   load: () => Promise<void>;
   enable: () => void;
   cancelled: () => boolean;
+  /**
+   * Optional Preview SQLite migrate hook (PREVIEW_LIBRARY_SQLITE_MIGRATE, default OFF).
+   * Runs after owner assert and before preference/UI load.
+   */
+  maybeMigratePreviewLibrary?: () => Promise<void>;
 }) {
   const first = await steps.inspect();
   if (steps.cancelled()) return;
@@ -647,6 +661,10 @@ export async function startLocalWorkspace(steps: {
   if (steps.cancelled()) return;
   if (recovery.status !== 'ready') throw new StartupBlocked('interrupted');
   await first.assertOwner();
+  if (steps.maybeMigratePreviewLibrary) {
+    await steps.maybeMigratePreviewLibrary();
+    if (steps.cancelled()) return;
+  }
   // A recovered journal may have replaced both the index and its PGN projections.
   const checked = first.restoring ? await steps.inspect() : first;
   if (checked.restoring) throw new StartupBlocked('interrupted');

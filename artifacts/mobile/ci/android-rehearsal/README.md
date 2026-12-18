@@ -7,7 +7,7 @@ Automated validation **outside** the Cursor pod (GitHub-hosted `ubuntu-latest` +
 
 `workflow_dispatch` only appears for workflows present on the default branch. Until this workflow is on `main` (Florian must approve that separately), run via:
 
-1. Edit / bump `TRIGGER` on `cursor/library-product-02c-252d` (or `cursor/android-rehearsal-ci-*`).
+1. Edit / bump `TRIGGER` on `cursor/library-product-02c-252d`, `cursor/sqlite-lot1-atomicity-7282`, or `cursor/android-rehearsal-ci-*`.
 2. Push — path filter starts `.github/workflows/rehearsal-android-emulator.yml`.
 
 Optional later: `gh workflow run rehearsal-android-emulator.yml --ref <branch>` once the file exists on the default branch **and** the caller has `actions: write`.
@@ -25,7 +25,8 @@ Optional later: `gh workflow run rehearsal-android-emulator.yml --ref <branch>` 
 | KVM on GitHub ubuntu-latest | Expected present after udev rule |
 | Stockfish jniLib | **arm64-only** — analyzer engine limited on x86_64 |
 | Vosk | Depends on vosk-android AARs (multi-ABI typical) |
-| Scenarios D/E | Implemented: D = mutate + `am force-stop` + verify; E = sauvegardes UI + fixture restore |
+| Scenarios D–J | D = mutate + `am force-stop`; E = sauvegardes; F/G = restore frontier `after_prepare`, exception then real force-stop; H/I = import journal `import.journal.*`, exception then real force-stop and resume; J = same journal cut, real force-stop, then abandon and keep the eight games through backup and restore |
+| Repair run | After C, F and J passed on `91cc08df`, the push default is `G`. G is the remaining scenario. |
 | Cursor bot `workflow_dispatch` | Often **403** — use TRIGGER push instead |
 | `android-emulator-runner` `script:` | **Each YAML line is a separate `sh -c`** — keep a single command; pass env via step `env:` |
 

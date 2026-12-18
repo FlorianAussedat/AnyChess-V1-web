@@ -1,5 +1,6 @@
 import type { ScoreEvent } from '../openingScore/score.ts';
 import type { ScoreRemote } from '../openingScore/transport.ts';
+import type { LibrarySyncRemote } from '../gameLibrary/sqlite/librarySyncProtocol.ts';
 export type CloudSyncStatus =
   | 'unconfigured'
   | 'signed_out'
@@ -116,6 +117,8 @@ export type CloudWorkspaceReplaceDocument = {
 
 export interface CloudRemote {
   openingScoreRemote?(ownerId: string): ScoreRemote;
+  /** Lot 06 paginated SQLite library sync — Memory/test remotes only until server GO. */
+  gameLibraryRemote?(ownerId: string): LibrarySyncRemote;
   listDocuments(userId: string): Promise<CloudDocument[]>;
   upsertDocument(userId: string, doc: CloudDocument): Promise<void>;
   /**

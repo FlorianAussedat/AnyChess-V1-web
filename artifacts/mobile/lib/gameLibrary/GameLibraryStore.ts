@@ -84,12 +84,19 @@ export function validateGameLibrarySnapshot(
 
 export class GameLibraryStore {
   private published?: Awaited<ReturnType<typeof openPublishedStore>>;
+  private session?: import('./sqlite/publishedStore.ts').LibraryContinuity;
+  private resumeOnly = false;
+
+  private refuseResumeConsumer() {
+    if (this.resumeOnly && !this.published) throw Error('consumer_suspended');
+  }
 
   /** Exercise the real store against a published, isolated 02C generation only. */
   static async forPublishedFixture(db: OpeningsSqlDatabase, owner: string, kv: KeyValueStorage) {
-    const { openPublishedStore } = await import('./sqlite/publishedStore.ts');
+    const { assertLibraryContinuity, openPublishedStore } = await import('./sqlite/publishedStore.ts');
     const store = new GameLibraryStore(kv);
     store.published = await openPublishedStore(db, owner, kv);
+    store.session = await db.withTransaction((tx) => assertLibraryContinuity(tx, owner, kv));
     return store;
   }
 
@@ -103,26 +110,72 @@ export class GameLibraryStore {
     return store;
   }
 
-  private async editPublished(edit: import('./sqlite/rehearsalEdits.ts').Edit) {
-    const port = this.rehearsal;
-    if (!port || !this.published) throw Error('consumer_suspended');
-    const epoch = this.viewEpoch;
-    const present = this.capturePresentation();
-    const { applyRehearsalEdit } = await import('./sqlite/rehearsalEdits.ts');
-    const result = await applyRehearsalEdit(port, edit, () => present(() => {}));
-    const { openPublishedStore } = await import('./sqlite/publishedStore.ts');
-    const { libraryRoute } = await import('./sqlite/migrationCoordinator.ts');
-    const next = await openPublishedStore(port.db, port.owner, port.kv);
-    const live = await port.db.withTransaction((tx) => libraryRoute(tx, port.owner));
+  /** Real Preview published library — no Rehearsal runtime, no synthetic seal. */
+  static async forPublishedPreview(port: import('./sqlite/workspaceRecovery.ts').RecoveryPort) {
+    const { isPreviewPublishedLibraryRuntime } = await import('./sqlite/publishedAdmission.ts');
+    if (!isPreviewPublishedLibraryRuntime()) throw Error('synthetic_only');
+    const store = await this.forPublishedFixture(port.db, port.owner, port.kv);
+    store.rehearsal = port;
+    return store;
+  }
+
+  /**
+   * Resume coordinator after a complete restart. Does not open consumer admission.
+   * The journal continuity must still match the live library.
+   */
+  static async forImportResume(port: import('./sqlite/workspaceRecovery.ts').RecoveryPort) {
+    const { publishedWorkspaceKind } = await import('./sqlite/publishedAdmission.ts');
+    publishedWorkspaceKind(port.kv);
+    const { readOpenImportJournal } = await import('./sqlite/importRecovery.ts');
+    const journal = await port.db.withTransaction((tx) => readOpenImportJournal(tx, port.owner));
+    if (!journal) throw Error('import_idle');
+    const { assertLibraryContinuity } = await import('./sqlite/publishedStore.ts');
+    const session = await port.db.withTransaction((tx) =>
+      assertLibraryContinuity(tx, port.owner, port.kv),
+    );
     if (
-      epoch !== this.viewEpoch ||
-      live.epoch !== result.epoch ||
-      live.generation !== String(result.generation)
+      session.route.epoch !== journal.epoch ||
+      session.route.generation !== journal.generation ||
+      session.route.lock !== journal.lock ||
+      session.identity !== journal.identity
     )
       throw Error('stale_library');
-    this.published.retire();
+    const store = new GameLibraryStore(port.kv);
+    store.rehearsal = port;
+    store.session = session;
+    store.resumeOnly = true;
+    return store;
+  }
+
+  private async editPublished(edit: import('./sqlite/rehearsalEdits.ts').Edit) {
+    const port = this.rehearsal;
+    // Workspace port + session are enough: discardCachedSnapshot may clear the
+    // published handle so Lot 03 cold verify can reopen it, but journaled
+    // mutations (including resume after a view-epoch cut) must still run.
+    if (!port || !this.session) throw Error('consumer_suspended');
+    const epoch = this.viewEpoch;
+    const session = this.session;
+    const { applyRehearsalEdit } = await import('./sqlite/rehearsalEdits.ts');
+    // View epoch only. Continuity stays the session captured at open, not the live route.
+    // Consumer admission stays on the published store and does not gate this import.
+    const result = await applyRehearsalEdit(
+      port,
+      edit,
+      async () => {
+        if (epoch !== this.viewEpoch) throw Error('stale_library');
+      },
+      session,
+    );
+    const { assertLibraryContinuity, openPublishedStore } = await import('./sqlite/publishedStore.ts');
+    const live = await port.db.withTransaction((tx) =>
+      assertLibraryContinuity(tx, port.owner, port.kv, session),
+    );
+    if (epoch !== this.viewEpoch || live.route.epoch !== result.epoch || live.route.generation !== String(result.generation))
+      throw Error('stale_library');
+    this.published?.retire();
     this.viewEpoch++;
-    this.published = next;
+    this.resumeOnly = false;
+    this.published = await openPublishedStore(port.db, port.owner, port.kv);
     return result;
   }
 
@@ -164,16 +217,36 @@ export class GameLibraryStore {
     return this.loadError != null;
   }
 
-  /** Drop cached snapshot so the next getSnapshot() re-reads storage. */
+  /**
+   * Drop cached snapshot so the next getSnapshot() / getGame() re-reads storage.
+   * With a workspace port, clear the handle so ensurePublishedHandle reopens it
+   * for Lot 03 cold verify. Without a port, keep the retired handle so reads
+   * stay fail-closed (`stale_library`) instead of falling back to KV.
+   */
   discardCachedSnapshot(): void {
     this.viewEpoch++;
     this.published?.retire();
+    if (this.rehearsal) this.published = undefined;
     this.cache = null;
     this.baseline = null;
     this.loadError = null;
   }
 
+  /** Re-open the published handle after discard/retire (workspace port required). */
+  async ensurePublishedHandle(): Promise<void> {
+    if (!this.rehearsal || this.published) return;
+    const { openPublishedStore } = await import('./sqlite/publishedStore.ts');
+    this.published = await openPublishedStore(
+      this.rehearsal.db,
+      this.rehearsal.owner,
+      this.rehearsal.kv,
+    );
+  }
+
   async libraryCounts(): Promise<{ games: number; folders: number; deleted: number }> {
+    const epoch = this.viewEpoch;
+    await this.ensurePublishedHandle();
+    if (epoch !== this.viewEpoch) throw Error('stale_library');
     if (this.published) {
       const counts = await this.published.count();
       return { games: counts.games, folders: counts.folders, deleted: counts.deleted };
@@ -187,9 +260,11 @@ export class GameLibraryStore {
   }
 
   async getSnapshot(): Promise<GameLibrarySnapshot> {
-    if (this.published) return this.published.snapshot();
-
+    this.refuseResumeConsumer();
     const epoch = this.viewEpoch;
+    await this.ensurePublishedHandle();
+    if (epoch !== this.viewEpoch) throw Error('stale_library');
+    if (this.published) return this.published.snapshot();
     let raw: string | null;
     try {
       raw = await this.storage.getItem(GAME_LIBRARY_STORAGE_KEY);
@@ -292,8 +367,9 @@ export class GameLibraryStore {
   }
 
   async getUnfiledFolderId(): Promise<string> {
-    if (this.rehearsal && this.published) {
-      const existing = await this.published.folder(UNFILED_GAME_FOLDER_ID);
+    if (this.rehearsal) {
+      await this.ensurePublishedHandle();
+      const existing = await this.published?.folder(UNFILED_GAME_FOLDER_ID);
       if (existing) return existing.id;
       return (await this.editPublished({ kind: 'unfiled' })).id;
     }
@@ -323,6 +399,15 @@ export class GameLibraryStore {
 
   get supportsDocumentEdits() {
     return !this.published || !!this.rehearsal;
+  }
+
+  /**
+   * True when the live library is (or will reopen as) the published SQLite
+   * generation. Remains true after discardCachedSnapshot while a workspace
+   * port is attached so Lot 03 cold verify keeps the sqlite backend label.
+   */
+  get isPublishedSqlite() {
+    return !!this.published || !!this.rehearsal;
   }
 
   async browse(folderId: string | null | undefined, cursor: string | null, query = '') {
@@ -365,19 +450,24 @@ export class GameLibraryStore {
   }
 
   async getGame(id: string): Promise<ImportedChessGame | null> {
+    this.refuseResumeConsumer();
+    const epoch = this.viewEpoch;
+    await this.ensurePublishedHandle();
+    if (epoch !== this.viewEpoch) throw Error('stale_library');
     if (this.published) return this.published.game(id);
     const snap = await this.getSnapshot();
     return snap.games.find((g) => g.id === id) ?? null;
   }
 
   async getFolder(id: string): Promise<GameLibraryFolder | null> {
+    this.refuseResumeConsumer();
     if (this.published) return this.published.folder(id);
     const snap = await this.getSnapshot();
     return snap.folders.find((f) => f.id === id) ?? null;
   }
 
   async createFolder(name: string, parentId: string | null = null): Promise<GameLibraryFolder> {
-    if (this.published) {
+    if (this.published || this.rehearsal) {
       const { id } = await this.editPublished({ kind: 'createFolder', name, parentId });
       const folder = await this.published!.folder(id);
       if (!folder) throw Error('folder_missing');
@@ -406,7 +496,7 @@ export class GameLibraryStore {
   }
 
   async renameFolder(id: string, name: string): Promise<GameLibraryFolder | null> {
-    if (this.published) {
+    if (this.published || this.rehearsal) {
       await this.editPublished({ kind: 'renameFolder', id, name });
       return this.published!.folder(id);
     }
@@ -426,7 +516,7 @@ export class GameLibraryStore {
     id: string,
     options?: { deleteContents?: boolean },
   ): Promise<GameLibrarySnapshot> {
-    if (this.published) {
+    if (this.published || this.rehearsal) {
       await this.editPublished({
         kind: 'deleteFolder',
         id,
@@ -474,7 +564,7 @@ export class GameLibraryStore {
   }
 
   async moveGame(gameId: string, folderId: string | null): Promise<ImportedChessGame | null> {
-    if (this.published) {
+    if (this.published || this.rehearsal) {
       await this.editPublished({ kind: 'move', id: gameId, folderId });
       return this.published!.game(gameId);
     }
@@ -498,6 +588,7 @@ export class GameLibraryStore {
     gameId: string,
     displayName: string,
   ): Promise<ImportedChessGame | null> {
+    this.refuseResumeConsumer();
     if (this.published) return this.published.rename(gameId, displayName);
     const snap = await this.getSnapshot();
     const index = snap.games.findIndex((g) => g.id === gameId);
@@ -514,6 +605,12 @@ export class GameLibraryStore {
     return updated;
   }
 
+  /**
+   * Parse PGN and persist. On a published SQLite library with a workspace port
+   * (Rehearsal / future product activation), routes through journaled `addGames`.
+   * Published without a mutation port still refuses (`consumer_suspended`).
+   * Preview/Dev KV path is unchanged.
+   */
   async importPgnText(
     pgnText: string,
     fileName?: string,
@@ -531,9 +628,10 @@ export class GameLibraryStore {
       indexEntries?: PgnGameIndexEntry[];
     },
   ): Promise<ImportPgnResult & { snapshot: GameLibrarySnapshot; parsedCount?: number }> {
-    if (this.published) throw Error('consumer_suspended');
-    const snap = await this.getSnapshot();
-    const existing = new Set(snap.games.map((g) => g.fingerprint));
+    if (this.published && !this.rehearsal) throw Error('consumer_suspended');
+
+    const context = await this.resolveImportContext();
+    const existing = context.fingerprints;
 
     let result: ImportPgnResult & { parsedCount?: number };
     if (options?.gameIndices && options.gameIndices.length > 0) {
@@ -554,12 +652,10 @@ export class GameLibraryStore {
     }
 
     if (result.imported.length === 0) {
-      return { ...result, snapshot: snap };
+      return { ...result, snapshot: context.snapshot };
     }
     const names = options?.displayNames;
-    const unfiledId =
-      snap.folders.find((f) => isUnfiledGameFolder(f))?.id ?? UNFILED_GAME_FOLDER_ID;
-    const folderId = options?.folderId ?? unfiledId;
+    const folderId = options?.folderId ?? context.unfiledId;
     const useFile =
       options?.useFileNameAsDisplayName !== false
         ? displayNameFromFilename(fileName)
@@ -576,11 +672,22 @@ export class GameLibraryStore {
         folderId,
       };
     });
+
+    if (this.isPublishedSqlite) {
+      // Lot 03: product PGN / Lichess / Chess.com persist via journaled addGames.
+      const snapshot = await this.addGames(result.imported);
+      for (const game of result.imported) {
+        const pgn = game.source.rawPgn;
+        if (pgn) void scheduleImportedPgnComments(pgn, 'gameLibrary', game.id);
+      }
+      return { ...result, snapshot };
+    }
+
     const next: GameLibrarySnapshot = {
       version: 2,
-      folders: snap.folders,
-      games: [...result.imported, ...snap.games],
-      syncDeletedIds: snap.syncDeletedIds,
+      folders: context.snapshot.folders,
+      games: [...result.imported, ...context.snapshot.games],
+      syncDeletedIds: context.snapshot.syncDeletedIds,
     };
     await this.persist(next);
     for (const game of result.imported) {
@@ -590,9 +697,51 @@ export class GameLibraryStore {
     return { ...result, snapshot: next };
   }
 
+  /** Fingerprints + unfiled folder for import dedupe without assuming KV. */
+  private async resolveImportContext(): Promise<{
+    fingerprints: Set<string>;
+    unfiledId: string;
+    snapshot: GameLibrarySnapshot;
+  }> {
+    if (this.isPublishedSqlite) {
+      // Lab / migrated fixtures may lack À classer — create it before import.
+      const unfiledId = await this.getUnfiledFolderId();
+      try {
+        const snap = await this.getSnapshot();
+        return {
+          fingerprints: new Set(snap.games.map((g) => g.fingerprint).filter(Boolean)),
+          unfiledId:
+            snap.folders.find((f) => isUnfiledGameFolder(f))?.id ?? unfiledId,
+          snapshot: snap,
+        };
+      } catch {
+        // Large published libraries may refuse a full snapshot (library_page_required).
+        const folders = await this.listFolders(null);
+        return {
+          fingerprints: new Set(),
+          unfiledId:
+            folders.find((f) => isUnfiledGameFolder(f))?.id ?? unfiledId,
+          snapshot: {
+            version: 2,
+            folders,
+            games: [],
+            syncDeletedIds: [],
+          },
+        };
+      }
+    }
+    const snap = await this.getSnapshot();
+    return {
+      fingerprints: new Set(snap.games.map((g) => g.fingerprint).filter(Boolean)),
+      unfiledId:
+        snap.folders.find((f) => isUnfiledGameFolder(f))?.id ?? UNFILED_GAME_FOLDER_ID,
+      snapshot: snap,
+    };
+  }
+
   /** Persist already-built imported games (after naming prompts). */
   async addGames(games: ImportedChessGame[]): Promise<GameLibrarySnapshot> {
-    if (this.published) {
+    if (this.published || this.resumeOnly || this.rehearsal) {
       await this.editPublished({ kind: 'add', games });
       try {
         return await this.getSnapshot();
@@ -631,7 +780,7 @@ export class GameLibraryStore {
   }
 
   async deleteGame(id: string): Promise<GameLibrarySnapshot> {
-    if (this.published) {
+    if (this.published || this.rehearsal) {
       await this.editPublished({ kind: 'delete', id });
       try {
         return await this.getSnapshot();

@@ -34,8 +34,16 @@ export type Point =
   | 'publishing'
   | 'published';
 
-/** Where the synthetic migration is allowed to run. Never opens for distributed clients. */
-export type MigrationLabKind = 'node' | 'android_storage_lab' | 'android_product_rehearsal';
+/**
+ * Where migration is allowed to run.
+ * `android_preview_isolated` requires PREVIEW_LIBRARY_SQLITE_MIGRATE (default OFF).
+ * Never Stable. Never accidental Preview without the reviewed flag.
+ */
+export type MigrationLabKind =
+  | 'node'
+  | 'android_storage_lab'
+  | 'android_product_rehearsal'
+  | 'android_preview_isolated';
 
 /** Lab-only failure capture — never exported by distributed product clients. */
 export type LabFailureCapture = {
@@ -63,7 +71,9 @@ export type Port = {
    * `node` (default): MemoryKV + Node + fixture seal (existing 02C harness).
    * `android_storage_lab`: EXPO_PUBLIC_APP_CLIENT=storagelab + fixture seal only.
    * `android_product_rehearsal`: isolated `com.anychess.storage.rehearsal` package only.
-   * Distributed app/preview/dev clients always fail synthetic_only.
+   * `android_preview_isolated`: Preview client + PREVIEW_LIBRARY_SQLITE_MIGRATE (default OFF).
+   * Real Preview installs have no `fixture.02c` seal. Sealed synthetic DBs stay refused.
+   * Distributed app/dev clients always fail synthetic_only.
    */
   labKind?: MigrationLabKind;
   /**
@@ -207,8 +217,9 @@ export async function restorePublishedLibraryFixture(
   safety: SafetyCopy,
   intent?: string,
 ) {
-  const { rehearsalKind } = await import('./isolatedRuntime.ts');
-  check((port.labKind ?? 'node') === rehearsalKind(port.kv), 'synthetic_only');
+  const { publishedWorkspaceKind } = await import('./publishedAdmission.ts');
+  check((port.labKind ?? 'node') === publishedWorkspaceKind(port.kv), 'synthetic_only');
+  const { checkedRestore } = await import('./publishedWorkspace.ts');
   if (intent) {
     const { recover } = await import('./recoveryBlobs.ts');
     const plan = JSON.parse(await recover(port.db, port.owner, intent));
@@ -222,14 +233,22 @@ export async function restorePublishedLibraryFixture(
         plan.workspace === safety.workspace,
       'journal_conflict',
     );
+    const restored = await checkedRestore(port.owner, raw, safety);
+    if (plan.targetGeneration != null) {
+      check(
+        Number.isSafeInteger(plan.targetGeneration) && plan.targetGeneration > plan.generation,
+        'generation_changed',
+      );
+      return runMigration(port, { ...restored, targetGeneration: plan.targetGeneration }, intent);
+    }
+    return runMigration(port, restored, intent);
   }
-  const { checkedRestore } = await import('./publishedWorkspace.ts');
   return runMigration(port, await checkedRestore(port.owner, raw, safety), intent);
 }
 
 async function runMigration(
   port: Port,
-  restore?: Awaited<ReturnType<typeof checkedRestore>>,
+  restore?: Awaited<ReturnType<typeof checkedRestore>> & { targetGeneration?: number },
   intent?: string,
 ) {
   let db = port.db;
@@ -267,6 +286,13 @@ async function runMigration(
       const { isProductRehearsalRuntime } = await import('./isolatedRuntime.ts');
       // Isolated recipe package only — never Stable / Preview / Dev.
       check(isProductRehearsalRuntime() && fixture, 'synthetic_only');
+    } else if (labKind === 'android_preview_isolated') {
+      const { isPreviewLibrarySqliteMigrateEnabled } = await import(
+        './previewLibrarySqliteActivation.ts'
+      );
+      // Real Preview install: reviewed migrate flag, no synthetic seal, never Stable.
+      // A sealed fixture DB is Rehearsal/Lab evidence and must not migrate here.
+      check(isPreviewLibrarySqliteMigrateEnabled() && !fixture, 'synthetic_only');
     } else {
       check(false, 'synthetic_only');
     }
@@ -297,11 +323,16 @@ async function runMigration(
         'owner_changed',
       );
       await input.setItem(sourceKey, restore.document);
-      if (Number(initial.generation) === restore.generation + 1) {
+      const plannedTarget = restore.targetGeneration ?? restore.generation + 1;
+      check(
+        Number.isSafeInteger(plannedTarget) && plannedTarget > restore.generation,
+        'generation_changed',
+      );
+      if (Number(initial.generation) === plannedTarget) {
         const expected = await buildMigrationOperationId(
           owner,
           await sha256Hex(restore.document),
-          restore.generation + 1,
+          plannedTarget,
         );
         check(initial.lock === expected, 'generation_changed');
         return await db.withTransaction(async (tx) => {
@@ -321,7 +352,7 @@ async function runMigration(
               detail.previousOperation === restore.operation,
             'journal_conflict',
           );
-          await publishedDocument(tx, owner, restore.generation + 1, expected, restore.workspace);
+          await publishedDocument(tx, owner, plannedTarget, expected, restore.workspace);
           return live;
         });
       }
@@ -353,8 +384,8 @@ async function runMigration(
         (!initial.generation || (String(active) === initial.generation && active > 0)),
       'generation_changed',
     );
-    const target = active + 1;
-    check(Number.isSafeInteger(target), 'generation_changed');
+    const target = restore ? (restore.targetGeneration ?? restore.generation + 1) : active + 1;
+    check(Number.isSafeInteger(target) && (!restore || target > active), 'generation_changed');
     const scope: [string, number] = [owner, target];
     const beforeDecode = sampleProcessMemory();
     lastPhase = 'source';

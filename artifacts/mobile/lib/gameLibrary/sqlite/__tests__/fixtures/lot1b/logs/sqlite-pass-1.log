@@ -1,0 +1,1629 @@
+
+> @workspace/mobile@0.0.8 test:game-library-sqlite
+> node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test lib/gameLibrary/sqlite/__tests__/*.test.ts
+
+TAP version 13
+# (node:20849) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/androidRehearsalPrep.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: android rehearsal prep stays inactive and documents isolation
+ok 1 - android rehearsal prep stays inactive and documents isolation
+  ---
+  duration_ms: 1.371742
+  type: 'test'
+  ...
+# (node:20850) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/gameLibrarySqlite.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:20850) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: lot 02B game library SQLite
+    # Subtest: installs schema without activating SQLite backend
+    ok 1 - installs schema without activating SQLite backend
+      ---
+      duration_ms: 3.841645
+      type: 'test'
+      ...
+    # Subtest: refuses future library.schema versions
+    ok 2 - refuses future library.schema versions
+      ---
+      duration_ms: 2.335813
+      type: 'test'
+      ...
+    # Subtest: handles empty library counts and pages
+    ok 3 - handles empty library counts and pages
+      ---
+      duration_ms: 2.473279
+      type: 'test'
+      ...
+    # Subtest: creates, reads, updates one game without rewriting the whole library
+    ok 4 - creates, reads, updates one game without rewriting the whole library
+      ---
+      duration_ms: 57.39663
+      type: 'test'
+      ...
+    # Subtest: paginates without materialising all PGNs
+    ok 5 - paginates without materialising all PGNs
+      ---
+      duration_ms: 33.458167
+      type: 'test'
+      ...
+    # Subtest: searches and filters
+    ok 6 - searches and filters
+      ---
+      duration_ms: 2.958028
+      type: 'test'
+      ...
+    # Subtest: supports nested folders, move and explicit delete with tombstones
+    ok 7 - supports nested folders, move and explicit delete with tombstones
+      ---
+      duration_ms: 4.245281
+      type: 'test'
+      ...
+    # Subtest: preserves large PGN, variations, comments, annotations and unknown fields
+    ok 8 - preserves large PGN, variations, comments, annotations and unknown fields
+      ---
+      duration_ms: 7.112426
+      type: 'test'
+      ...
+    # Subtest: does not silently merge same moves with different annotations
+    ok 9 - does not silently merge same moves with different annotations
+      ---
+      duration_ms: 2.883204
+      type: 'test'
+      ...
+    # Subtest: skips identical reimports and classifies multi-platform / collisions
+    ok 10 - skips identical reimports and classifies multi-platform / collisions
+      ---
+      duration_ms: 4.299165
+      type: 'test'
+      ...
+    # Subtest: forbids moves-only overwrite of annotated games
+    ok 11 - forbids moves-only overwrite of annotated games
+      ---
+      duration_ms: 1.714696
+      type: 'test'
+      ...
+    # Subtest: isolates owners and guest sessions
+    ok 12 - isolates owners and guest sessions
+      ---
+      duration_ms: 3.69642
+      type: 'test'
+      ...
+    # Subtest: rolls back interrupted writes and recovers after reopen
+    ok 13 - rolls back interrupted writes and recovers after reopen
+      ---
+      duration_ms: 8.292296
+      type: 'test'
+      ...
+    # Subtest: serialises concurrent writers without double import of identical games
+    ok 14 - serialises concurrent writers without double import of identical games
+      ---
+      duration_ms: 3.381142
+      type: 'test'
+      ...
+    # Subtest: prepares 02C migration journal without AsyncStorage writes
+    ok 15 - prepares 02C migration journal without AsyncStorage writes
+      ---
+      duration_ms: 2.637859
+      type: 'test'
+      ...
+    # Subtest: keeps historical GameLibraryStore on AsyncStorage (no premature activation)
+    ok 16 - keeps historical GameLibraryStore on AsyncStorage (no premature activation)
+      ---
+      duration_ms: 16.806963
+      type: 'test'
+      ...
+    # Subtest: projects backup snapshot and documents cloud limits
+    ok 17 - projects backup snapshot and documents cloud limits
+      ---
+      duration_ms: 4.415752
+      type: 'test'
+      ...
+    # Subtest: scales to 1_000 games with exact counters
+    ok 18 - scales to 1_000 games with exact counters
+      ---
+      duration_ms: 1127.58897
+      type: 'test'
+      ...
+    1..18
+ok 2 - lot 02B game library SQLite
+  ---
+  duration_ms: 1292.259616
+  type: 'suite'
+  ...
+# (node:20856) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/gameLibrarySqlitePerf.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:20856) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# {"note":"Node measurements — not native Android performance","n":1000,"asyncImportMs":19,"asyncEditMs":5,"asyncReadMs":0,"asyncListMs":0,"asyncUtf16":1040885,"sqlImportMs":1007,"sqlEditMs":1,"sqlReadMs":0,"sqlPageMs":2,"sqlSearchMs":1,"sqlMoveMs":8,"sqlEditWrites":1,"sqlMoveWrites":2,"heapUsedMb":48}
+# Subtest: lot 02B game library performance (Node, not Android)
+    # Subtest: compares AsyncStorage monolith vs SQLite targeted ops at 1_000 games
+    ok 1 - compares AsyncStorage monolith vs SQLite targeted ops at 1_000 games
+      ---
+      duration_ms: 1063.603296
+      type: 'test'
+      ...
+# {"note":"Node 10k — not Android","n":10000,"importMs":3148,"pageMedianMs":12,"searchMs":7,"editMs":1,"editWrites":1,"heapUsedMb":69}
+    # Subtest: batch import 10_000 games and page/search
+    ok 2 - batch import 10_000 games and page/search
+      ---
+      duration_ms: 3236.747391
+      type: 'test'
+      ...
+    1..2
+ok 3 - lot 02B game library performance (Node, not Android)
+  ---
+  duration_ms: 4301.511895
+  type: 'suite'
+  ...
+# (node:20873) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/gameLibrarySqliteReliability.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:20873) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: lot 02B reliability: source hygiene
+    # Subtest: fingerprints.ts has no static node:crypto import
+    ok 1 - fingerprints.ts has no static node:crypto import
+      ---
+      duration_ms: 2.04697
+      type: 'test'
+      ...
+    # Subtest: SqliteGameLibraryRepository.ts has no node:crypto or parameter properties
+    ok 2 - SqliteGameLibraryRepository.ts has no node:crypto or parameter properties
+      ---
+      duration_ms: 0.797138
+      type: 'test'
+      ...
+    # Subtest: fingerprint digests are async and stable
+    ok 3 - fingerprint digests are async and stable
+      ---
+      duration_ms: 12.262631
+      type: 'test'
+      ...
+    1..3
+ok 4 - lot 02B reliability: source hygiene
+  ---
+  duration_ms: 16.030377
+  type: 'suite'
+  ...
+# Subtest: lot 02B reliability: owner isolation and generations
+    # Subtest: never defaults to guest when the owner is unbound
+    ok 1 - never defaults to guest when the owner is unbound
+      ---
+      duration_ms: 4.471707
+      type: 'test'
+      ...
+    # Subtest: createSqliteGameLibraryRepository does not bind a generation
+    ok 2 - createSqliteGameLibraryRepository does not bind a generation
+      ---
+      duration_ms: 1.474688
+      type: 'test'
+      ...
+    # Subtest: refuses a pending owner switch
+    ok 3 - refuses a pending owner switch
+      ---
+      duration_ms: 2.72444
+      type: 'test'
+      ...
+    # Subtest: detects a stale cached scope after the owner changes
+    ok 4 - detects a stale cached scope after the owner changes
+      ---
+      duration_ms: 7.734571
+      type: 'test'
+      ...
+    # Subtest: invalidateScope clears the cached hint without losing the bound owner
+    ok 5 - invalidateScope clears the cached hint without losing the bound owner
+      ---
+      duration_ms: 1.970263
+      type: 'test'
+      ...
+    # Subtest: stores generation control meta at generation 0 only
+    ok 6 - stores generation control meta at generation 0 only
+      ---
+      duration_ms: 2.69579
+      type: 'test'
+      ...
+    # Subtest: ensureGeneration is idempotent and never rewinds active
+    ok 7 - ensureGeneration is idempotent and never rewinds active
+      ---
+      duration_ms: 1.953769
+      type: 'test'
+      ...
+    # Subtest: prepareGeneration records the target without moving active
+    ok 8 - prepareGeneration records the target without moving active
+      ---
+      duration_ms: 9.436164
+      type: 'test'
+      ...
+    # Subtest: never publishes the sqlite backend
+    ok 9 - never publishes the sqlite backend
+      ---
+      duration_ms: 2.73702
+      type: 'test'
+      ...
+    1..9
+ok 5 - lot 02B reliability: owner isolation and generations
+  ---
+  duration_ms: 35.809438
+  type: 'suite'
+  ...
+# Subtest: lot 02B reliability: transactions, folders, JSON, dedup
+    # Subtest: never touches the outer handle while a transaction is open
+    ok 1 - never touches the outer handle while a transaction is open
+      ---
+      duration_ms: 12.125153
+      type: 'test'
+      ...
+    # Subtest: batchImport assigns the unfiled folder to games without folderId
+    ok 2 - batchImport assigns the unfiled folder to games without folderId
+      ---
+      duration_ms: 3.095024
+      type: 'test'
+      ...
+    # Subtest: refuses folder cycles and invalid parents
+    ok 3 - refuses folder cycles and invalid parents
+      ---
+      duration_ms: 3.167711
+      type: 'test'
+      ...
+    # Subtest: refuses a parent that belongs to another generation
+    ok 4 - refuses a parent that belongs to another generation
+      ---
+      duration_ms: 1.929216
+      type: 'test'
+      ...
+    # Subtest: detects pre-existing folder cycles instead of looping
+    ok 5 - detects pre-existing folder cycles instead of looping
+      ---
+      duration_ms: 1.923087
+      type: 'test'
+      ...
+    # Subtest: throws on corrupt JSON instead of treating it as absence
+    ok 6 - throws on corrupt JSON instead of treating it as absence
+      ---
+      duration_ms: 11.250263
+      type: 'test'
+      ...
+    # Subtest: throws on corrupt optional JSON and annotation payloads
+    ok 7 - throws on corrupt optional JSON and annotation payloads
+      ---
+      duration_ms: 4.293452
+      type: 'test'
+      ...
+    # Subtest: throws source_missing and never projects an empty PGN silently
+    ok 8 - throws source_missing and never projects an empty PGN silently
+      ---
+      duration_ms: 3.44879
+      type: 'test'
+      ...
+    # Subtest: fingerprints include annotations, analysis, unknown fields and variations
+    ok 9 - fingerprints include annotations, analysis, unknown fields and variations
+      ---
+      duration_ms: 2.275197
+      type: 'test'
+      ...
+    # Subtest: same id with different annotations is divergent, never identical
+    ok 10 - same id with different annotations is divergent, never identical
+      ---
+      duration_ms: 2.796951
+      type: 'test'
+      ...
+    # Subtest: same id with missing source fingerprint is not claimed identical
+    ok 11 - same id with missing source fingerprint is not claimed identical
+      ---
+      duration_ms: 2.580696
+      type: 'test'
+      ...
+    # Subtest: qualifies external ids by platform
+    ok 12 - qualifies external ids by platform
+      ---
+      duration_ms: 4.724757
+      type: 'test'
+      ...
+    # Subtest: does not index duplicate candidates by initial FEN (perf sanity)
+    ok 13 - does not index duplicate candidates by initial FEN (perf sanity)
+      ---
+      duration_ms: 325.110276
+      type: 'test'
+      ...
+    # Subtest: keeps writes targeted (writeCount helpers)
+    ok 14 - keeps writes targeted (writeCount helpers)
+      ---
+      duration_ms: 2.019035
+      type: 'test'
+      ...
+    1..14
+ok 6 - lot 02B reliability: transactions, folders, JSON, dedup
+  ---
+  duration_ms: 381.474039
+  type: 'suite'
+  ...
+# Subtest: lot 02B reliability: migration journal
+    # Subtest: plans distinguish unreadable source from empty document
+    ok 1 - plans distinguish unreadable source from empty document
+      ---
+      duration_ms: 3.078895
+      type: 'test'
+      ...
+    # Subtest: refuses invalid preparations
+    ok 2 - refuses invalid preparations
+      ---
+      duration_ms: 1.759127
+      type: 'test'
+      ...
+    # Subtest: refuses a journal when the owner is unbound
+    ok 3 - refuses a journal when the owner is unbound
+      ---
+      duration_ms: 1.99358
+      type: 'test'
+      ...
+    # Subtest: enforces transitions, terminal states and optimistic concurrency
+    ok 4 - enforces transitions, terminal states and optimistic concurrency
+      ---
+      duration_ms: 2.860997
+      type: 'test'
+      ...
+    # Subtest: hides and refuses journal entries of another owner
+    ok 5 - hides and refuses journal entries of another owner
+      ---
+      duration_ms: 1.863375
+      type: 'test'
+      ...
+    1..5
+ok 7 - lot 02B reliability: migration journal
+  ---
+  duration_ms: 11.752065
+  type: 'suite'
+  ...
+# (node:20893) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/gameLibrarySqliteResidualFixes.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:20893) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: lot 02B residual: full backup projection
+    # Subtest: round-trips annotated PGN, variants, arrows, analysis, history and tombstones
+    ok 1 - round-trips annotated PGN, variants, arrows, analysis, history and tombstones
+      ---
+      duration_ms: 25.549887
+      type: 'test'
+      ...
+    # Subtest: refuses a valid projection when the PGN digest diverges
+    ok 2 - refuses a valid projection when the PGN digest diverges
+      ---
+      duration_ms: 4.391857
+      type: 'test'
+      ...
+    1..2
+ok 8 - lot 02B residual: full backup projection
+  ---
+  duration_ms: 30.833696
+  type: 'suite'
+  ...
+# Subtest: lot 02B residual: complete deduplication
+    # Subtest: never claims identical when identity diverges despite matching content digests
+    ok 1 - never claims identical when identity diverges despite matching content digests
+      ---
+      duration_ms: 8.054952
+      type: 'test'
+      ...
+    # Subtest: treats same PGN with different annotations / provenance / metadata as divergent
+    ok 2 - treats same PGN with different annotations / provenance / metadata as divergent
+      ---
+      duration_ms: 11.420794
+      type: 'test'
+      ...
+    # Subtest: same external id on two platforms is not identity proof
+    ok 3 - same external id on two platforms is not identity proof
+      ---
+      duration_ms: 7.626771
+      type: 'test'
+      ...
+    # Subtest: same id with modified content is divergent and not counted as conserved copy
+    ok 4 - same id with modified content is divergent and not counted as conserved copy
+      ---
+      duration_ms: 2.792419
+      type: 'test'
+      ...
+    1..4
+ok 9 - lot 02B residual: complete deduplication
+  ---
+  duration_ms: 30.261784
+  type: 'suite'
+  ...
+# Subtest: lot 02B residual: durable repository isolation
+    # Subtest: keeps instance A retired after A→B and through deferred ops / A→B→A
+    ok 1 - keeps instance A retired after A→B and through deferred ops / A→B→A
+      ---
+      duration_ms: 4.910275
+      type: 'test'
+      ...
+    # Subtest: refuses work while pending without rebinding to the destination
+    ok 2 - refuses work while pending without rebinding to the destination
+      ---
+      duration_ms: 1.738126
+      type: 'test'
+      ...
+    1..2
+ok 10 - lot 02B residual: durable repository isolation
+  ---
+  duration_ms: 6.896978
+  type: 'suite'
+  ...
+# Subtest: lot 02B residual: 02C source contract
+    # Subtest: distinguishes absent, empty, unreadable, corrupt and modified sources
+    ok 1 - distinguishes absent, empty, unreadable, corrupt and modified sources
+      ---
+      duration_ms: 2.437133
+      type: 'test'
+      ...
+    1..1
+ok 11 - lot 02B residual: 02C source contract
+  ---
+  duration_ms: 2.550069
+  type: 'suite'
+  ...
+# (node:20905) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/lot02aNonRegression.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:20905) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: lot 02A non-regression with library tables
+    # Subtest: keeps openings schema check on user_version 0 / engine sqlite_v1
+    ok 1 - keeps openings schema check on user_version 0 / engine sqlite_v1
+      ---
+      duration_ms: 3.072415
+      type: 'test'
+      ...
+    # Subtest: refuses future PRAGMA user_version (02A invariant)
+    ok 2 - refuses future PRAGMA user_version (02A invariant)
+      ---
+      duration_ms: 1.044661
+      type: 'test'
+      ...
+    # Subtest: preserves repertoire snapshot alongside game library rows
+    ok 3 - preserves repertoire snapshot alongside game library rows
+      ---
+      duration_ms: 15.842031
+      type: 'test'
+      ...
+    # Subtest: memory openings adapter still bootstraps (02A path)
+    ok 4 - memory openings adapter still bootstraps (02A path)
+      ---
+      duration_ms: 1.807132
+      type: 'test'
+      ...
+    1..4
+ok 12 - lot 02A non-regression with library tables
+  ---
+  duration_ms: 22.633984
+  type: 'suite'
+  ...
+# (node:20913) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/lot0NegativeControls.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:20913) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# [anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+# Subtest: a persisted rename on the resumed vc11 path fails the restored-title guarantee
+ok 13 - a persisted rename on the resumed vc11 path fails the restored-title guarantee
+  ---
+  duration_ms: 2358.365771
+  type: 'test'
+  ...
+# Subtest: a foreign SQL error fails the negative control instead of counting as a detected fault
+ok 14 - a foreign SQL error fails the negative control instead of counting as a detected fault
+  ---
+  duration_ms: 77.353404
+  type: 'test'
+  ...
+# Subtest: precommit progress alone fails the durable progress guarantee
+ok 15 - precommit progress alone fails the durable progress guarantee
+  ---
+  duration_ms: 780.551481
+  type: 'test'
+  ...
+# Subtest: a repeated cursor, a regression, and an operation change fail the progress guarantee
+ok 16 - a repeated cursor, a regression, and an operation change fail the progress guarantee
+  ---
+  duration_ms: 0.677333
+  type: 'test'
+  ...
+# Subtest: the three counter-audit progress cases fail the durable progress guarantee
+ok 17 - the three counter-audit progress cases fail the durable progress guarantee
+  ---
+  duration_ms: 0.611836
+  type: 'test'
+  ...
+# Subtest: a cleared session on the resumed vc11 path fails the reattachment guarantee
+ok 18 - a cleared session on the resumed vc11 path fails the reattachment guarantee
+  ---
+  duration_ms: 2414.324124
+  type: 'test'
+  ...
+# Subtest: an altered persisted score event fails the score digest guarantee at a constant count
+ok 19 - an altered persisted score event fails the score digest guarantee at a constant count
+  ---
+  duration_ms: 2247.817993
+  type: 'test'
+  ...
+# (node:20925) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/lot0RevisionFixtures.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:20925) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# [anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+# Subtest: vc10 published fixture keeps the durable state left by the old restore entry
+ok 20 - vc10 published fixture keeps the durable state left by the old restore entry
+  ---
+  duration_ms: 150.617768
+  type: 'test'
+  ...
+# Subtest: vc10 sealed fixture stays distinct from the published vc10 cut
+ok 21 - vc10 sealed fixture stays distinct from the published vc10 cut
+  ---
+  duration_ms: 3697.821981
+  type: 'test'
+  ...
+# Subtest: vc11 fixture resumes G7 to G8 from durable cursor 500
+ok 22 - vc11 fixture resumes G7 to G8 from durable cursor 500
+  ---
+  duration_ms: 3616.411605
+  type: 'test'
+  ...
+# Subtest: vc11 resume after a precommit rollback keeps cursor 500 and then completes
+ok 23 - vc11 resume after a precommit rollback keeps cursor 500 and then completes
+  ---
+  duration_ms: 3265.158605
+  type: 'test'
+  ...
+# Subtest: fixture generator refuses a checkout that is not the requested revision
+ok 24 - fixture generator refuses a checkout that is not the requested revision
+  ---
+  duration_ms: 217.854171
+  type: 'test'
+  ...
+# (node:20941) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/lot1Atomicity.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:20941) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# [anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+# Subtest: cut before a move commit keeps the old folder and a readable sealed projection
+ok 25 - cut before a move commit keeps the old folder and a readable sealed projection
+  ---
+  duration_ms: 63.490434
+  type: 'test'
+  ...
+# Subtest: committed move keeps the new folder, one seal, and historical folder extensions
+ok 26 - committed move keeps the new folder, one seal, and historical folder extensions
+  ---
+  duration_ms: 55.783296
+  type: 'test'
+  ...
+# Subtest: sequence gap refuses the next seal and leaves the existing marker
+ok 27 - sequence gap refuses the next seal and leaves the existing marker
+  ---
+  duration_ms: 64.165482
+  type: 'test'
+  ...
+# Subtest: interrupted multi-game add keeps a journaled prefix and resumes without duplicates
+ok 28 - interrupted multi-game add keeps a journaled prefix and resumes without duplicates
+  ---
+  duration_ms: 206.44988
+  type: 'test'
+  ...
+# Subtest: disk error during a move rolls back the folder and the seal
+ok 29 - disk error during a move rolls back the folder and the seal
+  ---
+  duration_ms: 35.189123
+  type: 'test'
+  ...
+# Subtest: concurrent reader sees a complete old or complete new move
+ok 30 - concurrent reader sees a complete old or complete new move
+  ---
+  duration_ms: 30.09562
+  type: 'test'
+  ...
+# Subtest: rename stays atomic with its title seal
+ok 31 - rename stays atomic with its title seal
+  ---
+  duration_ms: 33.581589
+  type: 'test'
+  ...
+# Subtest: structural edits commit with their seal and roll back together
+ok 32 - structural edits commit with their seal and roll back together
+  ---
+  duration_ms: 158.950745
+  type: 'test'
+  ...
+# Subtest: vc10 published fixture accepts a published move and keeps the moved row
+ok 33 - vc10 published fixture accepts a published move and keeps the moved row
+  ---
+  duration_ms: 625.922587
+  type: 'test'
+  ...
+# Subtest: vc10 sealed fixture resumes, then a move stays durable across reopen
+ok 34 - vc10 sealed fixture resumes, then a move stays durable across reopen
+  ---
+  duration_ms: 3072.432343
+  type: 'test'
+  ...
+# Subtest: vc11 fixture resumes from cursor 500, then a move stays durable across reopen
+ok 35 - vc11 fixture resumes from cursor 500, then a move stays durable across reopen
+  ---
+  duration_ms: 3140.070921
+  type: 'test'
+  ...
+# (node:20969) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/lot1bRegression.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:20969) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# [anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+# Subtest: legacy seals from the Lot 0 revision stay readable and accept the next mutation
+ok 36 - legacy seals from the Lot 0 revision stay readable and accept the next mutation
+  ---
+  duration_ms: 740.521577
+  type: 'test'
+  ...
+# Subtest: interrupted import closes readers, mutations, backup and restore until the same digest resumes
+ok 37 - interrupted import closes readers, mutations, backup and restore until the same digest resumes
+  ---
+  duration_ms: 212.315062
+  type: 'test'
+  ...
+# Subtest: resume refuses a header change and keeps the stored header
+ok 38 - resume refuses a header change and keeps the stored header
+  ---
+  duration_ms: 137.246037
+  type: 'test'
+  ...
+# Subtest: completed import replay distinguishes identity, conflict, and a later rename
+ok 39 - completed import replay distinguishes identity, conflict, and a later rename
+  ---
+  duration_ms: 137.62257
+  type: 'test'
+  ...
+# Subtest: invalid import folder is refused before the journal, and a corrected import can proceed
+ok 40 - invalid import folder is refused before the journal, and a corrected import can proceed
+  ---
+  duration_ms: 121.910162
+  type: 'test'
+  ...
+# Subtest: disk error during seal write rolls back the move, and finalization error keeps the journal
+ok 41 - disk error during seal write rolls back the move, and finalization error keeps the journal
+  ---
+  duration_ms: 119.431469
+  type: 'test'
+  ...
+# (node:20993) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/migration02c.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:20993) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: vc30 mixed compressed, parked roots, exact copies, routed reads, no fallback after edit
+ok 42 - vc30 mixed compressed, parked roots, exact copies, routed reads, no fallback after edit
+  ---
+  duration_ms: 234.868488
+  type: 'test'
+  ...
+# Subtest: flat v1 chunks, huge annotated PGN, absent, explicit null, empty v2
+ok 43 - flat v1 chunks, huge annotated PGN, absent, explicit null, empty v2
+  ---
+  duration_ms: 94.599958
+  type: 'test'
+  ...
+# Subtest: absence, native limits, malformed payloads, restore and ownership fail closed
+ok 44 - absence, native limits, malformed payloads, restore and ownership fail closed
+  ---
+  duration_ms: 67.160035
+  type: 'test'
+  ...
+# Subtest: generation, changed source, altered projection, false batch digest and disk full
+ok 45 - generation, changed source, altered projection, false batch digest and disk full
+  ---
+  duration_ms: 108.565148
+  type: 'test'
+  ...
+# Subtest: A B A without any intermediate read retires old repo, UI and journal
+ok 46 - A B A without any intermediate read retires old repo, UI and journal
+  ---
+  duration_ms: 16.362341
+  type: 'test'
+  ...
+# Subtest: two connections cannot reserve the same target for different revisions
+ok 47 - two connections cannot reserve the same target for different revisions
+  ---
+  duration_ms: 35.205778
+  type: 'test'
+  ...
+# Subtest: SIGKILL and two cold resumes before_prepare
+ok 48 - SIGKILL and two cold resumes before_prepare
+  ---
+  duration_ms: 700.029879
+  type: 'test'
+  ...
+# Subtest: SIGKILL and two cold resumes prepared
+ok 49 - SIGKILL and two cold resumes prepared
+  ---
+  duration_ms: 668.396802
+  type: 'test'
+  ...
+# Subtest: SIGKILL and two cold resumes inside_batch
+ok 50 - SIGKILL and two cold resumes inside_batch
+  ---
+  duration_ms: 613.522965
+  type: 'test'
+  ...
+# Subtest: SIGKILL and two cold resumes before_commit
+ok 51 - SIGKILL and two cold resumes before_commit
+  ---
+  duration_ms: 629.960062
+  type: 'test'
+  ...
+# Subtest: SIGKILL and two cold resumes after_commit
+ok 52 - SIGKILL and two cold resumes after_commit
+  ---
+  duration_ms: 567.385011
+  type: 'test'
+  ...
+# Subtest: SIGKILL and two cold resumes closed
+ok 53 - SIGKILL and two cold resumes closed
+  ---
+  duration_ms: 632.067338
+  type: 'test'
+  ...
+# Subtest: SIGKILL and two cold resumes validating
+ok 54 - SIGKILL and two cold resumes validating
+  ---
+  duration_ms: 653.88573
+  type: 'test'
+  ...
+# Subtest: SIGKILL and two cold resumes before_publish
+ok 55 - SIGKILL and two cold resumes before_publish
+  ---
+  duration_ms: 669.020856
+  type: 'test'
+  ...
+# Subtest: SIGKILL and two cold resumes publishing
+ok 56 - SIGKILL and two cold resumes publishing
+  ---
+  duration_ms: 672.958534
+  type: 'test'
+  ...
+# Subtest: SIGKILL and two cold resumes published
+ok 57 - SIGKILL and two cold resumes published
+  ---
+  duration_ms: 603.091052
+  type: 'test'
+  ...
+# Subtest: two simultaneous runners, one reservation and one visible generation
+ok 58 - two simultaneous runners, one reservation and one visible generation
+  ---
+  duration_ms: 96.400185
+  type: 'test'
+  ...
+# Subtest: pending identity survives a killed worker, old generation stays visible before publication
+ok 59 - pending identity survives a killed worker, old generation stays visible before publication
+  ---
+  duration_ms: 415.204452
+  type: 'test'
+  ...
+# Subtest: disk estimate refuses a too-small freeBytes probe and keeps historical bytes
+ok 60 - disk estimate refuses a too-small freeBytes probe and keeps historical bytes
+  ---
+  duration_ms: 34.805197
+  type: 'test'
+  ...
+# Subtest: successive interruptions of one migration resume idempotently without duplicating rows
+ok 61 - successive interruptions of one migration resume idempotently without duplicating rows
+  ---
+  duration_ms: 216.112045
+  type: 'test'
+  ...
+# Subtest: legacy library reads are suspended while the migration lock is held
+ok 62 - legacy library reads are suspended while the migration lock is held
+  ---
+  duration_ms: 8.480614
+  type: 'test'
+  ...
+# Subtest: no synthetic seal, future SQLite or broken publication cannot select a stale backend
+ok 63 - no synthetic seal, future SQLite or broken publication cannot select a stale backend
+  ---
+  duration_ms: 25.372297
+  type: 'test'
+  ...
+# (node:21005) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/pass5MutationPerf.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:21005) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# [anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+# Subtest: pass5: targeted edits stay on one generation and avoid full-library copy growth
+ok 64 - pass5: targeted edits stay on one generation and avoid full-library copy growth
+  ---
+  duration_ms: 373.890329
+  type: 'test'
+  ...
+# (node:21030) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/pass5ScaleBench.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:21030) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# {"n":100,"marks":{"migrate":154,"firstPage":29,"search":9,"openGame":2,"createFolder":56,"rename":16,"move":29},"sql":1507,"peakFile":491520,"mutations":2,"sourceIntact":true}
+# Subtest: pass5 scale bench n=100
+ok 65 - pass5 scale bench n=100
+  ---
+  duration_ms: 319.777276
+  type: 'test'
+  ...
+# {"n":1000,"marks":{"migrate":901,"firstPage":13,"search":5,"openGame":1,"createFolder":13,"rename":2,"move":34},"sql":2074,"peakFile":3682304,"mutations":2,"sourceIntact":true}
+# Subtest: pass5 scale bench n=1000
+ok 66 - pass5 scale bench n=1000
+  ---
+  duration_ms: 994.41321
+  type: 'test'
+  ...
+# {"n":5000,"marks":{"migrate":3320,"firstPage":24,"search":8,"openGame":1,"createFolder":11,"rename":2,"move":18},"sql":4594,"peakFile":17993728,"mutations":2,"sourceIntact":true}
+# Subtest: pass5 scale bench n=5000
+ok 67 - pass5 scale bench n=5000
+  ---
+  duration_ms: 3438.858343
+  type: 'test'
+  ...
+# (node:21046) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/pass6RehearsalPrep.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:21046) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: pass6: rehearsal Expo variant is isolated beside Lab/Preview
+ok 68 - pass6: rehearsal Expo variant is isolated beside Lab/Preview
+  ---
+  duration_ms: 1.430979
+  type: 'test'
+  ...
+# Subtest: pass6: prep report, physical harness, active store injection and gates
+ok 69 - pass6: prep report, physical harness, active store injection and gates
+  ---
+  duration_ms: 115.060808
+  type: 'test'
+  ...
+# (node:21074) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/product02c.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:21074) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: store: saturated compressed library, offline reads and durable rename guest
+ok 70 - store: saturated compressed library, offline reads and durable rename guest
+  ---
+  duration_ms: 298.654359
+  type: 'test'
+  ...
+# Subtest: store: saturated compressed library, offline reads and durable rename A
+ok 71 - store: saturated compressed library, offline reads and durable rename A
+  ---
+  duration_ms: 245.49207
+  type: 'test'
+  ...
+# Subtest: store: fail closed on a pending restore, changed owner, ABA and late UI result
+ok 72 - store: fail closed on a pending restore, changed owner, ABA and late UI result
+  ---
+  duration_ms: 26.431617
+  type: 'test'
+  ...
+# Subtest: legacy consumers and startup suspend without lab marker, interrupted=false
+ok 73 - legacy consumers and startup suspend without lab marker, interrupted=false
+  ---
+  duration_ms: 110.649537
+  type: 'test'
+  ...
+# Subtest: legacy consumers and startup suspend without lab marker, interrupted=true
+ok 74 - legacy consumers and startup suspend without lab marker, interrupted=true
+  ---
+  duration_ms: 48.214989
+  type: 'test'
+  ...
+# Subtest: store: oversized compatibility view requires pages and PGN corruption rolls back rename
+ok 75 - store: oversized compatibility view requires pages and PGN corruption rolls back rename
+  ---
+  duration_ms: 741.53232
+  type: 'test'
+  ...
+# Subtest: legacy: discard while reading cannot recreate an unfiled folder or display a stale view
+ok 76 - legacy: discard while reading cannot recreate an unfiled folder or display a stale view
+  ---
+  duration_ms: 0.38453
+  type: 'test'
+  ...
+# Subtest: reject changed workspace generation, damaged proof and incomplete SQL schema without KV fallback
+ok 77 - reject changed workspace generation, damaged proof and incomplete SQL schema without KV fallback
+  ---
+  duration_ms: 39.535604
+  type: 'test'
+  ...
+# (node:21130) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/publishedPersonalBackupRestoreProjection.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:21130) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# [anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+# Subtest: Sauvegardes summary and restore preview count different categories
+ok 78 - Sauvegardes summary and restore preview count different categories
+  ---
+  duration_ms: 123.364479
+  type: 'test'
+  ...
+# Subtest: structural move: sealed archive and live SQL differ on g1 folder_id, revision, updated_at
+ok 79 - structural move: sealed archive and live SQL differ on g1 folder_id, revision, updated_at
+  ---
+  duration_ms: 2069.46275
+  type: 'test'
+  ...
+# Subtest: mutated 1001 .anychess restore verifies the live projection and restores the export
+ok 80 - mutated 1001 .anychess restore verifies the live projection and restores the export
+  ---
+  duration_ms: 5988.673822
+  type: 'test'
+  ...
+# Subtest: rename-only 1001 restore reverts drift and restores the export digest
+ok 81 - rename-only 1001 restore reverts drift and restores the export digest
+  ---
+  duration_ms: 5184.104807
+  type: 'test'
+  ...
+# Subtest: added folder still fails the sealed projection, and live restore succeeds
+ok 82 - added folder still fails the sealed projection, and live restore succeeds
+  ---
+  duration_ms: 134.410626
+  type: 'test'
+  ...
+# Subtest: rehearsal console reads identity before session attach and samples the durable barrier
+ok 83 - rehearsal console reads identity before session attach and samples the durable barrier
+  ---
+  duration_ms: 1.120351
+  type: 'test'
+  ...
+# Subtest: restore failure copy requires a verified previous generation
+ok 84 - restore failure copy requires a verified previous generation
+  ---
+  duration_ms: 2.240319
+  type: 'test'
+  ...
+# (node:21178) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/publishedPersonalBackupRestoreRecovery.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:21178) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# [anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+# Subtest: mutation matrix restores exported rows, not only counts
+ok 85 - mutation matrix restores exported rows, not only counts
+  ---
+  duration_ms: 6104.849478
+  type: 'test'
+  ...
+# Subtest: mutated 1001 .anychess restore matches exported rows and digest
+ok 86 - mutated 1001 .anychess restore matches exported rows and digest
+  ---
+  duration_ms: 6638.283646
+  type: 'test'
+  ...
+# Subtest: mutated 5000 .anychess restore matches exported rows and digest
+ok 87 - mutated 5000 .anychess restore matches exported rows and digest
+  ---
+  duration_ms: 27254.788203
+  type: 'test'
+  ...
+# Subtest: successive restores and reopen keep each target digest
+ok 88 - successive restores and reopen keep each target digest
+  ---
+  duration_ms: 612.439757
+  type: 'test'
+  ...
+# Subtest: failures before copy, during copy, before publication and after publication resume or roll back
+ok 89 - failures before copy, during copy, before publication and after publication resume or roll back
+  ---
+  duration_ms: 670.944251
+  type: 'test'
+  ...
+# Subtest: retryable restore failure keeps the intent; abort needs active-generation proof
+ok 90 - retryable restore failure keeps the intent; abort needs active-generation proof
+  ---
+  duration_ms: 157.451984
+  type: 'test'
+  ...
+# Subtest: controlled abort requires a live projection that still verifies
+ok 91 - controlled abort requires a live projection that still verifies
+  ---
+  duration_ms: 242.572468
+  type: 'test'
+  ...
+# Subtest: vc10 blocked sealed restore resumes on the fix path without wiping the active generation
+ok 92 - vc10 blocked sealed restore resumes on the fix path without wiping the active generation
+  ---
+  duration_ms: 595.872804
+  type: 'test'
+  ...
+# Subtest: a closed Node override stays expired and is not the native open path
+ok 93 - a closed Node override stays expired and is not the native open path
+  ---
+  duration_ms: 18.949277
+  type: 'test'
+  ...
+# Subtest: published restore entry point restores a mutated real .anychess file
+ok 94 - published restore entry point restores a mutated real .anychess file
+  ---
+  duration_ms: 1038.558654
+  type: 'test'
+  ...
+# Subtest: pending sealed restore exposes real phase and cursor without opening the product route
+ok 95 - pending sealed restore exposes real phase and cursor without opening the product route
+  ---
+  duration_ms: 489.70035
+  type: 'test'
+  ...
+# Subtest: projection_mismatch and count_mismatch keep restore_apply classification
+ok 96 - projection_mismatch and count_mismatch keep restore_apply classification
+  ---
+  duration_ms: 0.557622
+  type: 'test'
+  ...
+# (node:21218) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/publishedPersonalBackupRoundTrip.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:21218) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# [anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+# Subtest: published library: legacy createPersonalBackup admits consumer_suspended (Pixel root cause)
+ok 97 - published library: legacy createPersonalBackup admits consumer_suspended (Pixel root cause)
+  ---
+  duration_ms: 46.765522
+  type: 'test'
+  ...
+# Subtest: published library: createPersonalBackup routes via workspace port to a restorable .anychess
+ok 98 - published library: createPersonalBackup routes via workspace port to a restorable .anychess
+  ---
+  duration_ms: 93.49295
+  type: 'test'
+  ...
+# Subtest: published library: full .anychess content compare (games/moves/folders/annotations/openings/prefs)
+ok 99 - published library: full .anychess content compare (games/moves/folders/annotations/openings/prefs)
+  ---
+  duration_ms: 183.102949
+  type: 'test'
+  ...
+# Subtest: empty restore_intent is not a live durable barrier (Pixel lastVerify sticky)
+ok 100 - empty restore_intent is not a live durable barrier (Pixel lastVerify sticky)
+  ---
+  duration_ms: 23.351078
+  type: 'test'
+  ...
+# Subtest: RecoveryPort db getter survives close+reopen (sqlite_handle_expired root)
+ok 101 - RecoveryPort db getter survives close+reopen (sqlite_handle_expired root)
+  ---
+  duration_ms: 20.454537
+  type: 'test'
+  ...
+# Subtest: Pixel vc7: published SQLite + mutation + snapshot budget still exports a complete .anychess
+ok 102 - Pixel vc7: published SQLite + mutation + snapshot budget still exports a complete .anychess
+  ---
+  duration_ms: 1637.012331
+  type: 'test'
+  ...
+# Subtest: published backup walks folder pages beyond the 25-row UI slice
+ok 103 - published backup walks folder pages beyond the 25-row UI slice
+  ---
+  duration_ms: 438.965562
+  type: 'test'
+  ...
+# Subtest: published library: move is visible in live .anychess export digest
+ok 104 - published library: move is visible in live .anychess export digest
+  ---
+  duration_ms: 54.737606
+  type: 'test'
+  ...
+# Subtest: successive personal restores keep services coherent
+ok 105 - successive personal restores keep services coherent
+  ---
+  duration_ms: 312.108638
+  type: 'test'
+  ...
+# (node:21230) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/recovery04.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:21230) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# [anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+# Subtest: actual corpus, KV quota and second score SQLite file: never signal partial success
+ok 106 - actual corpus, KV quota and second score SQLite file: never signal partial success
+  ---
+  duration_ms: 228.762435
+  type: 'test'
+  ...
+# Subtest: kill without token after copy and after publication, resume using only durable files
+ok 107 - kill without token after copy and after publication, resume using only durable files
+  ---
+  duration_ms: 3525.373807
+  type: 'test'
+  ...
+# Subtest: refuse concurrent changes before staging or between documents; preserve late value
+ok 108 - refuse concurrent changes before staging or between documents; preserve late value
+  ---
+  duration_ms: 95.711391
+  type: 'test'
+  ...
+# Subtest: damaged private safety or disk full suspends recovery
+ok 109 - damaged private safety or disk full suspends recovery
+  ---
+  duration_ms: 70.6019
+  type: 'test'
+  ...
+# Subtest: damaged private target or disk full suspends recovery
+ok 110 - damaged private target or disk full suspends recovery
+  ---
+  duration_ms: 69.296803
+  type: 'test'
+  ...
+# Subtest: CloudSyncEngine offline published paths, per-owner parked corpus, stale caches and rollback
+ok 111 - CloudSyncEngine offline published paths, per-owner parked corpus, stale caches and rollback
+  ---
+  duration_ms: 211.373403
+  type: 'test'
+  ...
+# Subtest: explicit store edits preserve extensions and tombstones with targeted mutations without legacy writes
+ok 112 - explicit store edits preserve extensions and tombstones with targeted mutations without legacy writes
+  ---
+  duration_ms: 180.408408
+  type: 'test'
+  ...
+# Subtest: killed during account transition: SQL epoch, owner and corpus remain together
+ok 113 - killed during account transition: SQL epoch, owner and corpus remain together
+  ---
+  duration_ms: 592.723972
+  type: 'test'
+  ...
+# (node:21302) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/rehearsalBootPixelPublished.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:21302) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: openPublishedStore refuses AsyncLike KV without product rehearsal (Stable safety)
+ok 114 - openPublishedStore refuses AsyncLike KV without product rehearsal (Stable safety)
+  ---
+  duration_ms: 30.685877
+  type: 'test'
+  ...
+# Subtest: openPublishedStore accepts AsyncLike KV on product rehearsal (Android path)
+ok 115 - openPublishedStore accepts AsyncLike KV on product rehearsal (Android path)
+  ---
+  duration_ms: 20.353161
+  type: 'test'
+  ...
+# Subtest: Pixel published state: 100 games / 2 folders / marker 2 / seal / prefs via product bundle
+ok 116 - Pixel published state: 100 games / 2 folders / marker 2 / seal / prefs via product bundle
+  ---
+  duration_ms: 113.990326
+  type: 'test'
+  ...
+# Subtest: bootstrap + second boot on published Pixel-like AsyncLike state reaches ready
+ok 117 - bootstrap + second boot on published Pixel-like AsyncLike state reaches ready
+  ---
+  duration_ms: 107.375482
+  type: 'test'
+  ...
+# Subtest: startupFailure preserves synthetic_only as technicalCause (not opaque unknown)
+ok 118 - startupFailure preserves synthetic_only as technicalCause (not opaque unknown)
+  ---
+  duration_ms: 1.084149
+  type: 'test'
+  ...
+# (node:21314) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/rehearsalBootVc2.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:21314) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: vc2: layout boots rehearsal before product runStorageMigrations
+ok 119 - vc2: layout boots rehearsal before product runStorageMigrations
+  ---
+  duration_ms: 1.131161
+  type: 'test'
+  ...
+# Subtest: vc2: detection uses APP_CLIENT inline (Lab vc2 lesson) without Constants
+ok 120 - vc2: detection uses APP_CLIENT inline (Lab vc2 lesson) without Constants
+  ---
+  duration_ms: 0.323305
+  type: 'test'
+  ...
+# Subtest: vc2: versionCode keeps package and does not bump distributed codes
+ok 121 - vc2: versionCode keeps package and does not bump distributed codes
+  ---
+  duration_ms: 0.716661
+  type: 'test'
+  ...
+# Subtest: vc2: virgin-like synthetic sandbox stamps via recovery then publishes 100 games
+ok 122 - vc2: virgin-like synthetic sandbox stamps via recovery then publishes 100 games
+  ---
+  duration_ms: 147.121507
+  type: 'test'
+  ...
+# Subtest: vc2: premature known key without marker recovers as blocked_vc1_synthetic
+ok 123 - vc2: premature known key without marker recovers as blocked_vc1_synthetic
+  ---
+  duration_ms: 85.285568
+  type: 'test'
+  ...
+# Subtest: vc2: unknown keys without marker stay blocked (no blind stamp)
+ok 124 - vc2: unknown keys without marker stay blocked (no blind stamp)
+  ---
+  duration_ms: 6.596518
+  type: 'test'
+  ...
+# Subtest: vc2: two consecutive boots preserve edits after publish
+ok 125 - vc2: two consecutive boots preserve edits after publish
+  ---
+  duration_ms: 101.458476
+  type: 'test'
+  ...
+# Subtest: vc2: published sqlite accepted by product migrations without legacy reactivation
+ok 126 - vc2: published sqlite accepted by product migrations without legacy reactivation
+  ---
+  duration_ms: 72.534937
+  type: 'test'
+  ...
+# Subtest: vc2: Preview and Stable marker_missing protections stay strict
+ok 127 - vc2: Preview and Stable marker_missing protections stay strict
+  ---
+  duration_ms: 1.863819
+  type: 'test'
+  ...
+# Subtest: vc2: bootstrap refused when not rehearsal runtime
+ok 128 - vc2: bootstrap refused when not rehearsal runtime
+  ---
+  duration_ms: 4.143747
+  type: 'test'
+  ...
+# (node:21327) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/rehearsalBootVc3.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:21327) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: vc3: Pixel vc2 diagnostic state recovers without wipe (exact 5 keys)
+ok 129 - vc3: Pixel vc2 diagnostic state recovers without wipe (exact 5 keys)
+  ---
+  duration_ms: 159.4428
+  type: 'test'
+  ...
+# Subtest: vc3: each preference key alone is recoverable
+ok 130 - vc3: each preference key alone is recoverable
+  ---
+  duration_ms: 351.323408
+  type: 'test'
+  ...
+# Subtest: vc3: corrupted preference stays blocked with diagnostic reasons
+ok 131 - vc3: corrupted preference stays blocked with diagnostic reasons
+  ---
+  duration_ms: 6.871069
+  type: 'test'
+  ...
+# Subtest: vc3: unknown business key stays blocked
+ok 132 - vc3: unknown business key stays blocked
+  ---
+  duration_ms: 5.761062
+  type: 'test'
+  ...
+# Subtest: vc3: interrupted restore journal blocks recovery
+ok 133 - vc3: interrupted restore journal blocks recovery
+  ---
+  duration_ms: 4.991694
+  type: 'test'
+  ...
+# Subtest: vc3: real cloud session blocks preference-only recovery
+ok 134 - vc3: real cloud session blocks preference-only recovery
+  ---
+  duration_ms: 7.001724
+  type: 'test'
+  ...
+# Subtest: vc3: second boot after Pixel recovery does not remigrate
+ok 135 - vc3: second boot after Pixel recovery does not remigrate
+  ---
+  duration_ms: 93.874526
+  type: 'test'
+  ...
+# Subtest: vc3: PreferencesStore does not invent keys before rehearsal marker
+ok 136 - vc3: PreferencesStore does not invent keys before rehearsal marker
+  ---
+  duration_ms: 3.742642
+  type: 'test'
+  ...
+# Subtest: vc3: versionCode keeps package; Stable/Preview/Lab untouched
+ok 137 - vc3: versionCode keeps package; Stable/Preview/Lab untouched
+  ---
+  duration_ms: 0.865546
+  type: 'test'
+  ...
+# Subtest: vc3: Preview and Stable still refuse marker_missing with preference residue
+ok 138 - vc3: Preview and Stable still refuse marker_missing with preference residue
+  ---
+  duration_ms: 2.172533
+  type: 'test'
+  ...
+# Subtest: vc3: truly virgin rehearsal stamps and publishes 100 games
+ok 139 - vc3: truly virgin rehearsal stamps and publishes 100 games
+  ---
+  duration_ms: 75.523248
+  type: 'test'
+  ...
+# Subtest: vc3: unexpected game rows without seal stay blocked
+ok 140 - vc3: unexpected game rows without seal stay blocked
+  ---
+  duration_ms: 5.348675
+  type: 'test'
+  ...
+# Subtest: vc3: interruption before marker leaves storage recoverable
+ok 141 - vc3: interruption before marker leaves storage recoverable
+  ---
+  duration_ms: 75.276406
+  type: 'test'
+  ...
+# (node:21339) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/rehearsalBootVc4Deadlock.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:21339) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: vc4: identity via corpus facade inside withTransaction hangs (reproduction)
+ok 142 - vc4: identity via corpus facade inside withTransaction hangs (reproduction)
+  ---
+  duration_ms: 406.287011
+  type: 'test'
+  ...
+# Subtest: vc4: migrateSynthetic unwraps facade and completes on queued SQLite
+ok 143 - vc4: migrateSynthetic unwraps facade and completes on queued SQLite
+  ---
+  duration_ms: 31.495535
+  type: 'test'
+  ...
+# Subtest: vc4: bootstrap with corpus facade publishes without hang
+ok 144 - vc4: bootstrap with corpus facade publishes without hang
+  ---
+  duration_ms: 118.179855
+  type: 'test'
+  ...
+# (node:21351) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/rehearsalBootVc4Recovery.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:21351) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: vc4: resumes when marker+owner+fixture already present
+ok 145 - vc4: resumes when marker+owner+fixture already present
+  ---
+  duration_ms: 66.287337
+  type: 'test'
+  ...
+# Subtest: vc4: resumes preference residue + partial stamp (marker missing, owner set)
+ok 146 - vc4: resumes preference residue + partial stamp (marker missing, owner set)
+  ---
+  duration_ms: 87.209898
+  type: 'test'
+  ...
+# Subtest: vc4: second boot after publish keeps edits
+ok 147 - vc4: second boot after publish keeps edits
+  ---
+  duration_ms: 120.928655
+  type: 'test'
+  ...
+# (node:21371) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/rehearsalBuildIdentity.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: native versionCode parser accepts PackageManager strings only
+ok 148 - native versionCode parser accepts PackageManager strings only
+  ---
+  duration_ms: 0.669413
+  type: 'test'
+  ...
+# Subtest: bundle origin distinguishes embedded APK, Expo update, and Metro
+ok 149 - bundle origin distinguishes embedded APK, Expo update, and Metro
+  ---
+  duration_ms: 0.580313
+  type: 'test'
+  ...
+# Subtest: identity mismatch flags native/JS SHA split and Expo update loads
+ok 150 - identity mismatch flags native/JS SHA split and Expo update loads
+  ---
+  duration_ms: 0.128838
+  type: 'test'
+  ...
+# Subtest: rehearsal console source exposes native/JS provenance rows
+ok 151 - rehearsal console source exposes native/JS provenance rows
+  ---
+  duration_ms: 1.120364
+  type: 'test'
+  ...
+# (node:21379) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/rehearsalProductPathMutations.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:21379) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: AsyncLike product path: rename + move + annotate + delete synthetic game
+ok 152 - AsyncLike product path: rename + move + annotate + delete synthetic game
+  ---
+  duration_ms: 154.086317
+  type: 'test'
+  ...
+# Subtest: AsyncLike product path: preference document remains readable after publish
+ok 153 - AsyncLike product path: preference document remains readable after publish
+  ---
+  duration_ms: 26.735399
+  type: 'test'
+  ...
+# (node:21387) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/rehearsalSessionRestoreBoot.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:21387) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# [anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+# Subtest: stall watchdog stays 15s and a completed boot has not stalled
+ok 154 - stall watchdog stays 15s and a completed boot has not stalled
+  ---
+  duration_ms: 1.406107
+  type: 'test'
+  ...
+# Subtest: unknown rename edit is refused and does not seal a mutation
+ok 155 - unknown rename edit is refused and does not seal a mutation
+  ---
+  duration_ms: 67.211213
+  type: 'test'
+  ...
+# Subtest: product boot resumes a sealed 1001-game restore_intent while diagnostics poll
+ok 156 - product boot resumes a sealed 1001-game restore_intent while diagnostics poll
+  ---
+  duration_ms: 4468.285997
+  type: 'test'
+  ...
+# Subtest: product boot resumes a mid-copy restore left at cursor 500
+ok 157 - product boot resumes a mid-copy restore left at cursor 500
+  ---
+  duration_ms: 4582.752039
+  type: 'test'
+  ...
+# (node:21387) ExperimentalWarning: The MockTimers API is an experimental feature and might change at any time
+# Subtest: product boot resumes a generation 7 to 8 sealed restore without resetting prior generations
+ok 158 - product boot resumes a generation 7 to 8 sealed restore without resetting prior generations
+  ---
+  duration_ms: 22243.883441
+  type: 'test'
+  ...
+# Subtest: watchdog stays clear at 14999 ms and stalls at 15000 ms
+ok 159 - watchdog stays clear at 14999 ms and stalls at 15000 ms
+  ---
+  duration_ms: 1.194706
+  type: 'test'
+  ...
+# Subtest: an identical progress repeat does not rearm the watchdog, and a verified cursor does
+ok 160 - an identical progress repeat does not rearm the watchdog, and a verified cursor does
+  ---
+  duration_ms: 0.574356
+  type: 'test'
+  ...
+# Subtest: a never-finishing promise is bounded by an external timeout and is not a poller delay
+ok 161 - a never-finishing promise is bounded by an external timeout and is not a poller delay
+  ---
+  duration_ms: 81.051126
+  type: 'test'
+  ...
+# (node:21399) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/secondPass02c.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:21399) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# [anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+# Subtest: published guest: page through every PGN beyond snapshot cap, picker search and ABA
+ok 162 - published guest: page through every PGN beyond snapshot cap, picker search and ABA
+  ---
+  duration_ms: 1127.268043
+  type: 'test'
+  ...
+# Subtest: legacy write already inside the fallback finishes before reservation, stale proof rejected
+ok 163 - legacy write already inside the fallback finishes before reservation, stale proof rejected
+  ---
+  duration_ms: 18.278586
+  type: 'test'
+  ...
+# Subtest: multi-document admission releases on failure and prevents reservation
+ok 164 - multi-document admission releases on failure and prevents reservation
+  ---
+  duration_ms: 16.386541
+  type: 'test'
+  ...
+# Subtest: backup, restore and account replacement refused before side effects, interrupted=true
+ok 165 - backup, restore and account replacement refused before side effects, interrupted=true
+  ---
+  duration_ms: 66.206997
+  type: 'test'
+  ...
+# Subtest: backup, restore and account replacement refused before side effects, interrupted=false
+ok 166 - backup, restore and account replacement refused before side effects, interrupted=false
+  ---
+  duration_ms: 80.862899
+  type: 'test'
+  ...
+# Subtest: document path before reservation: pages, picker and return to the first page
+ok 167 - document path before reservation: pages, picker and return to the first page
+  ---
+  duration_ms: 7.413331
+  type: 'test'
+  ...
+# (node:21415) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/workspace02c.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:21415) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# [anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+# Subtest: published archive retains exact extensions, ordering, annotations and sealed title after reopen
+ok 168 - published archive retains exact extensions, ordering, annotations and sealed title after reopen
+  ---
+  duration_ms: 2184.163121
+  type: 'test'
+  ...
+# Subtest: restore preserves later edits in old generation, survives interruption twice, idempotent after publication
+ok 169 - restore preserves later edits in old generation, survives interruption twice, idempotent after publication
+  ---
+  duration_ms: 560.81962
+  type: 'test'
+  ...
+# Subtest: A to guest to B to A on one file, rollback on wrong namespace, no implicit rebind
+ok 170 - A to guest to B to A on one file, rollback on wrong namespace, no implicit rebind
+  ---
+  duration_ms: 127.795863
+  type: 'test'
+  ...
+# Subtest: v2 envelope, historical v1 library, sibling preservation, damaged digest, concurrent edit and recovery
+ok 171 - v2 envelope, historical v1 library, sibling preservation, damaged digest, concurrent edit and recovery
+  ---
+  duration_ms: 90.441841
+  type: 'test'
+  ...
+# Subtest: a new binding cannot adopt an earlier workspace merely because its owner matches
+ok 172 - a new binding cannot adopt an earlier workspace merely because its owner matches
+  ---
+  duration_ms: 12.102386
+  type: 'test'
+  ...
+1..172
+# tests 225
+# suites 11
+# pass 225
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 110326.710709

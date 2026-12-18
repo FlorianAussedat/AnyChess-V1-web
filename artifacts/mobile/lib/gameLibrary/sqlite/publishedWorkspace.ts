@@ -1,6 +1,6 @@
 import type { OpeningsSqlDatabase as Db } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { readControl, recordWorkspace } from '../../openingsSqlite/workspaceControl.ts';
-import { rehearsalKind } from './isolatedRuntime.ts';
+import { publishedWorkspaceKind } from './publishedAdmission.ts';
 import { OpeningsCorpusKeyValueStorage } from '../../openingsSqlite/OpeningsCorpusKeyValueStorage.ts';
 import type { ScoreEvent } from '../../openingScore/score.ts';
 import { type KeyValueStorage } from '../../storage/KeyValueStorage.ts';
@@ -32,7 +32,7 @@ export async function checkedLibrary(raw: string, owner: string) {
 }
 
 async function current(tx: Db, space: FixtureSpace) {
-  rehearsalKind(space.kv);
+  publishedWorkspaceKind(space.kv);
   const { operation, epoch, generation, workspace, text } = await publishedLibraryText(tx, space);
   return { operation, epoch, generation, workspace, text };
 }

@@ -1,0 +1,34 @@
+TAP version 13
+# (node:29269) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/__tests__/lot2bRegression.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# (node:29269) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: restart reports the pending import and resumes it from the durable payload
+ok 1 - restart reports the pending import and resumes it from the durable payload
+  ---
+  duration_ms: 155.331944
+  type: 'test'
+  ...
+# Subtest: restart can abandon the pending import without resupplying the games
+ok 2 - restart can abandon the pending import without resupplying the games
+  ---
+  duration_ms: 84.74745
+  type: 'test'
+  ...
+# Subtest: restart resume refuses a missing payload and keeps the journal
+ok 3 - restart resume refuses a missing payload and keeps the journal
+  ---
+  duration_ms: 69.620718
+  type: 'test'
+  ...
+1..3
+# tests 3
+# suites 0
+# pass 3
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 769.544241

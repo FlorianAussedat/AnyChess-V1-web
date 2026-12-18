@@ -1,0 +1,60 @@
+(node:16108) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/isolatedRuntime.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:16108) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+{
+  "moveWithoutSeal": {
+    "cut": "cut_seal_before_commit",
+    "generation": "1",
+    "beforeFolder": "child",
+    "liveFolder": "root",
+    "beforeSeals": 0,
+    "afterSeals": 0,
+    "projectionSource": null,
+    "projectedFolder": null,
+    "projectionError": "projection_mismatch",
+    "liveMoveWithoutSeal": true,
+    "projectionFailed": true
+  },
+  "sequenceOverwrite": {
+    "generation": "1",
+    "markerBefore": "lot1-marker-3",
+    "markerAfter": "54e2916d8be18f8fb97e6c02c675558da4094b4c2f0643dd70feb4b940facfaf",
+    "overwritten": true
+  },
+  "importCommittedGames": 1,
+  "importPrefix": {
+    "cut": "cut_import_after_first_game",
+    "before": 8,
+    "after": 9,
+    "firstPresent": true,
+    "secondPresent": false,
+    "seals": 0,
+    "prefixWithoutSeal": true
+  },
+  "folderExtension": {
+    "beforeSource": "sealed",
+    "beforeExtension": {
+      "keep": "child"
+    },
+    "afterSource": "live",
+    "afterExtension": null,
+    "gameExtraBefore": {
+      "future": [
+        1,
+        2
+      ]
+    },
+    "gameExtraAfter": {
+      "future": [
+        1,
+        2
+      ]
+    },
+    "kvWritesDuringMove": 0,
+    "extensionLost": true
+  }
+}
+lot1 defects reproduced

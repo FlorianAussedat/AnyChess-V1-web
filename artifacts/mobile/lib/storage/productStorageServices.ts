@@ -37,7 +37,7 @@ export async function createPublishedStorageBundle(
     db: OpeningsSqlDatabase;
     reopen: () => Promise<OpeningsSqlDatabase>;
   },
-  kind: 'fixture' | 'rehearsal' = 'rehearsal',
+  kind: 'fixture' | 'rehearsal' | 'preview' = 'rehearsal',
 ): Promise<ProductStorageBundle> {
   const busy = getCombinedBusyLock();
   if (busy || libraryAdmissionBusy()) {
@@ -46,7 +46,9 @@ export async function createPublishedStorageBundle(
   const library =
     kind === 'rehearsal'
       ? await GameLibraryStore.forWorkspaceRehearsal(port)
-      : await GameLibraryStore.forPublishedFixture(port.db, port.owner, port.kv);
+      : kind === 'preview'
+        ? await GameLibraryStore.forPublishedPreview(port)
+        : await GameLibraryStore.forPublishedFixture(port.db, port.owner, port.kv);
   const corpus = new OpeningsCorpusKeyValueStorage(port.kv, async () => port.db);
   const { setActiveGameLibraryStore } = await import('../gameLibrary/activeLibraryStore.ts');
   setActiveGameLibraryStore(library);

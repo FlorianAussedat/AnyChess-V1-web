@@ -15,6 +15,11 @@ appId: com.anychess.storage.rehearsal
     visible:
       id: "rehearsal-console"
     timeout: 120000
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-open-library"
+    direction: DOWN
+    timeout: 60000
 - tapOn:
     id: "rehearsal-open-library"
 - extendedWaitUntil:
@@ -85,6 +90,11 @@ appId: com.anychess.storage.rehearsal
     visible:
       id: "rehearsal-console"
     timeout: 120000
+- scrollUntilVisible:
+    element:
+      id: "rehearsal-open-preferences"
+    direction: DOWN
+    timeout: 60000
 - tapOn:
     id: "rehearsal-open-preferences"
 - extendedWaitUntil:

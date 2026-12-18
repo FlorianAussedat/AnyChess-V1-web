@@ -15,13 +15,13 @@ on:
           - build
           - publish-existing
       git_ref:
-        description: Required. Trusted branch name or commit SHA to build/publish (must be on main or major-update/0.0.8). Never leave empty — empty falls back is removed to avoid building the workflow tip (e.g. main merge).
+        description: Required. Trusted branch name or commit SHA to build/publish (must be on main, major-update/0.0.8, or an explicitly listed TRUSTED_SHAS commit). Never leave empty.
         required: true
         type: string
       expected_version_code:
         description: Expected Android versionCode (must match checked-out sources)
         required: true
-        default: "28"
+        default: "31"
         type: string
       publish_release:
         description: After a successful build, also publish the GitHub prerelease
@@ -72,6 +72,10 @@ env:
   GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.workers.max=3 -Dorg.gradle.caching=true -Dkotlin.compiler.execution.strategy=in-process
   ORG_GRADLE_PROJECT_org.gradle.jvmargs: -Xmx4g -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8
   TRUSTED_BRANCHES: main major-update/0.0.8
+  # Exact compile SHAs only. Do not add feature branch names here.
+  # 0fe70aad: Preview 0.0.9 vc31 candidate, post-install SQLite arming still disarmed,
+  # eas.json accepted by EAS CLI 28.2.0. CI 3/3 green.
+  TRUSTED_SHAS: 0fe70aaddd945d0dc6e0e3779633df3847c5fefe
   PREVIEW_EAS_PROJECT_ID: f42b44f4-73ce-4752-82d9-38d12f094d55
   EAS_LOCAL_BUILD_WORKINGDIR: /tmp/eas-local-preview-work
   EAS_LOCAL_BUILD_ARTIFACTS_DIR: /tmp/anychess-preview-out
@@ -149,7 +153,16 @@ jobs:
             fi
           done
           if [ "${ok}" != "1" ]; then
-            echo "::error::Refusing git_ref outside trusted branches (${TRUSTED_BRANCHES}). Resolved ${SHA}. Input was '${GIT_REF_INPUT}'."
+            for allowed in ${TRUSTED_SHAS}; do
+              if [ "${SHA}" = "${allowed}" ]; then
+                ok=1
+                echo "Trusted: ${SHA} is an explicitly allowed candidate SHA"
+                break
+              fi
+            done
+          fi
+          if [ "${ok}" != "1" ]; then
+            echo "::error::Refusing git_ref outside trusted branches (${TRUSTED_BRANCHES}) or TRUSTED_SHAS (${TRUSTED_SHAS}). Resolved ${SHA}. Input was '${GIT_REF_INPUT}'."
             exit 1
           fi
 
@@ -360,6 +373,27 @@ jobs:
         run: |
           set -euo pipefail
           eas whoami
+          # EAS CLI rejects empty env strings anywhere in eas.json, including unused profiles.
+          # Rehearsal isolation stays in scripts/build-android-apk.mjs (blank public hosts).
+          node <<'NODE'
+          const fs = require('fs');
+          const eas = JSON.parse(fs.readFileSync('eas.json', 'utf8'));
+          let stripped = 0;
+          for (const profile of Object.values(eas.build || {})) {
+            const env = profile && profile.env;
+            if (!env || typeof env !== 'object') continue;
+            for (const [key, value] of Object.entries(env)) {
+              if (value === '') {
+                delete env[key];
+                stripped += 1;
+              }
+            }
+          }
+          if (stripped) {
+            fs.writeFileSync('eas.json', JSON.stringify(eas, null, 2) + '\n');
+            console.log('Removed ' + stripped + ' empty eas.json env value(s) before EAS validation');
+          }
+          NODE
           ANYCHESS_VARIANT=preview eas init --id "${PREVIEW_EAS_PROJECT_ID}" --non-interactive
           ANYCHESS_VARIANT=preview eas env:pull --environment preview --path .env --non-interactive
           # Merge eas.json profile.env into .env. env:pull only covers the EAS "preview"
@@ -448,7 +482,7 @@ jobs:
             console.error('Source versionCode', config.android.versionCode, '!= expected', expected);
             process.exit(1);
           }
-          if (config.android.package !== 'com.anychess.preview' || config.version !== '0.0.8') {
+          if (config.android.package !== 'com.anychess.preview' || config.version !== '0.0.9') {
             console.error('Unexpected Preview identity', config.android.package, config.version);
             process.exit(1);
           }
@@ -637,7 +671,7 @@ jobs:
             --version-code "${EXPECTED_VERSION_CODE}" \
             --require-native \
             --expected-git-sha "${APP_SHA}"
-          FINAL="AnyChess-Preview-0.0.8-vc${EXPECTED_VERSION_CODE}-${SHORT_SHA}.apk"
+          FINAL="AnyChess-Preview-0.0.9-vc${EXPECTED_VERSION_CODE}-${SHORT_SHA}.apk"
           mv "$APK" "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}/${FINAL}"
           SHA256="$(sha256sum "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}/${FINAL}" | awk '{print $1}')"
           export FINAL SHA256
@@ -677,7 +711,7 @@ jobs:
           fs.writeFileSync(`${apk}.provenance.json`, `${JSON.stringify(provenance, null, 2)}\n`);
           console.log(`Provenance OK appSha=${provenance.appSha} embedded=${json.embeddedGitSha} via ${json.embeddedGitShaSource}`);
           NODE
-          ARTIFACT_NAME="AnyChess-Preview-0.0.8-vc${EXPECTED_VERSION_CODE}-${SHORT_SHA}"
+          ARTIFACT_NAME="AnyChess-Preview-0.0.9-vc${EXPECTED_VERSION_CODE}-${SHORT_SHA}"
           mkdir -p "/tmp/anychess-preview-artifact/${ARTIFACT_NAME}"
           cp "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}/${FINAL}" "/tmp/anychess-preview-artifact/${ARTIFACT_NAME}/"
           cp "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}/${FINAL}.provenance.json" "/tmp/anychess-preview-artifact/${ARTIFACT_NAME}/"
@@ -832,7 +866,7 @@ jobs:
             esac
             if [ -z "${NAME}" ]; then
               NAME="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts" \
-                --jq '.artifacts[].name' | grep -E '^AnyChess-Preview-0\.0\.8-vc[0-9]+-[0-9a-f]+$' | head -n1 || true)"
+                --jq '.artifacts[].name' | grep -E '^AnyChess-Preview-0\.0\.9-vc[0-9]+-[0-9a-f]+$' | head -n1 || true)"
             fi
             if [ -z "${NAME}" ]; then
               echo "::error::Could not resolve Preview artifact name for run ${RUN_ID}"
@@ -840,7 +874,7 @@ jobs:
             fi
           fi
           gh run download "${RUN_ID}" --repo "${GITHUB_REPOSITORY}" --name "${NAME}" --dir /tmp/anychess-preview-publish
-          APK="$(find /tmp/anychess-preview-publish -type f -name 'AnyChess-Preview-0.0.8-vc*.apk' | head -n1)"
+          APK="$(find /tmp/anychess-preview-publish -type f -name 'AnyChess-Preview-0.0.9-vc*.apk' | head -n1)"
           PROV="$(find /tmp/anychess-preview-publish -type f -name '*.provenance.json' | head -n1)"
           test -f "${APK}"
           test -f "${PROV}"
@@ -917,7 +951,16 @@ jobs:
               break;
             }
           }
-          if (!trusted) throw new Error('Provenance appSha is not on a trusted branch');
+          if (!trusted) {
+            const allowed = String(process.env.TRUSTED_SHAS || '')
+              .split(/\s+/)
+              .filter(Boolean);
+            if (allowed.includes(provenance.appSha)) {
+              trusted = true;
+              console.log(`Trusted appSha listed in TRUSTED_SHAS: ${provenance.appSha}`);
+            }
+          }
+          if (!trusted) throw new Error('Provenance appSha is not on a trusted branch or TRUSTED_SHAS');
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `app_sha=${provenance.appSha}\n`);
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `short=${provenance.appSha.slice(0, 7)}\n`);
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `version_code=${provenance.versionCode}\n`);
@@ -933,7 +976,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="v0.0.8-preview-${SHORT}"
+          TAG="v0.0.9-preview-${SHORT}"
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             echo "::error::Release ${TAG} already exists — refusing duplicate publish."
             exit 1
@@ -960,10 +1003,10 @@ jobs:
           TAG: ${{ env.tag }}
         run: |
           set -euo pipefail
-          NAME="AnyChess Preview 0.0.8 vc${VC} (${SHORT})"
+          NAME="AnyChess Preview 0.0.9 vc${VC} (${SHORT})"
           NOTES_FILE="$(mktemp)"
           cat > "${NOTES_FILE}" <<EOF
-          AnyChess Preview **0.0.8** · versionCode **${VC}** · \`${SHORT}\`
+          AnyChess Preview **0.0.9** · versionCode **${VC}** · \`${SHORT}\`
 
           - Package: \`com.anychess.preview\`
           - App commit: \`${APP_SHA}\`

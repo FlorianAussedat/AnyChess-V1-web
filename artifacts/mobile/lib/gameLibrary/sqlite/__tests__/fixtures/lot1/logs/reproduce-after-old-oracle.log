@@ -1,0 +1,18 @@
+(node:16532) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/isolatedRuntime.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:16532) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/historicalLibrary.ts:13
+  if (!ok) throw new Error(code);
+                 ^
+
+Error: mutation_sequence_gap
+    at requireProof (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/historicalLibrary.ts:13:18)
+    at mutationSequence (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/publishedArchive.ts:57:41)
+    at async sealMutation (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/publishedArchive.ts:81:19)
+    at async file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/rehearsalEdits.ts:248:13
+    at async file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/openingsSqlite/ExpoOpeningsSqlDatabase.ts:120:24
+
+Node.js v22.24.0

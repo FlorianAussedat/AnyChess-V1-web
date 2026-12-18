@@ -1,5 +1,6 @@
 import type { ScoreRemote } from '../openingScore/transport';
 import type { ScoreEvent } from '../openingScore/score';
+import type { LibrarySyncRemote } from '../gameLibrary/sqlite/librarySyncProtocol.ts';
 import { CloudOperationError } from './diagnostics.ts';
 import { classifyAuthProbe, type AccountProbe } from './deletionDecision.ts';
 import { authRequest, AuthTimeoutError, validAuthEmail } from './authRequest.ts';
@@ -504,6 +505,47 @@ export class SupabaseCloudRemote implements CloudRemote {
       },
       async pull(generation, after) {
         const response = await request('pull_opening_score_events', { p_generation: generation, p_after: after });
+        return response.json();
+      },
+    };
+  }
+
+  /**
+   * Paginated game-library journal remote (Lot 06).
+   * Requires prepared RPCs append/pull_library_sync_events — not applied to production.
+   */
+  gameLibraryRemote(ownerId: string): LibrarySyncRemote {
+    const request = async (name: string, args: Record<string, unknown>) => {
+      const url = resolveSupabaseUrl();
+      if (!url) throw new Error('unconfigured');
+      const response = await this.authorizedFetch(`${url}/rest/v1/rpc/${name}`, {
+        method: 'POST',
+        body: JSON.stringify({ ...args, p_expected_owner: ownerId }),
+      });
+      if (response.status === 404) {
+        throw new CloudOperationError('schema_missing', 'library.transfer', 'remote', 404);
+      }
+      if (!response.ok) throw remoteHttpError(response.status, await response.text(), 'library.transfer');
+      return response;
+    };
+    return {
+      async push(generation, events) {
+        await request('append_library_sync_events', {
+          p_generation: generation,
+          p_events: events.map((event) => ({
+            kind: event.kind,
+            id: event.id,
+            revision: event.revision,
+            digest: event.digest,
+            payload: event.payload,
+          })),
+        });
+      },
+      async pull(generation, after) {
+        const response = await request('pull_library_sync_events', {
+          p_generation: generation,
+          p_after: after,
+        });
         return response.json();
       },
     };

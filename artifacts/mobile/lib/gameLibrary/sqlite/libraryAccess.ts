@@ -63,6 +63,8 @@ export async function bindLibrary(
   return {
     backend: token.backend,
     run<T>(consumer: Consumer, operation: (repo: Local) => Promise<T>) {
+      // Stay on this handle. A nested call on an outer Expo connection queues
+      // behind the exclusive transaction and deadlocks.
       return db.withTransaction(async (tx) => {
         await current(tx);
         check(

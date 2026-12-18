@@ -57,8 +57,13 @@ test('pass6: rehearsal Expo variant is isolated beside Lab/Preview', () => {
   const eas = JSON.parse(readFileSync(join(root, 'eas.json'), 'utf8'));
   assert.equal(eas.build.rehearsal.env.ANYCHESS_VARIANT, 'rehearsal');
   assert.equal(eas.build.rehearsal.android.withoutCredentials, true);
+  for (const [profile, cfg] of Object.entries(eas.build as Record<string, { env?: Record<string, string> }>)) {
+    for (const [key, value] of Object.entries(cfg.env ?? {})) {
+      assert.notEqual(value, '', `${profile}.env.${key} must not be empty — EAS CLI rejects empty strings`);
+    }
+  }
   // Distributed versionCodes unchanged
-  assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 30);
+  assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 31);
   assert.equal(resolveAndroidVariant('storagelab').expo.android.versionCode, 13);
   assert.equal(resolveAndroidVariant('stable').expo.android.versionCode, 8);
 });
@@ -76,9 +81,16 @@ test('pass6: prep report, physical harness, active store injection and gates', a
 
   __resetPhysicalRehearsalForTests();
   assert.ok(listPhysicalFrontiers().includes('before_score_commit'));
+  __setProductRehearsalRuntimeForTests(false);
+  assert.throws(() => armPhysicalBreakpoint('after_publish'), /rehearsal_only/);
+  await maybeForceCloseAt('after_publish');
+  __setProductRehearsalRuntimeForTests(true);
   armPhysicalBreakpoint('after_publish');
   await assert.rejects(() => maybeForceCloseAt('after_publish'), /physical_force_close/);
+  __setProductRehearsalRuntimeForTests(false);
+  await maybeForceCloseAt('after_publish');
   clearPhysicalBreakpoint();
+  __setProductRehearsalRuntimeForTests(null);
   const anon = buildAnonymizedRehearsalReport();
   assert.equal(anon.kind, 'anychess.product-rehearsal.report.v1');
   assert.equal(anon.hits.length, 1);

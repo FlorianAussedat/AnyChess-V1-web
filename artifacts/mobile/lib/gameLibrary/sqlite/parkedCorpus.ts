@@ -5,6 +5,7 @@ import {
 } from '../../openingsSqlite/openingsCorpus.ts';
 import { StorageKeys } from '../../storage/StorageKeys.ts';
 import { requireProof as check } from './historicalLibrary.ts';
+import { assertPublishedLibraryAdmission } from './publishedAdmission.ts';
 import { control, keep, recover, setControl } from './recoveryBlobs.ts';
 import { isExtendedSyncableStorageKey } from '../../cloud/syncableKeys.ts';
 
@@ -29,10 +30,7 @@ async function snapshot(tx: Db) {
 // Only sealed synthetic spaces. Never infer a missing parked corpus from an
 // account name, a session token or a previous crash.
 export async function parkAndLoad(tx: Db, from: string, to: string) {
-  check(
-    (await tx.getFirst("SELECT value FROM meta WHERE key='fixture.02c'"))?.value === 'isolated',
-    'synthetic_only',
-  );
+  await assertPublishedLibraryAdmission(tx);
   const { inspectCorpus } = await import('../../storage/runStorageMigrations.ts');
   await inspectCorpus(tx);
   const docs = await snapshot(tx);

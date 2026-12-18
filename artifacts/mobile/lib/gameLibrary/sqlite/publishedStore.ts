@@ -5,9 +5,15 @@ import { MemoryKeyValueStorage, type KeyValueStorage } from '../../storage/KeyVa
 import { isStorageLabRuntime } from '../../storageLab/environment.ts';
 import { requireProof as check } from './historicalLibrary.ts';
 import { isProductRehearsalRuntime } from './isolatedRuntime.ts';
+import {
+  isPreviewLibrarySqliteMigrateEnabled,
+  isPreviewLibrarySqliteSyncEnabled,
+} from './previewLibrarySqliteActivation.ts';
+import { assertPublishedLibraryAdmission } from './publishedAdmission.ts';
 import { sha256Hex } from './fingerprints.ts';
 import { inspectLibraryRoute, libraryRoute } from './migrationCoordinator.ts';
 import { bindLibrary } from './libraryAccess.ts';
+import { assertImportIdle } from './importAdmission.ts';
 import { hasLibrarySchema } from './legacyAccess.ts';
 import { identity } from './migrationSource.ts';
 import type { GameSearchFilter, PageRequest } from './types.ts';
@@ -19,31 +25,93 @@ import type { GameSearchFilter, PageRequest } from './types.ts';
 // - Storage Lab (android lab package)
 // - Product Rehearsal (com.anychess.storage.rehearsal) — real AsyncStorage, not MemoryKV
 // - Node + MemoryKeyValueStorage (unit / CI harness only)
-// Stable / Preview / Dev never set product-rehearsal identity, so they stay refused.
+// - Preview only when PREVIEW_LIBRARY_SQLITE_MIGRATE / SYNC is explicitly enabled (default OFF)
+// Stable / ordinary Preview / Dev stay refused.
+export type LibraryContinuity = {
+  identity: string | null;
+  route: { epoch: number; generation: string; backend: string; lock: string };
+};
+
+function allowsPublishedLibraryRuntime(kv: KeyValueStorage): boolean {
+  if (isStorageLabRuntime() || isProductRehearsalRuntime()) return true;
+  if (
+    kv instanceof MemoryKeyValueStorage &&
+    typeof process !== 'undefined' &&
+    process.release?.name === 'node'
+  ) {
+    return true;
+  }
+  return isPreviewLibrarySqliteMigrateEnabled() || isPreviewLibrarySqliteSyncEnabled();
+}
+
+/**
+ * Identity, epoch, generation and publication lock.
+ * Consumer admission is a separate check and is not applied here.
+ */
+export async function assertLibraryContinuity(
+  tx: Db,
+  owner: string,
+  kv: KeyValueStorage,
+  expected?: LibraryContinuity,
+): Promise<LibraryContinuity> {
+  check(allowsPublishedLibraryRuntime(kv), 'synthetic_only');
+  await assertPublishedLibraryAdmission(tx);
+  check(await hasLibrarySchema(tx), 'library_schema_invalid');
+  check(
+    (await tx.getFirst('PRAGMA user_version'))?.user_version === 0 &&
+      (await tx.getFirst('PRAGMA foreign_keys'))?.foreign_keys === 1,
+    'library_schema_invalid',
+  );
+  const liveIdentity = await identity(kv, owner);
+  const route = await libraryRoute(tx, owner);
+  const lock = route.lock;
+  const generation = route.generation;
+  check(route.backend === 'sqlite_v1' && lock && generation, 'consumer_suspended');
+  const row = await tx.getFirst<{ detail_json: string }>(
+    'SELECT detail_json FROM migration_operations WHERE owner_id=? AND operation_id=?',
+    [owner, lock],
+  );
+  check(
+    row && JSON.parse(row.detail_json).remote === (await sha256Hex(liveIdentity ?? '')),
+    'stale_library',
+  );
+  const live: LibraryContinuity = {
+    identity: liveIdentity,
+    route: {
+      epoch: route.epoch,
+      generation,
+      backend: route.backend,
+      lock,
+    },
+  };
+  if (expected) {
+    check(live.identity === expected.identity, 'stale_library');
+    check(
+      live.route.epoch === expected.route.epoch &&
+        live.route.generation === expected.route.generation &&
+        live.route.backend === expected.route.backend &&
+        live.route.lock === expected.route.lock,
+      'stale_library',
+    );
+  }
+  return live;
+}
+
 export async function openPublishedStore(
   db: Db,
   owner: string,
   kv: KeyValueStorage,
-  opts?: { restoreInspection?: boolean },
+  opts?: { restoreInspection?: boolean; importResume?: boolean },
 ) {
   const restoreInspection = opts?.restoreInspection === true;
+  const importResume = opts?.importResume === true;
   const routeOf = restoreInspection ? inspectLibraryRoute : libraryRoute;
-  check(
-    isStorageLabRuntime() ||
-      isProductRehearsalRuntime() ||
-      (kv instanceof MemoryKeyValueStorage &&
-        typeof process !== 'undefined' &&
-        process.release?.name === 'node'),
-    'synthetic_only',
-  );
+  check(allowsPublishedLibraryRuntime(kv), 'synthetic_only');
   let retired = false;
   let generation: string | null | undefined;
   const guard = async (tx: Db) => {
     check(!retired, 'stale_library');
-    const seal = await tx.getFirst<{ value: string }>('SELECT value FROM meta WHERE key = ?', [
-      'fixture.02c',
-    ]);
-    check(seal?.value === 'isolated', 'synthetic_only');
+    await assertPublishedLibraryAdmission(tx);
     check(await hasLibrarySchema(tx), 'library_schema_invalid');
     check(
       (await tx.getFirst('PRAGMA user_version'))?.user_version === 0 &&
@@ -65,6 +133,10 @@ export async function openPublishedStore(
       generation = live;
     }
     check(live === generation, 'stale_library');
+    if (!importResume) {
+      const route = await routeOf(tx, owner);
+      await assertImportIdle(tx, owner, route.generation);
+    }
     check(!retired, 'stale_library');
   };
   const access = await bindLibrary(db, owner, guard, restoreInspection);

@@ -82,7 +82,11 @@ describe('shared PGN import panel', () => {
       2,
     );
     const pipeline = read('lib/gameLibrary/importPipeline.ts');
-    assert.match(pipeline, /await input\.store\.importPgnText\([\s\S]*input\.store\.discardCachedSnapshot\(\)[\s\S]*await input\.store\.getSnapshot\(\)[\s\S]*confirmed\.games\.some\(\(g\) => g\.id === id\)/);
+    // Lot 03: persist still goes through importPgnText; cold verify uses
+    // coldVerifyImportedGames (getSnapshot on KV, getGame on published SQLite).
+    assert.match(pipeline, /await input\.store\.importPgnText\(/);
+    assert.match(pipeline, /discardCachedSnapshot/);
+    assert.match(pipeline, /coldVerifyImportedGames/);
     assert.match(personal, /parseReaderPgn/);
     assert.match(personal, /fetchLichessPublicGamesPgn/);
     assert.match(personal, /fetchChessComPublicGamesPgn/);

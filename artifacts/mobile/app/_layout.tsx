@@ -137,6 +137,14 @@ function PersonalBackupRecoveryScreen({
   const [rehearsalRuntime, setRehearsalRuntime] = useState(false);
   const [identity, setIdentity] = useState<RehearsalBuildIdentity | null>(null);
   const [restoreDiag, setRestoreDiag] = useState<RehearsalRestoreDiagnostics | null>(null);
+  const [pendingImport, setPendingImport] = useState<{
+    digest: string;
+    generation: string;
+    cursor: number;
+    total: number;
+  } | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
   const fr = language === 'fr';
   useEffect(() => {
     let cancelled = false;
@@ -158,6 +166,31 @@ function PersonalBackupRecoveryScreen({
         .catch(() => {
           if (!cancelled) setRestoreDiag(null);
         });
+      void (async () => {
+        try {
+          const { getPublishedWorkspacePort } = await import(
+            '@/lib/gameLibrary/sqlite/previewPublishedSession.ts'
+          );
+          const { readOpenImportJournal } = await import(
+            '@/lib/gameLibrary/sqlite/importRecovery.ts'
+          );
+          const port = await getPublishedWorkspacePort();
+          if (!port) return;
+          const journal = await port.db.withTransaction((tx) =>
+            readOpenImportJournal(tx, port.owner),
+          );
+          if (!cancelled && journal) {
+            setPendingImport({
+              digest: journal.digest,
+              generation: journal.generation,
+              cursor: journal.cursor,
+              total: journal.total,
+            });
+          }
+        } catch {
+          if (!cancelled) setPendingImport(null);
+        }
+      })();
     });
     return () => {
       cancelled = true;
@@ -191,17 +224,40 @@ function PersonalBackupRecoveryScreen({
       setDiagnosticBusy(false);
     }
   };
+  const blocked = busy || reading || diagnosticBusy || importBusy;
   const button = (label: string, action: () => void, id?: string) => (
     <Pressable
       accessibilityRole="button"
       onPress={action}
-      disabled={busy || reading || diagnosticBusy}
-      style={[styles.recoveryButton, (busy || reading || diagnosticBusy) && { opacity: 0.6 }]}
+      disabled={blocked}
+      style={[styles.recoveryButton, blocked && { opacity: 0.6 }]}
       testID={id}
     >
       <Text style={styles.recoveryButtonText}>{label}</Text>
     </Pressable>
   );
+  const runImportRecovery = async (action: 'resume' | 'abandon') => {
+    if (importBusy || !pendingImport) return;
+    setImportBusy(true);
+    setImportError(null);
+    try {
+      const { getPublishedWorkspacePort } = await import(
+        '@/lib/gameLibrary/sqlite/previewPublishedSession.ts'
+      );
+      const { resumeInterruptedImport, abandonInterruptedImport } = await import(
+        '@/lib/gameLibrary/sqlite/importRecovery.ts'
+      );
+      const port = await getPublishedWorkspacePort();
+      if (!port) throw new Error('import_recovery_unavailable');
+      if (action === 'resume') await resumeInterruptedImport(port);
+      else await abandonInterruptedImport(port, pendingImport.digest);
+      onRetry();
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setImportBusy(false);
+    }
+  };
   return (
     <ScrollView contentContainerStyle={styles.recovery} testID="personal-backup-recovery-screen">
       <Text accessibilityRole="header" style={styles.recoveryTitle}>
@@ -225,6 +281,38 @@ function PersonalBackupRecoveryScreen({
               ? 'État de restauration non lu.'
               : 'Restore state not read.')}
         </Text>
+      ) : null}
+      {rehearsalRuntime && pendingImport ? (
+        <>
+          <Text selectable style={styles.recoveryBody} testID="rehearsal-import-journal-open">
+            {`import.journal.${pendingImport.generation} ${pendingImport.cursor}/${pendingImport.total}`}
+          </Text>
+          <Text selectable style={styles.recoveryBody}>
+            {fr ? 'Import interrompu' : 'Interrupted import'}: {pendingImport.cursor}/
+            {pendingImport.total}
+          </Text>
+          {button(
+            importBusy
+              ? fr
+                ? 'Traitement…'
+                : 'Working…'
+              : fr
+                ? 'Reprendre l’import interrompu'
+                : 'Resume the interrupted import',
+            () => void runImportRecovery('resume'),
+            'rehearsal-import-resume',
+          )}
+          {button(
+            fr ? 'Abandonner l’import interrompu' : 'Abandon the interrupted import',
+            () => void runImportRecovery('abandon'),
+            'rehearsal-import-abandon',
+          )}
+          {importError ? (
+            <Text selectable style={styles.recoveryBody}>
+              {importError}
+            </Text>
+          ) : null}
+        </>
       ) : null}
       {button(fr ? 'English' : 'Français', () => setLanguage(fr ? 'en' : 'fr'))}
       {button(
@@ -350,10 +438,61 @@ export default function RootLayout() {
           // Never hydrate cloud / remote services on the recipe package.
           return;
         }
+        {
+          const { loadPreviewLibrarySqliteActivation } = await import(
+            '@/lib/gameLibrary/sqlite/previewLibrarySqliteActivation'
+          );
+          const { rawAsyncKeyValueStorage } = await import(
+            '@/lib/storage/AsyncKeyValueStorage'
+          );
+          await loadPreviewLibrarySqliteActivation(rawAsyncKeyValueStorage);
+        }
         await startLocalWorkspace({
           inspect: runStorageMigrations,
           recover: runPersonalBackupBootGate,
           cancelled: () => cancelled,
+          maybeMigratePreviewLibrary: async () => {
+            // Default OFF — compile-time flags stay false; runtime arm is device-local.
+            const { isPreviewLibrarySqliteMigrateEnabled } = await import(
+              '@/lib/gameLibrary/sqlite/previewLibrarySqliteActivation'
+            );
+            if (!isPreviewLibrarySqliteMigrateEnabled()) return;
+            const { maybeMigratePreviewLibrary } = await import(
+              '@/lib/gameLibrary/sqlite/maybeMigratePreviewLibrary'
+            );
+            const { getOpeningsSqliteDb } = await import(
+              '@/lib/openingsSqlite/openingsDbSingleton'
+            );
+            const { rawAsyncKeyValueStorage } = await import(
+              '@/lib/storage/AsyncKeyValueStorage'
+            );
+            const { resolveMigrationKeyValueStorage } = await import(
+              '@/lib/gameLibrary/sqlite/migrationKv'
+            );
+            const { CLOUD_ACTIVE_USER_KEY } = await import('@/lib/cloud/syncableKeys');
+            const kv = resolveMigrationKeyValueStorage(rawAsyncKeyValueStorage);
+            const owner = (await kv.getItem(CLOUD_ACTIVE_USER_KEY)) ?? 'guest';
+            let db = await getOpeningsSqliteDb();
+            const previewPort = {
+              db,
+              kv,
+              owner,
+              reopen: async () => {
+                db = await getOpeningsSqliteDb();
+                return db;
+              },
+            };
+            await maybeMigratePreviewLibrary(previewPort);
+            const { bindPreviewPublishedLibrary } = await import(
+              '@/lib/gameLibrary/sqlite/bindPreviewPublishedLibrary'
+            );
+            await bindPreviewPublishedLibrary({
+              ...previewPort,
+              get db() {
+                return db;
+              },
+            });
+          },
           load: async () => {
             await loadActivitySessions();
             await preferencesStore.loadForStartup();

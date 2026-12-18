@@ -15,6 +15,7 @@ const overrides = new Set([
   '@/components/SoundToggle',
   '@/components/pgn/PgnTranslationSettingsSection',
   '@/components/speech/VoskTechnicalDiagnostic',
+  '@/components/settings/PreviewSqliteActivationSection',
   '@/lib/engines',
   '@/hooks/usePersistedActivity',
   '@/hooks/useActiveSessionBack',

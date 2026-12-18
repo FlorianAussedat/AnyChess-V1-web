@@ -54,6 +54,7 @@ export function listPhysicalFrontiers(): readonly PhysicalFrontier[] {
 }
 
 export function armPhysicalBreakpoint(frontier: PhysicalFrontier, detail?: string): void {
+  if (!isProductRehearsalRuntime()) throw new Error('rehearsal_only');
   if (!FRONTIERS.includes(frontier)) throw new Error('frontier_unknown');
   armed = { frontier, armedAtIso: new Date().toISOString(), detail };
 }
@@ -71,6 +72,8 @@ export function getArmedPhysicalBreakpoint(): Armed | null {
  * a hit and throws so the host process can be force-stopped externally.
  */
 export async function maybeForceCloseAt(frontier: PhysicalFrontier): Promise<void> {
+  // Simulated frontier only. A real process death is `am force-stop`, not this throw.
+  if (!isProductRehearsalRuntime()) return;
   if (!armed || armed.frontier !== frontier) return;
   hits.push({ ...armed, hitAtIso: new Date().toISOString() });
   const payload = JSON.stringify({

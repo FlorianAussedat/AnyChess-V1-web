@@ -43,6 +43,7 @@ import {
   PgnTranslationTechnicalDiagnostic,
 } from '@/components/pgn/PgnTranslationSettingsSection';
 import { VoskTechnicalDiagnostic } from '@/components/speech/VoskTechnicalDiagnostic';
+import { PreviewSqliteActivationSection } from '@/components/settings/PreviewSqliteActivationSection';
 import type { MessageKey } from '@/lib/i18n/messages';
 
 type EditorKind =
@@ -340,6 +341,8 @@ export default function ParametresScreen() {
           testID="parametres-sauvegardes"
         />
       </View>
+
+      <PreviewSqliteActivationSection />
 
       <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
         {t('settings.resetSection')}

@@ -97,7 +97,8 @@ Départ vérifié : `47d8f248573fedac9d6e3ee9de2120925684a19d`. SHA embarqué da
 
 ## Verdict
 
-- Construction APK isolée : **réalisée**.
-- Validation physique Android : **en attente de Florian**.
-- Activation réelle : **interdite**.
-- Lot 02C : **ouvert**.
+- Construction APK isolée : **réalisée** (jusqu’à vc11 `cc26ea63`).
+- Validation physique Android Rehearsal : **positive sur H–J + Stockfish** (Pixel 8 Pro) ; émulateur A–J prouvé. Détail : [lot1-android-qualification-report.md](lot1-android-qualification-report.md).
+- Qualification physique complète A–J : **non atteinte** (A–G non rejoués sur Pixel).
+- Activation réelle Preview / production : **interdite** (NO GO).
+- Lot 02C : **ouvert** ; prochaine étape préparatoire = Lot 03 / design migration réelle, sans activation.

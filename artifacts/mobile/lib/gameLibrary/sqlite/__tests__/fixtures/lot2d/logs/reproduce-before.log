@@ -1,0 +1,32 @@
+(node:32795) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/gameLibrary/sqlite/isolatedRuntime.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:32795) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+IMPORT_CUT cut_after_batch
+IMPORT_CURSOR 8
+SQL_KEPT_BEFORE_ABANDON 8
+SQL_KEPT_AFTER_ABANDON 8
+BACKUP_ERROR count_mismatch
+BACKUP_KEPT_IDS []
+RESTORE_ERROR null
+RESTORED_KEPT_IDS []
+ABANDONED_IMPORT_NOT_RESTORABLE true
+BOOT_FIRST ready
+BOOT_IMPORT_CUT cut_after_batch
+BOOT_AFTER_IMPORT Opération interrompue ou journal incohérent
+BOOT_PORT_KEPT true
+RECOVERY_SCREEN_RESUME false
+RECOVERY_SCREEN_ABANDON false
+BOOT_SCREEN_RESUME false
+STARTUP_RECOVERY_COMMANDS_MISSING true
+LOT2D_REPRODUCED
+EXIT:0
+
+PROJECTION_AFTER_ABANDON
+SEALS 0
+SQL_GAMES 16
+PROJECTION_ERROR count_mismatch
+PROJECTION_STACK verifyRows -> publishedDocument -> publishedLibraryText

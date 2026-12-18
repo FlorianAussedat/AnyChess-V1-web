@@ -1,0 +1,42 @@
+# Scenario I (part 2) — after a real force-stop, the open import journal is recovered.
+appId: com.anychess.storage.rehearsal
+---
+- launchApp:
+    clearState: false
+- runFlow: dismiss-system-anr.yaml
+- extendedWaitUntil:
+    visible:
+      id: "personal-backup-recovery-screen"
+    timeout: 300000
+- assertVisible:
+    id: "personal-backup-recovery-screen"
+- extendedWaitUntil:
+    visible:
+      id: "rehearsal-import-journal-open"
+    timeout: 180000
+- assertVisible:
+    id: "rehearsal-import-journal-open"
+- assertVisible: ".*import\\.journal\\..*8/9.*"
+- assertVisible:
+    id: "rehearsal-import-resume"
+- takeScreenshot: scenario-i-journal-after-force-stop
+- tapOn:
+    id: "rehearsal-import-resume"
+- extendedWaitUntil:
+    visible:
+      id: "home-scroll"
+    timeout: 300000
+- assertVisible:
+    id: "home-scroll"
+- openLink: anychessstoragerehearsal://rehearsal
+- extendedWaitUntil:
+    visible:
+      id: "rehearsal-console"
+    timeout: 120000
+- assertVisible:
+    id: "rehearsal-footer-games-118"
+- assertVisible:
+    id: "rehearsal-footer-handle-live"
+- assertVisible:
+    id: "rehearsal-footer-import-journal-idle"
+- takeScreenshot: scenario-i-journal-resumed

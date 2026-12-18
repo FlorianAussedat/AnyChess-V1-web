@@ -14,7 +14,7 @@ Workflow : [`.github/workflows/preview-apk.yml`](../.github/workflows/preview-ap
 | Signature | `credentialsSource: remote` → keystore historique EAS `iojq1fDJAw` |
 | Déclenchement | manuel ; modes `build` et `publish-existing` |
 | Permissions | build = `contents: read` ; publish = `contents: write` |
-| Refs | commits déjà sur `main` ou `major-update/0.0.8` ; `git_ref` **obligatoire** |
+| Refs | commits déjà sur `main` ou `major-update/0.0.8`, ou SHA exact listé dans `TRUSTED_SHAS` ; `git_ref` **obligatoire** |
 | Provenance | manifeste JSON à côté de l’APK (`appSha`, `workflowSha`, `versionCode`, digests, `githubRunId`) |
 | Perf CI | cache pnpm + Gradle deps (`modules-2`, `jars-9`, `transforms-3`, wrapper) ; save après compile même si verify échoue ; **pas** de `build-cache-1` (évite `createExpoConfig` périmé) ; `org.gradle.caching=true` ; `workers.max=3` |
 | Timings | résumé job : `gradle_cache_hit` + `eas_local_seconds` (comparer run froid vs chaud) |

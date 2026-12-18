@@ -68,6 +68,7 @@ type Status = {
   handleExpired: boolean | null;
   verifyCapturedAtIso: string | null;
   armed: string | null;
+  importJournal: string | null;
   integrityOk: boolean | null;
   freeDiskBytes: number | null;
   lastMs: number | null;
@@ -128,6 +129,25 @@ export default function RehearsalConsoleScreen() {
     let verifyCapturedAtIso: string | null = null;
     const restoreDiag = await readRehearsalRestoreDiagnostics(port);
     const recovery = restoreDiag.recovery;
+    let importJournal: string | null = null;
+    if (port) {
+      try {
+        const { readOpenImportJournal } = await import(
+          '@/lib/gameLibrary/sqlite/importRecovery.ts'
+        );
+        const { importJournalLabel } = await import(
+          '@/lib/gameLibrary/sqlite/importJournalCut.ts'
+        );
+        const journal = await port.db.withTransaction((tx) =>
+          readOpenImportJournal(tx, port.owner),
+        );
+        if (journal) {
+          importJournal = importJournalLabel(journal.generation, journal.cursor, journal.total);
+        }
+      } catch {
+        importJournal = null;
+      }
+    }
     if (port) {
       try {
         const verify = await verifyIndependentlyAfterReopen(port.db, port.owner);
@@ -197,6 +217,7 @@ export default function RehearsalConsoleScreen() {
       handleExpired,
       verifyCapturedAtIso,
       armed: getArmedPhysicalBreakpoint()?.frontier ?? null,
+      importJournal,
       integrityOk,
       freeDiskBytes,
       lastMs: null,
@@ -330,6 +351,7 @@ export default function RehearsalConsoleScreen() {
           handleExpired,
           verifyCapturedAtIso,
           armed: null,
+          importJournal: null,
           integrityOk,
           freeDiskBytes: null,
           lastMs: null,
@@ -519,6 +541,15 @@ export default function RehearsalConsoleScreen() {
           </View>
           <View testID={`rehearsal-armed-${status.armed ?? 'none'}`}>
             <Row label="Breakpoint" value={status.armed ?? 'aucun'} />
+          </View>
+          <View
+            testID={
+              status.importJournal
+                ? 'rehearsal-import-journal-open'
+                : 'rehearsal-import-journal-idle'
+            }
+          >
+            <Row label="Journal import" value={status.importJournal ?? 'aucun'} />
           </View>
           <Row
             label="Disque libre"
@@ -749,6 +780,165 @@ export default function RehearsalConsoleScreen() {
         <Text style={styles.btnText}>Désarmer</Text>
       </Pressable>
 
+      <Text style={styles.section}>Journal d’importation</Text>
+      <Text style={styles.hint}>
+        Coupe déterministe après le premier lot. Le journal reste import.journal.*. Ce n’est pas la
+        frontière de restauration after_prepare, et ce n’est pas un arrêt du processus.
+      </Text>
+      <Pressable
+        disabled={busy}
+        style={styles.btnSecondary}
+        testID="rehearsal-arm-import-journal"
+        onPress={() =>
+          void run('Arm import journal', async () => {
+            const { armImportJournalCut } = await import(
+              '@/lib/gameLibrary/sqlite/importJournalCut.ts'
+            );
+            armImportJournalCut();
+          })
+        }
+      >
+        <Text style={styles.btnText}>Armer la coupe du journal</Text>
+      </Pressable>
+      <Pressable
+        disabled={busy}
+        style={styles.btn}
+        testID="rehearsal-import-nine-h"
+        onPress={() =>
+          void run('Import journal H', async () => {
+            const library = getActiveGameLibraryStore();
+            const { rehearsalImportGames } = await import(
+              '@/lib/gameLibrary/sqlite/importJournalCut.ts'
+            );
+            await library.addGames(rehearsalImportGames('rehearsal-h'));
+          })
+        }
+      >
+        <Text style={styles.btnText}>Importer 9 parties H</Text>
+      </Pressable>
+      <Pressable
+        disabled={busy}
+        style={styles.btn}
+        testID="rehearsal-import-nine-i"
+        onPress={() =>
+          void run('Import journal I', async () => {
+            const library = getActiveGameLibraryStore();
+            const { rehearsalImportGames } = await import(
+              '@/lib/gameLibrary/sqlite/importJournalCut.ts'
+            );
+            await library.addGames(rehearsalImportGames('rehearsal-i'));
+          })
+        }
+      >
+        <Text style={styles.btnText}>Importer 9 parties I</Text>
+      </Pressable>
+      <Pressable
+        disabled={busy}
+        style={styles.btn}
+        testID="rehearsal-import-nine-j"
+        onPress={() =>
+          void run('Import journal J', async () => {
+            const library = getActiveGameLibraryStore();
+            const { rehearsalImportGames } = await import(
+              '@/lib/gameLibrary/sqlite/importJournalCut.ts'
+            );
+            await library.addGames(rehearsalImportGames('rehearsal-j'));
+          })
+        }
+      >
+        <Text style={styles.btnText}>Importer 9 parties J</Text>
+      </Pressable>
+      <Pressable
+        disabled={busy}
+        style={styles.btnSecondary}
+        testID="rehearsal-read-import-journal"
+        onPress={() =>
+          void run('Journal import', async () => {
+            const port = getProductRehearsalPort();
+            if (!port) throw new Error('port_missing');
+            const { readOpenImportJournal } = await import(
+              '@/lib/gameLibrary/sqlite/importRecovery.ts'
+            );
+            const journal = await port.db.withTransaction((tx) =>
+              readOpenImportJournal(tx, port.owner),
+            );
+            if (!journal) throw new Error('import_journal_absent');
+          })
+        }
+      >
+        <Text style={styles.btnText}>Lire le journal d’importation</Text>
+      </Pressable>
+      <Pressable
+        disabled={busy}
+        style={styles.btn}
+        testID="rehearsal-resume-import-journal"
+        onPress={() =>
+          void run('Reprise import', async () => {
+            const port = getProductRehearsalPort();
+            if (!port) throw new Error('port_missing');
+            const { resumeInterruptedImport } = await import(
+              '@/lib/gameLibrary/sqlite/importRecovery.ts'
+            );
+            await resumeInterruptedImport(port);
+            await ensureProductRehearsalSession();
+          })
+        }
+      >
+        <Text style={styles.btnText}>Reprendre l’import interrompu</Text>
+      </Pressable>
+      <Pressable
+        disabled={busy}
+        style={styles.btnSecondary}
+        testID="rehearsal-verify-import-j-eight"
+        onPress={() =>
+          void run('Huit parties J', async () => {
+            const library = getActiveGameLibraryStore();
+            for (let index = 0; index < 8; index += 1) {
+              const id = `rehearsal-j-${index}`;
+              const game = await library.getGame(id);
+              if (game?.id !== id) throw new Error(`j_game_missing:${id}`);
+            }
+            if (await library.getGame('rehearsal-j-8')) throw new Error('j_ninth_present');
+          })
+        }
+      >
+        <Text style={styles.btnText}>Vérifier les 8 parties J</Text>
+      </Pressable>
+      <Pressable
+        disabled={busy}
+        style={styles.btnSecondary}
+        testID="rehearsal-backup-import-j-eight"
+        onPress={() =>
+          void run('Sauvegarde huit parties J', async () => {
+            const port = getProductRehearsalPort();
+            if (!port) throw new Error('port_missing');
+            const { workspaceBackup } = await import(
+              '@/lib/gameLibrary/sqlite/workspaceRecovery.ts'
+            );
+            const { decodeAndValidateBackup } = await import(
+              '@/lib/personalBackup/format.ts'
+            );
+            const { sourceKey } = await import(
+              '@/lib/gameLibrary/sqlite/migrationSource.ts'
+            );
+            const backup = await workspaceBackup(port);
+            const decoded = await decodeAndValidateBackup(backup.fileText);
+            if (!decoded.ok) throw new Error('j_backup_invalid');
+            const library = decoded.envelope.docs[sourceKey];
+            if (typeof library !== 'string') throw new Error('j_backup_library_missing');
+            const doc = JSON.parse(library) as { games: Array<{ id: string }> };
+            const ids = new Set(doc.games.map((game) => game.id));
+            for (let index = 0; index < 8; index += 1) {
+              const id = `rehearsal-j-${index}`;
+              if (!ids.has(id)) throw new Error(`j_backup_missing:${id}`);
+            }
+            if (ids.has('rehearsal-j-8')) throw new Error('j_backup_ninth_present');
+          })
+        }
+      >
+        <Text style={styles.btnText}>Sauvegarder les 8 parties J</Text>
+      </Pressable>
+
       <Text style={styles.section}>Vérification / rapport</Text>
       <Pressable
         disabled={busy}
@@ -756,8 +946,13 @@ export default function RehearsalConsoleScreen() {
         testID="rehearsal-verify"
         onPress={() =>
           void run('Verify', async () => {
-            const port = getProductRehearsalPort();
-            if (!port) throw new Error('port_missing');
+            let port = getProductRehearsalPort();
+            if (!port) {
+              const { reattachProductRehearsalPort } = await import(
+                '@/lib/gameLibrary/sqlite/productRehearsalSession.ts'
+              );
+              port = await reattachProductRehearsalPort();
+            }
             const verify = await verifyIndependentlyAfterReopen(port.db, port.owner);
             rememberVerify(verify);
           })
@@ -938,6 +1133,17 @@ export default function RehearsalConsoleScreen() {
               >
                 <Text style={styles.stickyChipText}>
                   {status.writableBlocked ? 'écriture bloquée' : 'écriture ok'}
+                </Text>
+              </View>
+              <View
+                testID={
+                  status.importJournal
+                    ? 'rehearsal-footer-import-journal-open'
+                    : 'rehearsal-footer-import-journal-idle'
+                }
+              >
+                <Text style={styles.stickyChipText}>
+                  {status.importJournal ?? 'import idle'}
                 </Text>
               </View>
             </View>

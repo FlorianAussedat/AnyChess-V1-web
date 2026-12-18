@@ -120,9 +120,12 @@ export async function reloadStoresAfterPersonalRestore(
     'gameLibraryStore',
     failures,
     async () => {
-      const { gameLibraryStore } = await import('../gameLibrary/GameLibraryStore.ts');
-      gameLibraryStore.discardCachedSnapshot();
-      await gameLibraryStore.getSnapshot();
+      const { getActiveGameLibraryStore } = await import(
+        '../gameLibrary/activeLibraryStore.ts'
+      );
+      const store = getActiveGameLibraryStore();
+      store.discardCachedSnapshot();
+      await store.getSnapshot();
     },
     { critical: true },
   );
