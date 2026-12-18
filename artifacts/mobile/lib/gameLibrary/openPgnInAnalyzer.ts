@@ -60,8 +60,22 @@ async function resolveImportedGame(
       candidate.initialFen,
       candidate.moves.map((m) => m.san),
     );
-  const snap = await store.getSnapshot();
-  return snap.games.find((g) => g.fingerprint === fp) ?? null;
+  try {
+    const snap = await store.getSnapshot();
+    return snap.games.find((g) => g.fingerprint === fp) ?? null;
+  } catch {
+    // Published SQLite may refuse a full snapshot; page the unfiled folder.
+    if (!store.isPublishedSqlite) return null;
+    let cursor: string | null = null;
+    for (let page = 0; page < 40; page += 1) {
+      const batch = await store.browse(undefined, cursor, '');
+      const hit = batch.games.find((g) => g.fingerprint === fp);
+      if (hit) return hit;
+      if (!batch.nextCursor) break;
+      cursor = batch.nextCursor;
+    }
+    return null;
+  }
 }
 
 /**

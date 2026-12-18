@@ -149,6 +149,67 @@ function attachImportReport(
 }
 
 /**
+ * Cold verify after persist. Prefer per-id `getGame` when a full snapshot is
+ * refused (published SQLite page budget). KV path still uses getSnapshot.
+ */
+export async function coldVerifyImportedGames(
+  store: GameLibraryStore,
+  expectedIds: readonly string[],
+): Promise<{
+  verifiedIds: string[];
+  missingIds: string[];
+  existingByFingerprint: Map<string, ImportedChessGame>;
+  storageBackend: string;
+}> {
+  const existingByFingerprint = new Map<string, ImportedChessGame>();
+  const sqliteBackend = store.isPublishedSqlite
+    ? 'sqlite_v1→publishedStore(workspace port)'
+    : describeGameLibraryStorageBackend();
+
+  if (store.isPublishedSqlite) {
+    // Always verify by id on published SQLite — avoids false success from a
+    // stale in-memory projection and survives library_page_required.
+    const verifiedIds: string[] = [];
+    for (const id of expectedIds) {
+      const game = await store.getGame(id);
+      if (game) {
+        verifiedIds.push(id);
+        if (game.fingerprint) existingByFingerprint.set(game.fingerprint, game);
+      }
+    }
+    // Include duplicates already in the library for open-existing UX.
+    try {
+      const snap = await store.getSnapshot();
+      for (const game of snap.games) {
+        if (game.fingerprint) existingByFingerprint.set(game.fingerprint, game);
+      }
+    } catch {
+      // Page budget — fingerprint map may be incomplete; ids above are enough.
+    }
+    return {
+      verifiedIds,
+      missingIds: expectedIds.filter((id) => !verifiedIds.includes(id)),
+      existingByFingerprint,
+      storageBackend: sqliteBackend,
+    };
+  }
+
+  const confirmed = await store.getSnapshot();
+  const verifiedIds = expectedIds.filter((id) =>
+    confirmed.games.some((g) => g.id === id),
+  );
+  for (const game of confirmed.games) {
+    if (game.fingerprint) existingByFingerprint.set(game.fingerprint, game);
+  }
+  return {
+    verifiedIds,
+    missingIds: expectedIds.filter((id) => !verifiedIds.includes(id)),
+    existingByFingerprint,
+    storageBackend: sqliteBackend,
+  };
+}
+
+/**
  * Persist PGN then cold-reread storage. Never treat in-memory cache as proof.
  * Partial recovery (some but not all persisted ids) throws as reread failure.
  */
@@ -162,7 +223,6 @@ export async function persistPgnImportVerified(input: {
 }): Promise<VerifiedImportOutcome> {
   const source = input.source ?? 'unknown';
   const received = input.receivedCount ?? 1;
-  const storageBackend = describeGameLibraryStorageBackend();
   const baseReport: ImportPipelineReport = {
     source,
     received,
@@ -173,7 +233,7 @@ export async function persistPgnImportVerified(input: {
     saved: 0,
     rereadOk: false,
     ids: [],
-    storageBackend,
+    storageBackend: describeGameLibraryStorageBackend(),
     storageKey: GAME_LIBRARY_STORAGE_KEY,
   };
 
@@ -196,9 +256,16 @@ export async function persistPgnImportVerified(input: {
   const expectedSaved = expectedIds.length;
 
   input.store.discardCachedSnapshot();
-  let confirmed;
+  let verifiedIds: string[];
+  let missingIds: string[];
+  let existingByFingerprint: Map<string, ImportedChessGame>;
+  let storageBackend = baseReport.storageBackend ?? describeGameLibraryStorageBackend();
   try {
-    confirmed = await input.store.getSnapshot();
+    const verified = await coldVerifyImportedGames(input.store, expectedIds);
+    verifiedIds = verified.verifiedIds;
+    missingIds = verified.missingIds;
+    existingByFingerprint = verified.existingByFingerprint;
+    storageBackend = verified.storageBackend;
   } catch (error) {
     const classified = classifyImportPersistError(error);
     throw attachImportReport(error, {
@@ -214,16 +281,6 @@ export async function persistPgnImportVerified(input: {
     });
   }
 
-  const verifiedIds = expectedIds.filter((id) =>
-    confirmed.games.some((g) => g.id === id),
-  );
-  const missingIds = expectedIds.filter((id) => !verifiedIds.includes(id));
-
-  const existingByFingerprint = new Map<string, ImportedChessGame>();
-  for (const game of confirmed.games) {
-    if (game.fingerprint) existingByFingerprint.set(game.fingerprint, game);
-  }
-
   const report: ImportPipelineReport = {
     ...baseReport,
     valid: result.imported.length + result.skippedDuplicates,
@@ -234,6 +291,7 @@ export async function persistPgnImportVerified(input: {
     rereadOk: missingIds.length === 0,
     ids: verifiedIds,
     missingIds,
+    storageBackend,
   };
 
   // Full miss OR partial miss — never present incomplete persistence as success.
