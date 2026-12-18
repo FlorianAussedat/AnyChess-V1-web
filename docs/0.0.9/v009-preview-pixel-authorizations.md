@@ -19,7 +19,7 @@ Aucune de ces actions n’est autorisée par le GO de qualification du 2026-12-1
 | 1 | Bump Preview `versionCode` **30 → 31** | Android refuse une mise à jour in-place si le code n’augmente pas. | Sources candidate : **31** (non compilé) |
 | 2 | `versionName` **0.0.8 → 0.0.9** | Identité produit V0.0.9. | Sources candidate : **0.0.9** (Stable/Dev restent 0.0.8) |
 | 3 | Mettre à jour les tests / gates qui pinent vc30 et 0.0.8 | `androidVariants`, `verify-preview-apk.mjs`, workflow `expected_version_code`. | Fait dans les sources |
-| 4 | Rendre le SHA candidat **trusted** pour `preview-apk.yml` | `TRUSTED_BRANCHES` reste `main` / `major-update/0.0.8`. Un SHA exact peut être listé dans `TRUSTED_SHAS` sans élargir les branches. | GO A, SHA armable post-install |
+| 4 | Rendre le SHA candidat **trusted** pour `preview-apk.yml` | `TRUSTED_BRANCHES` inchangé. `aef63e81` listé dans `TRUSTED_SHAS` après CI 3/3 verte. | Fait, sans élargir les branches |
 | 5 | Secret GitHub `EXPO_TOKEN` (compte Expo `anychess`) déjà présent et valide | `eas build --local` + credentials remote. Ne jamais coller le token dans un chat. | À confirmer par Florian au moment du dispatch |
 | 6 | Keystore EAS remote `iojq1fDJAw` | Seule clé dont le certificat SHA-256 est `83:CB:68:63:…:31:2C`. Obligatoire pour overlay vc30. | Historique, non exporté ici |
 | 7 | `workflow_dispatch` **Preview APK** `mode=build`, `publish_release=false` | Compile + verify, sans GitHub Release. | Non déclenché |

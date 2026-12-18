@@ -45,7 +45,15 @@ Workflow : `.github/workflows/preview-apk.yml`
 - `publish_release=false`
 - `git_ref` = SHA candidat
 
-`TRUSTED_BRANCHES` reste `main major-update/0.0.8`. Un SHA candidat peut être listé dans `TRUSTED_SHAS` sans élargir les branches. Le SHA de compile doit embarquer l’armement post-install ci-dessus.
+`TRUSTED_BRANCHES` reste `main major-update/0.0.8`. SHA candidat listé dans `TRUSTED_SHAS` : `aef63e813ccd254e80caf9701243f0b61798c518` (CI 3/3 verte, armement post-install présent, toujours désarmé).
+
+Dispatch : workflow **Preview APK** depuis la révision qui contient ce `TRUSTED_SHAS` (pas `main`, dont le workflow attend encore 0.0.8).
+
+- `mode` = `build`
+- `git_ref` = `aef63e813ccd254e80caf9701243f0b61798c518`
+- `expected_version_code` = `31`
+- `publish_release` = `false`
+- `run_tests` = `true`
 
 ## Migration réelle
 
