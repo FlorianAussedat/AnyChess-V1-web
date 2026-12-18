@@ -2,41 +2,43 @@
 
 **Date :** 2026-12-18  
 **Branche :** `cursor/sqlite-lot1-atomicity-7282`  
-**PR :** [#236](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/236)
+**PR :** [#236](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/236)  
+**HEAD de référence GO :** `0c981575` (+ commits suivants de cette passe)
 
-Aucune fusion. Aucune activation effective. Aucun bump `versionCode`. Aucune APK. Aucune modif base serveur production.
+Aucune fusion. Aucune activation effective. Aucun bump `versionCode`. Aucune APK distribuée. Aucune modif base serveur **production** (`zqfxnzwtptepulmgpxhb`).
 
 ---
 
-## État des trois blocages
+## Blocages demandés par le GO (passe « RPC réels + isolé + Pixel »)
 
-| Blocage | Livré | Verdict |
+| Exigence | Livré | Verdict |
 | --- | --- | --- |
-| Sync SQLite paginée (conflits / interrupt / reprise / doublons) | Protocole client + `MemoryLibrarySyncRemote` + hook engine | **GO technique** / **NO GO** serveur prod |
-| Migration Preview derrière activation contrôlée | Flags OFF + hook `_layout` no-op + `android_preview_isolated` | **GO mécanisme** / **NO GO** activation |
-| Qualification upgrade Preview | Harnais Node interrupt → resume → writes → sync → backup | **GO technique** / **NO GO** Pixel réel |
+| RPC Supabase sync bibliothèque (hors prod) | SQL préparé `20261218120000_library_sync_events.sql` + `SupabaseCloudRemote.gameLibraryRemote` | **GO technique** / **NO GO** apply prod |
+| Serveur isolé client↔RPC (pas Memory-only) | Postgres local + shim PostgREST-shaped + `library-sync-isolated-e2e.mjs` (2 appareils, isolation owner, interrupt) | **GO technique isolé** |
+| Auth MCP Supabase hébergé | Refus utilisateur (« Declined Supabase ») | **NO GO** projet hébergé isolé via MCP |
+| Docker / GoTrue+PostgREST containers | `docker` absent sur l’agent | **NO GO** pile lot13d-auth-rest |
+| Qualification upgrade Preview sur émulateur | `adb` présent, binaire `emulator` / AVD **absent** | **NO GO** campagne Pixel/émulateur |
+| APK interne Preview | Non construite (outil émulateur manquant ; hors GO sans besoin) | **NO GO** |
 
-Rapports : [lot06-paginated-sync](./lot06-paginated-sync-report.md) · [activation](./preview-sqlite-activation.md) · [upgrade](./preview-upgrade-qualification.md)
+Preuves SQL : `bash scripts/library-sync-postgres-check.sh`  
+Preuves client↔SQL : `node --experimental-strip-types --import ./artifacts/mobile/scripts/register-tsx-loader.mjs scripts/library-sync-isolated-e2e.mjs`
 
-## Preuves Node (cette passe)
+## Ce qui reste pour un GO activation Preview Pixel
 
-35/35 verts sur sync paginée, activation Preview, upgrade, startup 02A ; suites Lot 06 gate / real migration / previewCompatibility déjà vertes en non-régression.
+1. **GO Florian** auth MCP Supabase *ou* projet isolé + secrets (hors prod) *ou* Docker pour GoTrue/PostgREST.  
+2. **Émulateur / device** avec AVD ou Pixel + signature Preview pour upgrade (migrate, backup, restore, rollback).  
+3. **GO activation** flags `PREVIEW_LIBRARY_SQLITE_*` — toujours `false`.  
+4. **GO apply** des RPC sur un projet non-prod (jamais prod sans GO explicite).  
+5. **Bump `versionCode` / merge / distribution** — toujours hors périmètre.
 
-## Ce qui manque encore pour compiler une candidate « activation SQLite »
-
-1. **GO Florian** pour basculer `PREVIEW_LIBRARY_SQLITE_MIGRATE` (et éventuellement `SYNC`) à `true` dans un binaire Preview isolé.  
-2. **GO serveur** si sync cloud réelle (RPC Supabase) — aujourd’hui Memory only.  
-3. **Campagne upgrade** sur install Preview personnelle (digests, froid, `.anychess`) — hors Node.  
-4. **Bump `versionCode`** + signature Preview — explicitement hors périmètre.
-
-## Verdict argumenté — compilation candidate Preview
+## Verdict argumenté
 
 | Option | Verdict | Motif |
 | --- | --- | --- |
-| Candidate Preview avec **SQLite activé** (flags true) | **NO GO** | Activation interdite ; serveur sync prod absent ; pas de preuve Pixel upgrade |
-| Candidate Preview embarquant le code SQLite avec **flags OFF** (comportement actuel Preview) | **GO conditionnel** — seulement après GO Florian de *compilation* (pas d’activation) | Aucun changement de comportement runtime tant que les constantes restent `false` ; utile pour intégrer le code sous gates |
-| Fusion / bump `versionCode` / APK maintenant | **NO GO** | Arrêt obligatoire respecté |
+| Candidate Preview **activation SQLite** pour Pixel | **NO GO** | MCP Supabase refusé ; pas d’émulateur/AVD ; flags OFF ; prod intacte |
+| Code sous gates + RPC préparés + preuve Postgres isolée | **GO technique** | Contrats SQL + e2e client↔RPC isolé verts ; Memory non exclusif |
+| Fusion / bump / APK / prod maintenant | **NO GO** | Arrêt obligatoire respecté |
 
-**Verdict global pour une candidate Preview à activation SQLite : NO GO.**
+**Verdict global pour une candidate Preview Pixel à activation SQLite : NO GO.**
 
-**Verdict pour poursuivre sous gates fermés / préparer une future candidate désactivée : GO technique** — attendre le GO compilation de Florian.
+**Motifs précis :** Declined Supabase (MCP) ; Docker absent ; emulator/AVD absent ; activation et prod explicitement non autorisées.
