@@ -19,6 +19,8 @@ const variant = String(
 
 if (client === 'storagelab' || variant === 'storagelab') {
   require('./storageLab/entry.js');
+} else if (client === 'sqlitepreview' || variant === 'sqlitepreview') {
+  require('./sqlitePreview/entry.js');
 } else {
   require('expo-router/entry');
 }

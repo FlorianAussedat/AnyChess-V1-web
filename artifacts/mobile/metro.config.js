@@ -87,6 +87,20 @@ function applyOfflineOnlyBundleEnv() {
     }
   }
   if (
+    !process.env.EXPO_PUBLIC_APP_CLIENT?.trim() &&
+    !process.env.ANYCHESS_VARIANT?.trim()
+  ) {
+    try {
+      const text = fs.readFileSync(path.join(__dirname, '.env.sqlitepreview'), 'utf8');
+      if (/^EXPO_PUBLIC_APP_CLIENT\s*=\s*sqlitepreview\s*$/m.test(text)) {
+        process.env.EXPO_PUBLIC_APP_CLIENT = 'sqlitepreview';
+        process.env.ANYCHESS_VARIANT = 'sqlitepreview';
+      }
+    } catch {
+      // optional
+    }
+  }
+  if (
     process.env.ANYCHESS_VARIANT === 'storagelab' ||
     process.env.EXPO_PUBLIC_APP_CLIENT === 'storagelab'
   ) {
@@ -115,6 +129,21 @@ function applyOfflineOnlyBundleEnv() {
     process.env.EXPO_PUBLIC_ANYCHESS_VARIANT = 'rehearsal';
     return true;
   }
+  if (
+    process.env.ANYCHESS_VARIANT === 'sqlitepreview' ||
+    process.env.EXPO_PUBLIC_APP_CLIENT === 'sqlitepreview'
+  ) {
+    // Blank SQLite probe is offline-only: never inject or recover product hosts.
+    delete process.env.EXPO_PUBLIC_SUPABASE_URL;
+    delete process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+    delete process.env.EXPO_PUBLIC_AUTH_CONFIRM_URL;
+    delete process.env.EXPO_PUBLIC_PGN_TRANSLATE_URL;
+    delete process.env.EXPO_PUBLIC_DOMAIN;
+    process.env.EXPO_PUBLIC_APP_CLIENT = 'sqlitepreview';
+    process.env.ANYCHESS_VARIANT = 'sqlitepreview';
+    process.env.EXPO_PUBLIC_ANYCHESS_VARIANT = 'sqlitepreview';
+    return true;
+  }
   return false;
 }
 
@@ -137,7 +166,9 @@ function applyDevConfirmBundleEnv() {
     process.env.ANYCHESS_VARIANT === 'storagelab' ||
     process.env.EXPO_PUBLIC_APP_CLIENT === 'storagelab' ||
     process.env.ANYCHESS_VARIANT === 'rehearsal' ||
-    process.env.EXPO_PUBLIC_APP_CLIENT === 'rehearsal'
+    process.env.EXPO_PUBLIC_APP_CLIENT === 'rehearsal' ||
+    process.env.ANYCHESS_VARIANT === 'sqlitepreview' ||
+    process.env.EXPO_PUBLIC_APP_CLIENT === 'sqlitepreview'
   ) {
     return;
   }
@@ -164,6 +195,9 @@ if (process.env.ANYCHESS_VARIANT === 'storagelab') {
 }
 if (process.env.ANYCHESS_VARIANT === 'rehearsal') {
   process.env.EXPO_PUBLIC_ANYCHESS_VARIANT = 'rehearsal';
+}
+if (process.env.ANYCHESS_VARIANT === 'sqlitepreview') {
+  process.env.EXPO_PUBLIC_ANYCHESS_VARIANT = 'sqlitepreview';
 }
 
 const config = getDefaultConfig(__dirname);
