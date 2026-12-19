@@ -69,11 +69,33 @@ function notifyError(key: string): void {
 }
 
 const failures = new WeakMap<object, StorageFailure>();
+function nativeCodeFrom(error: unknown): string | null {
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current; depth++) {
+    const message =
+      current instanceof Error
+        ? current.message
+        : typeof current === 'string'
+          ? current
+          : '';
+    const sqlite = message.match(/SQLITE_[A-Z]+/);
+    const code = message.match(/\bcode\s+(\d+)\b/i);
+    if (sqlite || code) {
+      return [sqlite?.[0], code ? `code ${code[1]}` : null]
+        .filter(Boolean)
+        .join(' ');
+    }
+    current = current instanceof Error ? current.cause : null;
+  }
+  return null;
+}
+
 function recordFailure(
   backend: object,
   key: string,
   value: string,
   error: ReturnType<typeof reportCloudError>,
+  operation: string,
 ) {
   const category = (SYNCABLE_STORAGE_KEYS as readonly string[]).indexOf(key);
   failures.set(backend, {
@@ -83,6 +105,8 @@ function recordFailure(
     kind: error.kind,
     category: category < 0 ? null : category,
     requestedBytes: approximateBytes(value),
+    operation,
+    nativeCode: nativeCodeFrom(error.cause ?? error),
   });
 }
 const backendEpochs = new WeakMap<object, number>();
@@ -98,6 +122,9 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
       backendLocks.set(backend, lock);
     }
     this.lock = lock;
+  }
+  lastStorageFailure(): StorageFailure | null {
+    return failures.get(this.backend) ?? null;
   }
   async diagnoseStorage() {
     const epoch = backendEpochs.get(this.backend) ?? 0;
@@ -136,7 +163,9 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
         const safe = reportCloudError('storage.compact', 'local', error);
         try {
           const value = await readSharedDocument(this.backend, key);
-          if (value !== null) recordFailure(this.backend, key, value, safe);
+          if (value !== null) {
+            recordFailure(this.backend, key, value, safe, 'compact');
+          }
         } catch {
           /* Retain original error and bytes. */
         }
@@ -187,7 +216,7 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
         if (isPreservedLocalDomainError(error)) throw error;
         const safe = reportCloudError('storage.update', 'local', error);
         if (attempted !== undefined)
-          recordFailure(this.backend, key, attempted, safe);
+          recordFailure(this.backend, key, attempted, safe, 'update');
         if (
           usesSharedStorage(key) &&
           attempted !== undefined &&
@@ -224,7 +253,7 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
           'local',
           error,
         );
-        recordFailure(this.backend, key, value, safe);
+        recordFailure(this.backend, key, value, safe, 'setItem');
         if (typeof __DEV__ !== 'undefined' && __DEV__)
           console.warn('[AnyChess storage write]', {
             stage: 'storage.snapshot.refused',

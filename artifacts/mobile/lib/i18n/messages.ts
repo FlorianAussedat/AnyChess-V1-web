@@ -51,6 +51,18 @@ export type MessageKey =
   | "storage.causeBodies"
   | "storage.causeStatsBatches"
   | "storage.causeCandidates"
+  | "storage.enrichments"
+  | "storage.reviewActivation"
+  | "storage.statsMeta"
+  | "storage.communityDownloads"
+  | "storage.communityPending"
+  | "storage.autonomousSubtitle"
+  | "storage.autonomousNote"
+  | "storage.progressStart"
+  | "storage.progressScan"
+  | "storage.partialUnavailable"
+  | "storage.copyReport"
+  | "storage.shareReport"
 
   | "cloud.quotaPaused"
   | "cloud.storageDiagnostics"
@@ -1070,6 +1082,9 @@ export type MessageKey =
   | 'backup.sheetCount'
   | 'backup.attemptCount'
   | 'backup.gameCount'
+  | 'backup.exportLast'
+  | 'backup.shareLast'
+  | 'backup.noRecoverableFile'
   | 'mesData.title'
   | 'mesData.subtitle'
   | 'mesData.syncSection'
@@ -2760,6 +2775,18 @@ const fr: Dict = {
   "storage.causeBodies": "Fragments corps PGN (soft-shards) : {{count}} ; {{size}}",
   "storage.causeStatsBatches": "Lots de statistiques : {{count}} ; {{size}}",
   "storage.causeCandidates": "Blocs candidats non référencés : {{size}}",
+  "storage.enrichments": "Enrichissements d’ouverture",
+  "storage.reviewActivation": "Activation des lignes",
+  "storage.statsMeta": "Métadonnées statistiques",
+  "storage.communityDownloads": "Téléchargements communauté",
+  "storage.communityPending": "Compteurs communauté en attente",
+  "storage.autonomousSubtitle": "Lecture seule, indépendant de la synchronisation",
+  "storage.autonomousNote": "Ce diagnostic n’écrit rien, ne migre rien et n’efface rien. Un rapport partiel reste disponible si une source est indisponible.",
+  "storage.progressStart": "Diagnostic en cours…",
+  "storage.progressScan": "Lecture {{done}} / {{total}}",
+  "storage.partialUnavailable": "Rapport de stockage partiel : certaines sources sont indisponibles.",
+  "storage.copyReport": "Copier le rapport",
+  "storage.shareReport": "Partager le rapport",
 
   "cloud.quotaPaused": "Stockage local saturé : les reprises automatiques sont suspendues. Les données sont conservées. Ne les efface pas ; après une récupération vérifiée, utilise Synchroniser pour réessayer.",
   "cloud.storageDiagnostics": "Diagnostic du stockage (lecture seule)",
@@ -3891,6 +3918,9 @@ const fr: Dict = {
   'backup.sheetCount': '{count} fiches',
   'backup.attemptCount': '{count} tentatives',
   'backup.gameCount': '{count} parties',
+  'backup.exportLast': 'Exporter la dernière sauvegarde validée',
+  'backup.shareLast': 'Partager la dernière sauvegarde validée',
+  'backup.noRecoverableFile': 'Aucune sauvegarde interne validée n’est disponible pour ce compte.',
   'mesData.title': 'Mes données',
   'mesData.subtitle': 'Synchronisation et sauvegardes',
   'mesData.syncSection': 'Synchronisation',
@@ -5710,6 +5740,18 @@ const en: Dict = {
   "storage.causeBodies": "PGN body soft-shards: {{count}}; {{size}}",
   "storage.causeStatsBatches": "Statistics batch docs: {{count}}; {{size}}",
   "storage.causeCandidates": "Unreferenced candidate blocks: {{size}}",
+  "storage.enrichments": "Opening enrichments",
+  "storage.reviewActivation": "Line activation",
+  "storage.statsMeta": "Statistics metadata",
+  "storage.communityDownloads": "Community downloads",
+  "storage.communityPending": "Pending community counters",
+  "storage.autonomousSubtitle": "Read only, independent of sync",
+  "storage.autonomousNote": "This diagnostic writes nothing, migrates nothing and deletes nothing. A partial report remains available if a source is unavailable.",
+  "storage.progressStart": "Diagnostic in progress…",
+  "storage.progressScan": "Reading {{done}} / {{total}}",
+  "storage.partialUnavailable": "Partial storage report: some sources are unavailable.",
+  "storage.copyReport": "Copy report",
+  "storage.shareReport": "Share report",
 
   "cloud.quotaPaused": "Local storage is full: automatic retries are paused. Data is retained. Do not clear it; after verified recovery, use Sync now to retry.",
   "cloud.storageDiagnostics": "Storage diagnostics (read only)",
@@ -6838,6 +6880,9 @@ const en: Dict = {
   'backup.sheetCount': '{count} sheets',
   'backup.attemptCount': '{count} attempts',
   'backup.gameCount': '{count} games',
+  'backup.exportLast': 'Export the last validated backup',
+  'backup.shareLast': 'Share the last validated backup',
+  'backup.noRecoverableFile': 'No validated internal backup is available for this account.',
   'mesData.title': 'My data',
   'mesData.subtitle': 'Sync and backups',
   'mesData.syncSection': 'Synchronization',

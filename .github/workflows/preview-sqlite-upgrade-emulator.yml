@@ -1,5 +1,6 @@
-# Preview SQLite upgrade campaign on GitHub-hosted emulator (KVM).
+# Rehearsal same-APK reinstall campaign on GitHub-hosted emulator (KVM).
 # Builds internal Rehearsal x86_64 APK only — classifies as simulation_rehearsal.
+# This is NOT a Preview vc31 → vc32 overlay. See artifacts/mobile/ci/preview-overlay/.
 # Does NOT bump Preview versionCode, does NOT distribute APK, does NOT touch production.
 name: Preview SQLite Upgrade Emulator
 
