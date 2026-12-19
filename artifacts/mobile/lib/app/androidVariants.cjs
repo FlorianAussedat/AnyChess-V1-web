@@ -21,6 +21,8 @@ const PREVIEW_PACKAGE = 'com.anychess.preview';
 const STORAGE_LAB_PACKAGE = 'com.anychess.storagelab';
 /** Isolated product-path recipe — never shares storage with Stable/Preview/Lab. */
 const REHEARSAL_PACKAGE = 'com.anychess.storage.rehearsal';
+/** Isolated blank SQLite probe — never Preview, Lab, or Rehearsal. */
+const SQLITE_PREVIEW_PACKAGE = 'com.anychess.sqlitepreview';
 const PREVIEW_EAS_OWNER = 'anychess';
 const PREVIEW_EAS_PROJECT_ID = 'f42b44f4-73ce-4752-82d9-38d12f094d55';
 const STANDALONE_PACKAGE = 'com.anychess.standalone';
@@ -81,7 +83,8 @@ function resolveAndroidVariant(variant, env = process.env) {
     variant !== 'standalone' &&
     variant !== 'preview' &&
     variant !== 'storagelab' &&
-    variant !== 'rehearsal'
+    variant !== 'rehearsal' &&
+    variant !== 'sqlitepreview'
   ) {
     throw new Error(`Unknown Android variant: ${variant}`);
   }
@@ -90,6 +93,7 @@ function resolveAndroidVariant(variant, env = process.env) {
   const preview = variant === 'preview';
   const storagelab = variant === 'storagelab';
   const rehearsal = variant === 'rehearsal';
+  const sqlitepreview = variant === 'sqlitepreview';
   const projectId = preview ? (env.ANYCHESS_PREVIEW_EAS_PROJECT_ID?.trim() || PREVIEW_EAS_PROJECT_ID) : undefined;
   const owner = preview ? (env.ANYCHESS_PREVIEW_EAS_OWNER?.trim() || PREVIEW_EAS_OWNER) : undefined;
   if (preview && projectId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(projectId)) {
@@ -105,9 +109,11 @@ function resolveAndroidVariant(variant, env = process.env) {
         ? STORAGE_LAB_PACKAGE
         : rehearsal
           ? REHEARSAL_PACKAGE
-          : stable
-            ? STABLE_PACKAGE
-            : STANDALONE_PACKAGE;
+          : sqlitepreview
+            ? SQLITE_PREVIEW_PACKAGE
+            : stable
+              ? STABLE_PACKAGE
+              : STANDALONE_PACKAGE;
   // Storage Lab: vc1=1 … vc13=13 — same package/signature, monotonic versionCode.
   // Rehearsal is an independent package; versionCode starts at 1 and never bumps Stable/Preview/Lab.
   // vc11: recover vc10 restore_pending, honest restore copy, identity independent of storage.
@@ -119,15 +125,17 @@ function resolveAndroidVariant(variant, env = process.env) {
         ? 13
         : rehearsal
           ? 11
-          : stable
-            ? 8
-            : 2;
+          : sqlitepreview
+            ? 1
+            : stable
+              ? 8
+              : 2;
   const isolatedIcon = development || storagelab || rehearsal;
   return {
     expo: {
       ...base,
       // Rehearsal and Preview candidate ship as 0.0.9; Stable / Dev / Lab keep base.version.
-      version: rehearsal || preview ? '0.0.9' : base.version,
+      version: rehearsal || preview || sqlitepreview ? '0.0.9' : base.version,
       name: development
         ? 'AnyChess Dev'
         : preview
@@ -136,7 +144,9 @@ function resolveAndroidVariant(variant, env = process.env) {
             ? 'AnyChess Storage Lab'
             : rehearsal
               ? 'AnyChess Storage Rehearsal'
-              : 'AnyChess',
+              : sqlitepreview
+                ? 'AnyChess SQLite Essai'
+                : 'AnyChess',
       ...(preview && owner ? { owner } : {}),
       slug: development
         ? 'anychessdev'
@@ -146,7 +156,9 @@ function resolveAndroidVariant(variant, env = process.env) {
             ? 'anychessstoragelab'
             : rehearsal
               ? 'anychessstoragerehearsal'
-              : base.slug,
+              : sqlitepreview
+                ? 'anychesssqlitepreview'
+                : base.slug,
       scheme: development
         ? 'anychessdev'
         : preview
@@ -155,29 +167,37 @@ function resolveAndroidVariant(variant, env = process.env) {
             ? 'anychessstoragelab'
             : rehearsal
               ? 'anychessstoragerehearsal'
-              : stable
-                ? 'mobile'
-                : 'anychess',
-      icon: isolatedIcon ? './assets/icon/android-dev-icon.png' : base.icon,
+              : sqlitepreview
+                ? 'anychesssqlitepreview'
+                : stable
+                  ? 'mobile'
+                  : 'anychess',
+      icon: sqlitepreview
+        ? './assets/icon/android-sqlitepreview-icon.png'
+        : isolatedIcon
+          ? './assets/icon/android-dev-icon.png'
+          : base.icon,
       splash: base.splash,
-      ...((preview || storagelab || rehearsal) ? { updates: { enabled: false } } : {}),
+      ...((preview || storagelab || rehearsal || sqlitepreview) ? { updates: { enabled: false } } : {}),
       android: {
         ...base.android,
         package: packageName,
         // Preview candidate is versionCode 32 so it can overlay the installed vc31.
         // Storage Lab / rehearsal are independent packages; their versionCodes never touch app/preview/dev.
         versionCode,
-        ...(rehearsal
+        ...(rehearsal || sqlitepreview
           ? {
-              // No cloud/auto backup of the synthetic sandbox onto Google/device transfer.
+              // No cloud/auto backup of the isolated sandbox onto Google/device transfer.
               allowBackup: false,
             }
           : {}),
         adaptiveIcon: {
           ...base.android.adaptiveIcon,
-          foregroundImage: isolatedIcon
-            ? './assets/icon/android-dev-foreground.png'
-            : base.android.adaptiveIcon.foregroundImage,
+          foregroundImage: sqlitepreview
+            ? './assets/icon/android-sqlitepreview-foreground.png'
+            : isolatedIcon
+              ? './assets/icon/android-dev-foreground.png'
+              : base.android.adaptiveIcon.foregroundImage,
         },
       },
       plugins: development
@@ -203,7 +223,17 @@ function resolveAndroidVariant(variant, env = process.env) {
                 './plugins/withRehearsalSigning.js',
                 './plugins/withStandaloneSchemes.js',
               ]
-            : [
+            : sqlitepreview
+              ? [
+                  ...plugins,
+                  './plugins/withSqlitePreviewGitSha.js',
+                  './plugins/withSqlitePreviewEntry.js',
+                  './plugins/withSqlitePreviewBackup.js',
+                  './plugins/withStandaloneAutolinking.js',
+                  './plugins/withSqlitePreviewSigning.js',
+                  './plugins/withStandaloneSchemes.js',
+                ]
+              : [
                 ...plugins,
                 ...(preview
                   ? [
@@ -221,7 +251,7 @@ function resolveAndroidVariant(variant, env = process.env) {
         ...(preview && projectId ? { eas: { projectId } } : {}),
         anychessVariant: variant,
         gitSha,
-        ...(preview || storagelab || rehearsal ? {} : { easUpdateChannel: variant }),
+        ...(preview || storagelab || rehearsal || sqlitepreview ? {} : { easUpdateChannel: variant }),
         ...(storagelab
           ? {
               storageLab: true,
@@ -240,6 +270,15 @@ function resolveAndroidVariant(variant, env = process.env) {
               rehearsalKvPrefix: 'anychess.rehearsal.',
             }
           : {}),
+        ...(sqlitepreview
+          ? {
+              sqlitePreview: true,
+              supabaseDisabled: true,
+              cloudSyncDisabled: true,
+              asyncStorageDisabled: true,
+              openingsDbName: 'sqlitepreview-guest.db',
+            }
+          : {}),
       },
     },
   };
@@ -251,6 +290,7 @@ module.exports = {
   PREVIEW_PACKAGE,
   STORAGE_LAB_PACKAGE,
   REHEARSAL_PACKAGE,
+  SQLITE_PREVIEW_PACKAGE,
   STANDALONE_PACKAGE,
   DEV_CLIENT_MODULES,
   PREVIEW_APP_GIT_SHA_FILE,

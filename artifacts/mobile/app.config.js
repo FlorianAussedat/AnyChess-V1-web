@@ -8,7 +8,8 @@ module.exports = () => {
     requested === 'stable' ||
     requested === 'preview' ||
     requested === 'storagelab' ||
-    requested === 'rehearsal'
+    requested === 'rehearsal' ||
+    requested === 'sqlitepreview'
       ? requested
       : 'development';
   return resolveAndroidVariant(variant);
