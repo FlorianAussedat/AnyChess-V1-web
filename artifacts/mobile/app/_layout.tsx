@@ -19,6 +19,7 @@ import {
 } from '@expo-google-fonts/inter';
 import { Feather, Ionicons } from '@expo/vector-icons';
 import { Stack } from 'expo-router';
+import { PhysicalDiagnosticPanel } from '@/components/storage/PhysicalDiagnosticPanel';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import { holdNativeSplash } from '@/lib/brand/holdNativeSplash';
@@ -102,6 +103,7 @@ function RootLayoutNav() {
       <Stack.Screen name="utilisateur" />
       <Stack.Screen name="creer-compte" />
       <Stack.Screen name="parametres" />
+      <Stack.Screen name="diagnostic-stockage" />
       <Stack.Screen name="profil" />
       <Stack.Screen name="storage-lab" />
       {typeof __DEV__ !== 'undefined' && __DEV__ ? (
@@ -314,6 +316,15 @@ function PersonalBackupRecoveryScreen({
           ) : null}
         </>
       ) : null}
+      <PhysicalDiagnosticPanel
+        runLabel={fr ? 'Lancer le diagnostic physique' : 'Run physical diagnostic'}
+        copyLabel={fr ? 'Copier le rapport' : 'Copy report'}
+        copiedLabel={fr ? 'Rapport copié' : 'Report copied'}
+        exportLabel={fr ? 'Exporter le rapport anonymisé' : 'Export anonymized report'}
+        textColor="#FFFFFF"
+        accentColor="#E8B84A"
+        mutedColor="rgba(255,255,255,0.82)"
+      />
       {button(fr ? 'English' : 'Français', () => setLanguage(fr ? 'en' : 'fr'))}
       {button(
         busy ? (fr ? 'Vérification…' : 'Checking…') : fr ? 'Réessayer' : 'Retry',

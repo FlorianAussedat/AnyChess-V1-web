@@ -51,6 +51,12 @@ export type MessageKey =
   | "storage.causeBodies"
   | "storage.causeStatsBatches"
   | "storage.causeCandidates"
+  | "storage.physicalSubtitle"
+  | "storage.physicalNote"
+  | "storage.runDiagnostic"
+  | "storage.copyReport"
+  | "storage.copyConfirmed"
+  | "storage.exportReport"
 
   | "cloud.quotaPaused"
   | "cloud.storageDiagnostics"
@@ -2760,6 +2766,12 @@ const fr: Dict = {
   "storage.causeBodies": "Fragments corps PGN (soft-shards) : {{count}} ; {{size}}",
   "storage.causeStatsBatches": "Lots de statistiques : {{count}} ; {{size}}",
   "storage.causeCandidates": "Blocs candidats non référencés : {{size}}",
+  "storage.physicalSubtitle": "Mesure physique, lecture seule",
+  "storage.physicalNote": "Ce diagnostic lit le stockage physique. Il n’écrit rien, n’ouvre aucune base dégradée et n’efface rien. Un rapport partiel reste utilisable.",
+  "storage.runDiagnostic": "Lancer le diagnostic physique",
+  "storage.copyReport": "Copier le rapport",
+  "storage.copyConfirmed": "Rapport copié",
+  "storage.exportReport": "Exporter le rapport anonymisé",
 
   "cloud.quotaPaused": "Stockage local saturé : les reprises automatiques sont suspendues. Les données sont conservées. Ne les efface pas ; après une récupération vérifiée, utilise Synchroniser pour réessayer.",
   "cloud.storageDiagnostics": "Diagnostic du stockage (lecture seule)",
@@ -5710,6 +5722,12 @@ const en: Dict = {
   "storage.causeBodies": "PGN body soft-shards: {{count}}; {{size}}",
   "storage.causeStatsBatches": "Statistics batch docs: {{count}}; {{size}}",
   "storage.causeCandidates": "Unreferenced candidate blocks: {{size}}",
+  "storage.physicalSubtitle": "Physical measurement, read only",
+  "storage.physicalNote": "This diagnostic reads physical storage. It writes nothing, opens no degraded database and deletes nothing. A partial report remains usable.",
+  "storage.runDiagnostic": "Run physical diagnostic",
+  "storage.copyReport": "Copy report",
+  "storage.copyConfirmed": "Report copied",
+  "storage.exportReport": "Export anonymized report",
 
   "cloud.quotaPaused": "Local storage is full: automatic retries are paused. Data is retained. Do not clear it; after verified recovery, use Sync now to retry.",
   "cloud.storageDiagnostics": "Storage diagnostics (read only)",
