@@ -9,6 +9,8 @@ export type CatalogRow = {
   state: string;
 };
 
+const ALLOWED_STATES = new Set(['closed', 'open', 'transitioning']);
+
 /** Private session catalog, separate from the business database. Epoch is never restored from a backup. */
 export function openSessionCatalog(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -40,6 +42,9 @@ export function readSessionCatalog(db: DatabaseSync): CatalogRow | null {
       }
     | undefined;
   if (!row) return null;
+  if (!ALLOWED_STATES.has(row.state) || !Number.isInteger(row.epoch) || row.epoch < 1) {
+    throw new Error('sqlitepreview_catalog_unknown');
+  }
   return {
     installationId: row.installation_id,
     owner: row.owner,
@@ -51,6 +56,23 @@ export function readSessionCatalog(db: DatabaseSync): CatalogRow | null {
 }
 
 export function writeSessionCatalog(db: DatabaseSync, row: CatalogRow): void {
+  if (!ALLOWED_STATES.has(row.state) || !Number.isInteger(row.epoch) || row.epoch < 1) {
+    throw new Error('sqlitepreview_catalog_unknown');
+  }
+  const current = readSessionCatalog(db);
+  if (current && row.epoch < current.epoch) {
+    throw new Error('sqlitepreview_epoch_decreased');
+  }
+  if (current && row.epoch === current.epoch) {
+    const same =
+      current.installationId === row.installationId &&
+      current.owner === row.owner &&
+      current.spaceId === row.spaceId &&
+      current.generation === row.generation &&
+      current.state === row.state;
+    if (!same) throw new Error('sqlitepreview_epoch_conflict');
+    return;
+  }
   db.prepare(
     `INSERT INTO session_catalog (id, installation_id, owner, space_id, generation, epoch, state)
      VALUES (1, ?, ?, ?, ?, ?, ?)
