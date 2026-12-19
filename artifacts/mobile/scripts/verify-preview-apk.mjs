@@ -15,7 +15,7 @@ const EXPECTED = require('../signing/preview-release-cert.json');
 export const DEFAULTS = {
   packageName: 'com.anychess.preview',
   versionName: '0.0.9',
-  versionCode: 31,
+  versionCode: 32,
   abi: 'arm64-v8a',
   certSha256: EXPECTED.certSha256,
   stockfishPath: 'lib/arm64-v8a/libstockfish.so',

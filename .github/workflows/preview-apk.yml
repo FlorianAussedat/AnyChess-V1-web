@@ -21,7 +21,7 @@ on:
       expected_version_code:
         description: Expected Android versionCode (must match checked-out sources)
         required: true
-        default: "31"
+        default: "32"
         type: string
       publish_release:
         description: After a successful build, also publish the GitHub prerelease
