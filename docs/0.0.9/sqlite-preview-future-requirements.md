@@ -21,6 +21,13 @@ Source retenue : les risques résiduels consignés par la PR #244 (`docs/0.0.9/v
 - Une sauvegarde ne doit jamais devenir la seule copie lisible avant d’avoir été validée. La copie précédente reste disponible si la nouvelle écriture est tronquée.
 - La collecte automatique de blocs reste coupée tant qu’une preuve Android n’a pas montré qu’une suppression ne peut pas retirer la dernière copie valide.
 
+## Isolation du bundle, constatée à la compilation P0
+
+- L’entrée `sqlitePreview/entry.js` est bien celle du bundle, mais Metro a inclus 1331 modules.
+- `ExpoOpeningsSqlDatabase.open` conserve un import dynamique vers `productRehearsalRuntime`. Même si l’ouverture P0 passe `sqlitepreview-guest.db` et n’exécute pas ce détour, le bundle embarque ensuite AsyncStorage, `cloudStore` et `bindPreviewPublishedLibrary`.
+- Avant S2, l’ouverture de `sqlitepreview-guest.db` ne doit plus pouvoir charger le runtime Rehearsal, le stockage AsyncStorage, ni le client cloud. La présence du module natif AsyncStorage dans l’APK ne doit pas devenir un repli métier.
+- `supabaseConfig` coupe déjà le distant quand `extra.supabaseDisabled` est vrai. Le client `sqlitepreview` doit rester dans cette coupure même si Constants est indisponible.
+
 ## Ce que P0 ne prouve pas
 
 La sonde P0 crée et rouvre un espace invité vide. Elle ne qualifie ni le changement de compte, ni la sauvegarde, ni la restauration. Ces exigences restent ouvertes pour les lots suivants, après validation physique de P0.

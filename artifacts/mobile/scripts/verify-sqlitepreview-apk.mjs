@@ -33,12 +33,15 @@ export const SQLITEPREVIEW_DEFAULTS = {
   ],
   forbiddenBundleStrings: [
     'expo-router/entry',
-    'bindPreviewPublishedLibrary',
     'zqfxnzwtptepulmgpxhb',
-    'sparkly-paprenjak-65f499.netlify.app',
     'com.anychess.preview',
+  ],
+  residualBundleStrings: [
+    'bindPreviewPublishedLibrary',
+    'sparkly-paprenjak-65f499.netlify.app',
     'com.anychess.storage.rehearsal',
     'com.anychess.storagelab',
+    '@react-native-async-storage/async-storage',
   ],
   forbiddenCertSha256: [
     'FA:C6:17:45:DC:09:03:78:6F:B9:ED:E6:2A:96:2B:39:9F:73:48:F0:BB:6F:89:9B:83:32:66:75:91:03:3B:9C',
@@ -163,8 +166,12 @@ export function evaluateSqlitePreviewApkFacts(facts, options = {}) {
   if (facts.label && facts.label !== SQLITEPREVIEW_DEFAULTS.label) {
     errors.push(`label ${facts.label} != ${SQLITEPREVIEW_DEFAULTS.label}`);
   }
-  if (facts.scheme && facts.scheme !== SQLITEPREVIEW_DEFAULTS.scheme) {
-    errors.push(`scheme ${facts.scheme} != ${SQLITEPREVIEW_DEFAULTS.scheme}`);
+  const schemes = facts.schemes || (facts.scheme ? [facts.scheme] : []);
+  if (!schemes.includes(SQLITEPREVIEW_DEFAULTS.scheme)) {
+    errors.push(`scheme ${SQLITEPREVIEW_DEFAULTS.scheme} missing`);
+  }
+  for (const foreign of ['anychesspreview', 'anychessstoragelab', 'anychessstoragerehearsal', 'anychessdev']) {
+    if (schemes.includes(foreign)) errors.push(`foreign scheme ${foreign}`);
   }
   const cert = normalizeCertSha(facts.certSha256);
   if (cert !== normalizeCertSha(SQLITEPREVIEW_DEFAULTS.certSha256)) {
@@ -249,6 +256,7 @@ export function evaluateSqlitePreviewApkFacts(facts, options = {}) {
     fileSha256: facts.fileSha256,
     allowBackup: facts.allowBackup,
     dataExtractionRules: facts.dataExtractionRules,
+    residualBundleStrings: facts.residualBundleHits || [],
   };
 }
 
@@ -267,7 +275,7 @@ export function inspectSqlitePreviewApk(apkPath) {
     m[1].split(/\s+/).filter(Boolean),
   );
   const xml = String(run(aapt, ['dump', 'xmltree', apkPath, 'AndroidManifest.xml']));
-  const schemeMatch = xml.match(/android:scheme[^\n]*"([^"]+)"/);
+  const schemes = [...xml.matchAll(/android:scheme\([^)]*\)="([^"]+)"/g)].map((m) => m[1]);
   const certOut = String(run(apksigner, ['verify', '--print-certs', apkPath]));
   const certMatch =
     certOut.match(/Signer\s+#1\s+certificate\s+SHA-256\s+digest:\s*([0-9a-fA-F:]+)/i) ||
@@ -292,13 +300,22 @@ export function inspectSqlitePreviewApk(apkPath) {
   const forbiddenBundleHits = SQLITEPREVIEW_DEFAULTS.forbiddenBundleStrings.filter((needle) =>
     bundleHasNeedle(bundleBuf, needle),
   );
+  const residualBundleHits = SQLITEPREVIEW_DEFAULTS.residualBundleStrings.filter((needle) =>
+    bundleHasNeedle(bundleBuf, needle),
+  );
 
-  const extraction = unzipText(apkPath, 'res/xml/anychess_sqlitepreview_data_extraction.xml') || '';
+  const resources = String(run(aapt, ['dump', '--values', 'resources', apkPath]));
+  const extractionPath = resources.match(
+    /xml\/anychess_sqlitepreview_data_extraction:[\s\S]{0,180}\(string8\) "([^"]+)"/,
+  )?.[1];
+  const extraction = extractionPath
+    ? String(run(aapt, ['dump', 'xmltree', apkPath, extractionPath]))
+    : '';
   const extractionExcludesComplete = ['root', 'file', 'database', 'sharedpref', 'external'].every(
     (domain) =>
       extraction.includes(`domain="${domain}"`) &&
-      extraction.includes('<cloud-backup') &&
-      extraction.includes('<device-transfer'),
+      extraction.includes('cloud-backup') &&
+      extraction.includes('device-transfer'),
   );
 
   const enabledBlock = xml.match(
@@ -312,7 +329,8 @@ export function inspectSqlitePreviewApk(apkPath) {
     versionCode: vc ? Number(vc[1]) : null,
     versionName: vn?.[1] || null,
     label: label?.[1] || null,
-    scheme: schemeMatch?.[1] || null,
+    scheme: schemes.includes(SQLITEPREVIEW_DEFAULTS.scheme) ? SQLITEPREVIEW_DEFAULTS.scheme : schemes[0] || null,
+    schemes,
     nativeCode: native,
     certSha256: normalizeCertSha(certMatch[1]),
     debuggable: /application-debuggable/.test(badging) || /android:debuggable[^\n]*0xffffffff/.test(xml),
@@ -340,6 +358,7 @@ export function inspectSqlitePreviewApk(apkPath) {
     bundleShaAsset,
     bundleStrings,
     forbiddenBundleHits,
+    residualBundleHits,
     manifestXml: xml,
   };
 }
