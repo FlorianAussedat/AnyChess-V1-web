@@ -11,7 +11,7 @@ import {
   type StorageFailure,
 } from './storageDiagnostics.ts';
 import { classifyStorageCause } from './storageCauseAnalysis.ts';
-import { collectUnreferencedBlocks } from './blockLifecycle.ts';
+import { releaseSupersededBlocks } from './blockLifecycle.ts';
 /**
  * AsyncStorage implementation of KeyValueStorage (React Native / Expo).
  * Keep AsyncStorage imports here — not in mode business logic.
@@ -175,6 +175,9 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
           this.backend,
           (backendEpochs.get(this.backend) ?? 0) + 1,
         );
+        const previousRaw = usesSharedStorage(key)
+          ? await this.backend.getItem(key)
+          : null;
         const current = await (usesSharedStorage(key)
           ? readSharedDocument(this.backend, key)
           : this.backend.getItem(key));
@@ -186,6 +189,9 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
           await (usesSharedStorage(key)
             ? writeSharedDocument(this.backend, key, next)
             : this.backend.setItem(key, next));
+        if (usesSharedStorage(key) && typeof next === 'string') {
+          await releaseSupersededBlocks(this.backend, previousRaw, key).catch(() => undefined);
+        }
       } catch (error) {
         notifyError(key);
         if (isPreservedLocalDomainError(error)) throw error;
@@ -217,10 +223,11 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
         (backendEpochs.get(this.backend) ?? 0) + 1,
       );
       try {
+        const previousRaw = await this.backend.getItem(key);
         await cloudStep('storage.snapshot.write', 'local', () =>
           writeSharedDocument(this.backend, key, value),
         );
-        await collectUnreferencedBlocks(this.backend).catch(() => undefined);
+        await releaseSupersededBlocks(this.backend, previousRaw, key).catch(() => undefined);
       } catch (error) {
         notifyError(key);
         if (isPreservedLocalDomainError(error)) throw error;

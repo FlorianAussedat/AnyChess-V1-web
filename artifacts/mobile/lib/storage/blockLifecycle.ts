@@ -14,8 +14,8 @@ import { CLOUD_SESSION_KEY } from '../cloud/syncableKeys.ts';
 
 export const BLOCK_COLLECTION_JOURNAL_KEY = 'anychess.storage.collection.journal.v1';
 
-/** D3 records the plan. Collection itself is armed in D4 after the guards are tested. */
-export let blockCollectionEnabled = false;
+/** Collection deletes only proven unreferenced blocks after a complete inventory. */
+export let blockCollectionEnabled = true;
 
 export function setBlockCollectionEnabledForTests(enabled: boolean): void {
   blockCollectionEnabled = enabled;
@@ -141,9 +141,14 @@ async function restoreBlocksCollection(storage: KeyValueStorage): Promise<boolea
   }
 }
 
+export function blockReferencesForRoot(key: string, raw: string | null): string[] | null {
+  const refs = referencesOf(key, raw);
+  return refs === 'uncertain' ? null : refs;
+}
+
 export async function collectUnreferencedBlocks(
   storage: KeyValueStorage,
-  options: { dryRun?: boolean } = {},
+  options: { dryRun?: boolean; eligible?: readonly string[] } = {},
 ): Promise<{ deleted: string[]; plan: BlockLifecyclePlan }> {
   const blocked = await restoreBlocksCollection(storage);
   const plan = await planBlockCollection(storage);
@@ -153,25 +158,33 @@ export async function collectUnreferencedBlocks(
       plan: { ...plan, candidates: [], refusedReason: 'restore_in_progress' },
     };
   }
-  if (!plan.inventoryComplete || options.dryRun || !blockCollectionEnabled) {
-    return { deleted: [], plan };
+  const eligible = options.eligible
+    ? plan.candidates.filter((key) => options.eligible!.includes(key))
+    : plan.candidates;
+  const scoped = { ...plan, candidates: eligible };
+  if (!plan.inventoryComplete || options.dryRun || !blockCollectionEnabled || eligible.length === 0) {
+    return { deleted: [], plan: scoped };
   }
   await storage.setItem(
     BLOCK_COLLECTION_JOURNAL_KEY,
-    JSON.stringify({ version: 1, keys: plan.candidates }),
+    JSON.stringify({ version: 1, keys: eligible }),
   );
   const deleted: string[] = [];
-  for (const key of plan.candidates) {
+  for (const key of eligible) {
     const again = await planBlockCollection(storage);
     if (!again.inventoryComplete || again.candidates.indexOf(key) < 0) break;
+    if (options.eligible && !options.eligible.includes(key)) break;
     await storage.removeItem(key);
     deleted.push(key);
   }
   const leftover = await planBlockCollection(storage);
-  if (leftover.inventoryComplete && leftover.candidates.length === 0) {
+  const remaining = options.eligible
+    ? leftover.candidates.filter((key) => options.eligible!.includes(key))
+    : leftover.candidates;
+  if (leftover.inventoryComplete && remaining.length === 0) {
     await storage.removeItem(BLOCK_COLLECTION_JOURNAL_KEY);
   }
-  return { deleted, plan };
+  return { deleted, plan: scoped };
 }
 
 export async function resumeInterruptedBlockCollection(
@@ -184,5 +197,25 @@ export async function resumeInterruptedBlockCollection(
     return { deleted: [] };
   }
   if (!raw) return { deleted: [] };
-  return collectUnreferencedBlocks(storage);
+  let eligible: string[] | undefined;
+  try {
+    const parsed = JSON.parse(raw) as { keys?: unknown };
+    if (Array.isArray(parsed.keys) && parsed.keys.every((key) => typeof key === 'string')) {
+      eligible = parsed.keys;
+    }
+  } catch {
+    return { deleted: [] };
+  }
+  return collectUnreferencedBlocks(storage, eligible ? { eligible } : {});
+}
+
+/** After a successful publish, release only blocks the previous root of this key held. */
+export async function releaseSupersededBlocks(
+  storage: KeyValueStorage,
+  previousRaw: string | null,
+  key: string,
+): Promise<void> {
+  const previous = blockReferencesForRoot(key, previousRaw);
+  if (!previous || previous.length === 0) return;
+  await collectUnreferencedBlocks(storage, { eligible: previous });
 }

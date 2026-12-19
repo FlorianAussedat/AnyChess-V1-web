@@ -3,7 +3,10 @@ import { describe, it } from 'node:test';
 import { AsyncKeyValueStorage } from '../AsyncKeyValueStorage.ts';
 import { MemoryKeyValueStorage } from '../KeyValueStorage.ts';
 import { inspectStorage } from '../storageDiagnostics.ts';
-import { planBlockCollection } from '../blockLifecycle.ts';
+import {
+  planBlockCollection,
+  setBlockCollectionEnabledForTests,
+} from '../blockLifecycle.ts';
 import { backupRetentionPlan } from '../../cloud/verifiedBackup.ts';
 import { StorageKeys } from '../StorageKeys.ts';
 
@@ -39,6 +42,7 @@ describe('Lot D3 storage growth', () => {
   });
 
   it('SAT-06 measures unbounded growth when superseded blocks are retained', async () => {
+    setBlockCollectionEnabledForTests(false);
     const raw = new MemoryKeyValueStorage();
     const storage = new AsyncKeyValueStorage(raw);
     for (let i = 0; i < 40; i++) await storage.setItem(KEY, payload(i));
@@ -50,6 +54,7 @@ describe('Lot D3 storage growth', () => {
     assert.equal(plan.candidates.length, 39);
     assert.ok(report.blocks.unreferencedCandidateBytes > report.blocks.referencedBytes);
     assert.equal(await storage.getItem(KEY), payload(39));
+    setBlockCollectionEnabledForTests(true);
   });
 
   it('does not authorize backup deletion while unique recovery states remain', async () => {
