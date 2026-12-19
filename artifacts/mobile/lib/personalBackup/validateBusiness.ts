@@ -40,6 +40,29 @@ function parseJson(raw: string | null): unknown {
   }
 }
 
+/**
+ * OpeningMoveAttemptEvent stores atIso + atMs. Older fixtures/exports used `at`.
+ * Accept the real schema and the legacy field so restore never drops history.
+ */
+function openingAttemptHasTimestamp(event: unknown): boolean {
+  if (!event || typeof event !== 'object') return false;
+  const rec = event as { atIso?: unknown; at?: unknown; atMs?: unknown };
+  const iso =
+    typeof rec.atIso === 'string' && rec.atIso
+      ? rec.atIso
+      : typeof rec.at === 'string' && rec.at
+        ? rec.at
+        : null;
+  if (!iso) return false;
+  if (typeof rec.atIso === 'string' && rec.atIso) {
+    return typeof rec.atMs === 'number' && Number.isFinite(rec.atMs);
+  }
+  if (rec.atMs != null && (typeof rec.atMs !== 'number' || !Number.isFinite(rec.atMs))) {
+    return false;
+  }
+  return true;
+}
+
 function folderHasCycle(
   folders: { id: string; parentId?: string | null }[],
 ): boolean {
@@ -373,7 +396,6 @@ export function validateBackupBusinessDocs(
     }
     for (const event of batch.events) {
       const id = (event as { id?: unknown })?.id;
-      const at = (event as { at?: unknown })?.at;
       if (typeof id !== 'string' || !id) {
         return {
           ok: false,
@@ -381,7 +403,7 @@ export function validateBackupBusinessDocs(
           detail: `attempt-id:${key}`,
         };
       }
-      if (typeof at !== 'string' || !at) {
+      if (!openingAttemptHasTimestamp(event)) {
         return {
           ok: false,
           issue: 'business-invalid',

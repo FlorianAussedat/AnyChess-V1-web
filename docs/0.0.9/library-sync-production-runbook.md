@@ -8,7 +8,7 @@ Ne jamais appliquer sans GO explicite de Florian.
 
 ## 1. État lu le 2026-12-18 (lecture seule)
 
-Sonde PostgREST anonyme : [v009-production-rpc-readonly.json](./v009-production-rpc-readonly.json).
+Sonde PostgREST anonyme : [v009-production-rpc-readonly.json](./v009-production-rpc-readonly.json). Recette Pixel vc31 : [v009-pixel-vc31-backup-sync.md](./v009-pixel-vc31-backup-sync.md).
 
 | Objet | Observation |
 | --- | --- |

@@ -1,6 +1,6 @@
 import { documentPayloadsEqual } from './documentEquality.ts';
 import { verifiedBackup } from './verifiedBackup.ts';
-import { cloudStep, reportCloudError, type CloudErrorKind } from './diagnostics.ts';
+import { cloudStep, isSchemaMissingError, reportCloudError, type CloudErrorKind } from './diagnostics.ts';
 import { setAuthDraftEmail } from './authDraft.ts';
 import { readDeletionPending } from './purgeAccountLocal.ts';
 import { authRequest } from './authRequest.ts';
@@ -84,6 +84,8 @@ export type CloudEngineState = {
   lastError: string | null;
   lastBackupKey: string | null;
   lastSyncedAt: string | null;
+  /** True when document sync finished but score RPCs are absent from production. */
+  scoreSchemaPending?: boolean;
   pendingConfirmationEmail: string | null;
   pendingConfirmationReason: PendingConfirmationReason | null;
   /** False until the saved session has been read. Avoids flashing the guest screen. */
@@ -96,6 +98,7 @@ const emptyState = (): CloudEngineState => ({
   lastError: null,
   lastBackupKey: null,
   lastSyncedAt: null,
+  scoreSchemaPending: false,
   pendingConfirmationEmail: null,
   pendingConfirmationReason: null,
   sessionReady: false,
@@ -1291,7 +1294,7 @@ export class CloudSyncEngine {
       this.setState({ user, status: 'waiting_wifi', lastError: null });
       return this.getState();
     }
-    this.setState({ user, status: 'syncing', lastError: null });
+    this.setState({ user, status: 'syncing', lastError: null, scoreSchemaPending: false });
     // Serialize against restore / account switch (Lot 10 inter-op lock).
     const began = await cloudOperationCoordinator.tryBegin(
       'sync',
@@ -1528,6 +1531,7 @@ export class CloudSyncEngine {
       if (stale()) return this.getState();
       await this.settleAccountLifecycle();
       if (stale()) return this.getState();
+      let scoreSchemaPending = false;
       if (scoreRemote && scoreGeneration !== undefined) {
         const { transferScoreJournal } = await import('../openingScore/transport.ts');
         const assertCurrent = async () => {
@@ -1540,18 +1544,24 @@ export class CloudSyncEngine {
             throw new Error('score_transfer_paused');
           }
         };
-        // Keep successful pagination independent of the network error retry budget.
-        const maxScorePages = 2_048;
-        for (let pass = 0; pass < maxScorePages; pass++) {
-          const page = await transferScoreJournal({
-            owner: ownerId, generation: scoreGeneration, remote: scoreRemote, assertCurrent,
-          });
-          if (!page.more) break;
-          if (pass === maxScorePages - 1) this.requireFollowUp('remote_differs');
-        }
-        if (await cloudStep('score.read_collisions', 'local', async () =>
-          (await import('../openingScore/store.ts')).hasScoreConflicts(ownerId))) {
-          throw new CloudOperationError('sync_conflict', 'score.collision', 'local');
+        try {
+          // Keep successful pagination independent of the network error retry budget.
+          const maxScorePages = 2_048;
+          for (let pass = 0; pass < maxScorePages; pass++) {
+            const page = await transferScoreJournal({
+              owner: ownerId, generation: scoreGeneration, remote: scoreRemote, assertCurrent,
+            });
+            if (!page.more) break;
+            if (pass === maxScorePages - 1) this.requireFollowUp('remote_differs');
+          }
+          if (await cloudStep('score.read_collisions', 'local', async () =>
+            (await import('../openingScore/store.ts')).hasScoreConflicts(ownerId))) {
+            throw new CloudOperationError('sync_conflict', 'score.collision', 'local');
+          }
+        } catch (error) {
+          // Unapplied production score RPCs must not block document sync.
+          if (!isSchemaMissingError(error)) throw error;
+          scoreSchemaPending = true;
         }
       }
       // Lot 06 paginated SQLite library sync — optional remote, flag-gated; never KV blob.
@@ -1610,6 +1620,7 @@ export class CloudSyncEngine {
           status: 'synced',
           lastSyncedAt: new Date().toISOString(),
           lastError: null,
+          scoreSchemaPending,
         });
         this.retryAttempt = 0;
       }
