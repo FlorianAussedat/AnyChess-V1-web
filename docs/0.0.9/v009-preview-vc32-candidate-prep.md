@@ -25,15 +25,23 @@ Stable / Dev restent en 0.0.8. Overlay vc31 exige vc32 + même certificat. Ne pa
 
 Workflow : `.github/workflows/preview-apk.yml`
 
-Après CI verte du SHA candidat :
+CI 3/3 verte sur le SHA candidat `fc27c5164753a7a400afc77c6fd062385726efd5` :
 
-- `mode=build`
-- `expected_version_code=32`
-- `publish_release=false`
-- `git_ref` = SHA candidat
-- `run_tests=true`
+- [Preview SQLite Upgrade Emulator 50418012345](https://github.com/FlorianAussedat/AnyChess-V1-web/actions/runs/50418012345)
+- [Rehearsal Android Emulator 50418012423](https://github.com/FlorianAussedat/AnyChess-V1-web/actions/runs/50418012423)
+- [Library Sync Isolated Supabase 50418012368](https://github.com/FlorianAussedat/AnyChess-V1-web/actions/runs/50418012368)
 
-`TRUSTED_BRANCHES` reste `main major-update/0.0.8`. Le SHA candidat n’est listé dans `TRUSTED_SHAS` qu’après CI verte, sans élargir les branches de confiance.
+`TRUSTED_BRANCHES` reste `main major-update/0.0.8`. SHA candidat listé dans `TRUSTED_SHAS` : `fc27c5164753a7a400afc77c6fd062385726efd5`.
+
+Dispatch : workflow **Preview APK** depuis la révision qui contient ce `TRUSTED_SHAS` (pas `main`). Une seule APK.
+
+- `mode` = `build`
+- `git_ref` = `fc27c5164753a7a400afc77c6fd062385726efd5`
+- `expected_version_code` = `32`
+- `publish_release` = `false`
+- `run_tests` = `true`
+
+`git_ref` doit rester le SHA candidat CI-vert, pas le commit ultérieur qui n’ajoute que `TRUSTED_SHAS`. Overlay vc31 : même package, même certificat, versionCode 32. Ne pas désinstaller.
 
 Cette VM ne compile pas Gradle (OOM historique). Le chemin durable reste GitHub Actions. `gh` en lecture seule : le dispatch appartient à Florian.
 
@@ -51,4 +59,4 @@ Les constantes `PREVIEW_LIBRARY_SQLITE_MIGRATE` / `SYNC` restent `false`. L’ar
 
 ## État compilation
 
-`TRUSTED_SHAS` liste encore le SHA vc31 `0fe70aaddd945d0dc6e0e3779633df3847c5fefe`. Le SHA vc32 n’est ajouté qu’après CI verte. Aucune APK vc32 n’est compilée à ce stade.
+CI verte sur `fc27c516`. `TRUSTED_SHAS` liste ce SHA. Aucune APK vc32 n’est compilée tant que le workflow Preview APK n’est pas dispatché. `publish_release` reste `false`.
