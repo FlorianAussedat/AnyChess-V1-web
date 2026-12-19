@@ -1,0 +1,292 @@
+(node:127083) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///tmp/a240/head/artifacts/mobile/lib/cloud/__tests__/syncResilience.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /tmp/a240/head/artifacts/mobile/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+▶ two devices and a shared remote
+  ✔ preserves distinct same-name/same-content IDs, nested folders and round-trip PGN without duplicates (61.060563ms)
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+  ✔ keeps conflicting variants/comments under stable recovery IDs on both devices (19.57872ms)
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+  ✔ does not resurrect an offline deletion from another device old copy (10.542627ms)
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+  ✔ resumes durable offline changes after engine restart on cellular with legacy Wi-Fi restriction (9.280068ms)
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+  ✔ keeps profile, canonical language, independent scores, and puzzle attempts across devices (10.284221ms)
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+  ✔ keeps account documents when an explicit guest import meets newer remote documents (5.04684ms)
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+  ✔ keeps recovery and live content when local commit fails after an acknowledged upload (5.352419ms)
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+  ✖ converges after concurrent devices read the same old revision (12.29881ms)
+✖ two devices and a shared remote (135.090378ms)
+▶ single-flight, interruptions and local durability
+  ✖ coalesces manual/automatic/network sync requests even while transport detection waits
+  ✖ preserves local mutation while upload is blocked and follows up
+  ✖ does not claim success for a partial HTTP success and retains local edits
+  ✖ survives a transfer error and a new engine without replacing its durable document
+  ✖ retains a visible failed local save until a later durable local mutation
+  ✖ does not clear a failed document save when an unrelated key succeeds
+  ✖ aborts before remote upload on a storage read error
+  ✖ never publishes a preference update or reset before successful persistence
+  ✖ distinguishes an unreadable preference document from a missing one and retries without erasing it
+  ✖ serializes ordinary writes with merge updates without losing the later mutation
+✖ single-flight, interruptions and local durability
+▶ owner-bound recovery and avatars
+  ✖ rejects another owner backup and corrupt backup without any live mutation
+  ✖ merges a backup with newer documents and keeps a recovery snapshot without credentials
+  ✖ rejects a foreign or corrupt workspace instead of clearing the live documents
+  ✖ does not clear a newer pending avatar or apply an old account upload result
+  ✖ preserves both accounts pending avatars across replacement and clears only the confirmed owner
+  ✖ uses deterministic preference conflict resolution in either device order
+✖ owner-bound recovery and avatars
+✖ translates confirmed sync timestamps in French and English without exposing placeholders
+ℹ tests 25
+ℹ suites 3
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 18
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 558.707277
+
+✖ failing tests:
+
+test at lib/cloud/__tests__/syncResilience.test.ts:129:3
+✖ converges after concurrent devices read the same old revision (12.29881ms)
+  'Promise resolution is still pending but the event loop has already resolved'
+
+test at lib/cloud/__tests__/syncResilience.test.ts:38:1
+✖ two devices and a shared remote (135.090378ms)
+  'Promise resolution is still pending but the event loop has already resolved'
+
+test at lib/cloud/__tests__/syncResilience.test.ts:150:3
+✖ coalesces manual/automatic/network sync requests even while transport detection waits
+  'Promise resolution is still pending but the event loop has already resolved'
+
+test at lib/cloud/__tests__/syncResilience.test.ts:160:3
+✖ preserves local mutation while upload is blocked and follows up
+  'Promise resolution is still pending but the event loop has already resolved'
+
+test at lib/cloud/__tests__/syncResilience.test.ts:175:3
+✖ does not claim success for a partial HTTP success and retains local edits
+  'Promise resolution is still pending but the event loop has already resolved'
+
+test at lib/cloud/__tests__/syncResilience.test.ts:184:3
+✖ survives a transfer error and a new engine without replacing its durable document
+  'Promise resolution is still pending but the event loop has already resolved'
+
+test at lib/cloud/__tests__/syncResilience.test.ts:194:3
+✖ retains a visible failed local save until a later durable local mutation
+  'Promise resolution is still pending but the event loop has already resolved'
+
+test at lib/cloud/__tests__/syncResilience.test.ts:200:3
+✖ does not clear a failed document save when an unrelated key succeeds
+  'Promise resolution is still pending but the event loop has already resolved'
+
+test at lib/cloud/__tests__/syncResilience.test.ts:208:3
+✖ aborts before remote upload on a storage read error
+  'Promise resolution is still pending but the event loop has already resolved'
+
+test at lib/cloud/__tests__/syncResilience.test.ts:219:3
+✖ never publishes a preference update or reset before successful persistence
+  'Promise resolution is still pending but the event loop has already resolved'
+
+test at lib/cloud/__tests__/syncResilience.test.ts:235:3
+✖ distinguishes an unreadable preference document from a missing one and retries without erasing it
+  'Promise resolution is still pending but the event loop has already resolved'
+
+test at lib/cloud/__tests__/syncResilience.test.ts:248:3
+✖ serializes ordinary writes with merge updates without losing the later mutation
+  'Promise resolution is still pending but the event loop has already resolved'
+
+test at lib/cloud/__tests__/syncResilience.test.ts:149:1
+✖ single-flight, interruptions and local durability
+  'Promise resolution is still pending but the event loop has already resolved'
+
+test at lib/cloud/__tests__/syncResilience.test.ts:258:3
+✖ rejects another owner backup and corrupt backup without any live mutation
+  'Promise resolution is still pending but the event loop has already resolved'
+
+test at lib/cloud/__tests__/syncResilience.test.ts:266:3
+✖ merges a backup with newer documents and keeps a recovery snapshot without credentials
+  'Promise resolution is still pending but the event loop has already resolved'
+
+test at lib/cloud/__tests__/syncResilience.test.ts:280:3
+✖ rejects a foreign or corrupt workspace instead of clearing the live documents
+  'Promise resolution is still pending but the event loop has already resolved'
+
+test at lib/cloud/__tests__/syncResilience.test.ts:286:3
+✖ does not clear a newer pending avatar or apply an old account upload result
+  'Promise resolution is still pending but the event loop has already resolved'
+
+test at lib/cloud/__tests__/syncResilience.test.ts:303:3
+✖ preserves both accounts pending avatars across replacement and clears only the confirmed owner
+  'Promise resolution is still pending but the event loop has already resolved'
+
+test at lib/cloud/__tests__/syncResilience.test.ts:316:3
+✖ uses deterministic preference conflict resolution in either device order
+  'Promise resolution is still pending but the event loop has already resolved'
+
+test at lib/cloud/__tests__/syncResilience.test.ts:257:1
+✖ owner-bound recovery and avatars
+  'Promise resolution is still pending but the event loop has already resolved'
+
+test at lib/cloud/__tests__/syncResilience.test.ts:322:1
+✖ translates confirmed sync timestamps in French and English without exposing placeholders
+  'Promise resolution is still pending but the event loop has already resolved'
+(node:127091) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///tmp/a240/head/artifacts/mobile/lib/cloud/__tests__/syncResilience.test.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /tmp/a240/head/artifacts/mobile/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+▶ two devices and a shared remote
+  ✔ preserves distinct same-name/same-content IDs, nested folders and round-trip PGN without duplicates (63.757917ms)
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+  ✔ keeps conflicting variants/comments under stable recovery IDs on both devices (19.942143ms)
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+  ✔ does not resurrect an offline deletion from another device old copy (10.450267ms)
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+  ✔ resumes durable offline changes after engine restart on cellular with legacy Wi-Fi restriction (9.286322ms)
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+  ✔ keeps profile, canonical language, independent scores, and puzzle attempts across devices (9.95273ms)
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+  ✔ keeps account documents when an explicit guest import meets newer remote documents (5.389293ms)
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+  ✔ keeps recovery and live content when local commit fails after an acknowledged upload (5.687741ms)
+✔ two devices and a shared remote (126.117201ms)
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+▶ single-flight, interruptions and local durability
+  ✔ coalesces manual/automatic/network sync requests even while transport detection waits (10.294969ms)
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+  ✔ preserves local mutation while upload is blocked and follows up (11.194098ms)
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+  ✔ does not claim success for a partial HTTP success and retains local edits (4.938635ms)
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+  ✔ survives a transfer error and a new engine without replacing its durable document (4.487207ms)
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+  ✔ retains a visible failed local save until a later durable local mutation (3.264569ms)
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+  ✔ does not clear a failed document save when an unrelated key succeeds (8.645474ms)
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+  ✔ aborts before remote upload on a storage read error (6.713962ms)
+  ✔ never publishes a preference update or reset before successful persistence (50.186055ms)
+  ✔ distinguishes an unreadable preference document from a missing one and retries without erasing it (1.134629ms)
+  ✔ serializes ordinary writes with merge updates without losing the later mutation (0.188042ms)
+✔ single-flight, interruptions and local durability (101.976533ms)
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+▶ owner-bound recovery and avatars
+  ✔ rejects another owner backup and corrupt backup without any live mutation (2.760109ms)
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+  ✖ merges a backup with newer documents and keeps a recovery snapshot without credentials (4.347636ms)
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+  ✔ rejects a foreign or corrupt workspace instead of clearing the live documents (6.24651ms)
+  ✔ does not clear a newer pending avatar or apply an old account upload result (18.906054ms)
+  ✔ preserves both accounts pending avatars across replacement and clears only the confirmed owner (0.374074ms)
+  ✔ uses deterministic preference conflict resolution in either device order (0.33422ms)
+✖ owner-bound recovery and avatars (33.448232ms)
+✔ translates confirmed sync timestamps in French and English without exposing placeholders (0.230904ms)
+ℹ tests 24
+ℹ suites 3
+ℹ pass 23
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 646.113041
+
+✖ failing tests:
+
+test at lib/cloud/__tests__/syncResilience.test.ts:266:3
+✖ merges a backup with newer documents and keeps a recovery snapshot without credentials (4.347636ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    [
+      'anychess.blind.memoryRecords.v1',
+      'anychess.chess-culture.feedback.v1',
+      'anychess.chessCulture.history.v1',
+  +   'anychess.cloud.workspaceGeneration.v1',
+      'anychess.community.downloads.v1',
+      'anychess.community.pendingDownloadCounts.v1',
+      'anychess.continueLine.recent.v1',
+      'anychess.endgameTraining.v2',
+      'anychess.gameLibrary.v1',
+  
+      at TestContext.<anonymous> (file:///tmp/a240/head/artifacts/mobile/lib/cloud/__tests__/syncResilience.test.ts:277:12)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [Array],
+    expected: [Array],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }

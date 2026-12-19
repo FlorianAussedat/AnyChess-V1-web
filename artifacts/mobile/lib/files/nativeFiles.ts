@@ -26,6 +26,10 @@ export type NativeFiles = {
     uri: string,
     options: { idempotent: boolean },
   ) => Promise<void>;
+  makeDirectoryAsync?: (
+    uri: string,
+    options?: { intermediates?: boolean },
+  ) => Promise<void>;
 };
 export function nativeFiles(): NativeFiles | null {
   try {

@@ -18,7 +18,7 @@ import {
   decodeAndValidateBackup,
   inflateGzipWithLimit,
 } from '../format.ts';
-import { docsIntegrityDigest, utf8ByteLength } from '../integrity.ts';
+import { docsIntegrityDigest, scopeIntegrityDigest, utf8ByteLength } from '../integrity.ts';
 import { createPersonalBackup } from '../createBackup.ts';
 import {
   previewPersonalBackup,
@@ -656,7 +656,11 @@ describe('Lot 09 restore safety', () => {
     const incomplete = {
       ...decoded.envelope,
       docs: incompleteDocs,
-      integrity: { algorithm: 'sha256' as const, digest },
+      integrity: {
+        algorithm: 'sha256' as const,
+        digest,
+        scopeDigest: await scopeIntegrityDigest(decoded.envelope.accountScope.ownerId, incompleteDocs),
+      },
       inventory: {
         ...decoded.envelope.inventory,
         docKeyCount: Object.keys(incompleteDocs).length,

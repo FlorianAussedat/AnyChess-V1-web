@@ -267,6 +267,36 @@ export async function writeSharedDocument(
     throw new Error('shared_root_verify');
   // Each block was verified before publication. No superseded blocks are purged.
 }
+/** Reconstruct the logical document from already-read physical chunks. */
+export function reconstructSharedLogical(
+  raw: string | null,
+  chunk: (key: string) => string | null | undefined,
+): string | null {
+  const frame = root(raw);
+  if (!frame) return raw;
+  const readValueFromChunks = (value: Value): string | null => {
+    const parts: string[] = [];
+    for (const part of value.parts) {
+      const encoded = chunk(part.key);
+      if (encoded == null) return null;
+      parts.push(decode(encoded, part));
+    }
+    const text = parts.join('');
+    if (text.length !== value.length) return null;
+    return text;
+  };
+  if ('value' in frame) return readValueFromChunks(frame.value);
+  const docs: Record<string, string | null> = Object.create(null);
+  for (const [key, value] of Object.entries(frame.docs)) {
+    if (typeof value === 'object' && value !== null) {
+      const text = readValueFromChunks(value);
+      if (text == null) return null;
+      docs[key] = text;
+    } else docs[key] = value;
+  }
+  return JSON.stringify({ ...frame.header, docs });
+}
+
 export function sharedReferences(raw: string | null): string[] | null {
   const frame = root(raw);
   if (!frame) return null;

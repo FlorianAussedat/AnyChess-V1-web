@@ -12,6 +12,8 @@ import {
 } from './sharedDocuments.ts';
 import { isSnapshotKey, snapshotReferences } from './snapshotStorage.ts';
 import { approximateBytes, type StorageFailure } from './storageDiagnostics.ts';
+import { reconstructSharedLogical } from './sharedDocuments.ts';
+import { utf8ByteLength } from '../personalBackup/integrity.ts';
 import { CLOUD_SESSION_KEY, SYNCABLE_STORAGE_KEYS } from '../cloud/syncableKeys.ts';
 import { storageCategoryForKey } from './storageCategories.ts';
 import { PREVIEW_ASYNC_STORAGE_CEILING_BYTES } from './storageCauseAnalysis.ts';
@@ -329,20 +331,8 @@ function hypothesesAfterErrors(input: {
     return out;
   }
   if (failure.kind === 'local_quota' || failure.nativeCode === 'SQLITE_FULL') {
-    const occupied =
-      (input.facts.databaseFileBytes ?? 0) +
-      (input.facts.walBytes ?? 0) +
-      (input.facts.shmBytes ?? 0);
-    const quota = input.facts.configuredQuotaBytes;
-    const measuredDb = input.facts.databaseFileBytes != null;
-    if (measuredDb && quota > 0 && occupied >= quota * 0.9) {
-      out.push({
-        code: 'sqlite_full_quota_pressure',
-        confidence: input.facts.quotaKind === 'measured' ? 'high' : 'medium',
-      });
-    } else {
-      out.push({ code: 'sqlite_full_cause_unconfirmed', confidence: 'low' });
-    }
+    // DB+WAL+SHM against the configured ceiling does not prove the writer hit SQLITE_FULL.
+    out.push({ code: 'sqlite_full_cause_unconfirmed', confidence: 'low' });
     return out;
   }
   out.push({ code: 'insufficient_evidence', confidence: 'low' });
@@ -484,6 +474,11 @@ export async function runPhysicalDiagnostic(
         break;
       }
       const raw = read.value;
+      if (raw == null) {
+        fail('read', 'unavailable');
+        uncertain = true;
+        break;
+      }
       if (looksReconstructed(key, raw)) {
         fail('inventory', 'unavailable');
         uncertain = true;
@@ -570,6 +565,8 @@ export async function runPhysicalDiagnostic(
   facts.concurrentMutation = mutated;
   if (mutated) fail('stability', 'unavailable');
 
+  const missingReference = [...referenced].some((key) => values.get(key) == null);
+  if (missingReference) uncertain = true;
   const inventoryComplete =
     !reconstructing &&
     facts.keyCount != null &&
@@ -614,19 +611,28 @@ export async function runPhysicalDiagnostic(
           logicalOk = false;
           break;
         }
-        let partsBytes = 0;
         for (const part of refs.keys) {
-          const chunk = values.get(part);
-          if (chunk == null) {
+          if (values.get(part) == null) {
             logicalOk = false;
             break;
           }
-          partsBytes += chunk.length;
         }
         if (!logicalOk) break;
-        logical += refs.keys.length ? partsBytes : raw.length;
+        try {
+          const logicalText = isSnapshotKey(key)
+            ? refs.keys.map((part) => values.get(part) ?? '').join('')
+            : reconstructSharedLogical(raw, (part) => values.get(part));
+          if (logicalText == null) {
+            logicalOk = false;
+            break;
+          }
+          logical += utf8ByteLength(logicalText);
+        } catch {
+          logicalOk = false;
+          break;
+        }
       } else {
-        logical += raw.length;
+        logical += utf8ByteLength(raw);
       }
     }
     facts.logicalDocumentBytes = logicalOk ? logical : null;
@@ -638,9 +644,10 @@ export async function runPhysicalDiagnostic(
 
   if (options.probe) {
     try {
+      const probeDeadline = now() + (options.deadlineMs ?? DEFAULT_DEADLINE_MS);
       const probed = await settle(
         options.probe(),
-        deadlineAt,
+        probeDeadline,
         now,
         generation,
         1,

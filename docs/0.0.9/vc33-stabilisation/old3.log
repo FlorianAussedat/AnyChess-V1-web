@@ -1,0 +1,9 @@
+(node:127071) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///tmp/a240/head/artifacts/mobile/lib/storage/KeyValueStorage.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /tmp/a240/head/artifacts/mobile/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+backend? true bytes 613 refs 2 cand 0 refsComplete true sessionReads 1 status complete
+backend? false bytes 200174 refs 0 cand 2 refsComplete true sessionReads 1 status complete
+other 2 pending >300ms
+anychess.gameLibrary.v1 2 pending >300ms

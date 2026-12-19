@@ -57,6 +57,7 @@ describe('review screen', () => {
     const src = read('app/openings/review.tsx');
     assert.match(src, /review-play-btn/);
     assert.match(src, /review-continue-btn/);
+    assert.match(src, /review-pool-summary/);
     assert.match(src, /review-pool-list/);
     assert.match(src, /useState\(false\)/);
     assert.match(src, /chevron-down/);

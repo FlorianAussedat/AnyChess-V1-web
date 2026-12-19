@@ -54,7 +54,7 @@ describe('Lot D3 storage growth', () => {
     assert.equal(plan.candidates.length, 39);
     assert.ok(report.blocks.unreferencedCandidateBytes > report.blocks.referencedBytes);
     assert.equal(await storage.getItem(KEY), payload(39));
-    setBlockCollectionEnabledForTests(true);
+    setBlockCollectionEnabledForTests(false);
   });
 
   it('does not authorize backup deletion while unique recovery states remain', async () => {

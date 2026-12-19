@@ -1,0 +1,421 @@
+TAP version 13
+# (node:128223) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts is not specified and it doesn't parse as CommonJS.
+# Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+# To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# [anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+# Subtest: vc33 stabilisation counterexamples
+    # Subtest: C1 keeps a reused block readable when another root publishes during release
+    not ok 1 - C1 keeps a reused block readable when another root publishes during release
+      ---
+      duration_ms: 45.23533
+      type: 'test'
+      location: '/agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:127:3'
+      failureType: 'testCodeFailure'
+      error: 'local_storage'
+      code: 'ERR_TEST_FAILURE'
+      name: 'CloudOperationError'
+      stack: |-
+        reportCloudError (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/cloud/diagnostics.ts:96:9)
+        cloudStep (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/cloud/diagnostics.ts:128:11)
+        async AsyncKeyValueStorage.getItem (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/AsyncKeyValueStorage.ts:159:14)
+        async TestContext.<anonymous> (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:156:18)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async Promise.all (index 0)
+        async Suite.run (node:internal/test_runner/test:1442:7)
+        async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+      ...
+    # Subtest: M5 refuses a null root, a missing chunk, and an empty collection journal
+    not ok 2 - M5 refuses a null root, a missing chunk, and an empty collection journal
+      ---
+      duration_ms: 6.164273
+      type: 'test'
+      location: '/agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:160:3'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected values to be strictly equal:
+        
+        true !== false
+        
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected: false
+      actual: true
+      operator: 'strictEqual'
+      stack: |-
+        TestContext.<anonymous> (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:169:12)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async Suite.processPendingSubtests (node:internal/test_runner/test:744:7)
+      ...
+    # Subtest: M5 refuses an empty collection journal and deletes nothing
+    not ok 3 - M5 refuses an empty collection journal and deletes nothing
+      ---
+      duration_ms: 8.090272
+      type: 'test'
+      location: '/agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:178:3'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected values to be strictly deep-equal:
+        + actual - expected
+        
+        + [
+        +   'anychess.storage.pool.v1.chunks.orphan.0'
+        + ]
+        - []
+        
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected:
+      actual:
+        0: 'anychess.storage.pool.v1.chunks.orphan.0'
+      operator: 'deepStrictEqual'
+      stack: |-
+        TestContext.<anonymous> (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:183:12)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async Suite.processPendingSubtests (node:internal/test_runner/test:744:7)
+      ...
+    # Subtest: C1 and M5 boot resume deletes nothing
+    not ok 4 - C1 and M5 boot resume deletes nothing
+      ---
+      duration_ms: 5.350821
+      type: 'test'
+      location: '/agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:187:3'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected values to be strictly equal:
+        
+        null !== 'orphan'
+        
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected: 'orphan'
+      actual: ~
+      operator: 'strictEqual'
+      stack: |-
+        TestContext.<anonymous> (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:194:12)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async Suite.processPendingSubtests (node:internal/test_runner/test:744:7)
+      ...
+    # Subtest: C2 refuses share when the account changes during cache listing, including A to B to A
+    not ok 5 - C2 refuses share when the account changes during cache listing, including A to B to A
+      ---
+      duration_ms: 35.834284
+      type: 'test'
+      location: '/agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:197:3'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected values to be strictly equal:
+        
+        1 !== 0
+        
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected: 0
+      actual: 1
+      operator: 'strictEqual'
+      stack: |-
+        TestContext.<anonymous> (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:222:14)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async Suite.processPendingSubtests (node:internal/test_runner/test:744:7)
+      ...
+    # Subtest: C3 product diagnostic does not enumerate AsyncStorage
+    not ok 6 - C3 product diagnostic does not enumerate AsyncStorage
+      ---
+      duration_ms: 2.989707
+      type: 'test'
+      location: '/agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:227:3'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected values to be strictly equal:
+        
+        1 !== 0
+        
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected: 0
+      actual: 1
+      operator: 'strictEqual'
+      stack: |-
+        TestContext.<anonymous> (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:244:12)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async Suite.processPendingSubtests (node:internal/test_runner/test:744:7)
+      ...
+    # Subtest: M1 creates the owner folder on a filesystem that requires the parent
+    not ok 7 - M1 creates the owner folder on a filesystem that requires the parent
+      ---
+      duration_ms: 5.379783
+      type: 'test'
+      location: '/agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:249:3'
+      failureType: 'testCodeFailure'
+      error: "ENOENT: no such file or directory, open '/tmp/anychess-m1-Qd2V6A/anychess-backups/95256875151043ab/staging.anychess'"
+      code: 'ENOENT'
+      stack: |-
+        async open (node:internal/fs/promises:639:25)
+        async writeFile (node:internal/fs/promises:1222:14)
+        async runtime.files.writeAsStringAsync (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:260:7)
+        async writePersonalBackupCreateArtifact (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/personalBackup/artifactStore.ts:120:3)
+        async TestContext.<anonymous> (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:274:19)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async Suite.processPendingSubtests (node:internal/test_runner/test:744:7)
+      ...
+    # Subtest: M2 keeps the previous copy when current cannot be read and the rewrite is truncated
+    not ok 8 - M2 keeps the previous copy when current cannot be read and the rewrite is truncated
+      ---
+      duration_ms: 7.677161
+      type: 'test'
+      location: '/agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:281:3'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected values to be strictly equal:
+        + actual - expected
+        
+        + undefined
+        - 'ANYCHESS1\n' +
+        -   'gzip:H4sIAAAAAAAAA31VTW/bOBD9K4GOi0igKEuWfAvSbmG0e2gS9LDrHihyaBORSIGknHUC//cdUk7iDRQDhiDNPM6bj8fxS9KzreLJKmH6wHfgXDaAdUazLm0ZfxyH5DqRxvbM/0K7MjpZ5dcJG4a3z4RkJKsRxi0wD+LGr51BMyW0SnOa5s0DJasiX+VNVlf134icIq8FolqZV7Jq61TmkqYLIfO0ZlSmsmxpxepCNlUTYpt+sJjdxLh9ViEv0NweBqRMVpJ1DjAvzs2o/T03AySrl8Q8abCR5wbxowOrWY8ePXbd8TpReg/aG3sIWGk6AfY2nI81dqq1zB7+PDcTbIbq4Bykz77cDsC/Q5n30A9nhi2Sv39hQRIsFgFurXk3irNChOHf4XDC0jLm6mFrlY+5sm5r8H3XY2Vux2hZYXlCbcH5MJCiYYwvm2JZVw2BhgpeLqCVRV2VBWNFs8hJVVfLioDIeStIuahKSWi5FI1omwJjudDBL68BF7IsRU2LqiZFIUrI64LVOQFZ5hXnS1KWLZBmWUtOKeEL2bZ1TTlp2ILSJl+WyTFW5GLqrzqzgErzRlnI9hRJXjbJftLUBku+3pwG4vDrH/QpgS+bxBrjNwl6wyCj5e7VMjBspl8HXJzv7xADp/UhAuuGHYsHgvMtTDRnw1ZPsbb6Af710ZNnV7C4gvLqj+lUTGv9IR3VD8ZG9Ud7FD/J8bdJjr+P2NG3uoMIfkzayvb5lOuZG5lvTd9jJQ+Wadcxjx1xnyDPID9HGGEOhoPUSm9/oFL/Ys7DPO0J9VVbxXeBfZbyhJruxH1Q+yXYHewVPAXiG+7VPqZ5AX7vGYbrwbPZat9vSxYu8jzGhJl+6j8R/RzVM8qPGytm0+/NHlIUBkIzNy2diszydeyQBvRlWItbQmBhPW6au89ph/H5GdWa7ZQLO+kSxHnctY+zUeLzduz8iBfrQqj4TPkJKAFE2MpzSNAiaBa1pkL34m39APE7MBa84qz7OqHnUNxor/QIQRGh/6iy2cxQ/qPGTZcJ3N+dYfPteofhVAUm9uWEjltz/khnRpE9GfvoBsbhG+C/w/9VeTz+BxqpGYcSBwAA'
+        
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected: |-
+        ANYCHESS1
+        gzip:H4sIAAAAAAAAA31VTW/bOBD9K4GOi0igKEuWfAvSbmG0e2gS9LDrHihyaBORSIGknHUC//cdUk7iDRQDhiDNPM6bj8fxS9KzreLJKmH6wHfgXDaAdUazLm0ZfxyH5DqRxvbM/0K7MjpZ5dcJG4a3z4RkJKsRxi0wD+LGr51BMyW0SnOa5s0DJasiX+VNVlf134icIq8FolqZV7Jq61TmkqYLIfO0ZlSmsmxpxepCNlUTYpt+sJjdxLh9ViEv0NweBqRMVpJ1DjAvzs2o/T03AySrl8Q8abCR5wbxowOrWY8ePXbd8TpReg/aG3sIWGk6AfY2nI81dqq1zB7+PDcTbIbq4Bykz77cDsC/Q5n30A9nhi2Sv39hQRIsFgFurXk3irNChOHf4XDC0jLm6mFrlY+5sm5r8H3XY2Vux2hZYXlCbcH5MJCiYYwvm2JZVw2BhgpeLqCVRV2VBWNFs8hJVVfLioDIeStIuahKSWi5FI1omwJjudDBL68BF7IsRU2LqiZFIUrI64LVOQFZ5hXnS1KWLZBmWUtOKeEL2bZ1TTlp2ILSJl+WyTFW5GLqrzqzgErzRlnI9hRJXjbJftLUBku+3pwG4vDrH/QpgS+bxBrjNwl6wyCj5e7VMjBspl8HXJzv7xADp/UhAuuGHYsHgvMtTDRnw1ZPsbb6Af710ZNnV7C4gvLqj+lUTGv9IR3VD8ZG9Ud7FD/J8bdJjr+P2NG3uoMIfkzayvb5lOuZG5lvTd9jJQ+Wadcxjx1xnyDPID9HGGEOhoPUSm9/oFL/Ys7DPO0J9VVbxXeBfZbyhJruxH1Q+yXYHewVPAXiG+7VPqZ5AX7vGYbrwbPZat9vSxYu8jzGhJl+6j8R/RzVM8qPGytm0+/NHlIUBkIzNy2diszydeyQBvRlWItbQmBhPW6au89ph/H5GdWa7ZQLO+kSxHnctY+zUeLzduz8iBfrQqj4TPkJKAFE2MpzSNAiaBa1pkL34m39APE7MBa84qz7OqHnUNxor/QIQRGh/6iy2cxQ/qPGTZcJ3N+dYfPteofhVAUm9uWEjltz/khnRpE9GfvoBsbhG+C/w/9VeTz+BxqpGYcSBwAA
+      operator: 'strictEqual'
+      stack: |-
+        TestContext.<anonymous> (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:317:12)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async Suite.processPendingSubtests (node:internal/test_runner/test:744:7)
+      ...
+    # Subtest: M3 returns the validated bytes and refuses a removed scope digest
+    not ok 9 - M3 returns the validated bytes and refuses a removed scope digest
+      ---
+      duration_ms: 3.096596
+      type: 'test'
+      location: '/agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:320:3'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected values to be strictly equal:
+        
+        true !== false
+        
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected: false
+      actual: true
+      operator: 'strictEqual'
+      stack: |-
+        TestContext.<anonymous> (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:328:12)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async Suite.processPendingSubtests (node:internal/test_runner/test:744:7)
+      ...
+    # Subtest: M4 finishes transfer when metadata writes hang and later reads are blocked
+    not ok 10 - M4 finishes transfer when metadata writes hang and later reads are blocked
+      ---
+      duration_ms: 502.037679
+      type: 'test'
+      location: '/agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:349:3'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected "actual" to be strictly unequal to:
+        
+        'pending'
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected: 'pending'
+      actual: 'pending'
+      operator: 'notStrictEqual'
+      stack: |-
+        TestContext.<anonymous> (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:376:12)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async Suite.processPendingSubtests (node:internal/test_runner/test:744:7)
+      ...
+    # Subtest: M7 does not leave the new owner readable when the session transition fails
+    not ok 11 - M7 does not leave the new owner readable when the session transition fails
+      ---
+      duration_ms: 1.750444
+      type: 'test'
+      location: '/agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:382:3'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected values to be strictly equal:
+        
+        'B' !== 'A'
+        
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected: 'A'
+      actual: 'B'
+      operator: 'strictEqual'
+      stack: |-
+        TestContext.<anonymous> (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:392:12)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async Suite.processPendingSubtests (node:internal/test_runner/test:744:7)
+      ...
+    # Subtest: M8 keeps a hung inventory from consuming the file probe budget
+    not ok 12 - M8 keeps a hung inventory from consuming the file probe budget
+      ---
+      duration_ms: 43.282798
+      type: 'test'
+      location: '/agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:395:3'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected values to be strictly equal:
+        
+        null !== 4
+        
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected: 4
+      actual: ~
+      operator: 'strictEqual'
+      stack: |-
+        TestContext.<anonymous> (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:414:12)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async Suite.processPendingSubtests (node:internal/test_runner/test:744:7)
+      ...
+    # Subtest: m1 reports verified logical UTF-8 bytes
+    not ok 13 - m1 reports verified logical UTF-8 bytes
+      ---
+      duration_ms: 13.803347
+      type: 'test'
+      location: '/agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:419:3'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected values to be strictly equal:
+        
+        214 !== 100000
+        
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected: 100000
+      actual: 214
+      operator: 'strictEqual'
+      stack: |-
+        TestContext.<anonymous> (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:427:12)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async Suite.processPendingSubtests (node:internal/test_runner/test:744:7)
+      ...
+    # Subtest: M5 diagnostic does not call a null or missing inventory complete
+    not ok 14 - M5 diagnostic does not call a null or missing inventory complete
+      ---
+      duration_ms: 0.650797
+      type: 'test'
+      location: '/agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:430:3'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected values to be strictly equal:
+        
+        true !== false
+        
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected: false
+      actual: true
+      operator: 'strictEqual'
+      stack: |-
+        TestContext.<anonymous> (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:439:12)
+        async Test.run (node:internal/test_runner/test:1054:7)
+        async Suite.processPendingSubtests (node:internal/test_runner/test:744:7)
+      ...
+    # Subtest: M9 rejects empty, null, and object content identifiers
+    not ok 15 - M9 rejects empty, null, and object content identifiers
+      ---
+      duration_ms: 0.46242
+      type: 'test'
+      location: '/agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:443:3'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected values to be strictly equal:
+        
+        true !== false
+        
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected: false
+      actual: true
+      operator: 'strictEqual'
+      stack: |-
+        TestContext.<anonymous> (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:451:14)
+        Test.runInAsyncScope (node:async_hooks:214:14)
+        Test.run (node:internal/test_runner/test:1047:25)
+        Suite.processPendingSubtests (node:internal/test_runner/test:744:18)
+        Test.postRun (node:internal/test_runner/test:1173:19)
+        Test.run (node:internal/test_runner/test:1101:12)
+        async Suite.processPendingSubtests (node:internal/test_runner/test:744:7)
+      ...
+    # Subtest: M8 diagnostic remains reachable before startup finishes
+    not ok 16 - M8 diagnostic remains reachable before startup finishes
+      ---
+      duration_ms: 0.666141
+      type: 'test'
+      location: '/agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:455:3'
+      failureType: 'testCodeFailure'
+      error: |-
+        The input did not match the regular expression /PhysicalDiagnosticPanel/. Input:
+        
+        'eryScreen\n' +
+          '                    onRetry={onRetryRecovery}\n' +
+          '                    reason={failure}\n' +
+          '                    busy={recoveryBusy}\n' +
+          '                  />\n' +
+          '                ) : appReady ? (\n' +
+          '                  <NavigationShell introDone={introDone}>\n' +
+          '                    <RootLayoutNav />\n' +
+          '                  </NavigationShell>\n' +
+          '                ) : (\n' +
+          '                  <View style={styles.bootBridge} testID="anychess-boot-bridge" />\n' +
+          '                )}\n' +
+          '\n' +
+          '                {appReady ? <OfflineModelBanner /> : null}\n' +
+          '                {appReady ? <AppDialogHost /> : null}\n' +
+          '\n' +
+          '                {rehearsalBooting && !fai'
+        
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected:
+      actual: |-
+        eryScreen
+                            onRetry={onRetryRecovery}
+                            reason={failure}
+                            busy={recoveryBusy}
+                          />
+                        ) : appReady ? (
+                          <NavigationShell introDone={introDone}>
+                            <RootLayoutNav />
+                          </NavigationShell>
+                        ) : (
+                          <View style={styles.bootBridge} testID="anychess-boot-bridge" />
+                        )}
+        
+                        {appReady ? <OfflineModelBanner /> : null}
+                        {appReady ? <AppDialogHost /> : null}
+        
+                        {rehearsalBooting && !fai
+      operator: 'match'
+      stack: |-
+        TestContext.<anonymous> (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:458:12)
+        Test.runInAsyncScope (node:async_hooks:214:14)
+        Test.run (node:internal/test_runner/test:1047:25)
+        Suite.processPendingSubtests (node:internal/test_runner/test:744:18)
+        Test.postRun (node:internal/test_runner/test:1173:19)
+        Test.run (node:internal/test_runner/test:1101:12)
+        async Suite.processPendingSubtests (node:internal/test_runner/test:744:7)
+      ...
+    1..16
+not ok 1 - vc33 stabilisation counterexamples
+  ---
+  duration_ms: 684.441412
+  type: 'suite'
+  location: '/agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/__tests__/vc33Stabilisation.test.ts:126:1'
+  failureType: 'subtestsFailed'
+  error: '16 subtests failed'
+  code: 'ERR_TEST_FAILURE'
+  ...
+1..1
+# tests 16
+# suites 1
+# pass 0
+# fail 16
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1205.23694

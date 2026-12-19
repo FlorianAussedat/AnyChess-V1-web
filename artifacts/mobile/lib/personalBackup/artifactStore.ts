@@ -31,7 +31,30 @@ type WritableFs = {
     uri: string,
     options: { encoding: string },
   ) => Promise<string>;
+  getInfoAsync?: (
+    uri: string,
+    options: object,
+  ) => Promise<{ exists: boolean }>;
+  makeDirectoryAsync?: (
+    uri: string,
+    options?: { intermediates?: boolean },
+  ) => Promise<void>;
 };
+
+const ownerWrites = new Map<string, Promise<unknown>>();
+
+function serializeOwnerWrite<T>(ownerId: string, work: () => Promise<T>): Promise<T> {
+  const previous = ownerWrites.get(ownerId) ?? Promise.resolve();
+  const next = previous.then(work, work);
+  ownerWrites.set(
+    ownerId,
+    next.then(
+      () => undefined,
+      () => undefined,
+    ),
+  );
+  return next;
+}
 
 function resolveWritableBase(): WritableFs | null {
   const runtime = fileTransferRuntime();
@@ -43,6 +66,8 @@ function resolveWritableBase(): WritableFs | null {
     | null;
   let writeAsStringAsync = nativeFs?.writeAsStringAsync;
   let readAsStringAsync = nativeFs?.readAsStringAsync;
+  let getInfoAsync = nativeFs?.getInfoAsync;
+  let makeDirectoryAsync = nativeFs?.makeDirectoryAsync;
   let base = nativeFs?.documentDirectory ?? nativeFs?.cacheDirectory ?? null;
   try {
     const expoFs = require('expo-file-system') as {
@@ -50,28 +75,55 @@ function resolveWritableBase(): WritableFs | null {
       documentDirectory?: string | null;
       writeAsStringAsync?: WritableFs['writeAsStringAsync'];
       readAsStringAsync?: WritableFs['readAsStringAsync'];
+      getInfoAsync?: WritableFs['getInfoAsync'];
+      makeDirectoryAsync?: WritableFs['makeDirectoryAsync'];
     };
     base = base ?? expoFs.documentDirectory ?? expoFs.cacheDirectory ?? null;
     writeAsStringAsync = writeAsStringAsync ?? expoFs.writeAsStringAsync;
     readAsStringAsync = readAsStringAsync ?? expoFs.readAsStringAsync;
+    getInfoAsync = getInfoAsync ?? expoFs.getInfoAsync;
+    makeDirectoryAsync = makeDirectoryAsync ?? expoFs.makeDirectoryAsync;
   } catch {
     /* optional native fs */
   }
   if (!base || !writeAsStringAsync || !readAsStringAsync) return null;
-  return { base, writeAsStringAsync, readAsStringAsync };
+  return { base, writeAsStringAsync, readAsStringAsync, getInfoAsync, makeDirectoryAsync };
 }
 
 async function ownerFolder(ownerId: string): Promise<string> {
   return `anychess-backups/${(await sha256Hex(ownerId)).slice(0, 16)}/`;
 }
 
-async function readText(fs: WritableFs, uri: string): Promise<string | null> {
+type FileRead =
+  | { status: 'absent' }
+  | { status: 'present'; text: string }
+  | { status: 'inaccessible' };
+
+async function readFileState(fs: WritableFs, uri: string): Promise<FileRead> {
+  if (fs.getInfoAsync) {
+    try {
+      const info = await fs.getInfoAsync(uri, {});
+      if (!info.exists) return { status: 'absent' };
+    } catch {
+      return { status: 'inaccessible' };
+    }
+  }
   try {
     const text = await fs.readAsStringAsync(uri, { encoding: 'utf8' });
-    return text.trim() ? text : null;
+    return text.trim() ? { status: 'present', text } : { status: 'absent' };
   } catch {
-    return null;
+    return fs.getInfoAsync ? { status: 'inaccessible' } : { status: 'absent' };
   }
+}
+
+async function readText(fs: WritableFs, uri: string): Promise<string | null> {
+  const state = await readFileState(fs, uri);
+  return state.status === 'present' ? state.text : null;
+}
+
+async function ensureOwnerFolder(fs: WritableFs, folder: string): Promise<void> {
+  if (!fs.makeDirectoryAsync) return;
+  await fs.makeDirectoryAsync(folder, { intermediates: true });
 }
 
 async function readValidated(
@@ -80,9 +132,10 @@ async function readValidated(
   ownerId: string,
   generation: PersonalBackupCreateArtifact['generation'],
   filename: string,
-): Promise<PersonalBackupCreateArtifact | null> {
-  const text = await readText(fs, uri);
-  if (!text) return null;
+): Promise<(PersonalBackupCreateArtifact & { fileText: string }) | null> {
+  const state = await readFileState(fs, uri);
+  if (state.status !== 'present') return null;
+  const text = state.text;
   const decoded = await decodeAndValidateBackup(text);
   if (!decoded.ok || decoded.envelope.accountScope.ownerId !== ownerId) return null;
   return {
@@ -93,6 +146,7 @@ async function readValidated(
     ownerId,
     verified: true,
     generation,
+    fileText: text,
   };
 }
 
@@ -112,11 +166,13 @@ export async function writePersonalBackupCreateArtifact(
   }
   const fs = resolveWritableBase();
   if (!fs) return null;
+  return serializeOwnerWrite(owner, async () => {
   const folder = `${fs.base}${await ownerFolder(owner)}`;
   const staging = `${folder}staging${ANYCHESS_BACKUP_EXTENSION}`;
   const current = `${folder}current${ANYCHESS_BACKUP_EXTENSION}`;
   const previous = `${folder}previous${ANYCHESS_BACKUP_EXTENSION}`;
 
+  await ensureOwnerFolder(fs, folder);
   await fs.writeAsStringAsync(staging, fileText, { encoding: 'utf8' });
   const staged = await fs.readAsStringAsync(staging, { encoding: 'utf8' });
   if (staged !== fileText) {
@@ -127,8 +183,12 @@ export async function writePersonalBackupCreateArtifact(
     throw new Error(`create_artifact_integrity:${stagedCheck.issue}`);
   }
 
-  const existing = await readText(fs, current);
-  if (existing) {
+  const existingState = await readFileState(fs, current);
+  if (existingState.status === 'inaccessible') {
+    throw new Error('create_artifact_current_unreadable');
+  }
+  if (existingState.status === 'present') {
+    const existing = existingState.text;
     const existingCheck = await decodeAndValidateBackup(existing);
     if (existingCheck.ok && existingCheck.envelope.accountScope.ownerId === owner) {
       await fs.writeAsStringAsync(previous, existing, { encoding: 'utf8' });
@@ -141,10 +201,11 @@ export async function writePersonalBackupCreateArtifact(
 
   await fs.writeAsStringAsync(current, staged, { encoding: 'utf8' });
   const published = await readValidated(fs, current, owner, 'current', filename);
-  if (!published || (await readText(fs, current)) !== staged) {
+  if (!published || published.fileText !== staged) {
     throw new Error('create_artifact_integrity:publish_mismatch');
   }
   return published;
+  });
 }
 
 export async function readRecoverablePersonalBackup(
@@ -171,9 +232,7 @@ export async function readRecoverablePersonalBackup(
       filename,
     );
     if (!artifact) continue;
-    const fileText = await readText(fs, candidate.uri);
-    if (!fileText) continue;
-    return { ...artifact, fileText };
+    return artifact;
   }
   return null;
 }

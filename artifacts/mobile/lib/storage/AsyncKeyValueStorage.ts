@@ -5,10 +5,7 @@ import {
   compactSharedDocument,
 } from './sharedDocuments.ts';
 import { CLOUD_ACTIVE_USER_KEY, SYNCABLE_STORAGE_KEYS } from '../cloud/syncableKeys.ts';
-import {
-  bumpAccountSessionEpoch,
-  noteAccountSessionMutation,
-} from '../cloud/accountSession.ts';
+import { commitAccountOwnerTransition } from '../cloud/accountSession.ts';
 import {
   inspectStorage,
   approximateBytes,
@@ -190,14 +187,17 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
         const next = update(current);
         if (typeof next === 'string') attempted = next;
         if (next === current) return;
-        if (next == null) await this.backend.removeItem(key);
-        else
-          await (usesSharedStorage(key)
-            ? writeSharedDocument(this.backend, key, next)
-            : this.backend.setItem(key, next));
+        const writeNext = async () => {
+          if (next == null) await this.backend.removeItem(key);
+          else
+            await (usesSharedStorage(key)
+              ? writeSharedDocument(this.backend, key, next)
+              : this.backend.setItem(key, next));
+        };
         if (key === CLOUD_ACTIVE_USER_KEY && next !== current) {
-          noteAccountSessionMutation();
-          await bumpAccountSessionEpoch(this);
+          await commitAccountOwnerTransition(this.backend, current, next, writeNext);
+        } else {
+          await writeNext();
         }
         if (usesSharedStorage(key) && typeof next === 'string') {
           await releaseSupersededBlocks(this.backend, previousRaw, key).catch(() => undefined);

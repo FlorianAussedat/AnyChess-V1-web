@@ -13,11 +13,13 @@ export function compareOverlayContent(input) {
   } else if (Number(versionAfter) <= Number(versionBefore)) {
     reasons.push('version_not_increased');
   }
+  const validId = (id) => typeof id === 'string' && id.trim().length > 0;
   if (!beforeIds || !afterIds) reasons.push('content_ids_missing');
   else if (beforeIds.length === 0 || afterIds.length === 0) reasons.push('content_ids_empty');
+  else if (!beforeIds.every(validId) || !afterIds.every(validId)) reasons.push('content_ids_invalid');
   else {
-    const before = [...beforeIds].map(String).sort();
-    const after = [...afterIds].map(String).sort();
+    const before = [...beforeIds].sort();
+    const after = [...afterIds].sort();
     if (before.length !== after.length || before.some((id, index) => id !== after[index])) {
       reasons.push('content_ids_differ');
     }

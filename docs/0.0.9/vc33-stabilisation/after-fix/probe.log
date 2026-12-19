@@ -1,0 +1,74 @@
+(node:133571) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/KeyValueStorage.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+both acknowledged [
+  'anychess.storage.pool.v1.chunks.4qlsj4-24000.0',
+  'anychess.repertoire.v2',
+  'anychess.storage.pool.v1.chunks.1qfdt87-24000.0',
+  'anychess.gameLibrary.v1'
+]
+B intact true
+after removal {
+  inventoryComplete: true,
+  referenced: [],
+  candidates: [ 'anychess.storage.pool.v1.chunks.4qlsj4-24000.0' ],
+  refusedReason: null
+}
+invalid journal { deleted: [] }
+strictFS failed skipped idle idle ENOENT missing parent []
+full ok failed saved skipped backup_metadata_unconfirmed [
+  'file:///docs/anychess-backups/95256875151043ab/staging.anychess',
+  'file:///docs/anychess-backups/95256875151043ab/current.anychess',
+  'content://drive/folder/AnyChess-sauvegarde-20261219-203716.anychess'
+]
+hung ok failed saved skipped backup_metadata_unconfirmed [
+  'file:///docs/anychess-backups/95256875151043ab/staging.anychess',
+  'file:///docs/anychess-backups/95256875151043ab/current.anychess',
+  'content://drive/folder/AnyChess-sauvegarde-20261219-203716.anychess'
+]
+share ok failed unavailable sharedFile backup_metadata_unconfirmed [
+  'file:///docs/anychess-backups/95256875151043ab/staging.anychess',
+  'file:///docs/anychess-backups/95256875151043ab/current.anychess',
+  'file:///cache/anychess-share-952568751510-f971994d-79ea-4ff2-8923-cf668315af8c-mxuvos6q-1-zbzfys55-AnyChess-sauvegarde-20261219-203716.anychess'
+]
+cuts ok ok saved skipped undefined [
+  'file:///docs/anychess-backups/95256875151043ab/staging.anychess',
+  'file:///docs/anychess-backups/95256875151043ab/current.anychess',
+  'content://drive/folder/AnyChess-sauvegarde-20261219-203716.anychess'
+]
+cut 1 writeAsStringAsync staging.anychess current old
+cut 2 readAsStringAsync staging.anychess current old
+cut 3 readAsStringAsync current.anychess current old
+cut 4 writeAsStringAsync previous.anychess current old
+cut 5 readAsStringAsync previous.anychess current old
+cut 6 writeAsStringAsync current.anychess previous old
+cut 7 readAsStringAsync current.anychess current other
+cut 8 writeAsStringAsync AnyChess-sauvegarde-20261219-203716.anychess current other
+cut 9 readAsStringAsync AnyChess-sauvegarde-20261219-203716.anychess current other
+cut 10  current other
+cut 11  current other
+cut 12  current other
+cut 13  current other
+cut 14  current other
+25 writes internal files 3
+deflate 254806
+normal 1 310844 6 6 0
+normal 11 789984 26 16 10
+normal 20 1221219 44 25 19
+normal 50 2658683 104 55 49
+normal 100 5054462 204 105 99
+normal 500 24221054 1004 505 499
+normal 1000 48179253 2004 1005 999
+deflate 254748
+remove 1 310287 6 5 5
+remove 11 3413159 66 55 55
+remove 20 6205745 120 100 100
+remove 50 15514365 300 250 250
+remove 100 31028745 600 500 500
+deflate 254778
+quota 1 310851 6 6 0
+quota 11 3413729 66 56 50
+quota 20 6206313 120 101 95
+stop quota 20 local_quota
