@@ -29,6 +29,8 @@ Reproductions du contre-audit #240 rejouées sur ce code, puis corrigées :
 
 Correctifs : URI de cache distincte par partage, session liée au propriétaire et à un compteur incrémenté à chaque écriture du compte actif, abandon si la session change y compris A→B→A, délai sur les métadonnées, empreinte propriétaire sur les nouveaux fichiers. Les anciens fichiers sans cette empreinte restent lisibles. 25 créations laissent au plus préparation, courant et précédent. Un changement de compte dont le compteur ne peut pas être écrit rend la session illisible et refuse le transfert.
 
+Les copies de cache de partage restent lisibles pendant 24 heures, assez pour une relecture Android différée. Au-delà, ou au-delà de 8 fichiers de partage, seules les copies `anychess-share-*` dont l’âge est mesuré sont retirées. Un fichier dont l’âge est illisible est conservé. Les fichiers sans ce préfixe ne sont pas touchés.
+
 ## Limites
 
 - La restauration isolée est prouvée en mémoire, pas sur un Pixel.

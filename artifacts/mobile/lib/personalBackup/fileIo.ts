@@ -9,6 +9,9 @@ import { sha256Hex, utf8ByteLength } from './integrity.ts';
 import { decodeAndValidateBackup } from './format.ts';
 
 export const PERSONAL_BACKUP_FILE_SHARE_MARKER = 'personal-backup-file-share';
+/** Keep a shared cache file long enough for a delayed Android read. */
+export const SHARE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+export const SHARE_CACHE_MAX_FILES = 8;
 
 export type PersonalBackupFileResult =
   | { kind: 'saved'; filename: string; byteSize: number }
@@ -32,7 +35,7 @@ function safeFilename(filename: string): string {
     : `${safe || 'AnyChess-sauvegarde'}${ANYCHESS_BACKUP_EXTENSION}`;
 }
 
-function nativeDirs(nativeFs: unknown): {
+type ShareFs = {
   cacheDirectory?: string | null;
   documentDirectory?: string | null;
   readAsStringAsync?: (
@@ -44,20 +47,19 @@ function nativeDirs(nativeFs: unknown): {
     text: string,
     options: { encoding: string },
   ) => Promise<void>;
-} {
-  return (nativeFs ?? {}) as {
-    cacheDirectory?: string | null;
-    documentDirectory?: string | null;
-    readAsStringAsync?: (
-      uri: string,
-      options: { encoding: string },
-    ) => Promise<string>;
-    writeAsStringAsync?: (
-      uri: string,
-      text: string,
-      options: { encoding: string },
-    ) => Promise<void>;
-  };
+  readDirectoryAsync?: (uri: string) => Promise<string[]>;
+  getInfoAsync?: (
+    uri: string,
+    options: object,
+  ) => Promise<{ exists: boolean; modificationTime?: number }>;
+  deleteAsync?: (
+    uri: string,
+    options: { idempotent: boolean },
+  ) => Promise<void>;
+};
+
+function nativeDirs(nativeFs: unknown): ShareFs {
+  return (nativeFs ?? {}) as ShareFs;
 }
 
 async function resolveShareFs(): Promise<{
@@ -71,35 +73,107 @@ async function resolveShareFs(): Promise<{
     uri: string,
     options: { encoding: string },
   ) => Promise<string>;
+  readDirectoryAsync?: (uri: string) => Promise<string[]>;
+  getInfoAsync?: (
+    uri: string,
+    options: object,
+  ) => Promise<{ exists: boolean; modificationTime?: number }>;
+  deleteAsync?: (
+    uri: string,
+    options: { idempotent: boolean },
+  ) => Promise<void>;
 } | null> {
   const runtime = fileTransferRuntime();
   const native = nativeDirs(runtime.files);
   let writeAsStringAsync = native.writeAsStringAsync;
   let readAsStringAsync =
     runtime.files?.readAsStringAsync ?? native.readAsStringAsync;
+  let readDirectoryAsync = native.readDirectoryAsync;
+  let getInfoAsync = native.getInfoAsync;
+  let deleteAsync = native.deleteAsync;
   let base = native.cacheDirectory ?? native.documentDirectory ?? null;
   try {
-    const expoFs = require('expo-file-system') as {
-      cacheDirectory?: string | null;
-      documentDirectory?: string | null;
-      writeAsStringAsync?: (
-        uri: string,
-        text: string,
-        options: { encoding: string },
-      ) => Promise<void>;
-      readAsStringAsync?: (
-        uri: string,
-        options: { encoding: string },
-      ) => Promise<string>;
-    };
+    const expoFs = require('expo-file-system') as ShareFs;
     base = base ?? expoFs.cacheDirectory ?? expoFs.documentDirectory ?? null;
     writeAsStringAsync = writeAsStringAsync ?? expoFs.writeAsStringAsync;
     readAsStringAsync = readAsStringAsync ?? expoFs.readAsStringAsync;
+    readDirectoryAsync = readDirectoryAsync ?? expoFs.readDirectoryAsync;
+    getInfoAsync = getInfoAsync ?? expoFs.getInfoAsync;
+    deleteAsync = deleteAsync ?? expoFs.deleteAsync;
   } catch {
     /* optional */
   }
   if (!base || !writeAsStringAsync || !readAsStringAsync) return null;
-  return { base, writeAsStringAsync, readAsStringAsync };
+  return {
+    base,
+    writeAsStringAsync,
+    readAsStringAsync,
+    readDirectoryAsync,
+    getInfoAsync,
+    deleteAsync,
+  };
+}
+
+function cacheDirectoryUri(base: string): string {
+  return base.endsWith('/') ? base : `${base}/`;
+}
+
+function modificationMs(modificationTime: number | undefined): number | null {
+  if (typeof modificationTime !== 'number' || !Number.isFinite(modificationTime)) {
+    return null;
+  }
+  return modificationTime < 1e12 ? modificationTime * 1000 : modificationTime;
+}
+
+async function pruneShareCache(
+  fs: {
+    base: string;
+    readDirectoryAsync?: (uri: string) => Promise<string[]>;
+    getInfoAsync?: (
+      uri: string,
+      options: object,
+    ) => Promise<{ exists: boolean; modificationTime?: number }>;
+    deleteAsync?: (
+      uri: string,
+      options: { idempotent: boolean },
+    ) => Promise<void>;
+  },
+  keepUri: string,
+  now = Date.now(),
+): Promise<void> {
+  if (!fs.readDirectoryAsync || !fs.deleteAsync || !fs.getInfoAsync) return;
+  const base = cacheDirectoryUri(fs.base);
+  let names: string[] = [];
+  try {
+    names = await fs.readDirectoryAsync(base);
+  } catch {
+    return;
+  }
+  const others: Array<{ uri: string; modifiedAt: number }> = [];
+  for (const name of names) {
+    if (!name.startsWith('anychess-share-')) continue;
+    const uri = `${base}${name}`;
+    if (uri === keepUri) continue;
+    try {
+      const info = await fs.getInfoAsync(uri, {});
+      const modifiedAt = modificationMs(info.modificationTime);
+      if (!info.exists || modifiedAt == null) continue;
+      others.push({ uri, modifiedAt });
+    } catch {
+      /* keep an unreadable share file rather than guess its age */
+    }
+  }
+  others.sort((a, b) => b.modifiedAt - a.modifiedAt);
+  for (const [index, entry] of others.entries()) {
+    const expired = now - entry.modifiedAt > SHARE_CACHE_TTL_MS;
+    const overCap = index >= SHARE_CACHE_MAX_FILES - 1;
+    if (!expired && !overCap) continue;
+    try {
+      await fs.deleteAsync(entry.uri, { idempotent: true });
+    } catch {
+      /* leave the file; the next share retries the bound */
+    }
+  }
 }
 
 let shareSerial = 0;
@@ -131,7 +205,7 @@ async function shareAsFileAttachment(
     if (stillAuthorized && !(await stillAuthorized())) return 'failed';
     const fs = await resolveShareFs();
     if (!fs) return 'unavailable';
-    const uri = await uniqueShareUri(fs.base, name, text);
+    const uri = await uniqueShareUri(cacheDirectoryUri(fs.base), name, text);
     await fs.writeAsStringAsync(uri, text, { encoding: 'utf8' });
     if (stillAuthorized && !(await stillAuthorized())) return 'failed';
     const readBack = await fs.readAsStringAsync(uri, { encoding: 'utf8' });
@@ -139,6 +213,7 @@ async function shareAsFileAttachment(
     const decoded = await decodeAndValidateBackup(readBack);
     if (!decoded.ok) return 'unavailable';
     if (stillAuthorized && !(await stillAuthorized())) return 'failed';
+    await pruneShareCache(fs, uri);
     // Keep the cache file: Android targets may read it after the sheet closes.
     return await runtime.shareFile(uri, {
       mimeType: mime,

@@ -22,6 +22,7 @@ import {
   readLastPersonalBackupMeta,
 } from '../lastBackupMeta.ts';
 import { decodeAndValidateBackup } from '../format.ts';
+import { SHARE_CACHE_MAX_FILES, SHARE_CACHE_TTL_MS } from '../fileIo.ts';
 import { restorePersonalBackup } from '../restoreBackup.ts';
 import { StorageKeys } from '../../storage/StorageKeys.ts';
 import { buildBackupInventory } from '../inventory.ts';
@@ -509,5 +510,100 @@ describe('Lot D2 personal backup durability', () => {
     const names = [...disk.keys()].map((uri) => uri.slice(uri.lastIndexOf('/') + 1));
     assert.ok(names.length <= 3);
     assert.equal(names.every((name) => /^(staging|current|previous)\.anychess$/.test(name)), true);
+  });
+
+  it('keeps a recent share file and removes only expired share-cache copies', async () => {
+    const disk = new Map<string, string>();
+    const mtimes = new Map<string, number>();
+    const now = Date.now();
+    const recent = 'file:///cache/anychess-share-recent-keep.anychess';
+    const expired = 'file:///cache/anychess-share-expired-drop.anychess';
+    const unrelated = 'file:///cache/other-cache-file.txt';
+    disk.set(recent, 'recent');
+    disk.set(expired, 'expired');
+    disk.set(unrelated, 'keep');
+    mtimes.set(recent, now - 60_000);
+    mtimes.set(expired, now - SHARE_CACHE_TTL_MS - 1_000);
+    const runtime = diskRuntime(disk, { saf: 'unavailable', share: 'shared' });
+    const files = runtime.files as FileTransferRuntime['files'] & {
+      readDirectoryAsync: (uri: string) => Promise<string[]>;
+      getInfoAsync: (uri: string, options: object) => Promise<{ exists: boolean; modificationTime?: number }>;
+      deleteAsync: (uri: string, options: { idempotent: boolean }) => Promise<void>;
+    };
+    files.readDirectoryAsync = async () =>
+      [...disk.keys()]
+        .filter((uri) => uri.startsWith('file:///cache/'))
+        .map((uri) => uri.slice('file:///cache/'.length));
+    files.getInfoAsync = async (uri) => ({
+      exists: disk.has(uri),
+      modificationTime: Math.floor((mtimes.get(uri) ?? Date.now()) / 1000),
+    });
+    files.deleteAsync = async (uri) => {
+      disk.delete(uri);
+      mtimes.delete(uri);
+    };
+    setFileTransferRuntimeForTests(runtime);
+    const storage = await seed('owner-a', 'alpha');
+    const flow = await createAndOfferPersonalBackup({
+      storage,
+      requireArtifact: true,
+      includeScore: false,
+    });
+    assert.equal(flow.share, 'sharedFile');
+    assert.equal(disk.has(recent), true);
+    assert.equal(disk.has(expired), false);
+    assert.equal(disk.get(unrelated), 'keep');
+    const shared = [...disk.keys()].filter((uri) => uri.includes('anychess-share-'));
+    assert.ok(shared.length <= SHARE_CACHE_MAX_FILES);
+    const delayed = shared.find((uri) => uri !== recent);
+    assert.ok(delayed);
+    const decoded = await decodeAndValidateBackup(disk.get(delayed!)!);
+    assert.equal(decoded.ok, true);
+  });
+
+  it('caps recent share-cache copies and never deletes the file just shared', async () => {
+    const disk = new Map<string, string>();
+    const mtimes = new Map<string, number>();
+    const now = Date.now();
+    for (let i = 0; i < SHARE_CACHE_MAX_FILES; i += 1) {
+      const uri = `file:///cache/anychess-share-seed-${i}.anychess`;
+      disk.set(uri, `seed-${i}`);
+      mtimes.set(uri, now - (SHARE_CACHE_MAX_FILES - i) * 1_000);
+    }
+    const runtime = diskRuntime(disk, { saf: 'unavailable', share: 'shared' });
+    const files = runtime.files as FileTransferRuntime['files'] & {
+      readDirectoryAsync: (uri: string) => Promise<string[]>;
+      getInfoAsync: (uri: string, options: object) => Promise<{ exists: boolean; modificationTime?: number }>;
+      deleteAsync: (uri: string, options: { idempotent: boolean }) => Promise<void>;
+    };
+    files.readDirectoryAsync = async () =>
+      [...disk.keys()]
+        .filter((uri) => uri.startsWith('file:///cache/'))
+        .map((uri) => uri.slice('file:///cache/'.length));
+    files.getInfoAsync = async (uri) => ({
+      exists: disk.has(uri),
+      modificationTime: Math.floor((mtimes.get(uri) ?? Date.now()) / 1000),
+    });
+    files.deleteAsync = async (uri) => {
+      disk.delete(uri);
+      mtimes.delete(uri);
+    };
+    let sharedUri = '';
+    runtime.shareFile = async (uri) => {
+      sharedUri = uri;
+      return 'shared';
+    };
+    setFileTransferRuntimeForTests(runtime);
+    const storage = await seed('owner-a', 'alpha');
+    const flow = await createAndOfferPersonalBackup({
+      storage,
+      requireArtifact: true,
+      includeScore: false,
+    });
+    assert.equal(flow.share, 'sharedFile');
+    assert.equal(disk.has(sharedUri), true);
+    const shared = [...disk.keys()].filter((uri) => uri.includes('anychess-share-'));
+    assert.equal(shared.length, SHARE_CACHE_MAX_FILES);
+    assert.equal(disk.has('file:///cache/anychess-share-seed-0.anychess'), false);
   });
 });
