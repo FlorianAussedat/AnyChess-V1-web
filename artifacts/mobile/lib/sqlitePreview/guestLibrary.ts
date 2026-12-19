@@ -30,13 +30,13 @@ export type GuestLibraryGame = {
 const GENERATION = Number(SQLITE_PREVIEW_GENERATION);
 
 async function sha256Hex(text: string): Promise<string> {
-  try {
-    const Crypto = await import('expo-crypto');
-    return await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, text);
-  } catch {
-    const { createHash } = await import('node:crypto');
-    return createHash('sha256').update(text).digest('hex');
+  const subtle = globalThis.crypto?.subtle;
+  if (subtle && typeof TextEncoder !== 'undefined') {
+    const digest = await subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
   }
+  const Crypto = await import('expo-crypto');
+  return Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, text);
 }
 
 function newId(prefix: string): string {
