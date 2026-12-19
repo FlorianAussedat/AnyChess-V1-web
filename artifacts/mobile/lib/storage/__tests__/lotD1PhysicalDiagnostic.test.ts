@@ -94,7 +94,7 @@ describe('Lot D1 physical diagnostic', () => {
     const logical = {
       getAllKeys: async () => [ROOT_KEY],
       getItem: async (key: string) =>
-        key === ROOT_KEY ? 'LOGICAL_DOCUMENT_CONTENT' : null,
+        key === ROOT_KEY ? `LOGICAL_DOCUMENT_CONTENT${'X'.repeat(5000)}` : null,
       setItem: async () => {},
       removeItem: async () => {},
     };
@@ -118,14 +118,12 @@ describe('Lot D1 physical diagnostic', () => {
     assert.equal(physicalReport.facts.blockCount, 1);
     assert.equal(physicalReport.facts.referencedBlockCount, 1);
     assert.equal(logicalInspect.blocks.count, 0);
-    assert.equal(logicalInspect.measuredPhysicalValueBytes, 24);
-    assert.equal(logicalAsPhysical.facts.blockCount, 0);
+    assert.equal(logicalAsPhysical.facts.inventoryComplete, false);
+    assert.equal(logicalAsPhysical.facts.unreferencedCandidateCount, null);
+    assert.equal(logicalAsPhysical.facts.cleanupAllowed, false);
+    assert.notEqual(logicalAsPhysical.status, 'complete');
     assert.notEqual(reconstructed, await physical.getItem(ROOT_KEY));
     assert.equal((await physical.getItem(ROOT_KEY))?.startsWith('@anychess/shared-documents/1:'), true);
-    assert.notEqual(
-      logicalAsPhysical.facts.physicalValueBytes,
-      physicalReport.facts.physicalValueBytes,
-    );
     assert.notEqual(physicalReport.facts.databaseFileBytes, physicalReport.facts.physicalValueBytes);
     assert.equal(physicalReport.facts.databaseFileBytes, 4096);
   });
@@ -591,7 +589,63 @@ describe('Lot D1 physical diagnostic', () => {
     assert.ok((physical.facts.blockCount ?? 0) > 0);
     assert.equal(physical.facts.referencedBlockCount, physical.facts.blockCount);
     assert.equal(physical.facts.unreferencedCandidateCount, 0);
-    assert.equal(adapted.facts.unreferencedCandidateCount, adapted.facts.blockCount);
-    assert.notEqual(adapted.facts.physicalValueBytes, physical.facts.physicalValueBytes);
+    assert.equal(adapted.facts.inventoryComplete, false);
+    assert.equal(adapted.facts.unreferencedCandidateCount, null);
+    assert.equal(adapted.facts.blockCount, null);
+    assert.equal(adapted.facts.cleanupAllowed, false);
+    assert.notEqual(adapted.status, 'complete');
+    assert.equal(adapted.errors.some((error) => error.source === 'inventory'), true);
+  });
+
+  it('lists the real per-owner score database and publishes Expo SQLite sizes separately', async () => {
+    const header = sqliteHeader(4096, 2, 0);
+    const scoreName = 'anychess-opening-score-61-62.db';
+    const files = new Map<string, { size: number; header?: Uint8Array }>([
+      ['file:///data/user/0/com.anychess.preview/databases/RKStorage', { size: 8192, header }],
+      ['file:///data/user/0/com.anychess.preview/files/SQLite/anychess_openings_v1.db', { size: 2048, header }],
+      [`file:///data/user/0/com.anychess.preview/files/SQLite/${scoreName}`, { size: 1536, header }],
+      [`file:///data/user/0/com.anychess.preview/files/SQLite/${scoreName}-wal`, { size: 256 }],
+    ]);
+    const listed: string[] = [];
+    const api: NativeFileApi = {
+      documentDirectory: 'file:///data/user/0/com.anychess.preview/files/',
+      getInfoAsync: async (uri, options) => {
+        assert.equal(typeof options, 'object');
+        const hit = files.get(uri);
+        return hit ? { exists: true, size: hit.size } : { exists: false };
+      },
+      readAsStringAsync: async (uri) => {
+        const hit = files.get(uri);
+        if (!hit?.header) throw new Error('missing header');
+        return Buffer.from(hit.header).toString('base64');
+      },
+      readDirectoryAsync: async (uri) => {
+        listed.push(uri);
+        return ['anychess_openings_v1.db', scoreName, `${scoreName}-wal`, 'unrelated.db'];
+      },
+      getFreeDiskStorageAsync: async () => 9_000_000,
+    };
+    const probe = await probePhysicalStorage({
+      files: api,
+      configuredQuotaBytes: PREVIEW_ASYNC_STORAGE_CEILING_BYTES,
+      sqlite: { defaultDatabaseDirectory: '/data/user/0/com.anychess.preview/files/SQLite' },
+    });
+    assert.equal(listed.some((uri) => uri.includes('/files/SQLite')), true);
+    assert.equal(probe.expoSqlite.find((db) => db.name === scoreName)?.file.bytes, 1536);
+    assert.equal(probe.expoSqlite.find((db) => db.name === 'unrelated.db'), undefined);
+    assert.equal(probe.sqliteOpenCalls, 0);
+    assert.equal(probe.expoSqlite.every((db) => db.opened === false), true);
+    const raw = new MemoryKeyValueStorage();
+    await raw.setItem(StorageKeys.userPreferences.key, 'prefs');
+    const report = await runPhysicalDiagnostic(raw, { probe: async () => probe });
+    assert.equal(report.facts.databaseFileBytes, 8192);
+    assert.equal(report.facts.openingsDatabaseBytes, 2048);
+    assert.equal(report.facts.scoreDatabaseBytes, 1536);
+    assert.equal(report.facts.scoreWalBytes, 256);
+    assert.equal(report.facts.openingsWalBytes, 0);
+    const text = physicalDiagnosticText(report);
+    assert.match(text, /openingsDatabaseBytes:2048/);
+    assert.match(text, /scoreDatabaseBytes:1536/);
+    assert.match(text, /scoreWalBytes:256/);
   });
 });

@@ -17,7 +17,7 @@ Le contre-audit de la PR #240 et ses trois annexes ont été relus. Les reproduc
 Couverture observée sur ce code, hors appareil :
 
 - l’entrée partagée lit `nativeStartupStorage`, pas l’adaptateur qui reconstruit les documents ;
-- un document partagé de 200 000 caractères donne des blocs référencés sur le backend brut, et des candidats à tort si l’adaptateur est passé directement ;
+- un document partagé de 200 000 caractères donne des blocs référencés sur le backend brut. Un adaptateur qui reconstruit les documents, avec ou sans `diagnoseStorage` dès que la valeur logique dépasse le seuil inline, ne produit pas un inventaire complet ;
 - `SQLITE_FULL` est collecté avant le calcul d’hypothèse, sans `no_recent_failure` ;
 - une seconde lecture suspendue, une énumération suspendue et une sonde suspendue rendent un rapport avant 1 s ;
 - la session n’est pas lue, y compris pendant la passe de stabilité ;
@@ -44,6 +44,8 @@ Reproductions observées sur #240 avant ce lot :
 - Distinction octets physiques, octets logiques et taille des bases.
 - Références lues depuis les racines physiques. Inventaire incomplet : blocs protégés, candidats retenus, `cleanupAllowed: false`.
 - Sonde fichiers : `RKStorage` et `AsyncStorage` sous `databases/`, bases Expo SQLite sous `files/SQLite/`, WAL/SHM/journal, espace libre, en-tête SQLite de 100 octets.
+- La sonde liste `files/SQLite` et mesure les bases de score par propriétaire `anychess-opening-score-<hex>.db`, sans ouvrir SQLite.
+- Le rapport publie séparément les tailles AsyncStorage et les tailles des bases d’ouvertures et de score.
 - Quota configuré 32 Mio, quota mesuré inconnu tant qu’il n’est pas observé.
 - Aucune ouverture SQLite, aucune écriture métier.
 
@@ -70,4 +72,5 @@ Cette machine n’a ni ADB, ni Pixel, ni `/dev/kvm`. La qualification appareil n
 - Le diagnostic ne mesure pas encore le Pixel.
 - Les catégories sont nommées depuis la clé, y compris les cinq clés synchronisables qui n’avaient pas de libellé.
 - Une énumération refusée produit un rapport partiel dès que la sonde fichiers a mesuré la base.
-- Les échecs de tests préexistants hors de ce lot ne sont pas corrigés ici.
+- Sans `readDirectoryAsync`, la sonde mesure encore les noms fixes, mais le rapport reste partiel : une base de score par propriétaire peut manquer.
+- Aucune mesure Pixel. Le quota effectif n’est pas observé.

@@ -41,6 +41,7 @@ export type NativeFileApi = {
     uri: string,
     options: { encoding: 'base64'; position: number; length: number },
   ) => Promise<string>;
+  readDirectoryAsync?: (uri: string) => Promise<string[]>;
   getFreeDiskStorageAsync?: () => Promise<number>;
 };
 
@@ -90,6 +91,22 @@ function fileUri(directory: string, name: string): string {
   if (dir.startsWith('file:') || dir.startsWith('content:')) return `${dir}${name}`;
   if (dir.startsWith('/')) return `file://${dir}${name}`;
   return `${dir}${name}`;
+}
+
+function directoryUri(directory: string): string {
+  const dir = withSlash(directory);
+  if (dir.startsWith('file:') || dir.startsWith('content:')) return dir;
+  if (dir.startsWith('/')) return `file://${dir}`;
+  return dir;
+}
+
+function isMeasuredExpoDatabase(name: string): boolean {
+  return (
+    name === OPENINGS_DB_NAME ||
+    name === SCORE_DB_NAME ||
+    (name.endsWith('.db') &&
+      (name.startsWith('anychess_openings') || name.startsWith('anychess-opening-score-')))
+  );
 }
 
 async function measureFile(api: NativeFileApi, uri: string): Promise<FileMeasure> {
@@ -209,7 +226,19 @@ export async function probePhysicalStorage(input: {
 
   for (const dir of sqliteDirs) {
     probedDirectories.push(stripFile(dir));
-    for (const name of [OPENINGS_DB_NAME, SCORE_DB_NAME]) {
+    const names = new Set<string>([OPENINGS_DB_NAME, SCORE_DB_NAME]);
+    if (input.files.readDirectoryAsync) {
+      try {
+        for (const entry of await input.files.readDirectoryAsync(directoryUri(dir))) {
+          if (isMeasuredExpoDatabase(entry)) names.add(entry);
+        }
+      } catch {
+        errors.push({ source: 'expoSqliteDirectory', status: 'api_error' });
+      }
+    } else {
+      errors.push({ source: 'expoSqliteDirectory', status: 'unavailable' });
+    }
+    for (const name of names) {
       const measured = await measureDatabase(input.files, dir, name, 'expoSqlite');
       const existing = expoSqlite.findIndex((row) => row.name === name);
       if (existing < 0) expoSqlite.push(measured);
@@ -256,6 +285,7 @@ export async function loadNativePhysicalProbe(
       documentDirectory: legacy.documentDirectory,
       getInfoAsync: (uri, options) => legacy.getInfoAsync(uri, options),
       readAsStringAsync: (uri, options) => legacy.readAsStringAsync(uri, options),
+      readDirectoryAsync: legacy.readDirectoryAsync,
       getFreeDiskStorageAsync: legacy.getFreeDiskStorageAsync,
     };
   } catch {

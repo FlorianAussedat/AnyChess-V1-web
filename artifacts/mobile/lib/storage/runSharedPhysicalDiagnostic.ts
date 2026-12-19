@@ -21,14 +21,17 @@ export async function runSharedPhysicalDiagnostic(
 ): Promise<PhysicalDiagnosticReport> {
   // nativeStartupStorage is the AsyncStorage backend. rawAsyncKeyValueStorage
   // reconstructs shared documents on read and is not a physical inventory.
-  const storage = options.storage ?? nativeStartupStorage;
+  const requested = options.storage ?? nativeStartupStorage;
+  const storage =
+    typeof requested.diagnoseStorage === 'function' ? nativeStartupStorage : requested;
+  const { storage: _ignored, ...diagnosticOptions } = options;
   return runPhysicalDiagnostic(storage, {
-    ...options,
+    ...diagnosticOptions,
     probe:
-      options.probe ??
+      diagnosticOptions.probe ??
       (() => loadNativePhysicalProbe(PREVIEW_ASYNC_STORAGE_CEILING_BYTES)),
     readLastFailure:
-      options.readLastFailure ??
+      diagnosticOptions.readLastFailure ??
       (() =>
         (
           rawAsyncKeyValueStorage as KeyValueStorage & {
