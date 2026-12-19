@@ -5,17 +5,23 @@ import { bootSqlitePreviewGuest, diagnoseSqlitePreviewFiles } from './boot.ts';
 import { formatSqlitePreviewDiagnostic } from './diagnostic.ts';
 import type { GuestSpaceResult } from './guestSpace.ts';
 import { SQLITE_PREVIEW_NAME, SQLITE_PREVIEW_PACKAGE } from './constants.ts';
+import {
+  readGuestBusiness,
+  writeSyntheticGuestBusiness,
+  type GuestBusinessSnapshot,
+} from './guestBusiness.ts';
+import { openNativeSqlitePreviewDatabase } from './nativeRuntime.ts';
 
 const CLOSED = [
   'Compte et synchronisation',
-  'Import PGN',
-  'Sauvegarde et restauration',
+  'Sauvegarde appareil',
   'Entraînement et score',
-  'Écrans métier historiques',
+  'Écrans historiques complets',
 ];
 
 export function SqlitePreviewRoot() {
   const [boot, setBoot] = useState<GuestSpaceResult | null>(null);
+  const [business, setBusiness] = useState<GuestBusinessSnapshot | null>(null);
   const [diagnostic, setDiagnostic] = useState<string>('diagnostic en attente');
   const [error, setError] = useState<string | null>(null);
 
@@ -31,6 +37,17 @@ export function SqlitePreviewRoot() {
         await refreshDiagnostic();
         const result = await bootSqlitePreviewGuest();
         if (!cancelled) setBoot(result);
+        if (result.spaceId && result.status !== 'protected') {
+          const db = await openNativeSqlitePreviewDatabase();
+          try {
+            const snapshot = result.empty
+              ? await writeSyntheticGuestBusiness(db, result.spaceId)
+              : await readGuestBusiness(db, result.spaceId);
+            if (!cancelled) setBusiness(snapshot);
+          } finally {
+            await db.close();
+          }
+        }
         await refreshDiagnostic();
       } catch (caught) {
         if (!cancelled) {
@@ -65,6 +82,11 @@ export function SqlitePreviewRoot() {
           <Text style={styles.meta}>propriétaire {boot?.owner ?? '—'}</Text>
           <Text style={styles.meta}>génération {boot?.generation ?? '—'}</Text>
           {boot?.reason ? <Text style={styles.warn}>motif {boot.reason}</Text> : null}
+          {business ? (
+            <Text style={styles.meta}>
+              {business.folderName} · {business.white}–{business.black} · {business.moves.join(' ')}
+            </Text>
+          ) : null}
           {protectedMode ? (
             <Text style={styles.warn}>
               Protection active. La base n’est ni recréée ni remplacée par l’ancien stockage.
