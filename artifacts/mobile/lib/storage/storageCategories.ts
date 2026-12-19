@@ -31,11 +31,13 @@ export const STORAGE_CATEGORY_BY_KEY: Readonly<Record<string, string>> = {
   [COMMUNITY_PENDING_DOWNLOAD_COUNTS_KEY]: 'communityPendingDownloads',
 };
 
-export const STORAGE_CATEGORY_IDS = SYNCABLE_STORAGE_KEYS.map((key) => {
-  const category = STORAGE_CATEGORY_BY_KEY[key];
-  if (!category) throw new Error('storage_category_unmapped');
-  return category;
-});
+export function storageCategoryIds(): string[] {
+  return SYNCABLE_STORAGE_KEYS.map((key) => {
+    const category = STORAGE_CATEGORY_BY_KEY[key];
+    if (!category) throw new Error('storage_category_unmapped');
+    return category;
+  });
+}
 
 export function storageCategoryForKey(key: string): string | null {
   return STORAGE_CATEGORY_BY_KEY[key] ?? null;

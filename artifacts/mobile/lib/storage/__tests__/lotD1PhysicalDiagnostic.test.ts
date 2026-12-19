@@ -18,7 +18,7 @@ import {
 } from '../physicalStorageProbe.ts';
 import { parseSqliteHeader } from '../sqliteHeader.ts';
 import { SYNCABLE_STORAGE_KEYS, CLOUD_SESSION_KEY } from '../../cloud/syncableKeys.ts';
-import { STORAGE_CATEGORY_IDS } from '../storageCategories.ts';
+import { storageCategoryIds } from '../storageCategories.ts';
 import { storageReportText } from '../storageReportText.ts';
 import { translate } from '../../i18n/messages.ts';
 import { StorageKeys } from '../StorageKeys.ts';
@@ -494,7 +494,7 @@ describe('Lot D1 physical diagnostic', () => {
             wal: { status: 'unavailable' as const },
             shm: { status: 'unavailable' as const },
             journal: { status: 'unavailable' as const },
-            header: { status: 'unavailable' as const },
+            header: { status: 'unavailable' as const, maxPageCount: null },
             opened: false as const,
           },
         ],
@@ -531,7 +531,7 @@ describe('Lot D1 physical diagnostic', () => {
     const inspected = await inspectStorage(raw);
     assert.deepEqual(
       inspected.categories.map((row) => row.category),
-      [...STORAGE_CATEGORY_IDS],
+      storageCategoryIds(),
     );
     const enrichments = inspected.categories.find((row) => row.category === 'openingEnrichments');
     const preferences = inspected.categories.find((row) => row.category === 'preferences');
