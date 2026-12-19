@@ -31,6 +31,12 @@ export type MessageKey =
   | "storage.endgames"
   | "storage.theoretical"
   | "storage.continueLine"
+  | "storage.enrichments"
+  | "storage.reviewActivation"
+  | "storage.openingStats"
+  | "storage.communityDownloads"
+  | "storage.communityPendingDownloads"
+  | "storage.unmapped"
   | "storage.size"
   | "storage.total"
   | "storage.shared"
@@ -2746,6 +2752,12 @@ const fr: Dict = {
   "storage.endgames": "Entraînement finales",
   "storage.theoretical": "Finales théoriques",
   "storage.continueLine": "Récite la ligne (anti-répétition)",
+  "storage.enrichments": "Enrichissements d’ouvertures",
+  "storage.reviewActivation": "Activation des lignes de révision",
+  "storage.openingStats": "Statistiques d’ouvertures",
+  "storage.communityDownloads": "Téléchargements communautaires",
+  "storage.communityPendingDownloads": "Compteurs de téléchargement en attente",
+  "storage.unmapped": "Catégorie non nommée",
   "storage.size": "{{value}} Kio",
   "storage.total": "Volume physique mesuré (approximatif) : {{size}}",
   "storage.shared": "Blocs compressés partagés : {{size}}",
@@ -5702,6 +5714,12 @@ const en: Dict = {
   "storage.endgames": "Endgame training",
   "storage.theoretical": "Theoretical endgames",
   "storage.continueLine": "Recite the line (anti-repeat)",
+  "storage.enrichments": "Opening enrichments",
+  "storage.reviewActivation": "Review line activation",
+  "storage.openingStats": "Opening statistics",
+  "storage.communityDownloads": "Community downloads",
+  "storage.communityPendingDownloads": "Pending download counters",
+  "storage.unmapped": "Unnamed category",
   "storage.size": "{{value}} KiB",
   "storage.total": "Measured physical values (approximate): {{size}}",
   "storage.shared": "Shared compressed blocks: {{size}}",

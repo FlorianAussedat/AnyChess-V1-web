@@ -17,6 +17,7 @@ import {
   SYNCABLE_STORAGE_KEYS,
   CLOUD_SESSION_KEY,
 } from '../cloud/syncableKeys.ts';
+import { storageCategoryForKey } from './storageCategories.ts';
 import {
   buildCauseSnapshotForReport,
   type StorageCauseSnapshot,
@@ -41,33 +42,21 @@ export function approximateBytes(value: string): number {
   }
   return n;
 }
-const labels = [
-  'openings',
-  'gameLibrary',
-  'commentTranslations',
-  'translationQueue',
-  'openingMastery',
-  'preferences',
-  'folderSheets',
-  'profile',
-  'openingQuizRecords',
-  'moveNaming',
-  'playMove',
-  'blindRecords',
-  'puzzleHistory',
-  'puzzleStreaks',
-  'cultureHistory',
-  'cultureFeedback',
-  'endgameTraining',
-  'theoreticalEndgame',
-  'continueLine',
-];
 /** Read-only sequential scan; retains root values and numeric counters, never a durable copy. The report has no keys or IDs. */
 export async function inspectStorage(
   storage: KeyValueStorage,
   stable: () => boolean = () => true,
 ) {
-  const keys = [...((await storage.getAllKeys?.()) ?? [])];
+  let keys: string[] = [];
+  let enumerationFailed = typeof storage.getAllKeys !== 'function';
+  if (!enumerationFailed) {
+    try {
+      keys = [...(await storage.getAllKeys!())];
+    } catch {
+      enumerationFailed = true;
+      keys = [];
+    }
+  }
   const bytes = new Map<string, number>(),
     roots = new Map<string, string | null>();
   let unreadable = 0,
@@ -104,7 +93,14 @@ export async function inspectStorage(
       invalidRoots++;
     }
   }
-  const after = [...((await storage.getAllKeys?.()) ?? [])];
+  let after: string[] = [];
+  if (!enumerationFailed) {
+    try {
+      after = [...(await storage.getAllKeys!())];
+    } catch {
+      enumerationFailed = true;
+    }
+  }
   let unchanged =
     keys.length === after.length &&
     keys.every((k) => after.includes(k)) &&
@@ -133,10 +129,11 @@ export async function inspectStorage(
     version: 2 as const,
     readOnly: true,
     approximate: true,
-    keyEnumerationAvailable: typeof storage.getAllKeys === 'function',
+    keyEnumerationAvailable: !enumerationFailed,
     cleanupAllowed: false,
-    categories: SYNCABLE_STORAGE_KEYS.map((key, i) => ({
-      category: labels[i],
+    candidatesWithheld: enumerationFailed,
+    categories: SYNCABLE_STORAGE_KEYS.map((key) => ({
+      category: storageCategoryForKey(key) ?? 'unmapped',
       bytes: logical.get(key) ?? bytes.get(key) ?? 0,
       physicalBytes: (bytes.get(key) ?? 0) + sum(rootReferences.get(key) ?? []),
       unreadable: keys.includes(key) && !bytes.has(key),
@@ -171,11 +168,11 @@ export async function inspectStorage(
       referencedCount: referenced.size,
       referencedBytes: sum([...referenced]),
       referencedGenerations: generations([...referenced]),
-      unreferencedCandidateCount: candidates.length,
-      unreferencedCandidateBytes: sum(candidates),
-      candidateGenerations: generations(candidates),
+      unreferencedCandidateCount: enumerationFailed ? 0 : candidates.length,
+      unreferencedCandidateBytes: enumerationFailed ? 0 : sum(candidates),
+      candidateGenerations: enumerationFailed ? 0 : generations(candidates),
       referencesComplete:
-        typeof storage.getAllKeys === 'function' &&
+        !enumerationFailed &&
         unchanged &&
         invalidRoots === 0 &&
         unreadable === 0,

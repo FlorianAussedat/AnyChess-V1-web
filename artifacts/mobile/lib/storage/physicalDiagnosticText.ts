@@ -35,6 +35,11 @@ export function physicalDiagnosticText(report: PhysicalDiagnosticReport): string
     `cleanupAllowed:${f.cleanupAllowed}`,
     `writes:${f.writes}`,
     `sessionSecretsRead:${f.sessionSecretsRead}`,
+    'section:categories',
+    ...report.categories.map(
+      (row) =>
+        `category:${row.category}:${row.unreadable ? 'unreadable' : (row.bytes ?? 'unavailable')}`,
+    ),
     'section:errors',
     ...report.errors.map((error) => `error:${error.source}:${error.status}`),
     'section:failure',

@@ -56,4 +56,6 @@ Cette machine n’a ni ADB, ni Pixel, ni `/dev/kvm`. La qualification appareil n
 - Les pages et la freelist ne sont lues que si l’en-tête de 100 octets est lisible.
 - Le diagnostic ne mesure pas encore le Pixel.
 - Les annexes du contre-audit n’ont pas pu être relues fichier par fichier sur cette machine.
+- Les catégories sont nommées depuis la clé, y compris les cinq clés synchronisables qui n’avaient pas de libellé.
+- Une énumération refusée produit un rapport partiel dès que la sonde fichiers a mesuré la base.
 - Les échecs de tests préexistants hors de ce lot ne sont pas corrigés ici.

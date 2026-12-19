@@ -18,6 +18,10 @@ import {
 } from '../physicalStorageProbe.ts';
 import { parseSqliteHeader } from '../sqliteHeader.ts';
 import { SYNCABLE_STORAGE_KEYS, CLOUD_SESSION_KEY } from '../../cloud/syncableKeys.ts';
+import { STORAGE_CATEGORY_IDS } from '../storageCategories.ts';
+import { storageReportText } from '../storageReportText.ts';
+import { translate } from '../../i18n/messages.ts';
+import { StorageKeys } from '../StorageKeys.ts';
 import { PREVIEW_ASYNC_STORAGE_CEILING_BYTES } from '../storageCauseAnalysis.ts';
 
 const ROOT_KEY = SYNCABLE_STORAGE_KEYS[0]!;
@@ -395,5 +399,157 @@ describe('Lot D1 physical diagnostic', () => {
     assert.equal(writes, 0);
     assert.equal(report.facts.writes, 0);
     assert.equal(report.readOnly, true);
+  });
+
+  it('DIA-01 returns a report when every write is refused', async () => {
+    const raw = new MemoryKeyValueStorage();
+    await raw.setItem(StorageKeys.userPreferences.key, 'prefs');
+    const storage = {
+      getAllKeys: () => raw.getAllKeys(),
+      getItem: (key: string) => raw.getItem(key),
+      setItem: async () => {
+        throw new Error('writes forbidden');
+      },
+      removeItem: async () => {
+        throw new Error('writes forbidden');
+      },
+    };
+    const report = await runPhysicalDiagnostic(storage, { probe: measuredProbe() });
+    assert.equal(report.readOnly, true);
+    assert.ok((report.facts.physicalValueBytes ?? 0) > 0);
+    assert.equal(report.facts.writes, 0);
+  });
+
+  it('DIA-02 keeps a partial report when getAllKeys rejects', async () => {
+    const storage = {
+      getAllKeys: async () => {
+        throw new Error('enumeration rejected');
+      },
+      getItem: async () => null,
+      setItem: async () => {},
+      removeItem: async () => {},
+    };
+    const report = await runPhysicalDiagnostic(storage, { probe: measuredProbe() });
+    assert.equal(report.status, 'partial');
+    assert.equal(report.facts.inventoryComplete, false);
+    assert.equal(report.facts.unreferencedCandidateCount, null);
+    assert.equal(report.facts.databaseFileBytes, 4096);
+    const legacy = await inspectStorage(storage);
+    assert.equal(legacy.keyEnumerationAvailable, false);
+    assert.equal(legacy.blocks.referencesComplete, false);
+    assert.equal(legacy.candidatesWithheld, true);
+  });
+
+  it('DIA-03 measures the other categories when one key is unreadable', async () => {
+    const raw = new MemoryKeyValueStorage();
+    await raw.setItem(StorageKeys.userPreferences.key, 'prefs-ok');
+    await raw.setItem(StorageKeys.userProfile.key, 'profile-ok');
+    const storage = {
+      getAllKeys: () => raw.getAllKeys(),
+      getItem: async (key: string) => {
+        if (key === StorageKeys.userPreferences.key) throw new Error('unreadable');
+        return raw.getItem(key);
+      },
+      setItem: (key: string, value: string) => raw.setItem(key, value),
+      removeItem: (key: string) => raw.removeItem(key),
+    };
+    const report = await runPhysicalDiagnostic(storage, { probe: measuredProbe() });
+    const prefs = report.categories.find((row) => row.category === 'preferences');
+    const profile = report.categories.find((row) => row.category === 'profile');
+    assert.equal(prefs?.unreadable, true);
+    assert.equal(profile?.unreadable, false);
+    assert.equal(profile?.bytes, 'profile-ok'.length);
+    assert.equal(report.facts.inventoryComplete, false);
+  });
+
+  it('DIA-05 publishes progress across several thousand blocks', async () => {
+    const raw = new MemoryKeyValueStorage();
+    for (let i = 0; i < 2500; i++) {
+      await raw.setItem(`anychess.storage.pool.v1.chunks.block${i}.0`, 'x');
+    }
+    const seen: number[] = [];
+    const report = await runPhysicalDiagnostic(raw, {
+      probe: measuredProbe(),
+      deadlineMs: 8000,
+      onProgress: (progress) => seen.push(progress.scannedRows),
+    });
+    assert.equal(report.facts.blockCount, 2500);
+    assert.ok(seen.length >= 2500);
+    assert.equal(seen[0], 1);
+    assert.equal(seen.at(-1), 2500);
+    assert.ok(seen.some((count, index) => index > 0 && count > seen[index - 1]!));
+  });
+
+  it('DIA-06 still reports AsyncStorage when the application SQLite probe is unavailable', async () => {
+    const raw = new MemoryKeyValueStorage();
+    await raw.setItem(StorageKeys.userPreferences.key, 'prefs');
+    const report = await runPhysicalDiagnostic(raw, {
+      probe: async () => ({
+        ...(await measuredProbe()()),
+        expoSqlite: [
+          {
+            name: 'anychess_openings_v1.db',
+            directoryKind: 'expoSqlite' as const,
+            file: { status: 'api_error' as const },
+            wal: { status: 'unavailable' as const },
+            shm: { status: 'unavailable' as const },
+            journal: { status: 'unavailable' as const },
+            header: { status: 'unavailable' as const },
+            opened: false as const,
+          },
+        ],
+        errors: [{ source: 'expoSqlite', status: 'api_error' as const }],
+        status: 'partial' as const,
+      }),
+    });
+    assert.ok((report.facts.physicalValueBytes ?? 0) > 0);
+    assert.equal(report.facts.databaseFileBytes, 4096);
+    assert.equal(report.errors.some((error) => error.source === 'expoSqlite'), true);
+  });
+
+  it('DIA-07 still reports files when AsyncStorage cannot be enumerated', async () => {
+    const storage = {
+      getAllKeys: async () => {
+        throw new Error('asyncstorage unavailable');
+      },
+      getItem: async () => {
+        throw new Error('asyncstorage unavailable');
+      },
+      setItem: async () => {},
+      removeItem: async () => {},
+    };
+    const report = await runPhysicalDiagnostic(storage, { probe: measuredProbe() });
+    assert.equal(report.facts.databaseFileBytes, 4096);
+    assert.equal(report.facts.freeBytes, 12_000_000);
+    assert.equal(report.status, 'partial');
+  });
+
+  it('DIA-08 names every category from its key in French and English', async () => {
+    const raw = new MemoryKeyValueStorage();
+    await raw.setItem(StorageKeys.openingEnrichments.key, 'enrichment');
+    await raw.setItem(StorageKeys.userPreferences.key, 'prefs');
+    const inspected = await inspectStorage(raw);
+    assert.deepEqual(
+      inspected.categories.map((row) => row.category),
+      [...STORAGE_CATEGORY_IDS],
+    );
+    const enrichments = inspected.categories.find((row) => row.category === 'openingEnrichments');
+    const preferences = inspected.categories.find((row) => row.category === 'preferences');
+    assert.equal(enrichments?.bytes, 'enrichment'.length);
+    assert.equal(preferences?.bytes, 'prefs'.length);
+    const fr = storageReportText(inspected, (key, vars) => translate('fr', key, vars));
+    const en = storageReportText(inspected, (key, vars) => translate('en', key, vars));
+    assert.match(fr, /Enrichissements d’ouvertures/);
+    assert.match(fr, /Préférences/);
+    assert.match(en, /Opening enrichments/);
+    assert.match(en, /Preferences/);
+    assert.doesNotMatch(fr, /Catégorie non nommée/);
+    assert.doesNotMatch(en, /Unnamed category/);
+    const physical = await runPhysicalDiagnostic(raw, { probe: measuredProbe() });
+    assert.equal(
+      physical.categories.find((row) => row.category === 'openingEnrichments')?.bytes,
+      'enrichment'.length,
+    );
+    assert.match(physicalDiagnosticText(physical), /category:preferences:5/);
   });
 });

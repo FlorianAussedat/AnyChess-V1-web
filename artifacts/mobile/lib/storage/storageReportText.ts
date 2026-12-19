@@ -1,27 +1,32 @@
 import type { SyncAudit } from '../cloud/CloudSyncEngine.ts';
 import type { StorageReport } from './storageDiagnostics.ts';
 import type { MessageKey } from '../i18n/messages.ts';
-const categories: MessageKey[] = [
-  'storage.openings',
-  'storage.games',
-  'storage.translations',
-  'storage.queue',
-  'storage.mastery',
-  'storage.preferences',
-  'storage.folderSheets',
-  'storage.profile',
-  'storage.openingQuiz',
-  'storage.moveNaming',
-  'storage.playMove',
-  'storage.blind',
-  'storage.puzzleHistory',
-  'storage.puzzleStreaks',
-  'storage.cultureHistory',
-  'storage.cultureFeedback',
-  'storage.endgames',
-  'storage.theoretical',
-  'storage.continueLine',
-];
+const categories: Record<string, MessageKey> = {
+  openings: 'storage.openings',
+  gameLibrary: 'storage.games',
+  commentTranslations: 'storage.translations',
+  translationQueue: 'storage.queue',
+  openingMastery: 'storage.mastery',
+  openingEnrichments: 'storage.enrichments',
+  folderSheets: 'storage.folderSheets',
+  openingReviewActivation: 'storage.reviewActivation',
+  openingStats: 'storage.openingStats',
+  preferences: 'storage.preferences',
+  profile: 'storage.profile',
+  openingQuizRecords: 'storage.openingQuiz',
+  moveNaming: 'storage.moveNaming',
+  playMove: 'storage.playMove',
+  blindRecords: 'storage.blind',
+  puzzleHistory: 'storage.puzzleHistory',
+  puzzleStreaks: 'storage.puzzleStreaks',
+  cultureHistory: 'storage.cultureHistory',
+  cultureFeedback: 'storage.cultureFeedback',
+  endgameTraining: 'storage.endgames',
+  theoreticalEndgame: 'storage.theoretical',
+  continueLine: 'storage.continueLine',
+  communityDownloads: 'storage.communityDownloads',
+  communityPendingDownloads: 'storage.communityPendingDownloads',
+};
 type Translate = (
   key: MessageKey,
   vars?: Record<string, string | number>,
@@ -52,10 +57,11 @@ export function storageReportText(report: StorageReport, t: Translate): string {
     }),
     '',
     t('storage.categories'),
-    ...report.categories.map(
-      (row, i) =>
-        `${t(categories[i])} : ${size(row.bytes)}${row.unreadable ? ' — ' + t('storage.unreadable') : ''}`,
-    ),
+    ...report.categories.map((row) => {
+      const label = categories[row.category ?? ''];
+      const name = label ? t(label) : t('storage.unmapped');
+      return `${name} : ${size(row.bytes)}${row.unreadable ? ' — ' + t('storage.unreadable') : ''}`;
+    }),
     '',
     t('storage.avatars', { size: size(report.otherCopies.avatarBytes) }),
     t('storage.guest', { size: size(report.otherCopies.guestVaultBytes) }),
