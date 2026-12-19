@@ -99,6 +99,9 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
     }
     this.lock = lock;
   }
+  lastStorageFailure(): StorageFailure | null {
+    return failures.get(this.backend) ?? null;
+  }
   async diagnoseStorage() {
     const epoch = backendEpochs.get(this.backend) ?? 0;
     const report = await inspectStorage(

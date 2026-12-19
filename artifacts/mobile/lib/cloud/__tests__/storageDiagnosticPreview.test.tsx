@@ -11,6 +11,7 @@ import { CloudAccountSection } from '../../../components/cloud/CloudAccountSecti
 import { StorageKeys } from '../../storage/StorageKeys.ts';
 import { storageReportText, syncReportText } from '../../storage/storageReportText.ts';
 import { translate } from '../../i18n/messages.ts';
+import { navigationCalls } from '../../theoreticalEndgame/__tests__/uiShims/expoRouter.ts';
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 const oldClient = process.env.EXPO_PUBLIC_APP_CLIENT,
   oldDev = (globalThis as any).__DEV__;
@@ -42,25 +43,21 @@ it('shows a read-only storage report in Preview Release and closes it without ch
   await act(async () => {
     renderer = create(React.createElement(CloudAccountSection));
   });
+  navigationCalls.length = 0;
   await act(async () => {
     renderer.root
       .findByProps({ testID: 'cloud-storage-diagnostics' })
       .props.onPress();
   });
-  const dialog = renderer.root
-    .findAllByProps({ testID: 'cloud-storage-report' })
-    .find((n) => typeof n.props.message === 'string')!;
-  assert.equal(dialog.props.visible, true);
-  assert.match(dialog.props.message, /Volumes logiques|Logical category/);
-  assert.doesNotMatch(dialog.props.message, /PRIVATE_PGN|anychess\.repertoire/);
-  await act(async () => {
-    dialog.props.onConfirm();
-  });
   assert.equal(
-    renderer.root
-      .findAllByProps({ testID: 'cloud-storage-report' })
-      .find((n) => 'visible' in n.props)!.props.visible,
-    false,
+    navigationCalls.some(
+      (call) => call.method === 'push' && call.href === '/diagnostic-stockage',
+    ),
+    true,
+  );
+  assert.equal(
+    renderer.root.findAllByProps({ testID: 'cloud-storage-report' }).length,
+    0,
   );
   assert.deepEqual(await raw.getAllKeys(), keys);
   assert.deepEqual(await Promise.all(keys.map((k) => raw.getItem(k))), before);

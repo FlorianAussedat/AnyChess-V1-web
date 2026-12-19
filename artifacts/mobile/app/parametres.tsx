@@ -340,6 +340,11 @@ export default function ParametresScreen() {
           onPress={() => router.push('/sauvegardes')}
           testID="parametres-sauvegardes"
         />
+        <ProfilNavRow
+          label={t('storage.title')}
+          onPress={() => router.push('/diagnostic-stockage')}
+          testID="parametres-diagnostic-stockage"
+        />
       </View>
 
       <PreviewSqliteActivationSection />
