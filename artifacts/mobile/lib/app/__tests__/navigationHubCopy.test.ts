@@ -23,7 +23,7 @@ describe('navigation hub copy', () => {
     );
     assert.equal(
       translate('fr', 'modes.openings.description'),
-      'Apprends tes ouvertures et entraîne-toi à les rejouer.',
+      'Travaille ton répertoire d’ouvertures et entraîne-toi à le rejouer.',
     );
     assert.equal(
       translate('fr', 'modes.blind.description'),
@@ -50,7 +50,7 @@ describe('navigation hub copy', () => {
   it('uses the specified French category leads', () => {
     assert.equal(
       translate('fr', 'openings.hubLead'),
-      'Découvre tes ouvertures, puis entraîne-toi à retrouver les bons coups.',
+      'Travaille ton répertoire d’ouvertures, puis entraîne-toi à retrouver les bons coups.',
     );
     assert.equal(
       translate('fr', 'blind.hubLead'),
@@ -77,7 +77,7 @@ describe('navigation hub copy', () => {
   it('uses the specified French mode-card descriptions', () => {
     assert.equal(
       translate('fr', 'openings.hubReviewHint'),
-      'Retrouve les bons coups de tes ouvertures.',
+      'Retrouve les bons coups de ton répertoire.',
     );
     assert.equal(
       translate('fr', 'openings.hubLearnHint'),

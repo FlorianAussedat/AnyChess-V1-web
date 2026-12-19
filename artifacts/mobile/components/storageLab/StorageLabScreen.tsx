@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -23,6 +22,7 @@ import {
   type StorageLabReport,
 } from '@/lib/storageLab/report.ts';
 import { summarizePerf } from '@/lib/storageLab/perfProbe.ts';
+import { presentAppDialog } from '@/lib/ui/appDialogStore';
 import { exportLabFiles } from '@/lib/storageLab/exportFiles.ts';
 import {
   verifyPublishedLabMigration,
@@ -92,17 +92,17 @@ function confirmLargeVolume(size: LibrarySize, fr: boolean): Promise<boolean> {
   if (!requiresLargeVolumeConfirm(size)) return Promise.resolve(true);
   const budget = VOLUME_BUDGETS[size];
   return new Promise((resolve) => {
-    Alert.alert(
-      fr ? `Confirmer ${size} parties` : `Confirm ${size} games`,
-      fr
+    presentAppDialog({
+      title: fr ? `Confirmer ${size} parties` : `Confirm ${size} games`,
+      message: fr
         ? `Volume exact testé : ${size}.\nDisque mini : ${formatBytes(budget.minFreeDiskBytes)}.\n${budget.noteFr}\nAucune substitution silencieuse.`
         : `Exact volume tested: ${size}.\nMin disk: ${formatBytes(budget.minFreeDiskBytes)}.\n${budget.noteEn}\nNo silent size substitution.`,
-      [
-        { text: fr ? 'Annuler' : 'Cancel', style: 'cancel', onPress: () => resolve(false) },
-        { text: fr ? 'Lancer' : 'Run', onPress: () => resolve(true) },
-      ],
-      { cancelable: true, onDismiss: () => resolve(false) },
-    );
+      variant: 'confirm',
+      cancelLabel: fr ? 'Annuler' : 'Cancel',
+      confirmLabel: fr ? 'Lancer' : 'Run',
+      onCancel: () => resolve(false),
+      onConfirm: () => resolve(true),
+    });
   });
 }
 

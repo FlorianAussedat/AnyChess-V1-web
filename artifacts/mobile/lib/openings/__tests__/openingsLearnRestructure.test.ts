@@ -57,14 +57,14 @@ describe('review screen', () => {
     const src = read('app/openings/review.tsx');
     assert.match(src, /review-play-btn/);
     assert.match(src, /review-continue-btn/);
-    assert.match(src, /review-pool-summary/);
+    assert.match(src, /review-pool-list/);
     assert.match(src, /useState\(false\)/);
     assert.match(src, /chevron-down/);
-    assert.match(src, /files: entries\.length/);
+    assert.match(src, /countReviewLines\(entries\)/);
     assert.match(src, /resolveNextReviewPick/);
     assert.match(src, /review-manage-link/);
     const playAt = src.indexOf('review-play-btn');
-    const poolAt = src.indexOf('review-pool-summary');
+    const poolAt = src.indexOf('review-pool-list');
     assert.ok(playAt > 0 && poolAt > playAt);
     assert.doesNotMatch(src, /importPgn/);
     assert.doesNotMatch(src, /deletePgn/);

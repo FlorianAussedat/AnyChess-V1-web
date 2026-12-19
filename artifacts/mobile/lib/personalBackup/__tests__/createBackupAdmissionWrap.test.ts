@@ -74,8 +74,16 @@ test('sauvegardes.tsx retains create diagnostic across refresh finally', () => {
   assert.match(src, /retainError:\s*true/);
   assert.match(src, /isPersonalBackupAdmissionSuspended/);
   assert.match(src, /sauvegardes-create-ok/);
-  assert.match(src, /writePersonalBackupCreateArtifact/);
-  assert.match(src, /decodeAndValidateBackup/);
+  assert.match(src, /createAndOfferPersonalBackup/);
+  const flow = readFileSync(
+    path.join(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../backupFlow.ts',
+    ),
+    'utf8',
+  );
+  assert.match(flow, /writePersonalBackupCreateArtifact/);
+  assert.match(flow, /decodeAndValidateBackup/);
   assert.doesNotMatch(src, /transfer:ok/);
   assert.doesNotMatch(src, /await refresh\(\);\s*\n\s*\}\s*;/);
 });

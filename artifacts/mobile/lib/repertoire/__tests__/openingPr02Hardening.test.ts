@@ -469,14 +469,24 @@ describe('PR02 hardening — atomic move, DnD, sync', () => {
   });
 
   it('review pool still sees every study after folder moves', async () => {
-    const { svc } = await service();
+    const { svc, storage } = await service();
     const root = await svc.createFolder('Root', 'black');
     const child = await svc.createFolder('Child', 'black', true, root.id);
     const deep = await svc.createFolder('Deep', 'black', true, child.id);
-    await svc.importPgn(root.id, 'r.pgn', PGN);
-    await svc.importPgn(deep.id, 'd.pgn', '1. c4 c5 *');
-    const entries = listReviewPoolEntries(svc.getFolders(), svc.getAllFiles());
+    const rootFile = await svc.importPgn(root.id, 'r.pgn', PGN);
+    const deepFile = await svc.importPgn(deep.id, 'd.pgn', '1. c4 c5 *');
+    assert.equal(listReviewPoolEntries(svc.getFolders(), svc.getAllFiles()).length, 0);
+    await svc.setFileEnabled(rootFile.id, true);
+    await svc.setFileEnabled(deepFile.id, true);
+    assert.equal(listReviewPoolEntries(svc.getFolders(), svc.getAllFiles()).length, 2);
+    const moved = await svc.createFolder('Moved', 'black');
+    await svc.moveFolder(deep.id, moved.id);
+    const reopened = new RepertoireService(storage);
+    await reopened.ensureLoaded();
+    const entries = listReviewPoolEntries(reopened.getFolders(), reopened.getAllFiles());
     assert.equal(entries.length, 2);
+    assert.equal(reopened.getFile(deepFile.id)?.folderId, deep.id);
+    assert.equal(reopened.getFile(deepFile.id)?.pgnText, '1. c4 c5 *');
   });
 
   it('full 0.0.8 → 0.0.7 → 0.0.8 sync cycle recovers sortIndex in the merge result', () => {

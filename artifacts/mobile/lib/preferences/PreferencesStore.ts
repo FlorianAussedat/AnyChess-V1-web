@@ -444,6 +444,14 @@ export class PreferencesStore {
     }
   }
 
+  /** Resolves after writes already queued by the screen have published. */
+  whenIdle(): Promise<void> {
+    return this.writes.then(
+      () => undefined,
+      () => undefined,
+    );
+  }
+
   update(patch: UserPreferencesPatch): Promise<UserPreferences> {
     const work = this.writes.catch(() => {}).then(() => this.applyUpdate(patch));
     this.writes = work;

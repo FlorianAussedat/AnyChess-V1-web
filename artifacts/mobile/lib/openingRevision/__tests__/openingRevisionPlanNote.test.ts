@@ -90,8 +90,10 @@ describe('revision strategy copy keys', () => {
 
   it('review screen wires strategy descriptions', () => {
     const src = read('app/openings/review.tsx');
-    assert.match(src, /strategyDescIntelligent/);
-    assert.match(src, /review-strategy-desc/);
+    assert.match(src, /review-strategy-\$\{id\}/);
+    assert.match(src, /review-strategies/);
+    assert.match(src, /strategyLabel\(id\)/);
     assert.match(src, /revisionPlanMessageKey/);
+    assert.match(translate('fr', 'openings.strategyDescIntelligent'), /lignes dues/);
   });
 });
