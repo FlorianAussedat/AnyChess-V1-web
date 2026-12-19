@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Emulator upgrade simulation for Preview SQLite path — Rehearsal package only.
-# Classifies certificate so CI cannot confuse this with a distributed Preview upgrade.
+# Rehearsal same-APK reinstall simulation. NOT a Preview vc31 → vc32 upgrade.
+# This recipe reinstalls one identical APK and rejects a versionCode change.
+# A true Preview overlay must use ci/preview-overlay/run-preview-overlay-recipe.sh
+# with two distinct Preview APKs.
 set -euo pipefail
 
 PACKAGE="${REHEARSAL_PACKAGE:?}"
@@ -148,4 +150,4 @@ if summary["versionCodeBefore"] and summary["versionCodeAfter"] and summary["ver
 PY
 
 write_timeline "complete" "ok" "simulation_rehearsal"
-echo "preview-sqlite-upgrade-recipe: OK (simulation_rehearsal)"
+echo "preview-sqlite-upgrade-recipe: OK (simulation_rehearsal; not a Preview vc31→vc32 overlay)"

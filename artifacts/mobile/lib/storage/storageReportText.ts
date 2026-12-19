@@ -7,8 +7,11 @@ const categories: MessageKey[] = [
   'storage.translations',
   'storage.queue',
   'storage.mastery',
-  'storage.preferences',
+  'storage.enrichments',
   'storage.folderSheets',
+  'storage.reviewActivation',
+  'storage.statsMeta',
+  'storage.preferences',
   'storage.profile',
   'storage.openingQuiz',
   'storage.moveNaming',
@@ -21,7 +24,20 @@ const categories: MessageKey[] = [
   'storage.endgames',
   'storage.theoretical',
   'storage.continueLine',
+  'storage.communityDownloads',
+  'storage.communityPending',
 ];
+
+function categoryLabel(
+  category: string | undefined,
+  index: number,
+  t: Translate,
+): string {
+  if (category && category.startsWith('storage.')) {
+    return t(category as MessageKey);
+  }
+  return t(categories[index] ?? 'storage.recovery');
+}
 type Translate = (
   key: MessageKey,
   vars?: Record<string, string | number>,
@@ -54,7 +70,7 @@ export function storageReportText(report: StorageReport, t: Translate): string {
     t('storage.categories'),
     ...report.categories.map(
       (row, i) =>
-        `${t(categories[i])} : ${size(row.bytes)}${row.unreadable ? ' — ' + t('storage.unreadable') : ''}`,
+        `${categoryLabel(row.category, i, t)} : ${size(row.bytes)}${row.unreadable ? ' — ' + t('storage.unreadable') : ''}`,
     ),
     '',
     t('storage.avatars', { size: size(report.otherCopies.avatarBytes) }),
@@ -71,9 +87,12 @@ export function storageReportText(report: StorageReport, t: Translate): string {
           category:
             failure.category === null
               ? t('storage.recovery')
-              : t(categories[failure.category]),
+              : t(categories[failure.category] ?? 'storage.recovery'),
           size: size(failure.requestedBytes),
-        })
+        }) +
+        (failure.operation || failure.nativeCode
+          ? ` [${[failure.operation, failure.nativeCode].filter(Boolean).join(' / ')}]`
+          : '')
       : t('storage.noFailure'),
   );
   const cause = report.cause;

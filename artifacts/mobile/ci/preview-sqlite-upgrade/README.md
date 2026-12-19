@@ -12,6 +12,8 @@ Internal CI only. Reuses the validated Rehearsal Android emulator pattern (`reac
 
 This workflow builds and installs **Rehearsal** only → always classifies as `simulation_rehearsal`.
 
+It reinstalls the **same** APK twice and rejects a `versionCode` change. That is not a Preview vc31 → vc32 overlay. A true Preview overlay uses `ci/preview-overlay/`.
+
 ## Explicit non-goals
 
 - No Preview `versionCode` bump

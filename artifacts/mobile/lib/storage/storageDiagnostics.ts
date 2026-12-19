@@ -10,6 +10,17 @@ export type StorageFailure = {
   kind: CloudErrorKind;
   category: number | null;
   requestedBytes: number;
+  operation?: string;
+  nativeCode?: string | null;
+};
+
+export type InspectStorageOptions = {
+  stepTimeoutMs?: number;
+  onProgress?: (progress: {
+    phase: string;
+    done: number;
+    total: number;
+  }) => void;
 };
 import type { KeyValueStorage } from './KeyValueStorage.ts';
 import { isSnapshotKey, snapshotReferences } from './snapshotStorage.ts';
@@ -21,6 +32,7 @@ import {
   buildCauseSnapshotForReport,
   type StorageCauseSnapshot,
 } from './storageCauseAnalysis.ts';
+import { storageCategoryMessageKey } from './storageCategories.ts';
 /** UTF-8 payload estimate; excludes SQLite pages, indexes, WAL, native caches and framing overhead. */
 export function approximateBytes(value: string): number {
   let n = 0;
@@ -41,48 +53,70 @@ export function approximateBytes(value: string): number {
   }
   return n;
 }
-const labels = [
-  'openings',
-  'gameLibrary',
-  'commentTranslations',
-  'translationQueue',
-  'openingMastery',
-  'preferences',
-  'folderSheets',
-  'profile',
-  'openingQuizRecords',
-  'moveNaming',
-  'playMove',
-  'blindRecords',
-  'puzzleHistory',
-  'puzzleStreaks',
-  'cultureHistory',
-  'cultureFeedback',
-  'endgameTraining',
-  'theoreticalEndgame',
-  'continueLine',
-];
+async function withTimeout<T>(
+  work: Promise<T>,
+  timeoutMs: number | undefined,
+  label: string,
+): Promise<T> {
+  if (!timeoutMs || timeoutMs <= 0) return work;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`diagnostic_timeout:${label}`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /** Read-only sequential scan; retains root values and numeric counters, never a durable copy. The report has no keys or IDs. */
 export async function inspectStorage(
   storage: KeyValueStorage,
   stable: () => boolean = () => true,
+  options: InspectStorageOptions = {},
 ) {
-  const keys = [...((await storage.getAllKeys?.()) ?? [])];
+  let keys: string[] = [];
+  let enumerationFailed = false;
+  let timedOut = false;
+  try {
+    keys = [...((await withTimeout(
+      Promise.resolve(storage.getAllKeys?.() ?? []),
+      options.stepTimeoutMs,
+      'enumerate',
+    )) ?? [])];
+  } catch (error) {
+    enumerationFailed = true;
+    if (error instanceof Error && error.message.startsWith('diagnostic_timeout:')) {
+      timedOut = true;
+    }
+  }
   const bytes = new Map<string, number>(),
     roots = new Map<string, string | null>();
   let unreadable = 0,
     skippedSensitive = 0;
-  for (const key of keys) {
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]!;
+    options.onProgress?.({ phase: 'values', done: i, total: keys.length });
     if (key === CLOUD_SESSION_KEY) {
       skippedSensitive++;
       continue;
     }
     try {
-      const value = await storage.getItem(key);
+      const value = await withTimeout(
+        storage.getItem(key),
+        options.stepTimeoutMs,
+        'read',
+      );
       bytes.set(key, value == null ? 0 : approximateBytes(value));
       if (usesSharedStorage(key)) roots.set(key, value);
-    } catch {
+    } catch (error) {
       unreadable++;
+      if (error instanceof Error && error.message.startsWith('diagnostic_timeout:')) {
+        timedOut = true;
+      }
     }
   }
   const referenced = new Set<string>();
@@ -104,16 +138,41 @@ export async function inspectStorage(
       invalidRoots++;
     }
   }
-  const after = [...((await storage.getAllKeys?.()) ?? [])];
+  let after: string[] = [];
+  try {
+    after = [...((await withTimeout(
+      Promise.resolve(storage.getAllKeys?.() ?? []),
+      options.stepTimeoutMs,
+      'enumerate-after',
+    )) ?? [])];
+  } catch (error) {
+    enumerationFailed = true;
+    if (error instanceof Error && error.message.startsWith('diagnostic_timeout:')) {
+      timedOut = true;
+    }
+  }
+  const afterSet = new Set(after);
   let unchanged =
+    !enumerationFailed &&
     keys.length === after.length &&
-    keys.every((k) => after.includes(k)) &&
+    keys.every((k) => afterSet.has(k)) &&
     stable();
   for (const [key, value] of roots) {
     try {
-      if ((await storage.getItem(key)) !== value) unchanged = false;
-    } catch {
+      if (
+        (await withTimeout(
+          storage.getItem(key),
+          options.stepTimeoutMs,
+          'stability',
+        )) !== value
+      ) {
+        unchanged = false;
+      }
+    } catch (error) {
       unchanged = false;
+      if (error instanceof Error && error.message.startsWith('diagnostic_timeout:')) {
+        timedOut = true;
+      }
     }
   }
   unchanged = unchanged && stable();
@@ -133,10 +192,13 @@ export async function inspectStorage(
     version: 2 as const,
     readOnly: true,
     approximate: true,
-    keyEnumerationAvailable: typeof storage.getAllKeys === 'function',
+    keyEnumerationAvailable:
+      typeof storage.getAllKeys === 'function' && !enumerationFailed,
     cleanupAllowed: false,
+    partial: enumerationFailed || unreadable > 0 || timedOut,
+    timedOut,
     categories: SYNCABLE_STORAGE_KEYS.map((key, i) => ({
-      category: labels[i],
+      category: storageCategoryMessageKey(key, i),
       bytes: logical.get(key) ?? bytes.get(key) ?? 0,
       physicalBytes: (bytes.get(key) ?? 0) + sum(rootReferences.get(key) ?? []),
       unreadable: keys.includes(key) && !bytes.has(key),
@@ -176,6 +238,7 @@ export async function inspectStorage(
       candidateGenerations: generations(candidates),
       referencesComplete:
         typeof storage.getAllKeys === 'function' &&
+        !enumerationFailed &&
         unchanged &&
         invalidRoots === 0 &&
         unreadable === 0,

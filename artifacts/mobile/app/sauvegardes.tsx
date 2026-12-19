@@ -32,7 +32,6 @@ import {
   readLastPersonalBackupMeta,
   restorePersonalBackup,
   transferPersonalBackupFile,
-  writeLastPersonalBackupMeta,
   type BackupInventory,
   type BackupPreview,
   type LastPersonalBackupMeta,
@@ -46,6 +45,13 @@ import {
 } from '@/lib/personalBackup/backupFailure';
 import { writePersonalBackupCreateArtifact } from '@/lib/personalBackup/createArtifact';
 import { decodeAndValidateBackup } from '@/lib/personalBackup/format';
+import {
+  persistBackupMetadataBestEffort,
+  recoverLastValidatedBackup,
+  recoverOwnedBackupForTransfer,
+  transferRecoveredBackup,
+} from '@/lib/personalBackup/recoverySession';
+import type { RecoveredBackupArtifact } from '@/lib/personalBackup/artifactStore';
 import { readSyncableDocs } from '@/lib/cloud/accountSpace';
 import { getActiveGameLibraryStore } from '@/lib/gameLibrary/activeLibraryStore';
 
@@ -92,6 +98,15 @@ export default function SauvegardesScreen() {
   const [createPhase, setCreatePhase] = useState<'idle' | 'ok' | 'failed'>(
     'idle',
   );
+  const [validatePhase, setValidatePhase] = useState<'idle' | 'ok' | 'failed'>(
+    'idle',
+  );
+  const [metadataPhase, setMetadataPhase] = useState<
+    'idle' | 'ok' | 'failed' | 'skipped'
+  >('idle');
+  const [recovered, setRecovered] = useState<RecoveredBackupArtifact | null>(
+    null,
+  );
   const [exportPhase, setExportPhase] = useState<
     'idle' | 'pending' | 'saved' | 'unavailable' | 'failed' | 'cancelled'
   >('idle');
@@ -110,9 +125,18 @@ export default function SauvegardesScreen() {
 
   const refresh = useCallback(
     async (opts?: { retainError?: boolean }) => {
-      const last = await readLastPersonalBackupMeta(defaultKeyValueStorage);
+      let last: LastPersonalBackupMeta | null = null;
+      try {
+        last = await readLastPersonalBackupMeta(defaultKeyValueStorage);
+      } catch {
+        last = null;
+      }
+      const artifact = await recoverLastValidatedBackup({
+        storage: defaultKeyValueStorage,
+      });
+      setRecovered(artifact);
       setMeta(last);
-      setLastFileSize(last?.byteSize ?? null);
+      setLastFileSize(artifact?.byteSize ?? last?.byteSize ?? null);
       setSyncHeld(cloudSyncEngine.isPersonalBackupHold());
       try {
         const docs = await readSyncableDocs(defaultKeyValueStorage);
@@ -172,14 +196,17 @@ export default function SauvegardesScreen() {
   }, [refresh]);
 
   const inventory = liveInventory;
-  const hasSuccessfulBackup = meta != null;
+  const hasSuccessfulBackup = meta != null || recovered != null;
 
   const statusTitle = hasSuccessfulBackup
     ? t('backup.statusOk')
     : t('backup.statusNone');
   const statusSub = hasSuccessfulBackup
     ? t('backup.lastBackup', {
-        when: formatWhen(meta!.createdAtIso, language),
+        when: formatWhen(
+          meta?.createdAtIso ?? recovered?.createdAtIso ?? '',
+          language,
+        ),
       })
     : t('backup.lastBackupNever');
 
@@ -189,6 +216,8 @@ export default function SauvegardesScreen() {
     setError(null);
     setCreateProof(null);
     setCreatePhase('idle');
+    setValidatePhase('idle');
+    setMetadataPhase('idle');
     setExportPhase('idle');
     setSharePhase('idle');
     setTransferPhase('idle');
@@ -204,8 +233,10 @@ export default function SauvegardesScreen() {
       });
       const decoded = await decodeAndValidateBackup(created.fileText);
       if (!decoded.ok) {
+        setValidatePhase('failed');
         throw new Error(`export_self_invalid:${decoded.issue}`);
       }
+      setValidatePhase('ok');
       // Create phase: write + read back the internal .anychess before any SAF / share.
       const artifact = await writePersonalBackupCreateArtifact(
         created.filename,
@@ -222,14 +253,20 @@ export default function SauvegardesScreen() {
       setCreatePhase('ok');
       setLiveInventory(created.meta.inventory);
       setLastFileSize(artifact?.byteSize ?? created.byteSize);
-      await writeLastPersonalBackupMeta(defaultKeyValueStorage, {
-        ...created.meta,
-        byteSize: artifact?.byteSize ?? created.byteSize,
-      });
-      setMeta({
-        ...created.meta,
-        byteSize: artifact?.byteSize ?? created.byteSize,
-      });
+      const metadata = await persistBackupMetadataBestEffort(
+        defaultKeyValueStorage,
+        {
+          ...created.meta,
+          byteSize: artifact?.byteSize ?? created.byteSize,
+        },
+      );
+      setMetadataPhase(metadata);
+      if (metadata === 'ok') {
+        setMeta({
+          ...created.meta,
+          byteSize: artifact?.byteSize ?? created.byteSize,
+        });
+      }
       setExportPhase('pending');
       setTransferPhase('pending');
       setProgressLabel(t('files.export'));
@@ -304,7 +341,7 @@ export default function SauvegardesScreen() {
       return;
     } catch (error) {
       setCreatePhase((prev) => (prev === 'ok' ? prev : 'failed'));
-      setTransferPhase('failed');
+      setTransferPhase((prev) => (prev === 'idle' ? 'idle' : prev));
       const failure = classifyPersonalBackupFailure(error);
       const userKey =
         failure.code === 'score_attachment_too_large'
@@ -561,6 +598,18 @@ export default function SauvegardesScreen() {
           </Text>
           <Text
             style={{ color: colors.mutedForeground, marginTop: 2, fontSize: 12 }}
+            testID={`sauvegardes-validate-${validatePhase}`}
+          >
+            {`validate:${validatePhase}`}
+          </Text>
+          <Text
+            style={{ color: colors.mutedForeground, marginTop: 2, fontSize: 12 }}
+            testID={`sauvegardes-metadata-${metadataPhase}`}
+          >
+            {`metadata:${metadataPhase}`}
+          </Text>
+          <Text
+            style={{ color: colors.mutedForeground, marginTop: 2, fontSize: 12 }}
             testID={`sauvegardes-export-${exportPhase}`}
           >
             {`export:${exportPhase}`}
@@ -600,6 +649,100 @@ export default function SauvegardesScreen() {
           }}
         >
           {t('backup.create')}
+        </Text>
+      </Pressable>
+
+      <Pressable
+        onPress={() => {
+          void (async () => {
+            const owned = await recoverOwnedBackupForTransfer({
+              storage: defaultKeyValueStorage,
+            });
+            if (!owned) {
+              setError(t('backup.noRecoverableFile'));
+              return;
+            }
+            const exported = await transferRecoveredBackup(
+              'file',
+              owned.artifact,
+              owned.ownerId,
+            );
+            setExportPhase(
+              exported.kind === 'saved'
+                ? 'saved'
+                : exported.kind === 'cancelled'
+                  ? 'cancelled'
+                  : exported.kind === 'failed'
+                    ? 'failed'
+                    : 'unavailable',
+            );
+          })();
+        }}
+        disabled={busy}
+        style={({ pressed }) => [
+          styles.secondaryBtn,
+          {
+            borderColor: colors.border,
+            opacity: busy ? 0.5 : pressed ? 0.85 : 1,
+          },
+        ]}
+        testID="sauvegardes-export-last"
+      >
+        <Text
+          style={{
+            color: colors.foreground,
+            fontFamily: DesignTokens.typography.weightSemiBold,
+            textAlign: 'center',
+          }}
+        >
+          {t('backup.exportLast')}
+        </Text>
+      </Pressable>
+
+      <Pressable
+        onPress={() => {
+          void (async () => {
+            const owned = await recoverOwnedBackupForTransfer({
+              storage: defaultKeyValueStorage,
+            });
+            if (!owned) {
+              setError(t('backup.noRecoverableFile'));
+              return;
+            }
+            const shared = await transferRecoveredBackup(
+              'share',
+              owned.artifact,
+              owned.ownerId,
+            );
+            setSharePhase(
+              shared.kind === 'sharedFile'
+                ? 'file'
+                : shared.kind === 'cancelled'
+                  ? 'cancelled'
+                  : shared.kind === 'failed'
+                    ? 'failed'
+                    : 'unavailable',
+            );
+          })();
+        }}
+        disabled={busy}
+        style={({ pressed }) => [
+          styles.secondaryBtn,
+          {
+            borderColor: colors.border,
+            opacity: busy ? 0.5 : pressed ? 0.85 : 1,
+          },
+        ]}
+        testID="sauvegardes-share-last"
+      >
+        <Text
+          style={{
+            color: colors.foreground,
+            fontFamily: DesignTokens.typography.weightSemiBold,
+            textAlign: 'center',
+          }}
+        >
+          {t('backup.shareLast')}
         </Text>
       </Pressable>
 
