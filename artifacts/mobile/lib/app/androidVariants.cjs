@@ -227,6 +227,7 @@ function resolveAndroidVariant(variant, env = process.env) {
               ? [
                   ...plugins,
                   './plugins/withSqlitePreviewGitSha.js',
+                  './plugins/withSqlitePreviewBundleIdentity.js',
                   './plugins/withSqlitePreviewEntry.js',
                   './plugins/withSqlitePreviewBackup.js',
                   './plugins/withStandaloneAutolinking.js',

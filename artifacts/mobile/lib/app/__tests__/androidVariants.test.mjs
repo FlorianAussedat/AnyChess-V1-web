@@ -270,8 +270,11 @@ expoAutolinking.useExpoModules()
     assert.equal(probe.expo.extra.sqlitePreview, true);
     assert.equal(probe.expo.extra.supabaseDisabled, true);
     assert.equal(pluginNames(probe).includes('./plugins/withSqlitePreviewEntry.js'), true);
+    assert.equal(pluginNames(probe).includes('./plugins/withSqlitePreviewSigning.js'), true);
+    assert.equal(pluginNames(probe).includes('./plugins/withSqlitePreviewBundleIdentity.js'), true);
     assert.equal(pluginNames(probe).includes('./plugins/withReleaseSigning.js'), false);
     assert.equal(pluginNames(probe).includes('./plugins/withPreviewSigning.js'), false);
+    assert.equal(pluginNames(probe).includes('./plugins/withRehearsalSigning.js'), false);
     assert.equal(pluginNames(probe).includes('./plugins/withAsyncStorageCapacity.js'), false);
     assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 32);
     assert.equal(resolveAndroidVariant('rehearsal').expo.android.package, 'com.anychess.storage.rehearsal');

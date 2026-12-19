@@ -46,17 +46,9 @@ Le binaire Expo embarque encore le module AsyncStorage et `expo-sqlite`. La vari
 
 `productStorageServices`, `publishedStore` et le singleton `getOpeningsSqliteDb` ne participent pas à cette sonde.
 
-## P0 Pixel — recette simple, après GO de compilation distinct
+## P0 Pixel
 
-Laisser l’ancienne Preview installée.
-
-1. Installer uniquement `com.anychess.sqlitepreview` à côté de Preview.
-2. Vérifier nom, package, versionCode 1, absence de schéma Preview.
-3. Mode avion, premier lancement : état `created`, espace invité, diagnostic fichiers.
-4. Forcer l’arrêt, relancer : état `reopened`, même identifiant d’espace.
-5. Relancer avec Wi-Fi : aucune requête compte ou Supabase attendue.
-6. Vérifier que Preview s’ouvre encore et que ses données n’ont pas changé.
-7. Ne pas désinstaller Preview. Ne pas compiler sans autorisation.
+La recette physique et la provenance de l’APK sont dans `docs/0.0.9/sqlite-preview-p0.md`. Les exigences futures d’isolation des sessions et de durabilité des sauvegardes sont dans `docs/0.0.9/sqlite-preview-future-requirements.md`. S2 reste fermé avant validation physique de P0.
 
 ## Mesures Node de cette livraison
 
@@ -68,6 +60,6 @@ Laisser l’ancienne Preview installée.
 
 Ces mesures Node ne qualifient ni Expo SQLite natif, ni le manifeste Android, ni le Pixel.
 
-## GO / NO-GO compilation
+## Compilation
 
-NO-GO tant que Florian n’a pas donné un GO explicite de compilation. Les tests Node ne qualifient pas Android. Après ce GO, la première APK doit rester une sonde, pas un usage quotidien.
+Le GO de compilation P0 a été donné ensuite. La première APK reste une sonde. Les tests Node ne qualifient pas Android.

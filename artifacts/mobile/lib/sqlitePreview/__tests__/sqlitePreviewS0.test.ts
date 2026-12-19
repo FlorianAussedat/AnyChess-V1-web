@@ -88,6 +88,22 @@ describe('SQLite preview S0 isolation', () => {
     assert.match(env, /EXPO_PUBLIC_SUPABASE_URL=\s*$/m);
   });
 
+  it('requires a dedicated sqlitepreview keystore and refuses historical signing', () => {
+    const signing = read('plugins/withSqlitePreviewSigning.js');
+    assert.match(signing, /sqlitepreview-release\.keystore/);
+    assert.match(signing, /anychess-sqlitepreview/);
+    assert.match(signing, /injectReleaseSigning/);
+    assert.match(signing, /ANYCHESS_PREVIEW_STORE_FILE/);
+    assert.match(signing, /ANYCHESS_REHEARSAL_STORE_FILE/);
+    assert.doesNotMatch(signing, /Debug signing remains available/);
+    const build = read('scripts/build-android-apk.mjs');
+    assert.match(build, /sqlitepreview/);
+    assert.match(build, /\.env\.sqlitepreview/);
+    const verify = read('scripts/verify-sqlitepreview-apk.mjs');
+    assert.match(verify, /com\.anychess\.sqlitepreview/);
+    assert.match(verify, /allowBackup/);
+  });
+
   it('does not change Preview SQLite flags, trust lists, or historical profiles', () => {
     const activation = read('lib/gameLibrary/sqlite/previewLibrarySqliteActivation.ts');
     assert.match(activation, /PREVIEW_LIBRARY_SQLITE_MIGRATE: boolean = false/);
