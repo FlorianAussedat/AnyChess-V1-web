@@ -62,6 +62,7 @@ describe('SQLite preview S0 isolation', () => {
     const rootCmp = read('lib/sqlitePreview/SqlitePreviewRoot.tsx');
     const boot = read('lib/sqlitePreview/boot.ts');
     const guest = read('lib/sqlitePreview/guestSpace.ts');
+    const schemaGuard = read('lib/sqlitePreview/schemaGuard.ts');
     const index = read('index.js');
     for (const source of [entry, rootCmp, boot, guest]) {
       const imports = source
@@ -72,7 +73,7 @@ describe('SQLite preview S0 isolation', () => {
         assert.equal(imports.includes(needle), false, `${needle} leaked into sqlite preview startup`);
       }
     }
-    assert.match(guest, /fixture\.02c/);
+    assert.match(schemaGuard, /fixture\.02c/);
     assert.match(index, /sqlitePreview\/entry/);
     assert.match(entry, /registerRootComponent/);
     assert.doesNotMatch(read('app/_layout.tsx'), /sqlitePreview/);
@@ -117,6 +118,21 @@ describe('SQLite preview S0 isolation', () => {
     const preview = resolveAndroidVariant('preview');
     assert.equal(preview.expo.android.package, 'com.anychess.preview');
     assert.equal(preview.expo.extra.supabaseDisabled, undefined);
+  });
+
+  it('refuses incoherent sqlitepreview variant flags before choosing a package', () => {
+    const { assertSqlitePreviewEnv } = require('../../app/sqlitePreviewEnv.cjs');
+    assert.throws(
+      () =>
+        assertSqlitePreviewEnv(
+          { ANYCHESS_VARIANT: 'sqlitepreview', EXPO_PUBLIC_APP_CLIENT: 'rehearsal' },
+          root,
+        ),
+      /sqlitepreview_variant_mismatch/,
+    );
+    const env = { ANYCHESS_VARIANT: 'sqlitepreview' };
+    assert.equal(assertSqlitePreviewEnv(env, root), true);
+    assert.equal(env.EXPO_PUBLIC_APP_CLIENT, 'sqlitepreview');
   });
 
   it('fails closed if sqlite preview startup is pointed at historical storage', async () => {

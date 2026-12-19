@@ -36,12 +36,12 @@ export function createNodeSqlitePreviewFs(root: string): SqlitePreviewFs {
     async stat(name): Promise<SqlitePreviewFileStat> {
       try {
         const info = await stat(pathFor(name));
-        return { present: true, bytes: info.size, readable: true };
+        return { present: true, bytes: info.size, readable: true, presence: 'present' };
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-          return { present: false, bytes: null, readable: true };
+          return { present: false, bytes: null, readable: true, presence: 'absent' };
         }
-        return { present: true, bytes: null, readable: false };
+        return { present: false, bytes: null, readable: false, presence: 'unknown' };
       }
     },
   };

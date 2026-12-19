@@ -1,15 +1,9 @@
 import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase.ts';
-import { ensureOpeningsSchema } from '../openingsSqlite/openingsCorpus.ts';
-import {
-  OPENINGS_ENGINE_META_KEY,
-  OPENINGS_ENGINE_META_VALUE,
-} from '../openingsSqlite/schema.ts';
+import { ensureOpeningsSchema } from '../openingsSqlite/installOpeningsDdl.ts';
 import { ensureGameLibrarySchema } from '../gameLibrary/sqlite/ensureGameLibrarySchema.ts';
 import {
-  GAME_LIBRARY_BACKEND_ASYNC,
   GAME_LIBRARY_BACKEND_META_KEY,
-  GAME_LIBRARY_SCHEMA_META_KEY,
-  GAME_LIBRARY_SCHEMA_VERSION,
+  GAME_LIBRARY_BACKEND_SQLITE,
 } from '../gameLibrary/sqlite/schema.ts';
 import {
   SQLITE_PREVIEW_DB_NAME,
@@ -23,11 +17,19 @@ import {
 } from './constants.ts';
 import { SqlitePreviewError, sqlitePreviewCode } from './errors.ts';
 import {
-  parseMarker,
+  markersEqual,
+  readMarker,
   type SqlitePreviewFs,
   type SqlitePreviewMarkers,
+  type SqlitePreviewPresence,
 } from './filesystem.ts';
 import { assertSqlitePreviewDatabaseName } from './historicalGuard.ts';
+import {
+  assertEmptyGuest,
+  assertSpaceRowsBelong,
+  businessIsEmpty,
+  readNativeIdentity,
+} from './schemaGuard.ts';
 
 export type GuestSpaceStatus = 'created' | 'reopened' | 'resumed' | 'protected';
 
@@ -50,24 +52,12 @@ export type GuestSpaceFaults = {
 export type GuestSpaceDeps = {
   fs: SqlitePreviewFs;
   databaseName?: string;
-  databasePresent: () => Promise<boolean>;
+  databasePresence: () => Promise<SqlitePreviewPresence>;
+  sidecarPresence?: (suffix: '-wal' | '-shm' | '-journal') => Promise<SqlitePreviewPresence>;
   openDatabase: () => Promise<OpeningsSqlDatabase>;
-  createSpaceId?: () => string;
+  createSpaceId?: () => string | Promise<string>;
   faults?: GuestSpaceFaults;
 };
-
-const EMPTY_TABLES = [
-  'folders',
-  'files',
-  'sync_deleted',
-  'kv_docs',
-  'game_folders',
-  'games',
-  'game_sources',
-  'game_annotations',
-  'game_deleted_entities',
-  'migration_operations',
-] as const;
 
 function markerJson(markers: SqlitePreviewMarkers): string {
   return `${JSON.stringify(markers)}\n`;
@@ -83,85 +73,23 @@ function newMarkers(spaceId: string): SqlitePreviewMarkers {
   };
 }
 
-async function readMeta(db: OpeningsSqlDatabase, key: string): Promise<string | null> {
-  const row = await db.getFirst<{ value: string }>('SELECT value FROM meta WHERE key = ?', [key]);
-  return row?.value ?? null;
+function expectedMarkers(markers: SqlitePreviewMarkers): boolean {
+  return (
+    markers.origin === SQLITE_PREVIEW_ORIGIN &&
+    markers.owner === SQLITE_PREVIEW_OWNER &&
+    markers.generation === SQLITE_PREVIEW_GENERATION &&
+    markers.schema === SQLITE_PREVIEW_SCHEMA &&
+    markers.spaceId.length > 0
+  );
 }
 
 async function upsertMeta(db: OpeningsSqlDatabase, key: string, value: string): Promise<void> {
-  const existing = await readMeta(db, key);
-  if (existing == null) {
+  const row = await db.getFirst<{ value: string }>('SELECT value FROM meta WHERE key = ?', [key]);
+  if (row?.value == null) {
     await db.run('INSERT INTO meta (key, value) VALUES (?, ?)', [key, value]);
-  } else if (existing !== value) {
+  } else if (row.value !== value) {
     throw new SqlitePreviewError('sqlitepreview_identity_mismatch');
   }
-}
-
-async function countRows(db: OpeningsSqlDatabase, table: string): Promise<number> {
-  const row = await db.getFirst<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`);
-  return Number(row?.n ?? 0);
-}
-
-async function assertEmptyGuest(db: OpeningsSqlDatabase): Promise<void> {
-  for (const table of EMPTY_TABLES) {
-    if ((await countRows(db, table)) !== 0) {
-      throw new SqlitePreviewError('sqlitepreview_unexpected_user_data');
-    }
-  }
-  const fixture = await readMeta(db, 'fixture.02c');
-  if (fixture != null) throw new SqlitePreviewError('sqlitepreview_fixture_refused');
-}
-
-async function readNativeIdentity(db: OpeningsSqlDatabase): Promise<SqlitePreviewMarkers> {
-  const version = await db.getFirst<{ user_version: number }>('PRAGMA user_version');
-  if (version?.user_version !== 0) throw new SqlitePreviewError('sqlite_unknown_version');
-  const foreignKeys = await db.getFirst<{ foreign_keys: number }>('PRAGMA foreign_keys');
-  if (foreignKeys?.foreign_keys !== 1) throw new SqlitePreviewError('sqlite_foreign_keys');
-
-  const engine = await readMeta(db, OPENINGS_ENGINE_META_KEY);
-  if (engine !== OPENINGS_ENGINE_META_VALUE) throw new SqlitePreviewError('sqlite_unknown_engine');
-
-  const librarySchema = await readMeta(db, GAME_LIBRARY_SCHEMA_META_KEY);
-  if (librarySchema == null) throw new SqlitePreviewError('library_schema_incomplete');
-  if (!/^(0|[1-9][0-9]*)$/.test(librarySchema)) {
-    throw new SqlitePreviewError('library_schema_invalid');
-  }
-  if (Number(librarySchema) > GAME_LIBRARY_SCHEMA_VERSION) {
-    throw new SqlitePreviewError('library_schema_future');
-  }
-  if (librarySchema !== String(GAME_LIBRARY_SCHEMA_VERSION)) {
-    throw new SqlitePreviewError('library_schema_invalid');
-  }
-
-  const backend = await readMeta(db, GAME_LIBRARY_BACKEND_META_KEY);
-  if (backend !== GAME_LIBRARY_BACKEND_ASYNC && backend !== 'sqlite_v1') {
-    throw new SqlitePreviewError('library_backend_unknown');
-  }
-
-  const markers: SqlitePreviewMarkers = {
-    origin: (await readMeta(db, SQLITE_PREVIEW_META.origin)) ?? '',
-    spaceId: (await readMeta(db, SQLITE_PREVIEW_META.spaceId)) ?? '',
-    owner: (await readMeta(db, SQLITE_PREVIEW_META.owner)) ?? '',
-    generation: (await readMeta(db, SQLITE_PREVIEW_META.generation)) ?? '',
-    schema: (await readMeta(db, SQLITE_PREVIEW_META.schema)) ?? '',
-  };
-  if (markers.origin !== SQLITE_PREVIEW_ORIGIN) {
-    throw new SqlitePreviewError('sqlitepreview_unrecognized_database');
-  }
-  if (markers.owner !== SQLITE_PREVIEW_OWNER) {
-    throw new SqlitePreviewError('sqlitepreview_unexpected_owner');
-  }
-  if (markers.schema !== SQLITE_PREVIEW_SCHEMA) {
-    throw new SqlitePreviewError(
-      markers.schema && Number(markers.schema) > Number(SQLITE_PREVIEW_SCHEMA)
-        ? 'sqlitepreview_schema_future'
-        : 'sqlitepreview_schema_unknown',
-    );
-  }
-  if (!markers.spaceId || markers.generation !== SQLITE_PREVIEW_GENERATION) {
-    throw new SqlitePreviewError('sqlitepreview_identity_incoherent');
-  }
-  return markers;
 }
 
 async function stampNativeOrigin(db: OpeningsSqlDatabase, markers: SqlitePreviewMarkers): Promise<void> {
@@ -170,6 +98,16 @@ async function stampNativeOrigin(db: OpeningsSqlDatabase, markers: SqlitePreview
   await upsertMeta(db, SQLITE_PREVIEW_META.owner, markers.owner);
   await upsertMeta(db, SQLITE_PREVIEW_META.generation, markers.generation);
   await upsertMeta(db, SQLITE_PREVIEW_META.schema, markers.schema);
+  await db.run('UPDATE meta SET value = ? WHERE key = ?', [
+    GAME_LIBRARY_BACKEND_SQLITE,
+    GAME_LIBRARY_BACKEND_META_KEY,
+  ]);
+  const backend = await db.getFirst<{ value: string }>('SELECT value FROM meta WHERE key = ?', [
+    GAME_LIBRARY_BACKEND_META_KEY,
+  ]);
+  if (backend?.value !== GAME_LIBRARY_BACKEND_SQLITE) {
+    throw new SqlitePreviewError('sqlitepreview_backend_not_native');
+  }
 }
 
 async function createNativeBlank(
@@ -189,14 +127,16 @@ async function createNativeBlank(
 
 async function verifyOpened(
   db: OpeningsSqlDatabase,
-  expectedSpaceId?: string | null,
-): Promise<SqlitePreviewMarkers> {
+  expected: SqlitePreviewMarkers | null,
+  options: { requireEmpty: boolean },
+): Promise<{ identity: SqlitePreviewMarkers; empty: boolean }> {
   const identity = await readNativeIdentity(db);
-  if (expectedSpaceId && identity.spaceId !== expectedSpaceId) {
+  if (expected && !markersEqual(identity, expected)) {
     throw new SqlitePreviewError('sqlitepreview_identity_mismatch');
   }
-  await assertEmptyGuest(db);
-  return identity;
+  await assertSpaceRowsBelong(db, identity.spaceId);
+  if (options.requireEmpty) await assertEmptyGuest(db);
+  return { identity, empty: await businessIsEmpty(db) };
 }
 
 function protectedResult(reason: string): GuestSpaceResult {
@@ -214,6 +154,7 @@ function protectedResult(reason: string): GuestSpaceResult {
 function okResult(
   status: Exclude<GuestSpaceStatus, 'protected'>,
   markers: SqlitePreviewMarkers,
+  empty: boolean,
 ): GuestSpaceResult {
   return {
     status,
@@ -222,79 +163,130 @@ function okResult(
     origin: markers.origin,
     generation: markers.generation,
     reason: null,
-    empty: true,
+    empty,
   };
 }
 
+async function markerState(fs: SqlitePreviewFs, name: string) {
+  const stat = await fs.stat(name);
+  if (!stat.readable || stat.presence === 'unknown') return { state: 'unknown' as const };
+  const raw = await fs.readText(name);
+  return readMarker(raw);
+}
+
 /**
- * Create or reopen the blank guest SQLite space.
- * A missing file after a validated creation is protection, never a fresh start.
- * Failures never delete the database and never fall back to historical storage.
+ * Create or reopen the native guest SQLite space.
+ * Unknown presence, empty markers, and contradictory sidecars never create,
+ * rewrite, or delete. A missing file after validation is protection.
  */
-export async function openOrCreateGuestSpace(deps: GuestSpaceDeps): Promise<GuestSpaceResult> {
+let admissionChain: Promise<void> = Promise.resolve();
+
+export function openOrCreateGuestSpace(deps: GuestSpaceDeps): Promise<GuestSpaceResult> {
+  const run = admissionChain.then(() => openOrCreateGuestSpaceUnlocked(deps));
+  admissionChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+async function openOrCreateGuestSpaceUnlocked(deps: GuestSpaceDeps): Promise<GuestSpaceResult> {
   const databaseName = deps.databaseName ?? SQLITE_PREVIEW_DB_NAME;
   assertSqlitePreviewDatabaseName(databaseName);
 
-  const validatedRaw = await deps.fs.readText(SQLITE_PREVIEW_VALIDATED_FILE);
-  const intentRaw = await deps.fs.readText(SQLITE_PREVIEW_INTENT_FILE);
-  const validated = parseMarker(validatedRaw);
-  const intent = parseMarker(intentRaw);
-  if (validatedRaw && !validated) return protectedResult('sqlitepreview_validated_marker_invalid');
-  if (intentRaw && !intent) return protectedResult('sqlitepreview_intent_invalid');
+  const presence = await deps.databasePresence();
+  if (presence === 'unknown') return protectedResult('sqlitepreview_database_unknown');
 
-  const present = await deps.databasePresent();
+  for (const suffix of ['-wal', '-shm', '-journal'] as const) {
+    const side = deps.sidecarPresence ? await deps.sidecarPresence(suffix) : 'absent';
+    if (side === 'unknown') return protectedResult('sqlitepreview_sidecar_unknown');
+    if (side === 'present' && presence === 'absent') {
+      return protectedResult('sqlitepreview_orphan_sidecar');
+    }
+  }
 
-  if (validated && !present) {
+  const validated = await markerState(deps.fs, SQLITE_PREVIEW_VALIDATED_FILE);
+  const intent = await markerState(deps.fs, SQLITE_PREVIEW_INTENT_FILE);
+  if (validated.state === 'unknown' || intent.state === 'unknown') {
+    return protectedResult('sqlitepreview_marker_unknown');
+  }
+  if (validated.state === 'empty') return protectedResult('sqlitepreview_validated_marker_empty');
+  if (intent.state === 'empty') return protectedResult('sqlitepreview_intent_empty');
+  if (validated.state === 'invalid') return protectedResult('sqlitepreview_validated_marker_invalid');
+  if (intent.state === 'invalid') return protectedResult('sqlitepreview_intent_invalid');
+  if (validated.state === 'ok' && !expectedMarkers(validated.markers)) {
+    return protectedResult('sqlitepreview_validated_marker_mismatch');
+  }
+  if (intent.state === 'ok' && !expectedMarkers(intent.markers)) {
+    return protectedResult('sqlitepreview_intent_mismatch');
+  }
+  if (
+    validated.state === 'ok' &&
+    intent.state === 'ok' &&
+    !markersEqual(validated.markers, intent.markers)
+  ) {
+    return protectedResult('sqlitepreview_marker_conflict');
+  }
+
+  if (validated.state === 'ok' && presence === 'absent') {
     return protectedResult('sqlitepreview_validated_database_missing');
   }
 
-  if (!validated && !intent && !present) {
+  if (validated.state === 'absent' && intent.state === 'absent' && presence === 'absent') {
     return createFresh(deps);
   }
 
-  if (!present && intent) {
-    return resumeCreation(deps, intent, 'resumed');
+  if (presence === 'absent' && intent.state === 'ok') {
+    return resumeCreation(deps, intent.markers, 'resumed');
   }
 
-  if (!present) {
+  if (presence === 'absent') {
     return protectedResult('sqlitepreview_database_absent');
   }
 
   let db: OpeningsSqlDatabase | null = null;
   try {
     db = await deps.openDatabase();
-    if (!validated && intent) {
+    if (validated.state === 'absent' && intent.state === 'ok') {
       const tables = await db.getAll<{ name: string }>(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
       );
       if (!tables.length) {
         await db.close();
         db = null;
-        return resumeCreation(deps, intent, 'resumed');
-      }
-      const origin = await readMeta(db, SQLITE_PREVIEW_META.origin).catch(() => null);
-      if (origin == null) {
-        await db.close();
-        db = null;
-        return protectedResult('sqlitepreview_interrupted_unrecognized');
+        return resumeCreation(deps, intent.markers, 'resumed');
       }
     }
 
-    const identity = await verifyOpened(db, validated?.spaceId ?? intent?.spaceId ?? null);
-    if (validated && validated.spaceId !== identity.spaceId) {
-      throw new SqlitePreviewError('sqlitepreview_identity_mismatch');
+    const expected =
+      validated.state === 'ok'
+        ? validated.markers
+        : intent.state === 'ok'
+          ? intent.markers
+          : null;
+    if (!expected) {
+      await db.close();
+      return protectedResult('sqlitepreview_unmarked_database');
     }
+    const verified = await verifyOpened(db, expected, {
+      requireEmpty: validated.state !== 'ok',
+    });
     await db.close();
     db = null;
 
-    if (!validated) {
+    if (validated.state !== 'ok') {
       await deps.faults?.beforeValidatedMarker?.();
-      await deps.fs.writeText(SQLITE_PREVIEW_VALIDATED_FILE, markerJson(identity));
-      if (intent) await deps.fs.removeSidecar(SQLITE_PREVIEW_INTENT_FILE);
-      return okResult(intent ? 'resumed' : 'reopened', identity);
+      await deps.fs.writeText(SQLITE_PREVIEW_VALIDATED_FILE, markerJson(verified.identity));
+      if (intent.state === 'ok') await deps.fs.removeSidecar(SQLITE_PREVIEW_INTENT_FILE);
+      return okResult(intent.state === 'ok' ? 'resumed' : 'reopened', verified.identity, verified.empty);
     }
-    if (intent) await deps.fs.removeSidecar(SQLITE_PREVIEW_INTENT_FILE);
-    return okResult('reopened', identity);
+    if (intent.state === 'ok') {
+      if (!markersEqual(intent.markers, verified.identity)) {
+        return protectedResult('sqlitepreview_intent_mismatch');
+      }
+      await deps.fs.removeSidecar(SQLITE_PREVIEW_INTENT_FILE);
+    }
+    return okResult('reopened', verified.identity, verified.empty);
   } catch (error) {
     if (db) await db.close().catch(() => {});
     return protectedResult(sqlitePreviewCode(error));
@@ -302,7 +294,14 @@ export async function openOrCreateGuestSpace(deps: GuestSpaceDeps): Promise<Gues
 }
 
 async function createFresh(deps: GuestSpaceDeps): Promise<GuestSpaceResult> {
-  const spaceId = deps.createSpaceId?.() ?? `guest-${crypto.randomUUID()}`;
+  if (!deps.createSpaceId) return protectedResult('sqlitepreview_uuid_unavailable');
+  let spaceId: string;
+  try {
+    spaceId = await deps.createSpaceId();
+  } catch {
+    return protectedResult('sqlitepreview_uuid_unavailable');
+  }
+  if (!spaceId) return protectedResult('sqlitepreview_uuid_unavailable');
   const markers = newMarkers(spaceId);
   await deps.fs.writeText(SQLITE_PREVIEW_INTENT_FILE, markerJson(markers));
   return resumeCreation(deps, markers, 'created');
@@ -323,7 +322,7 @@ async function resumeCreation(
       await createNativeBlank(db, markers, deps.faults);
     } else {
       const existing = await readNativeIdentity(db);
-      if (existing.spaceId !== markers.spaceId) {
+      if (!markersEqual(existing, markers)) {
         throw new SqlitePreviewError('sqlitepreview_identity_mismatch');
       }
       await assertEmptyGuest(db);
@@ -332,14 +331,14 @@ async function resumeCreation(
     db = null;
 
     db = await deps.openDatabase();
-    const verified = await verifyOpened(db, markers.spaceId);
+    const verified = await verifyOpened(db, markers, { requireEmpty: true });
     await db.close();
     db = null;
 
     await deps.faults?.beforeValidatedMarker?.();
-    await deps.fs.writeText(SQLITE_PREVIEW_VALIDATED_FILE, markerJson(verified));
+    await deps.fs.writeText(SQLITE_PREVIEW_VALIDATED_FILE, markerJson(verified.identity));
     await deps.fs.removeSidecar(SQLITE_PREVIEW_INTENT_FILE);
-    return okResult(status, verified);
+    return okResult(status, verified.identity, verified.empty);
   } catch (error) {
     if (db) await db.close().catch(() => {});
     return protectedResult(sqlitePreviewCode(error));

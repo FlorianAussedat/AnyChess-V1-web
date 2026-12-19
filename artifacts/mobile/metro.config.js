@@ -3,6 +3,7 @@ const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
+const { assertSqlitePreviewEnv } = require('./lib/app/sqlitePreviewEnv.cjs');
 
 /**
  * Expo reads .env once, before this file, and does not override variables
@@ -54,6 +55,14 @@ function ensurePublicSupabaseEnv(root) {
 }
 
 function applyOfflineOnlyBundleEnv() {
+  if (assertSqlitePreviewEnv(process.env, __dirname)) {
+    delete process.env.EXPO_PUBLIC_SUPABASE_URL;
+    delete process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+    delete process.env.EXPO_PUBLIC_AUTH_CONFIRM_URL;
+    delete process.env.EXPO_PUBLIC_PGN_TRANSLATE_URL;
+    delete process.env.EXPO_PUBLIC_DOMAIN;
+    return true;
+  }
   const client = String(process.env.EXPO_PUBLIC_APP_CLIENT || '')
     .trim()
     .toLowerCase();
@@ -129,21 +138,6 @@ function applyOfflineOnlyBundleEnv() {
     process.env.EXPO_PUBLIC_ANYCHESS_VARIANT = 'rehearsal';
     return true;
   }
-  if (
-    process.env.ANYCHESS_VARIANT === 'sqlitepreview' ||
-    process.env.EXPO_PUBLIC_APP_CLIENT === 'sqlitepreview'
-  ) {
-    // Blank SQLite probe is offline-only: never inject or recover product hosts.
-    delete process.env.EXPO_PUBLIC_SUPABASE_URL;
-    delete process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
-    delete process.env.EXPO_PUBLIC_AUTH_CONFIRM_URL;
-    delete process.env.EXPO_PUBLIC_PGN_TRANSLATE_URL;
-    delete process.env.EXPO_PUBLIC_DOMAIN;
-    process.env.EXPO_PUBLIC_APP_CLIENT = 'sqlitepreview';
-    process.env.ANYCHESS_VARIANT = 'sqlitepreview';
-    process.env.EXPO_PUBLIC_ANYCHESS_VARIANT = 'sqlitepreview';
-    return true;
-  }
   return false;
 }
 
@@ -201,6 +195,29 @@ if (process.env.ANYCHESS_VARIANT === 'sqlitepreview') {
 }
 
 const config = getDefaultConfig(__dirname);
+
+const SQLITE_PREVIEW_BLOCKED = [
+  '@react-native-async-storage/async-storage',
+  'expo-router',
+  'expo-router/entry',
+];
+
+if (process.env.ANYCHESS_VARIANT === 'sqlitepreview') {
+  const upstream = config.resolver.resolveRequest;
+  config.resolver.resolveRequest = (context, moduleName, platform) => {
+    if (
+      SQLITE_PREVIEW_BLOCKED.includes(moduleName) ||
+      moduleName.includes('/storageLab/') ||
+      moduleName.includes('productRehearsal') ||
+      moduleName.includes('/lib/cloud/') ||
+      moduleName.includes('AsyncStorage')
+    ) {
+      throw new Error(`sqlitepreview_forbidden_module:${moduleName}`);
+    }
+    if (upstream) return upstream(context, moduleName, platform);
+    return context.resolveRequest(context, moduleName, platform);
+  };
+}
 
 const API_PORT = Number(process.env.ANYCHESS_API_PORT || 8080);
 
