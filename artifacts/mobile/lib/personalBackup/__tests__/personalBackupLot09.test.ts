@@ -983,8 +983,10 @@ describe('Lot 09 final validation', () => {
         },
       },
     });
-    // Give the first restore time to acquire the mutex.
-    await new Promise((r) => setTimeout(r, 10));
+    const waitStarted = Date.now();
+    while (!isPersonalRestoreInFlight() && Date.now() - waitStarted < 1000) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
     assert.equal(isPersonalRestoreInFlight(), true);
     const second = await restorePersonalBackup({
       raw: created.fileText,

@@ -48,7 +48,7 @@ export type PersonalBackupSyncControl = {
 };
 
 export function isPersonalRestoreInFlight(): boolean {
-  return cloudOperationCoordinator.getLock()?.kind === 'personal-restore';
+  return cloudOperationCoordinator.hasLockKind('personal-restore');
 }
 
 async function validateRawBackup(

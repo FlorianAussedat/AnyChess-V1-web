@@ -152,6 +152,13 @@ export class CloudOperationCoordinator {
     return this.locks.get(storage) ?? (storage === this.storage ? this.lock : null);
   }
 
+  hasLockKind(kind: CloudOperationKind): boolean {
+    for (const held of this.locks.values()) {
+      if (held.kind === kind) return true;
+    }
+    return this.lock?.kind === kind;
+  }
+
   isBusy(): boolean {
     return this.getLock() != null;
   }
