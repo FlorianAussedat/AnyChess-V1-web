@@ -259,4 +259,24 @@ expoAutolinking.useExpoModules()
     assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 32);
     assert.equal(resolveAndroidVariant('storagelab').expo.android.versionCode, 13);
   });
+
+  it('adds SQLite Essai as an isolated blank-probe package', () => {
+    const probe = resolveAndroidVariant('sqlitepreview');
+    assert.equal(probe.expo.android.package, 'com.anychess.sqlitepreview');
+    assert.equal(probe.expo.name, 'AnyChess SQLite Essai');
+    assert.equal(probe.expo.scheme, 'anychesssqlitepreview');
+    assert.equal(probe.expo.android.versionCode, 1);
+    assert.equal(probe.expo.android.allowBackup, false);
+    assert.equal(probe.expo.extra.sqlitePreview, true);
+    assert.equal(probe.expo.extra.supabaseDisabled, true);
+    assert.equal(pluginNames(probe).includes('./plugins/withSqlitePreviewEntry.js'), true);
+    assert.equal(pluginNames(probe).includes('./plugins/withSqlitePreviewSigning.js'), true);
+    assert.equal(pluginNames(probe).includes('./plugins/withSqlitePreviewBundleIdentity.js'), true);
+    assert.equal(pluginNames(probe).includes('./plugins/withReleaseSigning.js'), false);
+    assert.equal(pluginNames(probe).includes('./plugins/withPreviewSigning.js'), false);
+    assert.equal(pluginNames(probe).includes('./plugins/withRehearsalSigning.js'), false);
+    assert.equal(pluginNames(probe).includes('./plugins/withAsyncStorageCapacity.js'), false);
+    assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 32);
+    assert.equal(resolveAndroidVariant('rehearsal').expo.android.package, 'com.anychess.storage.rehearsal');
+  });
 });

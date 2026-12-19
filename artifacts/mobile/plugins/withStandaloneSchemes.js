@@ -10,7 +10,8 @@ function withStandaloneSchemes(config) {
     process.env.ANYCHESS_VARIANT !== 'standalone' &&
     process.env.ANYCHESS_VARIANT !== 'stable' &&
     process.env.ANYCHESS_VARIANT !== 'preview' &&
-    process.env.ANYCHESS_VARIANT !== 'storagelab'
+    process.env.ANYCHESS_VARIANT !== 'storagelab' &&
+    process.env.ANYCHESS_VARIANT !== 'sqlitepreview'
   ) {
     return config;
   }
