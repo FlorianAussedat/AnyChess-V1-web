@@ -11,11 +11,17 @@ import {
   pickReviewLine,
   rememberReviewPick,
   resetReviewPickMemory,
+  reviewPickToSession,
   uniformLineIndex,
 } from '../pickReviewLine.ts';
 import { Chess } from 'chess.js';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { trainingPaths } from '../../continueLine/RepertoireBranchSelector.ts';
 import type { RepertoireFolder, StoredPgnFile } from '../storage/types.ts';
+
+const mobileRoot = join(dirname(fileURLToPath(import.meta.url)), '../../..');
 
 function folder(id: string, side: 'white' | 'black', enabled = true): RepertoireFolder {
   return { id, name: id, side, enabled, createdAt: '', updatedAt: '' };
@@ -168,19 +174,31 @@ describe('uniform review line draw', () => {
     const rep = buildRepertoire('1. e4 e5 (1... c5) *');
     const paths = trainingPaths(rep);
     assert.equal(paths.length, 2);
-    const first = paths[uniformLineIndex(paths.length, () => 0)];
-    const again = paths[uniformLineIndex(paths.length, () => 0)];
-    assert.equal(again?.id, first?.id);
-    assert.equal(first?.sans[0], 'e4');
-    assert.ok((first?.sans.length ?? 0) > 1);
+    const entries = listReviewPoolEntries(
+      [folder('pool', 'white')],
+      [file('book', 'pool', pgnFromLines(['1. e4 e5', '1. e4 c5']))],
+    );
+    const pick = pickReviewLine(entries, { uniformFlat: true, rng: () => 0 });
+    assert.ok(pick);
+    const session = reviewPickToSession(pick!, 'review');
+    assert.deepEqual(session.pathSans, pick!.path.sans);
+    assert.equal(session.pathSans[0], 'e4');
+    assert.ok(session.pathSans.length > 1);
     const game = new Chess();
-    for (const san of first!.sans) {
+    for (const san of session.pathSans) {
       const played = game.move(san);
       assert.equal(played?.san, san);
     }
-    assert.equal(game.history().join(' '), first!.sans.join(' '));
+    assert.equal(game.history().join(' '), session.pathSans.join(' '));
     assert.ok(game.history().length > 1);
-    const replay = paths[uniformLineIndex(paths.length, () => 0)];
-    assert.deepEqual(replay?.sans, first?.sans);
+    const replay = pickReviewLine(entries, { uniformFlat: true, rng: () => 0 });
+    assert.deepEqual(reviewPickToSession(replay!, 'review').pathSans, session.pathSans);
+    const screen = readFileSync(join(mobileRoot, 'components/OpeningGameScreen.tsx'), 'utf8');
+    assert.match(screen, /const probe = new Chess\(before\);/);
+    assert.match(screen, /probe\.move\(pathSans\[lineSeekPly - 1\]!\)/);
+    const played = new Chess();
+    for (const san of session.pathSans) {
+      assert.equal(played.move(san)?.san, san);
+    }
   });
 });

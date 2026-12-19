@@ -601,7 +601,17 @@ export default function RootLayout() {
                     <RootLayoutNav />
                   </NavigationShell>
                 ) : (
-                  <View style={styles.bootBridge} testID="anychess-boot-bridge" />
+                  <ScrollView style={styles.bootBridge} testID="anychess-boot-bridge">
+                    <PhysicalDiagnosticPanel
+                      runLabel="Lancer le diagnostic physique"
+                      copyLabel="Copier le rapport"
+                      copiedLabel="Rapport copié"
+                      exportLabel="Exporter le rapport anonymisé"
+                      textColor="#FFFFFF"
+                      accentColor="#E8B84A"
+                      mutedColor="rgba(255,255,255,0.82)"
+                    />
+                  </ScrollView>
                 )}
 
                 {appReady ? <OfflineModelBanner /> : null}

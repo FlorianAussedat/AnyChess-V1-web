@@ -114,13 +114,14 @@ export async function createAndOfferPersonalBackup(input: {
       ...created.meta,
       byteSize: artifact?.byteSize ?? created.byteSize,
     };
+    const offered = await offerPersonalBackupTransfer(result, input.storage, bound, input.onProgress);
     const metadata = await settleMetadata(
-      writeLastPersonalBackupMeta(input.storage, result.meta),
+      writeLastPersonalBackupMeta(input.storage, offered.meta!),
       input.metadataTimeoutMs ?? DEFAULT_METADATA_TIMEOUT_MS,
     );
-    result.metadata = metadata;
-    if (metadata === 'failed') result.error = new Error('backup_metadata_unconfirmed');
-    return offerPersonalBackupTransfer(result, input.storage, bound, input.onProgress);
+    offered.metadata = metadata;
+    if (metadata === 'failed') offered.error = offered.error ?? new Error('backup_metadata_unconfirmed');
+    return offered;
   } catch (error) {
     result.create = result.create === 'ok' ? 'ok' : 'failed';
     result.error = error;
@@ -176,8 +177,15 @@ async function offerPersonalBackupTransfer(
   onProgress?: (phase: 'export') => void,
 ): Promise<PersonalBackupFlowResult> {
   if (!result.fileText || !result.filename) return result;
-  const stillAuthorized = async () =>
-    sameAccountSession(bound, await readBoundAccountSession(storage));
+  const stillAuthorized = async () => {
+    const current = await Promise.race([
+      readBoundAccountSession(storage),
+      new Promise<null>((resolve) => {
+        setTimeout(() => resolve(null), 2000);
+      }),
+    ]);
+    return sameAccountSession(bound, current);
+  };
   if (!(await stillAuthorized())) {
     result.error = new Error('account_changed');
     result.export = 'failed';

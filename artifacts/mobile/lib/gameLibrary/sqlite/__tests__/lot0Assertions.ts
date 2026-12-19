@@ -305,7 +305,9 @@ export async function canonicalBusinessDigestFromDb(db: OpeningsSqlDatabase, gen
 }
 
 export async function canonicalBusinessDigestFromBackup(fileText: string) {
-  const decoded = await decodeAndValidateBackup(fileText);
+  // Sealed historical fixtures predate scopeDigest. This helper measures their
+  // business content. It does not authorize a handoff or an automatic recovery.
+  const decoded = await decodeAndValidateBackup(fileText, { allowLegacyUnauthenticated: true });
   assert.equal(decoded.ok, true, 'field=backup value=invalid');
   if (!decoded.ok) throw new Error('backup_invalid');
   const doc = JSON.parse(decoded.envelope.docs[sourceKey]!) as {

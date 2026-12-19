@@ -213,7 +213,13 @@ async function shareAsFileAttachment(
     const decoded = await decodeAndValidateBackup(readBack);
     if (!decoded.ok) return 'unavailable';
     if (stillAuthorized && !(await stillAuthorized())) return 'failed';
+    // Cache maintenance and native share loading stay outside the handoff.
+    // The last authorization check is the call that presents the share sheet.
     await pruneShareCache(fs, uri);
+    if (runtime.ensureShareReady && !(await runtime.ensureShareReady())) {
+      return 'unavailable';
+    }
+    if (stillAuthorized && !(await stillAuthorized())) return 'failed';
     // Keep the cache file: Android targets may read it after the sheet closes.
     return await runtime.shareFile(uri, {
       mimeType: mime,

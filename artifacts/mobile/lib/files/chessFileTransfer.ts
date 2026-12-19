@@ -18,6 +18,7 @@ export type FileTransferRuntime = {
   document?: Pick<Document, 'createElement' | 'body'>;
   urls?: Pick<typeof URL, 'createObjectURL' | 'revokeObjectURL'>;
   shareText: (text: string) => Promise<'shared' | 'cancelled'>;
+  ensureShareReady?: () => Promise<boolean>;
   shareFile?: (
     uri: string,
     options: { mimeType: string; dialogTitle: string },
@@ -25,6 +26,7 @@ export type FileTransferRuntime = {
   copyText: (text: string) => Promise<boolean>;
 };
 let injected: FileTransferRuntime | null = null;
+let sharingModule: typeof import('expo-sharing') | null = null;
 /** Test-only runtime; production always probes the installed client. */
 export function setFileTransferRuntimeForTests(
   runtime: FileTransferRuntime | null,
@@ -43,11 +45,17 @@ export function fileTransferRuntime(): FileTransferRuntime {
       const result = await Share.share({ message: text });
       return result.action === Share.dismissedAction ? 'cancelled' : 'shared';
     },
+    ensureShareReady: async () => {
+      // Load and probe sharing before the last account check. The handoff
+      // itself must not wait on module load or availability.
+      sharingModule = sharingModule ?? (await import('expo-sharing'));
+      return sharingModule.isAvailableAsync();
+    },
     shareFile: async (uri, options) => {
       // expo-sharing attaches the file URI. RN Share.share({ url, message })
       // is ignored as an attachment on Android and shares `message` as text.
-      const Sharing = await import('expo-sharing');
-      if (!(await Sharing.isAvailableAsync())) return 'unavailable';
+      const Sharing = sharingModule;
+      if (!Sharing) return 'unavailable';
       try {
         await Sharing.shareAsync(uri, {
           mimeType: options.mimeType,

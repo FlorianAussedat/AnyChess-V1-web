@@ -261,6 +261,8 @@ describe('opening folder tree', () => {
       [leafFile.id, rootFile.id].sort(),
     );
     assert.equal(entries.every((entry) => entry.paths.length > 0), true);
+    assert.equal(entries.find((entry) => entry.file.id === rootFile.id)?.paths.length, 1);
+    assert.equal(entries.find((entry) => entry.file.id === leafFile.id)?.paths.length, 1);
     const flat = entries.flatMap((entry) => entry.paths.map(() => entry.file.id));
     assert.equal(flat.length, entries.reduce((sum, entry) => sum + entry.paths.length, 0));
     const seen = new Set<string>();

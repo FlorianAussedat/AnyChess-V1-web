@@ -57,7 +57,9 @@ async function validateRawBackup(
   | { ok: true; envelope: BackupPreview['envelope']; byteSize: number }
   | { ok: false; reason: BackupValidationIssue; detail?: string }
 > {
-  const decoded = await decodeAndValidateBackup(raw);
+  // Historical vc32 files have no scope digest. Explicit restore may read them,
+  // then still requires the envelope owner to match the importing account.
+  const decoded = await decodeAndValidateBackup(raw, { allowLegacyUnauthenticated: true });
   if (!decoded.ok) {
     return { ok: false, reason: decoded.issue, detail: decoded.detail };
   }

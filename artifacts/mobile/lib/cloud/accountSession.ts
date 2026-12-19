@@ -7,6 +7,7 @@ import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { CLOUD_ACTIVE_USER_KEY, GUEST_OWNER_ID } from './syncableKeys.ts';
 
 export const CLOUD_SESSION_EPOCH_KEY = 'anychess.cloud.sessionEpoch.v1';
+export const CLOUD_SESSION_TRANSITION_KEY = 'anychess.cloud.sessionTransition.v1';
 
 export type BoundAccountSession = {
   ownerId: string;
@@ -29,6 +30,8 @@ export async function readBoundAccountSession(
   storage: KeyValueStorage,
 ): Promise<BoundAccountSession | null> {
   try {
+    const pending = await storage.getItem(CLOUD_SESSION_TRANSITION_KEY);
+    if (pending) return null;
     const owner = await storage.getItem(CLOUD_ACTIVE_USER_KEY);
     const epochRaw = await storage.getItem(CLOUD_SESSION_EPOCH_KEY);
     const epoch = epochRaw == null || epochRaw === '' ? 0 : Number(epochRaw);
@@ -61,11 +64,44 @@ export function sameAccountSession(
  * If the increment cannot be stored, mark the session unreadable so a later
  * transfer cannot treat a returned owner as the original session.
  */
+/**
+ * Persist the next owner only inside one transition.
+ * A failed epoch write rolls the owner back. If the rollback cannot be stored,
+ * the transition marker stays and later session reads refuse the account.
+ */
+export async function commitAccountOwnerTransition(
+  storage: KeyValueStorage,
+  previousOwner: string | null,
+  nextOwner: string | null,
+  writeOwner: () => Promise<void>,
+): Promise<void> {
+  await storage.setItem(
+    CLOUD_SESSION_TRANSITION_KEY,
+    JSON.stringify({ from: previousOwner, to: nextOwner }),
+  );
+  try {
+    await writeOwner();
+    noteAccountSessionMutation();
+    await bumpAccountSessionEpoch(storage);
+    await storage.removeItem(CLOUD_SESSION_TRANSITION_KEY);
+  } catch (error) {
+    try {
+      if (previousOwner == null) await storage.removeItem(CLOUD_ACTIVE_USER_KEY);
+      else await storage.setItem(CLOUD_ACTIVE_USER_KEY, previousOwner);
+      await storage.removeItem(CLOUD_SESSION_TRANSITION_KEY);
+    } catch {
+      /* marker remains; session reads stay unknown */
+    }
+    throw error;
+  }
+}
+
 export async function bumpAccountSessionEpoch(
   storage: KeyValueStorage,
 ): Promise<void> {
-  const current = await readBoundAccountSession(storage);
-  const next = (current?.epoch ?? 0) + 1;
+  const epochRaw = await storage.getItem(CLOUD_SESSION_EPOCH_KEY);
+  const epoch = epochRaw == null || epochRaw === '' ? 0 : Number(epochRaw);
+  const next = (Number.isInteger(epoch) && epoch >= 0 ? epoch : 0) + 1;
   try {
     await storage.setItem(CLOUD_SESSION_EPOCH_KEY, String(next));
   } catch (error) {

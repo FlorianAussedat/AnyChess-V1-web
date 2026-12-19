@@ -191,6 +191,22 @@ export default function OpeningsReviewScreen() {
     [t],
   );
 
+  const strategyDescription = useCallback(
+    (id: OpeningRevisionSelectionStrategyId) => {
+      switch (id) {
+        case 'random':
+          return t('openings.strategyDescRandom');
+        case 'intelligent':
+          return t('openings.strategyDescIntelligent');
+        case 'manual':
+          return t('openings.strategyDescManual');
+        default:
+          return id;
+      }
+    },
+    [t],
+  );
+
   const ensurePlan = useCallback(
     async (exerciseMode: 'play' | 'recite-line') => {
       if (strategy === 'manual' && manualKeys.length === 0) {
@@ -324,6 +340,9 @@ export default function OpeningsReviewScreen() {
                     >
                       {strategyLabel(id)}
                     </Text>
+                    <Text testID={`review-strategy-desc-${id}`}>
+                      {strategyDescription(id)}
+                    </Text>
                   </Pressable>
                 );
               })}
@@ -433,7 +452,7 @@ export default function OpeningsReviewScreen() {
             ]}
             testID="review-lines-toggle"
           >
-            <Text style={[styles.disclosureText, { color: colors.foreground }]}>
+            <Text testID="review-pool-summary" style={[styles.disclosureText, { color: colors.foreground }]}>
               {t('openings.reviewLinesToWork')}
               {previewItems.length > 0
                 ? ` · ${previewItems.length}`

@@ -2,10 +2,7 @@
  * Single diagnostic entry used by settings, account and degraded startup.
  * Always reads the physical AsyncStorage backend, never the logical corpus adapter.
  */
-import {
-  nativeStartupStorage,
-  rawAsyncKeyValueStorage,
-} from './AsyncKeyValueStorage.ts';
+import { rawAsyncKeyValueStorage } from './AsyncKeyValueStorage.ts';
 import type { KeyValueStorage } from './KeyValueStorage.ts';
 import { PREVIEW_ASYNC_STORAGE_CEILING_BYTES } from './storageCauseAnalysis.ts';
 import {
@@ -19,13 +16,16 @@ import type { StorageFailure } from './storageDiagnostics.ts';
 export async function runSharedPhysicalDiagnostic(
   options: PhysicalDiagnosticOptions & { storage?: KeyValueStorage } = {},
 ): Promise<PhysicalDiagnosticReport> {
-  // nativeStartupStorage is the AsyncStorage backend. rawAsyncKeyValueStorage
-  // reconstructs shared documents on read and is not a physical inventory.
-  const requested = options.storage ?? nativeStartupStorage;
-  const storage =
-    typeof requested.diagnoseStorage === 'function' ? nativeStartupStorage : requested;
+  // Cold diagnostic must not open AsyncStorage. The Android provider can
+  // recreate or delete the database while enumerating keys. File probing stays
+  // available, and the key inventory is reported as unavailable.
   const { storage: _ignored, ...diagnosticOptions } = options;
-  return runPhysicalDiagnostic(storage, {
+  const closedInventory: KeyValueStorage = {
+    getItem: async () => null,
+    setItem: async () => undefined,
+    removeItem: async () => undefined,
+  };
+  return runPhysicalDiagnostic(closedInventory, {
     ...diagnosticOptions,
     probe:
       diagnosticOptions.probe ??

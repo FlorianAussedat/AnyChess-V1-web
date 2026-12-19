@@ -93,6 +93,9 @@ describe('revision strategy copy keys', () => {
     assert.match(src, /review-strategy-\$\{id\}/);
     assert.match(src, /review-strategies/);
     assert.match(src, /strategyLabel\(id\)/);
+    assert.match(src, /strategyDescription\(id\)/);
+    assert.match(src, /review-strategy-desc-\$\{id\}/);
+    assert.match(src, /openings\.strategyDescIntelligent/);
     assert.match(src, /revisionPlanMessageKey/);
     assert.match(translate('fr', 'openings.strategyDescIntelligent'), /lignes dues/);
   });

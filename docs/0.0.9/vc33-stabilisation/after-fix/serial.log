@@ -1,0 +1,52 @@
+(node:133705) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/KeyValueStorage.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+{
+  create: 'ok',
+  metadata: 'failed',
+  export: 'saved',
+  share: 'skipped',
+  transferStarted: true,
+  artifact: {
+    filename: 'AnyChess-sauvegarde-20261219-203742.anychess',
+    byteSize: 1115,
+    uri: 'file:///docs/anychess-backups/559aead08264d579/current.anychess',
+    artifactName: 'current.anychess',
+    ownerId: 'A',
+    verified: true,
+    generation: 'current',
+    fileText: 'ANYCHESS1\n' +
+      'gzip:H4sIAAAAAAAAA31V32+jOBD+VyoeTwUZDATyVnX3VtHuPWxb7cNd9sHYA7EKNrJNemmV//3GJm1zFY0UIZj5PN/8+Dx5iQbWSR6tI6YOfAfWJiMYqxXr44bxx2mMrqNWm4G5X2iXWkXr9Dpi4/j2GZGEJBXCuAHmQNy4jdVozkhWxmkWp/VDRtZ0tc6zpKzrvxE5R94If7hcUSZyGhcFyeKcUhpXvGpiWvKc06wCoKWPrYfRYHYzY/csfV6guDmMSBmtW9ZbwLw415Ny91yPEK1fIv2kwASeG8RPFoxiA3rU1PfH60iqPSinzcFjW90LMLf+fKixl41h5vDnuZlgM2QP5yB19mV3AO4dypyDYTwzdEj+/oUFtWCwCLAbxftJnBUiNP8OhxM2K0KuDjojXciV9Z3G992AldkdywrfIyE7sM73lNaM8VVNV1VZE6gzwYscmpZWZUEZo3WekrIqVyUBkfJGkCIvi5ZkxUrUoqkpxrK+g19eA+ZtUYgqo2VFKBUFpBVlVUqgLdKS8xUpigZIvapanmWE523TVFXGSc3yLKvTVREdQ0U2pP6qMwOoNKelgWSfIcnLNtrPmtpiydfb00Asfv2DPinwZRsZrd02Qq8fZLDcvVpGhs10G48L8/3tY+C0PkRg/bhj4YB3voUJ5mTs1ByrUw/wrwueNLmC/AqKqz/mUyGtzYd05DBqE9Qf7EH8JMXfNjr+PmJH3+r2IvgxayvZp3OuZ25kvtXDgJU8GKZszxx2xH6CPIP8nGCCJRgOUknV/UCl/sWsg2XaE+qrMpLvPPsi5Qk134l7r/ZLsDvYS3jyxDfcyX1I8wL83jEMN4Bji9W+35bEX+RljPYz/dR/Ivo5yWeUH9dGLKY/6D3EKAyEJnZeOiVZ5OvZIfboy7AGt4TAwgbcNHef047T8zOqNdlJ63fSJYh1uGsfF6OE5+3Uuwkv1oVQ4RnzE7AFEH4rLyFBCa9Z1Jr03Qu39QPE7UAbcJKz/uuMXkJxrZxUE3hF+P6jyhYzQ/lPCjddInB/95ott+sdhlMVmNiXEzpszeUjvZ5E8qTNox0Zh2+A/w7/V+Xx+B+snEhmEgcAAA=='
+  },
+  fileText: 'ANYCHESS1\n' +
+    'gzip:H4sIAAAAAAAAA31V32+jOBD+VyoeTwUZDATyVnX3VtHuPWxb7cNd9sHYA7EKNrJNemmV//3GJm1zFY0UIZj5PN/8+Dx5iQbWSR6tI6YOfAfWJiMYqxXr44bxx2mMrqNWm4G5X2iXWkXr9Dpi4/j2GZGEJBXCuAHmQNy4jdVozkhWxmkWp/VDRtZ0tc6zpKzrvxE5R94If7hcUSZyGhcFyeKcUhpXvGpiWvKc06wCoKWPrYfRYHYzY/csfV6guDmMSBmtW9ZbwLw415Ny91yPEK1fIv2kwASeG8RPFoxiA3rU1PfH60iqPSinzcFjW90LMLf+fKixl41h5vDnuZlgM2QP5yB19mV3AO4dypyDYTwzdEj+/oUFtWCwCLAbxftJnBUiNP8OhxM2K0KuDjojXciV9Z3G992AldkdywrfIyE7sM73lNaM8VVNV1VZE6gzwYscmpZWZUEZo3WekrIqVyUBkfJGkCIvi5ZkxUrUoqkpxrK+g19eA+ZtUYgqo2VFKBUFpBVlVUqgLdKS8xUpigZIvapanmWE523TVFXGSc3yLKvTVREdQ0U2pP6qMwOoNKelgWSfIcnLNtrPmtpiydfb00Asfv2DPinwZRsZrd02Qq8fZLDcvVpGhs10G48L8/3tY+C0PkRg/bhj4YB3voUJ5mTs1ByrUw/wrwueNLmC/AqKqz/mUyGtzYd05DBqE9Qf7EH8JMXfNjr+PmJH3+r2IvgxayvZp3OuZ25kvtXDgJU8GKZszxx2xH6CPIP8nGCCJRgOUknV/UCl/sWsg2XaE+qrMpLvPPsi5Qk134l7r/ZLsDvYS3jyxDfcyX1I8wL83jEMN4Bji9W+35bEX+RljPYz/dR/Ivo5yWeUH9dGLKY/6D3EKAyEJnZeOiVZ5OvZIfboy7AGt4TAwgbcNHef047T8zOqNdlJ63fSJYh1uGsfF6OE5+3Uuwkv1oVQ4RnzE7AFEH4rLyFBCa9Z1Jr03Qu39QPE7UAbcJKz/uuMXkJxrZxUE3hF+P6jyhYzQ/lPCjddInB/95ott+sdhlMVmNiXEzpszeUjvZ5E8qTNox0Zh2+A/w7/V+Xx+B+snEhmEgcAAA==',
+  filename: 'AnyChess-sauvegarde-20261219-203742.anychess',
+  meta: {
+    version: 1,
+    backupId: '0673ad43-5502-4333-8c8b-36c4c328ee36',
+    createdAtIso: '2026-12-19T20:37:42.699Z',
+    filename: 'AnyChess-sauvegarde-20261219-203742.anychess',
+    byteSize: 1115,
+    inventory: {
+      folderCount: 1,
+      libraryFolderCount: 0,
+      fileCount: 1,
+      lineCount: 1,
+      sheetCount: 0,
+      attemptCount: 0,
+      gameCount: 0,
+      preferencesIncluded: false,
+      docKeyCount: 25
+    },
+    ownerId: 'A'
+  },
+  error: Error: backup_metadata_unconfirmed
+      at createAndOfferPersonalBackup (file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/personalBackup/backupFlow.ts:123:65)
+      at async [eval]:94:13
+} true 0 [
+  'file:///docs/anychess-backups/559aead08264d579/staging.anychess',
+  'file:///docs/anychess-backups/559aead08264d579/current.anychess',
+  'content://drive/folder/AnyChess-sauvegarde-20261219-203742.anychess'
+]

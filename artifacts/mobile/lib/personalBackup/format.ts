@@ -273,7 +273,7 @@ function inventoryLooksSane(inv: BackupInventory): boolean {
  */
 export async function validateBackupEnvelope(
   envelope: AnyChessBackupEnvelope,
-  opts?: { uncompressedBytes?: number },
+  opts?: { uncompressedBytes?: number; allowLegacyUnauthenticated?: boolean },
 ): Promise<DecodeBackupResult> {
   if (!envelope || typeof envelope !== 'object') {
     return { ok: false, issue: 'corrupt' };
@@ -375,14 +375,16 @@ export async function validateBackupEnvelope(
   ) {
     return { ok: false, issue: 'bad-integrity' };
   }
-  if (envelope.integrity.scopeDigest != null) {
-    if (
-      typeof envelope.integrity.scopeDigest !== 'string' ||
-      envelope.integrity.scopeDigest !==
-        (await scopeIntegrityDigest(envelope.accountScope.ownerId, envelope.docs))
-    ) {
-      return { ok: false, issue: 'bad-integrity', detail: 'owner-scope' };
+  if (envelope.integrity.scopeDigest == null) {
+    if (!opts?.allowLegacyUnauthenticated) {
+      return { ok: false, issue: 'bad-integrity', detail: 'scope-required' };
     }
+  } else if (
+    typeof envelope.integrity.scopeDigest !== 'string' ||
+    envelope.integrity.scopeDigest !==
+      (await scopeIntegrityDigest(envelope.accountScope.ownerId, envelope.docs))
+  ) {
+    return { ok: false, issue: 'bad-integrity', detail: 'owner-scope' };
   }
   return {
     ok: true,
@@ -393,11 +395,13 @@ export async function validateBackupEnvelope(
 
 export async function decodeAndValidateBackup(
   raw: string,
+  opts?: { allowLegacyUnauthenticated?: boolean },
 ): Promise<DecodeBackupResult> {
   const decoded = decodeWire(raw);
   if (!decoded.ok) return decoded;
   return validateBackupEnvelope(decoded.envelope, {
     uncompressedBytes: decoded.uncompressedBytes,
+    allowLegacyUnauthenticated: opts?.allowLegacyUnauthenticated,
   });
 }
 

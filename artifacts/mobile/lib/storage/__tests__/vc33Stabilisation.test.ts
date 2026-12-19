@@ -36,6 +36,7 @@ import {
   runPersonalBackupBootGate,
 } from '../../personalBackup/bootResume.ts';
 import { utf8ByteLength } from '../../personalBackup/integrity.ts';
+import type { NativeFiles } from '../../files/nativeFiles.ts';
 import { readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -224,6 +225,33 @@ describe('vc33 stabilisation counterexamples', () => {
     }
   });
 
+  it('C2 refuses share when the account changes while native sharing becomes ready', async () => {
+    const raw = await seed('A', 'alpha');
+    const storage = new AsyncKeyValueStorage(raw);
+    const disk = new Map<string, string>();
+    const runtime = diskRuntime(disk);
+    delete runtime.files!.requestDirectoryPermissionsAsync;
+    delete runtime.files!.createSAFFileAsync;
+    let shared = 0;
+    runtime.ensureShareReady = async () => {
+      await storage.setItem(CLOUD_ACTIVE_USER_KEY, 'B');
+      return true;
+    };
+    runtime.shareFile = async () => {
+      shared += 1;
+      return 'shared';
+    };
+    setFileTransferRuntimeForTests(runtime);
+    const flow = await createAndOfferPersonalBackup({
+      storage,
+      includeScore: false,
+      requireArtifact: true,
+    });
+    assert.equal(flow.create, 'ok');
+    assert.equal(shared, 0);
+    assert.notEqual(flow.share, 'sharedFile');
+  });
+
   it('C3 product diagnostic does not enumerate AsyncStorage', async () => {
     let enumerated = 0;
     const storage = {
@@ -251,7 +279,7 @@ describe('vc33 stabilisation counterexamples', () => {
     const disk = new Map<string, string>();
     const runtime = diskRuntime(disk);
     const base = `file://${root}/`;
-    runtime.files!.documentDirectory = base;
+    (runtime.files as NativeFiles & { documentDirectory?: string }).documentDirectory = base;
     runtime.files!.makeDirectoryAsync = async (uri: string) => {
       await mkdir(uri.replace('file://', ''), { recursive: true });
     };
@@ -329,6 +357,9 @@ describe('vc33 stabilisation counterexamples', () => {
     const disk = new Map<string, string>();
     const runtime = diskRuntime(disk);
     let reads = 0;
+    runtime.files!.getInfoAsync = async (uri) => ({
+      exists: uri.endsWith('anychess-last-create.anychess') || disk.has(uri),
+    });
     runtime.files!.readAsStringAsync = async (uri) => {
       if (uri.endsWith('anychess-last-create.anychess')) {
         reads += 1;

@@ -21,7 +21,7 @@ import { writeRestoreJournal } from '../../personalBackup/restoreJournal.ts';
 
 const KEY = StorageKeys.repertoires.key;
 
-afterEach(() => setBlockCollectionEnabledForTests(true));
+afterEach(() => setBlockCollectionEnabledForTests(false));
 
 function payload(version: number): string {
   return JSON.stringify({
@@ -47,9 +47,8 @@ describe('Lot D4 historical block lifecycle', () => {
     const report = await inspectStorage(raw);
     assert.equal(await storage.getItem(KEY), payload(39));
     assert.equal(report.blocks.referencedCount, 1);
-    assert.equal(report.blocks.unreferencedCandidateCount, 0);
-    assert.equal(report.blocks.count, report.blocks.referencedCount);
-    assert.equal(report.blocks.unreferencedCandidateCount, 0);
+    assert.ok(report.blocks.unreferencedCandidateCount > 0);
+    assert.equal(report.blocks.count, report.blocks.referencedCount + report.blocks.unreferencedCandidateCount);
   });
 
   it('SAT-04 keeps the previous root readable when a block write fails', async () => {
@@ -139,13 +138,11 @@ describe('Lot D4 historical block lifecycle', () => {
     assert.ok(await raw.getItem(BLOCK_COLLECTION_JOURNAL_KEY));
     const active = await planBlockCollection(raw);
     assert.equal(active.referenced.length, 1);
+    setBlockCollectionEnabledForTests(false);
     const resumed = await resumeInterruptedBlockCollection(raw);
-    assert.ok(resumed.deleted.length >= 1);
+    assert.deepEqual(resumed.deleted, []);
     assert.equal(await storage.getItem(KEY), payload(2));
-    const after = await inspectStorage(raw);
-    assert.equal(after.blocks.referencedCount, 1);
-    assert.equal(after.blocks.unreferencedCandidateCount, 0);
-    assert.equal(await raw.getItem(BLOCK_COLLECTION_JOURNAL_KEY), null);
+    assert.ok(await raw.getItem(BLOCK_COLLECTION_JOURNAL_KEY));
   });
 
   it('keeps workspace and backup snapshot roots after a complete collection', async () => {
@@ -162,6 +159,7 @@ describe('Lot D4 historical block lifecycle', () => {
     const backupChunks = before.filter((key) => key.startsWith(`${backup}.chunks.`));
     assert.ok(workspaceChunks.length >= 2);
     assert.ok(backupChunks.length >= 2);
+    setBlockCollectionEnabledForTests(true);
     const result = await collectUnreferencedBlocks(raw);
     assert.deepEqual(result.deleted, ['anychess.storage.pool.v1.chunks.orphan.0']);
     assert.equal(await readSnapshot(raw, workspace), workspaceText);
@@ -205,13 +203,14 @@ describe('Lot D4 historical block lifecycle', () => {
     raw.failRemove = true;
     await assert.rejects(() => collectUnreferencedBlocks(raw), /interrupted/);
     assert.ok(await raw.getItem(BLOCK_COLLECTION_JOURNAL_KEY));
+    setBlockCollectionEnabledForTests(false);
     __resetPersonalBackupBootGateForTests();
     const gate = await runPersonalBackupBootGate(raw);
     assert.equal(gate.status, 'ready');
     assert.equal(await storage.getItem(KEY), payload(2));
-    assert.equal(await raw.getItem(BLOCK_COLLECTION_JOURNAL_KEY), null);
+    assert.ok(await raw.getItem(BLOCK_COLLECTION_JOURNAL_KEY));
     const after = await inspectStorage(raw);
-    assert.equal(after.blocks.unreferencedCandidateCount, 0);
+    assert.ok(after.blocks.unreferencedCandidateCount > 0);
   });
 
   it('does not resume block collection while a personal restore journal is unresolved', async () => {

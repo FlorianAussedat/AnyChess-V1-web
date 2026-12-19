@@ -47,6 +47,8 @@ function diskRuntime(disk: Map<string, string>, options?: {
         if (value == null) throw new Error('missing');
         return value;
       },
+      getInfoAsync: async (uri) => ({ exists: disk.has(uri) }),
+      makeDirectoryAsync: async () => undefined,
       ...(options?.saf === 'unavailable'
         ? {}
         : {
@@ -118,7 +120,11 @@ describe('Lot D2 personal backup durability', () => {
     await writePersonalBackupCreateArtifact(created.filename, created.fileText, 'owner-a');
     const originalGet = storage.getItem.bind(storage);
     storage.getItem = async (key) => {
-      if (key === CLOUD_ACTIVE_USER_KEY || key === 'anychess.cloud.sessionEpoch.v1') {
+      if (
+        key === CLOUD_ACTIVE_USER_KEY ||
+        key === 'anychess.cloud.sessionEpoch.v1' ||
+        key === 'anychess.cloud.sessionTransition.v1'
+      ) {
         return originalGet(key);
       }
       throw new Error('SQLITE_FULL');

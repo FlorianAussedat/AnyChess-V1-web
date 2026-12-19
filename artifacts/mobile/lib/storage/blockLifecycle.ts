@@ -14,8 +14,11 @@ import { CLOUD_SESSION_KEY } from '../cloud/syncableKeys.ts';
 
 export const BLOCK_COLLECTION_JOURNAL_KEY = 'anychess.storage.collection.journal.v1';
 
-/** Collection deletes only proven unreferenced blocks after a complete inventory. */
-export let blockCollectionEnabled = true;
+/**
+ * Automatic deletion stays off until a later review proves a safe collector.
+ * Tests may enable the collector explicitly. Production boot never deletes.
+ */
+export let blockCollectionEnabled = false;
 
 export function setBlockCollectionEnabledForTests(enabled: boolean): void {
   blockCollectionEnabled = enabled;
@@ -103,6 +106,14 @@ export async function planBlockCollection(
         refusedReason: 'unreadable_root',
       };
     }
+    if (raw == null) {
+      return {
+        inventoryComplete: false,
+        referenced: [],
+        candidates: [],
+        refusedReason: 'missing_root',
+      };
+    }
     const refs = referencesOf(key, raw);
     if (refs === 'uncertain') {
       return {
@@ -113,6 +124,34 @@ export async function planBlockCollection(
       };
     }
     for (const part of refs) referenced.add(part);
+  }
+  for (const part of referenced) {
+    if (!keys.includes(part)) {
+      return {
+        inventoryComplete: false,
+        referenced: [],
+        candidates: [],
+        refusedReason: 'missing_reference',
+      };
+    }
+    try {
+      const chunk = await storage.getItem(part);
+      if (chunk == null) {
+        return {
+          inventoryComplete: false,
+          referenced: [],
+          candidates: [],
+          refusedReason: 'missing_reference',
+        };
+      }
+    } catch {
+      return {
+        inventoryComplete: false,
+        referenced: [],
+        candidates: [],
+        refusedReason: 'unreadable_root',
+      };
+    }
   }
   let after: string[];
   try {
@@ -210,16 +249,23 @@ export async function resumeInterruptedBlockCollection(
     return { deleted: [] };
   }
   if (!raw) return { deleted: [] };
-  let eligible: string[] | undefined;
+  let eligible: string[];
   try {
-    const parsed = JSON.parse(raw) as { keys?: unknown };
-    if (Array.isArray(parsed.keys) && parsed.keys.every((key) => typeof key === 'string')) {
-      eligible = parsed.keys;
+    const parsed = JSON.parse(raw) as { version?: unknown; keys?: unknown };
+    if (
+      parsed.version !== 1 ||
+      !Array.isArray(parsed.keys) ||
+      parsed.keys.length === 0 ||
+      !parsed.keys.every((key) => typeof key === 'string' && key.length > 0)
+    ) {
+      return { deleted: [] };
     }
+    eligible = parsed.keys;
   } catch {
     return { deleted: [] };
   }
-  return collectUnreferencedBlocks(storage, eligible ? { eligible } : {});
+  if (!blockCollectionEnabled) return { deleted: [] };
+  return collectUnreferencedBlocks(storage, { eligible });
 }
 
 /** After a successful publish, release only blocks the previous root of this key held. */
