@@ -114,7 +114,7 @@ function resolveAndroidVariant(variant, env = process.env) {
   const versionCode = development
     ? 1
     : preview
-      ? 31
+      ? 32
       : storagelab
         ? 13
         : rehearsal
@@ -164,7 +164,7 @@ function resolveAndroidVariant(variant, env = process.env) {
       android: {
         ...base.android,
         package: packageName,
-        // Preview candidate is versionCode 31 so it can overlay the last distributed vc30.
+        // Preview candidate is versionCode 32 so it can overlay the installed vc31.
         // Storage Lab / rehearsal are independent packages; their versionCodes never touch app/preview/dev.
         versionCode,
         ...(rehearsal

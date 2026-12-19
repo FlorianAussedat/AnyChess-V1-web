@@ -220,7 +220,7 @@ expoAutolinking.useExpoModules()
     assert.equal(lab.expo.android.package, 'com.anychess.storagelab');
     assert.equal(lab.expo.scheme, 'anychessstoragelab');
     assert.equal(lab.expo.android.versionCode, 13);
-    assert.equal(preview.expo.android.versionCode, 31);
+    assert.equal(preview.expo.android.versionCode, 32);
     assert.equal(preview.expo.version, '0.0.9');
     assert.equal(lab.expo.extra.storageLab, true);
     assert.equal(lab.expo.extra.supabaseDisabled, true);
@@ -256,7 +256,7 @@ expoAutolinking.useExpoModules()
     assert.ok(pluginNames(rehearsal).includes('./plugins/withRehearsalGitSha.js'));
     assert.ok(pluginNames(rehearsal).includes('./plugins/withRehearsalBundleIdentity.js'));
     // Must not perturb distributed versionCodes
-    assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 31);
+    assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 32);
     assert.equal(resolveAndroidVariant('storagelab').expo.android.versionCode, 13);
   });
 });

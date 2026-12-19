@@ -28,6 +28,7 @@ on:
     branches:
       - cursor/library-product-02c-252d
       - cursor/sqlite-lot1-atomicity-7282
+      - cursor/preview-vc32-candidate-7282
       - 'cursor/android-rehearsal-ci-*'
     paths:
       - artifacts/mobile/ci/android-rehearsal/TRIGGER

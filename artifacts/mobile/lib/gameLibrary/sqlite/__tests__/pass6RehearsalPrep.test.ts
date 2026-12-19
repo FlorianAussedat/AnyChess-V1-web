@@ -63,7 +63,7 @@ test('pass6: rehearsal Expo variant is isolated beside Lab/Preview', () => {
     }
   }
   // Distributed versionCodes unchanged
-  assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 31);
+  assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 32);
   assert.equal(resolveAndroidVariant('storagelab').expo.android.versionCode, 13);
   assert.equal(resolveAndroidVariant('stable').expo.android.versionCode, 8);
 });

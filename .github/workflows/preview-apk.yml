@@ -21,7 +21,7 @@ on:
       expected_version_code:
         description: Expected Android versionCode (must match checked-out sources)
         required: true
-        default: "31"
+        default: "32"
         type: string
       publish_release:
         description: After a successful build, also publish the GitHub prerelease
@@ -73,9 +73,9 @@ env:
   ORG_GRADLE_PROJECT_org.gradle.jvmargs: -Xmx4g -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8
   TRUSTED_BRANCHES: main major-update/0.0.8
   # Exact compile SHAs only. Do not add feature branch names here.
-  # 0fe70aad: Preview 0.0.9 vc31 candidate, post-install SQLite arming still disarmed,
-  # eas.json accepted by EAS CLI 28.2.0. CI 3/3 green.
-  TRUSTED_SHAS: 0fe70aaddd945d0dc6e0e3779633df3847c5fefe
+  # fc27c516: Preview 0.0.9 vc32 candidate, backup/sync fixes from #237,
+  # post-install SQLite arming still disarmed. CI 3/3 green.
+  TRUSTED_SHAS: fc27c5164753a7a400afc77c6fd062385726efd5
   PREVIEW_EAS_PROJECT_ID: f42b44f4-73ce-4752-82d9-38d12f094d55
   EAS_LOCAL_BUILD_WORKINGDIR: /tmp/eas-local-preview-work
   EAS_LOCAL_BUILD_ARTIFACTS_DIR: /tmp/anychess-preview-out

@@ -84,7 +84,7 @@ test('vc2: versionCode keeps package and does not bump distributed codes', () =>
   assert.equal(cfg.expo.android.package, ANDROID_REHEARSAL_APPLICATION_ID);
   assert.equal(cfg.expo.android.versionCode, 11);
   assert.equal(cfg.expo.version, '0.0.9');
-  assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 31);
+  assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 32);
   assert.equal(resolveAndroidVariant('storagelab').expo.android.versionCode, 13);
   assert.equal(resolveAndroidVariant('stable').expo.android.versionCode, 8);
 });

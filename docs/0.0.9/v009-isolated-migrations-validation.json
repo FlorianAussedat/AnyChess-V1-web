@@ -1,0 +1,37 @@
+{
+  "kind": "anychess.preview-vc32-isolated-migrations.v1",
+  "verifiedAt": "2026-12-19T00:20:00Z",
+  "environment": "local PostgreSQL 16 on the Cursor VM; disposable database; auth.uid fixture via request.jwt.claim.sub",
+  "docker": false,
+  "productionProjectRef": "zqfxnzwtptepulmgpxhb",
+  "productionWrites": false,
+  "scripts": [
+    "scripts/preview-vc32-isolated-migrations.sh",
+    "scripts/library-sync-postgres-check.sh"
+  ],
+  "appliedInOrder": [
+    "supabase/user_documents.sql",
+    "supabase/migrations-prepared/0.0.7-user-documents-revision.sql",
+    "supabase/migrations-prepared/0.0.8-user-private-backups.sql",
+    "supabase/migrations-prepared/0.0.8-publish-workspace-generation.sql",
+    "supabase/migrations-prepared/0.0.8-replace-user-workspace-atomic.sql",
+    "supabase/migrations-prepared/0.0.8-community-repertoires.sql",
+    "supabase/migrations-prepared/20261211215014_opening_score_events.sql",
+    "supabase/migrations-prepared/20261211222759_opening_score_workspace_replace.sql",
+    "supabase/migrations-prepared/20261218120000_library_sync_events.sql"
+  ],
+  "checks": {
+    "objectsAndRpcsCreated": true,
+    "ownerBackupInsert": true,
+    "scoreAppendIdempotent": true,
+    "wrongScoreGenerationRejected": true,
+    "libraryAppendIdempotent": true,
+    "wrongLibraryGenerationRejected": true,
+    "twoOwnerIsolation": true,
+    "crossOwnerRpcDenied": true,
+    "anonSelectDenied": true,
+    "communityDirectWritesDenied": true
+  },
+  "result": "OK",
+  "notes": "Docker is absent on this VM, so GoTrue/PostgREST recipes were not rerun here. GitHub Library Sync Isolated Supabase remains the Docker path. Production schema was only re-probed read-only."
+}

@@ -133,7 +133,7 @@ describe('vc10 labSqliteGate serialization + close-before-delete contract', () =
     const preview = resolveAndroidVariant('preview');
     const stable = resolveAndroidVariant('stable');
     assert.ok(lab.expo.android.versionCode >= 10);
-    assert.equal(preview.expo.android.versionCode, 31);
+    assert.equal(preview.expo.android.versionCode, 32);
     assert.equal(stable.expo.android.versionCode, 8);
     assert.equal(lab.expo.android.package, 'com.anychess.storagelab');
   });

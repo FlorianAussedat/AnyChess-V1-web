@@ -7,13 +7,17 @@ on:
   push:
     branches:
       - cursor/sqlite-lot1-atomicity-7282
+      - cursor/preview-vc32-candidate-7282
       - 'cursor/library-sync-ci-*'
     paths:
       - scripts/library-sync-TRIGGER
       - scripts/library-sync-auth-rest-local.sh
       - scripts/library-sync-supabase-smoke.mjs
       - scripts/library-sync-postgres-check.sh
-      - supabase/migrations-prepared/20261218120000_library_sync_events.sql
+      - scripts/preview-vc32-isolated-migrations.sh
+      - scripts/lot13d-postgres-check.sh
+      - supabase/migrations-prepared/**
+      - supabase/user_documents.sql
       - .github/workflows/library-sync-isolated-supabase.yml
       - artifacts/mobile/lib/cloud/SupabaseCloud.ts
       - artifacts/mobile/lib/gameLibrary/sqlite/librarySyncProtocol.ts
@@ -80,6 +84,12 @@ jobs:
           docker info >/tmp/docker-info.txt
           echo "- docker: present" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Isolated Postgres contract for missing Lot 10/11/13D objects
+        run: |
+          set -euo pipefail
+          chmod +x scripts/lot13d-postgres-check.sh
+          bash scripts/lot13d-postgres-check.sh | tee /tmp/lot13d-postgres-check.log
+
       - name: Run isolated GoTrue/PostgREST library sync recipe
         run: |
           set -euo pipefail
@@ -90,7 +100,11 @@ jobs:
             echo "- git_sha: \`$(git rev-parse HEAD)\`"
             echo "- stack: disposable Postgres + GoTrue + PostgREST (loopback)"
             echo "- production: untouched"
+            echo "- lot13d postgres contract: \`scripts/lot13d-postgres-check.sh\`"
             echo "- smoke: \`library-sync-supabase-smoke.mjs\` (2 owners, auth réelle)"
+            echo '```'
+            tail -n 20 /tmp/lot13d-postgres-check.log
+            echo '```'
             echo '```'
             tail -n 20 /tmp/library-sync-auth-rest.log
             echo '```'
@@ -101,6 +115,8 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: library-sync-isolated-supabase-${{ github.sha }}
-          path: /tmp/library-sync-auth-rest.log
+          path: |
+            /tmp/library-sync-auth-rest.log
+            /tmp/lot13d-postgres-check.log
           if-no-files-found: warn
           retention-days: 14

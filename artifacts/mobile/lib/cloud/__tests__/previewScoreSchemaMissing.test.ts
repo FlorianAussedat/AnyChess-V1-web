@@ -1,5 +1,5 @@
 /**
- * Preview vc31 calls opening-score RPCs after document sync.
+ * Preview vc31/vc32 calls opening-score RPCs after document sync.
  * Production currently lacks those RPCs; document sync must still complete.
  */
 import assert from 'node:assert/strict';
