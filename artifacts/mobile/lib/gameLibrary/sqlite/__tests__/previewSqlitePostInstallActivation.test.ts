@@ -65,18 +65,30 @@ test('empty, corrupt, or public-env records leave Preview SQLite disarmed', asyn
   delete process.env.EXPO_PUBLIC_PREVIEW_LIBRARY_SQLITE_MIGRATE;
 });
 
-test('arming Preview migrate on device enables post-install activation without flipping compile-time flags', async () => {
+test('runtime arming is refused while compile-time SQLite flags stay OFF', async () => {
   enterPreviewTestRuntime();
   const kv = new MemoryKeyValueStorage();
-  await setPreviewLibrarySqliteActivation(kv, { migrate: true, sync: false });
-  __resetPreviewLibrarySqliteRuntimeForTests();
-  assert.equal(isPreviewLibrarySqliteMigrateEnabled(), false);
-
+  await assert.rejects(
+    () => setPreviewLibrarySqliteActivation(kv, { migrate: true, sync: false }),
+    /preview_sqlite_activation_refused/,
+  );
+  await kv.setItem(
+    PREVIEW_SQLITE_ACTIVATION_KEY,
+    JSON.stringify({ migrate: true, sync: true, armedAt: '2026-01-01T00:00:00.000Z' }),
+  );
   await loadPreviewLibrarySqliteActivation(kv);
   assert.equal(PREVIEW_LIBRARY_SQLITE_MIGRATE, false);
-  assert.equal(isPreviewLibrarySqliteMigrateEnabled(), true);
+  assert.equal(PREVIEW_LIBRARY_SQLITE_SYNC, false);
+  assert.equal(isPreviewLibrarySqliteMigrateEnabled(), false);
   assert.equal(isPreviewLibrarySqliteSyncEnabled(), false);
-  assert.equal(isPreviewPublishedLibraryRuntime(), true);
+  assert.equal(isPreviewPublishedLibraryRuntime(), false);
+});
+
+test('a reviewed test override can still exercise the SQLite migrate path without arming the device record', async () => {
+  enterPreviewTestRuntime();
+  __setPreviewLibrarySqliteMigrateForTests(true);
+  assert.equal(PREVIEW_LIBRARY_SQLITE_MIGRATE, false);
+  assert.equal(isPreviewLibrarySqliteMigrateEnabled(), true);
 
   const d = await lab(0, { text: null, fixture: false });
   try {
@@ -102,7 +114,10 @@ test('arming Preview migrate on device enables post-install activation without f
 test('Stable client cannot arm or honor a Preview SQLite activation record', async () => {
   enterPreviewTestRuntime();
   const kv = new MemoryKeyValueStorage();
-  await setPreviewLibrarySqliteActivation(kv, { migrate: true, sync: true });
+  await kv.setItem(
+    PREVIEW_SQLITE_ACTIVATION_KEY,
+    JSON.stringify({ migrate: true, sync: true, armedAt: '2026-01-01T00:00:00.000Z' }),
+  );
 
   process.env.EXPO_PUBLIC_APP_CLIENT = 'app';
   await assert.rejects(

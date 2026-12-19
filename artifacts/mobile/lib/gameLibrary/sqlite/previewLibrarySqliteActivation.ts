@@ -1,8 +1,8 @@
 /**
  * Explicit Preview SQLite activation switches.
  *
- * Compile-time defaults stay OFF. The installed Preview APK can later be armed
- * from a device-local record after Florian's GO, without a new binary.
+ * Compile-time defaults stay OFF. While they stay OFF, a device-local record
+ * cannot arm SQLite. A later GO can restore post-install arming.
  * Never Stable. Never a public EXPO_PUBLIC_* toggle. Never cloud-synced.
  */
 import type { KeyValueStorage } from '../../storage/KeyValueStorage.ts';
@@ -69,6 +69,11 @@ export async function loadPreviewLibrarySqliteActivation(
     runtimeArmed = { migrate: false, sync: false, armedAt: null };
     return runtimeArmed;
   }
+  // Compile-time flags stay OFF for this chantier. A stored record cannot arm SQLite.
+  if (PREVIEW_LIBRARY_SQLITE_MIGRATE !== true && PREVIEW_LIBRARY_SQLITE_SYNC !== true) {
+    runtimeArmed = { migrate: false, sync: false, armedAt: null };
+    return runtimeArmed;
+  }
   runtimeArmed = parseActivationRecord(await kv.getItem(PREVIEW_SQLITE_ACTIVATION_KEY));
   return runtimeArmed;
 }
@@ -87,6 +92,13 @@ export async function setPreviewLibrarySqliteActivation(
   now = new Date(),
 ): Promise<PreviewSqliteActivationRecord> {
   if (!isPreviewAppClient()) {
+    throw new Error('preview_sqlite_activation_refused');
+  }
+  if (
+    (next.migrate === true || next.sync === true) &&
+    PREVIEW_LIBRARY_SQLITE_MIGRATE !== true &&
+    PREVIEW_LIBRARY_SQLITE_SYNC !== true
+  ) {
     throw new Error('preview_sqlite_activation_refused');
   }
   const record: PreviewSqliteActivationRecord = {

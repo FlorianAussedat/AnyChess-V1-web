@@ -2,6 +2,8 @@
 
 Les drapeaux `PREVIEW_LIBRARY_SQLITE_MIGRATE` et `PREVIEW_LIBRARY_SQLITE_SYNC` restent faux.
 
+Tant que ces drapeaux restent faux, un enregistrement local ne peut pas armer la migration. L’écran Preview n’offre plus le bouton d’armement. Un test peut encore forcer le chemin de migration par une surcharge de test, sans écrire l’enregistrement appareil.
+
 La préparation s’arrête ici tant que les fondations ne sont pas prouvées sur appareil :
 
 - inventaire physique Android réel, WAL, SHM et bases Expo ;
