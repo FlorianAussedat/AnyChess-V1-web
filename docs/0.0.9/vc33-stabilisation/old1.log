@@ -1,0 +1,9 @@
+(node:127037) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///tmp/a240/head/artifacts/mobile/lib/storage/KeyValueStorage.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /tmp/a240/head/artifacts/mobile/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+move mkdir al-backup=old, mkdir f4c7e1222=old, write s.staging=old, read s.staging=old, move s.staging=old, read .anychess=old, info fest.json=old, read fest.json=old, write fest.json=new
+fallback mkdir al-backup=old, mkdir f4c7e1222=old, write s.staging=old, read s.staging=old, write .anychess=old, read .anychess=old, info fest.json=old, read fest.json=old, write fest.json=new
+owner changed true true
+bad manifest + no list null

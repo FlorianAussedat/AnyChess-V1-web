@@ -1,0 +1,26 @@
+(node:127137) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///agent/repos/AnyChess-V1-web/artifacts/mobile/lib/storage/KeyValueStorage.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /agent/repos/AnyChess-V1-web/artifacts/mobile/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+acknowledged workspace root @anychess/shared-documents/1:{"header":{"ownerId":"owner-a"},"docs":{"anychess.repertoire.v2":{"parts":[{"key":"anychess.storage.pool.v1.chunks.132abzw-18577.0","length":18577,"has
+workspace failed local_storage
+null plan {
+  inventoryComplete: true,
+  referenced: [],
+  candidates: [ 'anychess.storage.pool.v1.chunks.132abzw-18577.0' ],
+  refusedReason: null
+}
+owner refused local_quota actual B epoch writes 2
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+[AnyChess] network type unavailable; transfer errors remain authoritative.
+device synced [ 'id0', 'id1' ]
+device synced [ 'id0', 'id1' ]

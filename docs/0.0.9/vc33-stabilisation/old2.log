@@ -1,0 +1,8 @@
+(node:127054) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///tmp/a240/head/artifacts/mobile/lib/storage/KeyValueStorage.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /tmp/a240/head/artifacts/mobile/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[anychess] Supabase client is not configured. Missing EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.
+A sharedFile
+B sharedFile
+sameURI true ownerByFirstURI B
