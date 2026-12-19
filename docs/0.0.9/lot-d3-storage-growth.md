@@ -9,7 +9,7 @@ Quarante réécritures distinctes laissent 1 bloc référencé et 39 blocs non r
 
 - Les écritures identiques restent dédupliquées.
 - Le plan de rétention des sauvegardes internes reste en lecture seule. Une copie unique n’est pas supprimée seulement parce qu’elle est ancienne.
-- L’inventaire des blocs peut être calculé. La collecte n’est pas encore armée dans ce lot.
+- L’inventaire des blocs peut être calculé. Ce lot ne retire aucun bloc. La collecte est le lot D4.
 
 ## Preuves
 

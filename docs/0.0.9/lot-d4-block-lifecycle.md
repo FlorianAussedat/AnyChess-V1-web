@@ -4,7 +4,7 @@
 
 Après publication réussie d’un document, seuls les blocs que l’ancienne racine de cette clé référençait peuvent être retirés, et seulement s’ils ne sont plus référencés par aucune racine.
 
-Une génération interrompue non liée à cette écriture reste en place. Un inventaire incomplet, une racine illisible ou une restauration en cours ne supprime rien.
+Une génération interrompue non liée à cette écriture reste en place. Un inventaire incomplet, une racine illisible, une restauration en cours ou un adaptateur qui reconstruit les documents ne supprime rien. La collecte lit le backend physique.
 
 ## Reprise
 

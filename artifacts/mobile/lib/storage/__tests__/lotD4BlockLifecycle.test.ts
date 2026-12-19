@@ -41,7 +41,8 @@ describe('Lot D4 historical block lifecycle', () => {
     assert.equal(await storage.getItem(KEY), payload(39));
     assert.equal(report.blocks.referencedCount, 1);
     assert.equal(report.blocks.unreferencedCandidateCount, 0);
-    assert.ok(report.blocks.count <= 2);
+    assert.equal(report.blocks.count, report.blocks.referencedCount);
+    assert.equal(report.blocks.unreferencedCandidateCount, 0);
   });
 
   it('SAT-04 keeps the previous root readable when a block write fails', async () => {
@@ -77,6 +78,20 @@ describe('Lot D4 historical block lifecycle', () => {
     await storage.setItem(KEY, payload(1));
     raw.failRoot = true;
     await assert.rejects(() => storage.setItem(KEY, payload(2)));
+    assert.equal(await storage.getItem(KEY), payload(1));
+  });
+
+  it('deletes nothing when collection is asked to read reconstructed documents', async () => {
+    const raw = new MemoryKeyValueStorage();
+    const storage = new AsyncKeyValueStorage(raw);
+    await storage.setItem(KEY, payload(1));
+    const before = await raw.getAllKeys();
+    const plan = await planBlockCollection(storage);
+    const result = await collectUnreferencedBlocks(storage);
+    assert.equal(plan.inventoryComplete, false);
+    assert.equal(plan.refusedReason, 'reconstructing_adapter');
+    assert.deepEqual(result.deleted, []);
+    assert.deepEqual(await raw.getAllKeys(), before);
     assert.equal(await storage.getItem(KEY), payload(1));
   });
 

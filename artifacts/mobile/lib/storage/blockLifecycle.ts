@@ -53,9 +53,21 @@ function referencesOf(key: string, raw: string | null): string[] | 'uncertain' {
   }
 }
 
+function readsReconstructedDocuments(storage: KeyValueStorage): boolean {
+  return typeof storage.diagnoseStorage === 'function';
+}
+
 export async function planBlockCollection(
   storage: KeyValueStorage,
 ): Promise<BlockLifecyclePlan> {
+  if (readsReconstructedDocuments(storage)) {
+    return {
+      inventoryComplete: false,
+      referenced: [],
+      candidates: [],
+      refusedReason: 'reconstructing_adapter',
+    };
+  }
   if (typeof storage.getAllKeys !== 'function') {
     return {
       inventoryComplete: false,
