@@ -11,6 +11,7 @@ import {
   type StorageFailure,
 } from './storageDiagnostics.ts';
 import { classifyStorageCause } from './storageCauseAnalysis.ts';
+import { collectUnreferencedBlocks } from './blockLifecycle.ts';
 /**
  * AsyncStorage implementation of KeyValueStorage (React Native / Expo).
  * Keep AsyncStorage imports here — not in mode business logic.
@@ -219,6 +220,7 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
         await cloudStep('storage.snapshot.write', 'local', () =>
           writeSharedDocument(this.backend, key, value),
         );
+        await collectUnreferencedBlocks(this.backend).catch(() => undefined);
       } catch (error) {
         notifyError(key);
         if (isPreservedLocalDomainError(error)) throw error;
