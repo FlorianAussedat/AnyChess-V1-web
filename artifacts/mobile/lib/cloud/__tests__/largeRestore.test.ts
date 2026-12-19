@@ -6,6 +6,7 @@ import { MemoryCloudAuth } from '../MemoryCloud.ts';
 import type { CloudDocument, CloudRemote } from '../types.ts';
 import { StorageKeys } from '../../storage/StorageKeys.ts';
 import { SYNCABLE_STORAGE_KEYS } from '../syncableKeys.ts';
+import { WORKSPACE_GENERATION_DOC_KEY } from '../workspaceGeneration.ts';
 import { setCloudTransferReadersForTests } from '../syncTransport.ts';
 import { Chess } from 'chess.js';
 import { GameLibraryStore } from '../../gameLibrary/GameLibraryStore.ts';
@@ -269,7 +270,10 @@ it('round-trips offline editing, network return, repeat sync and application res
     }),
   );
   const copy = JSON.parse((await p.storage.getItem(saved))!);
-  assert.equal(Object.keys(copy.docs).length, SYNCABLE_STORAGE_KEYS.length);
+  assert.deepEqual(
+    Object.keys(copy.docs).sort(),
+    [...SYNCABLE_STORAGE_KEYS, WORKSPACE_GENERATION_DOC_KEY].sort(),
+  );
   const afterBackup = p.raw.used();
   assert.ok(afterBackup - before < 15000);
   setCloudTransferReadersForTests({ transport: async () => 'offline' });
@@ -305,9 +309,9 @@ it('round-trips offline editing, network return, repeat sync and application res
   );
   const newBackup = await restarted.backupLocal(false);
   assert.notEqual(saved, newBackup);
-  assert.equal(
-    Object.keys(JSON.parse((await p.storage.getItem(newBackup))!).docs).length,
-    SYNCABLE_STORAGE_KEYS.length,
+  assert.deepEqual(
+    Object.keys(JSON.parse((await p.storage.getItem(newBackup))!).docs).sort(),
+    [...SYNCABLE_STORAGE_KEYS, WORKSPACE_GENERATION_DOC_KEY].sort(),
   );
   assert.doesNotMatch((await p.storage.getItem(saved))!, /offline change/);
   const stable = p.raw.used(),

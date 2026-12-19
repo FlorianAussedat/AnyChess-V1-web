@@ -110,6 +110,14 @@ export async function runPersonalBackupBootGate(
             cloudSyncEngine.beginPersonalBackupHold();
           }
 
+          if (!result.holdKept && !(await hasUnresolvedPersonalBackupRecovery(storage))) {
+            const { nativeStartupStorage } = await import('../storage/AsyncKeyValueStorage.ts');
+            const { resumeInterruptedBlockCollection } = await import('../storage/blockLifecycle.ts');
+            const physical =
+              typeof storage.diagnoseStorage === 'function' ? nativeStartupStorage : storage;
+            await resumeInterruptedBlockCollection(physical).catch(() => undefined);
+          }
+
           gateState = { status: 'ready', result };
           emit();
           return gateState;

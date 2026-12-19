@@ -5,7 +5,7 @@ import {
 } from '../cloud/syncableKeys.ts';
 import type { LastPersonalBackupMeta } from './types.ts';
 
-/** Legacy global key (pre account-scoped). Migrated on read. */
+/** Legacy global key (pre account-scoped). Readable without a write. */
 export const PERSONAL_BACKUP_LAST_EXPORT_KEY =
   'anychess.personalBackup.lastExport.v1';
 
@@ -46,17 +46,11 @@ export async function readLastPersonalBackupMeta(
   );
   if (scoped && scoped.ownerId === owner) return scoped;
 
-  // One-shot migration from legacy unscoped key.
+  // A read must stay a read. The legacy key is returned for this owner only.
   const legacy = parseMeta(
     await storage.getItem(PERSONAL_BACKUP_LAST_EXPORT_KEY),
   );
-  if (legacy && legacy.ownerId === owner) {
-    await storage.setItem(
-      personalBackupLastExportKey(owner),
-      JSON.stringify(legacy),
-    );
-    return legacy;
-  }
+  if (legacy && legacy.ownerId === owner) return legacy;
   return null;
 }
 

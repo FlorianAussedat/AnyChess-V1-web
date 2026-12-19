@@ -55,6 +55,11 @@ export type BackupIntegrity = {
   algorithm: 'sha256' | 'fnv1a32';
   /** Digest of the canonical docs JSON (sorted keys). */
   digest: string;
+  /**
+   * Present on new exports. SHA-256 of owner id and canonical docs.
+   * A rewritten owner fails validation. Legacy files omit this field.
+   */
+  scopeDigest?: string;
 };
 
 /**

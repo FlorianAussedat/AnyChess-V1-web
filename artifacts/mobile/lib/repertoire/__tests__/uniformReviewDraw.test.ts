@@ -4,9 +4,6 @@
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { buildRepertoire } from '../repertoireTree.ts';
 import {
   eligibleReviewLines,
@@ -16,10 +13,9 @@ import {
   resetReviewPickMemory,
   uniformLineIndex,
 } from '../pickReviewLine.ts';
+import { Chess } from 'chess.js';
 import { trainingPaths } from '../../continueLine/RepertoireBranchSelector.ts';
 import type { RepertoireFolder, StoredPgnFile } from '../storage/types.ts';
-
-const here = dirname(fileURLToPath(import.meta.url));
 
 function folder(id: string, side: 'white' | 'black', enabled = true): RepertoireFolder {
   return { id, name: id, side, enabled, createdAt: '', updatedAt: '' };
@@ -168,7 +164,7 @@ describe('uniform review line draw', () => {
     assert.equal(last?.file.id, 'favorite');
   });
 
-  it('follows one complete book line instead of avoiding the previous draw', () => {
+  it('follows one complete book line instead of avoiding the previous draw', async () => {
     const rep = buildRepertoire('1. e4 e5 (1... c5) *');
     const paths = trainingPaths(rep);
     assert.equal(paths.length, 2);
@@ -177,9 +173,14 @@ describe('uniform review line draw', () => {
     assert.equal(again?.id, first?.id);
     assert.equal(first?.sans[0], 'e4');
     assert.ok((first?.sans.length ?? 0) > 1);
-    const provider = readFileSync(join(here, '../../moves/MoveProviders.ts'), 'utf8');
-    assert.match(provider, /uniformLineIndex\(candidates\.length/);
-    assert.doesNotMatch(provider, /pickBalanced/);
-    assert.doesNotMatch(provider, /this\.recent/);
+    const game = new Chess();
+    for (const san of first!.sans) {
+      const played = game.move(san);
+      assert.equal(played?.san, san);
+    }
+    assert.equal(game.history().join(' '), first!.sans.join(' '));
+    assert.ok(game.history().length > 1);
+    const replay = paths[uniformLineIndex(paths.length, () => 0)];
+    assert.deepEqual(replay?.sans, first?.sans);
   });
 });

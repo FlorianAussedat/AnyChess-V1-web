@@ -90,6 +90,7 @@ export {
 } from './backupFailure.ts';
 export {
   writePersonalBackupCreateArtifact,
+  readRecoverablePersonalBackup,
   LAST_CREATED_BACKUP_ARTIFACT_NAME,
   type PersonalBackupCreateArtifact,
 } from './createArtifact.ts';

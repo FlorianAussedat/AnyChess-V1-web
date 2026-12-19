@@ -31,6 +31,12 @@ export type MessageKey =
   | "storage.endgames"
   | "storage.theoretical"
   | "storage.continueLine"
+  | "storage.enrichments"
+  | "storage.reviewActivation"
+  | "storage.openingStats"
+  | "storage.communityDownloads"
+  | "storage.communityPendingDownloads"
+  | "storage.unmapped"
   | "storage.size"
   | "storage.total"
   | "storage.shared"
@@ -1042,6 +1048,11 @@ export type MessageKey =
   | 'backup.savedToFolder'
   | 'backup.sharedFile'
   | 'backup.createFailed'
+  | 'backup.metadataWarning'
+  | 'backup.recoverExport'
+  | 'backup.recoverMissing'
+  | 'backup.accountChanged'
+  | 'backup.sessionUnknown'
   | 'backup.restorePreviewTitle'
   | 'backup.restoreWarning'
   | 'backup.restoreConfirm'
@@ -1083,6 +1094,7 @@ export type MessageKey =
   | 'mesData.scoreSynced'
   | 'mesData.syncMigration'
   | 'mesData.scoreSyncMigration'
+  | 'mesData.scoreStoreUnavailable'
   | 'mesData.syncUnavailable'
   | 'mesData.syncSessionExpired'
   | 'mesData.syncConflict'
@@ -2746,6 +2758,12 @@ const fr: Dict = {
   "storage.endgames": "Entraînement finales",
   "storage.theoretical": "Finales théoriques",
   "storage.continueLine": "Récite la ligne (anti-répétition)",
+  "storage.enrichments": "Enrichissements d’ouvertures",
+  "storage.reviewActivation": "Activation des lignes de révision",
+  "storage.openingStats": "Statistiques d’ouvertures",
+  "storage.communityDownloads": "Téléchargements communautaires",
+  "storage.communityPendingDownloads": "Compteurs de téléchargement en attente",
+  "storage.unmapped": "Catégorie non nommée",
   "storage.size": "{{value}} Kio",
   "storage.total": "Volume physique mesuré (approximatif) : {{size}}",
   "storage.shared": "Blocs compressés partagés : {{size}}",
@@ -3814,7 +3832,7 @@ const fr: Dict = {
   'settings.resetSection': 'Réinitialisation des préférences',
   'settings.backupSection': 'Sauvegardes et restauration',
   'settings.previewSqliteSection': 'Bibliothèque SQLite (Preview)',
-  'settings.previewSqliteHint': 'Désactivé par défaut. L’activation reste sur cet appareil et n’exige pas de nouvelle APK. Redémarrez l’application après un changement.',
+  'settings.previewSqliteHint': 'Désactivé. L’activation SQLite attend un GO distinct. Les drapeaux de compilation restent faux.',
   'settings.previewSqliteMigrateOff': 'Migration SQLite désarmée',
   'settings.previewSqliteMigrateArmed': 'Migration SQLite armée — redémarrage requis',
   'settings.previewSqliteArmMigrate': 'Armer la migration SQLite',
@@ -3859,6 +3877,11 @@ const fr: Dict = {
   'backup.sharedFile':
     'Fichier {filename} proposé au partage Android. Ce n’est pas une preuve d’enregistrement dans Drive ou le dossier choisi.',
   'backup.createFailed': 'La sauvegarde n’a pas pu être créée.',
+  'backup.metadataWarning': 'Le fichier est prêt, mais l’historique local n’a pas pu être enregistré.',
+  'backup.recoverExport': 'Exporter le dernier fichier validé',
+  'backup.recoverMissing': 'Aucun fichier de sauvegarde validé n’est disponible pour ce compte.',
+  'backup.accountChanged': 'Le compte a changé pendant le transfert. Aucun fichier n’a été remis.',
+  'backup.sessionUnknown': 'Le compte actif n’a pas pu être confirmé. Aucun fichier n’a été remis.',
   'backup.restorePreviewTitle': 'Aperçu de la sauvegarde',
   'backup.restoreWarning':
     'La restauration remplace les données locales de ce compte. Les historiques et SRS ne seront pas fusionnés. Continuer ?',
@@ -3911,6 +3934,8 @@ const fr: Dict = {
   'mesData.syncMigration': 'Le service de synchronisation doit être mis à jour',
   'mesData.scoreSyncMigration':
     'Les documents sont synchronisés. Le score cloud attend la migration distante.',
+  'mesData.scoreStoreUnavailable':
+    'Les documents sont synchronisés. Le journal de score local est indisponible.',
   'mesData.syncUnavailable': 'Service de synchronisation indisponible',
   'mesData.syncSessionExpired': 'Session expirée. Reconnecte-toi pour reprendre.',
   'mesData.syncConflict': 'Conflit de synchronisation. Consulte les diagnostics.',
@@ -5702,6 +5727,12 @@ const en: Dict = {
   "storage.endgames": "Endgame training",
   "storage.theoretical": "Theoretical endgames",
   "storage.continueLine": "Recite the line (anti-repeat)",
+  "storage.enrichments": "Opening enrichments",
+  "storage.reviewActivation": "Review line activation",
+  "storage.openingStats": "Opening statistics",
+  "storage.communityDownloads": "Community downloads",
+  "storage.communityPendingDownloads": "Pending download counters",
+  "storage.unmapped": "Unnamed category",
   "storage.size": "{{value}} KiB",
   "storage.total": "Measured physical values (approximate): {{size}}",
   "storage.shared": "Shared compressed blocks: {{size}}",
@@ -6767,7 +6798,7 @@ const en: Dict = {
   'settings.resetSection': 'Reset preferences',
   'settings.backupSection': 'Backup and restore',
   'settings.previewSqliteSection': 'SQLite library (Preview)',
-  'settings.previewSqliteHint': 'Off by default. Arming stays on this device and does not require a new APK. Restart the app after a change.',
+  'settings.previewSqliteHint': 'Off. SQLite activation waits for a separate GO. Compile-time flags stay false.',
   'settings.previewSqliteMigrateOff': 'SQLite migration disarmed',
   'settings.previewSqliteMigrateArmed': 'SQLite migration armed — restart required',
   'settings.previewSqliteArmMigrate': 'Arm SQLite migration',
@@ -6812,6 +6843,11 @@ const en: Dict = {
   'backup.sharedFile':
     'File {filename} offered to Android share. This is not proof that Drive or the chosen folder stored it.',
   'backup.createFailed': 'Could not create the backup.',
+  'backup.metadataWarning': 'The file is ready, but the local history could not be saved.',
+  'backup.recoverExport': 'Export the last validated file',
+  'backup.recoverMissing': 'No validated backup file is available for this account.',
+  'backup.accountChanged': 'The account changed during the transfer. No file was handed off.',
+  'backup.sessionUnknown': 'The active account could not be confirmed. No file was handed off.',
   'backup.restorePreviewTitle': 'Backup preview',
   'backup.restoreWarning':
     'Restore replaces local data for this account. Histories and SRS are not merged. Continue?',
@@ -6864,6 +6900,8 @@ const en: Dict = {
   'mesData.syncMigration': 'The sync service needs an update',
   'mesData.scoreSyncMigration':
     'Documents are synced. Cloud score waits for the remote migration.',
+  'mesData.scoreStoreUnavailable':
+    'Documents are synced. The local score journal is unavailable.',
   'mesData.syncUnavailable': 'Sync service unavailable',
   'mesData.syncSessionExpired': 'Session expired. Sign in again to resume.',
   'mesData.syncConflict': 'Sync conflict. Check the diagnostics.',

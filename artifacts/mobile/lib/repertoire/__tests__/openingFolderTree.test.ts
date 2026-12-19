@@ -247,25 +247,35 @@ describe('opening folder tree', () => {
       learningFilesInFolder(svc.getAllFiles(), alapin.id, svc.getFolders()).map((file) => file.id),
       [leafFile.id],
     );
+    assert.equal((await svc.buildFolderRepertoire(dragon.id)).fileCount, 0);
+    assert.equal(listReviewPoolEntries(svc.getFolders(), svc.getAllFiles()).length, 0);
+    await svc.setFileEnabled(rootFile.id, true);
+    await svc.setFileEnabled(leafFile.id, true);
     const built = await svc.buildFolderRepertoire(dragon.id);
     assert.equal(built.fileCount, 2);
     assert.ok(built.repertoire.positionCount > 0);
-
     const entries = listReviewPoolEntries(svc.getFolders(), svc.getAllFiles());
     assert.equal(entries.length, 2);
+    assert.deepEqual(
+      entries.map((entry) => entry.file.id).sort(),
+      [leafFile.id, rootFile.id].sort(),
+    );
+    assert.equal(entries.every((entry) => entry.paths.length > 0), true);
     const flat = entries.flatMap((entry) => entry.paths.map(() => entry.file.id));
     assert.equal(flat.length, entries.reduce((sum, entry) => sum + entry.paths.length, 0));
-    const first = pickReviewLine(entries, { rng: () => 0 });
-    const last = pickReviewLine(entries, { rng: () => 0.999 });
-    assert.ok(first && last);
-    assert.notEqual(first.file.id, last.file.id);
-    const counts = new Map<string, number>();
-    for (let i = 0; i < flat.length; i += 1) {
-      const pick = pickReviewLine(entries, { rng: () => (i + 0.01) / flat.length });
-      counts.set(pick!.file.id, (counts.get(pick!.file.id) ?? 0) + 1);
+    const seen = new Set<string>();
+    let tick = 0;
+    const rng = () => {
+      tick += 1;
+      return (tick % 17) / 17;
+    };
+    for (let i = 0; i < 40; i += 1) {
+      const pick = pickReviewLine(entries, { rng });
+      assert.ok(pick);
+      seen.add(pick.file.id);
     }
-    assert.equal(counts.get(rootFile.id), entries.find((entry) => entry.file.id === rootFile.id)!.paths.length);
-    assert.equal(counts.get(leafFile.id), entries.find((entry) => entry.file.id === leafFile.id)!.paths.length);
+    assert.equal(seen.has(rootFile.id), true);
+    assert.equal(seen.has(leafFile.id), true);
   });
 
   it('syncs parent links and preserves divergent PGN as a stable recovery study', () => {

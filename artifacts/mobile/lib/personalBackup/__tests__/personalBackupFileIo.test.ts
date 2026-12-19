@@ -72,9 +72,10 @@ describe('personal backup create / SAF / share', () => {
     const artifact = await writePersonalBackupCreateArtifact(filename, text);
     assert.ok(artifact);
     assert.equal(artifact.verified, true);
-    assert.equal(artifact.artifactName, LAST_CREATED_BACKUP_ARTIFACT_NAME);
+    assert.equal(artifact.artifactName, 'current.anychess');
     assert.equal(disk.get(artifact.uri), text);
     assert.equal(artifact.byteSize, Buffer.byteLength(text, 'utf8'));
+    assert.equal([...disk.keys()].some((uri) => uri.endsWith(LAST_CREATED_BACKUP_ARTIFACT_NAME)), false);
   });
 
   it('rejects an internal artifact whose read-back bytes differ', async () => {

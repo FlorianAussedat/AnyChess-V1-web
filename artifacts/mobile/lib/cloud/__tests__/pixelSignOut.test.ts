@@ -4,6 +4,7 @@ import { AsyncKeyValueStorage } from '../../storage/AsyncKeyValueStorage.ts';
 import { CloudSyncEngine } from '../CloudSyncEngine.ts';
 import { MemoryCloudAuth, MemoryCloudRemote } from '../MemoryCloud.ts';
 import { SYNCABLE_STORAGE_KEYS, cloudWorkspaceKey } from '../syncableKeys.ts';
+import { WORKSPACE_GENERATION_DOC_KEY } from '../workspaceGeneration.ts';
 import { reportCloudError } from '../diagnostics.ts';
 class AndroidRows {
   values = new Map<string, string>();
@@ -33,13 +34,14 @@ async function phone() {
   auth.seed('demo@example.com', 'secret1', 'owner');
   const engine = new CloudSyncEngine(storage, auth, new MemoryCloudRemote());
   await engine.signIn('demo@example.com', 'secret1');
-  const docs = Object.fromEntries(
+  const docs: Record<string, string | null> = Object.fromEntries(
     SYNCABLE_STORAGE_KEYS.map((k, i) => [
       k,
       JSON.stringify({ marker: `category-${i}`, data: 'x'.repeat(128 * 1024) }),
     ]),
   );
-  for (const [k, v] of Object.entries(docs)) await storage.setItem(k, v);
+  for (const [k, v] of Object.entries(docs)) await storage.setItem(k, v!);
+  docs[WORKSPACE_GENERATION_DOC_KEY] = await storage.getItem(WORKSPACE_GENERATION_DOC_KEY);
   return { raw, storage, auth, engine, docs };
 }
 it('reproduces an oversized aggregate and preserves all 18 categories through logout and restart', async () => {
@@ -61,8 +63,9 @@ it('blocks logout on quota failure with the old snapshot, live data and session 
     key = cloudWorkspaceKey('owner');
   await engine.parkWorkspace('owner');
   const previous = await storage.getItem(key);
-  docs[SYNCABLE_STORAGE_KEYS[0]] = JSON.stringify({ pending: 'new change', data: 'x'.repeat(128*1024) });
-  await storage.setItem(SYNCABLE_STORAGE_KEYS[0],docs[SYNCABLE_STORAGE_KEYS[0]]);
+  const pending = JSON.stringify({ pending: 'new change', data: 'x'.repeat(128*1024) });
+  docs[SYNCABLE_STORAGE_KEYS[0]] = pending;
+  await storage.setItem(SYNCABLE_STORAGE_KEYS[0], pending);
   raw.fail = true;
   assert.equal((await engine.signOut()).ok, false);
   assert.equal(engine.getState().lastError, 'local_quota');

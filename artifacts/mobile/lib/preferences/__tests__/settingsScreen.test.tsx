@@ -26,6 +26,9 @@ async function press(id: string) {
   await act(async () => {
     (node(id).props.onPress ?? node(id).props.onToggle)();
   });
+  await act(async () => {
+    await preferencesStore.whenIdle();
+  });
 }
 
 describe('settings screen', () => {
@@ -76,6 +79,7 @@ describe('settings screen', () => {
     assert.equal(preferencesStore.getPreferences().language, 'en');
     await act(async () => {
       state.confirmation!();
+      await preferencesStore.whenIdle();
     });
     assert.equal(preferencesStore.getPreferences().coordinatesEnabled, true);
     assert.equal(preferencesStore.getPreferences().language, 'fr');
@@ -91,6 +95,9 @@ describe('settings screen', () => {
     await act(async () => {
       track().props.onValueChange(1.8);
     });
+    await act(async () => {
+      await preferencesStore.whenIdle();
+    });
     const saved = preferencesStore.getPreferences().visualProblemDifficulty;
     assert.notEqual(saved, 'all');
     await press('profil-visual-difficulty-slider-increase');
@@ -103,6 +110,9 @@ describe('settings screen', () => {
         nativeEvent: { actionName: 'decrement' },
       });
     });
+    await act(async () => {
+      await preferencesStore.whenIdle();
+    });
     assert.equal(
       preferencesStore.getPreferences().visualProblemDifficulty,
       saved,
@@ -110,12 +120,18 @@ describe('settings screen', () => {
     await act(async () => {
       track().props.onValueChange(-100);
     });
+    await act(async () => {
+      await preferencesStore.whenIdle();
+    });
     assert.equal(
       node('profil-visual-difficulty-slider-decrease').props.disabled,
       true,
     );
     await act(async () => {
       track().props.onValueChange(100);
+    });
+    await act(async () => {
+      await preferencesStore.whenIdle();
     });
     assert.equal(
       node('profil-visual-difficulty-slider-increase').props.disabled,
@@ -128,6 +144,9 @@ describe('settings screen', () => {
     await act(async () =>
       view.root.findByType(PuzzleFilterChip).props.onPress(),
     );
+    await act(async () => {
+      await preferencesStore.whenIdle();
+    });
     assert.equal(
       preferencesStore.getPreferences().visualProblemDifficulty,
       'all',
@@ -136,6 +155,9 @@ describe('settings screen', () => {
     await press('profil-row-stockfish-strength');
     await act(async () => {
       node('profil-stockfish-strength-slider-track').props.onValueChange(2.2);
+    });
+    await act(async () => {
+      await preferencesStore.whenIdle();
     });
     assert.equal(
       preferencesStore.getPreferences().stockfishStrengthBandId,
@@ -155,16 +177,25 @@ describe('settings screen', () => {
         }),
       );
     await key('ArrowRight');
+    await act(async () => {
+      await preferencesStore.whenIdle();
+    });
     assert.equal(
       preferencesStore.getPreferences().stockfishStrengthBandId,
       '1200-1400',
     );
     await key('Home');
+    await act(async () => {
+      await preferencesStore.whenIdle();
+    });
     assert.equal(
       preferencesStore.getPreferences().stockfishStrengthBandId,
       'lt800',
     );
     await key('End');
+    await act(async () => {
+      await preferencesStore.whenIdle();
+    });
     assert.equal(
       preferencesStore.getPreferences().stockfishStrengthBandId,
       'gt2200',

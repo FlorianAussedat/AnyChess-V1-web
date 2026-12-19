@@ -6,12 +6,14 @@
 import type { KeyValueStorage } from './KeyValueStorage.ts';
 import {
   isSharedBlock,
+  SHARED_INLINE_LIMIT,
   sharedReferences,
   usesSharedStorage,
 } from './sharedDocuments.ts';
 import { isSnapshotKey, snapshotReferences } from './snapshotStorage.ts';
 import { approximateBytes, type StorageFailure } from './storageDiagnostics.ts';
-import { CLOUD_SESSION_KEY } from '../cloud/syncableKeys.ts';
+import { CLOUD_SESSION_KEY, SYNCABLE_STORAGE_KEYS } from '../cloud/syncableKeys.ts';
+import { storageCategoryForKey } from './storageCategories.ts';
 import { PREVIEW_ASYNC_STORAGE_CEILING_BYTES } from './storageCauseAnalysis.ts';
 import type { PhysicalProbeReport } from './physicalStorageProbe.ts';
 
@@ -36,6 +38,10 @@ export type PhysicalDiagnosticFacts = {
   walBytes: number | null;
   shmBytes: number | null;
   journalBytes: number | null;
+  openingsDatabaseBytes: number | null;
+  openingsWalBytes: number | null;
+  scoreDatabaseBytes: number | null;
+  scoreWalBytes: number | null;
   freeBytes: number | null;
   pageSize: number | null;
   pageCount: number | null;
@@ -70,12 +76,20 @@ export type PhysicalHypothesis = {
   confidence: 'low' | 'medium' | 'high';
 };
 
+export type PhysicalCategoryMeasure = {
+  category: string;
+  bytes: number | null;
+  unreadable: boolean;
+};
+
 export type PhysicalDiagnosticReport = {
   version: 1;
   readOnly: true;
   status: 'complete' | 'partial' | 'unavailable';
   durationMs: number;
   facts: PhysicalDiagnosticFacts;
+  categories: PhysicalCategoryMeasure[];
+  scannedRows: number;
   hypotheses: PhysicalHypothesis[];
   errors: DiagnosticError[];
   lastFailure: {
@@ -94,6 +108,7 @@ export type PhysicalDiagnosticOptions = {
   probe?: () => Promise<PhysicalProbeReport>;
   readLastFailure?: () => StorageFailure | null;
   onPartial?: (report: PhysicalDiagnosticReport) => void;
+  onProgress?: (progress: { scannedRows: number; keyCount: number | null }) => void;
   now?: () => number;
 };
 
@@ -200,6 +215,10 @@ function emptyFacts(): PhysicalDiagnosticFacts {
     walBytes: null,
     shmBytes: null,
     journalBytes: null,
+    openingsDatabaseBytes: null,
+    openingsWalBytes: null,
+    scoreDatabaseBytes: null,
+    scoreWalBytes: null,
     freeBytes: null,
     pageSize: null,
     pageCount: null,
@@ -237,18 +256,54 @@ function applyProbe(facts: PhysicalDiagnosticFacts, probe: PhysicalProbeReport):
   facts.quotaKind = probe.quotaKind;
   const primary =
     probe.asyncStorage.find((db) => db.file.status === 'measured') ?? null;
-  if (!primary) return;
-  facts.databaseFileBytes = primary.file.bytes ?? null;
-  facts.walBytes = primary.wal.bytes ?? (primary.wal.status === 'absent' ? 0 : null);
-  facts.shmBytes = primary.shm.bytes ?? (primary.shm.status === 'absent' ? 0 : null);
-  facts.journalBytes =
-    primary.journal.bytes ?? (primary.journal.status === 'absent' ? 0 : null);
-  if (primary.header.status === 'measured') {
-    facts.pageSize = primary.header.pageSize ?? null;
-    facts.pageCount = primary.header.pageCount ?? null;
-    facts.freelistCount = primary.header.freelistCount ?? null;
-    facts.maxPageCount = primary.header.maxPageCount;
+  if (primary) {
+    facts.databaseFileBytes = primary.file.bytes ?? null;
+    facts.walBytes = primary.wal.bytes ?? (primary.wal.status === 'absent' ? 0 : null);
+    facts.shmBytes = primary.shm.bytes ?? (primary.shm.status === 'absent' ? 0 : null);
+    facts.journalBytes =
+      primary.journal.bytes ?? (primary.journal.status === 'absent' ? 0 : null);
+    if (primary.header.status === 'measured') {
+      facts.pageSize = primary.header.pageSize ?? null;
+      facts.pageCount = primary.header.pageCount ?? null;
+      facts.freelistCount = primary.header.freelistCount ?? null;
+      facts.maxPageCount = primary.header.maxPageCount;
+    }
   }
+  const openings = probe.expoSqlite.filter((db) => db.name === 'anychess_openings_v1.db');
+  const scores = probe.expoSqlite.filter((db) => db.name.startsWith('anychess-opening-score-'));
+  facts.openingsDatabaseBytes = sumMeasured(
+    openings.map((db) => (db.file.status === 'measured' ? db.file.bytes : undefined)),
+  );
+  facts.openingsWalBytes = sumMeasured(
+    openings
+      .filter((db) => db.file.status === 'measured')
+      .map((db) =>
+        db.wal.status === 'measured' ? db.wal.bytes : db.wal.status === 'absent' ? 0 : undefined,
+      ),
+  );
+  facts.scoreDatabaseBytes = sumMeasured(
+    scores.map((db) => (db.file.status === 'measured' ? db.file.bytes : undefined)),
+  );
+  facts.scoreWalBytes = sumMeasured(
+    scores
+      .filter((db) => db.file.status === 'measured')
+      .map((db) =>
+        db.wal.status === 'measured' ? db.wal.bytes : db.wal.status === 'absent' ? 0 : undefined,
+      ),
+  );
+}
+
+function looksReconstructed(key: string, raw: string | null): boolean {
+  if (raw == null || !usesSharedStorage(key)) return false;
+  if (
+    raw.startsWith(SHARED_ROOT) ||
+    raw.startsWith('@anychess/snapshot-chunks/1:') ||
+    raw.startsWith('@literal/1:') ||
+    raw.startsWith('@deflate/1:')
+  ) {
+    return false;
+  }
+  return raw.length >= SHARED_INLINE_LIMIT;
 }
 
 function hypothesesAfterErrors(input: {
@@ -310,10 +365,40 @@ export async function runPhysicalDiagnostic(
   const errors: DiagnosticError[] = [];
   const steps: PhysicalDiagnosticReport['steps'] = [];
   const facts = emptyFacts();
+  const reconstructing = typeof storage.diagnoseStorage === 'function';
+  if (reconstructing) {
+    errors.push({ source: 'inventory', status: 'unavailable' });
+    facts.inventoryComplete = false;
+    facts.referencesComplete = false;
+    steps.push({ phase: 'inventory', status: 'unavailable' });
+  }
   const values = new Map<string, string | null>();
+  const unreadableKeys = new Set<string>();
   const referenced = new Set<string>();
   let uncertain = false;
   let keys: string[] = [];
+  let scannedRows = 0;
+
+  const measureCategories = (): PhysicalCategoryMeasure[] =>
+    SYNCABLE_STORAGE_KEYS.map((key) => {
+      const category = storageCategoryForKey(key) ?? 'unmapped';
+      if (unreadableKeys.has(key)) return { category, bytes: null, unreadable: true };
+      if (!values.has(key)) return { category, bytes: null, unreadable: false };
+      const raw = values.get(key) ?? null;
+      if (raw == null) return { category, bytes: 0, unreadable: false };
+      if (raw.startsWith(SHARED_ROOT) || isSnapshotKey(key)) {
+        const refs = referencesFromPhysicalRoot(key, raw);
+        if (refs.uncertain) return { category, bytes: null, unreadable: true };
+        let bytes = 0;
+        for (const part of refs.keys) {
+          const chunk = values.get(part);
+          if (chunk == null) return { category, bytes: null, unreadable: true };
+          bytes += chunk.length;
+        }
+        return { category, bytes: refs.keys.length ? bytes : raw.length, unreadable: false };
+      }
+      return { category, bytes: raw.length, unreadable: false };
+    });
 
   const publish = (status: PhysicalDiagnosticReport['status']) => {
     const report: PhysicalDiagnosticReport = {
@@ -322,6 +407,8 @@ export async function runPhysicalDiagnostic(
       status,
       durationMs: now() - started,
       facts: { ...facts },
+      categories: measureCategories(),
+      scannedRows,
       hypotheses: [],
       errors: [...errors],
       lastFailure: null,
@@ -335,7 +422,9 @@ export async function runPhysicalDiagnostic(
     errors.push({ source, status });
   };
 
-  if (typeof storage.getAllKeys !== 'function') {
+  if (reconstructing) {
+    steps.push({ phase: 'enumerate', status: 'unavailable' });
+  } else if (typeof storage.getAllKeys !== 'function') {
     fail('enumerate', 'unavailable');
     steps.push({ phase: 'enumerate', status: 'unavailable' });
   } else {
@@ -360,11 +449,11 @@ export async function runPhysicalDiagnostic(
       steps.push({ phase: 'enumerate', status: 'api_error' });
     }
   }
-  publish(errors.length ? 'partial' : 'partial');
+  publish('partial');
 
   let physicalBytes = 0;
   let measuredValues = 0;
-  for (const key of keys) {
+  for (const key of reconstructing ? [] : keys) {
     if (now() >= deadlineAt) {
       fail('read', 'timeout');
       break;
@@ -395,6 +484,11 @@ export async function runPhysicalDiagnostic(
         break;
       }
       const raw = read.value;
+      if (looksReconstructed(key, raw)) {
+        fail('inventory', 'unavailable');
+        uncertain = true;
+        break;
+      }
       values.set(key, raw);
       if (raw != null) {
         const size = approximateBytes(raw);
@@ -416,8 +510,12 @@ export async function runPhysicalDiagnostic(
       }
     } catch {
       fail('read', 'api_error');
+      unreadableKeys.add(key);
       uncertain = true;
     }
+    scannedRows += 1;
+    options.onProgress?.({ scannedRows, keyCount: facts.keyCount });
+    if (scannedRows % 250 === 0) publish('partial');
   }
   if (measuredValues > 0 || facts.keyCount === 0) facts.physicalValueBytes = physicalBytes;
   steps.push({
@@ -433,7 +531,7 @@ export async function runPhysicalDiagnostic(
   facts.referencedBlockCount = referenced.size;
 
   let mutated = false;
-  if (typeof storage.getAllKeys === 'function' && facts.keyCount != null) {
+  if (!reconstructing && typeof storage.getAllKeys === 'function' && facts.keyCount != null) {
     try {
       const again = await settle(
         Promise.resolve(storage.getAllKeys()),
@@ -473,9 +571,12 @@ export async function runPhysicalDiagnostic(
   if (mutated) fail('stability', 'unavailable');
 
   const inventoryComplete =
+    !reconstructing &&
     facts.keyCount != null &&
     !errors.some((error) =>
-      ['enumerate', 'read', 'rows', 'reads', 'bytes', 'stability'].includes(error.source),
+      ['inventory', 'enumerate', 'read', 'rows', 'reads', 'bytes', 'stability'].includes(
+        error.source,
+      ),
     ) &&
     !uncertain &&
     !mutated;
@@ -587,7 +688,10 @@ export async function runPhysicalDiagnostic(
   }
 
   const hypotheses = hypothesesAfterErrors({ facts, errors, lastFailure });
-  const unavailable = facts.keyCount == null && facts.physicalValueBytes == null;
+  const unavailable =
+    facts.keyCount == null &&
+    facts.physicalValueBytes == null &&
+    facts.databaseFileBytes == null;
   const complete =
     facts.inventoryComplete &&
     errors.length === 0 &&
@@ -599,6 +703,8 @@ export async function runPhysicalDiagnostic(
     status: unavailable ? 'unavailable' : complete ? 'complete' : 'partial',
     durationMs: now() - started,
     facts,
+    categories: measureCategories(),
+    scannedRows,
     hypotheses,
     errors,
     lastFailure,

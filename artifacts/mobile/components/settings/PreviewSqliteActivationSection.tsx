@@ -1,14 +1,13 @@
 /**
  * Preview-only, device-local SQLite arming. Default disarmed.
- * Compile-time flags stay OFF; this record can later enable migration
- * without producing a new APK. Hidden on Stable / Dev / Lab.
+ * Compile-time flags stay OFF, and this screen cannot arm migration.
+ * Hidden on Stable / Dev / Lab.
  */
 import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useColors } from '@/hooks/useColors';
 import { useTranslation } from '@/hooks/useTranslation';
 import { DesignTokens } from '@/constants/designTokens';
-import { confirmAction } from '@/lib/openings/confirmAction';
 import { rawAsyncKeyValueStorage } from '@/lib/storage/AsyncKeyValueStorage';
 import {
   isPreviewAppClient,
@@ -78,28 +77,7 @@ export function PreviewSqliteActivationSection() {
             {t('settings.previewSqliteDisarm')}
           </Text>
         </Pressable>
-      ) : (
-        <Pressable
-          testID="preview-sqlite-arm-migrate"
-          onPress={() => {
-            confirmAction(
-              t('settings.previewSqliteArmMigrateTitle'),
-              t('settings.previewSqliteArmMigrateBody'),
-              () => {
-                void persist(true);
-              },
-            );
-          }}
-          style={({ pressed }) => [
-            styles.btn,
-            { borderColor: colors.border, opacity: pressed ? 0.7 : 1 },
-          ]}
-        >
-          <Text style={{ color: colors.foreground }}>
-            {t('settings.previewSqliteArmMigrate')}
-          </Text>
-        </Pressable>
-      )}
+      ) : null}
       {restartHint ? (
         <Text style={[styles.hint, { color: colors.mutedForeground }]}>
           {t('settings.previewSqliteRestart')}

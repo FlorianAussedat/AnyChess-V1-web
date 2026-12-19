@@ -14,6 +14,7 @@ import { isExtendedSyncableStorageKey } from '../cloud/syncableKeys.ts';
 import { isExcludedBackupKey } from './excluded.ts';
 import {
   docsIntegrityDigest,
+  scopeIntegrityDigest,
   utf8ByteLength,
   verifyDocsIntegrity,
 } from './integrity.ts';
@@ -72,6 +73,7 @@ export async function buildEnvelope(input: {
     integrity: {
       algorithm: 'sha256',
       digest: await docsIntegrityDigest(docs),
+      scopeDigest: await scopeIntegrityDigest(input.accountScope.ownerId, docs),
     },
     docs,
   };
@@ -372,6 +374,15 @@ export async function validateBackupEnvelope(
     ))
   ) {
     return { ok: false, issue: 'bad-integrity' };
+  }
+  if (envelope.integrity.scopeDigest != null) {
+    if (
+      typeof envelope.integrity.scopeDigest !== 'string' ||
+      envelope.integrity.scopeDigest !==
+        (await scopeIntegrityDigest(envelope.accountScope.ownerId, envelope.docs))
+    ) {
+      return { ok: false, issue: 'bad-integrity', detail: 'owner-scope' };
+    }
   }
   return {
     ok: true,

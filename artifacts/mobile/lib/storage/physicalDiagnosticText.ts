@@ -16,6 +16,10 @@ export function physicalDiagnosticText(report: PhysicalDiagnosticReport): string
     `walBytes:${f.walBytes ?? 'unavailable'}`,
     `shmBytes:${f.shmBytes ?? 'unavailable'}`,
     `journalBytes:${f.journalBytes ?? 'unavailable'}`,
+    `openingsDatabaseBytes:${f.openingsDatabaseBytes ?? 'unavailable'}`,
+    `openingsWalBytes:${f.openingsWalBytes ?? 'unavailable'}`,
+    `scoreDatabaseBytes:${f.scoreDatabaseBytes ?? 'unavailable'}`,
+    `scoreWalBytes:${f.scoreWalBytes ?? 'unavailable'}`,
     `freeBytes:${f.freeBytes ?? 'unavailable'}`,
     `pageSize:${f.pageSize ?? 'unavailable'}`,
     `pageCount:${f.pageCount ?? 'unavailable'}`,
@@ -35,6 +39,11 @@ export function physicalDiagnosticText(report: PhysicalDiagnosticReport): string
     `cleanupAllowed:${f.cleanupAllowed}`,
     `writes:${f.writes}`,
     `sessionSecretsRead:${f.sessionSecretsRead}`,
+    'section:categories',
+    ...report.categories.map(
+      (row) =>
+        `category:${row.category}:${row.unreadable ? 'unreadable' : (row.bytes ?? 'unavailable')}`,
+    ),
     'section:errors',
     ...report.errors.map((error) => `error:${error.source}:${error.status}`),
     'section:failure',

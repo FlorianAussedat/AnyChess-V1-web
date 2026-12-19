@@ -26,13 +26,10 @@ import {
   GUEST_OWNER_ID,
 } from '@/lib/cloud/syncableKeys';
 import {
-  createPersonalBackup,
   pickPersonalBackupFile,
   previewPersonalBackup,
   readLastPersonalBackupMeta,
   restorePersonalBackup,
-  transferPersonalBackupFile,
-  writeLastPersonalBackupMeta,
   type BackupInventory,
   type BackupPreview,
   type LastPersonalBackupMeta,
@@ -44,8 +41,11 @@ import {
   formatPersonalBackupFailure,
   isPersonalBackupAdmissionSuspended,
 } from '@/lib/personalBackup/backupFailure';
-import { writePersonalBackupCreateArtifact } from '@/lib/personalBackup/createArtifact';
-import { decodeAndValidateBackup } from '@/lib/personalBackup/format';
+import {
+  createAndOfferPersonalBackup,
+  recoverAndOfferPersonalBackup,
+} from '@/lib/personalBackup/backupFlow';
+import { readRecoverablePersonalBackup } from '@/lib/personalBackup/createArtifact';
 import { readSyncableDocs } from '@/lib/cloud/accountSpace';
 import { getActiveGameLibraryStore } from '@/lib/gameLibrary/activeLibraryStore';
 
@@ -194,108 +194,84 @@ export default function SauvegardesScreen() {
     setTransferPhase('idle');
     setProgressLabel(t('backup.progressCollect'));
     try {
-      const created = await createPersonalBackup({
-        includeScore: true,
-        onProgress: (p) => {
-          if (p.phase === 'collect') setProgressLabel(t('backup.progressCollect'));
-          if (p.phase === 'encode') setProgressLabel(t('backup.progressEncode'));
-          if (p.phase === 'write') setProgressLabel(t('backup.progressWrite'));
+      const flow = await createAndOfferPersonalBackup({
+        storage: defaultKeyValueStorage,
+        requireArtifact: Platform.OS !== 'web',
+        onProgress: (phase) => {
+          if (phase === 'collect') setProgressLabel(t('backup.progressCollect'));
+          if (phase === 'encode') setProgressLabel(t('backup.progressEncode'));
+          if (phase === 'write') setProgressLabel(t('backup.progressWrite'));
+          if (phase === 'export') setProgressLabel(t('files.export'));
         },
       });
-      const decoded = await decodeAndValidateBackup(created.fileText);
-      if (!decoded.ok) {
-        throw new Error(`export_self_invalid:${decoded.issue}`);
-      }
-      // Create phase: write + read back the internal .anychess before any SAF / share.
-      const artifact = await writePersonalBackupCreateArtifact(
-        created.filename,
-        created.fileText,
-      );
-      if (Platform.OS !== 'web' && !artifact) {
-        throw new Error('create_artifact_missing');
+      if (flow.create !== 'ok' || !flow.filename || !flow.meta) {
+        throw flow.error ?? new Error('create_artifact_missing');
       }
       setCreateProof({
-        filename: created.filename,
-        byteSize: artifact?.byteSize ?? created.byteSize,
-        artifactName: artifact?.artifactName ?? created.filename,
+        filename: flow.filename,
+        byteSize: flow.artifact?.byteSize ?? flow.meta.byteSize,
+        artifactName: flow.artifact?.artifactName ?? flow.filename,
       });
       setCreatePhase('ok');
-      setLiveInventory(created.meta.inventory);
-      setLastFileSize(artifact?.byteSize ?? created.byteSize);
-      await writeLastPersonalBackupMeta(defaultKeyValueStorage, {
-        ...created.meta,
-        byteSize: artifact?.byteSize ?? created.byteSize,
-      });
-      setMeta({
-        ...created.meta,
-        byteSize: artifact?.byteSize ?? created.byteSize,
-      });
+      setLiveInventory(flow.meta.inventory);
+      setLastFileSize(flow.artifact?.byteSize ?? flow.meta.byteSize);
+      if (flow.metadata === 'ok') setMeta(flow.meta);
+      if (flow.metadata === 'failed') setError(t('backup.metadataWarning'));
       setExportPhase('pending');
       setTransferPhase('pending');
-      setProgressLabel(t('files.export'));
-      const exported = await transferPersonalBackupFile(
-        'file',
-        created.filename,
-        created.fileText,
-      );
-      if (exported.kind === 'saved') {
+      if (flow.export === 'saved') {
         setExportPhase('saved');
         setSharePhase('skipped');
         setTransferPhase('saved');
         presentAppDialog({
           title: t('backup.title'),
-          message: t('backup.savedToFolder', { filename: created.filename }),
+          message: t('backup.savedToFolder', { filename: flow.filename }),
           variant: 'info',
           actions: [{ label: t('common.close'), onPress: () => {} }],
         });
         return;
       }
-      if (exported.kind === 'cancelled') {
+      if (flow.export === 'cancelled') {
         setExportPhase('cancelled');
         setSharePhase('skipped');
         setTransferPhase('cancelled');
         return;
       }
-      if (exported.kind === 'downloadStarted') {
+      if (flow.export === 'downloadStarted') {
         setExportPhase('unavailable');
         setSharePhase('skipped');
         setTransferPhase('download-started');
         presentAppDialog({
           title: t('backup.title'),
           message: t('backup.downloadStarted', {
-            filename: created.filename,
+            filename: flow.filename,
           }),
           variant: 'info',
           actions: [{ label: t('common.close'), onPress: () => {} }],
         });
         return;
       }
-      setExportPhase(exported.kind === 'failed' ? 'failed' : 'unavailable');
-      const shared = await transferPersonalBackupFile(
-        'share',
-        created.filename,
-        created.fileText,
-      );
-      if (shared.kind === 'sharedFile') {
+      setExportPhase(flow.export === 'failed' ? 'failed' : 'unavailable');
+      if (flow.share === 'sharedFile') {
         setSharePhase('file');
         setTransferPhase('shared-file');
         presentAppDialog({
           title: t('backup.title'),
-          message: t('backup.sharedFile', { filename: created.filename }),
+          message: t('backup.sharedFile', { filename: flow.filename }),
           variant: 'info',
           actions: [{ label: t('common.close'), onPress: () => {} }],
         });
         return;
       }
-      if (shared.kind === 'cancelled') {
+      if (flow.share === 'cancelled') {
         setSharePhase('cancelled');
         setTransferPhase('cancelled');
         return;
       }
-      setSharePhase(shared.kind === 'failed' ? 'failed' : 'unavailable');
+      setSharePhase(flow.share === 'failed' ? 'failed' : 'unavailable');
       setTransferPhase('failed');
       const failure = classifyPersonalBackupFailure(
-        shared.kind === 'unavailable' || exported.kind === 'unavailable'
+        flow.share === 'unavailable' || flow.export === 'unavailable'
           ? 'transfer_unavailable'
           : 'transfer_failed',
         'transfer',
@@ -306,16 +282,71 @@ export default function SauvegardesScreen() {
       setCreatePhase((prev) => (prev === 'ok' ? prev : 'failed'));
       setTransferPhase('failed');
       const failure = classifyPersonalBackupFailure(error);
+      const message = error instanceof Error ? error.message : String(error);
       const userKey =
         failure.code === 'score_attachment_too_large'
           ? 'backup.scoreBackupTooLarge'
-          : 'backup.createFailed';
+          : /account_session_unknown/.test(message)
+            ? 'backup.sessionUnknown'
+            : /account_changed/.test(message)
+              ? 'backup.accountChanged'
+              : 'backup.createFailed';
       setError(formatPersonalBackupFailure(failure, t(userKey)));
     } finally {
       setBusy(false);
       setProgressLabel(null);
       // Never let inventory probe overwrite create/transfer diagnostics.
       await refresh({ retainError: true });
+    }
+  };
+
+  const onRecoverExport = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const owner =
+        (await defaultKeyValueStorage.getItem(CLOUD_ACTIVE_USER_KEY)) ??
+        GUEST_OWNER_ID;
+      const recovered = await readRecoverablePersonalBackup(owner);
+      if (!recovered) {
+        setError(t('backup.recoverMissing'));
+        return;
+      }
+      const flow = await recoverAndOfferPersonalBackup({
+        ownerId: owner,
+        storage: defaultKeyValueStorage,
+      });
+      setCreateProof({
+        filename: recovered.filename,
+        byteSize: recovered.byteSize,
+        artifactName: recovered.artifactName,
+      });
+      setCreatePhase('ok');
+      if (flow.export === 'saved' || flow.share === 'sharedFile') {
+        setExportPhase(flow.export === 'saved' ? 'saved' : 'unavailable');
+        setSharePhase(flow.share === 'sharedFile' ? 'file' : 'skipped');
+        setTransferPhase(flow.export === 'saved' ? 'saved' : 'shared-file');
+        return;
+      }
+      if (flow.export === 'cancelled' || flow.share === 'cancelled') {
+        setTransferPhase('cancelled');
+        return;
+      }
+      setTransferPhase('failed');
+      const transferMessage = String(flow.error ?? '');
+      setError(
+        /account_session_unknown/.test(transferMessage)
+          ? t('backup.sessionUnknown')
+          : /account_changed/.test(transferMessage)
+            ? t('backup.accountChanged')
+            : t('backup.createFailed'),
+      );
+    } catch (error) {
+      const failure = classifyPersonalBackupFailure(error, 'transfer');
+      setError(formatPersonalBackupFailure(failure, t('backup.createFailed')));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -600,6 +631,29 @@ export default function SauvegardesScreen() {
           }}
         >
           {t('backup.create')}
+        </Text>
+      </Pressable>
+
+      <Pressable
+        onPress={() => void onRecoverExport()}
+        disabled={busy}
+        style={({ pressed }) => [
+          styles.secondaryBtn,
+          {
+            borderColor: colors.border,
+            opacity: busy ? 0.5 : pressed ? 0.85 : 1,
+          },
+        ]}
+        testID="sauvegardes-recover"
+      >
+        <Text
+          style={{
+            color: colors.foreground,
+            fontFamily: DesignTokens.typography.weightSemiBold,
+            textAlign: 'center',
+          }}
+        >
+          {t('backup.recoverExport')}
         </Text>
       </Pressable>
 

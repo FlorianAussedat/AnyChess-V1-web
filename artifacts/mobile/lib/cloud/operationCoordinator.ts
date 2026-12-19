@@ -31,6 +31,8 @@ export type CloudOperationLock = {
   ownerId: string | null;
   startedAtIso: string;
   detail?: string;
+  /** Device workspace this lock belongs to. Independent clients do not share it. */
+  storage: KeyValueStorage;
 };
 
 export type BeginOperationResult =
@@ -136,6 +138,7 @@ function nextToken(): string {
 
 export class CloudOperationCoordinator {
   private lock: CloudOperationLock | null = null;
+  private readonly locks = new Map<KeyValueStorage, CloudOperationLock>();
   private chain: Promise<unknown> = Promise.resolve();
   /** Serializes tryBegin so async pre-checks cannot race two acquisitions. */
   private acquireGate: Promise<void> = Promise.resolve();
@@ -145,12 +148,19 @@ export class CloudOperationCoordinator {
     this.storage = storage;
   }
 
-  getLock(): CloudOperationLock | null {
-    return this.lock;
+  getLock(storage: KeyValueStorage = this.storage): CloudOperationLock | null {
+    return this.locks.get(storage) ?? (storage === this.storage ? this.lock : null);
+  }
+
+  hasLockKind(kind: CloudOperationKind): boolean {
+    for (const held of this.locks.values()) {
+      if (held.kind === kind) return true;
+    }
+    return this.lock?.kind === kind;
   }
 
   isBusy(): boolean {
-    return this.lock != null;
+    return this.getLock() != null;
   }
 
   /**
@@ -186,20 +196,23 @@ export class CloudOperationCoordinator {
     liveStorage?: KeyValueStorage,
   ): Promise<BeginOperationResult> {
     const space = liveStorage ?? this.storage;
-    if (this.lock) {
+    const held = this.locks.get(space) ?? null;
+    if (space === this.storage) this.lock = held;
+    if (held) {
       // Auth / account switch preempts an in-flight sync: CloudSyncEngine
       // bumpSession() already invalidates the transfer; do not block logout.
       if (
-        this.lock.kind === 'sync' &&
+        held.kind === 'sync' &&
         (kind === 'sign-out' ||
           kind === 'sign-in' ||
           kind === 'account-switch')
       ) {
+        this.locks.delete(space);
         this.lock = null;
       } else {
-        const blocked = BLOCKS[kind].includes(this.lock.kind);
-        if (blocked || this.lock.kind === kind) {
-          return { ok: false, reason: 'busy', heldBy: this.lock };
+        const blocked = BLOCKS[kind].includes(held.kind);
+        if (blocked || held.kind === kind) {
+          return { ok: false, reason: 'busy', heldBy: held };
         }
       }
     }
@@ -216,7 +229,7 @@ export class CloudOperationCoordinator {
         return {
           ok: false,
           reason: 'recovery-unresolved',
-          heldBy: this.lock,
+          heldBy: this.locks.get(space) ?? null,
           detail: 'unresolved_personal_backup_recovery',
         };
       }
@@ -225,7 +238,7 @@ export class CloudOperationCoordinator {
         return {
           ok: false,
           reason: 'journal-active',
-          heldBy: this.lock,
+          heldBy: this.locks.get(space) ?? null,
           detail: journal.phase,
         };
       }
@@ -233,17 +246,19 @@ export class CloudOperationCoordinator {
 
     // Re-check lock after awaits — another waiter's preempt may have cleared sync,
     // but a newer lock must never be overwritten.
-    if (this.lock) {
-      const blocked = BLOCKS[kind].includes(this.lock.kind);
-      if (blocked || this.lock.kind === kind) {
-        return { ok: false, reason: 'busy', heldBy: this.lock };
+    const current = this.locks.get(space) ?? null;
+    if (space === this.storage) this.lock = current;
+    if (current) {
+      const blocked = BLOCKS[kind].includes(current.kind);
+      if (blocked || current.kind === kind) {
+        return { ok: false, reason: 'busy', heldBy: current };
       }
     }
 
     if (
-      this.lock?.ownerId &&
+      current?.ownerId &&
       ownerId &&
-      this.lock.ownerId !== ownerId &&
+      current.ownerId !== ownerId &&
       (kind === 'personal-restore' ||
         kind === 'cloud-backup-restore' ||
         kind === 'cloud-backup-create' ||
@@ -252,8 +267,8 @@ export class CloudOperationCoordinator {
       return {
         ok: false,
         reason: 'owner-mismatch',
-        heldBy: this.lock,
-        detail: `${this.lock.ownerId}->${ownerId}`,
+        heldBy: current,
+        detail: `${current?.ownerId}->${ownerId}`,
       };
     }
 
@@ -270,17 +285,18 @@ export class CloudOperationCoordinator {
         return {
           ok: false,
           reason: 'live-owner-mismatch',
-          heldBy: this.lock,
+          heldBy: current,
           detail: `${liveOwner}->${ownerId}`,
         };
       }
     }
 
     // Final busy check immediately before assign (atomic under acquireGate).
-    if (this.lock) {
-      const blocked = BLOCKS[kind].includes(this.lock.kind);
-      if (blocked || this.lock.kind === kind) {
-        return { ok: false, reason: 'busy', heldBy: this.lock };
+    const latest = this.locks.get(space) ?? null;
+    if (latest) {
+      const blocked = BLOCKS[kind].includes(latest.kind);
+      if (blocked || latest.kind === kind) {
+        return { ok: false, reason: 'busy', heldBy: latest };
       }
     }
 
@@ -290,8 +306,10 @@ export class CloudOperationCoordinator {
       ownerId,
       startedAtIso: new Date().toISOString(),
       detail,
+      storage: space,
     };
-    this.lock = next;
+    this.locks.set(space, next);
+    this.lock = space === this.storage ? next : this.lock;
     return { ok: true, lock: next };
   }
 
@@ -305,8 +323,14 @@ export class CloudOperationCoordinator {
 
   /** Release only when the token matches the current lock. */
   endByToken(token: string): void {
-    if (!token || !this.lock) return;
-    if (this.lock.token === token) this.lock = null;
+    if (!token) return;
+    for (const [storage, held] of this.locks) {
+      if (held.token === token) {
+        this.locks.delete(storage);
+        if (this.lock?.token === token) this.lock = this.locks.get(this.storage) ?? null;
+        return;
+      }
+    }
   }
 
   /**
@@ -341,11 +365,11 @@ export class CloudOperationCoordinator {
       const held = began.lock;
       const expected = ownerId;
       const assertOwner = async () => {
-        if (this.lock?.token !== held.token) {
+        if (this.locks.get(space)?.token !== held.token) {
           throw new Error(`cloud_op_token_lost:${held.token}`);
         }
         if (expected == null) return;
-        if (this.lock?.ownerId && this.lock.ownerId !== expected) {
+        if (this.locks.get(space)?.ownerId && this.locks.get(space)?.ownerId !== expected) {
           throw new Error(`cloud_op_owner_changed:${expected}`);
         }
         const liveOwner =
@@ -382,11 +406,13 @@ export function __resetCloudOperationCoordinatorForTests(
 ): CloudOperationCoordinator {
   const target = cloudOperationCoordinator as unknown as {
     lock: CloudOperationLock | null;
+    locks: Map<KeyValueStorage, CloudOperationLock>;
     chain: Promise<unknown>;
     acquireGate: Promise<void>;
     storage: KeyValueStorage;
   };
   target.lock = null;
+  target.locks.clear();
   target.chain = Promise.resolve();
   target.acquireGate = Promise.resolve();
   target.storage = storage;
