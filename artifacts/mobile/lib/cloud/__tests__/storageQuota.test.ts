@@ -9,6 +9,7 @@ import {
   cloudWorkspaceKey,
   CLOUD_ACTIVE_USER_KEY,
 } from '../syncableKeys.ts';
+import { WORKSPACE_GENERATION_DOC_KEY } from '../workspaceGeneration.ts';
 import { readBackupIndex } from '../backupIndex.ts';
 import { snapshotHash, SNAPSHOT_CHUNK_SIZE } from '../../storage/snapshotStorage.ts';
 import { setCloudTransferReadersForTests } from '../syncTransport.ts';
@@ -241,7 +242,10 @@ it('fits active copies, one verified backup and one workspace for all syncable l
   assert.ok(p.raw.size() < 6 * 1024 * 1024);
   assert.equal((await p.engine.signOut()).ok, true);
   const copy = JSON.parse((await p.storage.getItem(first))!);
-  assert.equal(Object.keys(copy.docs).length, SYNCABLE_STORAGE_KEYS.length);
+  assert.deepEqual(
+    Object.keys(copy.docs).sort(),
+    [...SYNCABLE_STORAGE_KEYS, WORKSPACE_GENERATION_DOC_KEY].sort(),
+  );
 });
 
 it('coalesces simultaneous identical backups without duplicate roots or index entries', async () => {

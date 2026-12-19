@@ -86,6 +86,8 @@ export type CloudEngineState = {
   lastSyncedAt: string | null;
   /** True when document sync finished but score RPCs are absent from production. */
   scoreSchemaPending?: boolean;
+  /** True when the local score journal could not be prepared. Not a missing RPC. */
+  scoreStoreUnavailable?: boolean;
   pendingConfirmationEmail: string | null;
   pendingConfirmationReason: PendingConfirmationReason | null;
   /** False until the saved session has been read. Avoids flashing the guest screen. */
@@ -99,6 +101,7 @@ const emptyState = (): CloudEngineState => ({
   lastBackupKey: null,
   lastSyncedAt: null,
   scoreSchemaPending: false,
+  scoreStoreUnavailable: false,
   pendingConfirmationEmail: null,
   pendingConfirmationReason: null,
   sessionReady: false,
@@ -131,6 +134,7 @@ export class CloudSyncEngine {
   private authFlightEpoch = 0;
   private authFlightKey = '';
   private authAbandoned?: () => boolean;
+  private authLockToken: string | null = null;
   private syncFlight: Promise<CloudEngineState> | null = null;
   private retryAttempt = 0;
   private quotaBlocked = false;
@@ -996,7 +1000,7 @@ export class CloudSyncEngine {
   private async signOutAdmitted(): Promise<{ ok: true } | { ok: false; error: 'unexpected'; reason?: CloudErrorKind }> {
     this.releaseAccountDeletion();
     const accountId = this.state.user?.id ?? null;
-    const began = await cloudOperationCoordinator.tryBegin('sign-out', accountId);
+    const began = await cloudOperationCoordinator.tryBegin('sign-out', accountId, undefined, this.storage);
     if (!began.ok) {
       return { ok: false, error: 'unexpected', reason: 'unexpected' };
     }
@@ -1079,6 +1083,12 @@ export class CloudSyncEngine {
     if (this.authFlight && this.authFlightEpoch === this.sessionEpoch && !this.authAbandoned?.()) {
       return this.authFlightKey === requestKey ? this.authFlight : Promise.resolve({ ok: false, error: 'unexpected' });
     }
+    // An abandoned attempt still holds the sign-in lock until its request returns.
+    // Release that lock so a new attempt can start; the late response stays discarded.
+    if (this.authAbandoned?.() && this.authLockToken) {
+      cloudOperationCoordinator.endByToken(this.authLockToken);
+      this.authLockToken = null;
+    }
     const authEpoch = this.sessionEpoch;
     const start = () => this.sessionIsCurrent(authEpoch)
       ? this.authenticateOnce(email, action, source, options)
@@ -1105,11 +1115,12 @@ export class CloudSyncEngine {
       return { ok: false as const, error: 'unconfigured' as const };
     }
     const lockKind = source === 'signin' ? 'sign-in' : 'account-switch';
-    const began = await cloudOperationCoordinator.tryBegin(lockKind, null, source);
+    const began = await cloudOperationCoordinator.tryBegin(lockKind, null, source, this.storage);
     if (!began.ok) {
       return { ok: false as const, error: 'unexpected' as const };
     }
     const authToken = began.lock.token;
+    this.authLockToken = authToken;
     let releaseAuthLock = true;
     const epoch = this.bumpSession();
     try {
@@ -1184,12 +1195,16 @@ export class CloudSyncEngine {
       if (!this.sessionIsCurrent(epoch)) return { ok: false as const, error: 'unexpected' as const };
       // Release before sync — performSync also takes the inter-op lock.
       cloudOperationCoordinator.endByToken(authToken);
+      if (this.authLockToken === authToken) this.authLockToken = null;
       releaseAuthLock = false;
       await authRequest(() => this.sync(), 2000).catch(() => undefined);
       if (this.state.user?.id !== result.user.id) return { ok: false as const, error: 'session_expired' as const };
       return result;
     } finally {
-      if (releaseAuthLock) cloudOperationCoordinator.endByToken(authToken);
+      if (releaseAuthLock) {
+        cloudOperationCoordinator.endByToken(authToken);
+        if (this.authLockToken === authToken) this.authLockToken = null;
+      }
       if(this.workspaceDb && this.sessionIsCurrent(epoch) && this.state.switchingWorkspace) {
         const owner=this.state.user?.id ?? GUEST_OWNER_ID;
         await this.assertWorkspace(owner);
@@ -1294,7 +1309,7 @@ export class CloudSyncEngine {
       this.setState({ user, status: 'waiting_wifi', lastError: null });
       return this.getState();
     }
-    this.setState({ user, status: 'syncing', lastError: null, scoreSchemaPending: false });
+    this.setState({ user, status: 'syncing', lastError: null, scoreSchemaPending: false, scoreStoreUnavailable: false });
     // Serialize against restore / account switch (Lot 10 inter-op lock).
     const began = await cloudOperationCoordinator.tryBegin(
       'sync',
@@ -1337,11 +1352,20 @@ export class CloudSyncEngine {
         await cloudStep('sync.backup', 'local', () => this.backupLocal(false));
       }
       const scoreRemote = this.remote.openingScoreRemote?.(ownerId);
-      const scoreGeneration = scoreRemote
-        ? await cloudStep('score.workspace_binding', 'local', async () =>
-          (await import('../openingScore/store.ts')).bindScoreWorkspace(ownerId, localGen?.generation ?? 0))
-        : undefined;
-      if (scoreRemote && (blockPush || scoreGeneration !== (remoteGen?.generation ?? 0))) {
+      let scoreGeneration: number | undefined;
+      let scoreStoreUnavailable = false;
+      if (scoreRemote) {
+        try {
+          scoreGeneration = await cloudStep('score.workspace_binding', 'local', async () =>
+            (await import('../openingScore/store.ts')).bindScoreWorkspace(ownerId, localGen?.generation ?? 0));
+        } catch (error) {
+          // A local score-journal failure is not a missing score RPC and must not
+          // stop document sync. Keep the local cause visible on the engine state.
+          scoreStoreUnavailable = true;
+          reportCloudError('score.workspace_binding', 'local', error);
+        }
+      }
+      if (scoreRemote && scoreGeneration !== undefined && (blockPush || scoreGeneration !== (remoteGen?.generation ?? 0))) {
         const { writePersistedCloudHold } = await import('../personalBackup/restoreJournal.ts');
         if (stale() || (await this.activeOwnerId()) !== ownerId || stale()) return this.getState();
         await writePersistedCloudHold(this.storage, {
@@ -1621,6 +1645,7 @@ export class CloudSyncEngine {
           lastSyncedAt: new Date().toISOString(),
           lastError: null,
           scoreSchemaPending,
+          scoreStoreUnavailable,
         });
         this.retryAttempt = 0;
       }

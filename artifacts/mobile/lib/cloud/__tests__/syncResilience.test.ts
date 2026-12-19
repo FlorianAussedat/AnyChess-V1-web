@@ -9,6 +9,7 @@ import { CloudSyncEngine, restoreBackup } from '../CloudSyncEngine.ts';
 import { MemoryCloudAuth, MemoryCloudRemote } from '../MemoryCloud.ts';
 import type { CloudDocument, CloudRemote } from '../types.ts';
 import { CLOUD_ACTIVE_USER_KEY, SYNCABLE_STORAGE_KEYS, cloudWorkspaceKey } from '../syncableKeys.ts';
+import { WORKSPACE_GENERATION_DOC_KEY } from '../workspaceGeneration.ts';
 import { readBackupIndex } from '../backupIndex.ts';
 import { setCloudTransferReadersForTests } from '../syncTransport.ts';
 import { mergeDocumentPayload } from '../mergeDocuments.ts';
@@ -274,7 +275,10 @@ describe('owner-bound recovery and avatars', () => {
     assert.ok(recovery, 'the exact pre-restore document must remain recoverable');
     assert.match((await a.storage.getItem(recovery.key))!, /new/);
     const contents = recovery.value;
-    assert.deepEqual(Object.keys(contents.docs).sort(), [...SYNCABLE_STORAGE_KEYS].sort());
+    assert.deepEqual(
+      Object.keys(contents.docs).sort(),
+      [...SYNCABLE_STORAGE_KEYS, WORKSPACE_GENERATION_DOC_KEY].sort(),
+    );
     assert.equal(contents.docs['anychess.cloud.session.v1'], undefined);
   });
   it('rejects a foreign or corrupt workspace instead of clearing the live documents', async () => {
