@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { MemoryKeyValueStorage } from '../../storage/KeyValueStorage.ts';
+import { AsyncKeyValueStorage } from '../../storage/AsyncKeyValueStorage.ts';
 import { CLOUD_ACTIVE_USER_KEY } from '../../cloud/syncableKeys.ts';
 import {
   setFileTransferRuntimeForTests,
@@ -114,13 +115,20 @@ describe('Lot D2 personal backup durability', () => {
     const disk = new Map<string, string>();
     setFileTransferRuntimeForTests(diskRuntime(disk, { saf: 'saved' }));
     await writePersonalBackupCreateArtifact(created.filename, created.fileText, 'owner-a');
-    storage.getItem = async () => {
+    const originalGet = storage.getItem.bind(storage);
+    storage.getItem = async (key) => {
+      if (key === CLOUD_ACTIVE_USER_KEY || key === 'anychess.cloud.sessionEpoch.v1') {
+        return originalGet(key);
+      }
       throw new Error('SQLITE_FULL');
     };
     storage.setItem = async () => {
       throw new Error('SQLITE_FULL');
     };
-    const recovered = await recoverAndOfferPersonalBackup({ ownerId: 'owner-a' });
+    const recovered = await recoverAndOfferPersonalBackup({
+      ownerId: 'owner-a',
+      storage,
+    });
     assert.equal(recovered.create, 'ok');
     assert.equal(recovered.export, 'saved');
     assert.equal(recovered.fileText, created.fileText);
@@ -276,5 +284,230 @@ describe('Lot D2 personal backup durability', () => {
     const restored = await readSyncableDocs(isolated);
     assert.equal(restored[StorageKeys.repertoires.key], decoded.envelope.docs[StorageKeys.repertoires.key]);
     assert.deepEqual(buildBackupInventory(restored), created.meta.inventory);
+  });
+
+  it('refuses a rewritten owner on a new backup and keeps legacy docs readable', async () => {
+    const storage = await seed('guest', 'alpha');
+    const created = await createPersonalBackup({ storage, compression: 'none', includeScore: false });
+    const rewritten = created.fileText.replace('"ownerId":"guest"', '"ownerId":"B"');
+    assert.notEqual(rewritten, created.fileText);
+    const decoded = await decodeAndValidateBackup(rewritten);
+    assert.equal(decoded.ok, false);
+    const legacy = await decodeAndValidateBackup(created.fileText);
+    assert.equal(legacy.ok, true);
+  });
+
+  it('gives each share its own cache URI so a delayed read cannot see the next account', async () => {
+    const disk = new Map<string, string>();
+    const uris: string[] = [];
+    const runtime = diskRuntime(disk, { saf: 'unavailable', share: 'shared' });
+    runtime.shareFile = async (uri) => {
+      uris.push(uri);
+      return 'shared';
+    };
+    setFileTransferRuntimeForTests(runtime);
+    for (const owner of ['owner-a', 'owner-b']) {
+      const storage = await seed(owner, owner);
+      const flow = await createAndOfferPersonalBackup({
+        storage,
+        requireArtifact: true,
+        includeScore: false,
+      });
+      assert.equal(flow.share, 'sharedFile');
+    }
+    assert.equal(uris.length, 2);
+    assert.notEqual(uris[0], uris[1]);
+    const first = await decodeAndValidateBackup(disk.get(uris[0]!)!);
+    assert.equal(first.ok, true);
+    if (first.ok) assert.equal(first.envelope.accountScope.ownerId, 'owner-a');
+  });
+
+  it('aborts transfer when the account changes during recovery, including a return to the first account', async () => {
+    const storage = await seed('owner-a', 'alpha');
+    const created = await createPersonalBackup({ storage, compression: 'none', includeScore: false });
+    const disk = new Map<string, string>();
+    setFileTransferRuntimeForTests(diskRuntime(disk, { saf: 'unavailable', share: 'shared' }));
+    await writePersonalBackupCreateArtifact(created.filename, created.fileText, 'owner-a');
+    const originalRead = diskRuntime(disk).files!.readAsStringAsync!;
+    let switched = false;
+    const runtime = diskRuntime(disk, { saf: 'unavailable', share: 'shared' });
+    runtime.files!.readAsStringAsync = async (uri, options) => {
+      if (!switched && uri.includes('/current.anychess')) {
+        switched = true;
+        await storage.setItem(CLOUD_ACTIVE_USER_KEY, 'owner-b');
+        await storage.setItem('anychess.cloud.sessionEpoch.v1', '1');
+        await storage.setItem(CLOUD_ACTIVE_USER_KEY, 'owner-a');
+        await storage.setItem('anychess.cloud.sessionEpoch.v1', '2');
+      }
+      const value = disk.get(uri);
+      if (value == null) throw new Error('missing');
+      return value;
+    };
+    let shared = 0;
+    runtime.shareFile = async () => {
+      shared += 1;
+      return 'shared';
+    };
+    setFileTransferRuntimeForTests(runtime);
+    const flow = await recoverAndOfferPersonalBackup({ ownerId: 'owner-a', storage });
+    assert.equal(flow.transferStarted, false);
+    assert.equal(shared, 0);
+    assert.equal(await storage.getItem(CLOUD_ACTIVE_USER_KEY), 'owner-a');
+    assert.match(String(flow.error), /account_changed/);
+    void originalRead;
+  });
+
+  it('aborts a return to the first account even when the caller does not bump the session itself', async () => {
+    const backend = new MemoryKeyValueStorage();
+    const storage = new AsyncKeyValueStorage(backend);
+    await storage.setItem(CLOUD_ACTIVE_USER_KEY, 'owner-a');
+    await storage.setItem(
+      StorageKeys.repertoires.key,
+      JSON.stringify({
+        version: 2,
+        folders: [{ id: 'root', name: 'Root', parentId: null }],
+        files: [{ id: 'alpha', filename: 'alpha.pgn', pgnText: '1. e4 e5 *', folderId: 'root', importedAt: '2026-01-01' }],
+      }),
+    );
+    const created = await createPersonalBackup({ storage, compression: 'none', includeScore: false });
+    const disk = new Map<string, string>();
+    setFileTransferRuntimeForTests(diskRuntime(disk, { saf: 'unavailable', share: 'shared' }));
+    await writePersonalBackupCreateArtifact(created.filename, created.fileText, 'owner-a');
+    const runtime = diskRuntime(disk, { saf: 'unavailable', share: 'shared' });
+    let switched = false;
+    runtime.files!.readAsStringAsync = async (uri) => {
+      if (!switched && uri.includes('/current.anychess')) {
+        switched = true;
+        await storage.setItem(CLOUD_ACTIVE_USER_KEY, 'owner-b');
+        await storage.setItem(CLOUD_ACTIVE_USER_KEY, 'owner-a');
+      }
+      const value = disk.get(uri);
+      if (value == null) throw new Error('missing');
+      return value;
+    };
+    let shared = 0;
+    runtime.shareFile = async () => {
+      shared += 1;
+      return 'shared';
+    };
+    setFileTransferRuntimeForTests(runtime);
+    const flow = await recoverAndOfferPersonalBackup({ ownerId: 'owner-a', storage });
+    assert.equal(flow.transferStarted, false);
+    assert.equal(shared, 0);
+    assert.equal(await storage.getItem(CLOUD_ACTIVE_USER_KEY), 'owner-a');
+    assert.match(String(flow.error), /account_changed/);
+  });
+
+  it('aborts an in-flight return to the first account when the session counter cannot be written', async () => {
+    const backend = new MemoryKeyValueStorage();
+    const storage = new AsyncKeyValueStorage(backend);
+    await storage.setItem(CLOUD_ACTIVE_USER_KEY, 'owner-a');
+    await storage.setItem(
+      StorageKeys.repertoires.key,
+      JSON.stringify({
+        version: 2,
+        folders: [{ id: 'root', name: 'Root', parentId: null }],
+        files: [{ id: 'alpha', filename: 'alpha.pgn', pgnText: '1. e4 e5 *', folderId: 'root', importedAt: '2026-01-01' }],
+      }),
+    );
+    const created = await createPersonalBackup({ storage, compression: 'none', includeScore: false });
+    const disk = new Map<string, string>();
+    setFileTransferRuntimeForTests(diskRuntime(disk, { saf: 'unavailable', share: 'shared' }));
+    await writePersonalBackupCreateArtifact(created.filename, created.fileText, 'owner-a');
+    const originalSet = backend.setItem.bind(backend);
+    backend.setItem = async (key, value) => {
+      if (key === 'anychess.cloud.sessionEpoch.v1') throw new Error('SQLITE_FULL database or disk is full');
+      return originalSet(key, value);
+    };
+    const runtime = diskRuntime(disk, { saf: 'unavailable', share: 'shared' });
+    let switched = false;
+    runtime.files!.readAsStringAsync = async (uri) => {
+      if (!switched && uri.includes('/current.anychess')) {
+        switched = true;
+        await storage.setItem(CLOUD_ACTIVE_USER_KEY, 'owner-b').catch(() => undefined);
+        await storage.setItem(CLOUD_ACTIVE_USER_KEY, 'owner-a').catch(() => undefined);
+      }
+      const value = disk.get(uri);
+      if (value == null) throw new Error('missing');
+      return value;
+    };
+    let shared = 0;
+    runtime.shareFile = async () => {
+      shared += 1;
+      return 'shared';
+    };
+    setFileTransferRuntimeForTests(runtime);
+    const flow = await recoverAndOfferPersonalBackup({ ownerId: 'owner-a', storage });
+    assert.equal(shared, 0);
+    assert.equal(flow.transferStarted, false);
+    assert.match(String(flow.error), /account_changed/);
+  });
+
+  it('does not share the previous account file if the session changes during cache read-back', async () => {
+    const storage = await seed('owner-a', 'alpha');
+    const created = await createPersonalBackup({ storage, compression: 'none', includeScore: false });
+    const disk = new Map<string, string>();
+    setFileTransferRuntimeForTests(diskRuntime(disk, { saf: 'unavailable', share: 'shared' }));
+    await writePersonalBackupCreateArtifact(created.filename, created.fileText, 'owner-a');
+    const runtime = diskRuntime(disk, { saf: 'unavailable', share: 'shared' });
+    runtime.files!.readAsStringAsync = async (uri) => {
+      if (uri.includes('anychess-share-')) {
+        await storage.setItem(CLOUD_ACTIVE_USER_KEY, 'owner-b');
+      }
+      const value = disk.get(uri);
+      if (value == null) throw new Error('missing');
+      return value;
+    };
+    let shared = 0;
+    runtime.shareFile = async () => {
+      shared += 1;
+      return 'shared';
+    };
+    setFileTransferRuntimeForTests(runtime);
+    const flow = await recoverAndOfferPersonalBackup({ ownerId: 'owner-a', storage });
+    assert.equal(shared, 0);
+    assert.notEqual(flow.share, 'sharedFile');
+    assert.equal(await storage.getItem(CLOUD_ACTIVE_USER_KEY), 'owner-b');
+  });
+
+  it('continues export when the metadata write never settles', async () => {
+    const storage = await seed('owner-a', 'alpha');
+    const original = storage.setItem.bind(storage);
+    storage.setItem = async (key, value) => {
+      if (key === personalBackupLastExportKey('owner-a')) {
+        return new Promise(() => {});
+      }
+      return original(key, value);
+    };
+    const disk = new Map<string, string>();
+    setFileTransferRuntimeForTests(diskRuntime(disk, { saf: 'saved' }));
+    const started = Date.now();
+    const flow = await createAndOfferPersonalBackup({
+      storage,
+      requireArtifact: true,
+      includeScore: false,
+      metadataTimeoutMs: 40,
+    });
+    assert.ok(Date.now() - started < 1000);
+    assert.equal(flow.create, 'ok');
+    assert.equal(flow.metadata, 'failed');
+    assert.equal(flow.export, 'saved');
+  });
+
+  it('keeps at most staging, current and previous files after 25 creations', async () => {
+    const storage = await seed('owner-a', 'alpha');
+    const disk = new Map<string, string>();
+    setFileTransferRuntimeForTests(diskRuntime(disk, { saf: 'cancelled' }));
+    for (let i = 0; i < 25; i += 1) {
+      const flow = await createAndOfferPersonalBackup({
+        storage,
+        requireArtifact: true,
+        includeScore: false,
+      });
+      assert.equal(flow.create, 'ok');
+    }
+    const names = [...disk.keys()].map((uri) => uri.slice(uri.lastIndexOf('/') + 1));
+    assert.ok(names.length <= 3);
+    assert.equal(names.every((name) => /^(staging|current|previous)\.anychess$/.test(name)), true);
   });
 });

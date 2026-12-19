@@ -104,6 +104,14 @@ export async function docsIntegrityDigest(
   return sha256Hex(canonicalDocsJson(docs));
 }
 
+/** Binds the owner to the document digest. Corruption check, not a signature. */
+export async function scopeIntegrityDigest(
+  ownerId: string,
+  docs: Record<string, string | null>,
+): Promise<string> {
+  return sha256Hex(`${ownerId}\n${canonicalDocsJson(docs)}`);
+}
+
 export async function verifyDocsIntegrity(
   docs: Record<string, string | null>,
   digest: string,

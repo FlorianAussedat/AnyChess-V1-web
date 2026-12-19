@@ -1051,6 +1051,8 @@ export type MessageKey =
   | 'backup.metadataWarning'
   | 'backup.recoverExport'
   | 'backup.recoverMissing'
+  | 'backup.accountChanged'
+  | 'backup.sessionUnknown'
   | 'backup.restorePreviewTitle'
   | 'backup.restoreWarning'
   | 'backup.restoreConfirm'
@@ -3878,6 +3880,8 @@ const fr: Dict = {
   'backup.metadataWarning': 'Le fichier est prêt, mais l’historique local n’a pas pu être enregistré.',
   'backup.recoverExport': 'Exporter le dernier fichier validé',
   'backup.recoverMissing': 'Aucun fichier de sauvegarde validé n’est disponible pour ce compte.',
+  'backup.accountChanged': 'Le compte a changé pendant le transfert. Aucun fichier n’a été remis.',
+  'backup.sessionUnknown': 'Le compte actif n’a pas pu être confirmé. Aucun fichier n’a été remis.',
   'backup.restorePreviewTitle': 'Aperçu de la sauvegarde',
   'backup.restoreWarning':
     'La restauration remplace les données locales de ce compte. Les historiques et SRS ne seront pas fusionnés. Continuer ?',
@@ -6842,6 +6846,8 @@ const en: Dict = {
   'backup.metadataWarning': 'The file is ready, but the local history could not be saved.',
   'backup.recoverExport': 'Export the last validated file',
   'backup.recoverMissing': 'No validated backup file is available for this account.',
+  'backup.accountChanged': 'The account changed during the transfer. No file was handed off.',
+  'backup.sessionUnknown': 'The active account could not be confirmed. No file was handed off.',
   'backup.restorePreviewTitle': 'Backup preview',
   'backup.restoreWarning':
     'Restore replaces local data for this account. Histories and SRS are not merged. Continue?',

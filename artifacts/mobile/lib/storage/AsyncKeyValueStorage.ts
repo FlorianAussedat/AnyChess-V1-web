@@ -4,7 +4,11 @@ import {
   writeSharedDocument,
   compactSharedDocument,
 } from './sharedDocuments.ts';
-import { SYNCABLE_STORAGE_KEYS } from '../cloud/syncableKeys.ts';
+import { CLOUD_ACTIVE_USER_KEY, SYNCABLE_STORAGE_KEYS } from '../cloud/syncableKeys.ts';
+import {
+  bumpAccountSessionEpoch,
+  noteAccountSessionMutation,
+} from '../cloud/accountSession.ts';
 import {
   inspectStorage,
   approximateBytes,
@@ -12,6 +16,8 @@ import {
 } from './storageDiagnostics.ts';
 import { classifyStorageCause } from './storageCauseAnalysis.ts';
 import { releaseSupersededBlocks } from './blockLifecycle.ts';
+import { isSnapshotKey } from './snapshotStorage.ts';
+import { classifyCloudError } from '../cloud/diagnostics.ts';
 /**
  * AsyncStorage implementation of KeyValueStorage (React Native / Expo).
  * Keep AsyncStorage imports here — not in mode business logic.
@@ -189,6 +195,10 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
           await (usesSharedStorage(key)
             ? writeSharedDocument(this.backend, key, next)
             : this.backend.setItem(key, next));
+        if (key === CLOUD_ACTIVE_USER_KEY && next !== current) {
+          noteAccountSessionMutation();
+          await bumpAccountSessionEpoch(this);
+        }
         if (usesSharedStorage(key) && typeof next === 'string') {
           await releaseSupersededBlocks(this.backend, previousRaw, key).catch(() => undefined);
         }
@@ -223,11 +233,18 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
         (backendEpochs.get(this.backend) ?? 0) + 1,
       );
       try {
-        const previousRaw = await this.backend.getItem(key);
+        // An oversized legacy snapshot row cannot be read back, but the caller
+        // already holds the intact documents and may replace that row.
+        let previousRaw: string | null = null;
+        try {
+          previousRaw = await this.backend.getItem(key);
+        } catch (error) {
+          if (!isSnapshotKey(key) || classifyCloudError(error, 'local') !== 'local_size_limit') throw error;
+        }
         await cloudStep('storage.snapshot.write', 'local', () =>
           writeSharedDocument(this.backend, key, value),
         );
-        await releaseSupersededBlocks(this.backend, previousRaw, key).catch(() => undefined);
+        if (previousRaw) await releaseSupersededBlocks(this.backend, previousRaw, key).catch(() => undefined);
       } catch (error) {
         notifyError(key);
         if (isPreservedLocalDomainError(error)) throw error;

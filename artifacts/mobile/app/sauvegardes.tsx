@@ -282,10 +282,15 @@ export default function SauvegardesScreen() {
       setCreatePhase((prev) => (prev === 'ok' ? prev : 'failed'));
       setTransferPhase('failed');
       const failure = classifyPersonalBackupFailure(error);
+      const message = error instanceof Error ? error.message : String(error);
       const userKey =
         failure.code === 'score_attachment_too_large'
           ? 'backup.scoreBackupTooLarge'
-          : 'backup.createFailed';
+          : /account_session_unknown/.test(message)
+            ? 'backup.sessionUnknown'
+            : /account_changed/.test(message)
+              ? 'backup.accountChanged'
+              : 'backup.createFailed';
       setError(formatPersonalBackupFailure(failure, t(userKey)));
     } finally {
       setBusy(false);
@@ -308,7 +313,10 @@ export default function SauvegardesScreen() {
         setError(t('backup.recoverMissing'));
         return;
       }
-      const flow = await recoverAndOfferPersonalBackup({ ownerId: owner });
+      const flow = await recoverAndOfferPersonalBackup({
+        ownerId: owner,
+        storage: defaultKeyValueStorage,
+      });
       setCreateProof({
         filename: recovered.filename,
         byteSize: recovered.byteSize,
@@ -326,7 +334,14 @@ export default function SauvegardesScreen() {
         return;
       }
       setTransferPhase('failed');
-      setError(t('backup.createFailed'));
+      const transferMessage = String(flow.error ?? '');
+      setError(
+        /account_session_unknown/.test(transferMessage)
+          ? t('backup.sessionUnknown')
+          : /account_changed/.test(transferMessage)
+            ? t('backup.accountChanged')
+            : t('backup.createFailed'),
+      );
     } catch (error) {
       const failure = classifyPersonalBackupFailure(error, 'transfer');
       setError(formatPersonalBackupFailure(failure, t('backup.createFailed')));

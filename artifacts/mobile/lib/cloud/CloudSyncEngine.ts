@@ -37,6 +37,7 @@ import {
   repertoirePayloadCovers,
   writePgnPresenceAudit,
 } from './guestPgnVault.ts';
+import { bumpAccountSessionEpoch } from './accountSession.ts';
 import {
   CLOUD_ACTIVE_USER_KEY,
   CLOUD_LAST_BACKUP_KEY,
@@ -736,6 +737,7 @@ export class CloudSyncEngine {
     }
     if (await this.activeOwnerId() !== previous) throw new Error('workspace_changed');
     await this.storage.setItem(CLOUD_ACTIVE_USER_KEY, target);
+    await bumpAccountSessionEpoch(this.storage);
     if (await this.activeOwnerId() !== target) throw new Error('workspace_changed');
     if (db && control) await recordWorkspace(db, {...control, epoch:(control.epoch ?? 0)+1, pending:target}, target, null);
     return had;
@@ -910,6 +912,7 @@ export class CloudSyncEngine {
             await this.showOwner(user.id);
           } else if (active !== user.id) {
             await this.storage.setItem(CLOUD_ACTIVE_USER_KEY, user.id);
+            await bumpAccountSessionEpoch(this.storage);
           }
           if (!current()) return this.getState();
           this.setState({ user, verifiedGuest:false, switchingWorkspace:false, lastBackupKey: backup, status: 'pending' });

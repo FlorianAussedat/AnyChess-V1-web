@@ -1,8 +1,14 @@
 /**
  * Create, preserve, then offer export.
  * Metadata is recorded after the file is recoverable and never blocks transfer.
+ * External handoff is bound to one account session and aborted if that session changes.
  */
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
+import {
+  readBoundAccountSession,
+  sameAccountSession,
+  type BoundAccountSession,
+} from '../cloud/accountSession.ts';
 import { createPersonalBackup } from './createBackup.ts';
 import { decodeAndValidateBackup } from './format.ts';
 import {
@@ -36,10 +42,33 @@ export type PersonalBackupFlowResult = {
   error: unknown;
 };
 
+const DEFAULT_METADATA_TIMEOUT_MS = 2000;
+
+async function settleMetadata(
+  write: Promise<void>,
+  timeoutMs: number,
+): Promise<'ok' | 'failed'> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const outcome = await Promise.race([
+      write.then(() => 'ok' as const),
+      new Promise<'failed'>((resolve) => {
+        timer = setTimeout(() => resolve('failed'), timeoutMs);
+      }),
+    ]);
+    return outcome;
+  } catch {
+    return 'failed';
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function createAndOfferPersonalBackup(input: {
   storage: KeyValueStorage;
   requireArtifact: boolean;
   includeScore?: boolean;
+  metadataTimeoutMs?: number;
   onProgress?: (phase: 'collect' | 'encode' | 'write' | 'export') => void;
 }): Promise<PersonalBackupFlowResult> {
   const result: PersonalBackupFlowResult = {
@@ -55,6 +84,8 @@ export async function createAndOfferPersonalBackup(input: {
     error: null,
   };
   try {
+    const bound = await readBoundAccountSession(input.storage);
+    if (!bound) throw new Error('account_session_unknown');
     const created = await createPersonalBackup({
       storage: input.storage,
       includeScore: input.includeScore ?? true,
@@ -66,6 +97,9 @@ export async function createAndOfferPersonalBackup(input: {
     });
     const decoded = await decodeAndValidateBackup(created.fileText);
     if (!decoded.ok) throw new Error(`export_self_invalid:${decoded.issue}`);
+    if (decoded.envelope.accountScope.ownerId !== bound.ownerId) {
+      throw new Error('create_artifact_owner_mismatch');
+    }
     const artifact = await writePersonalBackupCreateArtifact(
       created.filename,
       created.fileText,
@@ -80,14 +114,13 @@ export async function createAndOfferPersonalBackup(input: {
       ...created.meta,
       byteSize: artifact?.byteSize ?? created.byteSize,
     };
-    try {
-      await writeLastPersonalBackupMeta(input.storage, result.meta);
-      result.metadata = 'ok';
-    } catch (error) {
-      result.metadata = 'failed';
-      result.error = error;
-    }
-    return offerPersonalBackupTransfer(result, input.onProgress);
+    const metadata = await settleMetadata(
+      writeLastPersonalBackupMeta(input.storage, result.meta),
+      input.metadataTimeoutMs ?? DEFAULT_METADATA_TIMEOUT_MS,
+    );
+    result.metadata = metadata;
+    if (metadata === 'failed') result.error = new Error('backup_metadata_unconfirmed');
+    return offerPersonalBackupTransfer(result, input.storage, bound, input.onProgress);
   } catch (error) {
     result.create = result.create === 'ok' ? 'ok' : 'failed';
     result.error = error;
@@ -97,8 +130,24 @@ export async function createAndOfferPersonalBackup(input: {
 
 export async function recoverAndOfferPersonalBackup(input: {
   ownerId: string;
+  storage: KeyValueStorage;
   onProgress?: (phase: 'export') => void;
 }): Promise<PersonalBackupFlowResult> {
+  const bound = await readBoundAccountSession(input.storage);
+  const empty = (error: unknown): PersonalBackupFlowResult => ({
+    create: 'failed',
+    metadata: 'skipped',
+    export: 'idle',
+    share: 'idle',
+    transferStarted: false,
+    artifact: null,
+    fileText: null,
+    filename: null,
+    meta: null,
+    error,
+  });
+  if (!bound) return empty(new Error('account_session_unknown'));
+  if (bound.ownerId !== input.ownerId) return empty(new Error('account_changed'));
   const recovered = await readRecoverablePersonalBackup(input.ownerId);
   const result: PersonalBackupFlowResult = {
     create: recovered ? 'ok' : 'failed',
@@ -113,14 +162,28 @@ export async function recoverAndOfferPersonalBackup(input: {
     error: recovered ? null : new Error('create_artifact_missing'),
   };
   if (!recovered) return result;
-  return offerPersonalBackupTransfer(result, input.onProgress);
+  const afterRead = await readBoundAccountSession(input.storage);
+  if (!sameAccountSession(bound, afterRead) || recovered.ownerId !== bound.ownerId) {
+    return { ...result, create: 'failed', error: new Error('account_changed') };
+  }
+  return offerPersonalBackupTransfer(result, input.storage, bound, input.onProgress);
 }
 
 async function offerPersonalBackupTransfer(
   result: PersonalBackupFlowResult,
+  storage: KeyValueStorage,
+  bound: BoundAccountSession,
   onProgress?: (phase: 'export') => void,
 ): Promise<PersonalBackupFlowResult> {
   if (!result.fileText || !result.filename) return result;
+  const stillAuthorized = async () =>
+    sameAccountSession(bound, await readBoundAccountSession(storage));
+  if (!(await stillAuthorized())) {
+    result.error = new Error('account_changed');
+    result.export = 'failed';
+    result.share = 'skipped';
+    return result;
+  }
   result.transferStarted = true;
   result.export = 'pending';
   onProgress?.('export');
@@ -128,16 +191,23 @@ async function offerPersonalBackupTransfer(
     'file',
     result.filename,
     result.fileText,
+    stillAuthorized,
   );
   result.export = exported.kind;
   if (exported.kind === 'saved' || exported.kind === 'cancelled' || exported.kind === 'downloadStarted') {
     result.share = 'skipped';
     return result;
   }
+  if (!(await stillAuthorized())) {
+    result.share = 'skipped';
+    result.error = new Error('account_changed');
+    return result;
+  }
   const shared = await transferPersonalBackupFile(
     'share',
     result.filename,
     result.fileText,
+    stillAuthorized,
   );
   result.share = shared.kind;
   if (shared.kind !== 'sharedFile' && shared.kind !== 'cancelled') {

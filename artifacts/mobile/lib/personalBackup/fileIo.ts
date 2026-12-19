@@ -5,7 +5,7 @@
  */
 import { fileTransferRuntime } from '../files/chessFileTransfer.ts';
 import { ANYCHESS_BACKUP_EXTENSION } from './types.ts';
-import { utf8ByteLength } from './integrity.ts';
+import { sha256Hex, utf8ByteLength } from './integrity.ts';
 import { decodeAndValidateBackup } from './format.ts';
 
 export const PERSONAL_BACKUP_FILE_SHARE_MARKER = 'personal-backup-file-share';
@@ -102,23 +102,43 @@ async function resolveShareFs(): Promise<{
   return { base, writeAsStringAsync, readAsStringAsync };
 }
 
+let shareSerial = 0;
+
+async function uniqueShareUri(
+  base: string,
+  name: string,
+  text: string,
+): Promise<string> {
+  const decoded = await decodeAndValidateBackup(text);
+  const owner = decoded.ok ? decoded.envelope.accountScope.ownerId : 'unknown';
+  const backupId = decoded.ok ? decoded.envelope.backupId : 'unverified';
+  const ownerTag = (await sha256Hex(owner)).slice(0, 12);
+  shareSerial += 1;
+  const nonce = `${Date.now().toString(36)}-${shareSerial.toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  return `${base}anychess-share-${ownerTag}-${backupId}-${nonce}-${name}`;
+}
+
 async function shareAsFileAttachment(
   name: string,
   text: string,
   mime: string,
-): Promise<'shared' | 'cancelled' | 'unavailable'> {
+  stillAuthorized?: () => Promise<boolean>,
+): Promise<'shared' | 'cancelled' | 'unavailable' | 'failed'> {
   const runtime = fileTransferRuntime();
   if (runtime.platform === 'web') return 'unavailable';
   if (!runtime.shareFile) return 'unavailable';
   try {
+    if (stillAuthorized && !(await stillAuthorized())) return 'failed';
     const fs = await resolveShareFs();
     if (!fs) return 'unavailable';
-    const uri = `${fs.base}${name}`;
+    const uri = await uniqueShareUri(fs.base, name, text);
     await fs.writeAsStringAsync(uri, text, { encoding: 'utf8' });
+    if (stillAuthorized && !(await stillAuthorized())) return 'failed';
     const readBack = await fs.readAsStringAsync(uri, { encoding: 'utf8' });
     if (readBack !== text) return 'unavailable';
     const decoded = await decodeAndValidateBackup(readBack);
     if (!decoded.ok) return 'unavailable';
+    if (stillAuthorized && !(await stillAuthorized())) return 'failed';
     // Keep the cache file: Android targets may read it after the sheet closes.
     return await runtime.shareFile(uri, {
       mimeType: mime,
@@ -151,6 +171,7 @@ export async function transferPersonalBackupFile(
   action: 'file' | 'share' | 'copy',
   filename: string,
   text: string,
+  stillAuthorized?: () => Promise<boolean>,
 ): Promise<PersonalBackupFileResult> {
   if (busy) return { kind: 'busy' };
   busy = true;
@@ -170,7 +191,7 @@ export async function transferPersonalBackupFile(
       } as PersonalBackupFileResult;
     }
     if (action === 'share') {
-      const attached = await shareAsFileAttachment(name, text, mime);
+      const attached = await shareAsFileAttachment(name, text, mime, stillAuthorized);
       if (attached === 'shared') {
         return { kind: 'sharedFile', filename: name, byteSize };
       }
@@ -213,11 +234,23 @@ export async function transferPersonalBackupFile(
     if (!permission.granted || !permission.directoryUri) {
       return { kind: 'cancelled' };
     }
+    if (stillAuthorized && !(await stillAuthorized())) {
+      return { kind: 'failed' };
+    }
     created = await fs.createSAFFileAsync(
       permission.directoryUri,
       name,
       mime,
     );
+    if (stillAuthorized && !(await stillAuthorized())) {
+      try {
+        await fs.deleteAsync?.(created, { idempotent: true });
+      } catch {
+        /* only the file created by this transfer */
+      }
+      created = null;
+      return { kind: 'failed' };
+    }
     await fs.writeAsStringAsync(created, text, { encoding: 'utf8' });
     const verified = await verifyWrittenBackup(
       created,
@@ -229,6 +262,15 @@ export async function transferPersonalBackupFile(
         await fs.deleteAsync?.(created, { idempotent: true });
       } catch {
         /* never delete unrelated files */
+      }
+      created = null;
+      return { kind: 'failed' };
+    }
+    if (stillAuthorized && !(await stillAuthorized())) {
+      try {
+        await fs.deleteAsync?.(created, { idempotent: true });
+      } catch {
+        /* only the file created by this transfer */
       }
       created = null;
       return { kind: 'failed' };
