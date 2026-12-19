@@ -33,6 +33,7 @@ export function PhysicalDiagnosticPanel({
   const [text, setText] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [exportState, setExportState] = useState<'idle' | 'shared' | 'cancelled' | 'failed'>('idle');
 
   const run = async () => {
     if (busy) return;
@@ -91,11 +92,23 @@ export function PhysicalDiagnosticPanel({
           <Pressable
             testID="physical-diagnostic-export"
             onPress={() => {
-              void fileTransferRuntime().shareText(text);
+              void fileTransferRuntime()
+                .shareText(text)
+                .then((result) => {
+                  setExportState(result === 'cancelled' ? 'cancelled' : 'shared');
+                })
+                .catch(() => {
+                  setExportState('failed');
+                });
             }}
           >
             <Text style={{ color: accentColor }}>{exportLabel}</Text>
           </Pressable>
+          {exportState !== 'idle' ? (
+            <Text style={{ color: mutedColor }} testID="physical-diagnostic-export-state">
+              {exportState}
+            </Text>
+          ) : null}
           {report ? (
             <Text style={{ color: mutedColor }}>
               {report.status}:{report.hypotheses[0]?.confidence ?? 'low'}

@@ -552,4 +552,46 @@ describe('Lot D1 physical diagnostic', () => {
     );
     assert.match(physicalDiagnosticText(physical), /category:preferences:5/);
   });
+
+  it('ends a hung second read and does not treat the reconstructing adapter as the physical inventory', async () => {
+    let reads = 0;
+    const started = Date.now();
+    const hungSecond = {
+      getAllKeys: async () => [StorageKeys.gameLibrary.key],
+      getItem: async () => {
+        reads += 1;
+        if (reads >= 2) return new Promise<string | null>(() => {});
+        return 'x';
+      },
+      setItem: async () => {},
+      removeItem: async () => {},
+    };
+    const hung = await runPhysicalDiagnostic(hungSecond, {
+      deadlineMs: 30,
+      probe: measuredProbe(),
+    });
+    assert.ok(Date.now() - started < 1000);
+    assert.notEqual(hung.status, 'complete');
+    assert.equal(hung.errors.length > 0, true);
+    assert.equal(hung.facts.inventoryComplete, false);
+
+    const backend = new MemoryKeyValueStorage();
+    const wrapper = new AsyncKeyValueStorage(backend);
+    await wrapper.setItem(StorageKeys.gameLibrary.key, 'X'.repeat(200000));
+    await backend.setItem(CLOUD_SESSION_KEY, 'PRIVATE_TOKEN');
+    let sessionReads = 0;
+    const original = backend.getItem.bind(backend);
+    backend.getItem = async (key: string) => {
+      if (key === CLOUD_SESSION_KEY) sessionReads += 1;
+      return original(key);
+    };
+    const physical = await runPhysicalDiagnostic(backend, { probe: measuredProbe() });
+    const adapted = await runPhysicalDiagnostic(wrapper, { probe: measuredProbe() });
+    assert.equal(sessionReads, 0);
+    assert.ok((physical.facts.blockCount ?? 0) > 0);
+    assert.equal(physical.facts.referencedBlockCount, physical.facts.blockCount);
+    assert.equal(physical.facts.unreferencedCandidateCount, 0);
+    assert.equal(adapted.facts.unreferencedCandidateCount, adapted.facts.blockCount);
+    assert.notEqual(adapted.facts.physicalValueBytes, physical.facts.physicalValueBytes);
+  });
 });

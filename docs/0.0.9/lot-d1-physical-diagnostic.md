@@ -12,7 +12,20 @@ Candidate diagnostique uniquement. Aucune correction de saturation, aucune sauve
 
 ## Contre-audit joint
 
-Les fichiers du contre-audit indépendant de la PR #240 et ses trois annexes n’étaient pas présents sur la machine d’exécution (uploads, dépôt, commentaires GitHub de #240). Les reproductions obligatoires listées dans la demande ont été rejouées contre le code de #240, puis transformées en tests permanents dans `artifacts/mobile/lib/storage/__tests__/lotD1PhysicalDiagnostic.test.ts`.
+Le contre-audit de la PR #240 et ses trois annexes ont été relus. Les reproductions de diagnostic ont été rejouées sur le code actuel, puis conservées dans `artifacts/mobile/lib/storage/__tests__/lotD1PhysicalDiagnostic.test.ts`.
+
+Couverture observée sur ce code, hors appareil :
+
+- l’entrée partagée lit `nativeStartupStorage`, pas l’adaptateur qui reconstruit les documents ;
+- un document partagé de 200 000 caractères donne des blocs référencés sur le backend brut, et des candidats à tort si l’adaptateur est passé directement ;
+- `SQLITE_FULL` est collecté avant le calcul d’hypothèse, sans `no_recent_failure` ;
+- une seconde lecture suspendue, une énumération suspendue et une sonde suspendue rendent un rapport avant 1 s ;
+- la session n’est pas lue, y compris pendant la passe de stabilité ;
+- `getInfoAsync` est appelé avec `(uri, options)` et la base Expo est cherchée sous `files/SQLite` ;
+- le panneau est monté sur l’écran de démarrage dégradé et sur `/diagnostic-stockage` ; les paramètres et le compte ouvrent cette route ;
+- l’export du rapport lit le résultat du partage.
+
+Limites qui restent : `writes: 0` décrit le chemin du diagnostic, pas les ouvertures natives d’AsyncStorage. `getAllKeys` peut ouvrir la base en écriture côté Android. Aucune mesure Pixel. Le quota effectif n’est pas observé.
 
 Reproductions observées sur #240 avant ce lot :
 
@@ -55,7 +68,6 @@ Cette machine n’a ni ADB, ni Pixel, ni `/dev/kvm`. La qualification appareil n
 - Le quota effectif SQLite n’est pas mesuré : `max_page_count` n’est pas dans l’en-tête, et un PRAGMA exigerait d’ouvrir la base.
 - Les pages et la freelist ne sont lues que si l’en-tête de 100 octets est lisible.
 - Le diagnostic ne mesure pas encore le Pixel.
-- Les annexes du contre-audit n’ont pas pu être relues fichier par fichier sur cette machine.
 - Les catégories sont nommées depuis la clé, y compris les cinq clés synchronisables qui n’avaient pas de libellé.
 - Une énumération refusée produit un rapport partiel dès que la sonde fichiers a mesuré la base.
 - Les échecs de tests préexistants hors de ce lot ne sont pas corrigés ici.
