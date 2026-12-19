@@ -11,6 +11,13 @@ import {
   setBlockCollectionEnabledForTests,
 } from '../blockLifecycle.ts';
 import { StorageKeys } from '../StorageKeys.ts';
+import { writeSnapshot, readSnapshot } from '../snapshotStorage.ts';
+import { cloudBackupKey, cloudWorkspaceKey } from '../../cloud/syncableKeys.ts';
+import {
+  __resetPersonalBackupBootGateForTests,
+  runPersonalBackupBootGate,
+} from '../../personalBackup/bootResume.ts';
+import { writeRestoreJournal } from '../../personalBackup/restoreJournal.ts';
 
 const KEY = StorageKeys.repertoires.key;
 
@@ -139,5 +146,96 @@ describe('Lot D4 historical block lifecycle', () => {
     assert.equal(after.blocks.referencedCount, 1);
     assert.equal(after.blocks.unreferencedCandidateCount, 0);
     assert.equal(await raw.getItem(BLOCK_COLLECTION_JOURNAL_KEY), null);
+  });
+
+  it('keeps workspace and backup snapshot roots after a complete collection', async () => {
+    const raw = new MemoryKeyValueStorage();
+    const workspace = cloudWorkspaceKey('owner-a');
+    const backup = cloudBackupKey('stamp-1');
+    const workspaceText = `workspace-${'w'.repeat(70_000)}`;
+    const backupText = `backup-${'b'.repeat(70_000)}`;
+    await writeSnapshot(raw, workspace, workspaceText);
+    await writeSnapshot(raw, backup, backupText);
+    await raw.setItem('anychess.storage.pool.v1.chunks.orphan.0', 'orphan');
+    const before = await raw.getAllKeys();
+    const workspaceChunks = before.filter((key) => key.startsWith(`${workspace}.chunks.`));
+    const backupChunks = before.filter((key) => key.startsWith(`${backup}.chunks.`));
+    assert.ok(workspaceChunks.length >= 2);
+    assert.ok(backupChunks.length >= 2);
+    const result = await collectUnreferencedBlocks(raw);
+    assert.deepEqual(result.deleted, ['anychess.storage.pool.v1.chunks.orphan.0']);
+    assert.equal(await readSnapshot(raw, workspace), workspaceText);
+    assert.equal(await readSnapshot(raw, backup), backupText);
+    for (const key of [...workspaceChunks, ...backupChunks]) {
+      assert.ok(await raw.getItem(key));
+    }
+  });
+
+  it('refuses collection when a backup snapshot root is unreadable', async () => {
+    const raw = new MemoryKeyValueStorage();
+    const backup = cloudBackupKey('stamp-2');
+    await writeSnapshot(raw, backup, `backup-${'c'.repeat(70_000)}`);
+    await raw.setItem(backup, '@anychess/snapshot-chunks/1:{bad');
+    await raw.setItem('anychess.storage.pool.v1.chunks.orphan.0', 'orphan');
+    const before = await raw.getAllKeys();
+    const plan = await planBlockCollection(raw);
+    const result = await collectUnreferencedBlocks(raw);
+    assert.equal(plan.inventoryComplete, false);
+    assert.deepEqual(result.deleted, []);
+    assert.deepEqual(await raw.getAllKeys(), before);
+  });
+
+  it('resumes an interrupted collection from the boot gate on a physical backend', async () => {
+    class Fault extends MemoryKeyValueStorage {
+      failRemove = false;
+      override async removeItem(key: string) {
+        if (this.failRemove && key.includes('.chunks.')) {
+          this.failRemove = false;
+          throw new Error('interrupted');
+        }
+        return super.removeItem(key);
+      }
+    }
+    setBlockCollectionEnabledForTests(false);
+    const raw = new Fault();
+    const storage = new AsyncKeyValueStorage(raw);
+    await storage.setItem(KEY, payload(1));
+    await storage.setItem(KEY, payload(2));
+    setBlockCollectionEnabledForTests(true);
+    raw.failRemove = true;
+    await assert.rejects(() => collectUnreferencedBlocks(raw), /interrupted/);
+    assert.ok(await raw.getItem(BLOCK_COLLECTION_JOURNAL_KEY));
+    __resetPersonalBackupBootGateForTests();
+    const gate = await runPersonalBackupBootGate(raw);
+    assert.equal(gate.status, 'ready');
+    assert.equal(await storage.getItem(KEY), payload(2));
+    assert.equal(await raw.getItem(BLOCK_COLLECTION_JOURNAL_KEY), null);
+    const after = await inspectStorage(raw);
+    assert.equal(after.blocks.unreferencedCandidateCount, 0);
+  });
+
+  it('does not resume block collection while a personal restore journal is unresolved', async () => {
+    const raw = new MemoryKeyValueStorage();
+    await raw.setItem('anychess.storage.pool.v1.chunks.orphan.0', 'orphan');
+    await raw.setItem(
+      BLOCK_COLLECTION_JOURNAL_KEY,
+      JSON.stringify({ version: 1, keys: ['anychess.storage.pool.v1.chunks.orphan.0'] }),
+    );
+    await writeRestoreJournal(raw, {
+      version: 1,
+      phase: 'committing',
+      ownerId: 'alice',
+      backupId: 'b-open',
+      safetyBackupKey: 'anychess.cloud.backup.missing.v1',
+      previousDocsDigest: 'x',
+      targetDocsDigest: 'y',
+      startedAtIso: new Date().toISOString(),
+      holdPersisted: true,
+    });
+    __resetPersonalBackupBootGateForTests();
+    const gate = await runPersonalBackupBootGate(raw);
+    assert.notEqual(gate.status, 'ready');
+    assert.equal(await raw.getItem('anychess.storage.pool.v1.chunks.orphan.0'), 'orphan');
+    assert.ok(await raw.getItem(BLOCK_COLLECTION_JOURNAL_KEY));
   });
 });

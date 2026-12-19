@@ -183,6 +183,7 @@ export async function collectUnreferencedBlocks(
   );
   const deleted: string[] = [];
   for (const key of eligible) {
+    if (await restoreBlocksCollection(storage)) break;
     const again = await planBlockCollection(storage);
     if (!again.inventoryComplete || again.candidates.indexOf(key) < 0) break;
     if (options.eligible && !options.eligible.includes(key)) break;

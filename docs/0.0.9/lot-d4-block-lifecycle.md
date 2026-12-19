@@ -8,7 +8,7 @@ Une génération interrompue non liée à cette écriture reste en place. Un inv
 
 ## Reprise
 
-Un journal liste les blocs prévus. Une interruption reprend uniquement ces clés, après un nouvel inventaire. Un bloc redevenu référencé n’est pas supprimé.
+Un journal liste les blocs prévus. Une interruption reprend uniquement ces clés, après un nouvel inventaire. Un bloc redevenu référencé n’est pas supprimé. La barrière de démarrage reprend ce journal sur le backend physique, seulement si aucune restauration personnelle n’est encore en cours. Une restauration en cours arrête aussi la collecte entre deux suppressions.
 
 ## Preuves
 
@@ -16,6 +16,9 @@ Un journal liste les blocs prévus. Une interruption reprend uniquement ces clé
 
 - 40 réécritures distinctes : le document courant reste lisible et les blocs non référencés de ces réécritures sont retirés.
 - Échec d’écriture de bloc ou de publication : l’ancien document reste lisible.
+- Les racines d’espace de travail et de sauvegarde, et leurs blocs d’instantané, restent lisibles après une collecte complète.
+- Une racine de sauvegarde illisible refuse la collecte.
+- La barrière de démarrage reprend une collecte interrompue sur un backend physique.
 
 ## Limites
 
