@@ -26,6 +26,11 @@ export function admittedGuestSpace(): GuestSpaceResult | null {
   return admitted;
 }
 
+/** Node tests admit a guest space without the native boot path. */
+export function admitGuestAccessForTests(space: GuestSpaceResult | null): void {
+  admitted = space;
+}
+
 export async function admitGuestAccess(): Promise<GuestSpaceResult> {
   const result = await bootSqlitePreviewGuest();
   if (result.status === 'protected' || !result.spaceId) {

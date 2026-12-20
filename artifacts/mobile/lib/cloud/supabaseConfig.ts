@@ -14,11 +14,12 @@ function remoteServicesHardDisabled(): boolean {
     if (extra?.supabaseDisabled === true) return true;
     if (extra?.productRehearsal === true) return true;
     if (extra?.storageLab === true) return true;
+    if ((extra as { sqlitePreview?: boolean } | undefined)?.sqlitePreview === true) return true;
   } catch {
     /* Node / tests without Expo Constants */
   }
   const client = readPublic(process.env.EXPO_PUBLIC_APP_CLIENT)?.toLowerCase();
-  return client === 'rehearsal' || client === 'storagelab';
+  return client === 'rehearsal' || client === 'storagelab' || client === 'sqlitepreview';
 }
 
 /** Public project URL — not a secret. DeepL key must never be read here. */

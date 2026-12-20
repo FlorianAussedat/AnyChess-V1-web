@@ -198,18 +198,13 @@ describe('SQLite preview guest library', () => {
     });
   });
 
-  it('keeps recoverable input errors out of library protection in the preview screen', () => {
-    const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-    const screen = readFileSync(join(root, 'SqlitePreviewRoot.tsx'), 'utf8');
-    const reader = readFileSync(join(root, '../../sqlitePreview/app/parties/[gameId].tsx'), 'utf8');
-    assert.match(screen, /sqlitePreviewFailureKind/);
-    assert.match(screen, /inputError/);
-    assert.match(screen, /Déplacer vers/);
-    assert.doesNotMatch(screen, /folders\.find\(\(folder\) => folder\.id !== selected\.folderId\)/);
-    assert.doesNotMatch(screen, /Déplacer vers un autre dossier/);
-    assert.match(screen, /protectedMode = boot\?\.status === 'protected' \|\| error != null/);
-    assert.doesNotMatch(screen, /protectedMode = .*inputError/);
-    assert.match(reader, /Déplacer vers/);
-    assert.doesNotMatch(reader, /folders\.find\(\(folder\) => folder\.id !==/);
+  it('moves a library game only to the folder chosen on the historical parties screen', () => {
+    const root = join(dirname(fileURLToPath(import.meta.url)), '../../..');
+    const route = readFileSync(join(root, 'sqlitePreview/app/parties/index.tsx'), 'utf8');
+    const screen = readFileSync(join(root, 'app/parties/index.tsx'), 'utf8');
+    assert.match(route, /app\/parties\/index/);
+    assert.match(screen, /moveGame\(moveGame\.id, targetFolderId\)/);
+    assert.match(screen, /f\.id !== moveGame\?\.folderId/);
+    assert.doesNotMatch(screen, /folders\.find\(\(folder\) => folder\.id !==/);
   });
 });

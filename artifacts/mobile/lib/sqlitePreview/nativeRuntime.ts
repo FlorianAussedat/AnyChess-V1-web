@@ -119,7 +119,9 @@ export async function nativeSqlitePreviewSidecarPresence(
 export async function openNativeSqlitePreviewDatabase() {
   assertSqlitePreviewDatabaseName(SQLITE_PREVIEW_DB_NAME);
   const { ExpoSqlDatabase } = await import('../openingsSqlite/ExpoSqlDatabase.ts');
-  return ExpoSqlDatabase.openExplicit(SQLITE_PREVIEW_DB_NAME);
+  const db = await ExpoSqlDatabase.openExplicit(SQLITE_PREVIEW_DB_NAME);
+  await db.exec('PRAGMA journal_mode = WAL');
+  return db;
 }
 
 export async function createNativeSpaceId(): Promise<string> {
