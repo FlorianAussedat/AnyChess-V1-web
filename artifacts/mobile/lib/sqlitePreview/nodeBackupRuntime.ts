@@ -1,0 +1,109 @@
+import { constants } from 'node:fs';
+import { mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import { NodeOpeningsSqlDatabase } from '../openingsSqlite/NodeOpeningsSqlDatabase.ts';
+import { randomBackupHex, sha256Bytes } from './backupDigest.ts';
+import type { BackupFs } from './backupFs.ts';
+import type { GenerationBackupRuntime } from './generationBackupProtocol.ts';
+import { validateGuestSnapshot } from './guestSnapshotValidate.ts';
+
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+async function syncPath(path: string): Promise<void> {
+  const handle = await open(path, 'r');
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
+export function createNodeBackupFs(): BackupFs {
+  return {
+    async mkdir(path) {
+      await mkdir(path, { recursive: true });
+    },
+    exists: pathExists,
+    async readBytes(path) {
+      return readFile(path);
+    },
+    async readText(path) {
+      try {
+        return await readFile(path, 'utf8');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        throw error;
+      }
+    },
+    async writeExclusive(path, data) {
+      const handle = await open(path, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600);
+      try {
+        await handle.writeFile(data);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+    },
+    async writeText(path, text) {
+      const handle = await open(path, 'w');
+      try {
+        await handle.writeFile(text);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+    },
+    rename,
+    async remove(path, options) {
+      await rm(path, { recursive: options?.recursive ?? false, force: true });
+    },
+    syncFile: syncPath,
+    syncDir: syncPath,
+  };
+}
+
+/**
+ * Node equivalent of SQLite Online Backup.
+ * node:sqlite has no sqlite3_backup binding, so the snapshot uses VACUUM INTO
+ * after a truncate checkpoint. The published file is a consistent database.
+ */
+async function snapshotSource(sourceDb: string, candidate: string): Promise<void> {
+  if (!(await pathExists(sourceDb))) throw new Error('sqlitepreview_backup_source_missing');
+  if (await pathExists(candidate)) throw new Error('sqlitepreview_backup_candidate_exists');
+  const source = new DatabaseSync(sourceDb);
+  try {
+    source.exec('PRAGMA foreign_keys = ON');
+    source.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    source.exec(`VACUUM INTO '${candidate.replace(/'/g, "''")}'`);
+  } finally {
+    source.close();
+  }
+}
+
+async function validateSnapshot(path: string, expectedSpaceId: string, expectedGeneration: string) {
+  if (!(await pathExists(path))) throw new Error('sqlitepreview_backup_empty');
+  const db = NodeOpeningsSqlDatabase.open(path);
+  try {
+    return await validateGuestSnapshot(db, expectedSpaceId, expectedGeneration);
+  } finally {
+    await db.close();
+  }
+}
+
+export function createNodeGenerationBackupRuntime(): GenerationBackupRuntime {
+  return {
+    fs: createNodeBackupFs(),
+    snapshotSource,
+    validateSnapshot,
+    sha256: sha256Bytes,
+    randomHex: randomBackupHex,
+  };
+}

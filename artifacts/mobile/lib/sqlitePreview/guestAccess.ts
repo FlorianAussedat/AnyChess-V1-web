@@ -31,9 +31,14 @@ export function setGuestDatabaseOpenerForTests(next: GuestDatabaseOpener | null)
 }
 
 export async function closeGuestDatabaseForTests(): Promise<void> {
+  await closeSharedGuestDatabase();
+}
+
+/** Close the shared guest connection before a file-level restore. */
+export async function closeSharedGuestDatabase(): Promise<void> {
   const db = shared;
   shared = null;
-  if (db) await db.close().catch(() => undefined);
+  if (db) await db.close();
 }
 
 /** One connection for the admitted guest file. Callers must not close it. */

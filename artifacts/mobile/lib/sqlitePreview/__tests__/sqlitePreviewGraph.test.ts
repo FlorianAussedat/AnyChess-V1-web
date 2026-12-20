@@ -15,6 +15,8 @@ describe('SQLite preview transitive startup graph', () => {
     const home = readFileSync(join(mobileRoot, 'sqlitePreview/app/index.tsx'), 'utf8');
     const parties = readFileSync(join(mobileRoot, 'sqlitePreview/app/parties/index.tsx'), 'utf8');
     const openings = readFileSync(join(mobileRoot, 'sqlitePreview/app/openings/index.tsx'), 'utf8');
+    const backups = readFileSync(join(mobileRoot, 'sqlitePreview/app/sauvegardes.tsx'), 'utf8');
+    const accounts = readFileSync(join(mobileRoot, 'sqlitePreview/app/profil.tsx'), 'utf8');
     assert.match(entry, /expo-router\/entry/);
     assert.doesNotMatch(entry, /app\/_layout/);
     assert.match(layout, /bindGuestProductStorage/);
@@ -35,6 +37,13 @@ describe('SQLite preview transitive startup graph', () => {
     assert.match(home, /app\/index/);
     assert.match(parties, /app\/parties\/index/);
     assert.match(openings, /app\/openings\/index/);
+    assert.match(backups, /sauvegardes-screen/);
+    assert.match(backups, /sauvegardes-create/);
+    assert.match(backups, /sauvegardes-restore/);
+    assert.match(backups, /guestBackupSession/);
+    assert.doesNotMatch(backups, /personalBackup/);
+    assert.doesNotMatch(backups, /cloudSyncEngine/);
+    assert.match(accounts, /ClosedAccountScreen/);
     const shim = readFileSync(join(mobileRoot, 'lib/sqlitePreview/guestAsyncStorage.ts'), 'utf8');
     assert.match(shim, /guestKeyValueStorage/);
     assert.doesNotMatch(shim, /from ['"]@react-native-async-storage\/async-storage['"]/);

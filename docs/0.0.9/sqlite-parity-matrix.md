@@ -1,11 +1,11 @@
 # Matrice de parité AnyChess historique / SQLite Essai
 
 Référence produit : les écrans historiques sous `artifacts/mobile/app/`.
-La racine routeur reste `sqlitePreview/app`, et chaque route produit réexporte l’écran historique correspondant.
+La racine routeur reste `sqlitePreview/app`. Les routes produit validées réexportent l’écran historique. La route sauvegardes reprend la même présentation, branchée sur les générations SQLite locales.
 
 Base SQLite conservée : `sqlitepreview-guest.db`, sans repli AsyncStorage.
 Le module natif AsyncStorage est redirigé vers `guestAsyncStorage`. Sur ce chemin, chaque document est écrit entier dans `kv_docs`. Le découpage en blocs partagés, la reconstruction et la collecte historiques ne s’appliquent plus aux nouvelles écritures. Un document déjà publié au format historique reste lisible.
-Comptes, sauvegardes personnelles, synchronisation et communauté restent fermés.
+Comptes, synchronisation et communauté restent fermés. Les sauvegardes locales SQLite sont ouvertes pour contre-audit ; elles ne restaurent aucun fichier `.anychess`.
 
 Légende d’état :
 
@@ -30,7 +30,7 @@ Légende d’état :
 | Culture générale | `app/quiz-ouverture/*` | écrans historiques | records sur `kv_docs` | remonté, à vérifier | routes |
 | Préférences et traductions | `app/parametres.tsx`, `PreferencesStore` | écran et dictionnaire historiques | document `anychess.preferences.user.v1` dans `kv_docs` | adapté, à vérifier | relecture préférences |
 | Profil, compte, sync | `app/profil.tsx`, `app/utilisateur.tsx`, `app/creer-compte.tsx` | aucun écran de compte | rester fermé | fermé | écran fermé |
-| Sauvegardes personnelles | `app/sauvegardes.tsx` | aucun | qualification séparée | fermé | tests C2 |
+| Sauvegardes locales | `app/sauvegardes.tsx` | même en-tête, inventaire, création et restauration | générations SQLite locales, sans `.anychess` ni sync | adapté, contre-audit Node | `sqlitePreviewBackupRestore.test.ts` |
 | Communauté | `app/openings/community/*` | aucun | rester fermé | fermé | écran fermé |
 | Stockfish | `lib/engines` | moteur historique | aucun changement de stockage | remonté avec la partie classique | à vérifier sur appareil |
 | Voix | `SpeechService` | reconnaissance et synthèse historiques | préférences SQLite | remonté avec les modes | à vérifier sur appareil |
@@ -48,7 +48,7 @@ Aucun appareil Android ni émulateur n’était disponible dans cet environnemen
 - fichier `sqlitepreview-guest.db`, origine `native_blank_v1`, propriétaire `guest` ;
 - aucune base historique, aucun nom `anychess_openings_v1.db` ;
 - aucun repli métier AsyncStorage ;
-- comptes, sauvegardes personnelles et synchronisation fermés ;
+- comptes et synchronisation fermés ; sauvegardes locales SQLite préparées pour contre-audit, sans récupération AsyncStorage ;
 - la vc6 est la livraison compilée pour reprendre la qualification Pixel, installable par-dessus la vc5 ;
 - une connexion SQLite invitée réutilisée, écritures multiples atomiques, compteurs de progression relus sans recréer l’espace ;
 - suppressions de bibliothèque tracées, échec à mi-parcours annulé, croissance des documents bornée après remplacements et suppressions.

@@ -16,6 +16,8 @@ import {
 let bootFlight: Promise<GuestSpaceResult> | null = null;
 
 async function bootOnce(): Promise<GuestSpaceResult> {
+  const { resumeSqlitePreviewBackupState } = await import('./nativeBackupRuntime.ts');
+  await resumeSqlitePreviewBackupState();
   const fs = await createNativeSqlitePreviewFs({ createDirectory: true });
   return openOrCreateGuestSpace({
     fs,

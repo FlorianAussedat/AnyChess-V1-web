@@ -23,12 +23,14 @@ export class ExpoSqlDatabase implements OpeningsSqlDatabase {
   private rollbackOnly = false;
   private closeState: NativeCloseState = 'open';
   private readonly db: ExpoDb;
+  readonly nativeDatabase: ExpoDb;
   private readonly scoped: boolean;
   /** Absolute native path when opened via expo-sqlite (null for scoped TX handles). */
   readonly nativeDatabasePath: string | null;
 
   private constructor(db: ExpoDb, scoped = false, nativeDatabasePath: string | null = null) {
     this.db = db;
+    this.nativeDatabase = db;
     this.scoped = scoped;
     this.nativeDatabasePath = nativeDatabasePath;
   }
@@ -138,6 +140,20 @@ export class ExpoSqlDatabase implements OpeningsSqlDatabase {
         }
         throw error;
       }
+    });
+  }
+
+  /**
+   * SQLite Online Backup of this open connection. Runs on the same queue as
+   * other statements, so a snapshot cannot start inside a transaction.
+   */
+  backupInto(dest: ExpoDb): Promise<void> {
+    return this.schedule(async () => {
+      const sqlite = await import('expo-sqlite');
+      await sqlite.backupDatabaseAsync({
+        sourceDatabase: this.db as never,
+        destDatabase: dest as never,
+      });
     });
   }
 
