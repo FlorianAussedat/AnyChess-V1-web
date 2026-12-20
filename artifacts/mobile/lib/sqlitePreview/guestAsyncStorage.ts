@@ -1,7 +1,7 @@
 /**
  * Metro stand-in for @react-native-async-storage/async-storage.
  * Historical modules keep their import path; every read and write lands in
- * guest SQLite kv_docs. The native AsyncStorage module is not loaded.
+ * guest SQLite kv_docs as a complete document. The native module is not loaded.
  */
 import { guestKeyValueStorage } from './guestKeyValueStorage.ts';
 
@@ -15,16 +15,19 @@ const AsyncStorage = {
   removeItem(key: string): Promise<void> {
     return guestKeyValueStorage.removeItem(key);
   },
+  updateItem(key: string, update: (current: string | null) => string | null): Promise<void> {
+    return guestKeyValueStorage.updateItem(key, update);
+  },
   async multiGet(keys: readonly string[]): Promise<[string, string | null][]> {
     const pairs: [string, string | null][] = [];
     for (const key of keys) pairs.push([key, await guestKeyValueStorage.getItem(key)]);
     return pairs;
   },
-  async multiSet(pairs: readonly [string, string][]): Promise<void> {
-    for (const [key, value] of pairs) await guestKeyValueStorage.setItem(key, value);
+  multiSet(pairs: readonly [string, string][]): Promise<void> {
+    return guestKeyValueStorage.multiSet(pairs);
   },
-  async multiRemove(keys: readonly string[]): Promise<void> {
-    await guestKeyValueStorage.multiRemove([...keys]);
+  multiRemove(keys: readonly string[]): Promise<void> {
+    return guestKeyValueStorage.multiRemove([...keys]);
   },
   getAllKeys(): Promise<readonly string[]> {
     return guestKeyValueStorage.getAllKeys();

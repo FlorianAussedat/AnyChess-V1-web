@@ -16,10 +16,39 @@ export type GuestDatabaseOpener = () => Promise<OpeningsSqlDatabase>;
 let admitted: GuestSpaceResult | null = null;
 let opener: GuestDatabaseOpener = openNativeSqlitePreviewDatabase;
 let flight: Promise<void> = Promise.resolve();
+let shared: OpeningsSqlDatabase | null = null;
+let opens = 0;
+
+export function guestDatabaseOpenCount(): number {
+  return opens;
+}
 
 export function setGuestDatabaseOpenerForTests(next: GuestDatabaseOpener | null): void {
   opener = next ?? openNativeSqlitePreviewDatabase;
   admitted = null;
+  shared = null;
+  opens = 0;
+}
+
+export async function closeGuestDatabaseForTests(): Promise<void> {
+  const db = shared;
+  shared = null;
+  if (db) await db.close().catch(() => undefined);
+}
+
+/** One connection for the admitted guest file. Callers must not close it. */
+export async function acquireGuestDatabase(): Promise<OpeningsSqlDatabase> {
+  if (shared && shared.usable !== false) return shared;
+  if (shared) {
+    const stale = shared;
+    shared = null;
+    await stale.close().catch(() => undefined);
+  }
+  const db = await opener();
+  opens += 1;
+  await db.exec('PRAGMA busy_timeout = 5000');
+  shared = db;
+  return db;
 }
 
 export function admittedGuestSpace(): GuestSpaceResult | null {
@@ -37,13 +66,9 @@ export async function admitGuestAccess(): Promise<GuestSpaceResult> {
     admitted = result;
     return result;
   }
-  const db = await opener();
-  try {
-    if (result.empty) await writeSyntheticGuestBusiness(db, result.spaceId);
-    await ensureGuestLibrary(db, result.spaceId);
-  } finally {
-    await db.close();
-  }
+  const db = await acquireGuestDatabase();
+  if (result.empty) await writeSyntheticGuestBusiness(db, result.spaceId);
+  await ensureGuestLibrary(db, result.spaceId);
   admitted = result;
   return result;
 }
@@ -56,12 +81,8 @@ export async function withGuestDatabase<T>(
     if (space.status === 'protected' || !space.spaceId) {
       throw new SqlitePreviewError(space.reason ?? 'sqlitepreview_protected');
     }
-    const db = await opener();
-    try {
-      return await work(db, space.spaceId);
-    } finally {
-      await db.close();
-    }
+    const db = await acquireGuestDatabase();
+    return work(db, space.spaceId);
   });
   flight = run.then(
     () => undefined,

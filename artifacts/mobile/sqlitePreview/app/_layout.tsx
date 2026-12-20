@@ -22,6 +22,7 @@ import { AppDialogHost } from '@/components/ui/AppDialogHost';
 import { OfflineModelBanner } from '@/components/speech/OfflineModelBanner';
 import { ANYCHESS_NAVY } from '@/lib/brand/splashTiming';
 import { holdNativeSplash } from '@/lib/brand/holdNativeSplash';
+import { useReleaseEphemeralOpeningSession } from '@/hooks/useReleaseEphemeralOpeningSession';
 import { bindGuestProductStorage } from '@/lib/sqlitePreview/bindGuestProductStorage';
 import type { GuestSpaceResult } from '@/lib/sqlitePreview/guestSpace';
 
@@ -30,6 +31,7 @@ holdNativeSplash();
 const queryClient = new QueryClient();
 
 function HistoricalNav() {
+  useReleaseEphemeralOpeningSession();
   return (
     <Stack screenOptions={{ headerShown: false }}>
       <Stack.Screen name="index" />
@@ -48,6 +50,7 @@ function HistoricalNav() {
       <Stack.Screen name="open" />
       <Stack.Screen name="mes-donnees" />
       <Stack.Screen name="sauvegardes" />
+      <Stack.Screen name="diagnostic-stockage" />
     </Stack>
   );
 }

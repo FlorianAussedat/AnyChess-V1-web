@@ -4,7 +4,7 @@
  * No AsyncStorage, cloud, account switch, or historical router.
  */
 import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase.ts';
-import { importPgnGames } from '../gameLibrary/importPgnGames.ts';
+import { fingerprintGame, importPgnGames } from '../gameLibrary/importPgnGames.ts';
 import type { ImportedChessGame, ImportedGameMove } from '../gameLibrary/types.ts';
 import { isUnfiledGameFolder, UNFILED_GAME_FOLDER_ID } from '../gameLibrary/unfiledFolder.ts';
 import { SQLITE_PREVIEW_GENERATION } from './constants.ts';
@@ -53,6 +53,8 @@ function moveSans(moves: ImportedGameMove[] | string[]): string[] {
   return moves.map((move) => (typeof move === 'string' ? move : move.san));
 }
 
+const LIBRARY_ADOPT_META = 'sqlitepreview.library.adopt.v1';
+
 export async function ensureGuestLibrary(
   db: OpeningsSqlDatabase,
   spaceId: string,
@@ -73,7 +75,18 @@ export async function ensureGuestLibrary(
       );
     }
   });
+  const adopted = await db.getFirst<{ value: string }>(
+    'SELECT value FROM meta WHERE key = ?',
+    [LIBRARY_ADOPT_META],
+  );
+  if (adopted?.value === spaceId) return;
   await adoptLegacyGuestGames(db, spaceId);
+  const existing = await db.getFirst<{ value: string }>('SELECT value FROM meta WHERE key = ?', [LIBRARY_ADOPT_META]);
+  if (!existing) {
+    await db.run('INSERT INTO meta (key, value) VALUES (?, ?)', [LIBRARY_ADOPT_META, spaceId]);
+  } else if (existing.value !== spaceId) {
+    await db.run('UPDATE meta SET value = ? WHERE key = ?', [spaceId, LIBRARY_ADOPT_META]);
+  }
 }
 
 async function adoptLegacyGuestGames(db: OpeningsSqlDatabase, spaceId: string): Promise<void> {
@@ -92,12 +105,32 @@ async function adoptLegacyGuestGames(db: OpeningsSqlDatabase, spaceId: string): 
     } catch {
       throw new SqlitePreviewError('sqlitepreview_business_missing');
     }
-    if (!Array.isArray(parsed) || parsed.length === 0 || typeof parsed[0] !== 'string') continue;
+    if (!Array.isArray(parsed) || parsed.length === 0) continue;
+    const legacyMoves = typeof parsed[0] === 'string';
+    if (!legacyMoves) {
+      const headersRow = await db.getFirst<{ headers_json: string; initial_fen: string; content_fingerprint: string; moves_json: string }>(
+        'SELECT headers_json, initial_fen, content_fingerprint, moves_json FROM games WHERE workspace_id = ? AND generation = ? AND id = ?',
+        [spaceId, GENERATION, row.id],
+      );
+      if (!headersRow) continue;
+      const headers = JSON.parse(headersRow.headers_json) as ImportedChessGame['headers'];
+      const sans = (JSON.parse(headersRow.moves_json) as Array<ImportedGameMove | string>).map((move) =>
+        typeof move === 'string' ? move : move.san,
+      );
+      const canonical = fingerprintGame(headers, headersRow.initial_fen, sans);
+      if (headersRow.content_fingerprint === canonical) continue;
+      await db.run(
+        `UPDATE games SET content_fingerprint = ?, moves_fingerprint = ?, revision = revision + 1
+         WHERE workspace_id = ? AND generation = ? AND id = ?`,
+        [canonical, canonical, spaceId, GENERATION, row.id],
+      );
+      continue;
+    }
     if (!row.raw_pgn) throw new SqlitePreviewError('sqlitepreview_business_missing');
     const imported = importPgnGames(row.raw_pgn, { fileName: 'essai.pgn' });
     const game = imported.imported[0];
     if (!game) throw new SqlitePreviewError('sqlitepreview_business_missing');
-    const content = await sha256Hex(`${game.initialFen}\n${game.moves.map((move) => move.san).join(' ')}`);
+    const content = game.fingerprint;
     await db.run(
       `UPDATE games
        SET moves_json = ?, initial_fen = ?, headers_json = ?, content_fingerprint = ?, moves_fingerprint = ?,

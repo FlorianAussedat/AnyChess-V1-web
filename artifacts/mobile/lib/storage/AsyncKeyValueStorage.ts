@@ -31,6 +31,58 @@ import { serializedUpdate } from './serializedUpdate.ts';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { KeyValueStorage } from './KeyValueStorage.ts';
 import { OpeningsCorpusKeyValueStorage } from '../openingsSqlite/OpeningsCorpusKeyValueStorage.ts';
+import { isSqlitePreviewRuntime } from '../sqlitePreview/runtime.ts';
+
+const SHARED_ROOT = '@anychess/shared-documents/1:';
+const SHARED_BLOCK = 'anychess.storage.pool.v1.chunks.';
+
+/** SQLite Essai stores whole documents. Historical shared-block packing stays off this path. */
+function sqlitePreviewDocuments(): boolean {
+  return isSqlitePreviewRuntime();
+}
+
+function legacyChunkKeys(raw: string | null): string[] {
+  if (!raw?.startsWith(SHARED_ROOT)) return [];
+  try {
+    const parsed = JSON.parse(raw.slice(SHARED_ROOT.length)) as {
+      value?: { parts?: Array<{ key?: string }> };
+      docs?: Record<string, { parts?: Array<{ key?: string }> } | string | null>;
+    };
+    const keys = new Set<string>();
+    for (const part of parsed.value?.parts ?? []) {
+      if (part.key?.startsWith(SHARED_BLOCK)) keys.add(part.key);
+    }
+    for (const doc of Object.values(parsed.docs ?? {})) {
+      if (!doc || typeof doc === 'string') continue;
+      for (const part of doc.parts ?? []) {
+        if (part.key?.startsWith(SHARED_BLOCK)) keys.add(part.key);
+      }
+    }
+    return [...keys];
+  } catch {
+    return [];
+  }
+}
+
+/** Drop chunk rows left by a replaced legacy root only when no remaining root still names them. */
+async function releaseUnusedLegacyChunks(
+  backend: KeyValueStorage,
+  previousRaw: string | null,
+): Promise<void> {
+  const candidates = legacyChunkKeys(previousRaw);
+  if (!candidates.length || !backend.getAllKeys) return;
+  const keys = await backend.getAllKeys();
+  const referenced = new Set<string>();
+  for (const key of keys) {
+    if (key.startsWith(SHARED_BLOCK)) continue;
+    const raw = await backend.getItem(key);
+    if (!raw?.startsWith(SHARED_ROOT)) continue;
+    for (const chunk of legacyChunkKeys(raw)) referenced.add(chunk);
+  }
+  for (const chunk of candidates) {
+    if (!referenced.has(chunk)) await backend.removeItem(chunk);
+  }
+}
 
 type WriteListener = (key: string, source?: 'cloud') => void;
 const writeListeners = new Set<WriteListener>();
@@ -131,6 +183,11 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
     };
   }
   async compactItem(key: string): Promise<void> {
+    if (sqlitePreviewDocuments()) {
+      const value = await this.getItem(key);
+      if (value != null) await this.setItem(key, value);
+      return;
+    }
     if (!usesSharedStorage(key)) return;
     await serializedUpdate(this.lock, key, async () => {
       backendEpochs.set(
@@ -156,13 +213,18 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
   }
   async getItem(key: string): Promise<string | null> {
     try {
-      return await cloudStep('storage.read', 'local', () =>
-        usesSharedStorage(key)
+      return await cloudStep('storage.read', 'local', async () => {
+        if (sqlitePreviewDocuments()) {
+          const raw = await this.backend.getItem(key);
+          if (raw?.startsWith(SHARED_ROOT)) return readSharedDocument(this.backend, key);
+          return raw;
+        }
+        return usesSharedStorage(key)
           ? serializedUpdate(this.lock, key, () =>
               readSharedDocument(this.backend, key),
             )
-          : this.backend.getItem(key),
-      );
+          : this.backend.getItem(key);
+      });
     } catch (error) {
       notifyError(key);
       throw error;
@@ -174,6 +236,28 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
     update: (current: string | null) => string | null,
     source?: 'cloud',
   ): Promise<void> {
+    if (sqlitePreviewDocuments()) {
+      await serializedUpdate(this.lock, key, async () => {
+        const raw = await this.backend.getItem(key);
+        const current = raw?.startsWith(SHARED_ROOT)
+          ? await readSharedDocument(this.backend, key)
+          : raw;
+        const next = update(current);
+        if (next !== current || raw?.startsWith(SHARED_ROOT)) {
+          if (next == null) await this.backend.removeItem(key);
+          else if (this.backend.updateItem && !raw?.startsWith(SHARED_ROOT)) {
+            await this.backend.updateItem(key, () => next);
+          } else await this.backend.setItem(key, next);
+        }
+        const reread = await this.getItem(key);
+        if (reread !== next) throw new Error('sqlitepreview_document_unreadable');
+        if (raw?.startsWith(SHARED_ROOT)) {
+          await releaseUnusedLegacyChunks(this.backend, raw).catch(() => undefined);
+        }
+      });
+      notifyWrite(key, source);
+      return;
+    }
     await serializedUpdate(this.lock, key, async () => {
       let attempted: string | undefined;
       try {
@@ -226,7 +310,7 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
   }
 
   async setItem(key: string, value: string): Promise<void> {
-    if (!usesSharedStorage(key)) return this.updateItem(key, () => value);
+    if (sqlitePreviewDocuments() || !usesSharedStorage(key)) return this.updateItem(key, () => value);
     await serializedUpdate(this.lock, key, async () => {
       backendEpochs.set(
         this.backend,
@@ -271,6 +355,10 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
   }
 
   async multiRemove(keys: string[]): Promise<void> {
+    if (sqlitePreviewDocuments() && this.backend.multiRemove) {
+      await this.backend.multiRemove(keys);
+      return;
+    }
     for (const key of keys) await this.removeItem(key);
   }
 

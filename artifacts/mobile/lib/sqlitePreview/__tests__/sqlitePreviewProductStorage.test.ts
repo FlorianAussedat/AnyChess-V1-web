@@ -7,6 +7,7 @@ import { NodeOpeningsSqlDatabase } from '../../openingsSqlite/NodeOpeningsSqlDat
 import { SQLITE_PREVIEW_DB_NAME } from '../constants.ts';
 import {
   admitGuestAccessForTests,
+  closeGuestDatabaseForTests,
   setGuestDatabaseOpenerForTests,
 } from '../guestAccess.ts';
 import { writeSyntheticGuestBusiness } from '../guestBusiness.ts';
@@ -84,6 +85,7 @@ describe('SQLite preview historical storage adapters', () => {
       assert.equal(library.games.some((game) => game.id === 'game-essai'), true);
       assert.equal(library.games.some((game) => game.id === imported.imported[0]!.id), true);
     } finally {
+      await closeGuestDatabaseForTests();
       admitGuestAccessForTests(null);
       setGuestDatabaseOpenerForTests(null);
       await rm(root, { recursive: true, force: true });
