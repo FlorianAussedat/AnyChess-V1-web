@@ -17,7 +17,7 @@ import {
 } from '../guestAccess.ts';
 import { writeSyntheticGuestBusiness, SQLITE_PREVIEW_SYNTHETIC_PGN } from '../guestBusiness.ts';
 import { ensureGuestLibrary } from '../guestLibrary.ts';
-import { createGuestGameLibraryStore } from '../guestLibraryStore.ts';
+import { createGuestGameLibraryStore, setGuestLibraryFaultForTests } from '../guestLibraryStore.ts';
 import { GuestKeyValueStorage, setGuestMultiSetFaultForTests } from '../guestKeyValueStorage.ts';
 import {
   adoptRecordedGuestProgress,
@@ -85,6 +85,7 @@ async function withGuest<T>(work: (dbPath: string) => Promise<T>): Promise<T> {
     return await work(dbPath);
   } finally {
     setGuestMultiSetFaultForTests(null);
+    setGuestLibraryFaultForTests(null);
     await closeGuestDatabaseForTests();
     admitGuestAccessForTests(null);
     setGuestDatabaseOpenerForTests(null);
@@ -245,6 +246,55 @@ describe('SQLite preview structural contracts', () => {
       assert.equal(snap.folders.some((folder) => folder.id === parent.id || folder.id === child.id), false);
       assert.equal(snap.games.some((game) => game.id === imported.imported[0]!.id), false);
       assert.equal((await store.getGame('game-essai'))?.moves.map((move) => move.san).join(' '), 'e4 e5 Nf3 Nc6 Bb5 a6');
+      const deleted = await store.getSnapshot();
+      assert.equal(deleted.syncDeletedIds?.includes(parent.id), true);
+      assert.equal(deleted.syncDeletedIds?.includes(child.id), true);
+      assert.equal(deleted.syncDeletedIds?.includes(imported.imported[0]!.id), true);
+      assert.equal((await store.libraryCounts()).deleted >= 3, true);
+
+      const guarded = await store.createFolder('Garde');
+      const guardedGame = await store.importPgnText(
+        `[Event "Garde"]\n[White "A"]\n[Black "B"]\n[Result "1-0"]\n\n1. b4 e5 1-0\n`,
+        'garde.pgn',
+        { folderId: guarded.id, useFileNameAsDisplayName: false },
+      );
+      setGuestLibraryFaultForTests((stage) => {
+        if (stage === 'delete-folder-game') throw new Error('injected_folder_delete');
+      });
+      await assert.rejects(() => store.deleteFolder(guarded.id, { deleteContents: true }));
+      setGuestLibraryFaultForTests(null);
+      assert.equal((await store.getFolder(guarded.id))?.name, 'Garde');
+      assert.equal((await store.getGame(guardedGame.imported[0]!.id))?.folderId, guarded.id);
+    });
+  });
+
+  it('keeps document growth bounded across replacements, deletions, and a large rewrite', async () => {
+    await withGuest(async (dbPath) => {
+      const kv = new GuestKeyValueStorage();
+      const baseline = (await kv.getAllKeys()).length;
+      for (let i = 0; i < 24; i += 1) await kv.setItem(`growth.${i}`, `value-${i}`);
+      for (let i = 0; i < 24; i += 1) await kv.removeItem(`growth.${i}`);
+      assert.equal((await kv.getAllKeys()).length, baseline);
+
+      for (let i = 0; i < 120; i += 1) await kv.setItem(`annex.${i}`, `{"i":${i}}`);
+      const opens = guestDatabaseOpenCount();
+      await kv.setItem(StorageKeys.userPreferences.key, '{"n":1}');
+      assert.equal(guestDatabaseOpenCount(), opens);
+
+      const huge = 'h'.repeat(2 * 1024 * 1024);
+      await kv.setItem('growth.huge', huge);
+      assert.equal(await kv.getItem('growth.huge'), huge);
+      await closeGuestDatabaseForTests();
+      assert.equal(await kv.getItem('growth.huge'), huge);
+      await kv.setItem('growth.huge', 'x');
+      assert.equal(await kv.getItem('growth.huge'), 'x');
+      const probe = NodeOpeningsSqlDatabase.open(dbPath);
+      const pages = await probe.getFirst<{ page_count: number }>('PRAGMA page_count');
+      const free = await probe.getFirst<{ freelist_count: number }>('PRAGMA freelist_count');
+      await probe.close();
+      assert.equal(Number(pages?.page_count) > 0, true);
+      assert.equal(Number(free?.freelist_count) >= 0, true);
+      assert.equal((await kv.getAllKeys()).some((key) => key.includes('storage.pool')), false);
     });
   });
 

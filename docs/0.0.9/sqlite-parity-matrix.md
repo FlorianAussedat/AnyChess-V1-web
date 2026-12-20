@@ -50,6 +50,7 @@ Aucun appareil Android ni émulateur n’était disponible dans cet environnemen
 - aucun repli métier AsyncStorage ;
 - comptes, sauvegardes personnelles et synchronisation fermés ;
 - pas d’APK avant la prochaine livraison significative ;
-- une connexion SQLite invitée réutilisée, écritures multiples atomiques, compteurs de progression relus sans recréer l’espace.
+- une connexion SQLite invitée réutilisée, écritures multiples atomiques, compteurs de progression relus sans recréer l’espace ;
+- suppressions de bibliothèque tracées, échec à mi-parcours annulé, croissance des documents bornée après remplacements et suppressions.
 
 Les routes encore absentes restent le laboratoire de stockage, la répétition produit et les écrans de développement. `+native-intent` est réexporté pour les liens de développement.

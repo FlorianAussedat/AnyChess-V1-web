@@ -138,8 +138,27 @@ async function readGames(db: OpeningsSqlDatabase, spaceId: string): Promise<Impo
   return rows.map(mapGame);
 }
 
+async function readDeletedIds(db: OpeningsSqlDatabase, spaceId: string): Promise<string[]> {
+  const rows = await db.getAll<{ id: string }>(
+    `SELECT id FROM game_deleted_entities WHERE workspace_id = ? AND generation = ? ORDER BY id`,
+    [spaceId, GENERATION],
+  );
+  return rows.map((row) => row.id);
+}
+
 async function snapshotOf(db: OpeningsSqlDatabase, spaceId: string): Promise<GameLibrarySnapshot> {
-  return { version: 2, folders: await readFolders(db, spaceId), games: await readGames(db, spaceId) };
+  return {
+    version: 2,
+    folders: await readFolders(db, spaceId),
+    games: await readGames(db, spaceId),
+    syncDeletedIds: await readDeletedIds(db, spaceId),
+  };
+}
+
+let libraryFault: ((stage: string) => void) | null = null;
+
+export function setGuestLibraryFaultForTests(next: ((stage: string) => void) | null): void {
+  libraryFault = next;
 }
 
 async function readGamePage(
@@ -297,7 +316,9 @@ class GuestGameLibraryStore {
     return false;
   }
 
-  discardCachedSnapshot() {}
+  discardCachedSnapshot() {
+    this.viewEpoch += 1;
+  }
 
   get supportsDocumentEdits() {
     return true;
@@ -309,7 +330,7 @@ class GuestGameLibraryStore {
 
   async libraryCounts() {
     const snap = await this.getSnapshot();
-    return { games: snap.games.length, folders: snap.folders.length, deleted: 0 };
+    return { games: snap.games.length, folders: snap.folders.length, deleted: snap.syncDeletedIds?.length ?? 0 };
   }
 
   async getSnapshot(): Promise<GameLibrarySnapshot> {
@@ -460,6 +481,7 @@ class GuestGameLibraryStore {
           );
           if (deleteContents) {
             for (const game of games) {
+              libraryFault?.('delete-folder-game');
               await tx.run(
                 'DELETE FROM game_sources WHERE workspace_id = ? AND generation = ? AND game_id = ?',
                 [spaceId, GENERATION, game.id],
@@ -637,7 +659,10 @@ class GuestGameLibraryStore {
     return this.getSnapshot();
   }
 
-  async markAnalyzed(id: string): Promise<ImportedChessGame | null> {
+  async markAnalyzed(
+    id: string,
+    _meta: { profileId: string; analyzedAt?: number },
+  ): Promise<ImportedChessGame | null> {
     return this.getGame(id);
   }
 }
