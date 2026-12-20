@@ -4,7 +4,7 @@ Référence produit : les écrans historiques sous `artifacts/mobile/app/`.
 La racine routeur reste `sqlitePreview/app`, et chaque route produit réexporte l’écran historique correspondant.
 
 Base SQLite conservée : `sqlitepreview-guest.db`, sans repli AsyncStorage.
-Le module natif AsyncStorage est redirigé vers `guestAsyncStorage`, qui écrit dans `kv_docs`.
+Le module natif AsyncStorage est redirigé vers `guestAsyncStorage`. Sur ce chemin, chaque document est écrit entier dans `kv_docs`. Le découpage en blocs partagés, la reconstruction et la collecte historiques ne s’appliquent plus aux nouvelles écritures. Un document déjà publié au format historique reste lisible.
 Comptes, sauvegardes personnelles, synchronisation et communauté restent fermés.
 
 Légende d’état :
@@ -20,9 +20,10 @@ Légende d’état :
 | Coquille de navigation | `NavigationShell`, splash, polices | coquille historique | layout SQLite sans migrations AsyncStorage ni hydratation cloud | remonté, à vérifier | `sqlitePreviewGraph.test.ts` |
 | Partie classique | `app/classic.tsx`, `ClassicGameScreen`, `GameContext` | moteur, voix, pendule, plateau | sessions d’activité et préférences sur `kv_docs` | adapté ; le plateau historique recopie `board()` après chaque coup | `sqlitePreviewBoard.test.ts` |
 | Répertoire d’ouvertures | `app/openings/*` sauf communauté | écrans, SRS, maîtrise, étude, révision | corpus lu dans `sqlitepreview-guest.db` ; session cloud hydratée hors ligne pour lever l’attente `sessionReady` | adapté, à vérifier | `sqlitePreviewProductStorage.test.ts`, `sqlitePreviewGraph.test.ts` |
-| Import PGN parties | `app/parties/import.tsx`, `app/parties/index.tsx` | bibliothèque historique | `getActiveGameLibraryStore` injecté sur les tables `games` / `game_folders` | adapté ; la partie vc1 et un import PGN se relisent | `sqlitePreviewProductStorage.test.ts` |
+| Import PGN parties | `app/parties/import.tsx`, `app/parties/index.tsx` | bibliothèque historique | magasin invité : suppression de dossiers et sous-dossiers, empreinte `fingerprintGame`, pagination | adapté ; import concurrent ne déclare que les lignes réellement insérées | `sqlitePreviewStructure.test.ts` |
 | Relecture / analyse | `app/parties/analyzer.tsx` | analyseur historique | même magasin SQLite | adapté, à vérifier | relecture SQL |
-| Progression et statistiques | `app/records.tsx` | hub historique | magasins de records sur `kv_docs` | adapté, à vérifier | document de progression |
+| Progression et statistiques | `app/records.tsx` | hub historique | records historiques sur documents `kv_docs` ; compteurs vc4 relus et marqués adoptés sans inventer d’historique de lignes | adapté, à vérifier | `sqlitePreviewStructure.test.ts` |
+| Diagnostic stockage | `app/diagnostic-stockage.tsx` | écran historique | destination rouverte ; la lecture physique passe par l’adaptateur SQLite | remonté, à vérifier | graphe de routes |
 | Mémorisation | `app/blind.tsx` | écran et records historiques | records sur `kv_docs` | remonté, à vérifier | routes |
 | Puzzles et finales | `app/puzzles/*` | écrans historiques | persistance `kv_docs` | remonté, à vérifier | routes |
 | Vision | `app/visualisation/*` | écrans historiques | records sur `kv_docs` | remonté, à vérifier | routes |
@@ -48,4 +49,8 @@ Aucun appareil Android ni émulateur n’était disponible dans cet environnemen
 - aucune base historique, aucun nom `anychess_openings_v1.db` ;
 - aucun repli métier AsyncStorage ;
 - comptes, sauvegardes personnelles et synchronisation fermés ;
-- pas d’APK avant la prochaine livraison significative.
+- pas d’APK avant la prochaine livraison significative ;
+- une connexion SQLite invitée réutilisée, écritures multiples atomiques, compteurs de progression relus sans recréer l’espace ;
+- suppressions de bibliothèque tracées, échec à mi-parcours annulé, croissance des documents bornée après remplacements et suppressions.
+
+Les routes encore absentes restent le laboratoire de stockage, la répétition produit et les écrans de développement. `+native-intent` est réexporté pour les liens de développement.

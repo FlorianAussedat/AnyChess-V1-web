@@ -10,12 +10,11 @@ import { loadActivitySessions } from '../activitySessions/ActivitySessionsStore.
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import { hydrateCloudSession } from '../cloud/cloudStore.ts';
 import { isSupabaseConfigured } from '../cloud/supabaseConfig.ts';
-import { admitGuestAccess, readGuestDocument, writeGuestDocument } from './guestAccess.ts';
+import { acquireGuestDatabase, admitGuestAccess, readGuestDocument, writeGuestDocument } from './guestAccess.ts';
 import { createGuestGameLibraryStore } from './guestLibraryStore.ts';
 import { SqlitePreviewError } from './errors.ts';
-import { GUEST_LANGUAGE_KEY } from './guestProgress.ts';
+import { adoptRecordedGuestProgress, GUEST_LANGUAGE_KEY } from './guestProgress.ts';
 import { GUEST_MASTERY_KEY } from './guestMastery.ts';
-import { openNativeSqlitePreviewDatabase } from './nativeRuntime.ts';
 import type { GuestSpaceResult } from './guestSpace.ts';
 
 let bound = false;
@@ -60,13 +59,14 @@ export async function bindGuestProductStorage(): Promise<GuestSpaceResult> {
   const space = await admitGuestAccess();
   if (space.status === 'protected' || !space.spaceId) return space;
   if (!bound) {
-    const db = await openNativeSqlitePreviewDatabase();
+    const db = await acquireGuestDatabase();
     bindOpeningsSqliteDatabase(db);
     setActiveGameLibraryStore(createGuestGameLibraryStore());
     bound = true;
   }
   await adoptGuestLanguage();
   await adoptGuestMastery();
+  await adoptRecordedGuestProgress();
   await preferencesStore.ensureLoaded();
   await loadActivitySessions();
   // Openings screens wait on sessionReady. Hydrate only the offline, unconfigured

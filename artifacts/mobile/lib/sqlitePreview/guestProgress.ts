@@ -33,6 +33,25 @@ function parseProgress(raw: string | null): GuestProgress {
   }
 }
 
+export const GUEST_PROGRESS_ADOPTED_KEY = 'sqlitepreview.progress.adopted.v1';
+
+/**
+ * Restitute counters already stored by an earlier SQLite Essai build.
+ * Historical Records has no matching aggregate category, so the counters stay
+ * on their own document. Line histories are not invented from the totals.
+ */
+export async function adoptRecordedGuestProgress(): Promise<GuestProgress> {
+  const progress = await readGuestProgress();
+  const marker = JSON.stringify(progress);
+  const previous = await readGuestDocument(GUEST_PROGRESS_ADOPTED_KEY);
+  if (previous !== marker) await writeGuestDocument(GUEST_PROGRESS_ADOPTED_KEY, marker);
+  const reread = await readGuestProgress();
+  if (JSON.stringify(reread) !== marker) throw new Error('sqlitepreview_progress_unreadable');
+  const adopted = await readGuestDocument(GUEST_PROGRESS_ADOPTED_KEY);
+  if (adopted !== marker) throw new Error('sqlitepreview_progress_unreadable');
+  return reread;
+}
+
 export async function recordGuestProgress(patch: Partial<GuestProgress>): Promise<GuestProgress> {
   const raw = await updateGuestDocument(GUEST_PROGRESS_KEY, (current) => {
     const parsed = parseProgress(current);

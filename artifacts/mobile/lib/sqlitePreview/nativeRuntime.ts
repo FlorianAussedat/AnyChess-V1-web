@@ -121,6 +121,7 @@ export async function openNativeSqlitePreviewDatabase() {
   const { ExpoSqlDatabase } = await import('../openingsSqlite/ExpoSqlDatabase.ts');
   const db = await ExpoSqlDatabase.openExplicit(SQLITE_PREVIEW_DB_NAME);
   await db.exec('PRAGMA journal_mode = WAL');
+  await db.exec('PRAGMA busy_timeout = 5000');
   return db;
 }
 

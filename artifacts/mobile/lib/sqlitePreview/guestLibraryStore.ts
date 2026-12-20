@@ -4,6 +4,8 @@
  * game_folders / games of sqlitepreview-guest.db.
  */
 import { matchesLibraryPick } from '../gameLibrary/display.ts';
+import { displayNameFromFilename } from '../gameLibrary/displayNameFromFilename.ts';
+import { collectDescendantFolderIds } from '../gameLibrary/folders.ts';
 import { importPgnGames } from '../gameLibrary/importPgnGames.ts';
 import { importSelectedPgnGames } from '../gameLibrary/importSelectedPgnGames.ts';
 import { indexPgnGamesLight, type PgnGameIndexEntry } from '../gameLibrary/indexPgnGamesLight.ts';
@@ -136,8 +138,103 @@ async function readGames(db: OpeningsSqlDatabase, spaceId: string): Promise<Impo
   return rows.map(mapGame);
 }
 
+async function readDeletedIds(db: OpeningsSqlDatabase, spaceId: string): Promise<string[]> {
+  const rows = await db.getAll<{ id: string }>(
+    `SELECT id FROM game_deleted_entities WHERE workspace_id = ? AND generation = ? ORDER BY id`,
+    [spaceId, GENERATION],
+  );
+  return rows.map((row) => row.id);
+}
+
 async function snapshotOf(db: OpeningsSqlDatabase, spaceId: string): Promise<GameLibrarySnapshot> {
-  return { version: 2, folders: await readFolders(db, spaceId), games: await readGames(db, spaceId) };
+  return {
+    version: 2,
+    folders: await readFolders(db, spaceId),
+    games: await readGames(db, spaceId),
+    syncDeletedIds: await readDeletedIds(db, spaceId),
+  };
+}
+
+let libraryFault: ((stage: string) => void) | null = null;
+
+export function setGuestLibraryFaultForTests(next: ((stage: string) => void) | null): void {
+  libraryFault = next;
+}
+
+async function readGamePage(
+  db: OpeningsSqlDatabase,
+  spaceId: string,
+  folderId: string | null | undefined,
+  query: string,
+  offset: number,
+  limit: number,
+): Promise<{ page: ImportedChessGame[]; nextCursor: string | null; total: number }> {
+  const params: Array<string | number | null> = [spaceId, GENERATION];
+  let where = 'g.workspace_id = ? AND g.generation = ?';
+  if (folderId !== undefined) {
+    where += ' AND g.folder_id IS ?';
+    params.push(folderId);
+  }
+  if (!query) {
+    const counted = await db.getFirst<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM games g WHERE ${where}`,
+      params,
+    );
+    const total = Number(counted?.n ?? 0);
+    const pageIds = (
+      await db.getAll<{ id: string }>(
+        `SELECT g.id FROM games g WHERE ${where} ORDER BY g.imported_at DESC, g.id LIMIT ? OFFSET ?`,
+        [...params, limit, offset],
+      )
+    ).map((row) => row.id);
+    const page: ImportedChessGame[] = [];
+    for (const id of pageIds) {
+      const row = await db.getFirst<GameRow>(
+        `${GAME_SELECT} WHERE g.workspace_id = ? AND g.generation = ? AND g.id = ?`,
+        [spaceId, GENERATION, id],
+      );
+      if (row) page.push(mapGame(row));
+    }
+    return {
+      page,
+      nextCursor: total > offset + limit ? String(offset + limit) : null,
+      total,
+    };
+  }
+  const light = await db.getAll<{
+    id: string;
+    display_name: string | null;
+    headers_json: string;
+  }>(
+    `SELECT g.id, g.display_name, g.headers_json FROM games g
+     WHERE ${where} ORDER BY g.imported_at DESC, g.id`,
+    params,
+  );
+  const matches = light.filter((row) =>
+    query
+      ? matchesLibraryPick(
+          {
+            displayName: row.display_name ?? undefined,
+            headers: JSON.parse(row.headers_json) as ImportedChessGame['headers'],
+          },
+          query,
+        )
+      : true,
+  );
+  const pageIds = matches.slice(offset, offset + limit).map((row) => row.id);
+  const page: ImportedChessGame[] = [];
+  for (const id of pageIds) {
+    const row = await db.getFirst<GameRow>(
+      `${GAME_SELECT} WHERE g.workspace_id = ? AND g.generation = ? AND g.id = ?`,
+      [spaceId, GENERATION, id],
+    );
+    if (row) page.push(mapGame(row));
+  }
+  return {
+    page,
+    nextCursor: matches.length > offset + limit ? String(offset + limit) : null,
+    total: matches.length,
+  };
 }
 
 function sortFolders(folders: GameLibraryFolder[], parentId: string | null): GameLibraryFolder[] {
@@ -219,7 +316,9 @@ class GuestGameLibraryStore {
     return false;
   }
 
-  discardCachedSnapshot() {}
+  discardCachedSnapshot() {
+    this.viewEpoch += 1;
+  }
 
   get supportsDocumentEdits() {
     return true;
@@ -231,7 +330,7 @@ class GuestGameLibraryStore {
 
   async libraryCounts() {
     const snap = await this.getSnapshot();
-    return { games: snap.games.length, folders: snap.folders.length, deleted: 0 };
+    return { games: snap.games.length, folders: snap.folders.length, deleted: snap.syncDeletedIds?.length ?? 0 };
   }
 
   async getSnapshot(): Promise<GameLibrarySnapshot> {
@@ -258,17 +357,18 @@ class GuestGameLibraryStore {
   }
 
   async browse(folderId: string | null | undefined, cursor: string | null, query = '') {
-    const snap = await this.getSnapshot();
     const offset = Number(cursor ?? 0);
     if (!Number.isSafeInteger(offset) || offset < 0) throw Error('page_cursor_invalid');
-    const rows = sortGames(snap.games, folderId);
-    const matches = query ? rows.filter((game) => matchesLibraryPick(game, query)) : rows;
-    return {
-      folders: folderId === undefined || cursor ? [] : sortFolders(snap.folders, folderId),
-      allFolders: snap.folders,
-      games: matches.slice(offset, offset + 25),
-      nextCursor: matches.length > offset + 25 ? String(offset + 25) : null,
-    };
+    return withLibrary(async (db, spaceId) => {
+      const folders = await readFolders(db, spaceId);
+      const games = await readGamePage(db, spaceId, folderId, query, offset, 25);
+      return {
+        folders: folderId === undefined || cursor ? [] : sortFolders(folders, folderId),
+        allFolders: folders,
+        games: games.page,
+        nextCursor: games.nextCursor,
+      };
+    });
   }
 
   async readFolderView(folderId: string | null) {
@@ -281,12 +381,12 @@ class GuestGameLibraryStore {
   }
 
   async searchPage(filter: GameSearchFilter, page: PageRequest) {
-    const snap = await this.getSnapshot();
-    const rows = sortGames(snap.games, filter.folderId).filter((game) =>
-      filter.query ? matchesLibraryPick(game, filter.query) : true,
-    );
     const offset = page.cursor ? Number(page.cursor.split(':')[0] ?? 0) : 0;
-    const items = rows.slice(offset, offset + page.limit).map((game) => ({
+    const loaded = await withLibrary((db, spaceId) =>
+      readGamePage(db, spaceId, filter.folderId, filter.query ?? '', offset, page.limit),
+    );
+    const rows = loaded.page;
+    const items = rows.map((game) => ({
       id: game.id,
       displayName: game.displayName,
       folderId: game.folderId ?? null,
@@ -300,11 +400,10 @@ class GuestGameLibraryStore {
       updatedAt: game.updatedAt,
       revision: 1,
     }));
-    const next = offset + page.limit;
     return {
       items,
-      nextCursor: next < rows.length ? `${next}:${items.at(-1)?.id ?? ''}` : null,
-      total: rows.length,
+      nextCursor: loaded.nextCursor ? `${offset + page.limit}:${items.at(-1)?.id ?? ''}` : null,
+      total: loaded.total,
     };
   }
 
@@ -350,10 +449,9 @@ class GuestGameLibraryStore {
 
   async renameFolder(id: string, name: string): Promise<GameLibraryFolder | null> {
     const trimmed = name.trim();
-    if (!trimmed) throw inputError('sqlitepreview_folder_empty');
+    if (!trimmed) return null;
     const folder = await this.getFolder(id);
-    if (!folder) return null;
-    if (isUnfiledGameFolder(folder)) throw inputError('sqlitepreview_folder_reserved');
+    if (!folder || isUnfiledGameFolder(folder)) return null;
     await withLibrary(async (db, spaceId) => {
       await db.run(
         `UPDATE game_folders SET name = ?, updated_at = ?, revision = revision + 1
@@ -364,29 +462,69 @@ class GuestGameLibraryStore {
     return this.getFolder(id);
   }
 
-  async deleteFolder(folderId: string): Promise<void> {
+  async deleteFolder(
+    folderId: string,
+    options?: { deleteContents?: boolean },
+  ): Promise<GameLibrarySnapshot> {
     const folder = await this.getFolder(folderId);
-    if (!folder) throw inputError('sqlitepreview_folder_missing');
-    if (isUnfiledGameFolder(folder)) throw inputError('sqlitepreview_folder_reserved');
+    if (folder && isUnfiledGameFolder(folder)) throw inputError('sqlitepreview_folder_reserved');
+    const deleteContents = options?.deleteContents !== false;
     await withLibrary(async (db, spaceId) => {
-      const child = await db.getFirst<{ id: string }>(
-        'SELECT id FROM game_folders WHERE workspace_id = ? AND generation = ? AND parent_id = ?',
-        [spaceId, GENERATION, folderId],
-      );
-      if (child) throw inputError('sqlitepreview_folder_has_children');
+      const folders = await readFolders(db, spaceId);
+      const ids = collectDescendantFolderIds(folders, folderId);
       await db.withTransaction(async (tx) => {
-        await tx.run(
-          `UPDATE games SET folder_id = ?, updated_at = ?, revision = revision + 1
-           WHERE workspace_id = ? AND generation = ? AND folder_id = ?`,
-          [UNFILED_GAME_FOLDER_ID, Date.now(), spaceId, GENERATION, folderId],
-        );
-        await tx.run('DELETE FROM game_folders WHERE workspace_id = ? AND generation = ? AND id = ?', [
-          spaceId,
-          GENERATION,
-          folderId,
-        ]);
+        const now = Date.now();
+        for (const id of ids) {
+          const games = await tx.getAll<{ id: string }>(
+            'SELECT id FROM games WHERE workspace_id = ? AND generation = ? AND folder_id = ?',
+            [spaceId, GENERATION, id],
+          );
+          if (deleteContents) {
+            for (const game of games) {
+              libraryFault?.('delete-folder-game');
+              await tx.run(
+                'DELETE FROM game_sources WHERE workspace_id = ? AND generation = ? AND game_id = ?',
+                [spaceId, GENERATION, game.id],
+              );
+              await tx.run(
+                'DELETE FROM game_annotations WHERE workspace_id = ? AND generation = ? AND game_id = ?',
+                [spaceId, GENERATION, game.id],
+              );
+              await tx.run('DELETE FROM games WHERE workspace_id = ? AND generation = ? AND id = ?', [
+                spaceId,
+                GENERATION,
+                game.id,
+              ]);
+              await tx.run(
+                `INSERT OR REPLACE INTO game_deleted_entities
+                  (workspace_id, generation, id, entity_kind, deleted_at) VALUES (?, ?, ?, 'game', ?)`,
+                [spaceId, GENERATION, game.id, now],
+              );
+            }
+          } else {
+            await tx.run(
+              `UPDATE games SET folder_id = ?, updated_at = ?, revision = revision + 1
+               WHERE workspace_id = ? AND generation = ? AND folder_id = ?`,
+              [UNFILED_GAME_FOLDER_ID, now, spaceId, GENERATION, id],
+            );
+          }
+        }
+        for (const id of [...ids].reverse()) {
+          await tx.run('DELETE FROM game_folders WHERE workspace_id = ? AND generation = ? AND id = ?', [
+            spaceId,
+            GENERATION,
+            id,
+          ]);
+          await tx.run(
+            `INSERT OR REPLACE INTO game_deleted_entities
+              (workspace_id, generation, id, entity_kind, deleted_at) VALUES (?, ?, ?, 'folder', ?)`,
+            [spaceId, GENERATION, id, now],
+          );
+        }
       });
     });
+    this.viewEpoch += 1;
+    return this.getSnapshot();
   }
 
   async moveGame(gameId: string, folderId: string | null): Promise<ImportedChessGame | null> {
@@ -418,24 +556,37 @@ class GuestGameLibraryStore {
   }
 
   async addGames(games: ImportedChessGame[]): Promise<GameLibrarySnapshot> {
+    await this.insertFreshGames(games);
+    return this.getSnapshot();
+  }
+
+  private async insertFreshGames(games: ImportedChessGame[]): Promise<ImportedChessGame[]> {
     const unfiled = await this.getUnfiledFolderId();
+    const inserted: ImportedChessGame[] = [];
     await withLibrary(async (db, spaceId) => {
-      const existing = new Set(
-        (await db.getAll<{ content_fingerprint: string }>(
-          'SELECT content_fingerprint FROM games WHERE workspace_id = ? AND generation = ?',
-          [spaceId, GENERATION],
-        )).map((row) => row.content_fingerprint),
-      );
       await db.withTransaction(async (tx) => {
+        const existing = new Set(
+          (await tx.getAll<{ content_fingerprint: string }>(
+            'SELECT content_fingerprint FROM games WHERE workspace_id = ? AND generation = ?',
+            [spaceId, GENERATION],
+          )).map((row) => row.content_fingerprint),
+        );
         for (const game of games) {
           if (existing.has(game.fingerprint)) continue;
-          await insertGame(tx, spaceId, game.folderId ?? unfiled, game);
-          existing.add(game.fingerprint);
+          const stored = {
+            ...game,
+            folderId: game.folderId ?? unfiled,
+            displayName:
+              game.displayName?.trim() || displayNameFromFilename(game.source.fileName) || undefined,
+          };
+          await insertGame(tx, spaceId, stored.folderId ?? unfiled, stored);
+          existing.add(stored.fingerprint);
+          inserted.push(stored);
         }
       });
     });
     this.viewEpoch += 1;
-    return this.getSnapshot();
+    return inserted;
   }
 
   async importPgnText(
@@ -470,13 +621,18 @@ class GuestGameLibraryStore {
             importedAt: Date.now(),
           });
     const folderId = options?.folderId ?? UNFILED_GAME_FOLDER_ID;
-    const imported = result.imported.map((game, index) => ({
+    const useFile =
+      options?.useFileNameAsDisplayName !== false ? displayNameFromFilename(fileName) : '';
+    const prepared = result.imported.map((game, index) => ({
       ...game,
-      displayName: options?.displayNames?.[index]?.trim() || game.displayName,
+      displayName:
+        options?.displayNames?.[index]?.trim() || game.displayName?.trim() || useFile || undefined,
       folderId,
     }));
-    const snapshot = imported.length ? await this.addGames(imported) : snap;
-    return { ...result, imported, snapshot };
+    const imported = prepared.length ? await this.insertFreshGames(prepared) : [];
+    const skipped = result.skippedDuplicates + (prepared.length - imported.length);
+    const snapshot = imported.length ? await this.getSnapshot() : snap;
+    return { ...result, imported, skippedDuplicates: skipped, snapshot };
   }
 
   async deleteGame(id: string): Promise<GameLibrarySnapshot> {
@@ -492,13 +648,21 @@ class GuestGameLibraryStore {
           GENERATION,
           id,
         ]);
+        await tx.run(
+          `INSERT OR REPLACE INTO game_deleted_entities
+            (workspace_id, generation, id, entity_kind, deleted_at) VALUES (?, ?, ?, 'game', ?)`,
+          [spaceId, GENERATION, id, Date.now()],
+        );
       });
     });
     this.viewEpoch += 1;
     return this.getSnapshot();
   }
 
-  async markAnalyzed(id: string): Promise<ImportedChessGame | null> {
+  async markAnalyzed(
+    id: string,
+    _meta: { profileId: string; analyzedAt?: number },
+  ): Promise<ImportedChessGame | null> {
     return this.getGame(id);
   }
 }

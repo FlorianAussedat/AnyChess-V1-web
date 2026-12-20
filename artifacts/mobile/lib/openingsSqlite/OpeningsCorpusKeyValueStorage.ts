@@ -12,6 +12,7 @@ import {
   readKvDoc,
 } from './openingsCorpus.ts';
 import { legacyItem, legacyDocuments } from '../gameLibrary/sqlite/legacyAccess.ts';
+import { isSqlitePreviewRuntime } from '../sqlitePreview/runtime.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import { OPENING_STATS_META_KEY } from '../openingStats/types.ts';
 
@@ -47,23 +48,32 @@ export class OpeningsCorpusKeyValueStorage implements KeyValueStorage {
   }
 
   async compactItem(key: string): Promise<void> {
-    if (key === StorageKeys.gameLibrary.key)
+    if (key === StorageKeys.gameLibrary.key) {
+      if (isSqlitePreviewRuntime()) return;
       return legacyItem(await this.dbProvider(), async () => { await this.fallback.compactItem?.(key); });
+    }
     if (isOpeningsCorpusStorageKey(key)) return;
     await this.fallback.compactItem?.(key);
   }
 
   async getItem(key: string): Promise<string | null> {
-    if (key === StorageKeys.gameLibrary.key)
+    if (key === StorageKeys.gameLibrary.key) {
+      // Guest library rows live in games / game_folders. The historical KV blob
+      // is absent, and the guest file is marked sqlite_v1, so legacy routing
+      // would throw library_schema_invalid.
+      if (isSqlitePreviewRuntime()) return null;
       return legacyItem(await this.dbProvider(), () => this.fallback.getItem(key));
+    }
     if (!isOpeningsCorpusStorageKey(key)) return this.fallback.getItem(key);
     const db = await this.dbProvider();
     return readKvDoc(db, key);
   }
 
   async setItem(key: string, value: string): Promise<void> {
-    if (key === StorageKeys.gameLibrary.key)
+    if (key === StorageKeys.gameLibrary.key) {
+      if (isSqlitePreviewRuntime()) throw new Error('sqlitepreview_library_is_relational');
       return legacyItem(await this.dbProvider(), () => this.fallback.setItem(key, value));
+    }
     if (!isOpeningsCorpusStorageKey(key)) {
       await this.fallback.setItem(key, value);
       return;
@@ -74,8 +84,10 @@ export class OpeningsCorpusKeyValueStorage implements KeyValueStorage {
   }
 
   async removeItem(key: string): Promise<void> {
-    if (key === StorageKeys.gameLibrary.key)
+    if (key === StorageKeys.gameLibrary.key) {
+      if (isSqlitePreviewRuntime()) return;
       return legacyItem(await this.dbProvider(), () => this.fallback.removeItem(key));
+    }
     if (!isOpeningsCorpusStorageKey(key)) {
       await this.fallback.removeItem(key);
       return;
@@ -100,8 +112,10 @@ export class OpeningsCorpusKeyValueStorage implements KeyValueStorage {
       if (next == null) await this.fallback.removeItem(key);
       else await this.fallback.setItem(key, next);
     };
-    if (key === StorageKeys.gameLibrary.key)
+    if (key === StorageKeys.gameLibrary.key) {
+      if (isSqlitePreviewRuntime()) throw new Error('sqlitepreview_library_is_relational');
       return legacyItem(await this.dbProvider(), updateFallback);
+    }
     if (!isOpeningsCorpusStorageKey(key)) return updateFallback();
     const db = await this.dbProvider();
     const changed = await db.withTransaction(async (tx) => {
@@ -119,6 +133,12 @@ export class OpeningsCorpusKeyValueStorage implements KeyValueStorage {
     const remove = async () => {
       for (const key of keys) await this.removeItem(key);
     };
+    if (keys.includes(StorageKeys.gameLibrary.key) && isSqlitePreviewRuntime()) {
+      for (const key of keys) {
+        if (key !== StorageKeys.gameLibrary.key) await this.removeItem(key);
+      }
+      return;
+    }
     return keys.includes(StorageKeys.gameLibrary.key) ? this.withLibraryDocuments(remove) : remove();
   }
 
