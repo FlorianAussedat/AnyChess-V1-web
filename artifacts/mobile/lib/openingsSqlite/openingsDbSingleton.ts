@@ -24,6 +24,13 @@ export function setOpeningsSqliteForTests(db: OpeningsSqlDatabase | null): void 
   ready = db ? Promise.resolve(db) : null;
 }
 
+/** Keep one guest connection for historical repertoire and corpus reads. */
+export function bindOpeningsSqliteDatabase(db: OpeningsSqlDatabase): void {
+  memoryOverride = db;
+  shared = db;
+  ready = Promise.resolve(db);
+}
+
 export async function getOpeningsSqliteDb(): Promise<OpeningsSqlDatabase> {
   if (shared?.usable === false) {
     shared = null;
@@ -36,9 +43,15 @@ export async function getOpeningsSqliteDb(): Promise<OpeningsSqlDatabase> {
     if (memoryOverride) {
       db = memoryOverride;
     } else if (canUseExpoSqlite()) {
-      // Native APK / Expo Go: never fall back to RAM — packaging must include expo-sqlite.
-      const { ExpoOpeningsSqlDatabase } = await import('./ExpoOpeningsSqlDatabase.ts');
-      db = await ExpoOpeningsSqlDatabase.open();
+      const { isSqlitePreviewRuntime } = await import('../sqlitePreview/runtime.ts');
+      if (isSqlitePreviewRuntime()) {
+        const { openNativeSqlitePreviewDatabase } = await import('../sqlitePreview/nativeRuntime.ts');
+        db = await openNativeSqlitePreviewDatabase();
+      } else {
+        // Native APK / Expo Go: never fall back to RAM — packaging must include expo-sqlite.
+        const { ExpoOpeningsSqlDatabase } = await import('./ExpoOpeningsSqlDatabase.ts');
+        db = await ExpoOpeningsSqlDatabase.open();
+      }
     } else {
       db = new MemoryOpeningsSqlDatabase();
     }

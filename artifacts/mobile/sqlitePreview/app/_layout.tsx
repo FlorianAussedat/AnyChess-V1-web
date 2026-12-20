@@ -1,19 +1,73 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { KeyboardProvider } from 'react-native-keyboard-controller';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { admitGuestAccess } from '../../lib/sqlitePreview/guestAccess.ts';
-import type { GuestSpaceResult } from '../../lib/sqlitePreview/guestSpace.ts';
-import { ANYCHESS_NAVY } from '../../lib/brand/splashTiming.ts';
+import * as SplashScreen from 'expo-splash-screen';
+import {
+  Inter_400Regular,
+  Inter_500Medium,
+  Inter_600SemiBold,
+  Inter_700Bold,
+  useFonts,
+} from '@expo-google-fonts/inter';
+import { Feather, Ionicons } from '@expo/vector-icons';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { AnyChessSplashScreen } from '@/components/AnyChessSplashScreen';
+import { NavigationShell } from '@/components/navigation/NavigationShell';
+import { AppDialogHost } from '@/components/ui/AppDialogHost';
+import { OfflineModelBanner } from '@/components/speech/OfflineModelBanner';
+import { ANYCHESS_NAVY } from '@/lib/brand/splashTiming';
+import { holdNativeSplash } from '@/lib/brand/holdNativeSplash';
+import { bindGuestProductStorage } from '@/lib/sqlitePreview/bindGuestProductStorage';
+import type { GuestSpaceResult } from '@/lib/sqlitePreview/guestSpace';
+
+holdNativeSplash();
+
+const queryClient = new QueryClient();
+
+function HistoricalNav() {
+  return (
+    <Stack screenOptions={{ headerShown: false }}>
+      <Stack.Screen name="index" />
+      <Stack.Screen name="classic" />
+      <Stack.Screen name="openings" />
+      <Stack.Screen name="blind" />
+      <Stack.Screen name="puzzles" />
+      <Stack.Screen name="visualisation" />
+      <Stack.Screen name="quiz-ouverture" />
+      <Stack.Screen name="parties" />
+      <Stack.Screen name="records" />
+      <Stack.Screen name="parametres" />
+      <Stack.Screen name="utilisateur" />
+      <Stack.Screen name="creer-compte" />
+      <Stack.Screen name="profil" />
+      <Stack.Screen name="open" />
+      <Stack.Screen name="mes-donnees" />
+      <Stack.Screen name="sauvegardes" />
+    </Stack>
+  );
+}
 
 export default function SqlitePreviewLayout() {
+  const [fontsLoaded, fontError] = useFonts({
+    Inter_400Regular,
+    Inter_500Medium,
+    Inter_600SemiBold,
+    Inter_700Bold,
+    ...Ionicons.font,
+    ...Feather.font,
+  });
   const [boot, setBoot] = useState<GuestSpaceResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [introDone, setIntroDone] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    admitGuestAccess()
+    bindGuestProductStorage()
       .then((result) => {
         if (!cancelled) setBoot(result);
       })
@@ -23,6 +77,10 @@ export default function SqlitePreviewLayout() {
     return () => {
       cancelled = true;
     };
+  }, []);
+
+  const hideNativeSplash = useCallback(() => {
+    SplashScreen.hideAsync().catch(() => {});
   }, []);
 
   if (error || boot?.status === 'protected') {
@@ -40,7 +98,9 @@ export default function SqlitePreviewLayout() {
     );
   }
 
-  if (!boot?.spaceId) {
+  const appReady = Boolean(fontsLoaded || fontError) && Boolean(boot?.spaceId);
+
+  if (!appReady) {
     return (
       <SafeAreaProvider>
         <View style={styles.center}>
@@ -53,13 +113,35 @@ export default function SqlitePreviewLayout() {
 
   return (
     <SafeAreaProvider>
-      <StatusBar style="light" />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: ANYCHESS_NAVY } }} />
+      <ErrorBoundary>
+        <QueryClientProvider client={queryClient}>
+          <GestureHandlerRootView style={styles.root}>
+            <KeyboardProvider>
+              <View style={styles.root}>
+                <StatusBar style="light" backgroundColor={ANYCHESS_NAVY} />
+                <NavigationShell introDone={introDone}>
+                  <HistoricalNav />
+                </NavigationShell>
+                <OfflineModelBanner />
+                <AppDialogHost />
+                {!introDone ? (
+                  <AnyChessSplashScreen
+                    appReady={appReady}
+                    onPainted={hideNativeSplash}
+                    onFinished={() => setIntroDone(true)}
+                  />
+                ) : null}
+              </View>
+            </KeyboardProvider>
+          </GestureHandlerRootView>
+        </QueryClientProvider>
+      </ErrorBoundary>
     </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: ANYCHESS_NAVY },
   center: { flex: 1, backgroundColor: ANYCHESS_NAVY, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 },
   title: { color: '#DCE8F5', fontSize: 28, fontWeight: '700' },
   body: { color: '#DCE8F5', fontSize: 16, textAlign: 'center' },

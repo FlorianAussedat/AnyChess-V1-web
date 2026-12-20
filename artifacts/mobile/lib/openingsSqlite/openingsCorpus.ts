@@ -34,7 +34,15 @@ export async function clearOpeningsCorpus(db: OpeningsSqlDatabase): Promise<void
     await db.run('DELETE FROM files');
     await db.run('DELETE FROM folders');
     await db.run('DELETE FROM sync_deleted');
-    await db.run('DELETE FROM kv_docs');
+    const { isSqlitePreviewRuntime } = await import('../sqlitePreview/runtime.ts');
+    if (isSqlitePreviewRuntime()) {
+      const keys = await db.getAll<{ key: string }>('SELECT key FROM kv_docs');
+      for (const row of keys) {
+        if (isOpeningsCorpusStorageKey(row.key)) await db.run('DELETE FROM kv_docs WHERE key = ?', [row.key]);
+      }
+    } else {
+      await db.run('DELETE FROM kv_docs');
+    }
   });
 }
 

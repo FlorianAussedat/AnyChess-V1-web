@@ -9,6 +9,12 @@ export function guestStartFen(initialFen?: string | null): string {
   return trimmed;
 }
 
+export function pieceOnBoard(board: (BoardPiece | null)[][], square: string): BoardPiece | null {
+  const file = square.charCodeAt(0) - 97;
+  const rank = Number(square[1]);
+  return board[8 - rank]?.[file] ?? null;
+}
+
 export function boardFromFen(fen: string): (BoardPiece | null)[][] {
   const chess = new Chess(guestStartFen(fen));
   return chess.board().map((row) =>
