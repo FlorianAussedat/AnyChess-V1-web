@@ -27,13 +27,22 @@ async function withProbe(
   const fs = createNodeSqlitePreviewFs(join(root, 'markers'));
   const deps: GuestSpaceDeps = {
     fs,
-    databasePresent: async () => {
+    databasePresence: async () => {
       try {
         await stat(dbPath);
-        return true;
+        return 'present';
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-        throw error;
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'absent';
+        return 'unknown';
+      }
+    },
+    sidecarPresence: async (suffix) => {
+      try {
+        await stat(`${dbPath}${suffix}`);
+        return 'present';
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'absent';
+        return 'unknown';
       }
     },
     openDatabase: async () => NodeOpeningsSqlDatabase.open(dbPath),
@@ -218,9 +227,9 @@ describe('SQLite preview blank guest space', () => {
         statDatabaseFile: async (name) => {
           try {
             const info = await stat(join(root, name));
-            return { present: true, bytes: info.size, readable: true };
+            return { present: true, bytes: info.size, readable: true, presence: 'present' as const };
           } catch {
-            return { present: false, bytes: null, readable: true };
+            return { present: false, bytes: null, readable: true, presence: 'absent' as const };
           }
         },
       });

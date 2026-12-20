@@ -18,39 +18,86 @@ export type SqlitePreviewDiagnostic = {
   note: string;
 };
 
-async function statBeside(
-  statFile: (name: string) => Promise<SqlitePreviewFileStat>,
-  name: string,
-): Promise<SqlitePreviewFileStat> {
-  return statFile(name);
+const DIAGNOSTIC_TIMEOUT_MS = 2000;
+
+const UNKNOWN: SqlitePreviewFileStat = {
+  present: false,
+  bytes: null,
+  readable: false,
+  presence: 'unknown',
+};
+
+function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('sqlitepreview_diagnostic_timeout')), ms);
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
 }
 
 /**
- * File-level diagnostic. Does not open SQLite, create a database, or read rows.
- * Safe when normal startup is blocked.
+ * File-level diagnostic. Does not open SQLite, create a database, create a
+ * directory, or read rows. Safe when normal startup is blocked.
  */
 export async function readSqlitePreviewDiagnostic(input: {
   fs: SqlitePreviewFs;
   statDatabaseFile: (name: string) => Promise<SqlitePreviewFileStat>;
+  timeoutMs?: number;
 }): Promise<SqlitePreviewDiagnostic> {
-  const database = await statBeside(input.statDatabaseFile, SQLITE_PREVIEW_DB_NAME);
+  const timeoutMs = input.timeoutMs ?? DIAGNOSTIC_TIMEOUT_MS;
+  const database = await withTimeout(input.statDatabaseFile(SQLITE_PREVIEW_DB_NAME), timeoutMs);
+  const wal = await withTimeout(input.statDatabaseFile(`${SQLITE_PREVIEW_DB_NAME}-wal`), timeoutMs);
+  const shm = await withTimeout(input.statDatabaseFile(`${SQLITE_PREVIEW_DB_NAME}-shm`), timeoutMs);
+  const journal = await withTimeout(
+    input.statDatabaseFile(`${SQLITE_PREVIEW_DB_NAME}-journal`),
+    timeoutMs,
+  );
+  const intent = await withTimeout(input.fs.stat(SQLITE_PREVIEW_INTENT_FILE), timeoutMs);
+  const validated = await withTimeout(input.fs.stat(SQLITE_PREVIEW_VALIDATED_FILE), timeoutMs);
   return {
     engine: 'sqlite-preview',
     databaseName: SQLITE_PREVIEW_DB_NAME,
     database,
-    wal: await statBeside(input.statDatabaseFile, `${SQLITE_PREVIEW_DB_NAME}-wal`),
-    shm: await statBeside(input.statDatabaseFile, `${SQLITE_PREVIEW_DB_NAME}-shm`),
-    journal: await statBeside(input.statDatabaseFile, `${SQLITE_PREVIEW_DB_NAME}-journal`),
-    intentPresent: (await input.fs.stat(SQLITE_PREVIEW_INTENT_FILE)).present,
-    validatedPresent: (await input.fs.stat(SQLITE_PREVIEW_VALIDATED_FILE)).present,
+    wal,
+    shm,
+    journal,
+    intentPresent: intent.presence === 'present',
+    validatedPresent: validated.presence === 'present',
     openedBusinessConnection: false,
     note: 'File sizes only. No personal content, no schema repair, no historical storage.',
   };
 }
 
+export function unknownSqlitePreviewDiagnostic(): SqlitePreviewDiagnostic {
+  return {
+    engine: 'sqlite-preview',
+    databaseName: SQLITE_PREVIEW_DB_NAME,
+    database: UNKNOWN,
+    wal: UNKNOWN,
+    shm: UNKNOWN,
+    journal: UNKNOWN,
+    intentPresent: false,
+    validatedPresent: false,
+    openedBusinessConnection: false,
+    note: 'Diagnostic timed out or storage was unreadable. No file was created.',
+  };
+}
+
 export function formatSqlitePreviewDiagnostic(report: SqlitePreviewDiagnostic): string {
   const size = (stat: SqlitePreviewFileStat) =>
-    !stat.readable ? 'unreadable' : stat.present ? String(stat.bytes ?? 'unknown') : 'absent';
+    stat.presence === 'unknown' || !stat.readable
+      ? 'unreadable'
+      : stat.presence === 'present'
+        ? String(stat.bytes ?? 'unknown')
+        : 'absent';
   return [
     `engine=${report.engine}`,
     `db=${size(report.database)}`,

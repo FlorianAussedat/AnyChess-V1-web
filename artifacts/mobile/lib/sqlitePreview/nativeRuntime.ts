@@ -1,6 +1,7 @@
 import { SQLITE_PREVIEW_DB_NAME, SQLITE_PREVIEW_DIR } from './constants.ts';
-import type { SqlitePreviewFs, SqlitePreviewFileStat } from './filesystem.ts';
+import type { SqlitePreviewFs, SqlitePreviewFileStat, SqlitePreviewPresence } from './filesystem.ts';
 import { assertSqlitePreviewDatabaseName } from './historicalGuard.ts';
+import { SqlitePreviewError } from './errors.ts';
 
 type ExpoFs = {
   documentDirectory: string | null;
@@ -19,12 +20,41 @@ async function loadFs(): Promise<ExpoFs> {
   return (await import('expo-file-system/legacy')) as unknown as ExpoFs;
 }
 
-export async function createNativeSqlitePreviewFs(): Promise<SqlitePreviewFs> {
+function statFromInfo(info: { exists: boolean; size?: number }): SqlitePreviewFileStat {
+  return {
+    present: info.exists,
+    bytes: typeof info.size === 'number' ? info.size : null,
+    readable: true,
+    presence: info.exists ? 'present' : 'absent',
+  };
+}
+
+const UNKNOWN_STAT: SqlitePreviewFileStat = {
+  present: false,
+  bytes: null,
+  readable: false,
+  presence: 'unknown',
+};
+
+async function canonicalDatabaseUri(name: string): Promise<string> {
+  const sqlite = await import('expo-sqlite');
+  const directory =
+    typeof sqlite.defaultDatabaseDirectory === 'string' ? sqlite.defaultDatabaseDirectory : null;
+  if (!directory) throw new SqlitePreviewError('sqlitepreview_canonical_path_unknown');
+  return joinUri(directory, name);
+}
+
+/** Marker directory probe. Does not create the directory. */
+export async function createNativeSqlitePreviewFs(options?: {
+  createDirectory?: boolean;
+}): Promise<SqlitePreviewFs> {
   const FileSystem = await loadFs();
   const root = FileSystem.documentDirectory;
   if (!root) throw new Error('sqlitepreview_document_directory_missing');
   const dir = joinUri(root, SQLITE_PREVIEW_DIR);
-  await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+  if (options?.createDirectory) {
+    await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+  }
   const uriFor = (name: string) => joinUri(dir, name);
   return {
     async exists(name) {
@@ -36,6 +66,7 @@ export async function createNativeSqlitePreviewFs(): Promise<SqlitePreviewFs> {
       return FileSystem.readAsStringAsync(uriFor(name));
     },
     async writeText(name, contents) {
+      await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
       await FileSystem.writeAsStringAsync(uriFor(name), contents);
     },
     async removeSidecar(name) {
@@ -45,56 +76,55 @@ export async function createNativeSqlitePreviewFs(): Promise<SqlitePreviewFs> {
       await FileSystem.deleteAsync(uriFor(name), { idempotent: true });
     },
     async stat(name) {
-      const info = await FileSystem.getInfoAsync(uriFor(name));
-      return {
-        present: info.exists,
-        bytes: typeof info.size === 'number' ? info.size : null,
-        readable: true,
-      };
+      try {
+        return statFromInfo(await FileSystem.getInfoAsync(uriFor(name)));
+      } catch {
+        return UNKNOWN_STAT;
+      }
     },
   };
-}
-
-export async function nativeSqlitePreviewDatabasePresent(): Promise<boolean> {
-  const stat = await statNativeSqlitePreviewFile(SQLITE_PREVIEW_DB_NAME);
-  return stat.present;
 }
 
 export async function statNativeSqlitePreviewFile(name: string): Promise<SqlitePreviewFileStat> {
   try {
     const FileSystem = await loadFs();
-    const sqlite = await import('expo-sqlite');
-    const directory =
-      typeof sqlite.defaultDatabaseDirectory === 'string' ? sqlite.defaultDatabaseDirectory : null;
-    const candidates: string[] = [];
-    if (directory) candidates.push(joinUri(directory, name));
-    if (FileSystem.documentDirectory) {
-      candidates.push(joinUri(FileSystem.documentDirectory, name));
-      candidates.push(joinUri(joinUri(FileSystem.documentDirectory, 'SQLite'), name));
-    }
+    const uri = await canonicalDatabaseUri(name);
+    const candidates = uri.startsWith('file:') ? [uri] : [uri, uri.startsWith('/') ? `file://${uri}` : uri];
+    let sawAbsent = false;
     for (const candidate of candidates) {
-      const uris = candidate.startsWith('file:')
-        ? [candidate]
-        : [candidate, candidate.startsWith('/') ? `file://${candidate}` : candidate];
-      for (const uri of uris) {
-        const info = await FileSystem.getInfoAsync(uri);
-        if (info.exists) {
-          return {
-            present: true,
-            bytes: typeof info.size === 'number' ? info.size : null,
-            readable: true,
-          };
-        }
-      }
+      const info = await FileSystem.getInfoAsync(candidate);
+      if (info.exists) return statFromInfo(info);
+      sawAbsent = true;
     }
-    return { present: false, bytes: null, readable: true };
+    return sawAbsent
+      ? { present: false, bytes: null, readable: true, presence: 'absent' }
+      : UNKNOWN_STAT;
   } catch {
-    return { present: false, bytes: null, readable: false };
+    return UNKNOWN_STAT;
   }
+}
+
+export async function nativeSqlitePreviewDatabasePresence(): Promise<SqlitePreviewPresence> {
+  const stat = await statNativeSqlitePreviewFile(SQLITE_PREVIEW_DB_NAME);
+  return stat.presence;
+}
+
+export async function nativeSqlitePreviewSidecarPresence(
+  suffix: '-wal' | '-shm' | '-journal',
+): Promise<SqlitePreviewPresence> {
+  const stat = await statNativeSqlitePreviewFile(`${SQLITE_PREVIEW_DB_NAME}${suffix}`);
+  return stat.presence;
 }
 
 export async function openNativeSqlitePreviewDatabase() {
   assertSqlitePreviewDatabaseName(SQLITE_PREVIEW_DB_NAME);
-  const { ExpoOpeningsSqlDatabase } = await import('../openingsSqlite/ExpoOpeningsSqlDatabase.ts');
-  return ExpoOpeningsSqlDatabase.open(SQLITE_PREVIEW_DB_NAME);
+  const { ExpoSqlDatabase } = await import('../openingsSqlite/ExpoSqlDatabase.ts');
+  return ExpoSqlDatabase.openExplicit(SQLITE_PREVIEW_DB_NAME);
+}
+
+export async function createNativeSpaceId(): Promise<string> {
+  const Crypto = await import('expo-crypto');
+  const id = Crypto.randomUUID();
+  if (!id) throw new SqlitePreviewError('sqlitepreview_uuid_unavailable');
+  return `guest-${id}`;
 }
