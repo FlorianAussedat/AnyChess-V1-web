@@ -14,7 +14,6 @@ function read(rel: string) {
 }
 
 const FORBIDDEN_IMPORTS = [
-  'expo-router/entry',
   'app/_layout',
   'AsyncStorage',
   '@react-native-async-storage/async-storage',
@@ -38,7 +37,7 @@ describe('SQLite preview S0 isolation', () => {
     assert.equal(probe.expo.name, 'AnyChess SQLite Essai');
     assert.equal(probe.expo.scheme, 'anychesssqlitepreview');
     assert.equal(probe.expo.slug, 'anychesssqlitepreview');
-    assert.equal(probe.expo.android.versionCode, 3);
+    assert.equal(probe.expo.android.versionCode, 4);
     assert.equal(probe.expo.version, '0.0.9');
     assert.equal(probe.expo.android.allowBackup, false);
     assert.equal(probe.expo.updates.enabled, false);
@@ -47,6 +46,7 @@ describe('SQLite preview S0 isolation', () => {
     assert.equal(probe.expo.extra.cloudSyncDisabled, true);
     assert.equal(probe.expo.extra.asyncStorageDisabled, true);
     assert.equal(probe.expo.extra.openingsDbName, 'sqlitepreview-guest.db');
+    assert.equal(probe.expo.extra.router.root, 'sqlitePreview/app');
     assert.equal(probe.expo.icon, './assets/icon/android-sqlitepreview-icon.png');
     assert.notEqual(probe.expo.android.package, preview.expo.android.package);
     assert.notEqual(probe.expo.android.package, lab.expo.android.package);
@@ -75,13 +75,15 @@ describe('SQLite preview S0 isolation', () => {
     }
     assert.match(schemaGuard, /fixture\.02c/);
     assert.match(index, /sqlitePreview\/entry/);
-    assert.match(entry, /registerRootComponent/);
+    assert.match(entry, /expo-router\/entry/);
     assert.doesNotMatch(read('app/_layout.tsx'), /sqlitePreview/);
   });
 
   it('strips remote configuration for the sqlitepreview Metro bundle', () => {
     const metro = read('metro.config.js');
     assert.match(metro, /sqlitepreview/);
+    assert.match(metro, /EXPO_ROUTER_APP_ROOT/);
+    assert.match(metro, /sqlitePreview\/app/);
     assert.match(metro, /EXPO_PUBLIC_SUPABASE_URL/);
     const env = read('.env.sqlitepreview');
     assert.match(env, /EXPO_PUBLIC_APP_CLIENT=sqlitepreview/);

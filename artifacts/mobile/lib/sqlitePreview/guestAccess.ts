@@ -1,0 +1,105 @@
+/**
+ * Common SQLite access for the admitted SQLite Essai guest space.
+ * Library rows, openings rows, and business documents all go through this layer.
+ * No AsyncStorage, historical database name, cloud identity, or published 02C control plane.
+ */
+import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase.ts';
+import { bootSqlitePreviewGuest } from './boot.ts';
+import { SqlitePreviewError } from './errors.ts';
+import { ensureGuestLibrary } from './guestLibrary.ts';
+import { writeSyntheticGuestBusiness } from './guestBusiness.ts';
+import type { GuestSpaceResult } from './guestSpace.ts';
+import { openNativeSqlitePreviewDatabase } from './nativeRuntime.ts';
+
+export type GuestDatabaseOpener = () => Promise<OpeningsSqlDatabase>;
+
+let admitted: GuestSpaceResult | null = null;
+let opener: GuestDatabaseOpener = openNativeSqlitePreviewDatabase;
+let flight: Promise<void> = Promise.resolve();
+
+export function setGuestDatabaseOpenerForTests(next: GuestDatabaseOpener | null): void {
+  opener = next ?? openNativeSqlitePreviewDatabase;
+  admitted = null;
+}
+
+export function admittedGuestSpace(): GuestSpaceResult | null {
+  return admitted;
+}
+
+export async function admitGuestAccess(): Promise<GuestSpaceResult> {
+  const result = await bootSqlitePreviewGuest();
+  if (result.status === 'protected' || !result.spaceId) {
+    admitted = result;
+    return result;
+  }
+  const db = await opener();
+  try {
+    if (result.empty) await writeSyntheticGuestBusiness(db, result.spaceId);
+    await ensureGuestLibrary(db, result.spaceId);
+  } finally {
+    await db.close();
+  }
+  admitted = result;
+  return result;
+}
+
+export async function withGuestDatabase<T>(
+  work: (db: OpeningsSqlDatabase, spaceId: string) => Promise<T>,
+): Promise<T> {
+  const run = flight.then(async () => {
+    const space = admitted ?? (await admitGuestAccess());
+    if (space.status === 'protected' || !space.spaceId) {
+      throw new SqlitePreviewError(space.reason ?? 'sqlitepreview_protected');
+    }
+    const db = await opener();
+    try {
+      return await work(db, space.spaceId);
+    } finally {
+      await db.close();
+    }
+  });
+  flight = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+export async function readGuestDocument(key: string): Promise<string | null> {
+  return withGuestDatabase(async (db) => {
+    const row = await db.getFirst<{ value: string }>('SELECT value FROM kv_docs WHERE key = ?', [key]);
+    return row?.value ?? null;
+  });
+}
+
+export async function writeGuestDocument(key: string, value: string): Promise<void> {
+  await withGuestDatabase(async (db) => {
+    await db.withTransaction(async (tx) => {
+      await tx.run(
+        `INSERT INTO kv_docs (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        [key, value],
+      );
+    });
+  });
+}
+
+/** Read-modify-write one document inside a single serialized database turn. */
+export async function updateGuestDocument(
+  key: string,
+  update: (current: string | null) => string,
+): Promise<string> {
+  return withGuestDatabase(async (db) => {
+    let next = '';
+    await db.withTransaction(async (tx) => {
+      const row = await tx.getFirst<{ value: string }>('SELECT value FROM kv_docs WHERE key = ?', [key]);
+      next = update(row?.value ?? null);
+      await tx.run(
+        `INSERT INTO kv_docs (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        [key, next],
+      );
+    });
+    return next;
+  });
+}

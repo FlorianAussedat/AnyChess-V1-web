@@ -24,6 +24,7 @@ const INPUT_CODES = new Set([
   'sqlitepreview_game_name_empty',
   'sqlitepreview_game_missing',
   'sqlitepreview_move_destination_required',
+  'sqlitepreview_opening_empty',
 ]);
 
 /** User input errors stay recoverable. Storage integrity errors stay protected. */

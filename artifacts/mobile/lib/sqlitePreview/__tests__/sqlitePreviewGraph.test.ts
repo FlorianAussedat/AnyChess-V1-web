@@ -1,53 +1,75 @@
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync } from 'node:fs';
+import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const mobileRoot = join(dirname(fileURLToPath(import.meta.url)), '../../..');
-const entry = join(mobileRoot, 'sqlitePreview/entry.js');
+const appRoot = join(mobileRoot, 'sqlitePreview/app');
 
 const FORBIDDEN = [
   'async-storage',
   'AsyncStorage',
   'AsyncKeyValueStorage',
-  'expo-router',
   'storageLab',
   'productRehearsal',
   'lib/cloud/',
   'openingsCorpus.ts',
   'ExpoOpeningsSqlDatabase.ts',
   'activeLibraryStore',
-  'app/_layout',
+  'GameLibraryStore',
+  'PreferencesStore',
+  'useTranslation',
+  'defaultKeyValueStorage',
+  '/artifacts/mobile/app/_layout',
+  'anychess_openings_v1.db',
   'sessionAuthority',
   'sessionCatalog',
   'generationBackup',
 ];
 
-function resolveLocal(fromFile: string, specifier: string): string | null {
-  if (!specifier.startsWith('.')) return null;
-  const base = resolve(dirname(fromFile), specifier);
-  for (const candidate of [base, `${base}.ts`, `${base}.tsx`, `${base}.js`, join(base, 'index.ts')]) {
-    if (existsSync(candidate)) return candidate;
+function listFiles(dir: string): string[] {
+  const found: string[] = [];
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) found.push(...listFiles(path));
+    else if (/\.(ts|tsx|js)$/.test(name)) found.push(path);
+  }
+  return found;
+}
+
+function resolveSpecifier(fromFile: string, specifier: string): string | null {
+  let base: string | null = null;
+  if (specifier.startsWith('.')) base = resolve(dirname(fromFile), specifier);
+  else if (specifier.startsWith('@/')) base = join(mobileRoot, specifier.slice(2));
+  if (!base) return null;
+  for (const candidate of [base, `${base}.ts`, `${base}.tsx`, `${base}.js`, join(base, 'index.ts'), join(base, 'index.tsx')]) {
+    if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
   }
   return null;
 }
 
-function collect(start: string): string[] {
+function importSpecifiers(source: string): string[] {
+  const specs: string[] = [];
+  for (const line of source.split('\n')) {
+    if (/^\s*import\s+type\s/.test(line) || /^\s*export\s+type\s/.test(line)) continue;
+    for (const match of line.matchAll(/from\s+['"]([^'"]+)['"]/g)) specs.push(match[1]!);
+    for (const match of line.matchAll(/import\(\s*['"]([^'"]+)['"]\s*\)/g)) specs.push(match[1]!);
+    for (const match of line.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)) specs.push(match[1]!);
+  }
+  return specs;
+}
+
+function collect(starts: string[]): string[] {
   const seen = new Set<string>();
-  const queue = [start];
+  const queue = [...starts];
   while (queue.length) {
     const file = queue.pop()!;
     if (seen.has(file)) continue;
     seen.add(file);
     const source = readFileSync(file, 'utf8');
-    const specs = [
-      ...source.matchAll(/from\s+['"]([^'"]+)['"]/g),
-      ...source.matchAll(/import\(\s*['"]([^'"]+)['"]\s*\)/g),
-      ...source.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g),
-    ].map((match) => match[1]);
-    for (const specifier of specs) {
-      const next = resolveLocal(file, specifier);
+    for (const specifier of importSpecifiers(source)) {
+      const next = resolveSpecifier(file, specifier);
       if (next) queue.push(next);
     }
   }
@@ -56,10 +78,13 @@ function collect(start: string): string[] {
 
 describe('SQLite preview transitive startup graph', () => {
   it('does not resolve historical storage, rehearsal, lab, router, or cloud modules', () => {
-    const files = collect(entry);
-    assert.ok(files.some((file) => file.endsWith('sqlitePreview/entry.js')));
+    const files = collect([join(mobileRoot, 'sqlitePreview/app/_layout.tsx'), ...listFiles(appRoot)]);
+    assert.ok(files.some((file) => file.endsWith('sqlitePreview/app/_layout.tsx')));
+    assert.ok(files.some((file) => file.endsWith('sqlitePreview/app/parties/index.tsx')));
+    assert.ok(files.some((file) => file.endsWith('lib/sqlitePreview/guestAccess.ts')));
     assert.ok(files.some((file) => file.endsWith('lib/sqlitePreview/guestSpace.ts')));
     assert.ok(files.some((file) => file.endsWith('lib/sqlitePreview/guestLibrary.ts')));
+    assert.ok(files.some((file) => file.endsWith('components/ChessBoard.tsx')));
     assert.ok(files.some((file) => file.endsWith('lib/openingsSqlite/ExpoSqlDatabase.ts')));
     assert.ok(files.some((file) => file.endsWith('lib/openingsSqlite/installOpeningsDdl.ts')));
     const blob = files.join('\n');

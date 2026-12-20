@@ -126,7 +126,7 @@ function resolveAndroidVariant(variant, env = process.env) {
         : rehearsal
           ? 11
           : sqlitepreview
-            ? 3
+            ? 4
             : stable
               ? 8
               : 2;
@@ -278,6 +278,7 @@ function resolveAndroidVariant(variant, env = process.env) {
               cloudSyncDisabled: true,
               asyncStorageDisabled: true,
               openingsDbName: 'sqlitepreview-guest.db',
+              router: { root: 'sqlitePreview/app' },
             }
           : {}),
       },

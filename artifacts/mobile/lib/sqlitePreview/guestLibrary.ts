@@ -269,6 +269,19 @@ export async function listGuestGames(
   return rows.map(mapGuestGame);
 }
 
+export async function getGuestGame(
+  db: OpeningsSqlDatabase,
+  spaceId: string,
+  gameId: string,
+): Promise<GuestLibraryGame | null> {
+  const row = await db.getFirst<GuestGameRow>(
+    `${GAME_SELECT}
+     WHERE g.workspace_id = ? AND g.generation = ? AND g.id = ?`,
+    [spaceId, GENERATION, gameId],
+  );
+  return row ? mapGuestGame(row) : null;
+}
+
 export async function listAllGuestGames(
   db: OpeningsSqlDatabase,
   spaceId: string,
