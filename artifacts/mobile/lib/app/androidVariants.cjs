@@ -126,7 +126,7 @@ function resolveAndroidVariant(variant, env = process.env) {
         : rehearsal
           ? 11
           : sqlitepreview
-            ? 2
+            ? 3
             : stable
               ? 8
               : 2;

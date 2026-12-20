@@ -265,7 +265,7 @@ expoAutolinking.useExpoModules()
     assert.equal(probe.expo.android.package, 'com.anychess.sqlitepreview');
     assert.equal(probe.expo.name, 'AnyChess SQLite Essai');
     assert.equal(probe.expo.scheme, 'anychesssqlitepreview');
-    assert.equal(probe.expo.android.versionCode, 2);
+    assert.equal(probe.expo.android.versionCode, 3);
     assert.equal(probe.expo.android.allowBackup, false);
     assert.equal(probe.expo.extra.sqlitePreview, true);
     assert.equal(probe.expo.extra.supabaseDisabled, true);

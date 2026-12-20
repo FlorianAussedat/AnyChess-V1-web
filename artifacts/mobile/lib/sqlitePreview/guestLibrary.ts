@@ -6,7 +6,7 @@
 import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { importPgnGames } from '../gameLibrary/importPgnGames.ts';
 import type { ImportedChessGame, ImportedGameMove } from '../gameLibrary/types.ts';
-import { UNFILED_GAME_FOLDER_ID } from '../gameLibrary/unfiledFolder.ts';
+import { isUnfiledGameFolder, UNFILED_GAME_FOLDER_ID } from '../gameLibrary/unfiledFolder.ts';
 import { SQLITE_PREVIEW_GENERATION } from './constants.ts';
 import { SqlitePreviewError } from './errors.ts';
 
@@ -14,6 +14,7 @@ export type GuestLibraryFolder = {
   id: string;
   name: string;
   systemKey: string | null;
+  gameCount: number;
 };
 
 export type GuestLibraryGame = {
@@ -25,7 +26,12 @@ export type GuestLibraryGame = {
   result: string;
   moves: string[];
   pgn: string;
+  initialFen: string;
 };
+
+function inputError(code: string): SqlitePreviewError {
+  return new SqlitePreviewError(code, false);
+}
 
 const GENERATION = Number(SQLITE_PREVIEW_GENERATION);
 
@@ -119,13 +125,21 @@ export async function listGuestFolders(
   db: OpeningsSqlDatabase,
   spaceId: string,
 ): Promise<GuestLibraryFolder[]> {
-  const rows = await db.getAll<{ id: string; name: string; system_key: string | null }>(
-    `SELECT id, name, system_key FROM game_folders
-     WHERE workspace_id = ? AND generation = ?
-     ORDER BY CASE WHEN system_key = 'unfiled' THEN 0 ELSE 1 END, name COLLATE NOCASE, id`,
+  const rows = await db.getAll<{ id: string; name: string; system_key: string | null; game_count: number }>(
+    `SELECT f.id, f.name, f.system_key,
+            (SELECT COUNT(*) FROM games g
+              WHERE g.workspace_id = f.workspace_id AND g.generation = f.generation AND g.folder_id = f.id) AS game_count
+     FROM game_folders f
+     WHERE f.workspace_id = ? AND f.generation = ?
+     ORDER BY CASE WHEN f.system_key = 'unfiled' THEN 0 ELSE 1 END, f.name COLLATE NOCASE, f.id`,
     [spaceId, GENERATION],
   );
-  return rows.map((row) => ({ id: row.id, name: row.name, systemKey: row.system_key }));
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    systemKey: row.system_key,
+    gameCount: Number(row.game_count ?? 0),
+  }));
 }
 
 export async function createGuestFolder(
@@ -134,7 +148,7 @@ export async function createGuestFolder(
   name: string,
 ): Promise<GuestLibraryFolder> {
   const trimmed = name.trim();
-  if (!trimmed) throw new SqlitePreviewError('sqlitepreview_folder_empty');
+  if (!trimmed) throw inputError('sqlitepreview_folder_empty');
   const id = newId('folder');
   const now = Date.now();
   await db.run(
@@ -143,33 +157,87 @@ export async function createGuestFolder(
      VALUES (?, ?, ?, ?, NULL, NULL, NULL, ?, ?, 1)`,
     [spaceId, GENERATION, id, trimmed, now, now],
   );
-  return { id, name: trimmed, systemKey: null };
+  return { id, name: trimmed, systemKey: null, gameCount: 0 };
 }
 
-export async function listGuestGames(
+async function readGuestFolder(
   db: OpeningsSqlDatabase,
   spaceId: string,
-  folderId: string | null,
-): Promise<GuestLibraryGame[]> {
-  const rows = await db.getAll<{
-    id: string;
-    folder_id: string | null;
-    display_name: string | null;
-    white: string | null;
-    black: string | null;
-    result: string | null;
-    moves_json: string;
-    raw_pgn: string | null;
-  }>(
-    `SELECT g.id, g.folder_id, g.display_name, g.white, g.black, g.result, g.moves_json, s.raw_pgn
-     FROM games g
-     LEFT JOIN game_sources s
-       ON s.workspace_id = g.workspace_id AND s.generation = g.generation AND s.game_id = g.id
-     WHERE g.workspace_id = ? AND g.generation = ? AND g.folder_id IS ?
-     ORDER BY g.imported_at DESC, g.id`,
+  folderId: string,
+): Promise<{ id: string; name: string; system_key: string | null } | null> {
+  return db.getFirst<{ id: string; name: string; system_key: string | null }>(
+    'SELECT id, name, system_key FROM game_folders WHERE workspace_id = ? AND generation = ? AND id = ?',
     [spaceId, GENERATION, folderId],
   );
-  return rows.map((row) => ({
+}
+
+export async function renameGuestFolder(
+  db: OpeningsSqlDatabase,
+  spaceId: string,
+  folderId: string,
+  name: string,
+): Promise<GuestLibraryFolder> {
+  const trimmed = name.trim();
+  if (!trimmed) throw inputError('sqlitepreview_folder_empty');
+  const folder = await readGuestFolder(db, spaceId, folderId);
+  if (!folder) throw inputError('sqlitepreview_folder_missing');
+  if (isUnfiledGameFolder({ id: folder.id, systemKey: folder.system_key === 'unfiled' ? 'unfiled' : undefined })) {
+    throw inputError('sqlitepreview_folder_reserved');
+  }
+  await db.run(
+    `UPDATE game_folders SET name = ?, updated_at = ?, revision = revision + 1
+     WHERE workspace_id = ? AND generation = ? AND id = ?`,
+    [trimmed, Date.now(), spaceId, GENERATION, folderId],
+  );
+  const folders = await listGuestFolders(db, spaceId);
+  const renamed = folders.find((item) => item.id === folderId);
+  if (!renamed) throw inputError('sqlitepreview_folder_missing');
+  return renamed;
+}
+
+/** Removes a user folder and moves its games to À classer. Games stay in the library. */
+export async function deleteGuestFolder(
+  db: OpeningsSqlDatabase,
+  spaceId: string,
+  folderId: string,
+): Promise<void> {
+  const folder = await readGuestFolder(db, spaceId, folderId);
+  if (!folder) throw inputError('sqlitepreview_folder_missing');
+  if (isUnfiledGameFolder({ id: folder.id, systemKey: folder.system_key === 'unfiled' ? 'unfiled' : undefined })) {
+    throw inputError('sqlitepreview_folder_reserved');
+  }
+  const child = await db.getFirst<{ id: string }>(
+    'SELECT id FROM game_folders WHERE workspace_id = ? AND generation = ? AND parent_id = ?',
+    [spaceId, GENERATION, folderId],
+  );
+  if (child) throw inputError('sqlitepreview_folder_has_children');
+  await db.withTransaction(async (tx) => {
+    await tx.run(
+      `UPDATE games SET folder_id = ?, updated_at = ?, revision = revision + 1
+       WHERE workspace_id = ? AND generation = ? AND folder_id = ?`,
+      [UNFILED_GAME_FOLDER_ID, Date.now(), spaceId, GENERATION, folderId],
+    );
+    await tx.run(
+      'DELETE FROM game_folders WHERE workspace_id = ? AND generation = ? AND id = ?',
+      [spaceId, GENERATION, folderId],
+    );
+  });
+}
+
+type GuestGameRow = {
+  id: string;
+  folder_id: string | null;
+  display_name: string | null;
+  white: string | null;
+  black: string | null;
+  result: string | null;
+  moves_json: string;
+  initial_fen: string;
+  raw_pgn: string | null;
+};
+
+function mapGuestGame(row: GuestGameRow): GuestLibraryGame {
+  return {
     id: row.id,
     folderId: row.folder_id,
     displayName: row.display_name ?? `${row.white ?? '?'} – ${row.black ?? '?'}`,
@@ -178,7 +246,40 @@ export async function listGuestGames(
     result: row.result ?? '*',
     moves: moveSans(JSON.parse(row.moves_json) as ImportedGameMove[] | string[]),
     pgn: row.raw_pgn ?? '',
-  }));
+    initialFen: row.initial_fen,
+  };
+}
+
+const GAME_SELECT = `SELECT g.id, g.folder_id, g.display_name, g.white, g.black, g.result, g.moves_json, g.initial_fen, s.raw_pgn
+     FROM games g
+     LEFT JOIN game_sources s
+       ON s.workspace_id = g.workspace_id AND s.generation = g.generation AND s.game_id = g.id`;
+
+export async function listGuestGames(
+  db: OpeningsSqlDatabase,
+  spaceId: string,
+  folderId: string | null,
+): Promise<GuestLibraryGame[]> {
+  const rows = await db.getAll<GuestGameRow>(
+    `${GAME_SELECT}
+     WHERE g.workspace_id = ? AND g.generation = ? AND g.folder_id IS ?
+     ORDER BY g.imported_at DESC, g.id`,
+    [spaceId, GENERATION, folderId],
+  );
+  return rows.map(mapGuestGame);
+}
+
+export async function listAllGuestGames(
+  db: OpeningsSqlDatabase,
+  spaceId: string,
+): Promise<GuestLibraryGame[]> {
+  const rows = await db.getAll<GuestGameRow>(
+    `${GAME_SELECT}
+     WHERE g.workspace_id = ? AND g.generation = ?
+     ORDER BY g.imported_at DESC, g.id`,
+    [spaceId, GENERATION],
+  );
+  return rows.map(mapGuestGame);
 }
 
 export async function importGuestPgn(
@@ -191,7 +292,7 @@ export async function importGuestPgn(
     'SELECT id FROM game_folders WHERE workspace_id = ? AND generation = ? AND id = ?',
     [spaceId, GENERATION, folderId],
   );
-  if (!folder) throw new SqlitePreviewError('sqlitepreview_folder_missing');
+  if (!folder) throw inputError('sqlitepreview_folder_missing');
   const existing = await db.getAll<{ content_fingerprint: string }>(
     'SELECT content_fingerprint FROM games WHERE workspace_id = ? AND generation = ?',
     [spaceId, GENERATION],
@@ -267,11 +368,36 @@ export async function moveGuestGame(
     'SELECT id FROM game_folders WHERE workspace_id = ? AND generation = ? AND id = ?',
     [spaceId, GENERATION, folderId],
   );
-  if (!folder) throw new SqlitePreviewError('sqlitepreview_folder_missing');
+  if (!folder) throw inputError('sqlitepreview_folder_missing');
+  const game = await db.getFirst<{ id: string }>(
+    'SELECT id FROM games WHERE workspace_id = ? AND generation = ? AND id = ?',
+    [spaceId, GENERATION, gameId],
+  );
+  if (!game) throw inputError('sqlitepreview_game_missing');
   await db.run(
     `UPDATE games SET folder_id = ?, updated_at = ?, revision = revision + 1
      WHERE workspace_id = ? AND generation = ? AND id = ?`,
     [folderId, Date.now(), spaceId, GENERATION, gameId],
+  );
+}
+
+export async function renameGuestGame(
+  db: OpeningsSqlDatabase,
+  spaceId: string,
+  gameId: string,
+  name: string,
+): Promise<void> {
+  const trimmed = name.trim();
+  if (!trimmed) throw inputError('sqlitepreview_game_name_empty');
+  const game = await db.getFirst<{ id: string }>(
+    'SELECT id FROM games WHERE workspace_id = ? AND generation = ? AND id = ?',
+    [spaceId, GENERATION, gameId],
+  );
+  if (!game) throw inputError('sqlitepreview_game_missing');
+  await db.run(
+    `UPDATE games SET display_name = ?, updated_at = ?, revision = revision + 1
+     WHERE workspace_id = ? AND generation = ? AND id = ?`,
+    [trimmed, Date.now(), spaceId, GENERATION, gameId],
   );
 }
 
