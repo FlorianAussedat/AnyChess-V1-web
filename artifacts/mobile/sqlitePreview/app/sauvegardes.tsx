@@ -47,14 +47,12 @@ export default function SqlitePreviewSauvegardesScreen() {
   const [previewId, setPreviewId] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    const [live, manifest, catalog] = await Promise.all([
-      readLiveGuestBackupInventory(),
-      readCurrentGuestBackup(),
-      readGuestBackupCatalog(),
-    ]);
-    setInventory(live);
-    setCurrent(manifest);
+    const catalog = await readGuestBackupCatalog();
     setPreviousId(catalog.previousId);
+    const live = await readLiveGuestBackupInventory();
+    setInventory(live);
+    const manifest = await readCurrentGuestBackup();
+    setCurrent(manifest);
   }, []);
 
   useEffect(() => {

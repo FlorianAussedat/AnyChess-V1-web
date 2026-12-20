@@ -117,6 +117,8 @@ export async function nativeSqlitePreviewSidecarPresence(
 }
 
 export async function openNativeSqlitePreviewDatabase() {
+  const { guestRestoreInProgress } = await import('./guestAccess.ts');
+  if (guestRestoreInProgress()) throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
   assertSqlitePreviewDatabaseName(SQLITE_PREVIEW_DB_NAME);
   const { ExpoSqlDatabase } = await import('../openingsSqlite/ExpoSqlDatabase.ts');
   const db = await ExpoSqlDatabase.openExplicit(SQLITE_PREVIEW_DB_NAME);

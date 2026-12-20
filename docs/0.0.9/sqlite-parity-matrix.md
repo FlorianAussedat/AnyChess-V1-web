@@ -30,7 +30,7 @@ Légende d’état :
 | Culture générale | `app/quiz-ouverture/*` | écrans historiques | records sur `kv_docs` | remonté, à vérifier | routes |
 | Préférences et traductions | `app/parametres.tsx`, `PreferencesStore` | écran et dictionnaire historiques | document `anychess.preferences.user.v1` dans `kv_docs` | adapté, à vérifier | relecture préférences |
 | Profil, compte, sync | `app/profil.tsx`, `app/utilisateur.tsx`, `app/creer-compte.tsx` | aucun écran de compte | rester fermé | fermé | écran fermé |
-| Sauvegardes locales | `app/sauvegardes.tsx` | même en-tête, inventaire, création et restauration | générations SQLite locales, sans `.anychess` ni sync | adapté, contre-audit Node | `sqlitePreviewBackupRestore.test.ts` |
+| Sauvegardes locales | `app/sauvegardes.tsx` | même en-tête, inventaire, création et restauration | générations SQLite locales, sans `.anychess` ni sync | adapté, corrections B1–B5 pour contre-audit | `sqlitePreviewBackupRestore.test.ts`, `sqlitePreviewBackupRestoreBlocking.test.ts` |
 | Communauté | `app/openings/community/*` | aucun | rester fermé | fermé | écran fermé |
 | Stockfish | `lib/engines` | moteur historique | aucun changement de stockage | remonté avec la partie classique | à vérifier sur appareil |
 | Voix | `SpeechService` | reconnaissance et synthèse historiques | préférences SQLite | remonté avec les modes | à vérifier sur appareil |

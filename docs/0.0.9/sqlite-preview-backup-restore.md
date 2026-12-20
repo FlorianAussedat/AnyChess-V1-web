@@ -25,7 +25,7 @@ La durabilité `fsync` est exercée sur le chemin Node. `expo-file-system` n’e
 1. Le dossier de sauvegarde est créé avant le staging.
 2. Le catalogue courant et le précédent, s’ils existent, sont relus et revérifiés.
 3. Le snapshot est écrit dans un répertoire candidat neuf.
-4. Contrôles avant publication : `integrity_check`, `foreign_key_check`, tables métier, identité `guest` / `native_blank_v1` / génération / schéma, parties avec source PGN, fichiers d’ouverture rattachés à un dossier, documents `kv_docs` lisibles.
+4. Contrôles avant publication : `integrity_check`, `foreign_key_check`, tables métier, identité `guest` / `native_blank_v1` / génération / schéma, PGN des parties et des fichiers d’ouverture, `moves_json`, variantes, annotations, préférences, maîtrise, statistiques et sessions d’activité. Les clés optionnelles inconnues restent acceptées.
 5. Le manifeste porte l’identité lue dans le snapshot, la taille et le SHA-256 des octets.
 6. Le candidat est renommé, puis le catalogue avance. La génération précédente reste référencée.
 7. Un candidat tronqué, une identité fausse ou une erreur disque ne remplace pas la dernière copie valide.
@@ -36,9 +36,13 @@ Les deux dernières générations vérifiées restent dans le catalogue. Aucune 
 
 La restauration écrit d’abord une quarantaine exclusive, revérifie l’empreinte et le contenu, puis seulement déplace la base active. Les fichiers `-wal`, `-shm` et `-journal` suivent la base.
 
-Un journal de restauration permet de reprendre une coupure : si la nouvelle base n’est pas validée, la base précédente et ses sidecars sont remis en place.
+Un journal de restauration permet de reprendre une coupure : si la nouvelle base n’est pas validée, la base précédente et ses sidecars sont remis en place. La copie active n’est retirée qu’après vérification d’une copie de retour arrière encore présente. Une reprise répétée ne supprime pas une base déjà remise en place.
 
-La connexion invitée est fermée avant le remplacement du fichier, puis les magasins historiques sont reliés à la base rouverte.
+Pendant la restauration, les lectures et écritures invitées sont refusées. La connexion est fermée, le fichier remplacé est revérifié, puis une connexion neuve est rouverte. Un résultat de liaison `protected` n’est pas un succès.
+
+Une restauration suivante est possible : la copie de retour arrière précédente n’est tournée qu’après validation de la base active. Le démarrage ne supprime pas cette copie.
+
+Le manifeste et le catalogue sont relus avant promotion. Un journal ou un catalogue illisible ne rend pas inaccessible une base invitée intacte. Si la génération courante est corrompue, la génération précédente reste lisible et proposable.
 
 Un identifiant ou un fichier `.anychess` est refusé. L’écran ne lit pas l’ancien format de sauvegarde personnelle.
 
@@ -67,8 +71,22 @@ Couverture ajoutée par `sqlitePreviewBackupRestore.test.ts` :
 - branchement `backupDatabaseAsync` et comptes toujours fermés ;
 - reprise d’une publication coupée après le renommage.
 
-`pnpm run test:sqlite-preview` : 76 réussites, code 0.
+Les contre-exemples bloquants B1 à B5 sont dans `sqlitePreviewBackupRestoreBlocking.test.ts` : rename interrompu, reprise répétée, commit WAL seul, lecture pendant restauration, seconde restauration, manifeste et catalogue tronqués, journal illisible, préférences, coups, PGN, annotations, maîtrise et statistiques.
+
+`pnpm run test:sqlite-preview` : 90 réussites, code 0.
 `tsc -p tsconfig.json --noEmit` : code 0.
+
+Aucune compilation vc7. La contre-validation ciblée de B1 à B5 reste à faire avant une nouvelle APK.
+
+Rejeu des sondes Codex, SHA de départ `39bd95d31cd7baf47eec49547b65f619a66e46cd` :
+
+- Avant correction, `rename EIO` et la reprise après journal laissaient la base active absente. Après correction, la base active reste présente.
+- Avant correction, la seconde restauration échouait avec `sqlitepreview_restore_rollback_exists`. Après correction, elle aboutit.
+- Avant correction, un manifeste ou un catalogue tronqué était promu. Après correction, la publication est refusée et le catalogue précédent reste lisible.
+- Avant correction, des préférences tronquées, des coups invalides et un texte non PGN étaient publiés. Après correction, la publication est refusée.
+- La sonde `check` insère aussi une maîtrise `{"attempts":3}` et des statistiques `{"total":9}`. Ces documents ne sont plus publiables, donc le premier bloc de cette sonde s’arrête sur `sqlitepreview_backup_business_mismatch`. Les mêmes cas, avec des documents versionnés valides, sont rejoués dans les tests permanents.
+- La sonde `session` lit la base depuis l’écriture de quarantaine. Cette lecture est maintenant refusée avec `sqlitepreview_restore_in_progress`, et la restauration lancée par la sonde s’interrompt. Le test permanent vérifie le refus pendant la restauration, puis la préférence restaurée après réouverture.
+- La sonde `wal` publie toujours des instantanés cohérents sous écriture concurrente.
 
 Les tests vc6 de file Expo, répertoire, import et retour de session restent dans la même commande.
 

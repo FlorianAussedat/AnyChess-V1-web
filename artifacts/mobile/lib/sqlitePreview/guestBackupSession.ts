@@ -7,6 +7,7 @@ import {
   catalogState,
   publishGenerationBackup,
   readPublishedBackup,
+  recoverActiveFromRollback,
   restoreGenerationToActive,
   type BackupManifest,
   type Catalog,
@@ -16,10 +17,13 @@ import { readGuestBackupInventory, type GuestBackupInventory } from './guestSnap
 import {
   acquireGuestDatabase,
   admittedGuestSpace,
-  closeSharedGuestDatabase,
+  beginGuestDatabaseRestore,
+  endGuestDatabaseRestore,
+  readGuestDocument,
 } from './guestAccess.ts';
 import { bindGuestProductStorage } from './bindGuestProductStorage.ts';
 import { randomBackupHex } from './backupDigest.ts';
+import { SqlitePreviewError } from './errors.ts';
 
 export type GuestBackupRuntimeContext = {
   runtime: GenerationBackupRuntime;
@@ -29,7 +33,10 @@ export type GuestBackupRuntimeContext = {
 
 let injected: GuestBackupRuntimeContext | null = null;
 let rebindAfterRestore: () => Promise<void> = async () => {
-  await bindGuestProductStorage({ force: true });
+  const space = await bindGuestProductStorage({ force: true });
+  if (space.status === 'protected' || !space.spaceId) {
+    throw new SqlitePreviewError(space.reason ?? 'sqlitepreview_protected');
+  }
 };
 
 export function setGuestBackupRuntimeForTests(context: GuestBackupRuntimeContext | null): void {
@@ -38,7 +45,10 @@ export function setGuestBackupRuntimeForTests(context: GuestBackupRuntimeContext
 
 export function setGuestBackupRebindForTests(rebind: (() => Promise<void>) | null): void {
   rebindAfterRestore = rebind ?? (async () => {
-    await bindGuestProductStorage({ force: true });
+    const space = await bindGuestProductStorage({ force: true });
+    if (space.status === 'protected' || !space.spaceId) {
+      throw new SqlitePreviewError(space.reason ?? 'sqlitepreview_protected');
+    }
   });
 }
 
@@ -70,11 +80,22 @@ export async function readGuestBackupCatalog(): Promise<Catalog> {
   return catalogState(current.runtime, current.root);
 }
 
+export async function readGuestBackupGeneration(backupId: string): Promise<BackupManifest> {
+  const current = await context();
+  return readPublishedBackup(current.runtime, current.root, backupId);
+}
+
 export async function readCurrentGuestBackup(): Promise<BackupManifest | null> {
   const current = await context();
   const catalog = await catalogState(current.runtime, current.root);
-  if (!catalog.currentId) return null;
-  return readPublishedBackup(current.runtime, current.root, catalog.currentId);
+  if (catalog.currentId) {
+    try {
+      return await readPublishedBackup(current.runtime, current.root, catalog.currentId);
+    } catch {
+      if (!catalog.previousId) return null;
+    }
+  }
+  return null;
 }
 
 export async function createGuestGenerationBackup(): Promise<BackupManifest> {
@@ -94,7 +115,8 @@ export async function restoreGuestGenerationBackup(backupId: string): Promise<Ba
   if (/\.anychess$/i.test(backupId)) throw new Error('sqlitepreview_restore_legacy_refused');
   const space = requireGuestSpace();
   const current = await context();
-  await closeSharedGuestDatabase();
+  await beginGuestDatabaseRestore();
+  let swapped = false;
   try {
     const manifest = await restoreGenerationToActive(current.runtime, {
       root: current.root,
@@ -103,9 +125,26 @@ export async function restoreGuestGenerationBackup(backupId: string): Promise<Ba
       expectedSpaceId: space.spaceId,
       expectedGeneration: space.generation,
     });
+    swapped = true;
+    endGuestDatabaseRestore();
     await rebindAfterRestore();
+    if (admittedGuestSpace()?.spaceId) {
+      await readGuestDocument('anychess.preferences.user.v1');
+    }
+    const rebound = admittedGuestSpace();
+    if (rebound?.status === 'protected') {
+      throw new SqlitePreviewError(rebound.reason ?? 'sqlitepreview_protected');
+    }
     return manifest;
   } catch (error) {
+    endGuestDatabaseRestore();
+    if (swapped) {
+      await recoverActiveFromRollback(current.runtime, {
+        activeDb: current.activeDb,
+        expectedSpaceId: space.spaceId,
+        expectedGeneration: space.generation,
+      }).catch(() => undefined);
+    }
     await rebindAfterRestore().catch(() => undefined);
     throw error;
   }

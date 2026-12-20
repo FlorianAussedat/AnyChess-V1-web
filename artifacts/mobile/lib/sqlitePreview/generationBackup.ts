@@ -68,9 +68,18 @@ export async function resumeInterruptedPublication(root: string): Promise<Catalo
   return resumePublicationWithRuntime(runtime, root);
 }
 
-export async function resumeInterruptedRestore(root: string) {
+export async function resumeInterruptedRestore(root: string, activeDb?: string) {
   await runtime.fs.remove(`${root.replace(/\/+$/, '')}/publish.lock`);
-  return resumeRestoreWithRuntime(runtime, root);
+  return resumeRestoreWithRuntime(runtime, root, activeDb);
+}
+
+export async function recoverActiveFromRollback(input: {
+  activeDb: string;
+  expectedSpaceId: string;
+  expectedGeneration: string;
+}): Promise<void> {
+  const { recoverActiveFromRollback: recover } = await import('./generationBackupProtocol.ts');
+  return recover(runtime, input);
 }
 
 export async function removeFailedCandidate(root: string, id: string): Promise<void> {

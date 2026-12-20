@@ -18,6 +18,7 @@ let opener: GuestDatabaseOpener = openNativeSqlitePreviewDatabase;
 let flight: Promise<void> = Promise.resolve();
 let shared: OpeningsSqlDatabase | null = null;
 let opens = 0;
+let restoreHold = false;
 
 export function guestDatabaseOpenCount(): number {
   return opens;
@@ -28,6 +29,7 @@ export function setGuestDatabaseOpenerForTests(next: GuestDatabaseOpener | null)
   admitted = null;
   shared = null;
   opens = 0;
+  restoreHold = false;
 }
 
 export async function closeGuestDatabaseForTests(): Promise<void> {
@@ -41,8 +43,28 @@ export async function closeSharedGuestDatabase(): Promise<void> {
   if (db) await db.close();
 }
 
+export function guestRestoreInProgress(): boolean {
+  return restoreHold;
+}
+
+function assertGuestDatabaseAvailable(): void {
+  if (restoreHold) throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
+}
+
+/** Block new guest connections, drain the access queue, then close the live handle. */
+export async function beginGuestDatabaseRestore(): Promise<void> {
+  restoreHold = true;
+  await flight;
+  await closeSharedGuestDatabase();
+}
+
+export function endGuestDatabaseRestore(): void {
+  restoreHold = false;
+}
+
 /** One connection for the admitted guest file. Callers must not close it. */
 export async function acquireGuestDatabase(): Promise<OpeningsSqlDatabase> {
+  assertGuestDatabaseAvailable();
   if (shared && shared.usable !== false) return shared;
   if (shared) {
     const stale = shared;
@@ -82,6 +104,7 @@ export async function withGuestDatabase<T>(
   work: (db: OpeningsSqlDatabase, spaceId: string) => Promise<T>,
 ): Promise<T> {
   const run = flight.then(async () => {
+    assertGuestDatabaseAvailable();
     const space = admitted ?? (await admitGuestAccess());
     if (space.status === 'protected' || !space.spaceId) {
       throw new SqlitePreviewError(space.reason ?? 'sqlitepreview_protected');

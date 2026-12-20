@@ -190,6 +190,12 @@ export async function resumeSqlitePreviewBackupState(): Promise<void> {
   const runtime = createNativeGenerationBackupRuntime();
   if (!(await runtime.fs.exists(root))) return;
   await runtime.fs.remove(joinBackupPath(root, 'publish.lock'));
-  await resumeInterruptedRestore(runtime, root);
-  await resumeInterruptedPublication(runtime, root);
+  const activeDb = await nativeGuestDatabasePath();
+  await resumeInterruptedRestore(runtime, root, activeDb);
+  try {
+    await resumeInterruptedPublication(runtime, root);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    if (!message.startsWith('sqlitepreview_backup_')) throw error;
+  }
 }

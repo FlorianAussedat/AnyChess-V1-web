@@ -1,0 +1,719 @@
+/**
+ * Permanent counterexamples for the PR #257 blocking defects B1 to B5.
+ * Each case keeps a recoverable guest database and the last readable generation.
+ */
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, it } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
+import { NodeOpeningsSqlDatabase } from '../../openingsSqlite/NodeOpeningsSqlDatabase.ts';
+import { SQLITE_PREVIEW_DB_NAME } from '../constants.ts';
+import { writeSyntheticGuestBusiness } from '../guestBusiness.ts';
+import { openOrCreateGuestSpace } from '../guestSpace.ts';
+import { createNodeSqlitePreviewFs } from '../nodeFs.ts';
+import {
+  catalogState,
+  publishGenerationBackup as publishWithRuntime,
+  readPublishedBackup as readWithRuntime,
+  resumeInterruptedRestore as resumeWithRuntime,
+  restoreGenerationToActive as restoreWithRuntime,
+} from '../generationBackupProtocol.ts';
+import { createNodeGenerationBackupRuntime } from '../nodeBackupRuntime.ts';
+
+const nodeRuntime = createNodeGenerationBackupRuntime();
+
+function publishGenerationBackup(input: {
+  root: string;
+  sourceDb: string;
+  spaceId: string;
+  generation: string;
+  id: string;
+}) {
+  return publishWithRuntime(nodeRuntime, input);
+}
+
+function readPublishedBackup(root: string, id: string) {
+  return readWithRuntime(nodeRuntime, root, id);
+}
+
+function catalogStateOf(root: string) {
+  return catalogState(nodeRuntime, root);
+}
+
+function resumeInterruptedRestore(root: string, activeDb?: string) {
+  return resumeWithRuntime(nodeRuntime, root, activeDb);
+}
+
+function restoreGenerationToActive(input: {
+  root: string;
+  backupId: string;
+  activeDb: string;
+  expectedSpaceId: string;
+  expectedGeneration: string;
+  faults?: { afterActiveMoved?: () => void };
+}) {
+  return restoreWithRuntime(nodeRuntime, input);
+}
+import {
+  admitGuestAccessForTests,
+  closeGuestDatabaseForTests,
+  readGuestDocument,
+  setGuestDatabaseOpenerForTests,
+} from '../guestAccess.ts';
+import {
+  restoreGuestGenerationBackup,
+  setGuestBackupRebindForTests,
+  setGuestBackupRuntimeForTests,
+} from '../guestBackupSession.ts';
+
+async function guestDb(spaceId: string) {
+  const root = await mkdtemp(join(tmpdir(), 'sqlitepreview-b-'));
+  const dbPath = join(root, SQLITE_PREVIEW_DB_NAME);
+  const deps = {
+    fs: createNodeSqlitePreviewFs(join(root, 'markers')),
+    databasePresence: async () => {
+      try {
+        await stat(dbPath);
+        return 'present' as const;
+      } catch {
+        return 'absent' as const;
+      }
+    },
+    openDatabase: async () => NodeOpeningsSqlDatabase.open(dbPath),
+    createSpaceId: () => spaceId,
+  };
+  assert.equal((await openOrCreateGuestSpace(deps)).status, 'created');
+  const db = NodeOpeningsSqlDatabase.open(dbPath);
+  await writeSyntheticGuestBusiness(db, spaceId);
+  await db.run(
+    `INSERT INTO kv_docs (key, value) VALUES (?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    ['anychess.preferences.user.v1', JSON.stringify({ language: 'fr' })],
+  );
+  await db.close();
+  return { root, dbPath };
+}
+
+function folderName(dbPath: string): string {
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const row = db.prepare("SELECT name FROM folders WHERE id = 'folder-essai'").get() as { name: string };
+    return row.name;
+  } finally {
+    db.close();
+  }
+}
+
+function preference(dbPath: string): string {
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const row = db.prepare("SELECT value FROM kv_docs WHERE key = 'anychess.preferences.user.v1'").get() as {
+      value: string;
+    };
+    return row.value;
+  } finally {
+    db.close();
+  }
+}
+
+describe('SQLite preview backup restore blocking defects', () => {
+  it('B1 keeps the active database when the first restore rename fails', async () => {
+    const { root, dbPath } = await guestDb('guest-b1-rename');
+    const backupRoot = join(root, 'backups');
+    const runtime = nodeRuntime;
+    try {
+      await publishGenerationBackup({
+        root: backupRoot,
+        sourceDb: dbPath,
+        spaceId: 'guest-b1-rename',
+        generation: '1',
+        id: 'gen-1',
+      });
+      const live = new DatabaseSync(dbPath);
+      live.exec("UPDATE folders SET name = 'Avant rename' WHERE id = 'folder-essai'");
+      live.close();
+      const original = runtime.fs.rename.bind(runtime.fs);
+      runtime.fs.rename = async (from, to) => {
+        if (from === dbPath) throw new Error('EIO');
+        return original(from, to);
+      };
+      try {
+        await assert.rejects(
+          () =>
+            restoreGenerationToActive({
+              root: backupRoot,
+              backupId: 'gen-1',
+              activeDb: dbPath,
+              expectedSpaceId: 'guest-b1-rename',
+              expectedGeneration: '1',
+            }),
+          /EIO/,
+        );
+      } finally {
+        runtime.fs.rename = original;
+      }
+      assert.equal(existsSync(dbPath), true);
+      assert.equal(folderName(dbPath), 'Avant rename');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('B1 resumes twice after a crash that left the restore journal, without deleting the active copy', async () => {
+    const { root, dbPath } = await guestDb('guest-b1-resume');
+    const backupRoot = join(root, 'backups');
+    try {
+      await publishGenerationBackup({
+        root: backupRoot,
+        sourceDb: dbPath,
+        spaceId: 'guest-b1-resume',
+        generation: '1',
+        id: 'gen-1',
+      });
+      const live = new DatabaseSync(dbPath);
+      live.exec("UPDATE folders SET name = 'Avant journal' WHERE id = 'folder-essai'");
+      live.close();
+      await writeFile(
+        join(backupRoot, 'restore.journal.json'),
+        `${JSON.stringify({
+          backupId: 'gen-1',
+          phase: 'quarantine',
+          activeDb: dbPath,
+          quarantineDb: `${dbPath}.quarantine-cut`,
+          rollbackDb: `${dbPath}.pre-restore`,
+          hadActive: true,
+          expectedSpaceId: 'guest-b1-resume',
+          expectedGeneration: '1',
+          sha256: '00',
+        })}\n`,
+      );
+      assert.equal(await resumeInterruptedRestore(backupRoot, dbPath), 'rolled-back');
+      assert.equal(await resumeInterruptedRestore(backupRoot, dbPath), 'idle');
+      assert.equal(folderName(dbPath), 'Avant journal');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('B1 keeps a WAL-only commit when the WAL rename fails during restore', async () => {
+    const { root, dbPath } = await guestDb('guest-b1-wal');
+    const backupRoot = join(root, 'backups');
+    const runtime = nodeRuntime;
+    try {
+      await publishGenerationBackup({
+        root: backupRoot,
+        sourceDb: dbPath,
+        spaceId: 'guest-b1-wal',
+        generation: '1',
+        id: 'gen-1',
+      });
+      spawnSync(process.execPath, [
+        '-e',
+        `const db = new (require('node:sqlite').DatabaseSync)(process.argv[1]);
+         db.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; INSERT INTO kv_docs(key,value) VALUES ('mark','WALonly')");
+         process.exit(0);`,
+        dbPath,
+      ]);
+      const original = runtime.fs.rename.bind(runtime.fs);
+      runtime.fs.rename = async (from, to) => {
+        if (from === `${dbPath}-wal`) throw new Error('EIO');
+        return original(from, to);
+      };
+      try {
+        await assert.rejects(
+          () =>
+            restoreGenerationToActive({
+              root: backupRoot,
+              backupId: 'gen-1',
+              activeDb: dbPath,
+              expectedSpaceId: 'guest-b1-wal',
+              expectedGeneration: '1',
+            }),
+          /EIO/,
+        );
+      } finally {
+        runtime.fs.rename = original;
+      }
+      assert.equal(existsSync(dbPath), true);
+      const db = new DatabaseSync(dbPath, { readOnly: true });
+      const row = db.prepare("SELECT value FROM kv_docs WHERE key = 'mark'").get() as { value: string };
+      db.close();
+      assert.equal(row.value, 'WALonly');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('B1 rolls back an active-moved interruption and a second resume leaves the original', async () => {
+    const { root, dbPath } = await guestDb('guest-b1-moved');
+    const backupRoot = join(root, 'backups');
+    try {
+      await publishGenerationBackup({
+        root: backupRoot,
+        sourceDb: dbPath,
+        spaceId: 'guest-b1-moved',
+        generation: '1',
+        id: 'gen-1',
+      });
+      const live = new DatabaseSync(dbPath);
+      live.exec("UPDATE folders SET name = 'Copie origine' WHERE id = 'folder-essai'");
+      live.close();
+      const { rename } = await import('node:fs/promises');
+      await rename(dbPath, `${dbPath}.pre-restore`);
+      await writeFile(
+        join(backupRoot, 'restore.journal.json'),
+        `${JSON.stringify({
+          backupId: 'gen-1',
+          phase: 'active-moved',
+          activeDb: dbPath,
+          quarantineDb: `${dbPath}.quarantine-cut`,
+          rollbackDb: `${dbPath}.pre-restore`,
+          hadActive: true,
+          expectedSpaceId: 'guest-b1-moved',
+          expectedGeneration: '1',
+          sha256: '00',
+        })}\n`,
+      );
+      assert.equal(await resumeInterruptedRestore(backupRoot, dbPath), 'rolled-back');
+      assert.equal(folderName(dbPath), 'Copie origine');
+      await writeFile(join(backupRoot, 'restore.journal.json'), '{');
+      assert.equal(await resumeInterruptedRestore(backupRoot, dbPath), 'idle');
+      assert.equal(folderName(dbPath), 'Copie origine');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('B2 refuses a guest read during restore and reloads the restored preference afterwards', async () => {
+    const { root, dbPath } = await guestDb('guest-b2-session');
+    const backupRoot = join(root, 'backups');
+    setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(dbPath));
+    admitGuestAccessForTests({
+      status: 'reopened',
+      spaceId: 'guest-b2-session',
+      owner: 'guest',
+      origin: 'native_blank_v1',
+      generation: '1',
+      reason: null,
+      empty: false,
+    });
+    setGuestBackupRuntimeForTests({
+      runtime: createNodeGenerationBackupRuntime(),
+      root: backupRoot,
+      activeDb: dbPath,
+    });
+    setGuestBackupRebindForTests(async () => {
+      setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(dbPath));
+      admitGuestAccessForTests({
+        status: 'reopened',
+        spaceId: 'guest-b2-session',
+        owner: 'guest',
+        origin: 'native_blank_v1',
+        generation: '1',
+        reason: null,
+        empty: false,
+      });
+    });
+    try {
+      await publishGenerationBackup({
+        root: backupRoot,
+        sourceDb: dbPath,
+        spaceId: 'guest-b2-session',
+        generation: '1',
+        id: 'gen-1',
+      });
+      const live = new DatabaseSync(dbPath);
+      live.exec("UPDATE kv_docs SET value = 'old' WHERE key = 'anychess.preferences.user.v1'");
+      live.close();
+      const restore = restoreGuestGenerationBackup('gen-1');
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await assert.rejects(() => readGuestDocument('anychess.preferences.user.v1'), /sqlitepreview_restore_in_progress/);
+      await restore;
+      assert.equal(await readGuestDocument('anychess.preferences.user.v1'), JSON.stringify({ language: 'fr' }));
+      assert.match(preference(dbPath), /fr/);
+    } finally {
+      setGuestBackupRuntimeForTests(null);
+      setGuestBackupRebindForTests(null);
+      setGuestDatabaseOpenerForTests(null);
+      admitGuestAccessForTests(null);
+      await closeGuestDatabaseForTests();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('B2 rolls back when the swapped database no longer matches the validated digest', async () => {
+    const { root, dbPath } = await guestDb('guest-b2-digest');
+    const backupRoot = join(root, 'backups');
+    const runtime = nodeRuntime;
+    try {
+      await publishGenerationBackup({
+        root: backupRoot,
+        sourceDb: dbPath,
+        spaceId: 'guest-b2-digest',
+        generation: '1',
+        id: 'gen-1',
+      });
+      const live = new DatabaseSync(dbPath);
+      live.exec("UPDATE folders SET name = 'Avant swap' WHERE id = 'folder-essai'");
+      live.close();
+      const original = runtime.fs.rename.bind(runtime.fs);
+      runtime.fs.rename = async (from, to) => {
+        await original(from, to);
+        if (to === dbPath && from.includes('.quarantine-')) {
+          const mutated = new DatabaseSync(dbPath);
+          mutated.exec("UPDATE folders SET name = 'changed-after-hash' WHERE id = 'folder-essai'");
+          mutated.close();
+        }
+      };
+      try {
+        await assert.rejects(
+          () =>
+            restoreGenerationToActive({
+              root: backupRoot,
+              backupId: 'gen-1',
+              activeDb: dbPath,
+              expectedSpaceId: 'guest-b2-digest',
+              expectedGeneration: '1',
+            }),
+          /sqlitepreview_restore_digest_mismatch|sqlitepreview_backup_business_mismatch/,
+        );
+      } finally {
+        runtime.fs.rename = original;
+      }
+      assert.equal(folderName(dbPath), 'Avant swap');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('B3 allows a second restore after the first rollback copy is retained', async () => {
+    const { root, dbPath } = await guestDb('guest-b3-second');
+    const backupRoot = join(root, 'backups');
+    try {
+      await publishGenerationBackup({
+        root: backupRoot,
+        sourceDb: dbPath,
+        spaceId: 'guest-b3-second',
+        generation: '1',
+        id: 'gen-1',
+      });
+      const live = new DatabaseSync(dbPath);
+      live.exec("UPDATE folders SET name = 'Deuxieme' WHERE id = 'folder-essai'");
+      live.close();
+      await publishGenerationBackup({
+        root: backupRoot,
+        sourceDb: dbPath,
+        spaceId: 'guest-b3-second',
+        generation: '1',
+        id: 'gen-2',
+      });
+      await restoreGenerationToActive({
+        root: backupRoot,
+        backupId: 'gen-1',
+        activeDb: dbPath,
+        expectedSpaceId: 'guest-b3-second',
+        expectedGeneration: '1',
+      });
+      assert.equal(folderName(dbPath), 'Dossier Essai');
+      assert.equal(existsSync(`${dbPath}.pre-restore`), true);
+      await restoreGenerationToActive({
+        root: backupRoot,
+        backupId: 'gen-2',
+        activeDb: dbPath,
+        expectedSpaceId: 'guest-b3-second',
+        expectedGeneration: '1',
+      });
+      assert.equal(folderName(dbPath), 'Deuxieme');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('B4 refuses a truncated manifest and a truncated catalog without losing the previous generation', async () => {
+    const { root, dbPath } = await guestDb('guest-b4-meta');
+    const backupRoot = join(root, 'backups');
+    const runtime = nodeRuntime;
+    try {
+      await publishGenerationBackup({
+        root: backupRoot,
+        sourceDb: dbPath,
+        spaceId: 'guest-b4-meta',
+        generation: '1',
+        id: 'gen-1',
+      });
+      await publishGenerationBackup({
+        root: backupRoot,
+        sourceDb: dbPath,
+        spaceId: 'guest-b4-meta',
+        generation: '1',
+        id: 'gen-2',
+      });
+      const original = runtime.fs.writeExclusive.bind(runtime.fs);
+      runtime.fs.writeExclusive = async (path, data) => {
+        if (path.endsWith('manifest.json') && typeof data === 'string') {
+          return original(path, data.slice(0, 4));
+        }
+        return original(path, data);
+      };
+      try {
+        await assert.rejects(
+          () =>
+            publishGenerationBackup({
+              root: backupRoot,
+              sourceDb: dbPath,
+              spaceId: 'guest-b4-meta',
+              generation: '1',
+              id: 'gen-3',
+            }),
+          /sqlitepreview_backup_manifest_unreadable|sqlitepreview_backup_metadata_truncated/,
+        );
+      } finally {
+        runtime.fs.writeExclusive = original;
+      }
+      assert.equal((await catalogStateOf(backupRoot)).currentId, 'gen-2');
+      assert.equal((await readPublishedBackup(backupRoot, 'gen-1')).id, 'gen-1');
+
+      runtime.fs.writeExclusive = async (path, data) => {
+        if (path.endsWith('.tmp') && typeof data === 'string' && data.includes('currentId')) {
+          return original(path, data.slice(0, 4));
+        }
+        return original(path, data);
+      };
+      try {
+        await assert.rejects(
+          () =>
+            publishGenerationBackup({
+              root: backupRoot,
+              sourceDb: dbPath,
+              spaceId: 'guest-b4-meta',
+              generation: '1',
+              id: 'gen-4',
+            }),
+          /sqlitepreview_backup_metadata_truncated|sqlitepreview_backup_catalog_unknown/,
+        );
+      } finally {
+        runtime.fs.writeExclusive = original;
+      }
+      assert.equal((await catalogStateOf(backupRoot)).currentId, 'gen-2');
+      assert.equal((await readPublishedBackup(backupRoot, 'gen-2')).id, 'gen-2');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('B4 keeps the previous generation readable when the current snapshot is corrupt', async () => {
+    const { root, dbPath } = await guestDb('guest-b4-prev');
+    const backupRoot = join(root, 'backups');
+    try {
+      await publishGenerationBackup({
+        root: backupRoot,
+        sourceDb: dbPath,
+        spaceId: 'guest-b4-prev',
+        generation: '1',
+        id: 'gen-1',
+      });
+      await publishGenerationBackup({
+        root: backupRoot,
+        sourceDb: dbPath,
+        spaceId: 'guest-b4-prev',
+        generation: '1',
+        id: 'gen-2',
+      });
+      await writeFile(join(backupRoot, 'gen-2', 'snapshot.db'), 'broken');
+      const catalog = await catalogStateOf(backupRoot);
+      assert.equal(catalog.currentId, 'gen-2');
+      assert.equal(catalog.previousId, 'gen-1');
+      await assert.rejects(() => readPublishedBackup(backupRoot, 'gen-2'), /sqlitepreview_backup_digest_mismatch|file is not a database|malformed/);
+      assert.equal((await readPublishedBackup(backupRoot, 'gen-1')).id, 'gen-1');
+      const next = await publishGenerationBackup({
+        root: backupRoot,
+        sourceDb: dbPath,
+        spaceId: 'guest-b4-prev',
+        generation: '1',
+        id: 'gen-3',
+      });
+      assert.equal(next.previousId, 'gen-1');
+      assert.equal((await catalogStateOf(backupRoot)).previousId, 'gen-1');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('B4 ignores an unreadable restore journal when the active database is intact', async () => {
+    const { root, dbPath } = await guestDb('guest-b4-journal');
+    const backupRoot = join(root, 'backups');
+    try {
+      await publishGenerationBackup({
+        root: backupRoot,
+        sourceDb: dbPath,
+        spaceId: 'guest-b4-journal',
+        generation: '1',
+        id: 'gen-1',
+      });
+      await writeFile(join(backupRoot, 'restore.journal.json'), '{');
+      assert.equal(await resumeInterruptedRestore(backupRoot, dbPath), 'idle');
+      assert.equal(folderName(dbPath), 'Dossier Essai');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('B5 refuses truncated preferences, invalid moves, non-PGN text, annotations, attempts, and statistics', async () => {
+    const cases: Array<{ name: string; sql: string }> = [
+      { name: 'prefs', sql: "UPDATE kv_docs SET value = '{' WHERE key = 'anychess.preferences.user.v1'" },
+      { name: 'moves', sql: "UPDATE games SET moves_json = '['" },
+      { name: 'pgn', sql: "UPDATE files SET pgn_text = 'not a game'; UPDATE game_sources SET raw_pgn = 'not a game'" },
+      {
+        name: 'annotation',
+        sql: `INSERT INTO game_annotations (workspace_id, generation, game_id, kind, payload_json, updated_at)
+              VALUES ('guest-b5', 1, 'game-essai', 'comment', '{', 1)`,
+      },
+      {
+        name: 'mastery',
+        sql: `INSERT INTO kv_docs (key, value) VALUES ('anychess.openingLineMastery.v1', '{"attempts":3}')`,
+      },
+      {
+        name: 'stats',
+        sql: `INSERT INTO kv_docs (key, value) VALUES ('anychess.openingStats.meta.v1', '{"total":9}')`,
+      },
+    ];
+    for (const item of cases) {
+      const { root, dbPath } = await guestDb('guest-b5');
+      const backupRoot = join(root, 'backups');
+      try {
+        await publishGenerationBackup({
+          root: backupRoot,
+          sourceDb: dbPath,
+          spaceId: 'guest-b5',
+          generation: '1',
+          id: 'gen-1',
+        });
+        const live = new DatabaseSync(dbPath);
+        live.exec(item.sql);
+        live.close();
+        await assert.rejects(
+          () =>
+            publishGenerationBackup({
+              root: backupRoot,
+              sourceDb: dbPath,
+              spaceId: 'guest-b5',
+              generation: '1',
+              id: `gen-${item.name}`,
+            }),
+          /sqlitepreview_backup_business_mismatch/,
+        );
+        assert.equal((await catalogStateOf(backupRoot)).currentId, 'gen-1');
+        assert.equal((await readFile(join(backupRoot, 'gen-1', 'snapshot.db'))).length > 0, true);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it('B5 accepts a versioned mastery document and a PGN comment', async () => {
+    const { root, dbPath } = await guestDb('guest-b5-ok');
+    const backupRoot = join(root, 'backups');
+    try {
+      const live = new DatabaseSync(dbPath);
+      live.exec("UPDATE game_sources SET raw_pgn = replace(raw_pgn, 'e4', 'e4 {note}')");
+      live.exec(
+        `INSERT INTO kv_docs (key, value) VALUES ('anychess.openingLineMastery.v1', '{"version":1,"lines":{}}')`,
+      );
+      live.exec(
+        `INSERT INTO kv_docs (key, value) VALUES ('anychess.openingStats.meta.v1', '{"schemaVersion":1,"batchMonths":[],"tombstones":[],"updatedAt":"t"}')`,
+      );
+      live.close();
+      const manifest = await publishGenerationBackup({
+        root: backupRoot,
+        sourceDb: dbPath,
+        spaceId: 'guest-b5-ok',
+        generation: '1',
+        id: 'gen-ok',
+      });
+      assert.equal(manifest.id, 'gen-ok');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('completes a swapped restore when the active database still matches the backup', async () => {
+    const { root, dbPath } = await guestDb('guest-step-swapped');
+    const backupRoot = join(root, 'backups');
+    try {
+      const manifest = await publishGenerationBackup({
+        root: backupRoot,
+        sourceDb: dbPath,
+        spaceId: 'guest-step-swapped',
+        generation: '1',
+        id: 'gen-1',
+      });
+      const live = new DatabaseSync(dbPath);
+      live.exec("UPDATE folders SET name = 'Avant swap journal' WHERE id = 'folder-essai'");
+      live.close();
+      const { rename, copyFile } = await import('node:fs/promises');
+      await rename(dbPath, `${dbPath}.pre-restore`);
+      await copyFile(join(backupRoot, 'gen-1', 'snapshot.db'), dbPath);
+      await writeFile(
+        join(backupRoot, 'restore.journal.json'),
+        `${JSON.stringify({
+          backupId: 'gen-1',
+          phase: 'swapped',
+          activeDb: dbPath,
+          quarantineDb: `${dbPath}.quarantine-cut`,
+          rollbackDb: `${dbPath}.pre-restore`,
+          hadActive: true,
+          expectedSpaceId: 'guest-step-swapped',
+          expectedGeneration: '1',
+          sha256: manifest.sha256,
+        })}\n`,
+      );
+      assert.equal(await resumeInterruptedRestore(backupRoot, dbPath), 'completed');
+      assert.equal(await resumeInterruptedRestore(backupRoot, dbPath), 'idle');
+      assert.equal(folderName(dbPath), 'Dossier Essai');
+      assert.equal(existsSync(`${dbPath}.pre-restore`), true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('rolls back a restore interrupted after the active database was moved', async () => {
+    const { root, dbPath } = await guestDb('guest-step-moved');
+    const backupRoot = join(root, 'backups');
+    try {
+      await publishGenerationBackup({
+        root: backupRoot,
+        sourceDb: dbPath,
+        spaceId: 'guest-step-moved',
+        generation: '1',
+        id: 'gen-1',
+      });
+      const live = new DatabaseSync(dbPath);
+      live.exec("UPDATE folders SET name = 'Etape deplacement' WHERE id = 'folder-essai'");
+      live.close();
+      await assert.rejects(
+        () =>
+          restoreGenerationToActive({
+            root: backupRoot,
+            backupId: 'gen-1',
+            activeDb: dbPath,
+            expectedSpaceId: 'guest-step-moved',
+            expectedGeneration: '1',
+            faults: {
+              afterActiveMoved: () => {
+                throw new Error('cut_after_active_moved');
+              },
+            },
+          }),
+        /cut_after_active_moved/,
+      );
+      assert.equal(folderName(dbPath), 'Etape deplacement');
+      assert.equal(await resumeInterruptedRestore(backupRoot, dbPath), 'idle');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
