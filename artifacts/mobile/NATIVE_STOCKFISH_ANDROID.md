@@ -32,8 +32,9 @@ Product wiring (existing stacks, no extra engine layer):
 Classic/Opening: `RandomEngine` only if native `init()` fails (`withInitFallback`).
 AnyLyseur / endgames never fall back to random moves.
 
-Do not run Classic, AnyLyseur, and endgames searches at the same time on
-Android (one native process).
+Each UCI transport owns its own native Stockfish process. Classic live
+analysis and the opponent engine can run together. Terminating one session
+does not stop the other. Background still kills every session.
 
 ## Transport
 

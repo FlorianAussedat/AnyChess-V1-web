@@ -41,14 +41,14 @@ function createFakeBridge(): NativeStockfishBridge & {
     set crashOnSend(v: boolean) {
       state.crashOnSend = v;
     },
-    start: async () => {
+    start: async (_sessionId: string) => {
       state.started += 1;
     },
-    send(command: string) {
+    send(_sessionId: string, command: string) {
       if (state.crashOnSend) throw new Error('broken pipe');
       state.sent.push(command);
     },
-    terminate() {
+    terminate(_sessionId: string) {
       state.terminated += 1;
     },
     addListener(eventName, listener) {
@@ -125,7 +125,7 @@ describe('createNativeUciTransport contract', () => {
   it('cancels in-flight start if terminate races the native boot', async () => {
     let resolveStart: () => void = () => {};
     const bridge = createFakeBridge();
-    bridge.start = () =>
+    bridge.start = (_sessionId: string) =>
       new Promise((resolve) => {
         resolveStart = () => resolve(undefined);
       });
@@ -135,5 +135,33 @@ describe('createNativeUciTransport contract', () => {
     resolveStart();
     await assert.rejects(pending, /Terminated before native start/);
     assert.ok(bridge.terminated >= 1);
+  });
+
+  it('keeps two sessions apart on the shared native bridge', async () => {
+    const bridge = createFakeBridge();
+    const opponent = createNativeUciTransport(bridge);
+    const analysis = createNativeUciTransport(bridge);
+    const opponentLines: string[] = [];
+    const analysisLines: string[] = [];
+    await opponent.start((line) => opponentLines.push(line));
+    await analysis.start((line) => analysisLines.push(line));
+    const sessions = new Set<string>();
+    const originalSend = bridge.send.bind(bridge);
+    bridge.send = (sessionId: string, command: string) => {
+      sessions.add(sessionId);
+      originalSend(sessionId, command);
+    };
+    opponent.send('go depth 1');
+    analysis.send('go depth 2');
+    assert.equal(sessions.size, 2);
+    const [opponentSession, analysisSession] = [...sessions];
+    bridge.emit('onLine', { sessionId: opponentSession, line: 'bestmove e2e4' });
+    bridge.emit('onLine', { sessionId: analysisSession, line: 'bestmove d2d4' });
+    assert.deepEqual(opponentLines, ['bestmove e2e4']);
+    assert.deepEqual(analysisLines, ['bestmove d2d4']);
+    analysis.terminate();
+    assert.equal(bridge.terminated, 1);
+    opponent.send('stop');
+    assert.deepEqual(bridge.sent, ['go depth 1', 'go depth 2', 'stop']);
   });
 });

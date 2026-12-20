@@ -49,7 +49,7 @@ Aucun appareil Android ni émulateur n’était disponible dans cet environnemen
 - aucune base historique, aucun nom `anychess_openings_v1.db` ;
 - aucun repli métier AsyncStorage ;
 - comptes, sauvegardes personnelles et synchronisation fermés ;
-- la vc5 est la livraison compilée pour la qualification Pixel, installable par-dessus la vc4 ;
+- la vc6 est la livraison compilée pour reprendre la qualification Pixel, installable par-dessus la vc5 ;
 - une connexion SQLite invitée réutilisée, écritures multiples atomiques, compteurs de progression relus sans recréer l’espace ;
 - suppressions de bibliothèque tracées, échec à mi-parcours annulé, croissance des documents bornée après remplacements et suppressions.
 

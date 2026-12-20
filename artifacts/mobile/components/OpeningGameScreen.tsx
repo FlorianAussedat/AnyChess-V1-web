@@ -52,7 +52,7 @@ import { GameMicButton } from '@/components/game/GameMicButton';
 import { GameMoveHistoryCard } from '@/components/game/GameMoveHistoryCard';
 import { GameExportPgnModal } from '@/components/game/GameExportPgnModal';
 import { useOpeningGame } from '@/contexts/OpeningGameContext';
-import { confirmDiscardActivity, confirmLeaveToHub, endActivity } from '@/lib/activitySessions';
+import { confirmDiscardActivity, confirmLeaveToHub, endActivity, leaveAfterEndingActivity } from '@/lib/activitySessions';
 import { useActiveSessionBack } from '@/hooks/useActiveSessionBack';
 import { usePersistedActivity } from '@/hooks/usePersistedActivity';
 import { flagsFromPlayTurn, pairMoveHistory } from '@/lib/game';
@@ -528,7 +528,7 @@ export function OpeningGameScreen({ pathSans, hasOtherVariant }: {
     onLeave: leaveOpeningSession,
     onNavigateBack: () => {
       if (history.length > 0) {
-        void endActivity(sessionId).then(leaveOpeningSession);
+        void leaveAfterEndingActivity(sessionId, leaveOpeningSession);
         return;
       }
       goHome();

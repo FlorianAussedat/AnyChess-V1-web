@@ -4,6 +4,7 @@ import { endActivity } from './endActivity.ts';
 import {
   activeSessionBackCopy,
   handleActiveSessionBackConfirm,
+  leaveAfterEndingActivity,
   type ActiveSessionBackKind,
 } from './sessionBack.ts';
 import {
@@ -115,7 +116,7 @@ export function confirmQuitFromHome(
 ): void {
   const copy = HOME[endCopyForKind(kind)];
   confirmAction(tMsg(copy.title), tMsg(copy.body), () => {
-    void endActivity(activityId).then(() => onEnded?.());
+    void leaveAfterEndingActivity(activityId, () => onEnded?.());
   }, {
     cancelLabel: tMsg('common.cancel'),
     confirmLabel: tMsg('activity.quitCta'),
@@ -135,7 +136,7 @@ export function confirmLeaveToHub(
   const copy = HOME[endCopyForKind(kind)];
   const continueKey = LEAVE_CONTINUE[endCopyForKind(kind)];
   confirmAction(tMsg(copy.title), tMsg(copy.body), () => {
-    void endActivity(activityId).then(() => onLeave());
+    void leaveAfterEndingActivity(activityId, onLeave);
   }, {
     cancelLabel: tMsg(continueKey),
     confirmLabel: tMsg('activity.quitCta'),

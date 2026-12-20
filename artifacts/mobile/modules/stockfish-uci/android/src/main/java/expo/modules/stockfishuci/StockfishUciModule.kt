@@ -31,12 +31,16 @@ private const val LEGACY_FILES_NAME = "stockfish-sf_19"
 
 class StockfishUciException(message: String) : CodedException(message)
 
+private class EngineSession {
+  val running = AtomicBoolean(false)
+  var process: Process? = null
+  var stdin: BufferedWriter? = null
+  var stdoutThread: Thread? = null
+}
+
 class StockfishUciModule : Module() {
   private val lock = Any()
-  private val running = AtomicBoolean(false)
-  private var process: Process? = null
-  private var stdin: BufferedWriter? = null
-  private var stdoutThread: Thread? = null
+  private val sessions = mutableMapOf<String, EngineSession>()
   private val stdinExecutor = Executors.newSingleThreadExecutor { runnable ->
     Thread(runnable, "stockfish-uci-stdin").apply { isDaemon = true }
   }
@@ -53,16 +57,16 @@ class StockfishUciModule : Module() {
 
     Events("onLine", "onExit", "onError")
 
-    AsyncFunction("start") {
-      lifecycleExecutor.submit<Unit> { startEngine() }.get(60, TimeUnit.SECONDS)
+    AsyncFunction("start") { sessionId: String ->
+      lifecycleExecutor.submit<Unit> { startEngine(sessionId) }.get(60, TimeUnit.SECONDS)
     }
 
-    Function("send") { command: String ->
-      enqueueSend(command)
+    Function("send") { sessionId: String, command: String ->
+      enqueueSend(sessionId, command)
     }
 
-    AsyncFunction("terminate") {
-      lifecycleExecutor.submit<Unit> { terminateEngine() }.get(5, TimeUnit.SECONDS)
+    AsyncFunction("terminate") { sessionId: String ->
+      lifecycleExecutor.submit<Unit> { terminateEngine(sessionId) }.get(5, TimeUnit.SECONDS)
     }
 
     Function("diagnose") {
@@ -75,17 +79,19 @@ class StockfishUciModule : Module() {
 
     OnActivityEntersBackground {
       // G1: safest lifecycle is to kill the engine in background. No resume.
-      lifecycleExecutor.execute { terminateEngine() }
+      lifecycleExecutor.execute { terminateAll() }
     }
   }
 
-  private fun startEngine() {
-    terminateEngine()
+  private fun startEngine(sessionId: String) {
+    if (sessionId.isBlank()) throw StockfishUciException("Stockfish session id required")
+    terminateEngine(sessionId)
     val snapshot = diagnoseBinary()
     val summary = snapshot["summary"] as String
     val binary = resolveExecutable(summary)
     synchronized(lock) {
-      if (running.get()) {
+      val session = sessions.getOrPut(sessionId) { EngineSession() }
+      if (session.running.get()) {
         return
       }
       val pb = ProcessBuilder(binary.absolutePath)
@@ -98,30 +104,33 @@ class StockfishUciModule : Module() {
           "Failed to spawn Stockfish: ${err.message}\n$summary",
         )
       }
-      process = started
-      stdin = BufferedWriter(OutputStreamWriter(started.outputStream, Charsets.UTF_8), 8192)
-      running.set(true)
-      stdoutThread = Thread({ readStdout(started) }, "stockfish-uci-stdout").apply {
+      session.process = started
+      session.stdin = BufferedWriter(OutputStreamWriter(started.outputStream, Charsets.UTF_8), 8192)
+      session.running.set(true)
+      session.stdoutThread = Thread({ readStdout(sessionId, session, started) }, "stockfish-uci-stdout").apply {
         isDaemon = true
         start()
       }
     }
   }
 
-  private fun readStdout(engine: Process) {
+  private fun readStdout(sessionId: String, session: EngineSession, engine: Process) {
     try {
       BufferedReader(InputStreamReader(engine.inputStream, Charsets.UTF_8)).use { reader ->
         var line: String?
         while (reader.readLine().also { line = it } != null) {
           val trimmed = line?.trim().orEmpty()
           if (trimmed.isNotEmpty()) {
-            sendEvent("onLine", mapOf("line" to trimmed))
+            sendEvent("onLine", mapOf("sessionId" to sessionId, "line" to trimmed))
           }
         }
       }
     } catch (err: Exception) {
-      if (running.get()) {
-        sendEvent("onError", mapOf("message" to (err.message ?: "stdout read failed")))
+      if (session.running.get()) {
+        sendEvent(
+          "onError",
+          mapOf("sessionId" to sessionId, "message" to (err.message ?: "stdout read failed")),
+        )
       }
     } finally {
       val code = try {
@@ -129,58 +138,60 @@ class StockfishUciModule : Module() {
       } catch (_: Exception) {
         -1
       }
-      running.set(false)
-      sendEvent("onExit", mapOf("code" to code))
+      session.running.set(false)
+      sendEvent("onExit", mapOf("sessionId" to sessionId, "code" to code))
     }
   }
 
-  private fun enqueueSend(command: String) {
-    if (!running.get()) return
+  private fun enqueueSend(sessionId: String, command: String) {
     val payload = command.replace("\r", "").replace("\n", "").trim()
     if (payload.isEmpty()) return
     stdinExecutor.execute {
-      writeCommand(payload)
+      writeCommand(sessionId, payload)
     }
   }
 
-  private fun writeCommand(command: String) {
+  private fun writeCommand(sessionId: String, command: String) {
     synchronized(lock) {
-      val writer = stdin ?: return
-      if (!running.get()) return
+      val session = sessions[sessionId] ?: return
+      val writer = session.stdin ?: return
+      if (!session.running.get()) return
       try {
         writer.write(command)
         writer.write("\n")
         writer.flush()
       } catch (err: Exception) {
-        sendEvent("onError", mapOf("message" to (err.message ?: "stdin write failed")))
+        sendEvent(
+          "onError",
+          mapOf("sessionId" to sessionId, "message" to (err.message ?: "stdin write failed")),
+        )
       }
     }
   }
 
-  private fun terminateEngine() {
+  private fun terminateEngine(sessionId: String) {
     val engine: Process?
     synchronized(lock) {
-      engine = process
-      running.set(false)
+      val session = sessions.remove(sessionId)
+      engine = session?.process
+      session?.running?.set(false)
       try {
-        stdin?.write("quit\n")
-        stdin?.flush()
+        session?.stdin?.write("quit\n")
+        session?.stdin?.flush()
       } catch (_: Exception) {
         /* ignore */
       }
       try {
-        stdin?.close()
+        session?.stdin?.close()
       } catch (_: Exception) {
         /* ignore */
       }
-      stdin = null
-      process = null
+      session?.stdin = null
+      session?.process = null
+      session?.stdoutThread = null
     }
 
-    if (engine == null) {
-      stdoutThread = null
-      return
-    }
+    if (engine == null) return
 
     try {
       if (!engine.waitFor(400, TimeUnit.MILLISECONDS)) {
@@ -196,28 +207,34 @@ class StockfishUciModule : Module() {
       } catch (_: Exception) {
         /* ignore */
       }
-    } finally {
-      stdoutThread = null
     }
+  }
+
+  private fun terminateAll() {
+    val ids = synchronized(lock) { sessions.keys.toList() }
+    for (id in ids) terminateEngine(id)
   }
 
   private fun killImmediately() {
     synchronized(lock) {
-      running.set(false)
-      try {
-        stdin?.close()
-      } catch (_: Exception) {
-        /* ignore */
+      for (session in sessions.values) {
+        session.running.set(false)
+        try {
+          session.stdin?.close()
+        } catch (_: Exception) {
+          /* ignore */
+        }
+        session.stdin = null
+        try {
+          session.process?.destroyForcibly()
+        } catch (_: Exception) {
+          /* ignore */
+        }
+        session.process = null
+        session.stdoutThread = null
       }
-      stdin = null
-      try {
-        process?.destroyForcibly()
-      } catch (_: Exception) {
-        /* ignore */
-      }
-      process = null
+      sessions.clear()
     }
-    stdoutThread = null
   }
 
   private fun nativeBinary(): File =
