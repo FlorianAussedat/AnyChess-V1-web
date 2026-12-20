@@ -21,6 +21,11 @@ describe('SQLite preview transitive startup graph', () => {
     assert.match(layout, /NavigationShell/);
     assert.doesNotMatch(layout, /runStorageMigrations/);
     assert.doesNotMatch(layout, /hydrateCloudSession/);
+    const bind = readFileSync(join(mobileRoot, 'lib/sqlitePreview/bindGuestProductStorage.ts'), 'utf8');
+    assert.match(bind, /hydrateCloudSession/);
+    assert.match(bind, /sqlitepreview_supabase_refused/);
+    const learn = readFileSync(join(mobileRoot, 'app/openings/learn.tsx'), 'utf8');
+    assert.match(learn, /!access\.ready/);
     assert.match(metro, /guestAsyncStorage/);
     assert.match(metro, /@react-native-async-storage\/async-storage/);
     assert.match(classic, /app\/classic/);

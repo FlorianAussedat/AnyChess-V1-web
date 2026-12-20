@@ -19,7 +19,7 @@ Légende d’état :
 | Accueil, logo, cartes de mode | `app/index.tsx` | écran historique, `ModeCard`, logo | préférences SQLite, coquille de navigation | remonté, à vérifier | graphe de routes |
 | Coquille de navigation | `NavigationShell`, splash, polices | coquille historique | layout SQLite sans migrations AsyncStorage ni hydratation cloud | remonté, à vérifier | `sqlitePreviewGraph.test.ts` |
 | Partie classique | `app/classic.tsx`, `ClassicGameScreen`, `GameContext` | moteur, voix, pendule, plateau | sessions d’activité et préférences sur `kv_docs` | adapté ; le plateau historique recopie `board()` après chaque coup | `sqlitePreviewBoard.test.ts` |
-| Répertoire d’ouvertures | `app/openings/*` sauf communauté | écrans, SRS, maîtrise, étude, révision | corpus lu dans `sqlitepreview-guest.db` | adapté, à vérifier | `sqlitePreviewProductStorage.test.ts` |
+| Répertoire d’ouvertures | `app/openings/*` sauf communauté | écrans, SRS, maîtrise, étude, révision | corpus lu dans `sqlitepreview-guest.db` ; session cloud hydratée hors ligne pour lever l’attente `sessionReady` | adapté, à vérifier | `sqlitePreviewProductStorage.test.ts`, `sqlitePreviewGraph.test.ts` |
 | Import PGN parties | `app/parties/import.tsx`, `app/parties/index.tsx` | bibliothèque historique | `getActiveGameLibraryStore` injecté sur les tables `games` / `game_folders` | adapté ; la partie vc1 et un import PGN se relisent | `sqlitePreviewProductStorage.test.ts` |
 | Relecture / analyse | `app/parties/analyzer.tsx` | analyseur historique | même magasin SQLite | adapté, à vérifier | relecture SQL |
 | Progression et statistiques | `app/records.tsx` | hub historique | magasins de records sur `kv_docs` | adapté, à vérifier | document de progression |

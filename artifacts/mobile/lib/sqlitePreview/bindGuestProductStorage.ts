@@ -8,8 +8,11 @@ import { bindOpeningsSqliteDatabase } from '../openingsSqlite/openingsDbSingleto
 import { preferencesStore } from '../preferences/PreferencesStore.ts';
 import { loadActivitySessions } from '../activitySessions/ActivitySessionsStore.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
+import { hydrateCloudSession } from '../cloud/cloudStore.ts';
+import { isSupabaseConfigured } from '../cloud/supabaseConfig.ts';
 import { admitGuestAccess, readGuestDocument, writeGuestDocument } from './guestAccess.ts';
 import { createGuestGameLibraryStore } from './guestLibraryStore.ts';
+import { SqlitePreviewError } from './errors.ts';
 import { GUEST_LANGUAGE_KEY } from './guestProgress.ts';
 import { GUEST_MASTERY_KEY } from './guestMastery.ts';
 import { openNativeSqlitePreviewDatabase } from './nativeRuntime.ts';
@@ -66,5 +69,9 @@ export async function bindGuestProductStorage(): Promise<GuestSpaceResult> {
   await adoptGuestMastery();
   await preferencesStore.ensureLoaded();
   await loadActivitySessions();
+  // Openings screens wait on sessionReady. Hydrate only the offline, unconfigured
+  // session. A configured Supabase client is refused rather than contacted.
+  if (isSupabaseConfigured()) throw new SqlitePreviewError('sqlitepreview_supabase_refused');
+  await hydrateCloudSession();
   return space;
 }
