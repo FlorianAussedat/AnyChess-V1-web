@@ -69,7 +69,13 @@ describe('SQLite preview S2 C2 and generation backup', () => {
       generation: '1',
     };
     await authority.open({ ...base, owner: 'A', spaceId: 'space-a' });
-    const ticketA = await authority.issueTicket('artifact-a');
+    const artifact = (id: string) => ({
+      artifactId: id,
+      channel: 'saf',
+      bytes: 8,
+      sha256: 'a'.repeat(64),
+    });
+    const ticketA = await authority.issueTicket(artifact('artifact-a'));
     const switched = await authority.requestTransition({
       ...base,
       owner: 'B',
@@ -78,7 +84,7 @@ describe('SQLite preview S2 C2 and generation backup', () => {
     assert.equal(switched?.owner, 'B');
     await assert.rejects(() => authority.beginHandoff(ticketA.id), /sqlitepreview_ticket_refused/);
 
-    const ticketB = await authority.issueTicket('artifact-b');
+    const ticketB = await authority.issueTicket(artifact('artifact-b'));
     await authority.beginHandoff(ticketB.id);
     const pending = await authority.requestTransition({
       ...base,

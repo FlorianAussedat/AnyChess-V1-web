@@ -19,6 +19,9 @@ const FORBIDDEN = [
   'ExpoOpeningsSqlDatabase.ts',
   'activeLibraryStore',
   'app/_layout',
+  'sessionAuthority',
+  'sessionCatalog',
+  'generationBackup',
 ];
 
 function resolveLocal(fromFile: string, specifier: string): string | null {
