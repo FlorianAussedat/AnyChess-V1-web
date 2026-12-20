@@ -325,7 +325,7 @@ if (variant === 'sqlitepreview') {
     path.join(MOBILE_ROOT, 'scripts', 'verify-sqlitepreview-apk.mjs'),
     out,
     '--version-code',
-    '5',
+    '6',
     '--abi',
     abi.split(',')[0],
   ];
