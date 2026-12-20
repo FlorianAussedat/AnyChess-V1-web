@@ -144,6 +144,9 @@ const env = {
   EXPO_NO_TELEMETRY: '1',
   ANYCHESS_VARIANT: variant,
   EXPO_PUBLIC_APP_CLIENT: client,
+  ...(variant === 'sqlitepreview'
+    ? { EXPO_ROUTER_APP_ROOT: path.join(MOBILE_ROOT, 'sqlitePreview', 'app') }
+    : {}),
   ...(offlineVariant
     ? {
         EXPO_PUBLIC_SUPABASE_URL: '',
@@ -281,7 +284,7 @@ const outName =
     : variant === 'rehearsal'
       ? 'AnyChess-Storage-Rehearsal-0.0.9-vc11.apk'
       : variant === 'sqlitepreview'
-        ? 'AnyChess-SQLite-Essai-0.0.9-vc3.apk'
+        ? 'AnyChess-SQLite-Essai-0.0.9-vc4.apk'
         : 'AnyChess-Dev.apk';
 const out = path.join(outDir, outName);
 fs.copyFileSync(built, out);
@@ -322,7 +325,7 @@ if (variant === 'sqlitepreview') {
     path.join(MOBILE_ROOT, 'scripts', 'verify-sqlitepreview-apk.mjs'),
     out,
     '--version-code',
-    '3',
+    '4',
     '--abi',
     abi.split(',')[0],
   ];

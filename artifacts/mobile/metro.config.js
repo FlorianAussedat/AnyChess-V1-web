@@ -198,11 +198,10 @@ const config = getDefaultConfig(__dirname);
 
 const SQLITE_PREVIEW_BLOCKED = [
   '@react-native-async-storage/async-storage',
-  'expo-router',
-  'expo-router/entry',
 ];
 
 if (process.env.ANYCHESS_VARIANT === 'sqlitepreview') {
+  process.env.EXPO_ROUTER_APP_ROOT = require('node:path').resolve(__dirname, 'sqlitePreview/app');
   const upstream = config.resolver.resolveRequest;
   config.resolver.resolveRequest = (context, moduleName, platform) => {
     if (
@@ -210,7 +209,8 @@ if (process.env.ANYCHESS_VARIANT === 'sqlitepreview') {
       moduleName.includes('/storageLab/') ||
       moduleName.includes('productRehearsal') ||
       moduleName.includes('/lib/cloud/') ||
-      moduleName.includes('AsyncStorage')
+      moduleName.includes('AsyncStorage') ||
+      (moduleName.includes('app/_layout') && !moduleName.includes('sqlitePreview'))
     ) {
       throw new Error(`sqlitepreview_forbidden_module:${moduleName}`);
     }

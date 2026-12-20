@@ -17,7 +17,7 @@ const EXPECTED_CERT = require('../signing/sqlitepreview-release-cert.json');
 export const SQLITEPREVIEW_DEFAULTS = {
   packageName: 'com.anychess.sqlitepreview',
   versionName: '0.0.9',
-  versionCode: 3,
+  versionCode: 4,
   abi: 'arm64-v8a',
   label: 'AnyChess SQLite Essai',
   scheme: 'anychesssqlitepreview',
@@ -32,7 +32,6 @@ export const SQLITEPREVIEW_DEFAULTS = {
     "La base n’est ni recréée ni remplacée par l’ancien stockage.",
   ],
   forbiddenBundleStrings: [
-    'expo-router/entry',
     'zqfxnzwtptepulmgpxhb',
     'com.anychess.preview',
   ],
