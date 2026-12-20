@@ -284,7 +284,7 @@ const outName =
     : variant === 'rehearsal'
       ? 'AnyChess-Storage-Rehearsal-0.0.9-vc11.apk'
       : variant === 'sqlitepreview'
-        ? 'AnyChess-SQLite-Essai-0.0.9-vc5.apk'
+        ? 'AnyChess-SQLite-Essai-0.0.9-vc6.apk'
         : 'AnyChess-Dev.apk';
 const out = path.join(outDir, outName);
 fs.copyFileSync(built, out);

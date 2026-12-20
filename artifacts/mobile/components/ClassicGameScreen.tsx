@@ -37,7 +37,7 @@ import { AssistanceToggles } from '@/components/classic/AssistanceToggles';
 import { PlayerClockBadge } from '@/components/classic/PlayerClockBadge';
 import { EvalBalanceBar } from '@/components/analysis/EvalBalanceBar';
 import { useGame, type ClassicPlaySnapshot } from '@/contexts/GameContext';
-import { confirmAbandonGame, endActivity } from '@/lib/activitySessions';
+import { confirmAbandonGame, endActivity, leaveAfterEndingActivity } from '@/lib/activitySessions';
 import { useActiveSessionBack } from '@/hooks/useActiveSessionBack';
 import { usePersistedActivity } from '@/hooks/usePersistedActivity';
 import type { PlayerColor, SideChoice } from '@/lib/game/types';
@@ -371,7 +371,7 @@ export function ClassicGameScreen() {
     goBack();
   }, [goBack]);
   const leaveClassicSession = useCallback(() => {
-    void endActivity(sessionId).then(goHome);
+    void leaveAfterEndingActivity(sessionId, goHome);
   }, [sessionId, goHome]);
   const onBack = useActiveSessionBack({
     sessionActive: campLocked && !isGameOver,

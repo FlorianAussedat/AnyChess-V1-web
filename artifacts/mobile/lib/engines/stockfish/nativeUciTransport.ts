@@ -3,6 +3,7 @@
  * `transport.ts` binds this to `requireOptionalNativeModule('StockfishUci')`.
  */
 export type NativeStockfishEvent = {
+  sessionId?: string;
   line?: string;
   message?: string;
   code?: number;
@@ -13,9 +14,9 @@ export type NativeStockfishSubscription = {
 };
 
 export type NativeStockfishBridge = {
-  start(): Promise<unknown>;
-  send(command: string): void;
-  terminate(): void | Promise<unknown>;
+  start(sessionId: string): Promise<unknown>;
+  send(sessionId: string, command: string): void;
+  terminate(sessionId: string): void | Promise<unknown>;
   addListener(
     eventName: 'onLine' | 'onExit' | 'onError' | string,
     listener: (event: NativeStockfishEvent) => void,
@@ -49,6 +50,9 @@ export function createNativeUciTransport(
   let subscriptions: NativeStockfishSubscription[] = [];
   let started = false;
   let terminated = false;
+  const sessionId = `sf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const owns = (event: NativeStockfishEvent) =>
+    event.sessionId == null || event.sessionId === sessionId;
 
   const emit = (raw: string) => {
     const cb = onLine;
@@ -77,14 +81,17 @@ export function createNativeUciTransport(
 
       subscriptions = [
         bridge.addListener('onLine', (event) => {
+          if (!owns(event)) return;
           if (typeof event?.line === 'string') emit(event.line);
         }),
         bridge.addListener('onError', (event) => {
+          if (!owns(event)) return;
           const message = typeof event?.message === 'string' ? event.message : 'native engine error';
           options.onNativeFault?.(message);
           emit(`info string native-error ${message}`);
         }),
         bridge.addListener('onExit', (event) => {
+          if (!owns(event)) return;
           const code = event?.code;
           const reason = `native-exit ${code ?? '?'}`;
           options.onNativeFault?.(reason);
@@ -92,10 +99,10 @@ export function createNativeUciTransport(
         }),
       ];
 
-      await bridge.start();
+      await bridge.start(sessionId);
       if (terminated) {
         try {
-          void bridge.terminate();
+          void bridge.terminate(sessionId);
         } catch {
           /* ignore */
         }
@@ -110,7 +117,7 @@ export function createNativeUciTransport(
       const line = command.replace(/\r?\n/g, '').trim();
       if (!line) return;
       try {
-        bridge.send(line);
+        bridge.send(sessionId, line);
       } catch {
         /* process already gone */
       }
@@ -122,7 +129,7 @@ export function createNativeUciTransport(
       started = false;
       onLine = null;
       try {
-        void bridge.terminate();
+        void bridge.terminate(sessionId);
       } catch {
         /* ignore double-terminate at the native layer */
       }

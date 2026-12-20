@@ -18,6 +18,25 @@ import { StorageKeys } from '../../storage/StorageKeys.ts';
 import { readControl } from '../../openingsSqlite/workspaceControl.ts';
 import { CLOUD_ACTIVE_USER_KEY, GUEST_OWNER_ID } from '../../cloud/syncableKeys.ts';
 import type { KeyValueStorage } from '../../storage/KeyValueStorage.ts';
+import { isSqlitePreviewRuntime } from '../../sqlitePreview/runtime.ts';
+
+/**
+ * SQLite Essai keeps the active owner in kv_docs on the same guest connection
+ * as the repertoire. Reading that key through identity storage while a
+ * transaction holds the Expo queue waits for the transaction, and the
+ * transaction waits for the read. Historical Preview identity stays on
+ * AsyncStorage, so that path still uses identityStorage.
+ */
+async function readOwnerOnTransaction(
+  tx: OpeningsSqlDatabase,
+  identityStorage: KeyValueStorage,
+): Promise<string | null> {
+  if (!isSqlitePreviewRuntime()) return identityStorage.getItem(CLOUD_ACTIVE_USER_KEY);
+  const row = await tx.getFirst<{ value: string }>('SELECT value FROM kv_docs WHERE key = ?', [
+    CLOUD_ACTIVE_USER_KEY,
+  ]);
+  return row?.value ?? null;
+}
 
 export class SqliteRepertoireStorage implements RepertoireStorage {
   private readonly dbProvider: () => Promise<OpeningsSqlDatabase>;
@@ -39,7 +58,7 @@ export class SqliteRepertoireStorage implements RepertoireStorage {
         const control = await readControl(tx);
         if (
           (control && (control.pending || control.owner !== (owner ?? GUEST_OWNER_ID))) ||
-          (await this.identityStorage.getItem(CLOUD_ACTIVE_USER_KEY)) !== owner
+          (await readOwnerOnTransaction(tx, this.identityStorage)) !== owner
         )
           throw new Error('repertoire_owner_changed');
       };

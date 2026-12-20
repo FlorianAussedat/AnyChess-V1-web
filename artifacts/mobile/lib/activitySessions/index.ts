@@ -37,6 +37,7 @@ export {
 export {
   activeSessionBackCopy,
   handleActiveSessionBackConfirm,
+  leaveAfterEndingActivity,
 } from './sessionBack.ts';
 export type { ActiveSessionBackKind } from './sessionBack.ts';
 export { chessFromSanHistory, lastMoveFromGame } from './chessHistory.ts';
