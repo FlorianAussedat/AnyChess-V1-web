@@ -141,7 +141,9 @@ export async function readGuestBusiness(
     white: game.white,
     black: game.black,
     result: game.result,
-    moves: JSON.parse(game.moves_json) as string[],
+    moves: (JSON.parse(game.moves_json) as Array<string | { san: string }>).map((move) =>
+      typeof move === 'string' ? move : move.san,
+    ),
     pgn: file.pgn_text,
   };
 }

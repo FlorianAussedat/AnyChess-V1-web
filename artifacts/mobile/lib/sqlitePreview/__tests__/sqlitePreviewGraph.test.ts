@@ -59,6 +59,7 @@ describe('SQLite preview transitive startup graph', () => {
     const files = collect(entry);
     assert.ok(files.some((file) => file.endsWith('sqlitePreview/entry.js')));
     assert.ok(files.some((file) => file.endsWith('lib/sqlitePreview/guestSpace.ts')));
+    assert.ok(files.some((file) => file.endsWith('lib/sqlitePreview/guestLibrary.ts')));
     assert.ok(files.some((file) => file.endsWith('lib/openingsSqlite/ExpoSqlDatabase.ts')));
     assert.ok(files.some((file) => file.endsWith('lib/openingsSqlite/installOpeningsDdl.ts')));
     const blob = files.join('\n');
