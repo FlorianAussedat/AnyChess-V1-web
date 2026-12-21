@@ -16,6 +16,7 @@ describe('SQLite preview transitive startup graph', () => {
     const parties = readFileSync(join(mobileRoot, 'sqlitePreview/app/parties/index.tsx'), 'utf8');
     const openings = readFileSync(join(mobileRoot, 'sqlitePreview/app/openings/index.tsx'), 'utf8');
     const backups = readFileSync(join(mobileRoot, 'sqlitePreview/app/sauvegardes.tsx'), 'utf8');
+    const digest = readFileSync(join(mobileRoot, 'lib/sqlitePreview/backupDigest.ts'), 'utf8');
     const accounts = readFileSync(join(mobileRoot, 'sqlitePreview/app/profil.tsx'), 'utf8');
     assert.match(entry, /expo-router\/entry/);
     assert.doesNotMatch(entry, /app\/_layout/);
@@ -43,6 +44,9 @@ describe('SQLite preview transitive startup graph', () => {
     assert.match(backups, /guestBackupSession/);
     assert.doesNotMatch(backups, /personalBackup/);
     assert.doesNotMatch(backups, /cloudSyncEngine/);
+    assert.doesNotMatch(digest, /node:crypto/);
+    assert.match(digest, /expo-crypto/);
+    assert.match(digest, /SHA-256/);
     assert.match(accounts, /ClosedAccountScreen/);
     const shim = readFileSync(join(mobileRoot, 'lib/sqlitePreview/guestAsyncStorage.ts'), 'utf8');
     assert.match(shim, /guestKeyValueStorage/);

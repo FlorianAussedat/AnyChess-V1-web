@@ -1,14 +1,22 @@
-/** SHA-256 of snapshot bytes. WebCrypto first, then Node. Never a weaker digest. */
+/**
+ * SHA-256 of snapshot bytes. WebCrypto first, then Expo Crypto.
+ * Hermes may lack WebCrypto. The Android bundle uses Expo Crypto.
+ */
+function hexOf(bytes: ArrayBuffer | Uint8Array): string {
+  return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
 export async function sha256Bytes(bytes: Uint8Array): Promise<string> {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
   const subtle = globalThis.crypto?.subtle;
   if (subtle) {
-    const copy = new Uint8Array(bytes.byteLength);
-    copy.set(bytes);
     const digest = await subtle.digest('SHA-256', copy);
-    return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+    return hexOf(digest);
   }
-  const { createHash } = await import('node:crypto');
-  return createHash('sha256').update(bytes).digest('hex');
+  const Crypto = await import('expo-crypto');
+  const digest = await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, copy);
+  return hexOf(digest);
 }
 
 export async function randomBackupHex(bytes: number): Promise<string> {
@@ -16,8 +24,8 @@ export async function randomBackupHex(bytes: number): Promise<string> {
   if (globalThis.crypto?.getRandomValues) {
     globalThis.crypto.getRandomValues(buffer);
   } else {
-    const { randomBytes } = await import('node:crypto');
-    buffer.set(randomBytes(bytes));
+    const Crypto = await import('expo-crypto');
+    buffer.set(Crypto.getRandomBytes(bytes));
   }
-  return [...buffer].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  return hexOf(buffer);
 }
