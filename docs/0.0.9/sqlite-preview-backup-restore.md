@@ -79,7 +79,9 @@ Les défauts résiduels après `474b70a21088a50b8e9fdfbeb2986f65e01a2254` :
 - B4 : un catalogue publié illisible ne masque plus les deux dernières générations encore valides. Elles sont retrouvées sur le disque et restent proposables.
 - B5 : les SAN, le PGN, l’historique et les compteurs passent par `importPgnGames`, chess.js et `buildRepertoire`. Un document produit par l’import, les préférences, la maîtrise et les statistiques de la vc6 reste publiable.
 
-`pnpm run test:sqlite-preview` : 96 réussites, code 0.
+Une position FEN enregistrée sans coups par `emptyReaderGame`, `saveReaderGameToLibrary` et `createGuestGameLibraryStore` reste publiable. La position initiale est validée et l’historique vide doit correspondre au PGN. `importPgnGames` continue de refuser ce PGN sans coups pour l’import. Une FEN illégale, une FEN divergente, un PGN qui contient un coup, ou un historique non vide restent refusés.
+
+`pnpm run test:sqlite-preview` : 98 réussites, code 0.
 `tsc -p tsconfig.json --noEmit` : code 0.
 
 Rejeu des sondes résiduelles, SHA de départ `474b70a21088a50b8e9fdfbeb2986f65e01a2254` :

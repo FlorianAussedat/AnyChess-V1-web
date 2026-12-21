@@ -14,7 +14,11 @@ import { NodeOpeningsSqlDatabase } from '../../openingsSqlite/NodeOpeningsSqlDat
 import { SQLITE_PREVIEW_DB_NAME } from '../constants.ts';
 import { SQLITE_PREVIEW_SYNTHETIC_PGN, writeSyntheticGuestBusiness } from '../guestBusiness.ts';
 import { importPgnGames } from '../../gameLibrary/importPgnGames.ts';
+import { saveReaderGameToLibrary } from '../../gameLibrary/saveReaderGameToLibrary.ts';
+import { emptyReaderGame } from '../../gameReader/parseReaderPgn.ts';
 import { defaultUserPreferences } from '../../preferences/PreferencesStore.ts';
+import { createGuestGameLibraryStore } from '../guestLibraryStore.ts';
+import { ensureGuestLibrary } from '../guestLibrary.ts';
 import { openOrCreateGuestSpace } from '../guestSpace.ts';
 import { createNodeSqlitePreviewFs } from '../nodeFs.ts';
 import {
@@ -955,6 +959,181 @@ describe('SQLite preview backup restore blocking defects', () => {
       assert.equal(manifest.id, 'gen-vc6');
     } finally {
       await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('saves, backs up, and restores FEN positions produced by the vc6 reader library path', async () => {
+    const fen = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1';
+    const { root, dbPath } = await guestDb('guest-fen-empty');
+    const backupRoot = join(root, 'backups');
+    const seed = NodeOpeningsSqlDatabase.open(dbPath);
+    await ensureGuestLibrary(seed, 'guest-fen-empty');
+    await seed.close();
+    setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(dbPath));
+    admitGuestAccessForTests({
+      status: 'reopened',
+      spaceId: 'guest-fen-empty',
+      owner: 'guest',
+      origin: 'native_blank_v1',
+      generation: '1',
+      reason: null,
+      empty: false,
+    });
+    try {
+      const store = createGuestGameLibraryStore();
+      const custom = await saveReaderGameToLibrary({
+        game: emptyReaderGame(fen),
+        store,
+        displayName: 'FEN',
+      });
+      const start = await saveReaderGameToLibrary({
+        game: emptyReaderGame(),
+        store,
+        displayName: 'Depart',
+      });
+      assert.equal(custom?.moves.length, 0);
+      assert.equal(custom?.initialFen, fen);
+      assert.equal(start?.moves.length, 0);
+      assert.match(custom?.source.rawPgn ?? '', /\[FEN "/);
+      await closeGuestDatabaseForTests();
+
+      const manifest = await publishGenerationBackup({
+        root: backupRoot,
+        sourceDb: dbPath,
+        spaceId: 'guest-fen-empty',
+        generation: '1',
+        id: 'gen-fen',
+      });
+      assert.equal(manifest.id, 'gen-fen');
+
+      const live = new DatabaseSync(dbPath);
+      live.exec(`DELETE FROM game_sources WHERE game_id = '${custom!.id}'`);
+      live.exec(`DELETE FROM games WHERE id = '${custom!.id}'`);
+      live.close();
+
+      await restoreGenerationToActive({
+        root: backupRoot,
+        backupId: 'gen-fen',
+        activeDb: dbPath,
+        expectedSpaceId: 'guest-fen-empty',
+        expectedGeneration: '1',
+      });
+
+      setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(dbPath));
+      admitGuestAccessForTests({
+        status: 'reopened',
+        spaceId: 'guest-fen-empty',
+        owner: 'guest',
+        origin: 'native_blank_v1',
+        generation: '1',
+        reason: null,
+        empty: false,
+      });
+      const restored = createGuestGameLibraryStore();
+      const restoredCustom = await restored.getGame(custom!.id);
+      const restoredStart = await restored.getGame(start!.id);
+      assert.equal(restoredCustom?.initialFen, fen);
+      assert.equal(restoredCustom?.moves.length, 0);
+      assert.equal(restoredStart?.moves.length, 0);
+      assert.equal(restoredStart?.initialFen, emptyReaderGame().initialFen);
+    } finally {
+      setGuestDatabaseOpenerForTests(null);
+      admitGuestAccessForTests(null);
+      await closeGuestDatabaseForTests();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses an empty history whose FEN is illegal, mismatched, or paired with moves', async () => {
+    const fen = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1';
+    const cases: Array<{ name: string; mutate: (db: DatabaseSync, gameId: string) => void }> = [
+      {
+        name: 'illegal-fen',
+        mutate: (db, gameId) => {
+          db.prepare('UPDATE games SET initial_fen = ? WHERE id = ?').run('not-a-fen', gameId);
+          db.prepare('UPDATE game_sources SET raw_pgn = ? WHERE game_id = ?').run(
+            '[SetUp "1"]\n[FEN "not-a-fen"]\n\n*\n',
+            gameId,
+          );
+        },
+      },
+      {
+        name: 'fen-mismatch',
+        mutate: (db, gameId) => {
+          db.prepare('UPDATE games SET initial_fen = ? WHERE id = ?').run(
+            'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+            gameId,
+          );
+        },
+      },
+      {
+        name: 'pgn-has-move',
+        mutate: (db, gameId) => {
+          db.prepare('UPDATE game_sources SET raw_pgn = ? WHERE game_id = ?').run(
+            `[SetUp "1"]\n[FEN "${fen}"]\n\n1... c5 *\n`,
+            gameId,
+          );
+        },
+      },
+      {
+        name: 'stored-move',
+        mutate: (db, gameId) => {
+          db.prepare('UPDATE games SET moves_json = ? WHERE id = ?').run('["e4"]', gameId);
+        },
+      },
+    ];
+    for (const item of cases) {
+      const { root, dbPath } = await guestDb('guest-fen-negative');
+      const backupRoot = join(root, 'backups');
+      const seed = NodeOpeningsSqlDatabase.open(dbPath);
+      await ensureGuestLibrary(seed, 'guest-fen-negative');
+      await seed.close();
+      setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(dbPath));
+      admitGuestAccessForTests({
+        status: 'reopened',
+        spaceId: 'guest-fen-negative',
+        owner: 'guest',
+        origin: 'native_blank_v1',
+        generation: '1',
+        reason: null,
+        empty: false,
+      });
+      try {
+        const saved = await saveReaderGameToLibrary({
+          game: emptyReaderGame(fen),
+          store: createGuestGameLibraryStore(),
+          displayName: 'FEN',
+        });
+        assert.ok(saved);
+        await closeGuestDatabaseForTests();
+        await publishGenerationBackup({
+          root: backupRoot,
+          sourceDb: dbPath,
+          spaceId: 'guest-fen-negative',
+          generation: '1',
+          id: 'gen-1',
+        });
+        const live = new DatabaseSync(dbPath);
+        item.mutate(live, saved!.id);
+        live.close();
+        await assert.rejects(
+          () =>
+            publishGenerationBackup({
+              root: backupRoot,
+              sourceDb: dbPath,
+              spaceId: 'guest-fen-negative',
+              generation: '1',
+              id: 'gen-2',
+            }),
+          /sqlitepreview_backup_business_mismatch/,
+        );
+        assert.equal((await catalogStateOf(backupRoot)).currentId, 'gen-1');
+      } finally {
+        setGuestDatabaseOpenerForTests(null);
+        admitGuestAccessForTests(null);
+        await closeGuestDatabaseForTests();
+        await rm(root, { recursive: true, force: true });
+      }
     }
   });
 

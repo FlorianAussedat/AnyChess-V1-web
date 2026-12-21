@@ -1,5 +1,6 @@
 import { Chess } from 'chess.js';
 import { importPgnGames } from '../gameLibrary/importPgnGames.ts';
+import { parsePgn } from '../repertoire/pgnParser.ts';
 import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { mergePreferencesDocument } from '../preferences/PreferencesStore.ts';
 import { buildRepertoire } from '../repertoire/repertoireTree.ts';
@@ -73,11 +74,54 @@ function moveSans(moves: unknown[]): string[] {
   });
 }
 
+function normalizedFen(fen: string): string {
+  try {
+    return new Chess(startingFen(fen)).fen();
+  } catch {
+    businessMismatch();
+  }
+}
+
+function pgnStartFen(headers: Record<string, string>): string {
+  const setup = headers.SetUp === '1';
+  const fenHeader = headers.FEN;
+  if (setup && fenHeader) return fenHeader;
+  return fenHeader ?? STANDARD_START_FEN;
+}
+
+/**
+ * saveReaderGameToLibrary stores a legal FEN with an empty history.
+ * importPgnGames rejects that zero-move PGN, so the empty case is checked here.
+ */
+function assertEmptyFenPosition(rawPgn: string, moves: unknown[], initialFen: string): void {
+  if (moveSans(moves).length !== 0) {
+    throw new Error('sqlitepreview_backup_business_mismatch:raw_pgn');
+  }
+  let games;
+  try {
+    games = parsePgn(rawPgn);
+  } catch {
+    throw new Error('sqlitepreview_backup_business_mismatch:raw_pgn');
+  }
+  if (games.length !== 1 || games[0]!.root) {
+    throw new Error('sqlitepreview_backup_business_mismatch:raw_pgn');
+  }
+  const stored = normalizedFen(initialFen);
+  let fromPgn: string;
+  try {
+    fromPgn = new Chess(pgnStartFen(games[0]!.headers)).fen();
+  } catch {
+    throw new Error('sqlitepreview_backup_business_mismatch:raw_pgn');
+  }
+  if (stored !== fromPgn) throw new Error('sqlitepreview_backup_business_mismatch:pgn_history');
+}
+
 /** Historical game import rejects illegal SAN. Stored history must match that main line. */
 function assertGameHistory(rawPgn: string, moves: unknown[], initialFen: string): void {
   const imported = importPgnGames(rawPgn);
   if (imported.imported.length !== 1 || imported.skippedInvalid > 0 || imported.errors.length > 0) {
-    throw new Error('sqlitepreview_backup_business_mismatch:raw_pgn');
+    assertEmptyFenPosition(rawPgn, moves, initialFen);
+    return;
   }
   const expected = imported.imported[0]!.moves.map((move) => move.san);
   const sans = moveSans(moves);
