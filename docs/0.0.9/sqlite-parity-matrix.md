@@ -48,8 +48,8 @@ Aucun appareil Android ni émulateur n’était disponible dans cet environnemen
 - fichier `sqlitepreview-guest.db`, origine `native_blank_v1`, propriétaire `guest` ;
 - aucune base historique, aucun nom `anychess_openings_v1.db` ;
 - aucun repli métier AsyncStorage ;
-- comptes et synchronisation fermés ; sauvegardes locales SQLite préparées pour contre-audit, sans récupération AsyncStorage ;
-- la vc6 est la livraison compilée pour reprendre la qualification Pixel, installable par-dessus la vc5 ;
+- comptes et synchronisation fermés ; sauvegardes locales SQLite dans la vc7, sans récupération AsyncStorage ;
+- la vc6 reste la référence Pixel validée ; la vc7 est la livraison compilée pour qualifier les sauvegardes, installable par-dessus la vc6 ;
 - une connexion SQLite invitée réutilisée, écritures multiples atomiques, compteurs de progression relus sans recréer l’espace ;
 - suppressions de bibliothèque tracées, échec à mi-parcours annulé, croissance des documents bornée après remplacements et suppressions.
 

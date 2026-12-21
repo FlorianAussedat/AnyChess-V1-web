@@ -1,6 +1,6 @@
 # AnyChess SQLite Essai — sauvegardes et restaurations locales
 
-Livraison pour contre-audit Codex. Aucune nouvelle APK. La référence fonctionnelle appareil reste la vc6 validée sur Pixel : SHA `7b7cf6c989708bbdc6240add7d27c04a4c2bdad3`, PR #255.
+La référence fonctionnelle appareil reste la vc6 validée sur Pixel : SHA `7b7cf6c989708bbdc6240add7d27c04a4c2bdad3`, PR #255. La compilation vc7 est décrite dans [sqlite-preview-vc7.md](./sqlite-preview-vc7.md).
 
 Branche de départ : `cursor/sqlite-vc6-2544` à `c9c322f396b6732716263d2b7bc1f539b93e9670`, qui contient ce SHA et la note de livraison vc6.
 
@@ -104,10 +104,14 @@ Rejeu des sondes Codex, SHA de départ `39bd95d31cd7baf47eec49547b65f619a66e46cd
 
 Les tests vc6 de file Expo, répertoire, import et retour de session restent dans la même commande.
 
-## Limites avant APK
+## Livraison vc7
 
-- Aucun essai Pixel de sauvegarde ou de restauration.
-- Online Backup Android est branché dans le code, pas exécuté sur appareil dans cette livraison.
+Le contre-audit du SHA `32c3d9f64f0fa84c3ed263b98fc71930722ed3da` a autorisé la compilation. L’APK vc7 est signée avec le certificat de la vc6, `versionCode` 7, SHA compilé `da9921250854663d6d51dfe40d07184a735eb7ae`. La recette Pixel est dans [sqlite-preview-vc7-pixel-protocol.md](./sqlite-preview-vc7-pixel-protocol.md).
+
+## Limites encore ouvertes
+
+- Aucun essai Pixel de sauvegarde ou de restauration n’est encore rendu.
+- Online Backup Android est branché dans l’APK, pas encore observé sur Pixel.
 - Pas de `fsync` Android.
-- `versionCode` reste 6 jusqu’à une compilation autorisée après contre-audit.
 - Export SAF, comptes, transfert de propriétaire et sync cloud restent hors de ce lot.
+- Ne pas fusionner avant qualification Pixel.
