@@ -107,19 +107,46 @@ async function readCatalogFile(runtime: GenerationBackupRuntime, path: string): 
   return { currentId: catalog.currentId ?? null, previousId: catalog.previousId ?? null };
 }
 
+async function discoverValidGenerations(runtime: GenerationBackupRuntime, root: string): Promise<Catalog> {
+  if (!runtime.fs.listDir) return { currentId: null, previousId: null };
+  const names = await runtime.fs.listDir(root);
+  const found: Array<{ id: string; at: number }> = [];
+  for (const name of names) {
+    if (!/^[A-Za-z0-9._-]+$/.test(name)) continue;
+    if (name.startsWith('candidate-') || name.startsWith('catalog.') || name.endsWith('.tmp')) continue;
+    const snapshot = joinBackupPath(root, name, 'snapshot.db');
+    let present = false;
+    try {
+      present = await runtime.fs.exists(snapshot);
+    } catch {
+      continue;
+    }
+    if (!present) continue;
+    if (!(await publishedReadable(runtime, root, name))) continue;
+    const at = (await runtime.fs.modifiedAt?.(snapshot)) ?? (await runtime.fs.modifiedAt?.(joinBackupPath(root, name))) ?? 0;
+    found.push({ id: name, at });
+  }
+  found.sort((left, right) => right.at - left.at || right.id.localeCompare(left.id));
+  return {
+    currentId: found[0]?.id ?? null,
+    previousId: found[1]?.id ?? null,
+  };
+}
+
 async function readCatalog(runtime: GenerationBackupRuntime, root: string): Promise<Catalog> {
   const primary = joinBackupPath(root, 'catalog.json');
-  const previous = joinBackupPath(root, 'catalog.json.prev');
   try {
     const catalog = await readCatalogFile(runtime, primary);
     if (catalog) return catalog;
-  } catch (error) {
-    const fallback = await readCatalogFile(runtime, previous).catch(() => null);
-    if (fallback) return fallback;
-    throw error;
+  } catch {
+    const discovered = await discoverValidGenerations(runtime, root);
+    if (discovered.currentId || discovered.previousId) return discovered;
+    const previous = await readCatalogFile(runtime, joinBackupPath(root, 'catalog.json.prev')).catch(() => null);
+    if (previous) return previous;
+    throw new Error('sqlitepreview_backup_catalog_unknown');
   }
-  const fallback = await readCatalogFile(runtime, previous).catch(() => null);
-  return fallback ?? { currentId: null, previousId: null };
+  const discovered = await discoverValidGenerations(runtime, root);
+  return discovered.currentId ? discovered : { currentId: null, previousId: null };
 }
 
 async function writeDurableText(

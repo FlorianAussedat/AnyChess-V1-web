@@ -1,6 +1,8 @@
+import { Chess } from 'chess.js';
+import { importPgnGames } from '../gameLibrary/importPgnGames.ts';
 import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { mergePreferencesDocument } from '../preferences/PreferencesStore.ts';
-import { parsePgn } from '../repertoire/pgnParser.ts';
+import { buildRepertoire } from '../repertoire/repertoireTree.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import {
   isOpeningStatsBatchKey,
@@ -57,18 +59,57 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-/** PGN must parse and look like a game, not arbitrary text. */
-function assertPgnText(raw: string, label: string): void {
-  if (!raw.trim()) businessMismatch();
-  const looksLikePgn = /\[[A-Za-z0-9]+\s+"/.test(raw) || /\d+\./.test(raw);
-  if (!looksLikePgn) throw new Error(`sqlitepreview_backup_business_mismatch:${label}`);
-  let games;
-  try {
-    games = parsePgn(raw);
-  } catch {
-    throw new Error(`sqlitepreview_backup_business_mismatch:${label}`);
+const STANDARD_START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
+function startingFen(initialFen: string): string {
+  return !initialFen || initialFen === 'start' ? STANDARD_START_FEN : initialFen;
+}
+
+function moveSans(moves: unknown[]): string[] {
+  return moves.map((move) => {
+    if (typeof move === 'string') return move;
+    if (isRecord(move) && typeof move.san === 'string') return move.san;
+    businessMismatch();
+  });
+}
+
+/** Historical game import rejects illegal SAN. Stored history must match that main line. */
+function assertGameHistory(rawPgn: string, moves: unknown[], initialFen: string): void {
+  const imported = importPgnGames(rawPgn);
+  if (imported.imported.length !== 1 || imported.skippedInvalid > 0 || imported.errors.length > 0) {
+    throw new Error('sqlitepreview_backup_business_mismatch:raw_pgn');
   }
-  if (games.length === 0) throw new Error(`sqlitepreview_backup_business_mismatch:${label}`);
+  const expected = imported.imported[0]!.moves.map((move) => move.san);
+  const sans = moveSans(moves);
+  if (sans.length !== expected.length) throw new Error('sqlitepreview_backup_business_mismatch:pgn_history');
+  let chess: Chess;
+  try {
+    chess = new Chess(startingFen(initialFen));
+  } catch {
+    businessMismatch();
+  }
+  for (let index = 0; index < sans.length; index += 1) {
+    let played;
+    try {
+      played = chess.move(sans[index]!);
+    } catch {
+      throw new Error('sqlitepreview_backup_business_mismatch:illegal_san');
+    }
+    if (!played) throw new Error('sqlitepreview_backup_business_mismatch:illegal_san');
+    if (played.san !== expected[index]) throw new Error('sqlitepreview_backup_business_mismatch:pgn_history');
+    const stored = moves[index];
+    if (isRecord(stored) && typeof stored.fenAfter === 'string' && stored.fenAfter !== chess.fen()) {
+      throw new Error('sqlitepreview_backup_business_mismatch:pgn_history');
+    }
+  }
+}
+
+/** Opening files are validated by the historical repertoire engine, including variations. */
+function assertOpeningPgn(raw: string): void {
+  const repertoire = buildRepertoire(raw);
+  if (repertoire.errors.length > 0 || repertoire.headers.length === 0) {
+    throw new Error('sqlitepreview_backup_business_mismatch:pgn_text');
+  }
 }
 
 function assertMovesJson(raw: string): unknown[] {
@@ -82,6 +123,24 @@ function assertMovesJson(raw: string): unknown[] {
   return parsed;
 }
 
+function assertMasteryCounters(rec: Record<string, unknown>): void {
+  if (!Array.isArray(rec.recent) || rec.recent.some((item) => item !== 'success' && item !== 'failure')) {
+    businessMismatch();
+  }
+  if (
+    typeof rec.totalAttempts !== 'number' ||
+    typeof rec.totalSuccesses !== 'number' ||
+    !Number.isFinite(rec.totalAttempts) ||
+    !Number.isFinite(rec.totalSuccesses) ||
+    rec.totalAttempts < 0 ||
+    rec.totalSuccesses < 0 ||
+    rec.totalSuccesses > rec.totalAttempts ||
+    typeof rec.lastRevisionAt !== 'string'
+  ) {
+    businessMismatch();
+  }
+}
+
 function assertKnownDocument(key: string, value: string): void {
   if (key === PREFERENCES_KEY) {
     const parsed = parseJson(value, key);
@@ -92,12 +151,23 @@ function assertKnownDocument(key: string, value: string): void {
     const parsed = parseJson(value, key);
     if (!isRecord(parsed) || parsed.version !== 1 || !isRecord(parsed.lines)) businessMismatch();
     for (const rec of Object.values(parsed.lines)) {
-      if (!isRecord(rec) || !Array.isArray(rec.recent)) businessMismatch();
-      if (
-        typeof rec.totalAttempts !== 'number' ||
-        typeof rec.totalSuccesses !== 'number' ||
-        typeof rec.lastRevisionAt !== 'string'
-      ) {
+      if (!isRecord(rec)) businessMismatch();
+      assertMasteryCounters(rec);
+    }
+    if (parsed.retired != null) {
+      if (!isRecord(parsed.retired)) businessMismatch();
+      for (const rec of Object.values(parsed.retired)) {
+        if (!isRecord(rec)) businessMismatch();
+        assertMasteryCounters(rec);
+      }
+    }
+    return;
+  }
+  if (key === 'sqlitepreview.opening-mastery.v1') {
+    const parsed = parseJson(value, key);
+    if (!isRecord(parsed) || !isRecord(parsed.histories)) businessMismatch();
+    for (const history of Object.values(parsed.histories)) {
+      if (!Array.isArray(history) || history.some((item) => item !== 'success' && item !== 'failure')) {
         businessMismatch();
       }
     }
@@ -192,9 +262,10 @@ export async function validateGuestSnapshot(
     id: string;
     folder_id: string | null;
     headers_json: string;
+    initial_fen: string;
     moves_json: string;
     has_variations: number;
-  }>('SELECT workspace_id, generation, id, folder_id, headers_json, moves_json, has_variations FROM games');
+  }>('SELECT workspace_id, generation, id, folder_id, headers_json, initial_fen, moves_json, has_variations FROM games');
   for (const game of games) {
     if (game.workspace_id !== spaceId || String(game.generation) !== generation) {
       throw new Error('sqlitepreview_backup_business_mismatch');
@@ -207,7 +278,7 @@ export async function validateGuestSnapshot(
       [game.workspace_id, game.generation, game.id],
     );
     if (!source?.raw_pgn) throw new Error('sqlitepreview_backup_business_mismatch');
-    assertPgnText(source.raw_pgn, 'raw_pgn');
+    assertGameHistory(source.raw_pgn, moves, game.initial_fen);
     if (source.provenance_json) parseJson(source.provenance_json, 'provenance_json');
     if (game.has_variations === 1) {
       const pgnHasVariation = source.raw_pgn.includes('(');
@@ -251,7 +322,7 @@ export async function validateGuestSnapshot(
     const folder = await db.getFirst<{ id: string }>('SELECT id FROM folders WHERE id = ?', [file.folder_id]);
     if (!folder) throw new Error('sqlitepreview_backup_business_mismatch');
     parseJson(file.summary_json, 'summary_json');
-    assertPgnText(file.pgn_text, 'pgn_text');
+    assertOpeningPgn(file.pgn_text);
   }
 
   const openingFolders = await db.getAll<{ id: string; parent_id: string | null }>(

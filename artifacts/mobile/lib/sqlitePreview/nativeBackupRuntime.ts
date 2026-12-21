@@ -17,7 +17,8 @@ import { SqlitePreviewError } from './errors.ts';
 
 type ExpoFs = {
   documentDirectory: string | null;
-  getInfoAsync: (uri: string) => Promise<{ exists: boolean; size?: number; isDirectory?: boolean }>;
+  getInfoAsync: (uri: string) => Promise<{ exists: boolean; size?: number; isDirectory?: boolean; modificationTime?: number }>;
+  readDirectoryAsync: (uri: string) => Promise<string[]>;
   readAsStringAsync: (uri: string, options?: { encoding?: 'utf8' | 'base64' }) => Promise<string>;
   writeAsStringAsync: (
     uri: string,
@@ -111,6 +112,18 @@ export function createNativeBackupFs(fileSystem?: ExpoFs): BackupFs {
       const fs = await fsPromise;
       await fs.deleteAsync(fileUri(path), { idempotent: true });
       if (options?.recursive) return;
+    },
+    async listDir(path) {
+      const fs = await fsPromise;
+      const info = await fs.getInfoAsync(fileUri(path));
+      if (!info.exists) return [];
+      return fs.readDirectoryAsync(fileUri(path));
+    },
+    async modifiedAt(path) {
+      const fs = await fsPromise;
+      const info = await fs.getInfoAsync(fileUri(path));
+      if (!info.exists || typeof info.modificationTime !== 'number') return null;
+      return info.modificationTime * 1000;
     },
   };
 }

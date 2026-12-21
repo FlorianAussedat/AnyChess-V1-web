@@ -12,7 +12,9 @@ import { describe, it } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { NodeOpeningsSqlDatabase } from '../../openingsSqlite/NodeOpeningsSqlDatabase.ts';
 import { SQLITE_PREVIEW_DB_NAME } from '../constants.ts';
-import { writeSyntheticGuestBusiness } from '../guestBusiness.ts';
+import { SQLITE_PREVIEW_SYNTHETIC_PGN, writeSyntheticGuestBusiness } from '../guestBusiness.ts';
+import { importPgnGames } from '../../gameLibrary/importPgnGames.ts';
+import { defaultUserPreferences } from '../../preferences/PreferencesStore.ts';
 import { openOrCreateGuestSpace } from '../guestSpace.ts';
 import { createNodeSqlitePreviewFs } from '../nodeFs.ts';
 import {
@@ -23,6 +25,19 @@ import {
   restoreGenerationToActive as restoreWithRuntime,
 } from '../generationBackupProtocol.ts';
 import { createNodeGenerationBackupRuntime } from '../nodeBackupRuntime.ts';
+import {
+  acquireGuestDatabase,
+  admitGuestAccessForTests,
+  closeGuestDatabaseForTests,
+  guestRestoreInProgress,
+  readGuestDocument,
+  setGuestDatabaseOpenerForTests,
+} from '../guestAccess.ts';
+import {
+  restoreGuestGenerationBackup,
+  setGuestBackupRebindForTests,
+  setGuestBackupRuntimeForTests,
+} from '../guestBackupSession.ts';
 
 const nodeRuntime = createNodeGenerationBackupRuntime();
 
@@ -58,18 +73,6 @@ function restoreGenerationToActive(input: {
 }) {
   return restoreWithRuntime(nodeRuntime, input);
 }
-import {
-  admitGuestAccessForTests,
-  closeGuestDatabaseForTests,
-  readGuestDocument,
-  setGuestDatabaseOpenerForTests,
-} from '../guestAccess.ts';
-import {
-  restoreGuestGenerationBackup,
-  setGuestBackupRebindForTests,
-  setGuestBackupRuntimeForTests,
-} from '../guestBackupSession.ts';
-
 async function guestDb(spaceId: string) {
   const root = await mkdtemp(join(tmpdir(), 'sqlitepreview-b-'));
   const dbPath = join(root, SQLITE_PREVIEW_DB_NAME);
@@ -675,6 +678,281 @@ describe('SQLite preview backup restore blocking defects', () => {
       assert.equal(await resumeInterruptedRestore(backupRoot, dbPath), 'idle');
       assert.equal(folderName(dbPath), 'Dossier Essai');
       assert.equal(existsSync(`${dbPath}.pre-restore`), true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('B2 does not reinstall a handle opened before restore once the database has been replaced', async () => {
+    const { root, dbPath } = await guestDb('guest-b2-stale');
+    const backupRoot = join(root, 'backups');
+    await publishGenerationBackup({
+      root: backupRoot,
+      sourceDb: dbPath,
+      spaceId: 'guest-b2-stale',
+      generation: '1',
+      id: 'gen-1',
+    });
+    const live = new DatabaseSync(dbPath);
+    live.exec("UPDATE kv_docs SET value = 'old' WHERE key = 'anychess.preferences.user.v1'");
+    live.close();
+
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let signalOpened: () => void = () => undefined;
+    const opened = new Promise<void>((resolve) => {
+      signalOpened = resolve;
+    });
+    let firstOpen = true;
+    setGuestDatabaseOpenerForTests(async () => {
+      const db = NodeOpeningsSqlDatabase.open(dbPath);
+      await db.getFirst("SELECT value FROM kv_docs WHERE key = 'anychess.preferences.user.v1'");
+      if (firstOpen) {
+        firstOpen = false;
+        signalOpened();
+        await gate;
+      }
+      return db;
+    });
+    admitGuestAccessForTests({
+      status: 'reopened',
+      spaceId: 'guest-b2-stale',
+      owner: 'guest',
+      origin: 'native_blank_v1',
+      generation: '1',
+      reason: null,
+      empty: false,
+    });
+    setGuestBackupRuntimeForTests({
+      runtime: nodeRuntime,
+      root: backupRoot,
+      activeDb: dbPath,
+    });
+    setGuestBackupRebindForTests(async () => {
+      admitGuestAccessForTests({
+        status: 'reopened',
+        spaceId: 'guest-b2-stale',
+        owner: 'guest',
+        origin: 'native_blank_v1',
+        generation: '1',
+        reason: null,
+        empty: false,
+      });
+    });
+    try {
+      await closeGuestDatabaseForTests();
+      const pending = acquireGuestDatabase();
+      await opened;
+      const restore = restoreGuestGenerationBackup('gen-1');
+      const started = Date.now();
+      while (!guestRestoreInProgress()) {
+        if (Date.now() - started > 2000) throw new Error('restore did not join the acquisition barrier');
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      assert.match(preference(dbPath), /old/);
+      release();
+      await assert.rejects(() => pending, /sqlitepreview_restore_in_progress/);
+      await restore;
+      assert.equal(await readGuestDocument('anychess.preferences.user.v1'), JSON.stringify({ language: 'fr' }));
+      assert.match(preference(dbPath), /fr/);
+    } finally {
+      setGuestBackupRuntimeForTests(null);
+      setGuestBackupRebindForTests(null);
+      setGuestDatabaseOpenerForTests(null);
+      admitGuestAccessForTests(null);
+      await closeGuestDatabaseForTests();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('B2 negative control: an acquisition without restore still reads the live preference', async () => {
+    const { root, dbPath } = await guestDb('guest-b2-live');
+    setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(dbPath));
+    admitGuestAccessForTests({
+      status: 'reopened',
+      spaceId: 'guest-b2-live',
+      owner: 'guest',
+      origin: 'native_blank_v1',
+      generation: '1',
+      reason: null,
+      empty: false,
+    });
+    try {
+      assert.equal(await readGuestDocument('anychess.preferences.user.v1'), JSON.stringify({ language: 'fr' }));
+    } finally {
+      setGuestDatabaseOpenerForTests(null);
+      admitGuestAccessForTests(null);
+      await closeGuestDatabaseForTests();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('B4 rediscovers the two latest valid generations when the published catalog is truncated', async () => {
+    const { root, dbPath } = await guestDb('guest-b4-discover');
+    const backupRoot = join(root, 'backups');
+    try {
+      await publishGenerationBackup({
+        root: backupRoot,
+        sourceDb: dbPath,
+        spaceId: 'guest-b4-discover',
+        generation: '1',
+        id: 'gen-1',
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await publishGenerationBackup({
+        root: backupRoot,
+        sourceDb: dbPath,
+        spaceId: 'guest-b4-discover',
+        generation: '1',
+        id: 'gen-2',
+      });
+      await writeFile(join(backupRoot, 'catalog.json'), '{');
+      const catalog = await catalogStateOf(backupRoot);
+      assert.equal(catalog.currentId, 'gen-2');
+      assert.equal(catalog.previousId, 'gen-1');
+      assert.equal((await readPublishedBackup(backupRoot, catalog.currentId!)).id, 'gen-2');
+      assert.equal((await readPublishedBackup(backupRoot, catalog.previousId!)).id, 'gen-1');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('B4 negative control: a readable catalog keeps its recorded generations', async () => {
+    const { root, dbPath } = await guestDb('guest-b4-catalog');
+    const backupRoot = join(root, 'backups');
+    try {
+      await publishGenerationBackup({
+        root: backupRoot,
+        sourceDb: dbPath,
+        spaceId: 'guest-b4-catalog',
+        generation: '1',
+        id: 'gen-1',
+      });
+      await publishGenerationBackup({
+        root: backupRoot,
+        sourceDb: dbPath,
+        spaceId: 'guest-b4-catalog',
+        generation: '1',
+        id: 'gen-2',
+      });
+      const catalog = await catalogStateOf(backupRoot);
+      assert.equal(catalog.currentId, 'gen-2');
+      assert.equal(catalog.previousId, 'gen-1');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('B5 refuses illegal SAN, illegal PGN, PGN history mismatch, and impossible counters', async () => {
+    const cases: Array<{ name: string; sql: string }> = [
+      { name: 'illegal-san', sql: `UPDATE games SET moves_json = '["e4","e4"]'` },
+      {
+        name: 'illegal-pgn',
+        sql: "UPDATE files SET pgn_text = '1. e4 e4 1-0'; UPDATE game_sources SET raw_pgn = '1. e4 e4 1-0'",
+      },
+      { name: 'history', sql: `UPDATE games SET moves_json = '["d4","d5"]'` },
+      {
+        name: 'counters',
+        sql: `INSERT INTO kv_docs (key, value) VALUES ('anychess.openingLineMastery.v1', '{"version":1,"lines":{"file-essai:line":{"recent":["success"],"totalAttempts":1,"totalSuccesses":9,"lastRevisionAt":"t"}}}')`,
+      },
+    ];
+    for (const item of cases) {
+      const { root, dbPath } = await guestDb('guest-b5-strict');
+      const backupRoot = join(root, 'backups');
+      try {
+        await publishGenerationBackup({
+          root: backupRoot,
+          sourceDb: dbPath,
+          spaceId: 'guest-b5-strict',
+          generation: '1',
+          id: 'gen-1',
+        });
+        const live = new DatabaseSync(dbPath);
+        live.exec(item.sql);
+        live.close();
+        await assert.rejects(
+          () =>
+            publishGenerationBackup({
+              root: backupRoot,
+              sourceDb: dbPath,
+              spaceId: 'guest-b5-strict',
+              generation: '1',
+              id: 'gen-2',
+            }),
+          /sqlitepreview_backup_business_mismatch/,
+        );
+        await assert.rejects(
+          () =>
+            publishGenerationBackup({
+              root: backupRoot,
+              sourceDb: dbPath,
+              spaceId: 'guest-b5-strict',
+              generation: '1',
+              id: 'gen-3',
+            }),
+          /sqlitepreview_backup_business_mismatch/,
+        );
+        const catalog = await catalogStateOf(backupRoot);
+        assert.equal(catalog.currentId, 'gen-1');
+        assert.equal(catalog.previousId, null);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it('B5 accepts documents and histories produced by the vc6 preference, mastery, and game import paths', async () => {
+    const { root, dbPath } = await guestDb('guest-b5-vc6');
+    const backupRoot = join(root, 'backups');
+    try {
+      const imported = importPgnGames(SQLITE_PREVIEW_SYNTHETIC_PGN).imported[0];
+      assert.ok(imported);
+      const live = new DatabaseSync(dbPath);
+      live
+        .prepare('UPDATE games SET moves_json = ?, initial_fen = ?, headers_json = ? WHERE id = ?')
+        .run(JSON.stringify(imported.moves), imported.initialFen, JSON.stringify(imported.headers), 'game-essai');
+      live
+        .prepare(`UPDATE files SET pgn_text = ? WHERE id = 'file-essai'`)
+        .run('[Event "Essai"]\n\n1. e4 e5 (1... c5) {sicilienne} 2. Nf3 Nc6 *\n');
+      live
+        .prepare(
+          `INSERT INTO kv_docs (key, value) VALUES ('anychess.preferences.user.v1', ?)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        )
+        .run(JSON.stringify({ language: 'fr', preferencesOrigin: 'manual', manualFields: ['language'] }));
+      live
+        .prepare(
+          `INSERT INTO kv_docs (key, value) VALUES ('anychess.preferences.user.v1', ?)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        )
+        .run(JSON.stringify(defaultUserPreferences()));
+      live.exec(
+        `INSERT INTO kv_docs (key, value) VALUES ('anychess.openingLineMastery.v1', '{"version":1,"lines":{"file-essai:main":{"recent":["success"],"totalAttempts":1,"totalSuccesses":1,"lastRevisionAt":"2026-12-19T00:00:00.000Z"}}}')`,
+      );
+      live.exec(
+        `INSERT INTO kv_docs (key, value) VALUES ('sqlitepreview.opening-mastery.v1', '{"histories":{"file-essai:main":["success"]}}')`,
+      );
+      live.exec(`INSERT INTO kv_docs (key, value) VALUES ('sqlitepreview.language.v1', 'fr')`);
+      live.exec(
+        `INSERT INTO kv_docs (key, value) VALUES ('sqlitepreview.progress.v1', '{"openingAttempts":1,"openingSuccesses":1,"classicGames":0}')`,
+      );
+      live.exec(
+        `INSERT INTO kv_docs (key, value) VALUES ('anychess.activitySessions.v1', '{"version":1,"sessions":{}}')`,
+      );
+      live.exec(
+        `INSERT INTO kv_docs (key, value) VALUES ('anychess.openingStats.meta.v1', '{"schemaVersion":1,"batchMonths":[],"tombstones":[],"updatedAt":"2026-12-19T00:00:00.000Z"}')`,
+      );
+      live.close();
+      const manifest = await publishGenerationBackup({
+        root: backupRoot,
+        sourceDb: dbPath,
+        spaceId: 'guest-b5-vc6',
+        generation: '1',
+        id: 'gen-vc6',
+      });
+      assert.equal(manifest.id, 'gen-vc6');
     } finally {
       await rm(root, { recursive: true, force: true });
     }

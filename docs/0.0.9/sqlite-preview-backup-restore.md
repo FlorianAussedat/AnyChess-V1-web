@@ -73,10 +73,22 @@ Couverture ajoutée par `sqlitePreviewBackupRestore.test.ts` :
 
 Les contre-exemples bloquants B1 à B5 sont dans `sqlitePreviewBackupRestoreBlocking.test.ts` : rename interrompu, reprise répétée, commit WAL seul, lecture pendant restauration, seconde restauration, manifeste et catalogue tronqués, journal illisible, préférences, coups, PGN, annotations, maîtrise et statistiques.
 
-`pnpm run test:sqlite-preview` : 90 réussites, code 0.
+Les défauts résiduels après `474b70a21088a50b8e9fdfbeb2986f65e01a2254` :
+
+- B2 : une acquisition commencée avant la restauration attend la barrière. Un handle dont l’époque a changé est fermé et n’est pas réinstallé.
+- B4 : un catalogue publié illisible ne masque plus les deux dernières générations encore valides. Elles sont retrouvées sur le disque et restent proposables.
+- B5 : les SAN, le PGN, l’historique et les compteurs passent par `importPgnGames`, chess.js et `buildRepertoire`. Un document produit par l’import, les préférences, la maîtrise et les statistiques de la vc6 reste publiable.
+
+`pnpm run test:sqlite-preview` : 96 réussites, code 0.
 `tsc -p tsconfig.json --noEmit` : code 0.
 
-Aucune compilation vc7. La contre-validation ciblée de B1 à B5 reste à faire avant une nouvelle APK.
+Rejeu des sondes résiduelles, SHA de départ `474b70a21088a50b8e9fdfbeb2986f65e01a2254` :
+
+- B2 avant correction : pendant l’acquisition retenue, le disque passait à `{"language":"fr"}`, la restauration aboutissait, puis la session relisait `old`. Après correction, le disque reste `old` tant que l’acquisition est retenue, cette acquisition est refusée avec `sqlitepreview_restore_in_progress`, et la session relit `{"language":"fr"}`.
+- B4 avant correction : après troncature de `catalog.json`, le catalogue exposait `gen-1` alors que `gen-2` restait lisible. Après correction, le catalogue expose `gen-2` puis `gen-1`.
+- B5 avant correction : SAN illégal, PGN illégal, historique divergent et compteurs impossibles publiaient `gen-2` puis `gen-3`. Après correction, chaque publication est refusée et le catalogue reste `gen-1`.
+
+Aucune compilation vc7. La contre-validation ciblée reste à faire avant une nouvelle APK.
 
 Rejeu des sondes Codex, SHA de départ `39bd95d31cd7baf47eec49547b65f619a66e46cd` :
 

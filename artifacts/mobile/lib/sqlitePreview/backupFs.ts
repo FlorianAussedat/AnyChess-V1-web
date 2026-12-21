@@ -11,6 +11,10 @@ export type BackupFs = {
   remove(path: string, options?: { recursive?: boolean }): Promise<void>;
   syncFile?(path: string): Promise<void>;
   syncDir?(path: string): Promise<void>;
+  /** Names inside a directory. Missing directories return an empty list. */
+  listDir?(path: string): Promise<string[]>;
+  /** Modification time in milliseconds, or null when the path is absent. */
+  modifiedAt?(path: string): Promise<number | null>;
 };
 
 export function joinBackupPath(root: string, ...parts: string[]): string {

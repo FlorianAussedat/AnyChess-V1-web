@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { NodeOpeningsSqlDatabase } from '../openingsSqlite/NodeOpeningsSqlDatabase.ts';
 import { randomBackupHex, sha256Bytes } from './backupDigest.ts';
@@ -67,6 +67,22 @@ export function createNodeBackupFs(): BackupFs {
     },
     syncFile: syncPath,
     syncDir: syncPath,
+    async listDir(path) {
+      try {
+        return await readdir(path);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+        throw error;
+      }
+    },
+    async modifiedAt(path) {
+      try {
+        return (await stat(path)).mtimeMs;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        throw error;
+      }
+    },
   };
 }
 
