@@ -129,9 +129,8 @@ export async function restoreGuestGenerationBackup(backupId: string): Promise<Ba
   const current = await context();
   await beginGuestDatabaseRestore();
   let swapped = false;
-  let manifest: BackupManifest;
   try {
-    manifest = await restoreGenerationToActive(current.runtime, {
+    const manifest = await restoreGenerationToActive(current.runtime, {
       root: current.root,
       backupId,
       activeDb: current.activeDb,
@@ -140,29 +139,35 @@ export async function restoreGuestGenerationBackup(backupId: string): Promise<Ba
     });
     swapped = true;
     endGuestDatabaseRestore();
-  } catch (error) {
-    endGuestDatabaseRestore();
-    if (swapped) {
-      await recoverActiveFromRollback(current.runtime, {
-        activeDb: current.activeDb,
-        expectedSpaceId: space.spaceId,
-        expectedGeneration: space.generation,
-      }).catch(() => undefined);
+    await rebindAfterRestore();
+    await reloadGuestStoresAfterRestore();
+    if (admittedGuestSpace()?.spaceId) {
+      await readGuestDocument('anychess.preferences.user.v1');
     }
+    const rebound = admittedGuestSpace();
+    if (rebound?.status === 'protected') {
+      throw new SqlitePreviewError(rebound.reason ?? 'sqlitepreview_protected');
+    }
+    return manifest;
+  } catch (error) {
+    await beginGuestDatabaseRestore();
+    try {
+      if (swapped) {
+        await recoverActiveFromRollback(current.runtime, {
+          activeDb: current.activeDb,
+          expectedSpaceId: space.spaceId,
+          expectedGeneration: space.generation,
+        });
+      }
+    } catch (rollbackError) {
+      endGuestDatabaseRestore();
+      throw rollbackError;
+    }
+    endGuestDatabaseRestore();
     await rebindAfterRestore().catch(() => undefined);
     await reloadGuestStoresAfterRestore().catch(() => undefined);
     throw error;
   }
-  await rebindAfterRestore();
-  await reloadGuestStoresAfterRestore();
-  if (admittedGuestSpace()?.spaceId) {
-    await readGuestDocument('anychess.preferences.user.v1');
-  }
-  const rebound = admittedGuestSpace();
-  if (rebound?.status === 'protected') {
-    throw new SqlitePreviewError(rebound.reason ?? 'sqlitepreview_protected');
-  }
-  return manifest;
 }
 
 async function snapshotInventory(snapshotPath: string): Promise<GuestBackupInventory> {

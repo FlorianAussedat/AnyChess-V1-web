@@ -7,6 +7,7 @@ import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import { NodeOpeningsSqlDatabase } from '../../openingsSqlite/NodeOpeningsSqlDatabase.ts';
 import {
   bindOpeningsSqliteDatabase,
@@ -176,6 +177,68 @@ describe('SQLite preview restore refresh and backup cards', { concurrency: false
       assert.ok(guestProductReloadEpoch() > epochBefore);
       const restored = await repertoireService.ensureLoaded();
       assert.equal(restored.folders.find((folder) => folder.id === 'folder-essai')?.name, 'Dossier Essai');
+    } finally {
+      setGuestBackupRuntimeForTests(null);
+      setGuestBackupRebindForTests(null);
+      setGuestDatabaseOpenerForTests(null);
+      admitGuestAccessForTests(null);
+      setActiveGameLibraryStore(null);
+      await closeGuestDatabaseForTests();
+      await resetOpeningsSqliteSingletonForTests();
+      repertoireService.discardCachedSnapshot();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('puts the previous database back when reopening after restore fails', async () => {
+    const { root, dbPath } = await guestDb('guest-rebind-fail');
+    const backupRoot = join(root, 'backups');
+    setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(dbPath));
+    admitGuestAccessForTests({
+      status: 'reopened',
+      spaceId: 'guest-rebind-fail',
+      owner: 'guest',
+      origin: 'native_blank_v1',
+      generation: '1',
+      reason: null,
+      empty: false,
+    });
+    setGuestBackupRuntimeForTests({
+      runtime: createNodeGenerationBackupRuntime(),
+      root: backupRoot,
+      activeDb: dbPath,
+    });
+    setGuestBackupRebindForTests(async () => {
+      setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(dbPath));
+    });
+    try {
+      const manifest = await createGuestGenerationBackup();
+      const live = NodeOpeningsSqlDatabase.open(dbPath);
+      await live.run("UPDATE folders SET name = ? WHERE id = 'folder-essai'", ['Avant restauration']);
+      await live.close();
+      await closeGuestDatabaseForTests();
+      setGuestBackupRebindForTests(async () => {
+        throw new Error('rebind_failed');
+      });
+      await assert.rejects(() => restoreGuestGenerationBackup(manifest.id), /rebind_failed/);
+      const check = new DatabaseSync(dbPath, { readOnly: true });
+      const row = check.prepare("SELECT name FROM folders WHERE id = 'folder-essai'").get() as { name: string };
+      check.close();
+      assert.equal(row.name, 'Avant restauration');
+      setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(dbPath));
+      admitGuestAccessForTests({
+        status: 'reopened',
+        spaceId: 'guest-rebind-fail',
+        owner: 'guest',
+        origin: 'native_blank_v1',
+        generation: '1',
+        reason: null,
+        empty: false,
+      });
+      const reopened = NodeOpeningsSqlDatabase.open(dbPath);
+      const again = await reopened.getFirst<{ name: string }>("SELECT name FROM folders WHERE id = 'folder-essai'");
+      await reopened.close();
+      assert.equal(again?.name, 'Avant restauration');
     } finally {
       setGuestBackupRuntimeForTests(null);
       setGuestBackupRebindForTests(null);
