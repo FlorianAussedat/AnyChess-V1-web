@@ -99,6 +99,7 @@ export default function SqlitePreviewLayout() {
 
   useEffect(() => {
     if (!restoreEpoch) return;
+    queryClient.clear();
     const path = consumeGuestRestoreRoute();
     if (path) router.replace(path as '/sauvegardes');
   }, [restoreEpoch, router]);

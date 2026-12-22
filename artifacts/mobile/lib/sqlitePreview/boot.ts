@@ -21,7 +21,11 @@ async function bootOnce(): Promise<GuestSpaceResult> {
   const { bootNativeAccountSession, readBootAccountSpace } = await import('./nativeAccountSession.ts');
   await bootNativeAccountSession();
   const accountSpace = await readBootAccountSpace();
-  if (accountSpace) return accountSpace;
+  if (accountSpace) {
+    const { resumeSqlitePreviewOwnerBackupState } = await import('./nativeBackupRuntime.ts');
+    await resumeSqlitePreviewOwnerBackupState(accountSpace.owner ?? 'guest');
+    return accountSpace;
+  }
   const fs = await createNativeSqlitePreviewFs({ createDirectory: true });
   return openOrCreateGuestSpace({
     fs,

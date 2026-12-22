@@ -1,6 +1,6 @@
 /**
  * Product entry points for local SQLite Essai backup and restore.
- * Accounts, owner transfer, cloud sync, and historical .anychess files stay closed.
+ * Cloud sync and historical .anychess files stay closed. Backups stay on the active owner.
  */
 import { SQLITE_PREVIEW_GENERATION } from './constants.ts';
 import {

@@ -9,6 +9,7 @@ import { useTranslation } from '@/hooks/useTranslation';
 import { DesignTokens } from '@/constants/designTokens';
 import {
   createNativeSqlitePreviewAccount,
+  readNativeSignedInEmail,
   signInNativeSqlitePreviewAccount,
   signOutNativeSqlitePreviewAccount,
 } from '@/lib/sqlitePreview/nativeAccountSession';
@@ -27,6 +28,25 @@ export function SqlitePreviewAccountScreen({ mode }: { mode: 'account' | 'create
   const [error, setError] = useState<string | null>(null);
   const owner = admittedGuestSpace()?.owner ?? 'guest';
   const signedIn = owner !== 'guest';
+  const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!signedIn) {
+      setSignedInEmail(null);
+      return;
+    }
+    let cancelled = false;
+    readNativeSignedInEmail()
+      .then((email) => {
+        if (!cancelled) setSignedInEmail(email);
+      })
+      .catch(() => {
+        if (!cancelled) setSignedInEmail(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [signedIn, owner]);
 
   const run = async (work: () => Promise<void>) => {
     if (busy) return;
@@ -52,8 +72,8 @@ export function SqlitePreviewAccountScreen({ mode }: { mode: 'account' | 'create
       <Text style={{ color: colors.mutedForeground }}>
         {signedIn
           ? fr
-            ? 'Compte local connecté. La synchronisation reste fermée.'
-            : 'Local account signed in. Sync stays closed.'
+            ? `Compte local connecté${signedInEmail ? ` : ${signedInEmail}` : ''}. La synchronisation reste fermée.`
+            : `Local account signed in${signedInEmail ? `: ${signedInEmail}` : ''}. Sync stays closed.`
           : fr
             ? 'Espace invité. Les comptes locaux restent sur cet appareil.'
             : 'Guest space. Local accounts stay on this device.'}

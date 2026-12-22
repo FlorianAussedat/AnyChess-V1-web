@@ -20,12 +20,20 @@ import {
 import { openAccountSpace } from './accountSpace.ts';
 import { openNativeSqlitePreviewNamedDatabase, statNativeSqlitePreviewFile } from './nativeRuntime.ts';
 import { createNativeSpaceId } from './nativeRuntime.ts';
-import { reloadGuestStoresAfterRestore } from './reloadGuestStoresAfterRestore.ts';
+import { reloadGuestStoresAfterOwnerChange } from './reloadGuestStoresAfterRestore.ts';
+import { readLocalAccountEmail } from './accountDirectory.ts';
 import { bindGuestProductStorage } from './bindGuestProductStorage.ts';
 import type { GuestSpaceResult } from './guestSpace.ts';
 import { readNativeIdentity } from './schemaGuard.ts';
 
 let sessionDb: Awaited<ReturnType<typeof openNativeSqlitePreviewNamedDatabase>> | null = null;
+let coordinatorDb: Awaited<ReturnType<typeof openNativeSqlitePreviewNamedDatabase>> | null = null;
+
+async function closeCoordinatorDatabase(): Promise<void> {
+  const db = coordinatorDb;
+  coordinatorDb = null;
+  if (db) await db.close();
+}
 
 async function nativeSessionDb() {
   if (!sessionDb) sessionDb = await openNativeSqlitePreviewNamedDatabase(SQLITE_PREVIEW_SESSION_DB_NAME);
@@ -36,8 +44,15 @@ async function nativeDeps(): Promise<AccountSessionDeps> {
   const db = await nativeSessionDb();
   return {
     sessionDb: db,
-    openOwnerDatabase: (owner) => openNativeSqlitePreviewNamedDatabase(databaseNameForOwner(owner)),
-    closeOwnerDatabase: () => closeSharedGuestDatabase(),
+    async openOwnerDatabase(owner) {
+      await closeCoordinatorDatabase();
+      coordinatorDb = await openNativeSqlitePreviewNamedDatabase(databaseNameForOwner(owner));
+      return coordinatorDb;
+    },
+    async closeOwnerDatabase() {
+      await closeSharedGuestDatabase();
+      await closeCoordinatorDatabase();
+    },
     async databaseExists(owner) {
       return (await statNativeSqlitePreviewFile(databaseNameForOwner(owner))).presence === 'present';
     },
@@ -83,10 +98,17 @@ async function admitOwner(owner: string): Promise<GuestSpaceResult> {
 
 async function afterOwnerChange(space: GuestSpaceResult): Promise<GuestSpaceResult> {
   await closeSharedGuestDatabase();
+  await closeCoordinatorDatabase();
   await admitOwner(space.owner ?? SQLITE_PREVIEW_OWNER);
   await bindGuestProductStorage({ force: true });
-  await reloadGuestStoresAfterRestore();
+  await reloadGuestStoresAfterOwnerChange();
   return space;
+}
+
+export async function readNativeSignedInEmail(): Promise<string | null> {
+  const session = await readActiveOwnerSession(await nativeDeps());
+  if (!session?.owner || session.owner === SQLITE_PREVIEW_OWNER) return null;
+  return readLocalAccountEmail(await nativeSessionDb(), session.owner);
 }
 
 export async function bootNativeAccountSession(): Promise<void> {
@@ -121,9 +143,10 @@ export async function signOutNativeSqlitePreviewAccount() {
   const { bootSqlitePreviewGuest } = await import('./boot.ts');
   bindSqlitePreviewDatabaseOpener(() => openNativeSqlitePreviewNamedDatabase(databaseNameForOwner(SQLITE_PREVIEW_OWNER)));
   await closeSharedGuestDatabase();
+  await closeCoordinatorDatabase();
   const guest = await bootSqlitePreviewGuest();
   admitSqlitePreviewSpace(guest);
   await bindGuestProductStorage({ force: true });
-  await reloadGuestStoresAfterRestore();
+  await reloadGuestStoresAfterOwnerChange();
   return space;
 }

@@ -58,6 +58,14 @@ export async function registerLocalAccount(
   return { ownerId, email: normalized };
 }
 
+export async function readLocalAccountEmail(
+  db: OpeningsSqlDatabase,
+  ownerId: string,
+): Promise<string | null> {
+  const row = await db.getFirst<{ email: string }>('SELECT email FROM local_accounts WHERE owner_id = ?', [ownerId]);
+  return row?.email ?? null;
+}
+
 export async function authenticateLocalAccount(
   db: OpeningsSqlDatabase,
   email: string,

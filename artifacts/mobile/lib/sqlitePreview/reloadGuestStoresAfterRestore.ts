@@ -4,7 +4,7 @@
  */
 import { publishGuestProductReload, rememberGuestRestoreRoute } from './guestProductReload.ts';
 
-export async function reloadGuestStoresAfterRestore(): Promise<void> {
+async function reloadProductStores(): Promise<void> {
   const { invalidateTrainingPathsCache } = await import('../repertoire/trainingPathsCache.ts');
   const { invalidateAllGameRepertoireReports } = await import('../gameRepertoireAnalysis/reportCache.ts');
   invalidateTrainingPathsCache();
@@ -38,7 +38,16 @@ export async function reloadGuestStoresAfterRestore(): Promise<void> {
   const library = getActiveGameLibraryStore();
   library.discardCachedSnapshot();
   await library.getSnapshot();
+}
 
+export async function reloadGuestStoresAfterRestore(): Promise<void> {
+  await reloadProductStores();
   rememberGuestRestoreRoute('/sauvegardes');
+  publishGuestProductReload();
+}
+
+/** Drop the previous owner caches and remount screens. Stay on the current route. */
+export async function reloadGuestStoresAfterOwnerChange(): Promise<void> {
+  await reloadProductStores();
   publishGuestProductReload();
 }

@@ -233,13 +233,10 @@ export function createNativeGenerationBackupRuntime(): GenerationBackupRuntime {
   };
 }
 
-/** Resume interrupted restore, then publication, before guest admission. */
-export async function resumeSqlitePreviewBackupState(): Promise<void> {
-  const root = await nativeGuestBackupRoot();
+async function resumeBackupRoot(root: string, activeDb: string): Promise<void> {
   const runtime = createNativeGenerationBackupRuntime();
   if (!(await runtime.fs.exists(root))) return;
   await runtime.fs.remove(joinBackupPath(root, 'publish.lock'));
-  const activeDb = await nativeGuestDatabasePath();
   await resumeInterruptedRestore(runtime, root, activeDb);
   try {
     await resumeInterruptedPublication(runtime, root);
@@ -247,4 +244,15 @@ export async function resumeSqlitePreviewBackupState(): Promise<void> {
     const message = error instanceof Error ? error.message : '';
     if (!message.startsWith('sqlitepreview_backup_')) throw error;
   }
+}
+
+/** Resume interrupted restore, then publication, before guest admission. */
+export async function resumeSqlitePreviewBackupState(): Promise<void> {
+  await resumeBackupRoot(await nativeGuestBackupRoot(), await nativeGuestDatabasePath());
+}
+
+/** Resume the active account backup journals after the session owner is known. */
+export async function resumeSqlitePreviewOwnerBackupState(owner: string): Promise<void> {
+  if (owner === 'guest') return;
+  await resumeBackupRoot(await nativeOwnerBackupRoot(owner), await nativeOwnerDatabasePath(owner));
 }

@@ -25,6 +25,16 @@ import { accountDatabaseName } from '../ownerFiles.ts';
 import { publishGenerationBackup, restoreGenerationToActive } from '../generationBackup.ts';
 import { admitGuestAccessForTests } from '../guestAccess.ts';
 import { readNativeIdentity } from '../schemaGuard.ts';
+import { createNodeGenerationBackupRuntime } from '../nodeBackupRuntime.ts';
+import {
+  restoreGuestGenerationBackup,
+  setGuestBackupRuntimeForTests,
+} from '../guestBackupSession.ts';
+import { readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const mobileRoot = join(dirname(fileURLToPath(import.meta.url)), '../../..');
 
 async function exists(path: string): Promise<boolean> {
   try {
@@ -224,6 +234,79 @@ describe('SQLite preview account isolation', { concurrency: false }, () => {
       await guest.close();
     } finally {
       admitGuestAccessForTests(null);
+      setGuestBackupRuntimeForTests(null);
+      await world.close();
+    }
+  });
+
+  it('refuses a guest restore onto an adopted account that kept the guest space id', async () => {
+    const world = await guestWorld();
+    const backupRoot = join(world.root, 'backups');
+    try {
+      admitGuestAccessForTests({
+        status: 'reopened',
+        spaceId: 'guest-space',
+        owner: 'guest',
+        origin: 'native_blank_v1',
+        generation: '1',
+        reason: null,
+        empty: false,
+      });
+      await publishGenerationBackup({
+        root: backupRoot,
+        sourceDb: world.guestPath,
+        spaceId: 'guest-space',
+        generation: '1',
+        id: 'gen-guest',
+      });
+      const created = await createSqlitePreviewAccount(world.session, {
+        email: 'iris@example.test',
+        password: 'password-i',
+        adoptGuest: true,
+      });
+      const accountPath = join(world.root, accountDatabaseName(created.account.ownerId));
+      const accountDb = await world.session.openOwnerDatabase(created.account.ownerId);
+      const identity = await readNativeIdentity(accountDb, created.account.ownerId);
+      await world.session.closeOwnerDatabase();
+      assert.equal(identity.spaceId, 'guest-space');
+      admitGuestAccessForTests({
+        status: 'reopened',
+        spaceId: identity.spaceId,
+        owner: created.account.ownerId,
+        origin: 'native_blank_v1',
+        generation: '1',
+        reason: null,
+        empty: false,
+      });
+      await assert.rejects(
+        () =>
+          restoreGenerationToActive({
+            root: backupRoot,
+            backupId: 'gen-guest',
+            activeDb: accountPath,
+            expectedSpaceId: identity.spaceId,
+            expectedGeneration: '1',
+          }),
+        /sqlitepreview_backup_identity_mismatch/,
+      );
+      setGuestBackupRuntimeForTests({
+        runtime: createNodeGenerationBackupRuntime(),
+        root: backupRoot,
+        activeDb: accountPath,
+      });
+      await assert.rejects(
+        () => restoreGuestGenerationBackup('gen-guest'),
+        /sqlitepreview_restore_owner_mismatch|sqlitepreview_backup_identity_mismatch/,
+      );
+      const account = NodeOpeningsSqlDatabase.open(accountPath);
+      assert.equal((await readNativeIdentity(account, created.account.ownerId)).owner, created.account.ownerId);
+      await account.close();
+      const guest = NodeOpeningsSqlDatabase.open(world.guestPath);
+      assert.equal((await readNativeIdentity(guest, 'guest')).owner, 'guest');
+      await guest.close();
+    } finally {
+      admitGuestAccessForTests(null);
+      setGuestBackupRuntimeForTests(null);
       await world.close();
     }
   });
@@ -319,5 +402,23 @@ describe('SQLite preview account isolation', { concurrency: false }, () => {
     } finally {
       await world.close();
     }
+  });
+
+  it('keeps account backup roots and owner reload separate from guest restore navigation', () => {
+    const nativeBackup = readFileSync(join(mobileRoot, 'lib/sqlitePreview/nativeBackupRuntime.ts'), 'utf8');
+    const nativeSession = readFileSync(join(mobileRoot, 'lib/sqlitePreview/nativeAccountSession.ts'), 'utf8');
+    const reload = readFileSync(join(mobileRoot, 'lib/sqlitePreview/reloadGuestStoresAfterRestore.ts'), 'utf8');
+    const boot = readFileSync(join(mobileRoot, 'lib/sqlitePreview/boot.ts'), 'utf8');
+    assert.match(nativeBackup, /backups\/accounts|accounts', owner/);
+    assert.match(nativeBackup, /resumeSqlitePreviewOwnerBackupState/);
+    assert.match(boot, /resumeSqlitePreviewOwnerBackupState/);
+    assert.match(nativeSession, /reloadGuestStoresAfterOwnerChange/);
+    assert.doesNotMatch(nativeSession, /reloadGuestStoresAfterRestore\(/);
+    assert.match(reload, /export async function reloadGuestStoresAfterOwnerChange/);
+    assert.doesNotMatch(
+      reload.slice(reload.indexOf('reloadGuestStoresAfterOwnerChange')),
+      /rememberGuestRestoreRoute/,
+    );
+    assert.doesNotMatch(nativeSession, /from ['"].*AsyncStorage|from ['"].*supabase/i);
   });
 });

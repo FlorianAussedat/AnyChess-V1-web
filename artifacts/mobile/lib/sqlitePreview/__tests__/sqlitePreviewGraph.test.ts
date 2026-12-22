@@ -62,6 +62,12 @@ describe('SQLite preview transitive startup graph', () => {
     assert.match(digest, /SHA-256/);
     assert.match(accounts, /SqlitePreviewAccountScreen|Redirect/);
     assert.doesNotMatch(accounts, /supabase/i);
+    const accountScreen = readFileSync(join(mobileRoot, 'sqlitePreview/components/SqlitePreviewAccountScreen.tsx'), 'utf8');
+    assert.match(accountScreen, /ScreenHeader/);
+    assert.match(accountScreen, /PasswordField/);
+    assert.doesNotMatch(accountScreen, /useCloudAccount|supabase/i);
+    const ownerReload = readFileSync(join(mobileRoot, 'lib/sqlitePreview/nativeAccountSession.ts'), 'utf8');
+    assert.match(ownerReload, /reloadGuestStoresAfterOwnerChange/);
     const mesDonnees = readFileSync(join(mobileRoot, 'sqlitePreview/app/mes-donnees.tsx'), 'utf8');
     assert.match(mesDonnees, /ClosedAccountScreen/);
     const shim = readFileSync(join(mobileRoot, 'lib/sqlitePreview/guestAsyncStorage.ts'), 'utf8');
