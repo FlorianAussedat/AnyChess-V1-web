@@ -1,10 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import {
@@ -24,6 +24,11 @@ import { ANYCHESS_NAVY } from '@/lib/brand/splashTiming';
 import { holdNativeSplash } from '@/lib/brand/holdNativeSplash';
 import { useReleaseEphemeralOpeningSession } from '@/hooks/useReleaseEphemeralOpeningSession';
 import { bindGuestProductStorage } from '@/lib/sqlitePreview/bindGuestProductStorage';
+import {
+  consumeGuestRestoreRoute,
+  guestProductReloadEpoch,
+  subscribeGuestProductReload,
+} from '@/lib/sqlitePreview/guestProductReload';
 import type { GuestSpaceResult } from '@/lib/sqlitePreview/guestSpace';
 
 holdNativeSplash();
@@ -56,6 +61,7 @@ function HistoricalNav() {
 }
 
 export default function SqlitePreviewLayout() {
+  const router = useRouter();
   const [fontsLoaded, fontError] = useFonts({
     Inter_400Regular,
     Inter_500Medium,
@@ -67,6 +73,11 @@ export default function SqlitePreviewLayout() {
   const [boot, setBoot] = useState<GuestSpaceResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [introDone, setIntroDone] = useState(false);
+  const restoreEpoch = useSyncExternalStore(
+    subscribeGuestProductReload,
+    guestProductReloadEpoch,
+    guestProductReloadEpoch,
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -85,6 +96,12 @@ export default function SqlitePreviewLayout() {
   const hideNativeSplash = useCallback(() => {
     SplashScreen.hideAsync().catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!restoreEpoch) return;
+    const path = consumeGuestRestoreRoute();
+    if (path) router.replace(path as '/sauvegardes');
+  }, [restoreEpoch, router]);
 
   if (error || boot?.status === 'protected') {
     return (
@@ -122,7 +139,7 @@ export default function SqlitePreviewLayout() {
             <KeyboardProvider>
               <View style={styles.root}>
                 <StatusBar style="light" backgroundColor={ANYCHESS_NAVY} />
-                <NavigationShell introDone={introDone}>
+                <NavigationShell key={restoreEpoch} introDone={introDone}>
                   <HistoricalNav />
                 </NavigationShell>
                 <OfflineModelBanner />

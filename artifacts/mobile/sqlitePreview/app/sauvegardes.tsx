@@ -1,3 +1,304 @@
-import React from 'react';
-import { ClosedAccountScreen } from '../components/ClosedAccountScreen';
-export default function ClosedRoute() { return <ClosedAccountScreen title="Sauvegardes" />; }
+/**
+ * SQLite Essai remount of the historical backup screen.
+ * Local generations only. Historical .anychess files, accounts, and cloud sync stay closed.
+ */
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { ScreenHeader } from '@/components/ScreenHeader';
+import { OpeningChoiceModal } from '@/components/openings/OpeningChoiceModal';
+import { useAppSafeInsets } from '@/hooks/useAppSafeInsets';
+import { useColors } from '@/hooks/useColors';
+import { useTranslation } from '@/hooks/useTranslation';
+import { DesignTokens } from '@/constants/designTokens';
+import { presentAppDialog } from '@/lib/ui/appDialogStore';
+import {
+  createGuestGenerationBackup,
+  readGuestBackupCard,
+  readGuestBackupCatalog,
+  restoreGuestGenerationBackup,
+  type GuestBackupCard,
+} from '@/lib/sqlitePreview/guestBackupSession';
+import { formatBackupWhen } from '@/lib/sqlitePreview/guestBackupPresentation';
+
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} o`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} Ko`;
+  return `${(n / (1024 * 1024)).toFixed(1)} Mo`;
+}
+
+export default function SqlitePreviewSauvegardesScreen() {
+  const { t, language } = useTranslation();
+  const colors = useColors();
+  const insets = useAppSafeInsets();
+  const [latest, setLatest] = useState<GuestBackupCard | null>(null);
+  const [previous, setPrevious] = useState<GuestBackupCard | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [progressLabel, setProgressLabel] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<GuestBackupCard | null>(null);
+
+  const refresh = useCallback(async () => {
+    const catalog = await readGuestBackupCatalog();
+    setLatest(catalog.currentId ? await readGuestBackupCard(catalog.currentId) : null);
+    setPrevious(catalog.previousId ? await readGuestBackupCard(catalog.previousId) : null);
+  }, []);
+
+  useEffect(() => {
+    void refresh().catch((caught) => {
+      setError(caught instanceof Error ? caught.message : t('backup.createFailed'));
+    });
+  }, [refresh, t]);
+
+  const whenLabel = (card: GuestBackupCard) =>
+    formatBackupWhen(card.savedAtMs, language, t('backup.dateUnknown'));
+
+  const cardBody = (card: GuestBackupCard) => {
+    const inventory = card.inventory;
+    return [
+      whenLabel(card),
+      inventory ? t('backup.gameCount', { count: inventory.gameCount }) : t('backup.inventoryUnavailable'),
+      inventory ? t('backup.libraryFolderCount', { count: inventory.libraryFolderCount }) : null,
+      inventory ? t('backup.repertoireFolderCount', { count: inventory.folderCount }) : null,
+      inventory ? t('backup.lineCount', { count: inventory.fileCount }) : null,
+      card.manifest ? t('backup.fileSize', { size: formatBytes(card.manifest.bytes) }) : null,
+      card.valid ? t('backup.validityValid') : t('backup.validityInvalid'),
+    ]
+      .filter(Boolean)
+      .join('\n');
+  };
+
+  const onCreate = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setProgressLabel(t('backup.creating'));
+    try {
+      const manifest = await createGuestGenerationBackup();
+      await refresh();
+      const card = await readGuestBackupCard(manifest.id);
+      presentAppDialog({
+        title: t('backup.title'),
+        message: t('backup.createSuccessAt', { when: whenLabel(card) }),
+        variant: 'info',
+        actions: [{ label: t('common.close'), onPress: () => {} }],
+      });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : t('backup.createFailed'));
+    } finally {
+      setBusy(false);
+      setProgressLabel(null);
+    }
+  };
+
+  const runRestore = async (card: GuestBackupCard) => {
+    setPreview(null);
+    setBusy(true);
+    setError(null);
+    setProgressLabel(t('backup.restoring'));
+    try {
+      await restoreGuestGenerationBackup(card.id);
+      await refresh();
+      presentAppDialog({
+        title: t('backup.title'),
+        message: t('backup.restoreSuccessAt', { when: whenLabel(card) }),
+        variant: 'info',
+        actions: [{ label: t('common.close'), onPress: () => {} }],
+      });
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : '';
+      setError(
+        /rollback|pre-restore|identity|digest|integrity/.test(message)
+          ? t('backup.restoreFailedVerified')
+          : t('backup.restoreFailed'),
+      );
+    } finally {
+      setBusy(false);
+      setProgressLabel(null);
+    }
+  };
+
+  const renderCard = (title: string, card: GuestBackupCard, testID: string, restoreTestID: string) => (
+    <View
+      style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
+      testID={testID}
+    >
+      <Text
+        style={{
+          color: colors.foreground,
+          fontFamily: DesignTokens.typography.weightSemiBold,
+          fontSize: 16,
+        }}
+      >
+        {title}
+      </Text>
+      <Text style={{ color: colors.mutedForeground, fontSize: 13, lineHeight: 20 }}>{cardBody(card)}</Text>
+      <Pressable
+        onPress={() => setPreview(card)}
+        disabled={busy || !card.valid}
+        style={({ pressed }) => [
+          styles.secondaryBtn,
+          {
+            borderColor: colors.primary,
+            opacity: busy || !card.valid ? 0.5 : pressed ? 0.85 : 1,
+          },
+        ]}
+        testID={restoreTestID}
+      >
+        <Text
+          style={{
+            color: colors.primary,
+            fontFamily: DesignTokens.typography.weightSemiBold,
+            textAlign: 'center',
+          }}
+        >
+          {t('backup.restoreThis')}
+        </Text>
+      </Pressable>
+    </View>
+  );
+
+  return (
+    <ScrollView
+      style={{ backgroundColor: colors.background }}
+      contentContainerStyle={[
+        styles.page,
+        {
+          paddingTop: insets.contentTop,
+          paddingBottom: insets.contentBottom + 24,
+        },
+      ]}
+      testID="sauvegardes-screen"
+    >
+      <ScreenHeader
+        title={t('backup.title')}
+        subtitle={t('backup.subtitle')}
+        backTestID="sauvegardes-back"
+      />
+
+      <Pressable
+        onPress={() => void onCreate()}
+        disabled={busy}
+        style={({ pressed }) => [
+          styles.primaryBtn,
+          {
+            backgroundColor: colors.primary,
+            opacity: busy ? 0.5 : pressed ? 0.85 : 1,
+          },
+        ]}
+        testID="sauvegardes-create"
+      >
+        <Text
+          style={{
+            color: colors.primaryForeground,
+            fontFamily: DesignTokens.typography.weightSemiBold,
+            textAlign: 'center',
+          }}
+        >
+          {t('backup.create')}
+        </Text>
+      </Pressable>
+
+      {busy ? (
+        <View style={styles.busyRow}>
+          <ActivityIndicator color={colors.primary} />
+          <Text style={{ color: colors.mutedForeground }}>
+            {progressLabel ?? t('backup.creating')}
+          </Text>
+        </View>
+      ) : null}
+
+      {error ? (
+        <Text style={{ color: colors.destructive }} testID="sauvegardes-error">
+          {error}
+        </Text>
+      ) : null}
+
+      {latest ? (
+        renderCard(t('backup.latestCard'), latest, 'sauvegardes-latest', 'sauvegardes-restore')
+      ) : (
+        <Text style={{ color: colors.mutedForeground }} testID="sauvegardes-status">
+          {t('backup.statusNone')}
+        </Text>
+      )}
+
+      {previous
+        ? renderCard(t('backup.previousCard'), previous, 'sauvegardes-previous', 'sauvegardes-restore-previous')
+        : null}
+
+      <View style={[styles.note, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <Text style={{ color: colors.mutedForeground }}>{t('backup.privacyNote')}</Text>
+        <Text style={{ color: colors.mutedForeground, marginTop: 6 }}>{t('backup.notEncrypted')}</Text>
+      </View>
+
+      <OpeningChoiceModal
+        visible={preview != null}
+        title={t('backup.restorePreviewTitle')}
+        body={
+          preview
+            ? `${cardBody(preview)}\n\n${t('backup.restoreWarning')}`
+            : t('backup.restoreWarning')
+        }
+        testID="sauvegardes-restore-modal"
+        actions={[
+          {
+            label: t('backup.restoreConfirm'),
+            primary: true as const,
+            testID: 'sauvegardes-restore-confirm',
+            onPress: () => {
+              if (preview) void runRestore(preview);
+            },
+          },
+          {
+            label: t('backup.restoreCancel'),
+            testID: 'sauvegardes-restore-cancel',
+            onPress: () => setPreview(null),
+          },
+        ]}
+      />
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  page: {
+    paddingHorizontal: DesignTokens.spacing.screenX,
+    gap: 12,
+  },
+  card: {
+    borderWidth: 1,
+    borderRadius: DesignTokens.radius.md,
+    padding: 14,
+    gap: 10,
+  },
+  primaryBtn: {
+    borderRadius: DesignTokens.radius.md,
+    paddingVertical: 14,
+    minHeight: DesignTokens.minTouchTarget,
+    justifyContent: 'center',
+  },
+  secondaryBtn: {
+    borderRadius: DesignTokens.radius.md,
+    borderWidth: 1,
+    paddingVertical: 14,
+    minHeight: DesignTokens.minTouchTarget,
+    justifyContent: 'center',
+  },
+  note: {
+    borderWidth: 1,
+    borderRadius: DesignTokens.radius.md,
+    padding: 12,
+    gap: 8,
+  },
+  busyRow: {
+    flexDirection: 'row',
+    gap: 10,
+    alignItems: 'center',
+  },
+});

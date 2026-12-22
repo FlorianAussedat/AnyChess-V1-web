@@ -18,6 +18,11 @@ let opener: GuestDatabaseOpener = openNativeSqlitePreviewDatabase;
 let flight: Promise<void> = Promise.resolve();
 let shared: OpeningsSqlDatabase | null = null;
 let opens = 0;
+let restoreHold = false;
+let connectionEpoch = 0;
+let acquisitions = 0;
+let acquisitionIdle: Promise<void> = Promise.resolve();
+let releaseAcquisitionIdle: (() => void) | null = null;
 
 export function guestDatabaseOpenCount(): number {
   return opens;
@@ -28,27 +33,95 @@ export function setGuestDatabaseOpenerForTests(next: GuestDatabaseOpener | null)
   admitted = null;
   shared = null;
   opens = 0;
+  restoreHold = false;
+  connectionEpoch = 0;
+  acquisitions = 0;
+  acquisitionIdle = Promise.resolve();
+  releaseAcquisitionIdle = null;
 }
 
 export async function closeGuestDatabaseForTests(): Promise<void> {
+  await closeSharedGuestDatabase();
+}
+
+/** Close the shared guest connection before a file-level restore. */
+export async function closeSharedGuestDatabase(): Promise<void> {
   const db = shared;
   shared = null;
-  if (db) await db.close().catch(() => undefined);
+  if (db) await db.close();
+}
+
+export function guestRestoreInProgress(): boolean {
+  return restoreHold;
+}
+
+function assertGuestDatabaseAvailable(): void {
+  if (restoreHold) throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
+}
+
+function beginAcquisition(): void {
+  if (acquisitions === 0) {
+    acquisitionIdle = new Promise((resolve) => {
+      releaseAcquisitionIdle = resolve;
+    });
+  }
+  acquisitions += 1;
+}
+
+function endAcquisition(): void {
+  acquisitions = Math.max(0, acquisitions - 1);
+  if (acquisitions === 0) {
+    releaseAcquisitionIdle?.();
+    releaseAcquisitionIdle = null;
+    acquisitionIdle = Promise.resolve();
+  }
+}
+
+async function discardHandle(db: OpeningsSqlDatabase): Promise<void> {
+  await db.close().catch(() => undefined);
+}
+
+/** Block new guest connections, drain in-flight work, then close the live handle. */
+export async function beginGuestDatabaseRestore(): Promise<void> {
+  restoreHold = true;
+  connectionEpoch += 1;
+  await flight;
+  await acquisitionIdle;
+  await closeSharedGuestDatabase();
+}
+
+export function endGuestDatabaseRestore(): void {
+  restoreHold = false;
 }
 
 /** One connection for the admitted guest file. Callers must not close it. */
 export async function acquireGuestDatabase(): Promise<OpeningsSqlDatabase> {
-  if (shared && shared.usable !== false) return shared;
-  if (shared) {
-    const stale = shared;
-    shared = null;
-    await stale.close().catch(() => undefined);
+  assertGuestDatabaseAvailable();
+  const epoch = connectionEpoch;
+  beginAcquisition();
+  try {
+    if (shared && shared.usable !== false) return shared;
+    if (shared) {
+      const stale = shared;
+      shared = null;
+      await stale.close().catch(() => undefined);
+    }
+    const db = await opener();
+    opens += 1;
+    if (restoreHold || epoch !== connectionEpoch) {
+      await discardHandle(db);
+      throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
+    }
+    await db.exec('PRAGMA busy_timeout = 5000');
+    if (restoreHold || epoch !== connectionEpoch) {
+      await discardHandle(db);
+      throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
+    }
+    shared = db;
+    return db;
+  } finally {
+    endAcquisition();
   }
-  const db = await opener();
-  opens += 1;
-  await db.exec('PRAGMA busy_timeout = 5000');
-  shared = db;
-  return db;
 }
 
 export function admittedGuestSpace(): GuestSpaceResult | null {
@@ -77,6 +150,7 @@ export async function withGuestDatabase<T>(
   work: (db: OpeningsSqlDatabase, spaceId: string) => Promise<T>,
 ): Promise<T> {
   const run = flight.then(async () => {
+    assertGuestDatabaseAvailable();
     const space = admitted ?? (await admitGuestAccess());
     if (space.status === 'protected' || !space.spaceId) {
       throw new SqlitePreviewError(space.reason ?? 'sqlitepreview_protected');

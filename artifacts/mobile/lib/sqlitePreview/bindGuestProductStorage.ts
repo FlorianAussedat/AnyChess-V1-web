@@ -55,10 +55,10 @@ async function adoptGuestMastery(): Promise<void> {
   }
 }
 
-export async function bindGuestProductStorage(): Promise<GuestSpaceResult> {
+export async function bindGuestProductStorage(options?: { force?: boolean }): Promise<GuestSpaceResult> {
   const space = await admitGuestAccess();
   if (space.status === 'protected' || !space.spaceId) return space;
-  if (!bound) {
+  if (!bound || options?.force) {
     const db = await acquireGuestDatabase();
     bindOpeningsSqliteDatabase(db);
     setActiveGameLibraryStore(createGuestGameLibraryStore());
@@ -67,7 +67,8 @@ export async function bindGuestProductStorage(): Promise<GuestSpaceResult> {
   await adoptGuestLanguage();
   await adoptGuestMastery();
   await adoptRecordedGuestProgress();
-  await preferencesStore.ensureLoaded();
+  if (options?.force) await preferencesStore.reloadFromStorage();
+  else await preferencesStore.ensureLoaded();
   await loadActivitySessions();
   // Openings screens wait on sessionReady. Hydrate only the offline, unconfigured
   // session. A configured Supabase client is refused rather than contacted.

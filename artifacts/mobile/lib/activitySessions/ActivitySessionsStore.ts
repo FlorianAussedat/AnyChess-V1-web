@@ -174,6 +174,13 @@ export async function __hydrateActivitySessionsFromStorageForTests(): Promise<Ac
   return loadActivitySessions();
 }
 
+/** Re-read persisted sessions after the guest database was replaced. */
+export async function reloadActivitySessionsFromStorage(): Promise<ActivitySessionsDocument> {
+  memory = null;
+  loadPromise = null;
+  return loadActivitySessions();
+}
+
 export function subscribeActivitySessions(listener: Listener): () => void {
   listeners.add(listener);
   if (memory) listener(memory);

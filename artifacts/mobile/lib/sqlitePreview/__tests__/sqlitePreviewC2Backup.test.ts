@@ -168,7 +168,7 @@ describe('SQLite preview C2 and backup counterexamples', () => {
     }
   });
 
-  it('refuses an empty catalog object and keeps the last valid generation', async () => {
+  it('keeps the last valid generation when the published catalog object is empty', async () => {
     const { root, dbPath } = await guestDb('guest-empty-catalog');
     const backupRoot = join(root, 'backups');
     try {
@@ -180,17 +180,19 @@ describe('SQLite preview C2 and backup counterexamples', () => {
         id: 'gen-1',
       });
       await writeFile(join(backupRoot, 'catalog.json'), '{}\n');
-      await assert.rejects(
-        () =>
-          publishGenerationBackup({
-            root: backupRoot,
-            sourceDb: dbPath,
-            spaceId: 'guest-empty-catalog',
-            generation: '1',
-            id: 'gen-2',
-          }),
-        /sqlitepreview_backup_catalog_unknown/,
-      );
+      const discovered = await catalogState(backupRoot);
+      assert.equal(discovered.currentId, 'gen-1');
+      assert.equal((await stat(join(backupRoot, 'gen-1', 'snapshot.db'))).isFile(), true);
+      await publishGenerationBackup({
+        root: backupRoot,
+        sourceDb: dbPath,
+        spaceId: 'guest-empty-catalog',
+        generation: '1',
+        id: 'gen-2',
+      });
+      const catalog = await catalogState(backupRoot);
+      assert.equal(catalog.currentId, 'gen-2');
+      assert.equal(catalog.previousId, 'gen-1');
       assert.equal((await stat(join(backupRoot, 'gen-1', 'snapshot.db'))).isFile(), true);
     } finally {
       await rm(root, { recursive: true, force: true });

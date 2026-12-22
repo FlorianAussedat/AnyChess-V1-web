@@ -1,0 +1,194 @@
+/**
+ * Product entry points for local SQLite Essai backup and restore.
+ * Accounts, owner transfer, cloud sync, and historical .anychess files stay closed.
+ */
+import { SQLITE_PREVIEW_GENERATION } from './constants.ts';
+import {
+  catalogState,
+  publishGenerationBackup,
+  readPublishedBackup,
+  recoverActiveFromRollback,
+  restoreGenerationToActive,
+  type BackupManifest,
+  type Catalog,
+  type GenerationBackupRuntime,
+} from './generationBackupProtocol.ts';
+import { readGuestBackupInventory, type GuestBackupInventory } from './guestSnapshotValidate.ts';
+import {
+  acquireGuestDatabase,
+  admittedGuestSpace,
+  beginGuestDatabaseRestore,
+  endGuestDatabaseRestore,
+  readGuestDocument,
+} from './guestAccess.ts';
+import { bindGuestProductStorage } from './bindGuestProductStorage.ts';
+import { randomBackupHex } from './backupDigest.ts';
+import { SqlitePreviewError } from './errors.ts';
+import { joinBackupPath } from './backupFs.ts';
+import { backupSavedAtMs } from './guestBackupPresentation.ts';
+import { reloadGuestStoresAfterRestore } from './reloadGuestStoresAfterRestore.ts';
+
+export type GuestBackupRuntimeContext = {
+  runtime: GenerationBackupRuntime;
+  root: string;
+  activeDb: string;
+  readSnapshotInventory?: (snapshotPath: string) => Promise<GuestBackupInventory>;
+};
+
+export type GuestBackupCard = {
+  id: string;
+  manifest: BackupManifest | null;
+  inventory: GuestBackupInventory | null;
+  savedAtMs: number | null;
+  valid: boolean;
+};
+
+let injected: GuestBackupRuntimeContext | null = null;
+let rebindAfterRestore: () => Promise<void> = async () => {
+  const space = await bindGuestProductStorage({ force: true });
+  if (space.status === 'protected' || !space.spaceId) {
+    throw new SqlitePreviewError(space.reason ?? 'sqlitepreview_protected');
+  }
+};
+
+export function setGuestBackupRuntimeForTests(context: GuestBackupRuntimeContext | null): void {
+  injected = context;
+}
+
+export function setGuestBackupRebindForTests(rebind: (() => Promise<void>) | null): void {
+  rebindAfterRestore = rebind ?? (async () => {
+    const space = await bindGuestProductStorage({ force: true });
+    if (space.status === 'protected' || !space.spaceId) {
+      throw new SqlitePreviewError(space.reason ?? 'sqlitepreview_protected');
+    }
+  });
+}
+
+async function context(): Promise<GuestBackupRuntimeContext> {
+  if (injected) return injected;
+  const native = await import('./nativeBackupRuntime.ts');
+  return {
+    runtime: native.createNativeGenerationBackupRuntime(),
+    root: await native.nativeGuestBackupRoot(),
+    activeDb: await native.nativeGuestDatabasePath(),
+  };
+}
+
+function requireGuestSpace(): { spaceId: string; generation: string } {
+  const space = admittedGuestSpace();
+  if (!space?.spaceId || space.status === 'protected') {
+    throw new Error(space?.reason ?? 'sqlitepreview_protected');
+  }
+  return { spaceId: space.spaceId, generation: space.generation ?? SQLITE_PREVIEW_GENERATION };
+}
+
+export async function readLiveGuestBackupInventory(): Promise<GuestBackupInventory> {
+  const db = await acquireGuestDatabase();
+  return readGuestBackupInventory(db);
+}
+
+export async function readGuestBackupCatalog(): Promise<Catalog> {
+  const current = await context();
+  return catalogState(current.runtime, current.root);
+}
+
+export async function readGuestBackupGeneration(backupId: string): Promise<BackupManifest> {
+  const current = await context();
+  return readPublishedBackup(current.runtime, current.root, backupId);
+}
+
+export async function readCurrentGuestBackup(): Promise<BackupManifest | null> {
+  const current = await context();
+  const catalog = await catalogState(current.runtime, current.root);
+  if (catalog.currentId) {
+    try {
+      return await readPublishedBackup(current.runtime, current.root, catalog.currentId);
+    } catch {
+      if (!catalog.previousId) return null;
+    }
+  }
+  return null;
+}
+
+export async function createGuestGenerationBackup(): Promise<BackupManifest> {
+  const space = requireGuestSpace();
+  const current = await context();
+  const id = `gen-${Date.now()}-${await randomBackupHex(3)}`;
+  return publishGenerationBackup(current.runtime, {
+    root: current.root,
+    sourceDb: current.activeDb,
+    spaceId: space.spaceId,
+    generation: space.generation,
+    id,
+  });
+}
+
+export async function restoreGuestGenerationBackup(backupId: string): Promise<BackupManifest> {
+  if (/\.anychess$/i.test(backupId)) throw new Error('sqlitepreview_restore_legacy_refused');
+  const space = requireGuestSpace();
+  const current = await context();
+  await beginGuestDatabaseRestore();
+  let swapped = false;
+  try {
+    const manifest = await restoreGenerationToActive(current.runtime, {
+      root: current.root,
+      backupId,
+      activeDb: current.activeDb,
+      expectedSpaceId: space.spaceId,
+      expectedGeneration: space.generation,
+    });
+    swapped = true;
+    endGuestDatabaseRestore();
+    await rebindAfterRestore();
+    await reloadGuestStoresAfterRestore();
+    if (admittedGuestSpace()?.spaceId) {
+      await readGuestDocument('anychess.preferences.user.v1');
+    }
+    const rebound = admittedGuestSpace();
+    if (rebound?.status === 'protected') {
+      throw new SqlitePreviewError(rebound.reason ?? 'sqlitepreview_protected');
+    }
+    return manifest;
+  } catch (error) {
+    await beginGuestDatabaseRestore();
+    try {
+      if (swapped) {
+        await recoverActiveFromRollback(current.runtime, {
+          activeDb: current.activeDb,
+          expectedSpaceId: space.spaceId,
+          expectedGeneration: space.generation,
+        });
+      }
+    } catch (rollbackError) {
+      endGuestDatabaseRestore();
+      throw rollbackError;
+    }
+    endGuestDatabaseRestore();
+    await rebindAfterRestore().catch(() => undefined);
+    await reloadGuestStoresAfterRestore().catch(() => undefined);
+    throw error;
+  }
+}
+
+async function snapshotInventory(snapshotPath: string): Promise<GuestBackupInventory> {
+  const current = await context();
+  if (current.readSnapshotInventory) return current.readSnapshotInventory(snapshotPath);
+  const native = await import('./nativeBackupRuntime.ts');
+  return native.readNativeGuestBackupInventory(snapshotPath);
+}
+
+export async function readGuestBackupCard(backupId: string): Promise<GuestBackupCard> {
+  const current = await context();
+  const snapshotPath = joinBackupPath(current.root, backupId, 'snapshot.db');
+  const modifiedAt = current.runtime.fs.modifiedAt
+    ? await current.runtime.fs.modifiedAt(snapshotPath)
+    : null;
+  const savedAtMs = backupSavedAtMs(backupId, modifiedAt);
+  try {
+    const manifest = await readPublishedBackup(current.runtime, current.root, backupId);
+    const inventory = await snapshotInventory(snapshotPath);
+    return { id: backupId, manifest, inventory, savedAtMs, valid: true };
+  } catch {
+    return { id: backupId, manifest: null, inventory: null, savedAtMs, valid: false };
+  }
+}
