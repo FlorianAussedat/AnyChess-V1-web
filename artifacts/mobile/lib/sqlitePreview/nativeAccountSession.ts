@@ -14,9 +14,12 @@ import {
 import { databaseNameForOwner } from './ownerFiles.ts';
 import {
   admitSqlitePreviewSpace,
+  beginSqlitePreviewOwnerTransition,
   bindSqlitePreviewDatabaseOpener,
   closeSharedGuestDatabase,
+  endSqlitePreviewOwnerTransition,
 } from './guestAccess.ts';
+import { publishGuestProductReload } from './guestProductReload.ts';
 import { openAccountSpace } from './accountSpace.ts';
 import { openNativeSqlitePreviewNamedDatabase, statNativeSqlitePreviewFile } from './nativeRuntime.ts';
 import { createNativeSpaceId } from './nativeRuntime.ts';
@@ -50,7 +53,7 @@ async function nativeDeps(): Promise<AccountSessionDeps> {
       return coordinatorDb;
     },
     async closeOwnerDatabase() {
-      await closeSharedGuestDatabase();
+      await beginSqlitePreviewOwnerTransition();
       await closeCoordinatorDatabase();
     },
     async databaseExists(owner) {
@@ -99,10 +102,29 @@ async function admitOwner(owner: string): Promise<GuestSpaceResult> {
 async function afterOwnerChange(space: GuestSpaceResult): Promise<GuestSpaceResult> {
   await closeSharedGuestDatabase();
   await closeCoordinatorDatabase();
-  await admitOwner(space.owner ?? SQLITE_PREVIEW_OWNER);
+  if (space.status === 'protected' || !space.owner) {
+    admitSqlitePreviewSpace(space);
+    endSqlitePreviewOwnerTransition();
+    publishGuestProductReload();
+    return space;
+  }
+  await admitOwner(space.owner);
+  endSqlitePreviewOwnerTransition();
   await bindGuestProductStorage({ force: true });
   await reloadGuestStoresAfterOwnerChange();
   return space;
+}
+
+function protectedSpace(reason: string): GuestSpaceResult {
+  return {
+    status: 'protected',
+    spaceId: null,
+    owner: null,
+    origin: null,
+    generation: null,
+    reason,
+    empty: false,
+  };
 }
 
 export async function readNativeSignedInEmail(): Promise<string | null> {
@@ -113,11 +135,27 @@ export async function readNativeSignedInEmail(): Promise<string | null> {
 
 export async function bootNativeAccountSession(): Promise<void> {
   const deps = await nativeDeps();
-  await resumeSqlitePreviewOwnerTransition(deps);
+  try {
+    await resumeSqlitePreviewOwnerTransition(deps);
+  } finally {
+    endSqlitePreviewOwnerTransition();
+  }
+}
+
+export async function readBootAccountSession(): Promise<{ owner: string | null; status: 'open' | 'protected' } | null> {
+  const session = await readActiveOwnerSession(await nativeDeps());
+  if (!session) return null;
+  if (session.state === 'protected') return { owner: session.owner, status: 'protected' };
+  return { owner: session.owner, status: 'open' };
 }
 
 export async function readBootAccountSpace(): Promise<GuestSpaceResult | null> {
   const session = await readActiveOwnerSession(await nativeDeps());
+  if (session?.state === 'protected') {
+    const space = protectedSpace(session.intentPhase ?? 'sqlitepreview_logout_guest_unavailable');
+    admitSqlitePreviewSpace(space);
+    return space;
+  }
   if (!session?.owner || session.owner === SQLITE_PREVIEW_OWNER) return null;
   return admitOwner(session.owner);
 }
@@ -127,26 +165,52 @@ export async function createNativeSqlitePreviewAccount(input: {
   password: string;
   adoptGuest: boolean;
 }) {
-  const created = await createSqlitePreviewAccount(await nativeDeps(), input);
-  await afterOwnerChange(created.space);
-  return created;
+  try {
+    const created = await createSqlitePreviewAccount(await nativeDeps(), input);
+    await afterOwnerChange(created.space);
+    return created;
+  } finally {
+    endSqlitePreviewOwnerTransition();
+  }
 }
 
 export async function signInNativeSqlitePreviewAccount(email: string, password: string) {
-  const signed = await signInSqlitePreviewAccount(await nativeDeps(), email, password);
-  await afterOwnerChange(signed.space);
-  return signed;
+  try {
+    const signed = await signInSqlitePreviewAccount(await nativeDeps(), email, password);
+    await afterOwnerChange(signed.space);
+    return signed;
+  } finally {
+    endSqlitePreviewOwnerTransition();
+  }
 }
 
 export async function signOutNativeSqlitePreviewAccount() {
-  const space = await signOutSqlitePreviewAccount(await nativeDeps());
-  const { bootSqlitePreviewGuest } = await import('./boot.ts');
-  bindSqlitePreviewDatabaseOpener(() => openNativeSqlitePreviewNamedDatabase(databaseNameForOwner(SQLITE_PREVIEW_OWNER)));
-  await closeSharedGuestDatabase();
-  await closeCoordinatorDatabase();
-  const guest = await bootSqlitePreviewGuest();
-  admitSqlitePreviewSpace(guest);
-  await bindGuestProductStorage({ force: true });
-  await reloadGuestStoresAfterOwnerChange();
-  return space;
+  try {
+    const space = await signOutSqlitePreviewAccount(await nativeDeps());
+    endSqlitePreviewOwnerTransition();
+    const { bootSqlitePreviewGuest } = await import('./boot.ts');
+    bindSqlitePreviewDatabaseOpener(() => openNativeSqlitePreviewNamedDatabase(databaseNameForOwner(SQLITE_PREVIEW_OWNER)));
+    await closeSharedGuestDatabase();
+    await closeCoordinatorDatabase();
+    let guest: GuestSpaceResult;
+    try {
+      guest = await bootSqlitePreviewGuest();
+    } catch (error) {
+      guest = protectedSpace(error instanceof Error ? error.message : 'sqlitepreview_logout_guest_unavailable');
+    }
+    if (guest.status === 'protected' || !guest.spaceId) {
+      const protectedResult = guest.status === 'protected' ? guest : protectedSpace(guest.reason ?? 'sqlitepreview_logout_guest_unavailable');
+      admitSqlitePreviewSpace(protectedResult);
+      endSqlitePreviewOwnerTransition();
+      publishGuestProductReload();
+      return protectedResult;
+    }
+    admitSqlitePreviewSpace(guest);
+    endSqlitePreviewOwnerTransition();
+    await bindGuestProductStorage({ force: true });
+    await reloadGuestStoresAfterOwnerChange();
+    return space;
+  } finally {
+    endSqlitePreviewOwnerTransition();
+  }
 }

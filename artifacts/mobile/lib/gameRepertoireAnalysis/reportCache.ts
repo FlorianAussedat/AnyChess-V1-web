@@ -2,11 +2,13 @@
  * In-memory cache for repertoire analysis reports.
  * Fingerprint includes repertoire content revisions, game identity, side, account.
  */
+import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
 import type { GameRepertoireReport } from './types.ts';
 
 type CacheEntry = {
   report: GameRepertoireReport;
   fingerprint: string;
+  scope: number;
 };
 
 const MAX_ENTRIES = 32;
@@ -75,7 +77,7 @@ export function getCachedGameRepertoireReport(
   const key = cacheKey(gameId, userSide, accountId);
   const hit = cache.get(key);
   if (!hit) return null;
-  if (hit.fingerprint !== fingerprint) {
+  if (!privateCacheMatches(hit.scope) || hit.fingerprint !== fingerprint) {
     cache.delete(key);
     return null;
   }
@@ -93,7 +95,7 @@ export function setCachedGameRepertoireReport(
   accountId?: string | null,
 ): void {
   const key = cacheKey(gameId, userSide, accountId);
-  cache.set(key, { report, fingerprint });
+  cache.set(key, { report, fingerprint, scope: privateDataScope() });
   trimCache();
 }
 

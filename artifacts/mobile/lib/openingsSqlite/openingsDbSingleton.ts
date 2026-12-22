@@ -45,8 +45,8 @@ export async function getOpeningsSqliteDb(): Promise<OpeningsSqlDatabase> {
     } else if (canUseExpoSqlite()) {
       const { isSqlitePreviewRuntime } = await import('../sqlitePreview/runtime.ts');
       if (isSqlitePreviewRuntime()) {
-        const { openNativeSqlitePreviewDatabase } = await import('../sqlitePreview/nativeRuntime.ts');
-        db = await openNativeSqlitePreviewDatabase();
+        const { acquireGuestDatabase } = await import('../sqlitePreview/guestAccess.ts');
+        db = await acquireGuestDatabase();
       } else {
         // Native APK / Expo Go: never fall back to RAM — packaging must include expo-sqlite.
         const { ExpoOpeningsSqlDatabase } = await import('./ExpoOpeningsSqlDatabase.ts');

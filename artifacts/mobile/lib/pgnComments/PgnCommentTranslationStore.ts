@@ -1,3 +1,4 @@
+import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
@@ -35,6 +36,7 @@ function validate(parsed: unknown): PgnTranslationSnapshot | null {
 export class PgnCommentTranslationStore {
   private snapshot: PgnTranslationSnapshot | null = null;
   private cacheEpoch = 0;
+  private loadedScope = 0;
   private readonly listeners = new Set<() => void>();
   private readonly storage: KeyValueStorage;
 
@@ -54,16 +56,20 @@ export class PgnCommentTranslationStore {
   }
 
   async ensureLoaded(): Promise<PgnTranslationSnapshot> {
-    if (this.snapshot) return this.snapshot;
+    if (this.snapshot && privateCacheMatches(this.loadedScope)) return this.snapshot;
+    this.snapshot = null;
     const epoch = this.cacheEpoch;
+    const scope = privateDataScope();
     const result = await loadStoredJson(this.storage, KEY, emptySnapshot(), validate);
-    if (epoch !== this.cacheEpoch) return this.ensureLoaded();
+    if (epoch !== this.cacheEpoch || !privateCacheMatches(scope)) return this.ensureLoaded();
     this.snapshot = result.value;
+    this.loadedScope = scope;
     return this.snapshot;
   }
 
   getSnapshot(): PgnTranslationSnapshot {
-    return this.snapshot ?? emptySnapshot();
+    if (!this.snapshot || !privateCacheMatches(this.loadedScope)) return emptySnapshot();
+    return this.snapshot;
   }
 
   getRecord(anchor: PgnCommentAnchor): PgnCommentTranslationRecord | undefined {
@@ -169,6 +175,7 @@ export class PgnCommentTranslationStore {
   discardCachedSnapshot(): void {
     this.cacheEpoch++;
     this.snapshot = null;
+    this.loadedScope = -1;
   }
 
   resetForTests(): void {
@@ -176,7 +183,7 @@ export class PgnCommentTranslationStore {
   }
 
   private async persist(): Promise<void> {
-    if (!this.snapshot) return;
+    if (!this.snapshot || !privateCacheMatches(this.loadedScope)) return;
     await this.storage.setItem(KEY, JSON.stringify(this.snapshot));
   }
 }

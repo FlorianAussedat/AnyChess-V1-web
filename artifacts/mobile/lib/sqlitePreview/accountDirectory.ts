@@ -33,6 +33,12 @@ export async function ensureAccountDirectorySchema(db: OpeningsSqlDatabase): Pro
       intent_to TEXT,
       intent_phase TEXT
     );
+    CREATE TABLE IF NOT EXISTS account_creations (
+      email TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL,
+      adopt_guest INTEGER NOT NULL,
+      phase TEXT NOT NULL
+    );
   `);
 }
 
@@ -66,6 +72,60 @@ export async function readLocalAccountEmail(
   return row?.email ?? null;
 }
 
+export async function findLocalAccountByEmail(
+  db: OpeningsSqlDatabase,
+  email: string,
+): Promise<LocalAccount | null> {
+  const normalized = normalizeAccountEmail(email);
+  const row = await db.getFirst<{ owner_id: string; email: string }>(
+    'SELECT owner_id, email FROM local_accounts WHERE email = ?',
+    [normalized],
+  );
+  if (!row) return null;
+  return { ownerId: row.owner_id, email: row.email };
+}
+
+export type AccountCreationRow = {
+  email: string;
+  ownerId: string;
+  adoptGuest: boolean;
+  phase: 'started' | 'filed' | 'done';
+};
+
+export async function readAccountCreation(
+  db: OpeningsSqlDatabase,
+  email: string,
+): Promise<AccountCreationRow | null> {
+  const normalized = normalizeAccountEmail(email);
+  const row = await db.getFirst<{
+    email: string;
+    owner_id: string;
+    adopt_guest: number;
+    phase: string;
+  }>('SELECT email, owner_id, adopt_guest, phase FROM account_creations WHERE email = ?', [normalized]);
+  if (!row) return null;
+  if (row.phase !== 'started' && row.phase !== 'filed' && row.phase !== 'done') {
+    throw new Error('sqlitepreview_creation_unknown');
+  }
+  return {
+    email: row.email,
+    ownerId: row.owner_id,
+    adoptGuest: row.adopt_guest === 1,
+    phase: row.phase,
+  };
+}
+
+export async function writeAccountCreation(db: OpeningsSqlDatabase, row: AccountCreationRow): Promise<void> {
+  await db.run(
+    `INSERT INTO account_creations (email, owner_id, adopt_guest, phase) VALUES (?, ?, ?, ?)
+     ON CONFLICT(email) DO UPDATE SET
+       owner_id = excluded.owner_id,
+       adopt_guest = excluded.adopt_guest,
+       phase = excluded.phase`,
+    [row.email, row.ownerId, row.adoptGuest ? 1 : 0, row.phase],
+  );
+}
+
 export async function authenticateLocalAccount(
   db: OpeningsSqlDatabase,
   email: string,
@@ -87,7 +147,7 @@ export type SessionRow = {
   spaceId: string | null;
   databaseName: string;
   epoch: number;
-  state: 'open' | 'transitioning';
+  state: 'open' | 'transitioning' | 'protected';
   intentFrom: string | null;
   intentTo: string | null;
   intentPhase: string | null;
@@ -105,7 +165,9 @@ export async function readSessionRow(db: OpeningsSqlDatabase): Promise<SessionRo
     intent_phase: string | null;
   }>('SELECT owner, space_id, database_name, epoch, state, intent_from, intent_to, intent_phase FROM session_state WHERE id = 1');
   if (!row) return null;
-  if (row.state !== 'open' && row.state !== 'transitioning') throw new Error('sqlitepreview_session_unknown');
+  if (row.state !== 'open' && row.state !== 'transitioning' && row.state !== 'protected') {
+    throw new Error('sqlitepreview_session_unknown');
+  }
   return {
     owner: row.owner,
     spaceId: row.space_id,

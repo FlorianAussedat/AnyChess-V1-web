@@ -5,6 +5,7 @@
  * document. Invalid fields fall back individually; AsyncStorage failures never
  * throw to callers.
  */
+import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
@@ -195,6 +196,7 @@ type PrefsListener = (prefs: UserPreferences) => void;
 export class PreferencesStore {
   private prefs: UserPreferences = defaultUserPreferences();
   private loaded = false;
+  private loadedScope = 0;
   private loadFailed = false;
   private writes: Promise<unknown> = Promise.resolve();
   private hydrated = false;
@@ -220,6 +222,7 @@ export class PreferencesStore {
   }
 
   getPreferences(): UserPreferences {
+    if (!this.loaded || !privateCacheMatches(this.loadedScope)) return defaultUserPreferences();
     return this.prefs;
   }
 
@@ -227,23 +230,28 @@ export class PreferencesStore {
   async loadForStartup(): Promise<void> {
     const prefs = await this.loadOrMigrate(true);
     this.prefs = prefs;
+    this.loadedScope = privateDataScope();
     this.loaded = this.hydrated = true;
     this.loadFailed = false;
     this.listeners.forEach(listener => listener(prefs));
   }
 
   async ensureLoaded(): Promise<UserPreferences> {
-    if (this.loaded) return this.prefs;
-    if (!this.loadPromise) {
+    if (this.loaded && privateCacheMatches(this.loadedScope)) return this.prefs;
+    this.loaded = false;
+    if (!this.loadPromise || !privateCacheMatches(this.loadedScope)) {
+      const scope = privateDataScope();
       this.loadPromise = (async () => {
         try {
           const migrated = await this.loadOrMigrate();
+          if (!privateCacheMatches(scope)) return this.ensureLoaded();
           this.prefs = migrated;
+          this.loadedScope = scope;
           this.loadFailed = false;
         } catch {
           this.loadFailed = true;
         } finally {
-          this.loaded = !this.loadFailed;
+          this.loaded = !this.loadFailed && privateCacheMatches(scope);
           this.hydrated = true;
           this.loadPromise = null;
           this.listeners.forEach((l) => l(this.prefs));
@@ -264,9 +272,13 @@ export class PreferencesStore {
     try {
       raw = await this.storage.getItem(StorageKeys.userPreferences.key);
     } catch {
-      return this.prefs;
+      return this.getPreferences();
     }
-    if (raw == null || raw === '') return this.prefs;
+    if (!privateCacheMatches(this.loadedScope)) {
+      this.loaded = false;
+      this.prefs = defaultUserPreferences();
+    }
+    if (raw == null || raw === '') return this.getPreferences();
     this.loaded = false;
     this.loadPromise = null;
     return this.ensureLoaded();

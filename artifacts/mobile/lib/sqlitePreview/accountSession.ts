@@ -2,14 +2,18 @@
  * Serialized owner transitions for SQLite Essai.
  * A transition writes an intent before closing the previous owner file.
  * Interruption never deletes either file and never opens a mixed owner.
+ * A logout that cannot reopen the guest space stays protected.
  */
 import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { SQLITE_PREVIEW_DB_NAME, SQLITE_PREVIEW_OWNER } from './constants.ts';
 import {
   authenticateLocalAccount,
   ensureAccountDirectorySchema,
+  findLocalAccountByEmail,
+  readAccountCreation,
   readSessionRow,
   registerLocalAccount,
+  writeAccountCreation,
   writeSessionRow,
   type LocalAccount,
 } from './accountDirectory.ts';
@@ -22,6 +26,8 @@ export type AccountTransitionFaults = {
   afterIntent?: () => Promise<void> | void;
   afterClose?: () => Promise<void> | void;
   afterOpen?: () => Promise<void> | void;
+  afterRegister?: () => Promise<void> | void;
+  afterFile?: () => Promise<void> | void;
 };
 
 export type AccountSessionDeps = {
@@ -44,6 +50,18 @@ function serialize<T>(work: () => Promise<T>): Promise<T> {
   return run;
 }
 
+function protectedGuestResult(reason: string): GuestSpaceResult {
+  return {
+    status: 'protected',
+    spaceId: null,
+    owner: null,
+    origin: null,
+    generation: null,
+    reason,
+    empty: false,
+  };
+}
+
 async function publishOpen(
   deps: AccountSessionDeps,
   owner: string,
@@ -60,6 +78,24 @@ async function publishOpen(
     intentTo: null,
     intentPhase: null,
   });
+}
+
+async function publishProtected(
+  deps: AccountSessionDeps,
+  current: { owner: string; spaceId: string | null; epoch: number; intentFrom: string | null; intentTo: string | null },
+  reason: string,
+): Promise<GuestSpaceResult> {
+  await writeSessionRow(deps.sessionDb, {
+    owner: current.intentTo ?? SQLITE_PREVIEW_OWNER,
+    spaceId: null,
+    databaseName: databaseNameForOwner(current.intentTo ?? SQLITE_PREVIEW_OWNER),
+    epoch: current.epoch + 1,
+    state: 'protected',
+    intentFrom: current.intentFrom,
+    intentTo: current.intentTo,
+    intentPhase: reason,
+  });
+  return protectedGuestResult(reason);
 }
 
 export async function readActiveOwnerSession(deps: AccountSessionDeps) {
@@ -92,6 +128,9 @@ async function switchOwnerUnlocked(
   await ensureAccountDirectorySchema(deps.sessionDb);
   const current = await readSessionRow(deps.sessionDb);
   if (current?.state === 'transitioning') throw new Error('sqlitepreview_transition_in_progress');
+  if (current?.state === 'protected' && nextOwner !== SQLITE_PREVIEW_OWNER) {
+    // Explicit sign-in after a protected logout is allowed. Silent reopen is not.
+  }
   const from = current?.owner ?? SQLITE_PREVIEW_OWNER;
   const epoch = current?.epoch ?? 0;
   if (from === nextOwner && current?.state === 'open') return openOwner(deps, nextOwner);
@@ -136,7 +175,11 @@ export async function resumeSqlitePreviewOwnerTransition(deps: AccountSessionDep
   return serialize(async () => {
     await ensureAccountDirectorySchema(deps.sessionDb);
     const current = await readSessionRow(deps.sessionDb);
-    if (!current || current.state !== 'transitioning') return null;
+    if (!current) return null;
+    if (current.state === 'protected') {
+      return protectedGuestResult(current.intentPhase ?? 'sqlitepreview_logout_guest_unavailable');
+    }
+    if (current.state !== 'transitioning') return null;
     const target = current.intentTo;
     const source = current.intentFrom ?? SQLITE_PREVIEW_OWNER;
     if (!target) throw new Error('sqlitepreview_transition_unknown');
@@ -145,13 +188,57 @@ export async function resumeSqlitePreviewOwnerTransition(deps: AccountSessionDep
       const opened = await openOwner(deps, target);
       await publishOpen(deps, target, opened, current.epoch + 1);
       return opened;
-    } catch {
+    } catch (error) {
       await deps.closeOwnerDatabase();
+      if (target === SQLITE_PREVIEW_OWNER) {
+        return publishProtected(
+          deps,
+          current,
+          error instanceof Error ? error.message : 'sqlitepreview_logout_guest_unavailable',
+        );
+      }
       const restored = await openOwner(deps, source);
       await publishOpen(deps, source, restored, current.epoch + 1);
       return restored;
     }
   });
+}
+
+async function finishAccountFile(
+  deps: AccountSessionDeps,
+  ownerId: string,
+  adoptGuest: boolean,
+): Promise<void> {
+  const exists = await deps.databaseExists(ownerId);
+  if (adoptGuest) {
+    if (!exists) await deps.copyGuestFileToAccount(ownerId);
+    const db = await deps.openOwnerDatabase(ownerId);
+    try {
+      try {
+        await readNativeIdentity(db, ownerId);
+      } catch {
+        await adoptGuestDatabaseIntoAccount(db, ownerId);
+      }
+    } finally {
+      await deps.closeOwnerDatabase();
+    }
+    return;
+  }
+  if (!exists) {
+    const db = await deps.openOwnerDatabase(ownerId);
+    try {
+      await createAccountSpace(db, ownerId, await deps.createSpaceId());
+    } finally {
+      await deps.closeOwnerDatabase();
+    }
+    return;
+  }
+  const db = await deps.openOwnerDatabase(ownerId);
+  try {
+    await openAccountSpace(db, ownerId);
+  } finally {
+    await deps.closeOwnerDatabase();
+  }
 }
 
 export async function createSqlitePreviewAccount(
@@ -161,19 +248,39 @@ export async function createSqlitePreviewAccount(
 ): Promise<{ account: LocalAccount; space: GuestSpaceResult }> {
   return serialize(async () => {
     await ensureAccountDirectorySchema(deps.sessionDb);
-    const account = await registerLocalAccount(deps.sessionDb, input.email, input.password);
-    if (await deps.databaseExists(account.ownerId)) throw new Error('sqlitepreview_account_file_exists');
-    if (input.adoptGuest) {
-      await deps.copyGuestFileToAccount(account.ownerId);
-      const db = await deps.openOwnerDatabase(account.ownerId);
-      await adoptGuestDatabaseIntoAccount(db, account.ownerId);
-      await deps.closeOwnerDatabase();
+    const existing = await findLocalAccountByEmail(deps.sessionDb, input.email);
+    let account: LocalAccount;
+    if (existing) {
+      account = await authenticateLocalAccount(deps.sessionDb, input.email, input.password);
+      const creation = await readAccountCreation(deps.sessionDb, account.email);
+      if (!creation || creation.phase === 'done') throw new Error('sqlitepreview_account_exists');
+      if (creation.ownerId !== account.ownerId) throw new Error('sqlitepreview_creation_owner_mismatch');
+      if (creation.adoptGuest !== input.adoptGuest) throw new Error('sqlitepreview_creation_adopt_mismatch');
     } else {
-      const db = await deps.openOwnerDatabase(account.ownerId);
-      await createAccountSpace(db, account.ownerId, await deps.createSpaceId());
-      await deps.closeOwnerDatabase();
+      account = await registerLocalAccount(deps.sessionDb, input.email, input.password);
+      await writeAccountCreation(deps.sessionDb, {
+        email: account.email,
+        ownerId: account.ownerId,
+        adoptGuest: input.adoptGuest,
+        phase: 'started',
+      });
     }
+    await faults?.afterRegister?.();
+    await finishAccountFile(deps, account.ownerId, input.adoptGuest);
+    await writeAccountCreation(deps.sessionDb, {
+      email: account.email,
+      ownerId: account.ownerId,
+      adoptGuest: input.adoptGuest,
+      phase: 'filed',
+    });
+    await faults?.afterFile?.();
     const space = await switchOwnerUnlocked(deps, account.ownerId, faults);
+    await writeAccountCreation(deps.sessionDb, {
+      email: account.email,
+      ownerId: account.ownerId,
+      adoptGuest: input.adoptGuest,
+      phase: 'done',
+    });
     return { account, space };
   });
 }

@@ -7,6 +7,7 @@
  * All mutations share one write queue so deleting A cannot resurrect from a
  * concurrent save of B, and B cannot be wiped by A's removal.
  */
+import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
@@ -26,6 +27,7 @@ type Listener = (doc: ActivitySessionsDocument) => void;
 
 let storage: KeyValueStorage = defaultKeyValueStorage;
 let memory: ActivitySessionsDocument | null = null;
+let loadedScope = 0;
 let loadPromise: Promise<ActivitySessionsDocument> | null = null;
 let writeTail: Promise<void> = Promise.resolve();
 const listeners = new Set<Listener>();
@@ -177,6 +179,7 @@ export async function __hydrateActivitySessionsFromStorageForTests(): Promise<Ac
 /** Re-read persisted sessions after the guest database was replaced. */
 export async function reloadActivitySessionsFromStorage(): Promise<ActivitySessionsDocument> {
   memory = null;
+  loadedScope = -1;
   loadPromise = null;
   return loadActivitySessions();
 }
@@ -190,12 +193,14 @@ export function subscribeActivitySessions(listener: Listener): () => void {
 }
 
 export async function loadActivitySessions(): Promise<ActivitySessionsDocument> {
-  if (memory) {
+  if (memory && privateCacheMatches(loadedScope)) {
     const cleaned = stripEnded(memory);
     if (cleaned !== memory) memory = cleaned;
     return memory;
   }
-  if (loadPromise) return loadPromise;
+  memory = null;
+  if (loadPromise && privateCacheMatches(loadedScope)) return loadPromise;
+  const scope = privateDataScope();
   loadPromise = (async () => {
     const result = await loadStoredJson(
       storage,
@@ -203,7 +208,9 @@ export async function loadActivitySessions(): Promise<ActivitySessionsDocument> 
       EMPTY,
       parseDocument,
     );
+    if (!privateCacheMatches(scope)) return loadActivitySessions();
     memory = stripEnded(result.value ?? EMPTY);
+    loadedScope = scope;
     emit();
     return memory;
   })();
@@ -215,7 +222,8 @@ export async function loadActivitySessions(): Promise<ActivitySessionsDocument> 
 }
 
 export function getActivitySessionsSnapshot(): ActivitySessionsDocument {
-  return memory ? stripEnded(memory) : EMPTY;
+  if (!memory || !privateCacheMatches(loadedScope)) return EMPTY;
+  return stripEnded(memory);
 }
 
 export function listInProgressActivities(): ActivitySessionRecord[] {

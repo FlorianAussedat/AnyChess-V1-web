@@ -866,6 +866,12 @@ export async function recoverActiveFromRollback(
   if (!(await runtime.fs.exists(rollback))) throw new Error('sqlitepreview_restore_rollback_failed');
   const bytes = await runtime.fs.readBytes(rollback);
   if (bytes.length === 0) throw new Error('sqlitepreview_restore_rollback_failed');
+  // Refuse an unreadable or foreign rollback copy before it can replace the active file.
+  try {
+    await runtime.validateSnapshot(rollback, input.expectedSpaceId, input.expectedGeneration);
+  } catch {
+    throw new Error('sqlitepreview_restore_rollback_failed');
+  }
   if (await runtime.fs.exists(input.activeDb)) {
     const discard = `${input.activeDb}.discard-reopen`;
     await moveDatabaseFamily(runtime, input.activeDb, discard);

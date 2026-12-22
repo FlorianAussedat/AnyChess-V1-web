@@ -24,6 +24,7 @@ import { ANYCHESS_NAVY } from '@/lib/brand/splashTiming';
 import { holdNativeSplash } from '@/lib/brand/holdNativeSplash';
 import { useReleaseEphemeralOpeningSession } from '@/hooks/useReleaseEphemeralOpeningSession';
 import { bindGuestProductStorage } from '@/lib/sqlitePreview/bindGuestProductStorage';
+import { admittedGuestSpace } from '@/lib/sqlitePreview/guestAccess';
 import {
   consumeGuestRestoreRoute,
   guestProductReloadEpoch,
@@ -100,6 +101,8 @@ export default function SqlitePreviewLayout() {
   useEffect(() => {
     if (!restoreEpoch) return;
     queryClient.clear();
+    const space = admittedGuestSpace();
+    if (space) setBoot(space);
     const path = consumeGuestRestoreRoute();
     if (path) router.replace(path as '/sauvegardes');
   }, [restoreEpoch, router]);

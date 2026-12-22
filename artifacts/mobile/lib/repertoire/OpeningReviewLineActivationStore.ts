@@ -1,6 +1,7 @@
 /**
  * Persistence for per-line review activation (lot 03).
  */
+import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
@@ -27,6 +28,7 @@ function nowIso(): string {
 
 export class OpeningReviewLineActivationStore {
   private snapshot: OpeningReviewLineActivationSnapshot | null = null;
+  private loadedScope = 0;
   private loadPromise: Promise<OpeningReviewLineActivationSnapshot> | null = null;
   private writeChain: Promise<void> = Promise.resolve();
   private storage: KeyValueStorage;
@@ -62,11 +64,13 @@ export class OpeningReviewLineActivationStore {
 
   discardCachedSnapshot(): void {
     this.snapshot = null;
+    this.loadedScope = -1;
     this.loadPromise = null;
     this.emit();
   }
 
   getSnapshot(): OpeningReviewLineActivationSnapshot | null {
+    if (!this.snapshot || !privateCacheMatches(this.loadedScope)) return null;
     return this.snapshot;
   }
 
@@ -75,15 +79,22 @@ export class OpeningReviewLineActivationStore {
   }
 
   async ensureLoaded(): Promise<OpeningReviewLineActivationSnapshot> {
-    if (this.snapshot) return this.snapshot;
-    if (!this.loadPromise) {
+    if (this.snapshot && privateCacheMatches(this.loadedScope)) return this.snapshot;
+    this.snapshot = null;
+    if (!this.loadPromise || !privateCacheMatches(this.loadedScope)) {
+      const scope = privateDataScope();
       this.loadPromise = loadStoredJson(
         this.storage,
         KEY,
         emptyOpeningReviewLineActivation(),
         validateOpeningReviewLineActivation,
       ).then((loaded) => {
+        if (!privateCacheMatches(scope)) {
+          this.loadPromise = null;
+          return this.ensureLoaded();
+        }
         this.snapshot = loaded.value;
+        this.loadedScope = scope;
         this.loadPromise = null;
         this.emit();
         return this.snapshot!;
@@ -94,7 +105,7 @@ export class OpeningReviewLineActivationStore {
 
   private async persist(): Promise<void> {
     const snap = this.snapshot;
-    if (!snap) throw new Error('opening_review_activation_not_loaded');
+    if (!snap || !privateCacheMatches(this.loadedScope)) throw new Error('opening_review_activation_not_loaded');
     const run = async () => {
       await this.storage.setItem(KEY, JSON.stringify(snap));
     };

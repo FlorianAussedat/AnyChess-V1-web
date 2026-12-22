@@ -1,3 +1,4 @@
+import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
@@ -99,6 +100,7 @@ async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 
 export class PgnTranslationQueue {
   private snapshot: PgnTranslationQueueSnapshot | null = null;
+  private loadedScope = 0;
   private running = false;
   private pumping = false;
   private pumpQueued = false;
@@ -197,9 +199,13 @@ export class PgnTranslationQueue {
   }
 
   async ensureLoaded(): Promise<PgnTranslationQueueSnapshot> {
-    if (this.snapshot) return this.snapshot;
+    if (this.snapshot && privateCacheMatches(this.loadedScope)) return this.snapshot;
+    this.snapshot = null;
+    const scope = privateDataScope();
     const result = await loadStoredJson(this.storage, KEY, emptySnapshot(), validate);
+    if (!privateCacheMatches(scope)) return this.ensureLoaded();
     this.snapshot = result.value;
+    this.loadedScope = scope;
     if (Object.keys(this.snapshot.jobs).length > 0) {
       await this.persist();
     }
@@ -207,7 +213,8 @@ export class PgnTranslationQueue {
   }
 
   getSnapshot(): PgnTranslationQueueSnapshot {
-    return this.snapshot ?? emptySnapshot();
+    if (!this.snapshot || !privateCacheMatches(this.loadedScope)) return emptySnapshot();
+    return this.snapshot;
   }
 
   pendingCount(): number {
@@ -354,6 +361,7 @@ export class PgnTranslationQueue {
     this.cancelled = true;
     this.runGeneration += 1;
     this.snapshot = null;
+    this.loadedScope = -1;
     this.running = false;
     this.pumping = false;
     this.pumpQueued = false;
@@ -696,7 +704,7 @@ export class PgnTranslationQueue {
   }
 
   private async persist(): Promise<void> {
-    if (this.sealed || !this.snapshot) return;
+    if (this.sealed || !this.snapshot || !privateCacheMatches(this.loadedScope)) return;
     await this.storage.setItem(KEY, JSON.stringify(this.snapshot));
     this.emit();
   }

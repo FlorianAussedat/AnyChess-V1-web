@@ -6,6 +6,7 @@ import type { openPublishedStore } from './sqlite/publishedStore.ts';
  * Persistent Game Library store (dedicated versioned key).
  * v2 adds folders/subfolders; v1 snapshots migrate automatically.
  */
+import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
 import { mergeDocumentPayload } from '../cloud/mergeDocuments.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
@@ -200,6 +201,7 @@ export class GameLibraryStore {
   }
 
   private cache: GameLibrarySnapshot | null = null;
+  private cacheScope = 0;
   private baseline: string | null = null;
   /** Set when a read is invalid; never treat that as a durable empty snapshot. */
   private loadError: GameLibraryUnreadableError | null = null;
@@ -228,6 +230,7 @@ export class GameLibraryStore {
     this.published?.retire();
     if (this.rehearsal) this.published = undefined;
     this.cache = null;
+    this.cacheScope = -1;
     this.baseline = null;
     this.loadError = null;
   }
@@ -269,7 +272,9 @@ export class GameLibraryStore {
     try {
       raw = await this.storage.getItem(GAME_LIBRARY_STORAGE_KEY);
       if (epoch !== this.viewEpoch) throw Error('stale_library');
-      if (this.cache && !this.loadError && raw === this.baseline) return this.cache;
+      if (this.cache && privateCacheMatches(this.cacheScope) && !this.loadError && raw === this.baseline) {
+        return this.cache;
+      }
       this.baseline = raw;
     } catch (cause) {
       if (epoch !== this.viewEpoch) throw Error('stale_library');
@@ -288,6 +293,7 @@ export class GameLibraryStore {
       this.loadError = null;
       this.cache = emptyGameLibrarySnapshot();
       this.cache = await this.ensureUnfiledFolder(this.cache);
+      this.cacheScope = privateDataScope();
       return this.cache;
     }
 
@@ -310,6 +316,7 @@ export class GameLibraryStore {
     this.loadError = null;
     this.cache = result.value;
     this.cache = await this.ensureUnfiledFolder(this.cache);
+    this.cacheScope = privateDataScope();
     // Persist migration if we upgraded from v1.
     if (result.raw) {
       try {
@@ -342,6 +349,7 @@ export class GameLibraryStore {
     this.baseline = written;
     next = JSON.parse(written) as GameLibrarySnapshot;
     this.cache = next;
+    this.cacheScope = privateDataScope();
     return next;
   }
 

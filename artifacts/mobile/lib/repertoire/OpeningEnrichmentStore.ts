@@ -1,6 +1,7 @@
 /**
  * Persistence + CRUD for opening favorites and tags (sidecar document).
  */
+import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
@@ -30,6 +31,7 @@ function newId(prefix: string): string {
 
 export class OpeningEnrichmentStore {
   private snapshot: OpeningEnrichmentSnapshot | null = null;
+  private loadedScope = 0;
   private loadPromise: Promise<OpeningEnrichmentSnapshot> | null = null;
   private writeChain: Promise<void> = Promise.resolve();
 
@@ -41,12 +43,15 @@ export class OpeningEnrichmentStore {
 
   discardCachedSnapshot(): void {
     this.snapshot = null;
+    this.loadedScope = -1;
     this.loadPromise = null;
   }
 
   async ensureLoaded(): Promise<OpeningEnrichmentSnapshot> {
-    if (this.snapshot) return this.snapshot;
-    if (!this.loadPromise) {
+    if (this.snapshot && privateCacheMatches(this.loadedScope)) return this.snapshot;
+    this.snapshot = null;
+    if (!this.loadPromise || !privateCacheMatches(this.loadedScope)) {
+      const scope = privateDataScope();
       this.loadPromise = loadStoredJson(
         this.storage,
         KEY,
@@ -54,10 +59,15 @@ export class OpeningEnrichmentStore {
         validateOpeningEnrichment,
       ).then(
         async (loaded) => {
+          if (!privateCacheMatches(scope)) {
+            this.loadPromise = null;
+            return this.ensureLoaded();
+          }
           let snap = loaded.value;
           const pruned = pruneEnrichmentTagRefs(snap);
           snap = pruned.snapshot;
           this.snapshot = snap;
+          this.loadedScope = scope;
           this.loadPromise = null;
           if (pruned.changed) await this.persist();
           return this.snapshot!;
@@ -69,7 +79,7 @@ export class OpeningEnrichmentStore {
 
   private async persist(): Promise<void> {
     const snap = this.snapshot;
-    if (!snap) return;
+    if (!snap || !privateCacheMatches(this.loadedScope)) return;
     const run = async () => {
       await this.storage.setItem(KEY, JSON.stringify(snap));
     };

@@ -18,13 +18,27 @@ let bootFlight: Promise<GuestSpaceResult> | null = null;
 async function bootOnce(): Promise<GuestSpaceResult> {
   const { resumeSqlitePreviewBackupState } = await import('./nativeBackupRuntime.ts');
   await resumeSqlitePreviewBackupState();
-  const { bootNativeAccountSession, readBootAccountSpace } = await import('./nativeAccountSession.ts');
+  const { bootNativeAccountSession, readBootAccountSession, readBootAccountSpace } = await import(
+    './nativeAccountSession.ts'
+  );
   await bootNativeAccountSession();
-  const accountSpace = await readBootAccountSpace();
-  if (accountSpace) {
+  const session = await readBootAccountSession();
+  if (session?.status === 'protected') {
+    return {
+      status: 'protected',
+      spaceId: null,
+      owner: null,
+      origin: null,
+      generation: null,
+      reason: 'sqlitepreview_logout_guest_unavailable',
+      empty: false,
+    };
+  }
+  if (session?.owner && session.owner !== 'guest') {
     const { resumeSqlitePreviewOwnerBackupState } = await import('./nativeBackupRuntime.ts');
-    await resumeSqlitePreviewOwnerBackupState(accountSpace.owner ?? 'guest');
-    return accountSpace;
+    await resumeSqlitePreviewOwnerBackupState(session.owner);
+    const accountSpace = await readBootAccountSpace();
+    if (accountSpace) return accountSpace;
   }
   const fs = await createNativeSqlitePreviewFs({ createDirectory: true });
   return openOrCreateGuestSpace({

@@ -22,6 +22,11 @@ async function reloadProductStores(): Promise<void> {
   openingMasteryStore.discardCachedSnapshot();
   const { openingStatsStore } = await import('../openingStats/OpeningStatsStore.ts');
   openingStatsStore.discardCached();
+  const { pgnCommentTranslationStore } = await import('../pgnComments/PgnCommentTranslationStore.ts');
+  pgnCommentTranslationStore.discardCachedSnapshot();
+  const { pgnTranslationQueue } = await import('../pgnComments/PgnTranslationQueue.ts');
+  pgnTranslationQueue.discardHeldWork();
+  await pgnTranslationQueue.reloadFromStorage();
 
   const { preferencesStore } = await import('../preferences/PreferencesStore.ts');
   await preferencesStore.reloadFromStorage();
