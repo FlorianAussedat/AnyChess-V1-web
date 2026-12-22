@@ -108,7 +108,9 @@ async function validateSnapshot(path: string, expectedSpaceId: string, expectedG
   if (!(await pathExists(path))) throw new Error('sqlitepreview_backup_empty');
   const db = NodeOpeningsSqlDatabase.open(path);
   try {
-    return await validateGuestSnapshot(db, expectedSpaceId, expectedGeneration);
+    const { admittedGuestSpace } = await import('./guestAccess.ts');
+    const owner = admittedGuestSpace()?.owner ?? 'guest';
+    return await validateGuestSnapshot(db, expectedSpaceId, expectedGeneration, owner);
   } finally {
     await db.close();
   }

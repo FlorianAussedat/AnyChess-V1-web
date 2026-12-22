@@ -67,19 +67,24 @@ export function setGuestBackupRebindForTests(rebind: (() => Promise<void>) | nul
 async function context(): Promise<GuestBackupRuntimeContext> {
   if (injected) return injected;
   const native = await import('./nativeBackupRuntime.ts');
+  const owner = admittedGuestSpace()?.owner ?? 'guest';
   return {
     runtime: native.createNativeGenerationBackupRuntime(),
-    root: await native.nativeGuestBackupRoot(),
-    activeDb: await native.nativeGuestDatabasePath(),
+    root: await native.nativeOwnerBackupRoot(owner),
+    activeDb: await native.nativeOwnerDatabasePath(owner),
   };
 }
 
-function requireGuestSpace(): { spaceId: string; generation: string } {
+function requireGuestSpace(): { spaceId: string; generation: string; owner: string } {
   const space = admittedGuestSpace();
   if (!space?.spaceId || space.status === 'protected') {
     throw new Error(space?.reason ?? 'sqlitepreview_protected');
   }
-  return { spaceId: space.spaceId, generation: space.generation ?? SQLITE_PREVIEW_GENERATION };
+  return {
+    spaceId: space.spaceId,
+    generation: space.generation ?? SQLITE_PREVIEW_GENERATION,
+    owner: space.owner ?? 'guest',
+  };
 }
 
 export async function readLiveGuestBackupInventory(): Promise<GuestBackupInventory> {
@@ -114,19 +119,23 @@ export async function createGuestGenerationBackup(): Promise<BackupManifest> {
   const space = requireGuestSpace();
   const current = await context();
   const id = `gen-${Date.now()}-${await randomBackupHex(3)}`;
-  return publishGenerationBackup(current.runtime, {
+  const manifest = await publishGenerationBackup(current.runtime, {
     root: current.root,
     sourceDb: current.activeDb,
     spaceId: space.spaceId,
     generation: space.generation,
     id,
   });
+  if (manifest.owner !== space.owner) throw new Error('sqlitepreview_backup_owner_mismatch');
+  return manifest;
 }
 
 export async function restoreGuestGenerationBackup(backupId: string): Promise<BackupManifest> {
   if (/\.anychess$/i.test(backupId)) throw new Error('sqlitepreview_restore_legacy_refused');
   const space = requireGuestSpace();
   const current = await context();
+  const published = await readPublishedBackup(current.runtime, current.root, backupId);
+  if (published.owner !== space.owner) throw new Error('sqlitepreview_restore_owner_mismatch');
   await beginGuestDatabaseRestore();
   let swapped = false;
   try {

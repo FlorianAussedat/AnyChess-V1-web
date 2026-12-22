@@ -1,0 +1,129 @@
+/**
+ * Native SQLite Essai account session.
+ * Local fictional accounts only. Supabase, sync, and cloud backup stay closed.
+ */
+import { SQLITE_PREVIEW_OWNER, SQLITE_PREVIEW_SESSION_DB_NAME } from './constants.ts';
+import {
+  createSqlitePreviewAccount,
+  readActiveOwnerSession,
+  resumeSqlitePreviewOwnerTransition,
+  signInSqlitePreviewAccount,
+  signOutSqlitePreviewAccount,
+  type AccountSessionDeps,
+} from './accountSession.ts';
+import { databaseNameForOwner } from './ownerFiles.ts';
+import {
+  admitSqlitePreviewSpace,
+  bindSqlitePreviewDatabaseOpener,
+  closeSharedGuestDatabase,
+} from './guestAccess.ts';
+import { openAccountSpace } from './accountSpace.ts';
+import { openNativeSqlitePreviewNamedDatabase, statNativeSqlitePreviewFile } from './nativeRuntime.ts';
+import { createNativeSpaceId } from './nativeRuntime.ts';
+import { reloadGuestStoresAfterRestore } from './reloadGuestStoresAfterRestore.ts';
+import { bindGuestProductStorage } from './bindGuestProductStorage.ts';
+import type { GuestSpaceResult } from './guestSpace.ts';
+import { readNativeIdentity } from './schemaGuard.ts';
+
+let sessionDb: Awaited<ReturnType<typeof openNativeSqlitePreviewNamedDatabase>> | null = null;
+
+async function nativeSessionDb() {
+  if (!sessionDb) sessionDb = await openNativeSqlitePreviewNamedDatabase(SQLITE_PREVIEW_SESSION_DB_NAME);
+  return sessionDb;
+}
+
+async function nativeDeps(): Promise<AccountSessionDeps> {
+  const db = await nativeSessionDb();
+  return {
+    sessionDb: db,
+    openOwnerDatabase: (owner) => openNativeSqlitePreviewNamedDatabase(databaseNameForOwner(owner)),
+    closeOwnerDatabase: () => closeSharedGuestDatabase(),
+    async databaseExists(owner) {
+      return (await statNativeSqlitePreviewFile(databaseNameForOwner(owner))).presence === 'present';
+    },
+    async copyGuestFileToAccount(owner) {
+      const live = await openNativeSqlitePreviewNamedDatabase(databaseNameForOwner(SQLITE_PREVIEW_OWNER));
+      const sqlite = await import('expo-sqlite');
+      const dest = await sqlite.openDatabaseAsync(databaseNameForOwner(owner), { useNewConnection: true });
+      try {
+        const { ExpoSqlDatabase } = await import('../openingsSqlite/ExpoSqlDatabase.ts');
+        if (!(live instanceof ExpoSqlDatabase)) throw new Error('sqlitepreview_backup_online_unavailable');
+        await live.backupInto(dest as never);
+      } finally {
+        await dest.closeAsync();
+        await live.close();
+      }
+    },
+    createSpaceId: async () => `acctspace-${(await createNativeSpaceId()).replace(/^guest-/, '')}`,
+  };
+}
+
+async function admitOwner(owner: string): Promise<GuestSpaceResult> {
+  bindSqlitePreviewDatabaseOpener(() => openNativeSqlitePreviewNamedDatabase(databaseNameForOwner(owner)));
+  const db = await openNativeSqlitePreviewNamedDatabase(databaseNameForOwner(owner));
+  const space =
+    owner === SQLITE_PREVIEW_OWNER
+      ? await (async () => {
+          const identity = await readNativeIdentity(db, SQLITE_PREVIEW_OWNER);
+          await db.close();
+          return {
+            status: 'reopened' as const,
+            spaceId: identity.spaceId,
+            owner: identity.owner,
+            origin: identity.origin,
+            generation: identity.generation,
+            reason: null,
+            empty: false,
+          };
+        })()
+      : await openAccountSpace(db, owner).finally(() => db.close());
+  admitSqlitePreviewSpace(space);
+  return space;
+}
+
+async function afterOwnerChange(space: GuestSpaceResult): Promise<GuestSpaceResult> {
+  await closeSharedGuestDatabase();
+  await admitOwner(space.owner ?? SQLITE_PREVIEW_OWNER);
+  await bindGuestProductStorage({ force: true });
+  await reloadGuestStoresAfterRestore();
+  return space;
+}
+
+export async function bootNativeAccountSession(): Promise<void> {
+  const deps = await nativeDeps();
+  await resumeSqlitePreviewOwnerTransition(deps);
+}
+
+export async function readBootAccountSpace(): Promise<GuestSpaceResult | null> {
+  const session = await readActiveOwnerSession(await nativeDeps());
+  if (!session?.owner || session.owner === SQLITE_PREVIEW_OWNER) return null;
+  return admitOwner(session.owner);
+}
+
+export async function createNativeSqlitePreviewAccount(input: {
+  email: string;
+  password: string;
+  adoptGuest: boolean;
+}) {
+  const created = await createSqlitePreviewAccount(await nativeDeps(), input);
+  await afterOwnerChange(created.space);
+  return created;
+}
+
+export async function signInNativeSqlitePreviewAccount(email: string, password: string) {
+  const signed = await signInSqlitePreviewAccount(await nativeDeps(), email, password);
+  await afterOwnerChange(signed.space);
+  return signed;
+}
+
+export async function signOutNativeSqlitePreviewAccount() {
+  const space = await signOutSqlitePreviewAccount(await nativeDeps());
+  const { bootSqlitePreviewGuest } = await import('./boot.ts');
+  bindSqlitePreviewDatabaseOpener(() => openNativeSqlitePreviewNamedDatabase(databaseNameForOwner(SQLITE_PREVIEW_OWNER)));
+  await closeSharedGuestDatabase();
+  const guest = await bootSqlitePreviewGuest();
+  admitSqlitePreviewSpace(guest);
+  await bindGuestProductStorage({ force: true });
+  await reloadGuestStoresAfterRestore();
+  return space;
+}

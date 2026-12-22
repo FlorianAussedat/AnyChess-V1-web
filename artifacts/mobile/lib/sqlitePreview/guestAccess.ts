@@ -133,6 +133,15 @@ export function admitGuestAccessForTests(space: GuestSpaceResult | null): void {
   admitted = space;
 }
 
+/** Point the shared connection at the owner file selected by the session catalog. */
+export function bindSqlitePreviewDatabaseOpener(next: GuestDatabaseOpener): void {
+  opener = next;
+}
+
+export function admitSqlitePreviewSpace(space: GuestSpaceResult): void {
+  admitted = space;
+}
+
 export async function admitGuestAccess(): Promise<GuestSpaceResult> {
   const result = await bootSqlitePreviewGuest();
   if (result.status === 'protected' || !result.spaceId) {
@@ -140,7 +149,7 @@ export async function admitGuestAccess(): Promise<GuestSpaceResult> {
     return result;
   }
   const db = await acquireGuestDatabase();
-  if (result.empty) await writeSyntheticGuestBusiness(db, result.spaceId);
+  if (result.owner === 'guest' && result.empty) await writeSyntheticGuestBusiness(db, result.spaceId);
   await ensureGuestLibrary(db, result.spaceId);
   admitted = result;
   return result;

@@ -116,15 +116,19 @@ export async function nativeSqlitePreviewSidecarPresence(
   return stat.presence;
 }
 
-export async function openNativeSqlitePreviewDatabase() {
+export async function openNativeSqlitePreviewNamedDatabase(databaseName: string) {
   const { guestRestoreInProgress } = await import('./guestAccess.ts');
   if (guestRestoreInProgress()) throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
-  assertSqlitePreviewDatabaseName(SQLITE_PREVIEW_DB_NAME);
+  assertSqlitePreviewDatabaseName(databaseName);
   const { ExpoSqlDatabase } = await import('../openingsSqlite/ExpoSqlDatabase.ts');
-  const db = await ExpoSqlDatabase.openExplicit(SQLITE_PREVIEW_DB_NAME);
+  const db = await ExpoSqlDatabase.openExplicit(databaseName);
   await db.exec('PRAGMA journal_mode = WAL');
   await db.exec('PRAGMA busy_timeout = 5000');
   return db;
+}
+
+export async function openNativeSqlitePreviewDatabase() {
+  return openNativeSqlitePreviewNamedDatabase(SQLITE_PREVIEW_DB_NAME);
 }
 
 export async function createNativeSpaceId(): Promise<string> {

@@ -314,7 +314,7 @@ describe('SQLite preview local backup and restore', () => {
     }
   });
 
-  it('wires Android Online Backup and keeps accounts closed', () => {
+  it('wires Android Online Backup and keeps cloud sync closed', () => {
     const native = readFileSync(join(mobileRoot, 'lib/sqlitePreview/nativeBackupRuntime.ts'), 'utf8');
     const expo = readFileSync(join(mobileRoot, 'lib/openingsSqlite/ExpoSqlDatabase.ts'), 'utf8');
     const boot = readFileSync(join(mobileRoot, 'lib/sqlitePreview/boot.ts'), 'utf8');

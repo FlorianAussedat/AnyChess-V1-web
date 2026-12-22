@@ -121,7 +121,10 @@ export async function assertAuthorizedSchema(db: OpeningsSqlDatabase): Promise<v
   if (integrity?.integrity_check !== 'ok') throw new SqlitePreviewError('sqlitepreview_integrity_failed');
 }
 
-export async function readNativeIdentity(db: OpeningsSqlDatabase): Promise<SqlitePreviewMarkers> {
+export async function readNativeIdentity(
+  db: OpeningsSqlDatabase,
+  expectedOwner: string = SQLITE_PREVIEW_OWNER,
+): Promise<SqlitePreviewMarkers> {
   await assertAuthorizedSchema(db);
   const engine = await readMeta(db, OPENINGS_ENGINE_META_KEY);
   if (engine !== OPENINGS_ENGINE_META_VALUE) throw new SqlitePreviewError('sqlite_unknown_engine');
@@ -147,7 +150,7 @@ export async function readNativeIdentity(db: OpeningsSqlDatabase): Promise<Sqlit
   if (markers.origin !== SQLITE_PREVIEW_ORIGIN) {
     throw new SqlitePreviewError('sqlitepreview_unrecognized_database');
   }
-  if (markers.owner !== SQLITE_PREVIEW_OWNER) {
+  if (markers.owner !== expectedOwner) {
     throw new SqlitePreviewError('sqlitepreview_unexpected_owner');
   }
   if (markers.schema !== SQLITE_PREVIEW_SCHEMA) {

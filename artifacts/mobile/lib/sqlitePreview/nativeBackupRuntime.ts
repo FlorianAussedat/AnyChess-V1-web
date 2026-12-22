@@ -128,12 +128,16 @@ export function createNativeBackupFs(fileSystem?: ExpoFs): BackupFs {
   };
 }
 
-async function canonicalGuestDatabasePath(): Promise<string> {
+async function canonicalDatabasePath(name: string): Promise<string> {
   const sqlite = await import('expo-sqlite');
   const directory =
     typeof sqlite.defaultDatabaseDirectory === 'string' ? sqlite.defaultDatabaseDirectory : null;
   if (!directory) throw new SqlitePreviewError('sqlitepreview_canonical_path_unknown');
-  return stripFileUri(joinBackupPath(directory, SQLITE_PREVIEW_DB_NAME));
+  return stripFileUri(joinBackupPath(directory, name));
+}
+
+async function canonicalGuestDatabasePath(): Promise<string> {
+  return canonicalDatabasePath(SQLITE_PREVIEW_DB_NAME);
 }
 
 export async function nativeGuestBackupRoot(): Promise<string> {
@@ -142,8 +146,19 @@ export async function nativeGuestBackupRoot(): Promise<string> {
   return stripFileUri(joinBackupPath(fs.documentDirectory, SQLITE_PREVIEW_DIR, 'backups'));
 }
 
+export async function nativeOwnerBackupRoot(owner: string): Promise<string> {
+  const root = await nativeGuestBackupRoot();
+  if (owner === 'guest') return root;
+  return joinBackupPath(root, 'accounts', owner);
+}
+
 export async function nativeGuestDatabasePath(): Promise<string> {
   return canonicalGuestDatabasePath();
+}
+
+export async function nativeOwnerDatabasePath(owner: string): Promise<string> {
+  const { databaseNameForOwner } = await import('./ownerFiles.ts');
+  return canonicalDatabasePath(databaseNameForOwner(owner));
 }
 
 async function openNativeSnapshot(path: string) {
@@ -172,7 +187,9 @@ async function validateNativeSnapshot(path: string, spaceId: string, generation:
   const { ExpoSqlDatabase } = await import('../openingsSqlite/ExpoSqlDatabase.ts');
   const db = await ExpoSqlDatabase.connect(opened as never, opened.databasePath);
   try {
-    return await validateGuestSnapshot(db, spaceId, generation);
+    const { admittedGuestSpace } = await import('./guestAccess.ts');
+    const owner = admittedGuestSpace()?.owner ?? 'guest';
+    return await validateGuestSnapshot(db, spaceId, generation, owner);
   } finally {
     await db.close();
   }
@@ -185,7 +202,8 @@ async function snapshotLiveGuest(sourceDb: string, candidate: string): Promise<v
   if (!(live instanceof ExpoSqlDatabase)) {
     throw new SqlitePreviewError('sqlitepreview_backup_online_unavailable');
   }
-  const expected = await canonicalGuestDatabasePath();
+  const { admittedGuestSpace } = await import('./guestAccess.ts');
+  const expected = await nativeOwnerDatabasePath(admittedGuestSpace()?.owner ?? 'guest');
   if (stripFileUri(sourceDb) !== expected && sourceDb !== expected) {
     throw new SqlitePreviewError('sqlitepreview_backup_source_mismatch');
   }
