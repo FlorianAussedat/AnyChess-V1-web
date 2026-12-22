@@ -77,6 +77,9 @@ async function guestWorld() {
     async databaseExists(owner) {
       return exists(join(root, accountDatabaseName(owner)));
     },
+    async removeIncompleteAccountFile(owner) {
+      await rm(join(root, accountDatabaseName(owner)), { force: true });
+    },
     async copyGuestFileToAccount(owner) {
       const live = NodeOpeningsSqlDatabase.open(guestPath);
       await live.exec('PRAGMA wal_checkpoint(TRUNCATE)');

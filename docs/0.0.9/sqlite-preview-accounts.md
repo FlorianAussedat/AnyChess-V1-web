@@ -1,6 +1,6 @@
 # SQLite Essai — comptes locaux et isolation
 
-Branche `cursor/sqlite-accounts-isolation-2544`. Base : `cursor/sqlite-backup-restore-2544` à `fa6e55c6348ccc3cab98223e069a5890e802fd1d`. Reprise depuis `566941282cccd79ba6aec5fc57a41df6a40f150f`. Aucune compilation APK. Aucune fusion. Aucune écriture Supabase de production. La synchronisation et les sauvegardes cloud restent fermées.
+Branche `cursor/sqlite-accounts-isolation-2544`. Base : `cursor/sqlite-backup-restore-2544` à `fa6e55c6348ccc3cab98223e069a5890e802fd1d`. Reprise depuis `cc428bfa1d79613ad8ba4ed3edcb5fe800481495`. Aucune compilation APK. Aucune fusion. Aucune écriture Supabase de production. La synchronisation et les sauvegardes cloud restent fermées.
 
 La vc7 a validé sur Pixel la sauvegarde et la restauration invitées. Les corrections d’ergonomie et de rafraîchissement de la PR #257 restent pour la livraison suivante. Ce lot ne compile pas de vc8.
 
@@ -33,7 +33,15 @@ Chaque propriétaire a son propre fichier SQLite. Les fichiers ne sont jamais fu
 
 Les comptes fictifs et la session vivent dans `sqlitepreview-session.db`, distinct des bases métier. Le mot de passe est salé puis haché en SHA-256. Ce stockage local ne remplace pas l’authentification distante.
 
-Une transition écrit d’abord une intention en conservant le propriétaire et l’époque courants. Elle avance ensuite l’époque de session, attend les opérations et les acquisitions en cours, ferme la base active, ouvre la base cible, publie le nouveau propriétaire, puis incrémente l’époque durable. Une opération SQLite capture le propriétaire et l’époque dès sa création. Une opération commencée sous A est refusée si B est devenu le propriétaire avant son exécution. Une acquisition commencée pour A n’installe pas son handle chez B.
+Chaque admission ouvre un contexte de session explicite : propriétaire, `spaceId`, génération, époque, connexion SQLite et cycle de vie `active`, `closing`, `closed` ou `protected`. Une opération métier capture ce contexte au départ et le conserve pendant toute son exécution, y compris après plusieurs lectures, écritures et attentes. `runInOwnerSession` porte ce contexte. Une référence de stockage ou un handle obtenus sous A restent liés à A. Après la fermeture de A, ils ne lisent ni n’écrivent le propriétaire suivant.
+
+Une seule connexion métier est acquise pour la session vivante. Les acquisitions sont sérialisées. Le changement de propriétaire, la restauration et le rechargement ferment cette connexion et invalident définitivement les handles précédents. Dès l’intention durable de déconnexion, le contexte précédent est scellé : plus aucun accès à l’ancien propriétaire. Si l’espace invité ne s’ouvre pas, la session passe immédiatement à `protected`, sans attendre un redémarrage.
+
+Les magasins privés suivent le cycle de vie du contexte. Un cache n’est lisible que pour l’époque encore ouverte. Cette règle vaut aussi pour un magasin futur qui consulte l’époque de session, sans inscription dans une liste de vidage. `favoritesStore` et `sessionAnalysisStore` suivent cette époque. Un magasin inconnu qui ne fait que ce contrôle ne restitue pas les données du propriétaire précédent.
+
+Avant tout remplacement de la base active, y compris `resumeInterruptedRestore` et `recoverActiveFromRollback`, la copie `.pre-restore` est validée sur une duplication. Une copie étrangère, vide ou illisible ne prend jamais la place de la base active, même temporairement. La validation n’ouvre pas la copie de retour elle-même, afin de conserver ses fichiers WAL. L’ordre de démarrage E5 et la remise en place E6 restent en vigueur.
+
+Une création écrit l’intention et le compte dans la même transaction, avant le fichier. Le fichier préparé est contrôlé avant l’admission. Un fichier vide, une copie tronquée ou une création interrompue se reprennent avec le même propriétaire. Seul un fichier de compte incomplet peut être retiré. Les données invitées sources restent en place.
 
 Une interruption au démarrage reprend la cible si elle s’ouvre. Si la cible d’une connexion est illisible, la session revient au propriétaire précédent. Après une déconnexion engagée, si l’espace invité ne s’ouvre pas, la session passe à l’état `protected`. Elle ne rouvre pas le compte précédent. L’écran affiche la protection et attend une action explicite. Aucun fichier n’est supprimé. Aucun repli AsyncStorage.
 
@@ -44,6 +52,16 @@ L’adoption des données invitées est volontaire et limitée à la création. 
 Chaque cache privé est lié à une époque de données. Un instantané chargé sous le propriétaire précédent n’est plus lisible après le changement, même si un vidage manuel a été omis. Après connexion, déconnexion ou changement de propriétaire, les caches sont aussi vidés et les écrans sont remontés. Cette relecture ne renvoie pas vers Mes sauvegardes. Une restauration conserve ce retour.
 
 Avant de remplacer la base active, le retour arrière `.pre-restore` est validé. Une copie illisible ou d’une autre identité laisse la base active en place. Au démarrage, le journal de restauration du propriétaire de session est repris avant l’ouverture de sa base métier. La correction qui remet la base précédente lorsque la réouverture après restauration échoue reste en place.
+
+## Défauts reproduits sur `cc428bfa`
+
+| Défaut | Reproduction avant correction |
+| --- | --- |
+| Opération en plusieurs étapes | Une lecture sous l’invité, puis le passage au compte, a écrit `from-a` dans la base du compte. |
+| Handle conservé | Après le changement d’admission, l’ancien handle restait utilisable et a écrit `from-a` dans le fichier invité. |
+| Favoris | `favoritesStore` a renvoyé `pos-a` après le passage au compte, sans vidage. |
+| Retour arrière | `resumeInterruptedRestore` a placé la base du compte `acct-dddddddddddd` sur le chemin actif invité. |
+| Création | `registerLocalAccount` a laissé un compte sans ligne `account_creations`. |
 
 ## Défauts reproduits sur `56694128`
 
@@ -111,4 +129,6 @@ pnpm exec tsc -p tsconfig.json --noEmit
 
 `sqlitePreviewAccountIsolationHardening.test.ts` rejoue l’écriture retardée, le handle obsolète, la frontière des traductions, parties, préférences, statistiques et ouvertures, le refus d’un retour arrière invalide, la reprise d’une restauration interrompue dans un processus séparé, la reprise d’une création interrompue dans un processus séparé, l’état protégé après déconnexion, et les six refus de restauration étrangère.
 
-Résultat de cette livraison : `pnpm run test:sqlite-preview` 122 réussites, code 0. `pnpm exec tsc -p tsconfig.json --noEmit` code 0. Ces preuves Node ne qualifient pas le Pixel.
+`sqlitePreviewSessionStructure.test.ts` rejoue l’opération en plusieurs étapes, le handle et la référence de stockage conservés, les favoris et l’analyse de session, un magasin futur hors inventaire, les ouvertures concurrentes, les changements répétés de propriétaire, le retour arrière étranger de `resumeInterruptedRestore`, la création sans intention, le fichier vide, la copie tronquée, et l’interdiction d’accès dès l’intention de déconnexion.
+
+Résultat de cette livraison : `pnpm run test:sqlite-preview` 131 réussites, code 0. `pnpm exec tsc -p tsconfig.json --noEmit` code 0. Ces preuves Node ne qualifient pas le Pixel.

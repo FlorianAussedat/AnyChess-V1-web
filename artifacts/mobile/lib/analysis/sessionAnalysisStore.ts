@@ -4,6 +4,7 @@
  * Cleared on full app reload (no disk persistence of evals).
  */
 import { AnalysisCache, makeAnalysisCacheKey } from './analysisCache.ts';
+import { privateDataScope, privateSessionReadable } from '../privateDataScope.ts';
 import type {
   AnalysisProfileId,
   GameNodeAnalysis,
@@ -46,6 +47,15 @@ class SessionAnalysisStoreImpl {
   readonly positions = new AnalysisCache();
   private readonly games = new Map<string, SessionGameAnalysisRecord>();
   private readonly listeners = new Set<Listener>();
+  private boundScope = privateDataScope();
+
+  private syncScope(): void {
+    const scope = privateDataScope();
+    if (this.boundScope === scope && privateSessionReadable()) return;
+    this.positions.clear();
+    this.games.clear();
+    this.boundScope = scope;
+  }
 
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
@@ -64,6 +74,8 @@ class SessionAnalysisStoreImpl {
     depth: number,
     multiPv: number,
   ): PositionAnalysis | undefined {
+    this.syncScope();
+    if (!privateSessionReadable()) return undefined;
     const hit = this.positions.get(
       makeAnalysisCacheKey(fen, profileId, depth, multiPv),
     );
@@ -86,6 +98,8 @@ class SessionAnalysisStoreImpl {
     multiPv: number,
     value: PositionAnalysis,
   ): void {
+    this.syncScope();
+    if (!privateSessionReadable()) return;
     this.positions.set(
       makeAnalysisCacheKey(fen, profileId, depth, multiPv),
       value,
@@ -97,6 +111,8 @@ class SessionAnalysisStoreImpl {
     fingerprint: string,
     profileId: AnalysisProfileId,
   ): SessionGameAnalysisRecord | null {
+    this.syncScope();
+    if (!privateSessionReadable()) return null;
     return (
       this.games.get(makeSessionGameKey(gameId, fingerprint, profileId)) ??
       null
@@ -104,6 +120,8 @@ class SessionAnalysisStoreImpl {
   }
 
   upsertGame(record: SessionGameAnalysisRecord): void {
+    this.syncScope();
+    if (!privateSessionReadable()) return;
     const key = makeSessionGameKey(
       record.gameId,
       record.fingerprint,
@@ -123,7 +141,22 @@ class SessionAnalysisStoreImpl {
       variantNodeIds: string[];
     },
   ): SessionGameAnalysisRecord {
+    this.syncScope();
     const key = makeSessionGameKey(gameId, fingerprint, profileId);
+    if (!privateSessionReadable()) {
+      return {
+        gameId,
+        fingerprint,
+        profileId,
+        gameNodes: { [node.nodeId]: node },
+        mainLineNodeIds: meta.mainLineNodeIds,
+        variantNodeIds: meta.variantNodeIds,
+        mainLineComplete: false,
+        variantsComplete: false,
+        complete: false,
+        updatedAt: Date.now(),
+      };
+    }
     const prev = this.games.get(key);
     const gameNodes = { ...(prev?.gameNodes ?? {}), [node.nodeId]: node };
     const mainLineNodeIds = meta.mainLineNodeIds;
@@ -167,6 +200,8 @@ class SessionAnalysisStoreImpl {
     profileId?: AnalysisProfileId,
   ): boolean {
     const fp = fingerprint?.trim() || gameId;
+    this.syncScope();
+    if (!privateSessionReadable()) return false;
     if (profileId) {
       return this.getGame(gameId, fp, profileId)?.complete === true;
     }
@@ -186,15 +221,18 @@ class SessionAnalysisStoreImpl {
   reset(): void {
     this.positions.clear();
     this.games.clear();
+    this.boundScope = privateDataScope();
     analysisDevLog('Analysis cache reset');
     this.emit();
   }
 
   get sizeGames(): number {
+    this.syncScope();
     return this.games.size;
   }
 
   get sizePositions(): number {
+    this.syncScope();
     return this.positions.size;
   }
 }

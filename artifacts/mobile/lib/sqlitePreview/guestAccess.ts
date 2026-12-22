@@ -1,9 +1,8 @@
 /**
  * Common SQLite access for the admitted SQLite Essai owner space.
  * Library rows, openings rows, and business documents all go through this layer.
- * Every operation and acquisition is bound to the owner and session epoch
- * captured when the caller created it.
- * No AsyncStorage, historical database name, cloud identity, or published 02C control plane.
+ * Every operation stays on the owner session captured when it starts.
+ * A closed session handle cannot be reused by the next owner.
  */
 import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { bootSqlitePreviewGuest } from './boot.ts';
@@ -12,7 +11,7 @@ import { ensureGuestLibrary } from './guestLibrary.ts';
 import { writeSyntheticGuestBusiness } from './guestBusiness.ts';
 import type { GuestSpaceResult } from './guestSpace.ts';
 import { openNativeSqlitePreviewDatabase } from './nativeRuntime.ts';
-import { bumpPrivateDataScope, resetPrivateDataScopeForTests } from '../privateDataScope.ts';
+import { resetPrivateDataScopeForTests } from '../privateDataScope.ts';
 import {
   assertSessionLease,
   captureSessionLease,
@@ -21,6 +20,18 @@ import {
   sessionLeaseMatches,
   type SessionLease,
 } from './sessionLease.ts';
+import {
+  attachOwnerSessionConnection,
+  bindOwnerSessionHandle,
+  closeOwnerSession,
+  liveOwnerSession,
+  publishOwnerSession,
+  requireActiveOwnerSession,
+  resetOwnerSessionForTests,
+  runInOwnerSession,
+  sealOwnerSession,
+  type OwnerSessionContext,
+} from './ownerSessionContext.ts';
 
 export type GuestDatabaseOpener = () => Promise<OpeningsSqlDatabase>;
 
@@ -28,13 +39,15 @@ let admitted: GuestSpaceResult | null = null;
 let opener: GuestDatabaseOpener = openNativeSqlitePreviewDatabase;
 let flight: Promise<void> = Promise.resolve();
 let shared: OpeningsSqlDatabase | null = null;
-let sharedLease: SessionLease | null = null;
+let sharedContextId: number | null = null;
 let opens = 0;
 let restoreHold = false;
 let connectionEpoch = 0;
 let acquisitions = 0;
 let acquisitionIdle: Promise<void> = Promise.resolve();
 let releaseAcquisitionIdle: (() => void) | null = null;
+let acquireChain: Promise<void> = Promise.resolve();
+let transitionOpen = false;
 
 export function guestDatabaseOpenCount(): number {
   return opens;
@@ -43,14 +56,17 @@ export function guestDatabaseOpenCount(): number {
 function resetAccessState(): void {
   admitted = null;
   shared = null;
-  sharedLease = null;
+  sharedContextId = null;
   opens = 0;
   restoreHold = false;
   connectionEpoch = 0;
   acquisitions = 0;
   acquisitionIdle = Promise.resolve();
   releaseAcquisitionIdle = null;
+  acquireChain = Promise.resolve();
+  transitionOpen = false;
   resetSessionLeaseForTests();
+  resetOwnerSessionForTests();
   resetPrivateDataScopeForTests();
 }
 
@@ -63,11 +79,13 @@ export async function closeGuestDatabaseForTests(): Promise<void> {
   await closeSharedGuestDatabase();
 }
 
-/** Close the shared guest connection before a file-level restore. */
+/** Close every handle that belongs to the live owner session. */
 export async function closeSharedGuestDatabase(): Promise<void> {
   const db = shared;
   shared = null;
-  sharedLease = null;
+  sharedContextId = null;
+  const context = liveOwnerSession();
+  if (context) context.connection = null;
   if (db) await db.close();
 }
 
@@ -105,99 +123,153 @@ function staleConnection(): never {
   throw new SqlitePreviewError('sqlitepreview_stale_session');
 }
 
-/** Bind the process lease to an admitted space. A new owner or space bumps the epoch. */
+function operationContext(): OwnerSessionContext {
+  return requireActiveOwnerSession();
+}
+
+/** Bind the process lease to an admitted space. A new owner or space opens a new session. */
 function syncLeaseFromAdmission(space: GuestSpaceResult | null): void {
-  if (!space?.owner || space.status === 'protected') return;
+  if (!space?.owner || space.status === 'protected' || !space.spaceId) {
+    if (space?.status === 'protected') {
+      closeOwnerSession('protected');
+    }
+    return;
+  }
   const current = captureSessionLease();
-  if (current.owner === space.owner && (current.spaceId == null || current.spaceId === space.spaceId)) {
+  const sameOwner = current.owner === space.owner && (current.spaceId == null || current.spaceId === space.spaceId);
+  const live = liveOwnerSession();
+  if (sameOwner && live && live.lifecycle === 'active' && live.owner === space.owner && live.spaceId === space.spaceId) {
     if (current.spaceId == null && space.spaceId) {
       publishSessionLease({ owner: space.owner, epoch: current.epoch, spaceId: space.spaceId });
     }
     return;
   }
+  const epoch = current.epoch + 1;
   publishSessionLease({
     owner: space.owner,
-    epoch: current.epoch + 1,
+    epoch,
     spaceId: space.spaceId,
   });
   connectionEpoch += 1;
-  bumpPrivateDataScope();
+  publishOwnerSession({
+    owner: space.owner,
+    spaceId: space.spaceId,
+    generation: space.generation,
+    epoch,
+  });
 }
 
 /** Block new connections, invalidate in-flight leases, drain work, then close the live handle. */
 export async function beginGuestDatabaseRestore(): Promise<void> {
   restoreHold = true;
   connectionEpoch += 1;
+  sealOwnerSession('closing');
   await flight;
   await acquisitionIdle;
+  await acquireChain;
   await closeSharedGuestDatabase();
+  closeOwnerSession('closed');
 }
 
 export function endGuestDatabaseRestore(): void {
   restoreHold = false;
+  const live = liveOwnerSession();
+  if (
+    (!live || live.lifecycle !== 'active') &&
+    admitted?.owner &&
+    admitted.spaceId &&
+    admitted.status !== 'protected'
+  ) {
+    syncLeaseFromAdmission(admitted);
+  }
 }
 
 /**
  * Owner change uses the same barrier as restore, and also advances the session
  * lease so a queued operation from the previous owner cannot run on the next one.
+ * Access to the previous owner stops as soon as this barrier starts.
  */
 export async function beginSqlitePreviewOwnerTransition(): Promise<void> {
+  if (transitionOpen) {
+    await flight;
+    await acquisitionIdle;
+    await acquireChain;
+    await closeSharedGuestDatabase();
+    return;
+  }
+  transitionOpen = true;
   const current = captureSessionLease();
   publishSessionLease({
     owner: current.owner,
     epoch: current.epoch + 1,
     spaceId: current.spaceId,
   });
-  bumpPrivateDataScope();
+  sealOwnerSession('closing');
   await beginGuestDatabaseRestore();
 }
 
 export function endSqlitePreviewOwnerTransition(): void {
+  transitionOpen = false;
   endGuestDatabaseRestore();
 }
 
-/** One connection for the admitted owner file. Callers must not close it. */
-export async function acquireGuestDatabase(): Promise<OpeningsSqlDatabase> {
+async function acquireUnlocked(context: OwnerSessionContext, lease: SessionLease): Promise<OpeningsSqlDatabase> {
   assertGuestDatabaseAvailable();
-  const lease = captureSessionLease();
   const epoch = connectionEpoch;
   beginAcquisition();
   try {
     if (
       shared &&
       shared.usable !== false &&
-      sharedLease &&
-      sessionLeaseMatches(sharedLease) &&
+      sharedContextId === context.id &&
       sessionLeaseMatches(lease) &&
       epoch === connectionEpoch
     ) {
-      return shared;
+      return bindOwnerSessionHandle(context, shared);
     }
     if (shared) {
       const stale = shared;
       shared = null;
-      sharedLease = null;
+      sharedContextId = null;
+      context.connection = null;
       await stale.close().catch(() => undefined);
     }
     const db = await opener();
     opens += 1;
-    if (restoreHold || epoch !== connectionEpoch || !sessionLeaseMatches(lease)) {
+    if (restoreHold || epoch !== connectionEpoch || !sessionLeaseMatches(lease) || context.lifecycle !== 'active') {
       await discardHandle(db);
       if (restoreHold) throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
       staleConnection();
     }
     await db.exec('PRAGMA busy_timeout = 5000');
-    if (restoreHold || epoch !== connectionEpoch || !sessionLeaseMatches(lease)) {
+    if (restoreHold || epoch !== connectionEpoch || !sessionLeaseMatches(lease) || context.lifecycle !== 'active') {
       await discardHandle(db);
       if (restoreHold) throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
       staleConnection();
     }
     shared = db;
-    sharedLease = lease;
-    return db;
+    sharedContextId = context.id;
+    attachOwnerSessionConnection(context, db);
+    return bindOwnerSessionHandle(context, db);
   } finally {
     endAcquisition();
   }
+}
+
+/** One connection for the admitted owner session. Callers must not close it. */
+export async function acquireGuestDatabase(): Promise<OpeningsSqlDatabase> {
+  assertGuestDatabaseAvailable();
+  const context = operationContext();
+  const lease = captureSessionLease();
+  const run = acquireChain.then(
+    () => acquireUnlocked(context, lease),
+    () => acquireUnlocked(context, lease),
+  );
+  acquireChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
 }
 
 export function admittedGuestSpace(): GuestSpaceResult | null {
@@ -207,7 +279,10 @@ export function admittedGuestSpace(): GuestSpaceResult | null {
 /** Node tests admit a guest space without the native boot path. */
 export function admitGuestAccessForTests(space: GuestSpaceResult | null): void {
   admitted = space;
-  if (!space) return;
+  if (!space) {
+    closeOwnerSession('closed');
+    return;
+  }
   syncLeaseFromAdmission(space);
 }
 
@@ -225,6 +300,7 @@ export async function admitGuestAccess(): Promise<GuestSpaceResult> {
   const result = await bootSqlitePreviewGuest();
   if (result.status === 'protected' || !result.spaceId) {
     admitted = result;
+    closeOwnerSession('protected');
     return result;
   }
   syncLeaseFromAdmission(result);
@@ -238,21 +314,35 @@ export async function admitGuestAccess(): Promise<GuestSpaceResult> {
 export async function withGuestDatabase<T>(
   work: (db: OpeningsSqlDatabase, spaceId: string) => Promise<T>,
 ): Promise<T> {
+  const started = liveOwnerSession();
   const lease = captureSessionLease();
   const run = flight.then(async () => {
     assertGuestDatabaseAvailable();
-    assertSessionLease(lease);
+    const execute = async (context: OwnerSessionContext) => {
+      assertGuestDatabaseAvailable();
+      assertSessionLease(lease);
+      if (started && started.id !== context.id) staleConnection();
+      const space = admitted ?? (await admitGuestAccess());
+      if (space.status === 'protected' || !space.spaceId) {
+        throw new SqlitePreviewError(space.reason ?? 'sqlitepreview_protected');
+      }
+      assertSessionLease(lease);
+      if (space.owner && space.owner !== context.owner) staleConnection();
+      const db = await acquireGuestDatabase();
+      assertSessionLease(lease);
+      const result = await work(db, space.spaceId);
+      assertSessionLease(lease);
+      if (context.lifecycle !== 'active') staleConnection();
+      return result;
+    };
+    if (started) {
+      return runInOwnerSession(execute);
+    }
     const space = admitted ?? (await admitGuestAccess());
     if (space.status === 'protected' || !space.spaceId) {
       throw new SqlitePreviewError(space.reason ?? 'sqlitepreview_protected');
     }
-    assertSessionLease(lease);
-    if (space.owner && space.owner !== lease.owner) staleConnection();
-    const db = await acquireGuestDatabase();
-    assertSessionLease(lease);
-    const result = await work(db, space.spaceId);
-    assertSessionLease(lease);
-    return result;
+    return runInOwnerSession(execute);
   });
   flight = run.then(
     () => undefined,
@@ -299,3 +389,5 @@ export async function updateGuestDocument(
     return next;
   });
 }
+
+export { runInOwnerSession } from './ownerSessionContext.ts';

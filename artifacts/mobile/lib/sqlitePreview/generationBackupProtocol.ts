@@ -356,6 +356,31 @@ async function rollbackAvailable(runtime: GenerationBackupRuntime, journal: Rest
   return bytes.length > 0;
 }
 
+async function copyDatabaseFamily(runtime: GenerationBackupRuntime, from: string, to: string): Promise<void> {
+  for (const suffix of DB_SIDECARS) {
+    const source = `${from}${suffix}`;
+    if (!(await runtime.fs.exists(source))) continue;
+    await runtime.fs.writeExclusive(`${to}${suffix}`, await runtime.fs.readBytes(source));
+  }
+}
+
+/** A rollback copy may replace the active database only after identity validation. */
+async function assertRollbackIdentity(runtime: GenerationBackupRuntime, journal: RestoreJournal): Promise<void> {
+  if (!(await rollbackAvailable(runtime, journal))) {
+    throw new Error('sqlitepreview_restore_rollback_failed');
+  }
+  // Validate a duplicate so opening SQLite cannot checkpoint or rewrite the rollback WAL.
+  const probe = `${journal.rollbackDb}.identity-${await runtime.randomHex(3)}`;
+  try {
+    await copyDatabaseFamily(runtime, journal.rollbackDb, probe);
+    await runtime.validateSnapshot(probe, journal.expectedSpaceId, journal.expectedGeneration);
+  } catch {
+    throw new Error('sqlitepreview_restore_rollback_failed');
+  } finally {
+    await removeDatabaseFamily(runtime, probe);
+  }
+}
+
 async function readManifest(
   runtime: GenerationBackupRuntime,
   root: string,
@@ -639,6 +664,9 @@ async function rollbackActive(
     return;
   }
 
+  // Refuse a foreign or unreadable copy before it can occupy the active path.
+  await assertRollbackIdentity(runtime, journal);
+
   if (!activePresent) {
     await restoreDatabaseFamily(runtime, journal.rollbackDb, journal.activeDb);
     if (!(await runtime.fs.exists(journal.activeDb))) {
@@ -868,7 +896,17 @@ export async function recoverActiveFromRollback(
   if (bytes.length === 0) throw new Error('sqlitepreview_restore_rollback_failed');
   // Refuse an unreadable or foreign rollback copy before it can replace the active file.
   try {
-    await runtime.validateSnapshot(rollback, input.expectedSpaceId, input.expectedGeneration);
+    await assertRollbackIdentity(runtime, {
+      backupId: 'recover',
+      phase: 'active-moved',
+      activeDb: input.activeDb,
+      quarantineDb: `${input.activeDb}.quarantine-recover`,
+      rollbackDb: rollback,
+      hadActive: true,
+      expectedSpaceId: input.expectedSpaceId,
+      expectedGeneration: input.expectedGeneration,
+      sha256: '0',
+    });
   } catch {
     throw new Error('sqlitepreview_restore_rollback_failed');
   }

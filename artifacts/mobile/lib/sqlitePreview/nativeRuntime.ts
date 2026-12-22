@@ -116,6 +116,18 @@ export async function nativeSqlitePreviewSidecarPresence(
   return stat.presence;
 }
 
+/** Delete one incomplete account database family. The guest file is never removed. */
+export async function removeIncompleteAccountDatabase(databaseName: string): Promise<void> {
+  if (!databaseName.startsWith('sqlitepreview-account-') || !databaseName.endsWith('.db')) {
+    throw new Error('sqlitepreview_refuse_guest_delete');
+  }
+  const FileSystem = await loadFs();
+  const dir = `${(FileSystem.documentDirectory ?? '').replace(/\/?$/, '/')}${SQLITE_PREVIEW_DIR}`;
+  for (const suffix of ['', '-wal', '-shm', '-journal']) {
+    await FileSystem.deleteAsync(joinUri(dir, `${databaseName}${suffix}`), { idempotent: true });
+  }
+}
+
 export async function openNativeSqlitePreviewNamedDatabase(databaseName: string) {
   const { guestRestoreInProgress } = await import('./guestAccess.ts');
   if (guestRestoreInProgress()) throw new SqlitePreviewError('sqlitepreview_restore_in_progress');

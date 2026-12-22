@@ -196,6 +196,16 @@ if (process.env.ANYCHESS_VARIANT === 'sqlitepreview') {
 
 const config = getDefaultConfig(__dirname);
 
+const asyncHooksShim = require('node:path').resolve(__dirname, 'lib/sqlitePreview/asyncHooksShim.ts');
+const metroResolve = config.resolver.resolveRequest;
+config.resolver.resolveRequest = (context, moduleName, platform) => {
+  if (moduleName === 'node:async_hooks' || moduleName === 'async_hooks') {
+    return { filePath: asyncHooksShim, type: 'sourceFile' };
+  }
+  if (metroResolve) return metroResolve(context, moduleName, platform);
+  return context.resolveRequest(context, moduleName, platform);
+};
+
 if (process.env.ANYCHESS_VARIANT === 'sqlitepreview') {
   process.env.EXPO_ROUTER_APP_ROOT = require('node:path').resolve(__dirname, 'sqlitePreview/app');
   const guestAsyncStorage = require('node:path').resolve(__dirname, 'lib/sqlitePreview/guestAsyncStorage.ts');
@@ -203,6 +213,9 @@ if (process.env.ANYCHESS_VARIANT === 'sqlitepreview') {
   config.resolver.resolveRequest = (context, moduleName, platform) => {
     if (moduleName === '@react-native-async-storage/async-storage') {
       return { filePath: guestAsyncStorage, type: 'sourceFile' };
+    }
+    if (moduleName === 'node:async_hooks' || moduleName === 'async_hooks') {
+      return { filePath: asyncHooksShim, type: 'sourceFile' };
     }
     if (
       moduleName.includes('StorageLabScreen') ||

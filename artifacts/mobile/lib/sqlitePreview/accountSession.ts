@@ -12,7 +12,7 @@ import {
   findLocalAccountByEmail,
   readAccountCreation,
   readSessionRow,
-  registerLocalAccount,
+  registerLocalAccountWithCreation,
   writeAccountCreation,
   writeSessionRow,
   type LocalAccount,
@@ -37,6 +37,10 @@ export type AccountSessionDeps = {
   databaseExists: (owner: string) => Promise<boolean>;
   copyGuestFileToAccount: (owner: string) => Promise<void>;
   createSpaceId: () => Promise<string>;
+  /** Close previous-owner access as soon as the durable intention is written. */
+  sealOwnerAccess?: () => Promise<void>;
+  /** Remove only an incomplete account file. Never the guest source. */
+  removeIncompleteAccountFile?: (owner: string) => Promise<void>;
 };
 
 let chain: Promise<void> = Promise.resolve();
@@ -144,6 +148,7 @@ async function switchOwnerUnlocked(
     intentTo: nextOwner,
     intentPhase: 'intent',
   });
+  await deps.sealOwnerAccess?.();
   await faults?.afterIntent?.();
   await deps.closeOwnerDatabase();
   await writeSessionRow(deps.sessionDb, {
@@ -157,7 +162,26 @@ async function switchOwnerUnlocked(
     intentPhase: 'closed',
   });
   await faults?.afterClose?.();
-  const opened = await openOwner(deps, nextOwner);
+  let opened: GuestSpaceResult;
+  try {
+    opened = await openOwner(deps, nextOwner);
+  } catch (error) {
+    await deps.closeOwnerDatabase();
+    if (nextOwner === SQLITE_PREVIEW_OWNER) {
+      return publishProtected(
+        deps,
+        {
+          owner: from,
+          spaceId: current?.spaceId ?? null,
+          epoch,
+          intentFrom: from,
+          intentTo: nextOwner,
+        },
+        error instanceof Error ? error.message : 'sqlitepreview_logout_guest_unavailable',
+      );
+    }
+    throw error;
+  }
   await faults?.afterOpen?.();
   await publishOpen(deps, nextOwner, opened, epoch + 1);
   return opened;
@@ -204,14 +228,49 @@ export async function resumeSqlitePreviewOwnerTransition(deps: AccountSessionDep
   });
 }
 
+async function validatePreparedAccount(deps: AccountSessionDeps, ownerId: string): Promise<void> {
+  const db = await deps.openOwnerDatabase(ownerId);
+  try {
+    await openAccountSpace(db, ownerId);
+  } finally {
+    await deps.closeOwnerDatabase();
+  }
+}
+
+async function discardIncompleteAccountFile(deps: AccountSessionDeps, ownerId: string): Promise<void> {
+  if (ownerId === SQLITE_PREVIEW_OWNER) throw new Error('sqlitepreview_refuse_guest_delete');
+  await deps.removeIncompleteAccountFile?.(ownerId);
+}
+
 async function finishAccountFile(
   deps: AccountSessionDeps,
   ownerId: string,
   adoptGuest: boolean,
 ): Promise<void> {
   const exists = await deps.databaseExists(ownerId);
+  if (exists) {
+    try {
+      await validatePreparedAccount(deps, ownerId);
+      return;
+    } catch {
+      if (adoptGuest) {
+        const db = await deps.openOwnerDatabase(ownerId);
+        try {
+          await adoptGuestDatabaseIntoAccount(db, ownerId);
+          await openAccountSpace(db, ownerId);
+          await deps.closeOwnerDatabase();
+          return;
+        } catch {
+          await deps.closeOwnerDatabase();
+          await discardIncompleteAccountFile(deps, ownerId);
+        }
+      } else {
+        await discardIncompleteAccountFile(deps, ownerId);
+      }
+    }
+  }
   if (adoptGuest) {
-    if (!exists) await deps.copyGuestFileToAccount(ownerId);
+    await deps.copyGuestFileToAccount(ownerId);
     const db = await deps.openOwnerDatabase(ownerId);
     try {
       try {
@@ -219,26 +278,27 @@ async function finishAccountFile(
       } catch {
         await adoptGuestDatabaseIntoAccount(db, ownerId);
       }
-    } finally {
+      await openAccountSpace(db, ownerId);
+    } catch (error) {
       await deps.closeOwnerDatabase();
+      await discardIncompleteAccountFile(deps, ownerId);
+      throw error;
     }
-    return;
-  }
-  if (!exists) {
-    const db = await deps.openOwnerDatabase(ownerId);
-    try {
-      await createAccountSpace(db, ownerId, await deps.createSpaceId());
-    } finally {
-      await deps.closeOwnerDatabase();
-    }
+    await deps.closeOwnerDatabase();
+    await validatePreparedAccount(deps, ownerId);
     return;
   }
   const db = await deps.openOwnerDatabase(ownerId);
   try {
+    await createAccountSpace(db, ownerId, await deps.createSpaceId());
     await openAccountSpace(db, ownerId);
-  } finally {
+  } catch (error) {
     await deps.closeOwnerDatabase();
+    await discardIncompleteAccountFile(deps, ownerId);
+    throw error;
   }
+  await deps.closeOwnerDatabase();
+  await validatePreparedAccount(deps, ownerId);
 }
 
 export async function createSqlitePreviewAccount(
@@ -249,21 +309,38 @@ export async function createSqlitePreviewAccount(
   return serialize(async () => {
     await ensureAccountDirectorySchema(deps.sessionDb);
     const existing = await findLocalAccountByEmail(deps.sessionDb, input.email);
+    const pending = await readAccountCreation(deps.sessionDb, input.email);
     let account: LocalAccount;
     if (existing) {
       account = await authenticateLocalAccount(deps.sessionDb, input.email, input.password);
-      const creation = await readAccountCreation(deps.sessionDb, account.email);
-      if (!creation || creation.phase === 'done') throw new Error('sqlitepreview_account_exists');
-      if (creation.ownerId !== account.ownerId) throw new Error('sqlitepreview_creation_owner_mismatch');
-      if (creation.adoptGuest !== input.adoptGuest) throw new Error('sqlitepreview_creation_adopt_mismatch');
+      const creation = pending;
+      if (creation?.phase === 'done') throw new Error('sqlitepreview_account_exists');
+      if (creation && creation.ownerId !== account.ownerId) throw new Error('sqlitepreview_creation_owner_mismatch');
+      if (creation && creation.adoptGuest !== input.adoptGuest) throw new Error('sqlitepreview_creation_adopt_mismatch');
+      if (!creation) {
+        await writeAccountCreation(deps.sessionDb, {
+          email: account.email,
+          ownerId: account.ownerId,
+          adoptGuest: input.adoptGuest,
+          phase: 'started',
+        });
+      }
+    } else if (pending && pending.phase !== 'done') {
+      if (pending.adoptGuest !== input.adoptGuest) throw new Error('sqlitepreview_creation_adopt_mismatch');
+      account = await registerLocalAccountWithCreation(
+        deps.sessionDb,
+        input.email,
+        input.password,
+        input.adoptGuest,
+        pending.ownerId,
+      );
     } else {
-      account = await registerLocalAccount(deps.sessionDb, input.email, input.password);
-      await writeAccountCreation(deps.sessionDb, {
-        email: account.email,
-        ownerId: account.ownerId,
-        adoptGuest: input.adoptGuest,
-        phase: 'started',
-      });
+      account = await registerLocalAccountWithCreation(
+        deps.sessionDb,
+        input.email,
+        input.password,
+        input.adoptGuest,
+      );
     }
     await faults?.afterRegister?.();
     await finishAccountFile(deps, account.ownerId, input.adoptGuest);

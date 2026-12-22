@@ -21,7 +21,11 @@ import {
 } from './guestAccess.ts';
 import { publishGuestProductReload } from './guestProductReload.ts';
 import { openAccountSpace } from './accountSpace.ts';
-import { openNativeSqlitePreviewNamedDatabase, statNativeSqlitePreviewFile } from './nativeRuntime.ts';
+import {
+  openNativeSqlitePreviewNamedDatabase,
+  removeIncompleteAccountDatabase,
+  statNativeSqlitePreviewFile,
+} from './nativeRuntime.ts';
 import { createNativeSpaceId } from './nativeRuntime.ts';
 import { reloadGuestStoresAfterOwnerChange } from './reloadGuestStoresAfterRestore.ts';
 import { readLocalAccountEmail } from './accountDirectory.ts';
@@ -52,9 +56,16 @@ async function nativeDeps(): Promise<AccountSessionDeps> {
       coordinatorDb = await openNativeSqlitePreviewNamedDatabase(databaseNameForOwner(owner));
       return coordinatorDb;
     },
+    async sealOwnerAccess() {
+      await beginSqlitePreviewOwnerTransition();
+      await closeCoordinatorDatabase();
+    },
     async closeOwnerDatabase() {
       await beginSqlitePreviewOwnerTransition();
       await closeCoordinatorDatabase();
+    },
+    async removeIncompleteAccountFile(owner) {
+      await removeIncompleteAccountDatabase(databaseNameForOwner(owner));
     },
     async databaseExists(owner) {
       return (await statNativeSqlitePreviewFile(databaseNameForOwner(owner))).presence === 'present';
@@ -187,6 +198,11 @@ export async function signInNativeSqlitePreviewAccount(email: string, password: 
 export async function signOutNativeSqlitePreviewAccount() {
   try {
     const space = await signOutSqlitePreviewAccount(await nativeDeps());
+    if (space.status === 'protected' || !space.spaceId) {
+      admitSqlitePreviewSpace(space.status === 'protected' ? space : protectedSpace(space.reason ?? 'sqlitepreview_logout_guest_unavailable'));
+      publishGuestProductReload();
+      return space.status === 'protected' ? space : protectedSpace(space.reason ?? 'sqlitepreview_logout_guest_unavailable');
+    }
     endSqlitePreviewOwnerTransition();
     const { bootSqlitePreviewGuest } = await import('./boot.ts');
     bindSqlitePreviewDatabaseOpener(() => openNativeSqlitePreviewNamedDatabase(databaseNameForOwner(SQLITE_PREVIEW_OWNER)));

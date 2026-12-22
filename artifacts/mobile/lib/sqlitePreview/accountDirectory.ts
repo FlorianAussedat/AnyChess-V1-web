@@ -42,10 +42,26 @@ export async function ensureAccountDirectorySchema(db: OpeningsSqlDatabase): Pro
   `);
 }
 
+async function insertLocalAccount(
+  db: OpeningsSqlDatabase,
+  email: string,
+  password: string,
+  ownerId: string,
+): Promise<LocalAccount> {
+  const salt = await newAccountSalt();
+  const passwordHash = await hashAccountPassword(password, salt);
+  await db.run(
+    'INSERT INTO local_accounts (owner_id, email, salt, password_hash, created_at) VALUES (?, ?, ?, ?, ?)',
+    [ownerId, email, salt, passwordHash, new Date().toISOString()],
+  );
+  return { ownerId, email };
+}
+
 export async function registerLocalAccount(
   db: OpeningsSqlDatabase,
   email: string,
   password: string,
+  reservedOwnerId?: string,
 ): Promise<LocalAccount> {
   const normalized = normalizeAccountEmail(email);
   if (!normalized.includes('@') || password.length < 8) throw new Error('sqlitepreview_account_invalid');
@@ -53,15 +69,41 @@ export async function registerLocalAccount(
     normalized,
   ]);
   if (existing) throw new Error('sqlitepreview_account_exists');
-  const ownerId = `acct-${await randomBackupHex(6)}`;
+  const ownerId = reservedOwnerId ?? `acct-${await randomBackupHex(6)}`;
   if (!isAccountOwnerId(ownerId)) throw new Error('sqlitepreview_owner_invalid');
-  const salt = await newAccountSalt();
-  const passwordHash = await hashAccountPassword(password, salt);
-  await db.run(
-    'INSERT INTO local_accounts (owner_id, email, salt, password_hash, created_at) VALUES (?, ?, ?, ?, ?)',
-    [ownerId, normalized, salt, passwordHash, new Date().toISOString()],
-  );
-  return { ownerId, email: normalized };
+  return insertLocalAccount(db, normalized, password, ownerId);
+}
+
+/** Persist the creation intention and the account row in one transaction. */
+export async function registerLocalAccountWithCreation(
+  db: OpeningsSqlDatabase,
+  email: string,
+  password: string,
+  adoptGuest: boolean,
+  reservedOwnerId?: string,
+): Promise<LocalAccount> {
+  const normalized = normalizeAccountEmail(email);
+  if (!normalized.includes('@') || password.length < 8) throw new Error('sqlitepreview_account_invalid');
+  const ownerId = reservedOwnerId ?? `acct-${await randomBackupHex(6)}`;
+  if (!isAccountOwnerId(ownerId)) throw new Error('sqlitepreview_owner_invalid');
+  let account: LocalAccount | null = null;
+  await db.withTransaction(async (tx) => {
+    const existing = await tx.getFirst<{ owner_id: string }>('SELECT owner_id FROM local_accounts WHERE email = ?', [
+      normalized,
+    ]);
+    if (existing) throw new Error('sqlitepreview_account_exists');
+    account = await insertLocalAccount(tx, normalized, password, ownerId);
+    await tx.run(
+      `INSERT INTO account_creations (email, owner_id, adopt_guest, phase) VALUES (?, ?, ?, ?)
+       ON CONFLICT(email) DO UPDATE SET
+         owner_id = excluded.owner_id,
+         adopt_guest = excluded.adopt_guest,
+         phase = excluded.phase`,
+      [normalized, ownerId, adoptGuest ? 1 : 0, 'started'],
+    );
+  });
+  if (!account) throw new Error('sqlitepreview_account_invalid');
+  return account;
 }
 
 export async function readLocalAccountEmail(
