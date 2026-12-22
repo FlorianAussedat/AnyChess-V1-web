@@ -6,10 +6,11 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import { privateCacheMatches, privateDataScope, privateSessionReadable } from '../privateDataScope.ts';
 import { liveOwnerSession } from '../sqlitePreview/ownerSessionContext.ts';
-import { guestKeyValueStorage } from '../sqlitePreview/guestKeyValueStorage.ts';
+import { bindOwnerKeyValueStorage } from '../sqlitePreview/guestKeyValueStorage.ts';
 
 function favoriteStorage() {
-  return liveOwnerSession() ? guestKeyValueStorage : AsyncStorage;
+  const session = liveOwnerSession();
+  return session ? bindOwnerKeyValueStorage(session) : AsyncStorage;
 }
 
 const KEY = StorageKeys.endgameFavorites.key;

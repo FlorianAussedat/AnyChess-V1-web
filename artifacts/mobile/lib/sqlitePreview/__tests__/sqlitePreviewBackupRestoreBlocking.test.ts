@@ -50,6 +50,7 @@ function publishGenerationBackup(input: {
   sourceDb: string;
   spaceId: string;
   generation: string;
+  owner: string;
   id: string;
 }) {
   return publishWithRuntime(nodeRuntime, input);
@@ -63,8 +64,19 @@ function catalogStateOf(root: string) {
   return catalogState(nodeRuntime, root);
 }
 
-function resumeInterruptedRestore(root: string, activeDb?: string) {
-  return resumeWithRuntime(nodeRuntime, root, activeDb);
+async function resumeInterruptedRestore(root: string, activeDb?: string) {
+  let spaceId = 'guest';
+  try {
+    const journal = JSON.parse(await readFile(join(root, 'restore.journal.json'), 'utf8')) as { expectedSpaceId?: string };
+    if (journal.expectedSpaceId) spaceId = journal.expectedSpaceId;
+  } catch {
+    spaceId = 'guest';
+  }
+  return resumeWithRuntime(nodeRuntime, root, activeDb, {
+    owner: 'guest',
+    spaceId,
+    generation: '1',
+  });
 }
 
 function restoreGenerationToActive(input: {
@@ -73,6 +85,7 @@ function restoreGenerationToActive(input: {
   activeDb: string;
   expectedSpaceId: string;
   expectedGeneration: string;
+  expectedOwner: string;
   faults?: { afterActiveMoved?: () => void };
 }) {
   return restoreWithRuntime(nodeRuntime, input);
@@ -138,6 +151,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b1-rename',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       const live = new DatabaseSync(dbPath);
@@ -157,6 +171,7 @@ describe('SQLite preview backup restore blocking defects', () => {
               activeDb: dbPath,
               expectedSpaceId: 'guest-b1-rename',
               expectedGeneration: '1',
+            expectedOwner: 'guest',
             }),
           /EIO/,
         );
@@ -179,6 +194,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b1-resume',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       const live = new DatabaseSync(dbPath);
@@ -195,6 +211,7 @@ describe('SQLite preview backup restore blocking defects', () => {
           hadActive: true,
           expectedSpaceId: 'guest-b1-resume',
           expectedGeneration: '1',
+          expectedOwner: 'guest',
           sha256: '00',
         })}\n`,
       );
@@ -216,6 +233,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b1-wal',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       spawnSync(process.execPath, [
@@ -239,6 +257,7 @@ describe('SQLite preview backup restore blocking defects', () => {
               activeDb: dbPath,
               expectedSpaceId: 'guest-b1-wal',
               expectedGeneration: '1',
+            expectedOwner: 'guest',
             }),
           /EIO/,
         );
@@ -264,6 +283,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b1-moved',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       const live = new DatabaseSync(dbPath);
@@ -282,6 +302,7 @@ describe('SQLite preview backup restore blocking defects', () => {
           hadActive: true,
           expectedSpaceId: 'guest-b1-moved',
           expectedGeneration: '1',
+          expectedOwner: 'guest',
           sha256: '00',
         })}\n`,
       );
@@ -331,6 +352,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b2-session',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       const live = new DatabaseSync(dbPath);
@@ -362,6 +384,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b2-digest',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       const live = new DatabaseSync(dbPath);
@@ -385,6 +408,7 @@ describe('SQLite preview backup restore blocking defects', () => {
               activeDb: dbPath,
               expectedSpaceId: 'guest-b2-digest',
               expectedGeneration: '1',
+            expectedOwner: 'guest',
             }),
           /sqlitepreview_restore_digest_mismatch|sqlitepreview_backup_business_mismatch/,
         );
@@ -406,6 +430,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b3-second',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       const live = new DatabaseSync(dbPath);
@@ -416,6 +441,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b3-second',
         generation: '1',
+        owner: 'guest',
         id: 'gen-2',
       });
       await restoreGenerationToActive({
@@ -424,6 +450,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         activeDb: dbPath,
         expectedSpaceId: 'guest-b3-second',
         expectedGeneration: '1',
+            expectedOwner: 'guest',
       });
       assert.equal(folderName(dbPath), 'Dossier Essai');
       assert.equal(existsSync(`${dbPath}.pre-restore`), true);
@@ -433,6 +460,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         activeDb: dbPath,
         expectedSpaceId: 'guest-b3-second',
         expectedGeneration: '1',
+            expectedOwner: 'guest',
       });
       assert.equal(folderName(dbPath), 'Deuxieme');
     } finally {
@@ -450,6 +478,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b4-meta',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       await publishGenerationBackup({
@@ -457,6 +486,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b4-meta',
         generation: '1',
+        owner: 'guest',
         id: 'gen-2',
       });
       const original = runtime.fs.writeExclusive.bind(runtime.fs);
@@ -474,6 +504,7 @@ describe('SQLite preview backup restore blocking defects', () => {
               sourceDb: dbPath,
               spaceId: 'guest-b4-meta',
               generation: '1',
+        owner: 'guest',
               id: 'gen-3',
             }),
           /sqlitepreview_backup_manifest_unreadable|sqlitepreview_backup_metadata_truncated/,
@@ -498,6 +529,7 @@ describe('SQLite preview backup restore blocking defects', () => {
               sourceDb: dbPath,
               spaceId: 'guest-b4-meta',
               generation: '1',
+              owner: 'guest',
               id: 'gen-4',
             }),
           /sqlitepreview_backup_metadata_truncated|sqlitepreview_backup_catalog_unknown/,
@@ -521,6 +553,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b4-prev',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       await publishGenerationBackup({
@@ -528,6 +561,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b4-prev',
         generation: '1',
+        owner: 'guest',
         id: 'gen-2',
       });
       await writeFile(join(backupRoot, 'gen-2', 'snapshot.db'), 'broken');
@@ -541,6 +575,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b4-prev',
         generation: '1',
+        owner: 'guest',
         id: 'gen-3',
       });
       assert.equal(next.previousId, 'gen-1');
@@ -559,6 +594,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b4-journal',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       await writeFile(join(backupRoot, 'restore.journal.json'), '{');
@@ -597,6 +633,7 @@ describe('SQLite preview backup restore blocking defects', () => {
           sourceDb: dbPath,
           spaceId: 'guest-b5',
           generation: '1',
+        owner: 'guest',
           id: 'gen-1',
         });
         const live = new DatabaseSync(dbPath);
@@ -609,6 +646,7 @@ describe('SQLite preview backup restore blocking defects', () => {
               sourceDb: dbPath,
               spaceId: 'guest-b5',
               generation: '1',
+        owner: 'guest',
               id: `gen-${item.name}`,
             }),
           /sqlitepreview_backup_business_mismatch/,
@@ -639,6 +677,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b5-ok',
         generation: '1',
+        owner: 'guest',
         id: 'gen-ok',
       });
       assert.equal(manifest.id, 'gen-ok');
@@ -656,6 +695,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-step-swapped',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       const live = new DatabaseSync(dbPath);
@@ -675,6 +715,7 @@ describe('SQLite preview backup restore blocking defects', () => {
           hadActive: true,
           expectedSpaceId: 'guest-step-swapped',
           expectedGeneration: '1',
+          expectedOwner: 'guest',
           sha256: manifest.sha256,
         })}\n`,
       );
@@ -695,6 +736,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       sourceDb: dbPath,
       spaceId: 'guest-b2-stale',
       generation: '1',
+        owner: 'guest',
       id: 'gen-1',
     });
     const live = new DatabaseSync(dbPath);
@@ -802,6 +844,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b4-discover',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -810,6 +853,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b4-discover',
         generation: '1',
+        owner: 'guest',
         id: 'gen-2',
       });
       await writeFile(join(backupRoot, 'catalog.json'), '{');
@@ -832,6 +876,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b4-catalog',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       await publishGenerationBackup({
@@ -839,6 +884,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b4-catalog',
         generation: '1',
+        owner: 'guest',
         id: 'gen-2',
       });
       const catalog = await catalogStateOf(backupRoot);
@@ -871,6 +917,7 @@ describe('SQLite preview backup restore blocking defects', () => {
           sourceDb: dbPath,
           spaceId: 'guest-b5-strict',
           generation: '1',
+        owner: 'guest',
           id: 'gen-1',
         });
         const live = new DatabaseSync(dbPath);
@@ -883,6 +930,7 @@ describe('SQLite preview backup restore blocking defects', () => {
               sourceDb: dbPath,
               spaceId: 'guest-b5-strict',
               generation: '1',
+        owner: 'guest',
               id: 'gen-2',
             }),
           /sqlitepreview_backup_business_mismatch/,
@@ -894,6 +942,7 @@ describe('SQLite preview backup restore blocking defects', () => {
               sourceDb: dbPath,
               spaceId: 'guest-b5-strict',
               generation: '1',
+              owner: 'guest',
               id: 'gen-3',
             }),
           /sqlitepreview_backup_business_mismatch/,
@@ -954,6 +1003,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b5-vc6',
         generation: '1',
+        owner: 'guest',
         id: 'gen-vc6',
       });
       assert.equal(manifest.id, 'gen-vc6');
@@ -1002,6 +1052,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-fen-empty',
         generation: '1',
+        owner: 'guest',
         id: 'gen-fen',
       });
       assert.equal(manifest.id, 'gen-fen');
@@ -1017,6 +1068,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         activeDb: dbPath,
         expectedSpaceId: 'guest-fen-empty',
         expectedGeneration: '1',
+            expectedOwner: 'guest',
       });
 
       setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(dbPath));
@@ -1111,6 +1163,7 @@ describe('SQLite preview backup restore blocking defects', () => {
           sourceDb: dbPath,
           spaceId: 'guest-fen-negative',
           generation: '1',
+        owner: 'guest',
           id: 'gen-1',
         });
         const live = new DatabaseSync(dbPath);
@@ -1123,6 +1176,7 @@ describe('SQLite preview backup restore blocking defects', () => {
               sourceDb: dbPath,
               spaceId: 'guest-fen-negative',
               generation: '1',
+        owner: 'guest',
               id: 'gen-2',
             }),
           /sqlitepreview_backup_business_mismatch/,
@@ -1146,6 +1200,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-step-moved',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       const live = new DatabaseSync(dbPath);
@@ -1159,6 +1214,7 @@ describe('SQLite preview backup restore blocking defects', () => {
             activeDb: dbPath,
             expectedSpaceId: 'guest-step-moved',
             expectedGeneration: '1',
+            expectedOwner: 'guest',
             faults: {
               afterActiveMoved: () => {
                 throw new Error('cut_after_active_moved');

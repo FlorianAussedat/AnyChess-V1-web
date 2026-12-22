@@ -202,6 +202,7 @@ describe('SQLite preview account isolation', { concurrency: false }, () => {
         sourceDb: world.guestPath,
         spaceId: 'guest-space',
         generation: '1',
+        owner: 'guest',
         id: 'gen-guest',
       });
       const created = await createSqlitePreviewAccount(world.session, {
@@ -229,6 +230,7 @@ describe('SQLite preview account isolation', { concurrency: false }, () => {
             activeDb: join(world.root, accountDatabaseName(created.account.ownerId)),
             expectedSpaceId: identity.spaceId,
             expectedGeneration: '1',
+            expectedOwner: created.account.ownerId,
           }),
         /sqlitepreview_backup_identity_mismatch|sqlitepreview_unexpected_owner|identity/,
       );
@@ -260,6 +262,7 @@ describe('SQLite preview account isolation', { concurrency: false }, () => {
         sourceDb: world.guestPath,
         spaceId: 'guest-space',
         generation: '1',
+        owner: 'guest',
         id: 'gen-guest',
       });
       const created = await createSqlitePreviewAccount(world.session, {
@@ -289,8 +292,9 @@ describe('SQLite preview account isolation', { concurrency: false }, () => {
             activeDb: accountPath,
             expectedSpaceId: identity.spaceId,
             expectedGeneration: '1',
+            expectedOwner: created.account.ownerId,
           }),
-        /sqlitepreview_backup_identity_mismatch/,
+        /sqlitepreview_backup_identity_mismatch|sqlitepreview_restore_identity_mismatch/,
       );
       setGuestBackupRuntimeForTests({
         runtime: createNodeGenerationBackupRuntime(),

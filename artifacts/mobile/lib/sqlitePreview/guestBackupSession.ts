@@ -67,7 +67,8 @@ export function setGuestBackupRebindForTests(rebind: (() => Promise<void>) | nul
 async function context(): Promise<GuestBackupRuntimeContext> {
   if (injected) return injected;
   const native = await import('./nativeBackupRuntime.ts');
-  const owner = admittedGuestSpace()?.owner ?? 'guest';
+  const owner = admittedGuestSpace()?.owner;
+  if (!owner) throw new SqlitePreviewError('sqlitepreview_backup_identity_mismatch');
   return {
     runtime: native.createNativeGenerationBackupRuntime(),
     root: await native.nativeOwnerBackupRoot(owner),
@@ -77,13 +78,13 @@ async function context(): Promise<GuestBackupRuntimeContext> {
 
 function requireGuestSpace(): { spaceId: string; generation: string; owner: string } {
   const space = admittedGuestSpace();
-  if (!space?.spaceId || space.status === 'protected') {
+  if (!space?.spaceId || !space.owner || !space.generation || space.status === 'protected') {
     throw new Error(space?.reason ?? 'sqlitepreview_protected');
   }
   return {
     spaceId: space.spaceId,
-    generation: space.generation ?? SQLITE_PREVIEW_GENERATION,
-    owner: space.owner ?? 'guest',
+    generation: space.generation,
+    owner: space.owner,
   };
 }
 
@@ -124,6 +125,7 @@ export async function createGuestGenerationBackup(): Promise<BackupManifest> {
     sourceDb: current.activeDb,
     spaceId: space.spaceId,
     generation: space.generation,
+    owner: space.owner,
     id,
   });
   if (manifest.owner !== space.owner) throw new Error('sqlitepreview_backup_owner_mismatch');
@@ -145,6 +147,7 @@ export async function restoreGuestGenerationBackup(backupId: string): Promise<Ba
       activeDb: current.activeDb,
       expectedSpaceId: space.spaceId,
       expectedGeneration: space.generation,
+      expectedOwner: space.owner,
     });
     swapped = true;
     endGuestDatabaseRestore();
@@ -166,6 +169,7 @@ export async function restoreGuestGenerationBackup(backupId: string): Promise<Ba
           activeDb: current.activeDb,
           expectedSpaceId: space.spaceId,
           expectedGeneration: space.generation,
+          expectedOwner: space.owner,
         });
       }
     } catch (rollbackError) {

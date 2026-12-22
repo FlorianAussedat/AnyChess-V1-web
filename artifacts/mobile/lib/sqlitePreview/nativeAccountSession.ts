@@ -22,6 +22,7 @@ import {
 import { publishGuestProductReload } from './guestProductReload.ts';
 import { openAccountSpace } from './accountSpace.ts';
 import {
+  openNativeSqlitePreviewCoordinatorDatabase,
   openNativeSqlitePreviewNamedDatabase,
   removeIncompleteAccountDatabase,
   statNativeSqlitePreviewFile,
@@ -33,8 +34,8 @@ import { bindGuestProductStorage } from './bindGuestProductStorage.ts';
 import type { GuestSpaceResult } from './guestSpace.ts';
 import { readNativeIdentity } from './schemaGuard.ts';
 
-let sessionDb: Awaited<ReturnType<typeof openNativeSqlitePreviewNamedDatabase>> | null = null;
-let coordinatorDb: Awaited<ReturnType<typeof openNativeSqlitePreviewNamedDatabase>> | null = null;
+let sessionDb: Awaited<ReturnType<typeof openNativeSqlitePreviewCoordinatorDatabase>> | null = null;
+let coordinatorDb: Awaited<ReturnType<typeof openNativeSqlitePreviewCoordinatorDatabase>> | null = null;
 
 async function closeCoordinatorDatabase(): Promise<void> {
   const db = coordinatorDb;
@@ -43,7 +44,7 @@ async function closeCoordinatorDatabase(): Promise<void> {
 }
 
 async function nativeSessionDb() {
-  if (!sessionDb) sessionDb = await openNativeSqlitePreviewNamedDatabase(SQLITE_PREVIEW_SESSION_DB_NAME);
+  if (!sessionDb) sessionDb = await openNativeSqlitePreviewCoordinatorDatabase(SQLITE_PREVIEW_SESSION_DB_NAME);
   return sessionDb;
 }
 
@@ -53,7 +54,7 @@ async function nativeDeps(): Promise<AccountSessionDeps> {
     sessionDb: db,
     async openOwnerDatabase(owner) {
       await closeCoordinatorDatabase();
-      coordinatorDb = await openNativeSqlitePreviewNamedDatabase(databaseNameForOwner(owner));
+      coordinatorDb = await openNativeSqlitePreviewCoordinatorDatabase(databaseNameForOwner(owner));
       return coordinatorDb;
     },
     async sealOwnerAccess() {
@@ -71,7 +72,7 @@ async function nativeDeps(): Promise<AccountSessionDeps> {
       return (await statNativeSqlitePreviewFile(databaseNameForOwner(owner))).presence === 'present';
     },
     async copyGuestFileToAccount(owner) {
-      const live = await openNativeSqlitePreviewNamedDatabase(databaseNameForOwner(SQLITE_PREVIEW_OWNER));
+      const live = await openNativeSqlitePreviewCoordinatorDatabase(databaseNameForOwner(SQLITE_PREVIEW_OWNER));
       const sqlite = await import('expo-sqlite');
       const dest = await sqlite.openDatabaseAsync(databaseNameForOwner(owner), { useNewConnection: true });
       try {
@@ -89,7 +90,7 @@ async function nativeDeps(): Promise<AccountSessionDeps> {
 
 async function admitOwner(owner: string): Promise<GuestSpaceResult> {
   bindSqlitePreviewDatabaseOpener(() => openNativeSqlitePreviewNamedDatabase(databaseNameForOwner(owner)));
-  const db = await openNativeSqlitePreviewNamedDatabase(databaseNameForOwner(owner));
+  const db = await openNativeSqlitePreviewCoordinatorDatabase(databaseNameForOwner(owner));
   const space =
     owner === SQLITE_PREVIEW_OWNER
       ? await (async () => {
@@ -153,11 +154,18 @@ export async function bootNativeAccountSession(): Promise<void> {
   }
 }
 
-export async function readBootAccountSession(): Promise<{ owner: string | null; status: 'open' | 'protected' } | null> {
+export async function readBootAccountSession(): Promise<{
+  owner: string | null;
+  spaceId: string | null;
+  generation: string | null;
+  status: 'open' | 'protected';
+} | null> {
   const session = await readActiveOwnerSession(await nativeDeps());
   if (!session) return null;
-  if (session.state === 'protected') return { owner: session.owner, status: 'protected' };
-  return { owner: session.owner, status: 'open' };
+  if (session.state === 'protected') {
+    return { owner: session.owner, spaceId: session.spaceId, generation: session.generation, status: 'protected' };
+  }
+  return { owner: session.owner, spaceId: session.spaceId, generation: session.generation, status: 'open' };
 }
 
 export async function readBootAccountSpace(): Promise<GuestSpaceResult | null> {

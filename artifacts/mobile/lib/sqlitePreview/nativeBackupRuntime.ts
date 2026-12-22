@@ -179,7 +179,7 @@ export async function readNativeGuestBackupInventory(path: string): Promise<Gues
   }
 }
 
-async function validateNativeSnapshot(path: string, spaceId: string, generation: string) {
+async function validateNativeSnapshot(path: string, spaceId: string, generation: string, expectedOwner: string) {
   const sqlite = await import('expo-sqlite');
   const directory = backupDirname(path);
   const name = backupBasename(path);
@@ -187,23 +187,19 @@ async function validateNativeSnapshot(path: string, spaceId: string, generation:
   const { ExpoSqlDatabase } = await import('../openingsSqlite/ExpoSqlDatabase.ts');
   const db = await ExpoSqlDatabase.connect(opened as never, opened.databasePath);
   try {
-    const { admittedGuestSpace } = await import('./guestAccess.ts');
-    const owner = admittedGuestSpace()?.owner ?? 'guest';
-    return await validateGuestSnapshot(db, spaceId, generation, owner);
+    if (!expectedOwner) throw new SqlitePreviewError('sqlitepreview_backup_identity_mismatch');
+    return await validateGuestSnapshot(db, spaceId, generation, expectedOwner);
   } finally {
     await db.close();
   }
 }
 
 async function snapshotLiveGuest(sourceDb: string, candidate: string): Promise<void> {
-  const { acquireGuestDatabase } = await import('./guestAccess.ts');
-  const { ExpoSqlDatabase } = await import('../openingsSqlite/ExpoSqlDatabase.ts');
-  const live = await acquireGuestDatabase();
-  if (!(live instanceof ExpoSqlDatabase)) {
-    throw new SqlitePreviewError('sqlitepreview_backup_online_unavailable');
-  }
+  const { backupAdmittedOwnerDatabase } = await import('./guestAccess.ts');
   const { admittedGuestSpace } = await import('./guestAccess.ts');
-  const expected = await nativeOwnerDatabasePath(admittedGuestSpace()?.owner ?? 'guest');
+  const owner = admittedGuestSpace()?.owner;
+  if (!owner) throw new SqlitePreviewError('sqlitepreview_backup_identity_mismatch');
+  const expected = await nativeOwnerDatabasePath(owner);
   if (stripFileUri(sourceDb) !== expected && sourceDb !== expected) {
     throw new SqlitePreviewError('sqlitepreview_backup_source_mismatch');
   }
@@ -217,7 +213,7 @@ async function snapshotLiveGuest(sourceDb: string, candidate: string): Promise<v
   }
   const dest = await sqlite.openDatabaseAsync(name, { useNewConnection: true }, directory);
   try {
-    await live.backupInto(dest as never);
+    await backupAdmittedOwnerDatabase(dest);
   } finally {
     await dest.closeAsync();
   }
@@ -233,11 +229,15 @@ export function createNativeGenerationBackupRuntime(): GenerationBackupRuntime {
   };
 }
 
-async function resumeBackupRoot(root: string, activeDb: string): Promise<void> {
+async function resumeBackupRoot(
+  root: string,
+  activeDb: string,
+  identity: { owner: string; spaceId: string; generation: string },
+): Promise<void> {
   const runtime = createNativeGenerationBackupRuntime();
   if (!(await runtime.fs.exists(root))) return;
   await runtime.fs.remove(joinBackupPath(root, 'publish.lock'));
-  await resumeInterruptedRestore(runtime, root, activeDb);
+  await resumeInterruptedRestore(runtime, root, activeDb, identity);
   try {
     await resumeInterruptedPublication(runtime, root);
   } catch (error) {
@@ -247,12 +247,44 @@ async function resumeBackupRoot(root: string, activeDb: string): Promise<void> {
 }
 
 /** Resume interrupted restore, then publication, before guest admission. */
-export async function resumeSqlitePreviewBackupState(): Promise<void> {
-  await resumeBackupRoot(await nativeGuestBackupRoot(), await nativeGuestDatabasePath());
+export async function resumeSqlitePreviewBackupState(identity: {
+  owner: string;
+  spaceId: string;
+  generation: string;
+} | null): Promise<void> {
+  const root = await nativeGuestBackupRoot();
+  const runtime = createNativeGenerationBackupRuntime();
+  if (!(await runtime.fs.exists(root))) return;
+  const journal = await runtime.fs.exists(joinBackupPath(root, 'restore.journal.json'));
+  if (journal && (!identity || identity.owner !== 'guest' || !identity.spaceId || !identity.generation)) {
+    throw new SqlitePreviewError('sqlitepreview_restore_identity_mismatch');
+  }
+  if (!identity) {
+    await runtime.fs.remove(joinBackupPath(root, 'publish.lock'));
+    try {
+      await resumeInterruptedPublication(runtime, root);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      if (!message.startsWith('sqlitepreview_backup_')) throw error;
+    }
+    return;
+  }
+  if (identity.owner !== 'guest') throw new SqlitePreviewError('sqlitepreview_restore_identity_mismatch');
+  await resumeBackupRoot(root, await nativeGuestDatabasePath(), identity);
 }
 
 /** Resume the active account backup journals after the session owner is known. */
-export async function resumeSqlitePreviewOwnerBackupState(owner: string): Promise<void> {
-  if (owner === 'guest') return;
-  await resumeBackupRoot(await nativeOwnerBackupRoot(owner), await nativeOwnerDatabasePath(owner));
+export async function resumeSqlitePreviewOwnerBackupState(identity: {
+  owner: string;
+  spaceId: string;
+  generation: string;
+}): Promise<void> {
+  if (!identity.owner || identity.owner === 'guest' || !identity.spaceId || !identity.generation) {
+    throw new SqlitePreviewError('sqlitepreview_restore_identity_mismatch');
+  }
+  await resumeBackupRoot(
+    await nativeOwnerBackupRoot(identity.owner),
+    await nativeOwnerDatabasePath(identity.owner),
+    identity,
+  );
 }

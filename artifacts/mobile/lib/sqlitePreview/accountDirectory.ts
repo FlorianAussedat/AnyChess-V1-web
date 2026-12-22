@@ -26,6 +26,7 @@ export async function ensureAccountDirectorySchema(db: OpeningsSqlDatabase): Pro
       id INTEGER PRIMARY KEY CHECK (id = 1),
       owner TEXT NOT NULL,
       space_id TEXT,
+      generation TEXT,
       database_name TEXT NOT NULL,
       epoch INTEGER NOT NULL,
       state TEXT NOT NULL,
@@ -40,6 +41,10 @@ export async function ensureAccountDirectorySchema(db: OpeningsSqlDatabase): Pro
       phase TEXT NOT NULL
     );
   `);
+  const columns = await db.getAll<{ name: string }>('PRAGMA table_info(session_state)');
+  if (!columns.some((column) => column.name === 'generation')) {
+    await db.exec('ALTER TABLE session_state ADD COLUMN generation TEXT');
+  }
 }
 
 async function insertLocalAccount(
@@ -187,6 +192,7 @@ export async function authenticateLocalAccount(
 export type SessionRow = {
   owner: string;
   spaceId: string | null;
+  generation: string | null;
   databaseName: string;
   epoch: number;
   state: 'open' | 'transitioning' | 'protected';
@@ -199,13 +205,14 @@ export async function readSessionRow(db: OpeningsSqlDatabase): Promise<SessionRo
   const row = await db.getFirst<{
     owner: string;
     space_id: string | null;
+    generation: string | null;
     database_name: string;
     epoch: number;
     state: string;
     intent_from: string | null;
     intent_to: string | null;
     intent_phase: string | null;
-  }>('SELECT owner, space_id, database_name, epoch, state, intent_from, intent_to, intent_phase FROM session_state WHERE id = 1');
+  }>('SELECT owner, space_id, generation, database_name, epoch, state, intent_from, intent_to, intent_phase FROM session_state WHERE id = 1');
   if (!row) return null;
   if (row.state !== 'open' && row.state !== 'transitioning' && row.state !== 'protected') {
     throw new Error('sqlitepreview_session_unknown');
@@ -213,6 +220,7 @@ export async function readSessionRow(db: OpeningsSqlDatabase): Promise<SessionRo
   return {
     owner: row.owner,
     spaceId: row.space_id,
+    generation: row.generation,
     databaseName: row.database_name,
     epoch: row.epoch,
     state: row.state,
@@ -226,11 +234,12 @@ export async function writeSessionRow(db: OpeningsSqlDatabase, row: SessionRow):
   const current = await readSessionRow(db);
   if (current && row.epoch < current.epoch) throw new Error('sqlitepreview_epoch_decreased');
   await db.run(
-    `INSERT INTO session_state (id, owner, space_id, database_name, epoch, state, intent_from, intent_to, intent_phase)
-     VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO session_state (id, owner, space_id, generation, database_name, epoch, state, intent_from, intent_to, intent_phase)
+     VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        owner = excluded.owner,
        space_id = excluded.space_id,
+       generation = excluded.generation,
        database_name = excluded.database_name,
        epoch = excluded.epoch,
        state = excluded.state,
@@ -240,6 +249,7 @@ export async function writeSessionRow(db: OpeningsSqlDatabase, row: SessionRow):
     [
       row.owner,
       row.spaceId,
+      row.generation,
       row.databaseName,
       row.epoch,
       row.state,

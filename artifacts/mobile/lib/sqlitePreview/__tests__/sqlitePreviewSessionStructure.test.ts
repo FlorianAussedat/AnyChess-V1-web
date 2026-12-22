@@ -163,11 +163,12 @@ describe('SQLite preview structural session isolation', { concurrency: false }, 
       await guestKeyValueStorage.setItem('step', 'from-a');
       await assert.rejects(
         () =>
-          runInOwnerSession(async () => {
-            const read = await guestKeyValueStorage.getItem('step');
+          runInOwnerSession(async (context) => {
+            const storage = captureOwnerKeyValueStorage(context);
+            const read = await storage.getItem('step');
             assert.equal(read, 'from-a');
             await switchAdmission(accountPath, owner, 'account-space');
-            await guestKeyValueStorage.setItem('step-continued', read ?? '');
+            await storage.setItem('step-continued', read ?? '');
           }),
         /sqlitepreview_stale_session/,
       );
@@ -345,11 +346,16 @@ describe('SQLite preview structural session isolation', { concurrency: false }, 
           hadActive: true,
           expectedSpaceId: 'guest-space',
           expectedGeneration: '1',
+          expectedOwner: 'guest',
           sha256: '0',
         }),
       );
       await assert.rejects(
-        () => resumeInterruptedRestore(runtime, backupRoot, world.guestPath),
+        () => resumeInterruptedRestore(runtime, backupRoot, world.guestPath, {
+          owner: 'guest',
+          spaceId: 'guest-space',
+          generation: '1',
+        }),
         /sqlitepreview_restore_rollback_failed/,
       );
       const after = await readFile(world.guestPath);

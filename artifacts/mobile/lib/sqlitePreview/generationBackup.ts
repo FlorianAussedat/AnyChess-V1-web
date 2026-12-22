@@ -2,6 +2,7 @@
  * Node facade over the generation backup protocol.
  * Android calls the same protocol with Online Backup adapters.
  * This module keeps the PR #248 entry points used by the C2 tests.
+ * Owner, space, and generation are required. None of them is inferred.
  */
 import {
   catalogState as readCatalogState,
@@ -27,6 +28,7 @@ export async function publishGenerationBackup(input: {
   sourceDb: string;
   spaceId: string;
   generation: string;
+  owner: string;
   id: string;
   faults?: BackupFaults;
 }): Promise<BackupManifest> {
@@ -43,6 +45,7 @@ export async function restoreGenerationToQuarantine(input: {
   quarantineDb: string;
   expectedSpaceId?: string;
   expectedGeneration?: string;
+  expectedOwner?: string;
   forbiddenPaths?: string[];
 }): Promise<BackupManifest> {
   return restoreQuarantineWithRuntime(runtime, input);
@@ -54,6 +57,7 @@ export async function restoreGenerationToActive(input: {
   activeDb: string;
   expectedSpaceId: string;
   expectedGeneration: string;
+  expectedOwner: string;
   faults?: BackupFaults;
 }): Promise<BackupManifest> {
   return restoreActiveWithRuntime(runtime, input);
@@ -68,15 +72,20 @@ export async function resumeInterruptedPublication(root: string): Promise<Catalo
   return resumePublicationWithRuntime(runtime, root);
 }
 
-export async function resumeInterruptedRestore(root: string, activeDb?: string) {
+export async function resumeInterruptedRestore(
+  root: string,
+  activeDb: string | undefined,
+  identity: { owner: string; spaceId: string; generation: string },
+) {
   await runtime.fs.remove(`${root.replace(/\/+$/, '')}/publish.lock`);
-  return resumeRestoreWithRuntime(runtime, root, activeDb);
+  return resumeRestoreWithRuntime(runtime, root, activeDb, identity);
 }
 
 export async function recoverActiveFromRollback(input: {
   activeDb: string;
   expectedSpaceId: string;
   expectedGeneration: string;
+  expectedOwner: string;
 }): Promise<void> {
   const { recoverActiveFromRollback: recover } = await import('./generationBackupProtocol.ts');
   return recover(runtime, input);

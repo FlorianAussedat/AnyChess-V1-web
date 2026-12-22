@@ -1,6 +1,6 @@
 # SQLite Essai — comptes locaux et isolation
 
-Branche `cursor/sqlite-accounts-isolation-2544`. Base : `cursor/sqlite-backup-restore-2544` à `fa6e55c6348ccc3cab98223e069a5890e802fd1d`. Reprise depuis `cc428bfa1d79613ad8ba4ed3edcb5fe800481495`. Aucune compilation APK. Aucune fusion. Aucune écriture Supabase de production. La synchronisation et les sauvegardes cloud restent fermées.
+Branche `cursor/sqlite-accounts-isolation-2544`. Base : `cursor/sqlite-backup-restore-2544` à `fa6e55c6348ccc3cab98223e069a5890e802fd1d`. Reprise depuis `e3d324d661e9d01ebf552cb0c8dbe144e57d7448`. Aucune compilation APK. Aucune fusion. Aucune écriture Supabase de production. La synchronisation et les sauvegardes cloud restent fermées.
 
 La vc7 a validé sur Pixel la sauvegarde et la restauration invitées. Les corrections d’ergonomie et de rafraîchissement de la PR #257 restent pour la livraison suivante. Ce lot ne compile pas de vc8.
 
@@ -33,7 +33,7 @@ Chaque propriétaire a son propre fichier SQLite. Les fichiers ne sont jamais fu
 
 Les comptes fictifs et la session vivent dans `sqlitepreview-session.db`, distinct des bases métier. Le mot de passe est salé puis haché en SHA-256. Ce stockage local ne remplace pas l’authentification distante.
 
-Chaque admission ouvre un contexte de session explicite : propriétaire, `spaceId`, génération, époque, connexion SQLite et cycle de vie `active`, `closing`, `closed` ou `protected`. Une opération métier capture ce contexte au départ et le conserve pendant toute son exécution, y compris après plusieurs lectures, écritures et attentes. `runInOwnerSession` porte ce contexte. Une référence de stockage ou un handle obtenus sous A restent liés à A. Après la fermeture de A, ils ne lisent ni n’écrivent le propriétaire suivant.
+Chaque admission ouvre un contexte de session explicite : propriétaire, `spaceId`, génération, époque, connexion SQLite et cycle de vie `active`, `closing`, `closed` ou `protected`. Une opération métier capture ce contexte au départ et le conserve pendant toute son exécution, y compris après plusieurs lectures, écritures et attentes. Le contexte est transmis explicitement. Aucun stockage asynchrone global ne choisit le propriétaire. Metro n’utilise plus de substitut `AsyncLocalStorage`. Une instance de magasin privé, une référence de stockage ou un handle obtenus sous A restent liés à A. Après la fermeture de A, ils ne lisent ni n’écrivent le propriétaire suivant.
 
 Une seule connexion métier est acquise pour la session vivante. Les acquisitions sont sérialisées. Le changement de propriétaire, la restauration et le rechargement ferment cette connexion et invalident définitivement les handles précédents. Dès l’intention durable de déconnexion, le contexte précédent est scellé : plus aucun accès à l’ancien propriétaire. Si l’espace invité ne s’ouvre pas, la session passe immédiatement à `protected`, sans attendre un redémarrage.
 
@@ -62,6 +62,17 @@ Avant de remplacer la base active, le retour arrière `.pre-restore` est validé
 | Favoris | `favoritesStore` a renvoyé `pos-a` après le passage au compte, sans vidage. |
 | Retour arrière | `resumeInterruptedRestore` a placé la base du compte `acct-dddddddddddd` sur le chemin actif invité. |
 | Création | `registerLocalAccount` a laissé un compte sans ligne `account_creations`. |
+
+## Défauts reproduits sur `e3d324d6`
+
+| Défaut | Reproduction avant correction |
+| --- | --- |
+| `guestLibraryStore` | La même instance créée sous l’invité a renvoyé la bibliothèque du compte suivant. |
+| Validation à froid | Un fichier de compte légitime, validé sans admission, a été refusé parce que le propriétaire attendu était déduit comme `guest`. |
+| Metro | Le substitut `asyncHooksShim` gardait un seul `current` global, incompatible avec des opérations concurrentes. |
+| N1 | `acquireGuestDatabase` renvoie une enveloppe de session. La sauvegarde native exigeait `ExpoSqlDatabase` et échouait. |
+| N2 | L’ouverture native refusait aussi les ouvertures internes du coordinateur pendant une transition. |
+| N3 | Le nettoyage d’un fichier de compte incomplet visait `documentDirectory`, pas le répertoire SQLite canonique. |
 
 ## Défauts reproduits sur `56694128`
 
@@ -131,4 +142,18 @@ pnpm exec tsc -p tsconfig.json --noEmit
 
 `sqlitePreviewSessionStructure.test.ts` rejoue l’opération en plusieurs étapes, le handle et la référence de stockage conservés, les favoris et l’analyse de session, un magasin futur hors inventaire, les ouvertures concurrentes, les changements répétés de propriétaire, le retour arrière étranger de `resumeInterruptedRestore`, la création sans intention, le fichier vide, la copie tronquée, et l’interdiction d’accès dès l’intention de déconnexion.
 
-Résultat de cette livraison : `pnpm run test:sqlite-preview` 131 réussites, code 0. `pnpm exec tsc -p tsconfig.json --noEmit` code 0. Ces preuves Node ne qualifient pas le Pixel.
+`sqlitePreviewOwnerFinalization.test.ts` rejoue l’ancien `guestLibraryStore`, le magasin témoin, les modules Metro `guestAsyncStorage` et le contexte explicite, la validation à froid d’une copie légitime et d’une copie étrangère avant admission, et les contrats Expo N1, N2 et N3.
+
+Résultat de cette livraison : `pnpm run test:sqlite-preview` 135 réussites, code 0. `pnpm exec tsc -p tsconfig.json --noEmit` code 0. Ces preuves Node ne qualifient pas le Pixel.
+
+## Recette Android de la prochaine APK
+
+Ne pas compiler cette APK dans ce lot. Sur le Pixel, avec des comptes fictifs uniquement :
+
+1. Installer l’APK SQLite Essai. Vérifier l’espace invité, une partie, puis une sauvegarde locale et sa restauration.
+2. Créer un compte fictif sans adoption. Vérifier que la bibliothèque invitée n’apparaît pas. Créer une partie sur le compte. Sauvegarder depuis la session du compte, sans message `sqlitepreview_backup_online_unavailable`.
+3. Revenir à l’invité, puis rouvrir le compte. Les anciennes données ne doivent pas réapparaître. Une référence conservée de l’écran précédent ne doit pas lire le propriétaire suivant.
+4. Tuer l’application pendant qu’un compte est ouvert. Au redémarrage à froid, la reprise doit valider la copie du compte avec le propriétaire, l’espace et la génération du catalogue, avant l’admission. Une copie invitée placée sur le chemin du compte doit être refusée.
+5. Interrompre une création, puis une déconnexion. La reprise utilise le même fichier canonique. Un fichier de compte incomplet peut être retiré ; le fichier invité reste en place.
+6. Pendant une transition, une action métier est refusée. La session, le catalogue et l’ouverture interne du coordinateur aboutissent.
+7. La synchronisation, Mes données cloud et Supabase restent fermés.

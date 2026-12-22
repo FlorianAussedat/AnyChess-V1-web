@@ -78,6 +78,7 @@ describe('SQLite preview local backup and restore', () => {
         sourceDb: dbPath,
         spaceId: 'guest-full',
         generation: SQLITE_PREVIEW_GENERATION,
+        owner: 'guest',
         id: 'gen-1',
       });
       const elapsed = Date.now() - started;
@@ -108,6 +109,7 @@ describe('SQLite preview local backup and restore', () => {
         sourceDb: dbPath,
         spaceId: 'guest-trunc-candidate',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       const { readdir } = await import('node:fs/promises');
@@ -118,6 +120,7 @@ describe('SQLite preview local backup and restore', () => {
             sourceDb: dbPath,
             spaceId: 'guest-trunc-candidate',
             generation: '1',
+        owner: 'guest',
             id: 'gen-2',
             faults: {
               afterSnapshot: async () => {
@@ -155,6 +158,7 @@ describe('SQLite preview local backup and restore', () => {
             sourceDb: dbPath,
             spaceId: 'guest-orphan-file',
             generation: '1',
+        owner: 'guest',
             id: 'gen-orphan',
           }),
         /sqlitepreview_backup_foreign_keys|sqlitepreview_backup_business_mismatch/,
@@ -174,6 +178,7 @@ describe('SQLite preview local backup and restore', () => {
         sourceDb: dbPath,
         spaceId: 'guest-wal-restore',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       const live = new DatabaseSync(dbPath);
@@ -189,6 +194,7 @@ describe('SQLite preview local backup and restore', () => {
             activeDb: dbPath,
             expectedSpaceId: 'guest-wal-restore',
             expectedGeneration: '1',
+            expectedOwner: 'guest',
             faults: {
               afterActiveMoved: () => {
                 throw new Error('cut_after_active_moved');
@@ -216,6 +222,7 @@ describe('SQLite preview local backup and restore', () => {
         sourceDb: dbPath,
         spaceId: 'guest-restore-cut',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       const live = new DatabaseSync(dbPath);
@@ -232,17 +239,29 @@ describe('SQLite preview local backup and restore', () => {
           hadActive: true,
           expectedSpaceId: 'guest-restore-cut',
           expectedGeneration: '1',
+          expectedOwner: 'guest',
         })}\n`,
       );
       const { rename } = await import('node:fs/promises');
       await rename(dbPath, `${dbPath}.pre-restore`);
-      const resumed = await resumeInterruptedRestore(backupRoot);
+      const resumed = await resumeInterruptedRestore(backupRoot, dbPath, {
+        owner: 'guest',
+        spaceId: 'guest-restore-cut',
+        generation: '1',
+      });
       assert.equal(resumed, 'rolled-back');
       const check = new DatabaseSync(dbPath, { readOnly: true });
       const row = check.prepare("SELECT name FROM folders WHERE id = 'folder-essai'").get() as { name: string };
       check.close();
       assert.equal(row.name, 'Avant coupure');
-      assert.equal((await resumeInterruptedRestore(backupRoot)), 'idle');
+      assert.equal(
+        await resumeInterruptedRestore(backupRoot, dbPath, {
+          owner: 'guest',
+          spaceId: 'guest-restore-cut',
+          generation: '1',
+        }),
+        'idle',
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -256,6 +275,7 @@ describe('SQLite preview local backup and restore', () => {
         sourceDb: dbPath,
         spaceId: 'guest-legacy',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       await assert.rejects(
@@ -320,7 +340,8 @@ describe('SQLite preview local backup and restore', () => {
     const boot = readFileSync(join(mobileRoot, 'lib/sqlitePreview/boot.ts'), 'utf8');
     const mesDonnees = readFileSync(join(mobileRoot, 'sqlitePreview/app/mes-donnees.tsx'), 'utf8');
     assert.match(expo, /backupDatabaseAsync/);
-    assert.match(native, /backupInto/);
+    assert.match(native, /backupAdmittedOwnerDatabase/);
+    assert.match(expo, /backupInto/);
     assert.match(boot, /resumeSqlitePreviewBackupState/);
     assert.match(mesDonnees, /ClosedAccountScreen/);
     assert.doesNotMatch(native, /AsyncStorage/);
@@ -336,6 +357,7 @@ describe('SQLite preview local backup and restore', () => {
         sourceDb: dbPath,
         spaceId: 'guest-pub-resume',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       await assert.rejects(
@@ -345,6 +367,7 @@ describe('SQLite preview local backup and restore', () => {
             sourceDb: dbPath,
             spaceId: 'guest-pub-resume',
             generation: '1',
+        owner: 'guest',
             id: 'gen-2',
             faults: {
               afterPublish: () => {

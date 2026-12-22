@@ -1,9 +1,9 @@
 /**
  * Explicit owner session for SQLite Essai.
- * A business operation stays on the context captured when it starts.
- * Closing that context permanently refuses later use, including through an old reference.
+ * A business operation receives the immutable session captured at its entry.
+ * Closing that session permanently refuses later use, including through an old reference.
+ * Context is passed explicitly. No asynchronous global store selects the owner.
  */
-import { AsyncLocalStorage as NodeAsyncLocalStorage } from 'node:async_hooks';
 import type { OpeningsSqlDatabase, SqlValue } from '../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { SqlitePreviewError } from './errors.ts';
 import { bumpPrivateDataScope, sealPrivateDataScope } from '../privateDataScope.ts';
@@ -20,18 +20,12 @@ export type OwnerSessionContext = {
   connection: OpeningsSqlDatabase | null;
 };
 
-const als = new NodeAsyncLocalStorage<OwnerSessionContext>();
-
 let nextId = 1;
 let live: OwnerSessionContext | null = null;
 const retired: OwnerSessionContext[] = [];
 
 function stale(): never {
   throw new SqlitePreviewError('sqlitepreview_stale_session');
-}
-
-export function currentOwnerSession(): OwnerSessionContext | null {
-  return als.getStore() ?? live;
 }
 
 export function liveOwnerSession(): OwnerSessionContext | null {
@@ -44,28 +38,21 @@ export function assertOwnerSessionActive(context: OwnerSessionContext): void {
 }
 
 export function requireActiveOwnerSession(): OwnerSessionContext {
-  const context = als.getStore() ?? live;
+  const context = live;
   if (!context) stale();
   assertOwnerSessionActive(context);
   return context;
 }
 
-/** Run a multi-step business operation on the session that is live at entry. */
-export async function runInOwnerSession<T>(work: (context: OwnerSessionContext) => Promise<T>): Promise<T> {
-  const existing = als.getStore();
-  if (existing) {
-    assertOwnerSessionActive(existing);
-    const result = await work(existing);
-    assertOwnerSessionActive(existing);
-    return result;
-  }
-  const context = requireActiveOwnerSession();
-  return als.run(context, async () => {
-    assertOwnerSessionActive(context);
-    const result = await work(context);
-    assertOwnerSessionActive(context);
-    return result;
-  });
+/** Capture the live session and keep that same context until the operation finishes. */
+export async function runInOwnerSession<T>(
+  work: (context: OwnerSessionContext) => Promise<T>,
+  context: OwnerSessionContext = requireActiveOwnerSession(),
+): Promise<T> {
+  assertOwnerSessionActive(context);
+  const result = await work(context);
+  assertOwnerSessionActive(context);
+  return result;
 }
 
 export function publishOwnerSession(input: {

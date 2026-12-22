@@ -28,9 +28,9 @@ import {
   publishOwnerSession,
   requireActiveOwnerSession,
   resetOwnerSessionForTests,
+  type OwnerSessionContext,
   runInOwnerSession,
   sealOwnerSession,
-  type OwnerSessionContext,
 } from './ownerSessionContext.ts';
 
 export type GuestDatabaseOpener = () => Promise<OpeningsSqlDatabase>;
@@ -123,8 +123,10 @@ function staleConnection(): never {
   throw new SqlitePreviewError('sqlitepreview_stale_session');
 }
 
-function operationContext(): OwnerSessionContext {
-  return requireActiveOwnerSession();
+function operationContext(context?: OwnerSessionContext): OwnerSessionContext {
+  const session = context ?? requireActiveOwnerSession();
+  if (session.lifecycle !== 'active') staleConnection();
+  return session;
 }
 
 /** Bind the process lease to an admitted space. A new owner or space opens a new session. */
@@ -257,13 +259,13 @@ async function acquireUnlocked(context: OwnerSessionContext, lease: SessionLease
 }
 
 /** One connection for the admitted owner session. Callers must not close it. */
-export async function acquireGuestDatabase(): Promise<OpeningsSqlDatabase> {
+export async function acquireGuestDatabase(context?: OwnerSessionContext): Promise<OpeningsSqlDatabase> {
   assertGuestDatabaseAvailable();
-  const context = operationContext();
+  const session = operationContext(context);
   const lease = captureSessionLease();
   const run = acquireChain.then(
-    () => acquireUnlocked(context, lease),
-    () => acquireUnlocked(context, lease),
+    () => acquireUnlocked(session, lease),
+    () => acquireUnlocked(session, lease),
   );
   acquireChain = run.then(
     () => undefined,
@@ -313,8 +315,9 @@ export async function admitGuestAccess(): Promise<GuestSpaceResult> {
 
 export async function withGuestDatabase<T>(
   work: (db: OpeningsSqlDatabase, spaceId: string) => Promise<T>,
+  session?: OwnerSessionContext,
 ): Promise<T> {
-  const started = liveOwnerSession();
+  const started = session ?? liveOwnerSession();
   const lease = captureSessionLease();
   const run = flight.then(async () => {
     assertGuestDatabaseAvailable();
@@ -328,7 +331,7 @@ export async function withGuestDatabase<T>(
       }
       assertSessionLease(lease);
       if (space.owner && space.owner !== context.owner) staleConnection();
-      const db = await acquireGuestDatabase();
+      const db = await acquireGuestDatabase(context);
       assertSessionLease(lease);
       const result = await work(db, space.spaceId);
       assertSessionLease(lease);
@@ -336,7 +339,7 @@ export async function withGuestDatabase<T>(
       return result;
     };
     if (started) {
-      return runInOwnerSession(execute);
+      return runInOwnerSession(execute, started);
     }
     const space = admitted ?? (await admitGuestAccess());
     if (space.status === 'protected' || !space.spaceId) {
@@ -388,6 +391,17 @@ export async function updateGuestDocument(
     });
     return next;
   });
+}
+
+/** Online backup of the admitted session connection. The raw handle stays inside this module. */
+export async function backupAdmittedOwnerDatabase(dest: unknown): Promise<void> {
+  const context = requireActiveOwnerSession();
+  const db = await acquireGuestDatabase(context);
+  const raw = context.connection;
+  if (!raw || db.usable === false) staleConnection();
+  const backup = (raw as { backupInto?: (destination: unknown) => Promise<void> }).backupInto;
+  if (!backup) throw new SqlitePreviewError('sqlitepreview_backup_online_unavailable');
+  await backup.call(raw, dest);
 }
 
 export { runInOwnerSession } from './ownerSessionContext.ts';

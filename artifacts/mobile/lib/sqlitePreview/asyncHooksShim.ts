@@ -1,41 +1,15 @@
 /**
- * AsyncLocalStorage stand-in for Metro.
- * Node tests use the runtime implementation. This shim keeps one store for the
- * active owner operation when the native hook is unavailable.
+ * Metro no longer selects the owner through an asynchronous global store.
+ * Owner context is passed explicitly with the session captured by the operation.
+ * Importing this module fails closed so a leftover async hook cannot restore
+ * the previous global current-store behaviour.
  */
-type Store = unknown;
-
 export class AsyncLocalStorage<T> {
-  private current: T | undefined;
-
   getStore(): T | undefined {
-    return this.current;
+    throw new Error('sqlitepreview_async_context_forbidden');
   }
 
-  run<R>(store: T, fn: () => R): R {
-    const previous = this.current;
-    this.current = store;
-    try {
-      const result = fn();
-      if (result && typeof (result as { then?: unknown }).then === 'function') {
-        return Promise.resolve(result).then(
-          (value) => {
-            this.current = previous;
-            return value;
-          },
-          (error) => {
-            this.current = previous;
-            throw error;
-          },
-        ) as R;
-      }
-      this.current = previous;
-      return result;
-    } catch (error) {
-      this.current = previous;
-      throw error;
-    }
+  run<R>(_store: T, _fn: () => R): R {
+    throw new Error('sqlitepreview_async_context_forbidden');
   }
 }
-
-export type { Store };

@@ -122,21 +122,34 @@ export async function removeIncompleteAccountDatabase(databaseName: string): Pro
     throw new Error('sqlitepreview_refuse_guest_delete');
   }
   const FileSystem = await loadFs();
-  const dir = `${(FileSystem.documentDirectory ?? '').replace(/\/?$/, '/')}${SQLITE_PREVIEW_DIR}`;
   for (const suffix of ['', '-wal', '-shm', '-journal']) {
-    await FileSystem.deleteAsync(joinUri(dir, `${databaseName}${suffix}`), { idempotent: true });
+    const uri = await canonicalDatabaseUri(`${databaseName}${suffix}`);
+    const candidates = uri.startsWith('file:') ? [uri] : [uri, uri.startsWith('/') ? `file://${uri}` : uri];
+    for (const candidate of candidates) {
+      await FileSystem.deleteAsync(candidate, { idempotent: true });
+    }
   }
 }
 
-export async function openNativeSqlitePreviewNamedDatabase(databaseName: string) {
-  const { guestRestoreInProgress } = await import('./guestAccess.ts');
-  if (guestRestoreInProgress()) throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
+async function openNamedDatabase(databaseName: string) {
   assertSqlitePreviewDatabaseName(databaseName);
   const { ExpoSqlDatabase } = await import('../openingsSqlite/ExpoSqlDatabase.ts');
   const db = await ExpoSqlDatabase.openExplicit(databaseName);
   await db.exec('PRAGMA journal_mode = WAL');
   await db.exec('PRAGMA busy_timeout = 5000');
   return db;
+}
+
+/** Business acquisition. Refused while a restore or owner transition holds the previous session. */
+export async function openNativeSqlitePreviewNamedDatabase(databaseName: string) {
+  const { guestRestoreInProgress } = await import('./guestAccess.ts');
+  if (guestRestoreInProgress()) throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
+  return openNamedDatabase(databaseName);
+}
+
+/** Coordinator open for session catalog, owner transition, and adoption. Not a business acquisition. */
+export async function openNativeSqlitePreviewCoordinatorDatabase(databaseName: string) {
+  return openNamedDatabase(databaseName);
 }
 
 export async function openNativeSqlitePreviewDatabase() {

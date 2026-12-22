@@ -38,6 +38,7 @@ type RestoreJournal = {
   hadActive: boolean;
   expectedSpaceId: string;
   expectedGeneration: string;
+  expectedOwner: string;
   sha256: string;
 };
 
@@ -56,6 +57,7 @@ export type GenerationBackupRuntime = {
     path: string,
     expectedSpaceId: string,
     expectedGeneration: string,
+    expectedOwner: string,
   ) => Promise<GuestSnapshotIdentity>;
   sha256: (bytes: Uint8Array) => Promise<string>;
   randomHex: (bytes: number) => Promise<string>;
@@ -373,7 +375,7 @@ async function assertRollbackIdentity(runtime: GenerationBackupRuntime, journal:
   const probe = `${journal.rollbackDb}.identity-${await runtime.randomHex(3)}`;
   try {
     await copyDatabaseFamily(runtime, journal.rollbackDb, probe);
-    await runtime.validateSnapshot(probe, journal.expectedSpaceId, journal.expectedGeneration);
+    await runtime.validateSnapshot(probe, journal.expectedSpaceId, journal.expectedGeneration, journal.expectedOwner);
   } catch {
     throw new Error('sqlitepreview_restore_rollback_failed');
   } finally {
@@ -424,7 +426,8 @@ export async function readPublishedBackup(
   if (bytes.length !== manifest.bytes || (await runtime.sha256(bytes)) !== manifest.sha256) {
     throw new Error('sqlitepreview_backup_digest_mismatch');
   }
-  await runtime.validateSnapshot(joinBackupPath(root, id, 'snapshot.db'), manifest.spaceId, manifest.generation);
+  if (!manifest.owner) throw new Error('sqlitepreview_backup_identity_mismatch');
+  await runtime.validateSnapshot(joinBackupPath(root, id, 'snapshot.db'), manifest.spaceId, manifest.generation, manifest.owner);
   return manifest;
 }
 
@@ -458,6 +461,7 @@ export async function publishGenerationBackup(
     sourceDb: string;
     spaceId: string;
     generation: string;
+    owner: string;
     id: string;
     faults?: BackupFaults;
   },
@@ -489,7 +493,8 @@ export async function publishGenerationBackup(
       await runtime.snapshotSource(input.sourceDb, candidate);
       await syncFile(runtime, candidate);
       await input.faults?.afterSnapshot?.();
-      const identity = await runtime.validateSnapshot(candidate, input.spaceId, input.generation);
+      if (!input.owner) throw new Error('sqlitepreview_backup_identity_mismatch');
+      const identity = await runtime.validateSnapshot(candidate, input.spaceId, input.generation, input.owner);
       const bytes = await runtime.fs.readBytes(candidate);
       if (bytes.length === 0) throw new Error('sqlitepreview_backup_empty');
       const manifest: BackupManifest = {
@@ -560,6 +565,7 @@ export async function restoreGenerationToQuarantine(
     quarantineDb: string;
     expectedSpaceId?: string;
     expectedGeneration?: string;
+    expectedOwner?: string;
     forbiddenPaths?: string[];
   },
 ): Promise<BackupManifest> {
@@ -571,6 +577,9 @@ export async function restoreGenerationToQuarantine(
     throw new Error('sqlitepreview_restore_identity_mismatch');
   }
   if (input.expectedGeneration && manifest.generation !== input.expectedGeneration) {
+    throw new Error('sqlitepreview_restore_identity_mismatch');
+  }
+  if (input.expectedOwner && manifest.owner !== input.expectedOwner) {
     throw new Error('sqlitepreview_restore_identity_mismatch');
   }
   const forbidden = new Set([
@@ -586,7 +595,7 @@ export async function restoreGenerationToQuarantine(
   await syncFile(runtime, input.quarantineDb);
   const again = await runtime.fs.readBytes(input.quarantineDb);
   if ((await runtime.sha256(again)) !== manifest.sha256) throw new Error('sqlitepreview_restore_digest_mismatch');
-  await runtime.validateSnapshot(input.quarantineDb, manifest.spaceId, manifest.generation);
+  await runtime.validateSnapshot(input.quarantineDb, manifest.spaceId, manifest.generation, manifest.owner);
   return manifest;
 }
 
@@ -617,14 +626,14 @@ async function readRestoreJournal(
   if (!raw) return 'unreadable';
   try {
     const journal = JSON.parse(raw) as RestoreJournal;
-    if (!journal?.activeDb || !journal.rollbackDb || !journal.quarantineDb) return 'unreadable';
+    if (!journal?.activeDb || !journal.rollbackDb || !journal.quarantineDb || !journal.expectedOwner) return 'unreadable';
     return journal;
   } catch {
     const previous = await runtime.fs.readText(`${path}.prev`);
     if (previous) {
       try {
         const journal = JSON.parse(previous) as RestoreJournal;
-        if (journal?.activeDb && journal.rollbackDb && journal.quarantineDb) return journal;
+        if (journal?.activeDb && journal.rollbackDb && journal.quarantineDb && journal.expectedOwner) return journal;
       } catch {
         return 'unreadable';
       }
@@ -705,11 +714,12 @@ async function rotatePreviousRollback(
   activeDb: string,
   expectedSpaceId: string,
   expectedGeneration: string,
+  expectedOwner: string,
 ): Promise<void> {
   const rollback = `${activeDb}.pre-restore`;
   if (!(await familyPresent(runtime, rollback))) return;
   if (!(await runtime.fs.exists(activeDb))) throw new Error('sqlitepreview_restore_rollback_failed');
-  await runtime.validateSnapshot(activeDb, expectedSpaceId, expectedGeneration);
+  await runtime.validateSnapshot(activeDb, expectedSpaceId, expectedGeneration, expectedOwner);
   const retained = `${activeDb}.pre-restore.retained`;
   if (await familyPresent(runtime, retained)) {
     await removeDatabaseFamily(runtime, retained);
@@ -730,6 +740,7 @@ export async function restoreGenerationToActive(
     activeDb: string;
     expectedSpaceId: string;
     expectedGeneration: string;
+    expectedOwner: string;
     faults?: BackupFaults;
   },
 ): Promise<BackupManifest> {
@@ -737,11 +748,13 @@ export async function restoreGenerationToActive(
     const existing = await readRestoreJournal(runtime, input.root);
     if (existing === 'unreadable') throw new Error('sqlitepreview_restore_journal_unreadable');
     if (existing) throw new Error('sqlitepreview_restore_interrupted');
+    if (!input.expectedOwner) throw new Error('sqlitepreview_restore_identity_mismatch');
     await rotatePreviousRollback(
       runtime,
       input.activeDb,
       input.expectedSpaceId,
       input.expectedGeneration,
+      input.expectedOwner,
     );
     const quarantine = `${input.activeDb}.quarantine-${await runtime.randomHex(4)}`;
     const rollback = `${input.activeDb}.pre-restore`;
@@ -752,6 +765,7 @@ export async function restoreGenerationToActive(
       quarantineDb: quarantine,
       expectedSpaceId: input.expectedSpaceId,
       expectedGeneration: input.expectedGeneration,
+      expectedOwner: input.expectedOwner,
       forbiddenPaths: [input.activeDb, rollback],
     });
     const hadActive = await runtime.fs.exists(input.activeDb);
@@ -764,6 +778,7 @@ export async function restoreGenerationToActive(
       hadActive,
       expectedSpaceId: input.expectedSpaceId,
       expectedGeneration: input.expectedGeneration,
+      expectedOwner: input.expectedOwner,
       sha256: manifest.sha256,
     };
     await writeRestoreJournal(runtime, input.root, journal);
@@ -784,7 +799,7 @@ export async function restoreGenerationToActive(
       await syncDir(runtime, backupDirname(input.activeDb));
       journal.phase = 'swapped';
       await writeRestoreJournal(runtime, input.root, journal);
-      await runtime.validateSnapshot(input.activeDb, input.expectedSpaceId, input.expectedGeneration);
+      await runtime.validateSnapshot(input.activeDb, input.expectedSpaceId, input.expectedGeneration, input.expectedOwner);
       if ((await fileDigest(runtime, input.activeDb)) !== manifest.sha256) {
         throw new Error('sqlitepreview_restore_digest_mismatch');
       }
@@ -842,7 +857,8 @@ export async function resumeInterruptedPublication(
 export async function resumeInterruptedRestore(
   runtime: GenerationBackupRuntime,
   root: string,
-  activeDb?: string,
+  activeDb: string | undefined,
+  identity: { owner: string; spaceId: string; generation: string },
 ): Promise<'idle' | 'rolled-back' | 'completed'> {
   if (!(await runtime.fs.exists(root))) return 'idle';
   return withPublishLock(runtime, root, async () => {
@@ -856,10 +872,25 @@ export async function resumeInterruptedRestore(
       }
       throw new Error('sqlitepreview_restore_journal_unreadable');
     }
+    if (
+      !identity?.owner ||
+      !identity.spaceId ||
+      !identity.generation ||
+      journal.expectedOwner !== identity.owner ||
+      journal.expectedSpaceId !== identity.spaceId ||
+      journal.expectedGeneration !== identity.generation
+    ) {
+      throw new Error('sqlitepreview_restore_identity_mismatch');
+    }
     await reuniteDatabaseFamily(runtime, journal.activeDb, journal.rollbackDb);
     if (journal.phase === 'swapped' && (await runtime.fs.exists(journal.activeDb))) {
       try {
-        await runtime.validateSnapshot(journal.activeDb, journal.expectedSpaceId, journal.expectedGeneration);
+        await runtime.validateSnapshot(
+          journal.activeDb,
+          journal.expectedSpaceId,
+          journal.expectedGeneration,
+          journal.expectedOwner,
+        );
         if ((await fileDigest(runtime, journal.activeDb)) !== journal.sha256) {
           throw new Error('sqlitepreview_restore_digest_mismatch');
         }
@@ -888,7 +919,7 @@ export async function resumeInterruptedRestore(
 /** Put the verified rollback copy back after a restore that could not be reopened. */
 export async function recoverActiveFromRollback(
   runtime: GenerationBackupRuntime,
-  input: { activeDb: string; expectedSpaceId: string; expectedGeneration: string },
+  input: { activeDb: string; expectedSpaceId: string; expectedGeneration: string; expectedOwner: string },
 ): Promise<void> {
   const rollback = `${input.activeDb}.pre-restore`;
   if (!(await runtime.fs.exists(rollback))) throw new Error('sqlitepreview_restore_rollback_failed');
@@ -905,6 +936,7 @@ export async function recoverActiveFromRollback(
       hadActive: true,
       expectedSpaceId: input.expectedSpaceId,
       expectedGeneration: input.expectedGeneration,
+      expectedOwner: input.expectedOwner,
       sha256: '0',
     });
   } catch {
@@ -921,12 +953,12 @@ export async function recoverActiveFromRollback(
       }
       throw error;
     }
-    await runtime.validateSnapshot(input.activeDb, input.expectedSpaceId, input.expectedGeneration);
+    await runtime.validateSnapshot(input.activeDb, input.expectedSpaceId, input.expectedGeneration, input.expectedOwner);
     await removeDatabaseFamily(runtime, discard);
     return;
   }
   await moveDatabaseFamily(runtime, rollback, input.activeDb);
-  await runtime.validateSnapshot(input.activeDb, input.expectedSpaceId, input.expectedGeneration);
+  await runtime.validateSnapshot(input.activeDb, input.expectedSpaceId, input.expectedGeneration, input.expectedOwner);
 }
 
 export async function removeFailedCandidate(

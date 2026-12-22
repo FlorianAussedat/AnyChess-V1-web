@@ -24,6 +24,7 @@ import { SQLITE_PREVIEW_GENERATION } from './constants.ts';
 import { SqlitePreviewError } from './errors.ts';
 import { withGuestDatabase } from './guestAccess.ts';
 import { ensureGuestLibrary } from './guestLibrary.ts';
+import { assertOwnerSessionActive, requireActiveOwnerSession, type OwnerSessionContext } from './ownerSessionContext.ts';
 
 const GENERATION = Number(SQLITE_PREVIEW_GENERATION);
 
@@ -114,11 +115,15 @@ async function sha256Hex(text: string): Promise<string> {
   return Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, text);
 }
 
-async function withLibrary<T>(work: (db: OpeningsSqlDatabase, spaceId: string) => Promise<T>): Promise<T> {
+async function withLibrary<T>(
+  session: OwnerSessionContext,
+  work: (db: OpeningsSqlDatabase, spaceId: string) => Promise<T>,
+): Promise<T> {
+  assertOwnerSessionActive(session);
   return withGuestDatabase(async (db, spaceId) => {
     await ensureGuestLibrary(db, spaceId);
     return work(db, spaceId);
-  });
+  }, session);
 }
 
 async function readFolders(db: OpeningsSqlDatabase, spaceId: string): Promise<GameLibraryFolder[]> {
@@ -299,6 +304,11 @@ async function insertGame(
 
 class GuestGameLibraryStore {
   private viewEpoch = 0;
+  private readonly session: OwnerSessionContext;
+
+  constructor(session: OwnerSessionContext) {
+    this.session = session;
+  }
 
   capturePresentation() {
     const epoch = this.viewEpoch;
@@ -334,7 +344,7 @@ class GuestGameLibraryStore {
   }
 
   async getSnapshot(): Promise<GameLibrarySnapshot> {
-    return withLibrary((db, spaceId) => snapshotOf(db, spaceId));
+    return withLibrary(this.session, (db, spaceId) => snapshotOf(db, spaceId));
   }
 
   async ensureUnfiledFolder(): Promise<GameLibraryFolder> {
@@ -359,7 +369,7 @@ class GuestGameLibraryStore {
   async browse(folderId: string | null | undefined, cursor: string | null, query = '') {
     const offset = Number(cursor ?? 0);
     if (!Number.isSafeInteger(offset) || offset < 0) throw Error('page_cursor_invalid');
-    return withLibrary(async (db, spaceId) => {
+    return withLibrary(this.session, async (db, spaceId) => {
       const folders = await readFolders(db, spaceId);
       const games = await readGamePage(db, spaceId, folderId, query, offset, 25);
       return {
@@ -382,7 +392,7 @@ class GuestGameLibraryStore {
 
   async searchPage(filter: GameSearchFilter, page: PageRequest) {
     const offset = page.cursor ? Number(page.cursor.split(':')[0] ?? 0) : 0;
-    const loaded = await withLibrary((db, spaceId) =>
+    const loaded = await withLibrary(this.session, (db, spaceId) =>
       readGamePage(db, spaceId, filter.folderId, filter.query ?? '', offset, page.limit),
     );
     const rows = loaded.page;
@@ -408,7 +418,7 @@ class GuestGameLibraryStore {
   }
 
   async getGame(id: string): Promise<ImportedChessGame | null> {
-    return withLibrary(async (db, spaceId) => {
+    return withLibrary(this.session, async (db, spaceId) => {
       const row = await db.getFirst<GameRow>(
         `${GAME_SELECT} WHERE g.workspace_id = ? AND g.generation = ? AND g.id = ?`,
         [spaceId, GENERATION, id],
@@ -418,7 +428,7 @@ class GuestGameLibraryStore {
   }
 
   async getFolder(id: string): Promise<GameLibraryFolder | null> {
-    return withLibrary(async (db, spaceId) => {
+    return withLibrary(this.session, async (db, spaceId) => {
       const row = await db.getFirst<FolderRow>(
         `SELECT id, name, parent_id, system_key, created_at, updated_at
          FROM game_folders WHERE workspace_id = ? AND generation = ? AND id = ?`,
@@ -434,7 +444,7 @@ class GuestGameLibraryStore {
     if (parentId && !(await this.getFolder(parentId))) throw inputError('sqlitepreview_folder_missing');
     const id = newId('folder');
     const now = Date.now();
-    await withLibrary(async (db, spaceId) => {
+    await withLibrary(this.session, async (db, spaceId) => {
       await db.run(
         `INSERT INTO game_folders
           (workspace_id, generation, id, name, parent_id, system_key, sort_index, created_at, updated_at, revision)
@@ -452,7 +462,7 @@ class GuestGameLibraryStore {
     if (!trimmed) return null;
     const folder = await this.getFolder(id);
     if (!folder || isUnfiledGameFolder(folder)) return null;
-    await withLibrary(async (db, spaceId) => {
+    await withLibrary(this.session, async (db, spaceId) => {
       await db.run(
         `UPDATE game_folders SET name = ?, updated_at = ?, revision = revision + 1
          WHERE workspace_id = ? AND generation = ? AND id = ?`,
@@ -469,7 +479,7 @@ class GuestGameLibraryStore {
     const folder = await this.getFolder(folderId);
     if (folder && isUnfiledGameFolder(folder)) throw inputError('sqlitepreview_folder_reserved');
     const deleteContents = options?.deleteContents !== false;
-    await withLibrary(async (db, spaceId) => {
+    await withLibrary(this.session, async (db, spaceId) => {
       const folders = await readFolders(db, spaceId);
       const ids = collectDescendantFolderIds(folders, folderId);
       await db.withTransaction(async (tx) => {
@@ -531,7 +541,7 @@ class GuestGameLibraryStore {
     const destination = folderId ?? UNFILED_GAME_FOLDER_ID;
     if (!(await this.getFolder(destination))) throw inputError('sqlitepreview_folder_missing');
     if (!(await this.getGame(gameId))) throw inputError('sqlitepreview_game_missing');
-    await withLibrary(async (db, spaceId) => {
+    await withLibrary(this.session, async (db, spaceId) => {
       await db.run(
         `UPDATE games SET folder_id = ?, updated_at = ?, revision = revision + 1
          WHERE workspace_id = ? AND generation = ? AND id = ?`,
@@ -545,7 +555,7 @@ class GuestGameLibraryStore {
     const trimmed = name.trim();
     if (!trimmed) throw inputError('sqlitepreview_game_name_empty');
     if (!(await this.getGame(gameId))) return null;
-    await withLibrary(async (db, spaceId) => {
+    await withLibrary(this.session, async (db, spaceId) => {
       await db.run(
         `UPDATE games SET display_name = ?, updated_at = ?, revision = revision + 1
          WHERE workspace_id = ? AND generation = ? AND id = ?`,
@@ -563,7 +573,7 @@ class GuestGameLibraryStore {
   private async insertFreshGames(games: ImportedChessGame[]): Promise<ImportedChessGame[]> {
     const unfiled = await this.getUnfiledFolderId();
     const inserted: ImportedChessGame[] = [];
-    await withLibrary(async (db, spaceId) => {
+    await withLibrary(this.session, async (db, spaceId) => {
       await db.withTransaction(async (tx) => {
         const existing = new Set(
           (await tx.getAll<{ content_fingerprint: string }>(
@@ -636,7 +646,7 @@ class GuestGameLibraryStore {
   }
 
   async deleteGame(id: string): Promise<GameLibrarySnapshot> {
-    await withLibrary(async (db, spaceId) => {
+    await withLibrary(this.session, async (db, spaceId) => {
       await db.withTransaction(async (tx) => {
         await tx.run('DELETE FROM game_sources WHERE workspace_id = ? AND generation = ? AND game_id = ?', [
           spaceId,
@@ -667,6 +677,9 @@ class GuestGameLibraryStore {
   }
 }
 
-export function createGuestGameLibraryStore(): GameLibraryStore {
-  return new GuestGameLibraryStore() as unknown as GameLibraryStore;
+export function createGuestGameLibraryStore(
+  session: OwnerSessionContext = requireActiveOwnerSession(),
+): GameLibraryStore {
+  assertOwnerSessionActive(session);
+  return new GuestGameLibraryStore(session) as unknown as GameLibraryStore;
 }

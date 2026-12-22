@@ -75,6 +75,7 @@ async function publishOpen(
   await writeSessionRow(deps.sessionDb, {
     owner,
     spaceId: space.spaceId,
+    generation: space.generation,
     databaseName: databaseNameForOwner(owner),
     epoch,
     state: 'open',
@@ -86,12 +87,13 @@ async function publishOpen(
 
 async function publishProtected(
   deps: AccountSessionDeps,
-  current: { owner: string; spaceId: string | null; epoch: number; intentFrom: string | null; intentTo: string | null },
+  current: { owner: string; spaceId: string | null; generation: string | null; epoch: number; intentFrom: string | null; intentTo: string | null },
   reason: string,
 ): Promise<GuestSpaceResult> {
   await writeSessionRow(deps.sessionDb, {
     owner: current.intentTo ?? SQLITE_PREVIEW_OWNER,
     spaceId: null,
+    generation: null,
     databaseName: databaseNameForOwner(current.intentTo ?? SQLITE_PREVIEW_OWNER),
     epoch: current.epoch + 1,
     state: 'protected',
@@ -141,6 +143,7 @@ async function switchOwnerUnlocked(
   await writeSessionRow(deps.sessionDb, {
     owner: from,
     spaceId: current?.spaceId ?? null,
+    generation: current?.generation ?? null,
     databaseName: databaseNameForOwner(from),
     epoch,
     state: 'transitioning',
@@ -154,6 +157,7 @@ async function switchOwnerUnlocked(
   await writeSessionRow(deps.sessionDb, {
     owner: from,
     spaceId: current?.spaceId ?? null,
+    generation: current?.generation ?? null,
     databaseName: databaseNameForOwner(from),
     epoch,
     state: 'transitioning',
@@ -173,6 +177,7 @@ async function switchOwnerUnlocked(
         {
           owner: from,
           spaceId: current?.spaceId ?? null,
+          generation: current?.generation ?? null,
           epoch,
           intentFrom: from,
           intentTo: nextOwner,

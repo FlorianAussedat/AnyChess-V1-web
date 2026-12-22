@@ -299,7 +299,7 @@ describe('SQLite preview account isolation hardening', { concurrency: false }, (
       assert.equal(kv(accountPath, StorageKeys.pgnCommentTranslations.key), null);
       assert.equal(kv(accountPath, StorageKeys.openingLineMastery.key), null);
       assert.equal(kv(accountPath, OPENING_STATS_META_KEY), null);
-      assert.equal((await library.getSnapshot()).games.length, 0);
+      await assert.rejects(() => library.getSnapshot(), /sqlitepreview_stale_session/);
       assert.equal(guestGames >= 0, true);
       const guestFolder = new DatabaseSync(world.guestPath, { readOnly: true });
       const accountFolder = new DatabaseSync(accountPath, { readOnly: true });
@@ -332,6 +332,7 @@ describe('SQLite preview account isolation hardening', { concurrency: false }, (
             activeDb: world.guestPath,
             expectedSpaceId: 'guest-space',
             expectedGeneration: '1',
+            expectedOwner: 'guest',
           }),
         /sqlitepreview_restore_rollback_failed/,
       );
@@ -361,6 +362,7 @@ describe('SQLite preview account isolation hardening', { concurrency: false }, (
         sourceDb: accountPath,
         spaceId: 'account-space-e',
         generation: '1',
+        owner,
         id: 'gen-e5',
       });
       const child = join(world.root, 'interrupt-restore.ts');
@@ -381,6 +383,7 @@ describe('SQLite preview account isolation hardening', { concurrency: false }, (
            hadActive: true,
            expectedSpaceId: 'account-space-e',
            expectedGeneration: '1',
+           expectedOwner: '${owner}',
            sha256: '0',
          }));
         `,
@@ -392,7 +395,14 @@ describe('SQLite preview account isolation hardening', { concurrency: false }, (
       );
       assert.equal(interrupted.status, 0, interrupted.stderr);
       const { resumeInterruptedRestore } = await import('../generationBackup.ts');
-      assert.equal(await resumeInterruptedRestore(backupRoot, accountPath), 'rolled-back');
+      assert.equal(
+        await resumeInterruptedRestore(backupRoot, accountPath, {
+          owner,
+          spaceId: 'account-space-e',
+          generation: '1',
+        }),
+        'rolled-back',
+      );
       const reopened = NodeOpeningsSqlDatabase.open(accountPath);
       const identity = await reopened.getFirst<{ value: string }>('SELECT value FROM meta WHERE key = ?', [
         SQLITE_PREVIEW_META.owner,
@@ -555,6 +565,7 @@ describe('SQLite preview account isolation hardening', { concurrency: false }, (
         sourceDb: world.guestPath,
         spaceId: 'guest-space',
         generation: '1',
+        owner: 'guest',
         id: 'gen-guest',
       });
       const alice = await createSqlitePreviewAccount(world.session, {
@@ -581,6 +592,7 @@ describe('SQLite preview account isolation hardening', { concurrency: false }, (
         sourceDb: alicePath,
         spaceId: aliceIdentity!.value,
         generation: '1',
+        owner: alice.account.ownerId,
         id: 'gen-alice',
       });
 
@@ -593,6 +605,7 @@ describe('SQLite preview account isolation hardening', { concurrency: false }, (
             activeDb: alicePath,
             expectedSpaceId: aliceIdentity!.value,
             expectedGeneration: '1',
+            expectedOwner: alice.account.ownerId,
           }),
         /sqlitepreview_backup_identity_mismatch|sqlitepreview_restore_identity_mismatch|identity/,
       );
@@ -614,8 +627,9 @@ describe('SQLite preview account isolation hardening', { concurrency: false }, (
             activeDb: adoptedPath,
             expectedSpaceId: 'guest-space',
             expectedGeneration: '1',
+            expectedOwner: adopted.account.ownerId,
           }),
-        /sqlitepreview_backup_identity_mismatch/,
+        /sqlitepreview_backup_identity_mismatch|sqlitepreview_restore_identity_mismatch/,
       );
 
       // 3. account A backup while guest is active
@@ -628,6 +642,7 @@ describe('SQLite preview account isolation hardening', { concurrency: false }, (
             activeDb: world.guestPath,
             expectedSpaceId: 'guest-space',
             expectedGeneration: '1',
+            expectedOwner: 'guest',
           }),
         /sqlitepreview_backup_identity_mismatch|sqlitepreview_restore_identity_mismatch|identity/,
       );
@@ -647,6 +662,7 @@ describe('SQLite preview account isolation hardening', { concurrency: false }, (
             activeDb: bobPath,
             expectedSpaceId: bobSpace!.value,
             expectedGeneration: '1',
+            expectedOwner: bob.account.ownerId,
           }),
         /sqlitepreview_backup_identity_mismatch|sqlitepreview_restore_identity_mismatch|identity/,
       );
