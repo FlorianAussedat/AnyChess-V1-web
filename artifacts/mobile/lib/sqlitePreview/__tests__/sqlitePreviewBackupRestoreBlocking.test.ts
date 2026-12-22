@@ -363,7 +363,9 @@ describe('SQLite preview backup restore blocking defects', () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
       await assert.rejects(() => readGuestDocument('anychess.preferences.user.v1'), /sqlitepreview_restore_in_progress/);
       await restore;
-      assert.equal(await readGuestDocument('anychess.preferences.user.v1'), JSON.stringify({ language: 'fr' }));
+      const restoredPreference = await readGuestDocument('anychess.preferences.user.v1');
+      assert.match(restoredPreference ?? '', /"language":"fr"/);
+      assert.doesNotMatch(restoredPreference ?? '', /old/);
       assert.match(preference(dbPath), /fr/);
     } finally {
       setGuestBackupRuntimeForTests(null);
@@ -802,7 +804,9 @@ describe('SQLite preview backup restore blocking defects', () => {
       release();
       await assert.rejects(() => pending, /sqlitepreview_restore_in_progress/);
       await restore;
-      assert.equal(await readGuestDocument('anychess.preferences.user.v1'), JSON.stringify({ language: 'fr' }));
+      const restoredPreference = await readGuestDocument('anychess.preferences.user.v1');
+      assert.match(restoredPreference ?? '', /"language":"fr"/);
+      assert.doesNotMatch(restoredPreference ?? '', /old/);
       assert.match(preference(dbPath), /fr/);
     } finally {
       setGuestBackupRuntimeForTests(null);

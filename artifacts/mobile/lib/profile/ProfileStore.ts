@@ -3,6 +3,7 @@
  * Works on web and native through the existing storage adapters.
  */
 import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
+import { privateStoreFacade } from '../sqlitePreview/privateStoreRegistry.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
@@ -230,4 +231,5 @@ export class ProfileStore {
 }
 
 /** App singleton — screens must not touch storage keys directly. */
-export const profileStore = new ProfileStore();
+const historicalProfileStore = new ProfileStore();
+export const profileStore: ProfileStore = privateStoreFacade(historicalProfileStore, 'profile');

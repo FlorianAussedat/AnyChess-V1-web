@@ -32,6 +32,7 @@ import {
 import { createAccountSpace } from '../../accountSpace.ts';
 import { accountDatabaseName } from '../../ownerFiles.ts';
 import { closeOwnerSession, requireActiveOwnerSession } from '../../ownerSessionContext.ts';
+import { captureProductAsyncStorage } from '../../ownerStorageOperation.ts';
 import guestAsyncStorage, {
   bindGuestAsyncStorageSession,
   clearGuestAsyncStorageSession,
@@ -119,20 +120,14 @@ describe('SQLite preview Metro owner storage boundary matrix', { concurrency: fa
       );
       await assert.rejects(() => rawAsyncKeyValueStorage.setItem('matrix-raw-none', 'no'), /sqlitepreview_stale_session/);
 
-      let releaseEarly: () => void = () => {};
-      const earlyGate = new Promise<void>((resolve) => {
-        releaseEarly = resolve;
-      });
-      const early = (async () => {
-        await earlyGate;
-        await AsyncStorage.setItem('matrix-early', 'inherited');
-      })();
+      await assert.rejects(
+        async () => captureProductAsyncStorage(AsyncStorage).setItem('matrix-early', 'inherited'),
+        /sqlitepreview_stale_session/,
+      );
 
       setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(files.guestPath));
       admitGuestAccessForTests(space('guest', 'guest-space'));
       bindGuestAsyncStorageSession(requireActiveOwnerSession());
-      releaseEarly();
-      await assert.rejects(() => early, /sqlitepreview_stale_session/);
       assert.equal(kv(files.guestPath, 'matrix-early'), null);
       await waitForGuestAsyncStorageSession();
 

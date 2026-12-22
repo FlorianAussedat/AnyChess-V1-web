@@ -2,6 +2,7 @@
  * Remember last public username used per platform (no passwords / OAuth).
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { captureProductAsyncStorage } from '../sqlitePreview/ownerStorageOperation.ts';
 import { serializedUpdate } from '../storage/serializedUpdate.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
 
@@ -14,7 +15,7 @@ export type PlatformUsernamePrefs = {
 
 export async function loadPlatformUsernamePrefs(): Promise<PlatformUsernamePrefs> {
   try {
-    const raw = await AsyncStorage.getItem(KEY);
+    const raw = await captureProductAsyncStorage(AsyncStorage).getItem(KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as PlatformUsernamePrefs;
     return {

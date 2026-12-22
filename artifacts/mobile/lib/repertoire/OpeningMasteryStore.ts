@@ -6,6 +6,7 @@
  */
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
+import { privateStoreFacade } from '../sqlitePreview/privateStoreRegistry.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import { loadStoredJson } from '../storage/safeParse.ts';
@@ -355,4 +356,8 @@ export class OpeningMasteryStore {
   }
 }
 
-export const openingMasteryStore = new OpeningMasteryStore(defaultKeyValueStorage);
+const historicalOpeningMasteryStore = new OpeningMasteryStore(defaultKeyValueStorage);
+export const openingMasteryStore: OpeningMasteryStore = privateStoreFacade(
+  historicalOpeningMasteryStore,
+  'openingMastery',
+);

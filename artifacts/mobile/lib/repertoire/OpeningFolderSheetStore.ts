@@ -2,6 +2,7 @@
  * Persistence + CRUD for pedagogical folder sheets (sidecar document).
  */
 import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
+import { privateStoreFacade } from '../sqlitePreview/privateStoreRegistry.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
@@ -441,4 +442,8 @@ export class OpeningFolderSheetStore {
   }
 }
 
-export const openingFolderSheetStore = new OpeningFolderSheetStore();
+const historicalOpeningFolderSheetStore = new OpeningFolderSheetStore();
+export const openingFolderSheetStore: OpeningFolderSheetStore = privateStoreFacade(
+  historicalOpeningFolderSheetStore,
+  'openingFolderSheet',
+);

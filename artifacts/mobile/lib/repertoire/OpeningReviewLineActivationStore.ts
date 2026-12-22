@@ -2,6 +2,7 @@
  * Persistence for per-line review activation (lot 03).
  */
 import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
+import { privateStoreFacade } from '../sqlitePreview/privateStoreRegistry.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
@@ -269,4 +270,8 @@ export class OpeningReviewLineActivationStore {
   }
 }
 
-export const openingReviewLineActivationStore = new OpeningReviewLineActivationStore();
+const historicalOpeningReviewLineActivationStore = new OpeningReviewLineActivationStore();
+export const openingReviewLineActivationStore: OpeningReviewLineActivationStore = privateStoreFacade(
+  historicalOpeningReviewLineActivationStore,
+  'openingReviewLineActivation',
+);

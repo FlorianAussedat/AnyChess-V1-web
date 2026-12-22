@@ -17,9 +17,6 @@ import { SqlitePreviewError } from './errors.ts';
 
 let bound: GuestKeyValueStorage | null = null;
 let boundSession: OwnerSessionContext | null = null;
-let facadeReady = false;
-let readyToken = 0;
-let readyWait: Promise<void> = Promise.resolve();
 
 function stale(): never {
   throw new SqlitePreviewError('sqlitepreview_stale_session');
@@ -31,39 +28,23 @@ export function bindGuestAsyncStorageSession(context: OwnerSessionContext = requ
   if (!live || live.id !== context.id) stale();
   bound = bindOwnerKeyValueStorage(context);
   boundSession = context;
-  // Keep the facade closed until the current turn finishes. A continuation
-  // started before this bind cannot write through the newly admitted session.
-  facadeReady = false;
-  setGlobalAsyncStorageFacadeReady(false);
-  const token = ++readyToken;
-  readyWait = new Promise((resolve) => {
-    setTimeout(() => {
-      if (token === readyToken && boundSession?.id === context.id) {
-        facadeReady = true;
-        setGlobalAsyncStorageFacadeReady(true);
-      }
-      resolve();
-    }, 0);
-  });
+  setGlobalAsyncStorageFacadeReady(true);
 }
 
 export function waitForGuestAsyncStorageSession(): Promise<void> {
-  return readyWait;
+  return Promise.resolve();
 }
 
 export function clearGuestAsyncStorageSession(): void {
   bound = null;
   boundSession = null;
-  facadeReady = false;
   setGlobalAsyncStorageFacadeReady(false);
-  readyToken += 1;
-  readyWait = Promise.resolve();
 }
 
 function storage(): GuestKeyValueStorage {
   const session = boundSession;
   const live = liveOwnerSession();
-  if (!facadeReady || !bound || !session || !live || live.id !== session.id) stale();
+  if (!bound || !session || !live || live.id !== session.id) stale();
   assertOwnerSessionActive(session);
   return bound;
 }

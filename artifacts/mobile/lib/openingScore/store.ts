@@ -9,6 +9,7 @@ import { ExpoOpeningsSqlDatabase } from '../openingsSqlite/ExpoOpeningsSqlDataba
 import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase';
 import { projectScores, type ScoreEvent, type ScoreSummary } from './score';
 import { getActiveCloudEngine } from '../cloud/cloudStore';
+import { liveOwnerSession } from '../sqlitePreview/ownerSessionContext.ts';
 import { gateStorageWrite } from '../storage/storageGates.ts';
 import { resolveScoreDbFileName } from '../gameLibrary/sqlite/productRehearsalRuntime.ts';
 
@@ -24,7 +25,18 @@ type ScoreJournal = {
 const journals = new Map<string, ScoreJournal>();
 const listeners = new Set<() => void>();
 
+let sessionScoreOwner: string | null = null;
+
+export function bindOpeningScoreSession(owner: string | null): void {
+  sessionScoreOwner = owner;
+}
+
 export function activeScoreOwner() {
+  const session = liveOwnerSession();
+  if (sessionScoreOwner && session?.lifecycle === 'active' && session.owner === sessionScoreOwner) {
+    return sessionScoreOwner;
+  }
+  if (sessionScoreOwner) throw new Error('sqlitepreview_stale_session');
   return getActiveCloudEngine().getState().user?.id ?? 'guest';
 }
 

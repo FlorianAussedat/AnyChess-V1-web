@@ -6,6 +6,7 @@
  * throw to callers.
  */
 import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
+import { privateStoreFacade } from '../sqlitePreview/privateStoreRegistry.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
@@ -604,4 +605,9 @@ export class PreferencesStore {
   }
 }
 
-export const preferencesStore = new PreferencesStore();
+const historicalPreferencesStore = new PreferencesStore();
+
+export const preferencesStore: PreferencesStore = privateStoreFacade(
+  historicalPreferencesStore,
+  'preferences',
+);

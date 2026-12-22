@@ -1,4 +1,5 @@
 import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
+import { privateStoreFacade } from '../sqlitePreview/privateStoreRegistry.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
@@ -721,4 +722,8 @@ function parseJobAnchor(job: PgnTranslationJob) {
   };
 }
 
-export const pgnTranslationQueue = new PgnTranslationQueue(defaultKeyValueStorage);
+const historicalPgnTranslationQueue = new PgnTranslationQueue(defaultKeyValueStorage);
+export const pgnTranslationQueue: PgnTranslationQueue = privateStoreFacade(
+  historicalPgnTranslationQueue,
+  'pgnTranslationQueue',
+);

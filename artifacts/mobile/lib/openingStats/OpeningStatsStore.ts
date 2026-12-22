@@ -10,6 +10,7 @@
  * Tombstones hide reset scopes across devices without deleting raw batches.
  */
 import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
+import { resolvePrivateStore } from '../sqlitePreview/privateStoreRegistry.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import {
   deduplicateOpeningLedger,
@@ -932,7 +933,7 @@ export function getOpeningStatsStore(): OpeningStatsStore {
       }
     });
   }
-  return _openingStatsStore;
+  return resolvePrivateStore(_openingStatsStore, 'openingStats');
 }
 
 export const openingStatsStore: OpeningStatsStore = new Proxy({} as OpeningStatsStore, {

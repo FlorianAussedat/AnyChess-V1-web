@@ -23,6 +23,11 @@ export type OwnerSessionContext = {
 let nextId = 1;
 let live: OwnerSessionContext | null = null;
 const retired: OwnerSessionContext[] = [];
+let sessionClosedListener: (() => void) | null = null;
+
+export function setOwnerSessionClosedListener(listener: (() => void) | null): void {
+  sessionClosedListener = listener;
+}
 
 function stale(): never {
   throw new SqlitePreviewError('sqlitepreview_stale_session');
@@ -81,14 +86,17 @@ export function publishOwnerSession(input: {
 export function sealOwnerSession(lifecycle: 'closing' | 'protected' = 'closing'): void {
   if (!live) {
     sealPrivateDataScope();
+    sessionClosedListener?.();
     return;
   }
   if (live.lifecycle === 'closed' || live.lifecycle === 'protected') {
     sealPrivateDataScope();
+    sessionClosedListener?.();
     return;
   }
   live.lifecycle = lifecycle === 'protected' ? 'protected' : 'closing';
   sealPrivateDataScope();
+  sessionClosedListener?.();
 }
 
 export function closeOwnerSession(lifecycle: 'closed' | 'protected' = 'closed'): void {
@@ -96,12 +104,14 @@ export function closeOwnerSession(lifecycle: 'closed' | 'protected' = 'closed'):
   live = null;
   if (!context) {
     sealPrivateDataScope();
+    sessionClosedListener?.();
     return;
   }
   context.lifecycle = lifecycle;
   context.connection = null;
   retired.push(context);
   sealPrivateDataScope();
+  sessionClosedListener?.();
 }
 
 export function attachOwnerSessionConnection(context: OwnerSessionContext, connection: OpeningsSqlDatabase): void {
@@ -162,6 +172,7 @@ export function resetOwnerSessionForTests(): void {
     retired.push(live);
   }
   live = null;
+  sessionClosedListener?.();
 }
 
 export function retiredOwnerSessionCountForTests(): number {

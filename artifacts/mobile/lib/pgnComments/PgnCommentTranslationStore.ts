@@ -1,4 +1,5 @@
 import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
+import { privateStoreFacade } from '../sqlitePreview/privateStoreRegistry.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
@@ -188,6 +189,10 @@ export class PgnCommentTranslationStore {
   }
 }
 
-export const pgnCommentTranslationStore = new PgnCommentTranslationStore(
+const historicalPgnCommentTranslationStore = new PgnCommentTranslationStore(
   defaultKeyValueStorage,
+);
+export const pgnCommentTranslationStore: PgnCommentTranslationStore = privateStoreFacade(
+  historicalPgnCommentTranslationStore,
+  'pgnCommentTranslation',
 );

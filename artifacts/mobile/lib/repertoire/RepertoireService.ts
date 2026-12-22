@@ -13,6 +13,7 @@ import type { ParsedRepertoire, RepertoireIssue } from './types';
 import type { RepertoireStorage } from './storage/RepertoireStorage';
 import { defaultRepertoireStorage } from './storage/AsyncStorageRepertoireStorage';
 import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
+import { privateStoreFacade } from '../sqlitePreview/privateStoreRegistry.ts';
 import type {
   PgnParseSummary,
   RepertoireFolder,
@@ -1638,5 +1639,9 @@ export class RepertoireService {
 }
 
 /** Shared singleton for the app. */
-export const repertoireService = new RepertoireService();
+const historicalRepertoireService = new RepertoireService();
+export const repertoireService: RepertoireService = privateStoreFacade(
+  historicalRepertoireService,
+  'repertoire',
+);
 

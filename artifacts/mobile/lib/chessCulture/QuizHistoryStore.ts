@@ -1,5 +1,6 @@
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
+import { privateStoreFacade } from '../sqlitePreview/privateStoreRegistry.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import { loadStoredJson } from '../storage/safeParse.ts';
 import { chessCultureQuestionKey } from './quizEngine.ts';
@@ -65,5 +66,9 @@ export class QuizHistoryStore {
   }
 }
 
-export const quizHistoryStore = new QuizHistoryStore();
+const historicalQuizHistoryStore = new QuizHistoryStore();
+export const quizHistoryStore: QuizHistoryStore = privateStoreFacade(
+  historicalQuizHistoryStore,
+  'quizHistory',
+);
 

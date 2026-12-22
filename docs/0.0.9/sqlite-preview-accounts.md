@@ -1,6 +1,6 @@
 # SQLite Essai — comptes locaux et isolation
 
-Branche `cursor/sqlite-accounts-isolation-2544`. Base : `cursor/sqlite-backup-restore-2544` à `fa6e55c6348ccc3cab98223e069a5890e802fd1d`. Reprise depuis `8386fd2e84b5067fbd9f0f7527390c5cdd803e4f`. Aucune compilation APK. Aucune fusion. Aucune écriture Supabase de production. La synchronisation et les sauvegardes cloud restent fermées.
+Branche `cursor/sqlite-accounts-isolation-2544`. Base : `cursor/sqlite-backup-restore-2544` à `fa6e55c6348ccc3cab98223e069a5890e802fd1d`. Reprise depuis `ecf7b25bf00a5b1d8de1b23a9d44f81518871035`. Aucune compilation APK. Aucune fusion. Aucune écriture Supabase de production. La synchronisation et les sauvegardes cloud restent fermées.
 
 La vc7 a validé sur Pixel la sauvegarde et la restauration invitées. Les corrections d’ergonomie et de rafraîchissement de la PR #257 restent pour la livraison suivante. Ce lot ne compile pas de vc8.
 
@@ -37,7 +37,11 @@ Chaque admission ouvre un contexte de session explicite : propriétaire, `spaceI
 
 La frontière de stockage exige une session propriétaire active. La façade Metro ne se lie plus toute seule. Une référence `GuestKeyValueStorage` non liée refuse chaque appel et ne reprend pas la session vivante. `withGuestDatabase` n’admet plus un espace absent. `serializedUpdate` capture la session au moment de la demande. Sans session active, la demande est refusée et ne peut plus s’attacher à une admission ultérieure. L’action reçoit le stockage lié à la session capturée. Si cette session n’est plus active, le refus intervient avant la lecture ou l’écriture. La signature du callback n’est pas la garantie : le stockage passé à l’action est déjà lié, et une session fermée refuse l’opération même si le callback rappelle la façade. `AsyncKeyValueStorage` lie le même stockage au début de chaque méthode. Après une liaison, la façade reste fermée jusqu’à la fin du tour courant, afin qu’une continuation commencée avant cette liaison ne puisse pas écrire dans la session nouvellement admise. `bindGuestProductStorage` attend cette ouverture avant de relire les magasins.
 
-Limite : une fois la façade rouverte, un nouvel appel à la façade appartient à la session alors liée. Une opération différée doit donc conserver le stockage capturé à son départ. Le contexte asynchrone reste interdit dans cette variante, donc la façade ne peut pas attribuer un appel ultérieur à une fonction commencée plus tôt. Les écrans historiques gardent leur import AsyncStorage. Sur SQLite Essai, Metro résout cet import vers la façade liée à la session.
+Les magasins privés ne sont plus des singletons partagés entre propriétaires. Chaque session crée ses propres instances, avec un stockage lié à cette session et jamais reboundé. Les imports historiques (`preferencesStore`, `repertoireService`, et les autres façades) restent les mêmes objets. Chaque appel résout l’instance de la session vivante au moment de l’entrée, puis cette instance conserve son stockage jusqu’à la fin. La fermeture de session retire ces instances. Un appel ultérieur sur une ancienne instance est refusé. La façade Metro ne se rouvre plus après une temporisation.
+
+Un nouvel appel direct à la façade, après l’admission, appartient à la session alors liée. Une opération commencée plus tôt doit avoir capturé son stockage à son entrée. Les lectures AsyncStorage historiques capturent ce stockage au début de l’opération. Les écrans historiques gardent leur import. Sur SQLite Essai, Metro résout cet import vers la façade liée à la session.
+
+Cette architecture ne dépend plus d’une correction ajoutée magasin par magasin après chaque défaut. Un magasin privé entre par la même fabrique de session, reçoit le même stockage immuable, et devient inutilisable à la fermeture. Un consommateur absent de cette fabrique est soit un cache vidé à la fermeture, soit un traitement hors session classé dans la matrice.
 
 Une seule connexion métier est acquise pour la session vivante. Les acquisitions sont sérialisées. Le changement de propriétaire, la restauration et le rechargement ferment cette connexion et invalident définitivement les handles précédents. Dès l’intention durable de déconnexion, le contexte précédent est scellé : plus aucun accès à l’ancien propriétaire. Si l’espace invité ne s’ouvre pas, la session passe immédiatement à `protected`, sans attendre un redémarrage.
 
@@ -108,6 +112,50 @@ Avant de remplacer la base active, le retour arrière `.pre-restore` est validé
 | Stockage non lié | `guestKeyValueStorage`, rappelé après le changement de propriétaire, a écrit `from-previous` dans la base du compte. |
 | Façade automatique | Après `clearGuestAsyncStorageSession`, un appel de façade s’est relié tout seul à la session encore active. |
 | Double fermeture | `readNativeGuestBackupInventory` a fermé deux fois la connexion Expo simulée après `sqlite_init_failed`. |
+
+## Défaut reproduit sur `ecf7b25b`
+
+| Défaut | Reproduction avant correction |
+| --- | --- |
+| `PreferencesStore` | L’invité avait la langue `fr`. Une mise à jour commencée sous l’invité a été retenue avant l’écriture. Après l’admission du compte `acct-eeeeeeeeeeee`, l’écriture a réussi et a remplacé le document anglais du compte par le document invité, `coordinatesEnabled: false`. Le fichier invité est resté inchangé. Le singleton tenait `defaultKeyValueStorage`, et chaque appel relisait la session vivante. |
+
+## Matrice des magasins privés
+
+Chaque ligne indique le cycle de vie, la dépendance de stockage, le travail asynchrone, la capture de session, le comportement après fermeture, et le test. Aucun consommateur privé n’est laissé sans classe.
+
+| Consommateur | Cycle de vie | Stockage | Asynchrone | Capture | Après fermeture | Test |
+| --- | --- | --- | --- | --- | --- | --- |
+| `PreferencesStore` | Instance de session, façade historique | Stockage corpus de la session | Chargement, migration, file d’écriture | Stockage de l’instance, pris à la construction | Instance retirée, appel refusé | `sqlitePreviewPrivateStores.test.ts` |
+| `ProfileStore` | Instance de session | Même stockage | Chargement et écriture | Construction | Refus | Même fabrique, rechargement propriétaire |
+| `OpeningFolderSheetStore` | Instance de session | Clé corpus sur la base de la session | Chargement, chaîne d’écriture | Construction | Refus | `sqlitePreviewPrivateStores.test.ts` |
+| `OpeningEnrichmentStore` | Instance de session | Clé corpus | Chargement et écriture | Construction | Refus | Fabrique de session |
+| `OpeningReviewLineActivationStore` | Instance de session | Clé corpus | Chargement et écriture | Construction | Refus | Fabrique de session |
+| `OpeningMasteryStore` | Instance de session | Clé corpus | Chargement et écriture | Construction | Refus | Fabrique de session |
+| `OpeningStatsStore` | Instance de session | Méta et lots corpus | Chargement, lots, écriture | Construction | Refus | Fabrique de session |
+| `RepertoireService` | Instance de session | `SqliteRepertoireStorage` lié à la session | Chargement, migration, écriture | Fournisseur de base et stockage de session | Refus | Metro `sqlitePreviewPrivateStores.test.ts` |
+| `PgnCommentTranslationStore` | Instance de session | Stockage de session | Chargement et écriture | Construction | Refus | Fabrique de session |
+| `PgnTranslationQueue` | Instance de session | Stockage et magasin de traduction de session | File, délai fournisseur | Construction | Travail retenu abandonné, appel refusé | Fabrique de session |
+| `GuestGameLibraryStore` | Instance de session, magasin actif | Connexion de la session | Lecture et écriture SQL | Session passée à la création | Handle refusé | Tests bibliothèque et finalisation |
+| `gameLibraryStore` historique | Façade vers la bibliothèque de session | Même session | Comme la bibliothèque | Résolution à l’entrée | Refus | Fabrique de session |
+| `ActivitySessionsStore` | État de module lié à la session | Stockage capturé au début de l’opération | Chargement et file d’écriture | `bindActivitySessionsSessionStorage` | Écriture sur stockage fermé refusée | Rechargement propriétaire |
+| `PuzzleStreakStore` | Instance de session | Stockage de session | Lecture et écriture | Construction | Refus | Fabrique de session |
+| `QuestionFeedbackStore` | Instance de session | Stockage de session | Lecture et écriture | Construction | Refus | Fabrique de session |
+| `QuizHistoryStore` | Instance de session | Stockage de session | File d’écriture | Construction | Refus | Fabrique de session |
+| `continueLineRecentStorage` | Instance de session | Stockage de session | Lecture et écriture | Construction | Refus | Fabrique de session |
+| Records `AnyChessRecords` | Instances reconstruites à l’admission | Stockage de session | Lecture et écriture | `bindAnyChessRecordsStorage` | Instances suivantes liées à la nouvelle session ; anciennes références de stockage refusent | Fabrique de session |
+| `EndgameTrainingStore` | Cache de module | Stockage capturé au chargement | Chargement, migration, écriture | Capture au chargement, écriture sur ce stockage | Stockage fermé refuse | Fabrique de session |
+| `TheoreticalEndgameStore` | Cache de module | Stockage capturé au chargement | Chargement, migration, écriture | Capture au chargement | Stockage fermé refuse | Fabrique de session |
+| `favoritesStore` | Cache d’époque | Stockage capturé au début | Lecture puis écriture | `captureProductAsyncStorage` | Capture de session fermée refuse | Tests favoris |
+| `sessionAnalysisStore` | Mémoire de session | Aucun disque | Aucun | Époque | Cache illisible, reset à la fermeture | Tests d’analyse |
+| `trainingPathsCache` | Mémoire d’époque | Aucun disque | Construction | Époque | Invalidation à la fermeture | Rechargement propriétaire |
+| `reportCache` | Mémoire d’époque | Aucun disque | Construction | Époque | Invalidation à la fermeture | Rechargement propriétaire |
+| `folderRepertoireCache` | Mémoire d’époque | Aucun disque | Construction | Époque enregistrée à l’écriture | Lecture d’une autre époque refusée | Fermeture de session |
+| `treeUiPrefs` / `platformUsernamePrefs` / `openingLibrarySortStore` | Fonctions | Façade capturée | Lecture, écriture sérialisée | Capture au début | Session fermée refuse | Tests Metro différés |
+| Journal `openingScore` | Fichier par propriétaire de score | SQLite Expo séparé | File par propriétaire | Propriétaire de session lié à l’admission | Propriétaire de session fermée refuse | Liaison `activeScoreOwner` |
+| `cloudStore` | Session cloud historique | Stockage par défaut | Hydratation | Variante refuse un client Supabase configuré | Exception : cloud fermé sur SQLite Essai | `sqlitepreview_supabase_refused` |
+| Sauvegarde personnelle historique | Journaux et artefacts de fichiers | Stockage fourni par l’appelant | Création et restauration | Chemin historique, hors admission SQLite Essai | Exception : la restauration Essai passe par la sauvegarde invitée | Tests de sauvegarde invitée |
+| `openingsDbSingleton` | Connexion partagée de compatibilité | Base liée à l’admission | Ouverture | Les magasins de session n’utilisent pas ce singleton | Réouverture à l’admission suivante | Tests de structure |
+| Façade `guestAsyncStorage` | Liée explicitement à la session | `GuestKeyValueStorage` de la session | Chaque appel | Liaison à l’admission, sans temporisation | Appel refusé | Matrice Metro |
 
 ## Inventaire des données privées en mémoire
 
@@ -185,9 +233,11 @@ ANYCHESS_VARIANT=sqlitepreview EXPO_PUBLIC_ANYCHESS_VARIANT=sqlitepreview \
 
 `sqlitePreviewDeferredOwner.test.ts` résout les imports historiques vers `guestAsyncStorage`, rejoue les deux écritures différées, lit directement les fichiers SQLite, refuse une écriture future non liée, et vérifie ensuite une écriture légitime du nouveau propriétaire.
 
-`metro/sqlitePreviewBoundaryMatrix.test.ts` rejoue la même matrice sur le chemin Metro : absence de session, continuation commencée avant la liaison, session invitée, compte, transition, session fermée, session protégée, restauration, et nouvelle session.
+`metro/sqlitePreviewBoundaryMatrix.test.ts` rejoue la même matrice sur le chemin Metro : absence de session, capture refusée avant admission, session invitée, compte, transition, session fermée, session protégée, restauration, et nouvelle session.
 
-Résultat de cette livraison : `pnpm run test:sqlite-preview` 144 réussites sur le lanceur Node, puis 5 réussites sur le chemin Metro, code 0. `pnpm exec tsc -p tsconfig.json --noEmit` code 0. Les tests B2 ont été rejoués trois fois, sans `ENOTEMPTY`. Ces preuves Node ne qualifient pas le Pixel.
+`sqlitePreviewPrivateStores.test.ts` et `metro/sqlitePreviewPrivateStores.test.ts` rejouent le défaut `PreferencesStore` : une mise à jour invitée retenue ne doit écrire ni le fichier invité ni le fichier du compte après le changement de propriétaire. La session suivante relit ses propres préférences et accepte une nouvelle écriture. Après fermeture, les façades refusent.
+
+Résultat de cette livraison : `pnpm run test:sqlite-preview` 145 réussites sur le lanceur Node, puis 6 réussites sur le chemin Metro, code 0. `pnpm exec tsc -p tsconfig.json --noEmit` code 0. Les tests B2 ont été rejoués trois fois. Ces preuves Node ne qualifient pas le Pixel.
 
 ## Recette Android de la prochaine APK
 

@@ -108,11 +108,26 @@ const MAX_ATTEMPTS_PER_THEME = 20;
 const LEGACY_ID_SET = new Set(LEGACY_THEORETICAL_IDS);
 
 let storage: KeyValueStorage = defaultKeyValueStorage;
+let sessionStorage: KeyValueStorage | null = null;
 let cache: TheoreticalEndgameStoreV2 | null = null;
+let cacheStorage: KeyValueStorage | null = null;
+
+function captureTheoreticalStorage(): KeyValueStorage {
+  if (storage !== defaultKeyValueStorage) return storage;
+  return sessionStorage ?? storage;
+}
+
+export function bindTheoreticalSessionStorage(next: KeyValueStorage | null): void {
+  sessionStorage = next;
+  cache = null;
+  cacheStorage = null;
+}
 
 export function configureTheoreticalStoreStorage(s: KeyValueStorage): void {
   storage = s;
+  sessionStorage = null;
   cache = null;
+  cacheStorage = null;
 }
 
 function emptyStore(): TheoreticalEndgameStoreV2 {
@@ -415,17 +430,19 @@ export function migrateTheoreticalStore(raw: unknown): TheoreticalEndgameStoreV2
 }
 
 export async function loadTheoreticalStore(): Promise<TheoreticalEndgameStoreV2> {
-  if (cache) return cache;
+  const bound = captureTheoreticalStorage();
+  if (cache && cacheStorage === bound) return cache;
   try {
-    const rawV2 = await storage.getItem(KEY_V2);
+    const rawV2 = await bound.getItem(KEY_V2);
     if (rawV2) {
       const migrated = migrateTheoreticalStore(JSON.parse(rawV2));
       cache = migrated;
-      await persist(migrated);
+      cacheStorage = bound;
+      await persist(migrated, bound);
       return cache;
     }
 
-    const rawV1 = await storage.getItem(KEY_V1);
+    const rawV1 = await bound.getItem(KEY_V1);
     if (rawV1) {
       let parsed: unknown = null;
       try {
@@ -435,21 +452,32 @@ export async function loadTheoreticalStore(): Promise<TheoreticalEndgameStoreV2>
       }
       const migrated = migrateTheoreticalStore(parsed);
       cache = migrated;
-      await persist(migrated);
+      cacheStorage = bound;
+      await persist(migrated, bound);
       return cache;
     }
 
     cache = emptyStore();
+    cacheStorage = bound;
     return cache;
-  } catch {
+  } catch (error) {
+    if (sessionStorage && bound === sessionStorage) throw error;
     cache = emptyStore();
+    cacheStorage = bound;
     return cache;
   }
 }
 
-async function persist(store: TheoreticalEndgameStoreV2): Promise<void> {
+async function persist(
+  store: TheoreticalEndgameStoreV2,
+  bound: KeyValueStorage = cacheStorage ?? captureTheoreticalStorage(),
+): Promise<void> {
+  if (cacheStorage && cacheStorage !== bound) {
+    throw new Error('sqlitepreview_stale_session');
+  }
   cache = store;
-  await storage.setItem(KEY_V2, JSON.stringify(store));
+  cacheStorage = bound;
+  await bound.setItem(KEY_V2, JSON.stringify(store));
 }
 
 export async function getCatalogView(): Promise<CatalogViewMode> {

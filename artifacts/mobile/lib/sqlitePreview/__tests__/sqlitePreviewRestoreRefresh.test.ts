@@ -178,6 +178,7 @@ describe('SQLite preview restore refresh and backup cards', { concurrency: false
       const restored = await repertoireService.ensureLoaded();
       assert.equal(restored.folders.find((folder) => folder.id === 'folder-essai')?.name, 'Dossier Essai');
     } finally {
+      repertoireService.discardCachedSnapshot();
       setGuestBackupRuntimeForTests(null);
       setGuestBackupRebindForTests(null);
       setGuestDatabaseOpenerForTests(null);
@@ -185,7 +186,6 @@ describe('SQLite preview restore refresh and backup cards', { concurrency: false
       setActiveGameLibraryStore(null);
       await closeGuestDatabaseForTests();
       await resetOpeningsSqliteSingletonForTests();
-      repertoireService.discardCachedSnapshot();
       await rm(root, { recursive: true, force: true });
     }
   });
@@ -240,6 +240,7 @@ describe('SQLite preview restore refresh and backup cards', { concurrency: false
       await reopened.close();
       assert.equal(again?.name, 'Avant restauration');
     } finally {
+      repertoireService.discardCachedSnapshot();
       setGuestBackupRuntimeForTests(null);
       setGuestBackupRebindForTests(null);
       setGuestDatabaseOpenerForTests(null);
@@ -247,7 +248,6 @@ describe('SQLite preview restore refresh and backup cards', { concurrency: false
       setActiveGameLibraryStore(null);
       await closeGuestDatabaseForTests();
       await resetOpeningsSqliteSingletonForTests();
-      repertoireService.discardCachedSnapshot();
       await rm(root, { recursive: true, force: true });
     }
   });

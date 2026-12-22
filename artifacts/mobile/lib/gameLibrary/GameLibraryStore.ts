@@ -7,6 +7,7 @@ import type { openPublishedStore } from './sqlite/publishedStore.ts';
  * v2 adds folders/subfolders; v1 snapshots migrate automatically.
  */
 import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
+import { privateStoreFacade } from '../sqlitePreview/privateStoreRegistry.ts';
 import { mergeDocumentPayload } from '../cloud/mergeDocuments.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
@@ -836,4 +837,8 @@ export class GameLibraryStore {
   }
 }
 
-export const gameLibraryStore = new GameLibraryStore();
+const historicalGameLibraryStore = new GameLibraryStore();
+export const gameLibraryStore: GameLibraryStore = privateStoreFacade(
+  historicalGameLibraryStore,
+  'gameLibrary',
+);

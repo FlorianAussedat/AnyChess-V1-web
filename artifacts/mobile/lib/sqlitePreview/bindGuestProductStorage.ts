@@ -3,7 +3,6 @@
  * Library rows stay on game_folders / games. Documents stay on kv_docs.
  * No AsyncStorage fallback and no historical database name.
  */
-import { setActiveGameLibraryStore } from '../gameLibrary/activeLibraryStore.ts';
 import { bindOpeningsSqliteDatabase } from '../openingsSqlite/openingsDbSingleton.ts';
 import { preferencesStore } from '../preferences/PreferencesStore.ts';
 import { loadActivitySessions } from '../activitySessions/ActivitySessionsStore.ts';
@@ -11,8 +10,8 @@ import { StorageKeys } from '../storage/StorageKeys.ts';
 import { hydrateCloudSession } from '../cloud/cloudStore.ts';
 import { isSupabaseConfigured } from '../cloud/supabaseConfig.ts';
 import { acquireGuestDatabase, admitGuestAccess, readGuestDocument, writeGuestDocument } from './guestAccess.ts';
-import { createGuestGameLibraryStore } from './guestLibraryStore.ts';
 import { bindGuestAsyncStorageSession, waitForGuestAsyncStorageSession } from './guestAsyncStorage.ts';
+import { installOwnerPrivateStores } from './ownerPrivateStores.ts';
 import { requireActiveOwnerSession } from './ownerSessionContext.ts';
 import { SqlitePreviewError } from './errors.ts';
 import { adoptRecordedGuestProgress, GUEST_LANGUAGE_KEY } from './guestProgress.ts';
@@ -66,7 +65,7 @@ export async function bindGuestProductStorage(options?: { force?: boolean }): Pr
     bindOpeningsSqliteDatabase(db);
     bindGuestAsyncStorageSession(session);
     await waitForGuestAsyncStorageSession();
-    setActiveGameLibraryStore(createGuestGameLibraryStore(session));
+    installOwnerPrivateStores(session);
     bound = true;
   }
   await adoptGuestLanguage();

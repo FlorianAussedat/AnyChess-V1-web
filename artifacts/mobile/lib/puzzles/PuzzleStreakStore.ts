@@ -2,6 +2,7 @@
  * Persist puzzle streaks / personal bests per filter band.
  */
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
+import { privateStoreFacade } from '../sqlitePreview/privateStoreRegistry.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import {
@@ -114,4 +115,8 @@ export class PuzzleStreakStore {
   }
 }
 
-export const puzzleStreakStore = new PuzzleStreakStore();
+const historicalPuzzleStreakStore = new PuzzleStreakStore();
+export const puzzleStreakStore: PuzzleStreakStore = privateStoreFacade(
+  historicalPuzzleStreakStore,
+  'puzzleStreak',
+);

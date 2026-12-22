@@ -27,6 +27,9 @@ describe('SQLite preview owner storage binding', () => {
     assert.doesNotMatch(binding, /action\.length < 1/);
     assert.match(facade, /registerGlobalAsyncStorageFacade/);
     assert.doesNotMatch(facade, /bindGuestAsyncStorageSession\(\);/);
+    assert.doesNotMatch(facade, /setTimeout/);
+    assert.match(read('lib/sqlitePreview/ownerPrivateStores.ts'), /ensureOwnerPrivateStores/);
+    assert.match(read('lib/preferences/PreferencesStore.ts'), /privateStoreFacade/);
     assert.match(operation, /bindOwnerKeyValueStorage\(session\)/);
     assert.match(operation, /activeSessionOrRefuse/);
     const keyValue = read('lib/sqlitePreview/guestKeyValueStorage.ts');
