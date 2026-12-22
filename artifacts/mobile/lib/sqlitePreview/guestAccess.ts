@@ -238,21 +238,34 @@ async function acquireUnlocked(context: OwnerSessionContext, lease: SessionLease
     }
     const db = await opener();
     opens += 1;
-    if (restoreHold || epoch !== connectionEpoch || !sessionLeaseMatches(lease) || context.lifecycle !== 'active') {
+    let installed = false;
+    let released = false;
+    const release = async () => {
+      if (installed || released) return;
+      released = true;
       await discardHandle(db);
-      if (restoreHold) throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
-      staleConnection();
+    };
+    try {
+      if (restoreHold || epoch !== connectionEpoch || !sessionLeaseMatches(lease) || context.lifecycle !== 'active') {
+        await release();
+        if (restoreHold) throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
+        staleConnection();
+      }
+      await db.exec('PRAGMA busy_timeout = 5000');
+      if (restoreHold || epoch !== connectionEpoch || !sessionLeaseMatches(lease) || context.lifecycle !== 'active') {
+        await release();
+        if (restoreHold) throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
+        staleConnection();
+      }
+      shared = db;
+      sharedContextId = context.id;
+      attachOwnerSessionConnection(context, db);
+      installed = true;
+      return bindOwnerSessionHandle(context, db);
+    } catch (error) {
+      await release();
+      throw error;
     }
-    await db.exec('PRAGMA busy_timeout = 5000');
-    if (restoreHold || epoch !== connectionEpoch || !sessionLeaseMatches(lease) || context.lifecycle !== 'active') {
-      await discardHandle(db);
-      if (restoreHold) throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
-      staleConnection();
-    }
-    shared = db;
-    sharedContextId = context.id;
-    attachOwnerSessionConnection(context, db);
-    return bindOwnerSessionHandle(context, db);
   } finally {
     endAcquisition();
   }

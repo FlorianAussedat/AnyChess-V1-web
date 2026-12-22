@@ -20,7 +20,7 @@
     "serve": "node --experimental-strip-types server/serve.js",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
     "test:game-library-sqlite": "node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test lib/gameLibrary/sqlite/__tests__/*.test.ts",
-    "test:sqlite-preview": "node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test lib/sqlitePreview/__tests__/*.test.ts lib/app/__tests__/androidVariants.test.mjs",
+    "test:sqlite-preview": "node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test lib/sqlitePreview/__tests__/*.test.ts lib/app/__tests__/androidVariants.test.mjs && ANYCHESS_VARIANT=sqlitepreview EXPO_PUBLIC_ANYCHESS_VARIANT=sqlitepreview node --experimental-strip-types --import ./scripts/register-metro-sqlite-loader.mjs --test lib/sqlitePreview/__tests__/metro/*.test.ts",
     "test:lot0-negative-controls": "node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs scripts/lot0-negative-controls.mjs",
     "test:storage-lab": "node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test lib/storageLab/__tests__/*.test.ts lib/app/__tests__/androidVariants.test.mjs",
     "test:opening-score": "node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test lib/openingScore/__tests__/*.test.ts",

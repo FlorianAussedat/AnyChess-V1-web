@@ -1,0 +1,47 @@
+/**
+ * Optional SQLite Essai binding for deferred storage operations.
+ * The historical AsyncStorage path stays unchanged until the Metro facade
+ * installs a capture hook. Capture happens synchronously when the operation
+ * is requested, before any queue wait.
+ */
+import type { KeyValueStorage } from './KeyValueStorage.ts';
+
+export type SerializedOwnerCapture = {
+  readonly sessionId: number;
+  readonly storage: KeyValueStorage;
+  assertActive(): void;
+};
+
+type CaptureHook = (storage: object) => SerializedOwnerCapture | null;
+type BackendHook = (backend: KeyValueStorage, facade: object) => KeyValueStorage;
+
+let captureHook: CaptureHook | null = null;
+let backendHook: BackendHook | null = null;
+
+export function installOwnerStorageBinding(hooks: {
+  captureSerialized: CaptureHook;
+  bindBackend: BackendHook;
+} | null): void {
+  captureHook = hooks?.captureSerialized ?? null;
+  backendHook = hooks?.bindBackend ?? null;
+}
+
+export function captureSerializedOwnerOperation(storage: object): SerializedOwnerCapture | null {
+  return captureHook?.(storage) ?? null;
+}
+
+export function bindOwnerBackend(backend: KeyValueStorage, facade: object): KeyValueStorage {
+  return backendHook?.(backend, facade) ?? backend;
+}
+
+export async function runSerializedOwnerOperation<T>(
+  captured: SerializedOwnerCapture | null,
+  storage: object,
+  action: ((bound: KeyValueStorage) => Promise<T>) | (() => Promise<T>),
+): Promise<T> {
+  if (!captured) return (action as (bound: KeyValueStorage) => Promise<T>)(storage as KeyValueStorage);
+  // Refuse before the queued action can touch another owner's database.
+  captured.assertActive();
+  if (action.length < 1) throw new Error('sqlitepreview_storage_operation_unbound');
+  return (action as (bound: KeyValueStorage) => Promise<T>)(captured.storage);
+}

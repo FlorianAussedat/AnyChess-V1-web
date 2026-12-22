@@ -53,7 +53,18 @@ function encodeBase64(bytes: Uint8Array): string {
 }
 
 async function loadFs(): Promise<ExpoFs> {
-  return (await import('expo-file-system/legacy')) as unknown as ExpoFs;
+  const { loadNativeSqlitePreviewFs } = await import('./nativeExpo.ts');
+  return (await loadNativeSqlitePreviewFs()) as unknown as ExpoFs;
+}
+
+async function loadSqlite() {
+  const { loadNativeSqlitePreviewSqlite } = await import('./nativeExpo.ts');
+  return loadNativeSqlitePreviewSqlite();
+}
+
+async function closeOpened(db: { closeAsync(): Promise<void> } | null): Promise<void> {
+  if (!db) return;
+  await db.closeAsync().catch(() => undefined);
 }
 
 export function createNativeBackupFs(fileSystem?: ExpoFs): BackupFs {
@@ -129,7 +140,7 @@ export function createNativeBackupFs(fileSystem?: ExpoFs): BackupFs {
 }
 
 async function canonicalDatabasePath(name: string): Promise<string> {
-  const sqlite = await import('expo-sqlite');
+  const sqlite = await loadSqlite();
   const directory =
     typeof sqlite.defaultDatabaseDirectory === 'string' ? sqlite.defaultDatabaseDirectory : null;
   if (!directory) throw new SqlitePreviewError('sqlitepreview_canonical_path_unknown');
@@ -162,12 +173,17 @@ export async function nativeOwnerDatabasePath(owner: string): Promise<string> {
 }
 
 async function openNativeSnapshot(path: string) {
-  const sqlite = await import('expo-sqlite');
+  const sqlite = await loadSqlite();
   const directory = backupDirname(path);
   const name = backupBasename(path);
   const opened = await sqlite.openDatabaseAsync(name, { useNewConnection: true }, directory);
-  const { ExpoSqlDatabase } = await import('../openingsSqlite/ExpoSqlDatabase.ts');
-  return ExpoSqlDatabase.connect(opened as never, opened.databasePath);
+  try {
+    const { ExpoSqlDatabase } = await import('../openingsSqlite/ExpoSqlDatabase.ts');
+    return await ExpoSqlDatabase.connect(opened as never, opened.databasePath ?? null);
+  } catch (error) {
+    await closeOpened(opened);
+    throw error;
+  }
 }
 
 export async function readNativeGuestBackupInventory(path: string): Promise<GuestBackupInventory> {
@@ -180,17 +196,21 @@ export async function readNativeGuestBackupInventory(path: string): Promise<Gues
 }
 
 async function validateNativeSnapshot(path: string, spaceId: string, generation: string, expectedOwner: string) {
-  const sqlite = await import('expo-sqlite');
+  const sqlite = await loadSqlite();
   const directory = backupDirname(path);
   const name = backupBasename(path);
   const opened = await sqlite.openDatabaseAsync(name, { useNewConnection: true }, directory);
-  const { ExpoSqlDatabase } = await import('../openingsSqlite/ExpoSqlDatabase.ts');
-  const db = await ExpoSqlDatabase.connect(opened as never, opened.databasePath);
+  let db: Awaited<ReturnType<typeof openNativeSnapshot>> | null = null;
   try {
+    const { ExpoSqlDatabase } = await import('../openingsSqlite/ExpoSqlDatabase.ts');
+    db = await ExpoSqlDatabase.connect(opened as never, opened.databasePath ?? null);
     if (!expectedOwner) throw new SqlitePreviewError('sqlitepreview_backup_identity_mismatch');
     return await validateGuestSnapshot(db, spaceId, generation, expectedOwner);
+  } catch (error) {
+    if (!db) await closeOpened(opened);
+    throw error;
   } finally {
-    await db.close();
+    if (db) await db.close();
   }
 }
 
@@ -203,7 +223,7 @@ async function snapshotLiveGuest(sourceDb: string, candidate: string): Promise<v
   if (stripFileUri(sourceDb) !== expected && sourceDb !== expected) {
     throw new SqlitePreviewError('sqlitepreview_backup_source_mismatch');
   }
-  const sqlite = await import('expo-sqlite');
+  const sqlite = await loadSqlite();
   const directory = backupDirname(candidate);
   const name = backupBasename(candidate);
   const fs = await loadFs();

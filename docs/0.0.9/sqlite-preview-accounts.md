@@ -1,6 +1,6 @@
 # SQLite Essai — comptes locaux et isolation
 
-Branche `cursor/sqlite-accounts-isolation-2544`. Base : `cursor/sqlite-backup-restore-2544` à `fa6e55c6348ccc3cab98223e069a5890e802fd1d`. Reprise depuis `e3d324d661e9d01ebf552cb0c8dbe144e57d7448`. Aucune compilation APK. Aucune fusion. Aucune écriture Supabase de production. La synchronisation et les sauvegardes cloud restent fermées.
+Branche `cursor/sqlite-accounts-isolation-2544`. Base : `cursor/sqlite-backup-restore-2544` à `fa6e55c6348ccc3cab98223e069a5890e802fd1d`. Reprise depuis `2f3b4264f099cc2a751c0277a44cf73d50bbd422`. Aucune compilation APK. Aucune fusion. Aucune écriture Supabase de production. La synchronisation et les sauvegardes cloud restent fermées.
 
 La vc7 a validé sur Pixel la sauvegarde et la restauration invitées. Les corrections d’ergonomie et de rafraîchissement de la PR #257 restent pour la livraison suivante. Ce lot ne compile pas de vc8.
 
@@ -35,6 +35,8 @@ Les comptes fictifs et la session vivent dans `sqlitepreview-session.db`, distin
 
 Chaque admission ouvre un contexte de session explicite : propriétaire, `spaceId`, génération, époque, connexion SQLite et cycle de vie `active`, `closing`, `closed` ou `protected`. Une opération métier capture ce contexte au départ et le conserve pendant toute son exécution, y compris après plusieurs lectures, écritures et attentes. Le contexte est transmis explicitement. Aucun stockage asynchrone global ne choisit le propriétaire. Metro n’utilise plus de substitut `AsyncLocalStorage`. Une instance de magasin privé, une référence de stockage ou un handle obtenus sous A restent liés à A. Après la fermeture de A, ils ne lisent ni n’écrivent le propriétaire suivant.
 
+La façade Metro d’AsyncStorage n’est plus résolue au moment différé de l’écriture. `serializedUpdate` capture la session vivante au moment où l’opération est demandée, avant la mise en file. L’action reçoit ensuite un stockage lié à cette session. Si la session a été fermée, le refus intervient avant toute lecture ou écriture persistante. Une action qui n’accepte pas ce stockage capturé est refusée avec `sqlitepreview_storage_operation_unbound`, avant d’écrire. `AsyncKeyValueStorage` capture le même stockage au début de chaque méthode, avant d’attendre sa file. Un magasin futur qui passe par la façade globale hérite de cette capture. Un magasin futur qui remet l’écriture en file sans utiliser le stockage capturé est refusé, et le contrôle de source échoue s’il réintroduit ce schéma.
+
 Une seule connexion métier est acquise pour la session vivante. Les acquisitions sont sérialisées. Le changement de propriétaire, la restauration et le rechargement ferment cette connexion et invalident définitivement les handles précédents. Dès l’intention durable de déconnexion, le contexte précédent est scellé : plus aucun accès à l’ancien propriétaire. Si l’espace invité ne s’ouvre pas, la session passe immédiatement à `protected`, sans attendre un redémarrage.
 
 Les magasins privés suivent le cycle de vie du contexte. Un cache n’est lisible que pour l’époque encore ouverte. Cette règle vaut aussi pour un magasin futur qui consulte l’époque de session, sans inscription dans une liste de vidage. `favoritesStore` et `sessionAnalysisStore` suivent cette époque. Un magasin inconnu qui ne fait que ce contrôle ne restitue pas les données du propriétaire précédent.
@@ -62,6 +64,15 @@ Avant de remplacer la base active, le retour arrière `.pre-restore` est validé
 | Favoris | `favoritesStore` a renvoyé `pos-a` après le passage au compte, sans vidage. |
 | Retour arrière | `resumeInterruptedRestore` a placé la base du compte `acct-dddddddddddd` sur le chemin actif invité. |
 | Création | `registerLocalAccount` a laissé un compte sans ligne `account_creations`. |
+
+## Défauts reproduits sur `2f3b4264`
+
+| Défaut | Reproduction avant correction |
+| --- | --- |
+| Préférences d’arbre | `saveOpeningTreeUiPrefs` demandé sous l’invité, mis en file, puis le passage au compte `acct-aaaaaaaaaaaa` a écrit les préférences invitées dans la base du compte. Le fichier invité est resté vide. |
+| Pseudonyme de plateforme | `savePlatformUsername` demandé sous l’invité a écrit `guest-handle` dans la base du compte après le changement de propriétaire. |
+| URI Android | La suppression d’un fichier de compte incomplet a d’abord tenté le chemin sans `file://`. L’interface Expo simulée a rejeté cette URI, et les fichiers annexes n’ont pas été retirés. |
+| Connexion SQLite | Un échec de `PRAGMA journal_mode` après l’ouverture a laissé la connexion ouverte. |
 
 ## Défauts reproduits sur `e3d324d6`
 
@@ -144,7 +155,21 @@ pnpm exec tsc -p tsconfig.json --noEmit
 
 `sqlitePreviewOwnerFinalization.test.ts` rejoue l’ancien `guestLibraryStore`, le magasin témoin, les modules Metro `guestAsyncStorage` et le contexte explicite, la validation à froid d’une copie légitime et d’une copie étrangère avant admission, et les contrats Expo N1, N2 et N3.
 
-Résultat de cette livraison : `pnpm run test:sqlite-preview` 135 réussites, code 0. `pnpm exec tsc -p tsconfig.json --noEmit` code 0. Ces preuves Node ne qualifient pas le Pixel.
+`sqlitePreviewOwnerBinding.test.ts` vérifie que la capture a lieu avant la file, qu’une action non liée est refusée, et que tout consommateur AsyncStorage mis en file utilise le stockage capturé.
+
+`sqlitePreviewAndroidAdapters.test.ts` injecte des interfaces Expo simulées. Il couvre la normalisation d’URI avant suppression, et la fermeture après un échec d’initialisation, de pragma, de copie ou d’admission.
+
+Le chemin Metro est rejoué à part, parce que le lanceur Node ordinaire remplace AsyncStorage par le substitut de test :
+
+```
+ANYCHESS_VARIANT=sqlitepreview EXPO_PUBLIC_ANYCHESS_VARIANT=sqlitepreview \
+  node --experimental-strip-types --import ./scripts/register-metro-sqlite-loader.mjs \
+  --test lib/sqlitePreview/__tests__/metro/*.test.ts
+```
+
+`sqlitePreviewDeferredOwner.test.ts` résout les imports historiques vers `guestAsyncStorage`, rejoue les deux écritures différées, lit directement les fichiers SQLite, refuse une écriture future non liée, et vérifie ensuite une écriture légitime du nouveau propriétaire.
+
+Résultat de cette livraison : `pnpm run test:sqlite-preview` 141 réussites sur le lanceur Node, puis 4 réussites sur le chemin Metro, code 0. `pnpm exec tsc -p tsconfig.json --noEmit` code 0. Ces preuves Node ne qualifient pas le Pixel.
 
 ## Recette Android de la prochaine APK
 
@@ -154,6 +179,6 @@ Ne pas compiler cette APK dans ce lot. Sur le Pixel, avec des comptes fictifs un
 2. Créer un compte fictif sans adoption. Vérifier que la bibliothèque invitée n’apparaît pas. Créer une partie sur le compte. Sauvegarder depuis la session du compte, sans message `sqlitepreview_backup_online_unavailable`.
 3. Revenir à l’invité, puis rouvrir le compte. Les anciennes données ne doivent pas réapparaître. Une référence conservée de l’écran précédent ne doit pas lire le propriétaire suivant.
 4. Tuer l’application pendant qu’un compte est ouvert. Au redémarrage à froid, la reprise doit valider la copie du compte avec le propriétaire, l’espace et la génération du catalogue, avant l’admission. Une copie invitée placée sur le chemin du compte doit être refusée.
-5. Interrompre une création, puis une déconnexion. La reprise utilise le même fichier canonique. Un fichier de compte incomplet peut être retiré ; le fichier invité reste en place.
+5. Interrompre une création, puis une déconnexion. La reprise utilise le même fichier canonique. Un fichier de compte incomplet et ses fichiers `-wal`, `-shm` et `-journal` peuvent être retirés après normalisation de l’URI Android ; le fichier invité reste en place.
 6. Pendant une transition, une action métier est refusée. La session, le catalogue et l’ouverture interne du coordinateur aboutissent.
 7. La synchronisation, Mes données cloud et Supabase restent fermés.

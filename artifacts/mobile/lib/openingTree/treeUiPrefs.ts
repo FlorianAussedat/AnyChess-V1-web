@@ -74,10 +74,10 @@ export async function loadOpeningTreeUiPrefs(): Promise<OpeningTreeUiPrefs> {
 export async function saveOpeningTreeUiPrefs(
   prefs: Partial<OpeningTreeUiPrefs>,
 ): Promise<OpeningTreeUiPrefs> {
-  return serializedUpdate(AsyncStorage, KEY, async () => {
-    const current = await loadOpeningTreeUiPrefs();
+  return serializedUpdate(AsyncStorage, KEY, async (storage) => {
+    const current = parsePrefs(await storage.getItem(KEY));
     const next: OpeningTreeUiPrefs = { ...current, ...prefs };
-    await AsyncStorage.setItem(KEY, JSON.stringify(next));
+    await storage.setItem(KEY, JSON.stringify(next));
     return next;
   });
 }

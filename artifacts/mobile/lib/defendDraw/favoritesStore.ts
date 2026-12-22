@@ -5,12 +5,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import { privateCacheMatches, privateDataScope, privateSessionReadable } from '../privateDataScope.ts';
-import { liveOwnerSession } from '../sqlitePreview/ownerSessionContext.ts';
-import { bindOwnerKeyValueStorage } from '../sqlitePreview/guestKeyValueStorage.ts';
+import { captureProductAsyncStorage } from '../sqlitePreview/ownerStorageOperation.ts';
+import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 
-function favoriteStorage() {
-  const session = liveOwnerSession();
-  return session ? bindOwnerKeyValueStorage(session) : AsyncStorage;
+function favoriteStorage(): KeyValueStorage {
+  return captureProductAsyncStorage(AsyncStorage);
 }
 
 const KEY = StorageKeys.endgameFavorites.key;
@@ -18,12 +17,12 @@ const KEY = StorageKeys.endgameFavorites.key;
 let cache: Set<string> | null = null;
 let cacheScope = -1;
 
-async function load(): Promise<Set<string>> {
+async function load(storage: KeyValueStorage = favoriteStorage()): Promise<Set<string>> {
   if (!privateSessionReadable()) return new Set();
   const scope = privateDataScope();
   if (cache && cacheScope === scope && privateCacheMatches(cacheScope)) return cache;
   try {
-    const raw = await favoriteStorage().getItem(KEY);
+    const raw = await storage.getItem(KEY);
     if (!privateCacheMatches(scope)) return new Set();
     cache = new Set(raw ? JSON.parse(raw) as string[] : []);
     cacheScope = scope;
@@ -35,41 +34,45 @@ async function load(): Promise<Set<string>> {
   return cache;
 }
 
-async function persist(ids: Set<string>): Promise<void> {
+async function persist(ids: Set<string>, storage: KeyValueStorage): Promise<void> {
   const scope = privateDataScope();
   if (!privateCacheMatches(scope)) throw new Error('sqlitepreview_stale_session');
   cache = ids;
   cacheScope = scope;
-  await favoriteStorage().setItem(KEY, JSON.stringify([...ids]));
+  await storage.setItem(KEY, JSON.stringify([...ids]));
   if (!privateCacheMatches(scope)) throw new Error('sqlitepreview_stale_session');
 }
 
 export async function isFavorite(positionId: string): Promise<boolean> {
-  const set = await load();
+  const storage = favoriteStorage();
+  const set = await load(storage);
   return set.has(positionId);
 }
 
 export async function toggleFavorite(positionId: string): Promise<boolean> {
-  const set = await load();
+  const storage = favoriteStorage();
+  const set = await load(storage);
   if (set.has(positionId)) {
     set.delete(positionId);
-    await persist(set);
+    await persist(set, storage);
     return false;
   }
   set.add(positionId);
-  await persist(set);
+  await persist(set, storage);
   return true;
 }
 
 export async function getFavoriteIds(): Promise<string[]> {
-  const set = await load();
+  const storage = favoriteStorage();
+  const set = await load(storage);
   return [...set];
 }
 
 export async function removeFavorite(positionId: string): Promise<void> {
-  const set = await load();
+  const storage = favoriteStorage();
+  const set = await load(storage);
   set.delete(positionId);
-  await persist(set);
+  await persist(set, storage);
 }
 
 export function clearFavoritesCache(): void {

@@ -2,11 +2,12 @@
  * Metro stand-in for @react-native-async-storage/async-storage.
  * Historical modules keep their import path; every read and write lands in
  * guest SQLite kv_docs as a complete document. The native module is not loaded.
- * The facade is bound to the admitted owner session. An old binding refuses use
- * after that session closes, including when another owner is already admitted.
+ * Each call captures the facade bound at that instant. A deferred business
+ * operation must keep the storage captured when it was requested.
  */
 import { bindOwnerKeyValueStorage, type GuestKeyValueStorage } from './guestKeyValueStorage.ts';
 import { requireActiveOwnerSession, type OwnerSessionContext } from './ownerSessionContext.ts';
+import { registerGlobalAsyncStorageFacade } from './ownerStorageOperation.ts';
 
 let bound: GuestKeyValueStorage | null = null;
 let boundSessionId: number | null = null;
@@ -30,16 +31,20 @@ function storage(): GuestKeyValueStorage {
 
 const AsyncStorage = {
   getItem(key: string): Promise<string | null> {
-    return storage().getItem(key);
+    const sessionStorage = storage();
+    return sessionStorage.getItem(key);
   },
   setItem(key: string, value: string): Promise<void> {
-    return storage().setItem(key, value);
+    const sessionStorage = storage();
+    return sessionStorage.setItem(key, value);
   },
   removeItem(key: string): Promise<void> {
-    return storage().removeItem(key);
+    const sessionStorage = storage();
+    return sessionStorage.removeItem(key);
   },
   updateItem(key: string, update: (current: string | null) => string | null): Promise<void> {
-    return storage().updateItem(key, update);
+    const sessionStorage = storage();
+    return sessionStorage.updateItem(key, update);
   },
   async multiGet(keys: readonly string[]): Promise<[string, string | null][]> {
     const sessionStorage = storage();
@@ -48,13 +53,16 @@ const AsyncStorage = {
     return pairs;
   },
   multiSet(pairs: readonly [string, string][]): Promise<void> {
-    return storage().multiSet(pairs);
+    const sessionStorage = storage();
+    return sessionStorage.multiSet(pairs);
   },
   multiRemove(keys: readonly string[]): Promise<void> {
-    return storage().multiRemove([...keys]);
+    const sessionStorage = storage();
+    return sessionStorage.multiRemove([...keys]);
   },
   getAllKeys(): Promise<readonly string[]> {
-    return storage().getAllKeys();
+    const sessionStorage = storage();
+    return sessionStorage.getAllKeys();
   },
   async clear(): Promise<void> {
     const sessionStorage = storage();
@@ -62,5 +70,7 @@ const AsyncStorage = {
     await sessionStorage.multiRemove([...keys]);
   },
 };
+
+registerGlobalAsyncStorageFacade(AsyncStorage);
 
 export default AsyncStorage;

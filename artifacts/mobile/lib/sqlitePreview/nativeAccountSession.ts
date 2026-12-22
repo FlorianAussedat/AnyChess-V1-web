@@ -72,41 +72,55 @@ async function nativeDeps(): Promise<AccountSessionDeps> {
       return (await statNativeSqlitePreviewFile(databaseNameForOwner(owner))).presence === 'present';
     },
     async copyGuestFileToAccount(owner) {
-      const live = await openNativeSqlitePreviewCoordinatorDatabase(databaseNameForOwner(SQLITE_PREVIEW_OWNER));
-      const sqlite = await import('expo-sqlite');
-      const dest = await sqlite.openDatabaseAsync(databaseNameForOwner(owner), { useNewConnection: true });
-      try {
-        const { ExpoSqlDatabase } = await import('../openingsSqlite/ExpoSqlDatabase.ts');
-        if (!(live instanceof ExpoSqlDatabase)) throw new Error('sqlitepreview_backup_online_unavailable');
-        await live.backupInto(dest as never);
-      } finally {
-        await dest.closeAsync();
-        await live.close();
-      }
+      await copyNativeGuestFileToAccount(owner);
     },
     createSpaceId: async () => `acctspace-${(await createNativeSpaceId()).replace(/^guest-/, '')}`,
   };
 }
 
+/** Copy the guest file into an account file. Both connections close on every failure. */
+export async function copyNativeGuestFileToAccount(owner: string): Promise<void> {
+  const live = await openNativeSqlitePreviewCoordinatorDatabase(databaseNameForOwner(SQLITE_PREVIEW_OWNER));
+  let dest: { closeAsync(): Promise<void> } | null = null;
+  try {
+    const { loadNativeSqlitePreviewSqlite } = await import('./nativeExpo.ts');
+    const sqlite = await loadNativeSqlitePreviewSqlite();
+    dest = await sqlite.openDatabaseAsync(databaseNameForOwner(owner), { useNewConnection: true });
+    const { ExpoSqlDatabase } = await import('../openingsSqlite/ExpoSqlDatabase.ts');
+    if (!(live instanceof ExpoSqlDatabase)) throw new Error('sqlitepreview_backup_online_unavailable');
+    await live.backupInto(dest as never);
+  } finally {
+    if (dest) await dest.closeAsync().catch(() => undefined);
+    await live.close();
+  }
+}
+
+export async function admitNativeSqlitePreviewOwnerForTests(owner: string): Promise<GuestSpaceResult> {
+  return admitOwner(owner);
+}
+
 async function admitOwner(owner: string): Promise<GuestSpaceResult> {
   bindSqlitePreviewDatabaseOpener(() => openNativeSqlitePreviewNamedDatabase(databaseNameForOwner(owner)));
   const db = await openNativeSqlitePreviewCoordinatorDatabase(databaseNameForOwner(owner));
-  const space =
-    owner === SQLITE_PREVIEW_OWNER
-      ? await (async () => {
-          const identity = await readNativeIdentity(db, SQLITE_PREVIEW_OWNER);
-          await db.close();
-          return {
-            status: 'reopened' as const,
-            spaceId: identity.spaceId,
-            owner: identity.owner,
-            origin: identity.origin,
-            generation: identity.generation,
-            reason: null,
-            empty: false,
-          };
-        })()
-      : await openAccountSpace(db, owner).finally(() => db.close());
+  const space = await (async () => {
+    try {
+      if (owner === SQLITE_PREVIEW_OWNER) {
+        const identity = await readNativeIdentity(db, SQLITE_PREVIEW_OWNER);
+        return {
+          status: 'reopened' as const,
+          spaceId: identity.spaceId,
+          owner: identity.owner,
+          origin: identity.origin,
+          generation: identity.generation,
+          reason: null,
+          empty: false,
+        };
+      }
+      return await openAccountSpace(db, owner);
+    } finally {
+      await db.close();
+    }
+  })();
   admitSqlitePreviewSpace(space);
   return space;
 }

@@ -32,10 +32,22 @@ export async function savePlatformUsername(
   platform: 'lichess' | 'chesscom',
   username: string,
 ): Promise<PlatformUsernamePrefs> {
-  return serializedUpdate(AsyncStorage, KEY, async () => {
-    const current = await loadPlatformUsernamePrefs();
+  return serializedUpdate(AsyncStorage, KEY, async (storage) => {
+    const raw = await storage.getItem(KEY);
+    let current: PlatformUsernamePrefs = {};
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as PlatformUsernamePrefs;
+        current = {
+          lichess: typeof parsed.lichess === 'string' ? parsed.lichess : undefined,
+          chesscom: typeof parsed.chesscom === 'string' ? parsed.chesscom : undefined,
+        };
+      } catch {
+        current = {};
+      }
+    }
     const next = { ...current, [platform]: username.trim() };
-    await AsyncStorage.setItem(KEY, JSON.stringify(next));
+    await storage.setItem(KEY, JSON.stringify(next));
     return next;
   });
 }
