@@ -3,6 +3,7 @@
  * One record per mode — perspective (Blancs/Noirs/Aléatoire) does not split.
  */
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
+import { captureOperationStorage } from '../sqlitePreview/ownerStorageOperation.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import {
   numberField,
@@ -51,13 +52,19 @@ export class BlindRecordsStore {
     this.storage = storage;
   }
 
+  private bound(): KeyValueStorage {
+    return captureOperationStorage(this.storage);
+  }
+
   async load(): Promise<BlindMemoryRecords> {
-    const doc = await readScoreDocument(this.storage, KEY);
+    const doc = await readScoreDocument(this.bound(), KEY);
     return validate(doc) ?? defaults();
   }
 
   async loadBest(submode: BlindSubmode): Promise<number> {
-    const all = await this.load();
+    const storage = this.bound();
+    const doc = await readScoreDocument(storage, KEY);
+    const all = validate(doc) ?? defaults();
     return all[blindRecordField(submode)] ?? 0;
   }
 
@@ -66,7 +73,8 @@ export class BlindRecordsStore {
     const field = blindRecordField(submode);
     const candidate = Math.max(0, Math.floor(fullMoves));
     const at = new Date().toISOString();
-    const doc = await updateScoreDocument(this.storage, KEY, (current) => {
+    const storage = this.bound();
+    const doc = await updateScoreDocument(storage, KEY, (current) => {
       const next = Math.max(numberField(current, field), candidate);
       stampScalar(current, field, next, at);
     });
@@ -74,14 +82,14 @@ export class BlindRecordsStore {
   }
 
   async reset(at = new Date().toISOString()): Promise<void> {
-    await updateScoreDocument(this.storage, KEY, (current) => {
+    await updateScoreDocument(this.bound(), KEY, (current) => {
       resetScoreDocument(current, at, ['listenReconstruct', 'watchRecite'], []);
     });
   }
 
   async resetMode(submode: BlindSubmode, at = new Date().toISOString()): Promise<void> {
     const field = blindRecordField(submode);
-    await updateScoreDocument(this.storage, KEY, (current) => {
+    await updateScoreDocument(this.bound(), KEY, (current) => {
       resetScoreField(current, field, at);
     });
   }

@@ -312,6 +312,15 @@ describe('SQLite preview local backup and restore', () => {
     });
     setGuestBackupRebindForTests(async () => {
       setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(dbPath));
+      admitGuestAccessForTests({
+        status: 'reopened',
+        spaceId: 'guest-session',
+        owner: 'guest',
+        origin: 'native_blank_v1',
+        generation: '1',
+        reason: null,
+        empty: false,
+      });
     });
     try {
       const manifest = await createGuestGenerationBackup();

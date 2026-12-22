@@ -35,6 +35,7 @@ import {
   admitGuestAccessForTests,
   closeGuestDatabaseForTests,
   guestRestoreInProgress,
+  waitForGuestRestoreEntry,
   readGuestDocument,
   setGuestDatabaseOpenerForTests,
 } from '../guestAccess.ts';
@@ -359,8 +360,9 @@ describe('SQLite preview backup restore blocking defects', () => {
       const live = new DatabaseSync(dbPath);
       live.exec("UPDATE kv_docs SET value = 'old' WHERE key = 'anychess.preferences.user.v1'");
       live.close();
+      const entered = waitForGuestRestoreEntry();
       const restore = restoreGuestGenerationBackup('gen-1');
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await entered;
       await assert.rejects(() => readGuestDocument('anychess.preferences.user.v1'), /sqlitepreview_restore_in_progress/);
       await restore;
       const restoredPreference = await readGuestDocument('anychess.preferences.user.v1');
@@ -794,12 +796,10 @@ describe('SQLite preview backup restore blocking defects', () => {
       await closeGuestDatabaseForTests();
       const pending = acquireGuestDatabase();
       await opened;
+      const enteredRestore = waitForGuestRestoreEntry();
       const restore = restoreGuestGenerationBackup('gen-1');
-      const started = Date.now();
-      while (!guestRestoreInProgress()) {
-        if (Date.now() - started > 2000) throw new Error('restore did not join the acquisition barrier');
-        await new Promise((resolve) => setTimeout(resolve, 5));
-      }
+      await enteredRestore;
+      assert.equal(guestRestoreInProgress(), true);
       assert.match(preference(dbPath), /old/);
       release();
       await assert.rejects(() => pending, /sqlitepreview_restore_in_progress/);

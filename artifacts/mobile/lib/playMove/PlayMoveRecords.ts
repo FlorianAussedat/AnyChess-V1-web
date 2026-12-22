@@ -1,4 +1,5 @@
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
+import { captureOperationStorage } from '../sqlitePreview/ownerStorageOperation.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import {
   numberField,
@@ -33,8 +34,12 @@ export class PlayMoveRecordsStore {
     this.storage = storage;
   }
 
+  private bound(): KeyValueStorage {
+    return captureOperationStorage(this.storage);
+  }
+
   async loadBest(): Promise<number> {
-    const doc = await readScoreDocument(this.storage, KEY);
+    const doc = await readScoreDocument(this.bound(), KEY);
     const checked = validate(doc);
     return checked?.best ?? defaults().best;
   }
@@ -49,8 +54,9 @@ export class PlayMoveRecordsStore {
   ): Promise<number> {
     const candidate = Math.max(0, Math.floor(score));
     const at = new Date().toISOString();
+    const storage = this.bound();
     const doc = await updateScoreDocument(
-      this.storage,
+      storage,
       KEY,
       (current) => {
         const best = Math.max(numberField(current, 'best'), candidate);
@@ -62,7 +68,7 @@ export class PlayMoveRecordsStore {
   }
 
   async reset(at = new Date().toISOString()): Promise<void> {
-    await updateScoreDocument(this.storage, KEY, (current) => {
+    await updateScoreDocument(this.bound(), KEY, (current) => {
       resetScoreDocument(current, at, ['best'], []);
     });
   }

@@ -47,6 +47,7 @@ import { formatSanForDisplay } from '@/lib/chess/notation';
 import { renderMentalPrompt } from '@/lib/mentalPosition/renderMentalPrompt.ts';
 import { useSpeechInput } from '@/services/SpeechRecognitionService';
 import { defaultKeyValueStorage, StorageKeys } from '@/lib/storage';
+import { captureOperationStorage } from '@/lib/sqlitePreview/ownerStorageOperation';
 import {
   playSynchronizedSequence,
   type SynchronizedSequenceHandle,
@@ -195,10 +196,12 @@ export default function MentalPositionScreen() {
     cancelPresentation();
 
     try {
+      const storage = captureOperationStorage(defaultKeyValueStorage);
       let previousKey: string | null = null;
       try {
-        previousKey = await defaultKeyValueStorage.getItem(RECENT_KEY);
-      } catch {
+        previousKey = await storage.getItem(RECENT_KEY);
+      } catch (error) {
+        if (error instanceof Error && error.message.startsWith('sqlitepreview_')) throw error;
         previousKey = null;
       }
 
@@ -208,7 +211,7 @@ export default function MentalPositionScreen() {
         engine,
         previousKey,
       });
-      await defaultKeyValueStorage.setItem(RECENT_KEY, key);
+      await storage.setItem(RECENT_KEY, key);
 
       const session = sessionRef.current;
       session.configure({

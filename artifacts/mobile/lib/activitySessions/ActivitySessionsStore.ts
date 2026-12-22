@@ -9,6 +9,7 @@
  */
 import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
+import { captureOperationStorage } from '../sqlitePreview/ownerStorageOperation.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import { loadStoredJson } from '../storage/safeParse.ts';
@@ -116,7 +117,8 @@ function enqueueWrite<T>(job: () => Promise<T>): Promise<T> {
  */
 function captureActivityStorage(): KeyValueStorage {
   if (storage !== defaultKeyValueStorage) return storage;
-  return sessionStorage ?? storage;
+  if (sessionStorage) return sessionStorage;
+  return captureOperationStorage(storage);
 }
 
 /** Bind the activity registry to the storage of the live owner session. */

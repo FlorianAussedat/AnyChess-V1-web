@@ -5,6 +5,7 @@
  * (v1) and are preserved but no longer written by the new session model.
  */
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
+import { captureOperationStorage } from '../sqlitePreview/ownerStorageOperation.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import { loadStoredJson } from '../storage/safeParse.ts';
 import {
@@ -39,8 +40,12 @@ export class MoveNamingRecordsStore {
     this.storage = storage;
   }
 
+  private bound(): KeyValueStorage {
+    return captureOperationStorage(this.storage);
+  }
+
   async loadBest(): Promise<number> {
-    const doc = await readScoreDocument(this.storage, KEY);
+    const doc = await readScoreDocument(this.bound(), KEY);
     const checked = validate(doc);
     return checked?.best ?? defaults().best;
   }
@@ -52,8 +57,9 @@ export class MoveNamingRecordsStore {
   ): Promise<number> {
     const candidate = Math.max(0, Math.floor(score));
     const at = new Date().toISOString();
+    const storage = this.bound();
     const doc = await updateScoreDocument(
-      this.storage,
+      storage,
       KEY,
       (current) => {
         const best = Math.max(numberField(current, 'best'), candidate);
@@ -65,7 +71,7 @@ export class MoveNamingRecordsStore {
   }
 
   async reset(at = new Date().toISOString()): Promise<void> {
-    await updateScoreDocument(this.storage, KEY, (current) => {
+    await updateScoreDocument(this.bound(), KEY, (current) => {
       resetScoreDocument(current, at, ['best'], []);
     });
   }
@@ -74,9 +80,10 @@ export class MoveNamingRecordsStore {
 
   /** @deprecated Legacy buckets by response seconds — preserved for migration safety. */
   async load(): Promise<Record<number, number>> {
+    const storage = this.bound();
     const legacyKey = StorageKeys.moveNamingRecords.key;
     const result = await loadStoredJson(
-      this.storage,
+      storage,
       legacyKey,
       Object.fromEntries(Array.from({ length: 10 }, (_, i) => [i + 1, 0])) as Record<number, number>,
       (parsed) => {
@@ -95,9 +102,10 @@ export class MoveNamingRecordsStore {
     if (!Number.isInteger(responseSeconds) || responseSeconds < 1 || responseSeconds > 10) {
       throw new Error('Le délai doit être compris entre 1 et 10 secondes.');
     }
+    const storage = this.bound();
     const records = await this.load();
     records[responseSeconds] = Math.max(records[responseSeconds] ?? 0, score);
-    await this.storage.setItem(StorageKeys.moveNamingRecords.key, JSON.stringify(records));
+    await storage.setItem(StorageKeys.moveNamingRecords.key, JSON.stringify(records));
     return records;
   }
 
@@ -105,14 +113,15 @@ export class MoveNamingRecordsStore {
     if (!Number.isInteger(responseSeconds) || responseSeconds < 1 || responseSeconds > 10) {
       throw new Error('Le délai doit être compris entre 1 et 10 secondes.');
     }
+    const storage = this.bound();
     const records = await this.load();
     records[responseSeconds] = 0;
-    await this.storage.setItem(StorageKeys.moveNamingRecords.key, JSON.stringify(records));
+    await storage.setItem(StorageKeys.moveNamingRecords.key, JSON.stringify(records));
     return records;
   }
 
   async resetLegacy(): Promise<void> {
-    await this.storage.removeItem(StorageKeys.moveNamingRecords.key);
+    await this.bound().removeItem(StorageKeys.moveNamingRecords.key);
   }
 }
 

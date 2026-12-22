@@ -1,6 +1,6 @@
 # SQLite Essai — comptes locaux et isolation
 
-Branche `cursor/sqlite-accounts-isolation-2544`. Base : `cursor/sqlite-backup-restore-2544` à `fa6e55c6348ccc3cab98223e069a5890e802fd1d`. Reprise depuis `ecf7b25bf00a5b1d8de1b23a9d44f81518871035`. Aucune compilation APK. Aucune fusion. Aucune écriture Supabase de production. La synchronisation et les sauvegardes cloud restent fermées.
+Branche `cursor/sqlite-accounts-isolation-2544`. Base : `cursor/sqlite-backup-restore-2544` à `fa6e55c6348ccc3cab98223e069a5890e802fd1d`. Reprise depuis `9d68184d35e0570f1453f011c6545b145be94e05`. Aucune compilation APK. Aucune fusion. Aucune écriture Supabase de production. La synchronisation et les sauvegardes cloud restent fermées.
 
 La vc7 a validé sur Pixel la sauvegarde et la restauration invitées. Les corrections d’ergonomie et de rafraîchissement de la PR #257 restent pour la livraison suivante. Ce lot ne compile pas de vc8.
 
@@ -156,10 +156,21 @@ Chaque ligne indique le cycle de vie, la dépendance de stockage, le travail asy
 | Sauvegarde personnelle historique | Journaux et artefacts de fichiers | Stockage fourni par l’appelant | Création et restauration | Chemin historique, hors admission SQLite Essai | Exception : la restauration Essai passe par la sauvegarde invitée | Tests de sauvegarde invitée |
 | `openingsDbSingleton` | Connexion partagée de compatibilité | Base liée à l’admission | Ouverture | Les magasins de session n’utilisent pas ce singleton | Réouverture à l’admission suivante | Tests de structure |
 | Façade `guestAsyncStorage` | Liée explicitement à la session | `GuestKeyValueStorage` de la session | Chaque appel | Liaison à l’admission, sans temporisation | Appel refusé | Matrice Metro |
+| `sharedReaderPosition` | Instance de session : stockage, cache mémoire, minuteur, écriture en attente, flush et démontage | Stockage de session | Chargement, sauvegarde, autosave 300 ms, flush | Construction de l’instance | Minuteur et écriture en attente abandonnés, instance retirée, appel refusé | `sqlitePreviewReaderSession.test.ts` |
+| `PuzzleHistoryStorage` | Instance de session, façade historique | Stockage de session | Lecture et écriture | Construction ; les instances d’écran capturent à l’entrée | Refus | `sqlitePreviewReaderSession.test.ts` |
+| `folderTreeExpanded` | Fonctions | Stockage capturé | Lecture et écriture | Capture au début | Session absente ou fermée refuse | `sqlitePreviewReaderSession.test.ts` |
+| Records d’écran (`nommer`, `jouer`, `records`, `quelle`, `BlindSequenceContext`) | Instances construites par l’écran | Stockage produit capturé à chaque opération | Lecture puis écriture | Capture au début de l’opération | Session fermée refuse ; la nouvelle session relit ses records | `sqlitePreviewReaderSession.test.ts` |
+| `mental.tsx` | Écran | Stockage capturé | Lecture puis écriture de la séquence récente | Capture avant la lecture | Refus | Capture d’opération |
+| Journal `openingScore` sans session | Propriétaire de session | Fichier score du propriétaire | File par propriétaire | `activeScoreOwner` et contrôle du propriétaire passé | Aucun repli invité | Couverture et session lecteur |
+| Inventaire automatisé | Contrôle de couverture | Fichiers produit | Parcours des routes SQLite Essai | Liste `privateConsumerInventory.ts` | Consommateur absent fait échouer le test | `sqlitePreviewPrivateConsumerCoverage.test.ts` |
+| `activeLibraryStore` | Pointeur de module | Bibliothèque de session injectée à l’admission | Liaison à l’admission | Fermeture remet `null` ; la façade refuse sans session | Fabrique de session |
+| Répétition produit (`productRehearsal*`, `publishedWorkspace`, `workspaceRecovery`, `migrationCoordinator`, `productStorageServices`) | Hors admission SQLite Essai | Stockage fourni par l’appelant de répétition | Le démarrage Essai n’appelle pas ces chemins | Exception justifiée : la variante n’active pas la répétition produit | Inventaire automatisé |
 
 ## Inventaire des données privées en mémoire
 
 - Handle partagé `guestAccess` et singleton `openingsDbSingleton`.
+- `sharedReaderPosition`, `PuzzleHistoryStorage`, `folderTreeExpanded`.
+- Records construits dans les écrans de visualisation et de quiz, journal `openingScore`.
 - `PgnCommentTranslationStore`, `PgnTranslationQueue`.
 - `RepertoireService`, `OpeningMasteryStore`, `OpeningEnrichmentStore`, `OpeningFolderSheetStore`, `OpeningReviewLineActivationStore`, `OpeningStatsStore`.
 - `PreferencesStore`, `ProfileStore`, `ActivitySessionsStore`.
@@ -237,7 +248,13 @@ ANYCHESS_VARIANT=sqlitepreview EXPO_PUBLIC_ANYCHESS_VARIANT=sqlitepreview \
 
 `sqlitePreviewPrivateStores.test.ts` et `metro/sqlitePreviewPrivateStores.test.ts` rejouent le défaut `PreferencesStore` : une mise à jour invitée retenue ne doit écrire ni le fichier invité ni le fichier du compte après le changement de propriétaire. La session suivante relit ses propres préférences et accepte une nouvelle écriture. Après fermeture, les façades refusent.
 
-Résultat de cette livraison : `pnpm run test:sqlite-preview` 145 réussites sur le lanceur Node, puis 6 réussites sur le chemin Metro, code 0. `pnpm exec tsc -p tsconfig.json --noEmit` code 0. Les tests B2 ont été rejoués trois fois. Ces preuves Node ne qualifient pas le Pixel.
+`sqlitePreviewReaderSession.test.ts` et `metro/sqlitePreviewReaderSession.test.ts` conservent les sessions de lecture, l’historique de puzzles, l’expansion des dossiers et les records d’écran pour chaque propriétaire, y compris lorsque deux propriétaires utilisent le même identifiant de partie. Une session de lecture propre à un seul propriétaire reste dans son fichier. Après fermeture, ces opérations sont refusées.
+
+`sqlitePreviewPrivateConsumerCoverage.test.ts` parcourt les routes SQLite Essai, suit leurs imports, et échoue si un consommateur de stockage n’est pas classé. Il vérifie aussi le refus de la façade et du journal de score lorsque SQLite Essai n’a pas de session active.
+
+Les tests B2 attendent l’entrée effective en restauration. Ils n’utilisent plus une attente de cinq millisecondes.
+
+Résultat de cette livraison : `pnpm run test:sqlite-preview` 148 réussites sur le lanceur Node, puis 7 réussites sur le chemin Metro, code 0. `pnpm exec tsc -p tsconfig.json --noEmit` code 0. Les tests B2 ont été rejoués cinq fois. `expo export:embed` a produit le bundle Android de `sqlitePreview/entry.js` (2887 modules). `expo-doctor` : 15/18, les trois écarts déjà présents (schéma `app.json`, `app.config.js`, versions `expo` 54.0.35 et `expo-constants` 18.0.13) n’ont pas été modifiés. `expo export` depuis `index.js` reste refusé par le garde Metro `sqlitepreview_forbidden_module`, parce que Metro résout aussi la branche Storage Lab de `index.js`. Ces preuves ne qualifient pas le Pixel.
 
 ## Recette Android de la prochaine APK
 

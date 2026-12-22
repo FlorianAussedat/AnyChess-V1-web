@@ -10,7 +10,6 @@ import { bindEndgameSessionStorage } from '../endgameTraining/persistence/Endgam
 import { setActiveGameLibraryStore } from '../gameLibrary/activeLibraryStore.ts';
 import { bindOpeningScoreSession } from '../openingScore/store.ts';
 import { OpeningStatsStore } from '../openingStats/OpeningStatsStore.ts';
-import { OpeningsCorpusKeyValueStorage } from '../openingsSqlite/OpeningsCorpusKeyValueStorage.ts';
 import { PgnCommentTranslationStore } from '../pgnComments/PgnCommentTranslationStore.ts';
 import { PgnTranslationQueue } from '../pgnComments/PgnTranslationQueue.ts';
 import { PreferencesStore } from '../preferences/PreferencesStore.ts';
@@ -30,10 +29,12 @@ import { invalidateTrainingPathsCache } from '../repertoire/trainingPathsCache.t
 import { invalidateAllGameRepertoireReports } from '../gameRepertoireAnalysis/reportCache.ts';
 import { bindAnyChessRecordsStorage } from '../records/AnyChessRecords.ts';
 import { bindTheoreticalSessionStorage } from '../theoreticalEndgame/persistence/TheoreticalEndgameStore.ts';
+import { SharedGameSessionStore } from '../gameReader/sharedReaderPosition.ts';
+import { PuzzleHistoryStorage } from '../puzzles/PuzzleHistoryStorage.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { SqlitePreviewError } from './errors.ts';
 import { createGuestGameLibraryStore } from './guestLibraryStore.ts';
-import { bindOwnerKeyValueStorage } from './guestKeyValueStorage.ts';
+import { bindOwnerCorpusStorage } from './ownerStorageOperation.ts';
 import {
   assertOwnerSessionActive,
   setOwnerSessionClosedListener,
@@ -49,6 +50,7 @@ type StoreBundle = {
   alive: boolean;
   stores: Record<string, object>;
   queue: PgnTranslationQueue;
+  reader: SharedGameSessionStore;
 };
 
 let bundle: StoreBundle | null = null;
@@ -71,13 +73,7 @@ function guardStore<T extends object>(store: T, alive: () => boolean): T {
 }
 
 function sessionStorage(session: OwnerSessionContext): KeyValueStorage {
-  const fallback = bindOwnerKeyValueStorage(session);
-  const dbProvider = async () => {
-    assertOwnerSessionActive(session);
-    const { acquireGuestDatabase } = await import('./guestAccess.ts');
-    return acquireGuestDatabase(session);
-  };
-  return new OpeningsCorpusKeyValueStorage(fallback, dbProvider);
+  return bindOwnerCorpusStorage(session);
 }
 
 function clearPrivateCaches(): void {
@@ -100,6 +96,7 @@ function unbindModuleStores(): void {
 
 export function destroyOwnerPrivateStores(): void {
   if (bundle) {
+    bundle.reader.retire();
     bundle.alive = false;
     bundle.queue.discardHeldWork();
   }
@@ -113,6 +110,7 @@ function createBundle(session: OwnerSessionContext): StoreBundle {
   const alive = () => bundle?.sessionId === session.id && bundle.alive === true;
   const translations = guardStore(new PgnCommentTranslationStore(storage), alive);
   const queue = new PgnTranslationQueue(storage, translations);
+  const reader = new SharedGameSessionStore(storage);
   const library = createGuestGameLibraryStore(session);
   const repertoire = new RepertoireService(
     new SqliteRepertoireStorage(
@@ -139,6 +137,8 @@ function createBundle(session: OwnerSessionContext): StoreBundle {
     continueLineRecent: guardStore(new ContinueLineRecentStorage(storage), alive),
     questionFeedback: guardStore(new QuestionFeedbackStore(storage), alive),
     quizHistory: guardStore(new QuizHistoryStore(storage), alive),
+    puzzleHistory: guardStore(new PuzzleHistoryStorage(storage), alive),
+    sharedGameSession: guardStore(reader, alive),
     gameLibrary: library,
   };
   bindActivitySessionsSessionStorage(storage);
@@ -148,7 +148,7 @@ function createBundle(session: OwnerSessionContext): StoreBundle {
   bindOpeningScoreSession(session.owner);
   setActiveGameLibraryStore(library);
   clearPrivateCaches();
-  return { sessionId: session.id, alive: true, stores, queue };
+  return { sessionId: session.id, alive: true, stores, queue, reader };
 }
 
 export function ensureOwnerPrivateStores(session: OwnerSessionContext): Record<string, object> {

@@ -18,6 +18,21 @@ type BackendHook = (backend: KeyValueStorage, facade: object) => KeyValueStorage
 
 let captureHook: CaptureHook | null = null;
 let backendHook: BackendHook | null = null;
+let productDefaultStorage: KeyValueStorage | null = null;
+let productRawStorage: KeyValueStorage | null = null;
+
+/** Record product defaults without importing the SQLite session layer. */
+export function registerProductDefaultStorage(
+  productDefault: KeyValueStorage,
+  productRaw: KeyValueStorage,
+): void {
+  productDefaultStorage = productDefault;
+  productRawStorage = productRaw;
+}
+
+export function isProductDefaultStorage(storage: KeyValueStorage): boolean {
+  return storage === productDefaultStorage || storage === productRawStorage;
+}
 
 export function installOwnerStorageBinding(hooks: {
   captureSerialized: CaptureHook;

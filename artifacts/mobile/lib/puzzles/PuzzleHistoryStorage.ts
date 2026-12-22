@@ -5,6 +5,8 @@ import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import { loadStoredJson } from '../storage/safeParse.ts';
+import { privateStoreFacade } from '../sqlitePreview/privateStoreRegistry.ts';
+import { captureOperationStorage } from '../sqlitePreview/ownerStorageOperation.ts';
 import type { PuzzleHistoryRecord } from './types.ts';
 
 const MAX_RECENT = 50;
@@ -27,9 +29,14 @@ export class PuzzleHistoryStorage {
     this.storage = storage;
   }
 
+  private bound(): KeyValueStorage {
+    return captureOperationStorage(this.storage);
+  }
+
   async getRecentIds(): Promise<string[]> {
+    const storage = this.bound();
     const result = await loadStoredJson(
-      this.storage,
+      storage,
       StorageKeys.puzzleRecent.key,
       [] as string[],
       validateRecentIds,
@@ -38,19 +45,27 @@ export class PuzzleHistoryStorage {
   }
 
   async pushRecentId(id: string): Promise<void> {
-    const prev = await this.getRecentIds();
+    const storage = this.bound();
+    const result = await loadStoredJson(
+      storage,
+      StorageKeys.puzzleRecent.key,
+      [] as string[],
+      validateRecentIds,
+    );
+    const prev = result.value;
     // If underlying key is still corrupt, getRecentIds returned [] without
     // wiping it. A deliberate write (user played a puzzle) replaces it.
     const next = [id, ...prev.filter((x) => x !== id)].slice(0, MAX_RECENT);
-    await this.storage.setItem(
+    await storage.setItem(
       StorageKeys.puzzleRecent.key,
       JSON.stringify(next),
     );
   }
 
   async getHistory(): Promise<PuzzleHistoryRecord[]> {
+    const storage = this.bound();
     const result = await loadStoredJson(
-      this.storage,
+      storage,
       StorageKeys.puzzleHistory.key,
       [] as PuzzleHistoryRecord[],
       validateHistory,
@@ -59,25 +74,37 @@ export class PuzzleHistoryStorage {
   }
 
   async appendHistory(record: PuzzleHistoryRecord): Promise<void> {
-    const prev = await this.getHistory();
-    const next = [record, ...prev].slice(0, MAX_HISTORY);
-    await this.storage.setItem(
+    const storage = this.bound();
+    const result = await loadStoredJson(
+      storage,
+      StorageKeys.puzzleHistory.key,
+      [] as PuzzleHistoryRecord[],
+      validateHistory,
+    );
+    const next = [record, ...result.value].slice(0, MAX_HISTORY);
+    await storage.setItem(
       StorageKeys.puzzleHistory.key,
       JSON.stringify(next),
     );
   }
 
   async clear(): Promise<void> {
+    const storage = this.bound();
     const keys = [
       StorageKeys.puzzleRecent.key,
       StorageKeys.puzzleHistory.key,
     ];
-    if (this.storage.multiRemove) {
-      await this.storage.multiRemove(keys);
+    if (storage.multiRemove) {
+      await storage.multiRemove(keys);
     } else {
-      await Promise.all(keys.map((k) => this.storage.removeItem(k)));
+      await Promise.all(keys.map((k) => storage.removeItem(k)));
     }
   }
 }
 
-export const puzzleHistoryStorage = new PuzzleHistoryStorage();
+const historicalPuzzleHistoryStorage = new PuzzleHistoryStorage();
+
+export const puzzleHistoryStorage: PuzzleHistoryStorage = privateStoreFacade(
+  historicalPuzzleHistoryStorage,
+  'puzzleHistory',
+);

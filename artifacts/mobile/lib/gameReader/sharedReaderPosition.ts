@@ -7,11 +7,16 @@
  *
  * Never calls AsyncStorage.clear(); clears only the session key via
  * `clearSharedGameSession`.
+ *
+ * On SQLite Essai, each owner session owns one instance: storage, memory,
+ * debounce timer, pending write, flush, and screen unmount stay on that
+ * instance until the session closes.
  */
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import { loadStoredJson } from '../storage/safeParse.ts';
+import { resolvePrivateStore } from '../sqlitePreview/privateStoreRegistry.ts';
 import type { ReaderGame } from './types.ts';
 
 export const SHARED_GAME_SESSION_VERSION = 1 as const;
@@ -65,38 +70,6 @@ export type SharedGameSessionInput = Omit<SharedGameSession, 'updatedAt' | 'vers
   version?: typeof SHARED_GAME_SESSION_VERSION;
   updatedAt?: number;
 };
-
-let memorySession: SharedGameSession | null = null;
-let storage: KeyValueStorage = defaultKeyValueStorage;
-let saveTimer: ReturnType<typeof setTimeout> | null = null;
-let pendingSession: SharedGameSession | null = null;
-let debounceMs = SHARED_GAME_SESSION_DEBOUNCE_MS;
-
-/** Test helper — inject memory storage and reset caches. */
-export function __setSharedGameSessionStorageForTests(
-  next: KeyValueStorage,
-  options?: { debounceMs?: number },
-): void {
-  storage = next;
-  if (options?.debounceMs != null) debounceMs = options.debounceMs;
-  memorySession = null;
-  pendingSession = null;
-  if (saveTimer) {
-    clearTimeout(saveTimer);
-    saveTimer = null;
-  }
-}
-
-export function __resetSharedGameSessionForTests(): void {
-  memorySession = null;
-  pendingSession = null;
-  if (saveTimer) {
-    clearTimeout(saveTimer);
-    saveTimer = null;
-  }
-  storage = defaultKeyValueStorage;
-  debounceMs = SHARED_GAME_SESSION_DEBOUNCE_MS;
-}
 
 function isReaderGame(value: unknown): value is ReaderGame {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -201,175 +174,279 @@ function positionFromSession(session: SharedGameSession): SharedReaderPosition {
   };
 }
 
-async function writeSession(session: SharedGameSession): Promise<void> {
-  // Targeted key write only — never AsyncStorage.clear().
-  await storage.setItem(SHARED_GAME_SESSION_STORAGE_KEY, JSON.stringify(session));
+/** One reader session: immutable storage, memory, timer, and pending write. */
+export class SharedGameSessionStore {
+  private storage: KeyValueStorage;
+  private memorySession: SharedGameSession | null = null;
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingSession: SharedGameSession | null = null;
+  private debounceMs = SHARED_GAME_SESSION_DEBOUNCE_MS;
+  private retired = false;
+
+  constructor(storage: KeyValueStorage = defaultKeyValueStorage) {
+    this.storage = storage;
+  }
+
+  /** Drop timer, pending write, and memory. Later calls on this instance refuse. */
+  retire(): void {
+    this.retired = true;
+    this.memorySession = null;
+    this.pendingSession = null;
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+  }
+
+  /** Test helper — inject memory storage and reset caches. */
+  replaceStorageForTests(next: KeyValueStorage, options?: { debounceMs?: number }): void {
+    this.storage = next;
+    if (options?.debounceMs != null) this.debounceMs = options.debounceMs;
+    this.retired = false;
+    this.memorySession = null;
+    this.pendingSession = null;
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+  }
+
+  resetForTests(): void {
+    this.retired = false;
+    this.memorySession = null;
+    this.pendingSession = null;
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    this.storage = defaultKeyValueStorage;
+    this.debounceMs = SHARED_GAME_SESSION_DEBOUNCE_MS;
+  }
+
+  private assertUsable(): void {
+    if (this.retired) {
+      throw new Error('sqlitepreview_stale_session');
+    }
+  }
+
+  private async writeSession(session: SharedGameSession): Promise<void> {
+    this.assertUsable();
+    await this.storage.setItem(SHARED_GAME_SESSION_STORAGE_KEY, JSON.stringify(session));
+    this.assertUsable();
+  }
+
+  async saveSharedGameSession(input: SharedGameSessionInput): Promise<SharedGameSession> {
+    this.assertUsable();
+    const session = toSession(input);
+    this.memorySession = session;
+    this.pendingSession = null;
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    await this.writeSession(session);
+    return session;
+  }
+
+  scheduleSaveSharedGameSession(input: SharedGameSessionInput): SharedGameSession {
+    this.assertUsable();
+    const session = toSession(input);
+    this.memorySession = session;
+    this.pendingSession = session;
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      const toWrite = this.pendingSession;
+      this.pendingSession = null;
+      if (!toWrite || this.retired) return;
+      void this.writeSession(toWrite).catch(() => {
+        /* persistence is best-effort */
+      });
+    }, this.debounceMs);
+    return session;
+  }
+
+  async flushSharedGameSession(): Promise<SharedGameSession | null> {
+    this.assertUsable();
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    if (this.pendingSession) {
+      const session = this.pendingSession;
+      this.pendingSession = null;
+      this.memorySession = session;
+      await this.writeSession(session);
+      return session;
+    }
+    return this.memorySession;
+  }
+
+  async loadSharedGameSession(gameId?: string): Promise<SharedGameSession | null> {
+    this.assertUsable();
+    if (this.memorySession && (!gameId || this.memorySession.gameId === gameId)) {
+      return this.memorySession;
+    }
+
+    const result = await loadStoredJson<SharedGameSession | null>(
+      this.storage,
+      SHARED_GAME_SESSION_STORAGE_KEY,
+      null,
+      validateSharedGameSession,
+    );
+    this.assertUsable();
+
+    if (result.status !== 'ok' || !result.value) {
+      if (gameId && this.memorySession?.gameId === gameId) return this.memorySession;
+      return null;
+    }
+
+    this.memorySession = result.value;
+    if (gameId && this.memorySession.gameId !== gameId) return null;
+    return this.memorySession;
+  }
+
+  peekSharedGameSession(gameId?: string): SharedGameSession | null {
+    this.assertUsable();
+    if (!this.memorySession) return null;
+    if (gameId && this.memorySession.gameId !== gameId) return null;
+    return this.memorySession;
+  }
+
+  async clearSharedGameSession(): Promise<void> {
+    this.assertUsable();
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    this.pendingSession = null;
+    this.memorySession = null;
+    await this.storage.removeItem(SHARED_GAME_SESSION_STORAGE_KEY);
+  }
+
+  saveSharedReaderPosition(
+    position: Omit<SharedReaderPosition, 'updatedAt'>,
+  ): SharedReaderPosition {
+    this.assertUsable();
+    const updatedAt = Date.now();
+    if (this.memorySession && this.memorySession.gameId === position.gameId) {
+      const next: SharedGameSession = {
+        ...this.memorySession,
+        currentNodeId: position.nodeId,
+        activeLineNodeIds:
+          position.activeLineNodeIds ?? this.memorySession.activeLineNodeIds,
+        boardFlipped: position.boardFlipped,
+        updatedAt,
+      };
+      this.scheduleSaveSharedGameSession(next);
+      return positionFromSession(next);
+    }
+
+    if (this.memorySession == null) {
+      this.memorySession = {
+        version: SHARED_GAME_SESSION_VERSION,
+        gameId: position.gameId,
+        game: {
+          id: position.gameId,
+          headers: {},
+          initialFen: position.fen,
+          moves: [],
+          nodesById: {},
+          rootIds: [],
+          hasVariations: false,
+        },
+        currentNodeId: position.nodeId,
+        activeLineNodeIds: position.activeLineNodeIds ?? [],
+        boardFlipped: position.boardFlipped,
+        explorationOriginNodeId: null,
+        updatedAt,
+      };
+    }
+    return {
+      ...position,
+      updatedAt,
+    };
+  }
+
+  loadSharedReaderPosition(gameId?: string): SharedReaderPosition | null {
+    const session = this.peekSharedGameSession(gameId);
+    if (!session) return null;
+    return positionFromSession(session);
+  }
+
+  clearSharedReaderPosition(): void {
+    this.assertUsable();
+    this.memorySession = null;
+    this.pendingSession = null;
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+  }
 }
 
-/**
- * Persist immediately (also updates in-memory cache).
- * Prefer `scheduleSaveSharedGameSession` for UI selection/tree autosave.
- */
+const historicalSharedGameSession = new SharedGameSessionStore();
+
+function liveSharedGameSession(): SharedGameSessionStore {
+  return resolvePrivateStore(historicalSharedGameSession, 'sharedGameSession');
+}
+
+/** Test helper — inject memory storage and reset caches. */
+export function __setSharedGameSessionStorageForTests(
+  next: KeyValueStorage,
+  options?: { debounceMs?: number },
+): void {
+  historicalSharedGameSession.replaceStorageForTests(next, options);
+}
+
+export function __resetSharedGameSessionForTests(): void {
+  historicalSharedGameSession.resetForTests();
+}
+
 export async function saveSharedGameSession(
   input: SharedGameSessionInput,
 ): Promise<SharedGameSession> {
-  const session = toSession(input);
-  memorySession = session;
-  pendingSession = null;
-  if (saveTimer) {
-    clearTimeout(saveTimer);
-    saveTimer = null;
-  }
-  await writeSession(session);
-  return session;
+  return liveSharedGameSession().saveSharedGameSession(input);
 }
 
-/**
- * Debounced autosave for selection / tree mutations.
- * Safe to call on every navigation tick — coalesces writes.
- * Do not call from Stockfish UCI handlers.
- */
 export function scheduleSaveSharedGameSession(
   input: SharedGameSessionInput,
 ): SharedGameSession {
-  const session = toSession(input);
-  memorySession = session;
-  pendingSession = session;
-  if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    saveTimer = null;
-    const toWrite = pendingSession;
-    pendingSession = null;
-    if (!toWrite) return;
-    void writeSession(toWrite).catch(() => {
-      /* persistence is best-effort */
-    });
-  }, debounceMs);
-  return session;
+  return liveSharedGameSession().scheduleSaveSharedGameSession(input);
 }
 
-/** Flush any pending debounced write (e.g. before leaving the screen). */
 export async function flushSharedGameSession(): Promise<SharedGameSession | null> {
-  if (saveTimer) {
-    clearTimeout(saveTimer);
-    saveTimer = null;
-  }
-  if (pendingSession) {
-    const session = pendingSession;
-    pendingSession = null;
-    memorySession = session;
-    await writeSession(session);
-    return session;
-  }
-  return memorySession;
+  return liveSharedGameSession().flushSharedGameSession();
 }
 
 export async function loadSharedGameSession(
   gameId?: string,
 ): Promise<SharedGameSession | null> {
-  if (memorySession && (!gameId || memorySession.gameId === gameId)) {
-    return memorySession;
-  }
-
-  const result = await loadStoredJson<SharedGameSession | null>(
-    storage,
-    SHARED_GAME_SESSION_STORAGE_KEY,
-    null,
-    validateSharedGameSession,
-  );
-
-  if (result.status !== 'ok' || !result.value) {
-    if (gameId && memorySession?.gameId === gameId) return memorySession;
-    return null;
-  }
-
-  memorySession = result.value;
-  if (gameId && memorySession.gameId !== gameId) return null;
-  return memorySession;
+  return liveSharedGameSession().loadSharedGameSession(gameId);
 }
 
-/** Sync peek of the in-memory session (after load / save). */
 export function peekSharedGameSession(
   gameId?: string,
 ): SharedGameSession | null {
-  if (!memorySession) return null;
-  if (gameId && memorySession.gameId !== gameId) return null;
-  return memorySession;
+  return liveSharedGameSession().peekSharedGameSession(gameId);
 }
 
 export async function clearSharedGameSession(): Promise<void> {
-  if (saveTimer) {
-    clearTimeout(saveTimer);
-    saveTimer = null;
-  }
-  pendingSession = null;
-  memorySession = null;
-  await storage.removeItem(SHARED_GAME_SESSION_STORAGE_KEY);
+  return liveSharedGameSession().clearSharedGameSession();
 }
 
-/**
- * Thin compatibility wrappers — update memory + patch durable session when present.
- * Prefer `saveSharedGameSession` / `loadSharedGameSession` for full restore.
- */
 export function saveSharedReaderPosition(
   position: Omit<SharedReaderPosition, 'updatedAt'>,
 ): SharedReaderPosition {
-  const updatedAt = Date.now();
-  if (memorySession && memorySession.gameId === position.gameId) {
-    const next: SharedGameSession = {
-      ...memorySession,
-      currentNodeId: position.nodeId,
-      activeLineNodeIds:
-        position.activeLineNodeIds ?? memorySession.activeLineNodeIds,
-      boardFlipped: position.boardFlipped,
-      updatedAt,
-    };
-    scheduleSaveSharedGameSession(next);
-    return positionFromSession(next);
-  }
-
-  // No full session yet — keep a minimal memory-only handoff via a stub session
-  // so loadSharedReaderPosition still works across Lecteur ↔ Analyseur.
-  if (memorySession == null) {
-    memorySession = {
-      version: SHARED_GAME_SESSION_VERSION,
-      gameId: position.gameId,
-      game: {
-        id: position.gameId,
-        headers: {},
-        initialFen: position.fen,
-        moves: [],
-        nodesById: {},
-        rootIds: [],
-        hasVariations: false,
-      },
-      currentNodeId: position.nodeId,
-      activeLineNodeIds: position.activeLineNodeIds ?? [],
-      boardFlipped: position.boardFlipped,
-      explorationOriginNodeId: null,
-      updatedAt,
-    };
-  }
-  return {
-    ...position,
-    updatedAt,
-  };
+  return liveSharedGameSession().saveSharedReaderPosition(position);
 }
 
 export function loadSharedReaderPosition(
   gameId?: string,
 ): SharedReaderPosition | null {
-  const session = peekSharedGameSession(gameId);
-  if (!session) return null;
-  return positionFromSession(session);
+  return liveSharedGameSession().loadSharedReaderPosition(gameId);
 }
 
-/** Memory-only clear (compat). Use `clearSharedGameSession` to drop the durable key. */
 export function clearSharedReaderPosition(): void {
-  memorySession = null;
-  pendingSession = null;
-  if (saveTimer) {
-    clearTimeout(saveTimer);
-    saveTimer = null;
-  }
+  liveSharedGameSession().clearSharedReaderPosition();
 }

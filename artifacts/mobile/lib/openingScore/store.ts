@@ -10,6 +10,8 @@ import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDataba
 import { projectScores, type ScoreEvent, type ScoreSummary } from './score';
 import { getActiveCloudEngine } from '../cloud/cloudStore';
 import { liveOwnerSession } from '../sqlitePreview/ownerSessionContext.ts';
+import { isSqlitePreviewRuntime } from '../sqlitePreview/runtime.ts';
+import { privateSessionStoresRequired } from '../sqlitePreview/privateStoreRegistry.ts';
 import { gateStorageWrite } from '../storage/storageGates.ts';
 import { resolveScoreDbFileName } from '../gameLibrary/sqlite/productRehearsalRuntime.ts';
 
@@ -36,8 +38,15 @@ export function activeScoreOwner() {
   if (sessionScoreOwner && session?.lifecycle === 'active' && session.owner === sessionScoreOwner) {
     return sessionScoreOwner;
   }
-  if (sessionScoreOwner) throw new Error('sqlitepreview_stale_session');
+  if (sessionScoreOwner || isSqlitePreviewRuntime() || session || privateSessionStoresRequired()) {
+    throw new Error('sqlitepreview_stale_session');
+  }
   return getActiveCloudEngine().getState().user?.id ?? 'guest';
+}
+
+function assertScoreOwner(owner: string): void {
+  if (!isSqlitePreviewRuntime() && !sessionScoreOwner && !liveOwnerSession() && !privateSessionStoresRequired()) return;
+  if (owner !== activeScoreOwner()) throw new Error('sqlitepreview_stale_session');
 }
 
 function journalFor(owner: string) {
@@ -140,6 +149,7 @@ async function rebuildAllResults(db: OpeningsSqlDatabase) {
  * with flushes/rebuilds after merely awaiting the previous promise.
  */
 function enqueueJournal<T>(owner: string, work: (db: ExpoOpeningsSqlDatabase, journal: ScoreJournal) => Promise<T>) {
+  assertScoreOwner(owner);
   const journal = journalFor(owner);
   const run = journal.tail.then(async () => work(await connection(owner, journal), journal));
   journal.tail = run.then(() => undefined, () => undefined);
@@ -254,6 +264,7 @@ export function flushScore(owner = activeScoreOwner()) {
 }
 
 export function appendScoreEvent(event: ScoreEvent, owner: string) {
+  assertScoreOwner(owner);
   // Refuse writes while an exclusive restore/migration holds the common barrier.
   gateStorageWrite('openingScore.append');
   const key = JSON.stringify([event.attemptId, event.sequence]);

@@ -33,6 +33,7 @@ import type { KeyValueStorage } from './KeyValueStorage.ts';
 import { OpeningsCorpusKeyValueStorage } from '../openingsSqlite/OpeningsCorpusKeyValueStorage.ts';
 import { isSqlitePreviewRuntime } from '../sqlitePreview/runtime.ts';
 import { bindOwnerBackend } from './ownerStorageBinding.ts';
+import { registerProductDefaultStorage } from './ownerStorageBinding.ts';
 
 const SHARED_ROOT = '@anychess/shared-documents/1:';
 const SHARED_BLOCK = 'anychess.storage.pool.v1.chunks.';
@@ -400,3 +401,5 @@ export const rawAsyncKeyValueStorage: KeyValueStorage =
 /** Default app storage: openings corpus keys → SQLite; rest → AsyncStorage. */
 export const defaultKeyValueStorage: KeyValueStorage =
   new OpeningsCorpusKeyValueStorage(rawAsyncKeyValueStorage);
+
+registerProductDefaultStorage(defaultKeyValueStorage, rawAsyncKeyValueStorage);

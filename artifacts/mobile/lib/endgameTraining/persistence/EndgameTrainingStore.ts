@@ -5,6 +5,7 @@
 import { StorageKeys } from '../../storage/StorageKeys.ts';
 import type { KeyValueStorage } from '../../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../../storage/AsyncKeyValueStorage.ts';
+import { captureOperationStorage } from '../../sqlitePreview/ownerStorageOperation.ts';
 import type { AttemptResult, DefenderColor } from '../domain/types.ts';
 import { ENDGAME_TRAINING_POOL } from '../data/pool.generated.ts';
 import { ENDGAME_POOL_DATASET_VERSION } from '../data/poolMetadata.ts';
@@ -71,7 +72,8 @@ let cacheStorage: KeyValueStorage | null = null;
 
 function captureEndgameStorage(): KeyValueStorage {
   if (storage !== defaultKeyValueStorage) return storage;
-  return sessionStorage ?? storage;
+  if (sessionStorage) return sessionStorage;
+  return captureOperationStorage(storage);
 }
 
 export function bindEndgameSessionStorage(next: KeyValueStorage | null): void {

@@ -7,6 +7,7 @@ import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import {
   captureSerializedOwnerOperation,
   installOwnerStorageBinding,
+  isProductDefaultStorage,
   type SerializedOwnerCapture,
 } from '../storage/ownerStorageBinding.ts';
 import { bindOwnerKeyValueStorage } from './guestKeyValueStorage.ts';
@@ -16,11 +17,12 @@ import {
   requireActiveOwnerSession,
   type OwnerSessionContext,
 } from './ownerSessionContext.ts';
+import { privateSessionStoresRequired } from './privateStoreRegistry.ts';
+import { isSqlitePreviewRuntime } from './runtime.ts';
 import { SqlitePreviewError } from './errors.ts';
 
 let globalFacade: object | null = null;
 let facadeReady = true;
-
 function stale(): never {
   throw new SqlitePreviewError('sqlitepreview_stale_session');
 }
@@ -74,11 +76,33 @@ function bindBackendForLiveSession(backend: KeyValueStorage, _facade: object): K
   return bindOwnerKeyValueStorage(activeSessionOrRefuse());
 }
 
+function sqlitePreviewOwnerRequired(): boolean {
+  return Boolean(globalFacade) || isSqlitePreviewRuntime() || privateSessionStoresRequired();
+}
+
+/** Immutable document storage for the live owner session. */
+export function bindOwnerCorpusStorage(session: OwnerSessionContext = activeSessionOrRefuse()): KeyValueStorage {
+  assertOwnerSessionActive(session);
+  return bindOwnerKeyValueStorage(session);
+}
+
+/**
+ * Capture the storage of the owner live at the start of an operation.
+ * A product default never falls back to the guest when SQLite Essai has no session.
+ */
+export function captureOperationStorage(storage: KeyValueStorage): KeyValueStorage {
+  if (!isProductDefaultStorage(storage)) return storage;
+  const session = liveOwnerSession();
+  if (session) return bindOwnerCorpusStorage(activeSessionOrRefuse());
+  if (sqlitePreviewOwnerRequired()) stale();
+  return storage;
+}
+
 /** Capture the live owner storage at the start of a business operation. */
 export function captureProductAsyncStorage(fallback: KeyValueStorage): KeyValueStorage {
   const session = liveOwnerSession();
   if (session) return bindOwnerKeyValueStorage(activeSessionOrRefuse());
-  if (globalFacade) stale();
+  if (sqlitePreviewOwnerRequired()) stale();
   return fallback;
 }
 

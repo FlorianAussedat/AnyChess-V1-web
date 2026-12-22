@@ -6,6 +6,7 @@
 import { StorageKeys } from '../../storage/StorageKeys.ts';
 import type { KeyValueStorage } from '../../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../../storage/AsyncKeyValueStorage.ts';
+import { captureOperationStorage } from '../../sqlitePreview/ownerStorageOperation.ts';
 import type {
   AnalysisStatus,
   AttemptOutcome,
@@ -114,7 +115,8 @@ let cacheStorage: KeyValueStorage | null = null;
 
 function captureTheoreticalStorage(): KeyValueStorage {
   if (storage !== defaultKeyValueStorage) return storage;
-  return sessionStorage ?? storage;
+  if (sessionStorage) return sessionStorage;
+  return captureOperationStorage(storage);
 }
 
 export function bindTheoreticalSessionStorage(next: KeyValueStorage | null): void {

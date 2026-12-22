@@ -1,0 +1,212 @@
+/**
+ * Reader sessions, puzzle history, folder expansion, and screen records
+ * stay with the owner that created them. Fictional accounts only.
+ */
+import assert from 'node:assert/strict';
+import { mkdtemp, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, it } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
+import { NodeOpeningsSqlDatabase } from '../../openingsSqlite/NodeOpeningsSqlDatabase.ts';
+import { bindOpeningsSqliteDatabase } from '../../openingsSqlite/openingsDbSingleton.ts';
+import { parseReaderPgn } from '../../gameReader/parseReaderPgn.ts';
+import { createGameReaderState } from '../../gameReader/gameReaderState.ts';
+import {
+  flushSharedGameSession,
+  loadSharedGameSession,
+  saveSharedGameSession,
+  scheduleSaveSharedGameSession,
+} from '../../gameReader/sharedReaderPosition.ts';
+import { puzzleHistoryStorage } from '../../puzzles/PuzzleHistoryStorage.ts';
+import { loadExpandedFolderIds, saveExpandedFolderIds } from '../../repertoire/folderTreeExpanded.ts';
+import { MoveNamingRecordsStore } from '../../moveNaming/MoveNamingRecords.ts';
+import { defaultKeyValueStorage } from '../../storage/AsyncKeyValueStorage.ts';
+import { StorageKeys } from '../../storage/StorageKeys.ts';
+import { SQLITE_PREVIEW_DB_NAME } from '../constants.ts';
+import { writeSyntheticGuestBusiness } from '../guestBusiness.ts';
+import { openOrCreateGuestSpace } from '../guestSpace.ts';
+import { createNodeSqlitePreviewFs } from '../nodeFs.ts';
+import {
+  acquireGuestDatabase,
+  admitGuestAccessForTests,
+  bindSqlitePreviewDatabaseOpener,
+  closeGuestDatabaseForTests,
+  setGuestDatabaseOpenerForTests,
+} from '../guestAccess.ts';
+import { createAccountSpace } from '../accountSpace.ts';
+import { accountDatabaseName } from '../ownerFiles.ts';
+import { requireActiveOwnerSession } from '../ownerSessionContext.ts';
+import { installOwnerPrivateStores } from '../ownerPrivateStores.ts';
+import { activeScoreOwner } from '../../openingScore/store.ts';
+import { removeSqlitePreviewTempRoot } from './sqlitePreviewTempRoot.ts';
+
+const PGN = `[White "A"]
+[Black "B"]
+[Result "*"]
+
+1. e4 e5 *`;
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function space(owner: string, spaceId: string) {
+  return {
+    status: 'reopened' as const,
+    spaceId,
+    owner,
+    origin: 'native_blank_v1',
+    generation: '1',
+    reason: null,
+    empty: false,
+  };
+}
+
+function kv(path: string, key: string): string | null {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const row = db.prepare('SELECT value FROM kv_docs WHERE key = ?').get(key) as { value: string } | undefined;
+    return row?.value ?? null;
+  } finally {
+    db.close();
+  }
+}
+
+async function world() {
+  const root = await mkdtemp(join(tmpdir(), 'sqlitepreview-reader-'));
+  const guestPath = join(root, SQLITE_PREVIEW_DB_NAME);
+  const owner = 'acct-cdcdcdcdcdcd';
+  const accountPath = join(root, accountDatabaseName(owner));
+  const deps = {
+    fs: createNodeSqlitePreviewFs(join(root, 'markers')),
+    databasePresence: async () => ((await exists(guestPath)) ? ('present' as const) : ('absent' as const)),
+    openDatabase: async () => NodeOpeningsSqlDatabase.open(guestPath),
+    createSpaceId: () => 'guest-space',
+  };
+  assert.equal((await openOrCreateGuestSpace(deps)).status, 'created');
+  const guest = NodeOpeningsSqlDatabase.open(guestPath);
+  await writeSyntheticGuestBusiness(guest, 'guest-space');
+  await guest.close();
+  const account = NodeOpeningsSqlDatabase.open(accountPath);
+  await createAccountSpace(account, owner, 'account-space');
+  await account.close();
+  return { root, guestPath, accountPath, owner };
+}
+
+async function admit(path: string, owner: string, spaceId: string) {
+  bindSqlitePreviewDatabaseOpener(async () => NodeOpeningsSqlDatabase.open(path));
+  admitGuestAccessForTests(space(owner, spaceId));
+  bindOpeningsSqliteDatabase(await acquireGuestDatabase());
+  installOwnerPrivateStores(requireActiveOwnerSession());
+}
+
+function readerInput(gameId: string) {
+  const parsed = parseReaderPgn(PGN);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) throw new Error('pgn');
+  const game = { ...parsed.game, id: gameId };
+  const state = createGameReaderState(game, 0);
+  return {
+    gameId,
+    game: state.game,
+    currentNodeId: state.currentNodeId,
+    activeLineNodeIds: state.activeLineNodeIds,
+    boardFlipped: false,
+    explorationOriginNodeId: null,
+  };
+}
+
+describe('SQLite preview reader and remaining private consumers', { concurrency: false }, () => {
+  it('keeps reader sessions, puzzle history, folder expansion, and records per owner', async () => {
+    const files = await world();
+    const screenRecords = new MoveNamingRecordsStore(defaultKeyValueStorage);
+    try {
+      setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(files.guestPath));
+      await admit(files.guestPath, 'guest', 'guest-space');
+      assert.equal(activeScoreOwner(), 'guest');
+
+      await saveSharedGameSession({ ...readerInput('game-shared'), boardFlipped: true });
+      await saveSharedGameSession(readerInput('game-guest-only'));
+      await puzzleHistoryStorage.pushRecentId('puzzle-guest');
+      await saveExpandedFolderIds(['folder-guest']);
+      await screenRecords.saveScore(7);
+
+      scheduleSaveSharedGameSession({
+        ...readerInput('game-shared'),
+        boardFlipped: true,
+      });
+
+      admitGuestAccessForTests(null);
+      await closeGuestDatabaseForTests();
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      assert.doesNotMatch(kv(files.guestPath, StorageKeys.gameSession.key) ?? '', /"boardFlipped":true/);
+      await assert.rejects(async () => flushSharedGameSession(), /sqlitepreview_stale_session/);
+
+      await admit(files.accountPath, files.owner, 'account-space');
+      assert.equal(activeScoreOwner(), files.owner);
+
+      assert.equal(await loadSharedGameSession('game-shared'), null);
+      assert.equal(await loadSharedGameSession('game-guest-only'), null);
+      assert.deepEqual(await puzzleHistoryStorage.getRecentIds(), []);
+      assert.deepEqual(await loadExpandedFolderIds(), []);
+      assert.equal(await screenRecords.loadBest(), 0);
+
+      await saveSharedGameSession({ ...readerInput('game-shared'), boardFlipped: false });
+      await saveSharedGameSession(readerInput('game-account-only'));
+      await puzzleHistoryStorage.pushRecentId('puzzle-account');
+      await saveExpandedFolderIds(['folder-account']);
+      await screenRecords.saveScore(3);
+      await flushSharedGameSession();
+
+      assert.match(kv(files.guestPath, StorageKeys.gameSession.key) ?? '', /game-guest-only/);
+      assert.doesNotMatch(kv(files.guestPath, StorageKeys.gameSession.key) ?? '', /game-account-only/);
+      assert.doesNotMatch(kv(files.accountPath, StorageKeys.gameSession.key) ?? '', /game-guest-only/);
+      assert.match(kv(files.accountPath, StorageKeys.gameSession.key) ?? '', /game-account-only/);
+      assert.match(kv(files.guestPath, StorageKeys.puzzleRecent.key) ?? '', /puzzle-guest/);
+      assert.doesNotMatch(kv(files.accountPath, StorageKeys.puzzleRecent.key) ?? '', /puzzle-guest/);
+      assert.match(kv(files.guestPath, StorageKeys.openingsTreeExpanded.key) ?? '', /folder-guest/);
+      assert.doesNotMatch(kv(files.accountPath, StorageKeys.openingsTreeExpanded.key) ?? '', /folder-guest/);
+
+      await closeGuestDatabaseForTests();
+      await admit(files.guestPath, 'guest', 'guest-space');
+      const restoredDifferent = await loadSharedGameSession('game-guest-only');
+      assert.equal(restoredDifferent?.gameId, 'game-guest-only');
+      assert.equal(await loadSharedGameSession('game-shared'), null);
+      await saveSharedGameSession({ ...readerInput('game-shared'), boardFlipped: true });
+      const restoredSame = await loadSharedGameSession('game-shared');
+      assert.equal(restoredSame?.gameId, 'game-shared');
+      assert.equal(restoredSame?.boardFlipped, true);
+      assert.deepEqual(await puzzleHistoryStorage.getRecentIds(), ['puzzle-guest']);
+      assert.deepEqual(await loadExpandedFolderIds(), ['folder-guest']);
+      assert.equal(await screenRecords.loadBest(), 7);
+
+      await closeGuestDatabaseForTests();
+      await admit(files.accountPath, files.owner, 'account-space');
+      await saveSharedGameSession({ ...readerInput('game-shared'), boardFlipped: false });
+      const accountSame = await loadSharedGameSession('game-shared');
+      assert.equal(accountSame?.boardFlipped, false);
+      assert.equal(await loadSharedGameSession('game-guest-only'), null);
+      assert.match(kv(files.guestPath, StorageKeys.gameSession.key) ?? '', /"boardFlipped":true/);
+      assert.match(kv(files.accountPath, StorageKeys.gameSession.key) ?? '', /"boardFlipped":false/);
+
+      await closeGuestDatabaseForTests();
+      admitGuestAccessForTests(null);
+      await assert.rejects(async () => loadSharedGameSession('game-shared'), /sqlitepreview_stale_session/);
+      await assert.rejects(async () => puzzleHistoryStorage.getRecentIds(), /sqlitepreview_stale_session/);
+      await assert.rejects(async () => loadExpandedFolderIds(), /sqlitepreview_stale_session/);
+      await assert.rejects(async () => screenRecords.loadBest(), /sqlitepreview_stale_session/);
+      assert.throws(() => activeScoreOwner(), /sqlitepreview_stale_session/);
+    } finally {
+      admitGuestAccessForTests(null);
+      setGuestDatabaseOpenerForTests(null);
+      await closeGuestDatabaseForTests();
+      await removeSqlitePreviewTempRoot(files.root);
+    }
+  });
+});

@@ -5,6 +5,7 @@
  */
 import { SqlitePreviewError } from './errors.ts';
 import { liveOwnerSession, type OwnerSessionContext } from './ownerSessionContext.ts';
+import { isSqlitePreviewRuntime } from './runtime.ts';
 
 type SessionStoreResolver = (session: OwnerSessionContext) => Record<string, object>;
 
@@ -34,7 +35,7 @@ export function resolvePrivateStore<T extends object>(historical: T, name: strin
     if (!store) stale();
     return store as T;
   }
-  if (sessionStoresRequired) stale();
+  if (sessionStoresRequired || isSqlitePreviewRuntime()) stale();
   return historical;
 }
 

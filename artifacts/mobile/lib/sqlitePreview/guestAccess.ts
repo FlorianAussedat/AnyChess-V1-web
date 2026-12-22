@@ -42,6 +42,7 @@ let shared: OpeningsSqlDatabase | null = null;
 let sharedContextId: number | null = null;
 let opens = 0;
 let restoreHold = false;
+let restoreEntryWaiters: Array<() => void> = [];
 let connectionEpoch = 0;
 let acquisitions = 0;
 let acquisitionIdle: Promise<void> = Promise.resolve();
@@ -59,6 +60,7 @@ function resetAccessState(): void {
   sharedContextId = null;
   opens = 0;
   restoreHold = false;
+  restoreEntryWaiters = [];
   connectionEpoch = 0;
   acquisitions = 0;
   acquisitionIdle = Promise.resolve();
@@ -91,6 +93,14 @@ export async function closeSharedGuestDatabase(): Promise<void> {
 
 export function guestRestoreInProgress(): boolean {
   return restoreHold;
+}
+
+/** Resolves when restore has actually entered the hold, not after a delay. */
+export function waitForGuestRestoreEntry(): Promise<void> {
+  if (restoreHold) return Promise.resolve();
+  return new Promise((resolve) => {
+    restoreEntryWaiters.push(resolve);
+  });
 }
 
 function assertGuestDatabaseAvailable(): void {
@@ -164,6 +174,9 @@ function syncLeaseFromAdmission(space: GuestSpaceResult | null): void {
 /** Block new connections, invalidate in-flight leases, drain work, then close the live handle. */
 export async function beginGuestDatabaseRestore(): Promise<void> {
   restoreHold = true;
+  const entered = restoreEntryWaiters;
+  restoreEntryWaiters = [];
+  for (const resolve of entered) resolve();
   connectionEpoch += 1;
   sealOwnerSession('closing');
   await flight;
