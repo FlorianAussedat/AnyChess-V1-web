@@ -1087,6 +1087,17 @@ export type MessageKey =
   | 'backup.sheetCount'
   | 'backup.attemptCount'
   | 'backup.gameCount'
+  | 'backup.latestCard'
+  | 'backup.previousCard'
+  | 'backup.restoreThis'
+  | 'backup.validityValid'
+  | 'backup.validityInvalid'
+  | 'backup.dateUnknown'
+  | 'backup.inventoryUnavailable'
+  | 'backup.libraryFolderCount'
+  | 'backup.repertoireFolderCount'
+  | 'backup.createSuccessAt'
+  | 'backup.restoreSuccessAt'
   | 'mesData.title'
   | 'mesData.subtitle'
   | 'mesData.syncSection'
@@ -3926,6 +3937,17 @@ const fr: Dict = {
   'backup.sheetCount': '{count} fiches',
   'backup.attemptCount': '{count} tentatives',
   'backup.gameCount': '{count} parties',
+  'backup.latestCard': 'Dernière sauvegarde',
+  'backup.previousCard': 'Sauvegarde précédente',
+  'backup.restoreThis': 'Restaurer cette sauvegarde',
+  'backup.validityValid': 'Sauvegarde valide',
+  'backup.validityInvalid': 'Sauvegarde invalide',
+  'backup.dateUnknown': 'Date indisponible',
+  'backup.inventoryUnavailable': 'Contenu indisponible',
+  'backup.libraryFolderCount': '{count} dossiers de parties',
+  'backup.repertoireFolderCount': '{count} dossiers d’ouverture',
+  'backup.createSuccessAt': 'Sauvegarde créée le {when}.',
+  'backup.restoreSuccessAt': 'Restauration terminée. Sauvegarde du {when}.',
   'mesData.title': 'Mes données',
   'mesData.subtitle': 'Synchronisation et sauvegardes',
   'mesData.syncSection': 'Synchronisation',
@@ -6892,6 +6914,17 @@ const en: Dict = {
   'backup.sheetCount': '{count} sheets',
   'backup.attemptCount': '{count} attempts',
   'backup.gameCount': '{count} games',
+  'backup.latestCard': 'Latest backup',
+  'backup.previousCard': 'Previous backup',
+  'backup.restoreThis': 'Restore this backup',
+  'backup.validityValid': 'Backup valid',
+  'backup.validityInvalid': 'Backup invalid',
+  'backup.dateUnknown': 'Date unavailable',
+  'backup.inventoryUnavailable': 'Contents unavailable',
+  'backup.libraryFolderCount': '{count} game folders',
+  'backup.repertoireFolderCount': '{count} opening folders',
+  'backup.createSuccessAt': 'Backup created on {when}.',
+  'backup.restoreSuccessAt': 'Restore complete. Backup from {when}.',
   'mesData.title': 'My data',
   'mesData.subtitle': 'Sync and backups',
   'mesData.syncSection': 'Synchronization',

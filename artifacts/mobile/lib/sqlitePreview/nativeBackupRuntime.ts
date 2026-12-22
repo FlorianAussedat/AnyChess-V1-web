@@ -12,7 +12,7 @@ import {
   resumeInterruptedPublication,
   resumeInterruptedRestore,
 } from './generationBackupProtocol.ts';
-import { validateGuestSnapshot } from './guestSnapshotValidate.ts';
+import { readGuestBackupInventory, validateGuestSnapshot, type GuestBackupInventory } from './guestSnapshotValidate.ts';
 import { SqlitePreviewError } from './errors.ts';
 
 type ExpoFs = {
@@ -144,6 +144,24 @@ export async function nativeGuestBackupRoot(): Promise<string> {
 
 export async function nativeGuestDatabasePath(): Promise<string> {
   return canonicalGuestDatabasePath();
+}
+
+async function openNativeSnapshot(path: string) {
+  const sqlite = await import('expo-sqlite');
+  const directory = backupDirname(path);
+  const name = backupBasename(path);
+  const opened = await sqlite.openDatabaseAsync(name, { useNewConnection: true }, directory);
+  const { ExpoSqlDatabase } = await import('../openingsSqlite/ExpoSqlDatabase.ts');
+  return ExpoSqlDatabase.connect(opened as never, opened.databasePath);
+}
+
+export async function readNativeGuestBackupInventory(path: string): Promise<GuestBackupInventory> {
+  const db = await openNativeSnapshot(path);
+  try {
+    return await readGuestBackupInventory(db);
+  } finally {
+    await db.close();
+  }
 }
 
 async function validateNativeSnapshot(path: string, spaceId: string, generation: string) {

@@ -2,7 +2,7 @@
  * SQLite Essai remount of the historical backup screen.
  * Local generations only. Historical .anychess files, accounts, and cloud sync stay closed.
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -20,13 +20,12 @@ import { DesignTokens } from '@/constants/designTokens';
 import { presentAppDialog } from '@/lib/ui/appDialogStore';
 import {
   createGuestGenerationBackup,
-  readCurrentGuestBackup,
+  readGuestBackupCard,
   readGuestBackupCatalog,
-  readLiveGuestBackupInventory,
   restoreGuestGenerationBackup,
+  type GuestBackupCard,
 } from '@/lib/sqlitePreview/guestBackupSession';
-import type { GuestBackupInventory } from '@/lib/sqlitePreview/guestSnapshotValidate';
-import type { BackupManifest } from '@/lib/sqlitePreview/generationBackupProtocol';
+import { formatBackupWhen } from '@/lib/sqlitePreview/guestBackupPresentation';
 
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} o`;
@@ -35,24 +34,20 @@ function formatBytes(n: number): string {
 }
 
 export default function SqlitePreviewSauvegardesScreen() {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const colors = useColors();
   const insets = useAppSafeInsets();
-  const [inventory, setInventory] = useState<GuestBackupInventory | null>(null);
-  const [current, setCurrent] = useState<BackupManifest | null>(null);
-  const [previousId, setPreviousId] = useState<string | null>(null);
+  const [latest, setLatest] = useState<GuestBackupCard | null>(null);
+  const [previous, setPrevious] = useState<GuestBackupCard | null>(null);
   const [busy, setBusy] = useState(false);
   const [progressLabel, setProgressLabel] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [preview, setPreview] = useState<GuestBackupCard | null>(null);
 
   const refresh = useCallback(async () => {
     const catalog = await readGuestBackupCatalog();
-    setPreviousId(catalog.previousId);
-    const live = await readLiveGuestBackupInventory();
-    setInventory(live);
-    const manifest = await readCurrentGuestBackup();
-    setCurrent(manifest);
+    setLatest(catalog.currentId ? await readGuestBackupCard(catalog.currentId) : null);
+    setPrevious(catalog.previousId ? await readGuestBackupCard(catalog.previousId) : null);
   }, []);
 
   useEffect(() => {
@@ -61,36 +56,23 @@ export default function SqlitePreviewSauvegardesScreen() {
     });
   }, [refresh, t]);
 
-  const rows = useMemo(() => {
-    if (!inventory) return [];
+  const whenLabel = (card: GuestBackupCard) =>
+    formatBackupWhen(card.savedAtMs, language, t('backup.dateUnknown'));
+
+  const cardBody = (card: GuestBackupCard) => {
+    const inventory = card.inventory;
     return [
-      {
-        key: 'library-folders',
-        label: t('backup.libraryFolders'),
-        value: t('backup.folderCount', { count: inventory.libraryFolderCount }),
-      },
-      {
-        key: 'repertoire-folders',
-        label: t('backup.repertoireFolders'),
-        value: t('backup.folderCount', { count: inventory.folderCount }),
-      },
-      {
-        key: 'lines',
-        label: t('backup.openingLines'),
-        value: t('backup.lineCount', { count: inventory.fileCount }),
-      },
-      {
-        key: 'games',
-        label: t('backup.games'),
-        value: t('backup.gameCount', { count: inventory.gameCount }),
-      },
-      {
-        key: 'prefs',
-        label: t('backup.preferences'),
-        value: inventory.preferencesIncluded ? t('backup.preferencesIncluded') : '—',
-      },
-    ];
-  }, [inventory, t]);
+      whenLabel(card),
+      inventory ? t('backup.gameCount', { count: inventory.gameCount }) : t('backup.inventoryUnavailable'),
+      inventory ? t('backup.libraryFolderCount', { count: inventory.libraryFolderCount }) : null,
+      inventory ? t('backup.repertoireFolderCount', { count: inventory.folderCount }) : null,
+      inventory ? t('backup.lineCount', { count: inventory.fileCount }) : null,
+      card.manifest ? t('backup.fileSize', { size: formatBytes(card.manifest.bytes) }) : null,
+      card.valid ? t('backup.validityValid') : t('backup.validityInvalid'),
+    ]
+      .filter(Boolean)
+      .join('\n');
+  };
 
   const onCreate = async () => {
     if (busy) return;
@@ -99,11 +81,11 @@ export default function SqlitePreviewSauvegardesScreen() {
     setProgressLabel(t('backup.creating'));
     try {
       const manifest = await createGuestGenerationBackup();
-      setCurrent(manifest);
       await refresh();
+      const card = await readGuestBackupCard(manifest.id);
       presentAppDialog({
         title: t('backup.title'),
-        message: t('backup.createSuccess', { filename: manifest.id }),
+        message: t('backup.createSuccessAt', { when: whenLabel(card) }),
         variant: 'info',
         actions: [{ label: t('common.close'), onPress: () => {} }],
       });
@@ -115,17 +97,17 @@ export default function SqlitePreviewSauvegardesScreen() {
     }
   };
 
-  const runRestore = async (backupId: string) => {
-    setPreviewId(null);
+  const runRestore = async (card: GuestBackupCard) => {
+    setPreview(null);
     setBusy(true);
     setError(null);
     setProgressLabel(t('backup.restoring'));
     try {
-      await restoreGuestGenerationBackup(backupId);
+      await restoreGuestGenerationBackup(card.id);
       await refresh();
       presentAppDialog({
         title: t('backup.title'),
-        message: t('backup.restoreSuccess'),
+        message: t('backup.restoreSuccessAt', { when: whenLabel(card) }),
         variant: 'info',
         actions: [{ label: t('common.close'), onPress: () => {} }],
       });
@@ -141,6 +123,46 @@ export default function SqlitePreviewSauvegardesScreen() {
       setProgressLabel(null);
     }
   };
+
+  const renderCard = (title: string, card: GuestBackupCard, testID: string, restoreTestID: string) => (
+    <View
+      style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
+      testID={testID}
+    >
+      <Text
+        style={{
+          color: colors.foreground,
+          fontFamily: DesignTokens.typography.weightSemiBold,
+          fontSize: 16,
+        }}
+      >
+        {title}
+      </Text>
+      <Text style={{ color: colors.mutedForeground, fontSize: 13, lineHeight: 20 }}>{cardBody(card)}</Text>
+      <Pressable
+        onPress={() => setPreview(card)}
+        disabled={busy || !card.valid}
+        style={({ pressed }) => [
+          styles.secondaryBtn,
+          {
+            borderColor: colors.primary,
+            opacity: busy || !card.valid ? 0.5 : pressed ? 0.85 : 1,
+          },
+        ]}
+        testID={restoreTestID}
+      >
+        <Text
+          style={{
+            color: colors.primary,
+            fontFamily: DesignTokens.typography.weightSemiBold,
+            textAlign: 'center',
+          }}
+        >
+          {t('backup.restoreThis')}
+        </Text>
+      </Pressable>
+    </View>
+  );
 
   return (
     <ScrollView
@@ -159,68 +181,6 @@ export default function SqlitePreviewSauvegardesScreen() {
         subtitle={t('backup.subtitle')}
         backTestID="sauvegardes-back"
       />
-
-      <View
-        style={[styles.statusCard, { backgroundColor: colors.card, borderColor: colors.border }]}
-        testID="sauvegardes-status"
-      >
-        <View
-          style={[
-            styles.statusDot,
-            { backgroundColor: current ? '#2F9E6B' : colors.mutedForeground },
-          ]}
-        />
-        <View style={{ flex: 1, gap: 4 }}>
-          <Text
-            style={{
-              color: colors.foreground,
-              fontFamily: DesignTokens.typography.weightSemiBold,
-            }}
-          >
-            {current ? t('backup.statusOk') : t('backup.statusNone')}
-          </Text>
-          <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
-            {current
-              ? t('backup.lastBackup', { when: current.id })
-              : t('backup.lastBackupNever')}
-          </Text>
-        </View>
-      </View>
-
-      <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
-        {t('backup.contentTitle')}
-      </Text>
-      <View style={styles.inventory}>
-        {rows.map((row) => (
-          <View key={row.key} style={styles.invRow} testID={`sauvegardes-inv-${row.key}`}>
-            <Text style={{ color: colors.foreground }}>{row.label}</Text>
-            <Text style={{ color: colors.mutedForeground }}>{row.value}</Text>
-          </View>
-        ))}
-        {current ? (
-          <Text
-            style={{ color: colors.mutedForeground, marginTop: 4 }}
-            testID="sauvegardes-file-size"
-          >
-            {t('backup.fileSize', { size: formatBytes(current.bytes) })}
-          </Text>
-        ) : null}
-      </View>
-
-      {busy ? (
-        <View style={styles.busyRow}>
-          <ActivityIndicator color={colors.primary} />
-          <Text style={{ color: colors.mutedForeground }}>
-            {progressLabel ?? t('backup.creating')}
-          </Text>
-        </View>
-      ) : null}
-
-      {error ? (
-        <Text style={{ color: colors.destructive }} testID="sauvegardes-error">
-          {error}
-        </Text>
-      ) : null}
 
       <Pressable
         onPress={() => void onCreate()}
@@ -245,55 +205,32 @@ export default function SqlitePreviewSauvegardesScreen() {
         </Text>
       </Pressable>
 
-      <Pressable
-        onPress={() => {
-          if (current) setPreviewId(current.id);
-        }}
-        disabled={busy || !current}
-        style={({ pressed }) => [
-          styles.secondaryBtn,
-          {
-            borderColor: colors.border,
-            opacity: busy || !current ? 0.5 : pressed ? 0.85 : 1,
-          },
-        ]}
-        testID="sauvegardes-restore"
-      >
-        <Text
-          style={{
-            color: colors.foreground,
-            fontFamily: DesignTokens.typography.weightSemiBold,
-            textAlign: 'center',
-          }}
-        >
-          {t('backup.restore')}
-        </Text>
-      </Pressable>
-
-      {previousId ? (
-        <Pressable
-          onPress={() => setPreviewId(previousId)}
-          disabled={busy}
-          style={({ pressed }) => [
-            styles.secondaryBtn,
-            {
-              borderColor: colors.border,
-              opacity: busy ? 0.5 : pressed ? 0.85 : 1,
-            },
-          ]}
-          testID="sauvegardes-restore-previous"
-        >
-          <Text
-            style={{
-              color: colors.foreground,
-              fontFamily: DesignTokens.typography.weightSemiBold,
-              textAlign: 'center',
-            }}
-          >
-            {previousId}
+      {busy ? (
+        <View style={styles.busyRow}>
+          <ActivityIndicator color={colors.primary} />
+          <Text style={{ color: colors.mutedForeground }}>
+            {progressLabel ?? t('backup.creating')}
           </Text>
-        </Pressable>
+        </View>
       ) : null}
+
+      {error ? (
+        <Text style={{ color: colors.destructive }} testID="sauvegardes-error">
+          {error}
+        </Text>
+      ) : null}
+
+      {latest ? (
+        renderCard(t('backup.latestCard'), latest, 'sauvegardes-latest', 'sauvegardes-restore')
+      ) : (
+        <Text style={{ color: colors.mutedForeground }} testID="sauvegardes-status">
+          {t('backup.statusNone')}
+        </Text>
+      )}
+
+      {previous
+        ? renderCard(t('backup.previousCard'), previous, 'sauvegardes-previous', 'sauvegardes-restore-previous')
+        : null}
 
       <View style={[styles.note, { backgroundColor: colors.card, borderColor: colors.border }]}>
         <Text style={{ color: colors.mutedForeground }}>{t('backup.privacyNote')}</Text>
@@ -301,9 +238,13 @@ export default function SqlitePreviewSauvegardesScreen() {
       </View>
 
       <OpeningChoiceModal
-        visible={previewId != null}
+        visible={preview != null}
         title={t('backup.restorePreviewTitle')}
-        body={t('backup.restoreWarning')}
+        body={
+          preview
+            ? `${cardBody(preview)}\n\n${t('backup.restoreWarning')}`
+            : t('backup.restoreWarning')
+        }
         testID="sauvegardes-restore-modal"
         actions={[
           {
@@ -311,13 +252,13 @@ export default function SqlitePreviewSauvegardesScreen() {
             primary: true as const,
             testID: 'sauvegardes-restore-confirm',
             onPress: () => {
-              if (previewId) void runRestore(previewId);
+              if (preview) void runRestore(preview);
             },
           },
           {
             label: t('backup.restoreCancel'),
             testID: 'sauvegardes-restore-cancel',
-            onPress: () => setPreviewId(null),
+            onPress: () => setPreview(null),
           },
         ]}
       />
@@ -330,30 +271,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: DesignTokens.spacing.screenX,
     gap: 12,
   },
-  statusCard: {
+  card: {
     borderWidth: 1,
     borderRadius: DesignTokens.radius.md,
     padding: 14,
-    flexDirection: 'row',
-    gap: 12,
-    alignItems: 'center',
-  },
-  statusDot: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-  },
-  sectionLabel: {
-    marginTop: 8,
-    fontSize: 11,
-    letterSpacing: 0.6,
-    fontFamily: DesignTokens.typography.weightSemiBold,
-  },
-  inventory: { gap: 8 },
-  invRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 12,
+    gap: 10,
   },
   primaryBtn: {
     borderRadius: DesignTokens.radius.md,

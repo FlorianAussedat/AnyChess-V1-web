@@ -24,11 +24,23 @@ import {
 import { bindGuestProductStorage } from './bindGuestProductStorage.ts';
 import { randomBackupHex } from './backupDigest.ts';
 import { SqlitePreviewError } from './errors.ts';
+import { joinBackupPath } from './backupFs.ts';
+import { backupSavedAtMs } from './guestBackupPresentation.ts';
+import { reloadGuestStoresAfterRestore } from './reloadGuestStoresAfterRestore.ts';
 
 export type GuestBackupRuntimeContext = {
   runtime: GenerationBackupRuntime;
   root: string;
   activeDb: string;
+  readSnapshotInventory?: (snapshotPath: string) => Promise<GuestBackupInventory>;
+};
+
+export type GuestBackupCard = {
+  id: string;
+  manifest: BackupManifest | null;
+  inventory: GuestBackupInventory | null;
+  savedAtMs: number | null;
+  valid: boolean;
 };
 
 let injected: GuestBackupRuntimeContext | null = null;
@@ -117,8 +129,9 @@ export async function restoreGuestGenerationBackup(backupId: string): Promise<Ba
   const current = await context();
   await beginGuestDatabaseRestore();
   let swapped = false;
+  let manifest: BackupManifest;
   try {
-    const manifest = await restoreGenerationToActive(current.runtime, {
+    manifest = await restoreGenerationToActive(current.runtime, {
       root: current.root,
       backupId,
       activeDb: current.activeDb,
@@ -127,15 +140,6 @@ export async function restoreGuestGenerationBackup(backupId: string): Promise<Ba
     });
     swapped = true;
     endGuestDatabaseRestore();
-    await rebindAfterRestore();
-    if (admittedGuestSpace()?.spaceId) {
-      await readGuestDocument('anychess.preferences.user.v1');
-    }
-    const rebound = admittedGuestSpace();
-    if (rebound?.status === 'protected') {
-      throw new SqlitePreviewError(rebound.reason ?? 'sqlitepreview_protected');
-    }
-    return manifest;
   } catch (error) {
     endGuestDatabaseRestore();
     if (swapped) {
@@ -146,6 +150,40 @@ export async function restoreGuestGenerationBackup(backupId: string): Promise<Ba
       }).catch(() => undefined);
     }
     await rebindAfterRestore().catch(() => undefined);
+    await reloadGuestStoresAfterRestore().catch(() => undefined);
     throw error;
+  }
+  await rebindAfterRestore();
+  await reloadGuestStoresAfterRestore();
+  if (admittedGuestSpace()?.spaceId) {
+    await readGuestDocument('anychess.preferences.user.v1');
+  }
+  const rebound = admittedGuestSpace();
+  if (rebound?.status === 'protected') {
+    throw new SqlitePreviewError(rebound.reason ?? 'sqlitepreview_protected');
+  }
+  return manifest;
+}
+
+async function snapshotInventory(snapshotPath: string): Promise<GuestBackupInventory> {
+  const current = await context();
+  if (current.readSnapshotInventory) return current.readSnapshotInventory(snapshotPath);
+  const native = await import('./nativeBackupRuntime.ts');
+  return native.readNativeGuestBackupInventory(snapshotPath);
+}
+
+export async function readGuestBackupCard(backupId: string): Promise<GuestBackupCard> {
+  const current = await context();
+  const snapshotPath = joinBackupPath(current.root, backupId, 'snapshot.db');
+  const modifiedAt = current.runtime.fs.modifiedAt
+    ? await current.runtime.fs.modifiedAt(snapshotPath)
+    : null;
+  const savedAtMs = backupSavedAtMs(backupId, modifiedAt);
+  try {
+    const manifest = await readPublishedBackup(current.runtime, current.root, backupId);
+    const inventory = await snapshotInventory(snapshotPath);
+    return { id: backupId, manifest, inventory, savedAtMs, valid: true };
+  } catch {
+    return { id: backupId, manifest: null, inventory: null, savedAtMs, valid: false };
   }
 }

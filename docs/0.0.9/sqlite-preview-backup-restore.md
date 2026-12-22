@@ -108,9 +108,17 @@ Les tests vc6 de file Expo, répertoire, import et retour de session restent dan
 
 Le contre-audit du SHA `32c3d9f64f0fa84c3ed263b98fc71930722ed3da` a autorisé la compilation. L’APK vc7 est signée avec le certificat de la vc6, `versionCode` 7, SHA compilé `da9921250854663d6d51dfe40d07184a735eb7ae`. La recette Pixel est dans [sqlite-preview-vc7-pixel-protocol.md](./sqlite-preview-vc7-pixel-protocol.md).
 
+## Retour Pixel vc7
+
+La création et la restauration fonctionnent. Les données restaurées n’apparaissaient qu’après fermeture de l’application.
+
+Cause : la restauration remplace bien le fichier SQLite et relie à nouveau la base invitée, mais le répertoire, la maîtrise, les statistiques, les sessions et les écrans déjà montés gardaient l’état chargé avant la restauration. Un redémarrage reconstruisait ces caches.
+
+Après une restauration réussie, ces caches sont vidés et relus, puis l’arbre React est remonté. Mes sauvegardes affiche la date, les compteurs, la taille et la validité de chaque génération, sans identifiant `gen-…` comme libellé principal. La vc8 n’est pas compilée tant que ce SHA n’est pas contre-validé.
+
 ## Limites encore ouvertes
 
-- Aucun essai Pixel de sauvegarde ou de restauration n’est encore rendu.
+- La contre-validation Pixel de ce correctif n’est pas encore rendue.
 - Online Backup Android est branché dans l’APK, pas encore observé sur Pixel.
 - Pas de `fsync` Android.
 - Export SAF, comptes, transfert de propriétaire et sync cloud restent hors de ce lot.
