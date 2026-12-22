@@ -12,6 +12,10 @@ import {
   admitNativeSqlitePreviewOwnerForTests,
   copyNativeGuestFileToAccount,
 } from '../nativeAccountSession.ts';
+import {
+  createNativeGenerationBackupRuntime,
+  readNativeGuestBackupInventory,
+} from '../nativeBackupRuntime.ts';
 import { setNativeSqlitePreviewExpoForTests, type NativeExpoFs, type NativeExpoSqlite, type NativeExpoSqliteDb } from '../nativeExpo.ts';
 import { ExpoSqlDatabase } from '../../openingsSqlite/ExpoSqlDatabase.ts';
 
@@ -144,6 +148,39 @@ describe('SQLite preview Android adapters', { concurrency: false }, () => {
     try {
       await assert.rejects(() => admitNativeSqlitePreviewOwnerForTests('guest'));
       assert.equal(admit.closes.includes('sqlitepreview-guest.db'), true);
+    } finally {
+      setNativeSqlitePreviewExpoForTests(null);
+    }
+  });
+
+  it('closes a snapshot connection once after inventory and validation failures', async () => {
+    const inventory = createExpo({ failForeignKeys: true });
+    setNativeSqlitePreviewExpoForTests({ fs: inventory.fs, sqlite: inventory.sqlite });
+    try {
+      await assert.rejects(() => readNativeGuestBackupInventory('/tmp/backups/gen.db'), /sqlite_init_failed/);
+      assert.deepEqual(inventory.closes, ['gen.db']);
+    } finally {
+      setNativeSqlitePreviewExpoForTests(null);
+    }
+
+    const validation = createExpo({ failForeignKeys: true });
+    setNativeSqlitePreviewExpoForTests({ fs: validation.fs, sqlite: validation.sqlite });
+    try {
+      const runtime = createNativeGenerationBackupRuntime();
+      await assert.rejects(
+        () => runtime.validateSnapshot('/tmp/backups/gen.db', 'guest-space', '1', 'guest'),
+        /sqlite_init_failed/,
+      );
+      assert.deepEqual(validation.closes, ['gen.db']);
+    } finally {
+      setNativeSqlitePreviewExpoForTests(null);
+    }
+
+    const opened = createExpo();
+    setNativeSqlitePreviewExpoForTests({ fs: opened.fs, sqlite: opened.sqlite });
+    try {
+      await readNativeGuestBackupInventory('/tmp/backups/gen.db').catch(() => undefined);
+      assert.deepEqual(opened.closes, ['gen.db']);
     } finally {
       setNativeSqlitePreviewExpoForTests(null);
     }

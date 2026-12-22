@@ -25,8 +25,8 @@ import {
 } from '../guestAccess.ts';
 import { createAccountSpace } from '../accountSpace.ts';
 import { accountDatabaseName } from '../ownerFiles.ts';
-import { captureOwnerKeyValueStorage, guestKeyValueStorage } from '../guestKeyValueStorage.ts';
-import { runInOwnerSession } from '../ownerSessionContext.ts';
+import { captureOwnerKeyValueStorage } from '../guestKeyValueStorage.ts';
+import { requireActiveOwnerSession, runInOwnerSession } from '../ownerSessionContext.ts';
 import { getFavoriteIds, toggleFavorite, clearFavoritesCache } from '../../defendDraw/favoritesStore.ts';
 import { sessionAnalysisStore } from '../../analysis/sessionAnalysisStore.ts';
 import { resumeInterruptedRestore } from '../generationBackupProtocol.ts';
@@ -160,7 +160,7 @@ describe('SQLite preview structural session isolation', { concurrency: false }, 
     try {
       setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(world.guestPath));
       admitGuestAccessForTests(space('guest', 'guest-space'));
-      await guestKeyValueStorage.setItem('step', 'from-a');
+      await captureOwnerKeyValueStorage(requireActiveOwnerSession()).setItem('step', 'from-a');
       await assert.rejects(
         () =>
           runInOwnerSession(async (context) => {
@@ -260,7 +260,7 @@ describe('SQLite preview structural session isolation', { concurrency: false }, 
     const readUnknown = async () => {
       const scope = privateDataScope();
       if (cache && cacheScope === scope && privateCacheMatches(scope)) return cache;
-      const value = await guestKeyValueStorage.getItem('future-store');
+      const value = await captureOwnerKeyValueStorage(requireActiveOwnerSession()).getItem('future-store');
       if (!privateCacheMatches(scope)) return null;
       cache = value;
       cacheScope = scope;
@@ -269,7 +269,7 @@ describe('SQLite preview structural session isolation', { concurrency: false }, 
     try {
       setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(world.guestPath));
       admitGuestAccessForTests(space('guest', 'guest-space'));
-      await guestKeyValueStorage.setItem('future-store', 'guest-only');
+      await captureOwnerKeyValueStorage(requireActiveOwnerSession()).setItem('future-store', 'guest-only');
       assert.equal(await readUnknown(), 'guest-only');
       await switchAdmission(accountPath, owner, 'account-space-d');
       assert.equal(await readUnknown(), null);
@@ -460,7 +460,7 @@ describe('SQLite preview structural session isolation', { concurrency: false }, 
     try {
       setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(world.guestPath));
       admitGuestAccessForTests(space('guest', 'guest-space'));
-      await guestKeyValueStorage.setItem('logout-probe', 'guest');
+      await captureOwnerKeyValueStorage(requireActiveOwnerSession()).setItem('logout-probe', 'guest');
       const created = await createSqlitePreviewAccount(world.session, {
         email: 'seal@example.test',
         password: 'password-s',
@@ -475,7 +475,8 @@ describe('SQLite preview structural session isolation', { concurrency: false }, 
       ]))!.value;
       await accountDb.close();
       await switchAdmission(accountPath, created.account.ownerId, spaceId);
-      await guestKeyValueStorage.setItem('logout-probe', 'account');
+      const accountStorage = captureOwnerKeyValueStorage(requireActiveOwnerSession());
+      await accountStorage.setItem('logout-probe', 'account');
       world.session.sealOwnerAccess = async () => {
         await beginSqlitePreviewOwnerTransition();
       };
@@ -484,7 +485,10 @@ describe('SQLite preview structural session isolation', { concurrency: false }, 
           signOutSqlitePreviewAccount(world.session, {
             afterIntent: async () => {
               assert.equal(privateSessionReadable(), false);
-              await assert.rejects(() => guestKeyValueStorage.getItem('logout-probe'), /sqlitepreview_stale_session|sqlitepreview_restore_in_progress/);
+              await assert.rejects(
+                () => accountStorage.getItem('logout-probe'),
+                /sqlitepreview_stale_session|sqlitepreview_restore_in_progress/,
+              );
               throw new Error('interrupted-logout');
             },
           }),

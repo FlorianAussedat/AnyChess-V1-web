@@ -5,7 +5,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
+import { removeSqlitePreviewTempRoot } from './sqlitePreviewTempRoot.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -181,7 +182,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       assert.equal(existsSync(dbPath), true);
       assert.equal(folderName(dbPath), 'Avant rename');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -219,7 +220,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       assert.equal(await resumeInterruptedRestore(backupRoot, dbPath), 'idle');
       assert.equal(folderName(dbPath), 'Avant journal');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -270,7 +271,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       db.close();
       assert.equal(row.value, 'WALonly');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -312,7 +313,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       assert.equal(await resumeInterruptedRestore(backupRoot, dbPath), 'idle');
       assert.equal(folderName(dbPath), 'Copie origine');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -370,7 +371,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       setGuestDatabaseOpenerForTests(null);
       admitGuestAccessForTests(null);
       await closeGuestDatabaseForTests();
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -417,7 +418,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       }
       assert.equal(folderName(dbPath), 'Avant swap');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -464,7 +465,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       });
       assert.equal(folderName(dbPath), 'Deuxieme');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -540,7 +541,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       assert.equal((await catalogStateOf(backupRoot)).currentId, 'gen-2');
       assert.equal((await readPublishedBackup(backupRoot, 'gen-2')).id, 'gen-2');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -581,7 +582,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       assert.equal(next.previousId, 'gen-1');
       assert.equal((await catalogStateOf(backupRoot)).previousId, 'gen-1');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -601,7 +602,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       assert.equal(await resumeInterruptedRestore(backupRoot, dbPath), 'idle');
       assert.equal(folderName(dbPath), 'Dossier Essai');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -654,7 +655,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         assert.equal((await catalogStateOf(backupRoot)).currentId, 'gen-1');
         assert.equal((await readFile(join(backupRoot, 'gen-1', 'snapshot.db'))).length > 0, true);
       } finally {
-        await rm(root, { recursive: true, force: true });
+        await removeSqlitePreviewTempRoot(root);
       }
     }
   });
@@ -682,7 +683,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       });
       assert.equal(manifest.id, 'gen-ok');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -724,7 +725,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       assert.equal(folderName(dbPath), 'Dossier Essai');
       assert.equal(existsSync(`${dbPath}.pre-restore`), true);
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -809,7 +810,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       setGuestDatabaseOpenerForTests(null);
       admitGuestAccessForTests(null);
       await closeGuestDatabaseForTests();
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -831,7 +832,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       setGuestDatabaseOpenerForTests(null);
       admitGuestAccessForTests(null);
       await closeGuestDatabaseForTests();
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -863,7 +864,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       assert.equal((await readPublishedBackup(backupRoot, catalog.currentId!)).id, 'gen-2');
       assert.equal((await readPublishedBackup(backupRoot, catalog.previousId!)).id, 'gen-1');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -891,7 +892,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       assert.equal(catalog.currentId, 'gen-2');
       assert.equal(catalog.previousId, 'gen-1');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -951,7 +952,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         assert.equal(catalog.currentId, 'gen-1');
         assert.equal(catalog.previousId, null);
       } finally {
-        await rm(root, { recursive: true, force: true });
+        await removeSqlitePreviewTempRoot(root);
       }
     }
   });
@@ -1008,7 +1009,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       });
       assert.equal(manifest.id, 'gen-vc6');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -1092,7 +1093,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       setGuestDatabaseOpenerForTests(null);
       admitGuestAccessForTests(null);
       await closeGuestDatabaseForTests();
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -1186,7 +1187,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         setGuestDatabaseOpenerForTests(null);
         admitGuestAccessForTests(null);
         await closeGuestDatabaseForTests();
-        await rm(root, { recursive: true, force: true });
+        await removeSqlitePreviewTempRoot(root);
       }
     }
   });
@@ -1226,7 +1227,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       assert.equal(folderName(dbPath), 'Etape deplacement');
       assert.equal(await resumeInterruptedRestore(backupRoot, dbPath), 'idle');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 });

@@ -13,7 +13,12 @@ export function serializedUpdate<T>(
 ): Promise<T> {
   // Capture the starting owner before the queue wait. The later action must not
   // resolve the global facade again after another owner has been admitted.
-  const captured = captureSerializedOwnerOperation(storage);
+  let captured: ReturnType<typeof captureSerializedOwnerOperation>;
+  try {
+    captured = captureSerializedOwnerOperation(storage);
+  } catch (error) {
+    return Promise.reject(error);
+  }
   let keys = queues.get(storage);
   if (!keys) queues.set(storage, keys = new Map());
   const previous = keys.get(key) ?? Promise.resolve();

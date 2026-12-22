@@ -1,6 +1,6 @@
 # SQLite Essai — comptes locaux et isolation
 
-Branche `cursor/sqlite-accounts-isolation-2544`. Base : `cursor/sqlite-backup-restore-2544` à `fa6e55c6348ccc3cab98223e069a5890e802fd1d`. Reprise depuis `2f3b4264f099cc2a751c0277a44cf73d50bbd422`. Aucune compilation APK. Aucune fusion. Aucune écriture Supabase de production. La synchronisation et les sauvegardes cloud restent fermées.
+Branche `cursor/sqlite-accounts-isolation-2544`. Base : `cursor/sqlite-backup-restore-2544` à `fa6e55c6348ccc3cab98223e069a5890e802fd1d`. Reprise depuis `8386fd2e84b5067fbd9f0f7527390c5cdd803e4f`. Aucune compilation APK. Aucune fusion. Aucune écriture Supabase de production. La synchronisation et les sauvegardes cloud restent fermées.
 
 La vc7 a validé sur Pixel la sauvegarde et la restauration invitées. Les corrections d’ergonomie et de rafraîchissement de la PR #257 restent pour la livraison suivante. Ce lot ne compile pas de vc8.
 
@@ -35,7 +35,9 @@ Les comptes fictifs et la session vivent dans `sqlitepreview-session.db`, distin
 
 Chaque admission ouvre un contexte de session explicite : propriétaire, `spaceId`, génération, époque, connexion SQLite et cycle de vie `active`, `closing`, `closed` ou `protected`. Une opération métier capture ce contexte au départ et le conserve pendant toute son exécution, y compris après plusieurs lectures, écritures et attentes. Le contexte est transmis explicitement. Aucun stockage asynchrone global ne choisit le propriétaire. Metro n’utilise plus de substitut `AsyncLocalStorage`. Une instance de magasin privé, une référence de stockage ou un handle obtenus sous A restent liés à A. Après la fermeture de A, ils ne lisent ni n’écrivent le propriétaire suivant.
 
-La façade Metro d’AsyncStorage n’est plus résolue au moment différé de l’écriture. `serializedUpdate` capture la session vivante au moment où l’opération est demandée, avant la mise en file. L’action reçoit ensuite un stockage lié à cette session. Si la session a été fermée, le refus intervient avant toute lecture ou écriture persistante. Une action qui n’accepte pas ce stockage capturé est refusée avec `sqlitepreview_storage_operation_unbound`, avant d’écrire. `AsyncKeyValueStorage` capture le même stockage au début de chaque méthode, avant d’attendre sa file. Un magasin futur qui passe par la façade globale hérite de cette capture. Un magasin futur qui remet l’écriture en file sans utiliser le stockage capturé est refusé, et le contrôle de source échoue s’il réintroduit ce schéma.
+La frontière de stockage exige une session propriétaire active. La façade Metro ne se lie plus toute seule. Une référence `GuestKeyValueStorage` non liée refuse chaque appel et ne reprend pas la session vivante. `withGuestDatabase` n’admet plus un espace absent. `serializedUpdate` capture la session au moment de la demande. Sans session active, la demande est refusée et ne peut plus s’attacher à une admission ultérieure. L’action reçoit le stockage lié à la session capturée. Si cette session n’est plus active, le refus intervient avant la lecture ou l’écriture. La signature du callback n’est pas la garantie : le stockage passé à l’action est déjà lié, et une session fermée refuse l’opération même si le callback rappelle la façade. `AsyncKeyValueStorage` lie le même stockage au début de chaque méthode. Après une liaison, la façade reste fermée jusqu’à la fin du tour courant, afin qu’une continuation commencée avant cette liaison ne puisse pas écrire dans la session nouvellement admise. `bindGuestProductStorage` attend cette ouverture avant de relire les magasins.
+
+Limite : une fois la façade rouverte, un nouvel appel à la façade appartient à la session alors liée. Une opération différée doit donc conserver le stockage capturé à son départ. Le contexte asynchrone reste interdit dans cette variante, donc la façade ne peut pas attribuer un appel ultérieur à une fonction commencée plus tôt. Les écrans historiques gardent leur import AsyncStorage. Sur SQLite Essai, Metro résout cet import vers la façade liée à la session.
 
 Une seule connexion métier est acquise pour la session vivante. Les acquisitions sont sérialisées. Le changement de propriétaire, la restauration et le rechargement ferment cette connexion et invalident définitivement les handles précédents. Dès l’intention durable de déconnexion, le contexte précédent est scellé : plus aucun accès à l’ancien propriétaire. Si l’espace invité ne s’ouvre pas, la session passe immédiatement à `protected`, sans attendre un redémarrage.
 
@@ -97,6 +99,16 @@ Avant de remplacer la base active, le retour arrière `.pre-restore` est validé
 | E7 | Une création interrompue après l’enregistrement refusait la reprise avec `sqlitepreview_account_exists`. |
 | E8 | Une déconnexion interrompue, puis un échec d’ouverture invitée, republiait le compte précédent à l’état `open`. |
 
+## Défauts reproduits sur `8386fd2e`
+
+| Défaut | Reproduction avant correction |
+| --- | --- |
+| File sans session | Une écriture `serializedUpdate` demandée sans session, puis l’admission invitée, a écrit `inherited` dans la base invitée. |
+| Continuation de façade | Une écriture commencée sous l’invité, reprise après l’admission du compte `acct-ffffffffffff` et la reliaison de la façade, a écrit `from-previous` dans la base du compte. |
+| Stockage non lié | `guestKeyValueStorage`, rappelé après le changement de propriétaire, a écrit `from-previous` dans la base du compte. |
+| Façade automatique | Après `clearGuestAsyncStorageSession`, un appel de façade s’est relié tout seul à la session encore active. |
+| Double fermeture | `readNativeGuestBackupInventory` a fermé deux fois la connexion Expo simulée après `sqlite_init_failed`. |
+
 ## Inventaire des données privées en mémoire
 
 - Handle partagé `guestAccess` et singleton `openingsDbSingleton`.
@@ -138,6 +150,8 @@ Tant que ces règles ne sont pas qualifiées, ce lot n’active ni la sync ni la
 - Une déconnexion dont l’espace invité est indisponible reste `protected` jusqu’à une action explicite.
 - Une session `transitioning` dont les deux fichiers sont illisibles, hors déconnexion, reste en échec ou revient au propriétaire précédent selon la cible.
 - Les tests Node ne prouvent pas le runtime Expo.
+- Une fois la façade Metro rouverte pour la session admise, un nouvel appel appartient à cette session. Une opération différée qui rappelle la façade après cette ouverture doit avoir capturé son stockage au départ. La fermeture d’un tour empêche seulement la continuation reprise avant cette ouverture.
+- Chaque connexion d’instantané est fermée par un seul propriétaire : `ExpoSqlDatabase.connect` en cas d’échec d’initialisation, puis l’appelant après une ouverture réussie.
 
 ## Tests reproductibles
 
@@ -155,9 +169,11 @@ pnpm exec tsc -p tsconfig.json --noEmit
 
 `sqlitePreviewOwnerFinalization.test.ts` rejoue l’ancien `guestLibraryStore`, le magasin témoin, les modules Metro `guestAsyncStorage` et le contexte explicite, la validation à froid d’une copie légitime et d’une copie étrangère avant admission, et les contrats Expo N1, N2 et N3.
 
-`sqlitePreviewOwnerBinding.test.ts` vérifie que la capture a lieu avant la file, qu’une action non liée est refusée, et que tout consommateur AsyncStorage mis en file utilise le stockage capturé.
+`sqlitePreviewOwnerBinding.test.ts` vérifie que la capture a lieu avant la file, que la façade ne se relie pas toute seule, que le stockage non lié ne reprend pas la session vivante, et que tout consommateur AsyncStorage mis en file utilise le stockage capturé.
 
-`sqlitePreviewAndroidAdapters.test.ts` injecte des interfaces Expo simulées. Il couvre la normalisation d’URI avant suppression, et la fermeture après un échec d’initialisation, de pragma, de copie ou d’admission.
+`sqlitePreviewBoundaryMatrix.test.ts` parcourt la session invitée active, le compte actif, la transition sans propriétaire admis, la session fermée, la session protégée, la restauration en cours et la nouvelle session admise. Pour ces états, il vérifie les lectures, les écritures, une opération différée, le cache, l’acquisition de connexion, le refus d’une référence construite avant admission, et le fonctionnement légitime des sessions actives.
+
+`sqlitePreviewAndroidAdapters.test.ts` injecte des interfaces Expo simulées. Il couvre la normalisation d’URI avant suppression, la fermeture après un échec d’initialisation, de pragma, de copie ou d’admission, et la fermeture unique de `readNativeGuestBackupInventory` et de `validateNativeSnapshot`.
 
 Le chemin Metro est rejoué à part, parce que le lanceur Node ordinaire remplace AsyncStorage par le substitut de test :
 
@@ -169,7 +185,9 @@ ANYCHESS_VARIANT=sqlitepreview EXPO_PUBLIC_ANYCHESS_VARIANT=sqlitepreview \
 
 `sqlitePreviewDeferredOwner.test.ts` résout les imports historiques vers `guestAsyncStorage`, rejoue les deux écritures différées, lit directement les fichiers SQLite, refuse une écriture future non liée, et vérifie ensuite une écriture légitime du nouveau propriétaire.
 
-Résultat de cette livraison : `pnpm run test:sqlite-preview` 141 réussites sur le lanceur Node, puis 4 réussites sur le chemin Metro, code 0. `pnpm exec tsc -p tsconfig.json --noEmit` code 0. Ces preuves Node ne qualifient pas le Pixel.
+`metro/sqlitePreviewBoundaryMatrix.test.ts` rejoue la même matrice sur le chemin Metro : absence de session, continuation commencée avant la liaison, session invitée, compte, transition, session fermée, session protégée, restauration, et nouvelle session.
+
+Résultat de cette livraison : `pnpm run test:sqlite-preview` 144 réussites sur le lanceur Node, puis 5 réussites sur le chemin Metro, code 0. `pnpm exec tsc -p tsconfig.json --noEmit` code 0. Les tests B2 ont été rejoués trois fois, sans `ENOTEMPTY`. Ces preuves Node ne qualifient pas le Pixel.
 
 ## Recette Android de la prochaine APK
 

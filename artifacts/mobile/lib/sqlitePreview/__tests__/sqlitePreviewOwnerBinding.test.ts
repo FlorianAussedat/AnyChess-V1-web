@@ -22,10 +22,16 @@ describe('SQLite preview owner storage binding', () => {
     const context = read('lib/sqlitePreview/ownerSessionContext.ts');
     assert.match(serialized, /captureSerializedOwnerOperation\(storage\)/);
     assert.match(serialized, /runSerializedOwnerOperation/);
-    assert.match(binding, /action\.length < 1/);
     assert.match(binding, /captured\.assertActive\(\)/);
+    assert.match(binding, /captured\.storage/);
+    assert.doesNotMatch(binding, /action\.length < 1/);
     assert.match(facade, /registerGlobalAsyncStorageFacade/);
+    assert.doesNotMatch(facade, /bindGuestAsyncStorageSession\(\);/);
     assert.match(operation, /bindOwnerKeyValueStorage\(session\)/);
+    assert.match(operation, /activeSessionOrRefuse/);
+    const keyValue = read('lib/sqlitePreview/guestKeyValueStorage.ts');
+    assert.doesNotMatch(keyValue, /this\.bound \?\? requireActiveOwnerSession/);
+    assert.match(keyValue, /new GuestKeyValueStorage\(null\)/);
     assert.doesNotMatch(context, /async_hooks|AsyncLocalStorage/);
     assert.doesNotMatch(facade, /AsyncLocalStorage/);
   });

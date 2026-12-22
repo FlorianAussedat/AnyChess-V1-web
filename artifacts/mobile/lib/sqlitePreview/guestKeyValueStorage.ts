@@ -1,13 +1,15 @@
 /**
  * Key–value documents on the admitted guest SQLite database.
  * Each document is stored whole. No shared-block packing.
- * A storage reference captured for one owner session cannot read or write the next owner.
+ * A storage reference is usable only for the owner session bound at construction.
+ * An unbound reference never resolves the live session.
  */
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { guestRestoreInProgress, withGuestDatabase } from './guestAccess.ts';
 import { SqlitePreviewError } from './errors.ts';
 import {
   assertOwnerSessionActive,
+  liveOwnerSession,
   requireActiveOwnerSession,
   type OwnerSessionContext,
 } from './ownerSessionContext.ts';
@@ -21,13 +23,18 @@ export function setGuestMultiSetFaultForTests(next: ((index: number) => void) | 
 export class GuestKeyValueStorage implements KeyValueStorage {
   private readonly bound: OwnerSessionContext | null;
 
-  constructor(bound: OwnerSessionContext | null = null) {
+  /**
+   * Bind the live session when one is active at construction.
+   * Pass null to keep the reference unbound. An unbound reference refuses every call.
+   */
+  constructor(bound: OwnerSessionContext | null = liveOwnerSession()) {
     this.bound = bound;
   }
 
   private session(): OwnerSessionContext {
     if (guestRestoreInProgress()) throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
-    const context = this.bound ?? requireActiveOwnerSession();
+    const context = this.bound;
+    if (!context) throw new SqlitePreviewError('sqlitepreview_stale_session');
     assertOwnerSessionActive(context);
     return context;
   }
@@ -104,8 +111,8 @@ export class GuestKeyValueStorage implements KeyValueStorage {
   }
 }
 
-/** Unbound entry. Each call captures the live session, then keeps that session until the call returns. */
-export const guestKeyValueStorage = new GuestKeyValueStorage();
+/** Unbound entry. It never attaches itself to a later owner session. */
+export const guestKeyValueStorage = new GuestKeyValueStorage(null);
 
 /** Storage facade tied to the owner session that was live when the reference was taken. */
 export function captureOwnerKeyValueStorage(

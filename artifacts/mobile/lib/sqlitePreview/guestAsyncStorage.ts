@@ -2,47 +2,86 @@
  * Metro stand-in for @react-native-async-storage/async-storage.
  * Historical modules keep their import path; every read and write lands in
  * guest SQLite kv_docs as a complete document. The native module is not loaded.
- * Each call captures the facade bound at that instant. A deferred business
- * operation must keep the storage captured when it was requested.
+ * The facade serves only the owner session bound explicitly at admission.
+ * It never binds itself, and a cleared or closed session cannot be reused.
  */
 import { bindOwnerKeyValueStorage, type GuestKeyValueStorage } from './guestKeyValueStorage.ts';
-import { requireActiveOwnerSession, type OwnerSessionContext } from './ownerSessionContext.ts';
-import { registerGlobalAsyncStorageFacade } from './ownerStorageOperation.ts';
+import {
+  assertOwnerSessionActive,
+  liveOwnerSession,
+  requireActiveOwnerSession,
+  type OwnerSessionContext,
+} from './ownerSessionContext.ts';
+import { registerGlobalAsyncStorageFacade, setGlobalAsyncStorageFacadeReady } from './ownerStorageOperation.ts';
+import { SqlitePreviewError } from './errors.ts';
 
 let bound: GuestKeyValueStorage | null = null;
-let boundSessionId: number | null = null;
+let boundSession: OwnerSessionContext | null = null;
+let facadeReady = false;
+let readyToken = 0;
+let readyWait: Promise<void> = Promise.resolve();
+
+function stale(): never {
+  throw new SqlitePreviewError('sqlitepreview_stale_session');
+}
 
 export function bindGuestAsyncStorageSession(context: OwnerSessionContext = requireActiveOwnerSession()): void {
+  assertOwnerSessionActive(context);
+  const live = liveOwnerSession();
+  if (!live || live.id !== context.id) stale();
   bound = bindOwnerKeyValueStorage(context);
-  boundSessionId = context.id;
+  boundSession = context;
+  // Keep the facade closed until the current turn finishes. A continuation
+  // started before this bind cannot write through the newly admitted session.
+  facadeReady = false;
+  setGlobalAsyncStorageFacadeReady(false);
+  const token = ++readyToken;
+  readyWait = new Promise((resolve) => {
+    setTimeout(() => {
+      if (token === readyToken && boundSession?.id === context.id) {
+        facadeReady = true;
+        setGlobalAsyncStorageFacadeReady(true);
+      }
+      resolve();
+    }, 0);
+  });
+}
+
+export function waitForGuestAsyncStorageSession(): Promise<void> {
+  return readyWait;
 }
 
 export function clearGuestAsyncStorageSession(): void {
   bound = null;
-  boundSessionId = null;
+  boundSession = null;
+  facadeReady = false;
+  setGlobalAsyncStorageFacadeReady(false);
+  readyToken += 1;
+  readyWait = Promise.resolve();
 }
 
 function storage(): GuestKeyValueStorage {
-  if (!bound || boundSessionId == null) {
-    bindGuestAsyncStorageSession();
-  }
-  return bound!;
+  const session = boundSession;
+  const live = liveOwnerSession();
+  if (!facadeReady || !bound || !session || !live || live.id !== session.id) stale();
+  assertOwnerSessionActive(session);
+  return bound;
 }
 
 const AsyncStorage = {
-  getItem(key: string): Promise<string | null> {
+  async getItem(key: string): Promise<string | null> {
     const sessionStorage = storage();
     return sessionStorage.getItem(key);
   },
-  setItem(key: string, value: string): Promise<void> {
+  async setItem(key: string, value: string): Promise<void> {
     const sessionStorage = storage();
     return sessionStorage.setItem(key, value);
   },
-  removeItem(key: string): Promise<void> {
+  async removeItem(key: string): Promise<void> {
     const sessionStorage = storage();
     return sessionStorage.removeItem(key);
   },
-  updateItem(key: string, update: (current: string | null) => string | null): Promise<void> {
+  async updateItem(key: string, update: (current: string | null) => string | null): Promise<void> {
     const sessionStorage = storage();
     return sessionStorage.updateItem(key, update);
   },
@@ -52,15 +91,15 @@ const AsyncStorage = {
     for (const key of keys) pairs.push([key, await sessionStorage.getItem(key)]);
     return pairs;
   },
-  multiSet(pairs: readonly [string, string][]): Promise<void> {
+  async multiSet(pairs: readonly [string, string][]): Promise<void> {
     const sessionStorage = storage();
     return sessionStorage.multiSet(pairs);
   },
-  multiRemove(keys: readonly string[]): Promise<void> {
+  async multiRemove(keys: readonly string[]): Promise<void> {
     const sessionStorage = storage();
     return sessionStorage.multiRemove([...keys]);
   },
-  getAllKeys(): Promise<readonly string[]> {
+  async getAllKeys(): Promise<readonly string[]> {
     const sessionStorage = storage();
     return sessionStorage.getAllKeys();
   },

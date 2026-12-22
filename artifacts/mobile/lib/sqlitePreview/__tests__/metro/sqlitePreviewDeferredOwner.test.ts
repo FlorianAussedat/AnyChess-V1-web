@@ -30,6 +30,7 @@ import { requireActiveOwnerSession } from '../../ownerSessionContext.ts';
 import guestAsyncStorage, {
   bindGuestAsyncStorageSession,
   clearGuestAsyncStorageSession,
+  waitForGuestAsyncStorageSession,
 } from '../../guestAsyncStorage.ts';
 
 async function exists(path: string): Promise<boolean> {
@@ -88,6 +89,7 @@ async function admitGuest(guestPath: string) {
   setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(guestPath));
   admitGuestAccessForTests(space('guest', 'guest-space'));
   bindGuestAsyncStorageSession(requireActiveOwnerSession());
+  await waitForGuestAsyncStorageSession();
 }
 
 async function switchToAccount(accountPath: string, owner: string) {
@@ -95,6 +97,7 @@ async function switchToAccount(accountPath: string, owner: string) {
   setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(accountPath));
   admitGuestAccessForTests(space(owner, 'account-space'));
   bindGuestAsyncStorageSession(requireActiveOwnerSession());
+  await waitForGuestAsyncStorageSession();
 }
 
 describe('SQLite preview Metro deferred owner binding', { concurrency: false }, () => {
@@ -158,9 +161,10 @@ describe('SQLite preview Metro deferred owner binding', { concurrency: false }, 
       const key = 'anychess.metro.deferred.v1';
       const block = serializedUpdate(rawAsyncKeyValueStorage, key, () => gate);
       const write = rawAsyncKeyValueStorage.setItem(key, 'guest-doc');
+      const writeRejected = assert.rejects(() => write, /sqlitepreview_stale_session/);
       await switchToAccount(files.accountPath, files.owner);
       release();
-      await assert.rejects(() => write, /sqlitepreview_stale_session/);
+      await writeRejected;
       await block;
       assert.equal(kv(files.guestPath, key), null);
       assert.equal(kv(files.accountPath, key), null);

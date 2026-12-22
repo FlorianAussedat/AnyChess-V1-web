@@ -41,7 +41,8 @@ import {
   setGuestBackupRuntimeForTests,
 } from '../guestBackupSession.ts';
 import { PgnCommentTranslationStore } from '../../pgnComments/PgnCommentTranslationStore.ts';
-import { guestKeyValueStorage } from '../guestKeyValueStorage.ts';
+import { captureOwnerKeyValueStorage } from '../guestKeyValueStorage.ts';
+import { requireActiveOwnerSession } from '../ownerSessionContext.ts';
 import { PreferencesStore } from '../../preferences/PreferencesStore.ts';
 import { OpeningMasteryStore } from '../../repertoire/OpeningMasteryStore.ts';
 import { OpeningStatsStore } from '../../openingStats/OpeningStatsStore.ts';
@@ -264,10 +265,11 @@ describe('SQLite preview account isolation hardening', { concurrency: false }, (
         OPENING_STATS_META_KEY,
         JSON.stringify({ schemaVersion: 1, batchMonths: ['2026-01'], updatedAt: '2026-01-01T00:00:00.000Z', tombstones: [] }),
       );
-      const translations = new PgnCommentTranslationStore(guestKeyValueStorage);
-      const preferences = new PreferencesStore(guestKeyValueStorage);
-      const mastery = new OpeningMasteryStore(guestKeyValueStorage);
-      const stats = new OpeningStatsStore(guestKeyValueStorage);
+      const guestStorage = captureOwnerKeyValueStorage(requireActiveOwnerSession());
+      const translations = new PgnCommentTranslationStore(guestStorage);
+      const preferences = new PreferencesStore(guestStorage);
+      const mastery = new OpeningMasteryStore(guestStorage);
+      const stats = new OpeningStatsStore(guestStorage);
       await translations.ensureLoaded();
       await preferences.ensureLoaded();
       const guestPrefsBefore = kv(world.guestPath, StorageKeys.userPreferences.key);
@@ -287,13 +289,21 @@ describe('SQLite preview account isolation hardening', { concurrency: false }, (
       assert.equal(Object.values(translations.getSnapshot().records)[0]?.translatedText, undefined);
       assert.notEqual(preferences.getPreferences().language, 'en');
       assert.equal(mastery.getSnapshot().lines['file-a:path-a'], undefined);
-      await translations.ensureLoaded();
-      await preferences.ensureLoaded();
-      await mastery.ensureLoaded();
-      const accountMeta = await stats.loadMeta();
+      const accountStorage = captureOwnerKeyValueStorage(requireActiveOwnerSession());
+      const accountTranslations = new PgnCommentTranslationStore(accountStorage);
+      const accountPreferences = new PreferencesStore(accountStorage);
+      const accountMastery = new OpeningMasteryStore(accountStorage);
+      const accountStats = new OpeningStatsStore(accountStorage);
+      await assert.rejects(() => guestStorage.getItem(StorageKeys.userPreferences.key), /sqlitepreview_stale_session/);
+      await accountTranslations.ensureLoaded();
+      await accountPreferences.ensureLoaded();
+      await accountMastery.ensureLoaded();
+      const accountMeta = await accountStats.loadMeta();
+      assert.equal(Object.keys(accountTranslations.getSnapshot().records).length, 0);
       assert.equal(Object.keys(translations.getSnapshot().records).length, 0);
       assert.equal(kv(world.guestPath, StorageKeys.userPreferences.key), guestPrefsBefore);
       assert.notEqual(kv(accountPath, StorageKeys.userPreferences.key), guestPrefsBefore);
+      assert.equal(accountMastery.getSnapshot().lines['file-a:path-a'], undefined);
       assert.equal(mastery.getSnapshot().lines['file-a:path-a'], undefined);
       assert.equal(accountMeta.batchMonths.includes('2026-01'), false);
       assert.equal(kv(accountPath, StorageKeys.pgnCommentTranslations.key), null);

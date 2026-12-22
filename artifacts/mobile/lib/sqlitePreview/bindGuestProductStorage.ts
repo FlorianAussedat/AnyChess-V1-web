@@ -12,7 +12,7 @@ import { hydrateCloudSession } from '../cloud/cloudStore.ts';
 import { isSupabaseConfigured } from '../cloud/supabaseConfig.ts';
 import { acquireGuestDatabase, admitGuestAccess, readGuestDocument, writeGuestDocument } from './guestAccess.ts';
 import { createGuestGameLibraryStore } from './guestLibraryStore.ts';
-import { bindGuestAsyncStorageSession } from './guestAsyncStorage.ts';
+import { bindGuestAsyncStorageSession, waitForGuestAsyncStorageSession } from './guestAsyncStorage.ts';
 import { requireActiveOwnerSession } from './ownerSessionContext.ts';
 import { SqlitePreviewError } from './errors.ts';
 import { adoptRecordedGuestProgress, GUEST_LANGUAGE_KEY } from './guestProgress.ts';
@@ -65,6 +65,7 @@ export async function bindGuestProductStorage(options?: { force?: boolean }): Pr
     const db = await acquireGuestDatabase(session);
     bindOpeningsSqliteDatabase(db);
     bindGuestAsyncStorageSession(session);
+    await waitForGuestAsyncStorageSession();
     setActiveGameLibraryStore(createGuestGameLibraryStore(session));
     bound = true;
   }

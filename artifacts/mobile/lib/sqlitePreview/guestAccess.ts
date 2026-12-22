@@ -330,17 +330,20 @@ export async function withGuestDatabase<T>(
   work: (db: OpeningsSqlDatabase, spaceId: string) => Promise<T>,
   session?: OwnerSessionContext,
 ): Promise<T> {
+  if (restoreHold) throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
   const started = session ?? liveOwnerSession();
+  if (!started) staleConnection();
+  if (started.lifecycle !== 'active') staleConnection();
   const lease = captureSessionLease();
   const run = flight.then(async () => {
     assertGuestDatabaseAvailable();
     const execute = async (context: OwnerSessionContext) => {
       assertGuestDatabaseAvailable();
       assertSessionLease(lease);
-      if (started && started.id !== context.id) staleConnection();
-      const space = admitted ?? (await admitGuestAccess());
-      if (space.status === 'protected' || !space.spaceId) {
-        throw new SqlitePreviewError(space.reason ?? 'sqlitepreview_protected');
+      if (started.id !== context.id) staleConnection();
+      const space = admitted;
+      if (!space || space.status === 'protected' || !space.spaceId) {
+        throw new SqlitePreviewError(space?.reason ?? 'sqlitepreview_protected');
       }
       assertSessionLease(lease);
       if (space.owner && space.owner !== context.owner) staleConnection();
@@ -351,14 +354,7 @@ export async function withGuestDatabase<T>(
       if (context.lifecycle !== 'active') staleConnection();
       return result;
     };
-    if (started) {
-      return runInOwnerSession(execute, started);
-    }
-    const space = admitted ?? (await admitGuestAccess());
-    if (space.status === 'protected' || !space.spaceId) {
-      throw new SqlitePreviewError(space.reason ?? 'sqlitepreview_protected');
-    }
-    return runInOwnerSession(execute);
+    return runInOwnerSession(execute, started);
   });
   flight = run.then(
     () => undefined,

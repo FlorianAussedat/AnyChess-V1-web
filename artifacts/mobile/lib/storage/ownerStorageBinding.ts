@@ -3,6 +3,7 @@
  * The historical AsyncStorage path stays unchanged until the Metro facade
  * installs a capture hook. Capture happens synchronously when the operation
  * is requested, before any queue wait.
+ * When the facade is installed, a missing capture refuses the operation.
  */
 import type { KeyValueStorage } from './KeyValueStorage.ts';
 
@@ -26,6 +27,10 @@ export function installOwnerStorageBinding(hooks: {
   backendHook = hooks?.bindBackend ?? null;
 }
 
+export function ownerStorageBindingInstalled(): boolean {
+  return captureHook != null;
+}
+
 export function captureSerializedOwnerOperation(storage: object): SerializedOwnerCapture | null {
   return captureHook?.(storage) ?? null;
 }
@@ -40,8 +45,8 @@ export async function runSerializedOwnerOperation<T>(
   action: ((bound: KeyValueStorage) => Promise<T>) | (() => Promise<T>),
 ): Promise<T> {
   if (!captured) return (action as (bound: KeyValueStorage) => Promise<T>)(storage as KeyValueStorage);
-  // Refuse before the queued action can touch another owner's database.
+  // The queued action may run only on the session captured when it was requested.
+  // The bound storage is the authority. Callback arity is not the guarantee.
   captured.assertActive();
-  if (action.length < 1) throw new Error('sqlitepreview_storage_operation_unbound');
   return (action as (bound: KeyValueStorage) => Promise<T>)(captured.storage);
 }

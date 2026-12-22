@@ -29,6 +29,7 @@ import { createNodeGenerationBackupRuntime } from '../nodeBackupRuntime.ts';
 import guestAsyncStorage, {
   bindGuestAsyncStorageSession,
   clearGuestAsyncStorageSession,
+  waitForGuestAsyncStorageSession,
 } from '../guestAsyncStorage.ts';
 
 const mobileRoot = join(dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -123,6 +124,7 @@ describe('SQLite preview owner finalization', { concurrency: false }, () => {
       setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(world.guestPath));
       admitGuestAccessForTests(space('guest', 'guest-space'));
       bindGuestAsyncStorageSession(requireActiveOwnerSession());
+      await waitForGuestAsyncStorageSession();
       const guestSession = requireActiveOwnerSession();
       const writes = Promise.all([
         guestAsyncStorage.setItem('concurrent-a', 'guest'),
@@ -134,6 +136,7 @@ describe('SQLite preview owner finalization', { concurrency: false }, () => {
       await switchTo(accountPath, owner, 'account-space-b');
       await assert.rejects(() => guestAsyncStorage.getItem('concurrent-a'), /sqlitepreview_stale_session/);
       bindGuestAsyncStorageSession(requireActiveOwnerSession());
+      await waitForGuestAsyncStorageSession();
       await guestAsyncStorage.setItem('concurrent-a', 'account');
       assert.equal(await guestAsyncStorage.getItem('concurrent-a'), 'account');
       const stale = bindOwnerKeyValueStorage(guestSession);

@@ -177,11 +177,14 @@ async function openNativeSnapshot(path: string) {
   const directory = backupDirname(path);
   const name = backupBasename(path);
   const opened = await sqlite.openDatabaseAsync(name, { useNewConnection: true }, directory);
+  let connectOwnsClose = false;
   try {
     const { ExpoSqlDatabase } = await import('../openingsSqlite/ExpoSqlDatabase.ts');
+    // connect closes the native handle when initialization fails.
+    connectOwnsClose = true;
     return await ExpoSqlDatabase.connect(opened as never, opened.databasePath ?? null);
   } catch (error) {
-    await closeOpened(opened);
+    if (!connectOwnsClose) await closeOpened(opened);
     throw error;
   }
 }
@@ -196,21 +199,12 @@ export async function readNativeGuestBackupInventory(path: string): Promise<Gues
 }
 
 async function validateNativeSnapshot(path: string, spaceId: string, generation: string, expectedOwner: string) {
-  const sqlite = await loadSqlite();
-  const directory = backupDirname(path);
-  const name = backupBasename(path);
-  const opened = await sqlite.openDatabaseAsync(name, { useNewConnection: true }, directory);
-  let db: Awaited<ReturnType<typeof openNativeSnapshot>> | null = null;
+  const db = await openNativeSnapshot(path);
   try {
-    const { ExpoSqlDatabase } = await import('../openingsSqlite/ExpoSqlDatabase.ts');
-    db = await ExpoSqlDatabase.connect(opened as never, opened.databasePath ?? null);
     if (!expectedOwner) throw new SqlitePreviewError('sqlitepreview_backup_identity_mismatch');
     return await validateGuestSnapshot(db, spaceId, generation, expectedOwner);
-  } catch (error) {
-    if (!db) await closeOpened(opened);
-    throw error;
   } finally {
-    if (db) await db.close();
+    await db.close();
   }
 }
 
