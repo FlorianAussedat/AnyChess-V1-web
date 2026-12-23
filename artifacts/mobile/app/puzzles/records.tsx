@@ -29,13 +29,17 @@ export default function PuzzleRecordsScreen() {
   const { t } = useTranslation();
   const { top: topPad, bottom: bottomPad } = useAppSafeInsets();
   const [snapshot, setSnapshot] = useState<PuzzleStreakState>(emptyStreakState());
+  const [persistError, setPersistError] = useState<string | null>(null);
 
   const load = useCallback(() => {
     puzzleStreakStore
       .getSnapshot()
-      .then(setSnapshot)
-      .catch(() => setSnapshot(emptyStreakState()));
-  }, []);
+      .then((next) => {
+        setSnapshot(next);
+        setPersistError(null);
+      })
+      .catch(() => setPersistError(t('puzzle.persistFailed')));
+  }, [t]);
 
   useEffect(() => {
     load();
@@ -49,7 +53,9 @@ export default function PuzzleRecordsScreen() {
     confirmAction(
       t('records.resetTitle'),
       t('records.tacticsResetBody'),
-      () => { void puzzleStreakStore.resetAll().then(load); },
+      () => {
+        void puzzleStreakStore.resetAll().then(load).catch(() => setPersistError(t('puzzle.persistFailed')));
+      },
       { destructive: true, confirmLabel: t('common.reset') },
     );
 
@@ -68,6 +74,12 @@ export default function PuzzleRecordsScreen() {
       <Text style={{ color: colors.mutedForeground, fontFamily: 'Inter_400Regular' }}>
         {t('records.puzzleSubtitle')}
       </Text>
+
+      {!!persistError && (
+        <Text style={{ color: colors.destructive, fontFamily: 'Inter_500Medium' }}>
+          {persistError}
+        </Text>
+      )}
 
       {bandIds.length === 0 ? (
         <Text style={{ color: colors.mutedForeground, fontFamily: 'Inter_400Regular' }}>

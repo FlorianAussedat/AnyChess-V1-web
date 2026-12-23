@@ -23,6 +23,8 @@ export function PuzzleSettingsPhase() {
     pieceCountBandId,
     startPuzzle,
     loadError,
+    persistError,
+    retryPersist,
     submode,
     backToHub,
   } = usePuzzle();
@@ -95,6 +97,24 @@ export function PuzzleSettingsPhase() {
         />
 
         {starting && <ActivityIndicator color={colors.primary} />}
+        {!!persistError && (
+          <View
+            style={[
+              puzzleStyles.statusCard,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+          >
+            <Text style={{ color: colors.destructive, fontFamily: 'Inter_500Medium' }}>
+              {persistError}
+            </Text>
+            <Text
+              onPress={() => void retryPersist()}
+              style={{ color: colors.primary, fontFamily: 'Inter_600SemiBold', marginTop: 4 }}
+            >
+              {t('puzzle.retrySave')}
+            </Text>
+          </View>
+        )}
         {!!loadError && (
           <View
             style={[

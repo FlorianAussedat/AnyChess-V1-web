@@ -286,6 +286,16 @@ Résultat de cette livraison, après `pnpm install --frozen-lockfile` depuis un 
 
 Résultat de cette correction, sans réinstallation : `pnpm run test:sqlite-preview` 164 réussites Node, puis 7 réussites Metro, code 0. Les 163 tests Node précédents restent dans ce total ; le cas ajouté est le nouveau fichier SQLite. `puzzleHistoryStorage.test.ts` : 4 réussites. `pnpm exec tsc -p tsconfig.json --noEmit` code 0. `pnpm run typecheck` code 2 : seul `sqlitePreviewS0.test.ts` échoue encore, sur `EXPO_PUBLIC_APP_CLIENT`. Aucune APK n’a été compilée.
 
+## Séries et erreurs de persistance des puzzles
+
+`PuzzleStreakStore.recordResult` et `resetAll` appliquent la mutation dans `updateItem`, contre le document présent au moment de l’écriture. Les règles de série restent celles de `applyStreakResult` : une résolution propre incrémente la série et le record, un échec remet la série à zéro sans baisser le record, une résolution avec aide ne modifie pas la série. Les horodatages `scoredAt` et `updatedAt` du document de score sont conservés.
+
+`PuzzleAttemptPersistence` enregistre l’historique et la série séparément. Une reprise ne réécrit que la partie non confirmée. `PuzzleContext` affiche `puzzle.persistFailed` lorsqu’une écriture ou une lecture de série échoue, et ne met à jour la série affichée qu’après une écriture confirmée. L’entraînement continue : le résultat reste visible, avec une reprise d’enregistrement. La page des records de puzzles affiche la même erreur si la lecture ou la remise à zéro échoue, au lieu de présenter un échec comme une absence de records.
+
+`sqlitePreviewPuzzleStreak.test.ts` enregistre quatre séries concurrentes, relit le fichier après fermeture et réouverture, fait échouer l’écriture de série après un historique déjà enregistré, reprend seulement la série, puis vérifie l’isolation du propriétaire suivant.
+
+Résultat de cette passe, sans réinstallation : `pnpm run test:sqlite-preview` 165 réussites Node, puis 7 réussites Metro, code 0. Les 171 tests précédents restent dans ce total. `pnpm exec tsc -p tsconfig.json --noEmit` code 0. `pnpm run typecheck` code 2 : seul `sqlitePreviewS0.test.ts` échoue encore, sur `EXPO_PUBLIC_APP_CLIENT`. Aucune APK n’a été compilée.
+
 ## Recette Android de la prochaine APK
 
 Ne pas compiler cette APK dans ce lot. Sur le Pixel, avec des comptes fictifs uniquement :

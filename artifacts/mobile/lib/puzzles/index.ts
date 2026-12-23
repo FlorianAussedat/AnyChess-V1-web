@@ -31,6 +31,11 @@ export { filterBoardPieces, type PieceRevealFilter } from './boardDisplay.ts';
 
 export { PuzzleRepository, puzzleRepository } from './PuzzleRepository.ts';
 export { PuzzleHistoryStorage, puzzleHistoryStorage } from './PuzzleHistoryStorage.ts';
+export {
+  PuzzleAttemptPersistence,
+  type PuzzleAttemptPersistRequest,
+  type PuzzleAttemptPersistResult,
+} from './puzzleAttemptPersistence.ts';
 export { selectPuzzle, filterPuzzles, countPiecesAfterSetup } from './PuzzleSelector.ts';
 export type { SelectPuzzleOptions, PuzzleSource } from './PuzzleSelector.ts';
 export { PuzzleSession } from './PuzzleSession.ts';
