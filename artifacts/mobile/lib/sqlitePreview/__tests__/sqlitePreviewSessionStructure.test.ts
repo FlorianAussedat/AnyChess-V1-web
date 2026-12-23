@@ -34,7 +34,7 @@ import {
   retiredOwnerSessionCountForTests,
   runInOwnerSession,
 } from '../ownerSessionContext.ts';
-import type { OpeningsSqlDatabase } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
+import type { OpeningsSqlDatabase, SqlValue } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { getFavoriteIds, toggleFavorite, clearFavoritesCache } from '../../defendDraw/favoritesStore.ts';
 import { sessionAnalysisStore } from '../../analysis/sessionAnalysisStore.ts';
 import { resumeInterruptedRestore } from '../generationBackupProtocol.ts';
@@ -547,13 +547,13 @@ describe('SQLite preview structural session isolation', { concurrency: false }, 
     const fake: OpeningsSqlDatabase = {
       async exec() {},
       async run() {},
-      async getFirst() {
+      async getFirst<T extends Record<string, SqlValue>>(): Promise<T | null> {
         await firstGate;
-        return { value: 'A' };
+        return { value: 'A' } as unknown as T;
       },
-      async getAll() {
+      async getAll<T extends Record<string, SqlValue>>(): Promise<T[]> {
         await allGate;
-        return [{ value: 'A' }];
+        return [{ value: 'A' }] as unknown as T[];
       },
       async withTransaction(fn) {
         return fn(fake);

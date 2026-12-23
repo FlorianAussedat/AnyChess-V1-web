@@ -42,6 +42,8 @@ let shared: OpeningsSqlDatabase | null = null;
 let sharedContextId: number | null = null;
 let opens = 0;
 let restoreHold = false;
+/** Incremented when a close barrier starts. Operations admitted before that stay drainable. */
+let closeGeneration = 0;
 let restoreEntryWaiters: Array<() => void> = [];
 let connectionEpoch = 0;
 let acquisitions = 0;
@@ -60,6 +62,7 @@ function resetAccessState(): void {
   sharedContextId = null;
   opens = 0;
   restoreHold = false;
+  closeGeneration = 0;
   restoreEntryWaiters = [];
   connectionEpoch = 0;
   acquisitions = 0;
@@ -93,6 +96,15 @@ export async function closeSharedGuestDatabase(): Promise<void> {
 
 export function guestRestoreInProgress(): boolean {
   return restoreHold;
+}
+
+/** Generation captured by a storage call that started before the close barrier. */
+export function guestCloseGeneration(): number {
+  return closeGeneration;
+}
+
+function admittedBeforeClose(startedGeneration: number): boolean {
+  return restoreHold && startedGeneration + 1 === closeGeneration;
 }
 
 /** Resolves when restore has actually entered the hold, not after a delay. */
@@ -176,16 +188,20 @@ async function flushLiveOwnerWrites(): Promise<void> {
   await flushOwnerPrivateSessionWrites();
 }
 
-/** Block new connections, invalidate in-flight leases, drain work, then close the live handle. */
+/**
+ * Flush pending writes, refuse new business access, finish operations already
+ * admitted on this owner, then seal and close the live handle.
+ */
 export async function beginGuestDatabaseRestore(): Promise<void> {
   await flushLiveOwnerWrites();
   restoreHold = true;
+  closeGeneration += 1;
   const entered = restoreEntryWaiters;
   restoreEntryWaiters = [];
   for (const resolve of entered) resolve();
+  await flight;
   connectionEpoch += 1;
   sealOwnerSession('closing');
-  await flight;
   await acquisitionIdle;
   await acquireChain;
   await closeSharedGuestDatabase();
@@ -220,14 +236,13 @@ export async function beginSqlitePreviewOwnerTransition(): Promise<void> {
   }
   transitionOpen = true;
   await flushLiveOwnerWrites();
+  await beginGuestDatabaseRestore();
   const current = captureSessionLease();
   publishSessionLease({
     owner: current.owner,
     epoch: current.epoch + 1,
     spaceId: current.spaceId,
   });
-  sealOwnerSession('closing');
-  await beginGuestDatabaseRestore();
 }
 
 export function endSqlitePreviewOwnerTransition(): void {
@@ -235,8 +250,12 @@ export function endSqlitePreviewOwnerTransition(): void {
   endGuestDatabaseRestore();
 }
 
-async function acquireUnlocked(context: OwnerSessionContext, lease: SessionLease): Promise<OpeningsSqlDatabase> {
-  assertGuestDatabaseAvailable();
+async function acquireUnlocked(
+  context: OwnerSessionContext,
+  lease: SessionLease,
+  drain = false,
+): Promise<OpeningsSqlDatabase> {
+  if (!drain) assertGuestDatabaseAvailable();
   const epoch = connectionEpoch;
   beginAcquisition();
   try {
@@ -249,6 +268,7 @@ async function acquireUnlocked(context: OwnerSessionContext, lease: SessionLease
     ) {
       return bindOwnerSessionHandle(context, shared);
     }
+    if (drain) staleConnection();
     if (shared) {
       const stale = shared;
       shared = null;
@@ -292,13 +312,16 @@ async function acquireUnlocked(context: OwnerSessionContext, lease: SessionLease
 }
 
 /** One connection for the admitted owner session. Callers must not close it. */
-export async function acquireGuestDatabase(context?: OwnerSessionContext): Promise<OpeningsSqlDatabase> {
-  assertGuestDatabaseAvailable();
+export async function acquireGuestDatabase(
+  context?: OwnerSessionContext,
+  drain = false,
+): Promise<OpeningsSqlDatabase> {
+  if (!drain) assertGuestDatabaseAvailable();
   const session = operationContext(context);
   const lease = captureSessionLease();
   const run = acquireChain.then(
-    () => acquireUnlocked(session, lease),
-    () => acquireUnlocked(session, lease),
+    () => acquireUnlocked(session, lease, drain),
+    () => acquireUnlocked(session, lease, drain),
   );
   acquireChain = run.then(
     () => undefined,
@@ -349,16 +372,19 @@ export async function admitGuestAccess(): Promise<GuestSpaceResult> {
 export async function withGuestDatabase<T>(
   work: (db: OpeningsSqlDatabase, spaceId: string) => Promise<T>,
   session?: OwnerSessionContext,
+  startedGeneration: number = closeGeneration,
 ): Promise<T> {
-  if (restoreHold) throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
+  const draining = admittedBeforeClose(startedGeneration);
+  if (restoreHold && !draining) throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
   const started = session ?? liveOwnerSession();
   if (!started) staleConnection();
   if (started.lifecycle !== 'active') staleConnection();
   const lease = captureSessionLease();
   const run = flight.then(async () => {
-    assertGuestDatabaseAvailable();
+    const drain = admittedBeforeClose(startedGeneration);
+    if (!drain) assertGuestDatabaseAvailable();
     const execute = async (context: OwnerSessionContext) => {
-      assertGuestDatabaseAvailable();
+      if (!drain) assertGuestDatabaseAvailable();
       assertSessionLease(lease);
       if (started.id !== context.id) staleConnection();
       const space = admitted;
@@ -367,7 +393,7 @@ export async function withGuestDatabase<T>(
       }
       assertSessionLease(lease);
       if (space.owner && space.owner !== context.owner) staleConnection();
-      const db = await acquireGuestDatabase(context);
+      const db = await acquireGuestDatabase(context, drain);
       assertSessionLease(lease);
       const result = await work(db, space.spaceId);
       assertSessionLease(lease);

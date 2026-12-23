@@ -33,11 +33,16 @@ import { createNodeSqlitePreviewFs } from '../nodeFs.ts';
 import {
   acquireGuestDatabase,
   admitGuestAccessForTests,
+  beginGuestDatabaseRestore,
   beginSqlitePreviewOwnerTransition,
   bindSqlitePreviewDatabaseOpener,
   closeGuestDatabaseForTests,
+  endGuestDatabaseRestore,
   endSqlitePreviewOwnerTransition,
+  guestRestoreInProgress,
   setGuestDatabaseOpenerForTests,
+  withGuestDatabase,
+  writeGuestDocument,
 } from '../guestAccess.ts';
 import {
   captureActivitySessionsStorage,
@@ -346,6 +351,56 @@ describe('SQLite preview reader and remaining private consumers', { concurrency:
       setGuestDatabaseOpenerForTests(null);
       await closeGuestDatabaseForTests();
       endSqlitePreviewOwnerTransition();
+      await removeSqlitePreviewTempRoot(files.root);
+    }
+  });
+
+  it('finishes a write already admitted before owner change or restore closes the session', async () => {
+    const files = await world();
+    try {
+      setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(files.guestPath));
+      await admit(files.guestPath, 'guest', 'guest-space');
+
+      const conserve = async (key: string, close: () => Promise<void>) => {
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const blocker = withGuestDatabase(async () => {
+          await gate;
+        });
+        const writer = writeGuestDocument(key, 'saved-before-close');
+        const closing = close();
+        for (let attempt = 0; attempt < 50 && !guestRestoreInProgress(); attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        assert.equal(guestRestoreInProgress(), true);
+        await assert.rejects(() => writeGuestDocument(`${key}-late`, 'no'), /sqlitepreview_restore_in_progress|sqlitepreview_stale_session/);
+        release();
+        await blocker;
+        await writer;
+        await closing;
+        assert.equal(kv(files.guestPath, key), 'saved-before-close');
+        assert.equal(kv(files.guestPath, `${key}-late`), null);
+      };
+
+      await conserve('drain-transition', () => beginSqlitePreviewOwnerTransition());
+      endSqlitePreviewOwnerTransition();
+      await admit(files.guestPath, 'guest', 'guest-space');
+      await conserve('drain-restore', () => beginGuestDatabaseRestore());
+      endGuestDatabaseRestore();
+
+      await admit(files.accountPath, files.owner, 'account-space');
+      assert.equal(kv(files.accountPath, 'drain-transition'), null);
+      assert.equal(kv(files.accountPath, 'drain-restore'), null);
+      assert.equal(kv(files.guestPath, 'drain-transition'), 'saved-before-close');
+      assert.equal(kv(files.guestPath, 'drain-restore'), 'saved-before-close');
+    } finally {
+      admitGuestAccessForTests(null);
+      setGuestDatabaseOpenerForTests(null);
+      endSqlitePreviewOwnerTransition();
+      endGuestDatabaseRestore();
+      await closeGuestDatabaseForTests();
       await removeSqlitePreviewTempRoot(files.root);
     }
   });

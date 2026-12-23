@@ -5,7 +5,7 @@
  * An unbound reference never resolves the live session.
  */
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
-import { guestRestoreInProgress, withGuestDatabase } from './guestAccess.ts';
+import { guestCloseGeneration, guestRestoreInProgress, withGuestDatabase } from './guestAccess.ts';
 import { SqlitePreviewError } from './errors.ts';
 import {
   assertOwnerSessionActive,
@@ -39,12 +39,17 @@ export class GuestKeyValueStorage implements KeyValueStorage {
     return context;
   }
 
+  private turn(): { context: OwnerSessionContext; generation: number } {
+    const generation = guestCloseGeneration();
+    return { context: this.session(), generation };
+  }
+
   async getItem(key: string): Promise<string | null> {
-    const context = this.session();
+    const { context, generation } = this.turn();
     return withGuestDatabase(async (db) => {
       const row = await db.getFirst<{ value: string }>('SELECT value FROM kv_docs WHERE key = ?', [key]);
       return row?.value ?? null;
-    }, context);
+    }, context, generation);
   }
 
   async setItem(key: string, value: string): Promise<void> {
@@ -56,7 +61,7 @@ export class GuestKeyValueStorage implements KeyValueStorage {
   }
 
   async updateItem(key: string, update: (current: string | null) => string | null): Promise<void> {
-    const context = this.session();
+    const { context, generation } = this.turn();
     await withGuestDatabase(async (db) => {
       await db.withTransaction(async (tx) => {
         const row = await tx.getFirst<{ value: string }>('SELECT value FROM kv_docs WHERE key = ?', [key]);
@@ -72,11 +77,11 @@ export class GuestKeyValueStorage implements KeyValueStorage {
         const reread = await tx.getFirst<{ value: string }>('SELECT value FROM kv_docs WHERE key = ?', [key]);
         if ((reread?.value ?? null) !== next) throw new Error('sqlitepreview_document_unreadable');
       });
-    }, context);
+    }, context, generation);
   }
 
   async multiSet(pairs: readonly [string, string][]): Promise<void> {
-    const context = this.session();
+    const { context, generation } = this.turn();
     await withGuestDatabase(async (db) => {
       await db.withTransaction(async (tx) => {
         for (const [index, [key, value]] of pairs.entries()) {
@@ -90,24 +95,24 @@ export class GuestKeyValueStorage implements KeyValueStorage {
           if (reread?.value !== value) throw new Error('sqlitepreview_document_unreadable');
         }
       });
-    }, context);
+    }, context, generation);
   }
 
   async multiRemove(keys: string[]): Promise<void> {
-    const context = this.session();
+    const { context, generation } = this.turn();
     await withGuestDatabase(async (db) => {
       await db.withTransaction(async (tx) => {
         for (const key of keys) await tx.run('DELETE FROM kv_docs WHERE key = ?', [key]);
       });
-    }, context);
+    }, context, generation);
   }
 
   async getAllKeys(): Promise<readonly string[]> {
-    const context = this.session();
+    const { context, generation } = this.turn();
     return withGuestDatabase(async (db) => {
       const rows = await db.getAll<{ key: string }>('SELECT key FROM kv_docs ORDER BY key');
       return rows.map((row) => row.key);
-    }, context);
+    }, context, generation);
   }
 }
 
