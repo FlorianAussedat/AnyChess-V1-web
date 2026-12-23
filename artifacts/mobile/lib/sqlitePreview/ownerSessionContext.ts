@@ -22,7 +22,7 @@ export type OwnerSessionContext = {
 
 let nextId = 1;
 let live: OwnerSessionContext | null = null;
-const retired: OwnerSessionContext[] = [];
+let retiredCount = 0;
 let sessionClosedListener: (() => void) | null = null;
 
 export function setOwnerSessionClosedListener(listener: (() => void) | null): void {
@@ -109,7 +109,7 @@ export function closeOwnerSession(lifecycle: 'closed' | 'protected' = 'closed'):
   }
   context.lifecycle = lifecycle;
   context.connection = null;
-  retired.push(context);
+  retiredCount += 1;
   sealPrivateDataScope();
   sessionClosedListener?.();
 }
@@ -138,25 +138,33 @@ export function bindOwnerSessionHandle(
     async exec(sql: string) {
       guard();
       await db.exec(sql);
+      guard();
     },
     async run(sql: string, params?: readonly SqlValue[]) {
       guard();
       await db.run(sql, params);
+      guard();
     },
     async getFirst<T extends Record<string, SqlValue>>(sql: string, params?: readonly SqlValue[]) {
       guard();
-      return db.getFirst<T>(sql, params);
+      const row = await db.getFirst<T>(sql, params);
+      guard();
+      return row;
     },
     async getAll<T extends Record<string, SqlValue>>(sql: string, params?: readonly SqlValue[]) {
       guard();
-      return db.getAll<T>(sql, params);
+      const rows = await db.getAll<T>(sql, params);
+      guard();
+      return rows;
     },
     async withTransaction<T>(fn: (tx: OpeningsSqlDatabase) => Promise<T>) {
       guard();
-      return db.withTransaction(async (tx) => {
+      const result = await db.withTransaction(async (tx) => {
         guard();
         return fn(bindOwnerSessionHandle(context, tx));
       });
+      guard();
+      return result;
     },
     async close() {
       stale();
@@ -169,12 +177,13 @@ export function resetOwnerSessionForTests(): void {
   if (live) {
     live.lifecycle = 'closed';
     live.connection = null;
-    retired.push(live);
+    retiredCount += 1;
   }
   live = null;
+  retiredCount = 0;
   sessionClosedListener?.();
 }
 
 export function retiredOwnerSessionCountForTests(): number {
-  return retired.length;
+  return retiredCount;
 }

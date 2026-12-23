@@ -65,6 +65,8 @@ export {
   clearSharedGameSession,
   scheduleSaveSharedGameSession,
   flushSharedGameSession,
+  captureSharedGameSessionStore,
+  flushSharedGameSessionOnUnmount,
   peekSharedGameSession,
   validateSharedGameSession,
   SHARED_GAME_SESSION_VERSION,

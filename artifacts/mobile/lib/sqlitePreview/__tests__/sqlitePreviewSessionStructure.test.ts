@@ -26,7 +26,15 @@ import {
 import { createAccountSpace } from '../accountSpace.ts';
 import { accountDatabaseName } from '../ownerFiles.ts';
 import { captureOwnerKeyValueStorage } from '../guestKeyValueStorage.ts';
-import { requireActiveOwnerSession, runInOwnerSession } from '../ownerSessionContext.ts';
+import {
+  bindOwnerSessionHandle,
+  publishOwnerSession,
+  requireActiveOwnerSession,
+  resetOwnerSessionForTests,
+  retiredOwnerSessionCountForTests,
+  runInOwnerSession,
+} from '../ownerSessionContext.ts';
+import type { OpeningsSqlDatabase } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { getFavoriteIds, toggleFavorite, clearFavoritesCache } from '../../defendDraw/favoritesStore.ts';
 import { sessionAnalysisStore } from '../../analysis/sessionAnalysisStore.ts';
 import { resumeInterruptedRestore } from '../generationBackupProtocol.ts';
@@ -524,6 +532,63 @@ describe('SQLite preview structural session isolation', { concurrency: false }, 
       await closeGuestDatabaseForTests();
       await world.close();
     }
+  });
+
+  it('refuses a direct read that finishes after the owner session changed', async () => {
+    resetOwnerSessionForTests();
+    let releaseFirst!: () => void;
+    let releaseAll!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const allGate = new Promise<void>((resolve) => {
+      releaseAll = resolve;
+    });
+    const fake: OpeningsSqlDatabase = {
+      async exec() {},
+      async run() {},
+      async getFirst() {
+        await firstGate;
+        return { value: 'A' };
+      },
+      async getAll() {
+        await allGate;
+        return [{ value: 'A' }];
+      },
+      async withTransaction(fn) {
+        return fn(fake);
+      },
+      async close() {},
+    };
+    const sessionA = publishOwnerSession({
+      owner: 'guest',
+      spaceId: 'guest-space',
+      generation: '1',
+      epoch: 1,
+    });
+    const handle = bindOwnerSessionHandle(sessionA, fake);
+    const pendingFirst = handle.getFirst<{ value: string }>('SELECT value');
+    const pendingAll = handle.getAll<{ value: string }>('SELECT value');
+    publishOwnerSession({
+      owner: 'acct-aaaaaaaaaaaa',
+      spaceId: 'account-space',
+      generation: '1',
+      epoch: 2,
+    });
+    releaseFirst();
+    releaseAll();
+    await assert.rejects(pendingFirst, /sqlitepreview_stale_session/);
+    await assert.rejects(pendingAll, /sqlitepreview_stale_session/);
+    for (let index = 0; index < 1000; index += 1) {
+      publishOwnerSession({
+        owner: 'acct-aaaaaaaaaaaa',
+        spaceId: 'account-space',
+        generation: '1',
+        epoch: 2 + index,
+      });
+    }
+    assert.equal(retiredOwnerSessionCountForTests(), 1001);
+    resetOwnerSessionForTests();
   });
 
   it('keeps restore resume, boot order, and rebind rollback corrections', () => {

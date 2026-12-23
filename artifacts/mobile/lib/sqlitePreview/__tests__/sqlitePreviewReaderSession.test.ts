@@ -13,8 +13,11 @@ import { bindOpeningsSqliteDatabase } from '../../openingsSqlite/openingsDbSingl
 import { parseReaderPgn } from '../../gameReader/parseReaderPgn.ts';
 import { createGameReaderState } from '../../gameReader/gameReaderState.ts';
 import {
+  captureSharedGameSessionStore,
   flushSharedGameSession,
+  flushSharedGameSessionOnUnmount,
   loadSharedGameSession,
+  peekSharedGameSession,
   saveSharedGameSession,
   scheduleSaveSharedGameSession,
 } from '../../gameReader/sharedReaderPosition.ts';
@@ -203,6 +206,48 @@ describe('SQLite preview reader and remaining private consumers', { concurrency:
       await assert.rejects(async () => screenRecords.loadBest(), /sqlitepreview_stale_session/);
       assert.throws(() => activeScoreOwner(), /sqlitepreview_stale_session/);
     } finally {
+      admitGuestAccessForTests(null);
+      setGuestDatabaseOpenerForTests(null);
+      await closeGuestDatabaseForTests();
+      await removeSqlitePreviewTempRoot(files.root);
+    }
+  });
+
+  it('unmounts the captured reader store without flushing the next owner', async () => {
+    const files = await world();
+    const rejected: unknown[] = [];
+    const onReject = (reason: unknown) => {
+      rejected.push(reason);
+    };
+    process.on('unhandledRejection', onReject);
+    try {
+      setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(files.guestPath));
+      await admit(files.guestPath, 'guest', 'guest-space');
+      const guestStore = captureSharedGameSessionStore();
+      scheduleSaveSharedGameSession(readerInput('game-unmount-a'));
+      admitGuestAccessForTests(null);
+      await closeGuestDatabaseForTests();
+      flushSharedGameSessionOnUnmount(guestStore);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.deepEqual(rejected, []);
+
+      await admit(files.accountPath, files.owner, 'account-space');
+      const accountStore = captureSharedGameSessionStore();
+      scheduleSaveSharedGameSession({
+        ...readerInput('game-unmount-b'),
+        boardFlipped: true,
+      });
+      flushSharedGameSessionOnUnmount(guestStore);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.deepEqual(rejected, []);
+      assert.equal(peekSharedGameSession('game-unmount-b')?.boardFlipped, true);
+      assert.equal(kv(files.accountPath, StorageKeys.gameSession.key), null);
+
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      assert.match(kv(files.accountPath, StorageKeys.gameSession.key) ?? '', /game-unmount-b/);
+      await accountStore.flushSharedGameSession();
+    } finally {
+      process.off('unhandledRejection', onReject);
       admitGuestAccessForTests(null);
       setGuestDatabaseOpenerForTests(null);
       await closeGuestDatabaseForTests();

@@ -75,7 +75,8 @@ import {
 import { validateAnalysisFen } from '@/lib/gameLibrary/validateAnalysisFen';
 import {
   emptyReaderGame,
-  flushSharedGameSession,
+  captureSharedGameSessionStore,
+  flushSharedGameSessionOnUnmount,
   loadSharedGameSession,
   parseReaderPgn,
   readerGameFromImported,
@@ -155,8 +156,9 @@ export default function GameWorkspaceScreen() {
   const [saveNameDraft, setSaveNameDraft] = useState<string | null>(null);
 
   useEffect(() => {
+    const store = captureSharedGameSessionStore();
     return () => {
-      void flushSharedGameSession();
+      flushSharedGameSessionOnUnmount(store);
     };
   }, []);
 

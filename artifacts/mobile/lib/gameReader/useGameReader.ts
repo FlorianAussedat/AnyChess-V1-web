@@ -23,7 +23,8 @@ import {
   setBoardFlipped as setBoardFlippedState,
 } from './gameReaderState.ts';
 import {
-  flushSharedGameSession,
+  captureSharedGameSessionStore,
+  flushSharedGameSessionOnUnmount,
   scheduleSaveSharedGameSession,
   type SharedAnalysisCacheSummary,
 } from './sharedReaderPosition.ts';
@@ -177,8 +178,9 @@ export function useGameReader(
 
   useEffect(() => {
     if (!autosaveSession) return;
+    const store = captureSharedGameSessionStore();
     return () => {
-      void flushSharedGameSession();
+      flushSharedGameSessionOnUnmount(store);
     };
   }, [autosaveSession]);
 

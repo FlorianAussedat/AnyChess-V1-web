@@ -12,8 +12,12 @@ import { bindOpeningsSqliteDatabase } from '../../../openingsSqlite/openingsDbSi
 import { parseReaderPgn } from '../../../gameReader/parseReaderPgn.ts';
 import { createGameReaderState } from '../../../gameReader/gameReaderState.ts';
 import {
+  captureSharedGameSessionStore,
+  flushSharedGameSessionOnUnmount,
   loadSharedGameSession,
+  peekSharedGameSession,
   saveSharedGameSession,
+  scheduleSaveSharedGameSession,
 } from '../../../gameReader/sharedReaderPosition.ts';
 import { StorageKeys } from '../../../storage/StorageKeys.ts';
 import { SQLITE_PREVIEW_DB_NAME } from '../../constants.ts';
@@ -139,6 +143,29 @@ describe('Metro SQLite preview reader session', { concurrency: false }, () => {
       installOwnerPrivateStores(requireActiveOwnerSession());
       assert.equal((await loadSharedGameSession('metro-game'))?.boardFlipped, true);
       assert.equal(await loadSharedGameSession('metro-other'), null);
+
+      const guestStore = captureSharedGameSessionStore();
+      admitGuestAccessForTests(null);
+      flushSharedGameSessionOnUnmount(guestStore);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      bindSqlitePreviewDatabaseOpener(async () => NodeOpeningsSqlDatabase.open(accountPath));
+      admitGuestAccessForTests(space(owner, 'account-space'));
+      bindOpeningsSqliteDatabase(await acquireGuestDatabase());
+      bindGuestAsyncStorageSession(requireActiveOwnerSession());
+      installOwnerPrivateStores(requireActiveOwnerSession());
+      scheduleSaveSharedGameSession({
+        gameId: 'metro-pending-b',
+        game: { ...state.game, id: 'metro-pending-b' },
+        currentNodeId: state.currentNodeId,
+        activeLineNodeIds: state.activeLineNodeIds,
+        boardFlipped: false,
+        explorationOriginNodeId: null,
+      });
+      flushSharedGameSessionOnUnmount(guestStore);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(peekSharedGameSession('metro-pending-b')?.gameId, 'metro-pending-b');
+      assert.doesNotMatch(kv(accountPath, StorageKeys.gameSession.key) ?? '', /metro-pending-b/);
     } finally {
       admitGuestAccessForTests(null);
       setGuestDatabaseOpenerForTests(null);

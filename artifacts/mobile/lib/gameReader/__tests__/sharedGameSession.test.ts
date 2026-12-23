@@ -195,6 +195,115 @@ describe('shared game session save/restore', () => {
     await flushSharedGameSession();
     assert.ok(await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY));
   });
+
+  it('flush waits for an in-flight write, its rejection, and a later save', async () => {
+    let release!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let writes = 0;
+    const storage = new MemoryKeyValueStorage();
+    const delayed = {
+      getItem: (key: string) => storage.getItem(key),
+      setItem: async (key: string, value: string) => {
+        writes += 1;
+        if (writes === 1) {
+          entered();
+          await gate;
+        }
+        await storage.setItem(key, value);
+      },
+      removeItem: (key: string) => storage.removeItem(key),
+    };
+    __setSharedGameSessionStorageForTests(delayed, { debounceMs: 5 });
+    const parsed = parseReaderPgn(SHORT_PGN);
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    const state = createGameReaderState(parsed.game, 1);
+    const first = {
+      gameId: state.game.id,
+      game: state.game,
+      currentNodeId: state.currentNodeId,
+      activeLineNodeIds: state.activeLineNodeIds,
+      boardFlipped: false,
+      explorationOriginNodeId: null,
+    };
+    scheduleSaveSharedGameSession(first);
+    await started;
+    let flushed = false;
+    const flush = flushSharedGameSession().then((session) => {
+      flushed = true;
+      return session;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(flushed, false);
+    assert.equal(await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY), null);
+    release();
+    const saved = await flush;
+    assert.equal(flushed, true);
+    assert.equal(saved?.boardFlipped, false);
+    assert.match((await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY)) ?? '', /"boardFlipped":false/);
+
+    let releaseSecond!: () => void;
+    let enteredSecond!: () => void;
+    const secondGate = new Promise<void>((resolve) => {
+      releaseSecond = resolve;
+    });
+    const secondStarted = new Promise<void>((resolve) => {
+      enteredSecond = resolve;
+    });
+    writes = 0;
+    const rejecting = {
+      getItem: (key: string) => storage.getItem(key),
+      setItem: async () => {
+        enteredSecond();
+        await secondGate;
+        throw new Error('write_failed');
+      },
+      removeItem: (key: string) => storage.removeItem(key),
+    };
+    __setSharedGameSessionStorageForTests(rejecting, { debounceMs: 5 });
+    scheduleSaveSharedGameSession({ ...first, boardFlipped: true });
+    await secondStarted;
+    const failed = flushSharedGameSession();
+    releaseSecond();
+    await assert.rejects(failed, /write_failed/);
+
+    let releaseThird!: () => void;
+    let enteredThird!: () => void;
+    const thirdGate = new Promise<void>((resolve) => {
+      releaseThird = resolve;
+    });
+    const thirdStarted = new Promise<void>((resolve) => {
+      enteredThird = resolve;
+    });
+    writes = 0;
+    const ordered = {
+      getItem: (key: string) => storage.getItem(key),
+      setItem: async (key: string, value: string) => {
+        writes += 1;
+        if (writes === 1) {
+          enteredThird();
+          await thirdGate;
+        }
+        await storage.setItem(key, value);
+      },
+      removeItem: (key: string) => storage.removeItem(key),
+    };
+    __setSharedGameSessionStorageForTests(ordered, { debounceMs: 5 });
+    scheduleSaveSharedGameSession({ ...first, boardFlipped: false });
+    await thirdStarted;
+    scheduleSaveSharedGameSession({ ...first, boardFlipped: true });
+    const later = flushSharedGameSession();
+    releaseThird();
+    const latest = await later;
+    assert.equal(latest?.boardFlipped, true);
+    assert.match((await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY)) ?? '', /"boardFlipped":true/);
+  });
 });
 
 describe('exploration origin survival', () => {
