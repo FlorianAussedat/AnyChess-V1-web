@@ -278,9 +278,16 @@ export class SharedGameSessionStore {
     this.clearFailed = clearFailed;
   }
 
+  private writeInFlight(): boolean {
+    return Boolean(this.writeFlight || this.pendingSession || this.saveTimer);
+  }
+
+  private currentMutationFailed(): boolean {
+    return Boolean(this.lastWriteError && this.failedRevision === this.revision);
+  }
+
   private async writeSession(session: SharedGameSession, revision: number): Promise<void> {
     this.assertUsable();
-    if (revision < this.revision) return;
     try {
       await this.storage.setItem(SHARED_GAME_SESSION_STORAGE_KEY, JSON.stringify(session));
       this.markPersisted(revision);
@@ -293,7 +300,6 @@ export class SharedGameSessionStore {
 
   private async removeSession(revision: number): Promise<void> {
     this.assertUsable();
-    if (revision < this.revision) return;
     try {
       await this.storage.removeItem(SHARED_GAME_SESSION_STORAGE_KEY);
       this.markPersisted(revision);
@@ -302,6 +308,13 @@ export class SharedGameSessionStore {
       throw error;
     }
     this.assertUsable();
+  }
+
+  /** A flush retry stays on the revision captured when the retry was decided. */
+  private async retryCurrentMutation(revision: number, session: SharedGameSession | null, clear: boolean): Promise<void> {
+    if (revision !== this.revision) return;
+    if (clear) await this.removeSession(revision);
+    else if (session) await this.writeSession(session, revision);
   }
 
   /** Keep the in-flight write so flush cannot finish before persistence settles. */
@@ -377,13 +390,10 @@ export class SharedGameSessionStore {
       if (this.lastWriteError && this.failedRevision === this.revision) {
         if (retriedRevision === this.revision) throw this.lastWriteError;
         retriedRevision = this.revision;
-        if (this.clearFailed) {
-          await this.enqueueWrite(() => this.removeSession(this.revision));
-        } else if (this.unsavedSession) {
-          const retry = this.unsavedSession;
-          const retryRevision = this.revision;
-          await this.enqueueWrite(() => this.writeSession(retry, retryRevision));
-        }
+        const retryRevision = this.revision;
+        const retrySession = this.unsavedSession;
+        const retryClear = this.clearFailed;
+        await this.enqueueWrite(() => this.retryCurrentMutation(retryRevision, retrySession, retryClear));
         continue;
       }
       break;
@@ -393,34 +403,48 @@ export class SharedGameSessionStore {
   }
 
   async loadSharedGameSession(gameId?: string): Promise<SharedGameSession | null> {
-    this.assertUsable();
-    if (this.memorySession && (!gameId || this.memorySession.gameId === gameId)) {
-      return this.memorySession;
-    }
+    for (;;) {
+      this.assertUsable();
+      if (this.memorySession && (!gameId || this.memorySession.gameId === gameId)) {
+        return this.memorySession;
+      }
+      if (this.writeInFlight()) {
+        const tail = this.writeTail;
+        await tail;
+        continue;
+      }
+      if (this.currentMutationFailed()) {
+        if (this.clearFailed || !this.unsavedSession) return null;
+        if (gameId && this.unsavedSession.gameId !== gameId) return null;
+        return this.unsavedSession;
+      }
 
-    const revisionAtStart = this.revision;
-    const memoryAtStart = this.memorySession;
-    const result = await loadStoredJson<SharedGameSession | null>(
-      this.storage,
-      SHARED_GAME_SESSION_STORAGE_KEY,
-      null,
-      validateSharedGameSession,
-    );
-    this.assertUsable();
-    if (this.revision !== revisionAtStart || this.memorySession !== memoryAtStart) {
-      if (!this.memorySession) return null;
+      const revisionAtStart = this.revision;
+      const memoryAtStart = this.memorySession;
+      const result = await loadStoredJson<SharedGameSession | null>(
+        this.storage,
+        SHARED_GAME_SESSION_STORAGE_KEY,
+        null,
+        validateSharedGameSession,
+      );
+      this.assertUsable();
+      if (
+        this.revision !== revisionAtStart ||
+        this.memorySession !== memoryAtStart ||
+        this.writeInFlight() ||
+        this.currentMutationFailed()
+      ) {
+        continue;
+      }
+
+      if (result.status !== 'ok' || !result.value) {
+        return null;
+      }
+
+      this.memorySession = result.value;
       if (gameId && this.memorySession.gameId !== gameId) return null;
       return this.memorySession;
     }
-
-    if (result.status !== 'ok' || !result.value) {
-      if (gameId && this.memorySession?.gameId === gameId) return this.memorySession;
-      return null;
-    }
-
-    this.memorySession = result.value;
-    if (gameId && this.memorySession.gameId !== gameId) return null;
-    return this.memorySession;
   }
 
   peekSharedGameSession(gameId?: string): SharedGameSession | null {
