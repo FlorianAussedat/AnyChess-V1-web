@@ -100,3 +100,58 @@ P0 signifie incident critique nécessitant une mise en sécurité immédiate. P1
 |16|P4 · optimisation · M|Plusieurs fichiers candidats sans import et banques de données volumineuses. Gain d’effacement inconnu.|Mesurer leur inclusion réelle et conserver les chemins de récupération historiques tant qu’ils restent nécessaires.|
 
 Aucun de ces constats ne demande une fusion automatique. Les éléments à confirmer, leurs références de code, leur incidence et les scénarios d’acceptation sont détaillés dans les quatre annexes.
+
+## 5. Pourquoi les contre-audits ont demandé autant de cycles
+
+L’historique ne permet pas d’attribuer un défaut à un outil ou à une personne. Il montre en revanche que les critères de validation évoluaient après chaque correction. « Attendre une promesse », « avoir appelé le stockage », « retrouver le dernier état confirmé » et « ne pas bloquer l’interface » sont des propriétés différentes.
+
+|Étape du lecteur|Ce que la correction précédente ne démontrait pas|
+|---|---|
+|[e5b1390](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/258#issuecomment-7972781716)|Isoler les instances ne garantit ni la fin du travail en vol ni le traitement des retours obsolètes.|
+|[89b6f8b](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/258#issuecomment-7974206942)|Vider les files avant de fermer l’admission laisse une fenêtre aux événements tardifs.|
+|[3e38391](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/258#issuecomment-7976320491)|Retenter une ancienne erreur peut écraser une nouvelle intention déjà confirmée.|
+|[9d706a7](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/258#issuecomment-7977476904)|Ignorer une révision dépassée peut produire une réussite apparente pour une commande jamais exécutée.|
+|[89735f5](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/258#issuecomment-7977760960)|Les traces courtes sans vraie horloge passent. Une lecture d’un autre identifiant pendant le délai peut empêcher le minuteur de progresser.|
+|E, lecture du code uniquement|À `sharedReaderPosition.ts:149,174–241,313–389,482–521`, le lecteur sépare état logique, état durable, intention, génération et commandes. La lecture distingue une valeur connue du travail réellement en file. Ces changements traitent la cause identifiée. Tester coût et disponibilité de structuredClone sur le runtime embarqué avant de conclure. Aucun verdict sur cette PR dans ce bilan.|
+
+Trois décisions de méthode éviteraient de répéter ce cycle ailleurs.
+
+- **Définir le contrat avant la modification.** Pour chaque commande, spécifier sa portée, le moment où elle devient irrévocable, les cas de remplacement et le résultat visible. Un enregistrement différé peut être remplacé avant admission. Une commande immédiate doit être confirmée, rejetée ou déclarée remplacée. Un avantage de ce vocabulaire commun est de pouvoir comparer activités, statistiques, compte et lecteur.
+- **Tester le comportement contre un modèle indépendant.** Combiner sauvegarder, effacer, lire une autre clé, déclencher le minuteur, vider, échouer, réessayer, changer de compte et restaurer. À chaque étape, comparer les confirmations, la trace d’E/S, l’état visible et la relecture à froid. Interrompre depuis un autre processus pour détecter les blocages. Réduire la trace fautive et la conserver au niveau du contrat commun. L’essai historique de 3 125 séquences excluait la lecture asynchrone. Il ne couvrait donc pas le cas où la lecture empêchait le progrès.
+- **Séparer les preuves par niveau.** Un test de fichier source détecte un câblage manquant. Un double mémoire vérifie des règles. SQLite Node vérifie une partie des transactions. Un émulateur ou un Pixel confirme la chaîne native. Aucune de ces preuves ne peut être substituée silencieusement à une autre.
+
+### CI, Expo et reproductibilité
+
+- M contient un workflow Preview et un workflow de staging à déclenchement manuel. Sur 9, le workflow visible dans `.github/workflows` est Preview. `preview-apk.yml:6–12,31–32,63–74,143–152,470` distingue construction et republication, rend optionnels certains contrôles et limite les sources de confiance à main et major-update/0.0.8. Une branche nommée 0.0.9 n’est donc pas automatiquement admissible. Sur P/E, `TRUSTED_SHAS` ajoute `fc27c5164753a7a400afc77c6fd062385726efd5`. Ne pas élargir l’autorisation par commodité.
+- E contient aussi des workflows d’émulation Rehearsal, de mise à niveau Preview SQLite et de test Supabase isolé, avec déclencheurs propres. L’interrogation des exécutions pour les SHA M, 9 et fc27c516 n’a renvoyé aucune exécution attachée à ces SHA. Cela ne démontre pas qu’aucune compilation n’a eu lieu, car le workflow peut être exécuté depuis une autre référence. Aucun workflow déclenché dans cet audit.
+- Sur 9, la CI Preview indique Node 22 et pnpm 10.26.0. Le catalogue fixe React 19.1.0, le mobile React Native 0.81.5 et une plage Expo SDK 54. Le verrouillage conserve des versions de correctif. Les sondes locales Node 24 ne sont pas une preuve de reproduction de l’environnement de livraison. Les outils Android réellement installés sur l’hôte comptent pour le build EAS local.
+- Dettes documentées sur les candidats SQLite antérieurs : TS2339 sur le type local de `sqlitePreviewS0.test.ts:137`, divergence entre app.json et app.config.js, propriété autolinking dans la configuration résolue et versions Expo/Constants. [Référence antérieure avec limites réseau](https://github.com/FlorianAussedat/AnyChess-V1-web/pull/258#issuecomment-7974206942). Ne pas les attribuer à M ou 9 sans reproduction. Aucun nouveau typecheck global, Expo Doctor ou audit exhaustif de versions lancé ici. Qualifier séparément les types de l’application et ceux des tests. Tester les mises à jour de la famille Expo comme un lot compatible.
+- E utilise `plugins/withSqlitePreviewEntry.js:4–30` et le profil dédié. Le refus historique d’un export générique depuis index.js doit être comparé à l’embed de la véritable entrée. Conserver les gardes de variantes. Aucun export ni APK relancé.
+- Pour chaque diffusion, joindre une fiche avec SHA de l’application, SHA du workflow et des outils superposés, verrouillage, versions Node/pnpm/JDK/SDK/NDK, profil et flags, paquet, ABI, version, empreinte du certificat et de l’artefact, tests et appareil. Ne pas inclure de secret. Sur 9, `ci/preview-app-git-sha.txt` contient « local » hors injection. La preuve doit être contrôlée dans le paquet final.
+
+## 6. Feuille de route proposée
+
+Les lettres indiquent l’ordre des décisions. Les travaux indépendants de conception et de mesure peuvent se chevaucher. Les efforts sont relatifs. Les critères sont proposés pour de futures livraisons, sans changer les autorisations de branches ou de services.
+
+|Étape|Travail, dépendances et effort|Preuve de sortie|
+|---|---|---|
+|**A · avant validation SQLite**|Choisir le SHA candidat et la matrice des opérations de données. Rejouer 01, 02, 05 et 08 sur bases temporaires. Qualifier le coût des nouvelles copies du lecteur et la durée d’arrêt des files. Comparer les corrections de #244 à E. L à XL.|Ancien ou nouvel ensemble complet après chaque coupure. Aucune confirmation fictive ni fuite entre espaces. Dernière intention et dernier état confirmé distingués. Reprise sur stockage plein, verrouillé puis rétabli. Pas de blocage du minuteur.|
+|**A · recette physique séparée**|Après preuves logicielles et autorisation de compilation distincte, vérifier l’identité du paquet avant installation. Données fictives, installation vierge et mise à niveau, démarrage hors ligne, arrêt forcé, changement de compte, sauvegarde, retour arrière. M.|Procès-verbal avec appareils, fichiers de référence, chronologie, mesures et résultat à froid. Un test de SQLite Essai valide ce paquet uniquement.|
+|**B · avant AnyChess 0.0.9**|Composer une ligne d’intégration explicitement retenue. Résoudre 03 et 04 pour les services promis, ou les laisser désactivés avec un statut fidèle. Fermer 06, 11 et 13. Sélectionner la stratégie de migration pour les utilisateurs existants. L.|Aucune fonction annoncée sans contrat distant. Rejeu à deux clients indépendants et deux appareils. Manifestes de provenance et de retour arrière. Sauvegarde restaurée et contrôlée sur un corpus historique.|
+|**C · après stabilisation**|Découpler clés, diagnostics, communauté et cloud. Extraire commandes et projections. Mettre sous budget synchronisation, stockage, moteur et caches. Clarifier les anciens chemins PGN et la maîtrise historique. L.|Tests de contrat par backend et profil. Réduction mesurée des cycles, coûts et réécritures. Pas de retrait d’ancien format sans test de récupération.|
+|**D · refonte graphique**|Commencer par thèmes, traduction, plateau et fiche, puis éditeur et analyse. Installer un catalogue de données fictives indépendant du cloud. M puis L.|Parité des commandes, événements, résultats et reprises avant/après. Mesures de rendu, contraste, grande police et lecture d’écran.|
+|**E · long terme**|Piloter une cible iOS avec moteur et reconnaissance adaptés. Ajouter de nouveaux entraînements via un contrat commun. Décider d’une évolution serveur sur trafic observé. XL pour iOS, variable pour le reste.|Parité définie par capacité, prototype natif mesuré, coût par joueur actif et corpus de non-régression versionné.|
+
+### Cadre durable pour les évolutions
+
+**Dev.** Un seul point d’entrée pour les scénarios de développement, avec choix explicite de l’état initial, compte fictif, corpus et erreurs simulées. Distinguer les changements JS rechargeables de ceux qui nécessitent un nouveau client natif. Garder les outils de diagnostic séparés de l’interface livrée.
+
+**Nouveaux entraînements.** Un parcours déclare sa source, son identifiant stable, ses commandes, sa règle de fin, son résultat, ses données de reprise et ses capacités audio/moteur. Les projections de score, historique et maîtrise consomment l’événement une seule fois. Valider le modèle sur deux exercices différents avant de le généraliser.
+
+**Maintenance pluriannuelle.** Tenir un registre par branche et par format, nommer un responsable fonctionnel du contrat, documenter les exceptions et leur condition de retrait. À chaque livraison, conserver une base antérieure anonymisée ou synthétique, un scénario de reprise et les décisions de compatibilité. `AGENTS.md` de 9 décrit encore le cycle 0.0.8. Le compléter à l’ouverture officielle du cycle suivant éviterait de confondre branche historique et cible active.
+
+## 7. Périmètre et réserves finales
+
+Cet audit combine graphe Git, analyse statique large, lecture ciblée des points critiques, tests de domaines, injections d’erreurs et inventaire distant limité aux métadonnées. Ce n’est pas une certification ligne par ligne, un audit de sécurité offensif, une mesure des utilisateurs actifs ni un test de toutes les versions installées. Les branches non retenues pour l’analyse source détaillée sont cartographiées par leur historique. Les tests ne rendent pas compte du comportement de tous les appareils, des langues, des moteurs natifs et des états réseau.
+
+Aucune modification du code applicatif, aucun changement de configuration distante ou de données de production, aucune suppression de branche, aucune fusion et aucune compilation APK. Les seuls ajouts publiés sont les documents de cette branche indépendante. Les recommandations constituent un plan de travail à arbitrer.
