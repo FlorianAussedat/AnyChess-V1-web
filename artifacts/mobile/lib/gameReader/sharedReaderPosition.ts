@@ -8,9 +8,11 @@
  * Never calls AsyncStorage.clear(); clears only the session key via
  * `clearSharedGameSession`.
  *
- * On SQLite Essai, each owner session owns one instance: storage, memory,
- * debounce timer, pending write, flush, and screen unmount stay on that
- * instance until the session closes.
+ * On SQLite Essai, each owner session owns one instance. The instance keeps
+ * a logical value, a durable confirmation, one FIFO of immutable commands,
+ * and a replaceable deferred intention. The debounce timer only submits that
+ * intention. Reads answer from the known logical value and never wait for
+ * the timer.
  */
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
@@ -144,8 +146,12 @@ export function validateSharedGameSession(
   };
 }
 
+function snapshotSession(session: SharedGameSession): SharedGameSession {
+  return structuredClone(session);
+}
+
 function toSession(input: SharedGameSessionInput): SharedGameSession {
-  return {
+  return snapshotSession({
     version: SHARED_GAME_SESSION_VERSION,
     gameId: input.gameId,
     game: input.game,
@@ -158,22 +164,45 @@ function toSession(input: SharedGameSessionInput): SharedGameSession {
       ? { ...input.analysisCacheSummary }
       : undefined,
     updatedAt: input.updatedAt ?? Date.now(),
-  };
-}
-
-function copySession(session: SharedGameSession): SharedGameSession {
-  return {
-    ...session,
-    activeLineNodeIds: [...session.activeLineNodeIds],
-    analysisCacheSummary: session.analysisCacheSummary
-      ? { ...session.analysisCacheSummary }
-      : undefined,
-  };
+  });
 }
 
 function writeFailure(error: unknown): unknown {
   return error ?? new Error('shared_game_session_write_failed');
 }
+
+type LogicalState =
+  | { kind: 'unknown' }
+  | { kind: 'absent'; revision: number }
+  | { kind: 'present'; revision: number; session: SharedGameSession };
+
+type DurableState =
+  | { kind: 'unknown' }
+  | { kind: 'absent'; revision: number }
+  | { kind: 'present'; revision: number; session: SharedGameSession };
+
+type SessionLifecycle = 'active' | 'closing' | 'retired';
+
+type ReaderCommand = {
+  revision: number;
+  generation: number;
+  kind: 'save' | 'clear';
+  session: SharedGameSession | null;
+  retry: boolean;
+};
+
+type DeferredIntent = {
+  revision: number;
+  generation: number;
+  session: SharedGameSession;
+};
+
+type WriteFailure = {
+  revision: number;
+  generation: number;
+  kind: 'save' | 'clear';
+  cause: unknown;
+};
 
 function positionFromSession(session: SharedGameSession): SharedReaderPosition {
   const fen =
@@ -185,96 +214,100 @@ function positionFromSession(session: SharedGameSession): SharedReaderPosition {
     nodeId: session.currentNodeId,
     fen,
     boardFlipped: session.boardFlipped,
-    activeLineNodeIds: session.activeLineNodeIds,
+    activeLineNodeIds: [...session.activeLineNodeIds],
     updatedAt: session.updatedAt,
   };
 }
 
-/** One reader session: immutable storage, memory, timer, and pending write. */
+/**
+ * One reader session.
+ * Logical state is the last requested value. Durable state is the last
+ * confirmed write. Deferred intent is not a queued command until the timer
+ * or a flush admits it. Reads never wait for that timer.
+ */
 export class SharedGameSessionStore {
   private storage: KeyValueStorage;
-  private memorySession: SharedGameSession | null = null;
+  private logical: LogicalState = { kind: 'unknown' };
+  private durable: DurableState = { kind: 'unknown' };
+  private deferred: DeferredIntent | null = null;
+  private failure: WriteFailure | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
-  private pendingSession: SharedGameSession | null = null;
   private debounceMs = SHARED_GAME_SESSION_DEBOUNCE_MS;
-  private retired = false;
-  private writeTail: Promise<void> = Promise.resolve();
-  private writeFlight: Promise<void> | null = null;
-  private unsavedSession: SharedGameSession | null = null;
-  private lastWriteError: unknown = null;
-  private writeFailed = false;
+  private lifecycle: SessionLifecycle = 'active';
+  private generation = 1;
   private revision = 0;
-  private pendingRevision = 0;
-  private failedRevision = 0;
-  private clearFailed = false;
+  private lastAdmissibleRevision = 0;
+  private writeTail: Promise<void> = Promise.resolve();
+  private queued = 0;
 
   constructor(storage: KeyValueStorage = defaultKeyValueStorage) {
     this.storage = storage;
   }
 
-  /** Drop timer, pending write, and memory. Later calls on this instance refuse. */
+  /** Freeze new reader mutations. Flush may still drain the admitted revision. */
+  beginClosing(): void {
+    this.assertNotRetired();
+    if (this.lifecycle === 'closing') return;
+    this.lifecycle = 'closing';
+    this.lastAdmissibleRevision = this.revision;
+  }
+
+  /** Reopen the store when a close flush fails before the session is sealed. */
+  cancelClosing(): void {
+    if (this.lifecycle === 'closing') this.lifecycle = 'active';
+  }
+
+  /** Drop timer and logical state. Later calls on this instance refuse. */
   retire(): void {
-    this.retired = true;
-    this.memorySession = null;
-    this.pendingSession = null;
-    this.unsavedSession = null;
-    this.lastWriteError = null;
-    this.writeFailed = false;
-    this.clearFailed = false;
-    this.failedRevision = 0;
-    if (this.saveTimer) {
-      clearTimeout(this.saveTimer);
-      this.saveTimer = null;
-    }
+    this.lifecycle = 'retired';
+    this.generation += 1;
+    this.logical = { kind: 'unknown' };
+    this.durable = { kind: 'unknown' };
+    this.deferred = null;
+    this.failure = null;
+    this.clearTimer();
   }
 
   /** Test helper — inject memory storage and reset caches. */
   replaceStorageForTests(next: KeyValueStorage, options?: { debounceMs?: number }): void {
     this.storage = next;
     if (options?.debounceMs != null) this.debounceMs = options.debounceMs;
-    this.retired = false;
-    this.memorySession = null;
-    this.pendingSession = null;
-    this.unsavedSession = null;
-    this.lastWriteError = null;
-    this.writeFailed = false;
-    this.revision = 0;
-    this.pendingRevision = 0;
-    this.failedRevision = 0;
-    this.clearFailed = false;
-    this.writeFlight = null;
-    this.writeTail = Promise.resolve();
-    if (this.saveTimer) {
-      clearTimeout(this.saveTimer);
-      this.saveTimer = null;
-    }
+    this.resetSessionState();
   }
 
   resetForTests(): void {
-    this.retired = false;
-    this.memorySession = null;
-    this.pendingSession = null;
-    this.unsavedSession = null;
-    this.lastWriteError = null;
-    this.writeFailed = false;
-    this.revision = 0;
-    this.pendingRevision = 0;
-    this.failedRevision = 0;
-    this.clearFailed = false;
-    this.writeFlight = null;
-    this.writeTail = Promise.resolve();
-    if (this.saveTimer) {
-      clearTimeout(this.saveTimer);
-      this.saveTimer = null;
-    }
+    this.resetSessionState();
     this.storage = defaultKeyValueStorage;
     this.debounceMs = SHARED_GAME_SESSION_DEBOUNCE_MS;
   }
 
-  private assertUsable(): void {
-    if (this.retired) {
-      throw new Error('sqlitepreview_stale_session');
-    }
+  private resetSessionState(): void {
+    this.lifecycle = 'active';
+    this.generation += 1;
+    this.revision = 0;
+    this.lastAdmissibleRevision = 0;
+    this.logical = { kind: 'unknown' };
+    this.durable = { kind: 'unknown' };
+    this.deferred = null;
+    this.failure = null;
+    this.queued = 0;
+    this.writeTail = Promise.resolve();
+    this.clearTimer();
+  }
+
+  private clearTimer(): void {
+    if (!this.saveTimer) return;
+    clearTimeout(this.saveTimer);
+    this.saveTimer = null;
+  }
+
+  private assertNotRetired(): void {
+    if (this.lifecycle === 'retired') throw new Error('sqlitepreview_stale_session');
+  }
+
+  private assertMutable(): void {
+    this.assertNotRetired();
+    if (this.lifecycle === 'closing') throw new Error('sqlitepreview_restore_in_progress');
   }
 
   private nextRevision(): number {
@@ -282,273 +315,284 @@ export class SharedGameSessionStore {
     return this.revision;
   }
 
-  private markPersisted(revision: number): void {
-    if (revision !== this.revision) return;
-    this.unsavedSession = null;
-    this.lastWriteError = null;
-    this.writeFailed = false;
-    this.failedRevision = 0;
-    this.clearFailed = false;
-  }
-
-  private markFailed(revision: number, error: unknown, session: SharedGameSession | null, clearFailed: boolean): void {
-    if (revision !== this.revision) return;
-    this.unsavedSession = session;
-    this.lastWriteError = writeFailure(error);
-    this.writeFailed = true;
-    this.failedRevision = revision;
-    this.clearFailed = clearFailed;
-  }
-
-  /** Only a command already admitted to the write queue. A timer is not queued work. */
-  private writeQueued(): boolean {
-    return this.writeFlight != null;
-  }
-
-  private currentMutationFailed(): boolean {
-    return this.writeFailed && this.failedRevision === this.revision;
+  private logicalRevision(): number {
+    return this.logical.kind === 'unknown' ? 0 : this.logical.revision;
   }
 
   private knownSession(gameId?: string): SharedGameSession | null | undefined {
-    if (!this.memorySession) return undefined;
-    if (gameId && this.memorySession.gameId !== gameId) return null;
-    return copySession(this.memorySession);
+    if (this.logical.kind === 'unknown') return undefined;
+    if (this.logical.kind === 'absent') return null;
+    if (gameId && this.logical.session.gameId !== gameId) return null;
+    return snapshotSession(this.logical.session);
   }
 
-  private async writeSession(session: SharedGameSession, revision: number): Promise<void> {
-    this.assertUsable();
+  private currentFailure(): WriteFailure | null {
+    if (!this.failure) return null;
+    if (this.failure.generation !== this.generation) return null;
+    if (this.failure.revision !== this.logicalRevision()) return null;
+    return this.failure;
+  }
+
+  private markDurable(command: ReaderCommand): void {
+    if (command.generation !== this.generation) return;
+    if (command.revision !== this.logicalRevision()) return;
+    this.durable = command.kind === 'clear' || !command.session
+      ? { kind: 'absent', revision: command.revision }
+      : { kind: 'present', revision: command.revision, session: command.session };
+    this.failure = null;
+  }
+
+  private markFailed(command: ReaderCommand, error: unknown): void {
+    if (command.generation !== this.generation) return;
+    if (command.revision !== this.logicalRevision()) return;
+    this.failure = {
+      revision: command.revision,
+      generation: command.generation,
+      kind: command.kind,
+      cause: writeFailure(error),
+    };
+  }
+
+  private async execute(command: ReaderCommand): Promise<void> {
+    this.assertNotRetired();
+    if (command.generation !== this.generation) throw new Error('sqlitepreview_stale_session');
+    if (command.retry && command.revision !== this.logicalRevision()) return;
     try {
-      await this.storage.setItem(SHARED_GAME_SESSION_STORAGE_KEY, JSON.stringify(session));
-      this.markPersisted(revision);
+      if (command.kind === 'clear' || !command.session) {
+        await this.storage.removeItem(SHARED_GAME_SESSION_STORAGE_KEY);
+      } else {
+        await this.storage.setItem(SHARED_GAME_SESSION_STORAGE_KEY, JSON.stringify(command.session));
+      }
+      this.markDurable(command);
     } catch (error) {
-      this.markFailed(revision, error, session, false);
-      throw error;
+      this.markFailed(command, error);
+      throw writeFailure(error);
     }
-    this.assertUsable();
+    this.assertNotRetired();
   }
 
-  private async removeSession(revision: number): Promise<void> {
-    this.assertUsable();
-    try {
-      await this.storage.removeItem(SHARED_GAME_SESSION_STORAGE_KEY);
-      this.markPersisted(revision);
-    } catch (error) {
-      this.markFailed(revision, error, null, true);
-      throw error;
-    }
-    this.assertUsable();
-  }
-
-  /** A flush retry stays on the revision captured when the retry was decided. */
-  private async retryCurrentMutation(revision: number, session: SharedGameSession | null, clear: boolean): Promise<void> {
-    if (revision !== this.revision) return;
-    if (clear) await this.removeSession(revision);
-    else if (session) await this.writeSession(session, revision);
-  }
-
-  /** Keep the in-flight write so flush cannot finish before persistence settles. */
-  private enqueueWrite(work: () => Promise<void>): Promise<void> {
-    const flight = this.writeTail.then(work);
+  /** Admit one immutable command. The timer is not part of this queue. */
+  private enqueue(command: ReaderCommand): Promise<void> {
+    this.queued += 1;
+    const flight = this.writeTail.then(() => this.execute(command));
     this.writeTail = flight.then(
-      () => undefined,
-      () => undefined,
+      () => {
+        this.queued = Math.max(0, this.queued - 1);
+      },
+      () => {
+        this.queued = Math.max(0, this.queued - 1);
+      },
     );
-    this.writeFlight = flight;
-    void flight.finally(() => {
-      if (this.writeFlight === flight) this.writeFlight = null;
-    }).catch(() => undefined);
     return flight;
   }
 
+  private admitDeferred(): Promise<void> | null {
+    const intent = this.deferred;
+    if (!intent) return null;
+    if (intent.generation !== this.generation) {
+      this.deferred = null;
+      return null;
+    }
+    if (this.lifecycle === 'closing' && intent.revision > this.lastAdmissibleRevision) {
+      this.deferred = null;
+      return null;
+    }
+    this.deferred = null;
+    this.clearTimer();
+    return this.enqueue({
+      revision: intent.revision,
+      generation: intent.generation,
+      kind: 'save',
+      session: intent.session,
+      retry: false,
+    });
+  }
+
   async saveSharedGameSession(input: SharedGameSessionInput): Promise<SharedGameSession> {
-    this.assertUsable();
+    this.assertMutable();
     const session = toSession(input);
     const revision = this.nextRevision();
-    this.memorySession = session;
-    this.pendingSession = null;
-    this.clearFailed = false;
-    if (this.saveTimer) {
-      clearTimeout(this.saveTimer);
-      this.saveTimer = null;
-    }
-    await this.enqueueWrite(() => this.writeSession(session, revision));
-    return copySession(session);
+    this.clearTimer();
+    this.deferred = null;
+    this.logical = { kind: 'present', revision, session };
+    await this.enqueue({
+      revision,
+      generation: this.generation,
+      kind: 'save',
+      session,
+      retry: false,
+    });
+    return snapshotSession(session);
   }
 
   scheduleSaveSharedGameSession(input: SharedGameSessionInput): SharedGameSession {
-    this.assertUsable();
+    this.assertMutable();
     const session = toSession(input);
     const revision = this.nextRevision();
-    this.memorySession = session;
-    this.pendingSession = session;
-    this.pendingRevision = revision;
-    this.clearFailed = false;
-    if (this.saveTimer) clearTimeout(this.saveTimer);
+    this.logical = { kind: 'present', revision, session };
+    this.deferred = { revision, generation: this.generation, session };
+    this.clearTimer();
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
-      const toWrite = this.pendingSession;
-      const toRevision = this.pendingRevision;
-      this.pendingSession = null;
-      if (!toWrite || this.retired) return;
-      void this.enqueueWrite(() => this.writeSession(toWrite, toRevision)).catch((error) => {
-        console.error(error);
-      });
+      if (this.lifecycle === 'retired') return;
+      const admitted = this.admitDeferred();
+      if (admitted) void admitted.catch((error) => console.error(error));
     }, this.debounceMs);
-    return copySession(session);
+    return snapshotSession(session);
+  }
+
+  private flushTarget(): number {
+    return this.lifecycle === 'closing' ? this.lastAdmissibleRevision : this.revision;
   }
 
   async flushSharedGameSession(): Promise<SharedGameSession | null> {
-    this.assertUsable();
+    this.assertNotRetired();
     let retriedRevision = 0;
     for (;;) {
-      if (this.saveTimer) {
-        clearTimeout(this.saveTimer);
-        this.saveTimer = null;
-      }
-      const pending = this.pendingSession;
-      const pendingRevision = this.pendingRevision;
-      if (pending) {
-        this.pendingSession = null;
-        this.memorySession = pending;
-        await this.enqueueWrite(() => this.writeSession(pending, pendingRevision));
+      const target = this.flushTarget();
+      if (this.deferred && this.deferred.revision <= target) {
+        const admitted = this.admitDeferred();
+        if (admitted) await admitted;
         continue;
       }
       const tail = this.writeTail;
       await tail;
-      if (this.pendingSession || this.saveTimer || this.writeTail !== tail) continue;
-      if (this.writeFailed && this.failedRevision === this.revision) {
-        if (retriedRevision === this.revision) throw this.lastWriteError;
-        retriedRevision = this.revision;
-        const retryRevision = this.revision;
-        const retrySession = this.unsavedSession;
-        const retryClear = this.clearFailed;
-        await this.enqueueWrite(() => this.retryCurrentMutation(retryRevision, retrySession, retryClear));
+      if (this.queued > 0 || this.writeTail !== tail) continue;
+      const latest = this.flushTarget();
+      if (this.deferred && this.deferred.revision <= latest) continue;
+      if (latest !== target) continue;
+      const failure = this.currentFailure();
+      if (failure && failure.revision <= latest) {
+        if (retriedRevision === failure.revision) throw failure.cause;
+        retriedRevision = failure.revision;
+        const session = this.logical.kind === 'present' ? snapshotSession(this.logical.session) : null;
+        await this.enqueue({
+          revision: failure.revision,
+          generation: this.generation,
+          kind: failure.kind,
+          session,
+          retry: true,
+        });
         continue;
       }
       break;
     }
-    this.assertUsable();
-    return this.memorySession ? copySession(this.memorySession) : null;
+    this.assertNotRetired();
+    if (this.logical.kind !== 'present') return null;
+    return snapshotSession(this.logical.session);
   }
 
   async loadSharedGameSession(gameId?: string): Promise<SharedGameSession | null> {
     for (;;) {
-      this.assertUsable();
+      this.assertNotRetired();
       const known = this.knownSession(gameId);
       if (known !== undefined) return known;
-      if (this.writeQueued()) {
+      if (this.queued > 0) {
         const tail = this.writeTail;
         await tail;
         continue;
       }
-      if (this.currentMutationFailed()) {
-        if (this.clearFailed || !this.unsavedSession) return null;
-        if (gameId && this.unsavedSession.gameId !== gameId) return null;
-        return copySession(this.unsavedSession);
-      }
-      if (this.pendingSession || this.saveTimer) {
-        const pending = this.pendingSession;
-        const pendingRevision = this.pendingRevision;
-        if (this.saveTimer) {
-          clearTimeout(this.saveTimer);
-          this.saveTimer = null;
-        }
-        this.pendingSession = null;
-        if (pending) {
-          this.memorySession = pending;
-          await this.enqueueWrite(() => this.writeSession(pending, pendingRevision));
-        }
-        continue;
-      }
+      if (this.currentFailure()) return null;
 
+      const generationAtStart = this.generation;
       const revisionAtStart = this.revision;
-      const memoryAtStart = this.memorySession;
       const result = await loadStoredJson<SharedGameSession | null>(
         this.storage,
         SHARED_GAME_SESSION_STORAGE_KEY,
         null,
         validateSharedGameSession,
       );
-      this.assertUsable();
+      this.assertNotRetired();
       if (
+        this.generation !== generationAtStart ||
         this.revision !== revisionAtStart ||
-        this.memorySession !== memoryAtStart ||
-        this.writeQueued() ||
-        this.currentMutationFailed()
+        this.logical.kind !== 'unknown' ||
+        this.queued > 0
       ) {
         continue;
       }
 
       if (result.status !== 'ok' || !result.value) {
+        this.logical = { kind: 'absent', revision: this.revision };
+        this.durable = { kind: 'absent', revision: this.revision };
         return null;
       }
 
-      this.memorySession = result.value;
+      const session = snapshotSession(result.value);
+      this.logical = { kind: 'present', revision: this.revision, session };
+      this.durable = { kind: 'present', revision: this.revision, session };
       const loaded = this.knownSession(gameId);
       return loaded === undefined ? null : loaded;
     }
   }
 
   peekSharedGameSession(gameId?: string): SharedGameSession | null {
-    this.assertUsable();
+    this.assertNotRetired();
     const known = this.knownSession(gameId);
     return known === undefined ? null : known;
   }
 
   async clearSharedGameSession(): Promise<void> {
-    this.assertUsable();
-    if (this.saveTimer) {
-      clearTimeout(this.saveTimer);
-      this.saveTimer = null;
-    }
+    this.assertMutable();
     const revision = this.nextRevision();
-    this.pendingSession = null;
-    this.unsavedSession = null;
-    this.memorySession = null;
-    this.clearFailed = false;
-    await this.enqueueWrite(() => this.removeSession(revision));
+    this.clearTimer();
+    this.deferred = null;
+    this.logical = { kind: 'absent', revision };
+    await this.enqueue({
+      revision,
+      generation: this.generation,
+      kind: 'clear',
+      session: null,
+      retry: false,
+    });
   }
 
   saveSharedReaderPosition(
     position: Omit<SharedReaderPosition, 'updatedAt'>,
   ): SharedReaderPosition {
-    this.assertUsable();
+    this.assertMutable();
     const updatedAt = Date.now();
-    if (this.memorySession && this.memorySession.gameId === position.gameId) {
-      const next: SharedGameSession = {
-        ...this.memorySession,
+    if (this.logical.kind === 'present' && this.logical.session.gameId === position.gameId) {
+      const next = snapshotSession({
+        ...this.logical.session,
         currentNodeId: position.nodeId,
         activeLineNodeIds:
-          position.activeLineNodeIds ?? this.memorySession.activeLineNodeIds,
+          position.activeLineNodeIds ?? this.logical.session.activeLineNodeIds,
         boardFlipped: position.boardFlipped,
         updatedAt,
-      };
+      });
       this.scheduleSaveSharedGameSession(next);
       return positionFromSession(next);
     }
 
-    if (this.memorySession == null) {
-      this.memorySession = {
-        version: SHARED_GAME_SESSION_VERSION,
-        gameId: position.gameId,
-        game: {
-          id: position.gameId,
-          headers: {},
-          initialFen: position.fen,
-          moves: [],
-          nodesById: {},
-          rootIds: [],
-          hasVariations: false,
-        },
-        currentNodeId: position.nodeId,
-        activeLineNodeIds: position.activeLineNodeIds ?? [],
-        boardFlipped: position.boardFlipped,
-        explorationOriginNodeId: null,
-        updatedAt,
+    if (this.logical.kind !== 'present') {
+      const revision = this.nextRevision();
+      this.logical = {
+        kind: 'present',
+        revision,
+        session: snapshotSession({
+          version: SHARED_GAME_SESSION_VERSION,
+          gameId: position.gameId,
+          game: {
+            id: position.gameId,
+            headers: {},
+            initialFen: position.fen,
+            moves: [],
+            nodesById: {},
+            rootIds: [],
+            hasVariations: false,
+          },
+          currentNodeId: position.nodeId,
+          activeLineNodeIds: position.activeLineNodeIds ?? [],
+          boardFlipped: position.boardFlipped,
+          explorationOriginNodeId: null,
+          updatedAt,
+        }),
       };
     }
     return {
       ...position,
+      activeLineNodeIds: position.activeLineNodeIds ? [...position.activeLineNodeIds] : undefined,
       updatedAt,
     };
   }
@@ -560,13 +604,10 @@ export class SharedGameSessionStore {
   }
 
   clearSharedReaderPosition(): void {
-    this.assertUsable();
-    this.memorySession = null;
-    this.pendingSession = null;
-    if (this.saveTimer) {
-      clearTimeout(this.saveTimer);
-      this.saveTimer = null;
-    }
+    this.assertMutable();
+    this.logical = { kind: 'unknown' };
+    this.deferred = null;
+    this.clearTimer();
   }
 }
 

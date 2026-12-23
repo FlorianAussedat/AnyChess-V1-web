@@ -46,7 +46,11 @@ async function main(): Promise<void> {
   await clearSharedGameSession();
   const cleared = await loadSharedGameSession('A');
   if (cleared !== null) throw new Error('expected_cleared');
+  scheduleSaveSharedGameSession({ ...input, gameId: 'A', boardFlipped: true });
+  if ((await loadSharedGameSession('A'))?.boardFlipped !== true) throw new Error('expected_rescheduled');
   await flushSharedGameSession();
+  const persisted = await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY);
+  if (!persisted || !persisted.includes('"boardFlipped":true')) throw new Error('flush_did_not_persist');
   __resetSharedGameSessionForTests();
   process.stdout.write('reader-load-progress-ok\n');
 }

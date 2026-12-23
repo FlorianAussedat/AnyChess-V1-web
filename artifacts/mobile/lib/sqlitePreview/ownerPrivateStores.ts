@@ -108,10 +108,16 @@ function unbindModuleStores(): void {
 export async function flushOwnerPrivateSessionWrites(): Promise<void> {
   const live = bundle;
   if (!live?.alive) return;
-  await live.reader.flushSharedGameSession();
-  await flushActivitySessionWrites();
-  const owner = liveOwnerSession()?.owner;
-  if (owner && openingScoreJournalOpen(owner)) await flushScore(owner);
+  live.reader.beginClosing();
+  try {
+    await live.reader.flushSharedGameSession();
+    await flushActivitySessionWrites();
+    const owner = liveOwnerSession()?.owner;
+    if (owner && openingScoreJournalOpen(owner)) await flushScore(owner);
+  } catch (error) {
+    live.reader.cancelClosing();
+    throw error;
+  }
 }
 
 export function destroyOwnerPrivateStores(): void {
