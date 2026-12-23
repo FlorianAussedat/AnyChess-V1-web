@@ -171,8 +171,14 @@ function syncLeaseFromAdmission(space: GuestSpaceResult | null): void {
   });
 }
 
+async function flushLiveOwnerWrites(): Promise<void> {
+  const { flushOwnerPrivateSessionWrites } = await import('./ownerPrivateStores.ts');
+  await flushOwnerPrivateSessionWrites();
+}
+
 /** Block new connections, invalidate in-flight leases, drain work, then close the live handle. */
 export async function beginGuestDatabaseRestore(): Promise<void> {
+  await flushLiveOwnerWrites();
   restoreHold = true;
   const entered = restoreEntryWaiters;
   restoreEntryWaiters = [];
@@ -213,6 +219,7 @@ export async function beginSqlitePreviewOwnerTransition(): Promise<void> {
     return;
   }
   transitionOpen = true;
+  await flushLiveOwnerWrites();
   const current = captureSessionLease();
   publishSessionLease({
     owner: current.owner,

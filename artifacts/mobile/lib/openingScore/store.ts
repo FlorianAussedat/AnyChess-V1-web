@@ -30,7 +30,9 @@ const listeners = new Set<() => void>();
 let sessionScoreOwner: string | null = null;
 
 export function bindOpeningScoreSession(owner: string | null): void {
+  const previous = sessionScoreOwner;
   sessionScoreOwner = owner;
+  if (owner == null && previous) releaseOpeningScoreJournal(previous);
 }
 
 export function activeScoreOwner() {
@@ -55,6 +57,36 @@ function journalFor(owner: string) {
   const journal: ScoreJournal = { pending: new Map(), tail: Promise.resolve() };
   journals.set(owner, journal);
   return journal;
+}
+
+/** Drop the journal of an owner whose session has closed. */
+export function releaseOpeningScoreJournal(owner: string): void {
+  const journal = journals.get(owner);
+  if (!journal) return;
+  journals.delete(owner);
+  void journal.tail.then(async () => {
+    const pending = journal.database;
+    journal.database = undefined;
+    if (!pending) return;
+    const db = await pending.catch(() => null);
+    const close = db && typeof (db as { close?: unknown }).close === 'function'
+      ? (db as { close: () => Promise<void> }).close.bind(db)
+      : null;
+    if (close) await close().catch(() => undefined);
+  });
+}
+
+/** Test helper — drop every retained score journal. */
+export function releaseOpeningScoreJournals(): void {
+  for (const owner of [...journals.keys()]) releaseOpeningScoreJournal(owner);
+}
+
+export function openingScoreJournalCountForTests(): number {
+  return journals.size;
+}
+
+export function openingScoreJournalOpen(owner: string): boolean {
+  return journals.has(owner);
 }
 
 async function open(owner: string) {
@@ -151,7 +183,12 @@ async function rebuildAllResults(db: OpeningsSqlDatabase) {
 function enqueueJournal<T>(owner: string, work: (db: ExpoOpeningsSqlDatabase, journal: ScoreJournal) => Promise<T>) {
   assertScoreOwner(owner);
   const journal = journalFor(owner);
-  const run = journal.tail.then(async () => work(await connection(owner, journal), journal));
+  const run = journal.tail.then(async () => {
+    assertScoreOwner(owner);
+    const result = await work(await connection(owner, journal), journal);
+    assertScoreOwner(owner);
+    return result;
+  });
   journal.tail = run.then(() => undefined, () => undefined);
   return run;
 }

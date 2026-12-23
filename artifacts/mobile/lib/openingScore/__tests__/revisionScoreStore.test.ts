@@ -5,7 +5,8 @@ import { buildOpeningLineIdentity } from '../../openingStats/identity.ts';
 import { ExpoOpeningsSqlDatabase } from '../../openingsSqlite/ExpoOpeningsSqlDatabase.ts';
 import type { SqlValue } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { defaultKeyValueStorage } from '../../storage/AsyncKeyValueStorage.ts';
-import { appendScoreEvent, flushScore, loadScore, mergeScoreEvents, loadScoreCheckpoint } from '../store.ts';
+import { appendScoreEvent, bindOpeningScoreSession, flushScore, loadScore, mergeScoreEvents, loadScoreCheckpoint, releaseOpeningScoreJournal } from '../store.ts';
+import { publishOwnerSession, resetOwnerSessionForTests } from '../../sqlitePreview/ownerSessionContext.ts';
 import type { ScoreEvent } from '../score.ts';
 import { transferScoreJournal } from '../transport.ts';
 
@@ -859,4 +860,53 @@ test('workspace decisions keep, defer and restore the score generation under the
   if (!restored.ok) throw new Error(JSON.stringify(restored));
   assert.equal(await readPersistedCloudHold(storage), null);
   assert.equal((await loadScore(line, owner)).results[0]?.delta, -2);
+});
+
+test('refuses a score read that finishes after the owner session changed', async t => {
+  const sqlite = new DatabaseSync(':memory:');
+  t.after(() => {
+    sqlite.close();
+    bindOpeningScoreSession(null);
+    releaseOpeningScoreJournal('guest');
+    releaseOpeningScoreJournal('acct-aaaaaaaaaaaa');
+    resetOwnerSessionForTests();
+  });
+  let releaseRead!: () => void;
+  const readGate = new Promise<void>((resolve) => {
+    releaseRead = resolve;
+  });
+  let enteredRead!: () => void;
+  const readStarted = new Promise<void>((resolve) => {
+    enteredRead = resolve;
+  });
+  const adapter = mockAdapter(sqlite);
+  const originalGetAll = adapter.getAll.bind(adapter);
+  const originalGetFirst = adapter.getFirst.bind(adapter);
+  adapter.getFirst = async (sql: string, params: readonly SqlValue[] = []) => {
+    if (/score_meta/.test(sql)) {
+      enteredRead();
+      await readGate;
+    }
+    return originalGetFirst(sql, params);
+  };
+  adapter.getAll = async (sql: string, params: readonly SqlValue[] = []) => originalGetAll(sql, params);
+  t.mock.method(ExpoOpeningsSqlDatabase, 'open', async () => adapter as unknown as ExpoOpeningsSqlDatabase);
+  publishOwnerSession({
+    owner: 'guest',
+    spaceId: 'guest-space',
+    generation: '1',
+    epoch: 1,
+  });
+  bindOpeningScoreSession('guest');
+  const pending = loadScore(undefined, 'guest');
+  await readStarted;
+  publishOwnerSession({
+    owner: 'acct-aaaaaaaaaaaa',
+    spaceId: 'account-space',
+    generation: '1',
+    epoch: 2,
+  });
+  bindOpeningScoreSession('acct-aaaaaaaaaaaa');
+  releaseRead();
+  await assert.rejects(pending, /sqlitepreview_stale_session/);
 });

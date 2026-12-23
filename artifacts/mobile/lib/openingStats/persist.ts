@@ -4,6 +4,7 @@
 import { reciteSummaryToStatsRecords, type ReciteStatsPersistInput } from './fromRecite.ts';
 import { playAttemptToStatsRecords, type PlayStatsPersistInput } from './fromPlay.ts';
 import { OpeningStatsStore, openingStatsStore } from './OpeningStatsStore.ts';
+import { isSqlitePreviewSessionRetired } from '../sqlitePreview/errors.ts';
 
 const persistedSessionIds = new Set<string>();
 
@@ -38,9 +39,10 @@ export async function persistReciteOpeningStats(
   try {
     await store.appendSession(records.session, records.events);
     return { sessionId: records.session.id, persisted: true };
-  } catch {
+  } catch (error) {
     persistedSessionIds.delete(records.session.id);
     persistedSessionStatus.delete(records.session.id);
+    if (isSqlitePreviewSessionRetired(error)) throw error;
     throw new Error('opening_stats_persist_failed');
   }
 }
@@ -63,9 +65,10 @@ export async function persistPlayOpeningStats(
   try {
     await store.appendSession(records.session, records.events);
     return { sessionId: records.session.id, persisted: true };
-  } catch {
+  } catch (error) {
     persistedSessionIds.delete(records.session.id);
     persistedSessionStatus.delete(records.session.id);
+    if (isSqlitePreviewSessionRetired(error)) throw error;
     throw new Error('opening_stats_persist_failed');
   }
 }

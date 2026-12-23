@@ -16,6 +16,11 @@ export function sqlitePreviewCode(error: unknown): string {
   return 'sqlitepreview_unexpected';
 }
 
+/** Session retirement is expected when a screen closes after its owner changed. */
+export function isSqlitePreviewSessionRetired(error: unknown): boolean {
+  return sqlitePreviewCode(error) === 'sqlitepreview_stale_session';
+}
+
 const INPUT_CODES = new Set([
   'sqlitepreview_folder_empty',
   'sqlitepreview_folder_missing',

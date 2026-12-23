@@ -8,7 +8,9 @@ import { sessionAnalysisStore } from '../analysis/sessionAnalysisStore.ts';
 import { clearFavoritesCache } from '../defendDraw/favoritesStore.ts';
 import { bindEndgameSessionStorage } from '../endgameTraining/persistence/EndgameTrainingStore.ts';
 import { setActiveGameLibraryStore } from '../gameLibrary/activeLibraryStore.ts';
-import { bindOpeningScoreSession } from '../openingScore/store.ts';
+import { bindOpeningScoreSession, flushScore, openingScoreJournalOpen } from '../openingScore/store.ts';
+import { flushActivitySessionWrites } from '../activitySessions/ActivitySessionsStore.ts';
+import { isSqlitePreviewSessionRetired } from './errors.ts';
 import { OpeningStatsStore } from '../openingStats/OpeningStatsStore.ts';
 import { PgnCommentTranslationStore } from '../pgnComments/PgnCommentTranslationStore.ts';
 import { PgnTranslationQueue } from '../pgnComments/PgnTranslationQueue.ts';
@@ -38,6 +40,7 @@ import { bindOwnerCorpusStorage } from './ownerStorageOperation.ts';
 import {
   assertOwnerSessionActive,
   setOwnerSessionClosedListener,
+  liveOwnerSession,
   type OwnerSessionContext,
 } from './ownerSessionContext.ts';
 import {
@@ -92,6 +95,36 @@ function unbindModuleStores(): void {
   bindOpeningScoreSession(null);
   setActiveGameLibraryStore(null);
   clearPrivateCaches();
+}
+
+function reportCloseFlushFailure(error: unknown): void {
+  if (isSqlitePreviewSessionRetired(error)) return;
+  console.error(error);
+}
+
+/**
+ * Persist pending private writes while the owner session is still active.
+ * Close and owner change call this before the session is sealed.
+ */
+export async function flushOwnerPrivateSessionWrites(): Promise<void> {
+  const live = bundle;
+  if (!live?.alive) return;
+  try {
+    await live.reader.flushSharedGameSession();
+  } catch (error) {
+    reportCloseFlushFailure(error);
+  }
+  try {
+    await flushActivitySessionWrites();
+  } catch (error) {
+    reportCloseFlushFailure(error);
+  }
+  try {
+    const owner = liveOwnerSession()?.owner;
+    if (owner && openingScoreJournalOpen(owner)) await flushScore(owner);
+  } catch (error) {
+    reportCloseFlushFailure(error);
+  }
 }
 
 export function destroyOwnerPrivateStores(): void {

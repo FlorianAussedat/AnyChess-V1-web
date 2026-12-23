@@ -48,7 +48,10 @@ import {
   getStrengthBand,
 } from '@/lib/difficulty/StockfishStrengthBands';
 import { preferencesStore } from '@/lib/preferences';
-import { persistPlayOpeningStats, newOpeningStatsId } from '@/lib/openingStats';
+import { persistPlayOpeningStats, newOpeningStatsId, getOpeningStatsStore } from '@/lib/openingStats';
+import { getOpeningEnrichmentStore } from '@/lib/repertoire/OpeningEnrichmentStore';
+import type { OpeningStatsStore } from '@/lib/openingStats/OpeningStatsStore';
+import type { OpeningEnrichmentStore } from '@/lib/repertoire/OpeningEnrichmentStore';
 import {
   pickReviewLineRespectingSessionScope,
   resolveNextReviewPickLive,
@@ -513,6 +516,17 @@ function ReviewAttemptRecorder({
   const statsPersistedRef = useRef(false);
   const startedAtIsoRef = useRef(new Date().toISOString());
   const startedPathIdRef = useRef(pathId);
+  const statsStoreRef = useRef<OpeningStatsStore | null>(null);
+  const enrichmentStoreRef = useRef<OpeningEnrichmentStore | null>(null);
+  if (!statsStoreRef.current) {
+    try {
+      statsStoreRef.current = getOpeningStatsStore();
+      enrichmentStoreRef.current = getOpeningEnrichmentStore();
+    } catch {
+      statsStoreRef.current = null;
+      enrichmentStoreRef.current = null;
+    }
+  }
 
   useEffect(() => {
     // Mid-exercise Lot 04 path switches update `pathId` without remounting the
@@ -555,6 +569,8 @@ function ReviewAttemptRecorder({
       ) {
         return;
       }
+      const statsStore = statsStoreRef.current;
+      if (!statsStore) return;
       statsPersistedRef.current = true;
       const attr = bifurcationRef.current;
       const creditFileId = attr?.creditFileId || attr?.activeFileId || fileId;
@@ -565,7 +581,7 @@ function ReviewAttemptRecorder({
       const creditSans =
         pathSans && fromPly > 0 ? pathSans.slice(fromPly) : pathSans;
       const contentRevision =
-        openingEnrichmentStore.getFileMeta(creditFileId)?.contentRevision ?? null;
+        enrichmentStoreRef.current?.getFileMeta(creditFileId)?.contentRevision ?? null;
       const endedAtIso = new Date().toISOString();
       // Durable bifurcation ledger travels with the session via feeling=null slot
       // is not used — store JSON in Async through parked extras; also stamp
@@ -606,7 +622,7 @@ function ReviewAttemptRecorder({
         ),
         exerciseMode: 'play',
         bifurcation: attr ? serializeBifurcationAttribution(attr) : null,
-      }).catch(() => {
+      }, statsStore).catch(() => {
         statsPersistedRef.current = false;
       });
     },

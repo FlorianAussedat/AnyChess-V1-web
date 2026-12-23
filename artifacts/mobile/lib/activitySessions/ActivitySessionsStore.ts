@@ -10,6 +10,7 @@
 import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import { captureOperationStorage } from '../sqlitePreview/ownerStorageOperation.ts';
+import { isSqlitePreviewSessionRetired } from '../sqlitePreview/errors.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import { loadStoredJson } from '../storage/safeParse.ts';
@@ -34,6 +35,7 @@ let loadPromise: Promise<ActivitySessionsDocument> | null = null;
 let writeTail: Promise<void> = Promise.resolve();
 const listeners = new Set<Listener>();
 const endedIds = new Set<string>();
+const activityFlushers = new Set<() => Promise<void>>();
 
 function emit(): void {
   if (!memory) return;
@@ -130,18 +132,62 @@ export function bindActivitySessionsSessionStorage(next: KeyValueStorage | null)
   endedIds.clear();
 }
 
+/** Immutable activity storage for the owner session live at capture time. */
+export function captureActivitySessionsStorage(): KeyValueStorage {
+  return captureActivityStorage();
+}
+
+function liveActivityStorage(bound: KeyValueStorage): boolean {
+  if (sessionStorage) return bound === sessionStorage;
+  if (storage !== defaultKeyValueStorage) return bound === storage;
+  return true;
+}
+
+/** Screen flush stays registered so session close can persist the opening owner. */
+export function registerActivitySessionFlush(flush: () => Promise<void>): () => void {
+  activityFlushers.add(flush);
+  return () => {
+    activityFlushers.delete(flush);
+  };
+}
+
+/** Persist registered activity screens, then wait for the write queue. */
+export async function flushActivitySessionWrites(): Promise<void> {
+  for (const flush of [...activityFlushers]) {
+    try {
+      await flush();
+    } catch (error) {
+      if (!isSqlitePreviewSessionRetired(error)) console.error(error);
+    }
+  }
+  await writeTail;
+}
+
 async function persist(doc: ActivitySessionsDocument, bound: KeyValueStorage): Promise<void> {
   const cleaned = stripEnded(doc);
   try {
     await bound.setItem(StorageKeys.activitySessions.key, JSON.stringify(cleaned));
   } catch (error) {
     if (sessionStorage && bound === sessionStorage) throw error;
+    if (!liveActivityStorage(bound)) throw error;
     memory = cleaned;
     emit();
     return;
   }
+  if (!liveActivityStorage(bound)) return;
   memory = cleaned;
   emit();
+}
+
+async function readActivityDocument(bound: KeyValueStorage): Promise<ActivitySessionsDocument> {
+  if (liveActivityStorage(bound)) return loadActivitySessions();
+  const result = await loadStoredJson(
+    bound,
+    StorageKeys.activitySessions.key,
+    EMPTY,
+    parseDocument,
+  );
+  return stripEnded(result.value ?? EMPTY);
 }
 
 export function isActivitySessionEnded(id: string): boolean {
@@ -261,16 +307,17 @@ export function getActivitySession(id: string): ActivitySessionRecord | null {
 
 export async function upsertActivitySession(
   record: ActivitySessionRecord,
+  boundStorage?: KeyValueStorage,
 ): Promise<ActivitySessionRecord> {
   if (!canPersistActivitySession(record.id)) {
     return getActivitySession(record.id) ?? record;
   }
-  const bound = captureActivityStorage();
+  const bound = boundStorage ?? captureActivityStorage();
   return enqueueWrite(async () => {
     if (!canPersistActivitySession(record.id)) {
       return getActivitySession(record.id) ?? record;
     }
-    const doc = await loadActivitySessions();
+    const doc = await readActivityDocument(bound);
     if (!canPersistActivitySession(record.id)) {
       return getActivitySession(record.id) ?? record;
     }
@@ -282,16 +329,17 @@ export async function upsertActivitySession(
       },
     };
     await persist(next, bound);
+    if (!liveActivityStorage(bound)) return next.sessions[record.id]!;
     return getActivitySession(record.id) ?? next.sessions[record.id]!;
   });
 }
 
-export async function removeActivitySession(id: string): Promise<void> {
+export async function removeActivitySession(id: string, boundStorage?: KeyValueStorage): Promise<void> {
   if (id) endedIds.add(id);
   evictFromMemory(id);
-  const bound = captureActivityStorage();
+  const bound = boundStorage ?? captureActivityStorage();
   return enqueueWrite(async () => {
-    const doc = await loadActivitySessions();
+    const doc = await readActivityDocument(bound);
     if (!doc.sessions[id]) {
       await persist(stripEnded(doc), bound);
       return;
@@ -302,12 +350,12 @@ export async function removeActivitySession(id: string): Promise<void> {
   });
 }
 
-export async function markActivityFinished(id: string): Promise<void> {
+export async function markActivityFinished(id: string, boundStorage?: KeyValueStorage): Promise<void> {
   if (!canPersistActivitySession(id)) return;
-  const bound = captureActivityStorage();
+  const bound = boundStorage ?? captureActivityStorage();
   return enqueueWrite(async () => {
     if (!canPersistActivitySession(id)) return;
-    const doc = await loadActivitySessions();
+    const doc = await readActivityDocument(bound);
     const current = doc.sessions[id];
     if (!current) return;
     await persist({

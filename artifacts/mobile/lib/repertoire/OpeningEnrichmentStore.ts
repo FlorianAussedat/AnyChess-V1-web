@@ -2,7 +2,7 @@
  * Persistence + CRUD for opening favorites and tags (sidecar document).
  */
 import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
-import { privateStoreFacade } from '../sqlitePreview/privateStoreRegistry.ts';
+import { privateStoreFacade, resolvePrivateStore } from '../sqlitePreview/privateStoreRegistry.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
@@ -333,6 +333,9 @@ export class OpeningEnrichmentStore {
 }
 
 const historicalOpeningEnrichmentStore = new OpeningEnrichmentStore();
+export function getOpeningEnrichmentStore(): OpeningEnrichmentStore {
+  return resolvePrivateStore(historicalOpeningEnrichmentStore, 'openingEnrichment');
+}
 export const openingEnrichmentStore: OpeningEnrichmentStore = privateStoreFacade(
   historicalOpeningEnrichmentStore,
   'openingEnrichment',

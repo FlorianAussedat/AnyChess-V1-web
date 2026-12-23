@@ -72,7 +72,9 @@ export class ExpoSqlDatabase implements OpeningsSqlDatabase {
   private schedule<T>(operation: () => Promise<T>): Promise<T> {
     const checked = async () => {
       if (!this.valid) throw new Error('sqlite_handle_expired');
-      return operation();
+      const result = await operation();
+      if (!this.valid) throw new Error('sqlite_handle_expired');
+      return result;
     };
     if (this.scoped) return checked();
     const next = this.tail.then(checked);

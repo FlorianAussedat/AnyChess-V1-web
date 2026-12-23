@@ -33,10 +33,18 @@ import { createNodeSqlitePreviewFs } from '../nodeFs.ts';
 import {
   acquireGuestDatabase,
   admitGuestAccessForTests,
+  beginSqlitePreviewOwnerTransition,
   bindSqlitePreviewDatabaseOpener,
   closeGuestDatabaseForTests,
+  endSqlitePreviewOwnerTransition,
   setGuestDatabaseOpenerForTests,
 } from '../guestAccess.ts';
+import {
+  captureActivitySessionsStorage,
+  loadActivitySessions,
+  upsertActivitySession,
+} from '../../activitySessions/ActivitySessionsStore.ts';
+import { openingScoreJournalCountForTests } from '../../openingScore/store.ts';
 import { createAccountSpace } from '../accountSpace.ts';
 import { accountDatabaseName } from '../ownerFiles.ts';
 import { requireActiveOwnerSession } from '../ownerSessionContext.ts';
@@ -251,6 +259,93 @@ describe('SQLite preview reader and remaining private consumers', { concurrency:
       admitGuestAccessForTests(null);
       setGuestDatabaseOpenerForTests(null);
       await closeGuestDatabaseForTests();
+      await removeSqlitePreviewTempRoot(files.root);
+    }
+  });
+
+  it('keeps a captured activity write on the opening owner after the next owner is admitted', async () => {
+    const files = await world();
+    try {
+      setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(files.guestPath));
+      await admit(files.guestPath, 'guest', 'guest-space');
+      const guestStorage = captureActivitySessionsStorage();
+      await upsertActivitySession({
+        id: 'activity-guest',
+        kind: 'classic',
+        modeId: 'classic',
+        noun: 'partie',
+        title: 'Partie invitée',
+        summary: '1. e4',
+        route: '/classic',
+        updatedAt: 1,
+        inProgress: true,
+        payload: { owner: 'guest' },
+      }, guestStorage);
+      assert.match(kv(files.guestPath, StorageKeys.activitySessions.key) ?? '', /activity-guest/);
+
+      admitGuestAccessForTests(null);
+      await closeGuestDatabaseForTests();
+      await admit(files.accountPath, files.owner, 'account-space');
+      await upsertActivitySession({
+        id: 'activity-account',
+        kind: 'classic',
+        modeId: 'classic',
+        noun: 'partie',
+        title: 'Partie compte',
+        summary: '1. d4',
+        route: '/classic',
+        updatedAt: 2,
+        inProgress: true,
+        payload: { owner: 'account' },
+      });
+      await assert.rejects(
+        () => upsertActivitySession({
+          id: 'activity-late-guest',
+          kind: 'classic',
+          modeId: 'classic',
+          noun: 'partie',
+          title: 'Partie tardive',
+          summary: '1. c4',
+          route: '/classic',
+          updatedAt: 3,
+          inProgress: true,
+          payload: { owner: 'guest' },
+        }, guestStorage),
+        /sqlitepreview_stale_session/,
+      );
+      assert.doesNotMatch(kv(files.accountPath, StorageKeys.activitySessions.key) ?? '', /activity-guest|activity-late-guest/);
+      assert.match(kv(files.accountPath, StorageKeys.activitySessions.key) ?? '', /activity-account/);
+      assert.match(kv(files.guestPath, StorageKeys.activitySessions.key) ?? '', /activity-guest/);
+      assert.equal((await loadActivitySessions()).sessions['activity-account']?.title, 'Partie compte');
+    } finally {
+      admitGuestAccessForTests(null);
+      setGuestDatabaseOpenerForTests(null);
+      await closeGuestDatabaseForTests();
+      await removeSqlitePreviewTempRoot(files.root);
+    }
+  });
+
+  it('flushes the pending reader save before the owner session closes', async () => {
+    const files = await world();
+    try {
+      setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(files.guestPath));
+      await admit(files.guestPath, 'guest', 'guest-space');
+      scheduleSaveSharedGameSession({
+        ...readerInput('game-close-flush'),
+        boardFlipped: true,
+      });
+      assert.equal(kv(files.guestPath, StorageKeys.gameSession.key), null);
+      await beginSqlitePreviewOwnerTransition();
+      assert.match(kv(files.guestPath, StorageKeys.gameSession.key) ?? '', /game-close-flush/);
+      assert.match(kv(files.guestPath, StorageKeys.gameSession.key) ?? '', /"boardFlipped":true/);
+      endSqlitePreviewOwnerTransition();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(openingScoreJournalCountForTests(), 0);
+    } finally {
+      admitGuestAccessForTests(null);
+      setGuestDatabaseOpenerForTests(null);
+      await closeGuestDatabaseForTests();
+      endSqlitePreviewOwnerTransition();
       await removeSqlitePreviewTempRoot(files.root);
     }
   });

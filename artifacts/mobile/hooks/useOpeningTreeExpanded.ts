@@ -7,6 +7,12 @@ import {
   loadExpandedFolderIds,
   saveExpandedFolderIds,
 } from '@/lib/repertoire/folderTreeExpanded';
+import { isSqlitePreviewSessionRetired } from '@/lib/sqlitePreview/errors';
+
+function reportTreePersistFailure(error: unknown): void {
+  if (isSqlitePreviewSessionRetired(error)) return;
+  console.error(error);
+}
 
 if (
   Platform.OS === 'android' &&
@@ -31,10 +37,14 @@ export function useOpeningTreeExpanded() {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const ids = await loadExpandedFolderIds();
-      if (cancelled) return;
-      if (!dirty.current) setExpanded(new Set(ids));
-      hydrated.current = true;
+      try {
+        const ids = await loadExpandedFolderIds();
+        if (cancelled) return;
+        if (!dirty.current) setExpanded(new Set(ids));
+        hydrated.current = true;
+      } catch (error) {
+        if (!cancelled) reportTreePersistFailure(error);
+      }
     })();
     return () => {
       cancelled = true;
@@ -43,7 +53,7 @@ export function useOpeningTreeExpanded() {
 
   const write = useCallback((next: Set<string>) => {
     if (!hydrated.current && !dirty.current) return;
-    void saveExpandedFolderIds([...next]);
+    void saveExpandedFolderIds([...next]).catch(reportTreePersistFailure);
   }, []);
 
   const toggle = useCallback((id: string) => {
