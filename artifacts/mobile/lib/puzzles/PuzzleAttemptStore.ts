@@ -135,7 +135,6 @@ export class PuzzleAttemptStore {
   private async commitNow(attempt: PuzzleAttemptCommit): Promise<PuzzleAttemptCommitResult> {
     if (!attempt.attemptId) throw new Error('puzzle_attempt_id_required');
     const storage = this.bound();
-    if (!storage.updateItems) throw new Error('puzzle_attempt_transaction_unavailable');
 
     const keys = [
       StorageKeys.puzzleAttempts.key,
@@ -146,7 +145,7 @@ export class PuzzleAttemptStore {
     const corrupt: CorruptNote[] = [];
     let result: PuzzleAttemptCommitResult = { applied: false, streak: null };
 
-    await storage.updateItems(keys, (current) => {
+    const apply = (current: Readonly<Record<string, string | null>>) => {
       const ledgerParsed = parseStoredJson(
         current[StorageKeys.puzzleAttempts.key],
         { lastAttemptId: null, attemptIds: [] } as AttemptLedger,
@@ -234,7 +233,21 @@ export class PuzzleAttemptStore {
           ? JSON.stringify(streakDoc)
           : current[StorageKeys.puzzleStreaks.key] ?? null,
       };
-    });
+    };
+
+    if (storage.updateItems) {
+      await storage.updateItems(keys, apply);
+    } else {
+      const current: Record<string, string | null> = {};
+      for (const key of keys) current[key] = await storage.getItem(key);
+      const next = apply(current);
+      for (const key of keys) {
+        const value = next[key] ?? null;
+        if (value === current[key]) continue;
+        if (value === null) await storage.removeItem(key);
+        else await storage.setItem(key, value);
+      }
+    }
 
     for (const note of corrupt) {
       await quarantineCorruptValue(storage, note.key, note.raw, note.reason);

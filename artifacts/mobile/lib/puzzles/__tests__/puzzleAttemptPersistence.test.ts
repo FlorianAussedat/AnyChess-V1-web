@@ -48,6 +48,24 @@ describe('puzzle attempt persistence', () => {
     assert.equal((await streaks.getSnapshot()).bestByBand.band, 1);
   });
 
+  it('still records an attempt when the storage has no multi-key transaction', async () => {
+    const memory = new MemoryKeyValueStorage();
+    const attempts = new PuzzleAttemptStore({
+      getItem: (key) => memory.getItem(key),
+      setItem: (key, value) => memory.setItem(key, value),
+      removeItem: (key) => memory.removeItem(key),
+    });
+    const saved = await attempts.commit({
+      attemptId: 'legacy',
+      recentId: 'legacy',
+      history: record('legacy'),
+      streak: { bandId: 'band', solved: true },
+    });
+    assert.equal(saved.applied, true);
+    assert.equal((await new PuzzleStreakStore(memory).getSnapshot()).currentByBand.band, 1);
+    assert.equal((await new PuzzleHistoryStorage(memory).getHistory())[0]?.puzzleId, 'legacy');
+  });
+
   it('retries the same attempt id without counting the streak twice', async () => {
     const memory = new MemoryKeyValueStorage();
     const attempts = new PuzzleAttemptStore(memory);
