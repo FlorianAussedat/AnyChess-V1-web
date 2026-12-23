@@ -104,11 +104,17 @@ async function snapshotSource(sourceDb: string, candidate: string): Promise<void
   }
 }
 
-async function validateSnapshot(path: string, expectedSpaceId: string, expectedGeneration: string) {
+async function validateSnapshot(
+  path: string,
+  expectedSpaceId: string,
+  expectedGeneration: string,
+  expectedOwner: string,
+) {
+  if (!expectedOwner) throw new Error('sqlitepreview_backup_identity_mismatch');
   if (!(await pathExists(path))) throw new Error('sqlitepreview_backup_empty');
   const db = NodeOpeningsSqlDatabase.open(path);
   try {
-    return await validateGuestSnapshot(db, expectedSpaceId, expectedGeneration);
+    return await validateGuestSnapshot(db, expectedSpaceId, expectedGeneration, expectedOwner);
   } finally {
     await db.close();
   }

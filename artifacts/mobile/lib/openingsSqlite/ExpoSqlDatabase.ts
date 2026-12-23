@@ -39,12 +39,10 @@ export class ExpoSqlDatabase implements OpeningsSqlDatabase {
     if (!databaseName || databaseName === ':memory:') {
       throw new Error('sqlite_explicit_name_required');
     }
-    const sqlite = await import('expo-sqlite');
+    const { loadNativeSqlitePreviewSqlite } = await import('../sqlitePreview/nativeExpo.ts');
+    const sqlite = await loadNativeSqlitePreviewSqlite();
     const db = await sqlite.openDatabaseAsync(databaseName, { useNewConnection: true });
-    const path =
-      typeof (db as { databasePath?: string }).databasePath === 'string'
-        ? (db as { databasePath: string }).databasePath
-        : null;
+    const path = typeof db.databasePath === 'string' ? db.databasePath : null;
     return this.connect(db as unknown as ExpoDb, path);
   }
 
@@ -74,7 +72,9 @@ export class ExpoSqlDatabase implements OpeningsSqlDatabase {
   private schedule<T>(operation: () => Promise<T>): Promise<T> {
     const checked = async () => {
       if (!this.valid) throw new Error('sqlite_handle_expired');
-      return operation();
+      const result = await operation();
+      if (!this.valid) throw new Error('sqlite_handle_expired');
+      return result;
     };
     if (this.scoped) return checked();
     const next = this.tail.then(checked);
@@ -149,7 +149,9 @@ export class ExpoSqlDatabase implements OpeningsSqlDatabase {
    */
   backupInto(dest: ExpoDb): Promise<void> {
     return this.schedule(async () => {
-      const sqlite = await import('expo-sqlite');
+      const { loadNativeSqlitePreviewSqlite } = await import('../sqlitePreview/nativeExpo.ts');
+      const sqlite = await loadNativeSqlitePreviewSqlite();
+      if (!sqlite.backupDatabaseAsync) throw new Error('sqlitepreview_backup_online_unavailable');
       await sqlite.backupDatabaseAsync({
         sourceDatabase: this.db as never,
         destDatabase: dest as never,

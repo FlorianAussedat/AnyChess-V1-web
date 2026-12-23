@@ -37,7 +37,7 @@ describe('SQLite preview S0 isolation', () => {
     assert.equal(probe.expo.name, 'AnyChess SQLite Essai');
     assert.equal(probe.expo.scheme, 'anychesssqlitepreview');
     assert.equal(probe.expo.slug, 'anychesssqlitepreview');
-    assert.equal(probe.expo.android.versionCode, 7);
+    assert.equal(probe.expo.android.versionCode, 9);
     assert.equal(probe.expo.version, '0.0.9');
     assert.equal(probe.expo.android.allowBackup, false);
     assert.equal(probe.expo.updates.enabled, false);
@@ -142,5 +142,7 @@ describe('SQLite preview S0 isolation', () => {
     assert.throws(() => assertSqlitePreviewDatabaseName('anychess_openings_v1.db'), /historical_path_refused/);
     assert.throws(() => assertSqlitePreviewDatabaseName('rehearsal-openings.db'), /historical_path_refused/);
     assert.doesNotThrow(() => assertSqlitePreviewDatabaseName('sqlitepreview-guest.db'));
+    assert.doesNotThrow(() => assertSqlitePreviewDatabaseName('sqlitepreview-session.db'));
+    assert.doesNotThrow(() => assertSqlitePreviewDatabaseName('sqlitepreview-account-acct-aabbccdd.db'));
   });
 });

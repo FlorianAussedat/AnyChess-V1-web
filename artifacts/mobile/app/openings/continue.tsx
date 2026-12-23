@@ -75,8 +75,10 @@ import {
   type ContinueLineSessionSnapshot,
 } from '@/lib/continueLine';
 import { continueLineRecentStorage } from '@/lib/continueLine/recentStore';
-import { persistReciteOpeningStats, newOpeningStatsId, openingStatsStore, reciteSummaryToStatsRecords } from '@/lib/openingStats';
-import { openingEnrichmentStore } from '@/lib/repertoire/OpeningEnrichmentStore';
+import { persistReciteOpeningStats, newOpeningStatsId, openingStatsStore, getOpeningStatsStore, reciteSummaryToStatsRecords } from '@/lib/openingStats';
+import { openingEnrichmentStore, getOpeningEnrichmentStore } from '@/lib/repertoire/OpeningEnrichmentStore';
+import type { OpeningStatsStore } from '@/lib/openingStats/OpeningStatsStore';
+import type { OpeningEnrichmentStore } from '@/lib/repertoire/OpeningEnrichmentStore';
 import { useSpeechInput } from '@/services/SpeechRecognitionService';
 import { speechService } from '@/services/SpeechService';
 import { useAudioSettings } from '@/hooks/useAudioSettings';
@@ -241,6 +243,17 @@ export default function ContinueLineScreen() {
   const statsStatusRef = useRef<'completed' | 'abandoned' | 'interrupted' | null>(
     null,
   );
+  const statsStoreRef = useRef<OpeningStatsStore | null>(null);
+  const enrichmentStoreRef = useRef<OpeningEnrichmentStore | null>(null);
+  if (!statsStoreRef.current) {
+    try {
+      statsStoreRef.current = getOpeningStatsStore();
+      enrichmentStoreRef.current = getOpeningEnrichmentStore();
+    } catch {
+      statsStoreRef.current = null;
+      enrichmentStoreRef.current = null;
+    }
+  }
 
   const persistCurrentStats = useCallback(
     (status: 'completed' | 'abandoned' | 'interrupted') => {
@@ -267,11 +280,13 @@ export default function ContinueLineScreen() {
       statsPersistedRef.current = true;
       statsStatusRef.current = status;
       const contentRevision =
-        openingEnrichmentStore.getFileMeta(line.fileId)?.contentRevision ?? null;
+        enrichmentStoreRef.current?.getFileMeta(line.fileId)?.contentRevision ?? null;
       const attr = bifurcationRef.current;
       if (attr) {
         attr.attemptId = sessionId;
       }
+      const statsStore = statsStoreRef.current;
+      if (!statsStore) return;
       void persistReciteOpeningStats({
         summary,
         fileId: line.fileId,
@@ -282,7 +297,7 @@ export default function ContinueLineScreen() {
         // Board presence follows modality (Recite), not the Review selection strategy.
         exerciseMode: 'recite-line',
         bifurcation: attr ? serializeBifurcationAttribution(attr) : null,
-      }).catch(() => {
+      }, statsStore).catch(() => {
         statsPersistedRef.current = false;
         statsStatusRef.current = null;
       });

@@ -2,6 +2,8 @@
  * Local ProfileStore — persists optional user info via KeyValueStorage.
  * Works on web and native through the existing storage adapters.
  */
+import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
+import { privateStoreFacade } from '../sqlitePreview/privateStoreRegistry.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
@@ -73,6 +75,7 @@ type ProfileListener = (profile: UserProfile) => void;
 export class ProfileStore {
   private profile: UserProfile | null = null;
   private loaded = false;
+  private loadedScope = 0;
   private loadPromise: Promise<UserProfile> | null = null;
   private writes: Promise<unknown> = Promise.resolve();
   private listeners = new Set<ProfileListener>();
@@ -83,8 +86,11 @@ export class ProfileStore {
   }
 
   async ensureLoaded(): Promise<UserProfile> {
-    if (this.loaded && this.profile) return this.profile;
-    if (!this.loadPromise) {
+    if (this.loaded && this.profile && privateCacheMatches(this.loadedScope)) return this.profile;
+    this.loaded = false;
+    this.profile = null;
+    if (!this.loadPromise || !privateCacheMatches(this.loadedScope)) {
+      const scope = privateDataScope();
       this.loadPromise = (async () => {
         const result = await loadStoredJson(
           this.storage,
@@ -92,10 +98,15 @@ export class ProfileStore {
           emptyUserProfile(),
           validateProfile,
         );
+        if (!privateCacheMatches(scope)) {
+          this.loadPromise = null;
+          return this.ensureLoaded();
+        }
         // Missing → keep a fresh empty profile in memory but do not persist until edit.
         this.profile =
           result.status === 'ok' ? result.value : emptyUserProfile();
         this.loaded = true;
+        this.loadedScope = scope;
         this.loadPromise = null;
         return this.profile;
       })();
@@ -104,7 +115,8 @@ export class ProfileStore {
   }
 
   getProfile(): UserProfile {
-    return this.profile ?? emptyUserProfile();
+    if (!this.profile || !privateCacheMatches(this.loadedScope)) return emptyUserProfile();
+    return this.profile;
   }
 
   private async persist(next: UserProfile): Promise<void> {
@@ -204,6 +216,7 @@ export class ProfileStore {
     );
     this.profile = result.status === 'ok' ? result.value : emptyUserProfile();
     this.loaded = true;
+    this.loadedScope = privateDataScope();
     this.loadPromise = null;
     this.listeners.forEach((l) => l(this.profile!));
     return this.profile;
@@ -218,4 +231,5 @@ export class ProfileStore {
 }
 
 /** App singleton — screens must not touch storage keys directly. */
-export const profileStore = new ProfileStore();
+const historicalProfileStore = new ProfileStore();
+export const profileStore: ProfileStore = privateStoreFacade(historicalProfileStore, 'profile');

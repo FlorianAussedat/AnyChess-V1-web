@@ -125,6 +125,7 @@ describe('SQLite preview S2 C2 and generation backup', () => {
         sourceDb: dbPath,
         spaceId: 'guest-bak',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       const second = await publishGenerationBackup({
@@ -132,6 +133,7 @@ describe('SQLite preview S2 C2 and generation backup', () => {
         sourceDb: dbPath,
         spaceId: 'guest-bak',
         generation: '1',
+        owner: 'guest',
         id: 'gen-2',
       });
       assert.equal(second.previousId, 'gen-1');

@@ -158,6 +158,7 @@ describe('SQLite preview C2 and backup counterexamples', () => {
             sourceDb: missing,
             spaceId: 'guest',
             generation: '1',
+        owner: 'guest',
             id: 'gen-1',
           }),
         /sqlitepreview_backup_source_missing/,
@@ -177,6 +178,7 @@ describe('SQLite preview C2 and backup counterexamples', () => {
         sourceDb: dbPath,
         spaceId: 'guest-empty-catalog',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       await writeFile(join(backupRoot, 'catalog.json'), '{}\n');
@@ -188,6 +190,7 @@ describe('SQLite preview C2 and backup counterexamples', () => {
         sourceDb: dbPath,
         spaceId: 'guest-empty-catalog',
         generation: '1',
+        owner: 'guest',
         id: 'gen-2',
       });
       const catalog = await catalogState(backupRoot);
@@ -209,6 +212,7 @@ describe('SQLite preview C2 and backup counterexamples', () => {
             sourceDb: dbPath,
             spaceId: 'guest-other',
             generation: '1',
+        owner: 'guest',
             id: 'gen-1',
           }),
         /sqlitepreview_backup_identity_mismatch/,
@@ -238,6 +242,7 @@ describe('SQLite preview C2 and backup counterexamples', () => {
             sourceDb: dbPath,
             spaceId: 'guest-fk',
             generation: '1',
+        owner: 'guest',
             id: 'gen-fk',
           }),
         /sqlitepreview_backup_foreign_keys/,
@@ -259,6 +264,7 @@ describe('SQLite preview C2 and backup counterexamples', () => {
         sourceDb: dbPath,
         spaceId: 'guest-wal',
         generation: '1',
+        owner: 'guest',
         id: 'gen-wal',
       });
       const snap = new DatabaseSync(join(root, 'backups', manifest.id, 'snapshot.db'), { readOnly: true });
@@ -281,6 +287,7 @@ describe('SQLite preview C2 and backup counterexamples', () => {
         sourceDb: dbPath,
         spaceId: 'guest-quar',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       await writeFile(quarantine, 'keep-me');
@@ -292,6 +299,7 @@ describe('SQLite preview C2 and backup counterexamples', () => {
             quarantineDb: quarantine,
             expectedSpaceId: 'guest-quar',
             expectedGeneration: '1',
+            expectedOwner: 'guest',
           }),
         /sqlitepreview_restore_quarantine_exists/,
       );
@@ -310,6 +318,7 @@ describe('SQLite preview C2 and backup counterexamples', () => {
         sourceDb: dbPath,
         spaceId: 'guest-keep',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       await assert.rejects(
@@ -319,6 +328,7 @@ describe('SQLite preview C2 and backup counterexamples', () => {
             sourceDb: join(root, 'missing.db'),
             spaceId: 'guest-keep',
             generation: '1',
+        owner: 'guest',
             id: 'gen-fail-1',
           }),
         /sqlitepreview_backup_source_missing/,
@@ -330,6 +340,7 @@ describe('SQLite preview C2 and backup counterexamples', () => {
             sourceDb: dbPath,
             spaceId: 'wrong',
             generation: '1',
+            owner: 'guest',
             id: 'gen-fail-2',
           }),
         /sqlitepreview_backup_identity_mismatch/,
@@ -353,6 +364,7 @@ describe('SQLite preview C2 and backup counterexamples', () => {
         sourceDb: dbPath,
         spaceId: 'guest-active',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       const live = new DatabaseSync(dbPath);
@@ -364,6 +376,7 @@ describe('SQLite preview C2 and backup counterexamples', () => {
         activeDb: dbPath,
         expectedSpaceId: 'guest-active',
         expectedGeneration: '1',
+            expectedOwner: 'guest',
       });
       assert.equal(restored.spaceId, 'guest-active');
       const check = new DatabaseSync(dbPath, { readOnly: true });
@@ -387,6 +400,7 @@ describe('SQLite preview C2 and backup counterexamples', () => {
           sourceDb: dbPath,
           spaceId: 'guest-conc',
           generation: '1',
+        owner: 'guest',
           id: 'gen-a',
         }),
         publishGenerationBackup({
@@ -394,6 +408,7 @@ describe('SQLite preview C2 and backup counterexamples', () => {
           sourceDb: dbPath,
           spaceId: 'guest-conc',
           generation: '1',
+          owner: 'guest',
           id: 'gen-b',
         }),
       ]);
@@ -414,6 +429,7 @@ describe('SQLite preview C2 and backup counterexamples', () => {
         sourceDb: dbPath,
         spaceId: 'guest-cut',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       await assert.rejects(
@@ -423,6 +439,7 @@ describe('SQLite preview C2 and backup counterexamples', () => {
             sourceDb: dbPath,
             spaceId: 'guest-cut',
             generation: '1',
+        owner: 'guest',
             id: 'gen-2',
             faults: {
               afterPublish: () => {
@@ -452,6 +469,7 @@ describe('SQLite preview C2 and backup counterexamples', () => {
         sourceDb: dbPath,
         spaceId: 'guest-trunc',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       await writeFile(join(backupRoot, 'gen-1', 'snapshot.db'), 'truncated');
@@ -463,6 +481,7 @@ describe('SQLite preview C2 and backup counterexamples', () => {
             quarantineDb: join(root, 'q.db'),
             expectedSpaceId: 'guest-trunc',
             expectedGeneration: '1',
+            expectedOwner: 'guest',
           }),
         /sqlitepreview_backup_digest_mismatch/,
       );

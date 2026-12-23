@@ -9,6 +9,8 @@
  * Sync merges by unique event/session ids (not LWW of the whole history).
  * Tombstones hide reset scopes across devices without deleting raw batches.
  */
+import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
+import { resolvePrivateStore } from '../sqlitePreview/privateStoreRegistry.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import {
   deduplicateOpeningLedger,
@@ -437,6 +439,7 @@ export function mergeOpeningStatsBatchPayload(
 
 export class OpeningStatsStore {
   private meta: OpeningStatsMetaDocument | null = null;
+  private loadedScope = 0;
   private cacheGeneration = 0;
   private readonly batchCache = new Map<string, OpeningStatsBatchDocument>();
   private writeChain: Promise<void> = Promise.resolve();
@@ -449,12 +452,15 @@ export class OpeningStatsStore {
   discardCached(): void {
     this.cacheGeneration += 1;
     this.meta = null;
+    this.loadedScope = -1;
     this.batchCache.clear();
   }
 
   async loadMeta(): Promise<OpeningStatsMetaDocument> {
-    if (this.meta) return this.meta;
+    if (this.meta && privateCacheMatches(this.loadedScope)) return this.meta;
+    this.meta = null;
     const generation = this.cacheGeneration;
+    const scope = privateDataScope();
     let result: OpeningStatsMetaDocument;
     try {
       const raw = await this.storage.getItem(OPENING_STATS_META_KEY);
@@ -462,13 +468,17 @@ export class OpeningStatsStore {
     } catch {
       result = emptyMeta();
     }
-    if (generation === this.cacheGeneration) this.meta = result;
+    if (generation === this.cacheGeneration && privateCacheMatches(scope)) {
+      this.meta = result;
+      this.loadedScope = scope;
+    }
     return result;
   }
 
   private async saveMeta(meta: OpeningStatsMetaDocument): Promise<void> {
     const next = { ...meta, updatedAt: new Date().toISOString() };
     this.meta = next;
+    this.loadedScope = privateDataScope();
     await this.storage.setItem(OPENING_STATS_META_KEY, JSON.stringify(next));
   }
 
@@ -498,8 +508,9 @@ export class OpeningStatsStore {
   }
 
   async loadBatch(month: string): Promise<OpeningStatsBatchDocument> {
+    if (!privateCacheMatches(this.loadedScope)) this.batchCache.clear();
     const cached = this.batchCache.get(month);
-    if (cached) return cached;
+    if (cached && privateCacheMatches(this.loadedScope)) return cached;
     const generation = this.cacheGeneration;
     const meta = await this.loadMeta();
     const monthly =
@@ -922,7 +933,7 @@ export function getOpeningStatsStore(): OpeningStatsStore {
       }
     });
   }
-  return _openingStatsStore;
+  return resolvePrivateStore(_openingStatsStore, 'openingStats');
 }
 
 export const openingStatsStore: OpeningStatsStore = new Proxy({} as OpeningStatsStore, {

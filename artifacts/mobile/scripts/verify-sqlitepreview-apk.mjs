@@ -17,7 +17,7 @@ const EXPECTED_CERT = require('../signing/sqlitepreview-release-cert.json');
 export const SQLITEPREVIEW_DEFAULTS = {
   packageName: 'com.anychess.sqlitepreview',
   versionName: '0.0.9',
-  versionCode: 7,
+  versionCode: 9,
   abi: 'arm64-v8a',
   label: 'AnyChess SQLite Essai',
   scheme: 'anychesssqlitepreview',

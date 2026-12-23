@@ -4,6 +4,7 @@
  */
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
+import { privateStoreFacade } from '../sqlitePreview/privateStoreRegistry.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import { loadStoredJson } from '../storage/safeParse.ts';
 import { CHESS_CULTURE_QUESTIONS } from './questions.ts';
@@ -140,7 +141,11 @@ export class QuestionFeedbackStore {
   }
 }
 
-export const questionFeedbackStore = new QuestionFeedbackStore();
+const historicalQuestionFeedbackStore = new QuestionFeedbackStore();
+export const questionFeedbackStore: QuestionFeedbackStore = privateStoreFacade(
+  historicalQuestionFeedbackStore,
+  'questionFeedback',
+);
 
 /** Developer diagnostic: blacklisted IDs for the current source + local feedback. */
 export function getBlacklistedChessCultureQuestionIds(

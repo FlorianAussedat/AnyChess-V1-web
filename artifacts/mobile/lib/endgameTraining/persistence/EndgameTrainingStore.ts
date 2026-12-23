@@ -5,6 +5,7 @@
 import { StorageKeys } from '../../storage/StorageKeys.ts';
 import type { KeyValueStorage } from '../../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../../storage/AsyncKeyValueStorage.ts';
+import { captureOperationStorage } from '../../sqlitePreview/ownerStorageOperation.ts';
 import type { AttemptResult, DefenderColor } from '../domain/types.ts';
 import { ENDGAME_TRAINING_POOL } from '../data/pool.generated.ts';
 import { ENDGAME_POOL_DATASET_VERSION } from '../data/poolMetadata.ts';
@@ -66,16 +67,34 @@ const KEY = StorageKeys.endgameTrainingV2.key;
 const MAX_RECENT = 8;
 
 let storage: KeyValueStorage = defaultKeyValueStorage;
+let sessionStorage: KeyValueStorage | null = null;
+let cacheStorage: KeyValueStorage | null = null;
+
+function captureEndgameStorage(): KeyValueStorage {
+  if (storage !== defaultKeyValueStorage) return storage;
+  if (sessionStorage) return sessionStorage;
+  return captureOperationStorage(storage);
+}
+
+export function bindEndgameSessionStorage(next: KeyValueStorage | null): void {
+  sessionStorage = next;
+  cache = null;
+  cacheStorage = null;
+}
 
 /** Inject storage backend (MemoryKeyValueStorage in unit tests). */
 export function configureEndgameStoreStorage(next: KeyValueStorage): void {
   storage = next;
+  sessionStorage = null;
   cache = null;
+  cacheStorage = null;
 }
 
 export function resetEndgameStoreStorage(): void {
   storage = defaultKeyValueStorage;
+  sessionStorage = null;
   cache = null;
+  cacheStorage = null;
 }
 
 function emptyStore(): EndgameTrainingStoreV2 {
@@ -149,11 +168,13 @@ export function sanitizeStoreAgainstPool(
 }
 
 export async function loadEndgameStore(): Promise<EndgameTrainingStoreV2> {
-  if (cache) return cache;
+  const bound = captureEndgameStorage();
+  if (cache && cacheStorage === bound) return cache;
   try {
-    const raw = await storage.getItem(KEY);
+    const raw = await bound.getItem(KEY);
     if (!raw) {
       cache = emptyStore();
+      cacheStorage = bound;
       return cache;
     }
     const parsed = JSON.parse(raw) as Partial<EndgameTrainingStoreV2> & {
@@ -195,22 +216,29 @@ export async function loadEndgameStore(): Promise<EndgameTrainingStoreV2> {
         ? parsed.recordedAttemptIds.filter((id): id is string => typeof id === 'string')
         : [],
     };
+    cacheStorage = bound;
     const migrated = !hadFavorites && favorites.length > 0;
     const sanitized = sanitizeStoreAgainstPool(cache);
     if (migrated || sanitized) {
-      await persist(cache);
+      await persist(cache, bound);
     }
     return cache;
-  } catch {
+  } catch (error) {
+    if (sessionStorage && bound === sessionStorage) throw error;
     cache = emptyStore();
+    cacheStorage = bound;
     return cache;
   }
 }
 
-async function persist(store: EndgameTrainingStoreV2): Promise<void> {
+async function persist(store: EndgameTrainingStoreV2, bound: KeyValueStorage = cacheStorage ?? captureEndgameStorage()): Promise<void> {
+  if (cacheStorage && cacheStorage !== bound) {
+    throw new Error('sqlitepreview_stale_session');
+  }
   store.updatedAt = new Date().toISOString();
   cache = store;
-  await storage.setItem(KEY, JSON.stringify(store));
+  cacheStorage = bound;
+  await bound.setItem(KEY, JSON.stringify(store));
 }
 
 export async function getShowGauge(): Promise<boolean> {

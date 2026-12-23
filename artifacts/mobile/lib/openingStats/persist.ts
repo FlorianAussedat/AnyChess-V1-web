@@ -4,15 +4,21 @@
 import { reciteSummaryToStatsRecords, type ReciteStatsPersistInput } from './fromRecite.ts';
 import { playAttemptToStatsRecords, type PlayStatsPersistInput } from './fromPlay.ts';
 import { OpeningStatsStore, openingStatsStore } from './OpeningStatsStore.ts';
+import { isSqlitePreviewSessionRetired } from '../sqlitePreview/errors.ts';
 
-const persistedSessionIds = new Set<string>();
+let persistGuards = new WeakMap<OpeningStatsStore, Map<string, string>>();
 
-export function __resetOpeningStatsPersistGuardForTests(): void {
-  persistedSessionIds.clear();
-  persistedSessionStatus.clear();
+function persistGuard(store: OpeningStatsStore): Map<string, string> {
+  const existing = persistGuards.get(store);
+  if (existing) return existing;
+  const created = new Map<string, string>();
+  persistGuards.set(store, created);
+  return created;
 }
 
-const persistedSessionStatus = new Map<string, string>();
+export function __resetOpeningStatsPersistGuardForTests(): void {
+  persistGuards = new WeakMap();
+}
 
 /**
  * Convert + append a Récite (or Review-via-Récite) summary.
@@ -26,21 +32,21 @@ export async function persistReciteOpeningStats(
 ): Promise<{ sessionId: string; persisted: boolean } | null> {
   const records = reciteSummaryToStatsRecords(input);
   if (!records) return null;
-  const prev = persistedSessionStatus.get(records.session.id);
+  const guard = persistGuard(store);
+  const prev = guard.get(records.session.id);
   if (prev === 'completed' || prev === records.session.status) {
     return { sessionId: records.session.id, persisted: false };
   }
   if (prev && !(prev === 'interrupted' && records.session.status === 'completed')) {
     return { sessionId: records.session.id, persisted: false };
   }
-  persistedSessionIds.add(records.session.id);
-  persistedSessionStatus.set(records.session.id, records.session.status);
+  guard.set(records.session.id, records.session.status);
   try {
     await store.appendSession(records.session, records.events);
     return { sessionId: records.session.id, persisted: true };
-  } catch {
-    persistedSessionIds.delete(records.session.id);
-    persistedSessionStatus.delete(records.session.id);
+  } catch (error) {
+    guard.delete(records.session.id);
+    if (isSqlitePreviewSessionRetired(error)) throw error;
     throw new Error('opening_stats_persist_failed');
   }
 }
@@ -51,21 +57,21 @@ export async function persistPlayOpeningStats(
 ): Promise<{ sessionId: string; persisted: boolean } | null> {
   const records = playAttemptToStatsRecords(input);
   if (!records) return null;
-  const prev = persistedSessionStatus.get(records.session.id);
+  const guard = persistGuard(store);
+  const prev = guard.get(records.session.id);
   if (prev === 'completed' || prev === records.session.status) {
     return { sessionId: records.session.id, persisted: false };
   }
   if (prev && !(prev === 'interrupted' && records.session.status === 'completed')) {
     return { sessionId: records.session.id, persisted: false };
   }
-  persistedSessionIds.add(records.session.id);
-  persistedSessionStatus.set(records.session.id, records.session.status);
+  guard.set(records.session.id, records.session.status);
   try {
     await store.appendSession(records.session, records.events);
     return { sessionId: records.session.id, persisted: true };
-  } catch {
-    persistedSessionIds.delete(records.session.id);
-    persistedSessionStatus.delete(records.session.id);
+  } catch (error) {
+    guard.delete(records.session.id);
+    if (isSqlitePreviewSessionRetired(error)) throw error;
     throw new Error('opening_stats_persist_failed');
   }
 }

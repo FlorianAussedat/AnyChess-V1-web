@@ -60,4 +60,39 @@ describe('PuzzleStreakStore', () => {
     const cleared = await store.getSnapshot();
     assert.deepEqual(cleared, emptyStreakState());
   });
+
+  it('keeps every concurrent solve in the current streak and the best', async () => {
+    const store = new PuzzleStreakStore(new MemoryKeyValueStorage());
+    await Promise.all([1, 2, 3, 4].map(() => store.recordResult('band', true)));
+    const snap = await store.getSnapshot();
+    assert.equal(snap.currentByBand.band, 4);
+    assert.equal(snap.bestByBand.band, 4);
+  });
+
+  it('applies a later failure after concurrent solves without lowering the best', async () => {
+    const store = new PuzzleStreakStore(new MemoryKeyValueStorage());
+    await Promise.all([1, 2, 3].map(() => store.recordResult('band', true)));
+    await store.recordResult('band', false);
+    const snap = await store.getSnapshot();
+    assert.equal(snap.currentByBand.band, 0);
+    assert.equal(snap.bestByBand.band, 3);
+  });
+
+  it('leaves the previous streak in place when the write fails', async () => {
+    const memory = new MemoryKeyValueStorage();
+    const store = new PuzzleStreakStore(memory);
+    await store.recordResult('band', true);
+    const failing = new PuzzleStreakStore({
+      getItem: (key) => memory.getItem(key),
+      setItem: (key, value) => memory.setItem(key, value),
+      removeItem: (key) => memory.removeItem(key),
+      updateItem: async () => {
+        throw new Error('disk_full');
+      },
+    });
+    await assert.rejects(() => failing.recordResult('band', true), /disk_full/);
+    const snap = await store.getSnapshot();
+    assert.equal(snap.currentByBand.band, 1);
+    assert.equal(snap.bestByBand.band, 1);
+  });
 });

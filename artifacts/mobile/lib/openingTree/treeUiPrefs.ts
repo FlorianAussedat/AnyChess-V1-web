@@ -3,6 +3,7 @@
  * Persists the last chosen camp so White/Black are never mixed by accident.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { captureProductAsyncStorage } from '../sqlitePreview/ownerStorageOperation.ts';
 import { serializedUpdate } from '../storage/serializedUpdate.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import type { OpeningTrainingSide } from '../openingStats/types.ts';
@@ -65,7 +66,7 @@ function parsePrefs(raw: string | null): OpeningTreeUiPrefs {
 
 export async function loadOpeningTreeUiPrefs(): Promise<OpeningTreeUiPrefs> {
   try {
-    return parsePrefs(await AsyncStorage.getItem(KEY));
+    return parsePrefs(await captureProductAsyncStorage(AsyncStorage).getItem(KEY));
   } catch {
     return { ...DEFAULT_OPENING_TREE_UI_PREFS };
   }
@@ -74,10 +75,10 @@ export async function loadOpeningTreeUiPrefs(): Promise<OpeningTreeUiPrefs> {
 export async function saveOpeningTreeUiPrefs(
   prefs: Partial<OpeningTreeUiPrefs>,
 ): Promise<OpeningTreeUiPrefs> {
-  return serializedUpdate(AsyncStorage, KEY, async () => {
-    const current = await loadOpeningTreeUiPrefs();
+  return serializedUpdate(AsyncStorage, KEY, async (storage) => {
+    const current = parsePrefs(await storage.getItem(KEY));
     const next: OpeningTreeUiPrefs = { ...current, ...prefs };
-    await AsyncStorage.setItem(KEY, JSON.stringify(next));
+    await storage.setItem(KEY, JSON.stringify(next));
     return next;
   });
 }

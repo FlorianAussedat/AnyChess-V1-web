@@ -43,10 +43,19 @@ export {
   type OpeningTrainingRecordMode,
 } from './openingTrainingRecords.ts';
 
-const moveNamingStore = new MoveNamingRecordsStore(defaultKeyValueStorage);
-const playMoveStore = new PlayMoveRecordsStore(defaultKeyValueStorage);
-const blindRecordsStore = new BlindRecordsStore(defaultKeyValueStorage);
-const openingQuizRecordsStore = new OpeningQuizRecordsStore(defaultKeyValueStorage);
+let moveNamingStore = new MoveNamingRecordsStore(defaultKeyValueStorage);
+let playMoveStore = new PlayMoveRecordsStore(defaultKeyValueStorage);
+let blindRecordsStore = new BlindRecordsStore(defaultKeyValueStorage);
+let openingQuizRecordsStore = new OpeningQuizRecordsStore(defaultKeyValueStorage);
+
+/** Point personal records at the storage of the live owner session. */
+export function bindAnyChessRecordsStorage(storage: typeof defaultKeyValueStorage | null): void {
+  const next = storage ?? defaultKeyValueStorage;
+  moveNamingStore = new MoveNamingRecordsStore(next);
+  playMoveStore = new PlayMoveRecordsStore(next);
+  blindRecordsStore = new BlindRecordsStore(next);
+  openingQuizRecordsStore = new OpeningQuizRecordsStore(next);
+}
 
 export async function loadTacticsRecords(): Promise<PuzzleStreakState> {
   try {

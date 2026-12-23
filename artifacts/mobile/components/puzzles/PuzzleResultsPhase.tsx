@@ -29,6 +29,8 @@ export function PuzzleResultsPhase() {
     orientation,
     isReplaying,
     currentStreak,
+    persistError,
+    retryPersist,
     nextPuzzle,
     retry,
     revealSolution,
@@ -79,6 +81,27 @@ export function PuzzleResultsPhase() {
         >
           {t('puzzle.streak', { count: currentStreak })}
         </Text>
+
+        {!!persistError && (
+          <View
+            style={[
+              puzzleStyles.statusCard,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+          >
+            <Text
+              style={{ color: colors.destructive, fontFamily: 'Inter_500Medium' }}
+              testID="puzzle-persist-error"
+            >
+              {persistError}
+            </Text>
+            <Pressable onPress={() => void retryPersist()}>
+              <Text style={{ color: colors.primary, fontFamily: 'Inter_600SemiBold' }}>
+                {t('puzzle.retrySave')}
+              </Text>
+            </Pressable>
+          </View>
+        )}
 
         {!!stats && (
           <View

@@ -1,6 +1,8 @@
 /**
  * Persistence + CRUD for pedagogical folder sheets (sidecar document).
  */
+import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
+import { privateStoreFacade } from '../sqlitePreview/privateStoreRegistry.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
@@ -51,6 +53,7 @@ export type AddFolderSheetBlockInput = {
 
 export class OpeningFolderSheetStore {
   private snapshot: OpeningFolderSheetsSnapshot | null = null;
+  private loadedScope = 0;
   private loadPromise: Promise<OpeningFolderSheetsSnapshot> | null = null;
   private writeChain: Promise<void> = Promise.resolve();
 
@@ -62,18 +65,25 @@ export class OpeningFolderSheetStore {
 
   discardCachedSnapshot(): void {
     this.snapshot = null;
+    this.loadedScope = -1;
     this.loadPromise = null;
   }
 
   async ensureLoaded(): Promise<OpeningFolderSheetsSnapshot> {
-    if (this.snapshot) return this.snapshot;
-    if (!this.loadPromise) {
+    if (this.snapshot && privateCacheMatches(this.loadedScope)) return this.snapshot;
+    this.snapshot = null;
+    if (!this.loadPromise || !privateCacheMatches(this.loadedScope)) {
+      const scope = privateDataScope();
       this.loadPromise = loadStoredJson(
         this.storage,
         KEY,
         emptyOpeningFolderSheets(),
         validateOpeningFolderSheets,
       ).then(async (loaded) => {
+        if (!privateCacheMatches(scope)) {
+          this.loadPromise = null;
+          return this.ensureLoaded();
+        }
         let snap = loaded.value;
         let changed = false;
         const sheets: Record<string, FolderSheet> = {};
@@ -84,6 +94,7 @@ export class OpeningFolderSheetStore {
         }
         snap = { ...snap, sheets };
         this.snapshot = snap;
+        this.loadedScope = scope;
         this.loadPromise = null;
         if (changed) await this.persist();
         return this.snapshot!;
@@ -94,7 +105,7 @@ export class OpeningFolderSheetStore {
 
   private async persist(): Promise<void> {
     const snap = this.snapshot;
-    if (!snap) return;
+    if (!snap || !privateCacheMatches(this.loadedScope)) return;
     const run = async () => {
       await this.storage.setItem(KEY, JSON.stringify(snap));
     };
@@ -431,4 +442,8 @@ export class OpeningFolderSheetStore {
   }
 }
 
-export const openingFolderSheetStore = new OpeningFolderSheetStore();
+const historicalOpeningFolderSheetStore = new OpeningFolderSheetStore();
+export const openingFolderSheetStore: OpeningFolderSheetStore = privateStoreFacade(
+  historicalOpeningFolderSheetStore,
+  'openingFolderSheet',
+);

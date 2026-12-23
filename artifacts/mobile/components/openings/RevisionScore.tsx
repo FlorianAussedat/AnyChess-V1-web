@@ -8,7 +8,8 @@ import { useTranslation } from '@/hooks/useTranslation';
 import { repertoireService, cachedTrainingPathsForPgn } from '@/lib/repertoire';
 import { openingStatsLineKey } from '@/lib/openingStats/identity';
 import { scorePeriod, scoreQuality, type ScoreEvent, type ScoreSummary } from '@/lib/openingScore/score';
-import { flushScore, loadScore, loadScoreAttempts, subscribeScore } from '@/lib/openingScore/store';
+import { activeScoreOwner, flushScore, loadScore, loadScoreAttempts, subscribeScore } from '@/lib/openingScore/store';
+import { isSqlitePreviewRuntime } from '@/lib/sqlitePreview/runtime';
 
 type Line = { fileId: string; pathId: string };
 const day = 86_400_000;
@@ -18,7 +19,8 @@ const signed = (n: number) => n > 0 ? `+${n}` : String(n).replace('-', '−');
 function useScore(line?: Line | null) {
   const fileId = line?.fileId;
   const pathId = line?.pathId;
-  const owner = useCloudAccount().user?.id ?? 'guest';
+  const cloudOwner = useCloudAccount().user?.id ?? 'guest';
+  const owner = isSqlitePreviewRuntime() ? activeScoreOwner() : cloudOwner;
   const [snapshot, setSnapshot] = useState<{ owner: string; data: Awaited<ReturnType<typeof loadScore>> }>();
   const [failed, setFailed] = useState(false);
   useFocusEffect(useCallback(() => {
@@ -184,7 +186,8 @@ export function RevisionScoreBilan({ episodeId, line }: { episodeId?: string; li
 function AttemptBreakdown({ result }: { result: ScoreSummary }) {
   const { language } = useTranslation();
   const copy = useCopy();
-  const owner = useCloudAccount().user?.id ?? 'guest';
+  const cloudOwner = useCloudAccount().user?.id ?? 'guest';
+  const owner = isSqlitePreviewRuntime() ? activeScoreOwner() : cloudOwner;
   const [details, setDetails] = useState<ScoreEvent[]>([]);
   const { fileId, pathId } = result.line;
   useEffect(() => {

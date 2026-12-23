@@ -32,6 +32,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { KeyValueStorage } from './KeyValueStorage.ts';
 import { OpeningsCorpusKeyValueStorage } from '../openingsSqlite/OpeningsCorpusKeyValueStorage.ts';
 import { isSqlitePreviewRuntime } from '../sqlitePreview/runtime.ts';
+import { bindOwnerBackend } from './ownerStorageBinding.ts';
+import { registerProductDefaultStorage } from './ownerStorageBinding.ts';
 
 const SHARED_ROOT = '@anychess/shared-documents/1:';
 const SHARED_BLOCK = 'anychess.storage.pool.v1.chunks.';
@@ -182,10 +184,28 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
       }),
     };
   }
+  private boundBackend(): KeyValueStorage {
+    return bindOwnerBackend(this.backend, AsyncStorage);
+  }
   async compactItem(key: string): Promise<void> {
+    const backend = this.boundBackend();
     if (sqlitePreviewDocuments()) {
-      const value = await this.getItem(key);
-      if (value != null) await this.setItem(key, value);
+      await serializedUpdate(this.lock, key, async () => {
+        const raw = await backend.getItem(key);
+        const value = raw?.startsWith(SHARED_ROOT)
+          ? await readSharedDocument(backend, key)
+          : raw;
+        if (value == null) return;
+        if (raw !== value) await backend.setItem(key, value);
+        const rereadRaw = await backend.getItem(key);
+        const reread = rereadRaw?.startsWith(SHARED_ROOT)
+          ? await readSharedDocument(backend, key)
+          : rereadRaw;
+        if (reread !== value) throw new Error('sqlitepreview_document_unreadable');
+        if (raw?.startsWith(SHARED_ROOT)) {
+          await releaseUnusedLegacyChunks(backend, raw).catch(() => undefined);
+        }
+      });
       return;
     }
     if (!usesSharedStorage(key)) return;
@@ -196,13 +216,13 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
       );
       try {
         await cloudStep('storage.compact', 'local', () =>
-          compactSharedDocument(this.backend, key),
+          compactSharedDocument(backend, key),
         );
       } catch (error) {
         if (isPreservedLocalDomainError(error)) throw error;
         const safe = reportCloudError('storage.compact', 'local', error);
         try {
-          const value = await readSharedDocument(this.backend, key);
+          const value = await readSharedDocument(backend, key);
           if (value !== null) recordFailure(this.backend, key, value, safe);
         } catch {
           /* Retain original error and bytes. */
@@ -212,18 +232,19 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
     });
   }
   async getItem(key: string): Promise<string | null> {
+    const backend = this.boundBackend();
     try {
       return await cloudStep('storage.read', 'local', async () => {
         if (sqlitePreviewDocuments()) {
-          const raw = await this.backend.getItem(key);
-          if (raw?.startsWith(SHARED_ROOT)) return readSharedDocument(this.backend, key);
+          const raw = await backend.getItem(key);
+          if (raw?.startsWith(SHARED_ROOT)) return readSharedDocument(backend, key);
           return raw;
         }
         return usesSharedStorage(key)
           ? serializedUpdate(this.lock, key, () =>
-              readSharedDocument(this.backend, key),
+              readSharedDocument(backend, key),
             )
-          : this.backend.getItem(key);
+          : backend.getItem(key);
       });
     } catch (error) {
       notifyError(key);
@@ -236,23 +257,24 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
     update: (current: string | null) => string | null,
     source?: 'cloud',
   ): Promise<void> {
+    const backend = this.boundBackend();
     if (sqlitePreviewDocuments()) {
       await serializedUpdate(this.lock, key, async () => {
-        const raw = await this.backend.getItem(key);
+        const raw = await backend.getItem(key);
         const current = raw?.startsWith(SHARED_ROOT)
-          ? await readSharedDocument(this.backend, key)
+          ? await readSharedDocument(backend, key)
           : raw;
         const next = update(current);
         if (next !== current || raw?.startsWith(SHARED_ROOT)) {
-          if (next == null) await this.backend.removeItem(key);
-          else if (this.backend.updateItem && !raw?.startsWith(SHARED_ROOT)) {
-            await this.backend.updateItem(key, () => next);
-          } else await this.backend.setItem(key, next);
+          if (next == null) await backend.removeItem(key);
+          else if (backend.updateItem && !raw?.startsWith(SHARED_ROOT)) {
+            await backend.updateItem(key, () => next);
+          } else await backend.setItem(key, next);
         }
-        const reread = await this.getItem(key);
+        const reread = await backend.getItem(key);
         if (reread !== next) throw new Error('sqlitepreview_document_unreadable');
         if (raw?.startsWith(SHARED_ROOT)) {
-          await releaseUnusedLegacyChunks(this.backend, raw).catch(() => undefined);
+          await releaseUnusedLegacyChunks(backend, raw).catch(() => undefined);
         }
       });
       notifyWrite(key, source);
@@ -266,25 +288,25 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
           (backendEpochs.get(this.backend) ?? 0) + 1,
         );
         const previousRaw = usesSharedStorage(key)
-          ? await this.backend.getItem(key)
+          ? await backend.getItem(key)
           : null;
         const current = await (usesSharedStorage(key)
-          ? readSharedDocument(this.backend, key)
-          : this.backend.getItem(key));
+          ? readSharedDocument(backend, key)
+          : backend.getItem(key));
         const next = update(current);
         if (typeof next === 'string') attempted = next;
         if (next === current) return;
-        if (next == null) await this.backend.removeItem(key);
+        if (next == null) await backend.removeItem(key);
         else
           await (usesSharedStorage(key)
-            ? writeSharedDocument(this.backend, key, next)
-            : this.backend.setItem(key, next));
+            ? writeSharedDocument(backend, key, next)
+            : backend.setItem(key, next));
         if (key === CLOUD_ACTIVE_USER_KEY && next !== current) {
           noteAccountSessionMutation();
           await bumpAccountSessionEpoch(this);
         }
         if (usesSharedStorage(key) && typeof next === 'string') {
-          await releaseSupersededBlocks(this.backend, previousRaw, key).catch(() => undefined);
+          await releaseSupersededBlocks(backend, previousRaw, key).catch(() => undefined);
         }
       } catch (error) {
         notifyError(key);
@@ -311,6 +333,7 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
 
   async setItem(key: string, value: string): Promise<void> {
     if (sqlitePreviewDocuments() || !usesSharedStorage(key)) return this.updateItem(key, () => value);
+    const backend = this.boundBackend();
     await serializedUpdate(this.lock, key, async () => {
       backendEpochs.set(
         this.backend,
@@ -321,14 +344,14 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
         // already holds the intact documents and may replace that row.
         let previousRaw: string | null = null;
         try {
-          previousRaw = await this.backend.getItem(key);
+          previousRaw = await backend.getItem(key);
         } catch (error) {
           if (!isSnapshotKey(key) || classifyCloudError(error, 'local') !== 'local_size_limit') throw error;
         }
         await cloudStep('storage.snapshot.write', 'local', () =>
-          writeSharedDocument(this.backend, key, value),
+          writeSharedDocument(backend, key, value),
         );
-        if (previousRaw) await releaseSupersededBlocks(this.backend, previousRaw, key).catch(() => undefined);
+        if (previousRaw) await releaseSupersededBlocks(backend, previousRaw, key).catch(() => undefined);
       } catch (error) {
         notifyError(key);
         if (isPreservedLocalDomainError(error)) throw error;
@@ -355,15 +378,16 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
   }
 
   async multiRemove(keys: string[]): Promise<void> {
-    if (sqlitePreviewDocuments() && this.backend.multiRemove) {
-      await this.backend.multiRemove(keys);
+    const backend = this.boundBackend();
+    if (sqlitePreviewDocuments() && backend.multiRemove) {
+      await backend.multiRemove(keys);
       return;
     }
     for (const key of keys) await this.removeItem(key);
   }
 
   async getAllKeys(): Promise<readonly string[]> {
-    return (await this.backend.getAllKeys?.()) ?? [];
+    return (await this.boundBackend().getAllKeys?.()) ?? [];
   }
 }
 
@@ -377,3 +401,5 @@ export const rawAsyncKeyValueStorage: KeyValueStorage =
 /** Default app storage: openings corpus keys → SQLite; rest → AsyncStorage. */
 export const defaultKeyValueStorage: KeyValueStorage =
   new OpeningsCorpusKeyValueStorage(rawAsyncKeyValueStorage);
+
+registerProductDefaultStorage(defaultKeyValueStorage, rawAsyncKeyValueStorage);

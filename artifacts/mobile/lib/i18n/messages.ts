@@ -2553,6 +2553,8 @@ export type MessageKey =
   | 'puzzle.retryPuzzle'
   | 'puzzle.replaySolution'
   | 'puzzle.menu'
+  | 'puzzle.persistFailed'
+  | 'puzzle.retrySave'
   | 'puzzle.movePlaceholder'
   | 'puzzle.all'
   | 'activity.resumeTitle'
@@ -5507,6 +5509,9 @@ const fr: Dict = {
   'puzzle.retryPuzzle': 'Refaire ce problème',
   'puzzle.replaySolution': 'Rejouer la solution',
   'puzzle.menu': 'Menu des problèmes',
+  'puzzle.persistFailed':
+    'Ce résultat n’a pas été enregistré. Réessaie l’enregistrement. L’entraînement peut continuer.',
+  'puzzle.retrySave': 'Réessayer l’enregistrement',
   'puzzle.movePlaceholder': 'Ex. Cf3, Fou prend e5, petit roque…',
   'puzzle.all': 'Tous',
   'activity.resumeTitle': 'Activités en cours',
@@ -8478,6 +8483,9 @@ const en: Dict = {
   'puzzle.retryPuzzle': 'Retry this puzzle',
   'puzzle.replaySolution': 'Replay the solution',
   'puzzle.menu': 'Puzzle menu',
+  'puzzle.persistFailed':
+    'This result was not saved. Retry saving. Training can continue.',
+  'puzzle.retrySave': 'Retry saving',
   'puzzle.movePlaceholder': 'e.g. Nf3, Bxe5, O-O…',
   'puzzle.all': 'All',
   'activity.resumeTitle': 'Activities in progress',

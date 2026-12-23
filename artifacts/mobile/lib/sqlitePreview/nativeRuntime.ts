@@ -2,22 +2,21 @@ import { SQLITE_PREVIEW_DB_NAME, SQLITE_PREVIEW_DIR } from './constants.ts';
 import type { SqlitePreviewFs, SqlitePreviewFileStat, SqlitePreviewPresence } from './filesystem.ts';
 import { assertSqlitePreviewDatabaseName } from './historicalGuard.ts';
 import { SqlitePreviewError } from './errors.ts';
+import {
+  loadNativeSqlitePreviewFs,
+  loadNativeSqlitePreviewSqlite,
+  normalizeAndroidFileUri,
+  type NativeExpoFs,
+} from './nativeExpo.ts';
 
-type ExpoFs = {
-  documentDirectory: string | null;
-  getInfoAsync: (uri: string) => Promise<{ exists: boolean; size?: number }>;
-  readAsStringAsync: (uri: string) => Promise<string>;
-  writeAsStringAsync: (uri: string, contents: string) => Promise<void>;
-  deleteAsync: (uri: string, options?: { idempotent?: boolean }) => Promise<void>;
-  makeDirectoryAsync: (uri: string, options?: { intermediates?: boolean }) => Promise<void>;
-};
+type ExpoFs = NativeExpoFs;
 
 function joinUri(root: string, name: string): string {
   return `${root.replace(/\/?$/, '/')}${name}`;
 }
 
 async function loadFs(): Promise<ExpoFs> {
-  return (await import('expo-file-system/legacy')) as unknown as ExpoFs;
+  return loadNativeSqlitePreviewFs();
 }
 
 function statFromInfo(info: { exists: boolean; size?: number }): SqlitePreviewFileStat {
@@ -37,11 +36,11 @@ const UNKNOWN_STAT: SqlitePreviewFileStat = {
 };
 
 async function canonicalDatabaseUri(name: string): Promise<string> {
-  const sqlite = await import('expo-sqlite');
+  const sqlite = await loadNativeSqlitePreviewSqlite();
   const directory =
     typeof sqlite.defaultDatabaseDirectory === 'string' ? sqlite.defaultDatabaseDirectory : null;
   if (!directory) throw new SqlitePreviewError('sqlitepreview_canonical_path_unknown');
-  return joinUri(directory, name);
+  return normalizeAndroidFileUri(joinUri(directory, name));
 }
 
 /** Marker directory probe. Does not create the directory. */
@@ -89,7 +88,7 @@ export async function statNativeSqlitePreviewFile(name: string): Promise<SqliteP
   try {
     const FileSystem = await loadFs();
     const uri = await canonicalDatabaseUri(name);
-    const candidates = uri.startsWith('file:') ? [uri] : [uri, uri.startsWith('/') ? `file://${uri}` : uri];
+    const candidates = [uri, uri.startsWith('file://') ? uri.slice('file://'.length) : uri];
     let sawAbsent = false;
     for (const candidate of candidates) {
       const info = await FileSystem.getInfoAsync(candidate);
@@ -116,15 +115,48 @@ export async function nativeSqlitePreviewSidecarPresence(
   return stat.presence;
 }
 
-export async function openNativeSqlitePreviewDatabase() {
-  const { guestRestoreInProgress } = await import('./guestAccess.ts');
-  if (guestRestoreInProgress()) throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
-  assertSqlitePreviewDatabaseName(SQLITE_PREVIEW_DB_NAME);
+/** Delete one incomplete account database family. The guest file is never removed. */
+export async function removeIncompleteAccountDatabase(databaseName: string): Promise<void> {
+  if (!databaseName.startsWith('sqlitepreview-account-') || !databaseName.endsWith('.db')) {
+    throw new Error('sqlitepreview_refuse_guest_delete');
+  }
+  const FileSystem = await loadFs();
+  for (const suffix of ['', '-wal', '-shm', '-journal']) {
+    const uri = normalizeAndroidFileUri(await canonicalDatabaseUri(`${databaseName}${suffix}`));
+    await FileSystem.deleteAsync(uri, { idempotent: true });
+  }
+}
+
+async function openNamedDatabase(databaseName: string) {
+  assertSqlitePreviewDatabaseName(databaseName);
   const { ExpoSqlDatabase } = await import('../openingsSqlite/ExpoSqlDatabase.ts');
-  const db = await ExpoSqlDatabase.openExplicit(SQLITE_PREVIEW_DB_NAME);
-  await db.exec('PRAGMA journal_mode = WAL');
-  await db.exec('PRAGMA busy_timeout = 5000');
-  return db;
+  const db = await ExpoSqlDatabase.openExplicit(databaseName);
+  try {
+    await db.exec('PRAGMA journal_mode = WAL');
+    await db.exec('PRAGMA busy_timeout = 5000');
+    return db;
+  } catch (error) {
+    await db.close().catch(() => undefined);
+    throw error;
+  }
+}
+
+/** Business acquisition. Refused while a restore or owner transition holds the previous session. */
+export async function openNativeSqlitePreviewNamedDatabase(databaseName: string) {
+  const { guestOwnerCloseAdmissionClosed, guestOwnerCloseFlushActive, guestRestoreInProgress } = await import('./guestAccess.ts');
+  if ((guestRestoreInProgress() || guestOwnerCloseAdmissionClosed()) && !guestOwnerCloseFlushActive()) {
+    throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
+  }
+  return openNamedDatabase(databaseName);
+}
+
+/** Coordinator open for session catalog, owner transition, and adoption. Not a business acquisition. */
+export async function openNativeSqlitePreviewCoordinatorDatabase(databaseName: string) {
+  return openNamedDatabase(databaseName);
+}
+
+export async function openNativeSqlitePreviewDatabase() {
+  return openNativeSqlitePreviewNamedDatabase(SQLITE_PREVIEW_DB_NAME);
 }
 
 export async function createNativeSpaceId(): Promise<string> {

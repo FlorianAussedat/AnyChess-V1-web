@@ -4,7 +4,12 @@
  */
 import { defaultKeyValueStorage } from '@/lib/storage';
 import { ContinueLineRecentStorage } from './ContinueLineRecentStorage';
+import { privateStoreFacade } from '../sqlitePreview/privateStoreRegistry.ts';
 
-export const continueLineRecentStorage = new ContinueLineRecentStorage(
+const historicalContinueLineRecentStorage = new ContinueLineRecentStorage(
   defaultKeyValueStorage,
+);
+export const continueLineRecentStorage: ContinueLineRecentStorage = privateStoreFacade(
+  historicalContinueLineRecentStorage,
+  'continueLineRecent',
 );

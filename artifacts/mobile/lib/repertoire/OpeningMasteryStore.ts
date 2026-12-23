@@ -5,6 +5,8 @@
  * just to attach mastery. Missing keys = never reviewed = À travailler.
  */
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
+import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
+import { privateStoreFacade } from '../sqlitePreview/privateStoreRegistry.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import { loadStoredJson } from '../storage/safeParse.ts';
@@ -171,6 +173,7 @@ function withLines(
 export class OpeningMasteryStore {
   private readonly storage: KeyValueStorage;
   private snapshot: OpeningLineMasterySnapshot | null = null;
+  private loadedScope = 0;
   private readonly listeners = new Set<() => void>();
 
   constructor(storage: KeyValueStorage) {
@@ -189,14 +192,19 @@ export class OpeningMasteryStore {
   }
 
   async ensureLoaded(): Promise<OpeningLineMasterySnapshot> {
-    if (this.snapshot) return this.snapshot;
+    if (this.snapshot && privateCacheMatches(this.loadedScope)) return this.snapshot;
+    this.snapshot = null;
+    const scope = privateDataScope();
     const result = await loadStoredJson(this.storage, KEY, emptySnapshot(), validate);
+    if (!privateCacheMatches(scope)) return this.ensureLoaded();
     this.snapshot = result.value;
+    this.loadedScope = scope;
     return this.snapshot;
   }
 
   getSnapshot(): OpeningLineMasterySnapshot {
-    return this.snapshot ?? emptySnapshot();
+    if (!this.snapshot || !privateCacheMatches(this.loadedScope)) return emptySnapshot();
+    return this.snapshot;
   }
 
   historyFor(fileId: string, pathId: string): OpeningRevisionResult[] {
@@ -333,6 +341,7 @@ export class OpeningMasteryStore {
   /** Drop in-memory snapshot so the next ensureLoaded() re-reads storage. */
   discardCachedSnapshot(): void {
     this.snapshot = null;
+    this.loadedScope = -1;
     this.emit();
   }
 
@@ -342,9 +351,13 @@ export class OpeningMasteryStore {
   }
 
   private async persist(): Promise<void> {
-    if (!this.snapshot) return;
+    if (!this.snapshot || !privateCacheMatches(this.loadedScope)) return;
     await this.storage.setItem(KEY, JSON.stringify(this.snapshot satisfies OpeningLineMasterySnapshot));
   }
 }
 
-export const openingMasteryStore = new OpeningMasteryStore(defaultKeyValueStorage);
+const historicalOpeningMasteryStore = new OpeningMasteryStore(defaultKeyValueStorage);
+export const openingMasteryStore: OpeningMasteryStore = privateStoreFacade(
+  historicalOpeningMasteryStore,
+  'openingMastery',
+);

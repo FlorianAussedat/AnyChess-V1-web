@@ -2,6 +2,7 @@
  * In-memory cache for merged folder repertoires.
  * Invalidated on import / delete / rename / structural folder changes.
  */
+import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
 import type { ParsedRepertoire, RepertoireIssue } from './types.ts';
 
 export type FolderRepertoireCacheEntry = {
@@ -11,6 +12,7 @@ export type FolderRepertoireCacheEntry = {
   issues: RepertoireIssue[];
   builtAt: number;
   buildMs: number;
+  scope: number;
 };
 
 const cache = new Map<string, FolderRepertoireCacheEntry>();
@@ -25,13 +27,15 @@ export function makeFolderRepertoireCacheKey(
 export function getFolderRepertoireCache(
   key: string,
 ): FolderRepertoireCacheEntry | null {
-  return cache.get(key) ?? null;
+  const entry = cache.get(key);
+  if (!entry || !privateCacheMatches(entry.scope)) return null;
+  return entry;
 }
 
 export function setFolderRepertoireCache(
-  entry: FolderRepertoireCacheEntry,
+  entry: Omit<FolderRepertoireCacheEntry, 'scope'> & { scope?: number },
 ): void {
-  cache.set(entry.key, entry);
+  cache.set(entry.key, { ...entry, scope: entry.scope ?? privateDataScope() });
 }
 
 export function invalidateFolderRepertoireCache(folderId?: string): void {

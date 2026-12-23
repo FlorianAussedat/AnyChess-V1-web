@@ -5,25 +5,38 @@
  *
  * After endActivity, flush/AppState/unmount must not recreate the old id.
  * A new game on the same mounted screen mints a fresh session id.
+ *
+ * The storage captured when the activity becomes enabled stays with this
+ * screen. Unmount and session close flush that captured storage, never the
+ * owner admitted afterwards.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 import {
   canPersistActivitySession,
+  captureActivitySessionsStorage,
   createActivitySessionId,
   getActivitySession,
   endActivity,
   isActivitySessionEnded,
   markActivityFinished,
   nounForKind,
+  registerActivitySessionFlush,
   upsertActivitySession,
   type ActivityKind,
   type ActivityNoun,
   type ActivitySessionRecord,
 } from '@/lib/activitySessions';
+import type { KeyValueStorage } from '@/lib/storage/KeyValueStorage';
+import { isSqlitePreviewSessionRetired } from '@/lib/sqlitePreview/errors';
 import type { MainModeId } from '@/lib/app/modes';
 
 export const ACTIVITY_PERSIST_DEBOUNCE_MS = 250;
+
+function reportActivityPersistFailure(error: unknown): void {
+  if (isSqlitePreviewSessionRetired(error)) return;
+  console.error(error);
+}
 
 export function usePersistedActivity<T>(args: {
   kind: ActivityKind;
@@ -65,6 +78,8 @@ export function usePersistedActivity<T>(args: {
   applyRef.current = apply;
   const metaRef = useRef({ title, summary, routeFor, kind, modeId, noun });
   metaRef.current = { title, summary, routeFor, kind, modeId, noun };
+  const boundRef = useRef<KeyValueStorage | null>(null);
+  const closingBoundRef = useRef<KeyValueStorage | null>(null);
 
   const assignSessionId = useCallback((next: string) => {
     if (sessionIdRef.current === next) return;
@@ -93,6 +108,8 @@ export function usePersistedActivity<T>(args: {
     if (!canPersistActivitySession(id)) return;
     const payload = captureRef.current();
     if (payload == null) return;
+    const bound = boundRef.current;
+    if (!bound) return;
     const meta = metaRef.current;
     const record: ActivitySessionRecord = {
       id,
@@ -106,13 +123,55 @@ export function usePersistedActivity<T>(args: {
       inProgress: true,
       payload,
     };
-    await upsertActivitySession(record);
+    await upsertActivitySession(record, bound);
   }, [enabled]);
+
+  useEffect(() => {
+    if (!enabled) {
+      boundRef.current = null;
+      return;
+    }
+    try {
+      boundRef.current = captureActivitySessionsStorage();
+    } catch (error) {
+      boundRef.current = null;
+      reportActivityPersistFailure(error);
+    }
+    const unregister = registerActivitySessionFlush(flush);
+    return () => {
+      unregister();
+      const bound = boundRef.current;
+      closingBoundRef.current = bound;
+      boundRef.current = null;
+      void flushWithBound(bound).catch(reportActivityPersistFailure);
+    };
+  }, [enabled, flush]);
+
+  const flushWithBound = useCallback(async (bound: KeyValueStorage | null) => {
+    if (!bound) return;
+    const id = sessionIdRef.current;
+    if (!canPersistActivitySession(id)) return;
+    const payload = captureRef.current();
+    if (payload == null) return;
+    const meta = metaRef.current;
+    await upsertActivitySession({
+      id,
+      kind: meta.kind,
+      modeId: meta.modeId,
+      noun: meta.noun,
+      title: meta.title,
+      summary: meta.summary,
+      route: meta.routeFor(id),
+      updatedAt: Date.now(),
+      inProgress: true,
+      payload,
+    }, bound);
+  }, []);
 
   useEffect(() => {
     if (!enabled) return;
     const timer = setTimeout(() => {
-      void flush();
+      void flush().catch(reportActivityPersistFailure);
     }, ACTIVITY_PERSIST_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [enabled, flush, revision, title, summary, sessionId]);
@@ -122,7 +181,9 @@ export function usePersistedActivity<T>(args: {
     if (wasEnabledRef.current && !enabled) {
       const id = sessionIdRef.current;
       if (canPersistActivitySession(id)) {
-        void markActivityFinished(id);
+        const bound = boundRef.current ?? closingBoundRef.current ?? undefined;
+        closingBoundRef.current = null;
+        void markActivityFinished(id, bound).catch(reportActivityPersistFailure);
       }
     }
     wasEnabledRef.current = enabled;
@@ -130,12 +191,12 @@ export function usePersistedActivity<T>(args: {
 
   useEffect(() => {
     const onChange = (state: AppStateStatus) => {
-      if (state !== 'active') void flush();
+      if (state !== 'active') void flush().catch(reportActivityPersistFailure);
     };
     const sub = AppState.addEventListener('change', onChange);
     return () => {
       sub.remove();
-      void flush();
+      void flush().catch(reportActivityPersistFailure);
     };
   }, [flush]);
 

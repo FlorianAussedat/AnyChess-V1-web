@@ -11,6 +11,14 @@ export interface KeyValueStorage {
   diagnoseStorage?(): Promise<import('./storageDiagnostics.ts').StorageReport>;
   getItem(key: string): Promise<string | null>;
   updateItem?(key: string, update: (current: string | null) => string | null, source?: 'cloud'): Promise<void>;
+  /**
+   * Read and write several documents together.
+   * On SQLite Essai this is one transaction. The updater sees every requested key.
+   */
+  updateItems?(
+    keys: readonly string[],
+    update: (current: Readonly<Record<string, string | null>>) => Record<string, string | null>,
+  ): Promise<void>;
   setItem(key: string, value: string): Promise<void>;
   removeItem(key: string): Promise<void>;
   multiRemove?(keys: string[]): Promise<void>;
@@ -39,6 +47,22 @@ export class MemoryKeyValueStorage implements KeyValueStorage {
       const value = update(await this.getItem(key));
       if (value === null) this.map.delete(key);
       else this.map.set(key, value);
+    });
+  }
+
+  async updateItems(
+    keys: readonly string[],
+    update: (current: Readonly<Record<string, string | null>>) => Record<string, string | null>,
+  ): Promise<void> {
+    await serializedUpdate(this, '__updateItems__', async () => {
+      const current: Record<string, string | null> = {};
+      for (const key of keys) current[key] = this.map.has(key) ? (this.map.get(key) as string) : null;
+      const next = update(current);
+      for (const key of keys) {
+        const value = next[key] ?? null;
+        if (value === null) this.map.delete(key);
+        else this.map.set(key, value);
+      }
     });
   }
 

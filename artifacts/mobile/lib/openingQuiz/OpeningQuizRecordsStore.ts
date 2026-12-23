@@ -5,6 +5,7 @@
 import type { AnyChessDifficultyId } from '../difficulty/anyChessDifficulty.ts';
 import { ANYCHESS_DIFFICULTIES } from '../difficulty/anyChessDifficulty.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
+import { captureOperationStorage } from '../sqlitePreview/ownerStorageOperation.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import {
   mapField,
@@ -59,13 +60,19 @@ export class OpeningQuizRecordsStore {
     this.storage = storage;
   }
 
+  private bound(): KeyValueStorage {
+    return captureOperationStorage(this.storage);
+  }
+
   async load(): Promise<OpeningQuizRecords> {
-    const doc = await readScoreDocument(this.storage, KEY);
+    const doc = await readScoreDocument(this.bound(), KEY);
     return validate(doc) ?? defaults();
   }
 
   async loadBest(difficulty: AnyChessDifficultyId): Promise<number> {
-    const all = await this.load();
+    const storage = this.bound();
+    const doc = await readScoreDocument(storage, KEY);
+    const all = validate(doc) ?? defaults();
     return all.bestByDifficulty[difficulty] ?? 0;
   }
 
@@ -80,7 +87,8 @@ export class OpeningQuizRecordsStore {
     const candidate = clampScore(score);
     const at = new Date().toISOString();
     let isNewRecord = false;
-    const doc = await updateScoreDocument(this.storage, KEY, (current) => {
+    const storage = this.bound();
+    const doc = await updateScoreDocument(storage, KEY, (current) => {
       const previous = mapField(current, 'bestByDifficulty', difficulty);
       if (candidate <= previous) return;
       isNewRecord = true;
@@ -91,7 +99,7 @@ export class OpeningQuizRecordsStore {
   }
 
   async reset(at = new Date().toISOString()): Promise<void> {
-    await updateScoreDocument(this.storage, KEY, (current) => {
+    await updateScoreDocument(this.bound(), KEY, (current) => {
       const bag = {
         debutant: 0,
         confirme: 0,
@@ -104,7 +112,7 @@ export class OpeningQuizRecordsStore {
   }
 
   async resetDifficulty(difficulty: AnyChessDifficultyId, at = new Date().toISOString()): Promise<void> {
-    await updateScoreDocument(this.storage, KEY, (current) => {
+    await updateScoreDocument(this.bound(), KEY, (current) => {
       resetScoreField(current, `bestByDifficulty.${difficulty}`, at);
     });
   }

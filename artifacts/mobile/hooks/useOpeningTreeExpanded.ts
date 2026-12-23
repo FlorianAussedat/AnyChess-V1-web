@@ -7,6 +7,15 @@ import {
   loadExpandedFolderIds,
   saveExpandedFolderIds,
 } from '@/lib/repertoire/folderTreeExpanded';
+import { captureOperationStorage } from '@/lib/sqlitePreview/ownerStorageOperation';
+import { defaultKeyValueStorage } from '@/lib/storage/AsyncKeyValueStorage';
+import type { KeyValueStorage } from '@/lib/storage/KeyValueStorage';
+import { isSqlitePreviewSessionRetired } from '@/lib/sqlitePreview/errors';
+
+function reportTreePersistFailure(error: unknown): void {
+  if (isSqlitePreviewSessionRetired(error)) return;
+  console.error(error);
+}
 
 if (
   Platform.OS === 'android' &&
@@ -27,14 +36,27 @@ export function useOpeningTreeExpanded() {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const hydrated = useRef(false);
   const dirty = useRef(false);
+  const storageRef = useRef<KeyValueStorage | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    try {
+      storageRef.current = captureOperationStorage(defaultKeyValueStorage);
+    } catch (error) {
+      storageRef.current = null;
+      reportTreePersistFailure(error);
+    }
     void (async () => {
-      const ids = await loadExpandedFolderIds();
-      if (cancelled) return;
-      if (!dirty.current) setExpanded(new Set(ids));
-      hydrated.current = true;
+      try {
+        const storage = storageRef.current;
+        if (!storage) return;
+        const ids = await loadExpandedFolderIds(storage);
+        if (cancelled) return;
+        if (!dirty.current) setExpanded(new Set(ids));
+        hydrated.current = true;
+      } catch (error) {
+        if (!cancelled) reportTreePersistFailure(error);
+      }
     })();
     return () => {
       cancelled = true;
@@ -43,7 +65,9 @@ export function useOpeningTreeExpanded() {
 
   const write = useCallback((next: Set<string>) => {
     if (!hydrated.current && !dirty.current) return;
-    void saveExpandedFolderIds([...next]);
+    const storage = storageRef.current;
+    if (!storage) return;
+    void saveExpandedFolderIds([...next], storage).catch(reportTreePersistFailure);
   }, []);
 
   const toggle = useCallback((id: string) => {

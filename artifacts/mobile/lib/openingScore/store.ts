@@ -9,6 +9,10 @@ import { ExpoOpeningsSqlDatabase } from '../openingsSqlite/ExpoOpeningsSqlDataba
 import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase';
 import { projectScores, type ScoreEvent, type ScoreSummary } from './score';
 import { getActiveCloudEngine } from '../cloud/cloudStore';
+import { liveOwnerSession } from '../sqlitePreview/ownerSessionContext.ts';
+import { guestOwnerCloseAdmissionClosed } from '../sqlitePreview/guestAccess.ts';
+import { isSqlitePreviewRuntime } from '../sqlitePreview/runtime.ts';
+import { privateSessionStoresRequired } from '../sqlitePreview/privateStoreRegistry.ts';
 import { gateStorageWrite } from '../storage/storageGates.ts';
 import { resolveScoreDbFileName } from '../gameLibrary/sqlite/productRehearsalRuntime.ts';
 
@@ -24,8 +28,28 @@ type ScoreJournal = {
 const journals = new Map<string, ScoreJournal>();
 const listeners = new Set<() => void>();
 
+let sessionScoreOwner: string | null = null;
+
+export function bindOpeningScoreSession(owner: string | null): void {
+  const previous = sessionScoreOwner;
+  sessionScoreOwner = owner;
+  if (owner == null && previous) releaseOpeningScoreJournal(previous);
+}
+
 export function activeScoreOwner() {
+  const session = liveOwnerSession();
+  if (sessionScoreOwner && session?.lifecycle === 'active' && session.owner === sessionScoreOwner) {
+    return sessionScoreOwner;
+  }
+  if (sessionScoreOwner || isSqlitePreviewRuntime() || session || privateSessionStoresRequired()) {
+    throw new Error('sqlitepreview_stale_session');
+  }
   return getActiveCloudEngine().getState().user?.id ?? 'guest';
+}
+
+function assertScoreOwner(owner: string): void {
+  if (!isSqlitePreviewRuntime() && !sessionScoreOwner && !liveOwnerSession() && !privateSessionStoresRequired()) return;
+  if (owner !== activeScoreOwner()) throw new Error('sqlitepreview_stale_session');
 }
 
 function journalFor(owner: string) {
@@ -34,6 +58,36 @@ function journalFor(owner: string) {
   const journal: ScoreJournal = { pending: new Map(), tail: Promise.resolve() };
   journals.set(owner, journal);
   return journal;
+}
+
+/** Drop the journal of an owner whose session has closed. */
+export function releaseOpeningScoreJournal(owner: string): void {
+  const journal = journals.get(owner);
+  if (!journal) return;
+  journals.delete(owner);
+  void journal.tail.then(async () => {
+    const pending = journal.database;
+    journal.database = undefined;
+    if (!pending) return;
+    const db = await pending.catch(() => null);
+    const close = db && typeof (db as { close?: unknown }).close === 'function'
+      ? (db as { close: () => Promise<void> }).close.bind(db)
+      : null;
+    if (close) await close().catch(() => undefined);
+  });
+}
+
+/** Test helper — drop every retained score journal. */
+export function releaseOpeningScoreJournals(): void {
+  for (const owner of [...journals.keys()]) releaseOpeningScoreJournal(owner);
+}
+
+export function openingScoreJournalCountForTests(): number {
+  return journals.size;
+}
+
+export function openingScoreJournalOpen(owner: string): boolean {
+  return journals.has(owner);
 }
 
 async function open(owner: string) {
@@ -128,8 +182,14 @@ async function rebuildAllResults(db: OpeningsSqlDatabase) {
  * with flushes/rebuilds after merely awaiting the previous promise.
  */
 function enqueueJournal<T>(owner: string, work: (db: ExpoOpeningsSqlDatabase, journal: ScoreJournal) => Promise<T>) {
+  assertScoreOwner(owner);
   const journal = journalFor(owner);
-  const run = journal.tail.then(async () => work(await connection(owner, journal), journal));
+  const run = journal.tail.then(async () => {
+    assertScoreOwner(owner);
+    const result = await work(await connection(owner, journal), journal);
+    assertScoreOwner(owner);
+    return result;
+  });
   journal.tail = run.then(() => undefined, () => undefined);
   return run;
 }
@@ -242,6 +302,9 @@ export function flushScore(owner = activeScoreOwner()) {
 }
 
 export function appendScoreEvent(event: ScoreEvent, owner: string) {
+  assertScoreOwner(owner);
+  // A score accepted after close starts would sit in memory until the journal is released.
+  if (guestOwnerCloseAdmissionClosed()) throw new Error('sqlitepreview_restore_in_progress');
   // Refuse writes while an exclusive restore/migration holds the common barrier.
   gateStorageWrite('openingScore.append');
   const key = JSON.stringify([event.attemptId, event.sequence]);

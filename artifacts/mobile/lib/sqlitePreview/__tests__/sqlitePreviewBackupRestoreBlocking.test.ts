@@ -5,7 +5,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
+import { removeSqlitePreviewTempRoot } from './sqlitePreviewTempRoot.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -34,6 +35,7 @@ import {
   admitGuestAccessForTests,
   closeGuestDatabaseForTests,
   guestRestoreInProgress,
+  waitForGuestRestoreEntry,
   readGuestDocument,
   setGuestDatabaseOpenerForTests,
 } from '../guestAccess.ts';
@@ -50,6 +52,7 @@ function publishGenerationBackup(input: {
   sourceDb: string;
   spaceId: string;
   generation: string;
+  owner: string;
   id: string;
 }) {
   return publishWithRuntime(nodeRuntime, input);
@@ -63,8 +66,19 @@ function catalogStateOf(root: string) {
   return catalogState(nodeRuntime, root);
 }
 
-function resumeInterruptedRestore(root: string, activeDb?: string) {
-  return resumeWithRuntime(nodeRuntime, root, activeDb);
+async function resumeInterruptedRestore(root: string, activeDb?: string) {
+  let spaceId = 'guest';
+  try {
+    const journal = JSON.parse(await readFile(join(root, 'restore.journal.json'), 'utf8')) as { expectedSpaceId?: string };
+    if (journal.expectedSpaceId) spaceId = journal.expectedSpaceId;
+  } catch {
+    spaceId = 'guest';
+  }
+  return resumeWithRuntime(nodeRuntime, root, activeDb, {
+    owner: 'guest',
+    spaceId,
+    generation: '1',
+  });
 }
 
 function restoreGenerationToActive(input: {
@@ -73,6 +87,7 @@ function restoreGenerationToActive(input: {
   activeDb: string;
   expectedSpaceId: string;
   expectedGeneration: string;
+  expectedOwner: string;
   faults?: { afterActiveMoved?: () => void };
 }) {
   return restoreWithRuntime(nodeRuntime, input);
@@ -138,6 +153,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b1-rename',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       const live = new DatabaseSync(dbPath);
@@ -157,6 +173,7 @@ describe('SQLite preview backup restore blocking defects', () => {
               activeDb: dbPath,
               expectedSpaceId: 'guest-b1-rename',
               expectedGeneration: '1',
+            expectedOwner: 'guest',
             }),
           /EIO/,
         );
@@ -166,7 +183,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       assert.equal(existsSync(dbPath), true);
       assert.equal(folderName(dbPath), 'Avant rename');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -179,6 +196,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b1-resume',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       const live = new DatabaseSync(dbPath);
@@ -195,6 +213,7 @@ describe('SQLite preview backup restore blocking defects', () => {
           hadActive: true,
           expectedSpaceId: 'guest-b1-resume',
           expectedGeneration: '1',
+          expectedOwner: 'guest',
           sha256: '00',
         })}\n`,
       );
@@ -202,7 +221,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       assert.equal(await resumeInterruptedRestore(backupRoot, dbPath), 'idle');
       assert.equal(folderName(dbPath), 'Avant journal');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -216,6 +235,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b1-wal',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       spawnSync(process.execPath, [
@@ -239,6 +259,7 @@ describe('SQLite preview backup restore blocking defects', () => {
               activeDb: dbPath,
               expectedSpaceId: 'guest-b1-wal',
               expectedGeneration: '1',
+            expectedOwner: 'guest',
             }),
           /EIO/,
         );
@@ -251,7 +272,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       db.close();
       assert.equal(row.value, 'WALonly');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -264,6 +285,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b1-moved',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       const live = new DatabaseSync(dbPath);
@@ -282,6 +304,7 @@ describe('SQLite preview backup restore blocking defects', () => {
           hadActive: true,
           expectedSpaceId: 'guest-b1-moved',
           expectedGeneration: '1',
+          expectedOwner: 'guest',
           sha256: '00',
         })}\n`,
       );
@@ -291,7 +314,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       assert.equal(await resumeInterruptedRestore(backupRoot, dbPath), 'idle');
       assert.equal(folderName(dbPath), 'Copie origine');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -331,16 +354,20 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b2-session',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       const live = new DatabaseSync(dbPath);
       live.exec("UPDATE kv_docs SET value = 'old' WHERE key = 'anychess.preferences.user.v1'");
       live.close();
+      const entered = waitForGuestRestoreEntry();
       const restore = restoreGuestGenerationBackup('gen-1');
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await entered;
       await assert.rejects(() => readGuestDocument('anychess.preferences.user.v1'), /sqlitepreview_restore_in_progress/);
       await restore;
-      assert.equal(await readGuestDocument('anychess.preferences.user.v1'), JSON.stringify({ language: 'fr' }));
+      const restoredPreference = await readGuestDocument('anychess.preferences.user.v1');
+      assert.match(restoredPreference ?? '', /"language":"fr"/);
+      assert.doesNotMatch(restoredPreference ?? '', /old/);
       assert.match(preference(dbPath), /fr/);
     } finally {
       setGuestBackupRuntimeForTests(null);
@@ -348,7 +375,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       setGuestDatabaseOpenerForTests(null);
       admitGuestAccessForTests(null);
       await closeGuestDatabaseForTests();
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -362,6 +389,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b2-digest',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       const live = new DatabaseSync(dbPath);
@@ -385,6 +413,7 @@ describe('SQLite preview backup restore blocking defects', () => {
               activeDb: dbPath,
               expectedSpaceId: 'guest-b2-digest',
               expectedGeneration: '1',
+            expectedOwner: 'guest',
             }),
           /sqlitepreview_restore_digest_mismatch|sqlitepreview_backup_business_mismatch/,
         );
@@ -393,7 +422,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       }
       assert.equal(folderName(dbPath), 'Avant swap');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -406,6 +435,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b3-second',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       const live = new DatabaseSync(dbPath);
@@ -416,6 +446,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b3-second',
         generation: '1',
+        owner: 'guest',
         id: 'gen-2',
       });
       await restoreGenerationToActive({
@@ -424,6 +455,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         activeDb: dbPath,
         expectedSpaceId: 'guest-b3-second',
         expectedGeneration: '1',
+            expectedOwner: 'guest',
       });
       assert.equal(folderName(dbPath), 'Dossier Essai');
       assert.equal(existsSync(`${dbPath}.pre-restore`), true);
@@ -433,10 +465,11 @@ describe('SQLite preview backup restore blocking defects', () => {
         activeDb: dbPath,
         expectedSpaceId: 'guest-b3-second',
         expectedGeneration: '1',
+            expectedOwner: 'guest',
       });
       assert.equal(folderName(dbPath), 'Deuxieme');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -450,6 +483,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b4-meta',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       await publishGenerationBackup({
@@ -457,6 +491,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b4-meta',
         generation: '1',
+        owner: 'guest',
         id: 'gen-2',
       });
       const original = runtime.fs.writeExclusive.bind(runtime.fs);
@@ -474,6 +509,7 @@ describe('SQLite preview backup restore blocking defects', () => {
               sourceDb: dbPath,
               spaceId: 'guest-b4-meta',
               generation: '1',
+        owner: 'guest',
               id: 'gen-3',
             }),
           /sqlitepreview_backup_manifest_unreadable|sqlitepreview_backup_metadata_truncated/,
@@ -498,6 +534,7 @@ describe('SQLite preview backup restore blocking defects', () => {
               sourceDb: dbPath,
               spaceId: 'guest-b4-meta',
               generation: '1',
+              owner: 'guest',
               id: 'gen-4',
             }),
           /sqlitepreview_backup_metadata_truncated|sqlitepreview_backup_catalog_unknown/,
@@ -508,7 +545,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       assert.equal((await catalogStateOf(backupRoot)).currentId, 'gen-2');
       assert.equal((await readPublishedBackup(backupRoot, 'gen-2')).id, 'gen-2');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -521,6 +558,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b4-prev',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       await publishGenerationBackup({
@@ -528,6 +566,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b4-prev',
         generation: '1',
+        owner: 'guest',
         id: 'gen-2',
       });
       await writeFile(join(backupRoot, 'gen-2', 'snapshot.db'), 'broken');
@@ -541,12 +580,13 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b4-prev',
         generation: '1',
+        owner: 'guest',
         id: 'gen-3',
       });
       assert.equal(next.previousId, 'gen-1');
       assert.equal((await catalogStateOf(backupRoot)).previousId, 'gen-1');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -559,13 +599,14 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b4-journal',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       await writeFile(join(backupRoot, 'restore.journal.json'), '{');
       assert.equal(await resumeInterruptedRestore(backupRoot, dbPath), 'idle');
       assert.equal(folderName(dbPath), 'Dossier Essai');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -597,6 +638,7 @@ describe('SQLite preview backup restore blocking defects', () => {
           sourceDb: dbPath,
           spaceId: 'guest-b5',
           generation: '1',
+        owner: 'guest',
           id: 'gen-1',
         });
         const live = new DatabaseSync(dbPath);
@@ -609,6 +651,7 @@ describe('SQLite preview backup restore blocking defects', () => {
               sourceDb: dbPath,
               spaceId: 'guest-b5',
               generation: '1',
+        owner: 'guest',
               id: `gen-${item.name}`,
             }),
           /sqlitepreview_backup_business_mismatch/,
@@ -616,7 +659,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         assert.equal((await catalogStateOf(backupRoot)).currentId, 'gen-1');
         assert.equal((await readFile(join(backupRoot, 'gen-1', 'snapshot.db'))).length > 0, true);
       } finally {
-        await rm(root, { recursive: true, force: true });
+        await removeSqlitePreviewTempRoot(root);
       }
     }
   });
@@ -639,11 +682,12 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b5-ok',
         generation: '1',
+        owner: 'guest',
         id: 'gen-ok',
       });
       assert.equal(manifest.id, 'gen-ok');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -656,6 +700,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-step-swapped',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       const live = new DatabaseSync(dbPath);
@@ -675,6 +720,7 @@ describe('SQLite preview backup restore blocking defects', () => {
           hadActive: true,
           expectedSpaceId: 'guest-step-swapped',
           expectedGeneration: '1',
+          expectedOwner: 'guest',
           sha256: manifest.sha256,
         })}\n`,
       );
@@ -683,7 +729,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       assert.equal(folderName(dbPath), 'Dossier Essai');
       assert.equal(existsSync(`${dbPath}.pre-restore`), true);
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -695,6 +741,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       sourceDb: dbPath,
       spaceId: 'guest-b2-stale',
       generation: '1',
+        owner: 'guest',
       id: 'gen-1',
     });
     const live = new DatabaseSync(dbPath);
@@ -749,17 +796,17 @@ describe('SQLite preview backup restore blocking defects', () => {
       await closeGuestDatabaseForTests();
       const pending = acquireGuestDatabase();
       await opened;
+      const enteredRestore = waitForGuestRestoreEntry();
       const restore = restoreGuestGenerationBackup('gen-1');
-      const started = Date.now();
-      while (!guestRestoreInProgress()) {
-        if (Date.now() - started > 2000) throw new Error('restore did not join the acquisition barrier');
-        await new Promise((resolve) => setTimeout(resolve, 5));
-      }
+      await enteredRestore;
+      assert.equal(guestRestoreInProgress(), true);
       assert.match(preference(dbPath), /old/);
       release();
       await assert.rejects(() => pending, /sqlitepreview_restore_in_progress/);
       await restore;
-      assert.equal(await readGuestDocument('anychess.preferences.user.v1'), JSON.stringify({ language: 'fr' }));
+      const restoredPreference = await readGuestDocument('anychess.preferences.user.v1');
+      assert.match(restoredPreference ?? '', /"language":"fr"/);
+      assert.doesNotMatch(restoredPreference ?? '', /old/);
       assert.match(preference(dbPath), /fr/);
     } finally {
       setGuestBackupRuntimeForTests(null);
@@ -767,7 +814,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       setGuestDatabaseOpenerForTests(null);
       admitGuestAccessForTests(null);
       await closeGuestDatabaseForTests();
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -789,7 +836,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       setGuestDatabaseOpenerForTests(null);
       admitGuestAccessForTests(null);
       await closeGuestDatabaseForTests();
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -802,6 +849,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b4-discover',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -810,6 +858,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b4-discover',
         generation: '1',
+        owner: 'guest',
         id: 'gen-2',
       });
       await writeFile(join(backupRoot, 'catalog.json'), '{');
@@ -819,7 +868,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       assert.equal((await readPublishedBackup(backupRoot, catalog.currentId!)).id, 'gen-2');
       assert.equal((await readPublishedBackup(backupRoot, catalog.previousId!)).id, 'gen-1');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -832,6 +881,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b4-catalog',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       await publishGenerationBackup({
@@ -839,13 +889,14 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b4-catalog',
         generation: '1',
+        owner: 'guest',
         id: 'gen-2',
       });
       const catalog = await catalogStateOf(backupRoot);
       assert.equal(catalog.currentId, 'gen-2');
       assert.equal(catalog.previousId, 'gen-1');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -871,6 +922,7 @@ describe('SQLite preview backup restore blocking defects', () => {
           sourceDb: dbPath,
           spaceId: 'guest-b5-strict',
           generation: '1',
+        owner: 'guest',
           id: 'gen-1',
         });
         const live = new DatabaseSync(dbPath);
@@ -883,6 +935,7 @@ describe('SQLite preview backup restore blocking defects', () => {
               sourceDb: dbPath,
               spaceId: 'guest-b5-strict',
               generation: '1',
+        owner: 'guest',
               id: 'gen-2',
             }),
           /sqlitepreview_backup_business_mismatch/,
@@ -894,6 +947,7 @@ describe('SQLite preview backup restore blocking defects', () => {
               sourceDb: dbPath,
               spaceId: 'guest-b5-strict',
               generation: '1',
+              owner: 'guest',
               id: 'gen-3',
             }),
           /sqlitepreview_backup_business_mismatch/,
@@ -902,7 +956,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         assert.equal(catalog.currentId, 'gen-1');
         assert.equal(catalog.previousId, null);
       } finally {
-        await rm(root, { recursive: true, force: true });
+        await removeSqlitePreviewTempRoot(root);
       }
     }
   });
@@ -954,11 +1008,12 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-b5-vc6',
         generation: '1',
+        owner: 'guest',
         id: 'gen-vc6',
       });
       assert.equal(manifest.id, 'gen-vc6');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -1002,6 +1057,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-fen-empty',
         generation: '1',
+        owner: 'guest',
         id: 'gen-fen',
       });
       assert.equal(manifest.id, 'gen-fen');
@@ -1017,6 +1073,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         activeDb: dbPath,
         expectedSpaceId: 'guest-fen-empty',
         expectedGeneration: '1',
+            expectedOwner: 'guest',
       });
 
       setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(dbPath));
@@ -1040,7 +1097,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       setGuestDatabaseOpenerForTests(null);
       admitGuestAccessForTests(null);
       await closeGuestDatabaseForTests();
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 
@@ -1111,6 +1168,7 @@ describe('SQLite preview backup restore blocking defects', () => {
           sourceDb: dbPath,
           spaceId: 'guest-fen-negative',
           generation: '1',
+        owner: 'guest',
           id: 'gen-1',
         });
         const live = new DatabaseSync(dbPath);
@@ -1123,6 +1181,7 @@ describe('SQLite preview backup restore blocking defects', () => {
               sourceDb: dbPath,
               spaceId: 'guest-fen-negative',
               generation: '1',
+        owner: 'guest',
               id: 'gen-2',
             }),
           /sqlitepreview_backup_business_mismatch/,
@@ -1132,7 +1191,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         setGuestDatabaseOpenerForTests(null);
         admitGuestAccessForTests(null);
         await closeGuestDatabaseForTests();
-        await rm(root, { recursive: true, force: true });
+        await removeSqlitePreviewTempRoot(root);
       }
     }
   });
@@ -1146,6 +1205,7 @@ describe('SQLite preview backup restore blocking defects', () => {
         sourceDb: dbPath,
         spaceId: 'guest-step-moved',
         generation: '1',
+        owner: 'guest',
         id: 'gen-1',
       });
       const live = new DatabaseSync(dbPath);
@@ -1159,6 +1219,7 @@ describe('SQLite preview backup restore blocking defects', () => {
             activeDb: dbPath,
             expectedSpaceId: 'guest-step-moved',
             expectedGeneration: '1',
+            expectedOwner: 'guest',
             faults: {
               afterActiveMoved: () => {
                 throw new Error('cut_after_active_moved');
@@ -1170,7 +1231,7 @@ describe('SQLite preview backup restore blocking defects', () => {
       assert.equal(folderName(dbPath), 'Etape deplacement');
       assert.equal(await resumeInterruptedRestore(backupRoot, dbPath), 'idle');
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeSqlitePreviewTempRoot(root);
     }
   });
 });

@@ -176,6 +176,488 @@ describe('shared game session save/restore', () => {
     assert.equal(await storage.getItem('anychess.other.v1'), 'keep');
   });
 
+  it('does not rewrite an older failed save after a newer save is confirmed', async () => {
+    const storage = new MemoryKeyValueStorage();
+    let failWrites = false;
+    let release!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let hold = false;
+    __setSharedGameSessionStorageForTests({
+      getItem: (key: string) => storage.getItem(key),
+      setItem: async (key: string, value: string) => {
+        if (failWrites) throw new Error('disk_full');
+        if (hold) {
+          entered();
+          await gate;
+        }
+        await storage.setItem(key, value);
+      },
+      removeItem: (key: string) => storage.removeItem(key),
+    }, { debounceMs: 5 });
+    const parsed = parseReaderPgn(SHORT_PGN);
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    const state = createGameReaderState(parsed.game, 1);
+    const base = {
+      gameId: state.game.id,
+      game: state.game,
+      currentNodeId: state.currentNodeId,
+      activeLineNodeIds: state.activeLineNodeIds,
+      explorationOriginNodeId: null,
+    };
+    failWrites = true;
+    scheduleSaveSharedGameSession({ ...base, boardFlipped: false });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    await assert.rejects(() => flushSharedGameSession(), /disk_full/);
+
+    failWrites = false;
+    hold = true;
+    const saving = saveSharedGameSession({ ...base, boardFlipped: true });
+    await started;
+    const flushing = flushSharedGameSession();
+    const concurrent = flushSharedGameSession();
+    release();
+    const saved = await saving;
+    await flushing;
+    await concurrent;
+    assert.equal(saved.boardFlipped, true);
+    assert.match((await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY)) ?? '', /"boardFlipped":true/);
+
+    hold = false;
+    failWrites = true;
+    await assert.rejects(
+      () => saveSharedGameSession({ ...base, boardFlipped: false }),
+      /disk_full/,
+    );
+    failWrites = false;
+    const recovered = await flushSharedGameSession();
+    assert.equal(recovered?.boardFlipped, false);
+    scheduleSaveSharedGameSession({ ...base, boardFlipped: true });
+    const latest = await flushSharedGameSession();
+    assert.equal(latest?.boardFlipped, true);
+    assert.match((await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY)) ?? '', /"boardFlipped":true/);
+  });
+
+  it('clears the session after an in-flight save and retries a failed clear', async () => {
+    const storage = new MemoryKeyValueStorage();
+    let release!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let hold = true;
+    let failRemove = false;
+    __setSharedGameSessionStorageForTests({
+      getItem: (key: string) => storage.getItem(key),
+      setItem: async (key: string, value: string) => {
+        if (hold) {
+          entered();
+          await gate;
+        }
+        await storage.setItem(key, value);
+      },
+      removeItem: async (key: string) => {
+        if (failRemove) throw new Error('clear_failed');
+        await storage.removeItem(key);
+      },
+    }, { debounceMs: 5 });
+    const parsed = parseReaderPgn(SHORT_PGN);
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    const state = createGameReaderState(parsed.game, 0);
+    const saving = saveSharedGameSession({
+      gameId: state.game.id,
+      game: state.game,
+      currentNodeId: null,
+      activeLineNodeIds: state.activeLineNodeIds,
+      boardFlipped: false,
+      explorationOriginNodeId: null,
+    });
+    await started;
+    const clearing = clearSharedGameSession();
+    release();
+    await saving;
+    await clearing;
+    await flushSharedGameSession();
+    assert.equal(await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY), null);
+    assert.equal(peekSharedGameSession(), null);
+
+    hold = false;
+    await saveSharedGameSession({
+      gameId: state.game.id,
+      game: state.game,
+      currentNodeId: null,
+      activeLineNodeIds: state.activeLineNodeIds,
+      boardFlipped: true,
+      explorationOriginNodeId: null,
+    });
+    failRemove = true;
+    await assert.rejects(() => clearSharedGameSession(), /clear_failed/);
+    assert.match((await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY)) ?? '', /"boardFlipped":true/);
+    failRemove = false;
+    await flushSharedGameSession();
+    assert.equal(await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY), null);
+  });
+
+  it('flush persists a newer deferred save accepted while an earlier write is in flight', async () => {
+    const storage = new MemoryKeyValueStorage();
+    let release!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let hold = true;
+    __setSharedGameSessionStorageForTests({
+      getItem: (key: string) => storage.getItem(key),
+      setItem: async (key: string, value: string) => {
+        if (hold) {
+          entered();
+          await gate;
+        }
+        await storage.setItem(key, value);
+      },
+      removeItem: (key: string) => storage.removeItem(key),
+    }, { debounceMs: 5 });
+    const parsed = parseReaderPgn(SHORT_PGN);
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    const state = createGameReaderState(parsed.game, 1);
+    const base = {
+      gameId: state.game.id,
+      game: state.game,
+      currentNodeId: state.currentNodeId,
+      activeLineNodeIds: state.activeLineNodeIds,
+      explorationOriginNodeId: null,
+    };
+    const saving = saveSharedGameSession({ ...base, boardFlipped: false });
+    await started;
+    const flushing = flushSharedGameSession();
+    scheduleSaveSharedGameSession({ ...base, boardFlipped: true });
+    hold = false;
+    release();
+    await saving;
+    const flushed = await flushing;
+    assert.equal(flushed?.boardFlipped, true);
+    assert.match((await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY)) ?? '', /"boardFlipped":true/);
+  });
+
+  it('keeps a newer in-memory session when a slower disk read finishes later', async () => {
+    const storage = new MemoryKeyValueStorage();
+    let release!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let holdRead = false;
+    __setSharedGameSessionStorageForTests({
+      getItem: async (key: string) => {
+        if (holdRead) {
+          entered();
+          await gate;
+        }
+        return storage.getItem(key);
+      },
+      setItem: (key: string, value: string) => storage.setItem(key, value),
+      removeItem: (key: string) => storage.removeItem(key),
+    }, { debounceMs: 5 });
+    const parsed = parseReaderPgn(SHORT_PGN);
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    const state = createGameReaderState(parsed.game, 1);
+    const base = {
+      gameId: state.game.id,
+      game: state.game,
+      currentNodeId: state.currentNodeId,
+      activeLineNodeIds: state.activeLineNodeIds,
+      explorationOriginNodeId: null,
+    };
+    await saveSharedGameSession({ ...base, boardFlipped: false });
+    __setSharedGameSessionStorageForTests({
+      getItem: async (key: string) => {
+        if (holdRead) {
+          entered();
+          await gate;
+        }
+        return storage.getItem(key);
+      },
+      setItem: (key: string, value: string) => storage.setItem(key, value),
+      removeItem: (key: string) => storage.removeItem(key),
+    }, { debounceMs: 5 });
+    holdRead = true;
+    const loading = loadSharedGameSession(state.game.id);
+    await started;
+    await saveSharedGameSession({ ...base, boardFlipped: true });
+    release();
+    const loaded = await loading;
+    assert.equal(loaded?.boardFlipped, true);
+    assert.equal(peekSharedGameSession()?.boardFlipped, true);
+  });
+
+  it('confirms an immediate save or clear only after that mutation reaches storage', async () => {
+    const storage = new MemoryKeyValueStorage();
+    const writes: string[] = [];
+    let failBoard: boolean | null = null;
+    __setSharedGameSessionStorageForTests({
+      getItem: (key: string) => storage.getItem(key),
+      setItem: async (key: string, value: string) => {
+        writes.push(value.includes('"boardFlipped":true') ? 'B' : value.includes('"gameId":"A"') ? 'A' : 'X');
+        if (failBoard === true && value.includes('"boardFlipped":true')) throw new Error('IO-B');
+        await storage.setItem(key, value);
+      },
+      removeItem: async (key: string) => {
+        writes.push('clear');
+        await storage.removeItem(key);
+      },
+    }, { debounceMs: 30 });
+    const parsed = parseReaderPgn(SHORT_PGN);
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    const state = createGameReaderState(parsed.game, 1);
+    const base = {
+      gameId: state.game.id,
+      game: state.game,
+      currentNodeId: state.currentNodeId,
+      activeLineNodeIds: state.activeLineNodeIds,
+      explorationOriginNodeId: null,
+    };
+    await saveSharedGameSession({ ...base, gameId: 'X', boardFlipped: false });
+    writes.length = 0;
+    failBoard = true;
+    const savingA = saveSharedGameSession({ ...base, gameId: 'A', boardFlipped: false });
+    const savingB = saveSharedGameSession({ ...base, gameId: 'B', boardFlipped: true });
+    const settled = await Promise.allSettled([savingA, savingB]);
+    assert.equal(settled[0]?.status, 'fulfilled');
+    assert.equal(settled[1]?.status, 'rejected');
+    assert.deepEqual(writes, ['A', 'B']);
+    assert.match((await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY)) ?? '', /"gameId":"A"/);
+    failBoard = null;
+    const recovered = await flushSharedGameSession();
+    assert.equal(recovered?.gameId, 'B');
+    assert.match((await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY)) ?? '', /"gameId":"B"/);
+
+    writes.length = 0;
+    await saveSharedGameSession({ ...base, gameId: 'X', boardFlipped: false });
+    failBoard = true;
+    const clearing = clearSharedGameSession();
+    const savingAfterClear = saveSharedGameSession({ ...base, gameId: 'B', boardFlipped: true });
+    const clearSettled = await Promise.allSettled([clearing, savingAfterClear]);
+    assert.equal(clearSettled[0]?.status, 'fulfilled');
+    assert.equal(clearSettled[1]?.status, 'rejected');
+    assert.deepEqual(writes, ['X', 'clear', 'B']);
+    assert.equal(await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY), null);
+    failBoard = null;
+    await flushSharedGameSession();
+    assert.match((await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY)) ?? '', /"gameId":"B"/);
+
+    writes.length = 0;
+    await saveSharedGameSession({ ...base, gameId: 'X', boardFlipped: false });
+    const immediate = saveSharedGameSession({ ...base, gameId: 'A', boardFlipped: false });
+    scheduleSaveSharedGameSession({ ...base, gameId: 'B', boardFlipped: true });
+    const confirmed = await immediate;
+    assert.equal(confirmed.gameId, 'A');
+    assert.match((await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY)) ?? '', /"gameId":"A"/);
+    const deferred = await flushSharedGameSession();
+    assert.equal(deferred?.gameId, 'B');
+    assert.match((await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY)) ?? '', /"gameId":"B"/);
+  });
+
+  it('keeps memory, flush, and disk aligned when a read overlaps a newer save', async () => {
+    const storage = new MemoryKeyValueStorage();
+    let release!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let hold = false;
+    __setSharedGameSessionStorageForTests({
+      getItem: (key: string) => storage.getItem(key),
+      setItem: async (key: string, value: string) => {
+        if (hold && value.includes('"gameId":"Y"')) {
+          entered();
+          await gate;
+        }
+        await storage.setItem(key, value);
+      },
+      removeItem: (key: string) => storage.removeItem(key),
+    }, { debounceMs: 5 });
+    const parsed = parseReaderPgn(SHORT_PGN);
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    const state = createGameReaderState(parsed.game, 1);
+    const base = {
+      gameId: state.game.id,
+      game: state.game,
+      currentNodeId: state.currentNodeId,
+      activeLineNodeIds: state.activeLineNodeIds,
+      explorationOriginNodeId: null,
+    };
+    await saveSharedGameSession({ ...base, gameId: 'B', boardFlipped: false });
+    hold = true;
+    const saving = saveSharedGameSession({ ...base, gameId: 'Y', boardFlipped: true });
+    await started;
+    const loading = loadSharedGameSession('B');
+    release();
+    await saving;
+    const loaded = await loading;
+    const flushed = await flushSharedGameSession();
+    assert.equal(loaded, null);
+    assert.equal(flushed?.gameId, 'Y');
+    assert.equal(peekSharedGameSession()?.gameId, 'Y');
+    assert.match((await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY)) ?? '', /"gameId":"Y"/);
+  });
+
+  it('does not reload a cleared session after a failed clear, and flush returns the empty state', async () => {
+    const storage = new MemoryKeyValueStorage();
+    let failRemove = false;
+    __setSharedGameSessionStorageForTests({
+      getItem: (key: string) => storage.getItem(key),
+      setItem: (key: string, value: string) => storage.setItem(key, value),
+      removeItem: async (key: string) => {
+        if (failRemove) throw new Error('clear_failed');
+        await storage.removeItem(key);
+      },
+    }, { debounceMs: 5 });
+    const parsed = parseReaderPgn(SHORT_PGN);
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    const state = createGameReaderState(parsed.game, 0);
+    await saveSharedGameSession({
+      gameId: 'B',
+      game: state.game,
+      currentNodeId: null,
+      activeLineNodeIds: state.activeLineNodeIds,
+      boardFlipped: true,
+      explorationOriginNodeId: null,
+    });
+    failRemove = true;
+    await assert.rejects(() => clearSharedGameSession(), /clear_failed/);
+    assert.equal(await loadSharedGameSession('B'), null);
+    assert.equal(peekSharedGameSession(), null);
+    assert.match((await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY)) ?? '', /"gameId":"B"/);
+    failRemove = false;
+    const flushed = await flushSharedGameSession();
+    assert.equal(flushed, null);
+    assert.equal(peekSharedGameSession(), null);
+    assert.equal(await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY), null);
+  });
+
+  it('does not let a clear retry borrow the revision of a newer save', async () => {
+    const storage = new MemoryKeyValueStorage();
+    let failRemove = true;
+    let failWrites = false;
+    const removes: string[] = [];
+    __setSharedGameSessionStorageForTests({
+      getItem: (key: string) => storage.getItem(key),
+      setItem: async (key: string, value: string) => {
+        if (failWrites) throw new Error('IO-Z');
+        await storage.setItem(key, value);
+      },
+      removeItem: async (key: string) => {
+        removes.push('clear');
+        if (failRemove) throw new Error('clear_failed');
+        await storage.removeItem(key);
+      },
+    }, { debounceMs: 5 });
+    const parsed = parseReaderPgn(SHORT_PGN);
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    const state = createGameReaderState(parsed.game, 0);
+    const base = {
+      game: state.game,
+      currentNodeId: null,
+      activeLineNodeIds: state.activeLineNodeIds,
+      explorationOriginNodeId: null,
+    };
+    await saveSharedGameSession({ ...base, gameId: 'X', boardFlipped: false });
+    await assert.rejects(() => clearSharedGameSession(), /clear_failed/);
+    failRemove = false;
+    const flushing = flushSharedGameSession();
+    await Promise.resolve();
+    failWrites = true;
+    const saving = saveSharedGameSession({ ...base, gameId: 'Z', boardFlipped: true });
+    const settled = await Promise.allSettled([flushing, saving]);
+    assert.equal(settled[1]?.status, 'rejected');
+    failWrites = false;
+    const recovered = await flushSharedGameSession();
+    assert.equal(recovered?.gameId, 'Z');
+    assert.equal(peekSharedGameSession()?.gameId, 'Z');
+    assert.match((await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY)) ?? '', /"gameId":"Z"/);
+    assert.ok(removes.length >= 1);
+  });
+
+  it('answers a logical read from the scheduled session without waiting for the debounce timer', async () => {
+    const storage = new MemoryKeyValueStorage();
+    __setSharedGameSessionStorageForTests(storage, { debounceMs: 300 });
+    const parsed = parseReaderPgn(SHORT_PGN);
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    const state = createGameReaderState(parsed.game, 1);
+    const lines = [...state.activeLineNodeIds];
+    scheduleSaveSharedGameSession({
+      gameId: 'A',
+      game: { ...state.game, id: 'A' },
+      currentNodeId: state.currentNodeId,
+      activeLineNodeIds: lines,
+      boardFlipped: false,
+      explorationOriginNodeId: null,
+    });
+    assert.equal(await loadSharedGameSession('B'), null);
+    assert.equal((await loadSharedGameSession('A'))?.gameId, 'A');
+    assert.equal(peekSharedGameSession('B'), null);
+    lines.push('mutated');
+    const flushed = await flushSharedGameSession();
+    assert.equal(flushed?.activeLineNodeIds.includes('mutated'), false);
+    assert.doesNotMatch((await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY)) ?? '', /mutated/);
+    await clearSharedGameSession();
+    assert.equal(await loadSharedGameSession('A'), null);
+  });
+
+  it('keeps a falsy write rejection visible until flush retries it', async () => {
+    const storage = new MemoryKeyValueStorage();
+    let writes = 0;
+    __setSharedGameSessionStorageForTests({
+      getItem: (key: string) => storage.getItem(key),
+      setItem: async () => {
+        writes += 1;
+        throw null;
+      },
+      removeItem: (key: string) => storage.removeItem(key),
+    }, { debounceMs: 5 });
+    const parsed = parseReaderPgn(SHORT_PGN);
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    const state = createGameReaderState(parsed.game, 1);
+    await assert.rejects(() => saveSharedGameSession({
+      gameId: state.game.id,
+      game: state.game,
+      currentNodeId: state.currentNodeId,
+      activeLineNodeIds: state.activeLineNodeIds,
+      boardFlipped: false,
+      explorationOriginNodeId: null,
+    }));
+    await assert.rejects(() => flushSharedGameSession());
+    assert.equal(writes, 2);
+    assert.equal(peekSharedGameSession()?.gameId, state.game.id);
+  });
+
   it('flushSharedGameSession writes pending debounce immediately', async () => {
     const storage = new MemoryKeyValueStorage();
     __setSharedGameSessionStorageForTests(storage, { debounceMs: 5000 });
@@ -194,6 +676,184 @@ describe('shared game session save/restore', () => {
     assert.equal(await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY), null);
     await flushSharedGameSession();
     assert.ok(await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY));
+  });
+
+  it('flush waits for an in-flight write, its rejection, and a later save', async () => {
+    let release!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let writes = 0;
+    const storage = new MemoryKeyValueStorage();
+    const delayed = {
+      getItem: (key: string) => storage.getItem(key),
+      setItem: async (key: string, value: string) => {
+        writes += 1;
+        if (writes === 1) {
+          entered();
+          await gate;
+        }
+        await storage.setItem(key, value);
+      },
+      removeItem: (key: string) => storage.removeItem(key),
+    };
+    __setSharedGameSessionStorageForTests(delayed, { debounceMs: 5 });
+    const parsed = parseReaderPgn(SHORT_PGN);
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    const state = createGameReaderState(parsed.game, 1);
+    const first = {
+      gameId: state.game.id,
+      game: state.game,
+      currentNodeId: state.currentNodeId,
+      activeLineNodeIds: state.activeLineNodeIds,
+      boardFlipped: false,
+      explorationOriginNodeId: null,
+    };
+    scheduleSaveSharedGameSession(first);
+    await started;
+    let flushed = false;
+    const flush = flushSharedGameSession().then((session) => {
+      flushed = true;
+      return session;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(flushed, false);
+    assert.equal(await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY), null);
+    release();
+    const saved = await flush;
+    assert.equal(flushed, true);
+    assert.equal(saved?.boardFlipped, false);
+    assert.match((await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY)) ?? '', /"boardFlipped":false/);
+
+    let releaseSecond!: () => void;
+    let enteredSecond!: () => void;
+    const secondGate = new Promise<void>((resolve) => {
+      releaseSecond = resolve;
+    });
+    const secondStarted = new Promise<void>((resolve) => {
+      enteredSecond = resolve;
+    });
+    writes = 0;
+    const rejecting = {
+      getItem: (key: string) => storage.getItem(key),
+      setItem: async () => {
+        enteredSecond();
+        await secondGate;
+        throw new Error('write_failed');
+      },
+      removeItem: (key: string) => storage.removeItem(key),
+    };
+    __setSharedGameSessionStorageForTests(rejecting, { debounceMs: 5 });
+    scheduleSaveSharedGameSession({ ...first, boardFlipped: true });
+    await secondStarted;
+    const failed = flushSharedGameSession();
+    releaseSecond();
+    await assert.rejects(failed, /write_failed/);
+
+    let releaseThird!: () => void;
+    let enteredThird!: () => void;
+    const thirdGate = new Promise<void>((resolve) => {
+      releaseThird = resolve;
+    });
+    const thirdStarted = new Promise<void>((resolve) => {
+      enteredThird = resolve;
+    });
+    writes = 0;
+    const ordered = {
+      getItem: (key: string) => storage.getItem(key),
+      setItem: async (key: string, value: string) => {
+        writes += 1;
+        if (writes === 1) {
+          enteredThird();
+          await thirdGate;
+        }
+        await storage.setItem(key, value);
+      },
+      removeItem: (key: string) => storage.removeItem(key),
+    };
+    __setSharedGameSessionStorageForTests(ordered, { debounceMs: 5 });
+    scheduleSaveSharedGameSession({ ...first, boardFlipped: false });
+    await thirdStarted;
+    scheduleSaveSharedGameSession({ ...first, boardFlipped: true });
+    const later = flushSharedGameSession();
+    releaseThird();
+    const latest = await later;
+    assert.equal(latest?.boardFlipped, true);
+    assert.match((await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY)) ?? '', /"boardFlipped":true/);
+  });
+
+  it('keeps a failed debounce write visible until flush persists it', async () => {
+    const storage = new MemoryKeyValueStorage();
+    let fail = true;
+    let writes = 0;
+    const flaky = {
+      getItem: (key: string) => storage.getItem(key),
+      setItem: async (key: string, value: string) => {
+        writes += 1;
+        if (fail) throw new Error('ENOSPC');
+        await storage.setItem(key, value);
+      },
+      removeItem: (key: string) => storage.removeItem(key),
+    };
+    __setSharedGameSessionStorageForTests(flaky, { debounceMs: 5 });
+    const parsed = parseReaderPgn(SHORT_PGN);
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    const state = createGameReaderState(parsed.game, 1);
+    scheduleSaveSharedGameSession({
+      gameId: state.game.id,
+      game: state.game,
+      currentNodeId: state.currentNodeId,
+      activeLineNodeIds: state.activeLineNodeIds,
+      boardFlipped: true,
+      explorationOriginNodeId: null,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(writes, 1);
+    assert.equal(await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY), null);
+    await assert.rejects(() => flushSharedGameSession(), /ENOSPC/);
+    assert.equal(writes, 2);
+    assert.equal(peekSharedGameSession()?.boardFlipped, true);
+
+    fail = false;
+    const saved = await flushSharedGameSession();
+    assert.equal(saved?.boardFlipped, true);
+    assert.match((await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY)) ?? '', /"boardFlipped":true/);
+  });
+
+  it('rejects flush when the write fails during finalization or the database is locked', async () => {
+    const parsed = parseReaderPgn(SHORT_PGN);
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    const state = createGameReaderState(parsed.game, 1);
+    const input = {
+      gameId: state.game.id,
+      game: state.game,
+      currentNodeId: state.currentNodeId,
+      activeLineNodeIds: state.activeLineNodeIds,
+      boardFlipped: false,
+      explorationOriginNodeId: null,
+    };
+
+    for (const reason of ['write_failed', 'database is locked']) {
+      const storage = new MemoryKeyValueStorage();
+      __setSharedGameSessionStorageForTests({
+        getItem: (key: string) => storage.getItem(key),
+        setItem: async () => {
+          throw new Error(reason);
+        },
+        removeItem: (key: string) => storage.removeItem(key),
+      }, { debounceMs: 5 });
+      scheduleSaveSharedGameSession(input);
+      await assert.rejects(() => flushSharedGameSession(), new RegExp(reason));
+      assert.equal(await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY), null);
+      await assert.rejects(() => flushSharedGameSession(), new RegExp(reason));
+    }
   });
 });
 

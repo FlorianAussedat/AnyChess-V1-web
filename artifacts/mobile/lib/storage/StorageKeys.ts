@@ -101,6 +101,12 @@ export const StorageKeys = {
     shape: 'PuzzleStreakState { currentByBand, bestByBand }',
     documentVersion: 1,
   },
+  puzzleAttempts: {
+    key: 'anychess.puzzles.attempts.v1',
+    feature: 'puzzles',
+    shape: 'PuzzleAttemptLedger { lastAttemptId, attemptIds }',
+    documentVersion: 1,
+  },
   /**
    * Legacy Nommer le coup buckets by per-question response seconds.
    * Preserved read-only for migration safety; new sessions use moveNamingSession60.

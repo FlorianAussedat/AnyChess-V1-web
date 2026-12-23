@@ -2,13 +2,16 @@
  * Persist puzzle streaks / personal bests per filter band.
  */
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
+import { privateStoreFacade } from '../sqlitePreview/privateStoreRegistry.ts';
+import { captureOperationStorage } from '../sqlitePreview/ownerStorageOperation.ts';
 import { defaultKeyValueStorage } from '../storage/AsyncKeyValueStorage.ts';
+import { serializedUpdate } from '../storage/serializedUpdate.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
 import {
   readScoreDocument,
   resetScoreDocument,
   stampMapValue,
-  updateScoreDocument,
+  type ScoreDoc,
 } from '../records/scoreDocument.ts';
 
 export const PUZZLE_STREAK_STORAGE_KEY = StorageKeys.puzzleStreaks.key;
@@ -76,8 +79,12 @@ export class PuzzleStreakStore {
     this.key = key;
   }
 
+  private bound(): KeyValueStorage {
+    return captureOperationStorage(this.storage);
+  }
+
   async getSnapshot(): Promise<PuzzleStreakState> {
-    const doc = await readScoreDocument(this.storage, this.key);
+    const doc = await readScoreDocument(this.bound(), this.key);
     return validateStreakState(doc) ?? emptyStreakState();
   }
 
@@ -86,7 +93,7 @@ export class PuzzleStreakStore {
     solved: boolean,
   ): Promise<{ current: number; best: number }> {
     const at = new Date().toISOString();
-    const doc = await updateScoreDocument(this.storage, this.key, (current) => {
+    const doc = await mutateStreakDocument(this.bound(), this.key, (current) => {
       const prev = validateStreakState(current) ?? emptyStreakState();
       const next = applyStreakResult(prev, bandId, solved);
       current.currentByBand = next.currentByBand;
@@ -106,7 +113,7 @@ export class PuzzleStreakStore {
   }
 
   async resetAll(at = new Date().toISOString()): Promise<void> {
-    await updateScoreDocument(this.storage, this.key, (current) => {
+    await mutateStreakDocument(this.bound(), this.key, (current) => {
       current.currentByBand = {};
       current.bestByBand = {};
       resetScoreDocument(current, at, [], ['currentByBand', 'bestByBand']);
@@ -114,4 +121,48 @@ export class PuzzleStreakStore {
   }
 }
 
-export const puzzleStreakStore = new PuzzleStreakStore();
+/** Same corrupt-read rule as readScoreDocument: invalid JSON is treated as empty. */
+function readStreakDoc(raw: string | null): ScoreDoc {
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as ScoreDoc;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Apply one streak mutation to the document present at write time.
+ * Concurrent recordResult calls therefore increment from the latest saved streak.
+ */
+async function mutateStreakDocument(
+  storage: KeyValueStorage,
+  key: string,
+  mutate: (doc: ScoreDoc) => void,
+): Promise<ScoreDoc> {
+  let written: ScoreDoc = {};
+  const nextFrom = (current: string | null): string => {
+    const doc = readStreakDoc(current);
+    mutate(doc);
+    written = doc;
+    return JSON.stringify(doc);
+  };
+
+  if (storage.updateItem) {
+    await storage.updateItem(key, (current) => nextFrom(current));
+  } else {
+    await serializedUpdate(storage, key, async () => {
+      const current = await storage.getItem(key);
+      await storage.setItem(key, nextFrom(current));
+    });
+  }
+  return written;
+}
+
+const historicalPuzzleStreakStore = new PuzzleStreakStore();
+export const puzzleStreakStore: PuzzleStreakStore = privateStoreFacade(
+  historicalPuzzleStreakStore,
+  'puzzleStreak',
+);

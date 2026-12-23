@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { AppButton } from '@/components/ui/AppButton';
 import { useColors } from '@/hooks/useColors';
@@ -29,17 +30,23 @@ export default function PuzzleRecordsScreen() {
   const { t } = useTranslation();
   const { top: topPad, bottom: bottomPad } = useAppSafeInsets();
   const [snapshot, setSnapshot] = useState<PuzzleStreakState>(emptyStreakState());
+  const [persistError, setPersistError] = useState<string | null>(null);
 
   const load = useCallback(() => {
     puzzleStreakStore
       .getSnapshot()
-      .then(setSnapshot)
-      .catch(() => setSnapshot(emptyStreakState()));
-  }, []);
+      .then((next) => {
+        setSnapshot(next);
+        setPersistError(null);
+      })
+      .catch(() => setPersistError(t('puzzle.persistFailed')));
+  }, [t]);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load]),
+  );
 
   const bandIds = Object.keys(snapshot.bestByBand)
     .filter((id) => (snapshot.bestByBand[id] ?? 0) > 0)
@@ -49,7 +56,9 @@ export default function PuzzleRecordsScreen() {
     confirmAction(
       t('records.resetTitle'),
       t('records.tacticsResetBody'),
-      () => { void puzzleStreakStore.resetAll().then(load); },
+      () => {
+        void puzzleStreakStore.resetAll().then(load).catch(() => setPersistError(t('puzzle.persistFailed')));
+      },
       { destructive: true, confirmLabel: t('common.reset') },
     );
 
@@ -68,6 +77,12 @@ export default function PuzzleRecordsScreen() {
       <Text style={{ color: colors.mutedForeground, fontFamily: 'Inter_400Regular' }}>
         {t('records.puzzleSubtitle')}
       </Text>
+
+      {!!persistError && (
+        <Text style={{ color: colors.destructive, fontFamily: 'Inter_500Medium' }}>
+          {persistError}
+        </Text>
+      )}
 
       {bandIds.length === 0 ? (
         <Text style={{ color: colors.mutedForeground, fontFamily: 'Inter_400Regular' }}>

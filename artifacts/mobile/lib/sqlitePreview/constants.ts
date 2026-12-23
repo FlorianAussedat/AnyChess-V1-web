@@ -6,6 +6,8 @@ export const SQLITE_PREVIEW_NAME = 'AnyChess SQLite Essai';
 
 /** Single guest business file for the S1 probe. Not the historical corpus name. */
 export const SQLITE_PREVIEW_DB_NAME = 'sqlitepreview-guest.db';
+export const SQLITE_PREVIEW_SESSION_DB_NAME = 'sqlitepreview-session.db';
+export const SQLITE_PREVIEW_ACCOUNT_DB_PREFIX = 'sqlitepreview-account-';
 export const SQLITE_PREVIEW_DIR = 'anychess-sqlitepreview';
 export const SQLITE_PREVIEW_INTENT_FILE = 'creation.intent.json';
 export const SQLITE_PREVIEW_VALIDATED_FILE = 'space.validated.json';

@@ -50,6 +50,8 @@ export function PuzzlePlayingPhase() {
     sideToMove,
     currentFen,
     currentStreak,
+    persistError,
+    retryPersist,
     getLegalDestinations,
     attemptBoardMove,
     applySpokenMove,
@@ -240,6 +242,25 @@ export function PuzzlePlayingPhase() {
               testID="puzzle-blind-side-to-move"
             >
               {sideToMove === 'w' ? t('puzzle.sideWhite') : t('puzzle.sideBlack')}
+            </Text>
+          </View>
+        )}
+
+        {!!persistError && (
+          <View
+            style={[
+              puzzleStyles.statusCard,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+          >
+            <Text style={{ color: colors.destructive, fontFamily: 'Inter_500Medium' }}>
+              {persistError}
+            </Text>
+            <Text
+              onPress={() => void retryPersist()}
+              style={{ color: colors.primary, fontFamily: 'Inter_600SemiBold' }}
+            >
+              {t('puzzle.retrySave')}
             </Text>
           </View>
         )}

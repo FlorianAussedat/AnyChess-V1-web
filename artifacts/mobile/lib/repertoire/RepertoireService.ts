@@ -12,6 +12,8 @@ import { buildRepertoire } from './repertoireTree';
 import type { ParsedRepertoire, RepertoireIssue } from './types';
 import type { RepertoireStorage } from './storage/RepertoireStorage';
 import { defaultRepertoireStorage } from './storage/AsyncStorageRepertoireStorage';
+import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
+import { privateStoreFacade } from '../sqlitePreview/privateStoreRegistry.ts';
 import type {
   PgnParseSummary,
   RepertoireFolder,
@@ -98,6 +100,7 @@ export class RepertoireService {
   private snapshot: RepertoireStoreSnapshot | null = null;
   private loadPromise: Promise<RepertoireStoreSnapshot> | null = null;
   private loadEpoch = 0;
+  private loadedScope = 0;
   private writeChain: Promise<void> = Promise.resolve();
   private readonly storage: RepertoireStorage;
 
@@ -109,6 +112,7 @@ export class RepertoireService {
   discardCachedSnapshot(): void {
     this.loadEpoch += 1;
     this.snapshot = null;
+    this.loadedScope = -1;
     this.loadPromise = null;
     // Avoid cross-account fingerprint reuse in the process-local path cache.
     invalidateTrainingPathsCache();
@@ -177,29 +181,33 @@ export class RepertoireService {
 
   /** True when a repertoire snapshot is already in memory (warm navigation). */
   hasCachedSnapshot(): boolean {
-    return this.snapshot != null;
+    return this.snapshot != null && privateCacheMatches(this.loadedScope);
   }
 
   /** Synchronous peek — null until ensureLoaded has completed at least once. */
   peekSnapshot(): RepertoireStoreSnapshot | null {
+    if (!this.snapshot || !privateCacheMatches(this.loadedScope)) return null;
     return this.snapshot;
   }
 
   // ── Load / save ───────────────────────────────────────────────────────────
 
   async ensureLoaded(): Promise<RepertoireStoreSnapshot> {
-    if (this.snapshot) return this.snapshot;
-    if (!this.loadPromise) {
+    if (this.snapshot && privateCacheMatches(this.loadedScope)) return this.snapshot;
+    this.snapshot = null;
+    if (!this.loadPromise || !privateCacheMatches(this.loadedScope)) {
       const epoch = this.loadEpoch;
+      const scope = privateDataScope();
       this.loadPromise = this.storage.load().then(async (snap) => {
-        if (epoch !== this.loadEpoch) {
+        if (epoch !== this.loadEpoch || !privateCacheMatches(scope)) {
           this.loadPromise = null;
           return this.ensureLoaded();
         }
         const migrated = migrateOpeningHierarchy(snap);
         this.snapshot = migrated.snapshot;
+        this.loadedScope = scope;
         this.loadPromise = null;
-        if (epoch !== this.loadEpoch) return this.ensureLoaded();
+        if (epoch !== this.loadEpoch || !privateCacheMatches(scope)) return this.ensureLoaded();
         if (migrated.changed) await this.persist();
         if (epoch !== this.loadEpoch) return this.ensureLoaded();
         await this.ensureUnfiledFolder();
@@ -1631,5 +1639,9 @@ export class RepertoireService {
 }
 
 /** Shared singleton for the app. */
-export const repertoireService = new RepertoireService();
+const historicalRepertoireService = new RepertoireService();
+export const repertoireService: RepertoireService = privateStoreFacade(
+  historicalRepertoireService,
+  'repertoire',
+);
 

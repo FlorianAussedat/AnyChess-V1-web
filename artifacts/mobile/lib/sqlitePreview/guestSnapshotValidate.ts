@@ -269,6 +269,7 @@ export async function validateGuestSnapshot(
   db: OpeningsSqlDatabase,
   expectedSpaceId: string,
   expectedGeneration: string,
+  expectedOwner: string,
 ): Promise<GuestSnapshotIdentity> {
   await db.exec('PRAGMA foreign_keys = ON');
   const integrity = await db.getAll<Record<string, string>>('PRAGMA integrity_check');
@@ -293,7 +294,7 @@ export async function validateGuestSnapshot(
     spaceId !== expectedSpaceId ||
     generation !== expectedGeneration ||
     generation !== SQLITE_PREVIEW_GENERATION ||
-    owner !== SQLITE_PREVIEW_OWNER ||
+    owner !== expectedOwner ||
     origin !== SQLITE_PREVIEW_ORIGIN ||
     schema !== SQLITE_PREVIEW_SCHEMA
   ) {

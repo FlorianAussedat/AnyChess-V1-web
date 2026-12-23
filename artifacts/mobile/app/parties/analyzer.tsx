@@ -75,10 +75,12 @@ import {
 import { validateAnalysisFen } from '@/lib/gameLibrary/validateAnalysisFen';
 import {
   emptyReaderGame,
-  flushSharedGameSession,
+  captureSharedGameSessionStore,
+  flushSharedGameSessionOnUnmount,
   loadSharedGameSession,
   parseReaderPgn,
   readerGameFromImported,
+  reportSharedGameSessionFailure,
   saveSharedGameSession,
   useGameReader,
   type ReaderGame,
@@ -155,8 +157,9 @@ export default function GameWorkspaceScreen() {
   const [saveNameDraft, setSaveNameDraft] = useState<string | null>(null);
 
   useEffect(() => {
+    const store = captureSharedGameSessionStore();
     return () => {
-      void flushSharedGameSession();
+      flushSharedGameSessionOnUnmount(store);
     };
   }, []);
 
@@ -494,7 +497,7 @@ export default function GameWorkspaceScreen() {
             profileId: analysis.profileId,
           }
         : undefined,
-    });
+    }).catch(reportSharedGameSessionFailure);
   }, [game, reader, analysis]);
 
   const returnToOpeningEditor = useCallback(() => {

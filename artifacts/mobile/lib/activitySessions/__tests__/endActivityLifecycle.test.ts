@@ -364,6 +364,8 @@ describe('app dialog host and queue', () => {
     assert.match(host, /useSyncExternalStore/);
     assert.match(host, /getAppDialogRequest/);
     assert.match(hook, /canPersistActivitySession/);
+    assert.match(hook, /captureActivitySessionsStorage/);
+    assert.match(hook, /registerActivitySessionFlush/);
     assert.match(hook, /isActivitySessionEnded/);
     assert.match(hook, /createActivitySessionId\(\)/);
     assert.match(store, /endedIds/);

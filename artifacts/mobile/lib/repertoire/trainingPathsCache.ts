@@ -2,6 +2,7 @@
  * Cache trainingPaths from buildRepertoire to avoid re-parsing the same PGN
  * on every hub / stats / review navigation.
  */
+import { privateCacheMatches, privateDataScope } from '../privateDataScope.ts';
 import type { ContinueLinePath } from '../continueLine/types.ts';
 import { buildRepertoire } from './repertoireTree.ts';
 
@@ -11,6 +12,7 @@ type CacheEntry = {
   paths: ContinueLinePath[];
   /** Cheap fingerprint — length + head/tail slice. */
   fingerprint: string;
+  scope: number;
 };
 
 const cache = new Map<string, CacheEntry>();
@@ -29,7 +31,7 @@ function cacheKey(pgnText: string): string {
 export function cachedTrainingPathsForPgn(pgnText: string): ContinueLinePath[] {
   const key = cacheKey(pgnText);
   const hit = cache.get(key);
-  if (hit && hit.fingerprint === key) {
+  if (hit && hit.fingerprint === key && privateCacheMatches(hit.scope)) {
     // Refresh LRU order
     cache.delete(key);
     cache.set(key, hit);
@@ -45,7 +47,7 @@ export function cachedTrainingPathsForPgn(pgnText: string): ContinueLinePath[] {
     const oldest = cache.keys().next().value;
     if (oldest != null) cache.delete(oldest);
   }
-  cache.set(key, { paths, fingerprint: key });
+  cache.set(key, { paths, fingerprint: key, scope: privateDataScope() });
   return paths;
 }
 

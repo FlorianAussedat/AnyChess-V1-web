@@ -35,9 +35,13 @@ import {
   PuzzleSolutionReplay,
   narratePosition,
   narratePositionSpoken,
+  puzzleAttemptStore,
   puzzleHistoryStorage,
   puzzleRepository,
   puzzleStreakStore,
+  newPuzzleAttemptId,
+  type PuzzleAttemptCommit,
+  type PuzzleHistoryRecord,
   selectPuzzle,
   filterBoardPieces,
   type LocalPuzzle,
@@ -94,6 +98,8 @@ interface PuzzleContextValue {
   nextMoveHint: string | null;
   positionNarration: string | null;
   loadError: string | null;
+  persistError: string | null;
+  retryPersist: () => Promise<void>;
   setFilters: (partial: Partial<PuzzleFilters>) => void;
   setRatingBand: (bandId: string) => void;
   setPieceCountBand: (bandId: string) => void;
@@ -156,6 +162,13 @@ export function PuzzleProvider({ children }: { children: React.ReactNode }) {
   const streakBandRef = useRef(DEFAULT_RATING_BAND_ID);
   const streakRecordedRef = useRef(false);
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingAttemptRef = useRef<{
+    attempt: PuzzleAttemptCommit;
+    commit: typeof puzzleAttemptStore.commit;
+    previousIdReady: boolean;
+  } | null>(null);
+  const lastAttemptIdRef = useRef<string | null>(null);
+  const persistTailRef = useRef(Promise.resolve());
 
   const [phase, setPhase] = useState<PuzzlePhase>('hub');
   const [submode, setSubmode] = useState<PuzzleSubmode | null>(null);
@@ -186,6 +199,7 @@ export function PuzzleProvider({ children }: { children: React.ReactNode }) {
   const [nextMoveHint, setNextMoveHint] = useState<string | null>(null);
   const [positionNarration, setPositionNarration] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [persistError, setPersistError] = useState<string | null>(null);
 
   const streakBandId = useMemo(
     () => puzzleStreakBandId(ratingBandId, pieceCountBandId, submode),
@@ -258,7 +272,17 @@ export function PuzzleProvider({ children }: { children: React.ReactNode }) {
       .then((snap) => {
         setCurrentStreak(snap.currentByBand[streakBandRef.current] ?? 0);
       })
-      .catch(() => {});
+      .catch(() => {
+        setPersistError(tMsg('puzzle.persistFailed'));
+      });
+    puzzleAttemptStore
+      .getLastAttemptId()
+      .then((id) => {
+        lastAttemptIdRef.current = id;
+      })
+      .catch(() => {
+        setPersistError(tMsg('puzzle.persistFailed'));
+      });
     return () => {
       unsub();
       speechService.stop();
@@ -273,7 +297,9 @@ export function PuzzleProvider({ children }: { children: React.ReactNode }) {
       .then((snap) => {
         setCurrentStreak(snap.currentByBand[streakBandId] ?? 0);
       })
-      .catch(() => {});
+      .catch(() => {
+        setPersistError(tMsg('puzzle.persistFailed'));
+      });
   }, [streakBandId]);
 
   const markHelp = useCallback((key: keyof PuzzleAttemptStats['helps']) => {
@@ -286,16 +312,76 @@ export function PuzzleProvider({ children }: { children: React.ReactNode }) {
     setStats(session.getStats());
   }, []);
 
+  const commitPendingAttempt = useCallback(async (): Promise<boolean> => {
+    const pending = pendingAttemptRef.current;
+    if (!pending) return true;
+    try {
+      if (!pending.previousIdReady) {
+        lastAttemptIdRef.current = await puzzleAttemptStore.getLastAttemptId();
+        pending.attempt.expectedPreviousAttemptId = lastAttemptIdRef.current;
+        pending.previousIdReady = true;
+      }
+      const result = await pending.commit({
+        ...pending.attempt,
+        expectedPreviousAttemptId: lastAttemptIdRef.current,
+      });
+      lastAttemptIdRef.current = pending.attempt.attemptId;
+      pendingAttemptRef.current = null;
+      if (result.streak) setCurrentStreak(result.streak.current);
+      try {
+        const snap = await puzzleStreakStore.getSnapshot();
+        setCurrentStreak(snap.currentByBand[streakBandRef.current] ?? result.streak?.current ?? 0);
+      } catch {
+        if (result.streak) setCurrentStreak(result.streak.current);
+      }
+      setPersistError(null);
+      return true;
+    } catch {
+      setPersistError(tMsg('puzzle.persistFailed'));
+      return false;
+    }
+  }, []);
+
+  const waitForPuzzlePersist = useCallback(async (): Promise<boolean> => {
+    await persistTailRef.current;
+    return commitPendingAttempt();
+  }, [commitPendingAttempt]);
+
+  const retryPersist = useCallback(async () => {
+    await waitForPuzzlePersist();
+  }, [waitForPuzzlePersist]);
+
+  const persistFinishedAttempt = useCallback(
+    (history: PuzzleHistoryRecord | null, solved: boolean | null) => {
+      const run = persistTailRef.current.then(async () => {
+        if (pendingAttemptRef.current && !(await commitPendingAttempt())) return;
+        const puzzleId = history?.puzzleId ?? sessionRef.current.currentPuzzle?.id ?? null;
+        pendingAttemptRef.current = {
+          attempt: {
+            attemptId: newPuzzleAttemptId(),
+            recentId: puzzleId,
+            history,
+            streak: solved == null ? null : { bandId: streakBandRef.current, solved },
+          },
+          commit: puzzleAttemptStore.commit,
+          previousIdReady: false,
+        };
+        await commitPendingAttempt();
+      });
+      persistTailRef.current = run.then(
+        () => undefined,
+        () => undefined,
+      );
+      return run;
+    },
+    [commitPendingAttempt],
+  );
+
   const recordStreak = useCallback(async (solved: boolean) => {
     if (streakRecordedRef.current) return;
     streakRecordedRef.current = true;
-    try {
-      const result = await puzzleStreakStore.recordResult(streakBandRef.current, solved);
-      setCurrentStreak(result.current);
-    } catch {
-      /* ignore persistence errors */
-    }
-  }, []);
+    await persistFinishedAttempt(null, solved);
+  }, [persistFinishedAttempt]);
 
   const showWrongMovePreview = useCallback(
     (from: string, to: string) => {
@@ -387,6 +473,8 @@ export function PuzzleProvider({ children }: { children: React.ReactNode }) {
   const resetToHub = useCallback(() => {
     if (sessionRef.current.isLoaded && !streakRecordedRef.current) {
       void recordStreak(false);
+    } else {
+      void retryPersist();
     }
     speechService.stop();
     replayRef.current.cancel();
@@ -407,7 +495,7 @@ export function PuzzleProvider({ children }: { children: React.ReactNode }) {
     setBoard(new Chess().board() as (BoardPiece | null)[][]);
     setCurrentFen(new Chess().fen());
     setFiltersState(filtersFromBands(ratingBandId, pieceCountBandId, null));
-  }, [recordStreak, resetPresentation, ratingBandId, pieceCountBandId]);
+  }, [recordStreak, resetPresentation, retryPersist, ratingBandId, pieceCountBandId]);
 
   const backToHub = useActiveSessionBack({
     sessionActive: phase === 'playing' || phase === 'solution-replay',
@@ -443,31 +531,28 @@ export function PuzzleProvider({ children }: { children: React.ReactNode }) {
     const title = clean ? tMsg('puzzle.solved') : tMsg('puzzle.solvedWithHelp');
     setLastFeedback(title);
     speechService.speak(title, { flush: true });
-    if (clean) {
-      void recordStreak(true);
-    } else {
-      // Assisted solve: keep current streak (neither increment nor reset).
-      streakRecordedRef.current = true;
-    }
+    // Assisted solve: keep current streak (neither increment nor reset).
+    streakRecordedRef.current = true;
 
     const p = sessionRef.current.currentPuzzle;
-    if (p) {
-      puzzleHistoryStorage
-        .appendHistory({
-          puzzleId: p.id,
-          playedAt: new Date().toISOString(),
-          solved: finalStats.solved,
-          solvedWithoutHelp: finalStats.solvedWithoutHelp,
-          firstAttemptSuccess: finalStats.firstAttemptSuccess,
-          wrongChessMoves: finalStats.wrongChessMoves,
-          recognitionFailures: finalStats.recognitionFailures,
-          solutionRequested: finalStats.solutionRequested,
-          themes: p.themes,
-          rating: p.rating,
-        })
-        .catch(() => {});
-    }
-  }, [recordStreak]);
+    void persistFinishedAttempt(
+      p
+        ? {
+            puzzleId: p.id,
+            playedAt: new Date().toISOString(),
+            solved: finalStats.solved,
+            solvedWithoutHelp: finalStats.solvedWithoutHelp,
+            firstAttemptSuccess: finalStats.firstAttemptSuccess,
+            wrongChessMoves: finalStats.wrongChessMoves,
+            recognitionFailures: finalStats.recognitionFailures,
+            solutionRequested: finalStats.solutionRequested,
+            themes: p.themes,
+            rating: p.rating,
+          }
+        : null,
+      clean ? true : null,
+    );
+  }, [persistFinishedAttempt]);
 
   const applyOutcome = useCallback(
     (outcome: PuzzleAttemptOutcome, preview?: { from: string; to: string }) => {
@@ -610,6 +695,7 @@ export function PuzzleProvider({ children }: { children: React.ReactNode }) {
 
   const startPuzzle = useCallback(async () => {
     if (!submodeRef.current) return;
+    if (!(await waitForPuzzlePersist())) return;
     setLoadError(null);
     const recent = await puzzleHistoryStorage.getRecentIds();
     const chosen = selectPuzzle({
@@ -622,25 +708,29 @@ export function PuzzleProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     await beginPuzzle(chosen);
-  }, [filters, beginPuzzle]);
+  }, [filters, beginPuzzle, waitForPuzzlePersist]);
 
   const nextPuzzle = useCallback(async () => {
+    if (!(await waitForPuzzlePersist())) return;
     await startPuzzle();
-  }, [startPuzzle]);
+  }, [waitForPuzzlePersist, startPuzzle]);
 
   const retry = useCallback(() => {
     const p = sessionRef.current.currentPuzzle;
     if (!p) return;
-    streakRecordedRef.current = false;
-    speechService.stop();
-    replayRef.current.cancel();
-    resetPresentation();
-    setIsReplaying(false);
-    setSolutionLine(null);
-    setNextMoveHint(null);
-    setLastFeedback(null);
-    beginPuzzle(p).catch(() => {});
-  }, [beginPuzzle, resetPresentation]);
+    void waitForPuzzlePersist().then((saved) => {
+      if (!saved) return;
+      streakRecordedRef.current = false;
+      speechService.stop();
+      replayRef.current.cancel();
+      resetPresentation();
+      setIsReplaying(false);
+      setSolutionLine(null);
+      setNextMoveHint(null);
+      setLastFeedback(null);
+      beginPuzzle(p).catch(() => {});
+    });
+  }, [beginPuzzle, waitForPuzzlePersist, resetPresentation]);
 
   const repeatPosition = useCallback(() => {
     const session = sessionRef.current;
@@ -743,28 +833,29 @@ export function PuzzleProvider({ children }: { children: React.ReactNode }) {
         setPhase('results');
         setStats(session.getFinalStats());
         setLastFeedback(tMsg('puzzle.unsolved'));
-        void recordStreak(false);
+        streakRecordedRef.current = true;
         const p = session.currentPuzzle;
-        if (p) {
-          const finalStats = session.getFinalStats();
-          puzzleHistoryStorage
-            .appendHistory({
-              puzzleId: p.id,
-              playedAt: new Date().toISOString(),
-              solved: false,
-              solvedWithoutHelp: false,
-              firstAttemptSuccess: false,
-              wrongChessMoves: finalStats.wrongChessMoves,
-              recognitionFailures: finalStats.recognitionFailures,
-              solutionRequested: true,
-              themes: p.themes,
-              rating: p.rating,
-            })
-            .catch(() => {});
-        }
+        const finalStats = session.getFinalStats();
+        void persistFinishedAttempt(
+          p
+            ? {
+                puzzleId: p.id,
+                playedAt: new Date().toISOString(),
+                solved: false,
+                solvedWithoutHelp: false,
+                firstAttemptSuccess: false,
+                wrongChessMoves: finalStats.wrongChessMoves,
+                recognitionFailures: finalStats.recognitionFailures,
+                solutionRequested: true,
+                themes: p.themes,
+                rating: p.rating,
+              }
+            : null,
+          false,
+        );
       },
     });
-  }, [markHelp, phase, recordStreak, resetPresentation, syncFromSession]);
+  }, [markHelp, persistFinishedAttempt, phase, resetPresentation, syncFromSession]);
 
   const attemptBoardMove = useCallback(
     (from: string, to: string): PuzzleAttemptResult | 'idle' => {
@@ -915,6 +1006,8 @@ export function PuzzleProvider({ children }: { children: React.ReactNode }) {
         nextMoveHint,
         positionNarration,
         loadError,
+        persistError,
+        retryPersist,
         setFilters,
         setRatingBand,
         setPieceCountBand,
