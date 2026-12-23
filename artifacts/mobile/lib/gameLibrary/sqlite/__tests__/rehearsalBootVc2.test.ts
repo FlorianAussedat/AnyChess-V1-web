@@ -60,7 +60,7 @@ test('vc2: layout boots rehearsal before product runStorageMigrations', () => {
   const layout = readFileSync(join(root, 'app/_layout.tsx'), 'utf8');
   assert.match(layout, /bootstrapProductRehearsalWorkspace/);
   assert.match(layout, /rehearsal-blocked-diagnostic-copy/);
-  assert.match(layout, /RehearsalBootScreen/);
+  assert.doesNotMatch(layout, /RehearsalBootScreen/);
   // Call site: rehearsal branch returns before startLocalWorkspace(...)
   const effect = layout.slice(layout.indexOf('useEffect(() => {\n    if (STORAGE_LAB) return;'));
   const bootCall = effect.indexOf('await bootstrapProductRehearsalWorkspace()');
@@ -79,14 +79,10 @@ test('vc2: detection uses APP_CLIENT inline (Lab vc2 lesson) without Constants',
   assert.equal(isProductRehearsalRuntime(), false);
 });
 
-test('vc2: versionCode keeps package and does not bump distributed codes', () => {
-  const cfg = resolveAndroidVariant('rehearsal');
-  assert.equal(cfg.expo.android.package, ANDROID_REHEARSAL_APPLICATION_ID);
-  assert.equal(cfg.expo.android.versionCode, 11);
-  assert.equal(cfg.expo.version, '0.0.9');
-  assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 32);
-  assert.equal(resolveAndroidVariant('storagelab').expo.android.versionCode, 13);
-  assert.equal(resolveAndroidVariant('stable').expo.android.versionCode, 8);
+test('vc2: rehearsal is archived and Preview stays on the SQLite lineage', () => {
+  assert.throws(() => resolveAndroidVariant('rehearsal'), /Unknown Android variant/);
+  assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 33);
+  assert.equal(resolveAndroidVariant('preview').expo.version, '0.1.0');
 });
 
 test('vc2: virgin-like synthetic sandbox stamps via recovery then publishes 100 games', async () => {

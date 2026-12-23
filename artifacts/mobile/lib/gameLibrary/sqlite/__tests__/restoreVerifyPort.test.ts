@@ -23,11 +23,6 @@ afterEach(() => {
 });
 
 test('verify reattaches the rehearsal port without resuming a pending restore', async () => {
-  const consoleSource = readFileSync(join(root, 'app/rehearsal/index.tsx'), 'utf8');
-  const verify = consoleSource.slice(consoleSource.indexOf('testID="rehearsal-verify"'));
-  assert.match(verify, /reattachProductRehearsalPort/);
-  assert.doesNotMatch(verify.slice(0, 800), /ensureProductRehearsalSession/);
-
   __setProductRehearsalRuntimeForTests(false);
   await assert.rejects(() => reattachProductRehearsalPort(), /not_product_rehearsal_runtime/);
 

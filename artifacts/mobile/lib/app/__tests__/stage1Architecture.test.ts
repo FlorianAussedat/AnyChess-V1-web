@@ -18,7 +18,7 @@ describe('app version', () => {
   it('formats the beta display label from Expo app.json version', () => {
     const pkg = JSON.parse(readFileSync(join(mobileRoot, 'package.json'), 'utf8'));
     const app = JSON.parse(readFileSync(join(mobileRoot, 'app.json'), 'utf8'));
-    assert.equal(app.expo.version, '0.0.8');
+    assert.equal(app.expo.version, '0.1.0');
     assert.equal(pkg.version, app.expo.version);
     assert.equal(APP_VERSION, app.expo.version);
     assert.equal(formatAppVersionLabel(), `AnyChess V${app.expo.version}`);

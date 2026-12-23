@@ -8,7 +8,7 @@ export const APP_NAME = 'AnyChess';
 export const APP_STAGE = 'Beta';
 
 /** Display version (Major Update scheme) — must match Expo versionName. */
-export const APP_VERSION = '0.0.8';
+export const APP_VERSION = '0.1.0';
 
 /** e.g. "AnyChess V0.0.8". The stage stays available for diagnostics. */
 export function formatAppVersionLabel(

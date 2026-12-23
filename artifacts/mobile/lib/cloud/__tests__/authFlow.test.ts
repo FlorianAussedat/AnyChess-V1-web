@@ -514,11 +514,12 @@ describe('AnyChess Dev confirmation redirect', () => {
     const eas = readFileSync(join(here, '../../../eas.json'), 'utf8');
     const metro = readFileSync(join(here, '../../../metro.config.js'), 'utf8');
     const start = readFileSync(join(here, '../../../scripts/start-dev.mjs'), 'utf8');
-    for (const source of [devEnv, eas, metro, start]) {
-      assert.match(source, /EXPO_PUBLIC_APP_CLIENT/);
-      assert.match(source, /sparkly-paprenjak-65f499\.netlify\.app\/auth\/confirm/);
-    }
     assert.match(devEnv, /^EXPO_PUBLIC_APP_CLIENT=dev$/m);
+    assert.match(devEnv, /sparkly-paprenjak-65f499\.netlify\.app\/auth\/confirm/);
+    assert.match(eas, /EXPO_PUBLIC_APP_CLIENT/);
+    assert.match(start, /EXPO_PUBLIC_APP_CLIENT/);
+    assert.doesNotMatch(metro, /sparkly-paprenjak-65f499\.netlify\.app\/auth\/confirm/);
+    assert.doesNotMatch(eas, /sparkly-paprenjak-65f499\.netlify\.app\/auth\/confirm/);
     assert.doesNotMatch(eas, /com\.anychess\.standalone/);
 
     const previousUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;

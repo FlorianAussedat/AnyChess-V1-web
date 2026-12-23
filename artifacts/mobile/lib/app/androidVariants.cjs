@@ -77,23 +77,11 @@ function resolveGitSha(env = process.env) {
 }
 
 function resolveAndroidVariant(variant, env = process.env) {
-  if (
-    variant !== 'development' &&
-    variant !== 'stable' &&
-    variant !== 'standalone' &&
-    variant !== 'preview' &&
-    variant !== 'storagelab' &&
-    variant !== 'rehearsal' &&
-    variant !== 'sqlitepreview'
-  ) {
+  if (variant !== 'development' && variant !== 'preview') {
     throw new Error(`Unknown Android variant: ${variant}`);
   }
   const development = variant === 'development';
-  const stable = variant === 'stable';
   const preview = variant === 'preview';
-  const storagelab = variant === 'storagelab';
-  const rehearsal = variant === 'rehearsal';
-  const sqlitepreview = variant === 'sqlitepreview';
   const projectId = preview ? (env.ANYCHESS_PREVIEW_EAS_PROJECT_ID?.trim() || PREVIEW_EAS_PROJECT_ID) : undefined;
   const owner = preview ? (env.ANYCHESS_PREVIEW_EAS_OWNER?.trim() || PREVIEW_EAS_OWNER) : undefined;
   if (preview && projectId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(projectId)) {
@@ -101,186 +89,58 @@ function resolveAndroidVariant(variant, env = process.env) {
   }
   const plugins = development ? base.plugins : withoutDevClient(base.plugins);
   const gitSha = resolveGitSha(env);
-  const packageName = development
-    ? DEV_PACKAGE
-    : preview
-      ? PREVIEW_PACKAGE
-      : storagelab
-        ? STORAGE_LAB_PACKAGE
-        : rehearsal
-          ? REHEARSAL_PACKAGE
-          : sqlitepreview
-            ? SQLITE_PREVIEW_PACKAGE
-            : stable
-              ? STABLE_PACKAGE
-              : STANDALONE_PACKAGE;
-  // Storage Lab: vc1=1 … vc13=13 — same package/signature, monotonic versionCode.
-  // Rehearsal is an independent package; versionCode starts at 1 and never bumps Stable/Preview/Lab.
-  // vc11: recover vc10 restore_pending, honest restore copy, identity independent of storage.
-  const versionCode = development
-    ? 1
-    : preview
-      ? 32
-      : storagelab
-        ? 13
-        : rehearsal
-          ? 11
-          : sqlitepreview
-            ? 9
-            : stable
-              ? 8
-              : 2;
-  const isolatedIcon = development || storagelab || rehearsal;
+  const sqlitePlugins = [
+    './plugins/withSqlitePreviewGitSha.js',
+    './plugins/withSqlitePreviewBundleIdentity.js',
+    './plugins/withSqlitePreviewEntry.js',
+    './plugins/withSqlitePreviewBackup.js',
+  ];
   return {
     expo: {
       ...base,
-      // Rehearsal and Preview candidate ship as 0.0.9; Stable / Dev / Lab keep base.version.
-      version: rehearsal || preview || sqlitepreview ? '0.0.9' : base.version,
-      name: development
-        ? 'AnyChess Dev'
-        : preview
-          ? 'AnyChess Preview'
-          : storagelab
-            ? 'AnyChess Storage Lab'
-            : rehearsal
-              ? 'AnyChess Storage Rehearsal'
-              : sqlitepreview
-                ? 'AnyChess SQLite Essai'
-                : 'AnyChess',
+      version: '0.1.0',
+      name: development ? 'AnyChess Dev' : 'AnyChess Preview',
       ...(preview && owner ? { owner } : {}),
-      slug: development
-        ? 'anychessdev'
-        : preview
-          ? 'anychess'
-          : storagelab
-            ? 'anychessstoragelab'
-            : rehearsal
-              ? 'anychessstoragerehearsal'
-              : sqlitepreview
-                ? 'anychesssqlitepreview'
-                : base.slug,
-      scheme: development
-        ? 'anychessdev'
-        : preview
-          ? 'anychesspreview'
-          : storagelab
-            ? 'anychessstoragelab'
-            : rehearsal
-              ? 'anychessstoragerehearsal'
-              : sqlitepreview
-                ? 'anychesssqlitepreview'
-                : stable
-                  ? 'mobile'
-                  : 'anychess',
-      icon: sqlitepreview
-        ? './assets/icon/android-sqlitepreview-icon.png'
-        : isolatedIcon
-          ? './assets/icon/android-dev-icon.png'
-          : base.icon,
+      slug: development ? 'anychessdev' : 'anychess',
+      scheme: development ? 'anychessdev' : 'anychesspreview',
+      icon: development ? './assets/icon/android-dev-icon.png' : './assets/icon/android-sqlitepreview-icon.png',
       splash: base.splash,
-      ...((preview || storagelab || rehearsal || sqlitepreview) ? { updates: { enabled: false } } : {}),
+      updates: { enabled: false },
       android: {
         ...base.android,
-        package: packageName,
-        // Preview candidate is versionCode 32 so it can overlay the installed vc31.
-        // Storage Lab / rehearsal are independent packages; their versionCodes never touch app/preview/dev.
-        versionCode,
-        ...(rehearsal || sqlitepreview
-          ? {
-              // No cloud/auto backup of the isolated sandbox onto Google/device transfer.
-              allowBackup: false,
-            }
-          : {}),
+        package: development ? DEV_PACKAGE : PREVIEW_PACKAGE,
+        // Preview 33 can overlay the historical Preview vc32. Dev stays on its own package.
+        versionCode: development ? 1 : 33,
+        allowBackup: false,
         adaptiveIcon: {
           ...base.android.adaptiveIcon,
-          foregroundImage: sqlitepreview
-            ? './assets/icon/android-sqlitepreview-foreground.png'
-            : isolatedIcon
-              ? './assets/icon/android-dev-foreground.png'
-              : base.android.adaptiveIcon.foregroundImage,
+          foregroundImage: development
+            ? './assets/icon/android-dev-foreground.png'
+            : './assets/icon/android-sqlitepreview-foreground.png',
         },
       },
       plugins: development
-        ? [...plugins, './plugins/withAsyncStorageCapacity.js']
-        : storagelab
-          ? [
-              ...plugins,
-              './plugins/withAsyncStorageCapacity.js',
-              './plugins/withStorageLabGitSha.js',
-              './plugins/withStorageLabEntry.js',
-              './plugins/withStandaloneAutolinking.js',
-              './plugins/withStorageLabSigning.js',
-              './plugins/withStandaloneSchemes.js',
-            ]
-          : rehearsal
-            ? [
-                // Product entry (not Storage Lab). Dedicated rehearsal signing for in-place vc bumps.
-                ...plugins,
-                './plugins/withAsyncStorageCapacity.js',
-                './plugins/withRehearsalGitSha.js',
-                './plugins/withRehearsalBundleIdentity.js',
-                './plugins/withStandaloneAutolinking.js',
-                './plugins/withRehearsalSigning.js',
-                './plugins/withStandaloneSchemes.js',
-              ]
-            : sqlitepreview
-              ? [
-                  ...plugins,
-                  './plugins/withSqlitePreviewGitSha.js',
-                  './plugins/withSqlitePreviewBundleIdentity.js',
-                  './plugins/withSqlitePreviewEntry.js',
-                  './plugins/withSqlitePreviewBackup.js',
-                  './plugins/withStandaloneAutolinking.js',
-                  './plugins/withSqlitePreviewSigning.js',
-                  './plugins/withStandaloneSchemes.js',
-                ]
-              : [
-                ...plugins,
-                ...(preview
-                  ? [
-                      './plugins/withAsyncStorageCapacity.js',
-                      './plugins/withPreviewGitSha.js',
-                    ]
-                  : []),
-                './plugins/withStandaloneAutolinking.js',
-                preview ? './plugins/withPreviewSigning.js' : './plugins/withReleaseSigning.js',
-                './plugins/withStandaloneSchemes.js',
-              ],
+        ? [...plugins, ...sqlitePlugins]
+        : [
+            ...plugins,
+            ...sqlitePlugins,
+            './plugins/withStandaloneAutolinking.js',
+            './plugins/withPreviewSigning.js',
+            './plugins/withStandaloneSchemes.js',
+          ],
       autolinking: development ? undefined : { exclude: [...DEV_CLIENT_MODULES] },
       extra: {
         ...(base.extra || {}),
         ...(preview && projectId ? { eas: { projectId } } : {}),
         anychessVariant: variant,
         gitSha,
-        ...(preview || storagelab || rehearsal || sqlitepreview ? {} : { easUpdateChannel: variant }),
-        ...(storagelab
-          ? {
-              storageLab: true,
-              supabaseDisabled: true,
-              cloudSyncDisabled: true,
-            }
-          : {}),
-        ...(rehearsal
-          ? {
-              productRehearsal: true,
-              supabaseDisabled: true,
-              cloudSyncDisabled: true,
-              openingsDbName: 'rehearsal-openings.db',
-              scoreDbPrefix: 'rehearsal-score-',
-              rehearsalDataDir: 'anychess-rehearsal',
-              rehearsalKvPrefix: 'anychess.rehearsal.',
-            }
-          : {}),
-        ...(sqlitepreview
-          ? {
-              sqlitePreview: true,
-              supabaseDisabled: true,
-              cloudSyncDisabled: true,
-              asyncStorageDisabled: true,
-              openingsDbName: 'sqlitepreview-guest.db',
-              router: { root: 'sqlitePreview/app' },
-            }
-          : {}),
+        sqlitePreview: true,
+        supabaseDisabled: true,
+        cloudSyncDisabled: true,
+        asyncStorageDisabled: true,
+        openingsDbName: 'sqlitepreview-guest.db',
+        dataSpace: development ? 'dev' : 'preview',
+        router: { root: 'sqlitePreview/app' },
       },
     },
   };

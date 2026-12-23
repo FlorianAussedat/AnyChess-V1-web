@@ -1,6 +1,4 @@
 import { MemoryKeyValueStorage, type KeyValueStorage } from '../../storage/KeyValueStorage.ts';
-import { StorageLabKeyValue } from '../../storageLab/labKv.ts';
-import { isStorageLabRuntime } from '../../storageLab/environment.ts';
 import { requireProof as check } from './historicalLibrary.ts';
 
 // Deliberately not a public environment variable, deep link or user preference.
@@ -128,9 +126,6 @@ export function rehearsalKind(kv: KeyValueStorage): RehearsalKind {
   )
     return 'node';
   if (isProductRehearsalRuntime()) return 'android_product_rehearsal';
-  check(
-    ANDROID_PRODUCT_REHEARSAL && isStorageLabRuntime() && kv instanceof StorageLabKeyValue,
-    'synthetic_only',
-  );
+  check(false, 'synthetic_only');
   return 'android_storage_lab';
 }

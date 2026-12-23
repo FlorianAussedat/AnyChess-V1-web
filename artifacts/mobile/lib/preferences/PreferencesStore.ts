@@ -394,18 +394,7 @@ export class PreferencesStore {
    * Stable / Preview / Dev keep their existing write behaviour.
    */
   private async mayPersistPreferences(): Promise<boolean> {
-    try {
-      const { isProductRehearsalRuntime } = await import(
-        '../gameLibrary/sqlite/isolatedRuntime.ts'
-      );
-      if (!isProductRehearsalRuntime()) return true;
-      const { readStorageSchemaVersion, CURRENT_STORAGE_SCHEMA_VERSION } = await import(
-        '../storage/schemaVersion.ts'
-      );
-      return (await readStorageSchemaVersion(this.storage)) === CURRENT_STORAGE_SCHEMA_VERSION;
-    } catch {
-      return false;
-    }
+    return true;
   }
 
   private async writeDocument(prefs: UserPreferences): Promise<void> {

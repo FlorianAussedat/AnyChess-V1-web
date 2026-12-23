@@ -271,29 +271,19 @@ test('vc3: second boot after Pixel recovery does not remigrate', async () => {
   await d.db.close();
 });
 
-test('vc3: PreferencesStore does not invent keys before rehearsal marker', async () => {
+test('vc3: PreferencesStore persists without the retired rehearsal marker gate', async () => {
   __setProductRehearsalRuntimeForTests(true);
   const kv = new MemoryKeyValueStorage();
   const store = new PreferencesStore(kv, { deviceLanguage: () => 'fr' });
   await store.ensureLoaded();
-  assert.equal(await kv.getItem(StorageKeys.userPreferences.key), null);
-  assert.equal(await kv.getItem(StorageKeys.voiceEnabled.key), null);
-  assert.equal(await kv.getItem(DEVICE_PREFERENCES_KEY), null);
-  // After marker, persistence is allowed.
-  await kv.setItem(StorageKeys.schemaVersion.key, '2');
   await store.update({ voiceEnabled: false });
   assert.equal(await kv.getItem(StorageKeys.voiceEnabled.key), '0');
   assert.ok(await kv.getItem(StorageKeys.userPreferences.key));
 });
 
-test('vc3: versionCode keeps package; Stable/Preview/Lab untouched', () => {
-  const cfg = resolveAndroidVariant('rehearsal');
-  assert.equal(cfg.expo.android.package, ANDROID_REHEARSAL_APPLICATION_ID);
-  assert.equal(cfg.expo.android.versionCode, 11);
-  assert.equal(cfg.expo.version, '0.0.9');
-  assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 32);
-  assert.equal(resolveAndroidVariant('storagelab').expo.android.versionCode, 13);
-  assert.equal(resolveAndroidVariant('stable').expo.android.versionCode, 8);
+test('vc3: rehearsal is archived and Preview stays on the SQLite lineage', () => {
+  assert.throws(() => resolveAndroidVariant('rehearsal'), /Unknown Android variant/);
+  assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 33);
 });
 
 test('vc3: Preview and Stable still refuse marker_missing with preference residue', async () => {

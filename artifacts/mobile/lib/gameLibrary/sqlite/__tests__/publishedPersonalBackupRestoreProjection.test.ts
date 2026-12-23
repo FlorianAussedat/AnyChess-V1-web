@@ -386,25 +386,10 @@ test('added folder still fails the sealed projection, and live restore succeeds'
   }
 });
 
-test('rehearsal console reads identity before session attach and samples the durable barrier', () => {
-  const src = readFileSync(join(root, 'app/rehearsal/index.tsx'), 'utf8');
-  const mount = src.slice(src.indexOf('useEffect(() => {'));
-  const identityAt = mount.indexOf('readRehearsalBuildIdentity()');
-  const ensureAt = mount.indexOf('await ensureProductRehearsalSession()');
-  assert.ok(identityAt >= 0 && ensureAt > identityAt);
-  assert.match(mount, /verifyIndependentlyAfterReopen/);
-  assert.match(mount, /sessionError/);
-  assert.match(src, /Erreur de session/);
-  assert.match(src, /Barrière durable/);
-  assert.match(src, /Détail récupération/);
-  assert.match(src, /RehearsalIdentityCard/);
-  assert.match(src, /L’identité ci-dessus ne dépend pas de cet attachement/);
-  assert.doesNotMatch(mount, /barrier: 'error'/);
+test('rehearsal console is retired and the restore session helpers remain', () => {
   const layout = readFileSync(join(root, 'app/_layout.tsx'), 'utf8');
-  assert.match(layout, /RehearsalIdentityCard/);
+  assert.doesNotMatch(layout, /RehearsalIdentityCard/);
   assert.match(layout, /readRehearsalRestoreDiagnostics/);
-  const boot = readFileSync(join(root, 'components/rehearsal/RehearsalBootScreen.tsx'), 'utf8');
-  assert.match(boot, /RehearsalIdentityCard/);
   const session = readFileSync(join(root, 'lib/gameLibrary/sqlite/productRehearsalSession.ts'), 'utf8');
   assert.match(session, /readRehearsalRestoreDiagnostics/);
   assert.match(session, /getLastRehearsalRestoreRecovery/);

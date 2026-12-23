@@ -7,7 +7,7 @@ import { utf8ByteLength } from '../../personalBackup/integrity.ts';
 import { projectionFingerprints, sha256Hex } from './fingerprints.ts';
 import { historicalLibrary, requireProof as check } from './historicalLibrary.ts';
 import { emptyMigrationCounters } from './migrationContract.ts';
-import { getActivePerfProbe } from '../../storageLab/perfProbe.ts';
+import { getActivePerfProbe } from './inactivePerfProbe.ts';
 
 type Library = ReturnType<typeof historicalLibrary>;
 export type Counters = ReturnType<typeof emptyMigrationCounters>;
