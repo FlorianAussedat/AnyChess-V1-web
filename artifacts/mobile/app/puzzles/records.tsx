@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { AppButton } from '@/components/ui/AppButton';
 import { useColors } from '@/hooks/useColors';
@@ -41,9 +42,11 @@ export default function PuzzleRecordsScreen() {
       .catch(() => setPersistError(t('puzzle.persistFailed')));
   }, [t]);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load]),
+  );
 
   const bandIds = Object.keys(snapshot.bestByBand)
     .filter((id) => (snapshot.bestByBand[id] ?? 0) > 0)

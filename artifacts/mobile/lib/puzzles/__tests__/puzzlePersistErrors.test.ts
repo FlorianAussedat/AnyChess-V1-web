@@ -23,9 +23,17 @@ describe('puzzle persistence errors', () => {
     assert.match(ctx, /retryPersist/);
     assert.match(ctx, /persistFinishedAttempt/);
     assert.match(ctx, /puzzleAttemptStore\.commit/);
+    assert.match(ctx, /previousIdReady: false/);
+    assert.match(ctx, /waitForPuzzlePersist/);
+    assert.match(ctx, /if \(!pending\.previousIdReady\)/);
     assert.doesNotMatch(ctx, /PuzzleAttemptPersistence/);
     assert.doesNotMatch(ctx, /puzzleHistoryStorage\.appendHistory/);
     assert.doesNotMatch(ctx, /puzzleStreakStore\.recordResult/);
+  });
+
+  it('reloads Records when the screen is shown again', () => {
+    assert.match(read('app/records.tsx'), /useFocusEffect/);
+    assert.match(read('app/puzzles/records.tsx'), /useFocusEffect/);
   });
 
   it('shows the unsaved result on the puzzle screens and records page', () => {

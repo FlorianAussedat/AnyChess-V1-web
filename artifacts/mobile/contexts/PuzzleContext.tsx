@@ -165,8 +165,10 @@ export function PuzzleProvider({ children }: { children: React.ReactNode }) {
   const pendingAttemptRef = useRef<{
     attempt: PuzzleAttemptCommit;
     commit: typeof puzzleAttemptStore.commit;
+    previousIdReady: boolean;
   } | null>(null);
   const lastAttemptIdRef = useRef<string | null>(null);
+  const persistTailRef = useRef(Promise.resolve());
 
   const [phase, setPhase] = useState<PuzzlePhase>('hub');
   const [submode, setSubmode] = useState<PuzzleSubmode | null>(null);
@@ -312,11 +314,13 @@ export function PuzzleProvider({ children }: { children: React.ReactNode }) {
 
   const commitPendingAttempt = useCallback(async (): Promise<boolean> => {
     const pending = pendingAttemptRef.current;
-    if (!pending) {
-      setPersistError(null);
-      return true;
-    }
+    if (!pending) return true;
     try {
+      if (!pending.previousIdReady) {
+        lastAttemptIdRef.current = await puzzleAttemptStore.getLastAttemptId();
+        pending.attempt.expectedPreviousAttemptId = lastAttemptIdRef.current;
+        pending.previousIdReady = true;
+      }
       const result = await pending.commit({
         ...pending.attempt,
         expectedPreviousAttemptId: lastAttemptIdRef.current,
@@ -324,6 +328,12 @@ export function PuzzleProvider({ children }: { children: React.ReactNode }) {
       lastAttemptIdRef.current = pending.attempt.attemptId;
       pendingAttemptRef.current = null;
       if (result.streak) setCurrentStreak(result.streak.current);
+      try {
+        const snap = await puzzleStreakStore.getSnapshot();
+        setCurrentStreak(snap.currentByBand[streakBandRef.current] ?? result.streak?.current ?? 0);
+      } catch {
+        if (result.streak) setCurrentStreak(result.streak.current);
+      }
       setPersistError(null);
       return true;
     } catch {
@@ -332,30 +342,37 @@ export function PuzzleProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const retryPersist = useCallback(async () => {
-    await commitPendingAttempt();
+  const waitForPuzzlePersist = useCallback(async (): Promise<boolean> => {
+    await persistTailRef.current;
+    return commitPendingAttempt();
   }, [commitPendingAttempt]);
 
+  const retryPersist = useCallback(async () => {
+    await waitForPuzzlePersist();
+  }, [waitForPuzzlePersist]);
+
   const persistFinishedAttempt = useCallback(
-    async (history: PuzzleHistoryRecord | null, solved: boolean | null) => {
-      if (pendingAttemptRef.current && !(await commitPendingAttempt())) return;
-      try {
-        lastAttemptIdRef.current = await puzzleAttemptStore.getLastAttemptId();
-      } catch {
-        setPersistError(tMsg('puzzle.persistFailed'));
-        return;
-      }
-      const puzzleId = history?.puzzleId ?? sessionRef.current.currentPuzzle?.id ?? null;
-      pendingAttemptRef.current = {
-        attempt: {
-          attemptId: newPuzzleAttemptId(),
-          recentId: puzzleId,
-          history,
-          streak: solved == null ? null : { bandId: streakBandRef.current, solved },
-        },
-        commit: puzzleAttemptStore.commit,
-      };
-      await commitPendingAttempt();
+    (history: PuzzleHistoryRecord | null, solved: boolean | null) => {
+      const run = persistTailRef.current.then(async () => {
+        if (pendingAttemptRef.current && !(await commitPendingAttempt())) return;
+        const puzzleId = history?.puzzleId ?? sessionRef.current.currentPuzzle?.id ?? null;
+        pendingAttemptRef.current = {
+          attempt: {
+            attemptId: newPuzzleAttemptId(),
+            recentId: puzzleId,
+            history,
+            streak: solved == null ? null : { bandId: streakBandRef.current, solved },
+          },
+          commit: puzzleAttemptStore.commit,
+          previousIdReady: false,
+        };
+        await commitPendingAttempt();
+      });
+      persistTailRef.current = run.then(
+        () => undefined,
+        () => undefined,
+      );
+      return run;
     },
     [commitPendingAttempt],
   );
@@ -678,7 +695,7 @@ export function PuzzleProvider({ children }: { children: React.ReactNode }) {
 
   const startPuzzle = useCallback(async () => {
     if (!submodeRef.current) return;
-    if (!(await commitPendingAttempt())) return;
+    if (!(await waitForPuzzlePersist())) return;
     setLoadError(null);
     const recent = await puzzleHistoryStorage.getRecentIds();
     const chosen = selectPuzzle({
@@ -691,17 +708,17 @@ export function PuzzleProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     await beginPuzzle(chosen);
-  }, [filters, beginPuzzle, commitPendingAttempt]);
+  }, [filters, beginPuzzle, waitForPuzzlePersist]);
 
   const nextPuzzle = useCallback(async () => {
-    if (!(await commitPendingAttempt())) return;
+    if (!(await waitForPuzzlePersist())) return;
     await startPuzzle();
-  }, [commitPendingAttempt, startPuzzle]);
+  }, [waitForPuzzlePersist, startPuzzle]);
 
   const retry = useCallback(() => {
     const p = sessionRef.current.currentPuzzle;
     if (!p) return;
-    void commitPendingAttempt().then((saved) => {
+    void waitForPuzzlePersist().then((saved) => {
       if (!saved) return;
       streakRecordedRef.current = false;
       speechService.stop();
@@ -713,7 +730,7 @@ export function PuzzleProvider({ children }: { children: React.ReactNode }) {
       setLastFeedback(null);
       beginPuzzle(p).catch(() => {});
     });
-  }, [beginPuzzle, commitPendingAttempt, resetPresentation]);
+  }, [beginPuzzle, waitForPuzzlePersist, resetPresentation]);
 
   const repeatPosition = useCallback(() => {
     const session = sessionRef.current;

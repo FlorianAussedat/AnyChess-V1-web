@@ -2,7 +2,7 @@ import { GeneralMenu } from '@/components/navigation/GeneralMenu';
 /**
  * Centralized Records hub — selector over real persisted record stores only.
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -102,9 +102,11 @@ export default function RecordsHubScreen() {
     setOpeningQuizRecords(oq);
   }, []);
 
-  useEffect(() => {
-    reload().catch(() => {});
-  }, [reload]);
+  useFocusEffect(
+    useCallback(() => {
+      reload().catch(() => {});
+    }, [reload]),
+  );
 
   return (
     <ScrollView
