@@ -262,6 +262,52 @@ describe('session reliability', () => {
     assert.equal(loaded.sessions[0]!.status, 'completed');
   });
 
+  it('keeps play and recite persist guards on the store that wrote the session', async () => {
+    const other = new OpeningStatsStore(new MemoryKeyValueStorage());
+    const playInput = {
+      snapshot: {
+        userMovesToFind: 1,
+        errorMoveCount: 0,
+        revealedMoveCount: 0,
+        revealedContinuation: false,
+        isSuccess: true,
+        hintsUsed: 0,
+        errorPlies: [],
+        revealedPlies: [],
+        hintPlies: [],
+        errorProposedSans: {},
+      },
+      fileId: 'f1',
+      pathId: 'fen|e4 e5',
+      sessionId: 'same',
+      status: 'completed' as const,
+      endedAtIso: '2024-10-01T00:00:00.000Z',
+    };
+    const playA = await persistPlayOpeningStats(playInput, store);
+    const playB = await persistPlayOpeningStats(playInput, other);
+    const playAgain = await persistPlayOpeningStats(playInput, store);
+    assert.equal(playA?.persisted, true);
+    assert.equal(playB?.persisted, true);
+    assert.equal(playAgain?.persisted, false);
+    assert.equal((await store.loadAll()).sessions.length, 1);
+    assert.equal((await other.loadAll()).sessions.length, 1);
+
+    const reciteInput = {
+      summary: reciteSummary(),
+      fileId: 'f1',
+      pathId: 'fen|e4 e5',
+      sessionId: 'same-recite',
+      status: 'completed' as const,
+      endedAtIso: '2024-10-01T00:00:00.000Z',
+    };
+    const reciteA = await persistReciteOpeningStats(reciteInput, store);
+    const reciteB = await persistReciteOpeningStats(reciteInput, other);
+    const reciteAgain = await persistReciteOpeningStats(reciteInput, store);
+    assert.equal(reciteA?.persisted, true);
+    assert.equal(reciteB?.persisted, true);
+    assert.equal(reciteAgain?.persisted, false);
+  });
+
   it('abandon before first evaluated ply creates no ghost when filtered at UI', async () => {
     const empty = reciteSummary({
       expectedUserMoves: 3,

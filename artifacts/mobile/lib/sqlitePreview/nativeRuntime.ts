@@ -143,8 +143,10 @@ async function openNamedDatabase(databaseName: string) {
 
 /** Business acquisition. Refused while a restore or owner transition holds the previous session. */
 export async function openNativeSqlitePreviewNamedDatabase(databaseName: string) {
-  const { guestRestoreInProgress } = await import('./guestAccess.ts');
-  if (guestRestoreInProgress()) throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
+  const { guestOwnerCloseAdmissionClosed, guestOwnerCloseFlushActive, guestRestoreInProgress } = await import('./guestAccess.ts');
+  if ((guestRestoreInProgress() || guestOwnerCloseAdmissionClosed()) && !guestOwnerCloseFlushActive()) {
+    throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
+  }
   return openNamedDatabase(databaseName);
 }
 

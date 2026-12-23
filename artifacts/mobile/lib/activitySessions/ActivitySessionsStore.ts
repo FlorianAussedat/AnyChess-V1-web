@@ -153,14 +153,16 @@ export function registerActivitySessionFlush(flush: () => Promise<void>): () => 
 
 /** Persist registered activity screens, then wait for the write queue. */
 export async function flushActivitySessionWrites(): Promise<void> {
+  let failure: unknown;
   for (const flush of [...activityFlushers]) {
     try {
       await flush();
     } catch (error) {
-      if (!isSqlitePreviewSessionRetired(error)) console.error(error);
+      if (!isSqlitePreviewSessionRetired(error) && failure === undefined) failure = error;
     }
   }
   await writeTail;
+  if (failure !== undefined) throw failure;
 }
 
 async function persist(doc: ActivitySessionsDocument, bound: KeyValueStorage): Promise<void> {

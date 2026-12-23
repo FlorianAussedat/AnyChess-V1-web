@@ -10,6 +10,7 @@ import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDataba
 import { projectScores, type ScoreEvent, type ScoreSummary } from './score';
 import { getActiveCloudEngine } from '../cloud/cloudStore';
 import { liveOwnerSession } from '../sqlitePreview/ownerSessionContext.ts';
+import { guestOwnerCloseAdmissionClosed } from '../sqlitePreview/guestAccess.ts';
 import { isSqlitePreviewRuntime } from '../sqlitePreview/runtime.ts';
 import { privateSessionStoresRequired } from '../sqlitePreview/privateStoreRegistry.ts';
 import { gateStorageWrite } from '../storage/storageGates.ts';
@@ -302,6 +303,8 @@ export function flushScore(owner = activeScoreOwner()) {
 
 export function appendScoreEvent(event: ScoreEvent, owner: string) {
   assertScoreOwner(owner);
+  // A score accepted after close starts would sit in memory until the journal is released.
+  if (guestOwnerCloseAdmissionClosed()) throw new Error('sqlitepreview_restore_in_progress');
   // Refuse writes while an exclusive restore/migration holds the common barrier.
   gateStorageWrite('openingScore.append');
   const key = JSON.stringify([event.attemptId, event.sequence]);

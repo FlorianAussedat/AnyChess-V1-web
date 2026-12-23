@@ -39,6 +39,7 @@ import {
   closeGuestDatabaseForTests,
   endGuestDatabaseRestore,
   endSqlitePreviewOwnerTransition,
+  guestOwnerCloseAdmissionClosed,
   guestRestoreInProgress,
   setGuestDatabaseOpenerForTests,
   withGuestDatabase,
@@ -47,8 +48,11 @@ import {
 import {
   captureActivitySessionsStorage,
   loadActivitySessions,
+  registerActivitySessionFlush,
   upsertActivitySession,
 } from '../../activitySessions/ActivitySessionsStore.ts';
+import { GuestKeyValueStorage } from '../guestKeyValueStorage.ts';
+import { appendScoreEvent } from '../../openingScore/store.ts';
 import { openingScoreJournalCountForTests } from '../../openingScore/store.ts';
 import { createAccountSpace } from '../accountSpace.ts';
 import { accountDatabaseName } from '../ownerFiles.ts';
@@ -399,6 +403,132 @@ describe('SQLite preview reader and remaining private consumers', { concurrency:
       admitGuestAccessForTests(null);
       setGuestDatabaseOpenerForTests(null);
       endSqlitePreviewOwnerTransition();
+      endGuestDatabaseRestore();
+      await closeGuestDatabaseForTests();
+      await removeSqlitePreviewTempRoot(files.root);
+    }
+  });
+
+  it('refuses a reader save scheduled during the last close flush and keeps the saved position', async () => {
+    const files = await world();
+    try {
+      setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(files.guestPath));
+      await admit(files.guestPath, 'guest', 'guest-space');
+      await saveSharedGameSession(readerInput('initial'));
+
+      const closeWithLateSave = async (close: () => Promise<void>) => {
+        let release!: () => void;
+        let entered!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const started = new Promise<void>((resolve) => {
+          entered = resolve;
+        });
+        const unregister = registerActivitySessionFlush(async () => {
+          entered();
+          await gate;
+          assert.equal(guestOwnerCloseAdmissionClosed(), true);
+          assert.throws(
+            () => scheduleSaveSharedGameSession(readerInput('late')),
+            /sqlitepreview_restore_in_progress/,
+          );
+          await assert.rejects(
+            async () => appendScoreEvent({} as never, 'guest'),
+            /sqlitepreview_restore_in_progress/,
+          );
+          await writeGuestDocument('close-flush-write', 'kept');
+        });
+        const closing = close();
+        try {
+          await started;
+          assert.equal(guestRestoreInProgress(), false);
+          release();
+          await closing;
+        } finally {
+          unregister();
+        }
+      };
+
+      await closeWithLateSave(() => beginGuestDatabaseRestore());
+      endGuestDatabaseRestore();
+      await admit(files.guestPath, 'guest', 'guest-space');
+      assert.equal((await loadSharedGameSession('initial'))?.gameId, 'initial');
+      assert.equal(await loadSharedGameSession('late'), null);
+      assert.equal(kv(files.guestPath, 'close-flush-write'), 'kept');
+      assert.doesNotMatch(kv(files.guestPath, StorageKeys.gameSession.key) ?? '', /"gameId":"late"/);
+
+      await saveSharedGameSession(readerInput('initial'));
+      await closeWithLateSave(() => beginSqlitePreviewOwnerTransition());
+      endSqlitePreviewOwnerTransition();
+      await admit(files.guestPath, 'guest', 'guest-space');
+      assert.equal((await loadSharedGameSession('initial'))?.gameId, 'initial');
+      assert.equal(await loadSharedGameSession('late'), null);
+      assert.doesNotMatch(kv(files.guestPath, StorageKeys.gameSession.key) ?? '', /"gameId":"late"/);
+    } finally {
+      admitGuestAccessForTests(null);
+      setGuestDatabaseOpenerForTests(null);
+      endSqlitePreviewOwnerTransition();
+      endGuestDatabaseRestore();
+      await closeGuestDatabaseForTests();
+      await removeSqlitePreviewTempRoot(files.root);
+    }
+  });
+
+  it('aborts close when reader persistence fails and keeps the position for a later flush', async () => {
+    const files = await world();
+    const original = GuestKeyValueStorage.prototype.setItem;
+    try {
+      setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(files.guestPath));
+      await admit(files.guestPath, 'guest', 'guest-space');
+      scheduleSaveSharedGameSession({
+        ...readerInput('unsaved-close'),
+        boardFlipped: true,
+      });
+      GuestKeyValueStorage.prototype.setItem = async () => {
+        throw new Error('disk_full');
+      };
+      await assert.rejects(() => beginGuestDatabaseRestore(), /disk_full/);
+      assert.equal(guestRestoreInProgress(), false);
+      assert.equal(guestOwnerCloseAdmissionClosed(), false);
+      assert.equal(kv(files.guestPath, StorageKeys.gameSession.key), null);
+      GuestKeyValueStorage.prototype.setItem = original;
+      const saved = await flushSharedGameSession();
+      assert.equal(saved?.gameId, 'unsaved-close');
+      assert.match(kv(files.guestPath, StorageKeys.gameSession.key) ?? '', /unsaved-close/);
+      await beginGuestDatabaseRestore();
+      endGuestDatabaseRestore();
+      await admit(files.guestPath, 'guest', 'guest-space');
+      assert.equal((await loadSharedGameSession('unsaved-close'))?.boardFlipped, true);
+    } finally {
+      GuestKeyValueStorage.prototype.setItem = original;
+      admitGuestAccessForTests(null);
+      setGuestDatabaseOpenerForTests(null);
+      endGuestDatabaseRestore();
+      await closeGuestDatabaseForTests();
+      await removeSqlitePreviewTempRoot(files.root);
+    }
+  });
+
+  it('keeps the saved reader position when restore closes and then ends without replacing the file', async () => {
+    const files = await world();
+    try {
+      setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(files.guestPath));
+      await admit(files.guestPath, 'guest', 'guest-space');
+      await saveSharedGameSession({
+        ...readerInput('kept-after-cancel'),
+        boardFlipped: true,
+      });
+      await beginGuestDatabaseRestore();
+      endGuestDatabaseRestore();
+      await admit(files.guestPath, 'guest', 'guest-space');
+      const restored = await loadSharedGameSession('kept-after-cancel');
+      assert.equal(restored?.boardFlipped, true);
+      await saveSharedGameSession(readerInput('after-cancel'));
+      assert.equal((await loadSharedGameSession('after-cancel'))?.gameId, 'after-cancel');
+    } finally {
+      admitGuestAccessForTests(null);
+      setGuestDatabaseOpenerForTests(null);
       endGuestDatabaseRestore();
       await closeGuestDatabaseForTests();
       await removeSqlitePreviewTempRoot(files.root);

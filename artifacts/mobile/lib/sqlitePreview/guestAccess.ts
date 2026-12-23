@@ -42,6 +42,9 @@ let shared: OpeningsSqlDatabase | null = null;
 let sharedContextId: number | null = null;
 let opens = 0;
 let restoreHold = false;
+/** New business operations are refused as soon as close starts, before the restore hold. */
+let ownerCloseAdmissionClosed = false;
+let ownerCloseFlushDepth = 0;
 /** Incremented when a close barrier starts. Operations admitted before that stay drainable. */
 let closeGeneration = 0;
 let restoreEntryWaiters: Array<() => void> = [];
@@ -62,6 +65,8 @@ function resetAccessState(): void {
   sharedContextId = null;
   opens = 0;
   restoreHold = false;
+  ownerCloseAdmissionClosed = false;
+  ownerCloseFlushDepth = 0;
   closeGeneration = 0;
   restoreEntryWaiters = [];
   connectionEpoch = 0;
@@ -98,13 +103,45 @@ export function guestRestoreInProgress(): boolean {
   return restoreHold;
 }
 
+export function guestOwnerCloseAdmissionClosed(): boolean {
+  return ownerCloseAdmissionClosed;
+}
+
+export function guestOwnerCloseFlushActive(): boolean {
+  return ownerCloseFlushDepth > 0;
+}
+
+export async function runOwnerCloseFlush<T>(work: () => Promise<T>): Promise<T> {
+  ownerCloseFlushDepth += 1;
+  try {
+    return await work();
+  } finally {
+    ownerCloseFlushDepth = Math.max(0, ownerCloseFlushDepth - 1);
+  }
+}
+
+function closeOwnerBusinessAdmission(): void {
+  if (ownerCloseAdmissionClosed) return;
+  ownerCloseAdmissionClosed = true;
+  closeGeneration += 1;
+}
+
+function reopenOwnerBusinessAdmission(): void {
+  if (restoreHold) return;
+  ownerCloseAdmissionClosed = false;
+}
+
 /** Generation captured by a storage call that started before the close barrier. */
 export function guestCloseGeneration(): number {
   return closeGeneration;
 }
 
 function admittedBeforeClose(startedGeneration: number): boolean {
-  return restoreHold && startedGeneration + 1 === closeGeneration;
+  return (ownerCloseAdmissionClosed || restoreHold) && startedGeneration + 1 === closeGeneration;
+}
+
+function closeBarrierActive(): boolean {
+  return ownerCloseAdmissionClosed || restoreHold;
 }
 
 /** Resolves when restore has actually entered the hold, not after a delay. */
@@ -116,7 +153,9 @@ export function waitForGuestRestoreEntry(): Promise<void> {
 }
 
 function assertGuestDatabaseAvailable(): void {
-  if (restoreHold) throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
+  if (closeBarrierActive() && !guestOwnerCloseFlushActive()) {
+    throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
+  }
 }
 
 function beginAcquisition(): void {
@@ -193,9 +232,14 @@ async function flushLiveOwnerWrites(): Promise<void> {
  * admitted on this owner, then seal and close the live handle.
  */
 export async function beginGuestDatabaseRestore(): Promise<void> {
-  await flushLiveOwnerWrites();
+  closeOwnerBusinessAdmission();
+  try {
+    await runOwnerCloseFlush(() => flushLiveOwnerWrites());
+  } catch (error) {
+    reopenOwnerBusinessAdmission();
+    throw error;
+  }
   restoreHold = true;
-  closeGeneration += 1;
   const entered = restoreEntryWaiters;
   restoreEntryWaiters = [];
   for (const resolve of entered) resolve();
@@ -210,6 +254,8 @@ export async function beginGuestDatabaseRestore(): Promise<void> {
 
 export function endGuestDatabaseRestore(): void {
   restoreHold = false;
+  ownerCloseAdmissionClosed = false;
+  ownerCloseFlushDepth = 0;
   const live = liveOwnerSession();
   if (
     (!live || live.lifecycle !== 'active') &&
@@ -235,8 +281,12 @@ export async function beginSqlitePreviewOwnerTransition(): Promise<void> {
     return;
   }
   transitionOpen = true;
-  await flushLiveOwnerWrites();
-  await beginGuestDatabaseRestore();
+  try {
+    await beginGuestDatabaseRestore();
+  } catch (error) {
+    transitionOpen = false;
+    throw error;
+  }
   const current = captureSessionLease();
   publishSessionLease({
     owner: current.owner,
@@ -375,16 +425,18 @@ export async function withGuestDatabase<T>(
   startedGeneration: number = closeGeneration,
 ): Promise<T> {
   const draining = admittedBeforeClose(startedGeneration);
-  if (restoreHold && !draining) throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
+  if (closeBarrierActive() && !draining && !guestOwnerCloseFlushActive()) {
+    throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
+  }
   const started = session ?? liveOwnerSession();
   if (!started) staleConnection();
   if (started.lifecycle !== 'active') staleConnection();
   const lease = captureSessionLease();
   const run = flight.then(async () => {
     const drain = admittedBeforeClose(startedGeneration);
-    if (!drain) assertGuestDatabaseAvailable();
+    if (!drain && !guestOwnerCloseFlushActive()) assertGuestDatabaseAvailable();
     const execute = async (context: OwnerSessionContext) => {
-      if (!drain) assertGuestDatabaseAvailable();
+      if (!drain && !guestOwnerCloseFlushActive()) assertGuestDatabaseAvailable();
       assertSessionLease(lease);
       if (started.id !== context.id) staleConnection();
       const space = admitted;

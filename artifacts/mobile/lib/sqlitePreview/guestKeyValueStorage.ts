@@ -5,7 +5,13 @@
  * An unbound reference never resolves the live session.
  */
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
-import { guestCloseGeneration, guestRestoreInProgress, withGuestDatabase } from './guestAccess.ts';
+import {
+  guestCloseGeneration,
+  guestOwnerCloseAdmissionClosed,
+  guestOwnerCloseFlushActive,
+  guestRestoreInProgress,
+  withGuestDatabase,
+} from './guestAccess.ts';
 import { SqlitePreviewError } from './errors.ts';
 import {
   assertOwnerSessionActive,
@@ -32,7 +38,9 @@ export class GuestKeyValueStorage implements KeyValueStorage {
   }
 
   private session(): OwnerSessionContext {
-    if (guestRestoreInProgress()) throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
+    if ((guestRestoreInProgress() || guestOwnerCloseAdmissionClosed()) && !guestOwnerCloseFlushActive()) {
+      throw new SqlitePreviewError('sqlitepreview_restore_in_progress');
+    }
     const context = this.bound;
     if (!context) throw new SqlitePreviewError('sqlitepreview_stale_session');
     assertOwnerSessionActive(context);
