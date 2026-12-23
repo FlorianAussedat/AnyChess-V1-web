@@ -186,6 +186,10 @@ export class SharedGameSessionStore {
   private writeFlight: Promise<void> | null = null;
   private unsavedSession: SharedGameSession | null = null;
   private lastWriteError: unknown = null;
+  private revision = 0;
+  private pendingRevision = 0;
+  private failedRevision = 0;
+  private clearFailed = false;
 
   constructor(storage: KeyValueStorage = defaultKeyValueStorage) {
     this.storage = storage;
@@ -198,6 +202,8 @@ export class SharedGameSessionStore {
     this.pendingSession = null;
     this.unsavedSession = null;
     this.lastWriteError = null;
+    this.clearFailed = false;
+    this.failedRevision = 0;
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
@@ -213,6 +219,10 @@ export class SharedGameSessionStore {
     this.pendingSession = null;
     this.unsavedSession = null;
     this.lastWriteError = null;
+    this.revision = 0;
+    this.pendingRevision = 0;
+    this.failedRevision = 0;
+    this.clearFailed = false;
     this.writeFlight = null;
     this.writeTail = Promise.resolve();
     if (this.saveTimer) {
@@ -227,6 +237,10 @@ export class SharedGameSessionStore {
     this.pendingSession = null;
     this.unsavedSession = null;
     this.lastWriteError = null;
+    this.revision = 0;
+    this.pendingRevision = 0;
+    this.failedRevision = 0;
+    this.clearFailed = false;
     this.writeFlight = null;
     this.writeTail = Promise.resolve();
     if (this.saveTimer) {
@@ -243,23 +257,56 @@ export class SharedGameSessionStore {
     }
   }
 
-  private async writeSession(session: SharedGameSession): Promise<void> {
+  private nextRevision(): number {
+    this.revision += 1;
+    return this.revision;
+  }
+
+  private markPersisted(revision: number): void {
+    if (revision !== this.revision) return;
+    this.unsavedSession = null;
+    this.lastWriteError = null;
+    this.failedRevision = 0;
+    this.clearFailed = false;
+  }
+
+  private markFailed(revision: number, error: unknown, session: SharedGameSession | null, clearFailed: boolean): void {
+    if (revision !== this.revision) return;
+    this.unsavedSession = session;
+    this.lastWriteError = error;
+    this.failedRevision = revision;
+    this.clearFailed = clearFailed;
+  }
+
+  private async writeSession(session: SharedGameSession, revision: number): Promise<void> {
     this.assertUsable();
+    if (revision < this.revision) return;
     try {
       await this.storage.setItem(SHARED_GAME_SESSION_STORAGE_KEY, JSON.stringify(session));
-      this.unsavedSession = null;
-      this.lastWriteError = null;
+      this.markPersisted(revision);
     } catch (error) {
-      this.unsavedSession = session;
-      this.lastWriteError = error;
+      this.markFailed(revision, error, session, false);
+      throw error;
+    }
+    this.assertUsable();
+  }
+
+  private async removeSession(revision: number): Promise<void> {
+    this.assertUsable();
+    if (revision < this.revision) return;
+    try {
+      await this.storage.removeItem(SHARED_GAME_SESSION_STORAGE_KEY);
+      this.markPersisted(revision);
+    } catch (error) {
+      this.markFailed(revision, error, null, true);
       throw error;
     }
     this.assertUsable();
   }
 
   /** Keep the in-flight write so flush cannot finish before persistence settles. */
-  private enqueueWrite(session: SharedGameSession): Promise<void> {
-    const flight = this.writeTail.then(() => this.writeSession(session));
+  private enqueueWrite(work: () => Promise<void>): Promise<void> {
+    const flight = this.writeTail.then(work);
     this.writeTail = flight.then(
       () => undefined,
       () => undefined,
@@ -274,28 +321,34 @@ export class SharedGameSessionStore {
   async saveSharedGameSession(input: SharedGameSessionInput): Promise<SharedGameSession> {
     this.assertUsable();
     const session = toSession(input);
+    const revision = this.nextRevision();
     this.memorySession = session;
     this.pendingSession = null;
+    this.clearFailed = false;
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
-    await this.enqueueWrite(session);
+    await this.enqueueWrite(() => this.writeSession(session, revision));
     return session;
   }
 
   scheduleSaveSharedGameSession(input: SharedGameSessionInput): SharedGameSession {
     this.assertUsable();
     const session = toSession(input);
+    const revision = this.nextRevision();
     this.memorySession = session;
     this.pendingSession = session;
+    this.pendingRevision = revision;
+    this.clearFailed = false;
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
       const toWrite = this.pendingSession;
+      const toRevision = this.pendingRevision;
       this.pendingSession = null;
       if (!toWrite || this.retired) return;
-      void this.enqueueWrite(toWrite).catch((error) => {
+      void this.enqueueWrite(() => this.writeSession(toWrite, toRevision)).catch((error) => {
         console.error(error);
       });
     }, this.debounceMs);
@@ -304,20 +357,37 @@ export class SharedGameSessionStore {
 
   async flushSharedGameSession(): Promise<SharedGameSession | null> {
     this.assertUsable();
-    if (this.saveTimer) {
-      clearTimeout(this.saveTimer);
-      this.saveTimer = null;
+    let retriedRevision = 0;
+    for (;;) {
+      if (this.saveTimer) {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = null;
+      }
+      const pending = this.pendingSession;
+      const pendingRevision = this.pendingRevision;
+      if (pending) {
+        this.pendingSession = null;
+        this.memorySession = pending;
+        await this.enqueueWrite(() => this.writeSession(pending, pendingRevision));
+        continue;
+      }
+      const tail = this.writeTail;
+      await tail;
+      if (this.pendingSession || this.saveTimer || this.writeTail !== tail) continue;
+      if (this.lastWriteError && this.failedRevision === this.revision) {
+        if (retriedRevision === this.revision) throw this.lastWriteError;
+        retriedRevision = this.revision;
+        if (this.clearFailed) {
+          await this.enqueueWrite(() => this.removeSession(this.revision));
+        } else if (this.unsavedSession) {
+          const retry = this.unsavedSession;
+          const retryRevision = this.revision;
+          await this.enqueueWrite(() => this.writeSession(retry, retryRevision));
+        }
+        continue;
+      }
+      break;
     }
-    const pending = this.pendingSession ?? this.unsavedSession;
-    if (pending) {
-      this.pendingSession = null;
-      this.memorySession = pending;
-      await this.enqueueWrite(pending);
-      this.assertUsable();
-      return pending;
-    }
-    if (this.writeFlight) await this.writeFlight;
-    if (this.lastWriteError) throw this.lastWriteError;
     this.assertUsable();
     return this.memorySession;
   }
@@ -328,6 +398,8 @@ export class SharedGameSessionStore {
       return this.memorySession;
     }
 
+    const revisionAtStart = this.revision;
+    const memoryAtStart = this.memorySession;
     const result = await loadStoredJson<SharedGameSession | null>(
       this.storage,
       SHARED_GAME_SESSION_STORAGE_KEY,
@@ -335,6 +407,11 @@ export class SharedGameSessionStore {
       validateSharedGameSession,
     );
     this.assertUsable();
+    if (this.revision !== revisionAtStart || this.memorySession !== memoryAtStart) {
+      if (!this.memorySession) return null;
+      if (gameId && this.memorySession.gameId !== gameId) return null;
+      return this.memorySession;
+    }
 
     if (result.status !== 'ok' || !result.value) {
       if (gameId && this.memorySession?.gameId === gameId) return this.memorySession;
@@ -359,11 +436,12 @@ export class SharedGameSessionStore {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
+    const revision = this.nextRevision();
     this.pendingSession = null;
     this.unsavedSession = null;
-    this.lastWriteError = null;
     this.memorySession = null;
-    await this.storage.removeItem(SHARED_GAME_SESSION_STORAGE_KEY);
+    this.clearFailed = false;
+    await this.enqueueWrite(() => this.removeSession(revision));
   }
 
   saveSharedReaderPosition(
@@ -433,8 +511,15 @@ function liveSharedGameSession(): SharedGameSessionStore {
   return resolvePrivateStore(historicalSharedGameSession, 'sharedGameSession');
 }
 
-function sharedGameSessionRetired(error: unknown): boolean {
-  return error instanceof Error && error.message === 'sqlitepreview_stale_session';
+function sharedGameSessionClosed(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return error.message === 'sqlitepreview_stale_session' || error.message === 'sqlitepreview_restore_in_progress';
+}
+
+/** Autosave and analyzer persistence ignore a close already in progress. */
+export function reportSharedGameSessionFailure(error: unknown): void {
+  if (sharedGameSessionClosed(error)) return;
+  console.error(error);
 }
 
 /** Capture the reader store that is live when the screen opens. */
@@ -448,8 +533,7 @@ export function captureSharedGameSessionStore(): SharedGameSessionStore {
  */
 export function flushSharedGameSessionOnUnmount(store: SharedGameSessionStore): void {
   const report = (error: unknown) => {
-    if (sharedGameSessionRetired(error)) return;
-    console.error(error);
+    reportSharedGameSessionFailure(error);
   };
   try {
     void store.flushSharedGameSession().catch(report);

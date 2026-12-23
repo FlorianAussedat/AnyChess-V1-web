@@ -25,6 +25,7 @@ import {
 import {
   captureSharedGameSessionStore,
   flushSharedGameSessionOnUnmount,
+  reportSharedGameSessionFailure,
   scheduleSaveSharedGameSession,
   type SharedAnalysisCacheSummary,
 } from './sharedReaderPosition.ts';
@@ -155,16 +156,20 @@ export function useGameReader(
   // Autosave selection/tree only — keyed off reader fields, never UCI ticks.
   useEffect(() => {
     if (!autosaveSession || !state) return;
-    scheduleSaveSharedGameSession({
-      gameId: state.game.id,
-      game: state.game,
-      currentNodeId: state.currentNodeId,
-      activeLineNodeIds: state.activeLineNodeIds,
-      boardFlipped: state.boardFlipped,
-      explorationOriginNodeId: state.explorationOriginNodeId,
-      analysisProfileId: analysisProfileIdRef.current,
-      analysisCacheSummary: analysisCacheSummaryRef.current,
-    });
+    try {
+      scheduleSaveSharedGameSession({
+        gameId: state.game.id,
+        game: state.game,
+        currentNodeId: state.currentNodeId,
+        activeLineNodeIds: state.activeLineNodeIds,
+        boardFlipped: state.boardFlipped,
+        explorationOriginNodeId: state.explorationOriginNodeId,
+        analysisProfileId: analysisProfileIdRef.current,
+        analysisCacheSummary: analysisCacheSummaryRef.current,
+      });
+    } catch (error) {
+      reportSharedGameSessionFailure(error);
+    }
   }, [
     autosaveSession,
     state?.game,

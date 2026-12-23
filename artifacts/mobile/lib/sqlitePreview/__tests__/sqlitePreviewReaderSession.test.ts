@@ -20,6 +20,7 @@ import {
   peekSharedGameSession,
   saveSharedGameSession,
   scheduleSaveSharedGameSession,
+  clearSharedGameSession,
 } from '../../gameReader/sharedReaderPosition.ts';
 import { puzzleHistoryStorage } from '../../puzzles/PuzzleHistoryStorage.ts';
 import { loadExpandedFolderIds, saveExpandedFolderIds } from '../../repertoire/folderTreeExpanded.ts';
@@ -502,6 +503,178 @@ describe('SQLite preview reader and remaining private consumers', { concurrency:
       assert.equal((await loadSharedGameSession('unsaved-close'))?.boardFlipped, true);
     } finally {
       GuestKeyValueStorage.prototype.setItem = original;
+      admitGuestAccessForTests(null);
+      setGuestDatabaseOpenerForTests(null);
+      endGuestDatabaseRestore();
+      await closeGuestDatabaseForTests();
+      await removeSqlitePreviewTempRoot(files.root);
+    }
+  });
+
+  it('does not replay a failed reader save after a newer save during close', async () => {
+    const files = await world();
+    const original = GuestKeyValueStorage.prototype.setItem;
+    try {
+      setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(files.guestPath));
+
+      const replay = async (close: () => Promise<void>, reopen: () => Promise<void>) => {
+        await admit(files.guestPath, 'guest', 'guest-space');
+        let failNext = true;
+        let release!: () => void;
+        let entered!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const started = new Promise<void>((resolve) => {
+          entered = resolve;
+        });
+        let hold = false;
+        GuestKeyValueStorage.prototype.setItem = async function setItem(key, value) {
+          if (failNext && key === StorageKeys.gameSession.key) {
+            failNext = false;
+            throw new Error('disk_full');
+          }
+          if (hold && key === StorageKeys.gameSession.key) {
+            entered();
+            await gate;
+          }
+          return original.call(this, key, value);
+        };
+        scheduleSaveSharedGameSession({
+          ...readerInput('same'),
+          boardFlipped: false,
+        });
+        await assert.rejects(() => close(), /disk_full/);
+        assert.equal(guestOwnerCloseAdmissionClosed(), false);
+        hold = true;
+        const saving = saveSharedGameSession({
+          ...readerInput('same'),
+          boardFlipped: true,
+        });
+        await started;
+        const closing = close();
+        release();
+        const saved = await saving;
+        await closing;
+        assert.equal(saved.boardFlipped, true);
+        GuestKeyValueStorage.prototype.setItem = original;
+        await reopen();
+        await admit(files.guestPath, 'guest', 'guest-space');
+        const restored = await loadSharedGameSession('same');
+        assert.equal(restored?.boardFlipped, true);
+        assert.match(kv(files.guestPath, StorageKeys.gameSession.key) ?? '', /"boardFlipped":true/);
+
+        await closeGuestDatabaseForTests();
+        await admit(files.guestPath, 'guest', 'guest-space');
+        let failNewer = true;
+        GuestKeyValueStorage.prototype.setItem = async function setItem(key, value) {
+          if (failNewer && key === StorageKeys.gameSession.key && value.includes('"boardFlipped":true')) {
+            throw new Error('disk_full');
+          }
+          return original.call(this, key, value);
+        };
+        await saveSharedGameSession({
+          ...readerInput('same'),
+          boardFlipped: false,
+        });
+        await assert.rejects(
+          () => saveSharedGameSession({
+            ...readerInput('same'),
+            boardFlipped: true,
+          }),
+          /disk_full/,
+        );
+        await assert.rejects(() => close(), /disk_full/);
+        assert.equal(guestOwnerCloseAdmissionClosed(), false);
+        failNewer = false;
+        GuestKeyValueStorage.prototype.setItem = original;
+        const recovered = await flushSharedGameSession();
+        assert.equal(recovered?.boardFlipped, true);
+        await close();
+        await reopen();
+        await admit(files.guestPath, 'guest', 'guest-space');
+        assert.equal((await loadSharedGameSession('same'))?.boardFlipped, true);
+        assert.match(kv(files.guestPath, StorageKeys.gameSession.key) ?? '', /"boardFlipped":true/);
+      };
+
+      await replay(
+        () => beginGuestDatabaseRestore(),
+        async () => {
+          endGuestDatabaseRestore();
+        },
+      );
+      await replay(
+        () => beginSqlitePreviewOwnerTransition(),
+        async () => {
+          endSqlitePreviewOwnerTransition();
+        },
+      );
+    } finally {
+      GuestKeyValueStorage.prototype.setItem = original;
+      admitGuestAccessForTests(null);
+      setGuestDatabaseOpenerForTests(null);
+      endSqlitePreviewOwnerTransition();
+      endGuestDatabaseRestore();
+      await closeGuestDatabaseForTests();
+      await removeSqlitePreviewTempRoot(files.root);
+    }
+  });
+
+  it('clears the reader session after an in-flight save and retries a failed clear', async () => {
+    const files = await world();
+    const originalSet = GuestKeyValueStorage.prototype.setItem;
+    const originalRemove = GuestKeyValueStorage.prototype.removeItem;
+    try {
+      setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(files.guestPath));
+      await admit(files.guestPath, 'guest', 'guest-space');
+      let release!: () => void;
+      let entered!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const started = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      let hold = true;
+      GuestKeyValueStorage.prototype.setItem = async function setItem(key, value) {
+        if (hold && key === StorageKeys.gameSession.key) {
+          entered();
+          await gate;
+        }
+        return originalSet.call(this, key, value);
+      };
+      const saving = saveSharedGameSession(readerInput('cleared'));
+      await started;
+      const clearing = clearSharedGameSession();
+      release();
+      await saving;
+      await clearing;
+      await flushSharedGameSession();
+      assert.equal(kv(files.guestPath, StorageKeys.gameSession.key), null);
+      assert.equal(peekSharedGameSession(), null);
+
+      hold = false;
+      await saveSharedGameSession({
+        ...readerInput('cleared'),
+        boardFlipped: true,
+      });
+      let failRemove = true;
+      GuestKeyValueStorage.prototype.removeItem = async function removeItem(key) {
+        if (failRemove && key === StorageKeys.gameSession.key) throw new Error('clear_failed');
+        return originalRemove.call(this, key);
+      };
+      await assert.rejects(() => clearSharedGameSession(), /clear_failed/);
+      assert.match(kv(files.guestPath, StorageKeys.gameSession.key) ?? '', /"boardFlipped":true/);
+      failRemove = false;
+      await flushSharedGameSession();
+      assert.equal(kv(files.guestPath, StorageKeys.gameSession.key), null);
+      await beginGuestDatabaseRestore();
+      endGuestDatabaseRestore();
+      await admit(files.guestPath, 'guest', 'guest-space');
+      assert.equal(await loadSharedGameSession('cleared'), null);
+    } finally {
+      GuestKeyValueStorage.prototype.setItem = originalSet;
+      GuestKeyValueStorage.prototype.removeItem = originalRemove;
       admitGuestAccessForTests(null);
       setGuestDatabaseOpenerForTests(null);
       endGuestDatabaseRestore();

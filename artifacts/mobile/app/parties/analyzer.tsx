@@ -80,6 +80,7 @@ import {
   loadSharedGameSession,
   parseReaderPgn,
   readerGameFromImported,
+  reportSharedGameSessionFailure,
   saveSharedGameSession,
   useGameReader,
   type ReaderGame,
@@ -496,7 +497,7 @@ export default function GameWorkspaceScreen() {
             profileId: analysis.profileId,
           }
         : undefined,
-    });
+    }).catch(reportSharedGameSessionFailure);
   }, [game, reader, analysis]);
 
   const returnToOpeningEditor = useCallback(() => {
