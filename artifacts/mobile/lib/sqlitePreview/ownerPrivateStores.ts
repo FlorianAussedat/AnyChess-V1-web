@@ -32,6 +32,7 @@ import { bindAnyChessRecordsStorage } from '../records/AnyChessRecords.ts';
 import { bindTheoreticalSessionStorage } from '../theoreticalEndgame/persistence/TheoreticalEndgameStore.ts';
 import { SharedGameSessionStore } from '../gameReader/sharedReaderPosition.ts';
 import { PuzzleHistoryStorage } from '../puzzles/PuzzleHistoryStorage.ts';
+import { PuzzleAttemptStore } from '../puzzles/PuzzleAttemptStore.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { SqlitePreviewError } from './errors.ts';
 import { createGuestGameLibraryStore } from './guestLibraryStore.ts';
@@ -164,6 +165,7 @@ function createBundle(session: OwnerSessionContext): StoreBundle {
     questionFeedback: guardStore(new QuestionFeedbackStore(storage), alive),
     quizHistory: guardStore(new QuizHistoryStore(storage), alive),
     puzzleHistory: guardStore(new PuzzleHistoryStorage(storage), alive),
+    puzzleAttempt: guardStore(new PuzzleAttemptStore(storage), alive),
     sharedGameSession: guardStore(reader, alive),
     gameLibrary: library,
   };

@@ -11,9 +11,9 @@ import { describe, it } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { NodeOpeningsSqlDatabase } from '../../openingsSqlite/NodeOpeningsSqlDatabase.ts';
 import { bindOpeningsSqliteDatabase } from '../../openingsSqlite/openingsDbSingleton.ts';
+import { puzzleAttemptStore } from '../../puzzles/PuzzleAttemptStore.ts';
 import { puzzleHistoryStorage } from '../../puzzles/PuzzleHistoryStorage.ts';
 import { puzzleStreakStore } from '../../puzzles/PuzzleStreakStore.ts';
-import { PuzzleAttemptPersistence } from '../../puzzles/puzzleAttemptPersistence.ts';
 import type { PuzzleHistoryRecord } from '../../puzzles/types.ts';
 import { StorageKeys } from '../../storage/StorageKeys.ts';
 import { SQLITE_PREVIEW_DB_NAME } from '../constants.ts';
@@ -112,6 +112,7 @@ describe('SQLite preview puzzle streaks', { concurrency: false }, () => {
   it('keeps concurrent streaks after reopen and retries only the unsaved part', async () => {
     const files = await world();
     const original = GuestKeyValueStorage.prototype.updateItem;
+    const originalItems = GuestKeyValueStorage.prototype.updateItems;
     try {
       setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(files.guestPath));
       await admit(files.guestPath, 'guest', 'guest-space');
@@ -131,27 +132,29 @@ describe('SQLite preview puzzle streaks', { concurrency: false }, () => {
       assert.equal(reopened.currentByBand.band, 4);
       assert.equal(reopened.bestByBand.band, 4);
 
-      GuestKeyValueStorage.prototype.updateItem = async function (key, update) {
-        if (key === StorageKeys.puzzleStreaks.key) throw new Error('disk_full');
-        return original.call(this, key, update);
+      GuestKeyValueStorage.prototype.updateItems = async () => {
+        throw new Error('disk_full');
       };
-      const persistence = new PuzzleAttemptPersistence();
-      persistence.enqueue({
+      await assert.rejects(
+        () => puzzleAttemptStore.commit({
+          attemptId: 'partial',
+          recentId: 'partial',
+          history: record('partial'),
+          streak: { bandId: 'band', solved: true },
+        }),
+        /disk_full/,
+      );
+      assert.equal((await puzzleStreakStore.getSnapshot()).currentByBand.band, 4);
+      assert.equal((await puzzleHistoryStorage.getHistory()).some((item) => item.puzzleId === 'partial'), false);
+
+      GuestKeyValueStorage.prototype.updateItems = originalItems;
+      const retried = await puzzleAttemptStore.commit({
+        attemptId: 'partial',
+        recentId: 'partial',
         history: record('partial'),
         streak: { bandId: 'band', solved: true },
-        appendHistory: puzzleHistoryStorage.appendHistory,
-        recordResult: puzzleStreakStore.recordResult,
       });
-      const failed = await persistence.flush();
-      assert.equal(failed.failed, true);
-      assert.equal(failed.historySaved, true);
-      assert.equal(failed.streakSaved, false);
-      assert.equal((await puzzleStreakStore.getSnapshot()).currentByBand.band, 4);
-      assert.equal((await puzzleHistoryStorage.getHistory()).some((item) => item.puzzleId === 'partial'), true);
-
-      GuestKeyValueStorage.prototype.updateItem = original;
-      const retried = await persistence.flush();
-      assert.equal(retried.failed, false);
+      assert.equal(retried.applied, true);
       assert.equal((await puzzleStreakStore.getSnapshot()).currentByBand.band, 5);
       assert.equal((await puzzleHistoryStorage.getHistory()).filter((item) => item.puzzleId === 'partial').length, 1);
 
@@ -173,6 +176,7 @@ describe('SQLite preview puzzle streaks', { concurrency: false }, () => {
       assert.equal((await puzzleStreakStore.getSnapshot()).currentByBand.band, 1);
     } finally {
       GuestKeyValueStorage.prototype.updateItem = original;
+      GuestKeyValueStorage.prototype.updateItems = originalItems;
       admitGuestAccessForTests(null);
       setGuestDatabaseOpenerForTests(null);
       await closeGuestDatabaseForTests();

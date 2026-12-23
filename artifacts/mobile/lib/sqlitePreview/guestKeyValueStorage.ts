@@ -21,9 +21,14 @@ import {
 } from './ownerSessionContext.ts';
 
 let multiSetFault: ((index: number) => void) | null = null;
+let updateItemsFault: ((index: number) => void) | null = null;
 
 export function setGuestMultiSetFaultForTests(next: ((index: number) => void) | null): void {
   multiSetFault = next;
+}
+
+export function setGuestUpdateItemsFaultForTests(next: ((index: number) => void) | null): void {
+  updateItemsFault = next;
 }
 
 export class GuestKeyValueStorage implements KeyValueStorage {
@@ -84,6 +89,37 @@ export class GuestKeyValueStorage implements KeyValueStorage {
         }
         const reread = await tx.getFirst<{ value: string }>('SELECT value FROM kv_docs WHERE key = ?', [key]);
         if ((reread?.value ?? null) !== next) throw new Error('sqlitepreview_document_unreadable');
+      });
+    }, context, generation);
+  }
+
+  async updateItems(
+    keys: readonly string[],
+    update: (current: Readonly<Record<string, string | null>>) => Record<string, string | null>,
+  ): Promise<void> {
+    const { context, generation } = this.turn();
+    await withGuestDatabase(async (db) => {
+      await db.withTransaction(async (tx) => {
+        const current: Record<string, string | null> = {};
+        for (const key of keys) {
+          const row = await tx.getFirst<{ value: string }>('SELECT value FROM kv_docs WHERE key = ?', [key]);
+          current[key] = row?.value ?? null;
+        }
+        const next = update(current);
+        for (const [index, key] of keys.entries()) {
+          updateItemsFault?.(index);
+          const value = next[key] ?? null;
+          if (value === null) await tx.run('DELETE FROM kv_docs WHERE key = ?', [key]);
+          else {
+            await tx.run(
+              `INSERT INTO kv_docs (key, value) VALUES (?, ?)
+               ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+              [key, value],
+            );
+          }
+          const reread = await tx.getFirst<{ value: string }>('SELECT value FROM kv_docs WHERE key = ?', [key]);
+          if ((reread?.value ?? null) !== value) throw new Error('sqlitepreview_document_unreadable');
+        }
       });
     }, context, generation);
   }

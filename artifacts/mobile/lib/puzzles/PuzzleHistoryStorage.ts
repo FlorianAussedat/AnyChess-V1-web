@@ -12,8 +12,10 @@ import { privateStoreFacade } from '../sqlitePreview/privateStoreRegistry.ts';
 import { captureOperationStorage } from '../sqlitePreview/ownerStorageOperation.ts';
 import type { PuzzleHistoryRecord } from './types.ts';
 
-const MAX_RECENT = 50;
-const MAX_HISTORY = 200;
+export const MAX_RECENT_PUZZLE_IDS = 50;
+export const MAX_HISTORY_RECORDS = 200;
+const MAX_RECENT = MAX_RECENT_PUZZLE_IDS;
+const MAX_HISTORY = MAX_HISTORY_RECORDS;
 
 function validateRecentIds(parsed: unknown): string[] | null {
   if (!Array.isArray(parsed)) return null;

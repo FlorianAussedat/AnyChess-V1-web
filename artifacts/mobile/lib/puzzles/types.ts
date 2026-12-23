@@ -104,6 +104,8 @@ export interface PuzzleAttemptStats {
 
 export interface PuzzleHistoryRecord {
   puzzleId: string;
+  /** Stable id of the finished attempt. Absent on records written before this field. */
+  attemptId?: string;
   playedAt: string;
   solved: boolean;
   solvedWithoutHelp: boolean;

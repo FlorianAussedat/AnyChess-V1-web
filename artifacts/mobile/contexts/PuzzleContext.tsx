@@ -30,15 +30,18 @@ import {
   DEFAULT_PIECE_COUNT_BAND_ID,
   PIECE_COUNT_BANDS,
   PUZZLE_RATING_BANDS,
-  PuzzleAttemptPersistence,
   PuzzleSession,
   type PuzzleSessionSnapshot,
   PuzzleSolutionReplay,
   narratePosition,
   narratePositionSpoken,
+  puzzleAttemptStore,
   puzzleHistoryStorage,
   puzzleRepository,
   puzzleStreakStore,
+  newPuzzleAttemptId,
+  type PuzzleAttemptCommit,
+  type PuzzleHistoryRecord,
   selectPuzzle,
   filterBoardPieces,
   type LocalPuzzle,
@@ -159,7 +162,11 @@ export function PuzzleProvider({ children }: { children: React.ReactNode }) {
   const streakBandRef = useRef(DEFAULT_RATING_BAND_ID);
   const streakRecordedRef = useRef(false);
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const persistenceRef = useRef(new PuzzleAttemptPersistence());
+  const pendingAttemptRef = useRef<{
+    attempt: PuzzleAttemptCommit;
+    commit: typeof puzzleAttemptStore.commit;
+  } | null>(null);
+  const lastAttemptIdRef = useRef<string | null>(null);
 
   const [phase, setPhase] = useState<PuzzlePhase>('hub');
   const [submode, setSubmode] = useState<PuzzleSubmode | null>(null);
@@ -266,6 +273,14 @@ export function PuzzleProvider({ children }: { children: React.ReactNode }) {
       .catch(() => {
         setPersistError(tMsg('puzzle.persistFailed'));
       });
+    puzzleAttemptStore
+      .getLastAttemptId()
+      .then((id) => {
+        lastAttemptIdRef.current = id;
+      })
+      .catch(() => {
+        setPersistError(tMsg('puzzle.persistFailed'));
+      });
     return () => {
       unsub();
       speechService.stop();
@@ -295,30 +310,54 @@ export function PuzzleProvider({ children }: { children: React.ReactNode }) {
     setStats(session.getStats());
   }, []);
 
-  const applyPersistResult = useCallback((result: { failed: boolean; streak: { current: number } | null }) => {
-    if (result.streak) setCurrentStreak(result.streak.current);
-    setPersistError(result.failed ? tMsg('puzzle.persistFailed') : null);
+  const commitPendingAttempt = useCallback(async (): Promise<boolean> => {
+    const pending = pendingAttemptRef.current;
+    if (!pending) {
+      setPersistError(null);
+      return true;
+    }
+    try {
+      const result = await pending.commit({
+        ...pending.attempt,
+        expectedPreviousAttemptId: lastAttemptIdRef.current,
+      });
+      lastAttemptIdRef.current = pending.attempt.attemptId;
+      pendingAttemptRef.current = null;
+      if (result.streak) setCurrentStreak(result.streak.current);
+      setPersistError(null);
+      return true;
+    } catch {
+      setPersistError(tMsg('puzzle.persistFailed'));
+      return false;
+    }
   }, []);
 
   const retryPersist = useCallback(async () => {
-    if (!persistenceRef.current.hasPending()) {
-      setPersistError(null);
-      return;
-    }
-    applyPersistResult(await persistenceRef.current.flush());
-  }, [applyPersistResult]);
+    await commitPendingAttempt();
+  }, [commitPendingAttempt]);
 
   const persistFinishedAttempt = useCallback(
-    async (history: Parameters<typeof puzzleHistoryStorage.appendHistory>[0] | null, solved: boolean | null) => {
-      persistenceRef.current.enqueue({
-        history,
-        streak: solved == null ? null : { bandId: streakBandRef.current, solved },
-        appendHistory: puzzleHistoryStorage.appendHistory,
-        recordResult: puzzleStreakStore.recordResult,
-      });
-      applyPersistResult(await persistenceRef.current.flush());
+    async (history: PuzzleHistoryRecord | null, solved: boolean | null) => {
+      if (pendingAttemptRef.current && !(await commitPendingAttempt())) return;
+      try {
+        lastAttemptIdRef.current = await puzzleAttemptStore.getLastAttemptId();
+      } catch {
+        setPersistError(tMsg('puzzle.persistFailed'));
+        return;
+      }
+      const puzzleId = history?.puzzleId ?? sessionRef.current.currentPuzzle?.id ?? null;
+      pendingAttemptRef.current = {
+        attempt: {
+          attemptId: newPuzzleAttemptId(),
+          recentId: puzzleId,
+          history,
+          streak: solved == null ? null : { bandId: streakBandRef.current, solved },
+        },
+        commit: puzzleAttemptStore.commit,
+      };
+      await commitPendingAttempt();
     },
-    [applyPersistResult],
+    [commitPendingAttempt],
   );
 
   const recordStreak = useCallback(async (solved: boolean) => {
@@ -639,6 +678,7 @@ export function PuzzleProvider({ children }: { children: React.ReactNode }) {
 
   const startPuzzle = useCallback(async () => {
     if (!submodeRef.current) return;
+    if (!(await commitPendingAttempt())) return;
     setLoadError(null);
     const recent = await puzzleHistoryStorage.getRecentIds();
     const chosen = selectPuzzle({
@@ -651,27 +691,29 @@ export function PuzzleProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     await beginPuzzle(chosen);
-  }, [filters, beginPuzzle]);
+  }, [filters, beginPuzzle, commitPendingAttempt]);
 
   const nextPuzzle = useCallback(async () => {
-    await retryPersist();
+    if (!(await commitPendingAttempt())) return;
     await startPuzzle();
-  }, [retryPersist, startPuzzle]);
+  }, [commitPendingAttempt, startPuzzle]);
 
   const retry = useCallback(() => {
     const p = sessionRef.current.currentPuzzle;
     if (!p) return;
-    void retryPersist();
-    streakRecordedRef.current = false;
-    speechService.stop();
-    replayRef.current.cancel();
-    resetPresentation();
-    setIsReplaying(false);
-    setSolutionLine(null);
-    setNextMoveHint(null);
-    setLastFeedback(null);
-    beginPuzzle(p).catch(() => {});
-  }, [beginPuzzle, resetPresentation, retryPersist]);
+    void commitPendingAttempt().then((saved) => {
+      if (!saved) return;
+      streakRecordedRef.current = false;
+      speechService.stop();
+      replayRef.current.cancel();
+      resetPresentation();
+      setIsReplaying(false);
+      setSolutionLine(null);
+      setNextMoveHint(null);
+      setLastFeedback(null);
+      beginPuzzle(p).catch(() => {});
+    });
+  }, [beginPuzzle, commitPendingAttempt, resetPresentation]);
 
   const repeatPosition = useCallback(() => {
     const session = sessionRef.current;

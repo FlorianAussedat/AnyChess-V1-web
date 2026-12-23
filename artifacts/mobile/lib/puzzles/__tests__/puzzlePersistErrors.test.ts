@@ -22,6 +22,10 @@ describe('puzzle persistence errors', () => {
     assert.match(ctx, /puzzle\.persistFailed/);
     assert.match(ctx, /retryPersist/);
     assert.match(ctx, /persistFinishedAttempt/);
+    assert.match(ctx, /puzzleAttemptStore\.commit/);
+    assert.doesNotMatch(ctx, /PuzzleAttemptPersistence/);
+    assert.doesNotMatch(ctx, /puzzleHistoryStorage\.appendHistory/);
+    assert.doesNotMatch(ctx, /puzzleStreakStore\.recordResult/);
   });
 
   it('shows the unsaved result on the puzzle screens and records page', () => {

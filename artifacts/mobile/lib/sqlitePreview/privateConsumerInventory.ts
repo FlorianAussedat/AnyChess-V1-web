@@ -28,6 +28,7 @@ export const PRIVATE_CONSUMER_INVENTORY: readonly PrivateConsumerRecord[] = [
   { path: 'lib/pgnComments/PgnTranslationQueue.ts', class: 'session-factory', note: 'File de session' },
   { path: 'lib/puzzles/PuzzleStreakStore.ts', class: 'session-factory', note: 'Instance de session' },
   { path: 'lib/puzzles/PuzzleHistoryStorage.ts', class: 'session-factory', note: 'Instance de session et capture d’opération' },
+  { path: 'lib/puzzles/PuzzleAttemptStore.ts', class: 'session-factory', note: 'Transaction de tentative liée à la session' },
   { path: 'lib/puzzles/index.ts', class: 'session-factory', note: 'Réexport de puzzleHistoryStorage' },
   { path: 'lib/continueLine/ContinueLineRecentStorage.ts', class: 'session-factory', note: 'Instance de session' },
   { path: 'lib/continueLine/recentStore.ts', class: 'session-factory', note: 'Façade de session' },
