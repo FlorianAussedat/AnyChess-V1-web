@@ -800,6 +800,58 @@ describe('SQLite preview reader and remaining private consumers', { concurrency:
     }
   });
 
+  it('reads another game during a deferred save and still closes the owner session', async () => {
+    const files = await world();
+    try {
+      setGuestDatabaseOpenerForTests(async () => NodeOpeningsSqlDatabase.open(files.guestPath));
+      const probe = async (close: () => Promise<void>, reopen: () => Promise<void>) => {
+        await admit(files.guestPath, 'guest', 'guest-space');
+        scheduleSaveSharedGameSession({
+          ...readerInput('A'),
+          boardFlipped: true,
+        });
+        assert.equal(await loadSharedGameSession('B'), null);
+        assert.equal((await loadSharedGameSession('A'))?.boardFlipped, true);
+        const closing = close();
+        const duringClose = loadSharedGameSession('B').then(
+          (value) => value,
+          (error: unknown) => {
+            if (error instanceof Error && /sqlitepreview_restore_in_progress|sqlitepreview_stale_session/.test(error.message)) {
+              return null;
+            }
+            throw error;
+          },
+        );
+        await closing;
+        assert.equal(await duringClose, null);
+        await reopen();
+        await admit(files.guestPath, 'guest', 'guest-space');
+        assert.equal((await loadSharedGameSession('A'))?.boardFlipped, true);
+        assert.equal(await loadSharedGameSession('B'), null);
+        await closeGuestDatabaseForTests();
+      };
+      await probe(
+        () => beginGuestDatabaseRestore(),
+        async () => {
+          endGuestDatabaseRestore();
+        },
+      );
+      await probe(
+        () => beginSqlitePreviewOwnerTransition(),
+        async () => {
+          endSqlitePreviewOwnerTransition();
+        },
+      );
+    } finally {
+      admitGuestAccessForTests(null);
+      setGuestDatabaseOpenerForTests(null);
+      endSqlitePreviewOwnerTransition();
+      endGuestDatabaseRestore();
+      await closeGuestDatabaseForTests();
+      await removeSqlitePreviewTempRoot(files.root);
+    }
+  });
+
   it('keeps the saved reader position when restore closes and then ends without replacing the file', async () => {
     const files = await world();
     try {

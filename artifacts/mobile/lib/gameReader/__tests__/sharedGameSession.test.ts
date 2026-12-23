@@ -603,6 +603,61 @@ describe('shared game session save/restore', () => {
     assert.ok(removes.length >= 1);
   });
 
+  it('answers a logical read from the scheduled session without waiting for the debounce timer', async () => {
+    const storage = new MemoryKeyValueStorage();
+    __setSharedGameSessionStorageForTests(storage, { debounceMs: 300 });
+    const parsed = parseReaderPgn(SHORT_PGN);
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    const state = createGameReaderState(parsed.game, 1);
+    const lines = [...state.activeLineNodeIds];
+    scheduleSaveSharedGameSession({
+      gameId: 'A',
+      game: { ...state.game, id: 'A' },
+      currentNodeId: state.currentNodeId,
+      activeLineNodeIds: lines,
+      boardFlipped: false,
+      explorationOriginNodeId: null,
+    });
+    assert.equal(await loadSharedGameSession('B'), null);
+    assert.equal((await loadSharedGameSession('A'))?.gameId, 'A');
+    assert.equal(peekSharedGameSession('B'), null);
+    lines.push('mutated');
+    const flushed = await flushSharedGameSession();
+    assert.equal(flushed?.activeLineNodeIds.includes('mutated'), false);
+    assert.doesNotMatch((await storage.getItem(SHARED_GAME_SESSION_STORAGE_KEY)) ?? '', /mutated/);
+    await clearSharedGameSession();
+    assert.equal(await loadSharedGameSession('A'), null);
+  });
+
+  it('keeps a falsy write rejection visible until flush retries it', async () => {
+    const storage = new MemoryKeyValueStorage();
+    let writes = 0;
+    __setSharedGameSessionStorageForTests({
+      getItem: (key: string) => storage.getItem(key),
+      setItem: async () => {
+        writes += 1;
+        throw null;
+      },
+      removeItem: (key: string) => storage.removeItem(key),
+    }, { debounceMs: 5 });
+    const parsed = parseReaderPgn(SHORT_PGN);
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    const state = createGameReaderState(parsed.game, 1);
+    await assert.rejects(() => saveSharedGameSession({
+      gameId: state.game.id,
+      game: state.game,
+      currentNodeId: state.currentNodeId,
+      activeLineNodeIds: state.activeLineNodeIds,
+      boardFlipped: false,
+      explorationOriginNodeId: null,
+    }));
+    await assert.rejects(() => flushSharedGameSession());
+    assert.equal(writes, 2);
+    assert.equal(peekSharedGameSession()?.gameId, state.game.id);
+  });
+
   it('flushSharedGameSession writes pending debounce immediately', async () => {
     const storage = new MemoryKeyValueStorage();
     __setSharedGameSessionStorageForTests(storage, { debounceMs: 5000 });
