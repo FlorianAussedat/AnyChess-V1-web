@@ -45,7 +45,8 @@ const GRADLE_SNIPPET = [
  * without opening the historical product bootstrap.
  */
 function withSqlitePreviewBundleIdentity(config) {
-  if (process.env.ANYCHESS_VARIANT !== 'sqlitepreview') return config;
+  const { isSqliteProductVariant } = require('./sqliteProductVariant.cjs');
+  if (!isSqliteProductVariant()) return config;
   return withAppBuildGradle(config, (cfg) => {
     if (cfg.modResults.contents.includes(MARKER)) return cfg;
     cfg.modResults.contents += GRADLE_SNIPPET;

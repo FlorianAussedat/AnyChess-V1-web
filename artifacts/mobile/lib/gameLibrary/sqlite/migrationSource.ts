@@ -7,7 +7,7 @@ import type { KeyValueStorage } from '../../storage/KeyValueStorage.ts';
 import { utf8ByteLength } from '../../personalBackup/integrity.ts';
 import { parseHistorical, historicalLibrary, requireProof as check } from './historicalLibrary.ts';
 import { sha256Hex } from './fingerprints.ts';
-import { getActivePerfProbe } from '../../storageLab/perfProbe.ts';
+import { getActivePerfProbe } from './inactivePerfProbe.ts';
 
 export const sourceKey = StorageKeys.gameLibrary.key;
 export async function inventory(kv: KeyValueStorage) {

@@ -11,38 +11,12 @@
       "env": {
         "ANYCHESS_VARIANT": "development",
         "EXPO_PUBLIC_APP_CLIENT": "dev",
-        "EXPO_PUBLIC_AUTH_CONFIRM_URL": "https://sparkly-paprenjak-65f499.netlify.app/auth/confirm"
+        "EXPO_NO_TELEMETRY": "1"
       },
       "android": {
         "buildType": "apk",
         "gradleCommand": ":app:assembleDebug",
         "withoutCredentials": true
-      }
-    },
-    "stable": {
-      "developmentClient": false,
-      "distribution": "internal",
-      "channel": "stable",
-      "env": {
-        "ANYCHESS_VARIANT": "stable",
-        "EXPO_PUBLIC_APP_CLIENT": "app",
-        "EXPO_PUBLIC_AUTH_CONFIRM_URL": "https://sparkly-paprenjak-65f499.netlify.app/auth/confirm"
-      },
-      "android": {
-        "buildType": "apk",
-        "gradleCommand": ":app:assembleRelease"
-      }
-    },
-    "standalone": {
-      "developmentClient": false,
-      "distribution": "internal",
-      "channel": "standalone",
-      "env": {
-        "ANYCHESS_VARIANT": "standalone"
-      },
-      "android": {
-        "buildType": "apk",
-        "gradleCommand": ":app:assembleRelease"
       }
     },
     "preview": {
@@ -53,7 +27,7 @@
       "env": {
         "ANYCHESS_VARIANT": "preview",
         "EXPO_PUBLIC_APP_CLIENT": "preview",
-        "EXPO_PUBLIC_AUTH_CONFIRM_URL": "https://sparkly-paprenjak-65f499.netlify.app/auth/confirm",
+        "EXPO_NO_TELEMETRY": "1",
         "ANYCHESS_PREVIEW_EAS_OWNER": "anychess",
         "ANYCHESS_PREVIEW_EAS_PROJECT_ID": "f42b44f4-73ce-4752-82d9-38d12f094d55"
       },
@@ -63,47 +37,6 @@
         "gradleCommand": ":app:assembleRelease -PreactNativeArchitectures=arm64-v8a"
       },
       "pnpm": "10.26.0"
-    },
-    "storagelab": {
-      "developmentClient": false,
-      "distribution": "internal",
-      "env": {
-        "ANYCHESS_VARIANT": "storagelab",
-        "EXPO_PUBLIC_APP_CLIENT": "storagelab"
-      },
-      "android": {
-        "buildType": "apk",
-        "gradleCommand": ":app:assembleRelease -PreactNativeArchitectures=arm64-v8a",
-        "withoutCredentials": true
-      }
-    },
-    "rehearsal": {
-      "developmentClient": false,
-      "distribution": "internal",
-      "env": {
-        "ANYCHESS_VARIANT": "rehearsal",
-        "EXPO_PUBLIC_APP_CLIENT": "rehearsal",
-        "EXPO_NO_TELEMETRY": "1"
-      },
-      "android": {
-        "buildType": "apk",
-        "gradleCommand": ":app:assembleRelease -PreactNativeArchitectures=arm64-v8a",
-        "withoutCredentials": true
-      }
-    },
-    "sqlitepreview": {
-      "developmentClient": false,
-      "distribution": "internal",
-      "env": {
-        "ANYCHESS_VARIANT": "sqlitepreview",
-        "EXPO_PUBLIC_APP_CLIENT": "sqlitepreview",
-        "EXPO_NO_TELEMETRY": "1"
-      },
-      "android": {
-        "buildType": "apk",
-        "gradleCommand": ":app:assembleRelease -PreactNativeArchitectures=arm64-v8a",
-        "withoutCredentials": true
-      }
     }
   }
 }

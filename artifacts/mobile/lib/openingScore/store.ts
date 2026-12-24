@@ -14,7 +14,6 @@ import { guestOwnerCloseAdmissionClosed } from '../sqlitePreview/guestAccess.ts'
 import { isSqlitePreviewRuntime } from '../sqlitePreview/runtime.ts';
 import { privateSessionStoresRequired } from '../sqlitePreview/privateStoreRegistry.ts';
 import { gateStorageWrite } from '../storage/storageGates.ts';
-import { resolveScoreDbFileName } from '../gameLibrary/sqlite/productRehearsalRuntime.ts';
 
 type ScoreLineKey = { fileId: string; pathId: string };
 
@@ -93,7 +92,7 @@ export function openingScoreJournalOpen(owner: string): boolean {
 async function open(owner: string) {
   const safeOwner = [...owner].map(c => c.codePointAt(0)!.toString(16)).join('-');
   const defaultName = `anychess-opening-score-${safeOwner}.db`;
-  const filename = resolveScoreDbFileName(safeOwner, defaultName);
+  const filename = defaultName;
   const db = await ExpoOpeningsSqlDatabase.open(filename);
   try {
     await db.exec(SCORE_SCHEMA);

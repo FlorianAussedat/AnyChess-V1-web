@@ -12,13 +12,6 @@ export function checkPreviewBuild({ env = process.env, local = false, requireEas
   const profile = JSON.parse(fs.readFileSync(path.join(root, 'eas.json'), 'utf8')).build.preview;
   const selected = { ...env };
   if (local) {
-    // Read only the two public fields; never load server or signing credentials.
-    const file = path.join(root, '.env');
-    const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
-    for (const line of text.split('\n')) {
-      const match = line.match(/^(EXPO_PUBLIC_SUPABASE_URL|EXPO_PUBLIC_SUPABASE_ANON_KEY)=(.*)$/);
-      if (match && !selected[match[1]]) selected[match[1]] = match[2].trim();
-    }
     for (const [key, value] of Object.entries(profile.env)) if (!selected[key]) selected[key] = value;
   }
   validatePreviewPublicEnv(selected);
@@ -37,7 +30,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   try {
     const result = checkPreviewBuild({ local: process.argv.includes('--local'), hook: process.argv.includes('--eas-hook'), requireEas: process.argv.includes('--require-eas') });
     if (!result.skipped) {
-      console.log('[anychess preview] shared public project and anon role verified locally; no remote validation performed.');
+      console.log('[anychess preview] offline SQLite Preview identity verified locally; no remote validation performed.');
       console.log(`[anychess preview] EAS association ${result.associated ? 'configured (authorization not checked)' : 'pending'}.`);
     }
   } catch (error) {

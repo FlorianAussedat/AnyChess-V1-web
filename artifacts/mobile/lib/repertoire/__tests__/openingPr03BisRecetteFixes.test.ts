@@ -68,13 +68,13 @@ function toggleSquareComment(
 }
 
 describe('PR03 bis — displayed version', () => {
-  it('matches package.json and Expo app.json 0.0.8', () => {
+  it('matches package.json and Expo app.json 0.1.0', () => {
     const pkg = JSON.parse(readFileSync(join(mobileRoot, 'package.json'), 'utf8'));
     const app = JSON.parse(readFileSync(join(mobileRoot, 'app.json'), 'utf8'));
-    assert.equal(pkg.version, '0.0.8');
-    assert.equal(app.expo.version, '0.0.8');
-    assert.equal(APP_VERSION, '0.0.8');
-    assert.equal(formatAppVersionLabel(), 'AnyChess V0.0.8');
+    assert.equal(pkg.version, '0.1.0');
+    assert.equal(app.expo.version, '0.1.0');
+    assert.equal(APP_VERSION, '0.1.0');
+    assert.equal(formatAppVersionLabel(), 'AnyChess V0.1.0');
   });
 });
 

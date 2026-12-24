@@ -30,10 +30,8 @@ const EXTRACTION_XML = `<?xml version="1.0" encoding="utf-8"?>
  * Final merged-manifest proof belongs to a later authorized build step.
  */
 function withSqlitePreviewBackup(config) {
-  if (
-    process.env.ANYCHESS_VARIANT !== 'sqlitepreview' &&
-    config?.extra?.anychessVariant !== 'sqlitepreview'
-  ) {
+  const { isSqliteProductVariant } = require('./sqliteProductVariant.cjs');
+  if (!isSqliteProductVariant(process.env.ANYCHESS_VARIANT, config?.extra?.anychessVariant)) {
     return config;
   }
   config = withAndroidManifest(config, (cfg) => {

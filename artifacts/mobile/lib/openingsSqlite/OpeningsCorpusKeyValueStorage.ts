@@ -3,7 +3,7 @@
  * stays on the wrapped AsyncStorage backend (preferences, cloud session, …).
  */
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
-import { emitKeyValueWrite } from '../storage/AsyncKeyValueStorage.ts';
+import { emitKeyValueWrite } from '../storage/keyValueWriteEvents.ts';
 import { getOpeningsSqliteDb } from './openingsDbSingleton.ts';
 import {
   applyCorpusKvWrite,

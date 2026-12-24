@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -89,13 +89,7 @@ test('identity mismatch flags native/JS SHA split and Expo update loads', () => 
   );
 });
 
-test('rehearsal console source exposes native/JS provenance rows', () => {
-  const src = readFileSync(join(root, 'app/rehearsal/index.tsx'), 'utf8');
-  const card = readFileSync(join(root, 'components/rehearsal/RehearsalIdentityCard.tsx'), 'utf8');
-  assert.match(card, /versionCode natif/);
-  assert.match(card, /SHA build natif/);
-  assert.match(card, /SHA bundle JS/);
-  assert.match(card, /Origine bundle/);
-  assert.match(src, /RehearsalIdentityCard/);
-  assert.match(src, /readRehearsalBuildIdentity/);
+test('rehearsal console is no longer an active application screen', () => {
+  assert.equal(existsSync(join(root, 'app/rehearsal/index.tsx')), false);
+  assert.equal(existsSync(join(root, 'components/rehearsal/RehearsalIdentityCard.tsx')), false);
 });

@@ -17,14 +17,13 @@ const { resolveAndroidVariant } = require('../../../app/androidVariants.cjs');
 
 test('android rehearsal prep stays inactive and documents isolation', () => {
   assert.equal(ANDROID_PRODUCT_REHEARSAL, false);
-  const wired =
-    resolveAndroidVariant('rehearsal').expo.extra?.productRehearsal === true;
-  const report = inspectAndroidRehearsalPrep({ expoVariantWired: wired });
+  assert.throws(() => resolveAndroidVariant('rehearsal'), /Unknown Android variant/);
+  const report = inspectAndroidRehearsalPrep({ expoVariantWired: false });
   assert.equal(report.activationCompiled, false);
   assert.equal(report.apkBuilt, false);
   assert.equal(report.storageLabUntouched, true);
   assert.equal(report.supabaseSyncDisabled, true);
-  assert.equal(report.expoVariantWired, true);
+  assert.equal(report.expoVariantWired, false);
   assert.ok(report.blockers.length >= 1);
   assert.ok(FORBIDDEN_PUBLIC_ACTIVATION_KEYS.length >= 2);
   assert.doesNotThrow(() => assertNoPublicActivationSurface('product-build'));

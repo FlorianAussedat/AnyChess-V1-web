@@ -24,7 +24,8 @@ describe('SQLite preview transitive startup graph', () => {
     assert.match(layout, /NavigationShell/);
     assert.match(layout, /useReleaseEphemeralOpeningSession/);
     const diagnostic = readFileSync(join(mobileRoot, 'sqlitePreview/app/diagnostic-stockage.tsx'), 'utf8');
-    assert.match(diagnostic, /app\/diagnostic-stockage/);
+    assert.match(diagnostic, /productDiagnostic/);
+    assert.doesNotMatch(diagnostic, /PhysicalDiagnosticPanel/);
     assert.doesNotMatch(layout, /runStorageMigrations/);
     assert.doesNotMatch(layout, /hydrateCloudSession/);
     const bind = readFileSync(join(mobileRoot, 'lib/sqlitePreview/bindGuestProductStorage.ts'), 'utf8');

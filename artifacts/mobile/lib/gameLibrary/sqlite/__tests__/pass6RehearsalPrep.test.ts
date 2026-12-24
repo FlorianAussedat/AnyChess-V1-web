@@ -40,32 +40,13 @@ const require = createRequire(import.meta.url);
 const root = join(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const { resolveAndroidVariant, REHEARSAL_PACKAGE } = require('../../../app/androidVariants.cjs');
 
-test('pass6: rehearsal Expo variant is isolated beside Lab/Preview', () => {
-  const cfg = resolveAndroidVariant('rehearsal');
-  assert.equal(cfg.expo.android.package, REHEARSAL_PACKAGE);
-  assert.equal(cfg.expo.android.package, ANDROID_REHEARSAL_APPLICATION_ID);
-  assert.equal(cfg.expo.scheme, 'anychessstoragerehearsal');
-  assert.equal(cfg.expo.android.versionCode, 11);
-  assert.equal(cfg.expo.extra.productRehearsal, true);
-  assert.equal(cfg.expo.extra.supabaseDisabled, true);
-  assert.equal(cfg.expo.extra.cloudSyncDisabled, true);
-  assert.equal(cfg.expo.extra.openingsDbName, 'rehearsal-openings.db');
-  assert.equal(cfg.expo.extra.storageLab, undefined);
-  const plugins = cfg.expo.plugins.map((p: string | [string, unknown]) => (Array.isArray(p) ? p[0] : p));
-  assert.equal(plugins.includes('./plugins/withStorageLabEntry.js'), false);
-  assert.equal(plugins.includes('./plugins/withReleaseSigning.js'), false);
+test('pass6: rehearsal is no longer an active Android variant', () => {
+  assert.throws(() => resolveAndroidVariant('rehearsal'), /Unknown Android variant/);
+  assert.equal(REHEARSAL_PACKAGE, 'com.anychess.storage.rehearsal');
+  assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 33);
+  assert.equal(resolveAndroidVariant('preview').expo.extra.sqlitePreview, true);
   const eas = JSON.parse(readFileSync(join(root, 'eas.json'), 'utf8'));
-  assert.equal(eas.build.rehearsal.env.ANYCHESS_VARIANT, 'rehearsal');
-  assert.equal(eas.build.rehearsal.android.withoutCredentials, true);
-  for (const [profile, cfg] of Object.entries(eas.build as Record<string, { env?: Record<string, string> }>)) {
-    for (const [key, value] of Object.entries(cfg.env ?? {})) {
-      assert.notEqual(value, '', `${profile}.env.${key} must not be empty — EAS CLI rejects empty strings`);
-    }
-  }
-  // Distributed versionCodes unchanged
-  assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 32);
-  assert.equal(resolveAndroidVariant('storagelab').expo.android.versionCode, 13);
-  assert.equal(resolveAndroidVariant('stable').expo.android.versionCode, 8);
+  assert.equal(eas.build.rehearsal, undefined);
 });
 
 test('pass6: prep report, physical harness, active store injection and gates', async () => {

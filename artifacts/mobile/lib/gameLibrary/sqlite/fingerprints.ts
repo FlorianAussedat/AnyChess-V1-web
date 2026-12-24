@@ -9,7 +9,7 @@ import { sha256Hex as integritySha256Hex } from '../../personalBackup/integrity.
 import type { ImportedChessGame, ImportedGameHeaders } from '../types.ts';
 import { fingerprintGame } from '../importPgnGames.ts';
 import type { StoredGameAnnotation, StoredGameRecord } from './types.ts';
-import { getActivePerfProbe } from '../../storageLab/perfProbe.ts';
+import { getActivePerfProbe } from './inactivePerfProbe.ts';
 
 export type DuplicateRelation =
   | 'identical'

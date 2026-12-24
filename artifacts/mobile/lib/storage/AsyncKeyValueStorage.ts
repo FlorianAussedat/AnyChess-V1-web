@@ -32,8 +32,18 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { KeyValueStorage } from './KeyValueStorage.ts';
 import { OpeningsCorpusKeyValueStorage } from '../openingsSqlite/OpeningsCorpusKeyValueStorage.ts';
 import { isSqlitePreviewRuntime } from '../sqlitePreview/runtime.ts';
+import {
+  notifyKeyValueError,
+  notifyKeyValueWrite,
+} from './keyValueWriteEvents.ts';
 import { bindOwnerBackend } from './ownerStorageBinding.ts';
 import { registerProductDefaultStorage } from './ownerStorageBinding.ts';
+
+export {
+  emitKeyValueWrite,
+  subscribeKeyValueErrors,
+  subscribeKeyValueWrites,
+} from './keyValueWriteEvents.ts';
 
 const SHARED_ROOT = '@anychess/shared-documents/1:';
 const SHARED_BLOCK = 'anychess.storage.pool.v1.chunks.';
@@ -86,48 +96,6 @@ async function releaseUnusedLegacyChunks(
   }
 }
 
-type WriteListener = (key: string, source?: 'cloud') => void;
-const writeListeners = new Set<WriteListener>();
-const errorListeners = new Set<WriteListener>();
-
-export function subscribeKeyValueWrites(listener: WriteListener): () => void {
-  writeListeners.add(listener);
-  return () => {
-    writeListeners.delete(listener);
-  };
-}
-
-function notifyWrite(key: string, source?: 'cloud'): void {
-  for (const listener of writeListeners) {
-    try {
-      listener(key, source);
-    } catch {
-      // listeners must not break persistence
-    }
-  }
-}
-
-/** Used by SQLite corpus writers so cloud sync still learns of local mutations. */
-export function emitKeyValueWrite(key: string, source?: 'cloud'): void {
-  notifyWrite(key, source);
-}
-
-export function subscribeKeyValueErrors(listener: WriteListener): () => void {
-  errorListeners.add(listener);
-  return () => {
-    errorListeners.delete(listener);
-  };
-}
-
-function notifyError(key: string): void {
-  for (const listener of errorListeners) {
-    try {
-      listener(key);
-    } catch {
-      // listeners must not break persistence
-    }
-  }
-}
 
 const failures = new WeakMap<object, StorageFailure>();
 function recordFailure(
@@ -247,7 +215,7 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
           : backend.getItem(key);
       });
     } catch (error) {
-      notifyError(key);
+      notifyKeyValueError(key);
       throw error;
     }
   }
@@ -277,7 +245,7 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
           await releaseUnusedLegacyChunks(backend, raw).catch(() => undefined);
         }
       });
-      notifyWrite(key, source);
+      notifyKeyValueWrite(key, source);
       return;
     }
     await serializedUpdate(this.lock, key, async () => {
@@ -309,7 +277,7 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
           await releaseSupersededBlocks(backend, previousRaw, key).catch(() => undefined);
         }
       } catch (error) {
-        notifyError(key);
+        notifyKeyValueError(key);
         if (isPreservedLocalDomainError(error)) throw error;
         const safe = reportCloudError('storage.update', 'local', error);
         if (attempted !== undefined)
@@ -327,7 +295,7 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
           });
         throw safe;
       }
-      notifyWrite(key, source);
+      notifyKeyValueWrite(key, source);
     });
   }
 
@@ -353,7 +321,7 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
         );
         if (previousRaw) await releaseSupersededBlocks(backend, previousRaw, key).catch(() => undefined);
       } catch (error) {
-        notifyError(key);
+        notifyKeyValueError(key);
         if (isPreservedLocalDomainError(error)) throw error;
         const safe = reportCloudError(
           'storage.snapshot.refused',
@@ -369,7 +337,7 @@ export class AsyncKeyValueStorage implements KeyValueStorage {
           });
         throw safe;
       }
-      notifyWrite(key);
+      notifyKeyValueWrite(key);
     });
   }
 

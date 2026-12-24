@@ -43,14 +43,7 @@ import { loadActivitySessions } from '@/lib/activitySessions';
 import { bindPgnTranslationLifecycle, reconcilePgnTranslationAfterBoot } from '@/lib/pgnComments';
 import { useReleaseEphemeralOpeningSession } from '@/hooks/useReleaseEphemeralOpeningSession';
 import { runPersonalBackupBootGate } from '@/lib/personalBackup/bootResume';
-import {
-  isStorageLabRuntime,
-  shouldBypassProductBootstrap,
-} from '@/lib/storageLab/environment.ts';
-import { StorageLabScreen } from '@/components/storageLab/StorageLabScreen.tsx';
 import { isProductRehearsalRuntime } from '@/lib/gameLibrary/sqlite/productRehearsalRuntime.ts';
-import { RehearsalBootScreen } from '@/components/rehearsal/RehearsalBootScreen.tsx';
-import { RehearsalIdentityCard } from '@/components/rehearsal/RehearsalIdentityCard';
 import {
   readRehearsalBuildIdentity,
   type RehearsalBuildIdentity,
@@ -64,7 +57,7 @@ holdNativeSplash();
 
 const queryClient = new QueryClient();
 /** Evaluated once at module load — uses EXPO_PUBLIC_* and/or baked expo config. */
-const STORAGE_LAB = shouldBypassProductBootstrap();
+const STORAGE_LAB = false;
 /** Isolated recipe package — instrumented boot UI instead of an indefinite splash. */
 const PRODUCT_REHEARSAL = !STORAGE_LAB && isProductRehearsalRuntime();
 
@@ -85,7 +78,6 @@ function RootLayoutNav() {
     return (
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="index" />
-        <Stack.Screen name="storage-lab" />
       </Stack>
     );
   }
@@ -105,7 +97,6 @@ function RootLayoutNav() {
       <Stack.Screen name="parametres" />
       <Stack.Screen name="diagnostic-stockage" />
       <Stack.Screen name="profil" />
-      <Stack.Screen name="storage-lab" />
       {typeof __DEV__ !== 'undefined' && __DEV__ ? (
         <Stack.Screen name="dev/voice-parser" options={{ headerShown: true }} />
       ) : null}
@@ -273,7 +264,6 @@ function PersonalBackupRecoveryScreen({
           ? 'Chargement et synchronisation suspendus. Ne désinstallez pas l’application et n’effacez pas ses données. Aucune conservation ni restauration n’est affirmée sans vérification. Si le problème persiste, demandez une récupération assistée avec le code ci-dessus.'
           : 'Loading and sync are paused. Do not uninstall the app or clear its data. Nothing is claimed kept or restored without verification. If the issue persists, request assisted recovery with the code above.'}
       </Text>
-      {rehearsalRuntime ? <RehearsalIdentityCard identity={identity} compact /> : null}
       {rehearsalRuntime ? (
         <Text selectable style={styles.recoveryBody}>
           {fr ? 'Récupération' : 'Recovery'}: {restoreDiag?.recovery.state ?? '—'}
@@ -569,19 +559,6 @@ export default function RootLayout() {
     setIntroDone(true);
   }, []);
 
-  if (STORAGE_LAB) {
-    return (
-      <SafeAreaProvider>
-        <ErrorBoundary>
-          <View style={[styles.root, { backgroundColor: '#F3F4F6' }]}>
-            <StatusBar style="dark" />
-            {fontsLoaded || fontError ? <StorageLabScreen /> : null}
-          </View>
-        </ErrorBoundary>
-      </SafeAreaProvider>
-    );
-  }
-
   return (
     <SafeAreaProvider>
       <ErrorBoundary>
@@ -607,9 +584,7 @@ export default function RootLayout() {
                 {appReady ? <OfflineModelBanner /> : null}
                 {appReady ? <AppDialogHost /> : null}
 
-                {rehearsalBooting && !failure ? (
-                  <RehearsalBootScreen fontsReady={fontsReady} />
-                ) : !introDone && !failure ? (
+                {!introDone && !failure ? (
                   <AnyChessSplashScreen
                     appReady={appReady}
                     onPainted={hideNativeSplash}

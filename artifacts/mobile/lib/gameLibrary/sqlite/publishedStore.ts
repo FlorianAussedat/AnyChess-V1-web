@@ -2,7 +2,6 @@ import { matchesLibraryPick } from '../display.ts';
 import type { ImportedChessGame } from '../types.ts';
 import type { OpeningsSqlDatabase as Db } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { MemoryKeyValueStorage, type KeyValueStorage } from '../../storage/KeyValueStorage.ts';
-import { isStorageLabRuntime } from '../../storageLab/environment.ts';
 import { requireProof as check } from './historicalLibrary.ts';
 import { isProductRehearsalRuntime } from './isolatedRuntime.ts';
 import {
@@ -33,7 +32,7 @@ export type LibraryContinuity = {
 };
 
 function allowsPublishedLibraryRuntime(kv: KeyValueStorage): boolean {
-  if (isStorageLabRuntime() || isProductRehearsalRuntime()) return true;
+  if (isProductRehearsalRuntime()) return true;
   if (
     kv instanceof MemoryKeyValueStorage &&
     typeof process !== 'undefined' &&

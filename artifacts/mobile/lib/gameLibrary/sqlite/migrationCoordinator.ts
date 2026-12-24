@@ -19,8 +19,7 @@ import {
   estimateMigrationResources,
   sampleProcessMemory,
 } from './migrationResources.ts';
-import { isStorageLabRuntime } from '../../storageLab/environment.ts';
-import { getActivePerfProbe } from '../../storageLab/perfProbe.ts';
+import { getActivePerfProbe } from './inactivePerfProbe.ts';
 
 export type Point =
   | 'before_prepare'
@@ -281,7 +280,7 @@ async function runMigration(
       );
     } else if (labKind === 'android_storage_lab') {
       // Storage Lab only — never grant this path to app/preview/dev.
-      check(isStorageLabRuntime() && fixture, 'synthetic_only');
+      check(false && fixture, 'synthetic_only');
     } else if (labKind === 'android_product_rehearsal') {
       const { isProductRehearsalRuntime } = await import('./isolatedRuntime.ts');
       // Isolated recipe package only — never Stable / Preview / Dev.

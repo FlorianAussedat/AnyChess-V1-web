@@ -1,7 +1,6 @@
 /**
- * Node stand-in for the SQLite Essai Metro resolver.
- * AsyncStorage resolves to guestAsyncStorage, as metro.config.js does when
- * ANYCHESS_VARIANT is sqlitepreview.
+ * Node stand-in for the Preview and Dev Metro resolver.
+ * AsyncStorage resolves to guestAsyncStorage, as metro.config.js does.
  */
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve as resolvePath } from 'node:path';

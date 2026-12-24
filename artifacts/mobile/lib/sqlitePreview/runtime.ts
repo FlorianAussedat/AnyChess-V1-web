@@ -1,6 +1,8 @@
 /**
- * SQLite Essai runtime detection.
- * Distributed Stable / Preview / Dev never set extra.sqlitePreview.
+ * SQLite product runtime for AnyChess Preview and AnyChess Dev.
+ * The baked Expo extra is the device identity. Node SQLite tests still set
+ * client or variant `sqlitepreview`. Historical tests that only set client
+ * `preview` or `dev` keep exercising the archived Preview/Dev KV path.
  */
 export function isSqlitePreviewRuntime(): boolean {
   try {
@@ -20,5 +22,9 @@ export function isSqlitePreviewRuntime(): boolean {
   const variant = String(process.env.EXPO_PUBLIC_ANYCHESS_VARIANT ?? process.env.ANYCHESS_VARIANT ?? '')
     .trim()
     .toLowerCase();
-  return client === 'sqlitepreview' || variant === 'sqlitepreview';
+  if (client === 'sqlitepreview' || variant === 'sqlitepreview') return true;
+  // Metro sets the SQLite router root for Preview and Dev. Node tests that only
+  // name the historical Preview client do not set this root.
+  const routerRoot = String(process.env.EXPO_ROUTER_APP_ROOT ?? '');
+  return routerRoot.includes('sqlitePreview/app') || routerRoot.includes('sqlitePreview\\app');
 }

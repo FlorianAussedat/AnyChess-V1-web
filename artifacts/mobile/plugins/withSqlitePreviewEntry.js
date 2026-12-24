@@ -8,7 +8,8 @@ const PREVIEW_ENTRY =
  * expo-router/entry or the historical product bootstrap.
  */
 function withSqlitePreviewEntry(config) {
-  if (process.env.ANYCHESS_VARIANT !== 'sqlitepreview') return config;
+  const { isSqliteProductVariant } = require('./sqliteProductVariant.cjs');
+  if (!isSqliteProductVariant()) return config;
   return withAppBuildGradle(config, (cfg) => {
     let contents = cfg.modResults.contents;
     contents = contents.replace(

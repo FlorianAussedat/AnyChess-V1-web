@@ -3,10 +3,8 @@ const fs = require('fs');
 const path = require('path');
 
 function withSqlitePreviewGitSha(config) {
-  if (
-    process.env.ANYCHESS_VARIANT !== 'sqlitepreview' &&
-    config?.extra?.anychessVariant !== 'sqlitepreview'
-  ) {
+  const { isSqliteProductVariant } = require('./sqliteProductVariant.cjs');
+  if (!isSqliteProductVariant(process.env.ANYCHESS_VARIANT, config?.extra?.anychessVariant)) {
     return config;
   }
   const gitSha = String(config.extra?.gitSha || process.env.EAS_BUILD_GIT_COMMIT_HASH || 'local');
