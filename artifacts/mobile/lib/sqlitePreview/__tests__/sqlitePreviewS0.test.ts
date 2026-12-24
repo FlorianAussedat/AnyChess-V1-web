@@ -31,13 +31,13 @@ describe('SQLite preview S0 isolation', () => {
   it('gives Preview and Dev the same SQLite extras and distinct packages', () => {
     const preview = resolveAndroidVariant('preview');
     const dev = resolveAndroidVariant('development');
-    assert.equal(preview.expo.android.package, 'com.anychess.preview');
-    assert.equal(dev.expo.android.package, 'com.anychess.dev');
+    assert.equal(preview.expo.android.package, 'com.anychess.next.preview');
+    assert.equal(dev.expo.android.package, 'com.anychess.next.dev');
     assert.equal(preview.expo.name, 'AnyChess Preview');
     assert.equal(dev.expo.name, 'AnyChess Dev');
     assert.equal(preview.expo.version, '0.1.0');
     assert.equal(dev.expo.version, '0.1.0');
-    assert.equal(preview.expo.android.versionCode, 33);
+    assert.equal(preview.expo.android.versionCode, 1);
     assert.equal(dev.expo.android.versionCode, 1);
     assert.equal(preview.expo.android.allowBackup, false);
     assert.equal(dev.expo.android.allowBackup, false);

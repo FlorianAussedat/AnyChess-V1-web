@@ -204,12 +204,12 @@ describe('confirmation page', () => {
     const androidDev = appOpenHref('dev', 'Mozilla/5.0 (Linux; Android 14)');
     const androidStandalone = appOpenHref('standalone', 'Mozilla/5.0 (Linux; Android 14)');
     assert.equal(androidApp, 'intent://utilisateur#Intent;scheme=mobile;package=com.anychess.app;end');
-    assert.equal(androidDev, 'intent://utilisateur#Intent;scheme=exp+anychessdev;package=com.anychess.dev;end');
+    assert.equal(androidDev, 'intent://utilisateur#Intent;scheme=exp+anychessnextdev;package=com.anychess.next.dev;end');
     assert.equal(androidStandalone, 'intent://utilisateur#Intent;scheme=anychess;package=com.anychess.standalone;end');
     assert.equal(appOpenHref('app', 'iPhone'), 'mobile://utilisateur');
-    assert.equal(appOpenHref('dev', 'iPhone'), 'exp+anychessdev://utilisateur');
+    assert.equal(appOpenHref('dev', 'iPhone'), 'exp+anychessnextdev://utilisateur');
     assert.match(androidApp, /package=com\.anychess\.app/);
-    assert.match(androidDev, /package=com\.anychess\.dev/);
+    assert.match(androidDev, /package=com\.anychess\.next\.dev/);
     assert.equal(appOpenHref('javascript:alert(1)', 'Android'), androidStandalone);
     for (const href of [androidApp, androidDev, appOpenHref('app', ''), appOpenHref('dev', '')]) {
       assert.doesNotMatch(href, /access_token|refresh_token|http:|https:/);
@@ -514,10 +514,12 @@ describe('AnyChess Dev confirmation redirect', () => {
     const eas = readFileSync(join(here, '../../../eas.json'), 'utf8');
     const metro = readFileSync(join(here, '../../../metro.config.js'), 'utf8');
     const start = readFileSync(join(here, '../../../scripts/start-dev.mjs'), 'utf8');
+    const lock = readFileSync(join(here, '../../../lib/app/devMetroLock.cjs'), 'utf8');
     assert.match(devEnv, /^EXPO_PUBLIC_APP_CLIENT=dev$/m);
     assert.match(devEnv, /sparkly-paprenjak-65f499\.netlify\.app\/auth\/confirm/);
     assert.match(eas, /EXPO_PUBLIC_APP_CLIENT/);
-    assert.match(start, /EXPO_PUBLIC_APP_CLIENT/);
+    assert.match(start, /lockDevMetroEnv/);
+    assert.match(lock, /EXPO_PUBLIC_APP_CLIENT/);
     assert.doesNotMatch(metro, /sparkly-paprenjak-65f499\.netlify\.app\/auth\/confirm/);
     assert.doesNotMatch(eas, /sparkly-paprenjak-65f499\.netlify\.app\/auth\/confirm/);
     assert.doesNotMatch(eas, /com\.anychess\.standalone/);

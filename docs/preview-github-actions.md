@@ -1,109 +1,68 @@
 # AnyChess Preview — compilation GitHub Actions
 
-Infrastructure durable pour produire les APK Preview (`com.anychess.preview`) **sans** quota EAS Cloud Free, et **sans** Gradle dans Cursor/Codex.
+Infrastructure durable pour produire les APK Preview 0.1.0 (`com.anychess.next.preview`) **sans** quota EAS Cloud Free, et **sans** Gradle dans Cursor/Codex.
 
 Workflow : [`.github/workflows/preview-apk.yml`](../.github/workflows/preview-apk.yml)
+
+Aucune compilation n’est lancée par le seul merge de documentation. Le workflow reste manuel, et une compilation exige une autorisation explicite.
 
 ## Architecture
 
 | Choix | Détail |
 | --- | --- |
+| Identité | `com.anychess.next.preview`, scheme `anychessnextpreview`, slug Expo `anychess`, version `0.1.0`, versionCode initial `1` |
 | Moteur | `eas build --platform android --profile preview --local` |
-| Toolchain | **SDK/NDK/CMake/build-tools sur le runner hôte** (JDK 17, platform 36, build-tools 36.0.0, NDK 27.1.12297006, CMake 3.22.1) ; install **seulement si absent** |
-| Limitation Expo | En `--local`, les champs `image` / `ndk` / `node` d’`eas.json` sont **ignorés** ([doc Expo](https://docs.expo.dev/build-reference/local-builds/)) |
-| Signature | `credentialsSource: remote` → keystore historique EAS `iojq1fDJAw` |
+| Toolchain | SDK/NDK/CMake/build-tools sur le runner hôte (JDK 17, platform 36, build-tools 36.0.0, NDK 27.1.12297006, CMake 3.22.1) |
+| Signature | `credentialsSource: local`. EAS CLI 28.2.0 lit `credentials.json` et injecte le keystore dédié `anychess-next-preview` dans le worker. Le plugin Gradle vérifie seulement le certificat. Le keystore EAS historique `iojq1fDJAw` n’est pas utilisé et n’est pas modifié. |
+| Environnement | hors ligne : pas d’URL Supabase, pas de clé anon, pas d’URL de confirmation |
 | Déclenchement | manuel ; modes `build` et `publish-existing` |
 | Permissions | build = `contents: read` ; publish = `contents: write` |
-| Refs | commits déjà sur `main` ou `major-update/0.0.8`, ou SHA exact listé dans `TRUSTED_SHAS` ; `git_ref` **obligatoire** |
-| Provenance | manifeste JSON à côté de l’APK (`appSha`, `workflowSha`, `versionCode`, digests, `githubRunId`) |
-| Perf CI | cache pnpm + Gradle deps (`modules-2`, `jars-9`, `transforms-3`, wrapper) ; save après compile même si verify échoue ; **pas** de `build-cache-1` (évite `createExpoConfig` périmé) ; `org.gradle.caching=true` ; `workers.max=3` |
-| Timings | résumé job : `gradle_cache_hit` + `eas_local_seconds` (comparer run froid vs chaud) |
+| Refs | commits déjà sur une branche de confiance, ou SHA exact listé dans `TRUSTED_SHAS` ; `git_ref` obligatoire |
+| Provenance | manifeste JSON (`appSha`, `workflowSha`, `versionCode`, digests, `githubRunId`) |
+| Contrôles | package, version, certificat dédié, SHA Git embarqué, SHA-256 de l’APK |
 
-Le champ `android.image` dans `eas.json` reste utile pour un retour **EAS Cloud** ; il ne configure pas le build local.
+Le certificat public attendu est `artifacts/mobile/signing/next-preview-release-cert.json`. Le certificat historique `83:CB:68:63:…:31:2C` est refusé.
 
-## Méthode Cursor (vc25–vc27) vs GHA
+## Secrets Preview 0.1.0
 
-| Méthode | Statut | Notes |
-| --- | --- | --- |
-| **EAS Cloud** (`eas build` distant, profil `preview`) | Conservée comme **repli** | A produit vc25–vc27 avec le keystore remote. Bloquée quand le quota Free Android est saturé. |
-| **Gradle / EAS local dans Cursor** | **À éviter** | OOM mémoire récurrent sur les agents Cursor ; non durable. |
-| **GitHub Actions `eas --local`** | **Chemin durable** | Même profil `preview` + credentials remote ; verify + provenance + publish-existing. |
-
-Ne pas réintroduire une compilation Gradle interactive dans Cursor pour livrer Preview.
-
-## Créer `EXPO_TOKEN` depuis un téléphone
-
-1. expo.dev → compte **anychess** → **Access tokens** → Create → copier une fois.
-2. GitHub → repo → **Settings → Secrets and variables → Actions → New repository secret**.
-3. Name `EXPO_TOKEN` → coller → Add → vider le presse-papiers.
-4. Ne jamais coller le token dans un chat/issue.
-
-## Déclencher une Preview (téléphone)
-
-Prérequis : workflow sur **`main`** + secret.
-
-1. Actions → **Preview APK** → Run workflow  
-2. `mode` = **build**  
-3. `git_ref` = tip `major-update/0.0.8` après le correctif provenance (plugin `withPreviewGitSha` + vérif `--expected-git-sha`) — **ne jamais laisser vide**  
-4. `expected_version_code` = `28`  
-5. `run_tests` = true  
-6. `publish_release` = false (premier essai)  
-7. Attendre ~15–40 min à chaud (cache deps Gradle), plus long à froid.
-
-Toolchain hôte : `accept-android-sdk-licenses` (pas `acceptLicense`) ; **sans** package `tools` ; packages SDK/NDK installés seulement s’ils manquent.
-
-Post-compile : scrub keystores dans une **étape séparée** (évite `find`+`pipefail` quand EAS a déjà supprimé le workdir — échec run `48681994611`).
-
-Provenance : le SHA applicatif est transmis au **worker EAS** via `ci/preview-app-git-sha.txt` (fichier suivi, **non** gitignored — l’ancien `lib/app/ci-git-sha.txt` était exclu de l’archive) **et** `eas.json` `preview.env.ANYCHESS_PREVIEW_APP_GIT_SHA` / `EAS_BUILD_GIT_COMMIT_HASH`. Ne pas dépendre d’une mutation de `GITHUB_SHA` du shell GHA. Preflight archive + `eas-build-post-install` refusent un SHA résolu ≠ attendu avant Gradle. Le plugin écrit `assets/anychess-git-sha.txt` ; le gate lit cet asset. Si la compile réussit mais le gate échoue, un artefact `*-DIAG-UNVERIFIED-*` (rétention 3 j) est uploadé — **ne pas le publier**.
-
-### Publier sans recompiler
-
-1. Noter run id + SHA-256 APK + artefact `AnyChess-Preview-0.0.8-vc28-<sha7>` (contient APK + `.provenance.json`).
-2. Relancer : `mode=publish-existing`, `artifact_run_id`, `expected_apk_sha256`, `expected_version_code=28`, `git_ref` = même SHA applicatif.
-3. Le job vérifie : succès du run source, workflow `preview-apk.yml`, manifeste, digests, `appSha` sur branche de confiance.
-4. Release créée avec `--target <appSha>` (jamais le head du workflow).
-
-**Note** : un run qui échoue **après** « Build successful » mais **avant** upload (ex. `48681994611`) ne laisse **pas** d’artefact récupérable — il faut un nouveau `mode=build` réussi, puis `publish-existing`.
-
-## Récupérer l’APK
-
-- Artefact Actions (rétention **7 jours**) : dossier avec APK + provenance.
-- Release :  
-  `…/releases/download/v0.0.8-preview-<sha7>/AnyChess-Preview-0.0.8-vc<VC>-<sha7>.apk`
-
-## Secrets & environnement
-
-| Élément | Règle |
+| Secret | Rôle |
 | --- | --- |
-| `EXPO_TOKEN` | seul secret ; jamais loggé |
-| Keystore | EAS remote uniquement ; scrub local best-effort après build |
-| `.env` | `EXPO_PUBLIC_*` tirés d’EAS `preview`, exportés dans le shell de build, puis scrubbés |
-| `ANYCHESS_PREVIEW_APP_GIT_SHA` / `EAS_BUILD_GIT_COMMIT_HASH` | injectés dans `eas.json` preview.env + fichier `ci/preview-app-git-sha.txt` (archive EAS) ; **pas** via `GITHUB_SHA` |
-| Cache | pnpm + Gradle deps/wrapper (pas de build-cache Gradle) ; **jamais** secrets, `.env`, keystores, daemon |
-| Disque | ne supprime **pas** `/usr/local/lib/android` |
+| `EXPO_TOKEN` | jeton Expo, jamais loggé |
+| `ANYCHESS_NEXT_PREVIEW_KEYSTORE_BASE64` | keystore dédié, jamais commité |
+| `ANYCHESS_NEXT_PREVIEW_STORE_PASSWORD` | mot de passe du store |
+| `ANYCHESS_NEXT_PREVIEW_KEY_ALIAS` | `anychess-next-preview` |
+| `ANYCHESS_NEXT_PREVIEW_KEY_PASSWORD` | mot de passe de la clé |
 
-Chemins vérifiés dans l’APK : `lib/arm64-v8a/libstockfish.so`, `lib/arm64-v8a/libvosk.so`, `assets/vosk/fr.model.zip`, `assets/vosk/en.model.zip`, bundle JS, SHA applicatif embarqué.
+Les mots de passe et le keystore restent hors Git. Le dépôt ne contient que l’empreinte publique.
 
-Certificat historique : `83:CB:68:63:05:0B:87:CD:BE:4C:52:91:26:F4:0D:F2:91:0A:23:58:C9:D0:FF:03:F8:02:44:22:1E:D7:31:2C`
+## Déclencher une Preview
 
-## Coût
+Uniquement après autorisation explicite de compilation :
 
-Repo public → compute Linux standard **gratuit**. Artefacts 7 jours. Pas d’EAS Cloud ni larger runners sans accord.
+1. Choisir le SHA applicatif exact à compiler. Ne pas utiliser le tip d’une branche de fonctionnalité.
+2. Si ce SHA n’est pas déjà un ancêtre de `main` ou `major-update/0.0.8`, l’ajouter seul dans `TRUSTED_SHAS` du workflow, sur la révision qui exécute le workflow. Ne pas y mettre un nom de branche.
+3. Vérifier que les secrets `EXPO_TOKEN` et `ANYCHESS_NEXT_PREVIEW_*` existent. Ne jamais coller leur valeur.
+4. Vérifier la correspondance Expo : Preview doit rester sur le projet `@anychess/anychess`, slug `anychess`, projectId `f42b44f4-73ce-4752-82d9-38d12f094d55`. Un écart bloque la compilation. Aucun projet distant n’est modifié par le workflow. Dev reste sur Metro et n’exige pas de projet Expo.
+5. Actions → **Preview APK** → Run workflow.
+6. `mode` = `build`.
+7. `git_ref` = SHA applicatif exact. Ne jamais laisser vide.
+8. `expected_version_code` = `1` pour la première APK 0.1.0.
+9. `publish_release` = false pour le premier essai.
 
-## Diagnostic
+Tant que la compilation n’est pas autorisée, le SHA courant n’est pas ajouté à `TRUSTED_SHAS`.
 
-- Secret / 401 Expo → recréer `EXPO_TOKEN`
-- Toolchain → vérifier logs `Host Android toolchain verified` / `Present (skip download)`
-- `git_ref` refusé → SHA hors `main` / `major-update/0.0.8`
-- Post-build `find` / exit 1 après « Build successful » → scrub doit être une étape séparée (corrigé)
-- Provenance / `appSha` → ne pas publier
-- Un seul build à la fois
+Provenance : le SHA applicatif est transmis au worker EAS via `ci/preview-app-git-sha.txt` et `eas.json`. Le plugin écrit `assets/anychess-git-sha.txt`. Si la compile réussit mais le gate échoue, un artefact `*-DIAG-UNVERIFIED-*` est uploadé et ne doit pas être publié.
 
-## Retour EAS Cloud (temporaire)
+## Publier sans recompiler
 
-```bash
-cd artifacts/mobile
-eas build --platform android --profile preview --non-interactive
-```
+1. Noter run id + SHA-256 APK + artefact `AnyChess-Preview-0.1.0-vc<VC>-<sha7>`.
+2. Relancer `mode=publish-existing` avec `artifact_run_id`, `expected_apk_sha256`, `expected_version_code`, et le même `git_ref`.
 
-(Là, l’image `eas.json` s’applique de nouveau — utile si le quota Free Android est de nouveau disponible.)
+## Protections conservées
+
+- `git_ref` obligatoire et refus hors refs de confiance
+- overlay des vérificateurs depuis la révision du workflow
+- contrôle du certificat, du SHA Git et du SHA-256
+- refus d’un tag ou d’un versionCode déjà publié
+- publication ciblée sur `appSha`, jamais sur le head du workflow
+- aucun secret journalisé

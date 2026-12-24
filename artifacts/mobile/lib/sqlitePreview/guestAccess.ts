@@ -8,7 +8,6 @@ import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDataba
 import { bootSqlitePreviewGuest } from './boot.ts';
 import { SqlitePreviewError } from './errors.ts';
 import { ensureGuestLibrary } from './guestLibrary.ts';
-import { writeSyntheticGuestBusiness } from './guestBusiness.ts';
 import type { GuestSpaceResult } from './guestSpace.ts';
 import { openNativeSqlitePreviewDatabase } from './nativeRuntime.ts';
 import { resetPrivateDataScopeForTests } from '../privateDataScope.ts';
@@ -413,7 +412,8 @@ export async function admitGuestAccess(): Promise<GuestSpaceResult> {
   }
   syncLeaseFromAdmission(result);
   const db = await acquireGuestDatabase();
-  if (result.owner === 'guest' && result.empty) await writeSyntheticGuestBusiness(db, result.spaceId);
+  // First boot stays empty. A sample game is not part of the product library.
+  // Games already stored on a device are left untouched.
   await ensureGuestLibrary(db, result.spaceId);
   admitted = result;
   return result;

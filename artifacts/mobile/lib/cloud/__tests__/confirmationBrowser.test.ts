@@ -113,7 +113,7 @@ it('confirms only after a successful authenticated server response and sends no 
   await flush();
   assert.equal(calls, 1);
   assert.equal(page.nodes.get('title').textContent, 'Email address confirmed!');
-  assert.match(page.nodes.get('open').href, /com.anychess.dev/);
+  assert.match(page.nodes.get('open').href, /com.anychess.next.dev/);
   assert.doesNotMatch(page.nodes.get('open').href, /fixture-secret/);
 });
 it('rejects an expired token and never accepts a success body on failed HTTP', async () => {
@@ -217,7 +217,7 @@ for (const lang of ['fr', 'en']) {
   it(`Preview ${lang}: verified confirmation retains only client/language and opens Preview exclusively`, async () => {
     const page = browser(`?client=preview&lang=${lang}&package=com.anychess.app`, '#access_token=preview-secret&refresh_token=refresh-secret&type=signup', async () => Response.json({email_confirmed_at:'2026-01-01'}), lang);
     await flush();
-    assert.equal(page.nodes.get('open').href, 'intent://utilisateur#Intent;scheme=anychesspreview;package=com.anychess.preview;end');
+    assert.equal(page.nodes.get('open').href, 'intent://utilisateur#Intent;scheme=anychessnextpreview;package=com.anychess.next.preview;end');
     assert.equal(page.location.search, `?client=preview&lang=${lang}`);
     assert.equal(page.location.hash, '');
     assert.doesNotMatch(page.nodes.get('open').href, /preview-secret|refresh-secret|token=/);
@@ -228,7 +228,7 @@ for (const lang of ['fr', 'en']) {
       const page = browser(`?client=preview&lang=${lang}`, fragment, async () => Response.json({}, {status:401}), lang);
       await flush();
       assert.equal(page.nodes.get('title').textContent, lang === 'en' ? 'This link is no longer valid' : 'Ce lien n’est plus valable');
-      assert.match(page.nodes.get('open').href, /package=com\.anychess\.preview;end$/);
+      assert.match(page.nodes.get('open').href, /package=com\.anychess\.next\.preview;end$/);
       assert.equal(page.location.hash, '');
     }
   });
@@ -240,7 +240,7 @@ for (const lang of ['fr', 'en']) {
     assert.equal(calls,1);
     assert.equal(page.nodes.get('recover').hidden,true);
     assert.equal(page.nodes.get('password').value,'');
-    assert.match(page.nodes.get('open').href,/scheme=anychesspreview;package=com\.anychess\.preview;end$/);
+    assert.match(page.nodes.get('open').href,/scheme=anychessnextpreview;package=com\.anychess\.next\.preview;end$/);
     assert.equal(page.location.search,`?client=preview&lang=${lang}`);
   });
 }
@@ -249,5 +249,5 @@ it('keeps the generic historical app link inaccessible until the client has been
   assert.match(html,/<a id="open"[^>]* hidden>/);
   const page=browser('?client=preview','',async()=>Response.json({}));
   assert.equal(page.nodes.get('open').hidden,false);
-  assert.match(page.nodes.get('open').href,/com\.anychess\.preview/);
+  assert.match(page.nodes.get('open').href,/com\.anychess\.next\.preview/);
 });

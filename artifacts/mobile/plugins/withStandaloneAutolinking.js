@@ -1,33 +1,23 @@
-const { withSettingsGradle, withDangerousMod, createRunOncePlugin } = require('expo/config-plugins');
-const fs = require('fs');
-const path = require('path');
-const {
-  applyDevClientExclude,
-  patchSettingsGradle,
-} = require('./standaloneAutolinking.cjs');
+const { withSettingsGradle, createRunOncePlugin } = require('expo/config-plugins');
+const { patchSettingsGradle } = require('./standaloneAutolinking.cjs');
 
-/** Standalone builds must not link the Metro development client. */
+/**
+ * Preview must not link the Metro development client.
+ * Exclusion stays in the generated Gradle settings and in the Preview Expo
+ * config. The shared package.json is left untouched so Dev can autolink.
+ */
 function withStandaloneAutolinking(config) {
   if (process.env.ANYCHESS_VARIANT !== 'preview') {
     return config;
   }
-  config = withSettingsGradle(config, (cfg) => {
+  return withSettingsGradle(config, (cfg) => {
     cfg.modResults.contents = patchSettingsGradle(cfg.modResults.contents);
     return cfg;
   });
-  return withDangerousMod(config, [
-    'android',
-    (cfg) => {
-      const pkgPath = path.join(cfg.modRequest.projectRoot, 'package.json');
-      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-      fs.writeFileSync(pkgPath, `${JSON.stringify(applyDevClientExclude(pkg), null, 2)}\n`);
-      return cfg;
-    },
-  ]);
 }
 
 module.exports = createRunOncePlugin(
   withStandaloneAutolinking,
   'anychess-standalone-autolinking',
-  '1.0.0',
+  '1.1.0',
 );

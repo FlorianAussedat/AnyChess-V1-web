@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import { normalizeFileSha256, normalizeSha, DEFAULTS } from './verify-preview-apk.mjs';
 
 const require = createRequire(import.meta.url);
-const EXPECTED_CERT = require('../signing/preview-release-cert.json').certSha256;
+const EXPECTED_CERT = require('../signing/next-preview-release-cert.json').certSha256;
 
 export const PROVENANCE_SCHEMA_VERSION = 1;
 
@@ -43,7 +43,7 @@ export function validateProvenanceShape(p) {
   if (!/^[0-9a-f]{40}$|^[0-9a-f]{64}$/.test(p.workflowSha)) errors.push('invalid workflowSha');
   if (!/^[0-9a-f]{64}$/.test(p.apkSha256)) errors.push('invalid apkSha256');
   if (normalizeSha(p.certSha256) !== normalizeSha(EXPECTED_CERT)) {
-    errors.push('certSha256 does not match historical Preview certificate');
+    errors.push('certSha256 does not match the dedicated Preview 0.1.0 certificate');
   }
   if (!/^[0-9]+$/.test(p.githubRunId)) errors.push('invalid githubRunId');
   if (!p.githubRepository.includes('/')) errors.push('invalid githubRepository');

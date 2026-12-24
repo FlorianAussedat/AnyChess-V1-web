@@ -2,13 +2,18 @@ const { getDefaultConfig } = require('expo/metro-config');
 const http = require('node:http');
 const path = require('node:path');
 const { assertSqlitePreviewEnv } = require('./lib/app/sqlitePreviewEnv.cjs');
+const { lockDevMetroEnv, isMetroServerLaunch } = require('./lib/app/devMetroLock.cjs');
 
 /**
  * Preview and Dev share the qualified SQLite product stack.
  * Cloud credentials are stripped. AsyncStorage resolves to the SQLite guest adapter.
  */
 function applySqliteProductBundleEnv() {
-  assertSqlitePreviewEnv(process.env);
+  if (isMetroServerLaunch()) {
+    lockDevMetroEnv(process.env, __dirname);
+  } else {
+    assertSqlitePreviewEnv(process.env);
+  }
   delete process.env.EXPO_PUBLIC_SUPABASE_URL;
   delete process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
   delete process.env.EXPO_PUBLIC_AUTH_CONFIRM_URL;

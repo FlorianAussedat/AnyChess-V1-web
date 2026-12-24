@@ -1049,14 +1049,17 @@ class VoskAsrModule : Module() {
     val language = root.name
     val zip = File(context.filesDir, "vosk/$language.download.zip")
     val sha = expectedSha(language)
-    // READY only after a successful Model()+Recognizer(). Clear any stale marker first.
-    File(root, "READY").delete()
+    // Keep an existing READY marker while a valid tree is reloading after a
+    // process restart. Clearing it first makes status() report "unpacked"
+    // during the first load, and a concurrent Speak then treats the model as
+    // missing. READY is removed only if this load fails.
     writeBreadcrumb("load:begin:$path")
 
     if (!modelTreeOk(modelDir) && zip.isFile) {
       try {
         unpackZip(zip, root, sha, modelDir.name)
       } catch (err: Exception) {
+        File(root, "READY").delete()
         lastLoadError.set("repair-unpack:${err.message}")
         writeBreadcrumb("load:repair-unpack-fail")
         throw IllegalStateException("load", err)
@@ -1066,13 +1069,19 @@ class VoskAsrModule : Module() {
       val detail = fileDiag(modelDir)
         .filter { it["ok"] != true }
         .joinToString(",") { "${it["relativePath"]}=${it["bytes"]}" }
+      File(root, "READY").delete()
       lastLoadError.set("tree-incomplete:$detail")
       writeBreadcrumb("load:tree-incomplete:$detail")
       throw IllegalStateException("load")
     }
 
     if (allowRetune) tuneDecoder(modelDir)
-    ensureMemoryForModel()
+    try {
+      ensureMemoryForModel()
+    } catch (err: Throwable) {
+      File(root, "READY").delete()
+      throw err
+    }
 
     try {
       constructEngineAt(path)

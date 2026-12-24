@@ -39,8 +39,9 @@ yarn-error.*
 # Use tracked ci/preview-app-git-sha.txt instead.
 lib/app/ci-git-sha.txt
 
-# Release signing material. Never commit the keystore or its passwords.
+# Release signing material. Never commit the keystore, credentials.json, or passwords.
 .signing/
+credentials.json
 
 # typescript
 *.tsbuildinfo

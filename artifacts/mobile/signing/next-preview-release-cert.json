@@ -1,0 +1,7 @@
+{
+  "package": "com.anychess.next.preview",
+  "alias": "anychess-next-preview",
+  "certSha256": "93:68:95:39:C5:DF:31:60:47:0B:C5:A0:BC:D0:EF:3A:6B:E2:FA:5B:8D:29:30:36:E1:E0:E1:2E:74:35:A3:4B",
+  "purpose": "AnyChess Preview 0.1.0. Public certificate fingerprint only — never the private key.",
+  "notes": "Dedicated to this package. Historical Preview, Dev, Stable and standalone keys are unchanged."
+}

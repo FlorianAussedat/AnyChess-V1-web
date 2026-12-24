@@ -5,6 +5,7 @@
  * A Metro / dev-client connection is not forwarded and does not reset an
  * open session. Confirmation and password-recovery URLs pass through.
  * « Ouvrir AnyChess » (`open` or `utilisateur`) lands on /utilisateur.
+ * A cold launcher start keeps the Expo root URL, which opens the main menu.
  */
 import { rewriteDevSystemPath } from '@/lib/app/devDeepLink';
 

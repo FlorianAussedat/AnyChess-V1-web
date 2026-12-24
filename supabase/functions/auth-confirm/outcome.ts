@@ -126,10 +126,10 @@ export function languageFromAccept(header: string | null | undefined): ConfirmLa
  * The only success path is a signup token whose user has `email_confirmed_at`.
  *
  * App links open the Utilisateur screen of the installed variant:
- * `client=dev` opens AnyChess Dev (`exp+anychessdev://utilisateur`, package
- * `com.anychess.dev`); `client=app` opens AnyChess Stable (`mobile://utilisateur`,
- * package `com.anychess.app`); `client=preview` opens `anychesspreview` exclusively
- * in `com.anychess.preview`; every other value opens the historical standalone
+ * `client=dev` opens AnyChess Dev (`exp+anychessnextdev://utilisateur`, package
+ * `com.anychess.next.dev`); `client=app` opens AnyChess Stable (`mobile://utilisateur`,
+ * package `com.anychess.app`); `client=preview` opens `anychessnextpreview` exclusively
+ * in `com.anychess.next.preview`; every other value opens the historical standalone
  * app (`anychess://utilisateur`, package `com.anychess.standalone`). A scheme or
  * URL supplied in the query is ignored. Tokens are never copied into the app link.
  */
@@ -184,13 +184,13 @@ function appOpenHref(client, userAgent) {
   var android = /Android/i.test(userAgent || '');
   if (client === 'dev') {
     return android
-      ? 'intent://utilisateur#Intent;scheme=exp+anychessdev;package=com.anychess.dev;end'
-      : 'exp+anychessdev://utilisateur';
+      ? 'intent://utilisateur#Intent;scheme=exp+anychessnextdev;package=com.anychess.next.dev;end'
+      : 'exp+anychessnextdev://utilisateur';
   }
   if (client === 'preview') {
     return android
-      ? 'intent://utilisateur#Intent;scheme=anychesspreview;package=com.anychess.preview;end'
-      : 'anychesspreview://utilisateur';
+      ? 'intent://utilisateur#Intent;scheme=anychessnextpreview;package=com.anychess.next.preview;end'
+      : 'anychessnextpreview://utilisateur';
   }
   if (client === 'app') {
     return android

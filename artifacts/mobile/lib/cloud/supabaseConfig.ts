@@ -86,8 +86,8 @@ export type AuthMailLanguage = 'fr' | 'en';
 export const DEV_AUTH_CONFIRM_PAGE_URL = 'https://sparkly-paprenjak-65f499.netlify.app/auth/confirm';
 
 /**
- * `dev` is AnyChess Dev (`com.anychess.dev`, scheme `anychessdev` / `exp+anychessdev`).
- * `preview` is autonomous AnyChess Preview (`com.anychess.preview`, `anychesspreview`).
+ * `dev` is AnyChess Dev (`com.anychess.next.dev`, scheme `anychessnextdev` / `exp+anychessnextdev`).
+ * `preview` is autonomous AnyChess Preview (`com.anychess.next.preview`, `anychessnextpreview`).
  * `app` is AnyChess Stable (`com.anychess.app`, scheme `mobile`).
  * The historical package `com.anychess.standalone` stays on `client=standalone`.
  */

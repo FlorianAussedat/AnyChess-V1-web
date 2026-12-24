@@ -43,7 +43,7 @@ it('keeps Dev and Preview on the SQLite 0.1.0 lineage', () => {
   assert.equal(dev.expo.extra.sqlitePreview, true);
   assert.equal(preview.expo.extra.sqlitePreview, true);
   assert.equal(dev.expo.version, '0.1.0');
-  assert.equal(preview.expo.android.versionCode, 33);
+  assert.equal(preview.expo.android.versionCode, 1);
   assert.equal(dev.expo.extra.gitSha, 'local');
   const eas = read('../../../eas.json');
   assert.deepEqual(Object.keys(eas.build).sort(), ['development', 'preview']);
@@ -136,7 +136,7 @@ it('resolves Preview and Dev as the only Android identities', () => {
   const configs = ['development','preview'].map(v=>resolveAndroidVariant(v).expo);
   assert.equal(new Set(configs.map(c=>c.android.package)).size,2);
   assert.equal(new Set(configs.map(c=>c.scheme)).size,2);
-  const c=configs[1]; assert.equal(c.name,'AnyChess Preview');assert.equal(c.version,'0.1.0');assert.equal(c.android.package,'com.anychess.preview');assert.equal(c.scheme,'anychesspreview');assert.equal(c.android.versionCode,33);
+  const c=configs[1]; assert.equal(c.name,'AnyChess Preview');assert.equal(c.version,'0.1.0');assert.equal(c.android.package,'com.anychess.next.preview');assert.equal(c.scheme,'anychessnextpreview');assert.equal(c.android.versionCode,1);
   assert.deepEqual(c.autolinking.exclude,DEV_CLIENT_MODULES);
   assert.ok(c.plugins.includes('./plugins/withPreviewSigning.js'));
   assert.ok(c.plugins.includes('./plugins/withSqlitePreviewGitSha.js'));
@@ -146,10 +146,11 @@ it('resolves Preview and Dev as the only Android identities', () => {
   assert.ok(!c.plugins.includes('expo-dev-client'));assert.ok(!c.plugins.includes('./plugins/withReleaseSigning.js'));
   process.env.ANYCHESS_VARIANT='preview';process.env.EXPO_PUBLIC_APP_CLIENT='preview';assert.deepEqual(require('../../../app.config.js')(),resolveAndroidVariant('preview'));
 });
-it('adds a Preview EAS APK Release profile with remote credentials and no automatic remote initialization', () => {
+it('adds a Preview EAS APK Release profile with dedicated local credentials and no automatic remote initialization', () => {
   const c=read('../../../eas.json').build.preview;
-  assert.equal(c.developmentClient,false);assert.equal(c.distribution,'internal');assert.equal(c.environment,'preview');assert.equal(c.credentialsSource,'remote');assert.equal(Object.hasOwn(c,'channel'),false);assert.equal(c.pnpm,'10.26.0');
+  assert.equal(c.developmentClient,false);assert.equal(c.distribution,'internal');assert.equal(c.environment,'preview');assert.equal(c.credentialsSource,'local');assert.equal(Object.hasOwn(c,'channel'),false);assert.equal(c.pnpm,'10.26.0');
   assert.equal(c.android.image,'ubuntu-26.04-jdk-17-ndk-r27b-sdk-57');assert.equal(c.android.buildType,'apk');assert.match(c.android.gradleCommand,/:app:assembleRelease/);assert.match(c.android.gradleCommand,/arm64-v8a/);assert.equal(c.env.EXPO_PUBLIC_APP_CLIENT,'preview');
+  assert.equal(c.env.EXPO_PUBLIC_SUPABASE_URL,undefined);assert.equal(c.env.EXPO_PUBLIC_AUTH_CONFIRM_URL,undefined);
   delete process.env.ANYCHESS_PREVIEW_EAS_PROJECT_ID;delete process.env.ANYCHESS_PREVIEW_EAS_OWNER;
   const linked = resolveAndroidVariant('preview').expo;
   assert.equal(linked.owner,'anychess');
@@ -177,16 +178,20 @@ it('the EAS hook validates Preview association and ignores historical profiles w
 });
 it('inserts an idempotent task-time release signing guard without loading private existing credentials', () => {
   const result=injectPreviewSigningGuard('android {}');assert.equal(injectPreviewSigningGuard(result),result);
-  assert.match(result,/com\.anychess\.preview/);assert.match(result,/getCertificate/);assert.match(result,/androiddebugkey/);assert.match(result,/validateSigningRelease/);
-  assert.match(result,/enableV1Signing true/);assert.match(result,/enableV2Signing true/);assert.match(result,/enableV3Signing true/);assert.match(result,/v1\+v2\+v3/);
+  assert.match(result,/com\.anychess\.next\.preview/);assert.match(result,/getCertificate/);assert.match(result,/androiddebugkey/);assert.match(result,/validateSigningRelease/);
+  assert.match(result,/enableV1Signing true/);assert.match(result,/enableV2Signing true/);assert.match(result,/enableV3Signing true/);
   for (const variant of ['stable','standalone']) {
     const certificate=read(`../../../signing/${variant}-release-cert.json`);
     assert.ok(result.includes(certificate.certSha256.replaceAll(':','')));
   }
+  const historical=read('../../../signing/preview-release-cert.json');
+  assert.ok(result.includes(historical.certSha256.replaceAll(':','')));
+  const dedicated=read('../../../signing/next-preview-release-cert.json');
+  assert.ok(result.includes(dedicated.certSha256.replaceAll(':','')));
   assert.doesNotMatch(result,/storePassword\s*=|\.signing\/release.env/);
   const {stripDevClientSchemes}=require('../../../plugins/standaloneSchemes.cjs');
-  const manifest={application:[{activity:[{'intent-filter':[{data:[{$:{'android:scheme':'exp+mobile'}},{$:{'android:scheme':'anychesspreview'}}]}]}]}]};
-  stripDevClientSchemes(manifest);assert.deepEqual(manifest.application[0].activity[0]['intent-filter'][0].data,[{$:{'android:scheme':'anychesspreview'}}]);
+  const manifest={application:[{activity:[{'intent-filter':[{data:[{$:{'android:scheme':'exp+mobile'}},{$:{'android:scheme':'anychessnextpreview'}}]}]}]}]};
+  stripDevClientSchemes(manifest);assert.deepEqual(manifest.application[0].activity[0]['intent-filter'][0].data,[{$:{'android:scheme':'anychessnextpreview'}}]);
 });
 
 it('rejects OTA channels, inherited profiles, plugins and dependencies for Preview', () => {

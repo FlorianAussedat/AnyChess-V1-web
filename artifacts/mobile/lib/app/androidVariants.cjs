@@ -1,37 +1,30 @@
 /**
- * Dev, Preview and Stable, plus the historical standalone package.
- *
- * Stable is com.anychess.app. It embeds the JavaScript bundle and is signed
- * with the private release keystore outside the generated android/ tree.
- * A debug certificate is refused for this variant.
- *
- * AnyChess Dev is com.anychess.dev. It keeps the Expo development client and
- * its own scheme, so it can be installed beside Stable without sharing storage.
- *
- * com.anychess.standalone stays in the source so a build cannot retarget it by
- * accident. Its original keystore is still required and is not replaced here.
+ * AnyChess 0.1.0 ships two Android variants only:
+ * Preview (`com.anychess.next.preview`) and Dev (`com.anychess.next.dev`).
+ * Historical packages stay exported so tests can refuse them.
  */
 const fs = require('fs');
 const path = require('path');
 const { expo: base } = require('../../app.json');
+const {
+  APP_VERSION,
+  HISTORICAL,
+  DEV_CLIENT_MODULES,
+  PREVIEW,
+  DEV,
+  SQLITE,
+  identityForVariant,
+} = require('./androidIdentity.cjs');
 
-const STABLE_PACKAGE = 'com.anychess.app';
-const DEV_PACKAGE = 'com.anychess.dev';
-const PREVIEW_PACKAGE = 'com.anychess.preview';
-const STORAGE_LAB_PACKAGE = 'com.anychess.storagelab';
-/** Isolated product-path recipe — never shares storage with Stable/Preview/Lab. */
-const REHEARSAL_PACKAGE = 'com.anychess.storage.rehearsal';
-/** Isolated blank SQLite probe — never Preview, Lab, or Rehearsal. */
-const SQLITE_PREVIEW_PACKAGE = 'com.anychess.sqlitepreview';
+const STABLE_PACKAGE = HISTORICAL.stablePackage;
+const DEV_PACKAGE = DEV.package;
+const PREVIEW_PACKAGE = PREVIEW.package;
+const STORAGE_LAB_PACKAGE = HISTORICAL.storageLabPackage;
+const REHEARSAL_PACKAGE = HISTORICAL.rehearsalPackage;
+const SQLITE_PREVIEW_PACKAGE = HISTORICAL.sqlitePreviewPackage;
+const STANDALONE_PACKAGE = HISTORICAL.standalonePackage;
 const PREVIEW_EAS_OWNER = 'anychess';
 const PREVIEW_EAS_PROJECT_ID = 'f42b44f4-73ce-4752-82d9-38d12f094d55';
-const STANDALONE_PACKAGE = 'com.anychess.standalone';
-const DEV_CLIENT_MODULES = [
-  'expo-dev-client',
-  'expo-dev-launcher',
-  'expo-dev-menu',
-  'expo-dev-menu-interface',
-];
 /** Included in the EAS project archive (NOT gitignored). Written by Preview GHA. */
 const PREVIEW_APP_GIT_SHA_FILE = path.join(__dirname, '../../ci/preview-app-git-sha.txt');
 /** Legacy path — was gitignored, so EAS local dropped it and the worker fell back to GITHUB_SHA. */
@@ -69,7 +62,6 @@ function resolveGitSha(env = process.env) {
   if (FULL_GIT_SHA.test(dedicated)) return dedicated;
   const easHash = String(env.EAS_BUILD_GIT_COMMIT_HASH || '').trim();
   if (FULL_GIT_SHA.test(easHash)) return easHash;
-  // Last resort only — GHA workflow tip must not win when an app override exists.
   const github = String(env.GITHUB_SHA || '').trim();
   if (FULL_GIT_SHA.test(github)) return github;
   if (fromArchiveFile === 'local' || dedicated === 'local' || easHash === 'local') return 'local';
@@ -77,9 +69,7 @@ function resolveGitSha(env = process.env) {
 }
 
 function resolveAndroidVariant(variant, env = process.env) {
-  if (variant !== 'development' && variant !== 'preview') {
-    throw new Error(`Unknown Android variant: ${variant}`);
-  }
+  const identity = identityForVariant(variant);
   const development = variant === 'development';
   const preview = variant === 'preview';
   const projectId = preview ? (env.ANYCHESS_PREVIEW_EAS_PROJECT_ID?.trim() || PREVIEW_EAS_PROJECT_ID) : undefined;
@@ -98,19 +88,18 @@ function resolveAndroidVariant(variant, env = process.env) {
   return {
     expo: {
       ...base,
-      version: '0.1.0',
-      name: development ? 'AnyChess Dev' : 'AnyChess Preview',
+      version: APP_VERSION,
+      name: identity.name,
       ...(preview && owner ? { owner } : {}),
-      slug: development ? 'anychessdev' : 'anychess',
-      scheme: development ? 'anychessdev' : 'anychesspreview',
+      slug: identity.slug,
+      scheme: identity.scheme,
       icon: development ? './assets/icon/android-dev-icon.png' : './assets/icon/android-sqlitepreview-icon.png',
       splash: base.splash,
       updates: { enabled: false },
       android: {
         ...base.android,
-        package: development ? DEV_PACKAGE : PREVIEW_PACKAGE,
-        // Preview 33 can overlay the historical Preview vc32. Dev stays on its own package.
-        versionCode: development ? 1 : 33,
+        package: identity.package,
+        versionCode: identity.versionCode,
         allowBackup: false,
         adaptiveIcon: {
           ...base.android.adaptiveIcon,
@@ -120,7 +109,7 @@ function resolveAndroidVariant(variant, env = process.env) {
         },
       },
       plugins: development
-        ? [...plugins, ...sqlitePlugins]
+        ? [...plugins, ...sqlitePlugins, './plugins/withNextDevSigning.js']
         : [
             ...plugins,
             ...sqlitePlugins,
@@ -128,7 +117,9 @@ function resolveAndroidVariant(variant, env = process.env) {
             './plugins/withPreviewSigning.js',
             './plugins/withStandaloneSchemes.js',
           ],
-      autolinking: development ? undefined : { exclude: [...DEV_CLIENT_MODULES] },
+      // Dev must keep the development client. Preview excludes it only here,
+      // never through the shared package.json.
+      autolinking: development ? { exclude: [] } : { exclude: [...DEV_CLIENT_MODULES] },
       extra: {
         ...(base.extra || {}),
         ...(preview && projectId ? { eas: { projectId } } : {}),
@@ -138,15 +129,18 @@ function resolveAndroidVariant(variant, env = process.env) {
         supabaseDisabled: true,
         cloudSyncDisabled: true,
         asyncStorageDisabled: true,
-        openingsDbName: 'sqlitepreview-guest.db',
-        dataSpace: development ? 'dev' : 'preview',
-        router: { root: 'sqlitePreview/app' },
+        openingsDbName: SQLITE.openingsDbName,
+        dataSpace: identity.dataSpace,
+        router: { root: SQLITE.routerRoot },
+        authScheme: identity.scheme,
+        metroScheme: development ? DEV.metroScheme : identity.scheme,
       },
     },
   };
 }
 
 module.exports = {
+  APP_VERSION,
   STABLE_PACKAGE,
   DEV_PACKAGE,
   PREVIEW_PACKAGE,
@@ -157,7 +151,6 @@ module.exports = {
   DEV_CLIENT_MODULES,
   PREVIEW_APP_GIT_SHA_FILE,
   LEGACY_CI_GIT_SHA_FILE,
-  /** @deprecated Use PREVIEW_APP_GIT_SHA_FILE — kept for older test imports. */
   CI_GIT_SHA_FILE: PREVIEW_APP_GIT_SHA_FILE,
   resolveGitSha,
   resolveAndroidVariant,

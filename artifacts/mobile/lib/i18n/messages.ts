@@ -2924,7 +2924,7 @@ const fr: Dict = {
   'openings.hubLead':
     'Travaille ton répertoire d’ouvertures, puis entraîne-toi à retrouver les bons coups.',
   'openings.hubLibraryLoading': 'Chargement du répertoire…',
-  'openings.hubMyOpenings': 'Ouvertures',
+  'openings.hubMyOpenings': 'Répertoire d’ouverture',
   'openings.hubReviewCta': 'Réviser le répertoire',
   'openings.hubReviewModes': 'Intelligent · Manuel · Aléatoire',
   'openings.hubLearnDiscover': 'Découvrir mes lignes',
@@ -5907,7 +5907,7 @@ const en: Dict = {
   'openings.hubLead':
     'Work your openings repertoire, then practice finding the right moves.',
   'openings.hubLibraryLoading': 'Loading repertoire…',
-  'openings.hubMyOpenings': 'Openings',
+  'openings.hubMyOpenings': 'Opening repertoire',
   'openings.hubReviewCta': 'Review repertoire',
   'openings.hubReviewModes': 'Intelligent · Manual · Random',
   'openings.hubLearnDiscover': 'Discover my lines',

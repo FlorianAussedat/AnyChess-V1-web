@@ -27,17 +27,21 @@ describe('Android install variants', () => {
 
   it('keeps Dev and Preview on distinct packages and the shared SQLite stack', () => {
     assert.equal(dev.expo.android.package, DEV_PACKAGE);
-    assert.equal(dev.expo.android.package, 'com.anychess.dev');
+    assert.equal(dev.expo.android.package, 'com.anychess.next.dev');
     assert.equal(preview.expo.android.package, PREVIEW_PACKAGE);
-    assert.equal(preview.expo.android.package, 'com.anychess.preview');
+    assert.equal(preview.expo.android.package, 'com.anychess.next.preview');
     assert.equal(dev.expo.name, 'AnyChess Dev');
     assert.equal(preview.expo.name, 'AnyChess Preview');
     assert.equal(dev.expo.version, '0.1.0');
     assert.equal(preview.expo.version, '0.1.0');
     assert.equal(dev.expo.android.versionCode, 1);
-    assert.equal(preview.expo.android.versionCode, 33);
-    assert.equal(dev.expo.scheme, 'anychessdev');
-    assert.equal(preview.expo.scheme, 'anychesspreview');
+    assert.equal(preview.expo.android.versionCode, 1);
+    assert.equal(dev.expo.scheme, 'anychessnextdev');
+    assert.equal(preview.expo.scheme, 'anychessnextpreview');
+    assert.equal(dev.expo.slug, 'anychessnextdev');
+    assert.equal(preview.expo.slug, 'anychess');
+    assert.equal(dev.expo.extra.metroScheme, 'exp+anychessnextdev');
+    assert.equal(preview.expo.extra.authScheme, 'anychessnextpreview');
     assert.equal(dev.expo.extra.dataSpace, 'dev');
     assert.equal(preview.expo.extra.dataSpace, 'preview');
     assert.equal(dev.expo.extra.sqlitePreview, true);
@@ -55,7 +59,10 @@ describe('Android install variants', () => {
     for (const name of DEV_CLIENT_MODULES) {
       assert.ok(preview.expo.autolinking.exclude.includes(name));
     }
-    assert.equal(dev.expo.autolinking, undefined);
+    assert.deepEqual(dev.expo.autolinking.exclude, []);
+    assert.ok(devPlugins.includes('./plugins/withNextDevSigning.js'));
+    const pkgManifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+    assert.equal(pkgManifest.expo?.autolinking, undefined);
     for (const native of ['./modules/stockfish-uci/app.plugin.js', 'expo-speech-recognition']) {
       assert.ok(devPlugins.includes(native));
       assert.ok(previewPlugins.includes(native));
@@ -79,6 +86,9 @@ describe('Android install variants', () => {
     assert.equal(eas.build.preview.env.ANYCHESS_VARIANT, 'preview');
     assert.equal(eas.build.preview.env.EXPO_PUBLIC_APP_CLIENT, 'preview');
     assert.equal(eas.build.preview.env.EXPO_PUBLIC_SUPABASE_URL, undefined);
+    assert.equal(eas.build.preview.credentialsSource, 'local');
+    assert.equal(eas.build.development.credentialsSource, 'local');
+    assert.equal(eas.build.development.developmentClient, true);
     const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
     assert.equal(pkg.dependencies['expo-updates'], undefined);
     assert.equal(pkg.version, '0.1.0');
@@ -172,5 +182,24 @@ expoAutolinking.useExpoModules()
     for (const variant of ['stable', 'standalone', 'storagelab', 'rehearsal', 'sqlitepreview', 'unknown']) {
       assert.throws(() => resolveAndroidVariant(variant), /Unknown Android variant/);
     }
+  });
+
+  it('locks Metro to Dev and keeps distinct lot 03 remote slots', () => {
+    const { lockDevMetroEnv } = require('../devMetroLock.cjs');
+    const { remoteForVariant } = require('../remoteVariants.cjs');
+    const env = { ANYCHESS_VARIANT: 'development' };
+    const locked = lockDevMetroEnv(env, root);
+    assert.equal(env.ANYCHESS_VARIANT, 'development');
+    assert.equal(env.EXPO_PUBLIC_APP_CLIENT, 'dev');
+    assert.equal(locked.metroScheme, 'exp+anychessnextdev');
+    assert.throws(() => lockDevMetroEnv({ ANYCHESS_VARIANT: 'preview' }, root), /locked to AnyChess Dev/);
+    const devRemote = remoteForVariant('development');
+    const previewRemote = remoteForVariant('preview');
+    assert.equal(devRemote.package, 'com.anychess.next.dev');
+    assert.equal(previewRemote.package, 'com.anychess.next.preview');
+    assert.notEqual(devRemote.redirectScheme, previewRemote.redirectScheme);
+    assert.notEqual(devRemote.envFile, previewRemote.envFile);
+    assert.equal(devRemote.redirectScheme, 'exp+anychessnextdev');
+    assert.equal(previewRemote.redirectScheme, 'anychessnextpreview');
   });
 });
