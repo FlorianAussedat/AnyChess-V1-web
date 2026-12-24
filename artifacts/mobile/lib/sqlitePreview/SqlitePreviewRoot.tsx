@@ -5,7 +5,6 @@ import { bootSqlitePreviewGuest, diagnoseSqlitePreviewFiles } from './boot.ts';
 import { formatSqlitePreviewDiagnostic } from './diagnostic.ts';
 import type { GuestSpaceResult } from './guestSpace.ts';
 import { SQLITE_PREVIEW_NAME, SQLITE_PREVIEW_PACKAGE } from './constants.ts';
-import { writeSyntheticGuestBusiness } from './guestBusiness.ts';
 import {
   createGuestFolder,
   deleteGuestFolder,
@@ -106,7 +105,6 @@ export function SqlitePreviewRoot() {
         if (result.spaceId && result.status !== 'protected') {
           const db = await openNativeSqlitePreviewDatabase();
           try {
-            if (result.empty) await writeSyntheticGuestBusiness(db, result.spaceId);
             await ensureGuestLibrary(db, result.spaceId);
             if (!cancelled) await reloadLibrary(db, result.spaceId);
           } finally {

@@ -113,8 +113,6 @@ describe('rewriteDevSystemPath', () => {
       'mobile://open',
       'intent://open#Intent;scheme=exp+mobile;package=com.anychess.app;end',
       'intent://utilisateur#Intent;scheme=anychess;package=com.anychess.standalone;end',
-      'exp+mobile://',
-      'anychess://',
       '/open',
       'open',
       '/utilisateur',
@@ -134,5 +132,29 @@ describe('rewriteDevSystemPath', () => {
       rewriteDevSystemPath(connectionUrl('https://abcd.exp.direct'), false),
       '',
     );
+  });
+
+  it('keeps a cold launcher start on the main menu, including the Expo root URL', () => {
+    const roots = [
+      'anychessnextpreview:///',
+      'anychessnextpreview://',
+      'anychessnextdev:///',
+      'anychessnextdev://',
+      'exp+anychessnextdev:///',
+      'exp+anychessnextdev://',
+      'anychess://',
+      'exp+mobile://',
+      '/',
+    ];
+    for (const root of roots) {
+      for (const initial of [true, false]) {
+        assert.equal(rewriteDevSystemPath(root, initial), root, root);
+        assert.deepEqual(lastLinkingDecision(), { action: 'pass-through' });
+      }
+    }
+    assert.equal(rewriteDevSystemPath('anychessnextpreview://utilisateur', true), '/utilisateur');
+    assert.equal(rewriteDevSystemPath('anychessnextpreview://open', true), '/utilisateur');
+    assert.equal(rewriteDevSystemPath('/sauvegardes', true), '/sauvegardes');
+    assert.deepEqual(lastLinkingDecision(), { action: 'pass-through' });
   });
 });

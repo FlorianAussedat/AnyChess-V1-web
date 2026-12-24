@@ -130,6 +130,10 @@ const ACCOUNT_SCHEMES = new Set([
 /**
  * The confirmation button uses host `open` on the published page, and
  * `utilisateur` once that page is regenerated. Both open Utilisateur.
+ *
+ * A cold launcher start is not an account link. Expo Router turns a missing
+ * Android initial URL into `Linking.createURL('/')`, which is the bare scheme
+ * root (`anychessnextpreview:///`). That root must stay the main menu.
  * A Metro connection and product routes such as `/openings` stay untouched.
  */
 function accountReturnTarget(value: string): string | null {
@@ -152,16 +156,7 @@ function accountReturnTarget(value: string): string | null {
   if (!ACCOUNT_SCHEMES.has(scheme)) return null;
   const host = url.hostname.toLowerCase();
   if (host === 'expo-development-client') return null;
-  const path = url.pathname.replace(/\/+$/, '');
   if (host === 'open' || host === 'utilisateur') return ACCOUNT_RETURN_PATH;
-  if (
-    host === '' &&
-    path === '' &&
-    !url.search &&
-    (scheme === 'exp+anychessnextdev' || scheme === 'exp+anychessdev' || scheme === 'exp+mobile' || scheme === 'anychess' || scheme === 'anychessnextdev' || scheme === 'anychessdev' || scheme === 'anychessnextpreview')
-  ) {
-    return ACCOUNT_RETURN_PATH;
-  }
   return null;
 }
 

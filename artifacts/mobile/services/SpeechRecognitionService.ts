@@ -32,7 +32,8 @@ import { tMsg } from '@/lib/i18n/tMsg.ts';
 import { getVoskModule, readModelLocalStatus } from '@/lib/speech/androidDictation';
 import { chessPhraseGrammar, OPEN_VOSK_GRAMMAR } from '@/lib/speech/voskGrammar';
 import { decideDictation } from '@/lib/speech/voskDecision';
-import { offerOfflineModel } from '@/lib/speech/offlineModelSession';
+import { offerOfflineModel, prepareBundledDictation } from '@/lib/speech/offlineModelSession';
+import { loadVoskModelWhenIdle, startVoskWhenIdle } from '@/lib/speech/voskEngineReady';
 import { formatMegabytesOnly, networkKindFromState } from '@/lib/speech/offlineModelFlow';
 import {
   activeDictationLanguage,
@@ -457,12 +458,11 @@ export function useSpeechInput(options: {
     appliedGrammarRef.current = grammar;
     native.stop();
     const paths = native.paths(dictationLang);
-    void native
-      .load(`${paths.root}/${spec.directory}`)
+    void loadVoskModelWhenIdle(native, `${paths.root}/${spec.directory}`)
       .then(() => {
         if (!aliveRef.current || sessionRef.current !== session) return;
         native.setGrammar(grammar);
-        return native.start(session);
+        return startVoskWhenIdle(native, session);
       })
       .then(() => {
         if (!aliveRef.current || sessionRef.current !== session) return;
@@ -696,8 +696,27 @@ async function startAndroidDictation(refs: {
   }
   const language = activeDictationLanguage(preferencesStore.getPreferences());
   const spec = VOSK_MODELS[language];
-  const local = readModelLocalStatus(native, language, spec.directory);
-  if (local !== 'installed') {
+  let local = readModelLocalStatus(native, language, spec.directory);
+  if (local !== 'installed' && native.hasBundledModel?.(language) && native.ensureFromAssets) {
+    // First Speak after install unpacks the embedded model. Wait for that
+    // prepare instead of failing the first attempt and asking for Retry.
+    const prepared = await prepareBundledDictation(language);
+    if (!refs.aliveRef.current || !refs.micActiveRef.current) {
+      native.stop();
+      return;
+    }
+    local = readModelLocalStatus(native, language, spec.directory);
+    if (!prepared || local !== 'installed') {
+      offerOfflineModel(language, await readNetwork());
+      refs.setMicActive(false);
+      refs.setStatus({
+        code: 'start-failed',
+        message: tMsg('speech.offlineEngineFailed'),
+        lastError: `prepare-${local}`,
+      });
+      return;
+    }
+  } else if (local !== 'installed') {
     offerOfflineModel(language, await readNetwork());
     refs.setMicActive(false);
     refs.setStatus({
@@ -713,20 +732,10 @@ async function startAndroidDictation(refs: {
   }
   try {
     const paths = native.paths(language);
-    // Load may throw a recoverable "model" busy / ctor error — never crash JS.
-    await native.load(`${paths.root}/${spec.directory}`);
+    // A short native lock is waited out. A real load error is rethrown.
+    await loadVoskModelWhenIdle(native, `${paths.root}/${spec.directory}`);
     if (!refs.aliveRef.current || !refs.micActiveRef.current) {
       native.stop();
-      return;
-    }
-    if (native.isModelReady && !native.isModelReady()) {
-      refs.setMicActive(false);
-      refs.setIsListening(false);
-      refs.setStatus({
-        code: 'start-failed',
-        message: tMsg('speech.offlineEngineFailed'),
-        lastError: 'model-not-ready',
-      });
       return;
     }
     const grammar = grammarFor(refs.dictationRef.current, refs.fenRef.current, language);
@@ -735,7 +744,7 @@ async function startAndroidDictation(refs: {
     const session = refs.sessionRef.current;
     refs.sessionFenRef.current = refs.fenRef.current;
     refs.sessionLanguageRef.current = language;
-    await native.start(session);
+    await startVoskWhenIdle(native, session);
     if (!refs.aliveRef.current || !refs.micActiveRef.current || refs.sessionRef.current !== session) {
       return;
     }
