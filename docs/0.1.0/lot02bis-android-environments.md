@@ -2,6 +2,8 @@
 
 Base : `544caa596467c5db32f72af19c18cba9d917c668`.
 
+SHA des sources d’identité : `79a2566a0617b3bba1a46528d13600400bd95b84`. Le SHA exact de la PR est le commit de tête après publication de ce rapport.
+
 Ce lot ouvre une nouvelle lignée Android. Il ne compile aucune APK, ne fusionne rien, ne migre aucune donnée, n’intervient pas sur Supabase et ne renomme aucune base SQLite.
 
 ## Identités
