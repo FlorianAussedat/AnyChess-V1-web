@@ -403,17 +403,27 @@ jobs:
               process.exit(1);
             }
           }
-          if (profileEnv.EXPO_PUBLIC_SUPABASE_URL || profileEnv.EXPO_PUBLIC_SUPABASE_ANON_KEY || profileEnv.EXPO_PUBLIC_AUTH_CONFIRM_URL) {
-            console.error('Preview 0.1.0 offline profile must not embed Supabase or confirmation URLs');
+          if (profileEnv.EXPO_PUBLIC_SUPABASE_URL !== 'https://zqfxnzwtptepulmgpxhb.supabase.co' ||
+              profileEnv.EXPO_PUBLIC_AUTH_CONFIRM_URL !== 'https://sparkly-paprenjak-65f499.netlify.app/auth/confirm') {
+            console.error('Preview 0.1.0 must embed the existing public auth settings');
+            process.exit(1);
+          }
+          const anonSource = fs.readFileSync('scripts/public-supabase-anon.mjs', 'utf8');
+          const anon = anonSource.match(/RECOVERED_PUBLIC_ANON_JWT =\s*'([^']+)'/)?.[1] || '';
+          if (!anon.startsWith('eyJ') || anon.includes('service_role')) {
+            console.error('Preview 0.1.0 public anon key is missing');
             process.exit(1);
           }
           const lines = [
             'ANYCHESS_VARIANT=preview',
             'EXPO_PUBLIC_APP_CLIENT=preview',
             'EXPO_PUBLIC_ANYCHESS_VARIANT=preview',
+            'EXPO_PUBLIC_SUPABASE_URL=' + profileEnv.EXPO_PUBLIC_SUPABASE_URL,
+            'EXPO_PUBLIC_SUPABASE_ANON_KEY=' + anon,
+            'EXPO_PUBLIC_AUTH_CONFIRM_URL=' + profileEnv.EXPO_PUBLIC_AUTH_CONFIRM_URL,
           ];
           fs.writeFileSync('.env', lines.join('\n') + '\n', { mode: 0o600 });
-          console.log('Offline Preview env ready (no Supabase, no confirmation URL)');
+          console.log('Preview auth env ready (public URL and confirmation page, anon key omitted from logs)');
           NODE
           if [ -z "${ANYCHESS_NEXT_PREVIEW_KEYSTORE_BASE64}" ] || [ -z "${ANYCHESS_NEXT_PREVIEW_STORE_PASSWORD}" ] || [ -z "${ANYCHESS_NEXT_PREVIEW_KEY_PASSWORD}" ]; then
             echo "::error::Missing dedicated Preview 0.1.0 signing secrets"
@@ -426,6 +436,8 @@ jobs:
             echo "EXPO_PUBLIC_APP_CLIENT=preview"
             echo "EXPO_PUBLIC_ANYCHESS_VARIANT=preview"
             echo "ANYCHESS_VARIANT=preview"
+            echo "EXPO_PUBLIC_SUPABASE_URL=https://zqfxnzwtptepulmgpxhb.supabase.co"
+            echo "EXPO_PUBLIC_AUTH_CONFIRM_URL=https://sparkly-paprenjak-65f499.netlify.app/auth/confirm"
           } >> "$GITHUB_ENV"
 
       - name: Assert source versionCode before compile (blocking)

@@ -1,7 +1,7 @@
 /**
- * Local fictional accounts for SQLite Essai.
- * Credentials live in the session database. Business data lives in the owner file.
- * Production Supabase is not contacted. Sync stays closed.
+ * Session database for SQLite Preview and Dev.
+ * Local fictional credentials stay here for retained tests.
+ * The Supabase session payload also lives here, outside every business file.
  */
 import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { hashAccountPassword, newAccountSalt } from './accountPassword.ts';
@@ -39,6 +39,10 @@ export async function ensureAccountDirectorySchema(db: OpeningsSqlDatabase): Pro
       owner_id TEXT NOT NULL,
       adopt_guest INTEGER NOT NULL,
       phase TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS auth_session (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      payload TEXT NOT NULL
     );
   `);
   const columns = await db.getAll<{ name: string }>('PRAGMA table_info(session_state)');

@@ -1,4 +1,5 @@
 const { getDefaultConfig } = require('expo/metro-config');
+const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { assertSqlitePreviewEnv } = require('./lib/app/sqlitePreviewEnv.cjs');
@@ -6,7 +7,8 @@ const { lockDevMetroEnv, isMetroServerLaunch } = require('./lib/app/devMetroLock
 
 /**
  * Preview and Dev share the qualified SQLite product stack.
- * Cloud credentials are stripped. AsyncStorage resolves to the SQLite guest adapter.
+ * Public auth settings may be present. Service credentials and translation
+ * endpoints stay out of the bundle. AsyncStorage resolves to the SQLite guest adapter.
  */
 function applySqliteProductBundleEnv() {
   if (isMetroServerLaunch()) {
@@ -14,9 +16,17 @@ function applySqliteProductBundleEnv() {
   } else {
     assertSqlitePreviewEnv(process.env);
   }
-  delete process.env.EXPO_PUBLIC_SUPABASE_URL;
-  delete process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
-  delete process.env.EXPO_PUBLIC_AUTH_CONFIRM_URL;
+  if (!String(process.env.EXPO_PUBLIC_SUPABASE_URL || '').trim()) {
+    process.env.EXPO_PUBLIC_SUPABASE_URL = 'https://zqfxnzwtptepulmgpxhb.supabase.co';
+  }
+  if (!String(process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '').trim()) {
+    const anonSource = fs.readFileSync(path.join(__dirname, 'scripts/public-supabase-anon.mjs'), 'utf8');
+    const anon = anonSource.match(/RECOVERED_PUBLIC_ANON_JWT =\s*'([^']+)'/)?.[1];
+    if (anon) process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY = anon;
+  }
+  if (!String(process.env.EXPO_PUBLIC_AUTH_CONFIRM_URL || '').trim()) {
+    process.env.EXPO_PUBLIC_AUTH_CONFIRM_URL = 'https://sparkly-paprenjak-65f499.netlify.app/auth/confirm';
+  }
   delete process.env.EXPO_PUBLIC_PGN_TRANSLATE_URL;
   delete process.env.EXPO_PUBLIC_DOMAIN;
 }

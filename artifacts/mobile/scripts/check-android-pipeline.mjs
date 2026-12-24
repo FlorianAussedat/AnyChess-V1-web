@@ -44,8 +44,9 @@ expect(eas.build.preview.credentialsSource === 'local', 'Preview credentialsSour
 expect(eas.build.development.credentialsSource === 'local', 'Dev credentialsSource local');
 expect(eas.build.development.developmentClient === true, 'Dev is a development client');
 expect(eas.build.preview.developmentClient === false, 'Preview is not a development client');
-expect(!eas.build.preview.env.EXPO_PUBLIC_SUPABASE_URL, 'Preview EAS env has no Supabase URL');
-expect(!eas.build.preview.env.EXPO_PUBLIC_AUTH_CONFIRM_URL, 'Preview EAS env has no confirmation URL');
+expect(eas.build.preview.env.EXPO_PUBLIC_SUPABASE_URL === 'https://zqfxnzwtptepulmgpxhb.supabase.co', 'Preview EAS env uses the existing Supabase URL');
+expect(eas.build.preview.env.EXPO_PUBLIC_AUTH_CONFIRM_URL === 'https://sparkly-paprenjak-65f499.netlify.app/auth/confirm', 'Preview EAS env uses the confirmation page');
+expect(eas.build.development.env.EXPO_PUBLIC_SUPABASE_URL === eas.build.preview.env.EXPO_PUBLIC_SUPABASE_URL, 'Dev and Preview share the auth project');
 expect(!manifest.expo?.autolinking?.exclude, 'package.json has no global autolinking exclude');
 expect(DEFAULTS.packageName === PREVIEW.package, 'APK verifier package');
 expect(DEFAULTS.versionName === PREVIEW.version, 'APK verifier versionName');
@@ -70,7 +71,7 @@ expect(!previewPlugin.includes('injectDedicatedSigning'), 'Preview plugin does n
 expect(previewPlugin.includes('injectPreviewSigningGuard'), 'Preview plugin keeps the certificate guard');
 const mobileIgnore = read(path.join(mobileRoot, '.gitignore'));
 expect(mobileIgnore.includes('credentials.json'), 'credentials.json is gitignored');
-expect(workflow.includes('Preview 0.1.0 offline profile must not embed Supabase'), 'workflow offline gate');
+expect(workflow.includes('Preview 0.1.0 must embed the existing public auth settings'), 'workflow auth gate');
 expect(workflow.includes('AnyChess-Preview-0.1.0-vc'), 'workflow 0.1.0 artifact name');
 expect(!workflow.includes('com.anychess.preview'), 'workflow no longer targets historical package');
 expect(!workflow.includes('signing/preview-release-cert.json'), 'workflow no longer overlays historical cert');

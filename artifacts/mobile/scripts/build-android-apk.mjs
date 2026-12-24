@@ -74,9 +74,12 @@ const env = {
   EXPO_PUBLIC_APP_CLIENT: 'dev',
   EXPO_PUBLIC_ANYCHESS_VARIANT: 'development',
   EXPO_ROUTER_APP_ROOT: path.join(MOBILE_ROOT, 'sqlitePreview', 'app'),
-  EXPO_PUBLIC_SUPABASE_URL: '',
-  EXPO_PUBLIC_SUPABASE_ANON_KEY: '',
-  EXPO_PUBLIC_AUTH_CONFIRM_URL: '',
+  EXPO_PUBLIC_SUPABASE_URL: 'https://zqfxnzwtptepulmgpxhb.supabase.co',
+  EXPO_PUBLIC_SUPABASE_ANON_KEY:
+    fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'public-supabase-anon.mjs'), 'utf8').match(
+      /RECOVERED_PUBLIC_ANON_JWT =\s*'([^']+)'/,
+    )?.[1] ?? '',
+  EXPO_PUBLIC_AUTH_CONFIRM_URL: 'https://sparkly-paprenjak-65f499.netlify.app/auth/confirm',
   EXPO_PUBLIC_PGN_TRANSLATE_URL: '',
   EXPO_PUBLIC_DOMAIN: '',
 };

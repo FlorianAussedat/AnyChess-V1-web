@@ -7,13 +7,12 @@ import { bindOpeningsSqliteDatabase } from '../openingsSqlite/openingsDbSingleto
 import { preferencesStore } from '../preferences/PreferencesStore.ts';
 import { loadActivitySessions } from '../activitySessions/ActivitySessionsStore.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
-import { hydrateCloudSession } from '../cloud/cloudStore.ts';
+import { getActiveCloudEngine, hydrateCloudSession } from '../cloud/cloudStore.ts';
 import { isSupabaseConfigured } from '../cloud/supabaseConfig.ts';
-import { acquireGuestDatabase, admitGuestAccess, readGuestDocument, writeGuestDocument } from './guestAccess.ts';
+import { acquireGuestDatabase, admitGuestAccess, admittedGuestSpace, readGuestDocument, writeGuestDocument } from './guestAccess.ts';
 import { bindGuestAsyncStorageSession, waitForGuestAsyncStorageSession } from './guestAsyncStorage.ts';
 import { installOwnerPrivateStores } from './ownerPrivateStores.ts';
 import { requireActiveOwnerSession } from './ownerSessionContext.ts';
-import { SqlitePreviewError } from './errors.ts';
 import { adoptRecordedGuestProgress, GUEST_LANGUAGE_KEY } from './guestProgress.ts';
 import { GUEST_MASTERY_KEY } from './guestMastery.ts';
 import type { GuestSpaceResult } from './guestSpace.ts';
@@ -74,9 +73,15 @@ export async function bindGuestProductStorage(options?: { force?: boolean }): Pr
   if (options?.force) await preferencesStore.reloadFromStorage();
   else await preferencesStore.ensureLoaded();
   await loadActivitySessions();
-  // Openings screens wait on sessionReady. Hydrate only the offline, unconfigured
-  // session. A configured Supabase client is refused rather than contacted.
-  if (isSupabaseConfigured()) throw new SqlitePreviewError('sqlitepreview_supabase_refused');
+  // Openings screens wait on sessionReady. Auth may restore a saved session.
+  // Business sync stays closed. A missing network keeps the last local owner.
   await hydrateCloudSession();
-  return space;
+  if (isSupabaseConfigured()) {
+    const { reconcileNativeAuthOwner, remoteAccountAdmissionInFlight } = await import('./nativeAccountSession.ts');
+    if (!remoteAccountAdmissionInFlight()) {
+      const user = getActiveCloudEngine().getState().user;
+      await reconcileNativeAuthOwner(user?.id ?? null);
+    }
+  }
+  return admittedGuestSpace() ?? space;
 }

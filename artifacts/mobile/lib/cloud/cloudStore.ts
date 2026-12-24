@@ -42,6 +42,11 @@ export function createCloudEngine(
   if (isSupabaseConfigured()) {
     const auth = new SupabaseCloudAuth({
       async load() {
+        const { isSqlitePreviewRuntime } = await import('../sqlitePreview/runtime.ts');
+        if (isSqlitePreviewRuntime()) {
+          const { loadAuthSession } = await import('../sqlitePreview/authSessionStore.ts');
+          return loadAuthSession();
+        }
         const raw = await storage.getItem(CLOUD_SESSION_KEY);
         if (!raw) return null;
         try {
@@ -51,6 +56,12 @@ export function createCloudEngine(
         }
       },
       async save(session) {
+        const { isSqlitePreviewRuntime } = await import('../sqlitePreview/runtime.ts');
+        if (isSqlitePreviewRuntime()) {
+          const { saveAuthSession } = await import('../sqlitePreview/authSessionStore.ts');
+          await saveAuthSession(session);
+          return;
+        }
         if (!session) await storage.removeItem(CLOUD_SESSION_KEY);
         else await storage.setItem(CLOUD_SESSION_KEY, JSON.stringify(session));
       },

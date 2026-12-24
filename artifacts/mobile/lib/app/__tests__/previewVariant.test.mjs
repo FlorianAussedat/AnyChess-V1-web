@@ -26,7 +26,7 @@ afterEach(() => {
   writeFileSync(PREVIEW_APP_GIT_SHA_FILE, committedShaFile);
 });
 const jwt = (extra = {}) => ['eyJ0eXAiOiJKV1QifQ', Buffer.from(JSON.stringify({role:'anon',ref:'zqfxnzwtptepulmgpxhb',exp:4102444800,...extra})).toString('base64url'), 'fixture'].join('.');
-const publicEnv = () => ({ANYCHESS_VARIANT:'preview',EXPO_PUBLIC_APP_CLIENT:'preview'});
+const publicEnv = () => ({ANYCHESS_VARIANT:'preview',EXPO_PUBLIC_APP_CLIENT:'preview',EXPO_PUBLIC_SUPABASE_URL:PUBLIC_PROJECT_URL,EXPO_PUBLIC_SUPABASE_ANON_KEY:jwt(),EXPO_PUBLIC_AUTH_CONFIRM_URL:CONFIRM_PAGE_URL});
 /** Snapshot / local configs must not inherit GitHub Actions or EAS provenance env. */
 function envWithoutCiGitSha(extra = {}) {
   const env = { ...process.env };
@@ -150,7 +150,7 @@ it('adds a Preview EAS APK Release profile with dedicated local credentials and 
   const c=read('../../../eas.json').build.preview;
   assert.equal(c.developmentClient,false);assert.equal(c.distribution,'internal');assert.equal(c.environment,'preview');assert.equal(c.credentialsSource,'local');assert.equal(Object.hasOwn(c,'channel'),false);assert.equal(c.pnpm,'10.26.0');
   assert.equal(c.android.image,'ubuntu-26.04-jdk-17-ndk-r27b-sdk-57');assert.equal(c.android.buildType,'apk');assert.match(c.android.gradleCommand,/:app:assembleRelease/);assert.match(c.android.gradleCommand,/arm64-v8a/);assert.equal(c.env.EXPO_PUBLIC_APP_CLIENT,'preview');
-  assert.equal(c.env.EXPO_PUBLIC_SUPABASE_URL,undefined);assert.equal(c.env.EXPO_PUBLIC_AUTH_CONFIRM_URL,undefined);
+  assert.equal(c.env.EXPO_PUBLIC_SUPABASE_URL,PUBLIC_PROJECT_URL);assert.equal(c.env.EXPO_PUBLIC_AUTH_CONFIRM_URL,CONFIRM_PAGE_URL);
   delete process.env.ANYCHESS_PREVIEW_EAS_PROJECT_ID;delete process.env.ANYCHESS_PREVIEW_EAS_OWNER;
   const linked = resolveAndroidVariant('preview').expo;
   assert.equal(linked.owner,'anychess');
@@ -163,8 +163,8 @@ it('adds a Preview EAS APK Release profile with dedicated local credentials and 
   assert.equal(expo.extra.eas.projectId,process.env.ANYCHESS_PREVIEW_EAS_PROJECT_ID);assert.equal(expo.owner,'fixture-owner');
   process.env.ANYCHESS_PREVIEW_EAS_PROJECT_ID='invalid';assert.throws(()=>resolveAndroidVariant('preview'),/Invalid/);
 });
-it('accepts only the offline Preview identity and rejects embedded cloud credentials', () => {
-  assert.deepEqual(validatePreviewPublicEnv(publicEnv()),{projectMatches:false,anonRole:false,sqliteOffline:true});
+it('accepts the Preview auth identity and rejects foreign or privileged credentials', () => {
+  assert.deepEqual(validatePreviewPublicEnv(publicEnv()),{projectMatches:true,anonRole:true,sqliteOffline:false,authEnabled:true});
   for(const bad of [{EXPO_PUBLIC_SUPABASE_URL:'https://other.supabase.co'}, {EXPO_PUBLIC_APP_CLIENT:'app'}, {EXPO_PUBLIC_AUTH_CONFIRM_URL:'https://other.test/auth/confirm'}, {EXPO_PUBLIC_SUPABASE_ANON_KEY:jwt({role:'service_role'})}, {EXPO_PUBLIC_DEEPL_API_KEY:'sensitive-fixture'}]) {
     assert.throws(()=>validatePreviewPublicEnv({...publicEnv(),...bad}),error=>{assert.doesNotMatch(error.message,/sensitive-fixture|sb_secret_private|eyJ/);return true;});
   }

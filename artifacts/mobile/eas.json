@@ -13,6 +13,8 @@
         "ANYCHESS_VARIANT": "development",
         "EXPO_PUBLIC_APP_CLIENT": "dev",
         "EXPO_PUBLIC_ANYCHESS_VARIANT": "development",
+        "EXPO_PUBLIC_SUPABASE_URL": "https://zqfxnzwtptepulmgpxhb.supabase.co",
+        "EXPO_PUBLIC_AUTH_CONFIRM_URL": "https://sparkly-paprenjak-65f499.netlify.app/auth/confirm",
         "EXPO_NO_TELEMETRY": "1"
       },
       "android": {
@@ -29,6 +31,8 @@
         "ANYCHESS_VARIANT": "preview",
         "EXPO_PUBLIC_APP_CLIENT": "preview",
         "EXPO_PUBLIC_ANYCHESS_VARIANT": "preview",
+        "EXPO_PUBLIC_SUPABASE_URL": "https://zqfxnzwtptepulmgpxhb.supabase.co",
+        "EXPO_PUBLIC_AUTH_CONFIRM_URL": "https://sparkly-paprenjak-65f499.netlify.app/auth/confirm",
         "EXPO_NO_TELEMETRY": "1",
         "ANYCHESS_PREVIEW_EAS_OWNER": "anychess",
         "ANYCHESS_PREVIEW_EAS_PROJECT_ID": "f42b44f4-73ce-4752-82d9-38d12f094d55"

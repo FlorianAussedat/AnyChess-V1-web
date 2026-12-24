@@ -126,7 +126,7 @@ function resolveAndroidVariant(variant, env = process.env) {
         anychessVariant: variant,
         gitSha,
         sqlitePreview: true,
-        supabaseDisabled: true,
+        supabaseDisabled: false,
         cloudSyncDisabled: true,
         asyncStorageDisabled: true,
         openingsDbName: SQLITE.openingsDbName,

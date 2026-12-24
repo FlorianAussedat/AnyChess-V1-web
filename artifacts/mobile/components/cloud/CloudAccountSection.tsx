@@ -19,6 +19,7 @@ import {
 import { defaultKeyValueStorage } from '@/lib/storage';
 import { validAuthEmail } from '@/lib/cloud/authRequest';
 import type { CloudAuthError, CloudSyncStatus } from '@/lib/cloud';
+import { isCloudSyncDisabled } from '@/lib/cloud/cloudSyncPolicy';
 import { authClientVariant } from '@/lib/cloud/supabaseConfig';
 import type { MessageKey } from '@/lib/i18n/messages';
 
@@ -274,7 +275,7 @@ export function CloudAccountSection() {
       >
         {accountText}
       </Text>
-      {cloud.user ? (
+      {cloud.user && !isCloudSyncDisabled() ? (
         <View>
           <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
             {t('cloud.backupLabel')}
@@ -463,7 +464,7 @@ export function CloudAccountSection() {
           </Pressable>
         </View>
       ) : null}
-      {cloud.user && guestImportReady ? (
+      {cloud.user && guestImportReady && !isCloudSyncDisabled() ? (
         <Pressable
           testID="cloud-import-guest"
           disabled={busy}
@@ -496,6 +497,7 @@ export function CloudAccountSection() {
       ) : null}
       {cloud.user ? (
         <View style={styles.row}>
+          {isCloudSyncDisabled() ? null : (
           <Pressable
             testID="cloud-sync"
             accessibilityRole="button"
@@ -508,13 +510,14 @@ export function CloudAccountSection() {
           >
             <Text style={{ color: colors.primary }}>{t('cloud.syncNow')}</Text>
           </Pressable>
+          )}
           <Pressable
             testID="cloud-signout"
             onPress={() => {
               confirmAction(
                 t('cloud.signOutTitle'),
                 t('cloud.signOutBody') +
-                  (cloud.status !== 'synced' ? '\n\n' + t('cloud.signOutPending') : ''),
+                  (!isCloudSyncDisabled() && cloud.status !== 'synced' ? '\n\n' + t('cloud.signOutPending') : ''),
                 () => {
                   void (async () => {
                     if (actionRef.current) return;

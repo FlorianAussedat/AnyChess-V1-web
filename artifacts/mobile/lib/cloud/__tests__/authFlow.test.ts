@@ -520,9 +520,10 @@ describe('AnyChess Dev confirmation redirect', () => {
     assert.match(eas, /EXPO_PUBLIC_APP_CLIENT/);
     assert.match(start, /lockDevMetroEnv/);
     assert.match(lock, /EXPO_PUBLIC_APP_CLIENT/);
-    assert.doesNotMatch(metro, /sparkly-paprenjak-65f499\.netlify\.app\/auth\/confirm/);
-    assert.doesNotMatch(eas, /sparkly-paprenjak-65f499\.netlify\.app\/auth\/confirm/);
+    assert.match(metro, /sparkly-paprenjak-65f499\.netlify\.app\/auth\/confirm/);
+    assert.match(eas, /sparkly-paprenjak-65f499\.netlify\.app\/auth\/confirm/);
     assert.doesNotMatch(eas, /com\.anychess\.standalone/);
+    assert.doesNotMatch(metro, /service_role/);
 
     const previousUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
     const previousAnon = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;

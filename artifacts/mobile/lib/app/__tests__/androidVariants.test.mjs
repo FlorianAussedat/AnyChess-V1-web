@@ -85,7 +85,9 @@ describe('Android install variants', () => {
     assert.equal(eas.build.preview.developmentClient, false);
     assert.equal(eas.build.preview.env.ANYCHESS_VARIANT, 'preview');
     assert.equal(eas.build.preview.env.EXPO_PUBLIC_APP_CLIENT, 'preview');
-    assert.equal(eas.build.preview.env.EXPO_PUBLIC_SUPABASE_URL, undefined);
+    assert.equal(eas.build.preview.env.EXPO_PUBLIC_SUPABASE_URL, 'https://zqfxnzwtptepulmgpxhb.supabase.co');
+    assert.equal(eas.build.preview.env.EXPO_PUBLIC_AUTH_CONFIRM_URL, 'https://sparkly-paprenjak-65f499.netlify.app/auth/confirm');
+    assert.equal(eas.build.development.env.EXPO_PUBLIC_SUPABASE_URL, eas.build.preview.env.EXPO_PUBLIC_SUPABASE_URL);
     assert.equal(eas.build.preview.credentialsSource, 'local');
     assert.equal(eas.build.development.credentialsSource, 'local');
     assert.equal(eas.build.development.developmentClient, true);

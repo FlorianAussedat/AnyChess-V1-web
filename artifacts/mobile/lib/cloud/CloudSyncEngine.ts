@@ -57,6 +57,8 @@ import {
 } from './workspaceGeneration.ts';
 import { CloudOperationError } from './diagnostics.ts';
 import { readCloudAutoSyncEnabled } from './autoSyncPreference.ts';
+import { isCloudSyncDisabled } from './cloudSyncPolicy.ts';
+import { isSqlitePreviewRuntime } from '../sqlitePreview/runtime.ts';
 import type {
   CloudAuth,
   CloudAuthResult,
@@ -400,6 +402,10 @@ export class CloudSyncEngine {
   }
 
   async readRefreshToken(): Promise<string | null> {
+    if (isSqlitePreviewRuntime()) {
+      const { loadAuthSession } = await import('../sqlitePreview/authSessionStore.ts');
+      return (await loadAuthSession())?.refreshToken?.trim() || null;
+    }
     const raw = await this.storage.getItem(CLOUD_SESSION_KEY);
     if (!raw) return null;
     try {
@@ -412,6 +418,24 @@ export class CloudSyncEngine {
 
   /** Drop this account's parked copies, then put the guest workspace back if it was active. */
   async wipeDeletedAccount(userId: string): Promise<void> {
+    if (isSqlitePreviewRuntime()) {
+      const { purgeNativeRemoteAccount } = await import('../sqlitePreview/nativeAccountSession.ts');
+      await this.auth.signOut();
+      await purgeNativeRemoteAccount(userId);
+      this.deletionLocked = false;
+      this.setState({
+        verifiedGuest: false,
+        switchingWorkspace: false,
+        user: null,
+        lastSyncedAt: null,
+        status: this.auth.configured ? 'signed_out' : 'unconfigured',
+        pendingConfirmationEmail: null,
+        pendingConfirmationReason: null,
+        lastError: null,
+        sessionReady: true,
+      });
+      return;
+    }
     const active =
       this.state.user?.id ?? (await this.storage.getItem(CLOUD_ACTIVE_USER_KEY));
     await purgeAccountOwnedKeys(this.storage, userId, this.state.user?.id === userId ? this.state.user.email : undefined);
@@ -875,6 +899,7 @@ export class CloudSyncEngine {
       await this.selectIsolated();
       return this.getState();
     }
+    if (isSqlitePreviewRuntime()) return this.hydrateSqliteAuth();
     const epoch = this.sessionEpoch;
     const current = () => this.sessionEpoch === epoch;
     try {
@@ -983,6 +1008,7 @@ export class CloudSyncEngine {
   }
 
   async signOut(): Promise<{ ok: true } | { ok: false; error: 'unexpected'; reason?: CloudErrorKind }> {
+    if (isSqlitePreviewRuntime()) return this.signOutSqliteAuth();
     if (this.isolated) {
       try {
         await this.selectIsolated(null);
@@ -1107,12 +1133,164 @@ export class CloudSyncEngine {
     return wrapped;
   }
 
+  private async hydrateSqliteAuth(): Promise<CloudEngineState> {
+    const epoch = this.sessionEpoch;
+    try {
+      if (!this.auth.configured) {
+        this.setState({ status: 'unconfigured', user: null, sessionReady: true });
+        return this.getState();
+      }
+      if (this.auth.hydrate) await this.auth.hydrate();
+      if (!this.sessionIsCurrent(epoch)) return this.getState();
+      let user = await this.auth.getUser();
+      let status: CloudEngineState['status'] = user ? 'synced' : 'signed_out';
+      if (user && this.auth.probeAccount) {
+        const probe = await this.auth.probeAccount();
+        if (!this.sessionIsCurrent(epoch)) return this.getState();
+        if (probe === 'gone') {
+          await this.auth.signOut();
+          user = null;
+          status = 'signed_out';
+        } else if (probe === 'unknown') {
+          // A saved session stays usable offline. Local account data is not deleted.
+          status = 'offline';
+        }
+      }
+      this.setState({
+        user,
+        status,
+        lastError: null,
+        sessionReady: true,
+        verifiedGuest: !user,
+      });
+      if (user) await this.settleAccountLifecycle();
+    } catch (error) {
+      const diagnostic = reportCloudError('hydrate.sqlite', 'local', error);
+      try {
+        if (this.auth.hydrate) await this.auth.hydrate();
+        const saved = await this.auth.getUser();
+        if (saved && this.sessionIsCurrent(epoch)) {
+          this.setState({
+            user: saved,
+            status: 'offline',
+            lastError: diagnostic.kind,
+            sessionReady: true,
+            verifiedGuest: false,
+          });
+          return this.getState();
+        }
+      } catch {
+        /* keep the failure below */
+      }
+      this.setState({
+        status: diagnostic.kind === 'offline' ? 'offline' : 'error',
+        lastError: diagnostic.kind,
+        sessionReady: true,
+      });
+    }
+    return this.getState();
+  }
+
+  private async signOutSqliteAuth(): Promise<{ ok: true } | { ok: false; error: 'unexpected'; reason?: CloudErrorKind }> {
+    const epoch = this.bumpSession();
+    try {
+      await this.auth.signOut();
+      const { signOutNativeSqlitePreviewAccount } = await import('../sqlitePreview/nativeAccountSession.ts');
+      await signOutNativeSqlitePreviewAccount();
+      if (!this.sessionIsCurrent(epoch)) return { ok: true };
+      this.setState({
+        user: null,
+        status: this.auth.configured ? 'signed_out' : 'unconfigured',
+        pendingConfirmationEmail: null,
+        pendingConfirmationReason: null,
+        lastError: null,
+        sessionReady: true,
+        verifiedGuest: true,
+      });
+      return { ok: true };
+    } catch (error) {
+      const diagnostic = reportCloudError('signout.sqlite', 'local', error);
+      this.setState({ lastError: diagnostic.kind, sessionReady: true });
+      return { ok: false, error: 'unexpected', reason: diagnostic.kind };
+    }
+  }
+
+  private async authenticateSqliteOnce(
+    email: string,
+    action: () => ReturnType<CloudAuth['signIn']>,
+    source: 'signup' | 'signin',
+    options?: { abandoned?: () => boolean },
+  ): Promise<CloudAuthResult> {
+    if (!this.auth.configured) {
+      this.setState({ status: 'unconfigured' });
+      return { ok: false, error: 'unconfigured' };
+    }
+    const epoch = this.bumpSession();
+    const result = await action();
+    if (!this.sessionIsCurrent(epoch) || options?.abandoned?.()) {
+      if (result.ok) await this.auth.signOut();
+      return { ok: false, error: 'unexpected' };
+    }
+    const needsConfirm =
+      !result.ok && (result.error === 'confirm_email' || result.error === 'email_not_confirmed');
+    if (!result.ok) {
+      if (result.error === 'confirm_email') markConfirmationEmailSent();
+      this.setState({
+        status: 'signed_out',
+        user: null,
+        lastError: null,
+        pendingConfirmationEmail: needsConfirm ? email.trim() : null,
+        pendingConfirmationReason: needsConfirm ? source : null,
+        sessionReady: true,
+      });
+      return result;
+    }
+    if (!this.hasAuthenticatedSession()) {
+      markConfirmationEmailSent();
+      this.setState({
+        status: 'signed_out',
+        user: null,
+        pendingConfirmationEmail: email.trim(),
+        pendingConfirmationReason: 'signup',
+        sessionReady: true,
+      });
+      return { ok: false, error: 'confirm_email', email: email.trim() };
+    }
+    try {
+      const { admitNativeRemoteAccount } = await import('../sqlitePreview/nativeAccountSession.ts');
+      await admitNativeRemoteAccount(result.user.id);
+    } catch (error) {
+      await this.auth.signOut();
+      const diagnostic = reportCloudError('auth.sqlite_owner', 'local', error);
+      this.setState({ user: null, status: 'signed_out', lastError: 'local_save_failed', sessionReady: true });
+      return { ok: false, error: 'local_save_failed', message: diagnostic.kind };
+    }
+    if (!this.sessionIsCurrent(epoch)) return { ok: false, error: 'unexpected' };
+    setAuthDraftEmail('');
+    this.setState({
+      user: result.user,
+      verifiedGuest: false,
+      switchingWorkspace: false,
+      lastSyncedAt: null,
+      status: 'synced',
+      lastError: null,
+      pendingConfirmationEmail: null,
+      pendingConfirmationReason: null,
+      sessionReady: true,
+    });
+    await applySignupProfile(this.storage, result.user, () => this.sessionIsCurrent(epoch));
+    await this.mirrorProfile();
+    if (this.sessionIsCurrent(epoch)) await this.settleAccountLifecycle();
+    return result;
+  }
+
   private async authenticateOnce(
     email: string,
     action: () => ReturnType<CloudAuth['signIn']>,
     source: 'signup' | 'signin',
     options?: { abandoned?: () => boolean },
   ) {
+    if (isSqlitePreviewRuntime()) return this.authenticateSqliteOnce(email, action, source, options);
     if (!this.auth.configured) {
       this.setState({ status: 'unconfigured' });
       return { ok: false as const, error: 'unconfigured' as const };
@@ -1227,6 +1405,7 @@ export class CloudSyncEngine {
   }
 
   sync(options?: { allowCellular?: boolean; automatic?: boolean }): Promise<CloudEngineState> {
+    if (isCloudSyncDisabled() || isSqlitePreviewRuntime()) return Promise.resolve(this.getState());
     if(this.isolated || this.disposed || this.state.switchingWorkspace)return Promise.resolve(this.getState());
     if (this.personalBackupHold) return Promise.resolve(this.getState());
     if (options?.automatic && this.quotaBlocked) return Promise.resolve(this.getState());

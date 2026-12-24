@@ -1,12 +1,15 @@
 /**
- * Native SQLite Essai account session.
- * Local fictional accounts only. Supabase, sync, and cloud backup stay closed.
+ * Native SQLite account session for AnyChess Preview and AnyChess Dev.
+ * Local fictional accounts stay available to retained tests.
+ * Product sign-in binds the SQLite owner to the Supabase user id.
+ * Business sync and cloud backup stay closed.
  */
 import { SQLITE_PREVIEW_OWNER, SQLITE_PREVIEW_SESSION_DB_NAME } from './constants.ts';
 import {
   createSqlitePreviewAccount,
   readActiveOwnerSession,
   resumeSqlitePreviewOwnerTransition,
+  openRemoteSqlitePreviewAccount,
   signInSqlitePreviewAccount,
   signOutSqlitePreviewAccount,
   type AccountSessionDeps,
@@ -14,6 +17,7 @@ import {
 import { databaseNameForOwner } from './ownerFiles.ts';
 import {
   admitSqlitePreviewSpace,
+  admittedGuestSpace,
   beginSqlitePreviewOwnerTransition,
   bindSqlitePreviewDatabaseOpener,
   closeSharedGuestDatabase,
@@ -33,6 +37,7 @@ import { readLocalAccountEmail } from './accountDirectory.ts';
 import { bindGuestProductStorage } from './bindGuestProductStorage.ts';
 import type { GuestSpaceResult } from './guestSpace.ts';
 import { readNativeIdentity } from './schemaGuard.ts';
+import { ownerIdFromSupabaseUser } from './remoteOwner.ts';
 
 let sessionDb: Awaited<ReturnType<typeof openNativeSqlitePreviewCoordinatorDatabase>> | null = null;
 let coordinatorDb: Awaited<ReturnType<typeof openNativeSqlitePreviewCoordinatorDatabase>> | null = null;
@@ -214,6 +219,49 @@ export async function signInNativeSqlitePreviewAccount(email: string, password: 
     return signed;
   } finally {
     endSqlitePreviewOwnerTransition();
+  }
+}
+
+let remoteAdmission: Promise<GuestSpaceResult> | null = null;
+
+export function remoteAccountAdmissionInFlight(): boolean {
+  return remoteAdmission != null;
+}
+
+/** Bind the local SQLite owner to a Supabase user. Same user id, same owner, on Dev and Preview. */
+export async function admitNativeRemoteAccount(userId: string): Promise<GuestSpaceResult> {
+  const owner = ownerIdFromSupabaseUser(userId);
+  const current = admittedGuestSpace();
+  if (current?.status !== 'protected' && current?.owner === owner && current.spaceId) return current;
+  if (remoteAdmission) return remoteAdmission;
+  remoteAdmission = (async () => {
+    try {
+      const space = await openRemoteSqlitePreviewAccount(await nativeDeps(), owner, false);
+      return await afterOwnerChange(space);
+    } finally {
+      endSqlitePreviewOwnerTransition();
+      remoteAdmission = null;
+    }
+  })();
+  return remoteAdmission;
+}
+
+/** After a confirmed remote deletion, drop only that account file. Guest data stays. */
+export async function purgeNativeRemoteAccount(userId: string): Promise<void> {
+  const owner = ownerIdFromSupabaseUser(userId);
+  const current = admittedGuestSpace();
+  if (current?.owner === owner) await signOutNativeSqlitePreviewAccount();
+  await removeIncompleteAccountDatabase(databaseNameForOwner(owner));
+}
+
+export async function reconcileNativeAuthOwner(userId: string | null): Promise<void> {
+  if (userId) {
+    await admitNativeRemoteAccount(userId);
+    return;
+  }
+  const current = admittedGuestSpace();
+  if (current?.owner && current.owner !== SQLITE_PREVIEW_OWNER) {
+    await signOutNativeSqlitePreviewAccount();
   }
 }
 

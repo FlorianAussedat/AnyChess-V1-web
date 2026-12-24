@@ -389,6 +389,27 @@ export async function signOutSqlitePreviewAccount(
   return switchSqlitePreviewOwner(deps, SQLITE_PREVIEW_OWNER, faults);
 }
 
+/**
+ * Open the local file for a Supabase user. No password is stored on the device.
+ * Guest data is copied only when the caller asks for that adoption.
+ */
+export async function openRemoteSqlitePreviewAccount(
+  deps: AccountSessionDeps,
+  ownerId: string,
+  adoptGuest = false,
+  faults?: AccountTransitionFaults,
+): Promise<GuestSpaceResult> {
+  return serialize(async () => {
+    await ensureAccountDirectorySchema(deps.sessionDb);
+    const current = await readSessionRow(deps.sessionDb);
+    if (current?.state === 'open' && current.owner === ownerId && (await deps.databaseExists(ownerId))) {
+      return openOwner(deps, ownerId);
+    }
+    await finishAccountFile(deps, ownerId, adoptGuest);
+    return switchOwnerUnlocked(deps, ownerId, faults);
+  });
+}
+
 export function guestDatabaseFileName(): string {
   return SQLITE_PREVIEW_DB_NAME;
 }
