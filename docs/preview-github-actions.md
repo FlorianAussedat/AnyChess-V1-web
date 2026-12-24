@@ -13,7 +13,7 @@ Aucune compilation n’est lancée par le seul merge de documentation. Le workfl
 | Identité | `com.anychess.next.preview`, scheme `anychessnextpreview`, version `0.1.0`, versionCode initial `1` |
 | Moteur | `eas build --platform android --profile preview --local` |
 | Toolchain | SDK/NDK/CMake/build-tools sur le runner hôte (JDK 17, platform 36, build-tools 36.0.0, NDK 27.1.12297006, CMake 3.22.1) |
-| Signature | `credentialsSource: local` → keystore dédié `anychess-next-preview`. Le keystore EAS historique `iojq1fDJAw` n’est pas utilisé et n’est pas modifié. |
+| Signature | `credentialsSource: local`. EAS CLI 28.2.0 lit `credentials.json` et injecte le keystore dédié `anychess-next-preview` dans le worker. Le plugin Gradle vérifie seulement le certificat. Le keystore EAS historique `iojq1fDJAw` n’est pas utilisé et n’est pas modifié. |
 | Environnement | hors ligne : pas d’URL Supabase, pas de clé anon, pas d’URL de confirmation |
 | Déclenchement | manuel ; modes `build` et `publish-existing` |
 | Permissions | build = `contents: read` ; publish = `contents: write` |
@@ -37,14 +37,19 @@ Les mots de passe et le keystore restent hors Git. Le dépôt ne contient que l�
 
 ## Déclencher une Preview
 
-Uniquement après autorisation :
+Uniquement après autorisation explicite de compilation :
 
-1. Vérifier que le SHA applicatif est de confiance, ou l’ajouter à `TRUSTED_SHAS`.
-2. Actions → **Preview APK** → Run workflow.
-3. `mode` = `build`.
-4. `git_ref` = SHA applicatif exact. Ne jamais laisser vide.
-5. `expected_version_code` = `1` pour la première APK 0.1.0.
-6. `publish_release` = false pour le premier essai.
+1. Choisir le SHA applicatif exact à compiler. Ne pas utiliser le tip d’une branche de fonctionnalité.
+2. Si ce SHA n’est pas déjà un ancêtre de `main` ou `major-update/0.0.8`, l’ajouter seul dans `TRUSTED_SHAS` du workflow, sur la révision qui exécute le workflow. Ne pas y mettre un nom de branche.
+3. Vérifier que les secrets `EXPO_TOKEN` et `ANYCHESS_NEXT_PREVIEW_*` existent. Ne jamais coller leur valeur.
+4. Vérifier la correspondance Expo : le slug local Preview doit être celui du projet EAS utilisé. Un écart bloque la compilation. Aucun projet distant n’est modifié par le workflow.
+5. Actions → **Preview APK** → Run workflow.
+6. `mode` = `build`.
+7. `git_ref` = SHA applicatif exact. Ne jamais laisser vide.
+8. `expected_version_code` = `1` pour la première APK 0.1.0.
+9. `publish_release` = false pour le premier essai.
+
+Tant que la compilation n’est pas autorisée, le SHA courant n’est pas ajouté à `TRUSTED_SHAS`.
 
 Provenance : le SHA applicatif est transmis au worker EAS via `ci/preview-app-git-sha.txt` et `eas.json`. Le plugin écrit `assets/anychess-git-sha.txt`. Si la compile réussit mais le gate échoue, un artefact `*-DIAG-UNVERIFIED-*` est uploadé et ne doit pas être publié.
 

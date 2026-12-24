@@ -60,6 +60,16 @@ expect(workflow.includes('com.anychess.next.preview'), 'workflow Preview package
 expect(workflow.includes('signing/next-preview-release-cert.json'), 'workflow dedicated cert');
 expect(workflow.includes('ANYCHESS_NEXT_PREVIEW_KEYSTORE_BASE64'), 'workflow dedicated signing secret');
 expect(workflow.includes("credentialsSource !== 'local'"), 'workflow local credentials gate');
+expect(workflow.includes('write-preview-eas-credentials.mjs'), 'workflow writes credentials.json for EAS CLI');
+expect(workflow.includes('assert-preview-eas-credentials.mjs'), 'workflow checks EAS local credentials');
+expect(workflow.includes('check-preview-expo-project.mjs'), 'workflow read-only Expo project check');
+expect(workflow.includes('scrub-preview-signing.mjs'), 'workflow scrubs temporary signing files');
+expect(!workflow.includes('next-preview-release.env'), 'workflow no longer writes a second Gradle signing env');
+const previewPlugin = read(path.join(mobileRoot, 'plugins/withPreviewSigning.js'));
+expect(!previewPlugin.includes('injectDedicatedSigning'), 'Preview plugin does not inject Gradle passwords');
+expect(previewPlugin.includes('injectPreviewSigningGuard'), 'Preview plugin keeps the certificate guard');
+const mobileIgnore = read(path.join(mobileRoot, '.gitignore'));
+expect(mobileIgnore.includes('credentials.json'), 'credentials.json is gitignored');
 expect(workflow.includes('Preview 0.1.0 offline profile must not embed Supabase'), 'workflow offline gate');
 expect(workflow.includes('AnyChess-Preview-0.1.0-vc'), 'workflow 0.1.0 artifact name');
 expect(!workflow.includes('com.anychess.preview'), 'workflow no longer targets historical package');

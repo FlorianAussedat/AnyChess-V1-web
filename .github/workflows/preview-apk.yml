@@ -419,18 +419,9 @@ jobs:
             echo "::error::Missing dedicated Preview 0.1.0 signing secrets"
             exit 1
           fi
-          mkdir -p .signing
-          printf '%s' "${ANYCHESS_NEXT_PREVIEW_KEYSTORE_BASE64}" | base64 -d > .signing/anychess-next-preview-release.jks
-          chmod 600 .signing/anychess-next-preview-release.jks
-          alias_name="${ANYCHESS_NEXT_PREVIEW_KEY_ALIAS:-anychess-next-preview}"
-          umask 077
-          {
-            printf 'ANYCHESS_NEXT_PREVIEW_STORE_FILE=%s\n' '.signing/anychess-next-preview-release.jks'
-            printf 'ANYCHESS_NEXT_PREVIEW_STORE_PASSWORD=%s\n' "${ANYCHESS_NEXT_PREVIEW_STORE_PASSWORD}"
-            printf 'ANYCHESS_NEXT_PREVIEW_KEY_ALIAS=%s\n' "${alias_name}"
-            printf 'ANYCHESS_NEXT_PREVIEW_KEY_PASSWORD=%s\n' "${ANYCHESS_NEXT_PREVIEW_KEY_PASSWORD}"
-          } > .signing/next-preview-release.env
-          chmod 600 .signing/next-preview-release.env
+          # EAS CLI 28.2.0 + credentialsSource=local reads credentials.json on the host
+          # and injects the keystore into the worker. Do not also write Gradle passwords.
+          node scripts/write-preview-eas-credentials.mjs
           {
             echo "EXPO_PUBLIC_APP_CLIENT=preview"
             echo "EXPO_PUBLIC_ANYCHESS_VARIANT=preview"
@@ -465,11 +456,17 @@ jobs:
 
       - name: Blocking Preview gates (always)
         working-directory: artifacts/mobile
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EAS_CLI_ROOT: /usr/lib/node_modules/eas-cli
         run: |
           set -euo pipefail
           node scripts/check-preview-build.mjs --local --require-eas
+          EAS_CLI_ROOT="$(npm root -g)/eas-cli" node scripts/assert-preview-eas-credentials.mjs
+          node scripts/check-preview-expo-project.mjs
           node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test \
-            scripts/__tests__/verifyPreviewApk.test.mjs
+            scripts/__tests__/verifyPreviewApk.test.mjs \
+            scripts/__tests__/previewEasCredentials.test.mjs
 
       - name: Optional Preview typecheck / variant tests
         if: ${{ inputs.run_tests }}
@@ -552,7 +549,7 @@ jobs:
           }
           console.log('Pre-build Expo Preview config gitSha OK (matches app commit; plugin present)');
           NODE
-          # credentialsSource=local → dedicated 0.1.0 Preview keystore, never the historical EAS key.
+          # credentialsSource=local → EAS CLI reads credentials.json and injects the dedicated keystore.
           eas build \
             --platform android \
             --profile preview \
@@ -571,43 +568,24 @@ jobs:
           } >> "${GITHUB_STEP_SUMMARY}"
           test -f "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}/AnyChess-Preview.apk"
           # Scrub .env; restore tracked placeholders (never leave a real SHA or secrets on disk).
-          rm -f .env .env.local lib/app/ci-git-sha.txt || true
+          rm -f .env .env.local credentials.json lib/app/ci-git-sha.txt || true
           printf 'local\n' > ci/preview-app-git-sha.txt
           git checkout -- eas.json 2>/dev/null || true
 
-      - name: Scrub local keystores after EAS local (separate from compile)
-        if: ${{ always() && steps.eas-build.conclusion != 'skipped' }}
+      - name: Scrub temporary Preview signing files
+        if: ${{ always() }}
+        working-directory: artifacts/mobile
         env:
           EAS_LOCAL_BUILD_WORKINGDIR: ${{ env.EAS_LOCAL_BUILD_WORKINGDIR }}
           EAS_LOCAL_BUILD_ARTIFACTS_DIR: ${{ env.EAS_LOCAL_BUILD_ARTIFACTS_DIR }}
         run: |
           set -euo pipefail
-          # EAS often removes EAS_LOCAL_BUILD_WORKINGDIR after success. A multi-root `find`
-          # then exits 1; with `set -o pipefail` that failed the whole build step after
-          # "Build successful" (run 48681994611). Scrub each root independently.
-          scrub_keystores() {
-            local root="$1"
-            if [ ! -d "${root}" ]; then
-              echo "Skip keystore scrub: ${root} absent"
-              return 0
-            fi
-            local count=0
-            local f
-            while IFS= read -r -d '' f; do
-              rm -f -- "${f}"
-              count=$((count + 1))
-              echo "Removed credential file path (contents not logged)"
-            done < <(find "${root}" -type f \( -name '*.jks' -o -name '*.keystore' \) -print0 2>/dev/null || true)
-            echo "Scrubbed ${count} keystore file(s) under ${root}"
-          }
-          scrub_keystores "${EAS_LOCAL_BUILD_WORKINGDIR}"
-          scrub_keystores "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}"
-          # Refuse to continue to upload if credentials remain next to the APK.
+          node scripts/scrub-preview-signing.mjs
           if [ -d "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}" ]; then
             while IFS= read -r -d '' f; do
               echo "::error::Credential-like file remains in artifacts directory after scrub"
               exit 1
-            done < <(find "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}" -type f \( -name '*.jks' -o -name '*.keystore' \) -print0 2>/dev/null || true)
+            done < <(find "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}" -type f \( -name '*.jks' -o -name '*.keystore' -o -name 'credentials.json' \) -print0 2>/dev/null || true)
           fi
 
       # Save reusable deps even when a later verify step fails (post cache is skipped on job failure).
