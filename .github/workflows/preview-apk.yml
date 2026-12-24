@@ -73,9 +73,9 @@ env:
   ORG_GRADLE_PROJECT_org.gradle.jvmargs: -Xmx4g -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8
   TRUSTED_BRANCHES: main major-update/0.0.8
   # Exact compile SHAs only. Do not add feature branch names here.
-  # fc27c516: Preview 0.0.9 vc32 candidate, backup/sync fixes from #237,
-  # post-install SQLite arming still disarmed. CI 3/3 green.
-  TRUSTED_SHAS: fc27c5164753a7a400afc77c6fd062385726efd5
+  # bcac2c44: AnyChess 0.1.0 Preview/Dev identities, slug anychess, dedicated signing.
+  # Authorized for the first experimental 0.1.0 compilation. git_ref stays this app SHA.
+  TRUSTED_SHAS: bcac2c441afad21be432d98a577557e7c810fb7f
   PREVIEW_EAS_PROJECT_ID: f42b44f4-73ce-4752-82d9-38d12f094d55
   EAS_LOCAL_BUILD_WORKINGDIR: /tmp/eas-local-preview-work
   EAS_LOCAL_BUILD_ARTIFACTS_DIR: /tmp/anychess-preview-out

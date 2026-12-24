@@ -58,3 +58,6 @@ artifacts/releases/*.sha256
 
 # Local signing recovery copies. Never commit archives, passphrases, or keystores.
 signing-recovery/
+
+# Local APK download copies. Never commit built packages.
+apk-release/
