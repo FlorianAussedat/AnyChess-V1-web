@@ -60,16 +60,25 @@ export async function checkPreviewExpoProject({ env = process.env } = {}) {
   }
 
   const previewSlugProject = await lookup(preview.slug);
-  const devSlugProject = await lookup(dev.slug);
   const mismatches = [];
   if (preview.owner !== EXPECTED_OWNER) mismatches.push('local Preview owner');
+  if (preview.extra?.eas?.projectId !== EXPECTED_PROJECT_ID) mismatches.push('local Preview project id');
   if (remote.ownerAccount?.name !== EXPECTED_OWNER) mismatches.push('remote project owner');
   if (remote.id !== EXPECTED_PROJECT_ID) mismatches.push('remote project id');
-  if (preview.slug !== remote.slug) {
+  if (preview.slug !== 'anychess' || preview.slug !== remote.slug) {
     mismatches.push(`Preview slug ${preview.slug} != remote slug ${remote.slug}`);
   }
-  if (!previewSlugProject) mismatches.push(`no Expo project @${EXPECTED_OWNER}/${preview.slug}`);
-  if (!devSlugProject) mismatches.push(`no Expo project @${EXPECTED_OWNER}/${dev.slug}`);
+  if (preview.android?.package !== PREVIEW.package || preview.scheme !== PREVIEW.scheme) {
+    mismatches.push('Preview package or scheme changed');
+  }
+  if (!previewSlugProject || previewSlugProject.id !== EXPECTED_PROJECT_ID) {
+    mismatches.push(`Expo project @${EXPECTED_OWNER}/${preview.slug} does not match the existing project id`);
+  }
+  // Dev stays on the local Metro path. No extra Expo project is required.
+  if (dev.extra?.eas?.projectId) mismatches.push('Dev must not attach an Expo project id');
+  if (dev.slug !== DEV.slug || dev.scheme !== DEV.scheme || dev.android?.package !== DEV.package) {
+    mismatches.push('Dev local identity changed');
+  }
 
   return {
     tokenUser: username,
@@ -82,7 +91,7 @@ export async function checkPreviewExpoProject({ env = process.env } = {}) {
     devSlug: dev.slug,
     devPackage: DEV.package,
     previewSlugProject: previewSlugProject?.fullName || null,
-    devSlugProject: devSlugProject?.fullName || null,
+    devRequiresExpoProject: false,
     mismatches,
   };
 }
@@ -93,7 +102,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.log(`[anychess preview] Expo token user ${result.tokenUser}`);
     console.log(`[anychess preview] remote project ${result.remoteFullName} slug=${result.remoteSlug} owner=${result.owner}`);
     console.log(`[anychess preview] local Preview slug=${result.previewSlug} package=${result.previewPackage}`);
-    console.log(`[anychess preview] local Dev slug=${result.devSlug} package=${result.devPackage}`);
+    console.log(`[anychess preview] local Dev slug=${result.devSlug} package=${result.devPackage} metro-only`);
     if (result.mismatches.length) {
       for (const item of result.mismatches) console.error(`[anychess preview] Expo mismatch: ${item}`);
       console.error('[anychess preview] Remote Expo projects were not modified.');

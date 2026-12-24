@@ -12,6 +12,7 @@ Ce lot ouvre une nouvelle lignée Android. Il ne compile aucune APK, ne fusionne
 | --- | --- | --- |
 | Package | `com.anychess.next.preview` | `com.anychess.next.dev` |
 | Scheme | `anychessnextpreview` | `anychessnextdev` |
+| Slug Expo | `anychess` | `anychessnextdev` |
 | Scheme Metro | aucun | `exp+anychessnextdev` |
 | Version | `0.1.0` | `0.1.0` |
 | versionCode | `1` | `1` |
@@ -66,8 +67,8 @@ Les sources locales de confirmation (`outcome.ts`, `site/auth/confirm.html`) ouv
 
 ## Validation
 
-- `expo config` Preview : `com.anychess.next.preview`, `anychessnextpreview`, `0.1.0`, versionCode 1, sans `expo-dev-client`.
-- `expo config` Dev : `com.anychess.next.dev`, `anychessnextdev`, `0.1.0`, versionCode 1, avec `expo-dev-client`.
+- `expo config` Preview : `com.anychess.next.preview`, scheme `anychessnextpreview`, slug `anychess`, projectId `f42b44f4-73ce-4752-82d9-38d12f094d55`, `0.1.0`, versionCode 1, sans `expo-dev-client`.
+- `expo config` Dev : `com.anychess.next.dev`, scheme `anychessnextdev`, slug `anychessnextdev`, sans projectId, `0.1.0`, versionCode 1, avec `expo-dev-client`. Metro local uniquement.
 - `node scripts/check-android-autolinking.mjs` : Dev resolve contient les 4 modules Development Client ; Preview resolve les contient encore tant que l’exclusion Gradle n’est pas appliquée, puis les perd avec la même liste d’exclusion que le build Preview.
 - `node scripts/check-android-pipeline.mjs` : workflow, EAS, identités et vérificateurs alignés.
 - `pnpm run typecheck` : code 0.

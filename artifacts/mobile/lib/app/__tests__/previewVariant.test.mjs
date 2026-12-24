@@ -154,7 +154,7 @@ it('adds a Preview EAS APK Release profile with dedicated local credentials and 
   delete process.env.ANYCHESS_PREVIEW_EAS_PROJECT_ID;delete process.env.ANYCHESS_PREVIEW_EAS_OWNER;
   const linked = resolveAndroidVariant('preview').expo;
   assert.equal(linked.owner,'anychess');
-  assert.equal(linked.slug,'anychessnextpreview');
+  assert.equal(linked.slug,'anychess');
   assert.equal(linked.extra.eas.projectId,'f42b44f4-73ce-4752-82d9-38d12f094d55');
   assert.equal(c.env.ANYCHESS_PREVIEW_EAS_OWNER,linked.owner);
   assert.equal(c.env.ANYCHESS_PREVIEW_EAS_PROJECT_ID,linked.extra.eas.projectId);

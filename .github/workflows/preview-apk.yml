@@ -443,7 +443,7 @@ jobs:
             console.error('Source versionCode', config.android.versionCode, '!= expected', expected);
             process.exit(1);
           }
-          if (config.android.package !== 'com.anychess.next.preview' || config.version !== '0.1.0' || config.scheme !== 'anychessnextpreview') {
+          if (config.android.package !== 'com.anychess.next.preview' || config.version !== '0.1.0' || config.scheme !== 'anychessnextpreview' || config.slug !== 'anychess') {
             console.error('Unexpected Preview identity', config.android.package, config.version);
             process.exit(1);
           }

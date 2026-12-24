@@ -20,32 +20,52 @@ Mécanisme unique retenu :
 
 Les tests `scripts/__tests__/previewEasCredentials.test.mjs` appellent le lecteur réel d’EAS CLI 28.2.0.
 
-## Expo, lecture seule
+## Expo, projet conservé
 
-Jeton lu : compte `anychess`, propriétaire du compte `anychess`.
+Le projet Expo existant `@anychess/anychess` est conservé.
 
-| Élément | Valeur distante | Valeur locale |
-| --- | --- | --- |
-| Projet | `@anychess/anychess` | projectId `f42b44f4-73ce-4752-82d9-38d12f094d55` |
-| Slug Preview | `anychess` | `anychessnextpreview` |
-| Slug Dev | aucun projet | `anychessnextdev` |
+| Élément | Valeur |
+| --- | --- |
+| Projet | `@anychess/anychess` |
+| projectId | `f42b44f4-73ce-4752-82d9-38d12f094d55` |
+| owner | `anychess` |
+| Slug Preview | `anychess` |
+| Package Preview | `com.anychess.next.preview` |
+| Scheme Preview | `anychessnextpreview` |
+| Slug Dev | `anychessnextdev` |
+| Package Dev | `com.anychess.next.dev` |
+| Scheme Dev | `anychessnextdev` |
 
-`@anychess/anychessnextpreview` et `@anychess/anychessnextdev` n’existent pas. Aucun projet distant n’a été créé ni renommé.
+Le contrôle en lecture seule confirme que le slug local Preview, le projectId et l’owner correspondent au projet distant. Aucun projet Expo n’a été créé ni renommé.
 
-Corrections possibles, toutes soumises à votre autorisation :
-
-1. Créer les projets Expo des nouveaux slugs, puis renseigner leurs projectId.
-2. Renommer le slug du projet existant `anychess` vers `anychessnextpreview`.
-3. Rétablir le slug local Preview à `anychess` pour réutiliser le projet existant, sans changer le package ni le scheme.
-
-Tant qu’un de ces choix n’est pas fait, `eas build` refusera la Preview pour écart de slug.
+AnyChess Dev reste sur le parcours local Metro. Aucun projet Expo supplémentaire n’est créé. Les liens d’authentification restent liés aux schemes dédiés, pas au slug.
 
 ## Signatures
 
 Les deux keystores privés sont présents et correspondent aux empreintes publiques. Le certificat historique Preview est inchangé.
 
-La procédure de sauvegarde chiffrée et de restauration est dans `docs/0.1.0/lot02bis-signing-custody.md`. Elle doit être faite sous votre contrôle, avant destruction de l’environnement qui détient encore les fichiers privés.
+Une sauvegarde chiffrée AES-256 a été créée hors Git. L’archive contient les deux keystores et leurs fichiers d’environnement. La phrase de passe n’est pas dans le dépôt, ni dans le rapport, ni dans la conversation. La restauration de cette archive retrouve les empreintes publiques.
 
-## Autoriser plus tard un SHA de compilation
+Procédure et empreinte de l’archive : `docs/0.1.0/lot02bis-signing-custody.md`.
 
-Voir `docs/preview-github-actions.md`. Le SHA de ce lot n’est pas ajouté à `TRUSTED_SHAS`.
+## Secrets GitHub et autorisation du SHA
+
+Les secrets Preview à déposer, uniquement dans GitHub Settings :
+
+- `EXPO_TOKEN`
+- `ANYCHESS_NEXT_PREVIEW_KEYSTORE_BASE64`
+- `ANYCHESS_NEXT_PREVIEW_STORE_PASSWORD`
+- `ANYCHESS_NEXT_PREVIEW_KEY_ALIAS`
+- `ANYCHESS_NEXT_PREVIEW_KEY_PASSWORD`
+
+Cet agent ne peut ni lister ni écrire ces secrets. Aucune valeur n’est publiée.
+
+Parcours d’autorisation, après votre copie personnelle de la sauvegarde :
+
+1. Confirmer que l’archive se déchiffre et que les empreintes publiques correspondent.
+2. Déposer les secrets GitHub, sans coller leur valeur dans un commentaire, une issue ou cette conversation.
+3. Autoriser explicitement la compilation du SHA de tête de cette PR.
+4. Seulement après cette autorisation, ajouter ce SHA seul dans `TRUSTED_SHAS`.
+5. Déclencher le workflow Preview avec `git_ref` égal à ce SHA exact.
+
+Tant que la compilation n’est pas autorisée, le SHA n’est pas ajouté à `TRUSTED_SHAS`. Voir `docs/preview-github-actions.md`.

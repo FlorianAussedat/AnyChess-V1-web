@@ -29,7 +29,7 @@ const PREVIEW = {
   name: 'AnyChess Preview',
   package: 'com.anychess.next.preview',
   scheme: 'anychessnextpreview',
-  slug: 'anychessnextpreview',
+  slug: 'anychess',
   version: APP_VERSION,
   versionCode: 1,
   dataSpace: 'preview',

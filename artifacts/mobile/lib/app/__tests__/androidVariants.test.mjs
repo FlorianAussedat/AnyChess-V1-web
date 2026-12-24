@@ -39,7 +39,7 @@ describe('Android install variants', () => {
     assert.equal(dev.expo.scheme, 'anychessnextdev');
     assert.equal(preview.expo.scheme, 'anychessnextpreview');
     assert.equal(dev.expo.slug, 'anychessnextdev');
-    assert.equal(preview.expo.slug, 'anychessnextpreview');
+    assert.equal(preview.expo.slug, 'anychess');
     assert.equal(dev.expo.extra.metroScheme, 'exp+anychessnextdev');
     assert.equal(preview.expo.extra.authScheme, 'anychessnextpreview');
     assert.equal(dev.expo.extra.dataSpace, 'dev');

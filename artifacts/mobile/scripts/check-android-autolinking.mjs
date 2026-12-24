@@ -82,7 +82,7 @@ if (devExpo.android?.package !== devConfig.android.package) {
 if (devExpo.scheme !== 'anychessnextdev' || previewExpo.scheme !== 'anychessnextpreview') {
   throw new Error('Expo schemes do not match the 0.1.0 identities');
 }
-if (devExpo.slug !== 'anychessnextdev' || previewExpo.slug !== 'anychessnextpreview') {
+if (devExpo.slug !== 'anychessnextdev' || previewExpo.slug !== 'anychess') {
   throw new Error('Expo slugs do not match the 0.1.0 identities');
 }
 for (const name of DEV_CLIENT_MODULES) {

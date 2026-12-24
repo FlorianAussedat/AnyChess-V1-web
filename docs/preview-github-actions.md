@@ -10,7 +10,7 @@ Aucune compilation n’est lancée par le seul merge de documentation. Le workfl
 
 | Choix | Détail |
 | --- | --- |
-| Identité | `com.anychess.next.preview`, scheme `anychessnextpreview`, version `0.1.0`, versionCode initial `1` |
+| Identité | `com.anychess.next.preview`, scheme `anychessnextpreview`, slug Expo `anychess`, version `0.1.0`, versionCode initial `1` |
 | Moteur | `eas build --platform android --profile preview --local` |
 | Toolchain | SDK/NDK/CMake/build-tools sur le runner hôte (JDK 17, platform 36, build-tools 36.0.0, NDK 27.1.12297006, CMake 3.22.1) |
 | Signature | `credentialsSource: local`. EAS CLI 28.2.0 lit `credentials.json` et injecte le keystore dédié `anychess-next-preview` dans le worker. Le plugin Gradle vérifie seulement le certificat. Le keystore EAS historique `iojq1fDJAw` n’est pas utilisé et n’est pas modifié. |
@@ -42,7 +42,7 @@ Uniquement après autorisation explicite de compilation :
 1. Choisir le SHA applicatif exact à compiler. Ne pas utiliser le tip d’une branche de fonctionnalité.
 2. Si ce SHA n’est pas déjà un ancêtre de `main` ou `major-update/0.0.8`, l’ajouter seul dans `TRUSTED_SHAS` du workflow, sur la révision qui exécute le workflow. Ne pas y mettre un nom de branche.
 3. Vérifier que les secrets `EXPO_TOKEN` et `ANYCHESS_NEXT_PREVIEW_*` existent. Ne jamais coller leur valeur.
-4. Vérifier la correspondance Expo : le slug local Preview doit être celui du projet EAS utilisé. Un écart bloque la compilation. Aucun projet distant n’est modifié par le workflow.
+4. Vérifier la correspondance Expo : Preview doit rester sur le projet `@anychess/anychess`, slug `anychess`, projectId `f42b44f4-73ce-4752-82d9-38d12f094d55`. Un écart bloque la compilation. Aucun projet distant n’est modifié par le workflow. Dev reste sur Metro et n’exige pas de projet Expo.
 5. Actions → **Preview APK** → Run workflow.
 6. `mode` = `build`.
 7. `git_ref` = SHA applicatif exact. Ne jamais laisser vide.
