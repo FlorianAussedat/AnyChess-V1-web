@@ -67,6 +67,7 @@ import type {
   CloudRemote,
   CloudSyncStatus,
   CloudUser,
+  AuthSessionVerdict,
   PendingConfirmationReason,
 } from './types.ts';
 
@@ -133,6 +134,7 @@ export class CloudSyncEngine {
   private readonly failedLocalKeys = new Set<string>();
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
   private syncing = false;
+  private revalidateFlight: Promise<CloudEngineState> | null = null;
   private authFlight: Promise<CloudAuthResult> | null = null;
   private authFlightEpoch = 0;
   private authFlightKey = '';
@@ -399,6 +401,113 @@ export class CloudSyncEngine {
 
   async probeAuthAccount(): Promise<'exists' | 'gone' | 'unknown'> {
     return this.auth.probeAccount?.() ?? 'unknown';
+  }
+
+  /** Revalidate the auth session without touching business synchronization. */
+  revalidateAuth(): Promise<CloudEngineState> {
+    if (this.disposed || this.isolated) return Promise.resolve(this.getState());
+    if (this.revalidateFlight) return this.revalidateFlight;
+    const work = this.revalidateAuthOnce();
+    const wrapped = work.finally(() => {
+      if (this.revalidateFlight === wrapped) this.revalidateFlight = null;
+    });
+    this.revalidateFlight = wrapped;
+    return wrapped;
+  }
+
+  private async revalidateAuthOnce(): Promise<CloudEngineState> {
+    const epoch = this.sessionEpoch;
+    const user = this.state.user ?? (await this.auth.getUser());
+    if (!user || !this.sessionIsCurrent(epoch)) return this.getState();
+    if (!this.auth.inspectSession && !this.auth.probeAccount) return this.getState();
+    let verdict: AuthSessionVerdict = 'offline';
+    try {
+      if (this.auth.inspectSession) verdict = await this.auth.inspectSession();
+      else {
+        const probe = (await this.auth.probeAccount?.()) ?? 'unknown';
+        verdict = probe === 'exists' ? 'valid' : probe === 'gone' ? 'gone' : 'offline';
+      }
+    } catch {
+      verdict = 'offline';
+    }
+    if (!this.sessionIsCurrent(epoch)) return this.getState();
+    if (verdict === 'offline') {
+      this.setState({ user, status: 'offline', lastError: null, sessionReady: true });
+      return this.getState();
+    }
+    if (verdict === 'unavailable') {
+      this.setState({ user, status: 'error', lastError: 'unavailable', sessionReady: true });
+      return this.getState();
+    }
+    if (verdict === 'refused' || verdict === 'gone' || verdict === 'absent') {
+      if (isSqlitePreviewRuntime()) await this.signOutSqliteAuth();
+      else await this.signOut();
+      return this.getState();
+    }
+    const nextUser = (await this.auth.getUser()) ?? user;
+    const syncClosed = isCloudSyncDisabled() || isSqlitePreviewRuntime();
+    const status =
+      this.state.status === 'offline' || this.state.status === 'error' || syncClosed
+        ? syncClosed
+          ? 'synced'
+          : 'pending'
+        : this.state.status === 'signed_out'
+          ? 'synced'
+          : this.state.status;
+    this.setState({
+      user: nextUser,
+      status,
+      lastError: null,
+      sessionReady: true,
+      verifiedGuest: false,
+    });
+    await this.alignSharedProfile(nextUser, epoch);
+    if (this.sessionIsCurrent(epoch)) await this.settleAccountLifecycle();
+    return this.getState();
+  }
+
+  private async alignSharedProfile(user: CloudUser, epoch: number): Promise<void> {
+    const current = () => this.sessionIsCurrent(epoch) && this.state.user?.id === user.id;
+    await applySignupProfile(this.storage, user, current);
+    if (!current()) return;
+    let username: string | null = null;
+    try {
+      const raw = await this.storage.getItem(StorageKeys.userProfile.key);
+      username = raw ? (JSON.parse(raw) as { username?: string }).username?.trim() || null : null;
+    } catch {
+      username = null;
+    }
+    try {
+      if (username) await this.auth.publishRemoteUsername?.(username);
+      else {
+        const remote = (await this.auth.readRemoteUsername?.()) ?? null;
+        if (remote && current()) {
+          const update = (value: string | null) =>
+            JSON.stringify({
+              ...(value ? JSON.parse(value) : {}),
+              username: remote,
+              updatedAt: new Date().toISOString(),
+            });
+          if (this.storage.updateItem) await this.storage.updateItem(StorageKeys.userProfile.key, update);
+          else await this.storage.setItem(StorageKeys.userProfile.key, update(await this.storage.getItem(StorageKeys.userProfile.key)));
+        }
+      }
+    } catch {
+      // A temporary profile read must not close the local session.
+    }
+    const token = this.getAccessToken();
+    if (token && current()) {
+      try {
+        const { readPendingAvatar } = await import('../profile/avatarLocal.ts');
+        const { cacheRemoteAvatar } = await import('../profile/avatarRemote.ts');
+        if (!(await readPendingAvatar(this.storage, user.email))) {
+          await cacheRemoteAvatar({ storage: this.storage, userId: user.id, accessToken: token });
+        }
+      } catch {
+        // The next foreground pass retries the shared avatar.
+      }
+    }
+    if (current()) await this.mirrorProfile();
   }
 
   async readRefreshToken(): Promise<string | null> {
@@ -1142,28 +1251,15 @@ export class CloudSyncEngine {
       }
       if (this.auth.hydrate) await this.auth.hydrate();
       if (!this.sessionIsCurrent(epoch)) return this.getState();
-      let user = await this.auth.getUser();
-      let status: CloudEngineState['status'] = user ? 'synced' : 'signed_out';
-      if (user && this.auth.probeAccount) {
-        const probe = await this.auth.probeAccount();
-        if (!this.sessionIsCurrent(epoch)) return this.getState();
-        if (probe === 'gone') {
-          await this.auth.signOut();
-          user = null;
-          status = 'signed_out';
-        } else if (probe === 'unknown') {
-          // A saved session stays usable offline. Local account data is not deleted.
-          status = 'offline';
-        }
-      }
+      const user = await this.auth.getUser();
       this.setState({
         user,
-        status,
+        status: user ? 'offline' : 'signed_out',
         lastError: null,
         sessionReady: true,
         verifiedGuest: !user,
       });
-      if (user) await this.settleAccountLifecycle();
+      if (user) await this.revalidateAuth();
     } catch (error) {
       const diagnostic = reportCloudError('hydrate.sqlite', 'local', error);
       try {
@@ -1278,8 +1374,7 @@ export class CloudSyncEngine {
       pendingConfirmationReason: null,
       sessionReady: true,
     });
-    await applySignupProfile(this.storage, result.user, () => this.sessionIsCurrent(epoch));
-    await this.mirrorProfile();
+    await this.alignSharedProfile(result.user, epoch);
     if (this.sessionIsCurrent(epoch)) await this.settleAccountLifecycle();
     return result;
   }
@@ -1371,8 +1466,7 @@ export class CloudSyncEngine {
         pendingConfirmationReason: null,
         sessionReady: true,
       });
-      await applySignupProfile(this.storage, result.user, () => this.sessionIsCurrent(epoch));
-      await this.mirrorProfile();
+      await this.alignSharedProfile(result.user, epoch);
       if (!this.sessionIsCurrent(epoch)) return { ok: false as const, error: 'unexpected' as const };
       // Release before sync — performSync also takes the inter-op lock.
       cloudOperationCoordinator.endByToken(authToken);

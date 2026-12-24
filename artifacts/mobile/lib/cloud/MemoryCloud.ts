@@ -29,6 +29,8 @@ export class MemoryCloudAuth implements CloudAuth {
     return this.current;
   }
 
+  probeAccount?: () => Promise<'exists' | 'gone' | 'unknown'>;
+
   async signUp(email: string, password: string): Promise<CloudAuthResult> {
     const key = email.trim().toLowerCase();
     if (password.length < 6) return { ok: false, error: 'weak_password' };

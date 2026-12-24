@@ -98,7 +98,8 @@ export default function CreerCompteScreen() {
         updateUsername: async (username) => {
           await updateProfile({ username });
         },
-        signUp: (nextEmail, nextPassword) => cloud.signUp(nextEmail, nextPassword, { abandoned }),
+        signUp: (nextEmail, nextPassword, username) =>
+          cloud.signUp(nextEmail, nextPassword, { abandoned, username }),
       });
       if (abandoned()) return;
       setBusy(false);

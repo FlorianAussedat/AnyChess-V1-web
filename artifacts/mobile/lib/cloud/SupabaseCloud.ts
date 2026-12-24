@@ -21,6 +21,7 @@ import {
 import type {
   CloudAuth,
   AuthAttemptOptions,
+  AuthSessionVerdict,
   CloudAuthError,
   CloudAuthResult,
   CloudDocument,
@@ -30,6 +31,8 @@ import type {
   CloudSession,
   CloudUser,
 } from './types.ts';
+
+type RefreshOutcome = 'renewed' | 'offline' | 'unavailable' | 'refused';
 
 /**
  * Language stored on the new account (`raw_user_meta_data.language`).
@@ -77,6 +80,8 @@ export class SupabaseCloudAuth implements CloudAuth {
   private accessToken: string | null = null;
   private generation = 0;
   private refreshFlight: Promise<boolean> | null = null;
+  private refreshOutcomeFlight: Promise<RefreshOutcome> | null = null;
+  private inspectFlight: Promise<AuthSessionVerdict> | null = null;
   private refreshGeneration = 0;
   private sessionWrites: Promise<unknown> = Promise.resolve();
   private refreshToken: string | null = null;
@@ -130,11 +135,12 @@ export class SupabaseCloudAuth implements CloudAuth {
   ): Promise<CloudAuthResult> {
     const generation = ++this.generation;
     const language = await readAuthEmailLanguage();
+    const username = options?.username?.trim();
     return this.postAuth(
       '/auth/v1/signup',
       { email, password },
       authConfirmRedirectUrl(language),
-      { language },
+      username ? { language, username } : { language },
       'signup',
       options,
       generation,
@@ -240,11 +246,30 @@ export class SupabaseCloudAuth implements CloudAuth {
   }
 
   async probeAccount(): Promise<AccountProbe> {
+    const verdict = await this.inspectSession();
+    if (verdict === 'gone') return 'gone';
+    if (verdict === 'valid' || verdict === 'renewed') return 'exists';
+    return 'unknown';
+  }
+
+  inspectSession(): Promise<AuthSessionVerdict> {
+    if (this.inspectFlight) return this.inspectFlight;
+    const work = this.inspectSessionOnce();
+    const wrapped = work.finally(() => {
+      if (this.inspectFlight === wrapped) this.inspectFlight = null;
+    });
+    this.inspectFlight = wrapped;
+    return wrapped;
+  }
+
+  private async inspectSessionOnce(): Promise<AuthSessionVerdict> {
     const url = resolveSupabaseUrl();
     const owner = this.user?.id;
     const generation = this.generation;
-    if (!url || !owner || !this.accessToken) return 'unknown';
+    if (!owner || !this.accessToken) return 'absent';
+    if (!url) return 'unavailable';
     try {
+      let renewed = false;
       for (let attempt = 0; attempt < 2; attempt++) {
         const token = this.accessToken;
         const { response, body } = await authRequest(async (signal) => {
@@ -254,36 +279,92 @@ export class SupabaseCloudAuth implements CloudAuth {
           });
           return { response, body: await response.text() };
         });
-        if (generation !== this.generation || this.user?.id !== owner) return 'unknown';
-        const verdict = classifyAuthProbe(response.status, body, false);
-        if (verdict === 'gone') return verdict;
+        if (generation !== this.generation || this.user?.id !== owner) return 'unavailable';
+        const classified = classifyAuthProbe(response.status, body, false);
+        if (classified === 'gone') return 'gone';
+        if (response.status >= 500 || response.status === 0) return 'unavailable';
         if (response.ok) {
-          const row = JSON.parse(body);
-          return row.id === owner ? 'exists' : 'unknown';
+          const row = JSON.parse(body) as { id?: string };
+          if (row.id !== owner) return 'unavailable';
+          return renewed ? 'renewed' : 'valid';
         }
-        if (response.status !== 401 || attempt !== 0 || !(await this.refreshSession()))
-          return 'unknown';
+        if (response.status !== 401 || attempt !== 0) return 'unavailable';
+        const refreshed = await this.refreshSessionOutcome();
+        if (refreshed === 'renewed') {
+          renewed = true;
+          continue;
+        }
+        return refreshed;
       }
-    } catch {
-      /* A failed probe never authorizes a wipe. */
+    } catch (error) {
+      return error instanceof AuthTimeoutError ? 'unavailable' : 'offline';
     }
-    return 'unknown';
+    return 'unavailable';
+  }
+
+  async readRemoteUsername(): Promise<string | null> {
+    const profile = await this.readRemoteUser();
+    const username = profile?.user_metadata?.username;
+    return typeof username === 'string' && username.trim() ? username.trim() : null;
+  }
+
+  async publishRemoteUsername(username: string): Promise<void> {
+    const url = resolveSupabaseUrl();
+    const token = this.accessToken;
+    const trimmed = username.trim();
+    if (!url || !token || !trimmed) return;
+    await authRequest(async (signal) => {
+      const response = await fetch(`${url.replace(/\/$/, '')}/auth/v1/user`, {
+        method: 'PUT',
+        headers: headers(token),
+        body: JSON.stringify({ data: { username: trimmed } }),
+        signal,
+      });
+      await response.text();
+      return response;
+    });
+  }
+
+  private async readRemoteUser(): Promise<{ user_metadata?: { username?: string } } | null> {
+    const url = resolveSupabaseUrl();
+    const token = this.accessToken;
+    if (!url || !token) return null;
+    try {
+      const { response, body } = await authRequest(async (signal) => {
+        const response = await fetch(`${url.replace(/\/$/, '')}/auth/v1/user`, {
+          headers: headers(token),
+          signal,
+        });
+        return { response, body: await response.text() };
+      });
+      if (!response.ok) return null;
+      return JSON.parse(body) as { user_metadata?: { username?: string } };
+    } catch {
+      return null;
+    }
   }
 
   refreshSession(): Promise<boolean> {
-    if (this.refreshFlight && this.refreshGeneration === this.generation) return this.refreshFlight;
+    return this.refreshSessionOutcome().then((outcome) => outcome === 'renewed');
+  }
+
+  private refreshSessionOutcome(): Promise<RefreshOutcome> {
+    if (this.refreshOutcomeFlight && this.refreshGeneration === this.generation) return this.refreshOutcomeFlight;
     this.refreshGeneration = this.generation;
     const work = this.refreshSessionOnce();
     const wrapped = work.finally(() => {
-      if (this.refreshFlight === wrapped) this.refreshFlight = null;
+      if (this.refreshOutcomeFlight === wrapped) this.refreshOutcomeFlight = null;
+      if (this.refreshFlight) this.refreshFlight = null;
     });
-    this.refreshFlight = wrapped;
+    this.refreshOutcomeFlight = wrapped;
+    this.refreshFlight = wrapped.then((outcome) => outcome === 'renewed');
     return wrapped;
   }
 
-  private async refreshSessionOnce(): Promise<boolean> {
+  private async refreshSessionOnce(): Promise<RefreshOutcome> {
     const url = resolveSupabaseUrl();
-    if (!url || !this.refreshToken) return false;
+    if (!url) return 'unavailable';
+    if (!this.refreshToken) return 'refused';
     const originalToken = this.accessToken;
     const originalRefresh = this.refreshToken;
     try {
@@ -301,8 +382,9 @@ export class SupabaseCloudAuth implements CloudAuth {
         };
         return { response, json };
       });
-      if (this.accessToken !== originalToken || this.refreshToken !== originalRefresh) return false;
-      if (!response.ok || !json.access_token || !json.user?.id || json.user.id !== this.user?.id) return false;
+      if (this.accessToken !== originalToken || this.refreshToken !== originalRefresh) return 'unavailable';
+      if (response.status >= 500 || response.status === 0) return 'unavailable';
+      if (!response.ok || !json.access_token || !json.user?.id || json.user.id !== this.user?.id) return 'refused';
       const user = { id: json.user.id, email: json.user.email ?? this.user?.email ?? '' };
       const current = () =>
         this.accessToken === originalToken && this.refreshToken === originalRefresh;
@@ -314,13 +396,13 @@ export class SupabaseCloudAuth implements CloudAuth {
         },
         current,
       );
-      if (!current()) return false;
+      if (!current()) return 'unavailable';
       this.accessToken = json.access_token;
       this.refreshToken = json.refresh_token ?? originalRefresh;
       this.user = user;
-      return true;
-    } catch {
-      return false;
+      return 'renewed';
+    } catch (error) {
+      return error instanceof AuthTimeoutError ? 'unavailable' : 'offline';
     }
   }
 
@@ -328,7 +410,7 @@ export class SupabaseCloudAuth implements CloudAuth {
     path: string,
     body: { email: string; password: string },
     redirectTo?: string | null,
-    data?: { language: 'fr' | 'en' },
+    data?: { language: 'fr' | 'en'; username?: string },
     intent: 'signup' | 'password' = 'password',
     options?: AuthAttemptOptions,
     generation = this.generation,

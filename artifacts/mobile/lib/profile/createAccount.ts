@@ -21,7 +21,7 @@ export async function submitCreateAccount(input: {
   mascotId?: string | null;
   storage: KeyValueStorage;
   updateUsername: (username: string) => Promise<void>;
-  signUp: (email: string, password: string) => Promise<CreateAccountResult>;
+  signUp: (email: string, password: string, username?: string) => Promise<CreateAccountResult>;
   abandoned?: () => boolean;
 }): Promise<CreateAccountResult> {
   const username = input.username.trim();
@@ -31,7 +31,7 @@ export async function submitCreateAccount(input: {
   if (input.password.length < 6) return { ok: false, error: 'weak_password' };
   if (input.abandoned?.()) return { ok: false, error: 'unexpected' };
   try {
-    const result = await input.signUp(email, input.password);
+    const result = await input.signUp(email, input.password, username);
     if (input.abandoned?.()) return { ok: false, error: 'unexpected' };
     if (!result.ok && (result.error !== 'confirm_email' || !result.pendingUserId)) return result;
     if (result.ok) await input.updateUsername(username);
@@ -40,6 +40,8 @@ export async function submitCreateAccount(input: {
         userId: result.pendingUserId!,
         email: email.toLowerCase(),
         username,
+        avatarDataUrl: input.avatarDataUrl,
+        mascotId: input.mascotId,
       });
     if (input.abandoned?.()) return { ok: false, error: 'unexpected' };
     if (input.mascotId) await savePendingAvatar(input.storage, email, '', 'mascot', input.mascotId);

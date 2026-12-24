@@ -11,9 +11,12 @@ import {
   ensureAccountDirectorySchema,
   findLocalAccountByEmail,
   readAccountCreation,
+  readAccountCreationPhaseForOwner,
+  readAccountFilePhase,
   readSessionRow,
   registerLocalAccountWithCreation,
   writeAccountCreation,
+  writeAccountFilePhase,
   writeSessionRow,
   type LocalAccount,
 } from './accountDirectory.ts';
@@ -247,6 +250,13 @@ async function discardIncompleteAccountFile(deps: AccountSessionDeps, ownerId: s
   await deps.removeIncompleteAccountFile?.(ownerId);
 }
 
+async function accountCreationIsIncomplete(deps: AccountSessionDeps, ownerId: string): Promise<boolean> {
+  const phase = await readAccountFilePhase(deps.sessionDb, ownerId);
+  if (phase === 'creating') return true;
+  if (phase === 'ready') return false;
+  return (await readAccountCreationPhaseForOwner(deps.sessionDb, ownerId)) === 'started';
+}
+
 async function finishAccountFile(
   deps: AccountSessionDeps,
   ownerId: string,
@@ -256,14 +266,17 @@ async function finishAccountFile(
   if (exists) {
     try {
       await validatePreparedAccount(deps, ownerId);
+      await writeAccountFilePhase(deps.sessionDb, ownerId, 'ready');
       return;
-    } catch {
+    } catch (error) {
+      if (!(await accountCreationIsIncomplete(deps, ownerId))) throw error;
       if (adoptGuest) {
         const db = await deps.openOwnerDatabase(ownerId);
         try {
           await adoptGuestDatabaseIntoAccount(db, ownerId);
           await openAccountSpace(db, ownerId);
           await deps.closeOwnerDatabase();
+          await writeAccountFilePhase(deps.sessionDb, ownerId, 'ready');
           return;
         } catch {
           await deps.closeOwnerDatabase();
@@ -273,7 +286,10 @@ async function finishAccountFile(
         await discardIncompleteAccountFile(deps, ownerId);
       }
     }
+  } else if ((await readAccountFilePhase(deps.sessionDb, ownerId)) === 'ready') {
+    throw new Error('sqlitepreview_account_file_missing');
   }
+  await writeAccountFilePhase(deps.sessionDb, ownerId, 'creating');
   if (adoptGuest) {
     await deps.copyGuestFileToAccount(ownerId);
     const db = await deps.openOwnerDatabase(ownerId);
@@ -291,6 +307,7 @@ async function finishAccountFile(
     }
     await deps.closeOwnerDatabase();
     await validatePreparedAccount(deps, ownerId);
+    await writeAccountFilePhase(deps.sessionDb, ownerId, 'ready');
     return;
   }
   const db = await deps.openOwnerDatabase(ownerId);
@@ -304,6 +321,7 @@ async function finishAccountFile(
   }
   await deps.closeOwnerDatabase();
   await validatePreparedAccount(deps, ownerId);
+  await writeAccountFilePhase(deps.sessionDb, ownerId, 'ready');
 }
 
 export async function createSqlitePreviewAccount(
