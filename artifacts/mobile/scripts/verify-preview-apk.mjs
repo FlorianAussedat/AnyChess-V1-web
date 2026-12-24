@@ -10,12 +10,12 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const EXPECTED = require('../signing/preview-release-cert.json');
+const EXPECTED = require('../signing/next-preview-release-cert.json');
 
 export const DEFAULTS = {
-  packageName: 'com.anychess.preview',
-  versionName: '0.0.9',
-  versionCode: 32,
+  packageName: 'com.anychess.next.preview',
+  versionName: '0.1.0',
+  versionCode: 1,
   abi: 'arm64-v8a',
   certSha256: EXPECTED.certSha256,
   stockfishPath: 'lib/arm64-v8a/libstockfish.so',
@@ -209,7 +209,7 @@ export function evaluatePreviewApkFacts(facts, options = {}) {
     errors.push(`versionCode ${facts.versionCode} != ${expectedCode}`);
   }
   if (normalizeSha(facts.certSha256) !== normalizeSha(DEFAULTS.certSha256)) {
-    errors.push('certificate SHA-256 does not match historical Preview keystore');
+    errors.push('certificate SHA-256 does not match the dedicated Preview 0.1.0 keystore');
   }
   if (expectedFileSha) {
     if (!facts.fileSha256 || facts.fileSha256 !== expectedFileSha) {

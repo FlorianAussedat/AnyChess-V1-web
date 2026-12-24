@@ -15,13 +15,13 @@ on:
           - build
           - publish-existing
       git_ref:
-        description: Required. Trusted branch name or commit SHA to build/publish (must be on main, major-update/0.0.8, or an explicitly listed TRUSTED_SHAS commit). Never leave empty.
+        description: Required. Trusted branch name or commit SHA to build/publish (must be on a trusted branch, or an explicitly listed TRUSTED_SHAS commit). Never leave empty.
         required: true
         type: string
       expected_version_code:
         description: Expected Android versionCode (must match checked-out sources)
         required: true
-        default: "32"
+        default: "1"
         type: string
       publish_release:
         description: After a successful build, also publish the GitHub prerelease
@@ -174,7 +174,8 @@ jobs:
             artifacts/mobile/scripts/verify-preview-apk.mjs
             artifacts/mobile/scripts/verify-preview-provenance.mjs
             artifacts/mobile/scripts/__tests__/verifyPreviewApk.test.mjs
-            artifacts/mobile/signing/preview-release-cert.json
+            artifacts/mobile/signing/next-preview-release-cert.json
+            artifacts/mobile/lib/app/androidIdentity.cjs
           sparse-checkout-cone-mode: false
           path: .preview-gha-tools
           persist-credentials: false
@@ -186,7 +187,9 @@ jobs:
           cp .preview-gha-tools/artifacts/mobile/scripts/verify-preview-apk.mjs artifacts/mobile/scripts/
           cp .preview-gha-tools/artifacts/mobile/scripts/verify-preview-provenance.mjs artifacts/mobile/scripts/
           cp .preview-gha-tools/artifacts/mobile/scripts/__tests__/verifyPreviewApk.test.mjs artifacts/mobile/scripts/__tests__/
-          cp .preview-gha-tools/artifacts/mobile/signing/preview-release-cert.json artifacts/mobile/signing/
+          cp .preview-gha-tools/artifacts/mobile/signing/next-preview-release-cert.json artifacts/mobile/signing/
+          mkdir -p artifacts/mobile/lib/app
+          cp .preview-gha-tools/artifacts/mobile/lib/app/androidIdentity.cjs artifacts/mobile/lib/app/
           rm -rf .preview-gha-tools
 
       - name: Resolve build metadata
@@ -366,104 +369,71 @@ jobs:
       - name: Install EAS CLI (pinned)
         run: npm install -g "eas-cli@${EAS_CLI_VERSION}"
 
-      - name: Authenticate Expo / pull Preview public env (values never logged)
+      - name: Prepare offline Preview env and dedicated signing (values never logged)
         working-directory: artifacts/mobile
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          ANYCHESS_NEXT_PREVIEW_KEYSTORE_BASE64: ${{ secrets.ANYCHESS_NEXT_PREVIEW_KEYSTORE_BASE64 }}
+          ANYCHESS_NEXT_PREVIEW_STORE_PASSWORD: ${{ secrets.ANYCHESS_NEXT_PREVIEW_STORE_PASSWORD }}
+          ANYCHESS_NEXT_PREVIEW_KEY_ALIAS: ${{ secrets.ANYCHESS_NEXT_PREVIEW_KEY_ALIAS }}
+          ANYCHESS_NEXT_PREVIEW_KEY_PASSWORD: ${{ secrets.ANYCHESS_NEXT_PREVIEW_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          if [ -z "${EXPO_TOKEN}" ]; then
+            echo "::error::Missing repository secret EXPO_TOKEN"
+            exit 1
+          fi
           eas whoami
-          # EAS CLI rejects empty env strings anywhere in eas.json, including unused profiles.
-          # Rehearsal isolation stays in scripts/build-android-apk.mjs (blank public hosts).
-          node <<'NODE'
-          const fs = require('fs');
-          const eas = JSON.parse(fs.readFileSync('eas.json', 'utf8'));
-          let stripped = 0;
-          for (const profile of Object.values(eas.build || {})) {
-            const env = profile && profile.env;
-            if (!env || typeof env !== 'object') continue;
-            for (const [key, value] of Object.entries(env)) {
-              if (value === '') {
-                delete env[key];
-                stripped += 1;
-              }
-            }
-          }
-          if (stripped) {
-            fs.writeFileSync('eas.json', JSON.stringify(eas, null, 2) + '\n');
-            console.log('Removed ' + stripped + ' empty eas.json env value(s) before EAS validation');
-          }
-          NODE
-          ANYCHESS_VARIANT=preview eas init --id "${PREVIEW_EAS_PROJECT_ID}" --non-interactive
-          ANYCHESS_VARIANT=preview eas env:pull --environment preview --path .env --non-interactive
-          # Merge eas.json profile.env into .env. env:pull only covers the EAS "preview"
-          # environment — it does not automatically include profile-owned keys such as
-          # EXPO_PUBLIC_APP_CLIENT / EXPO_PUBLIC_AUTH_CONFIRM_URL.
           node <<'NODE'
           const fs = require('fs');
           const eas = JSON.parse(fs.readFileSync('eas.json', 'utf8'));
           const profile = eas.build.preview;
-          if (profile.credentialsSource !== 'remote') {
-            console.error('Preview must keep credentialsSource=remote');
+          if (profile.credentialsSource !== 'local') {
+            console.error('Preview 0.1.0 must use credentialsSource=local');
+            process.exit(1);
+          }
+          if (profile.developmentClient !== false) {
+            console.error('Preview must embed its own bundle and must not be a development client');
             process.exit(1);
           }
           const profileEnv = profile.env || {};
-          const requiredProfileKeys = [
-            'EXPO_PUBLIC_APP_CLIENT',
-            'EXPO_PUBLIC_AUTH_CONFIRM_URL',
-            'ANYCHESS_VARIANT',
-          ];
-          for (const key of requiredProfileKeys) {
+          for (const key of ['EXPO_PUBLIC_APP_CLIENT', 'ANYCHESS_VARIANT']) {
             if (!profileEnv[key]) {
               console.error('eas.json preview.env missing ' + key);
               process.exit(1);
             }
           }
-          const existing = fs.existsSync('.env') ? fs.readFileSync('.env', 'utf8') : '';
-          const map = new Map();
-          for (const line of existing.split('\n')) {
-            const m = line.match(/^([A-Z0-9_]+)=(.*)$/);
-            if (m) map.set(m[1], m[2]);
-          }
-          for (const [key, value] of Object.entries(profileEnv)) {
-            // Prefer EAS-environment values already pulled for Supabase; fill gaps from profile.
-            if (!map.has(key)) map.set(key, String(value));
-          }
-          // Profile-owned public keys must always match eas.json (source of truth for client/confirm URL).
-          map.set('EXPO_PUBLIC_APP_CLIENT', String(profileEnv.EXPO_PUBLIC_APP_CLIENT));
-          map.set('EXPO_PUBLIC_AUTH_CONFIRM_URL', String(profileEnv.EXPO_PUBLIC_AUTH_CONFIRM_URL));
-          map.set('ANYCHESS_VARIANT', String(profileEnv.ANYCHESS_VARIANT));
-          const lines = [...map.entries()].map(([k, v]) => k + '=' + v);
-          fs.writeFileSync('.env', lines.join('\n') + '\n', { mode: 0o600 });
-          for (const key of [
-            'EXPO_PUBLIC_SUPABASE_URL',
-            'EXPO_PUBLIC_SUPABASE_ANON_KEY',
-            'EXPO_PUBLIC_APP_CLIENT',
-            'EXPO_PUBLIC_AUTH_CONFIRM_URL',
-          ]) {
-            if (!map.has(key) || String(map.get(key)).length === 0) {
-              console.error('Missing required public env key before blocking checks: ' + key);
-              process.exit(1);
-            }
-          }
-          for (const name of map.keys()) {
-            if (!name.startsWith('EXPO_PUBLIC_') && name !== 'ANYCHESS_VARIANT' && !name.startsWith('ANYCHESS_PREVIEW_EAS_')) {
-              if (/SECRET|PASSWORD|TOKEN|PRIVATE|KEYSTORE|SERVICE_ROLE/i.test(name)) {
-                console.error('Refusing non-public credential-like env name: ' + name);
-                process.exit(1);
-              }
-            }
-          }
-          if (map.get('EXPO_PUBLIC_APP_CLIENT') !== 'preview') {
-            console.error('EXPO_PUBLIC_APP_CLIENT must be preview');
+          if (profileEnv.EXPO_PUBLIC_SUPABASE_URL || profileEnv.EXPO_PUBLIC_SUPABASE_ANON_KEY || profileEnv.EXPO_PUBLIC_AUTH_CONFIRM_URL) {
+            console.error('Preview 0.1.0 offline profile must not embed Supabase or confirmation URLs');
             process.exit(1);
           }
-          console.log('Public Preview env ready (Supabase from EAS env + client/confirm from eas.json profile; values omitted)');
+          const lines = [
+            'ANYCHESS_VARIANT=preview',
+            'EXPO_PUBLIC_APP_CLIENT=preview',
+            'EXPO_PUBLIC_ANYCHESS_VARIANT=preview',
+          ];
+          fs.writeFileSync('.env', lines.join('\n') + '\n', { mode: 0o600 });
+          console.log('Offline Preview env ready (no Supabase, no confirmation URL)');
           NODE
-          # Export profile-owned public keys into subsequent steps without printing values.
+          if [ -z "${ANYCHESS_NEXT_PREVIEW_KEYSTORE_BASE64}" ] || [ -z "${ANYCHESS_NEXT_PREVIEW_STORE_PASSWORD}" ] || [ -z "${ANYCHESS_NEXT_PREVIEW_KEY_PASSWORD}" ]; then
+            echo "::error::Missing dedicated Preview 0.1.0 signing secrets"
+            exit 1
+          fi
+          mkdir -p .signing
+          printf '%s' "${ANYCHESS_NEXT_PREVIEW_KEYSTORE_BASE64}" | base64 -d > .signing/anychess-next-preview-release.jks
+          chmod 600 .signing/anychess-next-preview-release.jks
+          alias_name="${ANYCHESS_NEXT_PREVIEW_KEY_ALIAS:-anychess-next-preview}"
+          umask 077
+          {
+            printf 'ANYCHESS_NEXT_PREVIEW_STORE_FILE=%s\n' '.signing/anychess-next-preview-release.jks'
+            printf 'ANYCHESS_NEXT_PREVIEW_STORE_PASSWORD=%s\n' "${ANYCHESS_NEXT_PREVIEW_STORE_PASSWORD}"
+            printf 'ANYCHESS_NEXT_PREVIEW_KEY_ALIAS=%s\n' "${alias_name}"
+            printf 'ANYCHESS_NEXT_PREVIEW_KEY_PASSWORD=%s\n' "${ANYCHESS_NEXT_PREVIEW_KEY_PASSWORD}"
+          } > .signing/next-preview-release.env
+          chmod 600 .signing/next-preview-release.env
           {
             echo "EXPO_PUBLIC_APP_CLIENT=preview"
-            echo "EXPO_PUBLIC_AUTH_CONFIRM_URL=https://sparkly-paprenjak-65f499.netlify.app/auth/confirm"
+            echo "EXPO_PUBLIC_ANYCHESS_VARIANT=preview"
             echo "ANYCHESS_VARIANT=preview"
           } >> "$GITHUB_ENV"
 
@@ -482,7 +452,7 @@ jobs:
             console.error('Source versionCode', config.android.versionCode, '!= expected', expected);
             process.exit(1);
           }
-          if (config.android.package !== 'com.anychess.preview' || config.version !== '0.0.9') {
+          if (config.android.package !== 'com.anychess.next.preview' || config.version !== '0.1.0' || config.scheme !== 'anychessnextpreview') {
             console.error('Unexpected Preview identity', config.android.package, config.version);
             process.exit(1);
           }
@@ -557,7 +527,7 @@ jobs:
           done < .env
           export ANYCHESS_PREVIEW_APP_GIT_SHA="${APP_SHA}"
           export EAS_BUILD_GIT_COMMIT_HASH="${APP_SHA}"
-          for key in EXPO_PUBLIC_SUPABASE_URL EXPO_PUBLIC_SUPABASE_ANON_KEY EXPO_PUBLIC_APP_CLIENT EXPO_PUBLIC_AUTH_CONFIRM_URL; do
+          for key in EXPO_PUBLIC_APP_CLIENT ANYCHESS_VARIANT; do
             if [ -z "${!key:-}" ]; then
               echo "::error::Missing ${key} in build environment after .env export"
               exit 1
@@ -576,13 +546,13 @@ jobs:
             console.error('Pre-build gitSha mismatch', config.extra?.gitSha, '!=', expected);
             process.exit(1);
           }
-          if (!config.plugins.includes('./plugins/withPreviewGitSha.js')) {
-            console.error('withPreviewGitSha plugin missing from Preview config');
+          if (!config.plugins.includes('./plugins/withSqlitePreviewGitSha.js')) {
+            console.error('withSqlitePreviewGitSha plugin missing from Preview config');
             process.exit(1);
           }
           console.log('Pre-build Expo Preview config gitSha OK (matches app commit; plugin present)');
           NODE
-          # credentialsSource=remote → historical Preview keystore stays on EAS (iojq1fDJAw).
+          # credentialsSource=local → dedicated 0.1.0 Preview keystore, never the historical EAS key.
           eas build \
             --platform android \
             --profile preview \
@@ -671,7 +641,7 @@ jobs:
             --version-code "${EXPECTED_VERSION_CODE}" \
             --require-native \
             --expected-git-sha "${APP_SHA}"
-          FINAL="AnyChess-Preview-0.0.9-vc${EXPECTED_VERSION_CODE}-${SHORT_SHA}.apk"
+          FINAL="AnyChess-Preview-0.1.0-vc${EXPECTED_VERSION_CODE}-${SHORT_SHA}.apk"
           mv "$APK" "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}/${FINAL}"
           SHA256="$(sha256sum "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}/${FINAL}" | awk '{print $1}')"
           export FINAL SHA256
@@ -711,7 +681,7 @@ jobs:
           fs.writeFileSync(`${apk}.provenance.json`, `${JSON.stringify(provenance, null, 2)}\n`);
           console.log(`Provenance OK appSha=${provenance.appSha} embedded=${json.embeddedGitSha} via ${json.embeddedGitShaSource}`);
           NODE
-          ARTIFACT_NAME="AnyChess-Preview-0.0.9-vc${EXPECTED_VERSION_CODE}-${SHORT_SHA}"
+          ARTIFACT_NAME="AnyChess-Preview-0.1.0-vc${EXPECTED_VERSION_CODE}-${SHORT_SHA}"
           mkdir -p "/tmp/anychess-preview-artifact/${ARTIFACT_NAME}"
           cp "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}/${FINAL}" "/tmp/anychess-preview-artifact/${ARTIFACT_NAME}/"
           cp "${EAS_LOCAL_BUILD_ARTIFACTS_DIR}/${FINAL}.provenance.json" "/tmp/anychess-preview-artifact/${ARTIFACT_NAME}/"
@@ -812,7 +782,7 @@ jobs:
           sparse-checkout: |
             artifacts/mobile/scripts/verify-preview-apk.mjs
             artifacts/mobile/scripts/verify-preview-provenance.mjs
-            artifacts/mobile/signing/preview-release-cert.json
+            artifacts/mobile/signing/next-preview-release-cert.json
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -866,7 +836,7 @@ jobs:
             esac
             if [ -z "${NAME}" ]; then
               NAME="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts" \
-                --jq '.artifacts[].name' | grep -E '^AnyChess-Preview-0\.0\.9-vc[0-9]+-[0-9a-f]+$' | head -n1 || true)"
+                --jq '.artifacts[].name' | grep -E '^AnyChess-Preview-0\.1\.0-vc[0-9]+-[0-9a-f]+$' | head -n1 || true)"
             fi
             if [ -z "${NAME}" ]; then
               echo "::error::Could not resolve Preview artifact name for run ${RUN_ID}"
@@ -874,7 +844,7 @@ jobs:
             fi
           fi
           gh run download "${RUN_ID}" --repo "${GITHUB_REPOSITORY}" --name "${NAME}" --dir /tmp/anychess-preview-publish
-          APK="$(find /tmp/anychess-preview-publish -type f -name 'AnyChess-Preview-0.0.9-vc*.apk' | head -n1)"
+          APK="$(find /tmp/anychess-preview-publish -type f -name 'AnyChess-Preview-0.1.0-vc*.apk' | head -n1)"
           PROV="$(find /tmp/anychess-preview-publish -type f -name '*.provenance.json' | head -n1)"
           test -f "${APK}"
           test -f "${PROV}"
@@ -976,14 +946,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="v0.0.9-preview-${SHORT}"
+          TAG="v0.1.0-preview-${SHORT}"
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             echo "::error::Release ${TAG} already exists — refusing duplicate publish."
             exit 1
           fi
           dup="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=30" \
             --jq ".[].assets[].name" \
-            | grep -E "^AnyChess-Preview-0\\.0\\.8-vc${VC}-" || true)"
+            | grep -E "^AnyChess-Preview-0\\.1\\.0-vc${VC}-" || true)"
           if [ -n "${dup}" ]; then
             echo "::error::A release asset for versionCode ${VC} already exists — refusing duplicate."
             exit 1
@@ -1003,15 +973,15 @@ jobs:
           TAG: ${{ env.tag }}
         run: |
           set -euo pipefail
-          NAME="AnyChess Preview 0.0.9 vc${VC} (${SHORT})"
+          NAME="AnyChess Preview 0.1.0 vc${VC} (${SHORT})"
           NOTES_FILE="$(mktemp)"
           cat > "${NOTES_FILE}" <<EOF
-          AnyChess Preview **0.0.9** · versionCode **${VC}** · \`${SHORT}\`
+          AnyChess Preview **0.1.0** · versionCode **${VC}** · \`${SHORT}\`
 
-          - Package: \`com.anychess.preview\`
+          - Package: \`com.anychess.next.preview\`
           - App commit: \`${APP_SHA}\`
           - Built by GitHub Actions (\`eas build --local\` on host Android SDK/NDK, profile \`preview\`)
-          - Historical Preview keystore (EAS remote credentials)
+          - Dedicated AnyChess Preview 0.1.0 keystore
           - APK SHA-256: \`${APK_SHA256}\`
           - Workflow run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
 

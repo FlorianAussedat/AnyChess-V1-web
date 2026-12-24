@@ -3,7 +3,7 @@ const { stripDevClientSchemes } = require('./standaloneSchemes.cjs');
 
 /**
  * Stable and the historical standalone package must not claim the Dev Client
- * scheme. AnyChess Dev keeps exp+anychessdev for Metro.
+ * scheme. AnyChess Dev keeps exp+anychessnextdev for Metro.
  */
 function withStandaloneSchemes(config) {
   if (process.env.ANYCHESS_VARIANT !== 'preview') {

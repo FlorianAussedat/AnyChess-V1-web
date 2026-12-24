@@ -1,38 +1,47 @@
 /**
- * Start Metro for the Android/iOS development build.
+ * Start Metro for AnyChess Dev.
  *
- * On Replit, Metro stays on localhost and the proxy publishes it.
- * On a local machine, binding only to localhost makes a phone show
- * "Unable to load script" unless USB + `adb reverse` is set up.
+ * The process locks the development identity before Expo reads the config.
+ * A Preview environment is refused. Tunnel mode is the default so a Pixel can
+ * reach Metro when the editor runs in a remote workspace.
  */
 import { spawn } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 
-const onReplit = Boolean(process.env.REPLIT_DEV_DOMAIN);
-const args = ['exec', 'expo', 'start', '--dev-client'];
+const require = createRequire(import.meta.url);
+const { lockDevMetroEnv } = require('../lib/app/devMetroLock.cjs');
 
-if (process.env.PORT) {
-  args.push('--port', String(process.env.PORT));
-}
-
+const mobileRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const env = { ...process.env };
-if (!env.EXPO_PUBLIC_APP_CLIENT?.trim()) {
-  env.EXPO_PUBLIC_APP_CLIENT = 'dev';
+let locked;
+try {
+  locked = lockDevMetroEnv(env, mobileRoot);
+} catch (error) {
+  console.error(error.message);
+  process.exit(1);
 }
-if (!env.ANYCHESS_VARIANT?.trim()) {
-  env.ANYCHESS_VARIANT = 'development';
-}
-env.EXPO_PUBLIC_ANYCHESS_VARIANT = env.ANYCHESS_VARIANT;
-if (onReplit) {
-  env.EXPO_PACKAGER_PROXY_URL = `https://${process.env.REPLIT_EXPO_DEV_DOMAIN ?? ''}`;
-  env.EXPO_PUBLIC_DOMAIN = process.env.REPLIT_DEV_DOMAIN ?? '';
-  env.EXPO_PUBLIC_REPL_ID = process.env.REPL_ID ?? '';
-  env.REACT_NATIVE_PACKAGER_HOSTNAME = process.env.REPLIT_DEV_DOMAIN ?? '';
-  args.push('--localhost');
+
+const args = ['exec', 'expo', 'start', '--dev-client'];
+if (locked.tunnel) args.push('--tunnel');
+if (env.PORT) args.push('--port', String(env.PORT));
+
+console.log('[anychess] AnyChess Dev Metro');
+console.log(`[anychess] package ${locked.packageName}`);
+console.log(`[anychess] scheme ${locked.scheme} / ${locked.metroScheme}`);
+console.log('[anychess] Fast Refresh is enabled. JavaScript changes do not require a new APK.');
+console.log('[anychess] On the Pixel: open AnyChess Dev, then scan the QR code or paste the exp+anychessnextdev:// URL.');
+if (locked.tunnel) {
+  console.log('[anychess] Tunnel is on, including when Metro runs in a remote Cursor workspace.');
+} else {
+  console.log('[anychess] Tunnel is off (ANYCHESS_METRO_TUNNEL=0). The phone must reach this machine directly.');
 }
 
 const child = spawn('pnpm', args, {
   stdio: 'inherit',
   env,
+  cwd: mobileRoot,
   shell: process.platform === 'win32',
 });
 

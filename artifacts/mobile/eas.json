@@ -7,26 +7,28 @@
     "development": {
       "developmentClient": true,
       "distribution": "internal",
-      "channel": "development",
+      "environment": "development",
+      "credentialsSource": "local",
       "env": {
         "ANYCHESS_VARIANT": "development",
         "EXPO_PUBLIC_APP_CLIENT": "dev",
+        "EXPO_PUBLIC_ANYCHESS_VARIANT": "development",
         "EXPO_NO_TELEMETRY": "1"
       },
       "android": {
         "buildType": "apk",
-        "gradleCommand": ":app:assembleDebug",
-        "withoutCredentials": true
+        "gradleCommand": ":app:assembleDebug"
       }
     },
     "preview": {
       "developmentClient": false,
       "environment": "preview",
       "distribution": "internal",
-      "credentialsSource": "remote",
+      "credentialsSource": "local",
       "env": {
         "ANYCHESS_VARIANT": "preview",
         "EXPO_PUBLIC_APP_CLIENT": "preview",
+        "EXPO_PUBLIC_ANYCHESS_VARIANT": "preview",
         "EXPO_NO_TELEMETRY": "1",
         "ANYCHESS_PREVIEW_EAS_OWNER": "anychess",
         "ANYCHESS_PREVIEW_EAS_PROJECT_ID": "f42b44f4-73ce-4752-82d9-38d12f094d55"

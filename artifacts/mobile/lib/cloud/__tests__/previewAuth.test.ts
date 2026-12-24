@@ -21,7 +21,7 @@ it('constructs Preview confirmation, recovery and resend URLs for both languages
   assert.equal(authConfirmRedirectUrl('en'),`${PUBLIC_CONFIRM_PAGE_URL}?client=preview&lang=en`);
 });
 it('preserves old application destinations and isolates Preview against arbitrary query schemes/packages',()=>{
-  const expected={dev:['exp+anychessdev','com.anychess.dev'],app:['mobile','com.anychess.app'],standalone:['anychess','com.anychess.standalone'],preview:['anychesspreview','com.anychess.preview']};
+  const expected={dev:['exp+anychessnextdev','com.anychess.next.dev'],app:['mobile','com.anychess.app'],standalone:['anychess','com.anychess.standalone'],preview:['anychessnextpreview','com.anychess.next.preview']};
   for(const [client,[scheme,pkg]]of Object.entries(expected)){
     const parsed=pageClient(`?client=${client}&scheme=malicious&package=other&access_token=secret`);
     assert.equal(parsed,client);

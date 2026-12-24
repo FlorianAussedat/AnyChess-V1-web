@@ -1,5 +1,16 @@
 # AnyChess — règles permanentes pour les agents
 
+## AnyChess 0.1.0 — identités Android
+
+Les variantes actives de la lignée 0.1.0 sont :
+
+- AnyChess Preview : `com.anychess.next.preview`, scheme `anychessnextpreview`, version `0.1.0`, versionCode initial `1`. APK autonome, sans Metro.
+- AnyChess Dev : `com.anychess.next.dev`, scheme `anychessnextdev`, Metro `exp+anychessnextdev`, version `0.1.0`, versionCode `1`. Expo Development Client.
+
+Metro Dev : `pnpm run dev` dans `artifacts/mobile`. Voir `docs/0.1.0/dev-metro-pixel.md`.
+
+Les anciens packages `com.anychess.preview` et `com.anychess.dev` restent historiques. Ne pas les réintroduire. Ne pas modifier le keystore Preview historique ni les anciennes clés.
+
 ## Branche d’intégration
 
 `major-update/0.0.8` est la **branche unique d’intégration** pour AnyChess Dev et Preview pendant le cycle 0.0.8.
@@ -34,21 +45,20 @@ La branche `major-update/0.0.7` reste réservée à son propre cycle et à ses �
 
 ## Livraison Dev
 
-- Démarrer Metro depuis `major-update/0.0.8` actualisée :
-  `ANYCHESS_VARIANT=development EXPO_PUBLIC_APP_CLIENT=dev pnpm exec expo start --dev-client --tunnel`
-- Fournir un lien Expo (`exp+anychessdev://…`) et vérifier qu’il sert le bon commit.
-- Si une modification **native** (Kotlin/Gradle/assets embarqués) n’est pas dans l’APK installé : reconstruire Dev `assembleDebug`, **même signature** debug Expo, `versionCode` 1, lien GitHub durable.
-- Ne jamais demander de désinstaller l’app Dev.
+- Démarrer Metro avec `pnpm run dev` dans `artifacts/mobile`.
+- Fournir un lien `exp+anychessnextdev://…` et vérifier qu’il sert le bon commit.
+- Si une modification **native** n’est pas dans l’APK installé : reconstruire Dev seulement après autorisation, avec la signature dédiée `anychess-next-dev`, `versionCode` 1 tant que la lignée 0.1.0 n’a pas encore d’APK publiée.
+- Ne pas réutiliser le certificat debug Expo historique.
 
 ## Livraison Preview
 
 Uniquement sur demande explicite :
 
-- APK autonome depuis `major-update/0.0.8`.
-- Package `com.anychess.preview` + signature Preview EAS existante.
-- Incrémenter `versionCode` (ne jamais le baisser).
+- APK autonome 0.1.0, package `com.anychess.next.preview`.
+- Signature dédiée `anychess-next-preview`, jamais le keystore EAS historique `iojq1fDJAw`.
+- `versionCode` initial `1` ; ne jamais le baisser ensuite.
 - Lien de téléchargement durable (GitHub Release).
-- Vérifier la compatibilité de mise à jour (même certificat, versionCode supérieur).
+- Aucune compilation avant autorisation.
 
 ## Protection Stable / main
 

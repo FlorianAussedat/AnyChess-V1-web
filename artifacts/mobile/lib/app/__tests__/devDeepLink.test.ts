@@ -100,6 +100,10 @@ describe('rewriteDevSystemPath', () => {
 
   it('opens Utilisateur from the confirmation button, cold and already running', () => {
     const links = [
+      'exp+anychessnextdev://open',
+      'exp+anychessnextdev://utilisateur',
+      'anychessnextdev://open',
+      'anychessnextpreview://utilisateur',
       'exp+anychessdev://open',
       'exp+anychessdev://utilisateur',
       'exp+mobile://open',

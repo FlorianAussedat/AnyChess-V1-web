@@ -116,8 +116,11 @@ const METRO_ASSET =
   /(?:^|\/)[^/]*\.bundle(?:\?|$)|\/_expo\/|\/\.expo\/|\/node_modules\/|^\/assets\//;
 
 const ACCOUNT_SCHEMES = new Set([
+  'exp+anychessnextdev',
   'exp+anychessdev',
   'exp+mobile',
+  'anychessnextdev',
+  'anychessnextpreview',
   'anychessdev',
   'mobile',
   'anychess',
@@ -155,7 +158,7 @@ function accountReturnTarget(value: string): string | null {
     host === '' &&
     path === '' &&
     !url.search &&
-    (scheme === 'exp+anychessdev' || scheme === 'exp+mobile' || scheme === 'anychess' || scheme === 'anychessdev')
+    (scheme === 'exp+anychessnextdev' || scheme === 'exp+anychessdev' || scheme === 'exp+mobile' || scheme === 'anychess' || scheme === 'anychessnextdev' || scheme === 'anychessdev' || scheme === 'anychessnextpreview')
   ) {
     return ACCOUNT_RETURN_PATH;
   }

@@ -1,0 +1,7 @@
+{
+  "package": "com.anychess.next.dev",
+  "alias": "anychess-next-dev",
+  "certSha256": "E8:AD:84:86:E7:CD:21:56:E8:73:32:A3:2A:F5:D2:BE:BD:45:9A:40:9A:0C:EF:89:1A:5A:2A:06:62:56:D4:56",
+  "purpose": "AnyChess Dev 0.1.0. Public certificate fingerprint only — never the private key.",
+  "notes": "Dedicated to this package. Historical Preview, Dev, Stable and standalone keys are unchanged."
+}

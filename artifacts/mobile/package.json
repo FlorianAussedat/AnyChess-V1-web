@@ -42,6 +42,8 @@
     "ios": "expo run:ios",
     "theoretical-endgame:prove": "node scripts/prove-theoretical-endgame-pool.mjs",
     "preview:check": "node scripts/check-preview-build.mjs --local",
+    "check:android-autolinking": "node scripts/check-android-autolinking.mjs",
+    "check:android-pipeline": "node scripts/check-android-pipeline.mjs",
     "eas-build-post-install": "node scripts/check-preview-build.mjs --eas-hook && node scripts/assert-preview-app-git-sha.mjs --eas-hook && node modules/vosk-asr/scripts/fetch-vosk-models.mjs"
   },
   "devDependencies": {
@@ -119,15 +121,5 @@
     "react-native": "0.81.5",
     "stockfish": "^18.0.8",
     "upng-js": "^2.1.0"
-  },
-  "expo": {
-    "autolinking": {
-      "exclude": [
-        "expo-dev-client",
-        "expo-dev-launcher",
-        "expo-dev-menu",
-        "expo-dev-menu-interface"
-      ]
-    }
   }
 }
