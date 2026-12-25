@@ -2,7 +2,12 @@
 
 Cette recette se fait sur le Pixel 8 Pro, avec AnyChess Preview. AnyChess Dev reste installée et n’est pas désinstallée.
 
-L’APK à installer est identifiée dans le message de livraison : SHA Git, version, versionCode, SHA-256 du fichier et certificat. Ne pas installer un fichier dont le SHA-256 diffère.
+APK : AnyChess Preview `com.anychess.next.preview`, version `0.1.0`, versionCode `1`.
+SHA embarqué : `b5f88c472d851949dd43fe718222980033594ac6`.
+SHA-256 de l’APK : `69f7f7dc4f64619fc60df9d281c82d631aed55fe62a23a03687c9a32cf10f8e6`.
+Certificat : `93:68:95:39:C5:DF:31:60:47:0B:C5:A0:BC:D0:EF:3A:6B:E2:FA:5B:8D:29:30:36:E1:E0:E1:2E:74:35:A3:4B`.
+
+Cette APK contient le lot 03 et le lot 04. La synchronisation métier reste désactivée. Ne pas installer un fichier dont le SHA-256 diffère.
 
 Preview et Dev sont deux applications. Les données locales de Dev ne passent pas dans Preview. Une sauvegarde cloud Preview n’apparaît pas dans Dev.
 
