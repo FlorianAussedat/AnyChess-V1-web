@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { classifySignupResponse } from '../authErrors.ts';
 
 describe('signup responses', () => {
@@ -42,6 +45,13 @@ describe('signup responses', () => {
       assert.equal(limited.error, 'rate_limited');
       assert.equal(limited.retryAfterSeconds, 47);
     }
+  });
+
+  it('does not offer password recovery while a signup confirmation email is pending', () => {
+    const screen = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../../app/creer-compte.tsx'), 'utf8');
+    assert.match(screen, /notice === 'sent' \|\| notice === 'ambiguous' \? null/);
+    assert.match(screen, /create-account-recover/);
+    assert.match(screen, /cloud\.recover/);
   });
 
   it('treats a dropped request as offline', () => {

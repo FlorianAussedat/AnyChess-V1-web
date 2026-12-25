@@ -42,6 +42,7 @@ import {
   CHESS_YEARS_MIN,
 } from '@/lib/profile';
 import { cloudSyncEngine } from '@/lib/cloud';
+import { isCloudSyncDisabled } from '@/lib/cloud/cloudSyncPolicy';
 import {
   cacheRemoteAvatar,
   commitAvatarChange,
@@ -472,10 +473,10 @@ export default function UtilisateurScreen() {
         testID="profil-save-status"
       >
         <Text style={[styles.infoTitle, { color: colors.foreground }]}>
-          {t('profil.saveTitle')}
+          {t(isCloudSyncDisabled() ? 'profil.saveTitleLocal' : 'profil.saveTitle')}
         </Text>
         <Text style={[styles.infoBody, { color: colors.mutedForeground }]}>
-          {t('profil.saveBody')}
+          {t(isCloudSyncDisabled() ? 'profil.saveBodyLocal' : 'profil.saveBody')}
         </Text>
       </View>
 

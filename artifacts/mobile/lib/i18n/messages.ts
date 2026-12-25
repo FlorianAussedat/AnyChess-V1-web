@@ -876,6 +876,8 @@ export type MessageKey =
   | 'profil.voiceSpeed'
   | 'profil.saveTitle'
   | 'profil.saveBody'
+  | 'profil.saveTitleLocal'
+  | 'profil.saveBodyLocal'
   | 'profil.saveSoon'
   | 'profil.resetPrefs'
   | 'profil.resetPrefsTitle'
@@ -3695,6 +3697,9 @@ const fr: Dict = {
   'profil.saveTitle': 'Sauvegarde et synchronisation',
   'profil.saveBody':
     'PGN, dossiers, traductions, révisions, historiques, statistiques et préférences restent utilisables hors ligne, puis se synchronisent.',
+  'profil.saveTitleLocal': 'Sauvegarde locale',
+  'profil.saveBodyLocal':
+    'PGN, dossiers, traductions, révisions, historiques, statistiques et préférences restent sur cet appareil. La synchronisation métier est désactivée.',
   'profil.saveSoon': 'Une sauvegarde locale est créée avant chaque connexion.',
   'profil.resetPrefs': 'Réinitialiser les préférences',
   'profil.resetPrefsTitle': 'Réinitialiser les préférences ?',
@@ -3768,7 +3773,7 @@ const fr: Dict = {
   'cloud.signupDraftFailed': 'Le brouillon d’inscription n’a pas pu être enregistré sur cet appareil. Le compte distant existe déjà. Réessaie l’enregistrement sans recréer le compte.',
   'cloud.signupDraftRetry': 'Réessayer l’enregistrement du brouillon',
   'cloud.signupAmbiguous':
-    'Si une confirmation est nécessaire, tu recevras un e-mail. Si tu as déjà un compte, connecte-toi ou utilise « Mot de passe oublié ».',
+    'Si une confirmation est nécessaire, tu recevras un e-mail. Si tu as déjà un compte, connecte-toi avec le mot de passe de ce compte.',
   'cloud.signInBusy': 'Connexion en cours…',
   'cloud.errorService': 'Le service est temporairement indisponible. Réessaie plus tard.',
   'cloud.errorSession': 'La session doit être renouvelée. Tes données locales sont conservées ; reconnecte-toi si nécessaire.',
@@ -6678,6 +6683,9 @@ const en: Dict = {
   'profil.saveTitle': 'Backup and sync',
   'profil.saveBody':
     'PGN files, folders, translations, reviews, histories, stats and preferences stay available offline, then sync.',
+  'profil.saveTitleLocal': 'Local backup',
+  'profil.saveBodyLocal':
+    'PGN files, folders, translations, reviews, histories, stats and preferences stay on this device. Business sync is disabled.',
   'profil.saveSoon': 'A local backup is created before each sign-in.',
   'profil.resetPrefs': 'Reset preferences',
   'profil.resetPrefsTitle': 'Reset preferences?',
@@ -6751,7 +6759,7 @@ const en: Dict = {
   'cloud.signupDraftFailed': 'The signup draft could not be saved on this device. The remote account already exists. Retry the save without creating the account again.',
   'cloud.signupDraftRetry': 'Retry saving the signup draft',
   'cloud.signupAmbiguous':
-    'If a confirmation is required, you will receive an email. If you already have an account, sign in or use “Forgot password”.',
+    'If a confirmation is required, you will receive an email. If you already have an account, sign in with that account’s password.',
   'cloud.signInBusy': 'Signing in…',
   'cloud.errorService': 'The service is temporarily unavailable. Try again later.',
   'cloud.errorSession': 'The session needs renewing. Your local data is kept; sign in again if needed.',

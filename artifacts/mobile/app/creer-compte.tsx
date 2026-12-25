@@ -324,6 +324,7 @@ export default function CreerCompteScreen() {
           <Pressable testID="create-account-go-signin" onPress={goSignIn}>
             <Text style={{ color: colors.primary }}>{t('cloud.signIn')}</Text>
           </Pressable>
+          {notice === 'sent' || notice === 'ambiguous' ? null : (
           <Pressable
             testID="create-account-recover"
             onPress={() => {
@@ -332,6 +333,7 @@ export default function CreerCompteScreen() {
           >
             <Text style={{ color: colors.primary }}>{t('cloud.recover')}</Text>
           </Pressable>
+          )}
           {notice === 'taken' ? null : (
             <Pressable
               testID="create-account-resend"

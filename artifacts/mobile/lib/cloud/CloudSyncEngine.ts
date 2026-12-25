@@ -15,6 +15,7 @@ import {
   captureProfileSession,
   profileOwnerMatches,
   profileSessionStillCurrent,
+  readLocalProfileCache,
   writeLocalProfileCache,
   type RemoteSharedProfile,
   type SharedProfilePatch,
@@ -740,7 +741,7 @@ export class CloudSyncEngine {
       await clearObsoleteSignupAvatar(this.storage, user.id, user.email, draft, remote);
     }
     if (!(await still())) return;
-    await this.pullSharedAvatar(user.id, user.email, current, remote.avatarRemoved);
+    await this.pullSharedAvatar(user.id, user.email, current, remote);
     if (current()) await this.mirrorProfile();
   }
 
@@ -748,14 +749,31 @@ export class CloudSyncEngine {
     userId: string,
     email: string,
     current: () => boolean,
-    avatarRemoved: boolean,
+    remote: RemoteSharedProfile,
   ): Promise<void> {
     const { readPendingAvatar, clearAvatarCache, writeAvatarCache } = await import('../profile/avatarLocal.ts');
     if (await readPendingAvatar(this.storage, email)) return;
-    if (avatarRemoved) {
+    if (remote.avatarRemoved) {
       if (!current()) return;
       await clearAvatarCache(this.storage, userId);
       await writeLocalProfileCache(this.storage, { hasAvatar: false, mascotId: null }, current);
+      return;
+    }
+    const local = await readLocalProfileCache(this.storage);
+    const localMascot = typeof local.mascotId === 'string' && local.mascotId ? local.mascotId : null;
+    const remoteMascot = remote.mascotPresent && remote.mascotId ? remote.mascotId : null;
+    const mascotActive = Boolean(localMascot || (remoteMascot && remote.hasAvatar !== true));
+    // A leftover photo must not become the visible avatar while a mascot, or an explicit absence, is the stored choice.
+    if (mascotActive || remote.hasAvatar === false) {
+      if (!current()) return;
+      if (remote.hasAvatar === false || local.hasAvatar === false) {
+        await clearAvatarCache(this.storage, userId);
+        await writeLocalProfileCache(
+          this.storage,
+          { hasAvatar: false, ...(mascotActive ? { mascotId: localMascot ?? remoteMascot } : {}) },
+          current,
+        );
+      }
       return;
     }
     let read = this.auth.readRemoteAvatar ? await this.auth.readRemoteAvatar() : null;

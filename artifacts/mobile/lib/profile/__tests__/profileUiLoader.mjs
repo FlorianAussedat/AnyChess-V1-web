@@ -16,6 +16,11 @@ const overrides = new Set([
 ]);
 export async function resolve(specifier, context, nextResolve) {
   if (overrides.has(specifier)) return { url: runtime, shortCircuit: true };
+  if (specifier === '@/components/profile/mascotImages' || specifier.endsWith('/mascotImages') || specifier.endsWith('/mascotImages.ts'))
+    return {
+      url: new URL('./profileMascotRuntime.ts', import.meta.url).href,
+      shortCircuit: true,
+    };
   if (specifier === 'react-native')
     return {
       url: new URL('./profileNativeRuntime.ts', import.meta.url).href,

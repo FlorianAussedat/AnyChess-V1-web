@@ -143,12 +143,17 @@ export async function flushPendingAvatar(input: {
   fetchImpl?: typeof fetch;
   markHasAvatar?: (hasAvatar: boolean) => Promise<void>;
   isCurrent?: () => boolean;
+  applied?: { intent: 'upload' | 'remove' | 'mascot'; mascotId?: string };
 }): Promise<'uploaded' | 'removed' | 'skipped' | 'failed' | 'offline'> {
   const pending = await readPendingAvatar(input.storage, input.email);
   if (!pending) return 'skipped';
   const stillCurrent = async () => (input.isCurrent?.() ?? true) && JSON.stringify(await readPendingAvatar(input.storage, input.email)) === JSON.stringify(pending);
   if (!(await stillCurrent())) return 'skipped';
   if (pending.email !== normalizeAvatarEmail(input.email)) return 'skipped';
+  if (input.applied) {
+    input.applied.intent = pending.intent;
+    if (pending.mascotId) input.applied.mascotId = pending.mascotId;
+  }
   if (pending.intent === 'mascot' && pending.mascotId) {
     if (profileStore.usesStorage(input.storage)) {
       await profileStore.update({ mascotId: pending.mascotId });

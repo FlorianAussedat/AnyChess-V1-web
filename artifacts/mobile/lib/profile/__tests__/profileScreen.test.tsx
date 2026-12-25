@@ -138,6 +138,27 @@ describe('personal profile screen and existing account access', () => {
     });
   });
 
+  it('shows the chosen mascot after the profile refresh, and keeps it when a leftover photo flag returns', async () => {
+    let view!: ReturnType<typeof create>;
+    await act(async () => {
+      view = create(<UserScreen />);
+    });
+    await act(async () => {
+      await state.store.update({ mascotId: 'player-knight-dj', hasAvatar: false });
+      await import('@/components/profile/mascotImages');
+    });
+    assert.equal(view.root.findAllByProps({ testID: 'profil-avatar-initials' }).length, 0);
+    assert.ok(node(view, 'profil-avatar-image'));
+    await act(async () => {
+      await state.store.update({ hasAvatar: true });
+    });
+    assert.equal(view.root.findAllByProps({ testID: 'profil-avatar-initials' }).length, 0);
+    assert.ok(node(view, 'profil-avatar-image'));
+    await act(async () => {
+      view.unmount();
+    });
+  });
+
   it('keeps the editor and prior profile on a save failure', async () => {
     let view!: ReturnType<typeof create>;
     await act(async () => {

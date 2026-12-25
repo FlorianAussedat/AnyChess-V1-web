@@ -190,20 +190,19 @@ export async function settleAccountLifecycle(engine: CloudSyncEngine): Promise<v
   if (!session) return;
   const token = engine.getAccessToken();
   try {
-    const pendingAvatar = await (await import('../profile/avatarLocal.ts')).readPendingAvatar(
-      engine.storageHandle(),
-      user.email,
-    );
+    const applied: { intent: 'upload' | 'remove' | 'mascot'; mascotId?: string } = { intent: 'upload' };
     const avatarResult = await flushPendingAvatar({
       isCurrent: () => engine.sessionGuard()() && engine.getState().user?.id === user.id,
       storage: engine.storageHandle(),
       userId: user.id,
       email: user.email,
       accessToken: token,
+      applied,
     });
     if (!(await profileSessionStillCurrent(session)) || engine.getState().user?.id !== user.id) return;
-    if (avatarResult === 'uploaded' && pendingAvatar?.intent === 'mascot' && pendingAvatar.mascotId) {
-      await engine.publishExplicitSharedProfile({ mascotId: pendingAvatar.mascotId, hasAvatar: false });
+    // Classify the intent the flush actually applied. A snapshot taken before the flush can miss a mascot chosen while settlement was already running.
+    if (avatarResult === 'uploaded' && applied.intent === 'mascot' && applied.mascotId) {
+      await engine.publishExplicitSharedProfile({ mascotId: applied.mascotId, hasAvatar: false });
     } else if (avatarResult === 'uploaded') {
       await engine.publishExplicitSharedProfile({ hasAvatar: true, avatarRemoved: false, mascotId: null });
     } else if (avatarResult === 'removed') {

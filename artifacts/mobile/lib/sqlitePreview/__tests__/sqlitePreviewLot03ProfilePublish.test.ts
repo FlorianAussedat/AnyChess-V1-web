@@ -20,7 +20,10 @@ import {
   readProfilePublication,
   setProfilePublicationSessionForTests,
 } from '../../cloud/profilePublication.ts';
-import { readPendingAvatar, savePendingAvatar } from '../../profile/avatarLocal.ts';
+import { PENDING_AVATAR_KEY, readAvatarCache, readPendingAvatar, savePendingAvatar, writeAvatarCache } from '../../profile/avatarLocal.ts';
+import { commitAvatarChange } from '../../profile/avatarRemote.ts';
+import { settleAccountLifecycle } from '../../cloud/accountLifecycle.ts';
+import { setCloudTransferReadersForTests } from '../../cloud/syncTransport.ts';
 import { NodeOpeningsSqlDatabase } from '../../openingsSqlite/NodeOpeningsSqlDatabase.ts';
 import { ensureAccountDirectorySchema } from '../accountDirectory.ts';
 import { onCloudAppState, onCloudNetworkOnline } from '../../cloud/lifecycle.ts';
@@ -170,6 +173,122 @@ describe('Lot 03 profile publication', () => {
     const publication = await readProfilePublication(storage, USER_A);
     assert.equal(publication.confirmed.username, 'Nom');
     assert.equal(publication.pending.mascotId?.value, 'classic');
+  });
+
+  it('keeps a chosen mascot when a leftover remote photo can still be downloaded', async () => {
+    const photo = 'data:image/png;base64,QQ==';
+    const shared: SharedRemote = {
+      profile: { ...emptyRemote('Ozdatest'), hasAvatar: true },
+      avatar: { status: 'present', dataUrl: photo },
+      writes: [],
+    };
+    const { engine, storage } = await signedEngine('mascot@example.com', USER_A, shared);
+    await storage.setItem(
+      StorageKeys.userProfile.key,
+      JSON.stringify({ version: 1, id: 'profile', username: 'Ozdatest', hasAvatar: true, mascotId: null, updatedAt: '2026-12-25T00:00:00.000Z' }),
+    );
+    await writeAvatarCache(storage, USER_A, photo);
+    await engine.publishExplicitSharedProfile({
+      mascotId: 'player-knight-dj',
+      hasAvatar: false,
+      avatarRemoved: false,
+    });
+    shared.avatar = { status: 'present', dataUrl: photo };
+    await engine.hydrateSharedProfile();
+    const profile = JSON.parse((await storage.getItem(StorageKeys.userProfile.key))!);
+    assert.equal(profile.mascotId, 'player-knight-dj');
+    assert.equal(profile.hasAvatar, false);
+    assert.equal(await readAvatarCache(storage, USER_A), null);
+  });
+
+  it('keeps an explicit absence of avatar when a leftover remote photo can still be downloaded', async () => {
+    const photo = 'data:image/png;base64,QQ==';
+    const shared: SharedRemote = {
+      profile: { ...emptyRemote('Ozdatest'), hasAvatar: true },
+      avatar: { status: 'present', dataUrl: photo },
+      writes: [],
+    };
+    const { engine, storage } = await signedEngine('none@example.com', USER_A, shared);
+    await writeAvatarCache(storage, USER_A, photo);
+    await engine.publishExplicitSharedProfile({
+      mascotId: null,
+      hasAvatar: false,
+      avatarRemoved: true,
+    });
+    shared.avatar = { status: 'present', dataUrl: photo };
+    await engine.hydrateSharedProfile();
+    const profile = JSON.parse((await storage.getItem(StorageKeys.userProfile.key))!);
+    assert.equal(profile.hasAvatar, false);
+    assert.equal(profile.mascotId ?? null, null);
+    assert.equal(await readAvatarCache(storage, USER_A), null);
+  });
+
+  it('keeps a mascot chosen while account settlement is already flushing the previous avatar state', async () => {
+    const previousUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
+    const previousAnon = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+    process.env.EXPO_PUBLIC_SUPABASE_URL = 'https://example.supabase.co';
+    process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY = 'public-fixture';
+    setCloudTransferReadersForTests({ transport: async () => 'wifi', wifiOnly: async () => false });
+    const photo = 'data:image/png;base64,QQ==';
+    const shared: SharedRemote = {
+      profile: { ...emptyRemote('Ozdatest'), hasAvatar: true },
+      avatar: { status: 'present', dataUrl: photo },
+      writes: [],
+    };
+    try {
+      const { engine, storage } = await signedEngine('race@example.com', USER_A, shared);
+      await storage.setItem(
+        StorageKeys.userProfile.key,
+        JSON.stringify({ version: 1, id: 'profile', username: 'Ozdatest', hasAvatar: true, mascotId: null, updatedAt: '2026-12-25T00:00:00.000Z' }),
+      );
+      await writeAvatarCache(storage, USER_A, photo);
+      let armed = true;
+      let release: (() => void) | undefined;
+      const reached = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const original = storage.getItem.bind(storage);
+      storage.getItem = async (key) => {
+        const value = await original(key);
+        if (armed && key === PENDING_AVATAR_KEY && value == null) {
+          armed = false;
+          release?.();
+          await new Promise((resolve) => setTimeout(resolve, 30));
+        }
+        return value;
+      };
+      const settling = settleAccountLifecycle(engine);
+      await reached;
+      assert.equal(
+        await commitAvatarChange({
+          storage,
+          userId: USER_A,
+          email: 'race@example.com',
+          accessToken: engine.getAccessToken(),
+          dataUrl: null,
+          mascotId: 'player-knight-dj',
+        }),
+        'stored',
+      );
+      await engine.publishExplicitSharedProfile({
+        mascotId: 'player-knight-dj',
+        hasAvatar: false,
+        avatarRemoved: false,
+      });
+      await settling;
+      await engine.hydrateSharedProfile();
+      const profile = JSON.parse((await storage.getItem(StorageKeys.userProfile.key))!);
+      assert.equal(profile.mascotId, 'player-knight-dj');
+      assert.equal(profile.hasAvatar, false);
+      assert.equal(shared.profile.mascotId, 'player-knight-dj');
+      assert.equal(shared.writes.some((write) => write.patch.mascotId === null && write.patch.hasAvatar === true), false);
+    } finally {
+      setCloudTransferReadersForTests({ transport: null, wifiOnly: null });
+      if (previousUrl === undefined) delete process.env.EXPO_PUBLIC_SUPABASE_URL;
+      else process.env.EXPO_PUBLIC_SUPABASE_URL = previousUrl;
+      if (previousAnon === undefined) delete process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+      else process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY = previousAnon;
+    }
   });
 
   it('keeps the last same-field intent and the other pending fields after a failed publish', async () => {
