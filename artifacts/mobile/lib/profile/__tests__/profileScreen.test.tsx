@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { register } from 'node:module';
 import React from 'react';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ProfileStore } from '../ProfileStore.ts';
 
 register('./profileUiLoader.mjs', import.meta.url);
@@ -49,6 +52,9 @@ describe('personal profile screen and existing account access', () => {
     ])
       assert.ok(node(view, id));
     assert.equal(node(view, 'profil-row-rapid').props.value, '1600–1799');
+    const screen = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../../app/utilisateur.tsx'), 'utf8');
+    assert.match(screen, /cloud\.profileLoading/);
+    assert.match(screen, /profile\.mascotId\)/);
     const order: string[] = [];
     const walk = (value: ReturnType<typeof create>['root']) => {
       if (value.props.testID && !order.includes(value.props.testID))

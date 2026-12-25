@@ -121,6 +121,10 @@ export type CloudEngineState = {
   pendingConfirmationReason: PendingConfirmationReason | null;
   /** False until the saved session has been read. Avoids flashing the guest screen. */
   sessionReady: boolean;
+  /** True while the signed-in profile is being read for the current owner. */
+  profileHydrating: boolean;
+  /** Local account file on this device. Remote sync is reported separately. */
+  localSave: 'idle' | 'saving' | 'saved' | 'failed';
 };
 
 const emptyState = (): CloudEngineState => ({
@@ -134,6 +138,8 @@ const emptyState = (): CloudEngineState => ({
   pendingConfirmationEmail: null,
   pendingConfirmationReason: null,
   sessionReady: false,
+  profileHydrating: false,
+  localSave: 'idle',
 });
 
 async function readDocs(storage: KeyValueStorage): Promise<Record<string, string | null>> {
@@ -528,9 +534,13 @@ export class CloudSyncEngine {
   /** Pull the shared profile after the SQLite owner matches the signed-in identity. */
   hydrateSharedProfile(): Promise<void> {
     if (this.profileFlight) return this.profileFlight;
+    this.setState({ profileHydrating: true });
     const work = this.enqueueProfile(() => this.hydrateSharedProfileOnce());
     const wrapped = work.finally(() => {
-      if (this.profileFlight === wrapped) this.profileFlight = null;
+      if (this.profileFlight === wrapped) {
+        this.profileFlight = null;
+        if (this.state.profileHydrating) this.setState({ profileHydrating: false });
+      }
     });
     this.profileFlight = wrapped;
     return wrapped;
@@ -1554,6 +1564,7 @@ export class CloudSyncEngine {
         lastError: null,
         sessionReady: true,
         verifiedGuest: !user,
+        localSave: user ? 'saved' : 'idle',
       });
       if (user) await this.revalidateAuth();
     } catch (error) {
@@ -1598,6 +1609,8 @@ export class CloudSyncEngine {
         lastError: null,
         sessionReady: true,
         verifiedGuest: true,
+        profileHydrating: false,
+        localSave: 'idle',
       });
       return { ok: true };
     } catch (error) {
@@ -1648,13 +1661,21 @@ export class CloudSyncEngine {
       });
       return { ok: false, error: 'confirm_email', email: email.trim() };
     }
+    this.setState({ localSave: 'saving' });
     try {
       const { admitNativeRemoteAccount } = await import('../sqlitePreview/nativeAccountSession.ts');
       await admitNativeRemoteAccount(result.user.id);
     } catch (error) {
       await this.auth.signOut();
       const diagnostic = reportCloudError('auth.sqlite_owner', 'local', error);
-      this.setState({ user: null, status: 'signed_out', lastError: 'local_save_failed', sessionReady: true });
+      this.setState({
+        user: null,
+        status: 'signed_out',
+        lastError: 'local_save_failed',
+        sessionReady: true,
+        localSave: 'failed',
+        profileHydrating: false,
+      });
       return { ok: false, error: 'local_save_failed', message: diagnostic.kind };
     }
     if (!this.sessionIsCurrent(epoch)) return { ok: false, error: 'unexpected' };
@@ -1669,6 +1690,7 @@ export class CloudSyncEngine {
       pendingConfirmationEmail: null,
       pendingConfirmationReason: null,
       sessionReady: true,
+      localSave: 'saved',
     });
     await this.alignSharedProfile(result.user, epoch);
     if (this.sessionIsCurrent(epoch)) await this.settleAccountLifecycle();
@@ -1761,6 +1783,7 @@ export class CloudSyncEngine {
         pendingConfirmationEmail: null,
         pendingConfirmationReason: null,
         sessionReady: true,
+        localSave: 'saved',
       });
       await this.alignSharedProfile(result.user, epoch);
       if (!this.sessionIsCurrent(epoch)) return { ok: false as const, error: 'unexpected' as const };
@@ -2256,7 +2279,7 @@ export class CloudSyncEngine {
   noteLocalSaveFailure(key = '*'): void {
     this.failedLocalKeys.add(key);
     if (!this.state.user || this.deletionLocked) return;
-    this.setState({ status: 'error', lastError: 'local_save_failed' });
+    this.setState({ status: 'error', lastError: 'local_save_failed', localSave: 'failed' });
   }
 
   noteAvatarTransferFailure(): void {

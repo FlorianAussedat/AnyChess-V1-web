@@ -275,34 +275,78 @@ export function CloudAccountSection() {
       >
         {accountText}
       </Text>
-      {cloud.user && !isCloudSyncDisabled() ? (
+      {cloud.user ? (
         <View>
           <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
             {t('cloud.backupLabel')}
           </Text>
+          {cloud.profileHydrating ? (
+            <Text
+              style={[styles.status, { color: colors.mutedForeground }]}
+              accessibilityLiveRegion="polite"
+              testID="cloud-profile-loading"
+            >
+              {t('cloud.profileLoading')}
+            </Text>
+          ) : null}
           <Text
             style={[
               styles.status,
               {
                 color:
-                  cloud.status === 'error' || cloud.status === 'offline'
+                  cloud.localSave === 'failed' || cloud.lastError === 'local_save_failed'
                     ? colors.destructive
                     : colors.mutedForeground,
               },
             ]}
             accessibilityLiveRegion="polite"
-            testID="cloud-backup-status"
+            testID="cloud-local-save-status"
           >
-            {t(backupStatusKey(cloud.status))}
+            {t(
+              cloud.localSave === 'saving'
+                ? 'cloud.localSaveSaving'
+                : cloud.localSave === 'failed' || cloud.lastError === 'local_save_failed'
+                  ? 'cloud.localSaveFailedStatus'
+                  : cloud.localSave === 'saved'
+                    ? 'cloud.localSaveSaved'
+                    : 'cloud.localSaveIdle',
+            )}
           </Text>
-          {cloud.lastSyncedAt ? (
+          {isCloudSyncDisabled() ? (
             <Text
-              style={[styles.hint, { color: colors.mutedForeground }]}
-              testID="cloud-last-synced"
+              style={[styles.status, { color: colors.mutedForeground }]}
+              accessibilityLiveRegion="polite"
+              testID="cloud-backup-status"
             >
-              {t('cloud.lastSyncedAt', { date: new Date(cloud.lastSyncedAt).toLocaleString() })}
+              {t('cloud.remoteSyncDisabled')}
             </Text>
-          ) : null}
+          ) : (
+            <>
+              <Text
+                style={[
+                  styles.status,
+                  {
+                    color:
+                      cloud.status === 'error' || cloud.status === 'offline'
+                        ? colors.destructive
+                        : colors.mutedForeground,
+                  },
+                ]}
+                accessibilityLiveRegion="polite"
+                testID="cloud-backup-status"
+              >
+                {t(backupStatusKey(cloud.status))}
+              </Text>
+              {cloud.lastSyncedAt ? (
+                <Text
+                  style={[styles.hint, { color: colors.mutedForeground }]}
+                  testID="cloud-last-synced"
+                >
+                  {t('cloud.lastSyncedAt', { date: new Date(cloud.lastSyncedAt).toLocaleString() })}
+                </Text>
+              ) : null}
+            </>
+          )}
         </View>
       ) : null}
       {pending && !cloud.user ? (

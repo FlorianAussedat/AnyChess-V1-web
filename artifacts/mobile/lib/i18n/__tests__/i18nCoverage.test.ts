@@ -98,6 +98,11 @@ describe('i18n dictionaries', () => {
     );
     assert.equal(translate('fr', 'account.passwordMismatch'), 'Les deux mots de passe ne correspondent pas.');
     assert.equal(translate('en', 'account.confirmPassword'), 'Confirm password');
+    assert.equal(translate('fr', 'cloud.profileLoading'), 'Chargement du profil…');
+    assert.equal(translate('fr', 'cloud.localSaveSaving'), 'Enregistrement local en cours');
+    assert.equal(translate('fr', 'cloud.localSaveSaved'), 'Enregistrement local réussi');
+    assert.equal(translate('fr', 'cloud.localSaveFailedStatus'), 'Enregistrement local échoué');
+    assert.equal(translate('fr', 'cloud.remoteSyncDisabled'), 'Synchronisation distante désactivée');
     assert.match(translate('fr', 'cloud.errorInvalid'), /incorrect/);
     assert.match(translate('fr', 'cloud.errorOffline'), /réseau/);
     assert.match(translate('fr', 'cloud.errorRateLimit'), /Trop de tentatives/);

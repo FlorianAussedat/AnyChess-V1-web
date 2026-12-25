@@ -447,6 +447,15 @@ describe('account flow without a session', () => {
     assert.equal(engine.getState().user?.email, 'ada@example.com');
     assert.equal(engine.getState().pendingConfirmationEmail, null);
     assert.equal(engine.getState().pendingConfirmationReason, null);
+    assert.equal(engine.getState().localSave, 'saved');
+    setCloudEngineForTests(engine);
+    try {
+      onCloudAppState('active');
+      await engine.revalidateAuth();
+      assert.equal(engine.getState().user?.email, 'ada@example.com');
+    } finally {
+      setCloudEngineForTests(null);
+    }
 
     const restarted = new CloudSyncEngine(storage, auth, new MemoryCloudRemote());
     await restarted.hydrate();
@@ -460,6 +469,9 @@ describe('auth screen copy wiring', () => {
     const ui = readFileSync(join(here, '../../../components/cloud/CloudAccountSection.tsx'), 'utf8');
     assert.match(ui, /cloud-account-status/);
     assert.match(ui, /cloud-backup-status/);
+    assert.match(ui, /cloud-local-save-status/);
+    assert.match(ui, /cloud\.remoteSyncDisabled/);
+    assert.match(ui, /cloud\.profileLoading/);
     assert.match(ui, /cloud-resend/);
     assert.match(ui, /cloud-back-to-signin/);
     assert.match(ui, /cloud\.confirmSent/);

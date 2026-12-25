@@ -72,7 +72,7 @@ export default function UtilisateurScreen() {
   const router = useRouter();
   const pathname = usePathname();
   const { top: topPad, bottom: bottomPad } = useAppSafeInsets();
-  const { profile, updateProfile } = useUserProfile();
+  const { profile, ready: profileReady, updateProfile } = useUserProfile();
   const cloud = useCloudAccount();
   const { t } = useTranslation();
 
@@ -121,6 +121,11 @@ export default function UtilisateurScreen() {
       setAvatarOwner(user.id);
       avatarAccountRef.current = user.id;
     }
+    if (!profileReady || cloud.profileHydrating) {
+      return () => {
+        cancelled = true;
+      };
+    }
     void (async () => {
       const pending = await readPendingAvatar(defaultKeyValueStorage, cloud.user?.email);
       if (cancelled) return;
@@ -137,7 +142,7 @@ export default function UtilisateurScreen() {
         setAvatarUri(cached);
         return;
       }
-      if (!profile.hasAvatar) {
+      if (!profile.hasAvatar || profile.mascotId) {
         setAvatarUri(null);
         return;
       }
@@ -153,7 +158,7 @@ export default function UtilisateurScreen() {
     return () => {
       cancelled = true;
     };
-  }, [cloud.user, profile.hasAvatar]);
+  }, [cloud.user, cloud.profileHydrating, profile.hasAvatar, profile.mascotId, profileReady]);
 
   const mascotSource = mascotImage(profile.mascotId);
 
@@ -195,9 +200,10 @@ export default function UtilisateurScreen() {
   };
 
   const summaryLine = useMemo(() => {
+    if (!profileReady || cloud.profileHydrating) return t('cloud.profileLoading');
     if (profile.username) return profile.username;
     return t('profil.pseudoUnset');
-  }, [profile.username, t]);
+  }, [cloud.profileHydrating, profile.username, profileReady, t]);
 
   const openUsername = () => {
     setDraftUsername(profile.username ?? '');

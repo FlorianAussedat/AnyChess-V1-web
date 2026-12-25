@@ -918,6 +918,12 @@ export type MessageKey =
   | 'cloud.statusSyncing'
   | 'cloud.statusError'
   | 'cloud.localSaveFailed'
+  | 'cloud.profileLoading'
+  | 'cloud.localSaveSaving'
+  | 'cloud.localSaveSaved'
+  | 'cloud.localSaveFailedStatus'
+  | 'cloud.localSaveIdle'
+  | 'cloud.remoteSyncDisabled'
   | 'cloud.statusOffline'
   | 'cloud.statusWaitingWifi'
   | 'cloud.statusSignedOut'
@@ -3750,6 +3756,12 @@ const fr: Dict = {
   'cloud.statusSyncing': 'Synchronisation en cours',
   'cloud.statusError': 'Erreur',
   'cloud.localSaveFailed': 'La sauvegarde sur cet appareil a échoué.',
+  'cloud.profileLoading': 'Chargement du profil…',
+  'cloud.localSaveSaving': 'Enregistrement local en cours',
+  'cloud.localSaveSaved': 'Enregistrement local réussi',
+  'cloud.localSaveFailedStatus': 'Enregistrement local échoué',
+  'cloud.localSaveIdle': 'Enregistrement local en attente',
+  'cloud.remoteSyncDisabled': 'Synchronisation distante désactivée',
   'cloud.statusOffline': 'En attente — hors connexion',
   'cloud.statusWaitingWifi': 'En attente — Wi-Fi uniquement',
   'cloud.statusSignedOut': 'Non connecté',
@@ -6739,6 +6751,12 @@ const en: Dict = {
   'cloud.statusSyncing': 'Syncing',
   'cloud.statusError': 'Error',
   'cloud.localSaveFailed': 'Saving on this device failed.',
+  'cloud.profileLoading': 'Loading profile…',
+  'cloud.localSaveSaving': 'Local save in progress',
+  'cloud.localSaveSaved': 'Local save succeeded',
+  'cloud.localSaveFailedStatus': 'Local save failed',
+  'cloud.localSaveIdle': 'Local save pending',
+  'cloud.remoteSyncDisabled': 'Remote sync disabled',
   'cloud.statusOffline': 'Pending — offline',
   'cloud.statusWaitingWifi': 'Pending — Wi-Fi only',
   'cloud.statusSignedOut': 'Signed out',
