@@ -1,0 +1,39 @@
+# AnyChess 0.1.0 — Lot 04 : sauvegarde cloud SQLite
+
+Base : PR #262, branche `cursor/anychess-010-lot03-auth-ef01`, tête `f24df6b30ac6aa8d61107d3e3c8a9bc6ec7b33cd`.
+La recette Pixel du lot 03 reste attachée au SHA `5dcb901468549bb5cb1e2a4db66651872a9317ad`.
+
+Ce lot ajoute une copie cloud explicite de la base SQLite du compte connecté. Il ne réintroduit pas AsyncStorage. Il n’ouvre pas la synchronisation métier. Preview et Dev gardent des sauvegardes séparées.
+
+## Contrat
+
+- L’identité distante est `auth.uid()`.
+- Le propriétaire local est `acct-` suivi de cet identifiant sans tirets.
+- Une sauvegarde porte l’application (`preview` ou `dev`), le propriétaire, l’identifiant d’espace, la génération, la taille et l’empreinte SHA-256.
+- La restauration refuse un autre compte, une autre application, une génération différente, ou une empreinte qui ne correspond pas.
+- Après réinstallation, l’identifiant d’espace local peut différer. La restauration accepte alors l’espace de la sauvegarde, uniquement pour le même propriétaire et la même application.
+- Avant le remplacement, une sauvegarde locale de génération est créée. L’ancien fichier reste à côté de la base jusqu’à vérification.
+- Une copie identique n’est pas réécrite. Un objet déjà présent n’est pas écrasé.
+- Une interruption de restauration remet le fichier précédent.
+
+## Distant
+
+Projet `zqfxnzwtptepulmgpxhb`.
+
+- Table `public.sqlite_cloud_backups`, RLS, lecture et insertion du seul `auth.uid()`.
+- Bucket privé `sqlite-cloud-backups`, 32 Mio, chemin `{auth.uid()}/{app}/{id}.db`.
+- Aucune politique de mise à jour ni de suppression.
+
+## Écran
+
+Mes sauvegardes propose la copie cloud lorsque le compte est connecté. L’invité reste limité aux sauvegardes locales.
+
+## Vérifications
+
+- `pnpm test` : 3225 succès.
+- `tsc -p tsconfig.json --noEmit` : succès.
+- Tests Lot 04 : 5 succès. Création, dédoublonnage, restauration après changement d’espace, refus d’empreinte, refus d’une autre application et d’un autre propriétaire, retour arrière après interruption, refus de l’invité.
+- Suite SQLite Node : 211 succès et les 5 échecs déjà présents (couverture du store privé, contrat structurel, trois délais vc6).
+- Tests Metro SQLite : 8 succès.
+
+La PR du lot 03 reste ouverte. Aucune fusion.

@@ -1,6 +1,6 @@
 /**
  * SQLite Essai remount of the historical backup screen.
- * Local generations only. Historical .anychess files, accounts, and cloud sync stay closed.
+ * Local generations stay available. Cloud copies are explicit and stay closed to business sync.
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -26,6 +26,13 @@ import {
   type GuestBackupCard,
 } from '@/lib/sqlitePreview/guestBackupSession';
 import { formatBackupWhen } from '@/lib/sqlitePreview/guestBackupPresentation';
+import {
+  createSqliteCloudBackup,
+  listSqliteCloudBackups,
+  restoreSqliteCloudBackup,
+} from '@/lib/sqlitePreview/sqliteCloudBackupSession';
+import type { SqliteCloudBackupMeta } from '@/lib/sqlitePreview/sqliteCloudBackupRemote';
+import { SqliteCloudBackupError } from '@/lib/sqlitePreview/sqliteCloudBackupRemote';
 
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} o`;
@@ -43,12 +50,27 @@ export default function SqlitePreviewSauvegardesScreen() {
   const [progressLabel, setProgressLabel] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<GuestBackupCard | null>(null);
+  const [cloudBackups, setCloudBackups] = useState<SqliteCloudBackupMeta[]>([]);
+  const [cloudNote, setCloudNote] = useState<string | null>(null);
+  const [cloudPreview, setCloudPreview] = useState<SqliteCloudBackupMeta | null>(null);
 
   const refresh = useCallback(async () => {
     const catalog = await readGuestBackupCatalog();
     setLatest(catalog.currentId ? await readGuestBackupCard(catalog.currentId) : null);
     setPrevious(catalog.previousId ? await readGuestBackupCard(catalog.previousId) : null);
-  }, []);
+    try {
+      setCloudBackups(await listSqliteCloudBackups());
+      setCloudNote(null);
+    } catch (caught) {
+      setCloudBackups([]);
+      const code = caught instanceof SqliteCloudBackupError ? caught.code : '';
+      setCloudNote(
+        code === 'sqlite_cloud_backup_not_signed_in' || code === 'sqlite_cloud_backup_guest_refused'
+          ? t('backup.cloudSignIn')
+          : t('backup.cloudUnavailable'),
+      );
+    }
+  }, [t]);
 
   useEffect(() => {
     void refresh().catch((caught) => {
@@ -91,6 +113,54 @@ export default function SqlitePreviewSauvegardesScreen() {
       });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t('backup.createFailed'));
+    } finally {
+      setBusy(false);
+      setProgressLabel(null);
+    }
+  };
+
+  const onCloudCreate = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setProgressLabel(t('backup.cloudCreate'));
+    try {
+      const created = await createSqliteCloudBackup();
+      await refresh();
+      presentAppDialog({
+        title: t('backup.cloudTitle'),
+        message: created.deduped ? t('backup.cloudDeduped') : t('backup.cloudCreated'),
+        variant: 'info',
+        actions: [{ label: t('common.close'), onPress: () => {} }],
+      });
+    } catch (caught) {
+      const code = caught instanceof SqliteCloudBackupError ? caught.code : '';
+      setError(code === 'sqlite_cloud_backup_integrity' ? t('backup.cloudIntegrity') : t('backup.cloudFailed'));
+    } finally {
+      setBusy(false);
+      setProgressLabel(null);
+    }
+  };
+
+  const runCloudRestore = async (backup: SqliteCloudBackupMeta) => {
+    setCloudPreview(null);
+    setBusy(true);
+    setError(null);
+    setProgressLabel(t('backup.restoring'));
+    try {
+      await restoreSqliteCloudBackup(backup.id);
+      await refresh();
+      presentAppDialog({
+        title: t('backup.cloudTitle'),
+        message: t('backup.restoreSuccess'),
+        variant: 'info',
+        actions: [{ label: t('common.close'), onPress: () => {} }],
+      });
+    } catch (caught) {
+      const code = caught instanceof Error ? caught.message : '';
+      setError(
+        /integrity|digest/.test(code) ? t('backup.cloudIntegrity') : t('backup.restoreFailedVerified'),
+      );
     } finally {
       setBusy(false);
       setProgressLabel(null);
@@ -232,10 +302,100 @@ export default function SqlitePreviewSauvegardesScreen() {
         ? renderCard(t('backup.previousCard'), previous, 'sauvegardes-previous', 'sauvegardes-restore-previous')
         : null}
 
+      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]} testID="sauvegardes-cloud">
+        <Text
+          style={{
+            color: colors.foreground,
+            fontFamily: DesignTokens.typography.weightSemiBold,
+            fontSize: 16,
+          }}
+        >
+          {t('backup.cloudTitle')}
+        </Text>
+        <Text style={{ color: colors.mutedForeground, fontSize: 13, lineHeight: 20 }}>{t('backup.cloudHint')}</Text>
+        <Text style={{ color: colors.mutedForeground, fontSize: 13, lineHeight: 20 }}>{t('backup.cloudAppNote')}</Text>
+        {cloudNote ? (
+          <Text style={{ color: colors.mutedForeground }} testID="sauvegardes-cloud-note">
+            {cloudNote}
+          </Text>
+        ) : null}
+        <Pressable
+          onPress={() => void onCloudCreate()}
+          disabled={busy || cloudNote === t('backup.cloudSignIn')}
+          style={({ pressed }) => [
+            styles.primaryBtn,
+            {
+              backgroundColor: colors.primary,
+              opacity: busy || cloudNote === t('backup.cloudSignIn') ? 0.5 : pressed ? 0.85 : 1,
+            },
+          ]}
+          testID="sauvegardes-cloud-create"
+        >
+          <Text
+            style={{
+              color: colors.primaryForeground,
+              fontFamily: DesignTokens.typography.weightSemiBold,
+              textAlign: 'center',
+            }}
+          >
+            {t('backup.cloudCreate')}
+          </Text>
+        </Pressable>
+        {cloudBackups.length === 0 && !cloudNote ? (
+          <Text style={{ color: colors.mutedForeground }} testID="sauvegardes-cloud-empty">
+            {t('backup.cloudEmpty')}
+          </Text>
+        ) : null}
+        {cloudBackups.map((backup) => (
+          <View key={backup.id} style={{ gap: 8 }} testID={`sauvegardes-cloud-${backup.id}`}>
+            <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
+              {formatBackupWhen(Date.parse(backup.createdAtIso), language, t('backup.dateUnknown'))}
+              {'\n'}
+              {t('backup.fileSize', { size: formatBytes(backup.byteSize) })}
+            </Text>
+            <Pressable
+              onPress={() => setCloudPreview(backup)}
+              disabled={busy}
+              style={({ pressed }) => [
+                styles.secondaryBtn,
+                { borderColor: colors.primary, opacity: busy ? 0.5 : pressed ? 0.85 : 1 },
+              ]}
+              testID="sauvegardes-cloud-restore"
+            >
+              <Text style={{ color: colors.primary, fontFamily: DesignTokens.typography.weightSemiBold, textAlign: 'center' }}>
+                {t('backup.cloudRestore')}
+              </Text>
+            </Pressable>
+          </View>
+        ))}
+      </View>
+
       <View style={[styles.note, { backgroundColor: colors.card, borderColor: colors.border }]}>
         <Text style={{ color: colors.mutedForeground }}>{t('backup.privacyNote')}</Text>
         <Text style={{ color: colors.mutedForeground, marginTop: 6 }}>{t('backup.notEncrypted')}</Text>
       </View>
+
+      <OpeningChoiceModal
+        visible={cloudPreview != null}
+        title={t('backup.restorePreviewTitle')}
+        body={t('backup.cloudRestoreWarning')}
+        testID="sauvegardes-cloud-restore-modal"
+        actions={[
+          {
+            label: t('backup.restoreConfirm'),
+            primary: true as const,
+            testID: 'sauvegardes-cloud-restore-confirm',
+            onPress: () => {
+              if (cloudPreview) void runCloudRestore(cloudPreview);
+            },
+          },
+          {
+            label: t('backup.restoreCancel'),
+            testID: 'sauvegardes-cloud-restore-cancel',
+            onPress: () => setCloudPreview(null),
+          },
+        ]}
+      />
 
       <OpeningChoiceModal
         visible={preview != null}

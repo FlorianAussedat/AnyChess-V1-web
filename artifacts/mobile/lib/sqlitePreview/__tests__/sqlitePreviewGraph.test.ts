@@ -57,6 +57,9 @@ describe('SQLite preview transitive startup graph', () => {
     assert.match(backups, /guestBackupSession/);
     assert.doesNotMatch(backups, /personalBackup/);
     assert.doesNotMatch(backups, /cloudSyncEngine/);
+    assert.match(backups, /sqliteCloudBackupSession/);
+    assert.match(backups, /sauvegardes-cloud-create/);
+    assert.doesNotMatch(backups, /AsyncStorage/);
     const session = readFileSync(join(mobileRoot, 'lib/sqlitePreview/guestBackupSession.ts'), 'utf8');
     assert.match(session, /reloadGuestStoresAfterRestore/);
     const layoutReload = readFileSync(join(mobileRoot, 'sqlitePreview/app/_layout.tsx'), 'utf8');

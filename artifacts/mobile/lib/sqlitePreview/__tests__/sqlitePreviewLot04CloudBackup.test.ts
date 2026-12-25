@@ -1,0 +1,295 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, it } from 'node:test';
+import { NodeOpeningsSqlDatabase } from '../../openingsSqlite/NodeOpeningsSqlDatabase.ts';
+import { createAccountSpace } from '../accountSpace.ts';
+import { readGuestBusiness, writeSyntheticGuestBusiness } from '../guestBusiness.ts';
+import { createNodeGenerationBackupRuntime } from '../nodeBackupRuntime.ts';
+import { ownerIdFromSupabaseUser } from '../remoteOwner.ts';
+import {
+  createSqliteCloudBackup,
+  restoreSqliteCloudBackup,
+  setSqliteCloudBackupContextForTests,
+  type SqliteCloudBackupContext,
+} from '../sqliteCloudBackupSession.ts';
+import type {
+  SqliteCloudAppId,
+  SqliteCloudBackupMeta,
+  SqliteCloudBackupRemote,
+} from '../sqliteCloudBackupRemote.ts';
+import { SqliteCloudBackupError } from '../sqliteCloudBackupRemote.ts';
+import {
+  resumeInterruptedCloudRestore,
+  restoreVerifiedCloudSnapshot,
+} from '../sqliteCloudRestoreProtocol.ts';
+
+const USER = '01234567-89ab-4def-8123-456789abcdef';
+const OWNER = ownerIdFromSupabaseUser(USER);
+
+function memoryRemote(): SqliteCloudBackupRemote & {
+  objects: Map<string, Uint8Array>;
+  rows: SqliteCloudBackupMeta[];
+  corruptNextDownload: boolean;
+} {
+  const objects = new Map<string, Uint8Array>();
+  const rows: SqliteCloudBackupMeta[] = [];
+  return {
+    objects,
+    rows,
+    corruptNextDownload: false,
+    async list(_userId, appId) {
+      return rows.filter((row) => row.appId === appId);
+    },
+    async findByDigest(_userId, appId, sha256) {
+      return rows.find((row) => row.appId === appId && row.contentSha256 === sha256) ?? null;
+    },
+    async upload(path, bytes) {
+      if (objects.has(path)) throw new SqliteCloudBackupError('sqlite_cloud_backup_exists');
+      objects.set(path, bytes);
+    },
+    async download(path) {
+      const bytes = objects.get(path);
+      if (!bytes) throw new SqliteCloudBackupError('sqlite_cloud_backup_download_failed');
+      if (this.corruptNextDownload) {
+        this.corruptNextDownload = false;
+        const copy = new Uint8Array(bytes);
+        copy[0] = copy[0] ^ 0xff;
+        return copy;
+      }
+      return bytes;
+    },
+    async insert(meta) {
+      const saved: SqliteCloudBackupMeta = {
+        id: meta.id,
+        appId: meta.appId,
+        owner: meta.owner,
+        spaceId: meta.spaceId,
+        generation: meta.generation,
+        contentSha256: meta.contentSha256,
+        byteSize: meta.byteSize,
+        createdAtIso: '2026-12-26T00:00:00.000Z',
+        inventory: meta.inventory,
+        storagePath: meta.storagePath,
+      };
+      rows.push(saved);
+      return saved;
+    },
+  };
+}
+
+async function openAccount(path: string, spaceId: string, withBusiness: boolean) {
+  const db = NodeOpeningsSqlDatabase.open(path);
+  await createAccountSpace(db, OWNER, spaceId);
+  if (withBusiness) await writeSyntheticGuestBusiness(db, spaceId);
+  await db.close();
+}
+
+function context(input: {
+  root: string;
+  activeDb: string;
+  spaceId: string;
+  remote: SqliteCloudBackupRemote;
+  appId?: SqliteCloudAppId;
+  adopted: string[];
+}): SqliteCloudBackupContext {
+  return {
+    runtime: createNodeGenerationBackupRuntime(),
+    root: input.root,
+    activeDb: input.activeDb,
+    appId: input.appId ?? 'preview',
+    userId: USER,
+    owner: OWNER,
+    spaceId: input.spaceId,
+    generation: '1',
+    remote: input.remote,
+    closeActive: async () => undefined,
+    adoptRestoredSpace: async (spaceId) => {
+      input.adopted.push(spaceId);
+    },
+    reopen: async () => undefined,
+  };
+}
+
+describe('Lot 04 SQLite cloud backup', () => {
+  it('creates a verified cloud copy and restores it after the local space id changes', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lot04-cloud-'));
+    const activeDb = join(root, 'account.db');
+    const backupRoot = join(root, 'backups');
+    const remote = memoryRemote();
+    const adopted: string[] = [];
+    try {
+      await openAccount(activeDb, 'space-before', true);
+      setSqliteCloudBackupContextForTests(
+        context({ root: backupRoot, activeDb, spaceId: 'space-before', remote, adopted }),
+      );
+      const created = await createSqliteCloudBackup();
+      assert.equal(created.deduped, false);
+      assert.equal(created.meta.owner, OWNER);
+      assert.equal(created.meta.appId, 'preview');
+      const again = await createSqliteCloudBackup();
+      assert.equal(again.deduped, true);
+      assert.equal(remote.rows.length, 1);
+      assert.equal(remote.objects.size, 1);
+
+      await rm(activeDb);
+      await openAccount(activeDb, 'space-after-reinstall', false);
+      setSqliteCloudBackupContextForTests(
+        context({
+          root: backupRoot,
+          activeDb,
+          spaceId: 'space-after-reinstall',
+          remote,
+          adopted,
+        }),
+      );
+      await restoreSqliteCloudBackup(created.meta.id);
+      assert.deepEqual(adopted, ['space-before']);
+      const restored = NodeOpeningsSqlDatabase.open(activeDb);
+      try {
+        const business = await readGuestBusiness(restored, 'space-before');
+        assert.equal(business.folderName, 'Dossier Essai');
+        assert.deepEqual(business.moves, ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6']);
+      } finally {
+        await restored.close();
+      }
+      const kept = await readFile(`${activeDb}.cloud-pre-restore`);
+      assert.ok(kept.byteLength > 0);
+    } finally {
+      setSqliteCloudBackupContextForTests(null);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a corrupted download and leaves the local database unchanged', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lot04-integrity-'));
+    const activeDb = join(root, 'account.db');
+    const backupRoot = join(root, 'backups');
+    const remote = memoryRemote();
+    try {
+      await openAccount(activeDb, 'space-local', true);
+      const before = await readFile(activeDb);
+      setSqliteCloudBackupContextForTests(
+        context({ root: backupRoot, activeDb, spaceId: 'space-local', remote, adopted: [] }),
+      );
+      const created = await createSqliteCloudBackup();
+      remote.corruptNextDownload = true;
+      await assert.rejects(() => restoreSqliteCloudBackup(created.meta.id), /sqlite_cloud_backup_integrity/);
+      const after = await readFile(activeDb);
+      assert.equal(Buffer.compare(before, after), 0);
+    } finally {
+      setSqliteCloudBackupContextForTests(null);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a backup from the other application and from another owner', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lot04-scope-'));
+    const activeDb = join(root, 'account.db');
+    const remote = memoryRemote();
+    try {
+      await openAccount(activeDb, 'space-local', true);
+      remote.rows.push({
+        id: 'dev-backup',
+        appId: 'dev',
+        owner: OWNER,
+        spaceId: 'space-local',
+        generation: '1',
+        contentSha256: 'abc',
+        byteSize: 4,
+        createdAtIso: '2026-12-26T00:00:00.000Z',
+        inventory: {},
+        storagePath: `${USER}/dev/dev-backup.db`,
+      });
+      remote.rows.push({
+        id: 'other-owner',
+        appId: 'preview',
+        owner: 'acct-ffffffffffffffffffffffffffffffff',
+        spaceId: 'space-local',
+        generation: '1',
+        contentSha256: 'def',
+        byteSize: 4,
+        createdAtIso: '2026-12-26T00:00:00.000Z',
+        inventory: {},
+        storagePath: `${USER}/preview/other.db`,
+      });
+      setSqliteCloudBackupContextForTests(
+        context({ root: join(root, 'backups'), activeDb, spaceId: 'space-local', remote, adopted: [] }),
+      );
+      await assert.rejects(() => restoreSqliteCloudBackup('dev-backup'), /sqlite_cloud_backup_missing/);
+      await assert.rejects(() => restoreSqliteCloudBackup('other-owner'), /sqlite_cloud_backup_owner_mismatch/);
+    } finally {
+      setSqliteCloudBackupContextForTests(null);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('rolls back an interrupted restore and keeps the previous database', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lot04-interrupt-'));
+    const activeDb = join(root, 'account.db');
+    const backupRoot = join(root, 'backups');
+    const runtime = createNodeGenerationBackupRuntime();
+    try {
+      await openAccount(activeDb, 'space-local', true);
+      const before = await readFile(activeDb);
+      const candidate = join(root, 'snapshot.db');
+      await runtime.snapshotSource(activeDb, candidate);
+      const bytes = await runtime.fs.readBytes(candidate);
+      const sha256 = await runtime.sha256(bytes);
+      await assert.rejects(
+        () =>
+          restoreVerifiedCloudSnapshot(runtime, {
+            root: backupRoot,
+            activeDb,
+            bytes,
+            sha256,
+            current: { owner: OWNER, spaceId: 'space-local', generation: '1' },
+            backup: { owner: OWNER, spaceId: 'space-local', generation: '1' },
+            faults: {
+              afterActiveMoved: () => {
+                throw new Error('simulated-interrupt');
+              },
+            },
+          }),
+        /simulated-interrupt/,
+      );
+      const after = await readFile(activeDb);
+      assert.equal(Buffer.compare(before, after), 0);
+      assert.equal(
+        await resumeInterruptedCloudRestore(runtime, backupRoot, {
+          owner: OWNER,
+          spaceId: 'space-local',
+          generation: '1',
+        }),
+        'idle',
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a guest owner before any upload', async () => {
+    const remote = memoryRemote();
+    setSqliteCloudBackupContextForTests({
+      runtime: createNodeGenerationBackupRuntime(),
+      root: '/tmp/unused',
+      activeDb: '/tmp/unused.db',
+      appId: 'preview',
+      userId: USER,
+      owner: 'guest',
+      spaceId: 'guest-space',
+      generation: '1',
+      remote,
+      closeActive: async () => undefined,
+      adoptRestoredSpace: async () => undefined,
+      reopen: async () => undefined,
+    });
+    try {
+      await assert.rejects(() => createSqliteCloudBackup(), /sqlite_cloud_backup_guest_refused/);
+      assert.equal(remote.objects.size, 0);
+    } finally {
+      setSqliteCloudBackupContextForTests(null);
+    }
+  });
+});

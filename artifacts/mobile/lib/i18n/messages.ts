@@ -1111,6 +1111,19 @@ export type MessageKey =
   | 'backup.repertoireFolderCount'
   | 'backup.createSuccessAt'
   | 'backup.restoreSuccessAt'
+  | 'backup.cloudTitle'
+  | 'backup.cloudHint'
+  | 'backup.cloudCreate'
+  | 'backup.cloudEmpty'
+  | 'backup.cloudSignIn'
+  | 'backup.cloudUnavailable'
+  | 'backup.cloudCreated'
+  | 'backup.cloudDeduped'
+  | 'backup.cloudFailed'
+  | 'backup.cloudRestore'
+  | 'backup.cloudRestoreWarning'
+  | 'backup.cloudIntegrity'
+  | 'backup.cloudAppNote'
   | 'mesData.title'
   | 'mesData.subtitle'
   | 'mesData.syncSection'
@@ -3977,6 +3990,21 @@ const fr: Dict = {
   'backup.repertoireFolderCount': '{count} dossiers d’ouverture',
   'backup.createSuccessAt': 'Sauvegarde créée le {when}.',
   'backup.restoreSuccessAt': 'Restauration terminée. Sauvegarde du {when}.',
+  'backup.cloudTitle': 'Sauvegarde cloud',
+  'backup.cloudHint':
+    'Copie du compte connecté, propre à cette application. Preview et Dev restent séparés. Ce n’est pas une synchronisation.',
+  'backup.cloudCreate': 'Créer une sauvegarde cloud',
+  'backup.cloudEmpty': 'Aucune sauvegarde cloud pour ce compte dans cette application',
+  'backup.cloudSignIn': 'Connecte-toi pour créer ou restaurer une sauvegarde cloud.',
+  'backup.cloudUnavailable': 'La sauvegarde cloud est indisponible pour le moment.',
+  'backup.cloudCreated': 'Sauvegarde cloud créée et vérifiée.',
+  'backup.cloudDeduped': 'Une sauvegarde cloud identique existe déjà.',
+  'backup.cloudFailed': 'La sauvegarde cloud n’a pas pu être terminée.',
+  'backup.cloudRestore': 'Restaurer cette sauvegarde cloud',
+  'backup.cloudRestoreWarning':
+    'La restauration remplace les données locales de ce compte. Une copie locale est conservée avant le remplacement. Continuer ?',
+  'backup.cloudIntegrity': 'La copie cloud ne correspond pas à son empreinte. Les données locales sont inchangées.',
+  'backup.cloudAppNote': 'Seules les sauvegardes de cette application sont proposées.',
   'mesData.title': 'Mes données',
   'mesData.subtitle': 'Synchronisation et sauvegardes',
   'mesData.syncSection': 'Synchronisation',
@@ -6971,6 +6999,21 @@ const en: Dict = {
   'backup.repertoireFolderCount': '{count} opening folders',
   'backup.createSuccessAt': 'Backup created on {when}.',
   'backup.restoreSuccessAt': 'Restore complete. Backup from {when}.',
+  'backup.cloudTitle': 'Cloud backup',
+  'backup.cloudHint':
+    'A copy of the signed-in account, kept for this app only. Preview and Dev stay separate. This is not sync.',
+  'backup.cloudCreate': 'Create a cloud backup',
+  'backup.cloudEmpty': 'No cloud backup for this account in this app',
+  'backup.cloudSignIn': 'Sign in to create or restore a cloud backup.',
+  'backup.cloudUnavailable': 'Cloud backup is unavailable right now.',
+  'backup.cloudCreated': 'Cloud backup created and verified.',
+  'backup.cloudDeduped': 'An identical cloud backup already exists.',
+  'backup.cloudFailed': 'The cloud backup could not be finished.',
+  'backup.cloudRestore': 'Restore this cloud backup',
+  'backup.cloudRestoreWarning':
+    'Restore replaces this account’s local data. A local copy is kept before the replacement. Continue?',
+  'backup.cloudIntegrity': 'The cloud copy does not match its digest. Local data is unchanged.',
+  'backup.cloudAppNote': 'Only backups from this app are offered.',
   'mesData.title': 'My data',
   'mesData.subtitle': 'Sync and backups',
   'mesData.syncSection': 'Synchronization',

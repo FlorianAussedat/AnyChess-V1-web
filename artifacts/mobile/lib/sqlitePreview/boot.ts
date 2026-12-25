@@ -59,9 +59,16 @@ async function bootOnce(): Promise<GuestSpaceResult> {
     if (!session.spaceId || !session.generation) {
       throw new SqlitePreviewError('sqlitepreview_restore_identity_mismatch');
     }
-    await resumeSqlitePreviewOwnerBackupState({
+    const { resumeSqliteCloudRestoreState } = await import('./sqliteCloudBackupResume.ts');
+    const restoredSpaceId = await resumeSqliteCloudRestoreState({
       owner: session.owner,
       spaceId: session.spaceId,
+      generation: session.generation,
+    });
+    const spaceId = restoredSpaceId ?? session.spaceId;
+    await resumeSqlitePreviewOwnerBackupState({
+      owner: session.owner,
+      spaceId,
       generation: session.generation,
     });
     await resumeSqlitePreviewBackupState(await guestResumeIdentity(session));

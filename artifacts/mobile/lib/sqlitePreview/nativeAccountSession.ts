@@ -33,7 +33,7 @@ import {
 } from './nativeRuntime.ts';
 import { createNativeSpaceId } from './nativeRuntime.ts';
 import { reloadGuestStoresAfterOwnerChange } from './reloadGuestStoresAfterRestore.ts';
-import { readLocalAccountEmail } from './accountDirectory.ts';
+import { readLocalAccountEmail, readSessionRow, writeSessionRow } from './accountDirectory.ts';
 import { bindGuestProductStorage } from './bindGuestProductStorage.ts';
 import type { GuestSpaceResult } from './guestSpace.ts';
 import { readNativeIdentity } from './schemaGuard.ts';
@@ -244,6 +244,30 @@ export async function admitNativeRemoteAccount(userId: string): Promise<GuestSpa
     }
   })();
   return remoteAdmission;
+}
+
+/**
+ * After a verified cloud restore, the account file carries the backup space id.
+ * The session row is updated only when that file still belongs to the same owner.
+ */
+export async function adoptRestoredNativeAccountSpace(owner: string, spaceId: string): Promise<void> {
+  const db = await nativeSessionDb();
+  const current = await readSessionRow(db);
+  if (!current || current.owner !== owner || current.state !== 'open') {
+    throw new Error('sqlite_cloud_restore_identity_mismatch');
+  }
+  const account = await openNativeSqlitePreviewCoordinatorDatabase(databaseNameForOwner(owner));
+  try {
+    const identity = await readNativeIdentity(account, owner);
+    if (identity.spaceId !== spaceId) throw new Error('sqlite_cloud_restore_identity_mismatch');
+    await writeSessionRow(db, {
+      ...current,
+      spaceId: identity.spaceId,
+      generation: identity.generation,
+    });
+  } finally {
+    await account.close();
+  }
 }
 
 /** After a confirmed remote deletion, drop only that account file. Guest data stays. */
