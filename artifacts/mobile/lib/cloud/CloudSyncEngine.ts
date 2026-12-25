@@ -1507,7 +1507,9 @@ export class CloudSyncEngine {
     const start = () => this.sessionIsCurrent(authEpoch)
       ? this.authenticateOnce(email, action, source, options)
       : Promise.resolve({ ok: false as const, error: 'unexpected' as const });
-    const flight = (this.storage.withLibraryDocuments
+    // Published SQLite libraries reject the historical document gate
+    // (`library_schema_invalid`). SQLite auth does not park or replace that library.
+    const flight = (!isSqlitePreviewRuntime() && this.storage.withLibraryDocuments
       ? this.storage.withLibraryDocuments(start, true)
       : start()).catch((error): CloudAuthResult => { this.noteBackgroundFailure('auth.prepare_workspace',error); return { ok: false, error: 'local_save_failed' }; });
     this.authFlightEpoch = this.sessionEpoch;
