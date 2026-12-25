@@ -2,6 +2,7 @@
 
 SHA de départ : `53ec831cc408fcb43abb170cd735b43360d2d859`.
 PR : #262.
+Le SHA de cette finalisation est le commit qui contient ce rapport.
 
 Les corrections précédentes sur SQLite, le WAL et la revalidation automatique sont conservées. Aucune refonte SQLite, aucune APK, aucune fusion, aucune activation de la synchronisation métier. Dev reste testable par Metro.
 
