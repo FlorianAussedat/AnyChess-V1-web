@@ -14,7 +14,9 @@ Ce lot ajoute une copie cloud explicite de la base SQLite du compte connecté. I
 - Après réinstallation, l’identifiant d’espace local peut différer. La restauration accepte alors l’espace de la sauvegarde, uniquement pour le même propriétaire et la même application.
 - Avant le remplacement, une sauvegarde locale de génération est créée. L’ancien fichier reste à côté de la base jusqu’à vérification.
 - Une copie identique n’est pas réécrite. Un objet déjà présent n’est pas écrasé.
+- Une interruption d’envoi reprend le même objet au prochain essai, après contrôle de l’empreinte.
 - Une interruption de restauration remet le fichier précédent.
+- Une restauration suivante conserve la copie locale précédente sous `.cloud-pre-restore.retained`.
 
 ## Distant
 
@@ -32,8 +34,9 @@ Mes sauvegardes propose la copie cloud lorsque le compte est connecté. L’invi
 
 - `pnpm test` : 3225 succès.
 - `tsc -p tsconfig.json --noEmit` : succès.
-- Tests Lot 04 : 5 succès. Création, dédoublonnage, restauration après changement d’espace, refus d’empreinte, refus d’une autre application et d’un autre propriétaire, retour arrière après interruption, refus de l’invité.
+- Tests Lot 04 : 6 succès. Création, dédoublonnage, restauration après changement d’espace, seconde restauration, reprise d’un envoi interrompu, refus d’empreinte, refus d’une autre application et d’un autre propriétaire, retour arrière après interruption, refus de l’invité.
 - Suite SQLite Node : 211 succès et les 5 échecs déjà présents (couverture du store privé, contrat structurel, trois délais vc6).
 - Tests Metro SQLite : 8 succès.
+- Après la reprise d’envoi et la seconde restauration : `pnpm test` 3225 succès, typecheck succès, tests Lot 04 6 succès, Metro 8 succès. La suite SQLite Node garde les 5 échecs déjà présents.
 
 La PR du lot 03 reste ouverte. Aucune fusion.

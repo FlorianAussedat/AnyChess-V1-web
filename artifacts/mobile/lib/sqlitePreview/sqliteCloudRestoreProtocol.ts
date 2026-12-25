@@ -80,6 +80,21 @@ async function digestOf(runtime: GenerationBackupRuntime, path: string): Promise
   return runtime.sha256(await runtime.fs.readBytes(path));
 }
 
+async function rotatePreviousCloudRollback(
+  runtime: GenerationBackupRuntime,
+  activeDb: string,
+  current: { owner: string; spaceId: string; generation: string },
+): Promise<void> {
+  const fs = runtime.fs;
+  const rollbackDb = `${activeDb}.cloud-pre-restore`;
+  if (!(await familyPresent(fs, rollbackDb))) return;
+  if (!(await fs.exists(activeDb))) throw new Error('sqlite_cloud_restore_rollback_failed');
+  await runtime.validateSnapshot(activeDb, current.spaceId, current.generation, current.owner);
+  const retained = `${rollbackDb}.retained`;
+  if (await familyPresent(fs, retained)) await removeFamily(fs, retained);
+  await moveFamily(fs, rollbackDb, retained);
+}
+
 async function rollback(runtime: GenerationBackupRuntime, journal: CloudRestoreJournal): Promise<void> {
   const fs = runtime.fs;
   if (journal.hadActive) {
@@ -120,6 +135,8 @@ export async function restoreVerifiedCloudSnapshot(
   }
   const existing = await readJournal(runtime.fs, input.root);
   if (existing) throw new Error('sqlite_cloud_restore_interrupted');
+
+  await rotatePreviousCloudRollback(runtime, input.activeDb, input.current);
 
   const candidateDb = `${input.activeDb}.cloud-candidate`;
   const rollbackDb = `${input.activeDb}.cloud-pre-restore`;

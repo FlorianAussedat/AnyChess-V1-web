@@ -156,6 +156,51 @@ describe('Lot 04 SQLite cloud backup', () => {
       }
       const kept = await readFile(`${activeDb}.cloud-pre-restore`);
       assert.ok(kept.byteLength > 0);
+
+      setSqliteCloudBackupContextForTests(
+        context({
+          root: backupRoot,
+          activeDb,
+          spaceId: 'space-before',
+          remote,
+          adopted,
+        }),
+      );
+      await restoreSqliteCloudBackup(created.meta.id);
+      assert.deepEqual(adopted, ['space-before', 'space-before']);
+      const restoredAgain = await readFile(`${activeDb}.cloud-pre-restore.retained`);
+      assert.ok(restoredAgain.byteLength > 0);
+    } finally {
+      setSqliteCloudBackupContextForTests(null);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('finishes an interrupted upload on the next create without rewriting the object', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lot04-upload-resume-'));
+    const activeDb = join(root, 'account.db');
+    const backupRoot = join(root, 'backups');
+    const remote = memoryRemote();
+    let uploads = 0;
+    const originalUpload = remote.upload.bind(remote);
+    remote.upload = async (path, bytes) => {
+      uploads += 1;
+      await originalUpload(path, bytes);
+      if (uploads === 1) throw new SqliteCloudBackupError('sqlite_cloud_backup_upload_failed');
+    };
+    try {
+      await openAccount(activeDb, 'space-local', true);
+      setSqliteCloudBackupContextForTests(
+        context({ root: backupRoot, activeDb, spaceId: 'space-local', remote, adopted: [] }),
+      );
+      await assert.rejects(() => createSqliteCloudBackup(), /sqlite_cloud_backup_upload_failed/);
+      assert.equal(remote.rows.length, 0);
+      assert.equal(remote.objects.size, 1);
+      const created = await createSqliteCloudBackup();
+      assert.equal(created.deduped, false);
+      assert.equal(uploads, 2);
+      assert.equal(remote.rows.length, 1);
+      assert.equal(remote.objects.size, 1);
     } finally {
       setSqliteCloudBackupContextForTests(null);
       await rm(root, { recursive: true, force: true });
