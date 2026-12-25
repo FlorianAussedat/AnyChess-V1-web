@@ -12,9 +12,15 @@ import { isSqlitePreviewRuntime } from '../sqlitePreview/runtime.ts';
 import { SQLITE_PREVIEW_SESSION_DB_NAME } from '../sqlitePreview/constants.ts';
 
 const memory = new Map<string, SignupProfileDraft>();
+let failNextDurableWrite = false;
 
 export function resetSignupProfileStoreForTests(): void {
   memory.clear();
+  failNextDurableWrite = false;
+}
+
+export function failNextDurableSignupWriteForTests(): void {
+  failNextDurableWrite = true;
 }
 
 async function withSessionDb<T>(work: (db: import('../openingsSqlite/OpeningsSqliteDatabase.ts').OpeningsSqlDatabase) => Promise<T>): Promise<T> {
@@ -30,13 +36,14 @@ async function withSessionDb<T>(work: (db: import('../openingsSqlite/OpeningsSql
 }
 
 export async function saveDurableSignupProfile(draft: SignupProfileDraft): Promise<void> {
-  memory.set(draft.userId, { ...draft, email: draft.email.toLowerCase() });
-  if (!isSqlitePreviewRuntime()) return;
-  try {
-    await withSessionDb((db) => writeSignupProfileDraft(db, draft));
-  } catch {
-    // The in-memory draft still covers the current process. The next launch retries the session file.
+  if (failNextDurableWrite) {
+    failNextDurableWrite = false;
+    throw new Error('signup_profile_persist_failed');
   }
+  if (isSqlitePreviewRuntime()) {
+    await withSessionDb((db) => writeSignupProfileDraft(db, draft));
+  }
+  memory.set(draft.userId, { ...draft, email: draft.email.toLowerCase() });
 }
 
 export async function loadDurableSignupProfile(userId: string): Promise<SignupProfileDraft | null> {

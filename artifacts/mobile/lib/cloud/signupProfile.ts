@@ -22,10 +22,10 @@ function draftsFrom(raw: string | null): Record<string, SignupProfileDraft> {
 }
 
 export async function stageSignupProfile(storage: KeyValueStorage, draft: SignupProfileDraft): Promise<void> {
+  await saveDurableSignupProfile(draft);
   const update = (raw: string | null) => JSON.stringify({ ...draftsFrom(raw), [draft.userId]: draft });
   if (storage.updateItem) await storage.updateItem(SIGNUP_PROFILE_KEY, update);
   else await storage.setItem(SIGNUP_PROFILE_KEY, update(await storage.getItem(SIGNUP_PROFILE_KEY)));
-  await saveDurableSignupProfile(draft);
 }
 
 async function readDraft(storage: KeyValueStorage, userId: string): Promise<SignupProfileDraft | null> {
@@ -67,13 +67,22 @@ export async function applySignupProfile(
   else if (draft.avatarDataUrl?.startsWith('data:image/')) {
     await savePendingAvatar(storage, user.email, draft.avatarDataUrl);
   }
-  if (!current()) return;
+}
+
+export async function clearAppliedSignupProfile(storage: KeyValueStorage, userId: string): Promise<void> {
   const remove = (value: string | null) => {
     const all = value ? JSON.parse(value) : {};
-    delete all[user.id];
+    delete all[userId];
     return JSON.stringify(all);
   };
   if (storage.updateItem) await storage.updateItem(SIGNUP_PROFILE_KEY, remove);
   else await storage.setItem(SIGNUP_PROFILE_KEY, remove(await storage.getItem(SIGNUP_PROFILE_KEY)));
-  await clearDurableSignupProfile(user.id);
+  await clearDurableSignupProfile(userId);
+}
+
+export async function readSignupProfileDraftFor(storage: KeyValueStorage, user: CloudUser) {
+  return readDraft(storage, user.id).then((draft) => {
+    if (!draft || draft.userId !== user.id || draft.email.toLowerCase() !== user.email.toLowerCase()) return null;
+    return draft;
+  });
 }

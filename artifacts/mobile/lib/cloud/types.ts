@@ -83,6 +83,10 @@ export interface CloudAuth {
   inspectSession?(): Promise<AuthSessionVerdict>;
   readRemoteUsername?(): Promise<string | null>;
   publishRemoteUsername?(username: string): Promise<void>;
+  readRemoteProfile?(): Promise<import('./sharedProfile.ts').RemoteSharedProfile | null>;
+  publishRemoteProfile?(patch: import('./sharedProfile.ts').SharedProfilePatch): Promise<void>;
+  readRemoteAvatar?(): Promise<import('./sharedProfile.ts').RemoteAvatarRead>;
+  retryAfterMs?(): number;
   signUp(email: string, password: string, options?: AuthAttemptOptions): Promise<CloudAuthResult>;
   signIn(email: string, password: string, options?: AuthAttemptOptions): Promise<CloudAuthResult>;
   signOut(): Promise<void>;

@@ -8,6 +8,7 @@ export type CreateAccountResult = {
   error?: string;
   retryAfterSeconds?: number;
   pendingUserId?: string;
+  draftSaved?: boolean;
 };
 
 /**
@@ -35,20 +36,52 @@ export async function submitCreateAccount(input: {
     if (input.abandoned?.()) return { ok: false, error: 'unexpected' };
     if (!result.ok && (result.error !== 'confirm_email' || !result.pendingUserId)) return result;
     if (result.ok) await input.updateUsername(username);
-    else
-      await stageSignupProfile(input.storage, {
-        userId: result.pendingUserId!,
-        email: email.toLowerCase(),
-        username,
-        avatarDataUrl: input.avatarDataUrl,
-        mascotId: input.mascotId,
-      });
+    else {
+      try {
+        await stageSignupProfile(input.storage, {
+          userId: result.pendingUserId!,
+          email: email.toLowerCase(),
+          username,
+          avatarDataUrl: input.avatarDataUrl,
+          mascotId: input.mascotId,
+        });
+      } catch {
+        return { ok: false, error: 'local_save_failed', pendingUserId: result.pendingUserId, draftSaved: false };
+      }
+    }
     if (input.abandoned?.()) return { ok: false, error: 'unexpected' };
     if (input.mascotId) await savePendingAvatar(input.storage, email, '', 'mascot', input.mascotId);
     else if (input.avatarDataUrl?.startsWith('data:image/'))
       await savePendingAvatar(input.storage, email, input.avatarDataUrl);
-    return result;
+    return { ...result, draftSaved: result.error === 'confirm_email' ? true : result.draftSaved };
   } catch {
     return { ok: false, error: 'local_save_failed' };
+  }
+}
+
+/** Rewrite the signup draft after a durable write failed. Does not create another remote account. */
+export async function retrySignupProfileDraft(input: {
+  username: string;
+  email: string;
+  pendingUserId: string;
+  avatarDataUrl: string | null;
+  mascotId?: string | null;
+  storage: KeyValueStorage;
+}): Promise<CreateAccountResult> {
+  try {
+    await stageSignupProfile(input.storage, {
+      userId: input.pendingUserId,
+      email: input.email.trim().toLowerCase(),
+      username: input.username.trim(),
+      avatarDataUrl: input.avatarDataUrl,
+      mascotId: input.mascotId,
+    });
+    if (input.mascotId) await savePendingAvatar(input.storage, input.email, '', 'mascot', input.mascotId);
+    else if (input.avatarDataUrl?.startsWith('data:image/')) {
+      await savePendingAvatar(input.storage, input.email, input.avatarDataUrl);
+    }
+    return { ok: false, error: 'confirm_email', pendingUserId: input.pendingUserId, draftSaved: true };
+  } catch {
+    return { ok: false, error: 'local_save_failed', pendingUserId: input.pendingUserId, draftSaved: false };
   }
 }

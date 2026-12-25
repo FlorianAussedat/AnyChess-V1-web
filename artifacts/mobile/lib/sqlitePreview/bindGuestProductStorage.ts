@@ -83,5 +83,10 @@ export async function bindGuestProductStorage(options?: { force?: boolean }): Pr
       await reconcileNativeAuthOwner(user?.id ?? null);
     }
   }
+  await getActiveCloudEngine().hydrateSharedProfile();
+  const { profileStore } = await import('../profile/ProfileStore.ts');
+  if (profileStore.usesStorage((await import('../storage/AsyncKeyValueStorage.ts')).defaultKeyValueStorage)) {
+    await profileStore.reloadFromStorage();
+  }
   return admittedGuestSpace() ?? space;
 }

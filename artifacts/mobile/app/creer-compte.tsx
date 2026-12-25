@@ -25,7 +25,8 @@ import { useUserProfile } from '@/hooks/useUserProfile';
 import { AUTH_ERROR_KEYS } from '@/components/cloud/CloudAccountSection';
 import { confirmationResendWaitSeconds } from '@/lib/cloud';
 import { setAuthDraftEmail, peekAuthDraftEmail } from '@/lib/cloud/authDraft';
-import { submitCreateAccount } from '@/lib/profile/createAccount';
+import { retrySignupProfileDraft, submitCreateAccount } from '@/lib/profile/createAccount';
+import { cloudSyncEngine } from '@/lib/cloud';
 import { consumeAuthReturn } from '@/lib/cloud/authReturn';
 import { defaultKeyValueStorage } from '@/lib/storage';
 import type { CloudAuthError } from '@/lib/cloud';
@@ -58,6 +59,7 @@ export default function CreerCompteScreen() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<'taken' | 'ambiguous' | 'sent' | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+  const [draftRetryUserId, setDraftRetryUserId] = useState<string | null>(null);
 
   useEffect(() => {
     if (pseudoEdited) return;
@@ -106,6 +108,12 @@ export default function CreerCompteScreen() {
       if (result.ok) {
         setPassword('');
         setAuthDraftEmail('');
+        setDraftRetryUserId(null);
+        await cloudSyncEngine.publishExplicitSharedProfile({
+          username: pseudo.trim(),
+          mascotId,
+          hasAvatar: Boolean(avatar && !mascotId),
+        });
         router.replace((consumeAuthReturn() ?? '/utilisateur') as never);
         return;
       }
@@ -121,8 +129,14 @@ export default function CreerCompteScreen() {
         setNotice('ambiguous');
         return;
       }
-      if (result.error === 'confirm_email') {
+      if (result.error === 'local_save_failed' && result.pendingUserId) {
+        setDraftRetryUserId(result.pendingUserId);
+        setError(t('cloud.signupDraftFailed'));
+        return;
+      }
+      if (result.error === 'confirm_email' && result.draftSaved !== false) {
         setPassword('');
+        setDraftRetryUserId(null);
         setNotice('sent');
         return;
       }
@@ -329,6 +343,33 @@ export default function CreerCompteScreen() {
             </Pressable>
           )}
         </View>
+      ) : null}
+      {draftRetryUserId ? (
+        <Pressable
+          testID="create-account-retry-draft"
+          onPress={() => {
+            void (async () => {
+              const retry = await retrySignupProfileDraft({
+                username: pseudo,
+                email,
+                pendingUserId: draftRetryUserId,
+                avatarDataUrl: avatar,
+                mascotId,
+                storage: defaultKeyValueStorage,
+              });
+              if (retry.error === 'confirm_email' && retry.draftSaved) {
+                setDraftRetryUserId(null);
+                setError(null);
+                setNotice('sent');
+                setPassword('');
+                return;
+              }
+              setError(t('cloud.signupDraftFailed'));
+            })();
+          }}
+        >
+          <Text style={{ color: colors.primary }}>{t('cloud.signupDraftRetry')}</Text>
+        </Pressable>
       ) : null}
       {error ? (
         <Text testID="create-account-error" style={{ color: colors.destructive }}>

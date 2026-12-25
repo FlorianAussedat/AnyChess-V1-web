@@ -936,6 +936,8 @@ export type MessageKey =
   | 'cloud.errorEmailInvalid'
   | 'cloud.errorRateLimit'
   | 'cloud.errorUnexpected'
+  | 'cloud.signupDraftFailed'
+  | 'cloud.signupDraftRetry'
   | 'cloud.signupAmbiguous'
   | 'cloud.signInBusy'
   | 'cloud.errorService'
@@ -3763,6 +3765,8 @@ const fr: Dict = {
   'cloud.errorEmailInvalid': 'Cette adresse e-mail n’est pas acceptée.',
   'cloud.errorRateLimit': 'Trop de tentatives. Patiente un moment avant de réessayer.',
   'cloud.errorUnexpected': 'La demande n’a pas abouti. Réessaie dans un instant.',
+  'cloud.signupDraftFailed': 'Le brouillon d’inscription n’a pas pu être enregistré sur cet appareil. Le compte distant existe déjà. Réessaie l’enregistrement sans recréer le compte.',
+  'cloud.signupDraftRetry': 'Réessayer l’enregistrement du brouillon',
   'cloud.signupAmbiguous':
     'Si une confirmation est nécessaire, tu recevras un e-mail. Si tu as déjà un compte, connecte-toi ou utilise « Mot de passe oublié ».',
   'cloud.signInBusy': 'Connexion en cours…',
@@ -6744,6 +6748,8 @@ const en: Dict = {
   'cloud.errorEmailInvalid': 'This email address is not accepted.',
   'cloud.errorRateLimit': 'Too many attempts. Wait a moment before trying again.',
   'cloud.errorUnexpected': 'The request did not go through. Try again in a moment.',
+  'cloud.signupDraftFailed': 'The signup draft could not be saved on this device. The remote account already exists. Retry the save without creating the account again.',
+  'cloud.signupDraftRetry': 'Retry saving the signup draft',
   'cloud.signupAmbiguous':
     'If a confirmation is required, you will receive an email. If you already have an account, sign in or use “Forgot password”.',
   'cloud.signInBusy': 'Signing in…',

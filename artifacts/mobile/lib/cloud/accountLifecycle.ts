@@ -185,15 +185,30 @@ export async function settleAccountLifecycle(engine: CloudSyncEngine): Promise<v
   await resumePendingAccountDeletion(engine);
   const user = engine.getState().user;
   if (!user || engine.isAccountDeletionLocked()) return;
+  const { captureProfileSession, profileSessionStillCurrent } = await import('./sharedProfile.ts');
+  const session = await captureProfileSession(user.id);
+  if (!session) return;
   const token = engine.getAccessToken();
   try {
+    const pendingAvatar = await (await import('../profile/avatarLocal.ts')).readPendingAvatar(
+      engine.storageHandle(),
+      user.email,
+    );
     const avatarResult = await flushPendingAvatar({
-      isCurrent: engine.sessionGuard(),
+      isCurrent: () => engine.sessionGuard()() && engine.getState().user?.id === user.id,
       storage: engine.storageHandle(),
       userId: user.id,
       email: user.email,
       accessToken: token,
     });
+    if (!(await profileSessionStillCurrent(session)) || engine.getState().user?.id !== user.id) return;
+    if (avatarResult === 'uploaded' && pendingAvatar?.intent === 'mascot' && pendingAvatar.mascotId) {
+      await engine.publishExplicitSharedProfile({ mascotId: pendingAvatar.mascotId, hasAvatar: false });
+    } else if (avatarResult === 'uploaded') {
+      await engine.publishExplicitSharedProfile({ hasAvatar: true, avatarRemoved: false, mascotId: null });
+    } else if (avatarResult === 'removed') {
+      await engine.publishExplicitSharedProfile({ hasAvatar: false, avatarRemoved: true });
+    }
     if (engine.getState().user?.id !== user.id) return;
     if (avatarResult === 'offline') engine.markOffline();
     if (avatarResult === 'failed') engine.noteAvatarTransferFailure();

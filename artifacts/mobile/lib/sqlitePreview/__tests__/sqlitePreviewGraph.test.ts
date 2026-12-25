@@ -32,6 +32,8 @@ describe('SQLite preview transitive startup graph', () => {
     const bind = readFileSync(join(mobileRoot, 'lib/sqlitePreview/bindGuestProductStorage.ts'), 'utf8');
     assert.match(bind, /hydrateCloudSession/);
     assert.match(bind, /reconcileNativeAuthOwner/);
+    assert.match(bind, /hydrateSharedProfile/);
+    assert.ok(bind.indexOf('reconcileNativeAuthOwner') < bind.indexOf('hydrateSharedProfile'));
     assert.doesNotMatch(bind, /sqlitepreview_supabase_refused/);
     const learn = readFileSync(join(mobileRoot, 'app/openings/learn.tsx'), 'utf8');
     assert.match(learn, /!access\.ready/);

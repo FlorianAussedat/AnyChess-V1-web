@@ -187,6 +187,8 @@ export default function UtilisateurScreen() {
     const cancelled = () =>
       context?.cancelled() === true || ownerRef.current !== user.id;
     if (cancelled()) return 'cancelled' as const;
+    const { profileOwnerMatches } = await import('@/lib/cloud/sharedProfile');
+    if (!(await profileOwnerMatches(user.id))) return 'cancelled' as const;
     const result = await commitAvatarChange({
       storage: defaultKeyValueStorage,
       userId: user.id,
@@ -201,6 +203,11 @@ export default function UtilisateurScreen() {
     setAvatarOwner(user.id);
     setAvatarUri(context?.mascotId ? null : dataUrl);
     if (result === 'offline') cloudSyncEngine.markOffline();
+    await cloudSyncEngine.publishExplicitSharedProfile({
+      mascotId: context?.mascotId ?? null,
+      hasAvatar: Boolean(dataUrl && !context?.mascotId),
+      avatarRemoved: !dataUrl && !context?.mascotId,
+    });
     if (result === 'sync_failed') return 'sync_failed' as const;
   };
 
@@ -222,6 +229,9 @@ export default function UtilisateurScreen() {
     setEditError(false);
     try {
       await updateProfile(patch);
+      if (typeof patch.username === 'string' && cloud.user) {
+        await cloudSyncEngine.publishExplicitSharedProfile({ username: patch.username });
+      }
       setEditor(null);
     } catch {
       setEditError(true);
