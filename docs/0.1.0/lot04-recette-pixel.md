@@ -11,7 +11,7 @@ Cette APK contient le lot 03 et le lot 04. La synchronisation métier reste dés
 
 Preview et Dev sont deux applications. Les données locales de Dev ne passent pas dans Preview. Une sauvegarde cloud Preview n’apparaît pas dans Dev.
 
-La réinstallation de Preview efface seulement les données locales de Preview. Elle n’est faite qu’après l’étape 8, lorsque la sauvegarde cloud est listée.
+La réinstallation de Preview efface seulement les données locales de Preview. Elle n’est faite qu’après l’étape 9, lorsque la sauvegarde cloud est listée.
 
 Ne pas confirmer, récupérer ni supprimer `marie.beloeuvre@hotmail.com`. Le compte confirmé déjà utilisé est `marie.beloeuvre@hotmail.fr`.
 
