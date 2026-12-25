@@ -47,6 +47,12 @@ if (found.join('\n') !== expected.join('\n')) {
 if (!html.includes('scheme=anychess;package=com.anychess.standalone')) {
   throw new Error('confirm page is missing the standalone app link');
 }
+if (!html.includes('scheme=exp+anychessnextdev;package=com.anychess.next.dev')) {
+  throw new Error('confirm page is missing the AnyChess Dev 0.1.0 app link');
+}
+if (!html.includes('scheme=anychessnextpreview;package=com.anychess.next.preview')) {
+  throw new Error('confirm page is missing the AnyChess Preview 0.1.0 app link');
+}
 if (html.includes('.svg') || html.includes('jsdelivr')) {
   throw new Error('confirm page still points at the abandoned CDN workaround');
 }

@@ -8,7 +8,7 @@ export type ConfirmPageOutcome =
   | 'unavailable';
 
 export type ConfirmLanguage = 'fr' | 'en';
-export type AuthClientVariant = 'app' | 'dev';
+export type AuthClientVariant = 'app' | 'dev' | 'preview';
 
 export const CONFIRM_COPY = {
   fr: {
@@ -124,11 +124,13 @@ export function languageFromAccept(header: string | null | undefined): ConfirmLa
  * The only success path is a signup token whose user has `email_confirmed_at`.
  *
  * App links open the Utilisateur screen of the installed variant:
- * `client=dev` opens AnyChess Dev (`exp+mobile://utilisateur`, package
- * `com.anychess.app`); every other value opens standalone AnyChess
+ * `client=dev` opens AnyChess Dev 0.1.0 (`exp+anychessnextdev://utilisateur`,
+ * package `com.anychess.next.dev`); `client=preview` opens AnyChess Preview
+ * 0.1.0 (`anychessnextpreview://utilisateur`, package
+ * `com.anychess.next.preview`); every other value opens standalone AnyChess
  * (`anychess://utilisateur`, package `com.anychess.standalone`). The Android
- * package disambiguates when both are installed. A scheme or URL supplied
- * in the query is ignored. Tokens are never copied into the app link.
+ * package disambiguates when several apps are installed. A scheme or URL
+ * supplied in the query is ignored. Tokens are never copied into the app link.
  */
 export const INTERPRET_SOURCE = `
 function interpretConfirmationLocation(search, hash) {
@@ -174,15 +176,20 @@ function pageLanguage(search, navigatorLanguage) {
 function pageClient(search) {
   var query = new URLSearchParams(search.charAt(0) === '?' ? search.slice(1) : search);
   var value = (query.get('client') || '').toLowerCase();
-  if (value === 'dev') return 'dev';
+  if (value === 'dev' || value === 'preview') return value;
   return 'app';
 }
 function appOpenHref(client, userAgent) {
   var android = /Android/i.test(userAgent || '');
   if (client === 'dev') {
     return android
-      ? 'intent://utilisateur#Intent;scheme=exp+mobile;package=com.anychess.app;end'
-      : 'exp+mobile://utilisateur';
+      ? 'intent://utilisateur#Intent;scheme=exp+anychessnextdev;package=com.anychess.next.dev;end'
+      : 'exp+anychessnextdev://utilisateur';
+  }
+  if (client === 'preview') {
+    return android
+      ? 'intent://utilisateur#Intent;scheme=anychessnextpreview;package=com.anychess.next.preview;end'
+      : 'anychessnextpreview://utilisateur';
   }
   return android
     ? 'intent://utilisateur#Intent;scheme=anychess;package=com.anychess.standalone;end'
