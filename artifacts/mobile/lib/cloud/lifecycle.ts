@@ -13,6 +13,13 @@ function revalidateAuthSession(): void {
   void engine.revalidateAuth().catch((error) => engine.noteBackgroundFailure('auth.lifecycle', error));
 }
 
+/** Drop a signed-out pending flag when the app returns from the confirmation page. */
+function releasePendingConfirmationOnResume(): void {
+  const engine = getActiveCloudEngine();
+  const state = engine.getState();
+  if (!state.user && state.pendingConfirmationEmail) engine.dismissPendingConfirmation();
+}
+
 function resumeCloudSync(): void {
   const engine = getActiveCloudEngine();
   if (isCloudSyncDisabled() || isSqlitePreviewRuntime()) return;
@@ -29,6 +36,7 @@ function resumeCloudWork(): void {
 
 export function onCloudAppState(state: string): void {
   if (state !== 'active') return;
+  releasePendingConfirmationOnResume();
   resumeCloudWork();
 }
 

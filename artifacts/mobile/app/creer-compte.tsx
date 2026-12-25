@@ -52,6 +52,7 @@ export default function CreerCompteScreen() {
   const [pseudoEdited, setPseudoEdited] = useState(false);
   const [email, setEmail] = useState(() => peekAuthDraftEmail());
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [avatar, setAvatar] = useState<string | null>(null);
   const [mascotId, setMascotId] = useState<string | null>(null);
   const [mascotPreview, setMascotPreview] = useState<ImageSourcePropType | null>(null);
@@ -93,6 +94,7 @@ export default function CreerCompteScreen() {
         username: pseudo,
         email,
         password,
+        confirmPassword,
         avatarDataUrl: avatar,
         mascotId,
         storage: defaultKeyValueStorage,
@@ -107,6 +109,7 @@ export default function CreerCompteScreen() {
       setBusy(false);
       if (result.ok) {
         setPassword('');
+        setConfirmPassword('');
         setAuthDraftEmail('');
         setDraftRetryUserId(null);
         await cloudSyncEngine.publishExplicitSharedProfile({
@@ -119,6 +122,10 @@ export default function CreerCompteScreen() {
       }
       if (result.error === 'username_required') {
         setError(t('account.usernameRequired'));
+        return;
+      }
+      if (result.error === 'password_mismatch') {
+        setError(t('account.passwordMismatch'));
         return;
       }
       if (result.error === 'email_taken') {
@@ -136,6 +143,7 @@ export default function CreerCompteScreen() {
       }
       if (result.error === 'confirm_email' && result.draftSaved !== false) {
         setPassword('');
+        setConfirmPassword('');
         setDraftRetryUserId(null);
         setNotice('sent');
         return;
@@ -289,6 +297,13 @@ export default function CreerCompteScreen() {
         value={password}
         onChangeText={setPassword}
         placeholder={t('cloud.password')}
+      />
+      <PasswordField
+        testID="create-account-password-confirm"
+        purpose="new"
+        value={confirmPassword}
+        onChangeText={setConfirmPassword}
+        placeholder={t('account.confirmPassword')}
       />
       <Pressable
         testID="create-account-submit"

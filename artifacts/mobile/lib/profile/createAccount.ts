@@ -18,6 +18,7 @@ export async function submitCreateAccount(input: {
   username: string;
   email: string;
   password: string;
+  confirmPassword: string;
   avatarDataUrl: string | null;
   mascotId?: string | null;
   storage: KeyValueStorage;
@@ -30,6 +31,7 @@ export async function submitCreateAccount(input: {
   const email = input.email.trim();
   if (!validAuthEmail(email)) return { ok: false, error: 'email_invalid' };
   if (input.password.length < 6) return { ok: false, error: 'weak_password' };
+  if (input.password !== input.confirmPassword) return { ok: false, error: 'password_mismatch' };
   if (input.abandoned?.()) return { ok: false, error: 'unexpected' };
   try {
     const result = await input.signUp(email, input.password, username);

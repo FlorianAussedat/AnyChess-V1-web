@@ -85,6 +85,7 @@ describe('Lot 03 signup admission on a published SQLite library', () => {
         username: 'Camille',
         email: 'camille-pixel@example.com',
         password: 'secret1',
+        confirmPassword: 'secret1',
         avatarDataUrl: null,
         mascotId: 'fox',
         storage: fallback,

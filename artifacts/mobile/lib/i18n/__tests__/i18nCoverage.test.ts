@@ -92,6 +92,12 @@ describe('i18n dictionaries', () => {
     assert.equal(translate('fr', 'cloud.resendEmail'), 'Renvoyer l’e-mail');
     assert.equal(translate('fr', 'cloud.backToSignIn'), 'Revenir à la connexion');
     assert.match(translate('fr', 'cloud.errorEmailNotConfirmed'), /pas encore confirmée/);
+    assert.equal(
+      translate('fr', 'cloud.pendingConfirmationEmail', { email: 'ada@example.com' }),
+      'Adresse concernée : ada@example.com',
+    );
+    assert.equal(translate('fr', 'account.passwordMismatch'), 'Les deux mots de passe ne correspondent pas.');
+    assert.equal(translate('en', 'account.confirmPassword'), 'Confirm password');
     assert.match(translate('fr', 'cloud.errorInvalid'), /incorrect/);
     assert.match(translate('fr', 'cloud.errorOffline'), /réseau/);
     assert.match(translate('fr', 'cloud.errorRateLimit'), /Trop de tentatives/);

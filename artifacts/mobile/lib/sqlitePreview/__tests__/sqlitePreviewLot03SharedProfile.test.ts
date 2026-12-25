@@ -256,6 +256,7 @@ describe('Lot 03 shared profile', () => {
       username: 'Camille',
       email: 'camille@example.com',
       password: 'secret1',
+      confirmPassword: 'secret1',
       avatarDataUrl: 'data:image/png;base64,QQ==',
       storage,
       updateUsername: async () => undefined,

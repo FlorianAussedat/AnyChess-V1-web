@@ -131,6 +131,7 @@ export function CloudAccountSection() {
 
   useEffect(() => {
     if (!pending) return;
+    setEmail(pending);
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [pending]);
@@ -308,6 +309,9 @@ export function CloudAccountSection() {
         <View style={styles.form} testID="cloud-confirm-panel">
           <Text style={[styles.hint, { color: colors.foreground }]} testID="cloud-confirm-message">
             {confirmText}
+          </Text>
+          <Text style={[styles.hint, { color: colors.mutedForeground }]} testID="cloud-confirm-email">
+            {t('cloud.pendingConfirmationEmail', { email: pending })}
           </Text>
           <View style={styles.row}>
             <Pressable

@@ -16,6 +16,12 @@ export class MemoryCloudAuth implements CloudAuth {
   confirmEmails = false;
   private current: CloudUser | null = null;
   private readonly users = new Map<string, MemoryUser>();
+  private readonly unconfirmed = new Set<string>();
+
+  /** Marks a pending address as confirmed, the same transition as opening the email link. */
+  confirmEmail(email: string): void {
+    this.unconfirmed.delete(email.trim().toLowerCase());
+  }
   recoveries: string[] = [];
   resent: string[] = [];
 
@@ -37,6 +43,7 @@ export class MemoryCloudAuth implements CloudAuth {
     if (this.users.has(key)) return { ok: false, error: 'email_taken' };
     const user = this.seed(key, password);
     if (this.confirmEmails) {
+      this.unconfirmed.add(user.email);
       return { ok: false, error: 'confirm_email', email: user.email, pendingUserId: user.id };
     }
     this.current = user;
@@ -46,6 +53,7 @@ export class MemoryCloudAuth implements CloudAuth {
   async signIn(email: string, password: string): Promise<CloudAuthResult> {
     const row = this.users.get(email.trim().toLowerCase());
     if (!row || row.password !== password) return { ok: false, error: 'invalid_credentials' };
+    if (this.unconfirmed.has(row.email)) return { ok: false, error: 'email_not_confirmed' };
     this.current = { id: row.id, email: row.email };
     return { ok: true, user: this.current };
   }

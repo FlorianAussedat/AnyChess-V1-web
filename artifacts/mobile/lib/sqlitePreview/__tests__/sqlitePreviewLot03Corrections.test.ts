@@ -205,6 +205,7 @@ describe('Lot 03 targeted corrections', () => {
       username: 'Camille',
       email: 'camille@example.com',
       password: 'secret1',
+      confirmPassword: 'secret1',
       avatarDataUrl: 'data:image/png;base64,QQ==',
       storage: guest,
       updateUsername: async () => undefined,

@@ -65,6 +65,7 @@ describe('create account', () => {
       username: '  Ada  ',
       email: 'ada@example.com',
       password: 'secret1',
+      confirmPassword: 'secret1',
       avatarDataUrl: 'data:image/png;base64,aaaa',
       storage,
       updateUsername: async (username) => {
@@ -88,6 +89,41 @@ describe('create account', () => {
     assert.equal(JSON.stringify(pending).includes('secret1'), false);
   });
 
+  it('refuses two different passwords before any signup request', async () => {
+    const storage = new MemoryKeyValueStorage();
+    let calls = 0;
+    const result = await submitCreateAccount({
+      username: 'Ada',
+      email: 'ada@example.com',
+      password: 'secret1',
+      confirmPassword: 'secret2',
+      avatarDataUrl: null,
+      storage,
+      updateUsername: async () => undefined,
+      signUp: async () => {
+        calls += 1;
+        return { ok: true };
+      },
+    });
+    assert.equal(result.error, 'password_mismatch');
+    assert.equal(calls, 0);
+    const short = await submitCreateAccount({
+      username: 'Ada',
+      email: 'ada@example.com',
+      password: '123',
+      confirmPassword: '456',
+      avatarDataUrl: null,
+      storage,
+      updateUsername: async () => undefined,
+      signUp: async () => {
+        calls += 1;
+        return { ok: true };
+      },
+    });
+    assert.equal(short.error, 'weak_password');
+    assert.equal(calls, 0);
+  });
+
   it('keeps the typed pseudo when sign-up fails', async () => {
     const storage = new MemoryKeyValueStorage();
     const profiles = new ProfileStore(storage);
@@ -95,6 +131,7 @@ describe('create account', () => {
       username: 'Ada',
       email: 'ada@example.com',
       password: 'secret1',
+      confirmPassword: 'secret1',
       avatarDataUrl: null,
       storage,
       updateUsername: async (username) => {
@@ -317,6 +354,8 @@ describe('account screens', () => {
     assert.match(page, /create-account-email/);
     assert.match(page, /PasswordField/);
     assert.match(page, /testID="create-account-password"/);
+    assert.match(page, /testID="create-account-password-confirm"/);
+    assert.match(page, /account\.passwordMismatch/);
     assert.match(readFileSync(join(here, '../../../components/cloud/PasswordField.tsx'), 'utf8'), /-toggle/);
     assert.match(page, /account\.avatarAdd|create-account-avatar/);
     assert.match(page, /account\.alreadyHave/);

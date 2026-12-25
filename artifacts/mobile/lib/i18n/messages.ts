@@ -955,12 +955,15 @@ export type MessageKey =
   | 'cloud.resendWait'
   | 'cloud.resendSent'
   | 'cloud.backToSignIn'
+  | 'cloud.pendingConfirmationEmail'
   | 'cloud.backupLabel'
   | 'account.createTitle'
   | 'account.createSubmit'
   | 'account.alreadyHave'
   | 'account.showPassword'
   | 'account.hidePassword'
+  | 'account.confirmPassword'
+  | 'account.passwordMismatch'
   | 'account.avatarAdd'
   | 'account.avatarChoiceTitle'
   | 'account.chooseMascot'
@@ -3788,12 +3791,15 @@ const fr: Dict = {
   'cloud.resendWait': 'Renvoyer l’e-mail ({{seconds}} s)',
   'cloud.resendSent': 'Si une confirmation est en attente pour cette adresse, un nouveau message sera envoyé.',
   'cloud.backToSignIn': 'Revenir à la connexion',
+  'cloud.pendingConfirmationEmail': 'Adresse concernée : {{email}}',
   'cloud.backupLabel': 'SAUVEGARDE',
   'account.createTitle': 'Créer mon compte',
   'account.createSubmit': 'Créer mon compte',
   'account.alreadyHave': 'J’ai déjà un compte — Se connecter',
   'account.showPassword': 'Afficher le mot de passe',
   'account.hidePassword': 'Masquer le mot de passe',
+  'account.confirmPassword': 'Confirmer le mot de passe',
+  'account.passwordMismatch': 'Les deux mots de passe ne correspondent pas.',
   'account.avatarAdd': 'Choisir un avatar',
   'account.avatarChoiceTitle': 'Choisir un avatar',
   'account.chooseMascot': 'Choisir une mascotte AnyChess',
@@ -6774,12 +6780,15 @@ const en: Dict = {
   'cloud.resendWait': 'Resend email ({{seconds}} s)',
   'cloud.resendSent': 'If confirmation is pending for this address, another email will be sent.',
   'cloud.backToSignIn': 'Back to sign in',
+  'cloud.pendingConfirmationEmail': 'Address: {{email}}',
   'cloud.backupLabel': 'BACKUP',
   'account.createTitle': 'Create my account',
   'account.createSubmit': 'Create my account',
   'account.alreadyHave': 'I already have an account — Sign in',
   'account.showPassword': 'Show password',
   'account.hidePassword': 'Hide password',
+  'account.confirmPassword': 'Confirm password',
+  'account.passwordMismatch': 'The two passwords do not match.',
   'account.avatarAdd': 'Choose an avatar',
   'account.avatarChoiceTitle': 'Choose an avatar',
   'account.chooseMascot': 'Choose an AnyChess mascot',
