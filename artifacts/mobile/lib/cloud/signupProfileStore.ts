@@ -10,6 +10,7 @@ import {
 } from '../sqlitePreview/accountDirectory.ts';
 import { isSqlitePreviewRuntime } from '../sqlitePreview/runtime.ts';
 import { SQLITE_PREVIEW_SESSION_DB_NAME } from '../sqlitePreview/constants.ts';
+import { profilePublicationSessionForTests } from './profilePublication.ts';
 
 const memory = new Map<string, SignupProfileDraft>();
 let failNextDurableWrite = false;
@@ -24,8 +25,13 @@ export function failNextDurableSignupWriteForTests(): void {
 }
 
 async function withSessionDb<T>(work: (db: import('../openingsSqlite/OpeningsSqliteDatabase.ts').OpeningsSqlDatabase) => Promise<T>): Promise<T> {
-  const { openNativeSqlitePreviewCoordinatorDatabase } = await import('../sqlitePreview/nativeRuntime.ts');
   const { ensureAccountDirectorySchema } = await import('../sqlitePreview/accountDirectory.ts');
+  const testDb = profilePublicationSessionForTests();
+  if (testDb) {
+    await ensureAccountDirectorySchema(testDb);
+    return work(testDb);
+  }
+  const { openNativeSqlitePreviewCoordinatorDatabase } = await import('../sqlitePreview/nativeRuntime.ts');
   const db = await openNativeSqlitePreviewCoordinatorDatabase(SQLITE_PREVIEW_SESSION_DB_NAME);
   try {
     await ensureAccountDirectorySchema(db);
@@ -35,12 +41,16 @@ async function withSessionDb<T>(work: (db: import('../openingsSqlite/OpeningsSql
   }
 }
 
+function usesSessionDraft(): boolean {
+  return Boolean(profilePublicationSessionForTests()) || isSqlitePreviewRuntime();
+}
+
 export async function saveDurableSignupProfile(draft: SignupProfileDraft): Promise<void> {
   if (failNextDurableWrite) {
     failNextDurableWrite = false;
     throw new Error('signup_profile_persist_failed');
   }
-  if (isSqlitePreviewRuntime()) {
+  if (usesSessionDraft()) {
     await withSessionDb((db) => writeSignupProfileDraft(db, draft));
   }
   memory.set(draft.userId, { ...draft, email: draft.email.toLowerCase() });
@@ -49,7 +59,7 @@ export async function saveDurableSignupProfile(draft: SignupProfileDraft): Promi
 export async function loadDurableSignupProfile(userId: string): Promise<SignupProfileDraft | null> {
   const cached = memory.get(userId);
   if (cached) return cached;
-  if (!isSqlitePreviewRuntime()) return null;
+  if (!usesSessionDraft()) return null;
   try {
     const draft = await withSessionDb((db) => readSignupProfileDraft(db, userId));
     if (draft) memory.set(userId, draft);
@@ -61,7 +71,7 @@ export async function loadDurableSignupProfile(userId: string): Promise<SignupPr
 
 export async function clearDurableSignupProfile(userId: string): Promise<void> {
   memory.delete(userId);
-  if (!isSqlitePreviewRuntime()) return;
+  if (!usesSessionDraft()) return;
   try {
     await withSessionDb((db) => clearSignupProfileDraft(db, userId));
   } catch {

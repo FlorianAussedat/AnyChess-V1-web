@@ -55,6 +55,10 @@ export async function ensureAccountDirectorySchema(db: OpeningsSqlDatabase): Pro
       avatar_data_url TEXT,
       mascot_id TEXT
     );
+    CREATE TABLE IF NOT EXISTS profile_publications (
+      user_id TEXT PRIMARY KEY,
+      payload TEXT NOT NULL
+    );
   `);
   const columns = await db.getAll<{ name: string }>('PRAGMA table_info(session_state)');
   if (!columns.some((column) => column.name === 'generation')) {

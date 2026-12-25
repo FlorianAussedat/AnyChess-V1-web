@@ -96,7 +96,7 @@ export class SupabaseCloudAuth implements CloudAuth {
   private sessionWrites: Promise<unknown> = Promise.resolve();
   private refreshToken: string | null = null;
   private user: CloudUser | null = null;
-  private nextRetryAfterMs = 0;
+  private nextRetryAt = 0;
   private readonly persist?: {
     load(): Promise<CloudSession | null>;
     save(session: CloudSession | null): Promise<void>;
@@ -279,6 +279,7 @@ export class SupabaseCloudAuth implements CloudAuth {
     const generation = this.generation;
     if (!owner || !this.accessToken) return 'absent';
     if (!url) return 'unavailable';
+    if (this.rateLimited()) return 'unavailable';
     try {
       let renewed = false;
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -294,14 +295,13 @@ export class SupabaseCloudAuth implements CloudAuth {
         const classified = classifyAuthProbe(response.status, body, false);
         if (classified === 'gone') return 'gone';
         if (response.status === 429) {
-          this.nextRetryAfterMs = retryAfterMsFromHeader(response.headers.get('retry-after'));
+          this.noteRateLimit(response.headers.get('retry-after'));
           return 'unavailable';
         }
         if (response.status >= 500 || response.status === 0) return 'unavailable';
         if (response.ok) {
           const row = JSON.parse(body) as { id?: string };
           if (row.id !== owner) return 'unavailable';
-          this.nextRetryAfterMs = 0;
           return renewed ? 'renewed' : 'valid';
         }
         if (response.status !== 401 || attempt !== 0) return 'unavailable';
@@ -319,7 +319,16 @@ export class SupabaseCloudAuth implements CloudAuth {
   }
 
   retryAfterMs(): number {
-    return this.nextRetryAfterMs;
+    return Math.max(0, this.nextRetryAt - Date.now());
+  }
+
+  private noteRateLimit(header: string | null): void {
+    const until = Date.now() + retryAfterMsFromHeader(header);
+    if (until > this.nextRetryAt) this.nextRetryAt = until;
+  }
+
+  private rateLimited(): boolean {
+    return this.retryAfterMs() > 0;
   }
 
   async readRemoteUsername(): Promise<string | null> {
@@ -353,6 +362,7 @@ export class SupabaseCloudAuth implements CloudAuth {
     const token = this.accessToken;
     const owner = this.user?.id;
     if (!url || !token || !owner) throw new Error('profile_unconfigured');
+    if (this.rateLimited()) throw new Error('profile_rate_limited');
     const data: Record<string, string | boolean | null> = {};
     if (patch.username !== undefined) data.username = patch.username?.trim() || null;
     if (patch.mascotId !== undefined) data.mascotId = patch.mascotId;
@@ -371,7 +381,7 @@ export class SupabaseCloudAuth implements CloudAuth {
     });
     if (this.user?.id !== owner) throw new Error('profile_owner_changed');
     if (response.status === 429) {
-      this.nextRetryAfterMs = retryAfterMsFromHeader(response.headers.get('retry-after'));
+      this.noteRateLimit(response.headers.get('retry-after'));
       throw new Error('profile_rate_limited');
     }
     if (!response.ok) throw new Error('profile_publish_failed');
@@ -391,6 +401,7 @@ export class SupabaseCloudAuth implements CloudAuth {
     const url = resolveSupabaseUrl();
     const token = this.accessToken;
     if (!url || !token) return null;
+    if (this.rateLimited()) return null;
     try {
       const { response, body } = await authRequest(async (signal) => {
         const response = await fetch(`${url.replace(/\/$/, '')}/auth/v1/user`, {
@@ -400,7 +411,7 @@ export class SupabaseCloudAuth implements CloudAuth {
         return { response, body: await response.text() };
       });
       if (response.status === 429) {
-        this.nextRetryAfterMs = retryAfterMsFromHeader(response.headers.get('retry-after'));
+        this.noteRateLimit(response.headers.get('retry-after'));
         return null;
       }
       if (!response.ok) return null;
@@ -432,6 +443,7 @@ export class SupabaseCloudAuth implements CloudAuth {
   private async refreshSessionOnce(): Promise<RefreshOutcome> {
     const url = resolveSupabaseUrl();
     if (!url) return 'unavailable';
+    if (this.rateLimited()) return 'unavailable';
     if (!this.refreshToken) return 'refused';
     const originalToken = this.accessToken;
     const originalRefresh = this.refreshToken;
@@ -452,7 +464,7 @@ export class SupabaseCloudAuth implements CloudAuth {
       });
       if (this.accessToken !== originalToken || this.refreshToken !== originalRefresh) return 'unavailable';
       if (response.status === 429) {
-        this.nextRetryAfterMs = retryAfterMsFromHeader(response.headers.get('retry-after'));
+        this.noteRateLimit(response.headers.get('retry-after'));
         return 'unavailable';
       }
       if (response.status >= 500 || response.status === 0) return 'unavailable';

@@ -4,18 +4,28 @@ import { cloudStep, isSchemaMissingError, reportCloudError, type CloudErrorKind 
 import { setAuthDraftEmail } from './authDraft.ts';
 import { readDeletionPending } from './purgeAccountLocal.ts';
 import { authRequest } from './authRequest.ts';
-import { applySignupProfile, clearAppliedSignupProfile, readSignupProfileDraftFor } from './signupProfile.ts';
+import {
+  applySignupProfile,
+  clearAppliedSignupProfile,
+  clearResidualSignupAvatar,
+  readSignupProfileDraftFor,
+} from './signupProfile.ts';
 import {
   captureProfileSession,
-  clearPendingSharedProfile,
   profileOwnerMatches,
   profileSessionStillCurrent,
-  readPendingSharedProfile,
   writeLocalProfileCache,
-  writePendingSharedProfile,
   type RemoteSharedProfile,
   type SharedProfilePatch,
 } from './sharedProfile.ts';
+import {
+  confirmProfilePublication,
+  hasPendingPublication,
+  markProfilePublicationSent,
+  pendingPatch,
+  readProfilePublication,
+  recordProfileIntent,
+} from './profilePublication.ts';
 import { validAuthEmail } from './authRequest.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
@@ -147,6 +157,7 @@ export class CloudSyncEngine {
   private syncing = false;
   private revalidateFlight: Promise<CloudEngineState> | null = null;
   private profileFlight: Promise<void> | null = null;
+  private profileQueue: Promise<unknown> = Promise.resolve();
   private profileRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private authFlight: Promise<CloudAuthResult> | null = null;
   private authFlightEpoch = 0;
@@ -380,6 +391,8 @@ export class CloudSyncEngine {
     // personalBackupHold must survive auth / sign-out / account switch.
     // Only releasePersonalBackupHold (after journal/recovery checks) may clear it.
     this.sessionEpoch += 1;
+    this.profileQueue = Promise.resolve();
+    this.profileFlight = null;
     this.syncAudit = { passes: 0, reads: 0, pushes: 0, applies: 0, pending: [] };
     this.failedLocalKeys.clear();
     this.retryAttempt = 0;
@@ -436,6 +449,11 @@ export class CloudSyncEngine {
     const epoch = this.sessionEpoch;
     const user = this.state.user ?? (await this.auth.getUser());
     if (!user || !this.sessionIsCurrent(epoch)) return this.getState();
+    if ((this.auth.retryAfterMs?.() ?? 0) > 0) {
+      this.setState({ user, status: 'error', lastError: 'unavailable', sessionReady: true });
+      this.scheduleAuthRetry();
+      return this.getState();
+    }
     if (!this.auth.inspectSession && !this.auth.probeAccount) return this.getState();
     let verdict: AuthSessionVerdict = 'offline';
     try {
@@ -494,10 +512,19 @@ export class CloudSyncEngine {
     (this.profileRetryTimer as unknown as { unref?: () => void }).unref?.();
   }
 
+  private enqueueProfile<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.profileQueue.then(work, work);
+    this.profileQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
   /** Pull the shared profile after the SQLite owner matches the signed-in identity. */
   hydrateSharedProfile(): Promise<void> {
     if (this.profileFlight) return this.profileFlight;
-    const work = this.hydrateSharedProfileOnce();
+    const work = this.enqueueProfile(() => this.hydrateSharedProfileOnce());
     const wrapped = work.finally(() => {
       if (this.profileFlight === wrapped) this.profileFlight = null;
     });
@@ -512,12 +539,7 @@ export class CloudSyncEngine {
     if (!user || !this.sessionIsCurrent(epoch)) return;
     const session = await captureProfileSession(user.id);
     if (!session || !this.sessionIsCurrent(epoch) || this.state.user?.id !== user.id) return;
-    const pending = {
-      userId: user.id,
-      ...(await readPendingSharedProfile(this.storage, user.id)),
-      ...patch,
-    };
-    await writePendingSharedProfile(this.storage, pending);
+    await recordProfileIntent(this.storage, user.id, patch);
     await writeLocalProfileCache(
       this.storage,
       {
@@ -527,15 +549,37 @@ export class CloudSyncEngine {
       },
       () => this.sessionIsCurrent(epoch) && this.state.user?.id === user.id,
     );
-    if (!this.sessionIsCurrent(epoch) || this.state.user?.id !== user.id || !(await profileSessionStillCurrent(session))) return;
+    await this.enqueueProfile(() => this.flushProfilePublication(session, epoch));
+    if (this.sessionIsCurrent(epoch) && this.state.user?.id === user.id) await this.mirrorProfile();
+  }
+
+  private async flushProfilePublication(
+    session: { userId: string; ownerSessionId: number | null },
+    epoch: number,
+  ): Promise<void> {
+    if (!this.sessionIsCurrent(epoch) || this.state.user?.id !== session.userId) return;
+    if (!(await profileSessionStillCurrent(session))) return;
+    if ((this.auth.retryAfterMs?.() ?? 0) > 0) {
+      this.scheduleAuthRetry();
+      return;
+    }
     try {
-      await this.publishBoundProfile(session, patch);
-      if (!this.sessionIsCurrent(epoch) || this.state.user?.id !== user.id || !(await profileSessionStillCurrent(session))) return;
-      await clearPendingSharedProfile(this.storage, user.id);
+      for (let attempt = 0; attempt < 8; attempt++) {
+        if ((this.auth.retryAfterMs?.() ?? 0) > 0) {
+          this.scheduleAuthRetry();
+          return;
+        }
+        const snapshot = await readProfilePublication(this.storage, session.userId);
+        if (!hasPendingPublication(snapshot)) return;
+        await markProfilePublicationSent(this.storage, session.userId, snapshot);
+        await this.publishBoundProfile(session, pendingPatch(snapshot));
+        if (!this.sessionIsCurrent(epoch) || this.state.user?.id !== session.userId) return;
+        if (!(await profileSessionStillCurrent(session))) return;
+        await confirmProfilePublication(this.storage, session.userId, snapshot);
+      }
     } catch {
       this.scheduleAuthRetry();
     }
-    if (this.sessionIsCurrent(epoch) && this.state.user?.id === user.id) await this.mirrorProfile();
   }
 
   private async publishBoundProfile(session: { userId: string; ownerSessionId: number | null }, patch: SharedProfilePatch): Promise<void> {
@@ -572,17 +616,16 @@ export class CloudSyncEngine {
     const current = () => this.sessionIsCurrent(epoch) && this.state.user?.id === user.id;
     if (!session || !current()) return;
     const still = async () => current() && (await profileSessionStillCurrent(session));
-    const pending = await readPendingSharedProfile(this.storage, user.id);
-    if (pending) {
-      try {
-        const { userId: _userId, ...patch } = pending;
-        await this.publishBoundProfile(session, patch);
-        if (!(await still())) return;
-        await clearPendingSharedProfile(this.storage, user.id);
-      } catch {
-        this.scheduleAuthRetry();
-        return;
-      }
+    await this.flushProfilePublication(session, epoch);
+    const pendingNow = await readProfilePublication(this.storage, user.id);
+    if (hasPendingPublication(pendingNow)) {
+      if (current()) await this.mirrorProfile();
+      return;
+    }
+    if ((this.auth.retryAfterMs?.() ?? 0) > 0) {
+      this.scheduleAuthRetry();
+      if (current()) await this.mirrorProfile();
+      return;
     }
     let remote: RemoteSharedProfile | null = null;
     try {
@@ -599,10 +642,14 @@ export class CloudSyncEngine {
     }
     if (draft && !remote.username) {
       try {
-        await this.publishBoundProfile(session, {
+        await recordProfileIntent(this.storage, user.id, {
           username: draft.username,
           ...(draft.mascotId ? { mascotId: draft.mascotId } : {}),
         });
+        await this.flushProfilePublication(session, epoch);
+        if (hasPendingPublication(await readProfilePublication(this.storage, user.id))) {
+          throw new Error('signup_profile_unconfirmed');
+        }
         if (!(await still())) return;
         remote = {
           ...remote,
@@ -620,16 +667,32 @@ export class CloudSyncEngine {
     }
     if (draft && current()) await applySignupProfile(this.storage, user, current);
     if (!(await still())) return;
+    const held = pendingPatch(await readProfilePublication(this.storage, user.id));
     await writeLocalProfileCache(
       this.storage,
       {
-        ...(remote.usernamePresent || remote.username ? { username: remote.username } : {}),
-        ...(remote.mascotPresent ? { mascotId: remote.mascotId } : {}),
-        ...(remote.hasAvatar !== null ? { hasAvatar: remote.hasAvatar } : {}),
+        ...(held.username !== undefined
+          ? { username: held.username }
+          : remote.usernamePresent || remote.username
+            ? { username: remote.username }
+            : {}),
+        ...(held.mascotId !== undefined ? { mascotId: held.mascotId } : remote.mascotPresent ? { mascotId: remote.mascotId } : {}),
+        ...(held.hasAvatar !== undefined ? { hasAvatar: held.hasAvatar } : remote.hasAvatar !== null ? { hasAvatar: remote.hasAvatar } : {}),
       },
       current,
     );
-    if (draft && remote.username && (await still())) await clearAppliedSignupProfile(this.storage, user.id);
+    if (draft && remote.username && (await still())) {
+      await clearAppliedSignupProfile(this.storage, user.id, user.email);
+      let confirmedAvatar: string | null = null;
+      if (draft.avatarDataUrl && this.auth.readRemoteAvatar) {
+        const read = await this.auth.readRemoteAvatar();
+        if (read.status === 'present') confirmedAvatar = read.dataUrl;
+      }
+      await clearResidualSignupAvatar(this.storage, user.email, {
+        mascotId: remote.mascotId,
+        avatarDataUrl: confirmedAvatar,
+      });
+    }
     if (!(await still())) return;
     await this.pullSharedAvatar(user.id, user.email, current, remote.avatarRemoved);
     if (current()) await this.mirrorProfile();
@@ -692,7 +755,11 @@ export class CloudSyncEngine {
   async wipeDeletedAccount(userId: string): Promise<void> {
     if (isSqlitePreviewRuntime()) {
       const { purgeNativeRemoteAccount } = await import('../sqlitePreview/nativeAccountSession.ts');
+      const { clearProfilePublication } = await import('./profilePublication.ts');
+      const { clearDurableSignupProfile } = await import('./signupProfileStore.ts');
       await this.auth.signOut();
+      await clearProfilePublication(this.storage, userId);
+      await clearDurableSignupProfile(userId);
       await purgeNativeRemoteAccount(userId);
       this.deletionLocked = false;
       this.setState({

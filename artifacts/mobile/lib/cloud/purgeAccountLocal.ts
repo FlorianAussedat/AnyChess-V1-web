@@ -27,6 +27,8 @@ export async function purgeAccountOwnedKeys(
   const removeDraft = (raw: string | null) => { const all = raw ? JSON.parse(raw) : {}; delete all[userId]; return JSON.stringify(all); };
   if (storage.updateItem) await storage.updateItem(SIGNUP_PROFILE_KEY, removeDraft);
   else await storage.setItem(SIGNUP_PROFILE_KEY, removeDraft(await storage.getItem(SIGNUP_PROFILE_KEY)));
+  const { clearProfilePublication } = await import('./profilePublication.ts');
+  await clearProfilePublication(storage, userId);
   await clearAvatarCache(storage, userId);
   const pendingDeletion = await readDeletionPending(storage);
   const ownerEmail = email ?? (pendingDeletion?.userId === userId ? pendingDeletion.email : undefined);

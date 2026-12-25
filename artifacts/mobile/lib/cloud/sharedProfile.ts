@@ -106,6 +106,9 @@ export async function readPendingSharedProfile(
   storage: KeyValueStorage,
   userId: string,
 ): Promise<PendingSharedProfile | null> {
+  const { hasPendingPublication, pendingPatch, readProfilePublication } = await import('./profilePublication.ts');
+  const publication = await readProfilePublication(storage, userId);
+  if (hasPendingPublication(publication)) return { userId, ...pendingPatch(publication) };
   const row = pendingMap(await storage.getItem(PROFILE_PENDING_KEY))[userId];
   return row?.userId === userId ? row : null;
 }
@@ -114,23 +117,14 @@ export async function writePendingSharedProfile(
   storage: KeyValueStorage,
   pending: PendingSharedProfile,
 ): Promise<void> {
-  const update = (raw: string | null) => JSON.stringify({ ...pendingMap(raw), [pending.userId]: pending });
-  if (storage.updateItem) await storage.updateItem(PROFILE_PENDING_KEY, update);
-  else await storage.setItem(PROFILE_PENDING_KEY, update(await storage.getItem(PROFILE_PENDING_KEY)));
+  const { userId, ...patch } = pending;
+  const { recordProfileIntent } = await import('./profilePublication.ts');
+  await recordProfileIntent(storage, userId, patch);
 }
 
 export async function clearPendingSharedProfile(storage: KeyValueStorage, userId: string): Promise<void> {
-  const update = (raw: string | null) => {
-    const next = pendingMap(raw);
-    delete next[userId];
-    return Object.keys(next).length ? JSON.stringify(next) : null;
-  };
-  if (storage.updateItem) await storage.updateItem(PROFILE_PENDING_KEY, update);
-  else {
-    const next = update(await storage.getItem(PROFILE_PENDING_KEY));
-    if (next == null) await storage.removeItem(PROFILE_PENDING_KEY);
-    else await storage.setItem(PROFILE_PENDING_KEY, next);
-  }
+  const { clearProfilePublication } = await import('./profilePublication.ts');
+  await clearProfilePublication(storage, userId);
 }
 
 export async function readLocalProfileCache(storage: KeyValueStorage): Promise<Record<string, unknown>> {
