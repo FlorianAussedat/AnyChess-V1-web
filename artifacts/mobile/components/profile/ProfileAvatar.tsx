@@ -10,11 +10,13 @@ import { DesignTokens } from '@/constants/designTokens';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useColors } from '@/hooks/useColors';
 import { initialsFromUsername } from '@/lib/profile/avatarInitials';
+import { mascotAvatarLayout } from '@/lib/profile/mascotCatalog';
 
 type Props = {
   username: string | null | undefined;
   imageUri?: string | null;
   imageSource?: ImageSourcePropType | null;
+  mascotId?: string | null;
   size?: number;
   testID?: string;
 };
@@ -24,6 +26,7 @@ export function ProfileAvatar({
   username,
   imageUri,
   imageSource,
+  mascotId = null,
   size = 72,
   testID,
 }: Props) {
@@ -31,6 +34,8 @@ export function ProfileAvatar({
   const { t } = useTranslation();
   const initials = initialsFromUsername(username);
   const source = imageSource ?? (imageUri ? { uri: imageUri } : null);
+  const inner = size - 2;
+  const mascotLayout = imageSource ? mascotAvatarLayout(mascotId, inner) : null;
   return (
     <View
       testID={testID}
@@ -49,12 +54,27 @@ export function ProfileAvatar({
       ]}
     >
       {source ? (
-        <Image
-          source={source}
-          style={{ width: size - 2, height: size - 2 }}
-          resizeMode={imageSource ? 'contain' : 'cover'}
-          testID={testID ? `${testID}-image` : undefined}
-        />
+        mascotLayout ? (
+          <Image
+            source={source}
+            style={{
+              position: 'absolute',
+              width: mascotLayout.width,
+              height: mascotLayout.height,
+              left: mascotLayout.left,
+              top: mascotLayout.top,
+            }}
+            resizeMode="stretch"
+            testID={testID ? `${testID}-image` : undefined}
+          />
+        ) : (
+          <Image
+            source={source}
+            style={{ width: inner, height: inner }}
+            resizeMode={imageSource ? 'contain' : 'cover'}
+            testID={testID ? `${testID}-image` : undefined}
+          />
+        )
       ) : (
         <Text
           style={[

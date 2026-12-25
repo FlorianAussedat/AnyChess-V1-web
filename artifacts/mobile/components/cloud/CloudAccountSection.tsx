@@ -20,7 +20,6 @@ import { defaultKeyValueStorage } from '@/lib/storage';
 import { validAuthEmail } from '@/lib/cloud/authRequest';
 import type { CloudAuthError, CloudSyncStatus } from '@/lib/cloud';
 import { isCloudSyncDisabled } from '@/lib/cloud/cloudSyncPolicy';
-import { authClientVariant } from '@/lib/cloud/supabaseConfig';
 import type { MessageKey } from '@/lib/i18n/messages';
 
 const SIGN_IN_TIMEOUT_MS = 20_000;
@@ -556,13 +555,6 @@ export function CloudAccountSection() {
         </Text>
       ) : null}
       {(cloud.lastError==='local_quota'||cloud.quotaPaused) ? <Text accessibilityLiveRegion="polite" style={[styles.hint,{color:colors.destructive}]} testID="cloud-quota-paused">{t('cloud.quotaPaused')}</Text> : null}
-      {(authClientVariant()==='preview'||(typeof __DEV__!=='undefined' && __DEV__)) ? (
-        <>
-          <Pressable testID="cloud-storage-diagnostics" accessibilityRole="button" accessibilityLabel={t('cloud.storageDiagnostics')} style={[styles.btn,{borderColor:colors.border}]} onPress={()=>{
-            router.push('/diagnostic-stockage');
-          }}><Text style={{color:colors.foreground}}>{t('cloud.storageDiagnostics')}</Text></Pressable>
-        </>
-      ):null}
       {cloud.lastError === 'local_save_failed' ? (
         <Text style={[styles.hint, { color: colors.destructive }]} testID="cloud-local-save-error">
           {t('cloud.localSaveFailed')}

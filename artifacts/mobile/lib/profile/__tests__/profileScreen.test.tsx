@@ -145,7 +145,6 @@ describe('personal profile screen and existing account access', () => {
     });
     await act(async () => {
       await state.store.update({ mascotId: 'player-knight-dj', hasAvatar: false });
-      await import('@/components/profile/mascotImages');
     });
     assert.equal(view.root.findAllByProps({ testID: 'profil-avatar-initials' }).length, 0);
     assert.ok(node(view, 'profil-avatar-image'));

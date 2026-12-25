@@ -47,11 +47,24 @@ describe('signup responses', () => {
     }
   });
 
-  it('does not offer password recovery while a signup confirmation email is pending', () => {
+  it('offers sign-in or an explicit password reset when the address may already be used', () => {
     const screen = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../../app/creer-compte.tsx'), 'utf8');
-    assert.match(screen, /notice === 'sent' \|\| notice === 'ambiguous' \? null/);
+    assert.match(screen, /notice === 'sent' \? null/);
     assert.match(screen, /create-account-recover/);
     assert.match(screen, /cloud\.recover/);
+    assert.match(screen, /create-account-back-signin/);
+    assert.doesNotMatch(screen, /create-account-go-signin/);
+    assert.doesNotMatch(screen, /void recover\(\);\s*\n\s*void submit/);
+    const submit = screen.slice(screen.indexOf('const submit'), screen.indexOf('const recover'));
+    assert.equal(submit.includes('recoverPassword('), false);
+  });
+
+  it('keeps confirmation resend on a pending signup and never starts recovery from the submit path', () => {
+    const screen = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../../app/creer-compte.tsx'), 'utf8');
+    assert.match(screen, /notice === 'sent' \? \(/);
+    assert.match(screen, /create-account-resend/);
+    const submit = screen.slice(screen.indexOf('const submit'), screen.indexOf('const recover'));
+    assert.doesNotMatch(submit, /recoverPassword|recover\(/);
   });
 
   it('treats a dropped request as offline', () => {

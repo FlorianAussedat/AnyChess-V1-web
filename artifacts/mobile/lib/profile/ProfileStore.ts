@@ -10,6 +10,7 @@ import { StorageKeys } from '../storage/StorageKeys.ts';
 import { loadStoredJson } from '../storage/safeParse.ts';
 import { isValidPlayerEloRangeId } from './playerEloRanges.ts';
 import { isMascotId } from './mascotCatalog.ts';
+import { profileStorageMatches } from './profileStorageMatch.ts';
 import {
   CHESS_YEARS_MAX,
   CHESS_YEARS_MIN,
@@ -203,7 +204,7 @@ export class ProfileStore {
   }
 
   usesStorage(storage: KeyValueStorage): boolean {
-    return storage === this.storage;
+    return profileStorageMatches(this.storage, storage);
   }
 
   /** Re-read the document after a cloud merge. Does not write storage. */

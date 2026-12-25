@@ -79,6 +79,7 @@ describe('i18n dictionaries', () => {
     assert.match(translate('en', 'profil.saveBodyLocal'), /disabled/);
     assert.doesNotMatch(translate('fr', 'profil.saveBodyLocal'), /synchronisent/);
     assert.match(translate('fr', 'cloud.signupAmbiguous'), /mot de passe/);
+    assert.match(translate('fr', 'cloud.signupAmbiguous'), /Aucun compte supplémentaire/);
     assert.doesNotMatch(translate('fr', 'cloud.signupAmbiguous'), /oublié/i);
     assert.equal(translate('fr', 'cloud.statusSynced'), 'Synchronisé');
     assert.equal(translate('fr', 'cloud.statusPending'), 'En attente');
@@ -86,7 +87,7 @@ describe('i18n dictionaries', () => {
     assert.equal(translate('fr', 'cloud.statusError'), 'Erreur');
     assert.equal(
       translate('fr', 'cloud.confirmSent'),
-      'Un e-mail de confirmation t’a été envoyé. Ouvre-le pour activer ton compte, puis reviens te connecter.',
+      'La demande de confirmation a été enregistrée. Si un e-mail arrive, ouvre-le pour activer le compte, puis reviens te connecter. Sinon, vérifie les indésirables ou renvoie l’e-mail.',
     );
     assert.equal(translate('fr', 'cloud.resendEmail'), 'Renvoyer l’e-mail');
     assert.equal(translate('fr', 'cloud.backToSignIn'), 'Revenir à la connexion');

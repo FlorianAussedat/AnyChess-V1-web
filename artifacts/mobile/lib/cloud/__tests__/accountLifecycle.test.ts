@@ -320,6 +320,7 @@ describe('account screens', () => {
     assert.match(readFileSync(join(here, '../../../components/cloud/PasswordField.tsx'), 'utf8'), /-toggle/);
     assert.match(page, /account\.avatarAdd|create-account-avatar/);
     assert.match(page, /account\.alreadyHave/);
+    assert.doesNotMatch(page, /create-account-go-signin/);
     assert.doesNotMatch(page, /rapidRangeId|chessYears|abonnement|stripe/i);
     assert.match(user, /profil-avatar/);
     assert.match(user, /profil-row-username/);

@@ -3773,7 +3773,7 @@ const fr: Dict = {
   'cloud.signupDraftFailed': 'Le brouillon d’inscription n’a pas pu être enregistré sur cet appareil. Le compte distant existe déjà. Réessaie l’enregistrement sans recréer le compte.',
   'cloud.signupDraftRetry': 'Réessayer l’enregistrement du brouillon',
   'cloud.signupAmbiguous':
-    'Si une confirmation est nécessaire, tu recevras un e-mail. Si tu as déjà un compte, connecte-toi avec le mot de passe de ce compte.',
+    'Cette adresse peut déjà être utilisée. Aucun compte supplémentaire n’est créé. Tu peux te connecter, ou demander un e-mail pour choisir un nouveau mot de passe.',
   'cloud.signInBusy': 'Connexion en cours…',
   'cloud.errorService': 'Le service est temporairement indisponible. Réessaie plus tard.',
   'cloud.errorSession': 'La session doit être renouvelée. Tes données locales sont conservées ; reconnecte-toi si nécessaire.',
@@ -3783,7 +3783,7 @@ const fr: Dict = {
   'cloud.rememberEmail': 'Mémoriser mon adresse e-mail',
   'cloud.rateLimitWait': 'Trop de tentatives. Réessaie dans {{seconds}} s.',
   'cloud.confirmSent':
-    'Un e-mail de confirmation t’a été envoyé. Ouvre-le pour activer ton compte, puis reviens te connecter.',
+    'La demande de confirmation a été enregistrée. Si un e-mail arrive, ouvre-le pour activer le compte, puis reviens te connecter. Sinon, vérifie les indésirables ou renvoie l’e-mail.',
   'cloud.resendEmail': 'Renvoyer l’e-mail',
   'cloud.resendWait': 'Renvoyer l’e-mail ({{seconds}} s)',
   'cloud.resendSent': 'Si une confirmation est en attente pour cette adresse, un nouveau message sera envoyé.',
@@ -6759,7 +6759,7 @@ const en: Dict = {
   'cloud.signupDraftFailed': 'The signup draft could not be saved on this device. The remote account already exists. Retry the save without creating the account again.',
   'cloud.signupDraftRetry': 'Retry saving the signup draft',
   'cloud.signupAmbiguous':
-    'If a confirmation is required, you will receive an email. If you already have an account, sign in with that account’s password.',
+    'This address may already be in use. No extra account is created. You can sign in, or request an email to choose a new password.',
   'cloud.signInBusy': 'Signing in…',
   'cloud.errorService': 'The service is temporarily unavailable. Try again later.',
   'cloud.errorSession': 'The session needs renewing. Your local data is kept; sign in again if needed.',
@@ -6769,7 +6769,7 @@ const en: Dict = {
   'cloud.rememberEmail': 'Remember my email address',
   'cloud.rateLimitWait': 'Too many attempts. Try again in {{seconds}} s.',
   'cloud.confirmSent':
-    'A confirmation email was sent. Open it to activate your account, then come back and sign in.',
+    'The confirmation request was recorded. If an email arrives, open it to activate the account, then come back and sign in. Otherwise check spam or resend the email.',
   'cloud.resendEmail': 'Resend email',
   'cloud.resendWait': 'Resend email ({{seconds}} s)',
   'cloud.resendSent': 'If confirmation is pending for this address, another email will be sent.',

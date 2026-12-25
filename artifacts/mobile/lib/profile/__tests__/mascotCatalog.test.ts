@@ -4,7 +4,8 @@ import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  AVATAR_MASCOT_DISPLAY_SCALE,
+  MASCOT_AVATAR_BOUNDS,
+  mascotAvatarLayout,
   isMascotId,
   isSelectableAvatarMascotId,
   listMascotIds,
@@ -46,8 +47,24 @@ describe('mascot catalog', () => {
     for (const id of selectable) {
       assert.equal(id.startsWith('difficulty-'), false);
       assert.equal(isSelectableAvatarMascotId(id), true);
-      assert.equal(typeof AVATAR_MASCOT_DISPLAY_SCALE[id], 'number');
-      assert.ok(AVATAR_MASCOT_DISPLAY_SCALE[id] > 0);
+    }
+    for (const id of listMascotIds()) {
+      assert.ok(MASCOT_AVATAR_BOUNDS[id].contentWidth > 0);
+      for (const size of [72, 88]) {
+        const layout = mascotAvatarLayout(id, size);
+        assert.ok(layout);
+        const canvas = MASCOT_AVATAR_BOUNDS[id];
+        const scale = layout!.width / canvas.width;
+        const contentLeft = layout!.left + canvas.x * scale;
+        const contentTop = layout!.top + canvas.y * scale;
+        const contentRight = contentLeft + canvas.contentWidth * scale;
+        const contentBottom = contentTop + canvas.contentHeight * scale;
+        assert.ok(contentLeft >= -0.01 && contentTop >= -0.01);
+        assert.ok(contentRight <= size + 0.01 && contentBottom <= size + 0.01);
+        assert.ok(Math.abs((contentLeft + contentRight) / 2 - size / 2) < 0.05);
+        assert.ok(Math.abs((contentTop + contentBottom) / 2 - size / 2) < 0.05);
+        assert.ok(Math.max(canvas.contentWidth, canvas.contentHeight) * scale <= size * 0.9 + 0.05);
+      }
     }
     assert.equal(isSelectableAvatarMascotId('difficulty-debutant'), false);
     assert.equal(isMascotId('difficulty-debutant'), true);

@@ -33,7 +33,7 @@ import {
 } from '@/lib/profile/avatarCrop';
 import type { PickedProfileImage } from '@/lib/profile/pickProfileImage';
 import {
-  AVATAR_MASCOT_DISPLAY_SCALE,
+  mascotAvatarLayout,
   SELECTABLE_AVATAR_MASCOTS,
   type SelectableAvatarMascotId,
 } from '@/lib/profile/mascotCatalog';
@@ -55,6 +55,7 @@ type Props = {
   children?: ReactNode;
   testID?: string;
   imageSource?: ImageSourcePropType | null;
+  mascotId?: string | null;
   pickImage?: () => Promise<PickedProfileImage | null>;
   prepareImage?: typeof prepareAvatarImage;
   prepareSource?: typeof prepareAvatarSource;
@@ -68,6 +69,7 @@ export function AvatarField({
   children,
   testID = 'avatar-field',
   imageSource = null,
+  mascotId = null,
   pickImage = defaultPickImage,
   prepareImage = prepareAvatarImage,
   prepareSource = prepareAvatarSource,
@@ -279,7 +281,7 @@ export function AvatarField({
     labelKey: (typeof SELECTABLE_AVATAR_MASCOTS)[number]['labelKey'],
     selected: boolean,
   ) => {
-    const scale = AVATAR_MASCOT_DISPLAY_SCALE[id];
+    const layout = mascotAvatarLayout(id, 88);
     return (
       <Pressable
         key={id}
@@ -298,14 +300,17 @@ export function AvatarField({
         ]}
       >
         <View style={styles.mascotImageFrame}>
-          {sources[id] ? (
+          {sources[id] && layout ? (
             <Image
               source={sources[id]}
-              style={[
-                styles.mascotImage,
-                scale !== 1 ? { transform: [{ scale }] } : null,
-              ]}
-              resizeMode="contain"
+              style={{
+                position: 'absolute',
+                width: layout.width,
+                height: layout.height,
+                left: layout.left,
+                top: layout.top,
+              }}
+              resizeMode="stretch"
             />
           ) : null}
         </View>
@@ -371,6 +376,7 @@ export function AvatarField({
           username={username}
           imageUri={imageUri}
           imageSource={imageSource}
+          mascotId={mascotId}
           testID={testID}
         />
         <View style={styles.side}>
@@ -824,15 +830,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  /** Fixed square slot; scale transforms equalize transparent PNG margins. */
+  /** Fixed square slot. Opaque bounds are centered; transparent margins may clip. */
   mascotImageFrame: {
     width: 88,
     height: 88,
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'visible',
+    overflow: 'hidden',
   },
-  mascotImage: { width: 88, height: 88 },
   mascotLabel: {
     fontSize: DesignTokens.typography.micro,
     fontFamily: DesignTokens.typography.weightSemiBold,

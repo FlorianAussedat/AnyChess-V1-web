@@ -20,7 +20,6 @@ import {
   Text,
   TextInput,
   View,
-  type ImageSourcePropType,
 } from 'react-native';
 import { navigateMainTab } from '@/lib/navigation/routes';
 import { usePathname, useRouter } from 'expo-router';
@@ -47,7 +46,7 @@ import {
   cacheRemoteAvatar,
   commitAvatarChange,
 } from '@/lib/profile/avatarRemote';
-import { isMascotId } from '@/lib/profile/mascotCatalog';
+import { mascotImage } from '@/components/profile/mascotImages';
 import {
   normalizeAvatarEmail,
   readAvatarCache,
@@ -79,10 +78,6 @@ export default function UtilisateurScreen() {
 
   const [editor, setEditor] = useState<EditorKind>(null);
   const [avatarUri, setAvatarUri] = useState<string | null>(null);
-  const [mascotSourceId, setMascotSourceId] = useState<string | null>(null);
-  const [mascotSource, setMascotSource] = useState<ImageSourcePropType | null>(
-    null,
-  );
   const avatarAccountRef = useRef<string | null>(null);
   const [avatarOwner, setAvatarOwner] = useState<string | null>(null);
   const ownerRef = useRef(cloud.user?.id);
@@ -160,24 +155,7 @@ export default function UtilisateurScreen() {
     };
   }, [cloud.user, profile.hasAvatar]);
 
-  useEffect(() => {
-    if (!isMascotId(profile.mascotId)) {
-      setMascotSource(null);
-      return;
-    }
-    const id = profile.mascotId;
-    setMascotSourceId(null);
-    let cancelled = false;
-    void import('@/components/profile/mascotImages').then((mod) => {
-      if (!cancelled) {
-        setMascotSource(mod.mascotImage(id));
-        setMascotSourceId(id);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [profile.mascotId]);
+  const mascotSource = mascotImage(profile.mascotId);
 
   const onAvatarChange = async (
     dataUrl: string | null,
@@ -209,6 +187,10 @@ export default function UtilisateurScreen() {
       hasAvatar: Boolean(dataUrl && !context?.mascotId),
       avatarRemoved: !dataUrl && !context?.mascotId,
     });
+    if (!context?.mascotId && dataUrl) {
+      const cached = await readAvatarCache(defaultKeyValueStorage, user.id);
+      if (!cancelled() && cached) setAvatarUri(cached);
+    }
     if (result === 'sync_failed') return 'sync_failed' as const;
   };
 
@@ -335,9 +317,8 @@ export default function UtilisateurScreen() {
           imageUri={
             profile.mascotId || avatarOwner !== cloud.user.id ? null : avatarUri
           }
-          imageSource={
-            profile.mascotId === mascotSourceId ? mascotSource : null
-          }
+          imageSource={mascotSource}
+          mascotId={profile.mascotId}
           onChange={(next, context) => onAvatarChange(next, context)}
           testID="profil-avatar"
         >

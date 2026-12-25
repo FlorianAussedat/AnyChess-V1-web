@@ -231,6 +231,7 @@ export default function CreerCompteScreen() {
         username={pseudo}
         imageUri={mascotId ? null : avatar}
         imageSource={mascotPreview}
+        mascotId={mascotId}
         onChange={async (next, context) => {
           if (context?.mascotId) {
             setMascotId(context.mascotId);
@@ -321,20 +322,17 @@ export default function CreerCompteScreen() {
       ) : null}
       {notice ? (
         <View style={styles.actions}>
-          <Pressable testID="create-account-go-signin" onPress={goSignIn}>
-            <Text style={{ color: colors.primary }}>{t('cloud.signIn')}</Text>
-          </Pressable>
-          {notice === 'sent' || notice === 'ambiguous' ? null : (
-          <Pressable
-            testID="create-account-recover"
-            onPress={() => {
-              void recover();
-            }}
-          >
-            <Text style={{ color: colors.primary }}>{t('cloud.recover')}</Text>
-          </Pressable>
+          {notice === 'sent' ? null : (
+            <Pressable
+              testID="create-account-recover"
+              onPress={() => {
+                void recover();
+              }}
+            >
+              <Text style={{ color: colors.primary }}>{t('cloud.recover')}</Text>
+            </Pressable>
           )}
-          {notice === 'taken' ? null : (
+          {notice === 'sent' ? (
             <Pressable
               testID="create-account-resend"
               onPress={() => {
@@ -343,7 +341,7 @@ export default function CreerCompteScreen() {
             >
               <Text style={{ color: colors.primary }}>{t('cloud.resendEmail')}</Text>
             </Pressable>
-          )}
+          ) : null}
         </View>
       ) : null}
       {draftRetryUserId ? (

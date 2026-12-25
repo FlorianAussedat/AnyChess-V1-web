@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { afterEach, it } from 'node:test';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { create, act } from 'react-test-renderer';
 import { AsyncKeyValueStorage } from '../../storage/AsyncKeyValueStorage.ts';
@@ -24,7 +27,7 @@ afterEach(() => {
   else process.env.EXPO_PUBLIC_APP_CLIENT = oldClient;
   (globalThis as any).__DEV__ = oldDev;
 });
-it('shows a read-only storage report in Preview Release and closes it without changing durable values', async () => {
+it('keeps storage diagnostics off the account section and on the settings screen', async () => {
   process.env.EXPO_PUBLIC_APP_CLIENT = 'preview';
   (globalThis as any).__DEV__ = false;
   const raw = new MemoryKeyValueStorage(),
@@ -33,35 +36,21 @@ it('shows a read-only storage report in Preview Release and closes it without ch
   const engine = new CloudSyncEngine(storage, auth, new MemoryCloudRemote());
   engines.push(engine);
   setCloudEngineForTests(engine);
-  await storage.setItem(
-    StorageKeys.repertoires.key,
-    JSON.stringify({ private: 'PRIVATE_PGN_'.repeat(9000) }),
-  );
-  const keys = await raw.getAllKeys(),
-    before = await Promise.all(keys.map((k) => raw.getItem(k)));
   let renderer!: ReturnType<typeof create>;
   await act(async () => {
     renderer = create(React.createElement(CloudAccountSection));
   });
-  navigationCalls.length = 0;
-  await act(async () => {
-    renderer.root
-      .findByProps({ testID: 'cloud-storage-diagnostics' })
-      .props.onPress();
-  });
   assert.equal(
-    navigationCalls.some(
-      (call) => call.method === 'push' && call.href === '/diagnostic-stockage',
-    ),
-    true,
-  );
-  assert.equal(
-    renderer.root.findAllByProps({ testID: 'cloud-storage-report' }).length,
+    renderer.root.findAllByProps({ testID: 'cloud-storage-diagnostics' }).length,
     0,
   );
-  assert.deepEqual(await raw.getAllKeys(), keys);
-  assert.deepEqual(await Promise.all(keys.map((k) => raw.getItem(k))), before);
   await act(async () => renderer.unmount());
+  const settings = readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), '../../../app/parametres.tsx'),
+    'utf8',
+  );
+  assert.match(settings, /parametres-diagnostic-stockage/);
+  assert.match(settings, /diagnostic-stockage/);
 });
 it('formats safe numbers and fixed failure stages in both French and English', async () => {
   const raw = new MemoryKeyValueStorage(),
