@@ -25,7 +25,8 @@ import { useUserProfile } from '@/hooks/useUserProfile';
 import { AUTH_ERROR_KEYS } from '@/components/cloud/CloudAccountSection';
 import { confirmationResendWaitSeconds } from '@/lib/cloud';
 import { setAuthDraftEmail, peekAuthDraftEmail } from '@/lib/cloud/authDraft';
-import { submitCreateAccount } from '@/lib/profile/createAccount';
+import { retrySignupProfileDraft, submitCreateAccount } from '@/lib/profile/createAccount';
+import { cloudSyncEngine } from '@/lib/cloud';
 import { consumeAuthReturn } from '@/lib/cloud/authReturn';
 import { defaultKeyValueStorage } from '@/lib/storage';
 import type { CloudAuthError } from '@/lib/cloud';
@@ -51,6 +52,7 @@ export default function CreerCompteScreen() {
   const [pseudoEdited, setPseudoEdited] = useState(false);
   const [email, setEmail] = useState(() => peekAuthDraftEmail());
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [avatar, setAvatar] = useState<string | null>(null);
   const [mascotId, setMascotId] = useState<string | null>(null);
   const [mascotPreview, setMascotPreview] = useState<ImageSourcePropType | null>(null);
@@ -58,6 +60,7 @@ export default function CreerCompteScreen() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<'taken' | 'ambiguous' | 'sent' | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+  const [draftRetryUserId, setDraftRetryUserId] = useState<string | null>(null);
 
   useEffect(() => {
     if (pseudoEdited) return;
@@ -91,6 +94,7 @@ export default function CreerCompteScreen() {
         username: pseudo,
         email,
         password,
+        confirmPassword,
         avatarDataUrl: avatar,
         mascotId,
         storage: defaultKeyValueStorage,
@@ -98,18 +102,30 @@ export default function CreerCompteScreen() {
         updateUsername: async (username) => {
           await updateProfile({ username });
         },
-        signUp: (nextEmail, nextPassword) => cloud.signUp(nextEmail, nextPassword, { abandoned }),
+        signUp: (nextEmail, nextPassword, username) =>
+          cloud.signUp(nextEmail, nextPassword, { abandoned, username }),
       });
       if (abandoned()) return;
       setBusy(false);
       if (result.ok) {
         setPassword('');
+        setConfirmPassword('');
         setAuthDraftEmail('');
+        setDraftRetryUserId(null);
+        await cloudSyncEngine.publishExplicitSharedProfile({
+          username: pseudo.trim(),
+          mascotId,
+          hasAvatar: Boolean(avatar && !mascotId),
+        });
         router.replace((consumeAuthReturn() ?? '/utilisateur') as never);
         return;
       }
       if (result.error === 'username_required') {
         setError(t('account.usernameRequired'));
+        return;
+      }
+      if (result.error === 'password_mismatch') {
+        setError(t('account.passwordMismatch'));
         return;
       }
       if (result.error === 'email_taken') {
@@ -120,8 +136,15 @@ export default function CreerCompteScreen() {
         setNotice('ambiguous');
         return;
       }
-      if (result.error === 'confirm_email') {
+      if (result.error === 'local_save_failed' && result.pendingUserId) {
+        setDraftRetryUserId(result.pendingUserId);
+        setError(t('cloud.signupDraftFailed'));
+        return;
+      }
+      if (result.error === 'confirm_email' && result.draftSaved !== false) {
         setPassword('');
+        setConfirmPassword('');
+        setDraftRetryUserId(null);
         setNotice('sent');
         return;
       }
@@ -216,6 +239,7 @@ export default function CreerCompteScreen() {
         username={pseudo}
         imageUri={mascotId ? null : avatar}
         imageSource={mascotPreview}
+        mascotId={mascotId}
         onChange={async (next, context) => {
           if (context?.mascotId) {
             setMascotId(context.mascotId);
@@ -274,6 +298,13 @@ export default function CreerCompteScreen() {
         onChangeText={setPassword}
         placeholder={t('cloud.password')}
       />
+      <PasswordField
+        testID="create-account-password-confirm"
+        purpose="new"
+        value={confirmPassword}
+        onChangeText={setConfirmPassword}
+        placeholder={t('account.confirmPassword')}
+      />
       <Pressable
         testID="create-account-submit"
         disabled={busy}
@@ -306,18 +337,17 @@ export default function CreerCompteScreen() {
       ) : null}
       {notice ? (
         <View style={styles.actions}>
-          <Pressable testID="create-account-go-signin" onPress={goSignIn}>
-            <Text style={{ color: colors.primary }}>{t('cloud.signIn')}</Text>
-          </Pressable>
-          <Pressable
-            testID="create-account-recover"
-            onPress={() => {
-              void recover();
-            }}
-          >
-            <Text style={{ color: colors.primary }}>{t('cloud.recover')}</Text>
-          </Pressable>
-          {notice === 'taken' ? null : (
+          {notice === 'sent' ? null : (
+            <Pressable
+              testID="create-account-recover"
+              onPress={() => {
+                void recover();
+              }}
+            >
+              <Text style={{ color: colors.primary }}>{t('cloud.recover')}</Text>
+            </Pressable>
+          )}
+          {notice === 'sent' ? (
             <Pressable
               testID="create-account-resend"
               onPress={() => {
@@ -326,8 +356,35 @@ export default function CreerCompteScreen() {
             >
               <Text style={{ color: colors.primary }}>{t('cloud.resendEmail')}</Text>
             </Pressable>
-          )}
+          ) : null}
         </View>
+      ) : null}
+      {draftRetryUserId ? (
+        <Pressable
+          testID="create-account-retry-draft"
+          onPress={() => {
+            void (async () => {
+              const retry = await retrySignupProfileDraft({
+                username: pseudo,
+                email,
+                pendingUserId: draftRetryUserId,
+                avatarDataUrl: avatar,
+                mascotId,
+                storage: defaultKeyValueStorage,
+              });
+              if (retry.error === 'confirm_email' && retry.draftSaved) {
+                setDraftRetryUserId(null);
+                setError(null);
+                setNotice('sent');
+                setPassword('');
+                return;
+              }
+              setError(t('cloud.signupDraftFailed'));
+            })();
+          }}
+        >
+          <Text style={{ color: colors.primary }}>{t('cloud.signupDraftRetry')}</Text>
+        </Pressable>
       ) : null}
       {error ? (
         <Text testID="create-account-error" style={{ color: colors.destructive }}>

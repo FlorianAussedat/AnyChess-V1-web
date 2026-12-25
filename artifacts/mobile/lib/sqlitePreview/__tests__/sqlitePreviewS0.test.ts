@@ -43,7 +43,7 @@ describe('SQLite preview S0 isolation', () => {
     assert.equal(dev.expo.android.allowBackup, false);
     for (const config of [preview, dev]) {
       assert.equal(config.expo.extra.sqlitePreview, true);
-      assert.equal(config.expo.extra.supabaseDisabled, true);
+      assert.equal(config.expo.extra.supabaseDisabled, false);
       assert.equal(config.expo.extra.cloudSyncDisabled, true);
       assert.equal(config.expo.extra.asyncStorageDisabled, true);
       assert.equal(config.expo.extra.openingsDbName, 'sqlitepreview-guest.db');
@@ -79,14 +79,16 @@ describe('SQLite preview S0 isolation', () => {
     assert.doesNotMatch(read('app/_layout.tsx'), /sqlitePreview/);
   });
 
-  it('strips remote configuration for the Preview and Dev Metro bundle', () => {
+  it('keeps public auth settings available to the Preview and Dev Metro bundle', () => {
     const metro = read('metro.config.js');
     assert.match(metro, /assertSqlitePreviewEnv/);
     assert.match(metro, /EXPO_ROUTER_APP_ROOT/);
     assert.match(metro, /sqlitePreview\/app/);
     assert.match(metro, /EXPO_PUBLIC_SUPABASE_URL/);
+    assert.match(metro, /EXPO_PUBLIC_AUTH_CONFIRM_URL/);
     assert.match(metro, /guestAsyncStorage/);
-    assert.doesNotMatch(metro, /ensurePublicSupabaseEnv/);
+    assert.doesNotMatch(metro, /delete process\.env\.EXPO_PUBLIC_SUPABASE_URL/);
+    assert.doesNotMatch(metro, /service_role/);
   });
 
   it('refuses incoherent variant flags before choosing a package', () => {

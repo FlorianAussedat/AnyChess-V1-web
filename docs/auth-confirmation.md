@@ -8,7 +8,7 @@ Aucun forfait Supabase payant n’est activé par ce parcours : pas de Pro, pas 
 
 Après une inscription acceptée sans session :
 
-> Un e-mail de confirmation t’a été envoyé. Ouvre-le pour activer ton compte, puis reviens te connecter.
+> La demande de confirmation a été enregistrée. Si un e-mail arrive, ouvre-le pour activer le compte, puis reviens te connecter. Sinon, vérifie les indésirables ou renvoie l’e-mail.
 
 - **Renvoyer l’e-mail** : 60 secondes minimum entre deux demandes. Au-delà du quota Supabase, le code `over_email_send_rate_limit` (HTTP 429) affiche « Trop de tentatives ».
 - **Revenir à la connexion**.

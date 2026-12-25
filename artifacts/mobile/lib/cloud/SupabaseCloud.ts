@@ -21,6 +21,7 @@ import {
 import type {
   CloudAuth,
   AuthAttemptOptions,
+  AuthSessionVerdict,
   CloudAuthError,
   CloudAuthResult,
   CloudDocument,
@@ -30,6 +31,8 @@ import type {
   CloudSession,
   CloudUser,
 } from './types.ts';
+
+type RefreshOutcome = 'renewed' | 'offline' | 'unavailable' | 'refused';
 
 /**
  * Language stored on the new account (`raw_user_meta_data.language`).
@@ -44,6 +47,16 @@ async function readAuthEmailLanguage(): Promise<'fr' | 'en'> {
   } catch {
     return 'fr';
   }
+}
+
+function retryAfterMsFromHeader(value: string | null): number {
+  if (value) {
+    const seconds = Number(value);
+    if (Number.isFinite(seconds) && seconds >= 0) return Math.min(Math.round(seconds * 1000), 60_000);
+    const date = Date.parse(value);
+    if (Number.isFinite(date)) return Math.min(Math.max(date - Date.now(), 0), 60_000);
+  }
+  return 5_000;
 }
 
 function headers(accessToken?: string): Record<string, string> {
@@ -77,10 +90,13 @@ export class SupabaseCloudAuth implements CloudAuth {
   private accessToken: string | null = null;
   private generation = 0;
   private refreshFlight: Promise<boolean> | null = null;
+  private refreshOutcomeFlight: Promise<RefreshOutcome> | null = null;
+  private inspectFlight: Promise<AuthSessionVerdict> | null = null;
   private refreshGeneration = 0;
   private sessionWrites: Promise<unknown> = Promise.resolve();
   private refreshToken: string | null = null;
   private user: CloudUser | null = null;
+  private nextRetryAt = 0;
   private readonly persist?: {
     load(): Promise<CloudSession | null>;
     save(session: CloudSession | null): Promise<void>;
@@ -130,11 +146,12 @@ export class SupabaseCloudAuth implements CloudAuth {
   ): Promise<CloudAuthResult> {
     const generation = ++this.generation;
     const language = await readAuthEmailLanguage();
+    const username = options?.username?.trim();
     return this.postAuth(
       '/auth/v1/signup',
       { email, password },
       authConfirmRedirectUrl(language),
-      { language },
+      username ? { language, username } : { language },
       'signup',
       options,
       generation,
@@ -240,11 +257,31 @@ export class SupabaseCloudAuth implements CloudAuth {
   }
 
   async probeAccount(): Promise<AccountProbe> {
+    const verdict = await this.inspectSession();
+    if (verdict === 'gone') return 'gone';
+    if (verdict === 'valid' || verdict === 'renewed') return 'exists';
+    return 'unknown';
+  }
+
+  inspectSession(): Promise<AuthSessionVerdict> {
+    if (this.inspectFlight) return this.inspectFlight;
+    const work = this.inspectSessionOnce();
+    const wrapped = work.finally(() => {
+      if (this.inspectFlight === wrapped) this.inspectFlight = null;
+    });
+    this.inspectFlight = wrapped;
+    return wrapped;
+  }
+
+  private async inspectSessionOnce(): Promise<AuthSessionVerdict> {
     const url = resolveSupabaseUrl();
     const owner = this.user?.id;
     const generation = this.generation;
-    if (!url || !owner || !this.accessToken) return 'unknown';
+    if (!owner || !this.accessToken) return 'absent';
+    if (!url) return 'unavailable';
+    if (this.rateLimited()) return 'unavailable';
     try {
+      let renewed = false;
       for (let attempt = 0; attempt < 2; attempt++) {
         const token = this.accessToken;
         const { response, body } = await authRequest(async (signal) => {
@@ -254,36 +291,160 @@ export class SupabaseCloudAuth implements CloudAuth {
           });
           return { response, body: await response.text() };
         });
-        if (generation !== this.generation || this.user?.id !== owner) return 'unknown';
-        const verdict = classifyAuthProbe(response.status, body, false);
-        if (verdict === 'gone') return verdict;
-        if (response.ok) {
-          const row = JSON.parse(body);
-          return row.id === owner ? 'exists' : 'unknown';
+        if (generation !== this.generation || this.user?.id !== owner) return 'unavailable';
+        const classified = classifyAuthProbe(response.status, body, false);
+        if (classified === 'gone') return 'gone';
+        if (response.status === 429) {
+          this.noteRateLimit(response.headers.get('retry-after'));
+          return 'unavailable';
         }
-        if (response.status !== 401 || attempt !== 0 || !(await this.refreshSession()))
-          return 'unknown';
+        if (response.status >= 500 || response.status === 0) return 'unavailable';
+        if (response.ok) {
+          const row = JSON.parse(body) as { id?: string };
+          if (row.id !== owner) return 'unavailable';
+          return renewed ? 'renewed' : 'valid';
+        }
+        if (response.status !== 401 || attempt !== 0) return 'unavailable';
+        const refreshed = await this.refreshSessionOutcome();
+        if (refreshed === 'renewed') {
+          renewed = true;
+          continue;
+        }
+        return refreshed;
       }
-    } catch {
-      /* A failed probe never authorizes a wipe. */
+    } catch (error) {
+      return error instanceof AuthTimeoutError ? 'unavailable' : 'offline';
     }
-    return 'unknown';
+    return 'unavailable';
+  }
+
+  retryAfterMs(): number {
+    return Math.max(0, this.nextRetryAt - Date.now());
+  }
+
+  private noteRateLimit(header: string | null): void {
+    const until = Date.now() + retryAfterMsFromHeader(header);
+    if (until > this.nextRetryAt) this.nextRetryAt = until;
+  }
+
+  private rateLimited(): boolean {
+    return this.retryAfterMs() > 0;
+  }
+
+  async readRemoteUsername(): Promise<string | null> {
+    const profile = await this.readRemoteProfile();
+    return profile?.username ?? null;
+  }
+
+  async publishRemoteUsername(username: string): Promise<void> {
+    await this.publishRemoteProfile({ username });
+  }
+
+  async readRemoteProfile(): Promise<import('./sharedProfile.ts').RemoteSharedProfile | null> {
+    const row = await this.readRemoteUser();
+    if (!row) return null;
+    const meta = row.user_metadata ?? {};
+    const username = typeof meta.username === 'string' && meta.username.trim() ? meta.username.trim() : null;
+    const mascotId = typeof meta.mascotId === 'string' && meta.mascotId.trim() ? meta.mascotId.trim() : null;
+    const hasAvatar = typeof meta.hasAvatar === 'boolean' ? meta.hasAvatar : null;
+    return {
+      username,
+      usernamePresent: typeof meta.username === 'string',
+      mascotId,
+      mascotPresent: Object.prototype.hasOwnProperty.call(meta, 'mascotId'),
+      hasAvatar,
+      avatarRemoved: meta.avatarRemoved === true,
+    };
+  }
+
+  async publishRemoteProfile(patch: import('./sharedProfile.ts').SharedProfilePatch): Promise<void> {
+    const url = resolveSupabaseUrl();
+    const token = this.accessToken;
+    const owner = this.user?.id;
+    if (!url || !token || !owner) throw new Error('profile_unconfigured');
+    if (this.rateLimited()) throw new Error('profile_rate_limited');
+    const data: Record<string, string | boolean | null> = {};
+    if (patch.username !== undefined) data.username = patch.username?.trim() || null;
+    if (patch.mascotId !== undefined) data.mascotId = patch.mascotId;
+    if (patch.hasAvatar !== undefined) data.hasAvatar = patch.hasAvatar;
+    if (patch.avatarRemoved !== undefined) data.avatarRemoved = patch.avatarRemoved;
+    if (this.user?.id !== owner || this.accessToken !== token) throw new Error('profile_owner_changed');
+    const { response } = await authRequest(async (signal) => {
+      const response = await fetch(`${url.replace(/\/$/, '')}/auth/v1/user`, {
+        method: 'PUT',
+        headers: headers(token),
+        body: JSON.stringify({ data }),
+        signal,
+      });
+      await response.text();
+      return { response };
+    });
+    if (this.user?.id !== owner) throw new Error('profile_owner_changed');
+    if (response.status === 429) {
+      this.noteRateLimit(response.headers.get('retry-after'));
+      throw new Error('profile_rate_limited');
+    }
+    if (!response.ok) throw new Error('profile_publish_failed');
+  }
+
+  async readRemoteAvatar(): Promise<import('./sharedProfile.ts').RemoteAvatarRead> {
+    const userId = this.user?.id;
+    const token = this.accessToken;
+    if (!userId || !token) return { status: 'unavailable' };
+    const { downloadAvatarObjectResult } = await import('../profile/avatarRemote.ts');
+    return downloadAvatarObjectResult(userId, token);
+  }
+
+  private async readRemoteUser(): Promise<{
+    user_metadata?: { username?: string; mascotId?: string; hasAvatar?: boolean; avatarRemoved?: boolean };
+  } | null> {
+    const url = resolveSupabaseUrl();
+    const token = this.accessToken;
+    if (!url || !token) return null;
+    if (this.rateLimited()) return null;
+    try {
+      const { response, body } = await authRequest(async (signal) => {
+        const response = await fetch(`${url.replace(/\/$/, '')}/auth/v1/user`, {
+          headers: headers(token),
+          signal,
+        });
+        return { response, body: await response.text() };
+      });
+      if (response.status === 429) {
+        this.noteRateLimit(response.headers.get('retry-after'));
+        return null;
+      }
+      if (!response.ok) return null;
+      return JSON.parse(body) as {
+        user_metadata?: { username?: string; mascotId?: string; hasAvatar?: boolean; avatarRemoved?: boolean };
+      };
+    } catch {
+      return null;
+    }
   }
 
   refreshSession(): Promise<boolean> {
-    if (this.refreshFlight && this.refreshGeneration === this.generation) return this.refreshFlight;
+    return this.refreshSessionOutcome().then((outcome) => outcome === 'renewed');
+  }
+
+  private refreshSessionOutcome(): Promise<RefreshOutcome> {
+    if (this.refreshOutcomeFlight && this.refreshGeneration === this.generation) return this.refreshOutcomeFlight;
     this.refreshGeneration = this.generation;
     const work = this.refreshSessionOnce();
     const wrapped = work.finally(() => {
-      if (this.refreshFlight === wrapped) this.refreshFlight = null;
+      if (this.refreshOutcomeFlight === wrapped) this.refreshOutcomeFlight = null;
+      if (this.refreshFlight) this.refreshFlight = null;
     });
-    this.refreshFlight = wrapped;
+    this.refreshOutcomeFlight = wrapped;
+    this.refreshFlight = wrapped.then((outcome) => outcome === 'renewed');
     return wrapped;
   }
 
-  private async refreshSessionOnce(): Promise<boolean> {
+  private async refreshSessionOnce(): Promise<RefreshOutcome> {
     const url = resolveSupabaseUrl();
-    if (!url || !this.refreshToken) return false;
+    if (!url) return 'unavailable';
+    if (this.rateLimited()) return 'unavailable';
+    if (!this.refreshToken) return 'refused';
     const originalToken = this.accessToken;
     const originalRefresh = this.refreshToken;
     try {
@@ -294,15 +455,20 @@ export class SupabaseCloudAuth implements CloudAuth {
           body: JSON.stringify({ refresh_token: originalRefresh }),
           signal,
         });
-        const json = (await response.json()) as {
+        const json = (await response.json().catch(() => ({}))) as {
           access_token?: string;
           refresh_token?: string;
           user?: { id?: string; email?: string };
         };
         return { response, json };
       });
-      if (this.accessToken !== originalToken || this.refreshToken !== originalRefresh) return false;
-      if (!response.ok || !json.access_token || !json.user?.id || json.user.id !== this.user?.id) return false;
+      if (this.accessToken !== originalToken || this.refreshToken !== originalRefresh) return 'unavailable';
+      if (response.status === 429) {
+        this.noteRateLimit(response.headers.get('retry-after'));
+        return 'unavailable';
+      }
+      if (response.status >= 500 || response.status === 0) return 'unavailable';
+      if (!response.ok || !json.access_token || !json.user?.id || json.user.id !== this.user?.id) return 'refused';
       const user = { id: json.user.id, email: json.user.email ?? this.user?.email ?? '' };
       const current = () =>
         this.accessToken === originalToken && this.refreshToken === originalRefresh;
@@ -314,13 +480,13 @@ export class SupabaseCloudAuth implements CloudAuth {
         },
         current,
       );
-      if (!current()) return false;
+      if (!current()) return 'unavailable';
       this.accessToken = json.access_token;
       this.refreshToken = json.refresh_token ?? originalRefresh;
       this.user = user;
-      return true;
-    } catch {
-      return false;
+      return 'renewed';
+    } catch (error) {
+      return error instanceof AuthTimeoutError ? 'unavailable' : 'offline';
     }
   }
 
@@ -328,7 +494,7 @@ export class SupabaseCloudAuth implements CloudAuth {
     path: string,
     body: { email: string; password: string },
     redirectTo?: string | null,
-    data?: { language: 'fr' | 'en' },
+    data?: { language: 'fr' | 'en'; username?: string },
     intent: 'signup' | 'password' = 'password',
     options?: AuthAttemptOptions,
     generation = this.generation,

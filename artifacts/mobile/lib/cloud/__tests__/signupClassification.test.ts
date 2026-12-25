@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { classifySignupResponse } from '../authErrors.ts';
 
 describe('signup responses', () => {
@@ -42,6 +45,26 @@ describe('signup responses', () => {
       assert.equal(limited.error, 'rate_limited');
       assert.equal(limited.retryAfterSeconds, 47);
     }
+  });
+
+  it('offers sign-in or an explicit password reset when the address may already be used', () => {
+    const screen = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../../app/creer-compte.tsx'), 'utf8');
+    assert.match(screen, /notice === 'sent' \? null/);
+    assert.match(screen, /create-account-recover/);
+    assert.match(screen, /cloud\.recover/);
+    assert.match(screen, /create-account-back-signin/);
+    assert.doesNotMatch(screen, /create-account-go-signin/);
+    assert.doesNotMatch(screen, /void recover\(\);\s*\n\s*void submit/);
+    const submit = screen.slice(screen.indexOf('const submit'), screen.indexOf('const recover'));
+    assert.equal(submit.includes('recoverPassword('), false);
+  });
+
+  it('keeps confirmation resend on a pending signup and never starts recovery from the submit path', () => {
+    const screen = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../../app/creer-compte.tsx'), 'utf8');
+    assert.match(screen, /notice === 'sent' \? \(/);
+    assert.match(screen, /create-account-resend/);
+    const submit = screen.slice(screen.indexOf('const submit'), screen.indexOf('const recover'));
+    assert.doesNotMatch(submit, /recoverPassword|recover\(/);
   });
 
   it('treats a dropped request as offline', () => {

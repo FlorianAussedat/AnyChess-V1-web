@@ -75,17 +75,34 @@ describe('i18n dictionaries', () => {
     assert.equal(translate('en', 'profil.langFr'), 'Français');
     assert.equal(translate('en', 'profil.langEn'), 'English');
     assert.equal(translate('en', 'cloud.signUp'), 'Create account');
+    assert.match(translate('fr', 'profil.saveBodyLocal'), /désactivée/);
+    assert.match(translate('en', 'profil.saveBodyLocal'), /disabled/);
+    assert.doesNotMatch(translate('fr', 'profil.saveBodyLocal'), /synchronisent/);
+    assert.match(translate('fr', 'cloud.signupAmbiguous'), /mot de passe/);
+    assert.match(translate('fr', 'cloud.signupAmbiguous'), /Aucun compte supplémentaire/);
+    assert.doesNotMatch(translate('fr', 'cloud.signupAmbiguous'), /oublié/i);
     assert.equal(translate('fr', 'cloud.statusSynced'), 'Synchronisé');
     assert.equal(translate('fr', 'cloud.statusPending'), 'En attente');
     assert.equal(translate('fr', 'cloud.statusSyncing'), 'Synchronisation en cours');
     assert.equal(translate('fr', 'cloud.statusError'), 'Erreur');
     assert.equal(
       translate('fr', 'cloud.confirmSent'),
-      'Un e-mail de confirmation t’a été envoyé. Ouvre-le pour activer ton compte, puis reviens te connecter.',
+      'La demande de confirmation a été enregistrée. Si un e-mail arrive, ouvre-le pour activer le compte, puis reviens te connecter. Sinon, vérifie les indésirables ou renvoie l’e-mail.',
     );
     assert.equal(translate('fr', 'cloud.resendEmail'), 'Renvoyer l’e-mail');
     assert.equal(translate('fr', 'cloud.backToSignIn'), 'Revenir à la connexion');
     assert.match(translate('fr', 'cloud.errorEmailNotConfirmed'), /pas encore confirmée/);
+    assert.equal(
+      translate('fr', 'cloud.pendingConfirmationEmail', { email: 'ada@example.com' }),
+      'Adresse concernée : ada@example.com',
+    );
+    assert.equal(translate('fr', 'account.passwordMismatch'), 'Les deux mots de passe ne correspondent pas.');
+    assert.equal(translate('en', 'account.confirmPassword'), 'Confirm password');
+    assert.equal(translate('fr', 'cloud.profileLoading'), 'Chargement du profil…');
+    assert.equal(translate('fr', 'cloud.localSaveSaving'), 'Enregistrement local en cours');
+    assert.equal(translate('fr', 'cloud.localSaveSaved'), 'Enregistrement local réussi');
+    assert.equal(translate('fr', 'cloud.localSaveFailedStatus'), 'Enregistrement local échoué');
+    assert.equal(translate('fr', 'cloud.remoteSyncDisabled'), 'Synchronisation distante désactivée');
     assert.match(translate('fr', 'cloud.errorInvalid'), /incorrect/);
     assert.match(translate('fr', 'cloud.errorOffline'), /réseau/);
     assert.match(translate('fr', 'cloud.errorRateLimit'), /Trop de tentatives/);

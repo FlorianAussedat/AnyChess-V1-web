@@ -276,6 +276,28 @@ it('shows a local storage warning after a refused sign-out and keeps the connect
   await act(async () => renderer.unmount());
 });
 
+it('shows local save status separately from the remote backup line after sign-in', async () => {
+  const auth = new MemoryCloudAuth();
+  auth.seed('demo@example.com', 'secret1', 'owner');
+  const engine = new CloudSyncEngine(new MemoryKeyValueStorage(), auth, new MemoryCloudRemote());
+  const signed = await engine.signIn('demo@example.com', 'secret1');
+  assert.equal(signed.ok, true);
+  assert.equal(engine.getState().localSave, 'saved');
+  assert.equal(engine.getState().profileHydrating, false);
+  setCloudEngineForTests(engine);
+  let renderer!: ReturnType<typeof create>;
+  await act(async () => {
+    renderer = create(React.createElement(CloudAccountSection));
+  });
+  const local = renderer.root.findByProps({ testID: 'cloud-local-save-status' });
+  assert.match(JSON.stringify(local.props.children), /Enregistrement local réussi/);
+  assert.ok(renderer.root.findByProps({ testID: 'cloud-backup-status' }));
+  await act(async () => {
+    renderer.unmount();
+    await engine.signOut();
+  });
+});
+
 it('distinguishes the missing server revision column from local storage failure in the account UI', async () => {
   const { CloudOperationError } = await import('../../../lib/cloud/diagnostics.ts');
   const auth = new MemoryCloudAuth();

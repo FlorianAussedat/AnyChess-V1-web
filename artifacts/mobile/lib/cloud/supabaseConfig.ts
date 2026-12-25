@@ -14,22 +14,18 @@ function remoteServicesHardDisabled(): boolean {
     if (extra?.supabaseDisabled === true) return true;
     if (extra?.productRehearsal === true) return true;
     if (extra?.storageLab === true) return true;
-    if ((extra as { sqlitePreview?: boolean } | undefined)?.sqlitePreview === true) return true;
   } catch {
     /* Node / tests without Expo Constants */
   }
   const client = readPublic(process.env.EXPO_PUBLIC_APP_CLIENT)?.toLowerCase();
   const variant = readPublic(process.env.EXPO_PUBLIC_ANYCHESS_VARIANT ?? process.env.ANYCHESS_VARIANT)?.toLowerCase();
-  // Product Preview and Dev bake extra.sqlitePreview and extra.supabaseDisabled,
-  // and Metro strips remote URLs. Client names alone stay usable by retained
-  // auth tests that supply a fixture URL and mock fetch.
+  // Preview and Dev may talk to the existing auth project. Isolated labs stay closed.
+  // Client names alone stay usable by retained auth tests that supply a fixture URL.
   return (
     client === 'rehearsal' ||
     client === 'storagelab' ||
     client === 'sqlitepreview' ||
-    variant === 'sqlitepreview' ||
-    variant === 'preview' ||
-    variant === 'development'
+    variant === 'sqlitepreview'
   );
 }
 

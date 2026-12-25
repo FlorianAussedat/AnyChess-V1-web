@@ -19,7 +19,7 @@ import {
 import { defaultKeyValueStorage } from '@/lib/storage';
 import { validAuthEmail } from '@/lib/cloud/authRequest';
 import type { CloudAuthError, CloudSyncStatus } from '@/lib/cloud';
-import { authClientVariant } from '@/lib/cloud/supabaseConfig';
+import { isCloudSyncDisabled } from '@/lib/cloud/cloudSyncPolicy';
 import type { MessageKey } from '@/lib/i18n/messages';
 
 const SIGN_IN_TIMEOUT_MS = 20_000;
@@ -131,6 +131,7 @@ export function CloudAccountSection() {
 
   useEffect(() => {
     if (!pending) return;
+    setEmail(pending);
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [pending]);
@@ -279,35 +280,82 @@ export function CloudAccountSection() {
           <Text style={[styles.sectionLabel, { color: colors.mutedForeground }]}>
             {t('cloud.backupLabel')}
           </Text>
+          {cloud.profileHydrating ? (
+            <Text
+              style={[styles.status, { color: colors.mutedForeground }]}
+              accessibilityLiveRegion="polite"
+              testID="cloud-profile-loading"
+            >
+              {t('cloud.profileLoading')}
+            </Text>
+          ) : null}
           <Text
             style={[
               styles.status,
               {
                 color:
-                  cloud.status === 'error' || cloud.status === 'offline'
+                  cloud.localSave === 'failed' || cloud.lastError === 'local_save_failed'
                     ? colors.destructive
                     : colors.mutedForeground,
               },
             ]}
             accessibilityLiveRegion="polite"
-            testID="cloud-backup-status"
+            testID="cloud-local-save-status"
           >
-            {t(backupStatusKey(cloud.status))}
+            {t(
+              cloud.localSave === 'saving'
+                ? 'cloud.localSaveSaving'
+                : cloud.localSave === 'failed' || cloud.lastError === 'local_save_failed'
+                  ? 'cloud.localSaveFailedStatus'
+                  : cloud.localSave === 'saved'
+                    ? 'cloud.localSaveSaved'
+                    : 'cloud.localSaveIdle',
+            )}
           </Text>
-          {cloud.lastSyncedAt ? (
+          {isCloudSyncDisabled() ? (
             <Text
-              style={[styles.hint, { color: colors.mutedForeground }]}
-              testID="cloud-last-synced"
+              style={[styles.status, { color: colors.mutedForeground }]}
+              accessibilityLiveRegion="polite"
+              testID="cloud-backup-status"
             >
-              {t('cloud.lastSyncedAt', { date: new Date(cloud.lastSyncedAt).toLocaleString() })}
+              {t('cloud.remoteSyncDisabled')}
             </Text>
-          ) : null}
+          ) : (
+            <>
+              <Text
+                style={[
+                  styles.status,
+                  {
+                    color:
+                      cloud.status === 'error' || cloud.status === 'offline'
+                        ? colors.destructive
+                        : colors.mutedForeground,
+                  },
+                ]}
+                accessibilityLiveRegion="polite"
+                testID="cloud-backup-status"
+              >
+                {t(backupStatusKey(cloud.status))}
+              </Text>
+              {cloud.lastSyncedAt ? (
+                <Text
+                  style={[styles.hint, { color: colors.mutedForeground }]}
+                  testID="cloud-last-synced"
+                >
+                  {t('cloud.lastSyncedAt', { date: new Date(cloud.lastSyncedAt).toLocaleString() })}
+                </Text>
+              ) : null}
+            </>
+          )}
         </View>
       ) : null}
       {pending && !cloud.user ? (
         <View style={styles.form} testID="cloud-confirm-panel">
           <Text style={[styles.hint, { color: colors.foreground }]} testID="cloud-confirm-message">
             {confirmText}
+          </Text>
+          <Text style={[styles.hint, { color: colors.mutedForeground }]} testID="cloud-confirm-email">
+            {t('cloud.pendingConfirmationEmail', { email: pending })}
           </Text>
           <View style={styles.row}>
             <Pressable
@@ -463,7 +511,7 @@ export function CloudAccountSection() {
           </Pressable>
         </View>
       ) : null}
-      {cloud.user && guestImportReady ? (
+      {cloud.user && guestImportReady && !isCloudSyncDisabled() ? (
         <Pressable
           testID="cloud-import-guest"
           disabled={busy}
@@ -496,6 +544,7 @@ export function CloudAccountSection() {
       ) : null}
       {cloud.user ? (
         <View style={styles.row}>
+          {isCloudSyncDisabled() ? null : (
           <Pressable
             testID="cloud-sync"
             accessibilityRole="button"
@@ -508,13 +557,14 @@ export function CloudAccountSection() {
           >
             <Text style={{ color: colors.primary }}>{t('cloud.syncNow')}</Text>
           </Pressable>
+          )}
           <Pressable
             testID="cloud-signout"
             onPress={() => {
               confirmAction(
                 t('cloud.signOutTitle'),
                 t('cloud.signOutBody') +
-                  (cloud.status !== 'synced' ? '\n\n' + t('cloud.signOutPending') : ''),
+                  (!isCloudSyncDisabled() && cloud.status !== 'synced' ? '\n\n' + t('cloud.signOutPending') : ''),
                 () => {
                   void (async () => {
                     if (actionRef.current) return;
@@ -553,13 +603,6 @@ export function CloudAccountSection() {
         </Text>
       ) : null}
       {(cloud.lastError==='local_quota'||cloud.quotaPaused) ? <Text accessibilityLiveRegion="polite" style={[styles.hint,{color:colors.destructive}]} testID="cloud-quota-paused">{t('cloud.quotaPaused')}</Text> : null}
-      {(authClientVariant()==='preview'||(typeof __DEV__!=='undefined' && __DEV__)) ? (
-        <>
-          <Pressable testID="cloud-storage-diagnostics" accessibilityRole="button" accessibilityLabel={t('cloud.storageDiagnostics')} style={[styles.btn,{borderColor:colors.border}]} onPress={()=>{
-            router.push('/diagnostic-stockage');
-          }}><Text style={{color:colors.foreground}}>{t('cloud.storageDiagnostics')}</Text></Pressable>
-        </>
-      ):null}
       {cloud.lastError === 'local_save_failed' ? (
         <Text style={[styles.hint, { color: colors.destructive }]} testID="cloud-local-save-error">
           {t('cloud.localSaveFailed')}

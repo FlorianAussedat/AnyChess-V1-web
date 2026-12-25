@@ -876,6 +876,8 @@ export type MessageKey =
   | 'profil.voiceSpeed'
   | 'profil.saveTitle'
   | 'profil.saveBody'
+  | 'profil.saveTitleLocal'
+  | 'profil.saveBodyLocal'
   | 'profil.saveSoon'
   | 'profil.resetPrefs'
   | 'profil.resetPrefsTitle'
@@ -916,6 +918,12 @@ export type MessageKey =
   | 'cloud.statusSyncing'
   | 'cloud.statusError'
   | 'cloud.localSaveFailed'
+  | 'cloud.profileLoading'
+  | 'cloud.localSaveSaving'
+  | 'cloud.localSaveSaved'
+  | 'cloud.localSaveFailedStatus'
+  | 'cloud.localSaveIdle'
+  | 'cloud.remoteSyncDisabled'
   | 'cloud.statusOffline'
   | 'cloud.statusWaitingWifi'
   | 'cloud.statusSignedOut'
@@ -936,6 +944,8 @@ export type MessageKey =
   | 'cloud.errorEmailInvalid'
   | 'cloud.errorRateLimit'
   | 'cloud.errorUnexpected'
+  | 'cloud.signupDraftFailed'
+  | 'cloud.signupDraftRetry'
   | 'cloud.signupAmbiguous'
   | 'cloud.signInBusy'
   | 'cloud.errorService'
@@ -951,12 +961,15 @@ export type MessageKey =
   | 'cloud.resendWait'
   | 'cloud.resendSent'
   | 'cloud.backToSignIn'
+  | 'cloud.pendingConfirmationEmail'
   | 'cloud.backupLabel'
   | 'account.createTitle'
   | 'account.createSubmit'
   | 'account.alreadyHave'
   | 'account.showPassword'
   | 'account.hidePassword'
+  | 'account.confirmPassword'
+  | 'account.passwordMismatch'
   | 'account.avatarAdd'
   | 'account.avatarChoiceTitle'
   | 'account.chooseMascot'
@@ -3693,6 +3706,9 @@ const fr: Dict = {
   'profil.saveTitle': 'Sauvegarde et synchronisation',
   'profil.saveBody':
     'PGN, dossiers, traductions, révisions, historiques, statistiques et préférences restent utilisables hors ligne, puis se synchronisent.',
+  'profil.saveTitleLocal': 'Sauvegarde locale',
+  'profil.saveBodyLocal':
+    'PGN, dossiers, traductions, révisions, historiques, statistiques et préférences restent sur cet appareil. La synchronisation métier est désactivée.',
   'profil.saveSoon': 'Une sauvegarde locale est créée avant chaque connexion.',
   'profil.resetPrefs': 'Réinitialiser les préférences',
   'profil.resetPrefsTitle': 'Réinitialiser les préférences ?',
@@ -3740,6 +3756,12 @@ const fr: Dict = {
   'cloud.statusSyncing': 'Synchronisation en cours',
   'cloud.statusError': 'Erreur',
   'cloud.localSaveFailed': 'La sauvegarde sur cet appareil a échoué.',
+  'cloud.profileLoading': 'Chargement du profil…',
+  'cloud.localSaveSaving': 'Enregistrement local en cours',
+  'cloud.localSaveSaved': 'Enregistrement local réussi',
+  'cloud.localSaveFailedStatus': 'Enregistrement local échoué',
+  'cloud.localSaveIdle': 'Enregistrement local en attente',
+  'cloud.remoteSyncDisabled': 'Synchronisation distante désactivée',
   'cloud.statusOffline': 'En attente — hors connexion',
   'cloud.statusWaitingWifi': 'En attente — Wi-Fi uniquement',
   'cloud.statusSignedOut': 'Non connecté',
@@ -3763,8 +3785,10 @@ const fr: Dict = {
   'cloud.errorEmailInvalid': 'Cette adresse e-mail n’est pas acceptée.',
   'cloud.errorRateLimit': 'Trop de tentatives. Patiente un moment avant de réessayer.',
   'cloud.errorUnexpected': 'La demande n’a pas abouti. Réessaie dans un instant.',
+  'cloud.signupDraftFailed': 'Le brouillon d’inscription n’a pas pu être enregistré sur cet appareil. Le compte distant existe déjà. Réessaie l’enregistrement sans recréer le compte.',
+  'cloud.signupDraftRetry': 'Réessayer l’enregistrement du brouillon',
   'cloud.signupAmbiguous':
-    'Si une confirmation est nécessaire, tu recevras un e-mail. Si tu as déjà un compte, connecte-toi ou utilise « Mot de passe oublié ».',
+    'Cette adresse peut déjà être utilisée. Aucun compte supplémentaire n’est créé. Tu peux te connecter, ou demander un e-mail pour choisir un nouveau mot de passe.',
   'cloud.signInBusy': 'Connexion en cours…',
   'cloud.errorService': 'Le service est temporairement indisponible. Réessaie plus tard.',
   'cloud.errorSession': 'La session doit être renouvelée. Tes données locales sont conservées ; reconnecte-toi si nécessaire.',
@@ -3774,17 +3798,20 @@ const fr: Dict = {
   'cloud.rememberEmail': 'Mémoriser mon adresse e-mail',
   'cloud.rateLimitWait': 'Trop de tentatives. Réessaie dans {{seconds}} s.',
   'cloud.confirmSent':
-    'Un e-mail de confirmation t’a été envoyé. Ouvre-le pour activer ton compte, puis reviens te connecter.',
+    'La demande de confirmation a été enregistrée. Si un e-mail arrive, ouvre-le pour activer le compte, puis reviens te connecter. Sinon, vérifie les indésirables ou renvoie l’e-mail.',
   'cloud.resendEmail': 'Renvoyer l’e-mail',
   'cloud.resendWait': 'Renvoyer l’e-mail ({{seconds}} s)',
   'cloud.resendSent': 'Si une confirmation est en attente pour cette adresse, un nouveau message sera envoyé.',
   'cloud.backToSignIn': 'Revenir à la connexion',
+  'cloud.pendingConfirmationEmail': 'Adresse concernée : {{email}}',
   'cloud.backupLabel': 'SAUVEGARDE',
   'account.createTitle': 'Créer mon compte',
   'account.createSubmit': 'Créer mon compte',
   'account.alreadyHave': 'J’ai déjà un compte — Se connecter',
   'account.showPassword': 'Afficher le mot de passe',
   'account.hidePassword': 'Masquer le mot de passe',
+  'account.confirmPassword': 'Confirmer le mot de passe',
+  'account.passwordMismatch': 'Les deux mots de passe ne correspondent pas.',
   'account.avatarAdd': 'Choisir un avatar',
   'account.avatarChoiceTitle': 'Choisir un avatar',
   'account.chooseMascot': 'Choisir une mascotte AnyChess',
@@ -6674,6 +6701,9 @@ const en: Dict = {
   'profil.saveTitle': 'Backup and sync',
   'profil.saveBody':
     'PGN files, folders, translations, reviews, histories, stats and preferences stay available offline, then sync.',
+  'profil.saveTitleLocal': 'Local backup',
+  'profil.saveBodyLocal':
+    'PGN files, folders, translations, reviews, histories, stats and preferences stay on this device. Business sync is disabled.',
   'profil.saveSoon': 'A local backup is created before each sign-in.',
   'profil.resetPrefs': 'Reset preferences',
   'profil.resetPrefsTitle': 'Reset preferences?',
@@ -6721,6 +6751,12 @@ const en: Dict = {
   'cloud.statusSyncing': 'Syncing',
   'cloud.statusError': 'Error',
   'cloud.localSaveFailed': 'Saving on this device failed.',
+  'cloud.profileLoading': 'Loading profile…',
+  'cloud.localSaveSaving': 'Local save in progress',
+  'cloud.localSaveSaved': 'Local save succeeded',
+  'cloud.localSaveFailedStatus': 'Local save failed',
+  'cloud.localSaveIdle': 'Local save pending',
+  'cloud.remoteSyncDisabled': 'Remote sync disabled',
   'cloud.statusOffline': 'Pending — offline',
   'cloud.statusWaitingWifi': 'Pending — Wi-Fi only',
   'cloud.statusSignedOut': 'Signed out',
@@ -6744,8 +6780,10 @@ const en: Dict = {
   'cloud.errorEmailInvalid': 'This email address is not accepted.',
   'cloud.errorRateLimit': 'Too many attempts. Wait a moment before trying again.',
   'cloud.errorUnexpected': 'The request did not go through. Try again in a moment.',
+  'cloud.signupDraftFailed': 'The signup draft could not be saved on this device. The remote account already exists. Retry the save without creating the account again.',
+  'cloud.signupDraftRetry': 'Retry saving the signup draft',
   'cloud.signupAmbiguous':
-    'If a confirmation is required, you will receive an email. If you already have an account, sign in or use “Forgot password”.',
+    'This address may already be in use. No extra account is created. You can sign in, or request an email to choose a new password.',
   'cloud.signInBusy': 'Signing in…',
   'cloud.errorService': 'The service is temporarily unavailable. Try again later.',
   'cloud.errorSession': 'The session needs renewing. Your local data is kept; sign in again if needed.',
@@ -6755,17 +6793,20 @@ const en: Dict = {
   'cloud.rememberEmail': 'Remember my email address',
   'cloud.rateLimitWait': 'Too many attempts. Try again in {{seconds}} s.',
   'cloud.confirmSent':
-    'A confirmation email was sent. Open it to activate your account, then come back and sign in.',
+    'The confirmation request was recorded. If an email arrives, open it to activate the account, then come back and sign in. Otherwise check spam or resend the email.',
   'cloud.resendEmail': 'Resend email',
   'cloud.resendWait': 'Resend email ({{seconds}} s)',
   'cloud.resendSent': 'If confirmation is pending for this address, another email will be sent.',
   'cloud.backToSignIn': 'Back to sign in',
+  'cloud.pendingConfirmationEmail': 'Address: {{email}}',
   'cloud.backupLabel': 'BACKUP',
   'account.createTitle': 'Create my account',
   'account.createSubmit': 'Create my account',
   'account.alreadyHave': 'I already have an account — Sign in',
   'account.showPassword': 'Show password',
   'account.hidePassword': 'Hide password',
+  'account.confirmPassword': 'Confirm password',
+  'account.passwordMismatch': 'The two passwords do not match.',
   'account.avatarAdd': 'Choose an avatar',
   'account.avatarChoiceTitle': 'Choose an avatar',
   'account.chooseMascot': 'Choose an AnyChess mascot',

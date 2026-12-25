@@ -24,6 +24,7 @@ import { ANYCHESS_NAVY } from '@/lib/brand/splashTiming';
 import { holdNativeSplash } from '@/lib/brand/holdNativeSplash';
 import { useReleaseEphemeralOpeningSession } from '@/hooks/useReleaseEphemeralOpeningSession';
 import { bindGuestProductStorage } from '@/lib/sqlitePreview/bindGuestProductStorage';
+import { bindCloudLifecycle } from '@/lib/cloud/lifecycle';
 import { admittedGuestSpace } from '@/lib/sqlitePreview/guestAccess';
 import {
   consumeGuestRestoreRoute,
@@ -79,6 +80,8 @@ export default function SqlitePreviewLayout() {
     guestProductReloadEpoch,
     guestProductReloadEpoch,
   );
+
+  useEffect(() => bindCloudLifecycle(), []);
 
   useEffect(() => {
     let cancelled = false;

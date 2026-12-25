@@ -283,6 +283,7 @@ describe('signup identity and return destination', () => {
         username: 'Demo',
         email: 'a@example.com',
         password: 'secret1',
+        confirmPassword: 'secret1',
         avatarDataUrl: 'data:image/png;base64,QQ==',
         storage,
         updateUsername: async () => {
@@ -302,6 +303,7 @@ describe('signup identity and return destination', () => {
       username: 'Demo',
       email: 'a@example.com',
       password: 'secret1',
+      confirmPassword: 'secret1',
       avatarDataUrl: null,
       storage,
       updateUsername: async () => assert.fail('guest profile must not be changed'),
@@ -323,6 +325,7 @@ describe('signup identity and return destination', () => {
       username: 'Demo',
       email: 'a@example.com',
       password: 'secret1',
+      confirmPassword: 'secret1',
       avatarDataUrl: 'data:image/png;base64,QQ==',
       storage,
       abandoned: () => abandoned,

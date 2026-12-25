@@ -14,6 +14,11 @@ export function checkPreviewBuild({ env = process.env, local = false, requireEas
   if (local) {
     for (const [key, value] of Object.entries(profile.env)) if (!selected[key]) selected[key] = value;
   }
+  if (!selected.EXPO_PUBLIC_SUPABASE_ANON_KEY) {
+    const anonSource = fs.readFileSync(path.join(root, 'scripts/public-supabase-anon.mjs'), 'utf8');
+    const anon = anonSource.match(/RECOVERED_PUBLIC_ANON_JWT =\s*'([^']+)'/)?.[1];
+    if (anon) selected.EXPO_PUBLIC_SUPABASE_ANON_KEY = anon;
+  }
   validatePreviewPublicEnv(selected);
   if (profile.developmentClient !== false || profile.environment !== 'preview' ||
       profile.credentialsSource !== 'local' || profile.android.buildType !== 'apk') {
@@ -35,7 +40,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   try {
     const result = checkPreviewBuild({ local: process.argv.includes('--local'), hook: process.argv.includes('--eas-hook'), requireEas: process.argv.includes('--require-eas') });
     if (!result.skipped) {
-      console.log('[anychess preview] offline SQLite Preview identity verified locally; no remote validation performed.');
+      console.log('[anychess preview] SQLite Preview identity and public auth settings verified locally; no remote validation performed.');
       console.log(`[anychess preview] EAS association ${result.associated ? 'configured (authorization not checked)' : 'pending'}.`);
     }
   } catch (error) {

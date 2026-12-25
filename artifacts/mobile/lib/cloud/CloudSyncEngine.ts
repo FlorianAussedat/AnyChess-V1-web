@@ -4,7 +4,32 @@ import { cloudStep, isSchemaMissingError, reportCloudError, type CloudErrorKind 
 import { setAuthDraftEmail } from './authDraft.ts';
 import { readDeletionPending } from './purgeAccountLocal.ts';
 import { authRequest } from './authRequest.ts';
-import { applySignupProfile } from './signupProfile.ts';
+import {
+  applySignupProfile,
+  clearAppliedSignupProfile,
+  clearObsoleteSignupAvatar,
+  clearResidualSignupAvatar,
+  readSignupProfileDraftFor,
+} from './signupProfile.ts';
+import {
+  captureProfileSession,
+  profileOwnerMatches,
+  profileSessionStillCurrent,
+  readLocalProfileCache,
+  writeLocalProfileCache,
+  type RemoteSharedProfile,
+  type SharedProfilePatch,
+} from './sharedProfile.ts';
+import {
+  confirmProfilePublication,
+  hasPendingPublication,
+  markProfilePublicationSent,
+  pendingPatch,
+  readProfilePublication,
+  recordProfileIntent,
+  recordSignupProfileIntent,
+  signupFieldStillOpen,
+} from './profilePublication.ts';
 import { validAuthEmail } from './authRequest.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
 import { StorageKeys } from '../storage/StorageKeys.ts';
@@ -57,6 +82,8 @@ import {
 } from './workspaceGeneration.ts';
 import { CloudOperationError } from './diagnostics.ts';
 import { readCloudAutoSyncEnabled } from './autoSyncPreference.ts';
+import { isCloudSyncDisabled } from './cloudSyncPolicy.ts';
+import { isSqlitePreviewRuntime } from '../sqlitePreview/runtime.ts';
 import type {
   CloudAuth,
   CloudAuthResult,
@@ -65,6 +92,7 @@ import type {
   CloudRemote,
   CloudSyncStatus,
   CloudUser,
+  AuthSessionVerdict,
   PendingConfirmationReason,
 } from './types.ts';
 
@@ -93,6 +121,10 @@ export type CloudEngineState = {
   pendingConfirmationReason: PendingConfirmationReason | null;
   /** False until the saved session has been read. Avoids flashing the guest screen. */
   sessionReady: boolean;
+  /** True while the signed-in profile is being read for the current owner. */
+  profileHydrating: boolean;
+  /** Local account file on this device. Remote sync is reported separately. */
+  localSave: 'idle' | 'saving' | 'saved' | 'failed';
 };
 
 const emptyState = (): CloudEngineState => ({
@@ -106,6 +138,8 @@ const emptyState = (): CloudEngineState => ({
   pendingConfirmationEmail: null,
   pendingConfirmationReason: null,
   sessionReady: false,
+  profileHydrating: false,
+  localSave: 'idle',
 });
 
 async function readDocs(storage: KeyValueStorage): Promise<Record<string, string | null>> {
@@ -131,6 +165,10 @@ export class CloudSyncEngine {
   private readonly failedLocalKeys = new Set<string>();
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
   private syncing = false;
+  private revalidateFlight: Promise<CloudEngineState> | null = null;
+  private profileFlight: Promise<void> | null = null;
+  private profileQueue: Promise<unknown> = Promise.resolve();
+  private profileRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private authFlight: Promise<CloudAuthResult> | null = null;
   private authFlightEpoch = 0;
   private authFlightKey = '';
@@ -253,6 +291,10 @@ export class CloudSyncEngine {
   dispose():void {
     this.isolated?.retire();
     this.disposed=true;
+    if (this.profileRetryTimer) {
+      clearTimeout(this.profileRetryTimer);
+      this.profileRetryTimer = null;
+    }
     this.bumpSession();
     this.listeners.clear();
   }
@@ -359,6 +401,8 @@ export class CloudSyncEngine {
     // personalBackupHold must survive auth / sign-out / account switch.
     // Only releasePersonalBackupHold (after journal/recovery checks) may clear it.
     this.sessionEpoch += 1;
+    this.profileQueue = Promise.resolve();
+    this.profileFlight = null;
     this.syncAudit = { passes: 0, reads: 0, pushes: 0, applies: 0, pending: [] };
     this.failedLocalKeys.clear();
     this.retryAttempt = 0;
@@ -399,7 +443,378 @@ export class CloudSyncEngine {
     return this.auth.probeAccount?.() ?? 'unknown';
   }
 
+  /** Revalidate the auth session without touching business synchronization. */
+  revalidateAuth(): Promise<CloudEngineState> {
+    if (this.disposed || this.isolated) return Promise.resolve(this.getState());
+    if (this.revalidateFlight) return this.revalidateFlight;
+    const work = this.revalidateAuthOnce();
+    const wrapped = work.finally(() => {
+      if (this.revalidateFlight === wrapped) this.revalidateFlight = null;
+    });
+    this.revalidateFlight = wrapped;
+    return wrapped;
+  }
+
+  private async revalidateAuthOnce(): Promise<CloudEngineState> {
+    const epoch = this.sessionEpoch;
+    const user = this.state.user ?? (await this.auth.getUser());
+    if (!user || !this.sessionIsCurrent(epoch)) return this.getState();
+    if ((this.auth.retryAfterMs?.() ?? 0) > 0) {
+      this.setState({ user, status: 'error', lastError: 'unavailable', sessionReady: true });
+      this.scheduleAuthRetry();
+      return this.getState();
+    }
+    if (!this.auth.inspectSession && !this.auth.probeAccount) return this.getState();
+    let verdict: AuthSessionVerdict = 'offline';
+    try {
+      if (this.auth.inspectSession) verdict = await this.auth.inspectSession();
+      else {
+        const probe = (await this.auth.probeAccount?.()) ?? 'unknown';
+        verdict = probe === 'exists' ? 'valid' : probe === 'gone' ? 'gone' : 'offline';
+      }
+    } catch {
+      verdict = 'offline';
+    }
+    if (!this.sessionIsCurrent(epoch)) return this.getState();
+    if (verdict === 'offline') {
+      this.setState({ user, status: 'offline', lastError: null, sessionReady: true });
+      return this.getState();
+    }
+    if (verdict === 'unavailable') {
+      this.setState({ user, status: 'error', lastError: 'unavailable', sessionReady: true });
+      this.scheduleAuthRetry();
+      return this.getState();
+    }
+    if (verdict === 'refused' || verdict === 'gone' || verdict === 'absent') {
+      if (isSqlitePreviewRuntime()) await this.signOutSqliteAuth();
+      else await this.signOut();
+      return this.getState();
+    }
+    const nextUser = (await this.auth.getUser()) ?? user;
+    const syncClosed = isCloudSyncDisabled() || isSqlitePreviewRuntime();
+    const status =
+      this.state.status === 'offline' || this.state.status === 'error' || syncClosed
+        ? syncClosed
+          ? 'synced'
+          : 'pending'
+        : this.state.status === 'signed_out'
+          ? 'synced'
+          : this.state.status;
+    this.setState({
+      user: nextUser,
+      status,
+      lastError: null,
+      sessionReady: true,
+      verifiedGuest: false,
+    });
+    if (await profileOwnerMatches(nextUser.id)) await this.hydrateSharedProfile();
+    if (this.sessionIsCurrent(epoch)) await this.settleAccountLifecycle();
+    return this.getState();
+  }
+
+  private scheduleAuthRetry(): void {
+    const wait = this.auth.retryAfterMs?.() ?? 0;
+    if (wait <= 0 || this.profileRetryTimer || this.disposed) return;
+    this.profileRetryTimer = setTimeout(() => {
+      this.profileRetryTimer = null;
+      void this.revalidateAuth().catch((error) => this.noteBackgroundFailure('auth.retry', error));
+    }, wait);
+    (this.profileRetryTimer as unknown as { unref?: () => void }).unref?.();
+  }
+
+  private enqueueProfile<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.profileQueue.then(work, work);
+    this.profileQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  /** Pull the shared profile after the SQLite owner matches the signed-in identity. */
+  hydrateSharedProfile(): Promise<void> {
+    if (this.profileFlight) return this.profileFlight;
+    this.setState({ profileHydrating: true });
+    const work = this.enqueueProfile(() => this.hydrateSharedProfileOnce());
+    const wrapped = work.finally(() => {
+      if (this.profileFlight === wrapped) {
+        this.profileFlight = null;
+        if (this.state.profileHydrating) this.setState({ profileHydrating: false });
+      }
+    });
+    this.profileFlight = wrapped;
+    return wrapped;
+  }
+
+  /** Publish only an explicit user edit. Startup, foreground and revalidation never call this. */
+  async publishExplicitSharedProfile(patch: SharedProfilePatch): Promise<void> {
+    const user = this.state.user;
+    const epoch = this.sessionEpoch;
+    if (!user || !this.sessionIsCurrent(epoch)) return;
+    const session = await captureProfileSession(user.id);
+    if (!session || !this.sessionIsCurrent(epoch) || this.state.user?.id !== user.id) return;
+    await recordProfileIntent(this.storage, user.id, patch);
+    await writeLocalProfileCache(
+      this.storage,
+      {
+        ...(patch.username !== undefined ? { username: patch.username } : {}),
+        ...(patch.mascotId !== undefined ? { mascotId: patch.mascotId } : {}),
+        ...(patch.hasAvatar !== undefined ? { hasAvatar: patch.hasAvatar } : {}),
+      },
+      () => this.sessionIsCurrent(epoch) && this.state.user?.id === user.id,
+    );
+    await this.enqueueProfile(() => this.flushProfilePublication(session, epoch));
+    if (this.sessionIsCurrent(epoch) && this.state.user?.id === user.id) await this.mirrorProfile();
+  }
+
+  private async flushProfilePublication(
+    session: { userId: string; ownerSessionId: number | null },
+    epoch: number,
+  ): Promise<void> {
+    if (!this.sessionIsCurrent(epoch) || this.state.user?.id !== session.userId) return;
+    if (!(await profileSessionStillCurrent(session))) return;
+    if ((this.auth.retryAfterMs?.() ?? 0) > 0) {
+      this.scheduleAuthRetry();
+      return;
+    }
+    try {
+      for (let attempt = 0; attempt < 8; attempt++) {
+        if ((this.auth.retryAfterMs?.() ?? 0) > 0) {
+          this.scheduleAuthRetry();
+          return;
+        }
+        const snapshot = await readProfilePublication(this.storage, session.userId);
+        if (!hasPendingPublication(snapshot)) return;
+        await markProfilePublicationSent(this.storage, session.userId, snapshot);
+        await this.publishBoundProfile(session, pendingPatch(snapshot));
+        if (!this.sessionIsCurrent(epoch) || this.state.user?.id !== session.userId) return;
+        if (!(await profileSessionStillCurrent(session))) return;
+        await confirmProfilePublication(this.storage, session.userId, snapshot);
+      }
+    } catch {
+      this.scheduleAuthRetry();
+    }
+  }
+
+  private async publishBoundProfile(session: { userId: string; ownerSessionId: number | null }, patch: SharedProfilePatch): Promise<void> {
+    if (!(await profileSessionStillCurrent(session)) || this.state.user?.id !== session.userId) {
+      throw new Error('profile_owner_changed');
+    }
+    if (this.auth.publishRemoteProfile) await this.auth.publishRemoteProfile(patch);
+    else if (patch.username) await this.auth.publishRemoteUsername?.(patch.username);
+    if (!(await profileSessionStillCurrent(session)) || this.state.user?.id !== session.userId) {
+      throw new Error('profile_owner_changed');
+    }
+  }
+
+  private async readBoundRemoteProfile(): Promise<RemoteSharedProfile | null> {
+    if (this.auth.readRemoteProfile) return (await this.auth.readRemoteProfile()) ?? null;
+    if (!this.auth.readRemoteUsername) return null;
+    const username = await this.auth.readRemoteUsername();
+    if (username == null) return null;
+    return {
+      username,
+      usernamePresent: true,
+      mascotId: null,
+      mascotPresent: false,
+      hasAvatar: null,
+      avatarRemoved: false,
+    };
+  }
+
+  private async hydrateSharedProfileOnce(): Promise<void> {
+    const epoch = this.sessionEpoch;
+    const user = this.state.user;
+    if (!user) return;
+    const session = await captureProfileSession(user.id);
+    const current = () => this.sessionIsCurrent(epoch) && this.state.user?.id === user.id;
+    if (!session || !current()) return;
+    const still = async () => current() && (await profileSessionStillCurrent(session));
+    await this.flushProfilePublication(session, epoch);
+    const pendingNow = await readProfilePublication(this.storage, user.id);
+    if (hasPendingPublication(pendingNow)) {
+      if (current()) await this.mirrorProfile();
+      return;
+    }
+    if ((this.auth.retryAfterMs?.() ?? 0) > 0) {
+      this.scheduleAuthRetry();
+      if (current()) await this.mirrorProfile();
+      return;
+    }
+    let remote: RemoteSharedProfile | null = null;
+    try {
+      remote = await this.readBoundRemoteProfile();
+    } catch {
+      remote = null;
+    }
+    if (!(await still())) return;
+    await this.flushProfilePublication(session, epoch);
+    if (!(await still())) return;
+    let publication = await readProfilePublication(this.storage, user.id);
+    if (hasPendingPublication(publication)) {
+      if (current()) await this.mirrorProfile();
+      return;
+    }
+    if (remote) {
+      try {
+        remote = (await this.readBoundRemoteProfile()) ?? remote;
+      } catch {
+        /* keep the profile already read */
+      }
+      if (!(await still())) return;
+    }
+    const draft = await readSignupProfileDraftFor(this.storage, user);
+    if (!(await still())) return;
+    publication = await readProfilePublication(this.storage, user.id);
+    if (!remote) {
+      if (draft) await applySignupProfile(this.storage, user, current, remote);
+      if (draft && (await still())) await clearObsoleteSignupAvatar(this.storage, user.id, user.email, draft, remote);
+      if (current()) await this.mirrorProfile();
+      return;
+    }
+    const usernameOpen = Boolean(draft && signupFieldStillOpen(publication, 'username') && !remote.username);
+    const mascotOpen = Boolean(
+      draft?.mascotId &&
+        signupFieldStillOpen(publication, 'mascotId') &&
+        !(remote.mascotPresent && remote.mascotId && remote.mascotId !== draft.mascotId),
+    );
+    if (draft && usernameOpen) {
+      try {
+        publication = await readProfilePublication(this.storage, user.id);
+        if (!(await still())) return;
+        await recordSignupProfileIntent(this.storage, user.id, {
+          ...(signupFieldStillOpen(publication, 'username') ? { username: draft.username } : {}),
+          ...(mascotOpen && signupFieldStillOpen(publication, 'mascotId') ? { mascotId: draft.mascotId } : {}),
+        });
+        await this.flushProfilePublication(session, epoch);
+        publication = await readProfilePublication(this.storage, user.id);
+        if (hasPendingPublication(publication) && publication.pending.username?.value === draft.username) {
+          throw new Error('signup_profile_unconfirmed');
+        }
+        if (!(await still())) return;
+        if (!hasPendingPublication(publication) && publication.confirmed.username === draft.username) {
+          remote = {
+            ...remote,
+            username: draft.username,
+            usernamePresent: true,
+            mascotId: publication.confirmed.mascotId ?? remote.mascotId,
+            mascotPresent: publication.confirmed.mascotId !== undefined ? true : remote.mascotPresent,
+          };
+        } else {
+          remote = (await this.readBoundRemoteProfile()) ?? remote;
+        }
+      } catch {
+        this.scheduleAuthRetry();
+        await applySignupProfile(this.storage, user, current, remote);
+        if (draft && (await still())) await clearObsoleteSignupAvatar(this.storage, user.id, user.email, draft, remote);
+        if (current()) await this.mirrorProfile();
+        return;
+      }
+    }
+    if (!(await still())) return;
+    publication = await readProfilePublication(this.storage, user.id);
+    if (draft && current()) await applySignupProfile(this.storage, user, current, remote);
+    if (!(await still())) return;
+    const held = pendingPatch(await readProfilePublication(this.storage, user.id));
+    await writeLocalProfileCache(
+      this.storage,
+      {
+        ...(held.username !== undefined
+          ? { username: held.username }
+          : remote.usernamePresent || remote.username
+            ? { username: remote.username }
+            : {}),
+        ...(held.mascotId !== undefined ? { mascotId: held.mascotId } : remote.mascotPresent ? { mascotId: remote.mascotId } : {}),
+        ...(held.hasAvatar !== undefined ? { hasAvatar: held.hasAvatar } : remote.hasAvatar !== null ? { hasAvatar: remote.hasAvatar } : {}),
+      },
+      current,
+    );
+    if (draft && (await still())) {
+      await clearObsoleteSignupAvatar(this.storage, user.id, user.email, draft, remote);
+    }
+    if (draft && remote.username && (await still())) {
+      const latest = await readProfilePublication(this.storage, user.id);
+      if (!(await still())) return;
+      if (!signupFieldStillOpen(latest, 'username') || remote.username) {
+        await clearAppliedSignupProfile(this.storage, user.id, user.email);
+      }
+      let confirmedAvatar: string | null = null;
+      if (draft.avatarDataUrl && this.auth.readRemoteAvatar) {
+        const read = await this.auth.readRemoteAvatar();
+        if (read.status === 'present') confirmedAvatar = read.dataUrl;
+      }
+      if (!(await still())) return;
+      await clearResidualSignupAvatar(this.storage, user.email, {
+        mascotId: remote.mascotId,
+        avatarDataUrl: confirmedAvatar,
+      });
+      await clearObsoleteSignupAvatar(this.storage, user.id, user.email, draft, remote);
+    }
+    if (!(await still())) return;
+    await this.pullSharedAvatar(user.id, user.email, current, remote);
+    if (current()) await this.mirrorProfile();
+  }
+
+  private async pullSharedAvatar(
+    userId: string,
+    email: string,
+    current: () => boolean,
+    remote: RemoteSharedProfile,
+  ): Promise<void> {
+    const { readPendingAvatar, clearAvatarCache, writeAvatarCache } = await import('../profile/avatarLocal.ts');
+    if (await readPendingAvatar(this.storage, email)) return;
+    if (remote.avatarRemoved) {
+      if (!current()) return;
+      await clearAvatarCache(this.storage, userId);
+      await writeLocalProfileCache(this.storage, { hasAvatar: false, mascotId: null }, current);
+      return;
+    }
+    const local = await readLocalProfileCache(this.storage);
+    const localMascot = typeof local.mascotId === 'string' && local.mascotId ? local.mascotId : null;
+    const remoteMascot = remote.mascotPresent && remote.mascotId ? remote.mascotId : null;
+    const mascotActive = Boolean(localMascot || (remoteMascot && remote.hasAvatar !== true));
+    // A leftover photo must not become the visible avatar while a mascot, or an explicit absence, is the stored choice.
+    if (mascotActive || remote.hasAvatar === false) {
+      if (!current()) return;
+      if (remote.hasAvatar === false || local.hasAvatar === false) {
+        await clearAvatarCache(this.storage, userId);
+        await writeLocalProfileCache(
+          this.storage,
+          { hasAvatar: false, ...(mascotActive ? { mascotId: localMascot ?? remoteMascot } : {}) },
+          current,
+        );
+      }
+      return;
+    }
+    let read = this.auth.readRemoteAvatar ? await this.auth.readRemoteAvatar() : null;
+    if (!read) {
+      const token = this.getAccessToken();
+      if (!token) return;
+      const { downloadAvatarObjectResult } = await import('../profile/avatarRemote.ts');
+      read = await downloadAvatarObjectResult(userId, token);
+    }
+    if (!current()) return;
+    if (read.status === 'unavailable') return;
+    if (read.status === 'absent') {
+      await clearAvatarCache(this.storage, userId);
+      await writeLocalProfileCache(this.storage, { hasAvatar: false }, current);
+      return;
+    }
+    await writeAvatarCache(this.storage, userId, read.dataUrl);
+    await writeLocalProfileCache(this.storage, { hasAvatar: true }, current);
+  }
+
+  private async alignSharedProfile(user: CloudUser, epoch: number): Promise<void> {
+    if (!this.sessionIsCurrent(epoch) || this.state.user?.id !== user.id) return;
+    if (!(await profileOwnerMatches(user.id))) return;
+    await this.hydrateSharedProfile();
+  }
+
   async readRefreshToken(): Promise<string | null> {
+    if (isSqlitePreviewRuntime()) {
+      const { loadAuthSession } = await import('../sqlitePreview/authSessionStore.ts');
+      return (await loadAuthSession())?.refreshToken?.trim() || null;
+    }
     const raw = await this.storage.getItem(CLOUD_SESSION_KEY);
     if (!raw) return null;
     try {
@@ -412,6 +827,28 @@ export class CloudSyncEngine {
 
   /** Drop this account's parked copies, then put the guest workspace back if it was active. */
   async wipeDeletedAccount(userId: string): Promise<void> {
+    if (isSqlitePreviewRuntime()) {
+      const { purgeNativeRemoteAccount } = await import('../sqlitePreview/nativeAccountSession.ts');
+      const { clearProfilePublication } = await import('./profilePublication.ts');
+      const { clearDurableSignupProfile } = await import('./signupProfileStore.ts');
+      await this.auth.signOut();
+      await clearProfilePublication(this.storage, userId);
+      await clearDurableSignupProfile(userId);
+      await purgeNativeRemoteAccount(userId);
+      this.deletionLocked = false;
+      this.setState({
+        verifiedGuest: false,
+        switchingWorkspace: false,
+        user: null,
+        lastSyncedAt: null,
+        status: this.auth.configured ? 'signed_out' : 'unconfigured',
+        pendingConfirmationEmail: null,
+        pendingConfirmationReason: null,
+        lastError: null,
+        sessionReady: true,
+      });
+      return;
+    }
     const active =
       this.state.user?.id ?? (await this.storage.getItem(CLOUD_ACTIVE_USER_KEY));
     await purgeAccountOwnedKeys(this.storage, userId, this.state.user?.id === userId ? this.state.user.email : undefined);
@@ -875,6 +1312,7 @@ export class CloudSyncEngine {
       await this.selectIsolated();
       return this.getState();
     }
+    if (isSqlitePreviewRuntime()) return this.hydrateSqliteAuth();
     const epoch = this.sessionEpoch;
     const current = () => this.sessionEpoch === epoch;
     try {
@@ -983,6 +1421,7 @@ export class CloudSyncEngine {
   }
 
   async signOut(): Promise<{ ok: true } | { ok: false; error: 'unexpected'; reason?: CloudErrorKind }> {
+    if (isSqlitePreviewRuntime()) return this.signOutSqliteAuth();
     if (this.isolated) {
       try {
         await this.selectIsolated(null);
@@ -1096,7 +1535,9 @@ export class CloudSyncEngine {
     const start = () => this.sessionIsCurrent(authEpoch)
       ? this.authenticateOnce(email, action, source, options)
       : Promise.resolve({ ok: false as const, error: 'unexpected' as const });
-    const flight = (this.storage.withLibraryDocuments
+    // Published SQLite libraries reject the historical document gate
+    // (`library_schema_invalid`). SQLite auth does not park or replace that library.
+    const flight = (!isSqlitePreviewRuntime() && this.storage.withLibraryDocuments
       ? this.storage.withLibraryDocuments(start, true)
       : start()).catch((error): CloudAuthResult => { this.noteBackgroundFailure('auth.prepare_workspace',error); return { ok: false, error: 'local_save_failed' }; });
     this.authFlightEpoch = this.sessionEpoch;
@@ -1107,12 +1548,162 @@ export class CloudSyncEngine {
     return wrapped;
   }
 
+  private async hydrateSqliteAuth(): Promise<CloudEngineState> {
+    const epoch = this.sessionEpoch;
+    try {
+      if (!this.auth.configured) {
+        this.setState({ status: 'unconfigured', user: null, sessionReady: true });
+        return this.getState();
+      }
+      if (this.auth.hydrate) await this.auth.hydrate();
+      if (!this.sessionIsCurrent(epoch)) return this.getState();
+      const user = await this.auth.getUser();
+      this.setState({
+        user,
+        status: user ? 'offline' : 'signed_out',
+        lastError: null,
+        sessionReady: true,
+        verifiedGuest: !user,
+        localSave: user ? 'saved' : 'idle',
+      });
+      if (user) await this.revalidateAuth();
+    } catch (error) {
+      const diagnostic = reportCloudError('hydrate.sqlite', 'local', error);
+      try {
+        if (this.auth.hydrate) await this.auth.hydrate();
+        const saved = await this.auth.getUser();
+        if (saved && this.sessionIsCurrent(epoch)) {
+          this.setState({
+            user: saved,
+            status: 'offline',
+            lastError: diagnostic.kind,
+            sessionReady: true,
+            verifiedGuest: false,
+          });
+          return this.getState();
+        }
+      } catch {
+        /* keep the failure below */
+      }
+      this.setState({
+        status: diagnostic.kind === 'offline' ? 'offline' : 'error',
+        lastError: diagnostic.kind,
+        sessionReady: true,
+      });
+    }
+    return this.getState();
+  }
+
+  private async signOutSqliteAuth(): Promise<{ ok: true } | { ok: false; error: 'unexpected'; reason?: CloudErrorKind }> {
+    const epoch = this.bumpSession();
+    try {
+      await this.auth.signOut();
+      const { signOutNativeSqlitePreviewAccount } = await import('../sqlitePreview/nativeAccountSession.ts');
+      await signOutNativeSqlitePreviewAccount();
+      if (!this.sessionIsCurrent(epoch)) return { ok: true };
+      this.setState({
+        user: null,
+        status: this.auth.configured ? 'signed_out' : 'unconfigured',
+        pendingConfirmationEmail: null,
+        pendingConfirmationReason: null,
+        lastError: null,
+        sessionReady: true,
+        verifiedGuest: true,
+        profileHydrating: false,
+        localSave: 'idle',
+      });
+      return { ok: true };
+    } catch (error) {
+      const diagnostic = reportCloudError('signout.sqlite', 'local', error);
+      this.setState({ lastError: diagnostic.kind, sessionReady: true });
+      return { ok: false, error: 'unexpected', reason: diagnostic.kind };
+    }
+  }
+
+  private async authenticateSqliteOnce(
+    email: string,
+    action: () => ReturnType<CloudAuth['signIn']>,
+    source: 'signup' | 'signin',
+    options?: { abandoned?: () => boolean },
+  ): Promise<CloudAuthResult> {
+    if (!this.auth.configured) {
+      this.setState({ status: 'unconfigured' });
+      return { ok: false, error: 'unconfigured' };
+    }
+    const epoch = this.bumpSession();
+    const result = await action();
+    if (!this.sessionIsCurrent(epoch) || options?.abandoned?.()) {
+      if (result.ok) await this.auth.signOut();
+      return { ok: false, error: 'unexpected' };
+    }
+    const needsConfirm =
+      !result.ok && (result.error === 'confirm_email' || result.error === 'email_not_confirmed');
+    if (!result.ok) {
+      if (result.error === 'confirm_email') markConfirmationEmailSent();
+      this.setState({
+        status: 'signed_out',
+        user: null,
+        lastError: null,
+        pendingConfirmationEmail: needsConfirm ? email.trim() : null,
+        pendingConfirmationReason: needsConfirm ? source : null,
+        sessionReady: true,
+      });
+      return result;
+    }
+    if (!this.hasAuthenticatedSession()) {
+      markConfirmationEmailSent();
+      this.setState({
+        status: 'signed_out',
+        user: null,
+        pendingConfirmationEmail: email.trim(),
+        pendingConfirmationReason: 'signup',
+        sessionReady: true,
+      });
+      return { ok: false, error: 'confirm_email', email: email.trim() };
+    }
+    this.setState({ localSave: 'saving' });
+    try {
+      const { admitNativeRemoteAccount } = await import('../sqlitePreview/nativeAccountSession.ts');
+      await admitNativeRemoteAccount(result.user.id);
+    } catch (error) {
+      await this.auth.signOut();
+      const diagnostic = reportCloudError('auth.sqlite_owner', 'local', error);
+      this.setState({
+        user: null,
+        status: 'signed_out',
+        lastError: 'local_save_failed',
+        sessionReady: true,
+        localSave: 'failed',
+        profileHydrating: false,
+      });
+      return { ok: false, error: 'local_save_failed', message: diagnostic.kind };
+    }
+    if (!this.sessionIsCurrent(epoch)) return { ok: false, error: 'unexpected' };
+    setAuthDraftEmail('');
+    this.setState({
+      user: result.user,
+      verifiedGuest: false,
+      switchingWorkspace: false,
+      lastSyncedAt: null,
+      status: 'synced',
+      lastError: null,
+      pendingConfirmationEmail: null,
+      pendingConfirmationReason: null,
+      sessionReady: true,
+      localSave: 'saved',
+    });
+    await this.alignSharedProfile(result.user, epoch);
+    if (this.sessionIsCurrent(epoch)) await this.settleAccountLifecycle();
+    return result;
+  }
+
   private async authenticateOnce(
     email: string,
     action: () => ReturnType<CloudAuth['signIn']>,
     source: 'signup' | 'signin',
     options?: { abandoned?: () => boolean },
   ) {
+    if (isSqlitePreviewRuntime()) return this.authenticateSqliteOnce(email, action, source, options);
     if (!this.auth.configured) {
       this.setState({ status: 'unconfigured' });
       return { ok: false as const, error: 'unconfigured' as const };
@@ -1192,9 +1783,9 @@ export class CloudSyncEngine {
         pendingConfirmationEmail: null,
         pendingConfirmationReason: null,
         sessionReady: true,
+        localSave: 'saved',
       });
-      await applySignupProfile(this.storage, result.user, () => this.sessionIsCurrent(epoch));
-      await this.mirrorProfile();
+      await this.alignSharedProfile(result.user, epoch);
       if (!this.sessionIsCurrent(epoch)) return { ok: false as const, error: 'unexpected' as const };
       // Release before sync — performSync also takes the inter-op lock.
       cloudOperationCoordinator.endByToken(authToken);
@@ -1227,6 +1818,7 @@ export class CloudSyncEngine {
   }
 
   sync(options?: { allowCellular?: boolean; automatic?: boolean }): Promise<CloudEngineState> {
+    if (isCloudSyncDisabled() || isSqlitePreviewRuntime()) return Promise.resolve(this.getState());
     if(this.isolated || this.disposed || this.state.switchingWorkspace)return Promise.resolve(this.getState());
     if (this.personalBackupHold) return Promise.resolve(this.getState());
     if (options?.automatic && this.quotaBlocked) return Promise.resolve(this.getState());
@@ -1687,7 +2279,7 @@ export class CloudSyncEngine {
   noteLocalSaveFailure(key = '*'): void {
     this.failedLocalKeys.add(key);
     if (!this.state.user || this.deletionLocked) return;
-    this.setState({ status: 'error', lastError: 'local_save_failed' });
+    this.setState({ status: 'error', lastError: 'local_save_failed', localSave: 'failed' });
   }
 
   noteAvatarTransferFailure(): void {

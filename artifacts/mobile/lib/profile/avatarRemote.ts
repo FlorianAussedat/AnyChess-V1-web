@@ -85,33 +85,50 @@ export async function deleteAvatarObject(
   }
 }
 
-export async function downloadAvatarObject(
+export async function downloadAvatarObjectResult(
   userId: string,
   accessToken: string,
   fetchImpl: typeof fetch = fetch,
-): Promise<string | null> {
+): Promise<import('../cloud/sharedProfile.ts').RemoteAvatarRead> {
   const target = avatarObjectUrl(userId);
-  if (!target || !accessToken.trim()) return null;
+  if (!target || !accessToken.trim()) return { status: 'unavailable' };
   try {
     const response = await fetchImpl(target, {
       method: 'GET',
       headers: storageHeaders(accessToken),
     });
-    if (!response.ok) return null;
-    const mime =
-      response.headers.get('content-type')?.split(';')[0]?.trim() ||
-      'image/png';
-    const buffer = await response.arrayBuffer();
-    const bytes = new Uint8Array(buffer);
-    let bin = '';
-    const chunk = 0x8000;
-    for (let i = 0; i < bytes.length; i += chunk) {
-      bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    if (response.status === 404) return { status: 'absent' };
+    if (response.status === 400) {
+      const body = await response.text();
+      return /not[_ ]?found|NoSuchKey/i.test(body) ? { status: 'absent' } : { status: 'unavailable' };
     }
-    return `data:${mime};base64,${btoa(bin)}`;
+    if (!response.ok) return { status: 'unavailable' };
+    const dataUrl = await avatarResponseDataUrl(response);
+    return dataUrl ? { status: 'present', dataUrl } : { status: 'unavailable' };
   } catch {
-    return null;
+    return { status: 'unavailable' };
   }
+}
+
+async function avatarResponseDataUrl(response: Response): Promise<string | null> {
+  const mime = response.headers.get('content-type')?.split(';')[0]?.trim() || 'image/png';
+  const buffer = await response.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return `data:${mime};base64,${btoa(bin)}`;
+}
+
+export async function downloadAvatarObject(
+  userId: string,
+  accessToken: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string | null> {
+  const result = await downloadAvatarObjectResult(userId, accessToken, fetchImpl);
+  return result.status === 'present' ? result.dataUrl : null;
 }
 
 /**
@@ -126,12 +143,17 @@ export async function flushPendingAvatar(input: {
   fetchImpl?: typeof fetch;
   markHasAvatar?: (hasAvatar: boolean) => Promise<void>;
   isCurrent?: () => boolean;
+  applied?: { intent: 'upload' | 'remove' | 'mascot'; mascotId?: string };
 }): Promise<'uploaded' | 'removed' | 'skipped' | 'failed' | 'offline'> {
   const pending = await readPendingAvatar(input.storage, input.email);
   if (!pending) return 'skipped';
   const stillCurrent = async () => (input.isCurrent?.() ?? true) && JSON.stringify(await readPendingAvatar(input.storage, input.email)) === JSON.stringify(pending);
   if (!(await stillCurrent())) return 'skipped';
   if (pending.email !== normalizeAvatarEmail(input.email)) return 'skipped';
+  if (input.applied) {
+    input.applied.intent = pending.intent;
+    if (pending.mascotId) input.applied.mascotId = pending.mascotId;
+  }
   if (pending.intent === 'mascot' && pending.mascotId) {
     if (profileStore.usesStorage(input.storage)) {
       await profileStore.update({ mascotId: pending.mascotId });
@@ -182,15 +204,19 @@ export async function cacheRemoteAvatar(input: {
   accessToken: string | null;
   fetchImpl?: typeof fetch;
 }): Promise<string | null> {
-  if (!input.accessToken) return null;
-  const dataUrl = await downloadAvatarObject(
+  if (!input.accessToken) return readAvatarCache(input.storage, input.userId);
+  const result = await downloadAvatarObjectResult(
     input.userId,
     input.accessToken,
     input.fetchImpl,
   );
-  if (!dataUrl) return null;
-  await writeAvatarCache(input.storage, input.userId, dataUrl);
-  return dataUrl;
+  if (result.status === 'unavailable') return readAvatarCache(input.storage, input.userId);
+  if (result.status === 'absent') {
+    await clearAvatarCache(input.storage, input.userId);
+    return null;
+  }
+  await writeAvatarCache(input.storage, input.userId, result.dataUrl);
+  return result.dataUrl;
 }
 
 export async function removeLocalAndRemoteAvatar(input: {

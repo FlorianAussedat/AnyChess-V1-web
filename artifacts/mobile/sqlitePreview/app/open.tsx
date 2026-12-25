@@ -1,5 +1,1 @@
-import { SqlitePreviewAccountScreen } from '../components/SqlitePreviewAccountScreen';
-
-export default function OpenRoute() {
-  return <SqlitePreviewAccountScreen mode="account" />;
-}
+export { default } from '../../app/open';

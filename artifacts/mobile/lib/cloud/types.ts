@@ -61,7 +61,16 @@ export type CloudAuthResult =
       retryAfterSeconds?: number;
     };
 
-export type AuthAttemptOptions = { abandoned?: () => boolean };
+export type AuthAttemptOptions = { abandoned?: () => boolean; username?: string };
+
+export type AuthSessionVerdict =
+  | 'absent'
+  | 'offline'
+  | 'unavailable'
+  | 'valid'
+  | 'renewed'
+  | 'refused'
+  | 'gone';
 
 export interface CloudAuth {
   configured: boolean;
@@ -71,6 +80,13 @@ export interface CloudAuth {
   token?(): string | null;
   getUser(): Promise<CloudUser | null>;
   probeAccount?(): Promise<'exists' | 'gone' | 'unknown'>;
+  inspectSession?(): Promise<AuthSessionVerdict>;
+  readRemoteUsername?(): Promise<string | null>;
+  publishRemoteUsername?(username: string): Promise<void>;
+  readRemoteProfile?(): Promise<import('./sharedProfile.ts').RemoteSharedProfile | null>;
+  publishRemoteProfile?(patch: import('./sharedProfile.ts').SharedProfilePatch): Promise<void>;
+  readRemoteAvatar?(): Promise<import('./sharedProfile.ts').RemoteAvatarRead>;
+  retryAfterMs?(): number;
   signUp(email: string, password: string, options?: AuthAttemptOptions): Promise<CloudAuthResult>;
   signIn(email: string, password: string, options?: AuthAttemptOptions): Promise<CloudAuthResult>;
   signOut(): Promise<void>;

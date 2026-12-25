@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { register } from 'node:module';
 import React from 'react';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ProfileStore } from '../ProfileStore.ts';
 
 register('./profileUiLoader.mjs', import.meta.url);
@@ -49,6 +52,9 @@ describe('personal profile screen and existing account access', () => {
     ])
       assert.ok(node(view, id));
     assert.equal(node(view, 'profil-row-rapid').props.value, '1600–1799');
+    const screen = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../../app/utilisateur.tsx'), 'utf8');
+    assert.match(screen, /cloud\.profileLoading/);
+    assert.match(screen, /profile\.mascotId\)/);
     const order: string[] = [];
     const walk = (value: ReturnType<typeof create>['root']) => {
       if (value.props.testID && !order.includes(value.props.testID))
@@ -133,6 +139,26 @@ describe('personal profile screen and existing account access', () => {
     assert.equal(restored.blitzRangeId, '1800-1999');
     assert.equal(restored.bulletRangeId, '1600-1799');
     assert.equal(restored.chessYears, 12);
+    await act(async () => {
+      view.unmount();
+    });
+  });
+
+  it('shows the chosen mascot after the profile refresh, and keeps it when a leftover photo flag returns', async () => {
+    let view!: ReturnType<typeof create>;
+    await act(async () => {
+      view = create(<UserScreen />);
+    });
+    await act(async () => {
+      await state.store.update({ mascotId: 'player-knight-dj', hasAvatar: false });
+    });
+    assert.equal(view.root.findAllByProps({ testID: 'profil-avatar-initials' }).length, 0);
+    assert.ok(node(view, 'profil-avatar-image'));
+    await act(async () => {
+      await state.store.update({ hasAvatar: true });
+    });
+    assert.equal(view.root.findAllByProps({ testID: 'profil-avatar-initials' }).length, 0);
+    assert.ok(node(view, 'profil-avatar-image'));
     await act(async () => {
       view.unmount();
     });

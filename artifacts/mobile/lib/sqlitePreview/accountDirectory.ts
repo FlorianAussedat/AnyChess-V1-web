@@ -1,7 +1,7 @@
 /**
- * Local fictional accounts for SQLite Essai.
- * Credentials live in the session database. Business data lives in the owner file.
- * Production Supabase is not contacted. Sync stays closed.
+ * Session database for SQLite Preview and Dev.
+ * Local fictional credentials stay here for retained tests.
+ * The Supabase session payload also lives here, outside every business file.
  */
 import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { hashAccountPassword, newAccountSalt } from './accountPassword.ts';
@@ -39,6 +39,25 @@ export async function ensureAccountDirectorySchema(db: OpeningsSqlDatabase): Pro
       owner_id TEXT NOT NULL,
       adopt_guest INTEGER NOT NULL,
       phase TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS auth_session (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      payload TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS remote_account_files (
+      owner_id TEXT PRIMARY KEY,
+      phase TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS signup_profiles (
+      user_id TEXT PRIMARY KEY,
+      email TEXT NOT NULL,
+      username TEXT NOT NULL,
+      avatar_data_url TEXT,
+      mascot_id TEXT
+    );
+    CREATE TABLE IF NOT EXISTS profile_publications (
+      user_id TEXT PRIMARY KEY,
+      payload TEXT NOT NULL
     );
   `);
   const columns = await db.getAll<{ name: string }>('PRAGMA table_info(session_state)');
@@ -228,6 +247,94 @@ export async function readSessionRow(db: OpeningsSqlDatabase): Promise<SessionRo
     intentTo: row.intent_to,
     intentPhase: row.intent_phase,
   };
+}
+
+export type AccountFilePhase = 'creating' | 'ready';
+
+export async function readAccountFilePhase(
+  db: OpeningsSqlDatabase,
+  ownerId: string,
+): Promise<AccountFilePhase | null> {
+  const row = await db.getFirst<{ phase: string }>(
+    'SELECT phase FROM remote_account_files WHERE owner_id = ?',
+    [ownerId],
+  );
+  if (!row) return null;
+  if (row.phase !== 'creating' && row.phase !== 'ready') throw new Error('sqlitepreview_account_file_phase_unknown');
+  return row.phase;
+}
+
+export async function writeAccountFilePhase(
+  db: OpeningsSqlDatabase,
+  ownerId: string,
+  phase: AccountFilePhase,
+): Promise<void> {
+  await db.run(
+    `INSERT INTO remote_account_files (owner_id, phase) VALUES (?, ?)
+     ON CONFLICT(owner_id) DO UPDATE SET phase = excluded.phase`,
+    [ownerId, phase],
+  );
+}
+
+export async function readAccountCreationPhaseForOwner(
+  db: OpeningsSqlDatabase,
+  ownerId: string,
+): Promise<AccountCreationRow['phase'] | null> {
+  const row = await db.getFirst<{ phase: string }>(
+    'SELECT phase FROM account_creations WHERE owner_id = ?',
+    [ownerId],
+  );
+  if (!row) return null;
+  if (row.phase !== 'started' && row.phase !== 'filed' && row.phase !== 'done') {
+    throw new Error('sqlitepreview_creation_unknown');
+  }
+  return row.phase;
+}
+
+export type SignupProfileDraft = {
+  userId: string;
+  email: string;
+  username: string;
+  avatarDataUrl?: string | null;
+  mascotId?: string | null;
+};
+
+export async function writeSignupProfileDraft(db: OpeningsSqlDatabase, draft: SignupProfileDraft): Promise<void> {
+  await db.run(
+    `INSERT INTO signup_profiles (user_id, email, username, avatar_data_url, mascot_id)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET
+       email = excluded.email,
+       username = excluded.username,
+       avatar_data_url = excluded.avatar_data_url,
+       mascot_id = excluded.mascot_id`,
+    [draft.userId, draft.email.toLowerCase(), draft.username, draft.avatarDataUrl ?? null, draft.mascotId ?? null],
+  );
+}
+
+export async function readSignupProfileDraft(
+  db: OpeningsSqlDatabase,
+  userId: string,
+): Promise<SignupProfileDraft | null> {
+  const row = await db.getFirst<{
+    user_id: string;
+    email: string;
+    username: string;
+    avatar_data_url: string | null;
+    mascot_id: string | null;
+  }>('SELECT user_id, email, username, avatar_data_url, mascot_id FROM signup_profiles WHERE user_id = ?', [userId]);
+  if (!row) return null;
+  return {
+    userId: row.user_id,
+    email: row.email,
+    username: row.username,
+    avatarDataUrl: row.avatar_data_url,
+    mascotId: row.mascot_id,
+  };
+}
+
+export async function clearSignupProfileDraft(db: OpeningsSqlDatabase, userId: string): Promise<void> {
+  await db.run('DELETE FROM signup_profiles WHERE user_id = ?', [userId]);
 }
 
 export async function writeSessionRow(db: OpeningsSqlDatabase, row: SessionRow): Promise<void> {

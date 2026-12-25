@@ -20,6 +20,8 @@ import {
   authMailLanguage,
 } from '../supabaseConfig.ts';
 import { MemoryCloudAuth, MemoryCloudRemote } from '../MemoryCloud.ts';
+import { onCloudAppState } from '../lifecycle.ts';
+import { setCloudEngineForTests } from '../cloudStore.ts';
 import type { CloudAuth, CloudDocument } from '../types.ts';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -413,6 +415,53 @@ describe('account flow without a session', () => {
     assert.equal(engine.getState().pendingConfirmationReason, 'signin');
     assert.equal(engine.getState().user, null);
   });
+
+  it('signs in after the address is confirmed, including after the app returns and after a restart', async () => {
+    const storage = new MemoryKeyValueStorage();
+    const auth = new MemoryCloudAuth();
+    auth.confirmEmails = true;
+    const engine = new CloudSyncEngine(storage, auth, new MemoryCloudRemote());
+    const created = await engine.signUp('ada@example.com', 'secret1');
+    assert.equal(created.ok, false);
+    if (!created.ok) assert.equal(created.error, 'confirm_email');
+    assert.equal(engine.getState().pendingConfirmationEmail, 'ada@example.com');
+
+    const blocked = await engine.signIn('ada@example.com', 'secret1');
+    assert.equal(blocked.ok, false);
+    if (!blocked.ok) assert.equal(blocked.error, 'email_not_confirmed');
+    assert.equal(engine.getState().user, null);
+    assert.equal(engine.getState().pendingConfirmationReason, 'signin');
+
+    auth.confirmEmail('ada@example.com');
+    setCloudEngineForTests(engine);
+    try {
+      onCloudAppState('active');
+      assert.equal(engine.getState().pendingConfirmationEmail, null);
+      assert.equal(engine.getState().user, null);
+    } finally {
+      setCloudEngineForTests(null);
+    }
+
+    const signed = await engine.signIn('ada@example.com', 'secret1');
+    assert.equal(signed.ok, true);
+    assert.equal(engine.getState().user?.email, 'ada@example.com');
+    assert.equal(engine.getState().pendingConfirmationEmail, null);
+    assert.equal(engine.getState().pendingConfirmationReason, null);
+    assert.equal(engine.getState().localSave, 'saved');
+    setCloudEngineForTests(engine);
+    try {
+      onCloudAppState('active');
+      await engine.revalidateAuth();
+      assert.equal(engine.getState().user?.email, 'ada@example.com');
+    } finally {
+      setCloudEngineForTests(null);
+    }
+
+    const restarted = new CloudSyncEngine(storage, auth, new MemoryCloudRemote());
+    await restarted.hydrate();
+    assert.equal(restarted.getState().user?.email, 'ada@example.com');
+    assert.equal(restarted.getState().pendingConfirmationEmail, null);
+  });
 });
 
 describe('auth screen copy wiring', () => {
@@ -420,9 +469,14 @@ describe('auth screen copy wiring', () => {
     const ui = readFileSync(join(here, '../../../components/cloud/CloudAccountSection.tsx'), 'utf8');
     assert.match(ui, /cloud-account-status/);
     assert.match(ui, /cloud-backup-status/);
+    assert.match(ui, /cloud-local-save-status/);
+    assert.match(ui, /cloud\.remoteSyncDisabled/);
+    assert.match(ui, /cloud\.profileLoading/);
     assert.match(ui, /cloud-resend/);
     assert.match(ui, /cloud-back-to-signin/);
     assert.match(ui, /cloud\.confirmSent/);
+    assert.match(ui, /cloud-confirm-email/);
+    assert.match(ui, /cloud\.pendingConfirmationEmail/);
     assert.doesNotMatch(ui, /cloud\.errorRejected/);
     const live = readFileSync(join(here, '../SupabaseCloud.ts'), 'utf8');
     assert.match(live, /redirect_to/);
@@ -520,9 +574,10 @@ describe('AnyChess Dev confirmation redirect', () => {
     assert.match(eas, /EXPO_PUBLIC_APP_CLIENT/);
     assert.match(start, /lockDevMetroEnv/);
     assert.match(lock, /EXPO_PUBLIC_APP_CLIENT/);
-    assert.doesNotMatch(metro, /sparkly-paprenjak-65f499\.netlify\.app\/auth\/confirm/);
-    assert.doesNotMatch(eas, /sparkly-paprenjak-65f499\.netlify\.app\/auth\/confirm/);
+    assert.match(metro, /sparkly-paprenjak-65f499\.netlify\.app\/auth\/confirm/);
+    assert.match(eas, /sparkly-paprenjak-65f499\.netlify\.app\/auth\/confirm/);
     assert.doesNotMatch(eas, /com\.anychess\.standalone/);
+    assert.doesNotMatch(metro, /service_role/);
 
     const previousUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
     const previousAnon = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;

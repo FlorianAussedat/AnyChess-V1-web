@@ -20,7 +20,6 @@ import {
   Text,
   TextInput,
   View,
-  type ImageSourcePropType,
 } from 'react-native';
 import { navigateMainTab } from '@/lib/navigation/routes';
 import { usePathname, useRouter } from 'expo-router';
@@ -42,11 +41,12 @@ import {
   CHESS_YEARS_MIN,
 } from '@/lib/profile';
 import { cloudSyncEngine } from '@/lib/cloud';
+import { isCloudSyncDisabled } from '@/lib/cloud/cloudSyncPolicy';
 import {
   cacheRemoteAvatar,
   commitAvatarChange,
 } from '@/lib/profile/avatarRemote';
-import { isMascotId } from '@/lib/profile/mascotCatalog';
+import { mascotImage } from '@/components/profile/mascotImages';
 import {
   normalizeAvatarEmail,
   readAvatarCache,
@@ -72,16 +72,12 @@ export default function UtilisateurScreen() {
   const router = useRouter();
   const pathname = usePathname();
   const { top: topPad, bottom: bottomPad } = useAppSafeInsets();
-  const { profile, updateProfile } = useUserProfile();
+  const { profile, ready: profileReady, updateProfile } = useUserProfile();
   const cloud = useCloudAccount();
   const { t } = useTranslation();
 
   const [editor, setEditor] = useState<EditorKind>(null);
   const [avatarUri, setAvatarUri] = useState<string | null>(null);
-  const [mascotSourceId, setMascotSourceId] = useState<string | null>(null);
-  const [mascotSource, setMascotSource] = useState<ImageSourcePropType | null>(
-    null,
-  );
   const avatarAccountRef = useRef<string | null>(null);
   const [avatarOwner, setAvatarOwner] = useState<string | null>(null);
   const ownerRef = useRef(cloud.user?.id);
@@ -125,6 +121,11 @@ export default function UtilisateurScreen() {
       setAvatarOwner(user.id);
       avatarAccountRef.current = user.id;
     }
+    if (!profileReady || cloud.profileHydrating) {
+      return () => {
+        cancelled = true;
+      };
+    }
     void (async () => {
       const pending = await readPendingAvatar(defaultKeyValueStorage, cloud.user?.email);
       if (cancelled) return;
@@ -141,7 +142,7 @@ export default function UtilisateurScreen() {
         setAvatarUri(cached);
         return;
       }
-      if (!profile.hasAvatar) {
+      if (!profile.hasAvatar || profile.mascotId) {
         setAvatarUri(null);
         return;
       }
@@ -157,26 +158,9 @@ export default function UtilisateurScreen() {
     return () => {
       cancelled = true;
     };
-  }, [cloud.user, profile.hasAvatar]);
+  }, [cloud.user, cloud.profileHydrating, profile.hasAvatar, profile.mascotId, profileReady]);
 
-  useEffect(() => {
-    if (!isMascotId(profile.mascotId)) {
-      setMascotSource(null);
-      return;
-    }
-    const id = profile.mascotId;
-    setMascotSourceId(null);
-    let cancelled = false;
-    void import('@/components/profile/mascotImages').then((mod) => {
-      if (!cancelled) {
-        setMascotSource(mod.mascotImage(id));
-        setMascotSourceId(id);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [profile.mascotId]);
+  const mascotSource = mascotImage(profile.mascotId);
 
   const onAvatarChange = async (
     dataUrl: string | null,
@@ -187,6 +171,8 @@ export default function UtilisateurScreen() {
     const cancelled = () =>
       context?.cancelled() === true || ownerRef.current !== user.id;
     if (cancelled()) return 'cancelled' as const;
+    const { profileOwnerMatches } = await import('@/lib/cloud/sharedProfile');
+    if (!(await profileOwnerMatches(user.id))) return 'cancelled' as const;
     const result = await commitAvatarChange({
       storage: defaultKeyValueStorage,
       userId: user.id,
@@ -201,13 +187,23 @@ export default function UtilisateurScreen() {
     setAvatarOwner(user.id);
     setAvatarUri(context?.mascotId ? null : dataUrl);
     if (result === 'offline') cloudSyncEngine.markOffline();
+    await cloudSyncEngine.publishExplicitSharedProfile({
+      mascotId: context?.mascotId ?? null,
+      hasAvatar: Boolean(dataUrl && !context?.mascotId),
+      avatarRemoved: !dataUrl && !context?.mascotId,
+    });
+    if (!context?.mascotId && dataUrl) {
+      const cached = await readAvatarCache(defaultKeyValueStorage, user.id);
+      if (!cancelled() && cached) setAvatarUri(cached);
+    }
     if (result === 'sync_failed') return 'sync_failed' as const;
   };
 
   const summaryLine = useMemo(() => {
+    if (!profileReady || cloud.profileHydrating) return t('cloud.profileLoading');
     if (profile.username) return profile.username;
     return t('profil.pseudoUnset');
-  }, [profile.username, t]);
+  }, [cloud.profileHydrating, profile.username, profileReady, t]);
 
   const openUsername = () => {
     setDraftUsername(profile.username ?? '');
@@ -222,6 +218,9 @@ export default function UtilisateurScreen() {
     setEditError(false);
     try {
       await updateProfile(patch);
+      if (typeof patch.username === 'string' && cloud.user) {
+        await cloudSyncEngine.publishExplicitSharedProfile({ username: patch.username });
+      }
       setEditor(null);
     } catch {
       setEditError(true);
@@ -324,9 +323,8 @@ export default function UtilisateurScreen() {
           imageUri={
             profile.mascotId || avatarOwner !== cloud.user.id ? null : avatarUri
           }
-          imageSource={
-            profile.mascotId === mascotSourceId ? mascotSource : null
-          }
+          imageSource={mascotSource}
+          mascotId={profile.mascotId}
           onChange={(next, context) => onAvatarChange(next, context)}
           testID="profil-avatar"
         >
@@ -462,10 +460,10 @@ export default function UtilisateurScreen() {
         testID="profil-save-status"
       >
         <Text style={[styles.infoTitle, { color: colors.foreground }]}>
-          {t('profil.saveTitle')}
+          {t(isCloudSyncDisabled() ? 'profil.saveTitleLocal' : 'profil.saveTitle')}
         </Text>
         <Text style={[styles.infoBody, { color: colors.mutedForeground }]}>
-          {t('profil.saveBody')}
+          {t(isCloudSyncDisabled() ? 'profil.saveBodyLocal' : 'profil.saveBody')}
         </Text>
       </View>
 
