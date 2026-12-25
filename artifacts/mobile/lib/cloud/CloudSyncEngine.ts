@@ -7,6 +7,7 @@ import { authRequest } from './authRequest.ts';
 import {
   applySignupProfile,
   clearAppliedSignupProfile,
+  clearObsoleteSignupAvatar,
   clearResidualSignupAvatar,
   readSignupProfileDraftFor,
 } from './signupProfile.ts';
@@ -25,6 +26,8 @@ import {
   pendingPatch,
   readProfilePublication,
   recordProfileIntent,
+  recordSignupProfileIntent,
+  signupFieldStillOpen,
 } from './profilePublication.ts';
 import { validAuthEmail } from './authRequest.ts';
 import type { KeyValueStorage } from '../storage/KeyValueStorage.ts';
@@ -634,38 +637,72 @@ export class CloudSyncEngine {
       remote = null;
     }
     if (!(await still())) return;
-    const draft = await readSignupProfileDraftFor(this.storage, user);
-    if (!remote) {
-      if (draft) await applySignupProfile(this.storage, user, current);
+    await this.flushProfilePublication(session, epoch);
+    if (!(await still())) return;
+    let publication = await readProfilePublication(this.storage, user.id);
+    if (hasPendingPublication(publication)) {
       if (current()) await this.mirrorProfile();
       return;
     }
-    if (draft && !remote.username) {
+    if (remote) {
       try {
-        await recordProfileIntent(this.storage, user.id, {
-          username: draft.username,
-          ...(draft.mascotId ? { mascotId: draft.mascotId } : {}),
+        remote = (await this.readBoundRemoteProfile()) ?? remote;
+      } catch {
+        /* keep the profile already read */
+      }
+      if (!(await still())) return;
+    }
+    const draft = await readSignupProfileDraftFor(this.storage, user);
+    if (!(await still())) return;
+    publication = await readProfilePublication(this.storage, user.id);
+    if (!remote) {
+      if (draft) await applySignupProfile(this.storage, user, current, remote);
+      if (draft && (await still())) await clearObsoleteSignupAvatar(this.storage, user.id, user.email, draft, remote);
+      if (current()) await this.mirrorProfile();
+      return;
+    }
+    const usernameOpen = Boolean(draft && signupFieldStillOpen(publication, 'username') && !remote.username);
+    const mascotOpen = Boolean(
+      draft?.mascotId &&
+        signupFieldStillOpen(publication, 'mascotId') &&
+        !(remote.mascotPresent && remote.mascotId && remote.mascotId !== draft.mascotId),
+    );
+    if (draft && usernameOpen) {
+      try {
+        publication = await readProfilePublication(this.storage, user.id);
+        if (!(await still())) return;
+        await recordSignupProfileIntent(this.storage, user.id, {
+          ...(signupFieldStillOpen(publication, 'username') ? { username: draft.username } : {}),
+          ...(mascotOpen && signupFieldStillOpen(publication, 'mascotId') ? { mascotId: draft.mascotId } : {}),
         });
         await this.flushProfilePublication(session, epoch);
-        if (hasPendingPublication(await readProfilePublication(this.storage, user.id))) {
+        publication = await readProfilePublication(this.storage, user.id);
+        if (hasPendingPublication(publication) && publication.pending.username?.value === draft.username) {
           throw new Error('signup_profile_unconfirmed');
         }
         if (!(await still())) return;
-        remote = {
-          ...remote,
-          username: draft.username,
-          usernamePresent: true,
-          mascotId: draft.mascotId ?? remote.mascotId,
-          mascotPresent: draft.mascotId ? true : remote.mascotPresent,
-        };
+        if (!hasPendingPublication(publication) && publication.confirmed.username === draft.username) {
+          remote = {
+            ...remote,
+            username: draft.username,
+            usernamePresent: true,
+            mascotId: publication.confirmed.mascotId ?? remote.mascotId,
+            mascotPresent: publication.confirmed.mascotId !== undefined ? true : remote.mascotPresent,
+          };
+        } else {
+          remote = (await this.readBoundRemoteProfile()) ?? remote;
+        }
       } catch {
         this.scheduleAuthRetry();
-        await applySignupProfile(this.storage, user, current);
+        await applySignupProfile(this.storage, user, current, remote);
+        if (draft && (await still())) await clearObsoleteSignupAvatar(this.storage, user.id, user.email, draft, remote);
         if (current()) await this.mirrorProfile();
         return;
       }
     }
-    if (draft && current()) await applySignupProfile(this.storage, user, current);
+    if (!(await still())) return;
+    publication = await readProfilePublication(this.storage, user.id);
+    if (draft && current()) await applySignupProfile(this.storage, user, current, remote);
     if (!(await still())) return;
     const held = pendingPatch(await readProfilePublication(this.storage, user.id));
     await writeLocalProfileCache(
@@ -681,17 +718,26 @@ export class CloudSyncEngine {
       },
       current,
     );
+    if (draft && (await still())) {
+      await clearObsoleteSignupAvatar(this.storage, user.id, user.email, draft, remote);
+    }
     if (draft && remote.username && (await still())) {
-      await clearAppliedSignupProfile(this.storage, user.id, user.email);
+      const latest = await readProfilePublication(this.storage, user.id);
+      if (!(await still())) return;
+      if (!signupFieldStillOpen(latest, 'username') || remote.username) {
+        await clearAppliedSignupProfile(this.storage, user.id, user.email);
+      }
       let confirmedAvatar: string | null = null;
       if (draft.avatarDataUrl && this.auth.readRemoteAvatar) {
         const read = await this.auth.readRemoteAvatar();
         if (read.status === 'present') confirmedAvatar = read.dataUrl;
       }
+      if (!(await still())) return;
       await clearResidualSignupAvatar(this.storage, user.email, {
         mascotId: remote.mascotId,
         avatarDataUrl: confirmedAvatar,
       });
+      await clearObsoleteSignupAvatar(this.storage, user.id, user.email, draft, remote);
     }
     if (!(await still())) return;
     await this.pullSharedAvatar(user.id, user.email, current, remote.avatarRemoved);

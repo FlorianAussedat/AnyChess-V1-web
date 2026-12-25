@@ -238,6 +238,37 @@ export async function recordProfileIntent(
   });
 }
 
+function fieldOccupied(publication: ProfilePublication, field: ProfileField): boolean {
+  return publication.pending[field] != null || publication.confirmed[field] !== undefined;
+}
+
+/** Record a signup draft only for fields that still have no explicit or confirmed intent. */
+export async function recordSignupProfileIntent(
+  storage: KeyValueStorage,
+  userId: string,
+  patch: SharedProfilePatch,
+): Promise<ProfilePublication> {
+  return enqueueJournal(async () => {
+    const current = await readProfilePublicationUnlocked(storage, userId);
+    const open: SharedProfilePatch = {};
+    if (patch.username !== undefined && !fieldOccupied(current, 'username')) open.username = patch.username;
+    if (patch.mascotId !== undefined && !fieldOccupied(current, 'mascotId')) open.mascotId = patch.mascotId;
+    if (patch.hasAvatar !== undefined && !fieldOccupied(current, 'hasAvatar')) open.hasAvatar = patch.hasAvatar;
+    if (patch.avatarRemoved !== undefined && !fieldOccupied(current, 'avatarRemoved')) open.avatarRemoved = patch.avatarRemoved;
+    if (!Object.keys(open).length) return current;
+    const next = applyIntent(current, open);
+    await writePublication(storage, next);
+    return next;
+  });
+}
+
+export function signupFieldStillOpen(
+  publication: ProfilePublication,
+  field: ProfileField,
+): boolean {
+  return !fieldOccupied(publication, field);
+}
+
 export async function markProfilePublicationSent(
   storage: KeyValueStorage,
   userId: string,

@@ -402,6 +402,93 @@ describe('Lot 03 profile publication', () => {
     }
   });
 
+  it('keeps a newer explicit name and mascot when a suspended hydration resumes over an older draft', async () => {
+    const shared: SharedRemote = { profile: emptyRemote(null), avatar: { status: 'absent' }, writes: [] };
+    const storage = new MemoryKeyValueStorage();
+    await saveDurableSignupProfile({
+      userId: USER_A,
+      email: 'a@example.com',
+      username: 'Alice',
+      mascotId: 'fox',
+    });
+    const auth = new MemoryCloudAuth();
+    auth.seed('a@example.com', 'secret1', USER_A);
+    attachProfile(auth, shared);
+    auth.probeAccount = async () => 'exists';
+    let release: (() => void) | undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let entered: (() => void) | undefined;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const read = (auth as MemoryCloudAuth & { readRemoteProfile?: () => Promise<RemoteSharedProfile | null> }).readRemoteProfile!;
+    (auth as MemoryCloudAuth & { readRemoteProfile?: () => Promise<RemoteSharedProfile | null> }).readRemoteProfile = async () => {
+      entered?.();
+      await held;
+      return read();
+    };
+    const engine = new CloudSyncEngine(storage, auth, new MemoryCloudRemote());
+    const signing = engine.signIn('a@example.com', 'secret1');
+    await started;
+    const explicit = engine.publishExplicitSharedProfile({ username: 'Newer', mascotId: 'owl' });
+    release?.();
+    await signing;
+    await explicit;
+    await engine.hydrateSharedProfile();
+    const local = JSON.parse((await storage.getItem(StorageKeys.userProfile.key))!);
+    assert.equal(shared.profile.username, 'Newer');
+    assert.equal(shared.profile.mascotId, 'owl');
+    assert.equal(local.username, 'Newer');
+    assert.equal(local.mascotId, 'owl');
+    assert.equal(shared.writes.some((write) => write.patch.username === 'Alice' || write.patch.mascotId === 'fox'), false);
+    assert.notEqual((await readPendingAvatar(storage, 'a@example.com'))?.mascotId, 'fox');
+    engine.dispose();
+    const reopened = new CloudSyncEngine(storage, auth, new MemoryCloudRemote());
+    await reopened.signIn('a@example.com', 'secret1');
+    await reopened.hydrateSharedProfile();
+    const restored = JSON.parse((await storage.getItem(StorageKeys.userProfile.key))!);
+    assert.equal(shared.profile.username, 'Newer');
+    assert.equal(shared.profile.mascotId, 'owl');
+    assert.equal(restored.username, 'Newer');
+    assert.equal(restored.mascotId, 'owl');
+    assert.equal(shared.writes.some((write) => write.patch.username === 'Alice' || write.patch.mascotId === 'fox'), false);
+    assert.notEqual((await readPendingAvatar(storage, 'a@example.com'))?.mascotId, 'fox');
+  });
+
+  it('does not republish or keep an older draft mascot when the remote profile and a newer mascot already exist', async () => {
+    const shared: SharedRemote = {
+      profile: { ...emptyRemote('Alice'), mascotId: 'owl', mascotPresent: true },
+      avatar: { status: 'absent' },
+      writes: [],
+    };
+    const { auth, engine, storage } = await signedEngine('a@example.com', USER_A, shared);
+    await saveDurableSignupProfile({
+      userId: USER_A,
+      email: 'a@example.com',
+      username: 'Alice',
+      mascotId: 'fox',
+    });
+    await savePendingAvatar(storage, 'a@example.com', '', 'mascot', 'fox');
+    await engine.publishExplicitSharedProfile({ mascotId: 'owl' });
+    shared.writes.length = 0;
+    await engine.hydrateSharedProfile();
+    assert.equal(shared.profile.mascotId, 'owl');
+    assert.equal(shared.writes.some((write) => write.patch.mascotId === 'fox'), false);
+    assert.notEqual((await readPendingAvatar(storage, 'a@example.com'))?.mascotId, 'fox');
+    assert.equal(JSON.parse((await storage.getItem(StorageKeys.userProfile.key))!).mascotId, 'owl');
+    engine.dispose();
+    attachProfile(auth, shared);
+    const reopened = new CloudSyncEngine(storage, auth, new MemoryCloudRemote());
+    await reopened.signIn('a@example.com', 'secret1');
+    await reopened.hydrateSharedProfile();
+    assert.equal(shared.profile.mascotId, 'owl');
+    assert.equal(shared.writes.some((write) => write.patch.mascotId === 'fox'), false);
+    assert.notEqual((await readPendingAvatar(storage, 'a@example.com'))?.mascotId, 'fox');
+    assert.equal(JSON.parse((await storage.getItem(StorageKeys.userProfile.key))!).mascotId, 'owl');
+  });
+
   it('keeps the profile screen, signup screen, and avatar lifecycle on the publication manager', async () => {
     const here = dirname(fileURLToPath(import.meta.url));
     const profile = await readFile(join(here, '../../../app/utilisateur.tsx'), 'utf8');
