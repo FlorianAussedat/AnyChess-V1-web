@@ -202,7 +202,7 @@ ${INTERPRET_SOURCE}
   }
   function stripTokens() {
     var keep = new URLSearchParams();
-    if (client === 'dev') keep.set('client', 'dev');
+    if (client === 'dev' || client === 'preview') keep.set('client', client);
     var params = new URLSearchParams(location.search.charAt(0) === '?' ? location.search.slice(1) : location.search);
     var requested = (params.get('lang') || '').toLowerCase();
     if (requested === 'fr' || requested === 'en') keep.set('lang', requested);

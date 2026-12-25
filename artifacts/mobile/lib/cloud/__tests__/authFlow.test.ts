@@ -188,9 +188,11 @@ describe('confirmation page', () => {
     const verifyBranch = html.indexOf("outcome !== 'verify'");
     assert.ok(recoverBranch > 0 && verifyBranch > recoverBranch);
     assert.equal(pageClient('?client=dev'), 'dev');
+    assert.equal(pageClient('?client=preview'), 'preview');
     assert.equal(pageClient('?client=app'), 'app');
     assert.equal(pageClient('?client=https://evil.example'), 'app');
     assert.equal(pageClient('?scheme=exp%2Bmobile&url=https://evil.example'), 'app');
+    assert.equal(pageClient('?package=com.anychess.next.dev'), 'app');
     assert.equal(pageLanguage('?lang=en', 'fr-FR'), 'en');
     assert.equal(pageLanguage('?lang=de', 'en-US'), 'en');
     assert.equal(pageLanguage('', 'fr-FR'), 'fr');
@@ -201,14 +203,20 @@ describe('confirmation page', () => {
     assert.match(app, /"slug": "mobile"/);
     const androidApp = appOpenHref('app', 'Mozilla/5.0 (Linux; Android 14)');
     const androidDev = appOpenHref('dev', 'Mozilla/5.0 (Linux; Android 14)');
+    const androidPreview = appOpenHref('preview', 'Mozilla/5.0 (Linux; Android 14)');
     assert.equal(androidApp, 'intent://utilisateur#Intent;scheme=anychess;package=com.anychess.standalone;end');
-    assert.equal(androidDev, 'intent://utilisateur#Intent;scheme=exp+mobile;package=com.anychess.app;end');
+    assert.equal(androidDev, 'intent://utilisateur#Intent;scheme=exp+anychessnextdev;package=com.anychess.next.dev;end');
+    assert.equal(androidPreview, 'intent://utilisateur#Intent;scheme=anychessnextpreview;package=com.anychess.next.preview;end');
     assert.equal(appOpenHref('app', 'iPhone'), 'anychess://utilisateur');
-    assert.equal(appOpenHref('dev', 'iPhone'), 'exp+mobile://utilisateur');
-    assert.doesNotMatch(androidApp, /com\.anychess\.app/);
-    assert.match(androidDev, /package=com\.anychess\.app/);
+    assert.equal(appOpenHref('dev', 'iPhone'), 'exp+anychessnextdev://utilisateur');
+    assert.equal(appOpenHref('preview', 'iPhone'), 'anychessnextpreview://utilisateur');
+    assert.doesNotMatch(androidApp, /com\.anychess\.next\./);
+    assert.match(androidDev, /package=com\.anychess\.next\.dev/);
+    assert.match(androidPreview, /package=com\.anychess\.next\.preview/);
+    assert.doesNotMatch(androidDev, /package=com\.anychess\.app;|package=com\.anychess\.dev;|scheme=exp\+mobile;/);
+    assert.doesNotMatch(androidPreview, /package=com\.anychess\.preview;|scheme=anychesspreview;/);
     assert.equal(appOpenHref('javascript:alert(1)', 'Android'), androidApp);
-    for (const href of [androidApp, androidDev, appOpenHref('app', ''), appOpenHref('dev', '')]) {
+    for (const href of [androidApp, androidDev, androidPreview, appOpenHref('app', ''), appOpenHref('dev', ''), appOpenHref('preview', '')]) {
       assert.doesNotMatch(href, /access_token|refresh_token|http:|https:/);
     }
     assert.match(html, /function appOpenHref/);
