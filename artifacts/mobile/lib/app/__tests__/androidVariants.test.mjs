@@ -35,7 +35,7 @@ describe('Android install variants', () => {
     assert.equal(dev.expo.version, '0.1.0');
     assert.equal(preview.expo.version, '0.1.0');
     assert.equal(dev.expo.android.versionCode, 1);
-    assert.equal(preview.expo.android.versionCode, 1);
+    assert.equal(preview.expo.android.versionCode, 2);
     assert.equal(dev.expo.scheme, 'anychessnextdev');
     assert.equal(preview.expo.scheme, 'anychessnextpreview');
     assert.equal(dev.expo.slug, 'anychessnextdev');

@@ -32,7 +32,31 @@ import {
   restoreSqliteCloudBackup,
 } from '@/lib/sqlitePreview/sqliteCloudBackupSession';
 import type { SqliteCloudBackupMeta } from '@/lib/sqlitePreview/sqliteCloudBackupRemote';
-import { SqliteCloudBackupError } from '@/lib/sqlitePreview/sqliteCloudBackupRemote';
+import { SqliteCloudBackupError, type SqliteCloudBackupStep } from '@/lib/sqlitePreview/sqliteCloudBackupRemote';
+import {
+  formatSqliteCloudBackupDiagnostic,
+  sqliteCloudBackupDiagnostic,
+  type SqliteCloudBackupDiagnostic,
+} from '@/lib/sqlitePreview/sqliteCloudBackupDiagnostic';
+import { copyToClipboard } from '@/lib/clipboard';
+
+const CLOUD_STEP_KEY: Record<SqliteCloudBackupStep, 'backup.cloudStepConsultation' | 'backup.cloudStepPreparation' | 'backup.cloudStepTransfert' | 'backup.cloudStepValidation' | 'backup.cloudStepRestauration'> = {
+  consultation: 'backup.cloudStepConsultation',
+  preparation: 'backup.cloudStepPreparation',
+  transfert: 'backup.cloudStepTransfert',
+  validation: 'backup.cloudStepValidation',
+  restauration: 'backup.cloudStepRestauration',
+};
+
+function formatDiagnosticWhen(iso: string, language: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleString(language === 'en' ? 'en-AU' : 'fr-AU', {
+    timeZone: 'Australia/Sydney',
+    dateStyle: 'short',
+    timeStyle: 'medium',
+  });
+}
 
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} o`;
@@ -53,6 +77,9 @@ export default function SqlitePreviewSauvegardesScreen() {
   const [cloudBackups, setCloudBackups] = useState<SqliteCloudBackupMeta[]>([]);
   const [cloudNote, setCloudNote] = useState<string | null>(null);
   const [cloudPreview, setCloudPreview] = useState<SqliteCloudBackupMeta | null>(null);
+  const [cloudDiagnostic, setCloudDiagnostic] = useState<SqliteCloudBackupDiagnostic | null>(null);
+  const [cloudCopied, setCloudCopied] = useState(false);
+  const [failedCloudRestore, setFailedCloudRestore] = useState<SqliteCloudBackupMeta | null>(null);
 
   const refresh = useCallback(async () => {
     const catalog = await readGuestBackupCatalog();
@@ -61,14 +88,15 @@ export default function SqlitePreviewSauvegardesScreen() {
     try {
       setCloudBackups(await listSqliteCloudBackups());
       setCloudNote(null);
+      setCloudDiagnostic(null);
+      setFailedCloudRestore(null);
     } catch (caught) {
       setCloudBackups([]);
       const code = caught instanceof SqliteCloudBackupError ? caught.code : '';
-      setCloudNote(
-        code === 'sqlite_cloud_backup_not_signed_in' || code === 'sqlite_cloud_backup_guest_refused'
-          ? t('backup.cloudSignIn')
-          : t('backup.cloudUnavailable'),
-      );
+      const signedOut =
+        code === 'sqlite_cloud_backup_not_signed_in' || code === 'sqlite_cloud_backup_guest_refused';
+      setCloudNote(signedOut ? t('backup.cloudSignIn') : t('backup.cloudUnavailable'));
+      setCloudDiagnostic(signedOut ? null : sqliteCloudBackupDiagnostic(caught, 'list'));
     }
   }, [t]);
 
@@ -123,6 +151,8 @@ export default function SqlitePreviewSauvegardesScreen() {
     if (busy) return;
     setBusy(true);
     setError(null);
+    setCloudDiagnostic(null);
+    setCloudCopied(false);
     setProgressLabel(t('backup.cloudCreate'));
     try {
       const created = await createSqliteCloudBackup();
@@ -135,7 +165,8 @@ export default function SqlitePreviewSauvegardesScreen() {
       });
     } catch (caught) {
       const code = caught instanceof SqliteCloudBackupError ? caught.code : '';
-      setError(code === 'sqlite_cloud_backup_integrity' ? t('backup.cloudIntegrity') : t('backup.cloudFailed'));
+      setCloudNote(code === 'sqlite_cloud_backup_integrity' ? t('backup.cloudIntegrity') : t('backup.cloudFailed'));
+      setCloudDiagnostic(sqliteCloudBackupDiagnostic(caught, 'create'));
     } finally {
       setBusy(false);
       setProgressLabel(null);
@@ -158,9 +189,11 @@ export default function SqlitePreviewSauvegardesScreen() {
       });
     } catch (caught) {
       const code = caught instanceof Error ? caught.message : '';
-      setError(
+      setCloudNote(
         /integrity|digest/.test(code) ? t('backup.cloudIntegrity') : t('backup.restoreFailedVerified'),
       );
+      setCloudDiagnostic(sqliteCloudBackupDiagnostic(caught, 'restore'));
+      setFailedCloudRestore(backup);
     } finally {
       setBusy(false);
       setProgressLabel(null);
@@ -315,9 +348,52 @@ export default function SqlitePreviewSauvegardesScreen() {
         <Text style={{ color: colors.mutedForeground, fontSize: 13, lineHeight: 20 }}>{t('backup.cloudHint')}</Text>
         <Text style={{ color: colors.mutedForeground, fontSize: 13, lineHeight: 20 }}>{t('backup.cloudAppNote')}</Text>
         {cloudNote ? (
-          <Text style={{ color: colors.mutedForeground }} testID="sauvegardes-cloud-note">
+          <Text style={{ color: cloudDiagnostic ? colors.destructive : colors.mutedForeground }} testID="sauvegardes-cloud-note">
             {cloudNote}
           </Text>
+        ) : null}
+        {cloudDiagnostic ? (
+          <View style={{ gap: 8 }} testID="sauvegardes-cloud-diagnostic">
+            <Text style={{ color: colors.mutedForeground, fontSize: 13, lineHeight: 20 }}>
+              {t('backup.cloudStep')} : {t(CLOUD_STEP_KEY[cloudDiagnostic.step])}
+              {'\n'}
+              {t('backup.cloudCode')} : {cloudDiagnostic.code}
+              {'\n'}
+              {t('backup.cloudWhen')} : {formatDiagnosticWhen(cloudDiagnostic.atIso, language)}
+            </Text>
+            <Pressable
+              onPress={() => {
+                void copyToClipboard(formatSqliteCloudBackupDiagnostic(cloudDiagnostic)).then((ok) => {
+                  setCloudCopied(ok);
+                });
+              }}
+              style={({ pressed }) => [styles.secondaryBtn, { borderColor: colors.primary, opacity: pressed ? 0.85 : 1 }]}
+              testID="sauvegardes-cloud-copy"
+            >
+              <Text style={{ color: colors.primary, fontFamily: DesignTokens.typography.weightSemiBold, textAlign: 'center' }}>
+                {cloudCopied ? t('backup.cloudCopied') : t('backup.cloudCopy')}
+              </Text>
+            </Pressable>
+            {cloudDiagnostic.retry ? (
+              <Pressable
+                onPress={() => {
+                  if (cloudDiagnostic.retry === 'create') void onCloudCreate();
+                  else if (cloudDiagnostic.retry === 'list') void refresh();
+                  else if (cloudDiagnostic.retry === 'restore' && failedCloudRestore) setCloudPreview(failedCloudRestore);
+                }}
+                disabled={busy}
+                style={({ pressed }) => [
+                  styles.secondaryBtn,
+                  { borderColor: colors.primary, opacity: busy ? 0.5 : pressed ? 0.85 : 1 },
+                ]}
+                testID="sauvegardes-cloud-retry"
+              >
+                <Text style={{ color: colors.primary, fontFamily: DesignTokens.typography.weightSemiBold, textAlign: 'center' }}>
+                  {t('backup.cloudRetry')}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
         ) : null}
         <Pressable
           onPress={() => void onCloudCreate()}

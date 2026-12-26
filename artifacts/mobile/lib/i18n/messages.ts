@@ -1124,6 +1124,17 @@ export type MessageKey =
   | 'backup.cloudRestoreWarning'
   | 'backup.cloudIntegrity'
   | 'backup.cloudAppNote'
+  | 'backup.cloudStep'
+  | 'backup.cloudCode'
+  | 'backup.cloudWhen'
+  | 'backup.cloudCopy'
+  | 'backup.cloudCopied'
+  | 'backup.cloudRetry'
+  | 'backup.cloudStepConsultation'
+  | 'backup.cloudStepPreparation'
+  | 'backup.cloudStepTransfert'
+  | 'backup.cloudStepValidation'
+  | 'backup.cloudStepRestauration'
   | 'mesData.title'
   | 'mesData.subtitle'
   | 'mesData.syncSection'
@@ -4005,6 +4016,17 @@ const fr: Dict = {
     'La restauration remplace les données locales de ce compte. Une copie locale est conservée avant le remplacement. Continuer ?',
   'backup.cloudIntegrity': 'La copie cloud ne correspond pas à son empreinte. Les données locales sont inchangées.',
   'backup.cloudAppNote': 'Seules les sauvegardes de cette application sont proposées.',
+  'backup.cloudStep': 'Étape',
+  'backup.cloudCode': 'Code',
+  'backup.cloudWhen': 'Date et heure',
+  'backup.cloudCopy': 'Copier le diagnostic',
+  'backup.cloudCopied': 'Diagnostic copié',
+  'backup.cloudRetry': 'Réessayer',
+  'backup.cloudStepConsultation': 'Consultation des sauvegardes',
+  'backup.cloudStepPreparation': 'Préparation de l’archive',
+  'backup.cloudStepTransfert': 'Transfert',
+  'backup.cloudStepValidation': 'Validation distante',
+  'backup.cloudStepRestauration': 'Restauration',
   'mesData.title': 'Mes données',
   'mesData.subtitle': 'Synchronisation et sauvegardes',
   'mesData.syncSection': 'Synchronisation',
@@ -7014,6 +7036,17 @@ const en: Dict = {
     'Restore replaces this account’s local data. A local copy is kept before the replacement. Continue?',
   'backup.cloudIntegrity': 'The cloud copy does not match its digest. Local data is unchanged.',
   'backup.cloudAppNote': 'Only backups from this app are offered.',
+  'backup.cloudStep': 'Step',
+  'backup.cloudCode': 'Code',
+  'backup.cloudWhen': 'Date and time',
+  'backup.cloudCopy': 'Copy the diagnostic',
+  'backup.cloudCopied': 'Diagnostic copied',
+  'backup.cloudRetry': 'Try again',
+  'backup.cloudStepConsultation': 'Backup lookup',
+  'backup.cloudStepPreparation': 'Archive preparation',
+  'backup.cloudStepTransfert': 'Transfer',
+  'backup.cloudStepValidation': 'Remote validation',
+  'backup.cloudStepRestauration': 'Restore',
   'mesData.title': 'My data',
   'mesData.subtitle': 'Sync and backups',
   'mesData.syncSection': 'Synchronization',

@@ -10,10 +10,16 @@ import { createNodeGenerationBackupRuntime } from '../nodeBackupRuntime.ts';
 import { ownerIdFromSupabaseUser } from '../remoteOwner.ts';
 import {
   createSqliteCloudBackup,
+  listSqliteCloudBackups,
   restoreSqliteCloudBackup,
   setSqliteCloudBackupContextForTests,
+  sqliteCloudAppIdFromEnv,
   type SqliteCloudBackupContext,
 } from '../sqliteCloudBackupSession.ts';
+import {
+  formatSqliteCloudBackupDiagnostic,
+  sqliteCloudBackupDiagnostic,
+} from '../sqliteCloudBackupDiagnostic.ts';
 import type {
   SqliteCloudAppId,
   SqliteCloudBackupMeta,
@@ -335,6 +341,118 @@ describe('Lot 04 SQLite cloud backup', () => {
       assert.equal(remote.objects.size, 0);
     } finally {
       setSqliteCloudBackupContextForTests(null);
+    }
+  });
+
+  it('resolves Preview from the inlined public env and refuses an empty dynamic lookup', () => {
+    const previousVariant = process.env.EXPO_PUBLIC_ANYCHESS_VARIANT;
+    const previousClient = process.env.EXPO_PUBLIC_APP_CLIENT;
+    const previousPlain = process.env.ANYCHESS_VARIANT;
+    try {
+      process.env.EXPO_PUBLIC_ANYCHESS_VARIANT = 'preview';
+      process.env.EXPO_PUBLIC_APP_CLIENT = 'preview';
+      delete process.env.ANYCHESS_VARIANT;
+      assert.equal(sqliteCloudAppIdFromEnv(), 'preview');
+      delete process.env.EXPO_PUBLIC_ANYCHESS_VARIANT;
+      delete process.env.EXPO_PUBLIC_APP_CLIENT;
+      assert.throws(
+        () => sqliteCloudAppIdFromEnv(),
+        (error: unknown) =>
+          error instanceof SqliteCloudBackupError &&
+          error.code === 'sqlite_cloud_backup_app_unknown' &&
+          error.step === 'consultation',
+      );
+      assert.equal(
+        sqliteCloudAppIdFromEnv({ EXPO_PUBLIC_ANYCHESS_VARIANT: 'development', EXPO_PUBLIC_APP_CLIENT: 'dev' }),
+        'dev',
+      );
+    } finally {
+      if (previousVariant === undefined) delete process.env.EXPO_PUBLIC_ANYCHESS_VARIANT;
+      else process.env.EXPO_PUBLIC_ANYCHESS_VARIANT = previousVariant;
+      if (previousClient === undefined) delete process.env.EXPO_PUBLIC_APP_CLIENT;
+      else process.env.EXPO_PUBLIC_APP_CLIENT = previousClient;
+      if (previousPlain === undefined) delete process.env.ANYCHESS_VARIANT;
+      else process.env.ANYCHESS_VARIANT = previousPlain;
+    }
+  });
+
+  it('keeps the release app identity on static process env reads', async () => {
+    const source = await readFile(join(import.meta.dirname, '../sqliteCloudBackupSession.ts'), 'utf8');
+    assert.match(source, /process\.env\.EXPO_PUBLIC_ANYCHESS_VARIANT/);
+    assert.match(source, /process\.env\.EXPO_PUBLIC_APP_CLIENT/);
+    assert.doesNotMatch(source, /env: Record<string, string \| undefined> = process\.env/);
+  });
+
+  it('names the failed cloud step and drops secret-looking diagnostic text', async () => {
+    const remote = memoryRemote();
+    remote.list = async () => {
+      throw new SqliteCloudBackupError('sqlite_cloud_backup_unavailable', 'consultation');
+    };
+    setSqliteCloudBackupContextForTests({
+      runtime: createNodeGenerationBackupRuntime(),
+      root: '/tmp/unused',
+      activeDb: '/tmp/unused.db',
+      appId: 'preview',
+      userId: USER,
+      owner: OWNER,
+      spaceId: 'space-local',
+      generation: '1',
+      remote,
+      closeActive: async () => undefined,
+      adoptRestoredSpace: async () => undefined,
+      reopen: async () => undefined,
+    });
+    try {
+      await assert.rejects(
+        () => listSqliteCloudBackups(),
+        (error: unknown) =>
+          error instanceof SqliteCloudBackupError &&
+          error.code === 'sqlite_cloud_backup_unavailable' &&
+          error.step === 'consultation',
+      );
+      const diagnostic = sqliteCloudBackupDiagnostic(
+        new SqliteCloudBackupError('sqlite_cloud_backup_app_unknown', 'consultation'),
+        'create',
+        new Date('2026-12-26T02:03:00.000Z'),
+      );
+      assert.equal(diagnostic.step, 'consultation');
+      assert.equal(diagnostic.code, 'sqlite_cloud_backup_app_unknown');
+      assert.equal(diagnostic.atIso, '2026-12-26T02:03:00.000Z');
+      assert.equal(diagnostic.retry, 'create');
+      const copied = formatSqliteCloudBackupDiagnostic(diagnostic);
+      assert.match(copied, /etape: consultation/);
+      assert.match(copied, /code: sqlite_cloud_backup_app_unknown/);
+      assert.doesNotMatch(copied, /eyJ|Bearer|password|@/);
+      const redacted = sqliteCloudBackupDiagnostic(new Error('Bearer eyJhbGciOiJIUzI1NiJ9.secret'), 'list');
+      assert.equal(redacted.code, 'sqlite_cloud_backup_unavailable');
+    } finally {
+      setSqliteCloudBackupContextForTests(null);
+    }
+  });
+
+  it('marks an upload failure as the transfer step', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lot04-transfer-'));
+    const activeDb = join(root, 'account.db');
+    const remote = memoryRemote();
+    remote.upload = async () => {
+      throw new SqliteCloudBackupError('sqlite_cloud_backup_upload_failed', 'transfert');
+    };
+    try {
+      await openAccount(activeDb, 'space-local', true);
+      setSqliteCloudBackupContextForTests(
+        context({ root: join(root, 'backups'), activeDb, spaceId: 'space-local', remote, adopted: [] }),
+      );
+      await assert.rejects(
+        () => createSqliteCloudBackup(),
+        (error: unknown) =>
+          error instanceof SqliteCloudBackupError &&
+          error.code === 'sqlite_cloud_backup_upload_failed' &&
+          error.step === 'transfert',
+      );
+      assert.equal(remote.rows.length, 0);
+    } finally {
+      setSqliteCloudBackupContextForTests(null);
+      await rm(root, { recursive: true, force: true });
     }
   });
 });

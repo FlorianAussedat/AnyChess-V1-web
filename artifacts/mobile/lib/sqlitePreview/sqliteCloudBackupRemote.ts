@@ -31,12 +31,30 @@ export type SqliteCloudBackupRemote = {
   insert(meta: Omit<SqliteCloudBackupMeta, 'createdAtIso'> & { userId: string }): Promise<SqliteCloudBackupMeta>;
 };
 
+export type SqliteCloudBackupStep =
+  | 'consultation'
+  | 'preparation'
+  | 'transfert'
+  | 'validation'
+  | 'restauration';
+
 export class SqliteCloudBackupError extends Error {
   readonly code: string;
-  constructor(code: string) {
+  readonly step: SqliteCloudBackupStep;
+  constructor(code: string, step: SqliteCloudBackupStep = 'consultation') {
     super(code);
     this.code = code;
+    this.step = step;
   }
+}
+
+export function sqliteCloudBackupFailure(
+  error: unknown,
+  step: SqliteCloudBackupStep,
+): SqliteCloudBackupError {
+  if (error instanceof SqliteCloudBackupError) return error;
+  const code = error instanceof Error && error.message ? error.message : 'sqlite_cloud_backup_unavailable';
+  return new SqliteCloudBackupError(code, step);
 }
 
 function headers(token: string, extra?: Record<string, string>): Record<string, string> {
@@ -98,12 +116,12 @@ export function createSupabaseSqliteCloudBackupRemote(input: {
         { headers: headers(tokenOrThrow()) },
       );
       if (response.status === 404 || response.status === 406) {
-        throw new SqliteCloudBackupError('sqlite_cloud_backup_migration_pending');
+        throw new SqliteCloudBackupError('sqlite_cloud_backup_migration_pending', 'consultation');
       }
       if (response.status === 401 || response.status === 403) {
-        throw new SqliteCloudBackupError('sqlite_cloud_backup_access_denied');
+        throw new SqliteCloudBackupError('sqlite_cloud_backup_access_denied', 'consultation');
       }
-      if (!response.ok) throw new SqliteCloudBackupError('sqlite_cloud_backup_unavailable');
+      if (!response.ok) throw new SqliteCloudBackupError('sqlite_cloud_backup_unavailable', 'consultation');
       const rows = (await response.json()) as unknown;
       if (!Array.isArray(rows)) throw new SqliteCloudBackupError('sqlite_cloud_backup_invalid_response');
       return rows.map((row) => mapMeta(row as Record<string, unknown>));
@@ -114,9 +132,9 @@ export function createSupabaseSqliteCloudBackupRemote(input: {
         { headers: headers(tokenOrThrow()) },
       );
       if (response.status === 404 || response.status === 406) {
-        throw new SqliteCloudBackupError('sqlite_cloud_backup_migration_pending');
+        throw new SqliteCloudBackupError('sqlite_cloud_backup_migration_pending', 'consultation');
       }
-      if (!response.ok) throw new SqliteCloudBackupError('sqlite_cloud_backup_unavailable');
+      if (!response.ok) throw new SqliteCloudBackupError('sqlite_cloud_backup_unavailable', 'consultation');
       const rows = (await response.json()) as unknown;
       if (!Array.isArray(rows) || rows.length === 0) return null;
       return mapMeta(rows[0] as Record<string, unknown>);
@@ -133,15 +151,15 @@ export function createSupabaseSqliteCloudBackupRemote(input: {
           body: new Blob([Uint8Array.from(bytes)]),
         },
       );
-      if (response.status === 409) throw new SqliteCloudBackupError('sqlite_cloud_backup_exists');
-      if (!response.ok) throw new SqliteCloudBackupError('sqlite_cloud_backup_upload_failed');
+      if (response.status === 409) throw new SqliteCloudBackupError('sqlite_cloud_backup_exists', 'transfert');
+      if (!response.ok) throw new SqliteCloudBackupError('sqlite_cloud_backup_upload_failed', 'transfert');
     },
     async download(path) {
       const response = await fetch(
         `${baseUrl()}/storage/v1/object/authenticated/${SQLITE_CLOUD_BACKUP_BUCKET}/${path}`,
         { headers: headers(tokenOrThrow()) },
       );
-      if (!response.ok) throw new SqliteCloudBackupError('sqlite_cloud_backup_download_failed');
+      if (!response.ok) throw new SqliteCloudBackupError('sqlite_cloud_backup_download_failed', 'validation');
       return new Uint8Array(await response.arrayBuffer());
     },
     async insert(meta) {
@@ -164,8 +182,8 @@ export function createSupabaseSqliteCloudBackupRemote(input: {
           storage_path: meta.storagePath,
         }),
       });
-      if (response.status === 409) throw new SqliteCloudBackupError('sqlite_cloud_backup_duplicate');
-      if (!response.ok) throw new SqliteCloudBackupError('sqlite_cloud_backup_insert_failed');
+      if (response.status === 409) throw new SqliteCloudBackupError('sqlite_cloud_backup_duplicate', 'validation');
+      if (!response.ok) throw new SqliteCloudBackupError('sqlite_cloud_backup_insert_failed', 'validation');
       const rows = (await response.json()) as unknown;
       const row = Array.isArray(rows) ? rows[0] : null;
       if (!row || typeof row !== 'object') throw new SqliteCloudBackupError('sqlite_cloud_backup_invalid_response');
