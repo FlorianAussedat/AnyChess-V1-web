@@ -1117,6 +1117,9 @@ export type MessageKey =
   | 'backup.cloudEmpty'
   | 'backup.cloudSignIn'
   | 'backup.cloudUnavailable'
+  | 'backup.cloudSessionExpired'
+  | 'backup.cloudNetwork'
+  | 'backup.cloudReconnect'
   | 'backup.cloudCreated'
   | 'backup.cloudDeduped'
   | 'backup.cloudFailed'
@@ -4008,6 +4011,9 @@ const fr: Dict = {
   'backup.cloudEmpty': 'Aucune sauvegarde cloud pour ce compte dans cette application',
   'backup.cloudSignIn': 'Connecte-toi pour créer ou restaurer une sauvegarde cloud.',
   'backup.cloudUnavailable': 'La sauvegarde cloud est indisponible pour le moment.',
+  'backup.cloudSessionExpired': 'La session a expiré. Reconnecte-toi pour continuer. Les données locales sont conservées.',
+  'backup.cloudNetwork': 'Le réseau est indisponible. Les données locales sont conservées.',
+  'backup.cloudReconnect': 'Reconnecte-toi pour utiliser la sauvegarde cloud.',
   'backup.cloudCreated': 'Sauvegarde cloud créée et vérifiée.',
   'backup.cloudDeduped': 'Une sauvegarde cloud identique existe déjà.',
   'backup.cloudFailed': 'La sauvegarde cloud n’a pas pu être terminée.',
@@ -7028,6 +7034,9 @@ const en: Dict = {
   'backup.cloudEmpty': 'No cloud backup for this account in this app',
   'backup.cloudSignIn': 'Sign in to create or restore a cloud backup.',
   'backup.cloudUnavailable': 'Cloud backup is unavailable right now.',
+  'backup.cloudSessionExpired': 'The session expired. Sign in again to continue. Local data is kept.',
+  'backup.cloudNetwork': 'The network is unavailable. Local data is kept.',
+  'backup.cloudReconnect': 'Sign in again to use cloud backup.',
   'backup.cloudCreated': 'Cloud backup created and verified.',
   'backup.cloudDeduped': 'An identical cloud backup already exists.',
   'backup.cloudFailed': 'The cloud backup could not be finished.',

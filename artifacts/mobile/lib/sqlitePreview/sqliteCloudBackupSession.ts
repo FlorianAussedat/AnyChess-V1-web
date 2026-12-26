@@ -77,9 +77,17 @@ function requireAccount(owner: string, userId: string): void {
 async function nativeContext(): Promise<SqliteCloudBackupContext> {
   if (injected) return injected;
   const engine = getActiveCloudEngine();
+  const ensured = await engine.ensureCloudAccessToken();
+  if (ensured.status === 'absent') throw new SqliteCloudBackupError('sqlite_cloud_session_absent', 'consultation', { substep: 'session' });
+  if (ensured.status === 'expired') throw new SqliteCloudBackupError('sqlite_cloud_session_expired', 'consultation', { substep: 'session' });
+  if (ensured.status === 'offline') throw new SqliteCloudBackupError('sqlite_cloud_network_unavailable', 'consultation', { substep: 'session' });
+  if (ensured.status !== 'ready') {
+    throw new SqliteCloudBackupError('sqlite_cloud_session_refresh_failed', 'consultation', { substep: 'session' });
+  }
   const user = engine.getState().user;
-  const token = engine.getAccessToken();
-  if (!user?.id || !token) throw new SqliteCloudBackupError('sqlite_cloud_backup_not_signed_in');
+  if (!user?.id || user.id.toLowerCase() !== ensured.userId.toLowerCase()) {
+    throw new SqliteCloudBackupError('sqlite_cloud_backup_owner_mismatch', 'consultation', { substep: 'session' });
+  }
   const space = admittedGuestSpace();
   if (!space?.owner || !space.spaceId || !space.generation || space.status === 'protected') {
     throw new SqliteCloudBackupError(space?.reason ?? 'sqlitepreview_protected');
@@ -96,7 +104,12 @@ async function nativeContext(): Promise<SqliteCloudBackupContext> {
     owner: space.owner,
     spaceId: space.spaceId,
     generation: space.generation,
-    remote: createSupabaseSqliteCloudBackupRemote({ accessToken: () => getActiveCloudEngine().getAccessToken() }),
+    remote: createSupabaseSqliteCloudBackupRemote({
+      accessToken: () => getActiveCloudEngine().getAccessToken(),
+      ensureSession: () => getActiveCloudEngine().ensureCloudAccessToken(),
+      refreshSession: () => getActiveCloudEngine().refreshAccessToken(),
+      currentUserId: () => getActiveCloudEngine().getState().user?.id ?? null,
+    }),
     closeActive: async () => {
       const access = await import('./guestAccess.ts');
       await access.beginGuestDatabaseRestore();
@@ -123,7 +136,11 @@ type CloudUploadIntent = {
   id: string;
   sha256: string;
   storagePath: string;
+  owner?: string;
+  appId?: string;
 };
+
+let createFlight: Promise<{ meta: SqliteCloudBackupMeta; deduped: boolean }> | null = null;
 
 async function readUploadIntent(
   runtime: GenerationBackupRuntime,
@@ -140,7 +157,13 @@ async function readUploadIntent(
     ) {
       return null;
     }
-    return { id: parsed.id, sha256: parsed.sha256, storagePath: parsed.storagePath };
+    return {
+      id: parsed.id,
+      sha256: parsed.sha256,
+      storagePath: parsed.storagePath,
+      owner: typeof parsed.owner === 'string' ? parsed.owner : undefined,
+      appId: typeof parsed.appId === 'string' ? parsed.appId : undefined,
+    };
   } catch {
     return null;
   }
@@ -165,61 +188,101 @@ async function uploadVerifiedSnapshot(
   }
 }
 
+function assertSameAccount(current: SqliteCloudBackupContext): void {
+  if (injected) return;
+  const engine = getActiveCloudEngine();
+  const userId = engine.getState().user?.id?.toLowerCase() ?? null;
+  const space = admittedGuestSpace();
+  if (userId !== current.userId || space?.owner !== current.owner) {
+    throw new SqliteCloudBackupError('sqlite_cloud_backup_owner_mismatch', 'consultation', { substep: 'compte' });
+  }
+}
+
 export async function listSqliteCloudBackups(): Promise<SqliteCloudBackupMeta[]> {
   try {
     const current = await nativeContext();
     requireAccount(current.owner, current.userId);
     const rows = await current.remote.list(current.userId, current.appId);
+    assertSameAccount(current);
     return rows.filter((row) => row.owner === current.owner && row.appId === current.appId);
   } catch (error) {
-    throw sqliteCloudBackupFailure(error, 'consultation');
+    throw sqliteCloudBackupFailure(error, 'consultation', 'liste');
   }
 }
 
 export async function createSqliteCloudBackup(): Promise<{ meta: SqliteCloudBackupMeta; deduped: boolean }> {
+  if (createFlight) return createFlight;
+  const work = createSqliteCloudBackupOnce().finally(() => {
+    createFlight = null;
+  });
+  createFlight = work;
+  return work;
+}
+
+async function createSqliteCloudBackupOnce(): Promise<{ meta: SqliteCloudBackupMeta; deduped: boolean }> {
   let current: SqliteCloudBackupContext;
   try {
     current = injected ?? (await nativeContext());
     requireAccount(current.owner, current.userId);
     if (!injected) await createGuestGenerationBackup();
   } catch (error) {
-    throw sqliteCloudBackupFailure(error, 'preparation');
+    throw sqliteCloudBackupFailure(error, 'preparation', 'session');
   }
 
   let snapshotPath = '';
+  let step: 'preparation' | 'consultation' | 'transfert' | 'validation' = 'preparation';
+  let substep = 'archive';
   try {
     await current.runtime.fs.mkdir(current.root);
     snapshotPath = joinBackupPath(current.root, `cloud-upload-${Date.now()}.db`);
+    substep = 'snapshot';
     await current.runtime.snapshotSource(current.activeDb, snapshotPath);
+    substep = 'validation_snapshot';
     await current.runtime.validateSnapshot(snapshotPath, current.spaceId, current.generation, current.owner);
+    substep = 'lecture';
     const bytes = await current.runtime.fs.readBytes(snapshotPath);
     if (bytes.byteLength === 0 || bytes.byteLength > SQLITE_CLOUD_BACKUP_MAX_BYTES) {
-      throw new SqliteCloudBackupError('sqlite_cloud_backup_too_large', 'preparation');
+      throw new SqliteCloudBackupError('sqlite_cloud_backup_too_large', 'preparation', { substep: 'taille' });
     }
+    substep = 'empreinte';
     const sha256 = await current.runtime.sha256(bytes);
     const intentPath = joinBackupPath(current.root, 'cloud-upload.intent.json');
+    step = 'consultation';
+    substep = 'empreinte';
     const existing = await current.remote.findByDigest(current.userId, current.appId, sha256);
+    assertSameAccount(current);
     if (existing) {
       if (existing.owner !== current.owner || existing.appId !== current.appId) {
-        throw new SqliteCloudBackupError('sqlite_cloud_backup_owner_mismatch', 'consultation');
+        throw new SqliteCloudBackupError('sqlite_cloud_backup_owner_mismatch', 'consultation', { substep: 'empreinte' });
       }
-      await current.runtime.fs.remove(intentPath);
+      await current.runtime.fs.remove(intentPath).catch(() => undefined);
       return { meta: existing, deduped: true };
     }
 
+    step = 'preparation';
+    substep = 'intention';
     const resumed = await readUploadIntent(current.runtime, intentPath);
     const resumeSame =
       resumed?.sha256 === sha256 &&
-      resumed.storagePath === `${current.userId}/${current.appId}/${resumed.id}.db`;
+      resumed.storagePath === `${current.userId}/${current.appId}/${resumed.id}.db` &&
+      (!resumed.owner || resumed.owner === current.owner) &&
+      (!resumed.appId || resumed.appId === current.appId);
+    substep = 'identifiant';
     const id = resumeSame
       ? resumed.id
       : `${await randomBackupHex(4)}-${await randomBackupHex(2)}-${await randomBackupHex(2)}-${await randomBackupHex(2)}-${await randomBackupHex(6)}`;
     const storagePath = resumeSame ? resumed.storagePath : `${current.userId}/${current.appId}/${id}.db`;
+    substep = 'intention';
     await current.runtime.fs.writeText(
       intentPath,
-      JSON.stringify({ id, sha256, storagePath, phase: 'uploading' }),
+      JSON.stringify({ id, sha256, storagePath, owner: current.owner, appId: current.appId, phase: 'uploading' }),
     );
+    step = 'transfert';
+    substep = 'envoi';
     await uploadVerifiedSnapshot(current, storagePath, bytes, sha256);
+    assertSameAccount(current);
+    step = 'validation';
+    substep = 'metadonnees';
     let meta: SqliteCloudBackupMeta;
     try {
       meta = await current.remote.insert({
@@ -236,20 +299,21 @@ export async function createSqliteCloudBackup(): Promise<{ meta: SqliteCloudBack
       });
     } catch (error) {
       if (!(error instanceof SqliteCloudBackupError) || error.code !== 'sqlite_cloud_backup_duplicate') {
-        throw sqliteCloudBackupFailure(error, 'validation');
+        throw sqliteCloudBackupFailure(error, 'validation', 'metadonnees');
       }
       const recovered = await current.remote.findByDigest(current.userId, current.appId, sha256);
       if (!recovered || recovered.owner !== current.owner || recovered.appId !== current.appId) {
-        throw sqliteCloudBackupFailure(error, 'validation');
+        throw sqliteCloudBackupFailure(error, 'validation', 'metadonnees');
       }
       meta = recovered;
     }
-    await current.runtime.fs.remove(intentPath);
+    assertSameAccount(current);
+    await current.runtime.fs.remove(intentPath).catch(() => undefined);
     return { meta, deduped: false };
   } catch (error) {
-    throw sqliteCloudBackupFailure(error, 'preparation');
+    throw sqliteCloudBackupFailure(error, step, substep);
   } finally {
-    if (snapshotPath) await current.runtime.fs.remove(snapshotPath);
+    if (snapshotPath) await current.runtime.fs.remove(snapshotPath).catch(() => undefined);
   }
 }
 
@@ -267,12 +331,14 @@ export async function restoreSqliteCloudBackup(backupId: string): Promise<Sqlite
     }
 
     const bytes = await current.remote.download(meta.storagePath);
+    assertSameAccount(current);
     if (bytes.byteLength !== meta.byteSize) throw new SqliteCloudBackupError('sqlite_cloud_backup_integrity', 'validation');
     if ((await current.runtime.sha256(bytes)) !== meta.contentSha256) {
       throw new SqliteCloudBackupError('sqlite_cloud_backup_integrity', 'validation');
     }
 
     if (!injected) await createGuestGenerationBackup();
+    assertSameAccount(current);
     await current.closeActive();
     const identity = { owner: current.owner, spaceId: current.spaceId, generation: current.generation };
     try {

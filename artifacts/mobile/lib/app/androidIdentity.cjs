@@ -31,7 +31,7 @@ const PREVIEW = {
   scheme: 'anychessnextpreview',
   slug: 'anychess',
   version: APP_VERSION,
-  versionCode: 3,
+  versionCode: 4,
   dataSpace: 'preview',
   developmentClient: false,
   signing: {

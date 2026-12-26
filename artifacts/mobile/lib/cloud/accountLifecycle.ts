@@ -94,8 +94,9 @@ async function performAccountDeletionOnce(
 ): Promise<DeleteAccountResult> {
   const user = engine.getState().user;
   if (!user) return { ok: false, error: 'signed_out' };
-  const accessToken = engine.getAccessToken();
-  if (!accessToken) return { ok: false, error: 'unconfigured' };
+  const ensured = await engine.ensureCloudAccessToken();
+  const accessToken = ensured.status === 'ready' ? ensured.token : engine.getAccessToken();
+  if (!accessToken) return { ok: false, error: ensured.status === 'expired' ? 'session_expired' : 'unconfigured' };
 
   const link = await decideCloudTransfer(false);
   if (link.offline) return { ok: false, error: 'offline' };
@@ -188,7 +189,8 @@ export async function settleAccountLifecycle(engine: CloudSyncEngine): Promise<v
   const { captureProfileSession, profileSessionStillCurrent } = await import('./sharedProfile.ts');
   const session = await captureProfileSession(user.id);
   if (!session) return;
-  const token = engine.getAccessToken();
+  const ensured = await engine.ensureCloudAccessToken();
+  const token = ensured.status === 'ready' ? ensured.token : engine.getAccessToken();
   try {
     const applied: { intent: 'upload' | 'remove' | 'mascot'; mascotId?: string } = { intent: 'upload' };
     const avatarResult = await flushPendingAvatar({

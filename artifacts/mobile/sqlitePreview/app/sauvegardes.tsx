@@ -94,8 +94,20 @@ export default function SqlitePreviewSauvegardesScreen() {
       setCloudBackups([]);
       const code = caught instanceof SqliteCloudBackupError ? caught.code : '';
       const signedOut =
-        code === 'sqlite_cloud_backup_not_signed_in' || code === 'sqlite_cloud_backup_guest_refused';
-      setCloudNote(signedOut ? t('backup.cloudSignIn') : t('backup.cloudUnavailable'));
+        code === 'sqlite_cloud_backup_not_signed_in' ||
+        code === 'sqlite_cloud_backup_guest_refused' ||
+        code === 'sqlite_cloud_session_absent';
+      const expired = code === 'sqlite_cloud_session_expired';
+      const offline = code === 'sqlite_cloud_network_unavailable';
+      setCloudNote(
+        signedOut
+          ? t('backup.cloudSignIn')
+          : expired
+            ? t('backup.cloudSessionExpired')
+            : offline
+              ? t('backup.cloudNetwork')
+              : t('backup.cloudUnavailable'),
+      );
       setCloudDiagnostic(signedOut ? null : sqliteCloudBackupDiagnostic(caught, 'list'));
     }
   }, [t]);
@@ -165,7 +177,15 @@ export default function SqlitePreviewSauvegardesScreen() {
       });
     } catch (caught) {
       const code = caught instanceof SqliteCloudBackupError ? caught.code : '';
-      setCloudNote(code === 'sqlite_cloud_backup_integrity' ? t('backup.cloudIntegrity') : t('backup.cloudFailed'));
+      setCloudNote(
+        code === 'sqlite_cloud_backup_integrity'
+          ? t('backup.cloudIntegrity')
+          : code === 'sqlite_cloud_session_expired'
+            ? t('backup.cloudSessionExpired')
+            : code === 'sqlite_cloud_network_unavailable'
+              ? t('backup.cloudNetwork')
+              : t('backup.cloudFailed'),
+      );
       setCloudDiagnostic(sqliteCloudBackupDiagnostic(caught, 'create'));
     } finally {
       setBusy(false);
@@ -360,6 +380,8 @@ export default function SqlitePreviewSauvegardesScreen() {
               {t('backup.cloudCode')} : {cloudDiagnostic.code}
               {'\n'}
               {t('backup.cloudWhen')} : {formatDiagnosticWhen(cloudDiagnostic.atIso, language)}
+              {'\n'}
+              {cloudDiagnostic.substep}
             </Text>
             <Pressable
               onPress={() => {

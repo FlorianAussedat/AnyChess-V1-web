@@ -30,6 +30,7 @@ import type {
   CloudRemote,
   CloudSession,
   CloudUser,
+  SessionEnsureResult,
 } from './types.ts';
 
 type RefreshOutcome = 'renewed' | 'offline' | 'unavailable' | 'refused';
@@ -57,6 +58,32 @@ function retryAfterMsFromHeader(value: string | null): number {
     if (Number.isFinite(date)) return Math.min(Math.max(date - Date.now(), 0), 60_000);
   }
   return 5_000;
+}
+
+const ACCESS_TOKEN_REFRESH_SKEW_MS = 60_000;
+
+function decodeBase64Url(value: string): string {
+  const padded = value.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (value.length % 4)) % 4);
+  if (typeof globalThis.atob === 'function') return globalThis.atob(padded);
+  return Buffer.from(padded, 'base64').toString('utf8');
+}
+
+/** Local expiry hint only. The server remains the authority for a token. */
+export function accessTokenExpiryMs(token: string): number | null {
+  const payload = token.split('.')[1];
+  if (!payload) return null;
+  try {
+    const parsed = JSON.parse(decodeBase64Url(payload)) as { exp?: unknown };
+    return typeof parsed.exp === 'number' && Number.isFinite(parsed.exp) ? parsed.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+export function authResponseExpired(status: number, body: string): boolean {
+  if (status === 401) return true;
+  if (status !== 403) return false;
+  return /bad_jwt|jwt expired|token is expired|invalid jwt|jwt.*expired|session.*expired/i.test(body);
 }
 
 function headers(accessToken?: string): Record<string, string> {
@@ -304,7 +331,8 @@ export class SupabaseCloudAuth implements CloudAuth {
           if (row.id !== owner) return 'unavailable';
           return renewed ? 'renewed' : 'valid';
         }
-        if (response.status !== 401 || attempt !== 0) return 'unavailable';
+        // Supabase Auth answers an expired access token with 403 bad_jwt, not only 401.
+        if (!authResponseExpired(response.status, body) || attempt !== 0) return 'unavailable';
         const refreshed = await this.refreshSessionOutcome();
         if (refreshed === 'renewed') {
           renewed = true;
@@ -359,57 +387,47 @@ export class SupabaseCloudAuth implements CloudAuth {
 
   async publishRemoteProfile(patch: import('./sharedProfile.ts').SharedProfilePatch): Promise<void> {
     const url = resolveSupabaseUrl();
-    const token = this.accessToken;
     const owner = this.user?.id;
-    if (!url || !token || !owner) throw new Error('profile_unconfigured');
+    if (!url || !owner) throw new Error('profile_unconfigured');
     if (this.rateLimited()) throw new Error('profile_rate_limited');
     const data: Record<string, string | boolean | null> = {};
     if (patch.username !== undefined) data.username = patch.username?.trim() || null;
     if (patch.mascotId !== undefined) data.mascotId = patch.mascotId;
     if (patch.hasAvatar !== undefined) data.hasAvatar = patch.hasAvatar;
     if (patch.avatarRemoved !== undefined) data.avatarRemoved = patch.avatarRemoved;
-    if (this.user?.id !== owner || this.accessToken !== token) throw new Error('profile_owner_changed');
-    const { response } = await authRequest(async (signal) => {
-      const response = await fetch(`${url.replace(/\/$/, '')}/auth/v1/user`, {
-        method: 'PUT',
-        headers: headers(token),
-        body: JSON.stringify({ data }),
-        signal,
-      });
-      await response.text();
-      return { response };
+    const response = await this.authorizedFetch(`${url.replace(/\/$/, '')}/auth/v1/user`, {
+      method: 'PUT',
+      body: JSON.stringify({ data }),
     });
     if (this.user?.id !== owner) throw new Error('profile_owner_changed');
     if (response.status === 429) {
       this.noteRateLimit(response.headers.get('retry-after'));
       throw new Error('profile_rate_limited');
     }
+    if (response.status === 401 || response.status === 403) throw new Error('profile_session_expired');
     if (!response.ok) throw new Error('profile_publish_failed');
   }
 
   async readRemoteAvatar(): Promise<import('./sharedProfile.ts').RemoteAvatarRead> {
-    const userId = this.user?.id;
-    const token = this.accessToken;
-    if (!userId || !token) return { status: 'unavailable' };
+    const ensured = await this.ensureAccessToken();
+    if (ensured.status !== 'ready') return { status: 'unavailable' };
     const { downloadAvatarObjectResult } = await import('../profile/avatarRemote.ts');
-    return downloadAvatarObjectResult(userId, token);
+    const read = await downloadAvatarObjectResult(ensured.userId, ensured.token);
+    if (read.status !== 'unavailable' || this.user?.id !== ensured.userId) return read;
+    const refreshed = await this.refreshSessionOutcome();
+    if (refreshed !== 'renewed' || !this.accessToken || this.user?.id !== ensured.userId) return read;
+    return downloadAvatarObjectResult(ensured.userId, this.accessToken);
   }
 
   private async readRemoteUser(): Promise<{
     user_metadata?: { username?: string; mascotId?: string; hasAvatar?: boolean; avatarRemoved?: boolean };
   } | null> {
     const url = resolveSupabaseUrl();
-    const token = this.accessToken;
-    if (!url || !token) return null;
+    if (!url) return null;
     if (this.rateLimited()) return null;
     try {
-      const { response, body } = await authRequest(async (signal) => {
-        const response = await fetch(`${url.replace(/\/$/, '')}/auth/v1/user`, {
-          headers: headers(token),
-          signal,
-        });
-        return { response, body: await response.text() };
-      });
+      const response = await this.authorizedFetch(`${url.replace(/\/$/, '')}/auth/v1/user`, {});
+      const body = await response.text();
       if (response.status === 429) {
         this.noteRateLimit(response.headers.get('retry-after'));
         return null;
@@ -425,6 +443,64 @@ export class SupabaseCloudAuth implements CloudAuth {
 
   refreshSession(): Promise<boolean> {
     return this.refreshSessionOutcome().then((outcome) => outcome === 'renewed');
+  }
+
+  /**
+   * Return a usable access token. An expired token is renewed once through the
+   * shared refresh flight. A missing or refused refresh asks for a new sign-in.
+   * Local account data is left untouched.
+   */
+  async ensureAccessToken(): Promise<SessionEnsureResult> {
+    const owner = this.user?.id;
+    const token = this.accessToken;
+    if (!owner || !token) return { status: 'absent' };
+    const expiry = accessTokenExpiryMs(token);
+    const needsRefresh = expiry != null && expiry - Date.now() <= ACCESS_TOKEN_REFRESH_SKEW_MS;
+    if (!needsRefresh) return { status: 'ready', token, userId: owner };
+    const outcome = await this.refreshSessionOutcome();
+    if (this.user?.id !== owner) return { status: 'absent' };
+    if (outcome === 'renewed' && this.accessToken) {
+      return { status: 'ready', token: this.accessToken, userId: owner };
+    }
+    if (outcome === 'offline') return { status: 'offline' };
+    if (outcome === 'refused') return { status: 'expired' };
+    return { status: 'unavailable' };
+  }
+
+  /** One authenticated retry after a shared refresh. Never loops. */
+  async authorizedFetch(url: string, init: RequestInit, retried = false): Promise<Response> {
+    const ensured = await this.ensureAccessToken();
+    if (ensured.status !== 'ready') {
+      throw new Error(
+        ensured.status === 'absent'
+          ? 'session_absent'
+          : ensured.status === 'expired'
+            ? 'session_expired'
+            : ensured.status === 'offline'
+              ? 'session_offline'
+              : 'session_unavailable',
+      );
+    }
+    const token = ensured.token;
+    const owner = ensured.userId;
+    const { response, body } = await authRequest(async (signal) => {
+      const response = await fetch(url, {
+        ...init,
+        signal: init.signal ?? signal,
+        headers: {
+          ...headers(token),
+          ...(init.headers as Record<string, string> | undefined),
+        },
+      });
+      return { response, body: await response.clone().text().catch(() => '') };
+    });
+    if (retried || this.user?.id !== owner) return response;
+    const expired = authResponseExpired(response.status, body);
+    const opaqueForbidden = response.status === 403 && !body;
+    if (!expired && !opaqueForbidden) return response;
+    const refreshed = await this.refreshSessionOutcome();
+    if (refreshed !== 'renewed' || this.user?.id !== owner) return response;
+    return this.authorizedFetch(url, init, true);
   }
 
   private refreshSessionOutcome(): Promise<RefreshOutcome> {
@@ -643,7 +719,7 @@ export class SupabaseCloudRemote implements CloudRemote {
       headers: { ...headers(token), ...(init.headers as Record<string, string> | undefined) },
     }));
     if (
-      response.status === 401 &&
+      (response.status === 401 || response.status === 403) &&
       !retried &&
       this.auth.token() === token &&
       (await this.auth.refreshSession())

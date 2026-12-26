@@ -72,12 +72,23 @@ export type AuthSessionVerdict =
   | 'refused'
   | 'gone';
 
+/** Result of making the current access token usable for an authenticated request. */
+export type SessionEnsureResult =
+  | { status: 'ready'; token: string; userId: string }
+  | { status: 'absent' }
+  | { status: 'expired' }
+  | { status: 'offline' }
+  | { status: 'unavailable' };
+
 export interface CloudAuth {
   configured: boolean;
   /** The adapter detaches server revocation and awaits only durable local cleanup. */
   readonly localSignOutOnly?: boolean;
   hydrate?(): Promise<CloudUser | null>;
   token?(): string | null;
+  /** Refresh an expired access token when a refresh token can still renew it. */
+  ensureAccessToken?(): Promise<SessionEnsureResult>;
+  refreshSession?(): Promise<boolean>;
   getUser(): Promise<CloudUser | null>;
   probeAccount?(): Promise<'exists' | 'gone' | 'unknown'>;
   inspectSession?(): Promise<AuthSessionVerdict>;

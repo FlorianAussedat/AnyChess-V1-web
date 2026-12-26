@@ -603,6 +603,8 @@ describe('Lot 04 SQLite cloud backup', () => {
       const copied = formatSqliteCloudBackupDiagnostic(diagnostic);
       assert.match(copied, /etape: consultation/);
       assert.match(copied, /code: sqlite_cloud_backup_app_unknown/);
+      assert.match(copied, /version: 0\.1\.0/);
+      assert.match(copied, /versionCode: 4/);
       assert.doesNotMatch(copied, /eyJ|Bearer|password|@/);
       const redacted = sqliteCloudBackupDiagnostic(new Error('Bearer eyJhbGciOiJIUzI1NiJ9.secret'), 'list');
       assert.equal(redacted.code, 'sqlite_cloud_backup_unavailable');
@@ -631,6 +633,60 @@ describe('Lot 04 SQLite cloud backup', () => {
           error.step === 'transfert',
       );
       assert.equal(remote.rows.length, 0);
+    } finally {
+      setSqliteCloudBackupContextForTests(null);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps a transfer failure on the transfer step instead of preparation', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lot04-step-'));
+    const activeDb = join(root, 'account.db');
+    const remote = memoryRemote();
+    remote.upload = async () => {
+      throw new Error("Creating blobs from 'ArrayBuffer' and 'ArrayBufferView' are not supported");
+    };
+    try {
+      await openAccount(activeDb, 'space-local', true);
+      setSqliteCloudBackupContextForTests(
+        context({ root: join(root, 'backups'), activeDb, spaceId: 'space-local', remote, adopted: [] }),
+      );
+      await assert.rejects(
+        () => createSqliteCloudBackup(),
+        (error: unknown) =>
+          error instanceof SqliteCloudBackupError &&
+          error.code === 'sqlite_cloud_binary_body_unsupported' &&
+          error.step === 'transfert',
+      );
+    } finally {
+      setSqliteCloudBackupContextForTests(null);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('copies snapshot bytes exactly, including a view offset', async () => {
+    const { sqliteCloudBinaryBody } = await import('../sqliteCloudBackupRemote.ts');
+    const source = new Uint8Array([9, 8, 7, 6, 5]);
+    const view = source.subarray(1, 4);
+    const body = new Uint8Array(sqliteCloudBinaryBody(view));
+    assert.deepEqual([...body], [8, 7, 6]);
+  });
+
+  it('produces the same digest for two snapshots of unchanged business data', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lot04-digest-'));
+    const activeDb = join(root, 'account.db');
+    const backupRoot = join(root, 'backups');
+    const remote = memoryRemote();
+    try {
+      await openAccount(activeDb, 'space-local', true);
+      setSqliteCloudBackupContextForTests(
+        context({ root: backupRoot, activeDb, spaceId: 'space-local', remote, adopted: [] }),
+      );
+      const first = await createSqliteCloudBackup();
+      const second = await createSqliteCloudBackup();
+      assert.equal(second.deduped, true);
+      assert.equal(second.meta.contentSha256, first.meta.contentSha256);
+      assert.equal(remote.rows.length, 1);
     } finally {
       setSqliteCloudBackupContextForTests(null);
       await rm(root, { recursive: true, force: true });

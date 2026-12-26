@@ -61,7 +61,8 @@ describe('SQLite preview transitive startup graph', () => {
     assert.match(backups, /sauvegardes-cloud-create/);
     assert.match(backups, /sauvegardes-cloud-diagnostic/);
     assert.match(backups, /sauvegardes-cloud-copy/);
-    assert.match(backups, /setCloudNote\(code === 'sqlite_cloud_backup_integrity'/);
+    assert.match(backups, /code === 'sqlite_cloud_backup_integrity'/);
+    assert.match(backups, /backup\.cloudIntegrity/);
     assert.doesNotMatch(backups, /setError\(code === 'sqlite_cloud_backup_integrity'/);
     assert.doesNotMatch(backups, /AsyncStorage/);
     const session = readFileSync(join(mobileRoot, 'lib/sqlitePreview/guestBackupSession.ts'), 'utf8');

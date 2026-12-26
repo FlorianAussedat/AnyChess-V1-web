@@ -314,6 +314,16 @@ export class CloudSyncEngine {
     return token?.trim() || null;
   }
 
+  /** Renew an expired session before an authenticated request. */
+  async ensureCloudAccessToken(): Promise<import('./types.ts').SessionEnsureResult> {
+    const auth = this.auth as { ensureAccessToken?: () => Promise<import('./types.ts').SessionEnsureResult> };
+    if (typeof auth.ensureAccessToken === 'function') return auth.ensureAccessToken();
+    const token = this.getAccessToken();
+    const userId = this.state.user?.id;
+    if (!token || !userId) return { status: 'absent' };
+    return { status: 'ready', token, userId };
+  }
+
   /** Best-effort session refresh for community / REST adapters sharing this engine. */
   async refreshAccessToken(): Promise<boolean> {
     const auth = this.auth as { refreshSession?: () => Promise<boolean> };

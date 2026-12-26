@@ -636,3 +636,75 @@ it('cancels a scheduled retry when a manual synchronization has already complete
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(reads, confirmedReads);
 });
+
+function jwtWithExp(exp: number): string {
+  const payload = Buffer.from(JSON.stringify({ sub: 'A', exp })).toString('base64url');
+  return `aaa.${payload}.sig`;
+}
+
+it('refreshes an expired access token before profile and backup requests', async () => {
+  let session: CloudSession = {
+    accessToken: jwtWithExp(Math.floor(Date.now() / 1000) - 30),
+    refreshToken: 'refresh',
+    user: { id: 'A', email: 'a@example.com' },
+  };
+  const auth = new SupabaseCloudAuth({
+    load: async () => session,
+    save: async (next) => {
+      if (next) session = next;
+    },
+  });
+  await auth.hydrate();
+  let refreshes = 0;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('grant_type=refresh_token')) {
+      refreshes += 1;
+      return Response.json({
+        access_token: 'A-access',
+        refresh_token: 'refresh-2',
+        user: { id: 'A', email: 'a@example.com' },
+      });
+    }
+    return Response.json({ id: 'A' });
+  };
+  const first = auth.ensureAccessToken();
+  const second = auth.ensureAccessToken();
+  const [a, b] = await Promise.all([first, second]);
+  assert.equal(a.status, 'ready');
+  assert.equal(b.status, 'ready');
+  assert.equal(refreshes, 1);
+  assert.equal(session.accessToken, 'A-access');
+});
+
+it('renews the session when Auth answers an expired token with 403 bad_jwt', async () => {
+  let session: CloudSession = {
+    accessToken: 'expired-access',
+    refreshToken: 'refresh',
+    user: { id: 'A', email: 'a@example.com' },
+  };
+  const auth = new SupabaseCloudAuth({
+    load: async () => session,
+    save: async (next) => {
+      if (next) session = next;
+    },
+  });
+  await auth.hydrate();
+  let userReads = 0;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('grant_type=refresh_token')) {
+      return Response.json({
+        access_token: 'A-access',
+        refresh_token: 'refresh-2',
+        user: { id: 'A', email: 'a@example.com' },
+      });
+    }
+    userReads += 1;
+    if (userReads === 1) {
+      return Response.json({ code: 403, error_code: 'bad_jwt', msg: 'invalid JWT: token is expired' }, { status: 403 });
+    }
+    return Response.json({ id: 'A' });
+  };
+  assert.equal(await auth.inspectSession(), 'renewed');
+  assert.equal(session.accessToken, 'A-access');
+  assert.equal(userReads, 2);
+});
