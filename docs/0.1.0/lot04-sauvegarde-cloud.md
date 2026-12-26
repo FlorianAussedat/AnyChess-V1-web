@@ -50,3 +50,15 @@ Le détail des défauts est dans `docs/0.1.0/lot04-fiabilisation.md`. Preview pa
 APK construite depuis `38c6a26c6cd786a5eb0fb9dbd5bfa6e181c26ee7`. SHA-256 : `3b205d34b33f664052e8e7e073331eacdd58058fd6aede71194b83c4fbabd697`. Certificat inchangé. Recette : `docs/0.1.0/lot04-recette-pixel.md`.
 
 La PR du lot 03 reste ouverte. Aucune fusion. Lot 04 reste NO-GO tant que la recette Pixel vc3 n’est pas réussie.
+
+## Recette Pixel vc3
+
+La consultation cloud a échoué avec un jeton expiré. Auth répondait `403 bad_jwt`, et l’application ne renouvelait la session que sur `401`. Après reconnexion, la création s’arrêtait avant l’envoi Storage. React Native 0.81.5 refuse un Blob construit depuis un `Uint8Array`. Les deux échecs affichaient `sqlite_cloud_backup_unavailable`.
+
+## Preview vc4
+
+Preview passe à versionCode `4` pour s’installer par-dessus la vc3. La session expirée est renouvelée une fois. L’envoi utilise un `ArrayBuffer`. Le diagnostic conserve l’étape réelle.
+
+APK construite depuis `b57fa67da16103bb3322e48b88751f72b1d9a822`. SHA-256 : `a0421f40a4d4c508c86f6939435b0dbf671655f199d2b2d578bc8f36587749ba`. Certificat inchangé. Recette : `docs/0.1.0/lot04-recette-pixel.md`.
+
+Lot 04 reste NO-GO tant que la recette Pixel vc4 n’est pas réussie.
