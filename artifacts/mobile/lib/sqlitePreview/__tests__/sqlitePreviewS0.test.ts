@@ -37,7 +37,7 @@ describe('SQLite preview S0 isolation', () => {
     assert.equal(dev.expo.name, 'AnyChess Dev');
     assert.equal(preview.expo.version, '0.1.0');
     assert.equal(dev.expo.version, '0.1.0');
-    assert.equal(preview.expo.android.versionCode, 2);
+    assert.equal(preview.expo.android.versionCode, 3);
     assert.equal(dev.expo.android.versionCode, 1);
     assert.equal(preview.expo.android.allowBackup, false);
     assert.equal(dev.expo.android.allowBackup, false);

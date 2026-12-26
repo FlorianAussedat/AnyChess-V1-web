@@ -15,7 +15,8 @@ Ce lot ajoute une copie cloud explicite de la base SQLite du compte connecté. I
 - Avant le remplacement, une sauvegarde locale de génération est créée. L’ancien fichier reste à côté de la base jusqu’à vérification.
 - Une copie identique n’est pas réécrite. Un objet déjà présent n’est pas écrasé.
 - Une interruption d’envoi reprend le même objet au prochain essai, après contrôle de l’empreinte.
-- Une interruption de restauration remet le fichier précédent.
+- Une interruption de restauration remet le fichier précédent. La base active n’est pas supprimée avant que cette copie soit revenue et vérifiée.
+- Si la remise en place échoue, le journal reste en place et l’application ne rouvre pas une base de remplacement.
 - Une restauration suivante conserve la copie locale précédente sous `.cloud-pre-restore.retained`.
 
 ## Distant
@@ -34,13 +35,16 @@ Mes sauvegardes propose la copie cloud lorsque le compte est connecté. L’invi
 
 La recette Pixel du 26 décembre 2026 a créé une sauvegarde locale valide à 13h02, heure de Sydney. La consultation et la création cloud ont échoué sans aucun appel `/rest/v1` ni `/storage/v1`. La table et le bucket sont restés vides. Dans l’APK vc1, `sqliteCloudAppIdFromEnv` lisait `process.env` par un objet dynamique. La transformation de production n’inline pas cette lecture, donc l’application Preview levait `sqlite_cloud_backup_app_unknown` avant la préparation de l’archive. La vc2 lit `process.env.EXPO_PUBLIC_ANYCHESS_VARIANT` et `process.env.EXPO_PUBLIC_APP_CLIENT` de façon statique.
 
-## Vérifications
+## Vérifications avant vc3
 
-- `pnpm test` : 3225 succès.
-- `tsc -p tsconfig.json --noEmit` : succès.
-- Tests Lot 04 : 10 succès, dont la lecture statique de l’identité Preview, le diagnostic sans secret, et l’étape de transfert. Création, dédoublonnage, restauration après changement d’espace, seconde restauration, reprise d’un envoi interrompu, refus d’empreinte, refus d’une autre application et d’un autre propriétaire, retour arrière après interruption, refus de l’invité.
-- Suite SQLite Node : 211 succès et les 5 échecs déjà présents (couverture du store privé, contrat structurel, trois délais vc6).
+- Tests Lot 04 : 13 succès, dont la reprise après mort de processus, la conservation de l’originale si la remise en place échoue, et le refus de rouvrir une base de remplacement.
+- Tests Lot 03 relancés : 49 succès.
+- `tsc -p tsconfig.json --noEmit` et `tsc -p tsconfig.tests.json --noEmit` dans `artifacts/mobile` : succès.
+- Suite SQLite Node : 224 succès. Les 5 échecs déjà documentés auparavant n’ont pas été reproduits dans ce passage.
 - Tests Metro SQLite : 8 succès.
-- Après la reprise d’envoi et la seconde restauration : `pnpm test` 3225 succès, typecheck succès, tests Lot 04 6 succès, Metro 8 succès. La suite SQLite Node garde les 5 échecs déjà présents.
+- `pnpm test` : 3223 succès et 2 échecs hors lot, reproduits ensuite isolément. `openingStatsPr05Validation` dépasse `r10.writeMs < 15_000`. `postGameGrade.engine` reprend avec `engine-no-mate`. Ces deux tests ne sont pas modifiés.
+- `pnpm typecheck` à la racine reste arrêté par les erreurs `TS5097` de `artifacts/api-server`. `artifacts/mockup-sandbox` garde 2 erreurs `TS2322`. Hors lot 04.
 
-La PR du lot 03 reste ouverte. Aucune fusion.
+Le détail des défauts est dans `docs/0.1.0/lot04-fiabilisation.md`. Preview passe à versionCode `3` pour s’installer par-dessus la vc2.
+
+La PR du lot 03 reste ouverte. Aucune fusion. Lot 04 reste NO-GO tant que la recette Pixel vc3 n’est pas réussie.

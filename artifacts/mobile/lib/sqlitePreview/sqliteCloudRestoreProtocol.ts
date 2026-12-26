@@ -2,6 +2,7 @@
  * Replace the active owner database with a verified cloud snapshot.
  * The previous file stays recoverable until the restored file matches its digest.
  * A different space id is accepted only when the owner and generation match.
+ * Rollback never deletes the original database before that copy is back in place.
  */
 import type { BackupFs } from './backupFs.ts';
 import { backupDirname, joinBackupPath } from './backupFs.ts';
@@ -42,17 +43,52 @@ async function familyPresent(fs: BackupFs, path: string): Promise<boolean> {
 }
 
 async function moveFamily(fs: BackupFs, from: string, to: string): Promise<void> {
-  for (const suffix of SIDECARS) {
-    const source = `${from}${suffix}`;
-    if (!(await fs.exists(source))) continue;
-    if (await fs.exists(`${to}${suffix}`)) throw new Error('sqlite_cloud_restore_target_exists');
-    await fs.rename(source, `${to}${suffix}`);
+  const moved: string[] = [];
+  try {
+    for (const suffix of SIDECARS) {
+      const source = `${from}${suffix}`;
+      const target = `${to}${suffix}`;
+      if (!(await fs.exists(source))) continue;
+      if (await fs.exists(target)) throw new Error('sqlite_cloud_restore_target_exists');
+      await fs.rename(source, target);
+      moved.push(suffix);
+    }
+  } catch (error) {
+    for (const suffix of moved.reverse()) {
+      const source = `${from}${suffix}`;
+      const target = `${to}${suffix}`;
+      if ((await fs.exists(target)) && !(await fs.exists(source))) {
+        await fs.rename(target, source).catch(() => undefined);
+      }
+    }
+    throw error;
   }
 }
 
 async function removeFamily(fs: BackupFs, path: string): Promise<void> {
   for (const suffix of SIDECARS) {
     await fs.remove(`${path}${suffix}`);
+  }
+}
+
+/** Rejoin sidecars with the database file they were moved away from. */
+async function reuniteFamily(fs: BackupFs, left: string, right: string): Promise<void> {
+  const leftDb = await fs.exists(left);
+  const rightDb = await fs.exists(right);
+  if (leftDb && !rightDb) {
+    for (const suffix of SIDECARS) {
+      if (!suffix) continue;
+      if ((await fs.exists(`${right}${suffix}`)) && !(await fs.exists(`${left}${suffix}`))) {
+        await fs.rename(`${right}${suffix}`, `${left}${suffix}`);
+      }
+    }
+  } else if (rightDb && !leftDb) {
+    for (const suffix of SIDECARS) {
+      if (!suffix) continue;
+      if ((await fs.exists(`${left}${suffix}`)) && !(await fs.exists(`${right}${suffix}`))) {
+        await fs.rename(`${left}${suffix}`, `${right}${suffix}`);
+      }
+    }
   }
 }
 
@@ -80,6 +116,17 @@ async function digestOf(runtime: GenerationBackupRuntime, path: string): Promise
   return runtime.sha256(await runtime.fs.readBytes(path));
 }
 
+async function assertOriginalSnapshot(
+  runtime: GenerationBackupRuntime,
+  path: string,
+  journal: CloudRestoreJournal,
+): Promise<void> {
+  if (!(await runtime.fs.exists(path))) throw new Error('sqlite_cloud_restore_rollback_failed');
+  const bytes = await runtime.fs.readBytes(path);
+  if (bytes.byteLength === 0) throw new Error('sqlite_cloud_restore_rollback_failed');
+  await runtime.validateSnapshot(path, journal.currentSpaceId, journal.currentGeneration, journal.currentOwner);
+}
+
 async function rotatePreviousCloudRollback(
   runtime: GenerationBackupRuntime,
   activeDb: string,
@@ -90,27 +137,64 @@ async function rotatePreviousCloudRollback(
   if (!(await familyPresent(fs, rollbackDb))) return;
   if (!(await fs.exists(activeDb))) throw new Error('sqlite_cloud_restore_rollback_failed');
   await runtime.validateSnapshot(activeDb, current.spaceId, current.generation, current.owner);
+  if (!(await fs.exists(rollbackDb))) throw new Error('sqlite_cloud_restore_rollback_failed');
   const retained = `${rollbackDb}.retained`;
-  if (await familyPresent(fs, retained)) await removeFamily(fs, retained);
+  if (await familyPresent(fs, retained)) {
+    // Keep the older retained copy until the current active database is verified.
+    // It is replaced only after that verification, and never while the active file is missing.
+    await removeFamily(fs, retained);
+  }
   await moveFamily(fs, rollbackDb, retained);
 }
 
+/**
+ * Put the original database back.
+ * The active file is moved aside first. It is deleted only after the original copy is restored and verified.
+ */
 async function rollback(runtime: GenerationBackupRuntime, journal: CloudRestoreJournal): Promise<void> {
   const fs = runtime.fs;
-  if (journal.hadActive) {
-    if (await familyPresent(fs, journal.rollbackDb)) {
-      if (await fs.exists(journal.activeDb)) await removeFamily(fs, journal.activeDb);
-      await moveFamily(fs, journal.rollbackDb, journal.activeDb);
+  await reuniteFamily(fs, journal.activeDb, journal.rollbackDb);
+  await reuniteFamily(fs, journal.candidateDb, journal.activeDb);
+
+  if (!journal.hadActive) {
+    if (await fs.exists(journal.activeDb)) {
+      const digest = await digestOf(runtime, journal.activeDb).catch(() => null);
+      if (digest === journal.sha256) await removeFamily(fs, journal.activeDb);
     }
-    await runtime.validateSnapshot(
-      journal.activeDb,
-      journal.currentSpaceId,
-      journal.currentGeneration,
-      journal.currentOwner,
-    );
-  } else if (await fs.exists(journal.activeDb)) {
-    await removeFamily(fs, journal.activeDb);
+    if (await fs.exists(journal.candidateDb)) await removeFamily(fs, journal.candidateDb);
+    return;
   }
+
+  const rollbackPresent = await fs.exists(journal.rollbackDb);
+  if (!rollbackPresent) {
+    if (!(await fs.exists(journal.activeDb))) throw new Error('sqlite_cloud_restore_rollback_failed');
+    await assertOriginalSnapshot(runtime, journal.activeDb, journal);
+    if (await fs.exists(journal.candidateDb)) await removeFamily(fs, journal.candidateDb);
+    return;
+  }
+
+  await assertOriginalSnapshot(runtime, journal.rollbackDb, journal);
+
+  if (!(await fs.exists(journal.activeDb))) {
+    await moveFamily(fs, journal.rollbackDb, journal.activeDb);
+    await assertOriginalSnapshot(runtime, journal.activeDb, journal);
+    if (await fs.exists(journal.candidateDb)) await removeFamily(fs, journal.candidateDb);
+    return;
+  }
+
+  const discard = `${journal.activeDb}.cloud-discard-${await runtime.randomHex(3)}`;
+  await moveFamily(fs, journal.activeDb, discard);
+  try {
+    await moveFamily(fs, journal.rollbackDb, journal.activeDb);
+    await assertOriginalSnapshot(runtime, journal.activeDb, journal);
+  } catch (error) {
+    if (!(await fs.exists(journal.activeDb)) && (await fs.exists(discard))) {
+      await moveFamily(fs, discard, journal.activeDb);
+    }
+    throw error;
+  }
+  if (!(await fs.exists(journal.activeDb))) throw new Error('sqlite_cloud_restore_rollback_failed');
+  await removeFamily(fs, discard);
   if (await fs.exists(journal.candidateDb)) await removeFamily(fs, journal.candidateDb);
 }
 
@@ -194,6 +278,9 @@ export async function restoreVerifiedCloudSnapshot(
     }
   } catch (error) {
     await rollback(runtime, journal);
+    if (journal.hadActive && !(await runtime.fs.exists(journal.activeDb))) {
+      throw new Error('sqlite_cloud_restore_rollback_failed');
+    }
     await clearJournal(runtime.fs, input.root);
     throw error;
   }
@@ -211,11 +298,21 @@ export async function resumeInterruptedCloudRestore(
   if (!(await runtime.fs.exists(root))) return 'idle';
   const journal = await readJournal(runtime.fs, root);
   if (!journal) return 'idle';
-  if (journal.currentOwner !== identity.owner || journal.currentGeneration !== identity.generation) {
+  const spaceAccepted =
+    journal.currentSpaceId === identity.spaceId ||
+    (journal.phase === 'swapped' && journal.backupSpaceId === identity.spaceId);
+  if (
+    journal.currentOwner !== identity.owner ||
+    journal.currentGeneration !== identity.generation ||
+    !spaceAccepted
+  ) {
     throw new Error('sqlite_cloud_restore_identity_mismatch');
   }
   if (journal.phase !== 'swapped') {
     await rollback(runtime, journal);
+    if (journal.hadActive && !(await runtime.fs.exists(journal.activeDb))) {
+      throw new Error('sqlite_cloud_restore_rollback_failed');
+    }
     await clearJournal(runtime.fs, root);
     return 'rolled-back';
   }
@@ -232,6 +329,9 @@ export async function resumeInterruptedCloudRestore(
     return 'completed';
   } catch (error) {
     await rollback(runtime, journal);
+    if (journal.hadActive && !(await runtime.fs.exists(journal.activeDb))) {
+      throw new Error('sqlite_cloud_restore_rollback_failed');
+    }
     await clearJournal(runtime.fs, root);
     throw error;
   }

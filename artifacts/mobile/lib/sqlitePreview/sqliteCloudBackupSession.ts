@@ -20,7 +20,9 @@ import {
 } from './sqliteCloudBackupRemote.ts';
 import {
   finishCloudRestoreJournal,
+  readCloudRestoreJournal,
   restoreVerifiedCloudSnapshot,
+  resumeInterruptedCloudRestore,
 } from './sqliteCloudRestoreProtocol.ts';
 
 export type SqliteCloudBackupContext = {
@@ -272,13 +274,22 @@ export async function restoreSqliteCloudBackup(backupId: string): Promise<Sqlite
 
     if (!injected) await createGuestGenerationBackup();
     await current.closeActive();
+    const identity = { owner: current.owner, spaceId: current.spaceId, generation: current.generation };
     try {
+      const pending = await readCloudRestoreJournal(current.runtime, current.root);
+      if (pending) {
+        const resumed = await resumeInterruptedCloudRestore(current.runtime, current.root, identity);
+        if (resumed === 'completed') {
+          await current.adoptRestoredSpace(pending.backupSpaceId);
+          await finishCloudRestoreJournal(current.runtime, current.root);
+        }
+      }
       await restoreVerifiedCloudSnapshot(current.runtime, {
         root: current.root,
         activeDb: current.activeDb,
         bytes,
         sha256: meta.contentSha256,
-        current: { owner: current.owner, spaceId: current.spaceId, generation: current.generation },
+        current: identity,
         backup: { owner: meta.owner, spaceId: meta.spaceId, generation: meta.generation },
       });
       await current.adoptRestoredSpace(meta.spaceId);
@@ -286,7 +297,15 @@ export async function restoreSqliteCloudBackup(backupId: string): Promise<Sqlite
       await current.reopen();
       return meta;
     } catch (error) {
-      await current.reopen().catch(() => undefined);
+      try {
+        const pending = await readCloudRestoreJournal(current.runtime, current.root);
+        if (pending) await resumeInterruptedCloudRestore(current.runtime, current.root, identity);
+      } catch {
+        // Keep the original failure. The journal stays until the original file is back.
+      }
+      if (await current.runtime.fs.exists(current.activeDb)) {
+        await current.reopen().catch(() => undefined);
+      }
       throw sqliteCloudBackupFailure(error, 'restauration');
     }
   } catch (error) {

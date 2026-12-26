@@ -320,6 +320,187 @@ describe('Lot 04 SQLite cloud backup', () => {
     }
   });
 
+  it('restores the original database after a restore interrupted by process death', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lot04-death-'));
+    const activeDb = join(root, 'account.db');
+    const backupRoot = join(root, 'backups');
+    const runtime = createNodeGenerationBackupRuntime();
+    try {
+      await openAccount(activeDb, 'space-local', true);
+      const before = await readFile(activeDb);
+      const candidate = join(root, 'snapshot.db');
+      await runtime.snapshotSource(activeDb, candidate);
+      const bytes = await runtime.fs.readBytes(candidate);
+      const sha256 = await runtime.sha256(bytes);
+      const candidateDb = `${activeDb}.cloud-candidate`;
+      const rollbackDb = `${activeDb}.cloud-pre-restore`;
+      await runtime.fs.mkdir(backupRoot);
+      await runtime.fs.writeExclusive(candidateDb, bytes);
+      await runtime.fs.rename(activeDb, rollbackDb);
+      await runtime.fs.writeText(
+        join(backupRoot, 'cloud-restore.journal.json'),
+        JSON.stringify({
+          phase: 'active-moved',
+          activeDb,
+          candidateDb,
+          rollbackDb,
+          hadActive: true,
+          currentOwner: OWNER,
+          currentSpaceId: 'space-local',
+          currentGeneration: '1',
+          backupOwner: OWNER,
+          backupSpaceId: 'space-local',
+          backupGeneration: '1',
+          sha256,
+        }),
+      );
+      assert.equal(await runtime.fs.exists(activeDb), false);
+      assert.equal(
+        await resumeInterruptedCloudRestore(runtime, backupRoot, {
+          owner: OWNER,
+          spaceId: 'space-local',
+          generation: '1',
+        }),
+        'rolled-back',
+      );
+      const after = await readFile(activeDb);
+      assert.equal(Buffer.compare(before, after), 0);
+      const db = NodeOpeningsSqlDatabase.open(activeDb);
+      try {
+        assert.equal((await readGuestBusiness(db, 'space-local')).folderName, 'Dossier Essai');
+      } finally {
+        await db.close();
+      }
+      assert.equal(await runtime.fs.exists(rollbackDb), false);
+      assert.equal(await runtime.fs.exists(join(backupRoot, 'cloud-restore.journal.json')), false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps the original database when putting it back fails', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lot04-rollback-fail-'));
+    const activeDb = join(root, 'account.db');
+    const backupRoot = join(root, 'backups');
+    const runtime = createNodeGenerationBackupRuntime();
+    try {
+      await openAccount(activeDb, 'space-local', true);
+      const before = await readFile(activeDb);
+      const candidate = join(root, 'snapshot.db');
+      await runtime.snapshotSource(activeDb, candidate);
+      const bytes = await runtime.fs.readBytes(candidate);
+      const sha256 = await runtime.sha256(bytes);
+      const candidateDb = `${activeDb}.cloud-candidate`;
+      const rollbackDb = `${activeDb}.cloud-pre-restore`;
+      await runtime.fs.mkdir(backupRoot);
+      await runtime.fs.writeExclusive(candidateDb, bytes);
+      await runtime.fs.rename(activeDb, rollbackDb);
+      await runtime.fs.writeExclusive(activeDb, bytes);
+      await runtime.fs.writeText(
+        join(backupRoot, 'cloud-restore.journal.json'),
+        JSON.stringify({
+          phase: 'swapped',
+          activeDb,
+          candidateDb,
+          rollbackDb,
+          hadActive: true,
+          currentOwner: OWNER,
+          currentSpaceId: 'space-local',
+          currentGeneration: '1',
+          backupOwner: OWNER,
+          backupSpaceId: 'space-other',
+          backupGeneration: '1',
+          sha256,
+        }),
+      );
+      const originalRename = runtime.fs.rename.bind(runtime.fs);
+      runtime.fs.rename = async (from, to) => {
+        if (from === rollbackDb && to === activeDb) throw new Error('simulated-rename-failure');
+        return originalRename(from, to);
+      };
+      await assert.rejects(
+        () =>
+          resumeInterruptedCloudRestore(runtime, backupRoot, {
+            owner: OWNER,
+            spaceId: 'space-local',
+            generation: '1',
+          }),
+        /simulated-rename-failure|sqlite_cloud_restore_digest_mismatch|identity/,
+      );
+      assert.equal(await runtime.fs.exists(rollbackDb), true);
+      assert.equal(Buffer.compare(before, await readFile(rollbackDb)), 0);
+      assert.equal(await runtime.fs.exists(activeDb), true);
+      assert.equal(await runtime.fs.exists(join(backupRoot, 'cloud-restore.journal.json')), true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('does not reopen a replacement database over a displaced original', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lot04-reopen-'));
+    const activeDb = join(root, 'account.db');
+    const backupRoot = join(root, 'backups');
+    const remote = memoryRemote();
+    const runtime = createNodeGenerationBackupRuntime();
+    let reopened = 0;
+    try {
+      await openAccount(activeDb, 'space-local', true);
+      const before = await readFile(activeDb);
+      setSqliteCloudBackupContextForTests({
+        runtime,
+        root: backupRoot,
+        activeDb,
+        appId: 'preview',
+        userId: USER,
+        owner: OWNER,
+        spaceId: 'space-local',
+        generation: '1',
+        remote,
+        closeActive: async () => undefined,
+        adoptRestoredSpace: async () => undefined,
+        reopen: async () => {
+          reopened += 1;
+          if (!(await runtime.fs.exists(activeDb))) {
+            await openAccount(activeDb, 'space-local', true);
+          }
+        },
+      });
+      const created = await createSqliteCloudBackup();
+      const originalRename = runtime.fs.rename.bind(runtime.fs);
+      let movedAside = false;
+      runtime.fs.rename = async (from, to) => {
+        if (movedAside && from.includes('.cloud-candidate') && to === activeDb) {
+          throw new Error('simulated-swap-failure');
+        }
+        if (movedAside && from.endsWith('.cloud-pre-restore') && to === activeDb) {
+          throw new Error('simulated-rollback-rename-failure');
+        }
+        const result = await originalRename(from, to);
+        if (from === activeDb && to.endsWith('.cloud-pre-restore')) movedAside = true;
+        return result;
+      };
+      await assert.rejects(() => restoreSqliteCloudBackup(created.meta.id), /simulated-rollback-rename-failure/);
+      assert.equal(reopened, 0);
+      assert.equal(await runtime.fs.exists(activeDb), false);
+      const rollbackDb = `${activeDb}.cloud-pre-restore`;
+      assert.equal(await runtime.fs.exists(rollbackDb), true);
+      assert.equal(Buffer.compare(before, await readFile(rollbackDb)), 0);
+      runtime.fs.rename = originalRename;
+      assert.equal(
+        await resumeInterruptedCloudRestore(runtime, backupRoot, {
+          owner: OWNER,
+          spaceId: 'space-local',
+          generation: '1',
+        }),
+        'rolled-back',
+      );
+      assert.equal(Buffer.compare(before, await readFile(activeDb)), 0);
+    } finally {
+      setSqliteCloudBackupContextForTests(null);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('refuses a guest owner before any upload', async () => {
     const remote = memoryRemote();
     setSqliteCloudBackupContextForTests({

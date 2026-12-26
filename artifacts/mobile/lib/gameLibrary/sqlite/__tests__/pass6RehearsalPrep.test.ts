@@ -43,7 +43,7 @@ const { resolveAndroidVariant, REHEARSAL_PACKAGE } = require('../../../app/andro
 test('pass6: rehearsal is no longer an active Android variant', () => {
   assert.throws(() => resolveAndroidVariant('rehearsal'), /Unknown Android variant/);
   assert.equal(REHEARSAL_PACKAGE, 'com.anychess.storage.rehearsal');
-  assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 2);
+  assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 3);
   assert.equal(resolveAndroidVariant('preview').expo.extra.sqlitePreview, true);
   const eas = JSON.parse(readFileSync(join(root, 'eas.json'), 'utf8'));
   assert.equal(eas.build.rehearsal, undefined);

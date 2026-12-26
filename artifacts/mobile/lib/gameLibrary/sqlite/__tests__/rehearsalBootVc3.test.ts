@@ -283,7 +283,7 @@ test('vc3: PreferencesStore persists without the retired rehearsal marker gate',
 
 test('vc3: rehearsal is archived and Preview stays on the SQLite lineage', () => {
   assert.throws(() => resolveAndroidVariant('rehearsal'), /Unknown Android variant/);
-  assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 2);
+  assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 3);
 });
 
 test('vc3: Preview and Stable still refuse marker_missing with preference residue', async () => {
