@@ -28,13 +28,17 @@ Projet `zqfxnzwtptepulmgpxhb`.
 
 ## Écran
 
-Mes sauvegardes propose la copie cloud lorsque le compte est connecté. L’invité reste limité aux sauvegardes locales.
+Mes sauvegardes propose la copie cloud lorsque le compte est connecté. L’invité reste limité aux sauvegardes locales. Un échec cloud s’affiche dans le bloc Sauvegarde cloud, avec l’étape, le code technique et l’heure. Le diagnostic se copie sans jeton ni mot de passe. Réessayer est proposé lorsque l’échec peut être temporaire.
+
+## Échec de la Preview vc1
+
+La recette Pixel du 26 décembre 2026 a créé une sauvegarde locale valide à 13h02, heure de Sydney. La consultation et la création cloud ont échoué sans aucun appel `/rest/v1` ni `/storage/v1`. La table et le bucket sont restés vides. Dans l’APK vc1, `sqliteCloudAppIdFromEnv` lisait `process.env` par un objet dynamique. La transformation de production n’inline pas cette lecture, donc l’application Preview levait `sqlite_cloud_backup_app_unknown` avant la préparation de l’archive. La vc2 lit `process.env.EXPO_PUBLIC_ANYCHESS_VARIANT` et `process.env.EXPO_PUBLIC_APP_CLIENT` de façon statique.
 
 ## Vérifications
 
 - `pnpm test` : 3225 succès.
 - `tsc -p tsconfig.json --noEmit` : succès.
-- Tests Lot 04 : 6 succès. Création, dédoublonnage, restauration après changement d’espace, seconde restauration, reprise d’un envoi interrompu, refus d’empreinte, refus d’une autre application et d’un autre propriétaire, retour arrière après interruption, refus de l’invité.
+- Tests Lot 04 : 10 succès, dont la lecture statique de l’identité Preview, le diagnostic sans secret, et l’étape de transfert. Création, dédoublonnage, restauration après changement d’espace, seconde restauration, reprise d’un envoi interrompu, refus d’empreinte, refus d’une autre application et d’un autre propriétaire, retour arrière après interruption, refus de l’invité.
 - Suite SQLite Node : 211 succès et les 5 échecs déjà présents (couverture du store privé, contrat structurel, trois délais vc6).
 - Tests Metro SQLite : 8 succès.
 - Après la reprise d’envoi et la seconde restauration : `pnpm test` 3225 succès, typecheck succès, tests Lot 04 6 succès, Metro 8 succès. La suite SQLite Node garde les 5 échecs déjà présents.
