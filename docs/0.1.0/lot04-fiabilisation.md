@@ -53,6 +53,10 @@ Le test historique de retour arrière dans le même processus est conservé. L�
 
 Les tests Lot 03 de confirmation, corrections, publication de profil, maintien de session, profil partagé et admission d’inscription ont été relancés sur cette branche. Le détail chiffré est dans la section Vérifications de `docs/0.1.0/lot04-sauvegarde-cloud.md`.
 
+## SHA de compilation
+
+La Preview vc3 est construite depuis `38c6a26c6cd786a5eb0fb9dbd5bfa6e181c26ee7`. Le commit suivant n’ajoute que la recette.
+
 ## Verdict
 
 GO pour compiler la Preview 0.1.0 vc3 et lancer la recette Pixel.

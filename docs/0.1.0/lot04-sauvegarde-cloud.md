@@ -47,4 +47,6 @@ La recette Pixel du 26 décembre 2026 a créé une sauvegarde locale valide à 1
 
 Le détail des défauts est dans `docs/0.1.0/lot04-fiabilisation.md`. Preview passe à versionCode `3` pour s’installer par-dessus la vc2.
 
+APK construite depuis `38c6a26c6cd786a5eb0fb9dbd5bfa6e181c26ee7`. SHA-256 : `3b205d34b33f664052e8e7e073331eacdd58058fd6aede71194b83c4fbabd697`. Certificat inchangé. Recette : `docs/0.1.0/lot04-recette-pixel.md`.
+
 La PR du lot 03 reste ouverte. Aucune fusion. Lot 04 reste NO-GO tant que la recette Pixel vc3 n’est pas réussie.
