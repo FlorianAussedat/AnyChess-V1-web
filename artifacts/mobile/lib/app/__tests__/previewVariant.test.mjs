@@ -43,7 +43,7 @@ it('keeps Dev and Preview on the SQLite 0.1.0 lineage', () => {
   assert.equal(dev.expo.extra.sqlitePreview, true);
   assert.equal(preview.expo.extra.sqlitePreview, true);
   assert.equal(dev.expo.version, '0.1.0');
-  assert.equal(preview.expo.android.versionCode, 1);
+  assert.equal(preview.expo.android.versionCode, 3);
   assert.equal(dev.expo.extra.gitSha, 'local');
   const eas = read('../../../eas.json');
   assert.deepEqual(Object.keys(eas.build).sort(), ['development', 'preview']);
@@ -136,7 +136,7 @@ it('resolves Preview and Dev as the only Android identities', () => {
   const configs = ['development','preview'].map(v=>resolveAndroidVariant(v).expo);
   assert.equal(new Set(configs.map(c=>c.android.package)).size,2);
   assert.equal(new Set(configs.map(c=>c.scheme)).size,2);
-  const c=configs[1]; assert.equal(c.name,'AnyChess Preview');assert.equal(c.version,'0.1.0');assert.equal(c.android.package,'com.anychess.next.preview');assert.equal(c.scheme,'anychessnextpreview');assert.equal(c.android.versionCode,1);
+  const c=configs[1]; assert.equal(c.name,'AnyChess Preview');assert.equal(c.version,'0.1.0');assert.equal(c.android.package,'com.anychess.next.preview');assert.equal(c.scheme,'anychessnextpreview');assert.equal(c.android.versionCode,3);
   assert.deepEqual(c.autolinking.exclude,DEV_CLIENT_MODULES);
   assert.ok(c.plugins.includes('./plugins/withPreviewSigning.js'));
   assert.ok(c.plugins.includes('./plugins/withSqlitePreviewGitSha.js'));

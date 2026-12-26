@@ -81,7 +81,7 @@ test('vc2: detection uses APP_CLIENT inline (Lab vc2 lesson) without Constants',
 
 test('vc2: rehearsal is archived and Preview stays on the SQLite lineage', () => {
   assert.throws(() => resolveAndroidVariant('rehearsal'), /Unknown Android variant/);
-  assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 1);
+  assert.equal(resolveAndroidVariant('preview').expo.android.versionCode, 3);
   assert.equal(resolveAndroidVariant('preview').expo.version, '0.1.0');
 });
 

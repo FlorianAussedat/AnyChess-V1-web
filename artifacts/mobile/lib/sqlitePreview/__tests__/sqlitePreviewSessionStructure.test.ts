@@ -594,6 +594,7 @@ describe('SQLite preview structural session isolation', { concurrency: false }, 
   it('keeps restore resume, boot order, and rebind rollback corrections', () => {
     const boot = readFileSync(join(mobileRoot, 'lib/sqlitePreview/boot.ts'), 'utf8');
     const body = boot.slice(boot.indexOf('async function bootOnce'));
+    assert.ok(body.indexOf('await resumeSqliteCloudRestoreState') < body.indexOf('await resumeSqlitePreviewOwnerBackupState'));
     assert.ok(body.indexOf('await resumeSqlitePreviewOwnerBackupState') < body.indexOf('await readBootAccountSpace'));
     const session = readFileSync(join(mobileRoot, 'lib/sqlitePreview/guestBackupSession.ts'), 'utf8');
     assert.match(session, /recoverActiveFromRollback/);

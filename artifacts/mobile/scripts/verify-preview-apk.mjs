@@ -15,7 +15,7 @@ const EXPECTED = require('../signing/next-preview-release-cert.json');
 export const DEFAULTS = {
   packageName: 'com.anychess.next.preview',
   versionName: '0.1.0',
-  versionCode: 1,
+  versionCode: 3,
   abi: 'arm64-v8a',
   certSha256: EXPECTED.certSha256,
   stockfishPath: 'lib/arm64-v8a/libstockfish.so',

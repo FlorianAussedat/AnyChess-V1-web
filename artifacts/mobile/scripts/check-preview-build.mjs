@@ -26,7 +26,7 @@ export function checkPreviewBuild({ env = process.env, local = false, requireEas
   }
   const config = resolveAndroidVariant('preview', selected).expo;
   if (config.android.package !== 'com.anychess.next.preview' || config.version !== '0.1.0' ||
-      config.android.versionCode !== 1 || config.scheme !== 'anychessnextpreview' ||
+      config.android.versionCode !== 3 || config.scheme !== 'anychessnextpreview' ||
       config.slug !== 'anychess') {
     throw Error('Preview identity is not the 0.1.0 next lineage');
   }
