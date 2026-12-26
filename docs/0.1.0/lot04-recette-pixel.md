@@ -6,7 +6,7 @@ APK : AnyChess Preview `com.anychess.next.preview`, version `0.1.0`, versionCode
 SHA embarqué : `b57fa67da16103bb3322e48b88751f72b1d9a822`.
 SHA-256 de l’APK : `a0421f40a4d4c508c86f6939435b0dbf671655f199d2b2d578bc8f36587749ba`.
 Certificat : `93:68:95:39:C5:DF:31:60:47:0B:C5:A0:BC:D0:EF:3A:6B:E2:FA:5B:8D:29:30:36:E1:E0:E1:2E:74:35:A3:4B`.
-Lien temporaire : https://situations-morgan-characteristics-preliminary.trycloudflare.com/AnyChess-Preview-0.1.0-vc4-b57fa67d.apk
+Lien temporaire : https://upgrade-will-aircraft-groove.trycloudflare.com/AnyChess-Preview-0.1.0-vc4-b57fa67d.apk
 
 Cette APK contient le lot 03, le lot 04, le renouvellement de session et l’envoi binaire corrigé. Elle s’installe par-dessus la Preview vc3, avec le même paquet et le même certificat. Les données locales de la vc3 doivent rester en place. La synchronisation métier reste désactivée. Ne pas installer un fichier dont le SHA-256 diffère.
 
