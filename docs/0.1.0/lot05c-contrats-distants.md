@@ -35,6 +35,7 @@ Principes :
 | --- | --- |
 | `artifacts/mobile/lib/sqlitePreview/sync/remote/contract.ts` | Types, limites, erreurs, curseurs, lots |
 | `artifacts/mobile/lib/sqlitePreview/sync/remote/rpcTransport.ts` | Correspondance vers les RPC, sans connexion |
+| `artifacts/mobile/lib/sqlitePreview/sync/remote/consent.ts` | Consentement durable de première publication |
 | `artifacts/mobile/lib/sqlitePreview/sync/remote/validate.ts` | Contrôle des réponses du serveur |
 | `artifacts/mobile/lib/sqlitePreview/sync/remote/session.ts` | Session de protocole sur l’outbox 05B |
 | `artifacts/mobile/lib/sqlitePreview/__tests__/memorySyncServer.ts` | Serveur simulé, réservé aux tests |
@@ -109,6 +110,9 @@ Décision du serveur, dans cet ordre :
 | Tombstone et écriture | `conflict tombstoned`, sauf annotation dont la base est le tombstone |
 | Base différente | `conflict revision_mismatch` |
 | Version de charge inférieure | `conflict payload_downgrade` |
+| Parent absent ou supprimé | `conflict parent_missing` ou `parent_deleted` |
+| Suppression d’un parent ayant des enfants vivants | `conflict has_children` |
+| Cycle de dossiers | `conflict reference_cycle` |
 | Quota dépassé par cette opération | `deferred quota_exceeded`, sans accusé |
 | Sinon | `applied`, révision + 1 |
 
@@ -215,7 +219,7 @@ Une réconciliation interrompue recommence depuis le début avec le même mode. 
 
 ## 13. Première publication
 
-Les données créées avant l’armement n’ont pas d’outbox. Leur publication exige `confirmInitialPublication`. Sans cet accord, la session s’arrête avant de terminer la réconciliation et renvoie `awaitingConfirmation`. En mode `initial`, après la récupération et l’accord, chaque entité locale absente du serveur reçoit une opération `create` de base 0, dossiers d’abord. L’envoi suit les lots ordinaires et reprend après interruption.
+Les données créées avant l’armement n’ont pas d’outbox. Leur publication exige un consentement explicite et durable, décrit dans [fiabilisation](lot05c-fiabilisation.md). Sans cet accord, la session s’arrête avant de terminer la réconciliation et renvoie `awaitingConfirmation`. En mode `initial`, après la récupération et l’accord, chaque entité locale absente du serveur reçoit une opération `create` de base 0, dossiers d’abord. L’envoi suit les lots ordinaires et reprend après interruption.
 
 ## 14. Évolution du schéma
 
@@ -235,8 +239,8 @@ Toutes les RPC prennent `p_request jsonb` et renvoient `jsonb`. Champs communs :
 | `anychess_sync_v1_open` | `restoreEpoch`, `cursor`, `settledSeq` | `protocol`, `spaceEpoch`, `head`, `floor`, `liveCount`, `stateHash`, `generation`, `state`, `mode` |
 | `anychess_sync_v1_push` | `generation`, `settledSeq`, `ops[]`, `confirmMassDelete?` | `head`, `stateHash`, `results[]` |
 | `anychess_sync_v1_lookup` | `generation`, `ops[]` | `results[]`, `null` si inconnu |
-| `anychess_sync_v1_pull` | `generation`, `cursor`, `limit` | `entities[]`, `cursor`, `floor`, `hasMore`, `stateHash` |
-| `anychess_sync_v1_snapshot` | `generation`, `page`, `limit` | `entities[]`, `nextPage`, `resumeCursor`, `total` |
+| `anychess_sync_v1_pull` | `generation`, `cursor`, `limit` | `entities[]`, `cursor`, `floor`, `hasMore`, `stateHash`, `rangeCount`, `pageHash` |
+| `anychess_sync_v1_snapshot` | `generation`, `page`, `limit` | `entities[]`, `nextPage`, `resumeCursor`, `total`, `rangeCount`, `pageHash` |
 | `anychess_sync_v1_complete_reconcile` | `generation`, `cursor`, `settledSeq` | `state`, `generation` |
 
 Résultats d’opération :

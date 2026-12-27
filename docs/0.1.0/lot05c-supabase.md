@@ -23,7 +23,7 @@ erDiagram
 | `entity_kinds` | `entity_kind` | Rang de lecture, versions de charge admises, recréation autorisée |
 | `spaces` | `(user_id, app_id)` | `space_epoch`, `head`, `floor`, `live_count`, `bytes_used`, `quota_bytes`, `chain`, `floor_anchor`, `state_hash` |
 | `installations` | `(user_id, app_id, install_id)` | Génération, état, mode, `restore_epoch`, curseur, `settled_seq`, `receipt_floor`, suivi du snapshot, compteur de suppressions |
-| `entities` | `(user_id, app_id, entity_kind, entity_id)` | Révision, `change_seq`, `deleted`, version, charge texte, empreinte binaire, installation d’origine, ancre |
+| `entities` | `(user_id, app_id, entity_kind, entity_id)` | Révision, `change_seq`, `deleted`, version, charge texte, empreinte binaire, installation d’origine, ancre, parent |
 | `receipts` | `(user_id, app_id, op_id)` | Empreinte de l’enveloppe, résultat, révision, installation, `seq` |
 | `anchors` | `(user_id, app_id, seq)` | Ancres des curseurs remis aux clients |
 
@@ -35,6 +35,7 @@ erDiagram
 | --- | --- |
 | `entities_change_idx` unique `(user_id, app_id, change_seq)` | Lecture incrémentale |
 | `entities_snapshot_idx (user_id, app_id, rank, entity_id)` | Récupération complète |
+| `entities_parent_idx (user_id, app_id, parent_kind, parent_id)` | Contrôle des enfants avant suppression |
 | `entities_tombstone_idx (updated_at) where deleted` | Compactage |
 | `receipts_created_idx (created_at)` | Compactage |
 

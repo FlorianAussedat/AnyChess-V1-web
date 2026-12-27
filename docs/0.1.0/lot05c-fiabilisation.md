@@ -80,7 +80,7 @@ Cause : le client acceptait tout curseur croissant.
 
 ## Limites restantes
 
-- `stateHash` n’est vérifié que lorsqu’aucune opération ni aucun conflit n’est en cours.
+- `stateHash` n’est vérifié que lorsqu’aucune opération ni aucun conflit n’est en cours. Les pages restent contrôlées dans tous les cas.
 - Les ancres ajoutent une écriture par curseur remis.
 - Attendre l’acquittement du parent ajoute un aller-retour par niveau de dépendance.
 - Les entités en conflit après une rupture attendent le mécanisme de résolution de 05E.
@@ -91,3 +91,61 @@ Cause : le client acceptait tout curseur croissant.
 Démontré localement : les cinq reproductions, les invariants ci-dessus et la parité sur PostgreSQL embarqué.
 
 À vérifier sur Supabase : restauration réelle d’une sauvegarde de base, concurrence entre connexions, limites HTTP de taille, coût des ancres et comportement sous charge.
+
+## Deuxième passe
+
+SHA contre-audité : `086236efc6dcd91d0ace0304635bc6d61980c31d`.
+
+| Problème | Avant | Après |
+| --- | --- | --- |
+| Modification pendant l’attente d’accord | Publication sans accord | Aucune publication, accord toujours en attente |
+| Dossier supprimé et partie créée ailleurs | Partie orpheline sans conflit | Conflit `parent_deleted` ou `has_children` |
+| Entité omise en présence d’un autre conflit | Divergence durable | Page refusée, entité récupérée au cycle suivant |
+
+### Consentement de première publication
+
+Cause : `unseeded()` ignorait les entités ayant une opération ouverte, et l’accord n’était qu’un paramètre du cycle.
+
+Le consentement est enregistré dans `sync_meta.remote_consent`. Il est lié au compte, à l’application, à l’installation, à la bibliothèque locale (`space_id`) et à `restore_epoch`. Si l’un de ces éléments change, il redevient non demandé.
+
+| État | Sens |
+| --- | --- |
+| `not_requested` | Aucune demande enregistrée pour cette portée |
+| `pending` | Des données locales attendent une réponse |
+| `deferred` | L’utilisateur a refusé ou reporté |
+| `granted` | Accord explicite donné, publication en cours ou interrompue |
+| `completed` | Première publication terminée, ou bibliothèque vide |
+
+Le besoin d’accord porte sur toute entité locale absente du serveur et toute opération en attente. Une fois demandé, l’accord reste exigé même si ces données sont modifiées ou supprimées. Seuls `initialPublication: 'grant'` ou `decidePublicationConsent(..., 'grant')` l’accordent.
+
+### Références entre entités
+
+Cause : les dépendances n’étaient ordonnées que dans l’outbox locale.
+
+- Une partie référence un dossier par `folderId`, un dossier par `parentId`, une annotation une partie par le préfixe de son identifiant.
+- Le serveur refuse une écriture dont le parent est absent ou supprimé.
+- Le serveur refuse la suppression d’un parent qui a encore des enfants vivants.
+- Le serveur refuse un cycle de dossiers ou une profondeur supérieure à 64.
+- Le refus est un conflit. Le contenu local est conservé et aucun enfant n’est supprimé.
+- Côté client, un enfant attend tant que son parent est en attente, bloqué ou en conflit.
+
+### Vérification des divergences
+
+Cause : la seule détection d’une omission dépendait de l’état local.
+
+- Chaque page de `pull` et de `snapshot` porte `rangeCount`, compté séparément sur l’intervalle couvert, et `pageHash`.
+- Ces contrôles précèdent toute écriture et ne dépendent pas de l’état local.
+- `stateHash` complète le contrôle lorsque toute la bibliothèque est comparable.
+- Le rapport indique `verification` : `complete`, `pages` ou `none`. `pages` ne vaut pas vérification de toute la bibliothèque.
+- Aucune requête supplémentaire n’est nécessaire.
+
+### Coût des ancres
+
+Une ancre occupe environ 145 octets, index compris. Elle n’est créée que pour une nouvelle position de curseur et sa date n’est rafraîchie qu’une fois par jour. Les ancres sont conservées 180 jours, et plus longtemps si une installation active les utilise. Avec environ 60 nouvelles positions par mois, un compte garde environ 50 Ko d’ancres.
+
+### Limites et reports
+
+- La résolution graphique des conflits de référence et le déplacement vers « À classer » relèvent de 05E.
+- L’écran de consentement relève de 05D et 05I.
+- Le contrôle de page suppose que le serveur calcule honnêtement `rangeCount`. Une divergence ancienne déjà enregistrée n’est détectée que par `stateHash`.
+- Les charges doivent être du JSON valide pour que le serveur lise leur parent. 05D fixe ce format.

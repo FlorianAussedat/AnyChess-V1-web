@@ -51,6 +51,6 @@ L’architecture privilégie l’intégrité, la sécurité, les performances et
 
 ## Verdict
 
-**GO** pour la revue et la clôture du lot 05C. Le contrat couvre les exigences 05A, les 60 tests du protocole passent, la proposition SQL se comporte comme le simulateur et aucun accès inter-comptes n’a été trouvé.
+**GO** pour la revue et la clôture du lot 05C. Le contrat couvre les exigences 05A, les 77 tests du protocole passent, la proposition SQL se comporte comme le simulateur et aucun accès inter-comptes n’a été trouvé.
 
 **NO-GO** pour toute migration distante, activation de la synchronisation ou démarrage de 05D sans nouvelle décision. Les garanties liées à Supabase restent à démontrer sur un environnement isolé.
