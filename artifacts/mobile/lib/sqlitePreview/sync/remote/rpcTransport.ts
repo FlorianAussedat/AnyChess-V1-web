@@ -13,12 +13,16 @@ import {
 export type RpcFailure = { status?: number; message?: string; code?: string; retryAfterSeconds?: number };
 export type RpcCaller = (name: string, args: { p_request: unknown }) => Promise<{ data: unknown; error: RpcFailure | null }>;
 
+/** Serialization failure, deadlock, lock timeout and cancellation. The same request may succeed later. */
+const TRANSIENT_SQLSTATES = new Set(['40001', '40P01', '55P03', '57014', '53300']);
+
 export function syncErrorFromRpc(failure: RpcFailure): SyncTransportError {
   const message = failure.message ?? '';
   const named = SYNC_ERROR_CODES.find((code) => message === `anychess_sync:${code}`);
   if (named) return new SyncTransportError(named);
   const status = failure.status ?? 0;
   let code: SyncErrorCode = 'unavailable';
+  if (failure.code && TRANSIENT_SQLSTATES.has(failure.code)) return new SyncTransportError('unavailable');
   if (status === 401 || failure.code === 'PGRST301' || failure.code === 'PGRST303') code = 'unauthenticated';
   else if (status === 429) code = 'rate_limited';
   else if (status === 402) code = 'quota_exceeded';

@@ -144,9 +144,16 @@ export class Device {
 
 export type World = { server: MemorySyncServer; dir: string; device: (user?: string, armed?: boolean) => Promise<Device> };
 
+let backend: (() => Promise<MemorySyncServer>) | null = null;
+
+/** Lets the local Supabase suite replay these scenarios against a real server. */
+export function useWorldBackend(create: () => Promise<MemorySyncServer>) {
+  backend = create;
+}
+
 export async function world(run: (w: World) => Promise<void>) {
   const dir = await mkdtemp(join(tmpdir(), 'lot05d1-'));
-  const server = new MemorySyncServer();
+  const server = backend ? await backend() : new MemorySyncServer();
   const devices: Device[] = [];
   try {
     await run({
