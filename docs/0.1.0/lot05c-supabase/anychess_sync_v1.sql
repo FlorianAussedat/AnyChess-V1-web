@@ -54,6 +54,9 @@ create table anychess_sync.spaces (
   live_count bigint not null default 0 check (live_count >= 0),
   bytes_used bigint not null default 0 check (bytes_used >= 0),
   quota_bytes bigint not null default 268435456 check (quota_bytes > 0),
+  chain text not null default '',
+  floor_anchor text,
+  state_hash bigint not null default 0 check (state_hash >= 0 and state_hash < 281474976710656),
   created_at timestamptz not null default now(),
   primary key (user_id, app_id),
   check (floor <= head)
@@ -65,7 +68,7 @@ create table anychess_sync.installations (
   install_id text not null check (char_length(install_id) between 1 and 200),
   generation bigint not null default 1,
   state text not null default 'reconciling' check (state in ('reconciling', 'ready')),
-  mode text default 'initial' check (mode in ('initial', 'restore', 'expired')),
+  mode text default 'initial' check (mode in ('initial', 'restore', 'expired', 'discontinuity')),
   restore_epoch bigint not null default 0,
   last_seen_at timestamptz not null default now(),
   cursor_seq bigint not null default 0,
@@ -75,6 +78,7 @@ create table anychess_sync.installations (
   snapshot_done boolean not null default false,
   delete_window_at timestamptz not null default now(),
   deletes integer not null default 0,
+  issued_seq bigint not null default 0,
   primary key (user_id, app_id, install_id),
   foreign key (user_id, app_id) references anychess_sync.spaces on delete cascade,
   check ((state = 'ready') = (mode is null))
@@ -95,6 +99,7 @@ create table anychess_sync.entities (
   payload text not null,
   digest bytea not null check (octet_length(digest) = 32),
   origin_install_id text not null,
+  anchor text not null check (anchor ~ '^[0-9a-f]{16}$'),
   updated_at timestamptz not null default now(),
   primary key (user_id, app_id, entity_kind, entity_id),
   foreign key (user_id, app_id) references anychess_sync.spaces on delete cascade,
@@ -124,6 +129,18 @@ create table anychess_sync.receipts (
 );
 create index receipts_created_idx on anychess_sync.receipts (created_at);
 
+-- Ancres des curseurs remis aux clients. Elles révèlent un retour arrière du serveur.
+create table anychess_sync.anchors (
+  user_id uuid not null,
+  app_id text not null,
+  seq bigint not null check (seq > 0),
+  anchor text not null check (anchor ~ '^[0-9a-f]{16}$'),
+  issued_at timestamptz not null default now(),
+  primary key (user_id, app_id, seq),
+  foreign key (user_id, app_id) references anychess_sync.spaces on delete cascade
+);
+
+alter table anychess_sync.anchors enable row level security;
 alter table anychess_sync.entity_kinds enable row level security;
 alter table anychess_sync.spaces enable row level security;
 alter table anychess_sync.installations enable row level security;
@@ -133,7 +150,7 @@ alter table anychess_sync.receipts enable row level security;
 revoke all on all tables in schema anychess_sync from public, anon, authenticated;
 grant select on anychess_sync.entity_kinds to anychess_sync_writer;
 grant select, insert, update, delete on anychess_sync.spaces, anychess_sync.installations,
-  anychess_sync.entities, anychess_sync.receipts to anychess_sync_writer;
+  anychess_sync.entities, anychess_sync.receipts, anychess_sync.anchors to anychess_sync_writer;
 
 create policy entity_kinds_read on anychess_sync.entity_kinds
   for select to anychess_sync_writer using (true);
@@ -147,6 +164,10 @@ create policy entities_own on anychess_sync.entities
   for all to anychess_sync_writer
   using ((select anychess_sync.uid()) = user_id) with check ((select anychess_sync.uid()) = user_id);
 create policy receipts_own on anychess_sync.receipts
+  for all to anychess_sync_writer
+  using ((select anychess_sync.uid()) = user_id) with check ((select anychess_sync.uid()) = user_id);
+
+create policy anchors_own on anychess_sync.anchors
   for all to anychess_sync_writer
   using ((select anychess_sync.uid()) = user_id) with check ((select anychess_sync.uid()) = user_id);
 
@@ -174,23 +195,97 @@ language sql immutable set search_path = '' as $$
     and (p_value #>> '{}') !~ '[\x01-\x1f\x7f]', false)
 $$;
 
-create function anychess_sync.cursor(p_epoch uuid, p_seq bigint) returns text
+create function anychess_sync.cursor(p_epoch uuid, p_seq bigint, p_anchor text) returns text
 language sql immutable set search_path = '' as $$
-  select 'v1.' || p_epoch::text || '.' || p_seq::text
+  select 'v1.' || p_epoch::text || '.' || p_seq::text || '.' || p_anchor
 $$;
+
+create function anychess_sync.genesis(p_epoch uuid) returns text
+language sql immutable set search_path = '' as $$
+  select left(encode(sha256(convert_to('genesis' || E'\n' || p_epoch::text, 'UTF8')), 'hex'), 16)
+$$;
+
+create function anychess_sync.next_anchor(p_prev text, p_seq bigint, p_kind text, p_id text, p_rev bigint, p_digest text) returns text
+language sql immutable set search_path = '' as $$
+  select left(encode(sha256(convert_to(concat_ws(E'\n', p_prev, p_seq::text, p_kind, p_id, p_rev::text, p_digest), 'UTF8')), 'hex'), 16)
+$$;
+
+create function anychess_sync.state_term(p_kind text, p_id text, p_rev bigint, p_digest bytea) returns bigint
+language plpgsql immutable set search_path = '' as $$
+declare
+  m constant numeric := 281474976710656;
+  b bytea := convert_to(p_kind || E'\n' || p_id, 'UTF8');
+  h numeric := 0;
+begin
+  for n in 0 .. octet_length(b) - 1 loop
+    h := mod(h * 131 + get_byte(b, n), m);
+  end loop;
+  return mod(('x' || lpad(encode(substring(p_digest from 1 for 6), 'hex'), 16, '0'))::bit(64)::bigint + h + p_rev::numeric * 2654435761, m)::bigint;
+end $$;
+
+create function anychess_sync.state_text(p_hash bigint) returns text
+language sql immutable set search_path = '' as $$ select lpad(to_hex(p_hash), 12, '0') $$;
+
+create function anychess_sync.anchor_at(s anychess_sync.spaces, p_seq bigint) returns text
+language plpgsql stable set search_path = '' as $$
+declare
+  v text;
+begin
+  if p_seq = 0 then return anychess_sync.genesis(s.space_epoch); end if;
+  if p_seq = s.head then return s.chain; end if;
+  if p_seq = s.floor and s.floor_anchor is not null then return s.floor_anchor; end if;
+  select anchor into v from anychess_sync.anchors where user_id = s.user_id and app_id = s.app_id and seq = p_seq;
+  if found then return v; end if;
+  select anchor into v from anychess_sync.entities where user_id = s.user_id and app_id = s.app_id and change_seq = p_seq;
+  return v;
+end $$;
+
+create function anychess_sync.issue(s anychess_sync.spaces, p_seq bigint, p_install text default null) returns text
+language plpgsql set search_path = '' as $$
+declare
+  v text := anychess_sync.anchor_at(s, p_seq);
+begin
+  if p_seq > 0 then
+    insert into anychess_sync.anchors (user_id, app_id, seq, anchor) values (s.user_id, s.app_id, p_seq, v)
+    on conflict (user_id, app_id, seq) do update set issued_at = now();
+  end if;
+  if p_install is not null then
+    update anychess_sync.installations set issued_seq = p_seq where user_id = s.user_id and app_id = s.app_id and install_id = p_install;
+  end if;
+  return anychess_sync.cursor(s.space_epoch, p_seq, v);
+end $$;
+
+create function anychess_sync.floor_cursor(s anychess_sync.spaces) returns text
+language sql immutable set search_path = '' as $$
+  select anychess_sync.cursor(s.space_epoch, s.floor, coalesce(s.floor_anchor, anychess_sync.genesis(s.space_epoch)))
+$$;
+
+-- Classe un curseur : ok, invalid_cursor, cursor_expired, discontinuity ou unanchored.
+create function anychess_sync.classify(s anychess_sync.spaces, p_cursor text, out status text, out seq bigint)
+language plpgsql stable set search_path = '' as $$
+declare
+  m text[];
+  v text;
+begin
+  m := regexp_match(coalesce(p_cursor, ''), '^v1\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(0|[1-9][0-9]{0,14})\.([0-9a-f]{16})$');
+  if m is null then status := 'invalid_cursor'; return; end if;
+  seq := m[2]::bigint;
+  if m[1] <> s.space_epoch::text or seq > s.head then status := 'discontinuity'; return; end if;
+  if seq < s.floor then status := 'cursor_expired'; return; end if;
+  v := anychess_sync.anchor_at(s, seq);
+  if v is null then status := 'unanchored'; return; end if;
+  status := case when v = m[3] then 'ok' else 'discontinuity' end;
+end $$;
 
 create function anychess_sync.read_cursor(p_space anychess_sync.spaces, p_cursor text) returns bigint
 language plpgsql set search_path = '' as $$
 declare
-  m text[];
-  v bigint;
+  c record;
 begin
-  m := regexp_match(coalesce(p_cursor, ''), '^v1\.([0-9a-f-]{36})\.(0|[1-9][0-9]{0,14})$');
-  if m is null then perform anychess_sync.fail('invalid_cursor'); end if;
-  v := m[2]::bigint;
-  if m[1] <> p_space.space_epoch::text or v < p_space.floor then perform anychess_sync.fail('cursor_expired'); end if;
-  if v > p_space.head then perform anychess_sync.fail('invalid_cursor'); end if;
-  return v;
+  select * into c from anychess_sync.classify(p_space, p_cursor);
+  if c.status = 'invalid_cursor' then perform anychess_sync.fail('invalid_cursor'); end if;
+  if c.status <> 'ok' then perform anychess_sync.fail('cursor_expired'); end if;
+  return c.seq;
 end $$;
 
 create function anychess_sync.entity_json(e anychess_sync.entities) returns jsonb
@@ -198,7 +293,7 @@ language sql immutable set search_path = '' as $$
   select jsonb_build_object(
     'entityKind', e.entity_kind, 'entityId', e.entity_id, 'revision', e.revision,
     'changeSeq', e.change_seq, 'deleted', e.deleted, 'payloadVersion', e.payload_version,
-    'payload', e.payload, 'digest', encode(e.digest, 'hex'), 'originInstallId', e.origin_install_id)
+    'payload', e.payload, 'digest', encode(e.digest, 'hex'), 'originInstallId', e.origin_install_id, 'anchor', e.anchor)
 $$;
 
 create function anychess_sync.caller(p_request jsonb) returns uuid
@@ -264,11 +359,11 @@ begin
      or anychess_sync.num(o -> 'baseRevision') is null
      or coalesce(anychess_sync.num(o -> 'seq'), 0) < 1
      or anychess_sync.num(o -> 'payloadVersion') is null
-     or jsonb_typeof(o -> 'payload') is distinct from 'string'
-     or octet_length(o ->> 'payload') > 1048576
-     or coalesce(o ->> 'digest', '') !~ '^[0-9a-f]{64}$' then
+     or jsonb_typeof(o -> 'payload') is distinct from 'string' then
     return 'invalid_op';
   end if;
+  if octet_length(o ->> 'payload') > 1048576 then return 'payload_too_large'; end if;
+  if coalesce(o ->> 'digest', '') !~ '^[0-9a-f]{64}$' then return 'invalid_op'; end if;
   select * into k from anychess_sync.entity_kinds where entity_kind = o ->> 'entityKind';
   if not found then return 'unsupported_kind'; end if;
   v_version := anychess_sync.num(o -> 'payloadVersion');
@@ -314,18 +409,31 @@ declare
   v_install text := p_request ->> 'installId';
   v_restore bigint := anychess_sync.num(p_request -> 'restoreEpoch');
   v_settled bigint := anychess_sync.num(p_request -> 'settledSeq');
+  v_epoch uuid := gen_random_uuid();
   s anychess_sync.spaces;
   i anychess_sync.installations;
-  m text[];
+  c record;
+  v_status text;
   v_cursor bigint;
+  v_broken boolean := false;
+  v_found boolean;
   v_mode text;
   v_oldest anychess_sync.installations;
 begin
   if v_restore is null or v_settled is null then perform anychess_sync.fail('invalid_request'); end if;
-  insert into anychess_sync.spaces (user_id, app_id) values (v_user, v_app) on conflict do nothing;
+  insert into anychess_sync.spaces (user_id, app_id, space_epoch, chain) values (v_user, v_app, v_epoch, anychess_sync.genesis(v_epoch))
+    on conflict do nothing;
   select * into s from anychess_sync.spaces where user_id = v_user and app_id = v_app for update;
   select * into i from anychess_sync.installations where user_id = v_user and app_id = v_app and install_id = v_install;
-  if not found then
+  v_found := found;
+  if coalesce(jsonb_typeof(p_request -> 'cursor'), 'null') <> 'null' then
+    select * into c from anychess_sync.classify(s, p_request ->> 'cursor');
+    v_status := c.status;
+    if v_status = 'ok' then v_cursor := c.seq; end if;
+    v_broken := v_status = 'discontinuity'
+      or (v_status = 'unanchored' and (not v_found or i.last_seen_at >= now() - interval '180 days'));
+  end if;
+  if not v_found then
     if (select count(*) from anychess_sync.installations where user_id = v_user and app_id = v_app) >= 20 then
       select * into v_oldest from anychess_sync.installations where user_id = v_user and app_id = v_app
         order by last_seen_at limit 1;
@@ -333,15 +441,13 @@ begin
       delete from anychess_sync.installations where user_id = v_user and app_id = v_app and install_id = v_oldest.install_id;
     end if;
     insert into anychess_sync.installations (user_id, app_id, install_id, mode, restore_epoch, settled_seq)
-      values (v_user, v_app, v_install, case when v_restore > 0 then 'restore' else 'initial' end, v_restore, v_settled)
+      values (v_user, v_app, v_install,
+        case when v_broken then 'discontinuity' when v_restore > 0 then 'restore' else 'initial' end, v_restore, v_settled)
       returning * into i;
   else
-    m := regexp_match(coalesce(p_request ->> 'cursor', ''), '^v1\.([0-9a-f-]{36})\.(0|[1-9][0-9]{0,14})$');
-    if m is not null and m[1] = s.space_epoch::text and m[2]::bigint between s.floor and s.head then
-      v_cursor := m[2]::bigint;
-    end if;
-    if v_restore <> i.restore_epoch then v_mode := 'restore';
-    elsif i.last_seen_at < now() - interval '180 days' and coalesce(i.mode, '') not in ('expired', 'restore') then v_mode := 'expired';
+    if v_broken and i.mode is distinct from 'discontinuity' then v_mode := 'discontinuity';
+    elsif v_restore <> i.restore_epoch then v_mode := case when i.mode = 'discontinuity' then 'discontinuity' else 'restore' end;
+    elsif i.last_seen_at < now() - interval '180 days' and coalesce(i.mode, 'initial') = 'initial' then v_mode := 'expired';
     elsif i.state = 'ready' and v_cursor is null then v_mode := 'expired';
     end if;
     update anychess_sync.installations set
@@ -358,8 +464,9 @@ begin
       returning * into i;
   end if;
   return jsonb_build_object('protocol', 1, 'spaceEpoch', s.space_epoch,
-    'head', anychess_sync.cursor(s.space_epoch, s.head), 'floor', anychess_sync.cursor(s.space_epoch, s.floor),
-    'liveCount', s.live_count, 'generation', i.generation, 'state', i.state, 'mode', i.mode);
+    'head', anychess_sync.issue(s, s.head), 'floor', anychess_sync.floor_cursor(s),
+    'liveCount', s.live_count, 'stateHash', anychess_sync.state_text(s.state_hash),
+    'generation', i.generation, 'state', i.state, 'mode', i.mode);
 end $$;
 
 create function anychess_sync.installation(s anychess_sync.spaces, p_request jsonb) returns anychess_sync.installations
@@ -475,7 +582,13 @@ begin
     if v_outcome = 'applied' then
       v_payload := case when v_deleting then '' else o ->> 'payload' end;
       v_delta := octet_length(v_payload) - case when v_exists then octet_length(e.payload) else 0 end;
-      if v_delta > 0 and s.bytes_used + v_delta > s.quota_bytes then perform anychess_sync.fail('quota_exceeded'); end if;
+      if v_delta > 0 and s.bytes_used + v_delta > s.quota_bytes then
+        v_out := v_out || jsonb_build_array(jsonb_build_object('opId', o ->> 'opId', 'outcome', 'deferred', 'code', 'quota_exceeded'));
+        continue;
+      end if;
+      if v_exists and not e.deleted then
+        s.state_hash := mod(s.state_hash - anychess_sync.state_term(e.entity_kind, e.entity_id, e.revision, e.digest) + 281474976710656, 281474976710656);
+      end if;
       s.bytes_used := s.bytes_used + v_delta;
       if not v_exists or (e.deleted and not v_deleting) then s.live_count := s.live_count + 1;
       elsif not e.deleted and v_deleting then
@@ -485,14 +598,18 @@ begin
       s.head := s.head + 1;
       v_revision := v_revision + 1;
       v_change := s.head;
+      if not v_deleting then
+        s.state_hash := mod(s.state_hash + anychess_sync.state_term(k.entity_kind, o ->> 'entityId', v_revision, v_digest), 281474976710656);
+      end if;
+      s.chain := anychess_sync.next_anchor(s.chain, v_change, k.entity_kind, o ->> 'entityId', v_revision, o ->> 'digest');
       insert into anychess_sync.entities (user_id, app_id, entity_kind, entity_id, rank, revision, change_seq, deleted,
-        payload_version, payload, digest, origin_install_id, updated_at)
+        payload_version, payload, digest, origin_install_id, anchor, updated_at)
       values (s.user_id, s.app_id, k.entity_kind, o ->> 'entityId', k.rank, v_revision, v_change, v_deleting,
-        v_version, v_payload, v_digest, i.install_id, now())
+        v_version, v_payload, v_digest, i.install_id, s.chain, now())
       on conflict (user_id, app_id, entity_kind, entity_id) do update set
         revision = excluded.revision, change_seq = excluded.change_seq, deleted = excluded.deleted,
         payload_version = excluded.payload_version, payload = excluded.payload, digest = excluded.digest,
-        origin_install_id = excluded.origin_install_id, updated_at = excluded.updated_at;
+        origin_install_id = excluded.origin_install_id, anchor = excluded.anchor, updated_at = excluded.updated_at;
     end if;
 
     insert into anychess_sync.receipts (user_id, app_id, op_id, fingerprint, outcome, reason, revision, change_seq, install_id, seq)
@@ -501,12 +618,13 @@ begin
     v_out := v_out || jsonb_build_array(anychess_sync.receipt_json(o, r, false));
   end loop;
 
-  update anychess_sync.spaces set head = s.head, live_count = s.live_count, bytes_used = s.bytes_used
+  update anychess_sync.spaces set head = s.head, live_count = s.live_count, bytes_used = s.bytes_used,
+    chain = s.chain, state_hash = s.state_hash
     where user_id = s.user_id and app_id = s.app_id;
   update anychess_sync.installations set settled_seq = greatest(settled_seq, v_settled),
     delete_window_at = i.delete_window_at, deletes = i.deletes
     where user_id = s.user_id and app_id = s.app_id and install_id = i.install_id;
-  return jsonb_build_object('head', anychess_sync.cursor(s.space_epoch, s.head), 'results', v_out);
+  return jsonb_build_object('head', anychess_sync.issue(s, s.head, i.install_id), 'stateHash', anychess_sync.state_text(s.state_hash), 'results', v_out);
 end $$;
 
 create function anychess_sync.page_limit(p_request jsonb) returns integer
@@ -548,7 +666,8 @@ begin
     v_last := e.change_seq;
   end loop;
   return jsonb_build_object('entities', to_jsonb(v_rows),
-    'cursor', anychess_sync.cursor(s.space_epoch, case when v_more then v_last else s.head end), 'hasMore', v_more);
+    'cursor', anychess_sync.issue(s, v_last, i.install_id), 'floor', anychess_sync.floor_cursor(s),
+    'hasMore', v_more, 'stateHash', anychess_sync.state_text(s.state_hash));
 end $$;
 
 create function anychess_sync.snapshot(p_request jsonb) returns jsonb
@@ -603,7 +722,8 @@ begin
   end if;
   return jsonb_build_object('entities', to_jsonb(v_rows),
     'nextPage', case when v_more then jsonb_build_array(i.generation, v_last.rank, v_last.entity_id)::text end,
-    'resumeCursor', anychess_sync.cursor(s.space_epoch, i.snapshot_cursor));
+    'resumeCursor', anychess_sync.issue(s, i.snapshot_cursor, i.install_id),
+    'total', case when v_page is null then (select count(*) from anychess_sync.entities where user_id = s.user_id and app_id = s.app_id) end);
 end $$;
 
 create function anychess_sync.complete_reconcile(p_request jsonb) returns jsonb
@@ -635,6 +755,7 @@ declare
   v_count bigint;
   v_tombstones bigint := 0;
   v_receipts bigint := 0;
+  v_anchor text;
 begin
   if p_retention < interval '180 days' then raise exception 'retention_too_short'; end if;
   for s in select * from anychess_sync.spaces order by user_id, app_id for update skip locked loop
@@ -643,12 +764,17 @@ begin
     with gone as (
       delete from anychess_sync.entities
       where user_id = s.user_id and app_id = s.app_id and deleted and updated_at < v_cutoff and change_seq <= v_lowest
-      returning change_seq)
-    select count(*), max(change_seq) into v_count, v_max from gone;
+      returning change_seq, anchor)
+    select count(*), max(change_seq), (array_agg(anchor order by change_seq desc))[1] into v_count, v_max, v_anchor from gone;
     v_tombstones := v_tombstones + v_count;
-    if v_max is not null then
-      update anychess_sync.spaces set floor = greatest(floor, v_max) where user_id = s.user_id and app_id = s.app_id;
+    if v_max is not null and v_max > s.floor then
+      update anychess_sync.spaces set floor = v_max, floor_anchor = v_anchor where user_id = s.user_id and app_id = s.app_id;
+      s.floor := v_max;
     end if;
+    delete from anychess_sync.anchors a
+    where a.user_id = s.user_id and a.app_id = s.app_id and (a.seq < s.floor or (a.issued_at < v_cutoff and not exists (
+      select 1 from anychess_sync.installations n where n.user_id = a.user_id and n.app_id = a.app_id and n.last_seen_at >= v_cutoff
+        and a.seq in (n.cursor_seq, n.issued_seq, coalesce(n.snapshot_cursor, -1)))));
     with gone as (
       delete from anychess_sync.receipts r
       where r.user_id = s.user_id and r.app_id = s.app_id and r.created_at < v_cutoff

@@ -24,6 +24,8 @@ export const SYNC_LIMITS = {
   /** Proposed per-space quota. Needs owner arbitration. */
   spaceBytes: 256 * 1024 * 1024,
   installations: 20,
+  opOverheadBytes: 512,
+  entityOverheadBytes: 256,
 } as const;
 
 export type RemoteAppId = Exclude<SyncAppId, 'production'>;
@@ -83,18 +85,24 @@ export type RemoteEntity = {
   payload: string;
   digest: string;
   originInstallId: string;
+  anchor: string;
 };
 
 export type ConflictReason = 'revision_mismatch' | 'tombstoned' | 'entity_missing' | 'payload_downgrade' | 'stale_operation';
-export type RejectCode = 'op_id_reused' | 'invalid_op' | 'unsupported_kind' | 'unsupported_payload' | 'digest_mismatch';
+export const REJECT_CODES = ['op_id_reused', 'invalid_op', 'payload_too_large', 'unsupported_kind', 'unsupported_payload', 'digest_mismatch'] as const;
+export type RejectCode = (typeof REJECT_CODES)[number];
+export const CONFLICT_REASONS: readonly ConflictReason[] = ['revision_mismatch', 'tombstoned', 'entity_missing', 'payload_downgrade', 'stale_operation'];
 
 export type OpResult =
   | { opId: string; outcome: 'applied' | 'converged'; revision: number; changeSeq: number; proof: string; replayed: boolean }
   | { opId: string; outcome: 'conflict'; reason: ConflictReason; remote: RemoteEntity | null; replayed: boolean }
-  | { opId: string; outcome: 'rejected'; code: RejectCode };
+  | { opId: string; outcome: 'rejected'; code: RejectCode }
+  /** Temporary refusal. No receipt is stored and the same operation may be sent again. */
+  | { opId: string; outcome: 'deferred'; code: 'quota_exceeded' };
 
 export type InstallationState = 'reconciling' | 'ready';
-export type ReconcileMode = 'initial' | 'restore' | 'expired';
+export const RECONCILE_MODES = ['initial', 'restore', 'expired', 'discontinuity'] as const;
+export type ReconcileMode = (typeof RECONCILE_MODES)[number];
 
 export type OpenRequest = SyncRequestScope & {
   restoreEpoch: number;
@@ -109,6 +117,7 @@ export type OpenResponse = {
   head: string;
   floor: string;
   liveCount: number;
+  stateHash: string;
   generation: number;
   state: InstallationState;
   mode: ReconcileMode | null;
@@ -120,13 +129,13 @@ export type PushRequest = SyncRequestScope & {
   ops: RemoteOp[];
   confirmMassDelete?: boolean;
 };
-export type PushResponse = { head: string; results: OpResult[] };
+export type PushResponse = { head: string; stateHash: string; results: OpResult[] };
 
 export type LookupRequest = SyncRequestScope & { generation: number; ops: RemoteOp[] };
 export type LookupResponse = { results: Array<OpResult | null> };
 
 export type PullRequest = SyncRequestScope & { generation: number; cursor: string; limit: number };
-export type PullResponse = { entities: RemoteEntity[]; cursor: string; hasMore: boolean };
+export type PullResponse = { entities: RemoteEntity[]; cursor: string; floor: string; hasMore: boolean; stateHash: string };
 
 export type SnapshotRequest = SyncRequestScope & { generation: number; page: string | null; limit: number };
 export type SnapshotResponse = {
@@ -134,6 +143,8 @@ export type SnapshotResponse = {
   nextPage: string | null;
   /** Cursor to pull from once every page is applied. */
   resumeCursor: string;
+  /** Number of entities in the space at the first page. Null afterwards. */
+  total: number | null;
 };
 
 export type CompleteReconcileRequest = SyncRequestScope & { generation: number; cursor: string; settledSeq: number };
@@ -172,6 +183,7 @@ export const SYNC_ERROR_CODES = [
   'quota_exceeded',
   'rate_limited',
   'unavailable',
+  'invalid_response',
 ] as const;
 export type SyncErrorCode = (typeof SYNC_ERROR_CODES)[number];
 
@@ -192,6 +204,7 @@ export function syncErrorDisposition(code: SyncErrorCode): ErrorDisposition {
   switch (code) {
     case 'rate_limited':
     case 'unavailable':
+    case 'invalid_response':
     case 'quota_exceeded':
       return 'retry';
     case 'unauthenticated':
@@ -217,13 +230,45 @@ export function syncRetryDelayMs(attempt: number, error?: SyncTransportError): n
   return BACKOFF_MS[Math.min(Math.max(attempt, 1), BACKOFF_MS.length) - 1];
 }
 
-export function encodeCursor(spaceEpoch: string, seq: number): string {
-  return `v1.${spaceEpoch}.${seq}`;
+export type SyncCursor = { spaceEpoch: string; seq: number; anchor: string };
+
+export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** The anchor is the head of the space's change chain at that position. */
+export function encodeCursor(spaceEpoch: string, seq: number, anchor: string): string {
+  return `v1.${spaceEpoch}.${seq}.${anchor}`;
 }
 
-export function decodeCursor(cursor: string): { spaceEpoch: string; seq: number } | null {
-  const match = /^v1\.([0-9a-f-]{36})\.(0|[1-9][0-9]{0,14})$/.exec(cursor);
-  return match ? { spaceEpoch: match[1], seq: Number(match[2]) } : null;
+export function decodeCursor(cursor: unknown): SyncCursor | null {
+  if (typeof cursor !== 'string') return null;
+  const match = /^v1\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(0|[1-9][0-9]{0,14})\.([0-9a-f]{16})$/.exec(cursor);
+  return match ? { spaceEpoch: match[1], seq: Number(match[2]), anchor: match[3] } : null;
+}
+
+export async function genesisAnchor(spaceEpoch: string): Promise<string> {
+  return (await syncPayloadDigest(`genesis\n${spaceEpoch}`)).slice(0, 16);
+}
+
+export async function nextAnchor(previous: string, e: Pick<RemoteEntity, 'changeSeq' | 'entityKind' | 'entityId' | 'revision' | 'digest'>): Promise<string> {
+  return (await syncPayloadDigest([previous, e.changeSeq, e.entityKind, e.entityId, e.revision, e.digest].join('\n'))).slice(0, 16);
+}
+
+const STATE_MOD = 2n ** 48n;
+
+/** Contribution of one live entity to the space checksum. */
+export function entityStateTerm(kind: string, id: string, revision: number, digest: string): bigint {
+  let h = 0n;
+  for (const byte of new TextEncoder().encode(`${kind}\n${id}`)) h = (h * 131n + BigInt(byte)) % STATE_MOD;
+  const d = BigInt(`0x${digest.slice(0, 12)}`);
+  return (d + h + BigInt(revision) * 2654435761n) % STATE_MOD;
+}
+
+export function addStateTerm(total: bigint, term: bigint): bigint {
+  return (((total + term) % STATE_MOD) + STATE_MOD) % STATE_MOD;
+}
+
+export function formatStateHash(total: bigint): string {
+  return total.toString(16).padStart(12, '0');
 }
 
 export function utf8Length(text: string): number {
@@ -244,19 +289,31 @@ export function remoteAckProof(opId: string, digest: string): string {
 export function validRemoteId(value: unknown): value is string {
   return (
     typeof value === 'string' && value.length > 0 && value.length <= SYNC_LIMITS.idLength * 2 &&
-    Array.from(value).length <= SYNC_LIMITS.idLength && !/[\u0000-\u001f\u007f]/.test(value)
+    Array.from(value).length <= SYNC_LIMITS.idLength && !/[\u0000-\u001f\u007f]/.test(value) && wellFormed(value)
   );
 }
 
-const counter = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0;
+export const isCounter = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) < 1e15;
+const counter = isCounter;
+
+/** Lone surrogates cannot be stored faithfully by PostgreSQL. */
+export function wellFormed(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c < 0xd800 || c > 0xdfff) continue;
+    const next = text.charCodeAt(i + 1);
+    if (c > 0xdbff || !(next >= 0xdc00 && next <= 0xdfff)) return false;
+    i++;
+  }
+  return true;
+}
 
 export function validateRemoteOp(op: RemoteOp): RejectCode | null {
   if (!op || !validRemoteId(op.opId) || !validRemoteId(op.entityId)) return 'invalid_op';
   if (op.kind !== 'upsert' && op.kind !== 'delete') return 'invalid_op';
   if (!counter(op.baseRevision) || !counter(op.seq) || op.seq < 1 || !counter(op.payloadVersion)) return 'invalid_op';
-  if (typeof op.payload !== 'string' || op.payload.includes('\u0000') || utf8Length(op.payload) > SYNC_LIMITS.payloadBytes) {
-    return 'invalid_op';
-  }
+  if (typeof op.payload !== 'string' || op.payload.includes('\u0000') || !wellFormed(op.payload)) return 'invalid_op';
+  if (utf8Length(op.payload) > SYNC_LIMITS.payloadBytes) return 'payload_too_large';
   if (typeof op.digest !== 'string' || !/^[0-9a-f]{64}$/.test(op.digest)) return 'invalid_op';
   const spec = entityKindSpec(op.entityKind);
   if (!spec) return 'unsupported_kind';
@@ -265,7 +322,7 @@ export function validateRemoteOp(op: RemoteOp): RejectCode | null {
 }
 
 export function remoteOpBytes(op: RemoteOp): number {
-  return utf8Length(op.payload) + 512;
+  return utf8Length(op.payload) + SYNC_LIMITS.opOverheadBytes;
 }
 
 /** Split operations into batches within the protocol limits. */
@@ -290,4 +347,30 @@ export function batchRemoteOps(ops: readonly RemoteOp[]): RemoteOp[][] {
 export function isMassDelete(deletes: number, liveCount: number): boolean {
   if (deletes > SYNC_LIMITS.massDeleteCount) return true;
   return deletes >= SYNC_LIMITS.massDeleteMinimum && deletes * 2 > liveCount;
+}
+
+/** Parent of an entity, read from its payload. */
+export function entityParent(kind: string, id: string, payload: string): { kind: string; id: string } | null {
+  if (kind === 'annotation') {
+    const cut = id.lastIndexOf(':');
+    return cut > 0 ? { kind: 'game', id: id.slice(0, cut) } : null;
+  }
+  let body: Record<string, unknown>;
+  try {
+    body = JSON.parse(payload) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (!body || typeof body !== 'object') return null;
+  const parent = kind === 'game' ? body.folderId : kind === 'folder' ? body.parentId : null;
+  return typeof parent === 'string' && parent ? { kind: 'folder', id: parent } : null;
+}
+
+/** Byte order of UTF-8, as PostgreSQL "C" collation. */
+export function compareIds(a: string, b: string): number {
+  const x = new TextEncoder().encode(a);
+  const y = new TextEncoder().encode(b);
+  const n = Math.min(x.length, y.length);
+  for (let i = 0; i < n; i++) if (x[i] !== y[i]) return x[i] - y[i];
+  return x.length - y.length;
 }

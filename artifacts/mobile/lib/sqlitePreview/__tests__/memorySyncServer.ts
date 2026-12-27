@@ -8,7 +8,14 @@ import {
   SYNC_LIMITS,
   SYNC_PROTOCOL_VERSION,
   SyncTransportError,
+  addStateTerm,
+  compareIds,
   decodeCursor,
+  entityStateTerm,
+  formatStateHash,
+  genesisAnchor,
+  isCounter,
+  nextAnchor,
   encodeCursor,
   entityKindSpec,
   isMassDelete,
@@ -65,6 +72,7 @@ type Installation = {
   snapshotDone: boolean;
   deleteWindow: number;
   deletes: number;
+  issued: number;
 };
 type Space = {
   epoch: string;
@@ -72,6 +80,10 @@ type Space = {
   floor: number;
   live: number;
   bytes: number;
+  chain: string;
+  floorAnchor: string | null;
+  stateHash: bigint;
+  anchors: Map<number, { anchor: string; at: number }>;
   entities: Map<string, StoredEntity>;
   receipts: Map<string, Receipt>;
   installations: Map<string, Installation>;
@@ -94,6 +106,8 @@ export class MemorySyncServer {
   private spaces = new Map<string, Space>();
   private faults: Fault[] = [];
   private epochs = 0;
+  private static instances = 0;
+  private readonly epochPrefix = `00000000-0000-4000-${(0x8000 + MemorySyncServer.instances++).toString(16)}-`;
   private lock: Promise<unknown> = Promise.resolve();
 
   fault(fault: Fault) {
@@ -159,6 +173,15 @@ export class MemorySyncServer {
     };
   }
 
+  /** Copies the whole server state, as a database backup would. */
+  backup(): Map<string, Space> {
+    return structuredClone(this.spaces);
+  }
+
+  restore(copy: Map<string, Space>) {
+    this.spaces = structuredClone(copy);
+  }
+
   /** Same rules as anychess_sync.compact(). */
   compact() {
     const cutoff = this.now - RETENTION;
@@ -167,7 +190,10 @@ export class MemorySyncServer {
       const lowest = Math.min(space.head, ...active.map((i) => i.cursor));
       for (const [k, entity] of space.entities) {
         if (entity.deleted && entity.updatedAt < cutoff && entity.changeSeq <= lowest) {
-          space.floor = Math.max(space.floor, entity.changeSeq);
+          if (entity.changeSeq > space.floor) {
+            space.floor = entity.changeSeq;
+            space.floorAnchor = entity.anchor;
+          }
           space.entities.delete(k);
         }
       }
@@ -178,16 +204,25 @@ export class MemorySyncServer {
         if (install) install.receiptFloor = Math.max(install.receiptFloor, receipt.seq);
         space.receipts.delete(opId);
       }
+      const held = new Set(active.flatMap((i) => [i.cursor, i.issued, i.snapshotCursor ?? -1]));
+      for (const [seq, a] of space.anchors) {
+        if (seq < space.floor || (a.at < cutoff && !held.has(seq))) space.anchors.delete(seq);
+      }
     }
   }
 
-  private ensureSpace(user: string, appId: RemoteAppId): Space {
+  private async ensureSpace(user: string, appId: RemoteAppId): Promise<Space> {
     const id = `${user}/${appId}`;
     let space = this.spaces.get(id);
     if (!space) {
       this.epochs += 1;
+      const epoch = this.epochPrefix + String(this.epochs).padStart(12, '0');
       space = {
-        epoch: `00000000-0000-4000-8000-${String(this.epochs).padStart(12, '0')}`,
+        epoch,
+        chain: await genesisAnchor(epoch),
+        floorAnchor: null,
+        stateHash: 0n,
+        anchors: new Map(),
         head: 0, floor: 0, live: 0, bytes: 0,
         entities: new Map(), receipts: new Map(), installations: new Map(),
       };
@@ -204,11 +239,42 @@ export class MemorySyncServer {
     install.snapshotDone = false;
   }
 
-  private open(user: string, q: OpenRequest): OpenResponse {
-    if (!Number.isSafeInteger(q.restoreEpoch) || q.restoreEpoch < 0 || !Number.isSafeInteger(q.settledSeq) || q.settledSeq < 0) {
-      throw new SyncTransportError('invalid_request');
-    }
-    const space = this.ensureSpace(user, q.appId);
+  private async anchorAt(space: Space, seq: number): Promise<string | null> {
+    if (seq === 0) return genesisAnchor(space.epoch);
+    if (seq === space.head) return space.chain;
+    if (seq === space.floor && space.floorAnchor) return space.floorAnchor;
+    const kept = space.anchors.get(seq);
+    if (kept) return kept.anchor;
+    for (const e of space.entities.values()) if (e.changeSeq === seq) return e.anchor;
+    return null;
+  }
+
+  private async issue(space: Space, seq: number, install?: Installation): Promise<string> {
+    const anchor = (await this.anchorAt(space, seq))!;
+    if (seq > 0) space.anchors.set(seq, { anchor, at: this.now });
+    if (install) install.issued = seq;
+    return encodeCursor(space.epoch, seq, anchor);
+  }
+
+  private async classify(space: Space, raw: string): Promise<{ seq: number } | { error: 'invalid_cursor' | 'cursor_expired' | 'discontinuity' | 'unanchored' }> {
+    const cursor = decodeCursor(raw);
+    if (!cursor) return { error: 'invalid_cursor' };
+    if (cursor.spaceEpoch !== space.epoch || cursor.seq > space.head) return { error: 'discontinuity' };
+    if (cursor.seq < space.floor) return { error: 'cursor_expired' };
+    const anchor = await this.anchorAt(space, cursor.seq);
+    if (anchor === null) return { error: 'unanchored' };
+    if (anchor !== cursor.anchor) return { error: 'discontinuity' };
+    return { seq: cursor.seq };
+  }
+
+  private async open(user: string, q: OpenRequest): Promise<OpenResponse> {
+    if (!isCounter(q.restoreEpoch) || !isCounter(q.settledSeq)) throw new SyncTransportError('invalid_request');
+    const space = await this.ensureSpace(user, q.appId);
+    const seen = q.cursor == null ? null : await this.classify(space, q.cursor);
+    const known = space.installations.get(q.installId);
+    const unanchored = seen !== null && 'error' in seen && seen.error === 'unanchored';
+    const broken = (seen !== null && 'error' in seen && seen.error === 'discontinuity') ||
+      (unanchored && (!known || this.now - known.lastSeen <= RETENTION));
     let install = space.installations.get(q.installId);
     if (!install) {
       if (space.installations.size >= SYNC_LIMITS.installations) {
@@ -217,32 +283,35 @@ export class MemorySyncServer {
         space.installations.delete(oldest[0]);
       }
       install = {
-        generation: 1, state: 'reconciling', mode: q.restoreEpoch > 0 ? 'restore' : 'initial',
+        generation: 1, state: 'reconciling', mode: broken ? 'discontinuity' : q.restoreEpoch > 0 ? 'restore' : 'initial',
         restoreEpoch: q.restoreEpoch, lastSeen: this.now, cursor: 0, settledSeq: q.settledSeq,
-        receiptFloor: 0, snapshotCursor: null, snapshotDone: false, deleteWindow: this.now, deletes: 0,
+        receiptFloor: 0, snapshotCursor: null, snapshotDone: false, deleteWindow: this.now, deletes: 0, issued: 0,
       };
       space.installations.set(q.installId, install);
     } else {
-      const cursor = q.cursor ? decodeCursor(q.cursor) : null;
-      const valid = cursor && cursor.spaceEpoch === space.epoch && cursor.seq >= space.floor && cursor.seq <= space.head;
-      if (q.restoreEpoch !== install.restoreEpoch) {
+      const valid = seen !== null && 'seq' in seen;
+      if (broken && install.mode !== 'discontinuity') {
         install.restoreEpoch = q.restoreEpoch;
-        this.reconcile(install, 'restore');
-      } else if (this.now - install.lastSeen > RETENTION && install.mode !== 'expired' && install.mode !== 'restore') {
+        this.reconcile(install, 'discontinuity');
+      } else if (q.restoreEpoch !== install.restoreEpoch) {
+        install.restoreEpoch = q.restoreEpoch;
+        this.reconcile(install, install.mode === 'discontinuity' ? 'discontinuity' : 'restore');
+      } else if (this.now - install.lastSeen > RETENTION && (install.mode === null || install.mode === 'initial')) {
         this.reconcile(install, 'expired');
       } else if (install.state === 'ready' && !valid) {
         this.reconcile(install, 'expired');
       }
-      if (install.state === 'ready' && cursor) install.cursor = Math.max(install.cursor, cursor.seq);
+      if (install.state === 'ready' && seen && 'seq' in seen) install.cursor = Math.max(install.cursor, seen.seq);
       install.settledSeq = Math.max(install.settledSeq, q.settledSeq);
       install.lastSeen = this.now;
     }
     return {
       protocol: SYNC_PROTOCOL_VERSION,
       spaceEpoch: space.epoch,
-      head: encodeCursor(space.epoch, space.head),
-      floor: encodeCursor(space.epoch, space.floor),
+      head: await this.issue(space, space.head),
+      floor: await this.floorCursor(space),
       liveCount: space.live,
+      stateHash: formatStateHash(space.stateHash),
       generation: install.generation,
       state: install.state,
       mode: install.mode,
@@ -258,12 +327,14 @@ export class MemorySyncServer {
     return { space, install };
   }
 
-  private cursorOf(space: Space, raw: string): number {
-    const cursor = decodeCursor(raw);
-    if (!cursor) throw new SyncTransportError('invalid_cursor');
-    if (cursor.spaceEpoch !== space.epoch || cursor.seq < space.floor) throw new SyncTransportError('cursor_expired');
-    if (cursor.seq > space.head) throw new SyncTransportError('invalid_cursor');
-    return cursor.seq;
+  private async floorCursor(space: Space) {
+    return encodeCursor(space.epoch, space.floor, space.floorAnchor ?? (await genesisAnchor(space.epoch)));
+  }
+
+  private async cursorOf(space: Space, raw: string): Promise<number> {
+    const c = await this.classify(space, raw);
+    if ('error' in c) throw new SyncTransportError(c.error === 'invalid_cursor' ? 'invalid_cursor' : 'cursor_expired');
+    return c.seq;
   }
 
   private checkBatch(ops: RemoteOp[]) {
@@ -309,7 +380,7 @@ export class MemorySyncServer {
     const { space, install } = this.session(user, q);
     if (install.state !== 'ready') throw new SyncTransportError('reconcile_required');
     this.checkBatch(q.ops);
-    if (!Number.isSafeInteger(q.settledSeq) || q.settledSeq < 0) throw new SyncTransportError('invalid_request');
+    if (!isCounter(q.settledSeq)) throw new SyncTransportError('invalid_request');
     install.settledSeq = Math.max(install.settledSeq, q.settledSeq);
     if (this.now - install.deleteWindow > DAY_MS) {
       install.deleteWindow = this.now;
@@ -321,7 +392,7 @@ export class MemorySyncServer {
     }
     const results: OpResult[] = [];
     for (const op of q.ops) results.push(await this.apply(space, install, q.installId, op));
-    return { head: encodeCursor(space.epoch, space.head), results };
+    return { head: await this.issue(space, space.head, install), stateHash: formatStateHash(space.stateHash), results };
   }
 
   private async apply(space: Space, install: Installation, installId: string, op: RemoteOp): Promise<OpResult> {
@@ -363,7 +434,8 @@ export class MemorySyncServer {
 
     const payload = deleting ? '' : op.payload;
     const delta = utf8Length(payload) - (current ? utf8Length(current.payload) : 0);
-    if (delta > 0 && space.bytes + delta > this.quotaBytes) throw new SyncTransportError('quota_exceeded');
+    if (delta > 0 && space.bytes + delta > this.quotaBytes) return { opId: op.opId, outcome: 'deferred', code: 'quota_exceeded' };
+    if (current && !current.deleted) space.stateHash = addStateTerm(space.stateHash, -entityStateTerm(current.entityKind, current.entityId, current.revision, current.digest));
     space.bytes += delta;
     if (!current) space.live += 1;
     else if (current.deleted && !deleting) space.live += 1;
@@ -373,9 +445,11 @@ export class MemorySyncServer {
     }
     space.head += 1;
     const revision = (current?.revision ?? 0) + 1;
+    if (!deleting) space.stateHash = addStateTerm(space.stateHash, entityStateTerm(op.entityKind, op.entityId, revision, op.digest));
+    space.chain = await nextAnchor(space.chain, { changeSeq: space.head, entityKind: op.entityKind, entityId: op.entityId, revision, digest: op.digest });
     space.entities.set(k, {
       entityKind: op.entityKind, entityId: op.entityId, revision, changeSeq: space.head, deleted: deleting,
-      payloadVersion: op.payloadVersion, payload, digest: op.digest, originInstallId: installId, updatedAt: this.now,
+      payloadVersion: op.payloadVersion, payload, digest: op.digest, originInstallId: installId, anchor: space.chain, updatedAt: this.now,
     });
     remember('applied', null, revision, space.head);
     return { opId: op.opId, outcome: 'applied', revision, changeSeq: space.head, proof: remoteAckProof(op.opId, op.digest), replayed: false };
@@ -394,20 +468,23 @@ export class MemorySyncServer {
     return { out, more: false };
   }
 
-  private pull(user: string, q: PullRequest): PullResponse {
+  private async pull(user: string, q: PullRequest): Promise<PullResponse> {
     const { space, install } = this.session(user, q);
-    const from = this.cursorOf(space, q.cursor);
+    const from = await this.cursorOf(space, q.cursor);
     if (install.state === 'reconciling' && (!install.snapshotDone || from < install.snapshotCursor!)) {
       throw new SyncTransportError('reconcile_required');
     }
     install.cursor = Math.max(install.cursor, from);
     const rows = [...space.entities.values()].filter((e) => e.changeSeq > from).sort((a, b) => a.changeSeq - b.changeSeq);
     const { out, more } = this.page(rows, q.limit);
-    const next = more ? out[out.length - 1].changeSeq : space.head;
-    return { entities: out.map(publicEntity), cursor: encodeCursor(space.epoch, next), hasMore: more };
+    const next = out.length ? out[out.length - 1].changeSeq : from;
+    return {
+      entities: out.map(publicEntity), cursor: await this.issue(space, next, install), floor: await this.floorCursor(space),
+      hasMore: more, stateHash: formatStateHash(space.stateHash),
+    };
   }
 
-  private snapshot(user: string, q: SnapshotRequest): SnapshotResponse {
+  private async snapshot(user: string, q: SnapshotRequest): Promise<SnapshotResponse> {
     const { space, install } = this.session(user, q);
     if (install.state !== 'reconciling') throw new SyncTransportError('invalid_request');
     let after: [number, string] | null = null;
@@ -430,21 +507,23 @@ export class MemorySyncServer {
       after = [rank, id];
     }
     const order = (e: StoredEntity): [number, string] => [entityKindSpec(e.entityKind)!.rank, e.entityId];
-    const cmp = (a: [number, string], b: [number, string]) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
+    const cmp = (a: [number, string], b: [number, string]) => a[0] - b[0] || compareIds(a[1], b[1]);
     const rows = [...space.entities.values()].filter((e) => !after || cmp(order(e), after) > 0).sort((a, b) => cmp(order(a), order(b)));
     const { out, more } = this.page(rows, q.limit);
     if (!more) install.snapshotDone = true;
     return {
       entities: out.map(publicEntity),
       nextPage: more ? JSON.stringify([install.generation, ...order(out[out.length - 1])]) : null,
-      resumeCursor: encodeCursor(space.epoch, install.snapshotCursor!),
+      resumeCursor: await this.issue(space, install.snapshotCursor!, install),
+      total: after ? null : space.entities.size,
     };
   }
 
-  private complete(user: string, q: CompleteReconcileRequest): CompleteReconcileResponse {
+  private async complete(user: string, q: CompleteReconcileRequest): Promise<CompleteReconcileResponse> {
     const { space, install } = this.session(user, q);
+    if (!isCounter(q.settledSeq)) throw new SyncTransportError('invalid_request');
     if (install.state === 'ready') return { state: 'ready', generation: install.generation };
-    const cursor = this.cursorOf(space, q.cursor);
+    const cursor = await this.cursorOf(space, q.cursor);
     if (!install.snapshotDone || cursor < install.snapshotCursor!) throw new SyncTransportError('reconcile_required');
     install.state = 'ready';
     install.mode = null;

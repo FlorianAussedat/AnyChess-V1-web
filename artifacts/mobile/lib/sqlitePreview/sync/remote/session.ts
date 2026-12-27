@@ -5,7 +5,7 @@
 import type { OpeningsSqlDatabase } from '../../../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { SqlitePreviewError } from '../../errors.ts';
 import { supabaseUserIdFromOwner } from '../../remoteOwner.ts';
-import { readSyncMeta, writeSyncMeta } from '../migrate.ts';
+import { readSyncMeta, storageFailure, writeSyncMeta } from '../migrate.ts';
 import {
   acknowledgeSyncOp,
   assertSyncScope,
@@ -35,11 +35,21 @@ import {
   SYNC_LIMITS,
   SYNC_PROTOCOL_VERSION,
   SyncTransportError,
+  addStateTerm,
   batchRemoteOps,
+  compareIds,
   decodeCursor,
   encodeCursor,
   entityKindSpec,
+  entityParent,
+  entityStateTerm,
+  formatStateHash,
+  isMassDelete,
+  remoteOpBytes,
+  utf8Length,
+  validateRemoteOp,
   type OpResult,
+  type SyncCursor,
   type ReconcileMode,
   type RemoteAppId,
   type RemoteEntity,
@@ -47,6 +57,16 @@ import {
   type SyncRequestScope,
   type SyncTransport,
 } from './contract.ts';
+import {
+  InvalidSyncResponse,
+  checkComplete,
+  checkLookup,
+  checkOpen,
+  checkPull,
+  checkPush,
+  checkSnapshot,
+  type SnapshotPosition,
+} from './validate.ts';
 
 export type LocalEntity = { entityKind: SyncEntityKind; entityId: string; payload: string };
 
@@ -67,6 +87,8 @@ export type SyncSessionOptions = {
   harness?: boolean;
   pageSize?: number;
   confirmMassDelete?: boolean;
+  /** Explicit consent to publish data that existed before sync was enabled. */
+  confirmInitialPublication?: boolean;
 };
 
 export type SyncCycleReport = {
@@ -76,9 +98,20 @@ export type SyncCycleReport = {
   conflicts: number;
   rejected: number;
   seeded: number;
+  /** Operations waiting for remote space. */
+  deferred: number;
+  /** Operations waiting for a parent or child entity. */
+  waiting: number;
+  /** Number of existing local entities that need consent before publication. */
+  awaitingConfirmation: number;
 };
 
 export const SYNC_META_REMOTE_MODE = 'remote_reconcile';
+/** Last remote position this database has seen. Survives an invalidated checkpoint. */
+export const SYNC_META_CONTINUITY = 'remote_continuity';
+export const SYNC_META_REPAIR = 'remote_repair';
+
+type SavedMode = { generation: number; epoch: number; spaceEpoch: string; mode: ReconcileMode };
 
 type StateRow = {
   local_revision: number;
@@ -127,7 +160,13 @@ class Session {
   private req!: SyncRequestScope;
   private generation = 0;
   private epoch = 0;
-  private readonly report: SyncCycleReport = { mode: null, pulled: 0, pushed: 0, conflicts: 0, rejected: 0, seeded: 0 };
+  private spaceEpoch = '';
+  private regressed = false;
+  private floor = 0;
+  private stateHash = '';
+  private readonly report: SyncCycleReport = {
+    mode: null, pulled: 0, pushed: 0, conflicts: 0, rejected: 0, seeded: 0, deferred: 0, waiting: 0, awaitingConfirmation: 0,
+  };
 
   constructor(options: SyncSessionOptions) {
     this.o = options;
@@ -156,20 +195,93 @@ class Session {
     await recoverInFlightSyncOps(this.db, this.scope.ownerId);
     const checkpoint = await this.checkpoint();
     const cursor = checkpoint && !Number(checkpoint.invalidated) && decodeCursor(checkpoint.pull_cursor) ? checkpoint.pull_cursor : null;
-    const opened = await this.o.transport.open({ ...this.req, restoreEpoch: this.epoch, cursor, settledSeq: await this.settledSeq() });
-    if (opened.protocol !== SYNC_PROTOCOL_VERSION) throw new SyncTransportError('unsupported_protocol');
+    const continuity = await this.continuity();
+    const repair = (await readSyncMeta(this.db, SYNC_META_REPAIR)) === '1';
+    const history = await this.hasHistory();
+    // The continuity record lets the server notice a reset even when the checkpoint is invalidated.
+    const presented = repair ? null : (cursor ?? continuity);
+    const opened = await this.o.transport.open({ ...this.req, restoreEpoch: this.epoch, cursor: presented, settledSeq: await this.settledSeq() });
+    const { head, floor } = checkOpen(opened);
     this.generation = opened.generation;
+    this.spaceEpoch = opened.spaceEpoch;
+    this.floor = floor.seq;
+    this.stateHash = opened.stateHash;
+
+    const known = continuity ? decodeCursor(continuity) : null;
+    const saved = await this.savedMode();
+    const resumed = saved !== null && saved.generation === this.generation && saved.epoch === this.epoch && saved.spaceEpoch === opened.spaceEpoch;
+    const broken =
+      (known !== null && (known.spaceEpoch !== head.spaceEpoch || head.seq < known.seq || (head.seq === known.seq && head.anchor !== known.anchor))) ||
+      (known === null && history && !resumed);
+    if (broken && opened.state === 'ready') {
+      await this.markRepair();
+      throw new InvalidSyncResponse('continuity_unnoticed');
+    }
 
     if (opened.state === 'reconciling') {
-      await this.reconcile(opened.mode ?? 'expired');
-    } else if (!cursor || decodeCursor(cursor)!.spaceEpoch !== opened.spaceEpoch) {
+      const done = await this.reconcile(broken ? 'discontinuity' : (opened.mode ?? 'expired'));
+      if (!done) return this.report;
+    } else if (!cursor) {
+      await this.markRepair();
       throw new SyncTransportError('reconcile_required');
     } else {
       await this.settleSent(null);
     }
     if (opened.state === 'reconciling' || opened.head !== cursor) await this.pullAll();
+    await this.verifyState();
     await this.pushAll();
     return this.report;
+  }
+
+  private async continuity(): Promise<string | null> {
+    const raw = await readSyncMeta(this.db, SYNC_META_CONTINUITY);
+    return raw && decodeCursor(raw) ? raw : null;
+  }
+
+  private async hasHistory(): Promise<boolean> {
+    return Boolean(
+      await this.db.getFirst<{ n: number }>(
+        `SELECT 1 AS n FROM sync_entity_state WHERE owner_id = ? AND app_id = ? AND (remote_revision > 0 OR base_revision > 0) LIMIT 1`,
+        [this.scope.ownerId, this.scope.appId],
+      ),
+    );
+  }
+
+  private async savedMode(): Promise<SavedMode | null> {
+    const raw = await readSyncMeta(this.db, SYNC_META_REMOTE_MODE);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as SavedMode;
+    } catch {
+      return null;
+    }
+  }
+
+  private async markRepair() {
+    await writeSyncMeta(this.db, SYNC_META_REPAIR, '1');
+  }
+
+  /** Compares the local view of live remote entities with the server checksum. */
+  private async verifyState() {
+    const scope = [this.scope.ownerId, this.scope.appId];
+    const busy =
+      (await this.db.getFirst<{ n: number }>(`SELECT 1 AS n FROM sync_outbox WHERE owner_id = ? AND app_id = ? AND status != 'acked' LIMIT 1`, scope)) ||
+      (await this.db.getFirst<{ n: number }>(`SELECT 1 AS n FROM sync_conflicts WHERE owner_id = ? AND app_id = ? LIMIT 1`, scope));
+    if (busy) return;
+    const rows = await this.db.getAll<{ entity_kind: string; entity_id: string; base_revision: number; digest: string | null }>(
+      `SELECT entity_kind, entity_id, base_revision, digest FROM sync_entity_state
+       WHERE owner_id = ? AND app_id = ? AND deleted = 0 AND base_revision > 0`,
+      scope,
+    );
+    let total = 0n;
+    for (const row of rows) {
+      if (!row.digest) return;
+      total = addStateTerm(total, entityStateTerm(row.entity_kind, row.entity_id, Number(row.base_revision), row.digest));
+    }
+    if (formatStateHash(total) !== this.stateHash) {
+      await this.markRepair();
+      throw new InvalidSyncResponse('state_hash');
+    }
   }
 
   private checkpoint() {
@@ -185,6 +297,7 @@ class Session {
        ON CONFLICT(owner_id, app_id) DO UPDATE SET pull_cursor = excluded.pull_cursor, invalidated = 0, updated_at = excluded.updated_at`,
       [this.scope.ownerId, this.scope.appId, cursor, Date.now()],
     );
+    await writeSyncMeta(tx, SYNC_META_CONTINUITY, cursor);
   }
 
   /** A restore or owner change during a request discards the response. */
@@ -226,12 +339,9 @@ class Session {
     );
   }
 
-  private async check(entity: RemoteEntity) {
+  private check(entity: RemoteEntity) {
     const spec = entityKindSpec(entity.entityKind);
     if (!spec || entity.payloadVersion > spec.maxPayload) throw new SqlitePreviewError('sqlitepreview_remote_sync_unsupported');
-    if (!entity.deleted && (await syncPayloadDigest(entity.payload)) !== entity.digest) {
-      throw new SqlitePreviewError('sqlitepreview_remote_sync_digest_mismatch');
-    }
   }
 
   private async rememberRemote(tx: OpeningsSqlDatabase, entity: RemoteEntity, reason: string) {
@@ -310,8 +420,19 @@ class Session {
       return;
     }
 
+    if (mode && mode !== 'discontinuity' && state && entity.revision < base) {
+      // Revisions never go back on a continuous history.
+      this.regressed = true;
+      mode = 'discontinuity';
+    }
+
     if (ops.length) {
       const first = ops[0];
+      if (mode === 'discontinuity') {
+        await this.hold(tx, first, 'remote_discontinuity');
+        await this.rememberRemote(tx, entity, 'remote_discontinuity');
+        return;
+      }
       const firstBase = Number(first.attempt_count) === 0 ? Math.max(Number(first.base_revision), base) : Number(first.base_revision);
       if (entity.revision <= firstBase) return;
       const same = entity.deleted ? first.op_kind === 'delete' : first.op_kind !== 'delete' && first.digest === entity.digest;
@@ -324,69 +445,94 @@ class Session {
     }
 
     if (!mode) {
-      if (entity.revision <= base) return;
+      if (entity.revision < base) throw new InvalidSyncResponse('revision_regression');
+      if (entity.revision === base) {
+        if (state?.digest && state.digest !== entity.digest && !(entity.deleted && Number(state.deleted))) {
+          throw new InvalidSyncResponse('revision_reuse');
+        }
+        return;
+      }
       await this.adopt(tx, entity, true);
       return;
     }
 
     const local = await this.o.adapter.read(tx, kind, id);
     if (!local) {
+      if (mode === 'discontinuity') await this.resetBase(tx, kind, id);
       await this.adopt(tx, entity, true);
       return;
     }
     const digest = await syncPayloadDigest(local.payload);
     if (!entity.deleted && digest === entity.digest) {
+      if (mode === 'discontinuity') await this.resetBase(tx, kind, id);
       await this.adopt(tx, entity, false);
       return;
     }
     const synced = base > 0 && state?.digest === digest;
-    if (synced && entity.revision >= base) {
+    if (mode !== 'discontinuity' && synced && entity.revision >= base) {
       await this.adopt(tx, entity, true);
       return;
     }
-    await this.rememberLocal(tx, kind, id, local.payload, Number(state?.local_revision ?? 0), mode === 'restore' ? 'restored' : 'local', 'reconcile_divergence');
-    await this.rememberRemote(tx, entity, 'reconcile_divergence');
+    const reason = mode === 'discontinuity' ? 'remote_discontinuity' : 'reconcile_divergence';
+    await this.rememberLocal(tx, kind, id, local.payload, Number(state?.local_revision ?? 0), mode === 'restore' ? 'restored' : 'local', reason);
+    await this.rememberRemote(tx, entity, reason);
     this.report.conflicts += 1;
+  }
+
+  private async resetBase(tx: OpeningsSqlDatabase, kind: string, id: string) {
+    await tx.run(`UPDATE sync_entity_state SET remote_revision = NULL, base_revision = 0 WHERE ${WHERE}`, this.key(kind, id));
   }
 
   private async pullAll(mode: ReconcileMode | null = null, start?: string, seen?: Set<string>): Promise<string> {
     let cursor = start ?? (await this.checkpoint())!.pull_cursor;
     for (;;) {
-      const page = await this.o.transport.pull({ ...this.req, generation: this.generation, cursor, limit: this.pageSize });
-      for (const entity of page.entities) await this.check(entity);
       const from = decodeCursor(cursor)!;
-      const to = decodeCursor(page.cursor);
-      if (!to || to.spaceEpoch !== from.spaceEpoch || to.seq < from.seq || (page.hasMore && to.seq === from.seq)) {
-        throw new SyncTransportError('invalid_cursor');
-      }
-      await this.db.withTransaction(async (tx) => {
-        await this.guard(tx);
-        for (const entity of page.entities) await this.applyRemote(tx, entity, mode);
+      const page = await this.o.transport.pull({ ...this.req, generation: this.generation, cursor, limit: this.pageSize });
+      const { floor } = await checkPull(page, from, this.pageSize);
+      this.floor = Math.max(this.floor, floor.seq);
+      for (const entity of page.entities) this.check(entity);
+      await this.transaction(async (tx) => {
+        for (const entity of page.entities) await this.applyRemote(tx, entity, this.regressed && mode ? 'discontinuity' : mode);
         if (!mode) await this.writeCursor(tx, page.cursor);
+        else if (this.regressed) await this.saveMode(tx, 'discontinuity');
       });
       for (const entity of page.entities) seen?.add(keyOf(entity.entityKind, entity.entityId));
       this.report.pulled += page.entities.length;
+      this.stateHash = page.stateHash;
       cursor = page.cursor;
       if (!page.hasMore) return cursor;
     }
   }
 
-  private async reconcile(serverMode: ReconcileMode) {
-    const stored = await readSyncMeta(this.db, SYNC_META_REMOTE_MODE);
-    const saved = stored ? (JSON.parse(stored) as { generation: number; epoch: number; mode: ReconcileMode }) : null;
+  private async transaction<T>(work: (tx: OpeningsSqlDatabase) => Promise<T>): Promise<T> {
+    try {
+      return await this.db.withTransaction(async (tx) => {
+        await this.guard(tx);
+        return work(tx);
+      });
+    } catch (error) {
+      if (error instanceof InvalidSyncResponse) await this.markRepair();
+      throw storageFailure(error);
+    }
+  }
+
+  private saveMode(tx: OpeningsSqlDatabase, mode: ReconcileMode) {
+    const saved: SavedMode = { generation: this.generation, epoch: this.epoch, spaceEpoch: this.spaceEpoch, mode };
+    return writeSyncMeta(tx, SYNC_META_REMOTE_MODE, JSON.stringify(saved));
+  }
+
+  private async reconcile(serverMode: ReconcileMode): Promise<boolean> {
+    const saved = await this.savedMode();
     let mode = serverMode;
-    if (saved && saved.generation === this.generation && saved.epoch === this.epoch) mode = saved.mode;
-    else if (mode === 'initial') {
-      const history = await this.db.getFirst<{ n: number }>(
-        `SELECT 1 AS n FROM sync_entity_state WHERE owner_id = ? AND app_id = ? AND (remote_revision > 0 OR base_revision > 0) LIMIT 1`,
-        [this.scope.ownerId, this.scope.appId],
-      );
-      if (history || (await this.checkpoint())) mode = 'expired';
+    if (saved && saved.generation === this.generation && saved.epoch === this.epoch && saved.spaceEpoch === this.spaceEpoch) {
+      mode = serverMode === 'discontinuity' ? serverMode : saved.mode;
+    } else if (mode === 'initial' && ((await this.hasHistory()) || (await this.checkpoint()) || (await this.continuity()))) {
+      mode = 'expired';
     }
     this.report.mode = mode;
-    await this.db.withTransaction(async (tx) => {
-      await this.guard(tx);
-      await writeSyncMeta(tx, SYNC_META_REMOTE_MODE, JSON.stringify({ generation: this.generation, epoch: this.epoch, mode }));
+    await this.transaction(async (tx) => {
+      await this.saveMode(tx, mode);
+      await tx.run('DELETE FROM sync_meta WHERE key = ?', [SYNC_META_REPAIR]);
       await tx.run(
         `INSERT INTO sync_checkpoint (owner_id, app_id, pull_cursor, push_seq, invalidated, updated_at) VALUES (?, ?, '0', 0, 1, ?)
          ON CONFLICT(owner_id, app_id) DO UPDATE SET pull_cursor = '0', invalidated = 1, updated_at = excluded.updated_at`,
@@ -395,56 +541,119 @@ class Session {
     });
 
     await this.settleSent(mode);
+    if (mode === 'discontinuity') await this.transaction((tx) => this.holdAll(tx));
 
     const seen = new Set<string>();
     let page: string | null = null;
-    let resume = '';
+    let resume: string | null = null;
+    let position: SnapshotPosition | null = null;
+    let total = 0;
     do {
       const response = await this.o.transport.snapshot({ ...this.req, generation: this.generation, page, limit: this.pageSize });
-      for (const entity of response.entities) await this.check(entity);
-      await this.db.withTransaction(async (tx) => {
-        await this.guard(tx);
-        for (const entity of response.entities) await this.applyRemote(tx, entity, mode);
+      position = await checkSnapshot(response, this.spaceEpoch, this.generation, this.pageSize, position, resume);
+      for (const entity of response.entities) this.check(entity);
+      await this.transaction(async (tx) => {
+        for (const entity of response.entities) await this.applyRemote(tx, entity, this.regressed ? 'discontinuity' : mode);
+        if (this.regressed) await this.saveMode(tx, 'discontinuity');
       });
       for (const entity of response.entities) seen.add(keyOf(entity.entityKind, entity.entityId));
       this.report.pulled += response.entities.length;
       resume = response.resumeCursor;
+      if (page === null) total = response.total!;
       page = response.nextPage;
     } while (page !== null);
+    if (seen.size < total) throw new InvalidSyncResponse('snapshot_incomplete');
 
     const cursor = await this.pullAll(mode, resume, seen);
-    await this.db.withTransaction(async (tx) => {
-      await this.guard(tx);
+    if (this.regressed) mode = 'discontinuity';
+    this.report.mode = mode;
+
+    if (mode === 'initial' && !this.o.confirmInitialPublication) {
+      const pending = await this.unseeded(this.db, seen);
+      if (pending > 0) {
+        this.report.awaitingConfirmation = pending;
+        return false;
+      }
+    }
+    await this.transaction(async (tx) => {
+      if (mode === 'discontinuity') await this.holdAll(tx);
       await this.settleLocalOnly(tx, mode, seen);
       await this.writeCursor(tx, cursor);
+      await this.saveMode(tx, mode);
     });
-    await this.o.transport.completeReconcile({ ...this.req, generation: this.generation, cursor, settledSeq: await this.settledSeq() });
+    checkComplete(
+      await this.o.transport.completeReconcile({ ...this.req, generation: this.generation, cursor, settledSeq: await this.settledSeq() }),
+      this.generation,
+    );
     await this.db.run('DELETE FROM sync_meta WHERE key = ?', [SYNC_META_REMOTE_MODE]);
+    return true;
+  }
+
+  private async holdAll(tx: OpeningsSqlDatabase) {
+    const done = new Set<string>();
+    for (const op of await listPendingSyncOps(tx, this.scope.ownerId)) {
+      const k = keyOf(op.entity_kind, op.entity_id);
+      if (done.has(k)) continue;
+      done.add(k);
+      await this.hold(tx, op, 'remote_discontinuity');
+    }
+  }
+
+  private async unseeded(db: OpeningsSqlDatabase, seen: Set<string>): Promise<number> {
+    let count = 0;
+    for (const local of await this.o.adapter.list(db)) {
+      if (seen.has(keyOf(local.entityKind, local.entityId))) continue;
+      if (await this.inConflict(db, local.entityKind, local.entityId)) continue;
+      if ((await this.openOps(db, local.entityKind, local.entityId)).length) continue;
+      count += 1;
+    }
+    return count;
   }
 
   /** Operations that may have reached the server are settled from their receipts. */
   private async settleSent(mode: ReconcileMode | null) {
-    const sent = (await listPendingSyncOps(this.db, this.scope.ownerId)).filter((op) => Number(op.attempt_count) > 0);
+    const sent: SyncOutboxRow[] = [];
+    for (const op of await listPendingSyncOps(this.db, this.scope.ownerId)) {
+      if (Number(op.attempt_count) === 0) continue;
+      if (await this.isolateIfInvalid(op)) continue;
+      sent.push(op);
+    }
     const byId = new Map(sent.map((op) => [op.op_id, op]));
     for (const batch of batchRemoteOps(sent.map(remoteOpFromOutbox))) {
-      const { results } = await this.o.transport.lookup({ ...this.req, generation: this.generation, ops: batch });
-      if (results.length !== batch.length) throw new SyncTransportError('unavailable');
+      const response = await this.o.transport.lookup({ ...this.req, generation: this.generation, ops: batch });
+      await checkLookup(response, batch);
       for (let i = 0; i < batch.length; i++) {
         const row = byId.get(batch[i].opId)!;
         const current = await this.db.getFirst<SyncOutboxRow>('SELECT * FROM sync_outbox WHERE op_id = ?', [row.op_id]);
         if (!current || current.status !== 'retry') continue;
-        const result = results[i];
+        const result = response.results[i];
         if (result) {
-          await markSyncOpInFlight(this.db, row.op_id, this.scope);
-          await this.settle(row, result);
-        } else if (mode === 'restore' || mode === 'expired') {
-          await this.db.withTransaction(async (tx) => {
-            await this.guard(tx);
-            await this.hold(tx, row, 'unconfirmed_after_reconcile', mode === 'restore' ? 'restored' : 'local');
+          await this.transaction(async (tx) => {
+            await markSyncOpInFlight(tx, row.op_id, this.scope);
+            await this.settleIn(tx, row, result);
           });
+        } else if (mode === 'restore' || mode === 'expired' || mode === 'discontinuity') {
+          await this.transaction((tx) =>
+            this.hold(tx, row, mode === 'discontinuity' ? 'remote_discontinuity' : 'unconfirmed_after_reconcile', mode === 'restore' ? 'restored' : 'local'),
+          );
         }
       }
     }
+  }
+
+  /** A permanently unpublishable operation is set aside with its content kept. */
+  private async isolateIfInvalid(row: SyncOutboxRow): Promise<boolean> {
+    const op = remoteOpFromOutbox(row);
+    let code: string | null = validateRemoteOp(op);
+    if (!code && (await syncPayloadDigest(row.payload)) !== row.digest) code = 'digest_mismatch';
+    if (!code) return false;
+    await this.transaction((tx) => this.isolate(tx, row, code!));
+    return true;
+  }
+
+  private async isolate(tx: OpeningsSqlDatabase, row: SyncOutboxRow, code: string) {
+    await markSyncOpBlocked(tx, row.op_id, `isolated:${code}:${utf8Length(row.payload)}`, this.scope);
+    this.report.rejected += 1;
   }
 
   private async settleLocalOnly(tx: OpeningsSqlDatabase, mode: ReconcileMode, seen: Set<string>) {
@@ -452,12 +661,16 @@ class Session {
     const locals = await this.o.adapter.list(tx);
     const present = new Set<string>();
     const rank = (kind: string) => entityKindSpec(kind)?.rank ?? 99;
-    locals.sort((a, b) => rank(a.entityKind) - rank(b.entityKind) || (a.entityId < b.entityId ? -1 : 1));
+    locals.sort((a, b) => rank(a.entityKind) - rank(b.entityKind) || compareIds(a.entityId, b.entityId));
+
+    const vanished: Array<{ local: LocalEntity; state: StateRow; digest: string }> = [];
+    let synced = 0;
     for (const local of locals) {
       const k = keyOf(local.entityKind, local.entityId);
       present.add(k);
-      if (seen.has(k) || (await this.inConflict(tx, local.entityKind, local.entityId))) continue;
       const state = await this.state(tx, local.entityKind, local.entityId);
+      if (Number(state?.base_revision ?? 0) > 0) synced += 1;
+      if (seen.has(k) || (await this.inConflict(tx, local.entityKind, local.entityId))) continue;
       const ops = await this.openOps(tx, local.entityKind, local.entityId);
       const known = Number(state?.base_revision ?? 0) > 0 || Number(state?.remote_revision ?? 0) > 0;
       if (mode === 'initial' && !known) {
@@ -470,22 +683,31 @@ class Session {
         }
         continue;
       }
+      const reason = mode === 'discontinuity' ? 'remote_discontinuity' : 'absent_remotely';
       if (ops.length) {
-        await this.hold(tx, ops[0], 'absent_remotely', origin);
+        await this.hold(tx, ops[0], reason, origin);
         continue;
       }
       const digest = await syncPayloadDigest(local.payload);
-      if (known && Number(state!.base_revision) > 0 && state!.digest === digest) {
-        // Deleted remotely and its tombstone has expired.
-        const revision = Number(state!.remote_revision ?? state!.base_revision);
-        await this.adopt(tx, {
-          entityKind: local.entityKind, entityId: local.entityId, revision, changeSeq: 0, deleted: true,
-          payloadVersion: 1, payload: '', digest, originInstallId: '',
-        }, true);
+      // Absence only means an expired tombstone when tombstones were actually compacted.
+      if (mode !== 'discontinuity' && this.floor > 0 && Number(state?.base_revision ?? 0) > 0 && state!.digest === digest) {
+        vanished.push({ local, state: state!, digest });
         continue;
       }
-      await this.rememberLocal(tx, local.entityKind, local.entityId, local.payload, Number(state?.local_revision ?? 0), origin, 'absent_remotely');
+      await this.rememberLocal(tx, local.entityKind, local.entityId, local.payload, Number(state?.local_revision ?? 0), origin, reason);
       this.report.conflicts += 1;
+    }
+    const mass = isMassDelete(vanished.length, synced);
+    for (const { local, state, digest } of vanished) {
+      if (mass) {
+        await this.rememberLocal(tx, local.entityKind, local.entityId, local.payload, Number(state.local_revision), origin, 'mass_absence');
+        this.report.conflicts += 1;
+        continue;
+      }
+      await this.adopt(tx, {
+        entityKind: local.entityKind, entityId: local.entityId, revision: Number(state.remote_revision ?? state.base_revision),
+        changeSeq: 0, deleted: true, payloadVersion: 1, payload: '', digest, originInstallId: '', anchor: '',
+      }, true);
     }
     for (const op of await listPendingSyncOps(tx, this.scope.ownerId)) {
       const k = keyOf(op.entity_kind, op.entity_id);
@@ -496,16 +718,60 @@ class Session {
     }
   }
 
-  private async nextBatch(): Promise<SyncOutboxRow[]> {
-    return this.db.withTransaction(async (tx) => {
-      await this.guard(tx);
+  private async parentKey(tx: OpeningsSqlDatabase, row: SyncOutboxRow): Promise<string | null> {
+    const parent = entityParent(row.entity_kind, row.entity_id, row.payload);
+    if (parent) return keyOf(parent.kind, parent.id);
+    if (row.op_kind !== 'delete' || row.entity_kind === 'annotation') return null;
+    const tomb = await tx.getFirst<{ parent_id: string | null }>(`SELECT parent_id FROM sync_tombstones WHERE ${WHERE}`, this.key(row.entity_kind, row.entity_id));
+    return tomb?.parent_id ? keyOf('folder', tomb.parent_id) : null;
+  }
+
+  private cyclic(start: string, parents: Map<string, string | null>): boolean {
+    let at = parents.get(start) ?? null;
+    for (let n = 0; at && n <= parents.size; n++) {
+      if (at === start) return true;
+      at = parents.get(at) ?? null;
+    }
+    return false;
+  }
+
+  private async nextBatch(skip: Set<string>, limit: number): Promise<SyncOutboxRow[]> {
+    return this.transaction(async (tx) => {
       const rows = await listPendingSyncOps(tx, this.scope.ownerId);
-      const taken = new Set<string>();
-      const batch: SyncOutboxRow[] = [];
+      const heads = new Map<string, SyncOutboxRow>();
       for (const row of rows) {
         const k = keyOf(row.entity_kind, row.entity_id);
-        if (taken.has(k)) continue;
-        taken.add(k);
+        if (!heads.has(k)) heads.set(k, row);
+      }
+      const parents = new Map<string, string | null>();
+      const deletingChildren = new Map<string, string[]>();
+      for (const [k, row] of heads) {
+        const parent = await this.parentKey(tx, row);
+        parents.set(k, parent);
+        if (parent && row.op_kind === 'delete') deletingChildren.set(parent, [...(deletingChildren.get(parent) ?? []), k]);
+      }
+      const batch: SyncOutboxRow[] = [];
+      let bytes = 0;
+      let waiting = 0;
+      for (const [k, row] of heads) {
+        if (skip.has(k)) continue;
+        const parent = parents.get(k);
+        let blocked = false;
+        if (row.op_kind === 'delete') {
+          blocked = deletingChildren.has(k);
+        } else if (parent) {
+          const p = heads.get(parent);
+          // A dependent waits until its parent is acknowledged.
+          if (p) blocked = !this.cyclic(k, parents);
+          else {
+            const cut = parent.indexOf('\n');
+            blocked = await this.inConflict(tx, parent.slice(0, cut), parent.slice(cut + 1));
+          }
+        }
+        if (blocked) {
+          waiting += 1;
+          continue;
+        }
         if (row.status === 'pending' && Number(row.attempt_count) === 0) {
           const state = await this.state(tx, row.entity_kind, row.entity_id);
           const base = Number(state?.base_revision ?? 0);
@@ -517,84 +783,156 @@ class Session {
             row.base_revision = base;
           }
         }
+        const op = remoteOpFromOutbox(row);
+        let code: string | null = validateRemoteOp(op);
+        if (!code && (await syncPayloadDigest(row.payload)) !== row.digest) code = 'digest_mismatch';
+        if (code) {
+          await this.isolate(tx, row, code);
+          continue;
+        }
+        const size = remoteOpBytes(op);
+        if (batch.length >= limit || (batch.length && bytes + size > SYNC_LIMITS.pushBytes)) break;
         batch.push(row);
-        if (batch.length === SYNC_LIMITS.pushOps) break;
+        bytes += size;
       }
-      const first = batchRemoteOps(batch.map(remoteOpFromOutbox))[0] ?? [];
-      const chosen = batch.slice(0, first.length);
-      for (const row of chosen) await markSyncOpInFlight(tx, row.op_id, this.scope);
-      return chosen;
+      this.report.waiting = waiting;
+      for (const row of batch) await markSyncOpInFlight(tx, row.op_id, this.scope);
+      return batch;
     });
   }
 
   private async pushAll() {
+    const deferred = new Set<string>();
+    let limit: number = SYNC_LIMITS.pushOps;
+    let freed = false;
     for (;;) {
-      const rows = await this.nextBatch();
-      if (!rows.length) return;
+      const rows = await this.nextBatch(deferred, limit);
+      if (!rows.length) {
+        if (deferred.size && freed) {
+          deferred.clear();
+          freed = false;
+          continue;
+        }
+        this.report.deferred = deferred.size;
+        return;
+      }
+      const ops = rows.map(remoteOpFromOutbox);
       let results: OpResult[];
+      let head: SyncCursor;
       try {
         const response = await this.o.transport.push({
           ...this.req,
           generation: this.generation,
           settledSeq: await this.settledSeq(),
-          ops: rows.map(remoteOpFromOutbox),
+          ops,
           ...(this.o.confirmMassDelete ? { confirmMassDelete: true } : {}),
         });
+        head = await checkPush(response, ops, this.spaceEpoch);
+        for (const r of response.results) if (r.outcome === 'conflict' && r.remote) this.check(r.remote);
         results = response.results;
-        if (results.length !== rows.length || results.some((r, i) => r.opId !== rows[i].op_id)) {
-          throw new SyncTransportError('unavailable');
-        }
       } catch (error) {
         const code = error instanceof SyncTransportError ? error.code : 'unavailable';
-        for (const row of rows) {
-          const now = await this.db.getFirst<{ status: string }>('SELECT status FROM sync_outbox WHERE op_id = ?', [row.op_id]);
-          if (now?.status === 'in_flight') await markSyncOpRetry(this.db, row.op_id, code, this.scope);
+        await this.db.withTransaction(async (tx) => {
+          for (const row of rows) {
+            const now = await tx.getFirst<{ status: string }>('SELECT status FROM sync_outbox WHERE op_id = ?', [row.op_id]);
+            if (now?.status !== 'in_flight') continue;
+            if (code === 'batch_too_large' && rows.length === 1) await this.isolate(tx, row, 'payload_too_large');
+            else await markSyncOpRetry(tx, row.op_id, code, this.scope);
+          }
+        });
+        if (code === 'batch_too_large') {
+          limit = Math.max(1, Math.floor(rows.length / 2));
+          continue;
         }
         throw error;
       }
-      for (let i = 0; i < rows.length; i++) await this.settle(rows[i], results[i]);
-      await this.skipOwnChanges(results);
+      await this.transaction(async (tx) => {
+        for (let i = 0; i < rows.length; i++) {
+          const result = results[i];
+          await this.settleIn(tx, rows[i], result);
+          if (result.outcome === 'deferred') deferred.add(keyOf(rows[i].entity_kind, rows[i].entity_id));
+          if (result.outcome === 'applied' && (rows[i].op_kind === 'delete' || ops[i].baseRevision > 0)) freed = true;
+        }
+        await this.skipOwnChanges(tx, results, head);
+      });
     }
   }
 
   /** When the only new changes are ours, the cursor moves past them without downloading them again. */
-  private async skipOwnChanges(results: OpResult[]) {
+  private async skipOwnChanges(tx: OpeningsSqlDatabase, results: OpResult[], head: SyncCursor) {
     const applied = results.flatMap((r) => (r.outcome === 'applied' && !r.replayed ? [r.changeSeq] : []));
-    if (!applied.length) return;
-    await this.db.withTransaction(async (tx) => {
-      await this.guard(tx);
-      const row = await tx.getFirst<{ pull_cursor: string; invalidated: number }>(
-        'SELECT pull_cursor, invalidated FROM sync_checkpoint WHERE owner_id = ? AND app_id = ?',
-        [this.scope.ownerId, this.scope.appId],
-      );
-      const cursor = row && !Number(row.invalidated) ? decodeCursor(row.pull_cursor) : null;
-      if (!cursor || applied.some((seq, i) => seq !== cursor.seq + i + 1)) return;
-      await this.writeCursor(tx, encodeCursor(cursor.spaceEpoch, applied[applied.length - 1]));
-    });
+    if (!applied.length || applied[applied.length - 1] !== head.seq) return;
+    const row = await tx.getFirst<{ pull_cursor: string; invalidated: number }>(
+      'SELECT pull_cursor, invalidated FROM sync_checkpoint WHERE owner_id = ? AND app_id = ?',
+      [this.scope.ownerId, this.scope.appId],
+    );
+    const cursor = row && !Number(row.invalidated) ? decodeCursor(row.pull_cursor) : null;
+    if (!cursor || applied.some((seq, i) => seq !== cursor.seq + i + 1)) return;
+    await this.writeCursor(tx, encodeCursor(head.spaceEpoch, head.seq, head.anchor));
   }
 
-  private async settle(row: SyncOutboxRow, result: OpResult) {
-    await this.db.withTransaction(async (tx) => {
-      await this.guard(tx);
-      const now = await tx.getFirst<{ status: string }>('SELECT status FROM sync_outbox WHERE op_id = ?', [row.op_id]);
-      if (now?.status !== 'in_flight') return;
-      if (result.outcome === 'applied' || result.outcome === 'converged') {
-        await acknowledgeSyncOp(tx, row.op_id, result.proof, this.scope, result.revision);
-        await tx.run(
-          'UPDATE sync_checkpoint SET push_seq = MAX(push_seq, ?) WHERE owner_id = ? AND app_id = ?',
-          [row.seq, this.scope.ownerId, this.scope.appId],
-        );
-        this.report.pushed += 1;
-      } else if (result.outcome === 'conflict') {
-        if (result.remote) await this.check(result.remote);
-        await markSyncOpConflict(tx, row.op_id, { payload: '', revision: 0 }, this.scope);
-        await tx.run('UPDATE sync_outbox SET last_error = ? WHERE op_id = ?', [result.reason, row.op_id]);
-        if (result.remote) await this.rememberRemote(tx, result.remote, result.reason);
-        this.report.conflicts += 1;
-      } else if (result.outcome === 'rejected') {
-        await markSyncOpBlocked(tx, row.op_id, result.code, this.scope);
-        this.report.rejected += 1;
-      }
-    });
+  private async settleIn(tx: OpeningsSqlDatabase, row: SyncOutboxRow, result: OpResult) {
+    const now = await tx.getFirst<{ status: string }>('SELECT status FROM sync_outbox WHERE op_id = ?', [row.op_id]);
+    if (now?.status !== 'in_flight') return;
+    if (result.outcome === 'applied' || result.outcome === 'converged') {
+      await acknowledgeSyncOp(tx, row.op_id, result.proof, this.scope, result.revision);
+      await tx.run(
+        'UPDATE sync_checkpoint SET push_seq = MAX(push_seq, ?) WHERE owner_id = ? AND app_id = ?',
+        [row.seq, this.scope.ownerId, this.scope.appId],
+      );
+      this.report.pushed += 1;
+    } else if (result.outcome === 'conflict') {
+      await markSyncOpConflict(tx, row.op_id, { payload: '', revision: 0 }, this.scope);
+      await tx.run('UPDATE sync_outbox SET last_error = ? WHERE op_id = ?', [result.reason, row.op_id]);
+      if (result.remote) await this.rememberRemote(tx, result.remote, result.reason);
+      this.report.conflicts += 1;
+    } else if (result.outcome === 'rejected') {
+      await this.isolate(tx, row, result.code);
+    } else if (result.outcome === 'deferred') {
+      await markSyncOpRetry(tx, row.op_id, result.code, this.scope);
+    }
   }
+}
+
+export type IsolatedSyncOp = { opId: string; entityKind: string; entityId: string; code: string; bytes: number };
+
+/** Diagnostic list of operations set aside because they cannot be published. */
+export async function listIsolatedSyncOps(db: OpeningsSqlDatabase, ownerId: string): Promise<IsolatedSyncOp[]> {
+  const scope = await assertSyncScope(db, ownerId);
+  const rows = await db.getAll<SyncOutboxRow>(
+    `SELECT * FROM sync_outbox WHERE owner_id = ? AND app_id = ? AND status = 'blocked' AND last_error LIKE 'isolated:%' ORDER BY seq`,
+    [scope.ownerId, scope.appId],
+  );
+  return rows.map((row) => {
+    const [, code, bytes] = row.last_error!.split(':');
+    return { opId: row.op_id, entityKind: row.entity_kind, entityId: row.entity_id, code, bytes: Number(bytes) };
+  });
+}
+
+/**
+ * Explicit recovery after the user corrected an isolated entity.
+ * The isolated operation is retired and a new operation carries the corrected content.
+ */
+export async function recoverIsolatedSyncEntity(
+  db: OpeningsSqlDatabase, ownerId: string, entityKind: SyncEntityKind, entityId: string, payload: string,
+): Promise<string> {
+  return db.withTransaction(async (tx) => {
+    const scope = await assertSyncScope(tx, ownerId);
+    const key = [scope.ownerId, scope.appId, entityKind, entityId];
+    const rows = await tx.getAll<SyncOutboxRow>(`SELECT * FROM sync_outbox WHERE ${WHERE} AND status != 'acked' ORDER BY seq`, key);
+    const isolated = rows.find((row) => row.status === 'blocked' && row.last_error?.startsWith('isolated:'));
+    if (!isolated) throw new SqlitePreviewError('sqlitepreview_remote_sync_not_isolated');
+    const remote = await tx.getFirst<{ n: number }>(`SELECT 1 AS n FROM sync_conflicts WHERE ${WHERE} AND origin != 'local' LIMIT 1`, key);
+    if (remote) throw new SqlitePreviewError('sqlitepreview_remote_sync_conflict_open');
+    const digest = await syncPayloadDigest(payload);
+    const deleting = rows[rows.length - 1].op_kind === 'delete';
+    const probe: RemoteOp = { ...remoteOpFromOutbox(isolated), opId: 'probe', kind: deleting ? 'delete' : 'upsert', payload, digest };
+    const invalid = validateRemoteOp(probe);
+    if (invalid) throw new SqlitePreviewError(`sqlitepreview_remote_sync_${invalid}`);
+    await tx.run(`DELETE FROM sync_outbox WHERE ${WHERE} AND status != 'acked'`, key);
+    await tx.run(`DELETE FROM sync_conflicts WHERE ${WHERE}`, key);
+    const opId = await recordSyncMutation(tx, { ownerId, entityKind, entityId, opKind: deleting ? 'delete' : 'update', localRevision: 1, payload });
+    if (!opId) throw new SqlitePreviewError('sqlitepreview_remote_sync_disarmed');
+    return opId;
+  });
 }

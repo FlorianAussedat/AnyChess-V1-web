@@ -28,13 +28,16 @@ import {
   batchRemoteOps,
   syncErrorDisposition,
   syncRetryDelayMs,
+  utf8Length,
+  validateRemoteOp,
   type RemoteAppId,
   type RemoteOp,
   type SyncRequestScope,
   type SyncTransport,
 } from '../sync/remote/contract.ts';
 import { createRpcSyncTransport, syncErrorFromRpc } from '../sync/remote/rpcTransport.ts';
-import { remoteOpFromOutbox, runSyncCycle, type LocalEntity, type SyncLocalAdapter } from '../sync/remote/session.ts';
+import { listIsolatedSyncOps, recoverIsolatedSyncEntity, remoteOpFromOutbox, runSyncCycle, type LocalEntity, type SyncLocalAdapter } from '../sync/remote/session.ts';
+import { InvalidSyncResponse } from '../sync/remote/validate.ts';
 import { MemorySyncServer } from './memorySyncServer.ts';
 import { removeSqlitePreviewTempRoot } from './sqlitePreviewTempRoot.ts';
 
@@ -79,8 +82,8 @@ class Device {
     await this.db.close();
     this.db = NodeOpeningsSqlDatabase.open(this.path);
   }
-  sync(extra: { pageSize?: number; confirmMassDelete?: boolean } = {}) {
-    return runSyncCycle({ db: this.db, ownerId: this.owner, transport: this.transport, adapter, harness: true, ...extra });
+  sync(extra: { pageSize?: number; confirmMassDelete?: boolean; confirmInitialPublication?: boolean } = {}) {
+    return runSyncCycle({ db: this.db, ownerId: this.owner, transport: this.transport, adapter, harness: true, confirmInitialPublication: true, ...extra });
   }
   async put(id: string, value: string, kind: SyncEntityKind = 'game') {
     const payload = JSON.stringify({ id, value });
@@ -232,8 +235,8 @@ describe('Lot 05C server contract', () => {
     const op = await r.op('op-1', 'g1', 'x');
     await assert.rejects(t.push({ ...scope, generation: opened.generation, settledSeq: 0, ops: [op] }), code('reconcile_required'));
     await assert.rejects(t.completeReconcile({ ...scope, generation: opened.generation, cursor: opened.head, settledSeq: 0 }), code('reconcile_required'));
-    server.quotaBytes = op.payload.length + 5;
-    await assert.rejects(r.push(op, await r.op('op-2', 'g2', 'yyyyyyyy')), code('quota_exceeded'));
+    const many = await Promise.all(Array.from({ length: 51 }, (_, i) => r.op(`x${i}`, `x${i}`, 'x')));
+    await assert.rejects(r.push(...many), code('batch_too_large'));
     assert.equal(server.entities(A, 'preview').length, 0);
     assert.equal(server.space(A, 'preview')!.receipts.size, 0);
   });
@@ -505,7 +508,7 @@ describe('Lot 05C protocol over the 05B outbox', () => {
       };
       await assert.rejects(two.sync({ pageSize: 10 }), code('unavailable'));
       assert.equal(Object.keys(await two.all()).length, 10);
-      assert.match((await two.cursor())!, /\.10$/);
+      assert.match((await two.cursor())!, /\.10\.[0-9a-f]{16}$/);
       await two.reopen();
       two.transport = base;
       assert.equal((await two.sync({ pageSize: 10 })).pulled, 15);
@@ -541,7 +544,9 @@ describe('Lot 05C protocol over the 05B outbox', () => {
       await one.remove('g1');
       await one.sync();
       await one.sync();
-      server.space(A, 'preview')!.floor = server.space(A, 'preview')!.head;
+      const space = server.space(A, 'preview')!;
+      space.floor = space.head;
+      space.floorAnchor = space.chain;
       const report = await two.sync();
       assert.equal(report.mode, 'expired');
       assert.deepEqual(await two.all(), { g2: 'y' });
@@ -812,5 +817,449 @@ describe('Lot 05C transport', () => {
     const sql = readFileSync(join(fileURLToPath(import.meta.url), '..', '../../../../../docs/0.1.0/lot05c-supabase/anychess_sync_v1.sql'), 'utf8');
     for (const name of Object.values(SYNC_RPC)) assert.ok(sql.includes(`function public.${name}(`), name);
     assert.ok(!/user_documents|library_sync_events/.test(sql));
+  });
+});
+
+async function rawPut(d: Device, kind: SyncEntityKind, id: string, payload: string, opKind: 'create' | 'update' | 'delete' = 'create', parentId?: string) {
+  await d.db.withTransaction(async (tx) => {
+    if (opKind === 'delete') await tx.run('DELETE FROM harness_entities WHERE kind = ? AND id = ?', [kind, id]);
+    else await tx.run('INSERT OR REPLACE INTO harness_entities VALUES (?, ?, ?)', [kind, id, payload]);
+    await recordSyncMutation(tx, { ownerId: d.owner, entityKind: kind, entityId: id, opKind, localRevision: 1, payload, parentId });
+  });
+}
+
+const invalid = (detail?: string) => (error: unknown) =>
+  error instanceof InvalidSyncResponse && (detail === undefined || error.detail === detail);
+
+describe('Lot 05C hardening: remote continuity', () => {
+  it('keeps local data when the remote space is reset', async () => {
+    await world(async ({ device }) => {
+      const d = await device();
+      await d.put('g1', 'x');
+      await d.sync();
+      const fresh = new MemorySyncServer();
+      d.transport = fresh.transport(A);
+      const report = await d.sync();
+      assert.equal(report.mode, 'discontinuity');
+      assert.equal(report.conflicts, 1);
+      assert.equal(report.pushed, 0);
+      assert.equal(await d.get('g1'), 'x');
+      assert.equal(fresh.entities(A, 'preview').length, 0);
+      assert.equal((await d.conflicts('g1'))[0].reason, 'remote_discontinuity');
+      await d.sync();
+      assert.equal(await d.get('g1'), 'x');
+    });
+  });
+
+  it('keeps local data when the server is restored to an earlier state', async () => {
+    await world(async ({ device, server }) => {
+      const d = await device();
+      await d.put('g1', 'one');
+      await d.sync();
+      const copy = server.backup();
+      await d.put('g1', 'two');
+      await d.put('g2', 'new');
+      await d.sync();
+      server.restore(copy);
+      const report = await d.sync();
+      assert.equal(report.mode, 'discontinuity');
+      assert.equal(report.pushed, 0);
+      assert.deepEqual(await d.all(), { g1: 'two', g2: 'new' });
+      assert.equal((await d.conflicts('g1')).length, 2);
+      assert.equal((await d.conflicts('g2')).length, 1);
+    });
+  });
+
+  it('detects a restored server that has already moved past the local cursor', async () => {
+    await world(async ({ device, server }) => {
+      const d = await device();
+      const other = await device();
+      await d.put('g1', 'one');
+      await d.sync();
+      await other.sync();
+      const copy = server.backup();
+      await d.put('g2', 'mine');
+      await d.sync();
+      server.restore(copy);
+      for (let i = 0; i < 3; i++) await other.put(`o${i}`, 'theirs');
+      await other.sync();
+      assert.ok(server.space(A, 'preview')!.head > 2);
+      const report = await d.sync();
+      assert.equal(report.mode, 'discontinuity');
+      assert.equal(await d.get('g2'), 'mine');
+      assert.equal(await d.get('o0'), 'theirs');
+    });
+  });
+
+  it('holds pending operations across a discontinuity', async () => {
+    await world(async ({ device }) => {
+      const d = await device();
+      await d.put('g1', 'x');
+      await d.sync();
+      await d.put('g2', 'pending');
+      const fresh = new MemorySyncServer();
+      d.transport = fresh.transport(A);
+      await d.sync();
+      assert.equal(fresh.entities(A, 'preview').length, 0);
+      assert.equal((await d.ops()).at(-1)!.status, 'conflict');
+      assert.equal(await d.get('g2'), 'pending');
+    });
+  });
+
+  it('stays conservative when a discontinuity reconciliation is interrupted', async () => {
+    await world(async ({ device }) => {
+      const d = await device();
+      await d.put('g1', 'x');
+      await d.sync();
+      const fresh = new MemorySyncServer();
+      d.transport = fresh.transport(A);
+      fresh.fault({ method: 'snapshot', when: 'before' });
+      await assert.rejects(d.sync(), code('unavailable'));
+      await d.reopen();
+      assert.equal((await d.sync()).mode, 'discontinuity');
+      assert.equal(await d.get('g1'), 'x');
+    });
+  });
+
+  it('does not delete absent entities when no tombstone was compacted', async () => {
+    await world(async ({ device, server }) => {
+      const d = await device();
+      await d.put('g1', 'x');
+      await d.put('g2', 'y');
+      await d.sync();
+      server.space(A, 'preview')!.entities.delete('game\ng1');
+      server.advanceDays(181);
+      const report = await d.sync();
+      assert.equal(report.mode, 'expired');
+      assert.equal(await d.get('g1'), 'x');
+      assert.equal((await d.conflicts('g1'))[0].reason, 'absent_remotely');
+    });
+  });
+
+  it('refuses a mass disappearance even after compaction', async () => {
+    await world(async ({ device, server }) => {
+      const one = await device();
+      const two = await device();
+      for (let i = 0; i < 25; i++) await one.put(`g${i}`, 'x');
+      await one.sync();
+      await two.sync();
+      for (let i = 0; i < 25; i++) await one.remove(`g${i}`);
+      await one.sync({ confirmMassDelete: true });
+      for (let i = 0; i < 3; i++) {
+        server.advanceDays(70);
+        await one.sync();
+      }
+      server.compact();
+      await two.sync();
+      assert.equal(Object.keys((await two.all())).length, 25);
+      assert.equal((await two.conflicts('g0'))[0].reason, 'mass_absence');
+    });
+  });
+
+  it('waits for explicit consent before the first publication', async () => {
+    await world(async ({ device, server }) => {
+      const d = await device();
+      await d.legacy('g1', 'x');
+      const report = await d.sync({ confirmInitialPublication: false });
+      assert.equal(report.awaitingConfirmation, 1);
+      assert.equal(server.entities(A, 'preview').length, 0);
+      assert.equal((await d.sync({ confirmInitialPublication: false })).awaitingConfirmation, 1);
+      assert.equal((await d.sync()).seeded, 1);
+      assert.equal(server.entities(A, 'preview').length, 1);
+    });
+  });
+});
+
+describe('Lot 05C hardening: unpublishable operations', () => {
+  it('isolates an oversized operation and publishes the others', async () => {
+    await world(async ({ device, server }) => {
+      const d = await device();
+      await d.sync();
+      await rawPut(d, 'game', 'big', 'a'.repeat(2_200_000));
+      await d.put('ok', 'fine');
+      const report = await d.sync();
+      assert.equal(report.rejected, 1);
+      assert.equal(report.pushed, 1);
+      await d.sync();
+      await d.sync();
+      assert.ok(server.entity(A, 'preview', 'game', 'ok'));
+      assert.equal((await adapter.read(d.db, 'game', 'big'))!.payload.length, 2_200_000);
+      const [iso] = await listIsolatedSyncOps(d.db, d.owner);
+      assert.deepEqual([iso.entityId, iso.code, iso.bytes], ['big', 'payload_too_large', 2_200_000]);
+
+      await assert.rejects(recoverIsolatedSyncEntity(d.db, d.owner, 'game', 'big', 'a'.repeat(2_000_000)), /payload_too_large/);
+      const fixed = JSON.stringify({ id: 'big', value: 'fixed' });
+      await d.db.run("UPDATE harness_entities SET payload = ? WHERE id = 'big'", [fixed]);
+      await recoverIsolatedSyncEntity(d.db, d.owner, 'game', 'big', fixed);
+      assert.equal((await d.sync()).pushed, 1);
+      assert.equal(server.entity(A, 'preview', 'game', 'big')!.payload, fixed);
+    });
+  });
+
+  it('measures limits in UTF-8 bytes', async () => {
+    const max = SYNC_LIMITS.payloadBytes;
+    const make = async (payload: string): Promise<RemoteOp> => ({
+      opId: 'o', seq: 1, entityKind: 'game', entityId: 'g', kind: 'upsert', baseRevision: 0, payloadVersion: 1,
+      payload, digest: await syncPayloadDigest(payload),
+    });
+    assert.equal(validateRemoteOp(await make('a'.repeat(max))), null);
+    assert.equal(validateRemoteOp(await make('a'.repeat(max + 1))), 'payload_too_large');
+    assert.equal(validateRemoteOp(await make('é'.repeat(max / 2))), null);
+    assert.equal(validateRemoteOp(await make('é'.repeat(max / 2) + 'a')), 'payload_too_large');
+    assert.equal(validateRemoteOp(await make('♔'.repeat(Math.floor(max / 3)))), null);
+    assert.equal(validateRemoteOp(await make('♔'.repeat(Math.floor(max / 3) + 1))), 'payload_too_large');
+    assert.equal(validateRemoteOp(await make('😀'.repeat(max / 4))), null);
+    assert.equal(validateRemoteOp(await make('\ud800')), 'invalid_op');
+    assert.equal(validateRemoteOp(await make('a\u0000b')), 'invalid_op');
+
+    const half = SYNC_LIMITS.pushBytes / 2 - SYNC_LIMITS.opOverheadBytes;
+    const a = await make('a'.repeat(half));
+    assert.equal(batchRemoteOps([a, { ...a, opId: 'p' }]).length, 1);
+    assert.equal(batchRemoteOps([a, await make('a'.repeat(half + 1))]).length, 2);
+
+    const server = new MemorySyncServer();
+    const r = await raw(server);
+    const json = JSON.stringify({ id: 'g', comment: 'Échec « mat » ♚ 😀\n"quoted" \\ ' });
+    assert.ok(utf8Length(json) > json.length);
+    const op = { ...(await make(json)), opId: 'json' };
+    assert.equal((await r.push(op))[0].outcome, 'applied');
+    assert.equal(server.entity(A, 'preview', 'game', 'g')!.payload, json);
+    const edge = { ...(await make('é'.repeat(max / 2))), opId: 'edge', entityId: 'edge' };
+    assert.equal((await r.push(edge))[0].outcome, 'applied');
+  });
+
+  it('splits a batch the server finds too large', async () => {
+    await world(async ({ device, server }) => {
+      const d = await device();
+      await d.sync();
+      for (let i = 0; i < 4; i++) await d.put(`g${i}`, 'x');
+      const base = d.transport;
+      d.transport = {
+        ...base,
+        push: (r) => {
+          if (r.ops.length > 1 || r.ops[0].entityId === 'g2') throw new SyncTransportError('batch_too_large');
+          return base.push(r);
+        },
+      };
+      const report = await d.sync();
+      assert.equal(report.pushed, 3);
+      assert.equal(report.rejected, 1);
+      assert.equal(server.entities(A, 'preview').length, 3);
+    });
+  });
+
+  it('isolates a corrupted outbox row', async () => {
+    await world(async ({ device }) => {
+      const d = await device();
+      await d.sync();
+      await d.put('bad', 'x');
+      await d.put('good', 'y');
+      await d.db.run("UPDATE sync_outbox SET payload = '{}' WHERE entity_id = 'bad'");
+      const report = await d.sync();
+      assert.equal(report.pushed, 1);
+      assert.equal((await listIsolatedSyncOps(d.db, d.owner))[0].code, 'digest_mismatch');
+    });
+  });
+});
+
+describe('Lot 05C hardening: remote quota', () => {
+  it('lets a deletion free space for a deferred creation', async () => {
+    await world(async ({ device, server }) => {
+      const d = await device();
+      await d.put('old', 'x'.repeat(100));
+      await d.sync();
+      server.quotaBytes = server.space(A, 'preview')!.bytes + 10;
+      await d.put('new', 'y'.repeat(80));
+      await d.remove('old');
+      const report = await d.sync();
+      assert.equal(report.pushed, 2);
+      assert.equal(report.deferred, 0);
+      assert.ok(server.entity(A, 'preview', 'game', 'new'));
+      assert.equal(server.entity(A, 'preview', 'game', 'old')!.deleted, true);
+    });
+  });
+
+  it('defers only what does not fit and resumes later', async () => {
+    await world(async ({ device, server }) => {
+      const d = await device();
+      await d.put('a', 'x'.repeat(100));
+      await d.put('b', 'x');
+      await d.sync();
+      server.quotaBytes = server.space(A, 'preview')!.bytes + 20;
+      await d.put('big', 'y'.repeat(500));
+      await d.put('b', 'z');
+      await d.put('a', 'x');
+      const report = await d.sync();
+      assert.equal(report.pushed, 2);
+      assert.equal(report.deferred, 1);
+      const big = (await d.ops()).find((o) => o.entity_id === 'big')!;
+      assert.equal(big.status, 'retry');
+      assert.equal(big.last_error, 'quota_exceeded');
+      assert.equal((await d.sync()).deferred, 1);
+      server.quotaBytes = SYNC_LIMITS.spaceBytes;
+      assert.equal((await d.sync()).pushed, 1);
+      assert.equal((await d.ops()).find((o) => o.entity_id === 'big')!.op_id, big.op_id);
+    });
+  });
+
+  it('uses space freed by a smaller payload', async () => {
+    await world(async ({ device, server }) => {
+      const d = await device();
+      await d.put('a', 'x'.repeat(300));
+      await d.sync();
+      server.quotaBytes = server.space(A, 'preview')!.bytes;
+      await d.put('b', 'y'.repeat(100));
+      await d.put('a', 'x');
+      assert.equal((await d.sync()).pushed, 2);
+    });
+  });
+
+  it('keeps children behind a deferred parent', async () => {
+    await world(async ({ device, server }) => {
+      const d = await device();
+      await d.sync();
+      server.quotaBytes = 200;
+      await rawPut(d, 'folder', 'f1', JSON.stringify({ id: 'f1', name: 'n'.repeat(300), parentId: null }));
+      await rawPut(d, 'game', 'g1', JSON.stringify({ id: 'g1', folderId: 'f1' }));
+      await rawPut(d, 'annotation', 'g1:1', JSON.stringify({ gameId: 'g1', ply: 1, comment: 'c' }));
+      await d.put('free', 'x');
+      const report = await d.sync();
+      assert.equal(report.pushed, 1);
+      assert.equal(report.deferred, 1);
+      assert.equal(report.waiting, 2);
+      assert.deepEqual(server.entities(A, 'preview').map((e) => e.entityId), ['free']);
+      server.quotaBytes = SYNC_LIMITS.spaceBytes;
+      assert.equal((await d.sync()).pushed, 3);
+      const seq = (k: string, id: string) => server.entity(A, 'preview', k, id)!.changeSeq;
+      assert.ok(seq('folder', 'f1') < seq('game', 'g1') && seq('game', 'g1') < seq('annotation', 'g1:1'));
+    });
+  });
+
+  it('publishes a parent before a child recorded earlier', async () => {
+    await world(async ({ device, server }) => {
+      const d = await device();
+      await d.sync();
+      await rawPut(d, 'game', 'g1', JSON.stringify({ id: 'g1', folderId: 'f1' }));
+      await rawPut(d, 'folder', 'f1', JSON.stringify({ id: 'f1', name: 'f', parentId: null }));
+      assert.equal((await d.sync()).pushed, 2);
+      assert.ok(server.entity(A, 'preview', 'folder', 'f1')!.changeSeq < server.entity(A, 'preview', 'game', 'g1')!.changeSeq);
+    });
+  });
+
+  it('deletes children before their parent', async () => {
+    await world(async ({ device, server }) => {
+      const d = await device();
+      await rawPut(d, 'folder', 'f1', JSON.stringify({ id: 'f1', name: 'f', parentId: null }));
+      await rawPut(d, 'game', 'g1', JSON.stringify({ id: 'g1', folderId: 'f1' }));
+      await d.sync();
+      await rawPut(d, 'folder', 'f1', JSON.stringify({ id: 'f1', deleted: true }), 'delete');
+      await rawPut(d, 'game', 'g1', JSON.stringify({ id: 'g1', deleted: true }), 'delete', 'f1');
+      assert.equal((await d.sync()).pushed, 2);
+      assert.ok(server.entity(A, 'preview', 'game', 'g1')!.changeSeq < server.entity(A, 'preview', 'folder', 'f1')!.changeSeq);
+    });
+  });
+});
+
+describe('Lot 05C hardening: response validation', () => {
+  async function pair(w: World) {
+    const a = await w.device();
+    const b = await w.device();
+    await a.put('g1', 'old');
+    await a.put('g2', 'old');
+    await a.sync();
+    await b.sync();
+    await b.put('g1', 'new');
+    await b.put('g2', 'new');
+    await b.sync();
+    return a;
+  }
+
+  it('rejects an empty pull page with an advanced cursor', async () => {
+    await world(async (w) => {
+      const a = await pair(w);
+      const base = a.transport;
+      const before = await a.cursor();
+      a.transport = { ...base, pull: async (r) => ({ ...(await base.pull(r)), entities: [] }) };
+      await assert.rejects(a.sync(), invalid('pull_cursor_empty'));
+      assert.equal(await a.cursor(), before);
+      a.transport = base;
+      await a.sync();
+      assert.equal(await a.get('g1'), 'new');
+    });
+  });
+
+  it('detects and repairs an entity omitted inside a page', async () => {
+    await world(async (w) => {
+      const a = await pair(w);
+      const base = a.transport;
+      a.transport = { ...base, pull: async (r) => { const p = await base.pull(r); return { ...p, entities: p.entities.slice(1) }; } };
+      await assert.rejects(a.sync(), invalid('state_hash'));
+      a.transport = base;
+      assert.equal((await a.sync()).mode, 'expired');
+      assert.deepEqual(await a.all(), { g1: 'new', g2: 'new' });
+    });
+  });
+
+  it('rejects malformed responses of every call', async () => {
+    await world(async (w) => {
+      const a = await pair(w);
+      const base = a.transport;
+      const cases: Array<Partial<SyncTransport>> = [
+        { open: async (r) => ({ ...(await base.open(r)), state: 'ready', mode: 'initial' }) },
+        { open: async (r) => ({ ...(await base.open(r)), head: 'nope' }) },
+        { pull: async (r) => { const p = await base.pull(r); return { ...p, entities: [...p.entities].reverse() }; } },
+        { pull: async (r) => { const p = await base.pull(r); return { ...p, entities: [p.entities[0], p.entities[0]] }; } },
+        { pull: async (r) => { const p = await base.pull(r); return { ...p, entities: p.entities.map((e) => ({ ...e, payload: '{}' })) }; } },
+        { pull: async (r) => ({ ...(await base.pull(r)), entities: [], hasMore: true, cursor: r.cursor }) },
+      ];
+      for (const c of cases) {
+        a.transport = { ...base, ...c };
+        await assert.rejects(a.sync(), invalid());
+      }
+      a.transport = base;
+      await a.sync();
+      await a.put('g3', 'x');
+      a.transport = { ...base, push: async (r) => { const p = await base.push(r); return { ...p, results: p.results.map((x) => ({ ...x, revision: 9 })) }; } };
+      await assert.rejects(a.sync(), invalid('result_revision'));
+      a.transport = { ...base, lookup: async () => ({ results: [] }) };
+      await assert.rejects(a.sync(), invalid('lookup'));
+      a.transport = base;
+      assert.equal((await a.sync()).pushed, 1);
+
+      const c = await w.device();
+      const cb = c.transport;
+      c.transport = { ...cb, snapshot: async (r) => ({ ...(await cb.snapshot(r)), entities: [], nextPage: null }) };
+      await assert.rejects(c.sync(), invalid('snapshot_incomplete'));
+      c.transport = { ...cb, completeReconcile: async (r) => ({ ...(await cb.completeReconcile(r)), generation: r.generation + 1 }) };
+      await assert.rejects(c.sync(), invalid('complete'));
+      c.transport = cb;
+      await c.sync();
+      assert.deepEqual(await c.all(), await a.all());
+    });
+  });
+
+  it('keeps the cursor when local storage is full', async () => {
+    await world(async (w) => {
+      const a = await pair(w);
+      const before = await a.cursor();
+      const full: SyncLocalAdapter = { ...adapter, apply: async () => { throw new Error('database or disk is full'); } };
+      await assert.rejects(runSyncCycle({ db: a.db, ownerId: a.owner, transport: a.transport, adapter: full, harness: true }), /storage_full/);
+      assert.equal(await a.cursor(), before);
+      await a.sync();
+      assert.equal(await a.get('g2'), 'new');
+    });
+  });
+
+  it('converges under concurrent installations', async () => {
+    await world(async ({ device }) => {
+      const devices = [await device(), await device(), await device()];
+      await Promise.all(devices.map((d) => d.sync()));
+      for (const [n, d] of devices.entries()) for (let i = 0; i < 10; i++) await d.put(`d${n}-${i}`, 'x');
+      await Promise.all(devices.map((d) => d.sync()));
+      await Promise.all(devices.map((d) => d.sync()));
+      const first = await devices[0].all();
+      assert.equal(Object.keys(first).length, 30);
+      for (const d of devices) assert.deepEqual(await d.all(), first);
+    });
   });
 });

@@ -79,12 +79,18 @@ async function op(opId: string, seq: number, id: string, value: string, baseRevi
   return { opId, seq, entityKind, entityId: id, kind, baseRevision, payloadVersion: 1, payload, digest: await syncPayloadDigest(payload) };
 }
 
-async function scenario(make: (user: string) => SyncTransport) {
+async function scenario(make: (user: string) => SyncTransport, quota: (bytes: number) => Promise<void>) {
   const log: unknown[] = [];
   const epochs = new Map<string, string>();
+  const anchors = new Map<string, string>();
   const norm = (value: unknown) => {
-    let text = JSON.stringify(value);
+    let text = JSON.stringify(value, (_k, v: unknown) =>
+      v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => (x < y ? -1 : 1))) : v);
     for (const [epoch, name] of epochs) text = text.split(epoch).join(name);
+    text = text.replace(/(v1\.E\d+\.\d+\.|"anchor":")([0-9a-f]{16})/g, (_m, prefix: string, anchor: string) => {
+      if (!anchors.has(anchor)) anchors.set(anchor, `A${anchors.size}`);
+      return prefix + anchors.get(anchor);
+    });
     return JSON.parse(text.replace(/\[(\d+), ?(\d+), ?/g, '[$1,$2,'));
   };
   const step = async <T>(p: Promise<T>): Promise<T | null> => {
@@ -162,12 +168,24 @@ async function scenario(make: (user: string) => SyncTransport) {
   const again = await open(A, 'preview', 'i1', c0, 1);
   await ready(again);
   await open(A, 'preview', 'i2', null);
+  const dpush = (ops: RemoteOp[]) => step(dev.t.push({ ...dev.s, generation: dev.g, settledSeq: 0, ops }));
+  const big = await op('q0', 1, 'q0', 'x'.repeat(100));
+  await dpush([big]);
+  await quota(big.payload.length + 10);
+  await dpush([await op('q1', 2, 'q1', 'y'.repeat(50)), await op('q2', 3, 'q0', 'x', 1), await op('q1', 2, 'q1', 'y'.repeat(50))]);
+  await dpush([await op('q3', 4, 'q3', 'z'.repeat(1048576))]);
+  await quota(268435456);
+  const head = (await open(A, 'dev', 'i1', dev.o.head)).o.head;
+  const parts = head.split('.');
+  await open(A, 'dev', 'i1', [...parts.slice(0, 3), 'f'.repeat(16)].join('.'));
+  await open(A, 'dev', 'i9', `v1.${parts[1]}.999.${parts[3]}`);
+  await open(A, 'dev', 'i8', c0);
   return log;
 }
 
 const memory = new MemorySyncServer();
-const expected = await scenario((u) => memory.transport(u));
-const actual = await scenario((u) => pgTransport(u));
+const expected = await scenario((u) => memory.transport(u), async (n) => { memory.quotaBytes = n; });
+const actual = await scenario((u) => pgTransport(u), async (n) => { await pg.query('update anychess_sync.spaces set quota_bytes = $1', [n]); });
 assert.equal(actual.length, expected.length);
 expected.forEach((value, i) => assert.deepEqual(actual[i], value, `step ${i}`));
 
@@ -219,7 +237,7 @@ for (const db of devices) {
   await armLocalSyncFoundation(db);
   for (let n = 0; n < 5; n++) await db.run('insert into h values (?, ?, ?)', ['game', `legacy${devices.indexOf(db)}-${n}`, `{"n":${n}}`]);
 }
-const cycle = (db: NodeOpeningsSqlDatabase) => runSyncCycle({ db, ownerId: owner, transport: pgTransport(B), adapter, harness: true, pageSize: 3 });
+const cycle = (db: NodeOpeningsSqlDatabase) => runSyncCycle({ db, ownerId: owner, transport: pgTransport(B), adapter, harness: true, pageSize: 3, confirmInitialPublication: true });
 assert.equal((await cycle(devices[0])).pushed, 5);
 assert.equal((await cycle(devices[1])).pushed, 5);
 await devices[0].withTransaction(async (tx) => {
@@ -260,18 +278,18 @@ const size = async () => Number((await pg.query<{ b: number }>(`select pg_total_
 const measure = async (rows: string[], prefix: string, offset: number) => {
   const before = await size();
   await pg.query(
-    `insert into anychess_sync.entities (user_id, app_id, entity_kind, entity_id, rank, revision, change_seq, payload_version, payload, digest, origin_install_id)
-     select $1, 'dev', 'game', $3 || g, 2, 1, $4::bigint + g, 1, p, sha256(convert_to(p, 'UTF8')), 'install-' || repeat('a', 32)
+    `insert into anychess_sync.entities (user_id, app_id, entity_kind, entity_id, rank, revision, change_seq, payload_version, payload, digest, origin_install_id, anchor)
+     select $1, 'dev', 'game', $3 || g, 2, 1, $4::bigint + g, 1, p, sha256(convert_to(p, 'UTF8')), 'install-' || repeat('a', 32), repeat('0', 16)
      from jsonb_array_elements_text($2::jsonb) with ordinality as t(p, g)`,
     [A, JSON.stringify(rows), prefix, offset],
   );
   const after = await size();
   const avg = Math.round(rows.reduce((n, r) => n + Buffer.byteLength(r), 0) / rows.length);
-  const wire = JSON.stringify(rows.map((payload) => ({ entityKind: 'game', entityId: 'game_mabcdefgh_12345678', revision: 1, changeSeq: 1000, deleted: false, payloadVersion: 1, payload, digest: 'f'.repeat(64), originInstallId: 'install-' + 'a'.repeat(32) })));
+  const wire = JSON.stringify(rows.map((payload) => ({ entityKind: 'game', entityId: 'game_mabcdefgh_12345678', revision: 1, changeSeq: 1000, deleted: false, payloadVersion: 1, payload, digest: 'f'.repeat(64), originInstallId: 'install-' + 'a'.repeat(32), anchor: 'a'.repeat(16) })));
   return { payloadBytes: avg, storedBytes: Math.round((after - before) / rows.length), wireBytes: Math.round(Buffer.byteLength(wire) / rows.length), gzipBytes: Math.round(gzipSync(wire).length / rows.length) };
 };
-const compactSize = await measure(compact, 'game_c', 0);
-const fullSize = await measure(full, 'game_f', sample);
+const compactSize = await measure(compact, 'game_c', 1000);
+const fullSize = await measure(full, 'game_f', 1000 + sample);
 const rb = (await pg.query<{ b: number }>(`select pg_total_relation_size('anychess_sync.receipts')::bigint as b`)).rows[0].b;
 await pg.query(
   `insert into anychess_sync.receipts (user_id, app_id, op_id, fingerprint, outcome, revision, change_seq, install_id, seq)
