@@ -54,10 +54,32 @@ export async function writePublicationConsent(db: OpeningsSqlDatabase, ownerId: 
   await writeSyncMeta(db, SYNC_META_CONSENT, JSON.stringify(record));
 }
 
-/** Records the user's explicit answer. */
-export async function decidePublicationConsent(db: OpeningsSqlDatabase, ownerId: string, decision: ConsentDecision): Promise<void> {
-  await db.withTransaction(async (tx) => {
-    if ((await readPublicationConsent(tx, ownerId)) === 'completed') return;
-    await writePublicationConsent(tx, ownerId, decision === 'grant' ? 'granted' : 'deferred');
+/**
+ * Records the user's explicit answer and returns the resulting state.
+ * Once the first publication is completed, the answer is no longer taken and
+ * `completed` is returned. A batch already sent before a deferral still lands.
+ */
+export async function decidePublicationConsent(db: OpeningsSqlDatabase, ownerId: string, decision: ConsentDecision): Promise<ConsentState> {
+  return db.withTransaction(async (tx) => {
+    if ((await readPublicationConsent(tx, ownerId)) === 'completed') return 'completed';
+    const next = decision === 'grant' ? 'granted' : 'deferred';
+    await writePublicationConsent(tx, ownerId, next);
+    return next;
   });
+}
+
+/** Moves the consent only if it is still in the expected state. Returns the current state. */
+export async function advancePublicationConsent(
+  db: OpeningsSqlDatabase, ownerId: string, from: ConsentState, to: ConsentRecord['state'],
+): Promise<ConsentState> {
+  return db.withTransaction(async (tx) => {
+    const current = await readPublicationConsent(tx, ownerId);
+    if (current !== from) return current;
+    await writePublicationConsent(tx, ownerId, to);
+    return to;
+  });
+}
+
+export function consentWithheld(state: ConsentState): boolean {
+  return state === 'pending' || state === 'deferred';
 }

@@ -1573,3 +1573,146 @@ describe('Lot 05C second pass: verification with conflicts', () => {
     });
   });
 });
+
+describe('Lot 05C final pass: consent changes during a cycle', () => {
+  async function library(w: World, count = 51) {
+    const d = await w.device();
+    for (let i = 0; i < count; i++) await d.legacy(`g${String(i).padStart(3, '0')}`, 'x');
+    return d;
+  }
+
+  it('stops after the batch in flight when publication is deferred', async () => {
+    await world(async (w) => {
+      const d = await library(w);
+      const base = d.transport;
+      const sizes: number[] = [];
+      d.transport = {
+        ...base,
+        push: async (r) => {
+          sizes.push(r.ops.length);
+          const response = await base.push(r);
+          assert.equal(await decidePublicationConsent(d.db, d.owner, 'defer'), 'deferred');
+          return response;
+        },
+      };
+      const report = await d.sync();
+      assert.deepEqual(sizes, [50]);
+      assert.equal(report.pushed, 50);
+      assert.equal(report.consent, 'deferred');
+      assert.equal(report.awaitingConfirmation, 1);
+      assert.equal(await readPublicationConsent(d.db, d.owner), 'deferred');
+      const acked = (await d.ops()).filter((o) => o.status === 'acked');
+      assert.equal(acked.length, 50);
+
+      d.transport = base;
+      await d.reopen();
+      const held = await d.sync(ask);
+      assert.equal(held.pushed, 0);
+      assert.equal(held.consent, 'deferred');
+      assert.equal(w.server.entities(A, 'preview').length, 50);
+
+      await decidePublicationConsent(d.db, d.owner, 'grant');
+      const resumed = await d.sync(ask);
+      assert.equal(resumed.pushed, 1);
+      assert.equal(resumed.consent, 'completed');
+      const after = new Map((await d.ops()).map((o) => [o.op_id, o.ack_proof]));
+      for (const op of acked) assert.equal(after.get(op.op_id), op.ack_proof);
+      assert.equal(w.server.entities(A, 'preview').length, 51);
+    });
+  });
+
+  it('honours a deferral recorded during open', async () => {
+    await world(async (w) => {
+      const d = await library(w, 3);
+      const base = d.transport;
+      d.transport = {
+        ...base,
+        open: async (r) => {
+          const response = await base.open(r);
+          await decidePublicationConsent(d.db, d.owner, 'defer');
+          return response;
+        },
+      };
+      const report = await d.sync();
+      assert.equal(report.pushed, 0);
+      assert.equal(report.consent, 'deferred');
+      assert.equal(report.awaitingConfirmation, 3);
+      assert.equal(w.server.entities(A, 'preview').length, 0);
+    });
+  });
+
+  it('honours a deferral recorded just before the first push', async () => {
+    await world(async (w) => {
+      const d = await library(w, 2);
+      const base = d.transport;
+      d.transport = {
+        ...base,
+        completeReconcile: async (r) => {
+          const response = await base.completeReconcile(r);
+          await decidePublicationConsent(d.db, d.owner, 'defer');
+          return response;
+        },
+      };
+      const report = await d.sync();
+      assert.equal(report.pushed, 0);
+      assert.equal(report.consent, 'deferred');
+      assert.equal((await listPendingSyncOps(d.db, d.owner)).length, 2);
+      d.transport = base;
+      assert.equal((await d.sync({ initialPublication: 'grant' })).pushed, 2);
+    });
+  });
+
+  it('keeps a deferral recorded during the last batch', async () => {
+    await world(async (w) => {
+      const d = await library(w, 2);
+      const base = d.transport;
+      d.transport = {
+        ...base,
+        push: async (r) => {
+          const response = await base.push(r);
+          await decidePublicationConsent(d.db, d.owner, 'defer');
+          return response;
+        },
+      };
+      const report = await d.sync();
+      assert.equal(report.pushed, 2);
+      assert.equal(report.consent, 'deferred');
+      assert.equal(await readPublicationConsent(d.db, d.owner), 'deferred');
+    });
+  });
+
+  it('serializes concurrent decisions and refuses a deferral after completion', async () => {
+    await world(async (w) => {
+      const d = await library(w, 1);
+      const results = await Promise.all([
+        decidePublicationConsent(d.db, d.owner, 'grant'),
+        decidePublicationConsent(d.db, d.owner, 'defer'),
+      ]);
+      assert.deepEqual(results, ['granted', 'deferred']);
+      assert.equal(await readPublicationConsent(d.db, d.owner), 'deferred');
+      assert.equal((await d.sync(ask)).pushed, 0);
+      assert.equal((await d.sync()).consent, 'completed');
+      assert.equal(await decidePublicationConsent(d.db, d.owner, 'defer'), 'completed');
+      assert.equal(await readPublicationConsent(d.db, d.owner), 'completed');
+      await assert.rejects(decidePublicationConsent(d.db, ownerIdFromSupabaseUser(B), 'grant'), /owner_mismatch/);
+    });
+  });
+
+  it('does not publish when a restore happens during a cycle', async () => {
+    await world(async (w) => {
+      const d = await library(w, 2);
+      const base = d.transport;
+      d.transport = {
+        ...base,
+        open: async (r) => {
+          const response = await base.open(r);
+          await d.db.run("INSERT OR REPLACE INTO sync_meta VALUES ('restore_epoch', '1')");
+          return response;
+        },
+      };
+      await assert.rejects(d.sync(), /remote_sync_stale/);
+      assert.equal(w.server.entities(A, 'preview').length, 0);
+      assert.equal(await readPublicationConsent(d.db, d.owner), 'not_requested');
+    });
+  });
+});

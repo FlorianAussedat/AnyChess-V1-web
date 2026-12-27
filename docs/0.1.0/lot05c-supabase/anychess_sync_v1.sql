@@ -403,6 +403,7 @@ begin
     'proof', 'ack:' || r.op_id || ':' || (o ->> 'digest'), 'replayed', p_replayed);
 end $$;
 
+-- 05D devra valider la charge canonique avant d'en lire le parent.
 create function anychess_sync.parent_of(p_kind text, p_id text, p_payload text, out kind text, out id text)
 language plpgsql immutable set search_path = '' as $$
 declare

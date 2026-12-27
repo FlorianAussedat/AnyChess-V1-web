@@ -41,7 +41,7 @@ L’architecture privilégie l’intégrité, la sécurité, les performances et
 
 1. Validation de ce contrat.
 2. Autorisation distincte pour un environnement isolé.
-3. Charge de partie complète et canonique, avec un ordre de clés stable pour que les empreintes concordent.
+3. Charge de partie complète et canonique, avec un ordre de clés stable pour que les empreintes concordent. Le client et le serveur devront valider le schéma de chaque charge avant d’accepter ses références parent/enfant.
 4. Adaptateur `SyncLocalAdapter` réel pour dossiers, parties et annotations, qui n’écrit pas dans l’outbox.
 5. Transport branché sur le client Supabase existant, avec le bail de session.
 6. Interrupteur propre au nouveau flux, distinct de `cloudSyncDisabled`.
@@ -51,6 +51,6 @@ L’architecture privilégie l’intégrité, la sécurité, les performances et
 
 ## Verdict
 
-**GO** pour la revue et la clôture du lot 05C. Le contrat couvre les exigences 05A, les 77 tests du protocole passent, la proposition SQL se comporte comme le simulateur et aucun accès inter-comptes n’a été trouvé.
+**GO** pour la revue et la clôture du lot 05C. Le contrat couvre les exigences 05A, les 83 tests du protocole passent, la proposition SQL se comporte comme le simulateur et aucun accès inter-comptes n’a été trouvé.
 
 **NO-GO** pour toute migration distante, activation de la synchronisation ou démarrage de 05D sans nouvelle décision. Les garanties liées à Supabase restent à démontrer sur un environnement isolé.

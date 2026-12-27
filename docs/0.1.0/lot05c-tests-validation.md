@@ -4,8 +4,8 @@
 
 | Suite | Résultat |
 | --- | --- |
-| `sqlitePreviewLot05cRemoteContract.test.ts` | 77 / 77 |
-| `npm run test:sqlite-preview` | 417 / 417 et 8 / 8 Metro |
+| `sqlitePreviewLot05cRemoteContract.test.ts` | 83 / 83 |
+| `npm run test:sqlite-preview` | 423 / 423 et 8 / 8 Metro |
 | `npm run test:game-library-sqlite` | 287 / 287 |
 | Authentification (`authFlow`, `authReliability`, `previewAuth`) | 46 / 46 |
 | `npm run typecheck` | Réussi |

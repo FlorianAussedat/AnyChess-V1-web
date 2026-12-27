@@ -149,3 +149,28 @@ Une ancre occupe environ 145 octets, index compris. Elle n’est créée que pou
 - L’écran de consentement relève de 05D et 05I.
 - Le contrôle de page suppose que le serveur calcule honnêtement `rangeCount`. Une divergence ancienne déjà enregistrée n’est détectée que par `stateHash`.
 - Les charges doivent être du JSON valide pour que le serveur lise leur parent. 05D fixe ce format.
+
+## Correction finale : consentement pendant un cycle
+
+SHA audité : `e94a5d070d92db8e6ea2e23dd1b98eac1dc2cf22`.
+
+Cause : la session lisait le consentement une seule fois au début du cycle et pouvait ensuite écraser une décision plus récente.
+
+| Reproduction | Avant | Après |
+| --- | --- | --- |
+| Report pendant le premier lot de 50 | 51 parties publiées, état `completed` | 50 publiées, 1 conservée, état `deferred` |
+| Report pendant `open` | Publication malgré le report | Aucune publication, état `deferred` |
+
+Règles :
+
+- Le consentement durable est relu dans la transaction qui prépare chaque lot.
+- Un lot déjà parti est mené à son terme et ses acquittements sont conservés. Les lots suivants ne partent pas.
+- Les opérations restantes restent dans l’outbox et repartent après un nouvel accord.
+- Le passage à `completed` n’a lieu que si l’état durable est encore `granted`.
+- `decidePublicationConsent` renvoie l’état obtenu. Après `completed`, un report n’est plus pris en compte et l’API renvoie `completed`.
+- Deux décisions concurrentes sont sérialisées par SQLite. La dernière enregistrée l’emporte.
+- Une décision visant un autre compte est refusée. Une restauration pendant le cycle interrompt celui-ci.
+
+Limite : un lot pris par le cycle juste avant un report peut encore être envoyé. La borne est un lot de 50 opérations.
+
+05D devra valider le schéma canonique de chaque charge, côté client et côté serveur, avant d’en lire les références parent/enfant.

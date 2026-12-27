@@ -57,7 +57,13 @@ import {
   type SyncRequestScope,
   type SyncTransport,
 } from './contract.ts';
-import { readPublicationConsent, writePublicationConsent, type ConsentState } from './consent.ts';
+import {
+  advancePublicationConsent,
+  consentWithheld,
+  decidePublicationConsent,
+  readPublicationConsent,
+  type ConsentState,
+} from './consent.ts';
 import {
   InvalidSyncResponse,
   checkComplete,
@@ -198,10 +204,9 @@ class Session {
     this.req = { protocol: SYNC_PROTOCOL_VERSION, expectedUserId: userId, appId: this.scope.appId as RemoteAppId, installId };
 
     await recoverInFlightSyncOps(this.db, this.scope.ownerId);
-    this.report.consent = await readPublicationConsent(this.db, this.scope.ownerId);
-    if (this.o.initialPublication && this.report.consent !== 'completed') {
-      await this.setConsent(this.o.initialPublication === 'grant' ? 'granted' : 'deferred');
-    }
+    this.report.consent = this.o.initialPublication
+      ? await decidePublicationConsent(this.db, this.scope.ownerId, this.o.initialPublication)
+      : await readPublicationConsent(this.db, this.scope.ownerId);
     const checkpoint = await this.checkpoint();
     const cursor = checkpoint && !Number(checkpoint.invalidated) && decodeCursor(checkpoint.pull_cursor) ? checkpoint.pull_cursor : null;
     const continuity = await this.continuity();
@@ -238,17 +243,19 @@ class Session {
     }
     if (opened.state === 'reconciling' || opened.head !== cursor) await this.pullAll();
     await this.verifyState();
-    if (this.report.consent === 'pending' || this.report.consent === 'deferred') {
-      throw new SqlitePreviewError('sqlitepreview_remote_sync_consent_required');
-    }
     await this.pushAll();
-    if (this.report.consent === 'granted' && !this.report.deferred && !this.report.waiting) await this.setConsent('completed');
+    this.report.consent = await readPublicationConsent(this.db, this.scope.ownerId);
+    if (consentWithheld(this.report.consent)) {
+      this.report.awaitingConfirmation = new Set((await listPendingSyncOps(this.db, this.scope.ownerId)).map((op) => keyOf(op.entity_kind, op.entity_id))).size;
+    } else if (this.report.consent === 'granted' && !this.report.deferred && !this.report.waiting) {
+      this.report.consent = await advancePublicationConsent(this.db, this.scope.ownerId, 'granted', 'completed');
+    }
     return this.report;
   }
 
-  private async setConsent(state: Exclude<ConsentState, 'not_requested'>) {
-    await writePublicationConsent(this.db, this.scope.ownerId, state);
-    this.report.consent = state;
+  private async consent(db: OpeningsSqlDatabase = this.db): Promise<ConsentState> {
+    this.report.consent = await readPublicationConsent(db, this.scope.ownerId);
+    return this.report.consent;
   }
 
   private async continuity(): Promise<string | null> {
@@ -588,25 +595,32 @@ class Session {
     if (this.regressed) mode = 'discontinuity';
     this.report.mode = mode;
 
-    if (mode === 'initial' || this.report.consent === 'pending' || this.report.consent === 'deferred') {
-      const consent = this.report.consent;
+    let consent = await this.consent();
+    if (mode === 'initial' || consentWithheld(consent)) {
       const pending = await this.unpublished(this.db, seen);
-      if (consent !== 'granted' && consent !== 'completed') {
-        if (pending > 0 || consent === 'pending' || consent === 'deferred') {
-          if (consent === 'not_requested') await this.setConsent('pending');
-          this.report.awaitingConfirmation = pending;
-          this.report.verification = 'pages';
-          return false;
-        }
-        await this.setConsent('completed');
+      if (consent === 'not_requested') {
+        consent = await advancePublicationConsent(this.db, this.scope.ownerId, 'not_requested', pending > 0 ? 'pending' : 'completed');
+        this.report.consent = consent;
+      }
+      if (consentWithheld(consent)) {
+        this.report.awaitingConfirmation = pending;
+        this.report.verification = 'pages';
+        return false;
       }
     }
-    await this.transaction(async (tx) => {
+    const settled = await this.transaction(async (tx) => {
+      if (consentWithheld(await this.consent(tx))) return false;
       if (mode === 'discontinuity') await this.holdAll(tx);
       await this.settleLocalOnly(tx, mode, seen);
       await this.writeCursor(tx, cursor);
       await this.saveMode(tx, mode);
+      return true;
     });
+    if (!settled) {
+      this.report.awaitingConfirmation = await this.unpublished(this.db, seen);
+      this.report.verification = 'pages';
+      return false;
+    }
     checkComplete(
       await this.o.transport.completeReconcile({ ...this.req, generation: this.generation, cursor, settledSeq: await this.settledSeq() }),
       this.generation,
@@ -763,6 +777,8 @@ class Session {
 
   private async nextBatch(skip: Set<string>, limit: number): Promise<SyncOutboxRow[]> {
     return this.transaction(async (tx) => {
+      // Checked in the transaction that takes the batch, so a recorded deferral stops every later batch.
+      if (consentWithheld(await this.consent(tx))) return [];
       const rows = await listPendingSyncOps(tx, this.scope.ownerId);
       const heads = new Map<string, SyncOutboxRow>();
       for (const row of rows) {

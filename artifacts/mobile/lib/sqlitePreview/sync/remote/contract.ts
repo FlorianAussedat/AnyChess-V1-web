@@ -355,7 +355,11 @@ export function isMassDelete(deletes: number, liveCount: number): boolean {
   return deletes >= SYNC_LIMITS.massDeleteMinimum && deletes * 2 > liveCount;
 }
 
-/** Parent of an entity, read from its payload. */
+/**
+ * Parent of an entity, read from its payload.
+ * 05D must validate each canonical payload before this is trusted: a malformed
+ * payload currently yields no parent.
+ */
 export function entityParent(kind: string, id: string, payload: string): { kind: string; id: string } | null {
   if (kind === 'annotation') {
     const cut = id.lastIndexOf(':');
