@@ -113,13 +113,16 @@ export default function SqlitePreviewLayout() {
   if (error || boot?.status === 'protected') {
     return (
       <SafeAreaProvider>
-        <View style={styles.center} testID="sqlite-preview-protected">
+        <View onLayout={hideNativeSplash} style={styles.center} testID="sqlite-preview-protected">
           <StatusBar style="light" />
           <Text style={styles.title}>AnyChess</Text>
           <Text style={styles.body}>
             Protection active. La base n’est ni recréée ni remplacée par l’ancien stockage.
           </Text>
-          <Text style={styles.meta}>{error ?? boot?.reason ?? 'sqlitepreview_protected'}</Text>
+          {(error ?? boot?.reason)?.startsWith('sqlite_cloud_restore_') && (
+            <Text style={styles.body}>Restauration interrompue. Conservez les fichiers et copiez le code ci-dessous avant toute réinstallation.</Text>
+          )}
+          <Text selectable style={styles.meta}>{error ?? boot?.reason ?? 'sqlitepreview_protected'}</Text>
         </View>
       </SafeAreaProvider>
     );

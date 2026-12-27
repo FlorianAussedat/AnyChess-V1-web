@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath, URL } from 'node:url';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -27,6 +29,9 @@ import type {
 } from '../sqliteCloudBackupRemote.ts';
 import { SqliteCloudBackupError } from '../sqliteCloudBackupRemote.ts';
 import {
+  prepareCloudRestoreRecovery,
+  readCloudRestoreJournal,
+  finishCloudRestoreJournal,
   resumeInterruptedCloudRestore,
   restoreVerifiedCloudSnapshot,
 } from '../sqliteCloudRestoreProtocol.ts';
@@ -269,7 +274,10 @@ describe('Lot 04 SQLite cloud backup', () => {
         context({ root: join(root, 'backups'), activeDb, spaceId: 'space-local', remote, adopted: [] }),
       );
       await assert.rejects(() => restoreSqliteCloudBackup('dev-backup'), /sqlite_cloud_backup_missing/);
-      await assert.rejects(() => restoreSqliteCloudBackup('other-owner'), /sqlite_cloud_backup_owner_mismatch/);
+      await assert.rejects(
+        () => restoreSqliteCloudBackup('other-owner'),
+        /sqlite_cloud_backup_owner_mismatch/,
+      );
     } finally {
       setSqliteCloudBackupContextForTests(null);
       await rm(root, { recursive: true, force: true });
@@ -479,7 +487,15 @@ describe('Lot 04 SQLite cloud backup', () => {
         if (from === activeDb && to.endsWith('.cloud-pre-restore')) movedAside = true;
         return result;
       };
-      await assert.rejects(() => restoreSqliteCloudBackup(created.meta.id), /simulated-rollback-rename-failure/);
+      await assert.rejects(
+        () => restoreSqliteCloudBackup(created.meta.id),
+        (error) => {
+          assert.ok(error instanceof SqliteCloudBackupError);
+          assert.equal(error.code, 'sqlite_cloud_restore_pending');
+          assert.equal(error.nativeCategory, 'simulated-rollback-rename-failure');
+          return true;
+        },
+      );
       assert.equal(reopened, 0);
       assert.equal(await runtime.fs.exists(activeDb), false);
       const rollbackDb = `${activeDb}.cloud-pre-restore`;
@@ -544,7 +560,10 @@ describe('Lot 04 SQLite cloud backup', () => {
           error.step === 'consultation',
       );
       assert.equal(
-        sqliteCloudAppIdFromEnv({ EXPO_PUBLIC_ANYCHESS_VARIANT: 'development', EXPO_PUBLIC_APP_CLIENT: 'dev' }),
+        sqliteCloudAppIdFromEnv({
+          EXPO_PUBLIC_ANYCHESS_VARIANT: 'development',
+          EXPO_PUBLIC_APP_CLIENT: 'dev',
+        }),
         'dev',
       );
     } finally {
@@ -731,7 +750,9 @@ describe('Lot 04 SQLite cloud backup', () => {
       const first = await createSqliteCloudBackup();
       remote.rows[0].inventory = {};
       const db = NodeOpeningsSqlDatabase.open(activeDb);
-      await db.run(`UPDATE folders SET name = 'Dossier renommé', updated_at = ? WHERE id = 'folder-essai'`, [String(Date.now())]);
+      await db.run(`UPDATE folders SET name = 'Dossier renommé', updated_at = ? WHERE id = 'folder-essai'`, [
+        String(Date.now()),
+      ]);
       await db.run(
         `INSERT INTO game_annotations (workspace_id, generation, game_id, kind, payload_json, updated_at)
          VALUES ('space-local', 1, 'game-essai', 'note', '{"text":"annotation"}', ?)`,
@@ -745,7 +766,9 @@ describe('Lot 04 SQLite cloud backup', () => {
       assert.equal(again.deduped, true);
       assert.equal(remote.rows.length, 2);
       const learning = NodeOpeningsSqlDatabase.open(activeDb);
-      await learning.run(`INSERT INTO kv_docs (key, value) VALUES ('anychess.openingLineMastery.v1', '{"version":1,"lines":{}}')`);
+      await learning.run(
+        `INSERT INTO kv_docs (key, value) VALUES ('anychess.openingLineMastery.v1', '{"version":1,"lines":{}}')`,
+      );
       await learning.close();
       const learned = await createSqliteCloudBackup();
       assert.equal(learned.deduped, false);
@@ -776,9 +799,14 @@ describe('Lot 04 SQLite cloud backup', () => {
       const created = await createSqliteCloudBackup();
       const original = remote.download.bind(remote);
       remote.download = async () => {
-        throw new SqliteCloudBackupError('sqlite_cloud_network_unavailable', 'validation', { substep: 'telechargement' });
+        throw new SqliteCloudBackupError('sqlite_cloud_network_unavailable', 'validation', {
+          substep: 'telechargement',
+        });
       };
-      await assert.rejects(() => restoreSqliteCloudBackup(created.meta.id), /sqlite_cloud_network_unavailable/);
+      await assert.rejects(
+        () => restoreSqliteCloudBackup(created.meta.id),
+        /sqlite_cloud_network_unavailable/,
+      );
       assert.equal(Buffer.compare(before, await readFile(activeDb)), 0);
       remote.download = async (path) => {
         const bytes = await original(path);
@@ -880,11 +908,23 @@ describe('Lot 04 SQLite cloud backup', () => {
       await writeSyntheticGuestBusiness(second, 'space-b');
       await second.close();
       setSqliteCloudBackupContextForTests(
-        context({ root: join(root, 'backups-a'), activeDb: firstDb, spaceId: 'space-a', remote, adopted: [] }),
+        context({
+          root: join(root, 'backups-a'),
+          activeDb: firstDb,
+          spaceId: 'space-a',
+          remote,
+          adopted: [],
+        }),
       );
       const createdA = await createSqliteCloudBackup();
       setSqliteCloudBackupContextForTests({
-        ...context({ root: join(root, 'backups-b'), activeDb: secondDb, spaceId: 'space-b', remote, adopted: [] }),
+        ...context({
+          root: join(root, 'backups-b'),
+          activeDb: secondDb,
+          spaceId: 'space-b',
+          remote,
+          adopted: [],
+        }),
         userId: otherUser,
         owner: otherOwner,
       });
@@ -897,4 +937,228 @@ describe('Lot 04 SQLite cloud backup', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+});
+
+describe('Lot 04 bis — atomic phase recovery', () => {
+  const identity = { owner: OWNER, spaceId: 'local', generation: '1' };
+  for (const mode of [
+    'control',
+    'empty',
+    'partial',
+    'before-rename',
+    'after-rename',
+    'legacy-empty',
+    'legacy-partial',
+    'legacy-absent',
+    'swapped',
+  ]) {
+    it('survives process death and two starts: ' + mode, async () => {
+      const root = await mkdtemp(join(tmpdir(), 'cloud-crash-'));
+      const active = join(root, 'live.db');
+      const previous = active + '.cloud-pre-restore';
+      try {
+        await openAccount(active, 'local', true);
+        await openAccount(join(root, 'new.db'), 'remote', false);
+        const original = await readFile(active);
+        const child = spawnSync(
+          process.execPath,
+          [
+            '--experimental-strip-types',
+            '--import',
+            './scripts/register-tsx-loader.mjs',
+            fileURLToPath(new URL('./cloudRestoreCrash.probe.ts', import.meta.url)),
+            root,
+            mode,
+            OWNER,
+          ],
+          { encoding: 'utf8', timeout: 15000 },
+        );
+        assert.equal(child.status, 77, child.stderr);
+        let current = identity;
+        for (let boot = 0; boot < 2; boot++) {
+          const runtime = createNodeGenerationBackupRuntime();
+          if (!boot && mode === 'legacy-empty')
+            await assert.rejects(readCloudRestoreJournal(runtime, root), /journal_empty/);
+          if (!boot && mode === 'legacy-partial')
+            await assert.rejects(readCloudRestoreJournal(runtime, root), /journal_unreadable/);
+          const pending = await prepareCloudRestoreRecovery(runtime, root, active, current);
+          if (!boot) assert.ok(pending);
+          const result = await resumeInterruptedCloudRestore(runtime, root, current);
+          assert.equal(result, boot ? 'idle' : mode === 'swapped' ? 'completed' : 'rolled-back');
+          if (result === 'completed') {
+            current = { ...identity, spaceId: 'remote' };
+            await finishCloudRestoreJournal(runtime, root);
+          }
+          await runtime.validateSnapshot(active, current.spaceId, '1', OWNER);
+          assert.deepEqual(await readFile(mode === 'swapped' ? previous : active), original);
+        }
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    });
+  }
+
+  for (const fault of ['ENOSPC', 'truncated', 'syncFile', 'rename', 'syncDir']) {
+    it('retains the original after phase publication failure: ' + fault, async () => {
+      const root = await mkdtemp(join(tmpdir(), 'cloud-phase-'));
+      const activeDb = join(root, 'local.db');
+      try {
+        await openAccount(activeDb, 'local', true);
+        await openAccount(join(root, 'new.db'), 'remote', false);
+        const before = await readFile(activeDb);
+        const bytes = await readFile(join(root, 'new.db'));
+        const runtime = createNodeGenerationBackupRuntime();
+        const fs = runtime.fs;
+        const write = fs.writeText,
+          rename = fs.rename;
+        let armed = false;
+        fs.writeText = async (path, data) => {
+          armed = JSON.parse(data).phase === 'active-moved';
+          if (armed && fault === 'ENOSPC') throw new Error('ENOSPC');
+          await write(path, armed && fault === 'truncated' ? data.slice(0, 12) : data);
+        };
+        fs.syncDir = async () => {
+          if (armed && fault === 'syncDir') throw new Error(fault);
+        };
+        fs.syncFile = async () => {
+          if (armed && fault === 'syncFile') throw new Error(fault);
+        };
+        fs.rename = async (from, to) => {
+          if (armed && fault === 'rename' && from.endsWith('.tmp')) throw new Error(fault);
+          await rename(from, to);
+        };
+        await assert.rejects(
+          restoreVerifiedCloudSnapshot(runtime, {
+            root,
+            activeDb,
+            bytes,
+            sha256: await runtime.sha256(bytes),
+            current: identity,
+            backup: { ...identity, spaceId: 'remote' },
+          }),
+          new RegExp(fault === 'truncated' ? 'journal_incomplete' : fault),
+        );
+        assert.deepEqual(await readFile(activeDb), before);
+        for (let i = 0; i < 2; i++) {
+          const fresh = createNodeGenerationBackupRuntime();
+          await prepareCloudRestoreRecovery(fresh, root, activeDb, identity);
+          await resumeInterruptedCloudRestore(fresh, root, identity);
+          await fresh.validateSnapshot(activeDb, 'local', '1', OWNER);
+        }
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    });
+  }
+
+  for (const fault of ['adoption', 'after-adoption', 'reopen', 'missing', 'corrupt', 'known-logical']) {
+    it('reports the actual outcome: ' + fault, async () => {
+      const root = await mkdtemp(join(tmpdir(), 'cloud-late-'));
+      const activeDb = join(root, 'local.db');
+      const remote = memoryRemote();
+      const adopted: string[] = [];
+      try {
+        await openAccount(activeDb, 'local', true);
+        const ctx = context({ root, activeDb, spaceId: 'local', remote, adopted });
+        setSqliteCloudBackupContextForTests(ctx);
+        const { meta } = await createSqliteCloudBackup();
+        if (fault === 'known-logical') {
+          remote.findByDigest = async () => null;
+          remote.rows.unshift({ ...meta, inventory: {}, storagePath: 'other.db' });
+          const requests: string[] = [];
+          const download = remote.download.bind(remote);
+          remote.download = async (path) => {
+            requests.push(path);
+            return download(path);
+          };
+          assert.equal((await createSqliteCloudBackup()).deduped, true);
+          assert.deepEqual(requests, [meta.storagePath]);
+          return;
+        }
+        if (fault === 'missing' || fault === 'corrupt') {
+          if (fault === 'missing') remote.objects.clear();
+          else remote.corruptNextDownload = true;
+          await assert.rejects(createSqliteCloudBackup(), /download_failed|integrity/);
+          assert.equal(remote.rows.length, 1);
+          return;
+        }
+        if (fault === 'after-adoption') {
+          const remove = ctx.runtime.fs.remove;
+          ctx.runtime.fs.remove = async (path, options) => {
+            if (path.endsWith('cloud-restore.journal.json')) throw new Error('interrupted');
+            await remove(path, options);
+          };
+        }
+        let calls = 0;
+        ctx.reopen = async () => {
+          calls++;
+          throw new Error('reload failed');
+        };
+        if (fault === 'adoption')
+          ctx.adoptRestoredSpace = async () => {
+            throw new Error('adopt failed');
+          };
+        await assert.rejects(restoreSqliteCloudBackup(meta.id), (error) => {
+          const diagnostic = sqliteCloudBackupDiagnostic(error, 'restore');
+          assert.equal(diagnostic.retry, null);
+          assert.equal(
+            diagnostic.code,
+            fault === 'reopen'
+              ? 'sqlite_cloud_restore_applied_reopen_failed'
+              : 'sqlite_cloud_restore_pending',
+          );
+          return true;
+        });
+        assert.equal(calls, fault === 'reopen' ? 1 : 0);
+        assert.equal(adopted.length, fault === 'adoption' ? 0 : 1);
+        for (let i = 0; i < 2; i++) {
+          const runtime = createNodeGenerationBackupRuntime();
+          const outcome = await resumeInterruptedCloudRestore(runtime, root, identity);
+          assert.equal(outcome, !i && fault !== 'reopen' ? 'completed' : 'idle');
+          if (outcome === 'completed') await finishCloudRestoreJournal(runtime, root);
+          await runtime.validateSnapshot(activeDb, 'local', '1', OWNER);
+          await runtime.validateSnapshot(activeDb + '.cloud-pre-restore', 'local', '1', OWNER);
+        }
+      } finally {
+        setSqliteCloudBackupContextForTests(null);
+        await rm(root, { recursive: true, force: true });
+      }
+    });
+  }
+});
+
+it('blocks ambiguous or malformed restore states without creating an active file', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'cloud-ambiguous-'));
+  try {
+    const runtime = createNodeGenerationBackupRuntime();
+    const active = join(root, 'live.db');
+    const prepare = () =>
+      prepareCloudRestoreRecovery(runtime, root, active, {
+        owner: OWNER,
+        spaceId: 'local',
+        generation: '1',
+      });
+    assert.equal(await prepare(), null);
+    const candidate = active + '.cloud-candidate';
+    await openAccount(candidate, 'remote', true);
+    const before = await readFile(candidate);
+    const journal = join(root, 'cloud-restore.journal.json');
+    for (const [raw, reason] of [
+      [null, /journal_missing/],
+      ['', /journal_empty/],
+      ['{}', /journal_unreadable/],
+    ] as const) {
+      if (raw !== null) await runtime.fs.writeText(journal, raw);
+      for (let start = 0; start < 2; start++) {
+        await assert.rejects(prepare(), reason);
+        assert.equal(await runtime.fs.exists(active), false);
+        assert.deepEqual(await readFile(candidate), before);
+      }
+    }
+    await openAccount(active + '.cloud-pre-restore', 'other', true);
+    await assert.rejects(prepare(), /identity_mismatch/);
+    assert.equal(await runtime.fs.exists(active), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
