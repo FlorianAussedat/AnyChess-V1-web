@@ -167,6 +167,12 @@ Le lot 05 ne doit ni importer ces documents historiques dans SQLite, ni les effa
 - Score journal, tant que la sauvegarde lot 04 ne le contient pas. Sinon un appareil restauré et un appareil synchronisé divergeraient.
 - Documents historiques `user_documents`.
 
+## Décisions validées
+
+Preview et Dev ne partagent pas ces données métier. Les statistiques, la maîtrise, les puzzles, les finales, les records et l’historique d’entraînement suivront le compte en 05G, avec une identité d’événement stable.
+
+Les répertoires communautaires du lot 06 resteront distincts des copies personnelles. Le contrat futur conserve l’identifiant de publication, la version téléchargée, la provenance, l’import partiel et les modifications personnelles. Une copie personnelle n’est pas republiée automatiquement.
+
 ## 12. Couverture à exiger plus tard
 
 Chaque table restaurable et chaque document `kv_docs` synchronisable devra avoir un test qui échoue si une nouvelle donnée métier est ajoutée sans règle de synchronisation, de sauvegarde ou d’exclusion explicite.

@@ -1,6 +1,6 @@
 # AnyChess 0.1.0 — Lot 05A : architecture de synchronisation
 
-Étude documentaire. Aucun code applicatif n’est modifié. Aucune migration SQLite ou Supabase n’est appliquée. Le moteur de synchronisation reste désactivé. Aucune APK n’est compilée. Le lot 05B n’est pas commencé.
+Étude documentaire du lot 05A, mise à jour après validation du propriétaire le 27 décembre 2026. Les décisions produit de cette validation sont définitives. Le lot 05B implémente ensuite les fondations locales. Aucune migration Supabase n’est appliquée. Le moteur de synchronisation distant reste désactivé.
 
 ## Point de départ
 
@@ -13,6 +13,7 @@
 | Recette Pixel vc5 | GO fonctionnel rapporté. Pas de GO production |
 | Branche de cette étude | `cursor/lot05a-sync-architecture-c9c6` |
 | SHA de départ de cette branche | `843350dc65a120481c4790c88798b078c075edd0` |
+| Branche d’intégration | `major-update/0.1.0`, tête de référence `843350dc65a120481c4790c88798b078c075edd0` |
 | Trajectoire 0.1.0 | [PR #259](https://github.com/FlorianAussedat/AnyChess-V1-web/blob/a44f0028b3910cc7a70f8190efd041d9b992aae3/docs/audit-sante-architecture/trajectoire-0.1.0.md), absente de la branche produit |
 
 La tête distante de #266 correspond à la dernière tête connue indiquée pour cette mission. Cette branche part de ce SHA. Elle ne part pas de `main`. Elle ne modifie ni #266 ni les branches d’un autre audit.
@@ -183,23 +184,21 @@ L’écran distingue quatre faits : enregistré sur cet appareil ; transmis au c
 9. `user_documents` contient encore 27 lignes historiques, dont des documents volumineux de traduction. Le lot 05 ne doit pas les réutiliser comme état 0.1.0.
 10. Preview et Dev partagent le même compte. Sans `app_id`, leurs bibliothèques se mélangeraient. Le lot 04 les sépare déjà.
 
-## Questions produit
+## Décisions produit validées
 
-Ces questions changent le contrat. Elles sont reprises en fin de plan.
-
-1. Preview et Dev synchronisent-ils le même espace métier, ou restent-ils séparés comme les sauvegardes du lot 04 ?
-2. Le travail invité est-il importé explicitement dans le compte, ou reste-t-il hors du compte ?
-3. Une annotation concurrente conserve-t-elle les deux versions, ou demande-t-elle un choix immédiat ?
-4. Les statistiques et la maîtrise suivent-elles le compte, ou restent-elles d’abord locales ?
-5. L’automatisation des sauvegardes entre-t-elle dans le lot 05, ou dans le sous-lot 05J juste après la bibliothèque ?
-6. Faut-il conserver la séparation actuelle, où le profil voyage déjà par le compte alors que la bibliothèque reste locale ?
+1. Dev et Preview gardent des espaces métier séparés. Le compte, le pseudo et l’avatar peuvent rester communs. Parties, répertoires, statistiques, progression, synchronisation et sauvegardes restent séparés par variante. Deux appareils de la même variante et du même compte doivent pouvoir synchroniser. Une future variante de production aura son propre espace. Ses données ne se mélangent pas avec Dev ou Preview.
+2. Aucun import automatique des données invité. Plus tard, l’utilisateur pourra choisir d’importer ou de conserver l’espace invité. Aucune suppression implicite, aucune fusion silencieuse, aucun écrasement distant.
+3. Les modifications compatibles se fusionnent. Si la fusion n’est pas fiable, les deux versions sont conservées. Cela vaut pour deux commentaires différents sur un même coup, une variante modifiée des deux côtés, une suppression contre une modification, et une modification simultanée d’un répertoire. L’heure locale n’arbitre pas. Aucune modification utilisateur n’est perdue en silence.
+4. Statistiques et progression suivent le compte. Leur implémentation est le lot 05G. Les événements d’apprentissage ont une identité stable. Pas de double comptage. Les indicateurs dérivés se reconstruisent depuis les événements lorsque c’est pertinent.
+5. Les sauvegardes automatiques sont le lot 05J. Synchronisation et sauvegarde historique restent distinctes. 05B ne les implémente pas.
+6. Les traces de suppression sont retenues 180 jours. Un client absent au-delà de cette période passe par une réconciliation complète. Il ne recrée pas automatiquement un élément supprimé. Ses modifications locales non transmises sont préservées.
+7. Le lot 06 réintroduira les répertoires communautaires. Dès maintenant, le contrat prévoit l’identifiant de publication, la version téléchargée, la provenance autorisée, l’import partiel, la correspondance entre lignes originales et copies personnelles, les modifications personnelles et la disponibilité d’une nouvelle version. Une publication et sa copie personnelle restent distinctes. Une modification personnelle n’est jamais publiée automatiquement.
+8. La limite de sauvegarde de 32 Mio sera réévaluée sur des mesures réelles, pour 100, 1 000, 5 000, 10 000 et 50 000 parties. Elle n’est ni supprimée ni augmentée dans 05A ou 05B.
 
 ## Verdict
 
-**GO documentaire** pour cette étude : l’audit, les contrats et le découpage sont livrés.
+**GO documentaire.** L’architecture hybride SQLite-first est retenue.
 
-**NO-GO pour commencer le lot 05B** tant que le propriétaire n’a pas tranché les questions 1 à 3 et autorisé l’implémentation.
+Le lot 05B est autorisé pour les fondations locales seulement. La synchronisation distante, le lot 05C, une APK et une fusion dans `main` restent hors de cette autorisation.
 
-**NO-GO** pour activer la synchronisation, appliquer une migration, compiler une APK ou modifier #266.
-
-La première implémentation autorisée plus tard devra rester limitée à un dossier, une partie et une annotation, sur deux bases SQLite, avant toute généralisation.
+La première implémentation reste limitée à un dossier, une partie et une annotation réellement persistée.

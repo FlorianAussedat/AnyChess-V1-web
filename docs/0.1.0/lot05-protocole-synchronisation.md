@@ -2,6 +2,10 @@
 
 Contrat proposé. Aucune implémentation n’est commencée.
 
+## Portée validée
+
+Le protocole s’applique à une variante à la fois : `preview`, `dev`, et plus tard la variante de production. Deux appareils de la même variante et du même compte convergent. Une base vide ne publie pas de suppression. Les opérations antérieures à l’activation locale n’ont pas d’entrée d’outbox : la première publication devra photographier l’état local existant.
+
 ## Identités
 
 | Identité | Rôle | Stable |

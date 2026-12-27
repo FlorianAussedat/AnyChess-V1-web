@@ -22,6 +22,7 @@ Le prototype échoue s’il s’appuie sur `CloudSyncEngine` ou sur `user_docume
 | 1 000 parties | Première récupération paginée, mémoire |
 | 5 000 parties | Reprise après interruption, taille d’outbox |
 | 10 000 parties | Convergence, et constat séparé du plafond de sauvegarde 32 Mio |
+| 50 000 parties | Mesure de taille, mémoire et transfert avant toute révision du plafond |
 | Répertoire volumineux | Remplacement local contre publication par fichier |
 | Nombreuses annotations | Conflit et taille de lot |
 | Historique d’entraînement | Union sans double comptage |

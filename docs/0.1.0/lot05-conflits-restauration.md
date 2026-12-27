@@ -136,6 +136,12 @@ Une restauration ne doit pas écraser en silence les données déjà présentes 
 
 Aucune fusion implicite entre deux propriétaires.
 
+## Décisions validées
+
+Les modifications compatibles se fusionnent. Un conflit non fiable conserve les deux versions : commentaires différents sur un même coup, variante modifiée des deux côtés, suppression contre modification, répertoire modifié simultanément. L’heure locale n’arbitre pas.
+
+Les données invité ne sont jamais importées automatiquement. Un appareil absent plus de 180 jours réconcilie l’état courant et conserve ses opérations locales non transmises. Il ne recrée pas un élément supprimé.
+
 ## Lot 04 et lot 05
 
 La sauvegarde historique reste le moyen de revenir à un état choisi. La synchronisation reste le moyen de retrouver l’état courant. Les deux écrans doivent le dire avec des mots différents. Une sauvegarde automatique, si elle est ajoutée plus tard, ne doit pas être présentée comme la preuve que le compte est à jour.

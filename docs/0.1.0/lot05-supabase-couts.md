@@ -144,6 +144,10 @@ Rétention proposée, à confirmer : 7 quotidiennes, 4 hebdomadaires, conservati
 
 Realtime n’est pas nécessaire pour le parcours décrit. L’authentification actuelle suffit. L’isolation doit rester `auth.uid()` plus `app_id`. Preview et Dev ne doivent pas lire le même espace de synchronisation tant que le produit n’a pas décidé le contraire.
 
+## Limite de 32 Mio
+
+La limite actuelle n’est pas modifiée. Avant généralisation, des mesures réelles devront couvrir 100, 1 000, 5 000, 10 000 et 50 000 parties : taille SQLite, PGN, annotations, statistiques, mémoire et transfert binaire. Si une bibliothèque dépasse ce plafond, la synchronisation par entités peut continuer alors que la sauvegarde fichier devra être revue. Cette revue n’autorise pas une hausse arbitraire.
+
 ## Ce qui n’a pas été mesuré
 
 - Taille réelle d’une bibliothèque utilisateur 0.1.0 hors recettes.

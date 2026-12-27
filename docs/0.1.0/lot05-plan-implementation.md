@@ -156,19 +156,18 @@ Limiter les compilations : une APK seulement lorsqu’un parcours appareil chang
 
 Une notification seulement si une intervention est nécessaire : reconnexion, conflit à choisir, stockage insuffisant. Le reste tient dans un indicateur discret.
 
-## Questions à trancher avant 05B
+## Décisions retenues
 
-1. Preview et Dev : espaces séparés, comme le lot 04, ou espace métier commun ?
-2. Import explicite du travail invité, ou autre règle ?
-3. Conflit d’annotation : conserver les deux versions par défaut ?
-4. Statistiques et maîtrise dans le premier élargissement, ou après la bibliothèque ? Le plan actuel les place en 05G.
-5. Sauvegardes automatiques en 05J, séparées du prototype ?
-6. Rétention des tombstones : 180 jours conviennent-ils ?
-7. Le plafond de 32 Mio des sauvegardes doit-il être revu avant les bibliothèques intensives ?
-
-Recommandation : espaces Preview et Dev séparés ; import invité explicite ; deux versions d’annotation conservées ; sauvegardes automatiques en 05J ; tombstones 180 jours.
+- Preview et Dev : espaces métier séparés. Compte, pseudo et avatar peuvent rester communs.
+- Invité : aucun import automatique. Choix explicite plus tard.
+- Conflits : fusion si fiable, sinon deux versions. Jamais l’heure locale seule.
+- Statistiques et progression : suivent le compte, implémentation 05G.
+- Sauvegardes automatiques : 05J.
+- Tombstones : 180 jours, puis réconciliation complète.
+- Communauté : anticipée, non implémentée avant le lot 06.
+- Plafond 32 Mio : mesure avant toute modification, y compris 50 000 parties.
 
 ## Verdict d’implémentation
 
-**NO-GO 05B** jusqu’à décision du propriétaire.
-**NO-GO** migration, activation, APK et fusion.
+**GO 05B** pour les fondations locales, après intégration de cette documentation.
+**NO-GO** migration Supabase, activation distante, APK, fusion de 05B avant contre-audit, fusion dans `main`.
