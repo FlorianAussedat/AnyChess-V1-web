@@ -39,7 +39,7 @@ Une correspondance physique ou logique identifiée est relue et contrôlée par 
 
 ## Validation ciblée sur appareil
 
-Une Preview vc6 est justifiée pour qualifier le comportement natif avant diffusion élargie. Aucune compilation lancée. Sur données jetables, conserver la vc5 et une référence des données avant essai.
+Ces essais restent obligatoires pour la [recette consolidée de fin du lot 05](lot05-recette-consolidee.md). Conserver la vc5 sur le Pixel jusqu’à cette campagne. Réserver les injections de panne à un appareil de test.
 
 1. Mettre à jour vers la Preview instrumentée de même signature. Restaurer une copie vc5 dont les dossiers et annotations diffèrent de la base courante. Vérifier la publication successive des trois phases et deux redémarrages.
 2. Avec des points d’arrêt de test, arrêter le processus pendant l’écriture temporaire puis après publication de swapped sur deux essais distincts. Vérifier respectivement l’ancienne puis la nouvelle copie, les annotations et l’absence d’espace vierge après deux démarrages.
