@@ -81,9 +81,9 @@ Mesures Node sur disque local avec `syncVolume.bench.ts`. Chaque opération est 
 
 Les restaurations suivantes ne créent ni doublon ni croissance du journal. Tant que la fondation est désarmée, le journal reste presque vide.
 
-## Recette physique ciblée vc6 proposée
+## Recette physique reportée à la fin du lot 05
 
-Aucune compilation n’est lancée. Sur données jetables :
+Ces obligations sont reprises dans la [recette consolidée](lot05-recette-consolidee.md). Aucune compilation intermédiaire. Utiliser des données jetables pour les essais suivants.
 
 1. Mettre à jour une vc5 contenant des parties annotées. Vérifier les données, deux redémarrages et l’absence d’espace vierge.
 2. Restaurer une sauvegarde locale vc5 puis une sauvegarde schéma 2, deux fois chacune.
@@ -105,4 +105,4 @@ Aucune compilation n’est lancée. Sur données jetables :
 
 ## Verdict
 
-**GO pour la validation du contre-audit.** Les trois points sont corrigés et couverts sur les parcours produit. La fusion reste soumise à la décision du propriétaire.
+**GO pour la validation du contre-audit.** Les trois points sont corrigés et couverts sur les parcours produit. La PR #269 a été intégrée au commit `981a26f8c765f0505a9723e782f4c1d701252ced`. La qualification Android reste ouverte.
