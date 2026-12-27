@@ -27,7 +27,7 @@ import { SqlitePreviewError } from './errors.ts';
 import { joinBackupPath } from './backupFs.ts';
 import { backupSavedAtMs } from './guestBackupPresentation.ts';
 import { reloadGuestStoresAfterRestore } from './reloadGuestStoresAfterRestore.ts';
-import { beginSyncReconcile, resumeSyncReconcileJournal, syncReconcileJournalPath, withSyncRestore } from './sync/restore.ts';
+import { beginSyncReconcile, resumeSyncReconcileJournal, syncReconcilePending, withSyncRestore } from './sync/restore.ts';
 
 export type GuestBackupRuntimeContext = {
   runtime: GenerationBackupRuntime;
@@ -188,13 +188,13 @@ export async function restoreGuestGenerationBackup(backupId: string): Promise<Ba
           expectedOwner: space.owner,
         });
       }
-      if (await current.runtime.fs.exists(syncReconcileJournalPath(current.root))) {
+      if (await syncReconcilePending(current.runtime, current.root, current.activeDb)) {
         const settled = await resumeSyncReconcileJournal(current.runtime, current.root, current.activeDb, space.owner);
         if (settled === 'reconciled') throw new SqlitePreviewError('sqlitepreview_restore_rollback_failed');
       }
     } catch (rollbackError) {
       // An unsettled reconciliation must be finished by boot before any store writes.
-      const unsettled = await current.runtime.fs.exists(syncReconcileJournalPath(current.root)).catch(() => true);
+      const unsettled = await syncReconcilePending(current.runtime, current.root, current.activeDb).catch(() => true);
       if (!unsettled) endGuestDatabaseRestore();
       throw rollbackError;
     }

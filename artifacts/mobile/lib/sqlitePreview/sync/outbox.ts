@@ -259,8 +259,10 @@ export async function recordSyncMutation(db: OpeningsSqlDatabase, mutation: Sync
   const where = 'owner_id = ? AND app_id = ? AND entity_kind = ? AND entity_id = ?';
   const digest = await syncPayloadDigest(mutation.payload);
   const now = Date.now();
-  const state = await db.getFirst<{ local_revision: number; base_revision: number; remote_revision: number | null }>(
-    `SELECT local_revision, base_revision, remote_revision FROM sync_entity_state WHERE ${where}`,
+  const state = await db.getFirst<{
+    local_revision: number; revision_counter: number; base_revision: number; remote_revision: number | null;
+  }>(
+    `SELECT local_revision, revision_counter, base_revision, remote_revision FROM sync_entity_state WHERE ${where}`,
     key,
   );
   const tombstone = await db.getFirst<{ local_revision: number }>(
@@ -276,23 +278,31 @@ export async function recordSyncMutation(db: OpeningsSqlDatabase, mutation: Sync
     key,
   );
   const recordedConflict = await db.getFirst<{ n: number }>(`SELECT 1 AS n FROM sync_conflicts WHERE ${where} LIMIT 1`, key);
+  const conflictRevision = await db.getFirst<{ n: number | null }>(
+    `SELECT MAX(revision) AS n FROM sync_conflicts WHERE ${where} AND origin != 'remote'`,
+    key,
+  );
   const previousRevision = Math.max(
     Number(state?.local_revision ?? 0),
+    Number(state?.revision_counter ?? 0),
+    Number(conflictRevision?.n ?? 0),
     Number(tombstone?.local_revision ?? 0),
     Number(latest?.local_revision ?? 0),
   );
   const revision = mutation.localRevision > previousRevision ? mutation.localRevision : previousRevision + 1;
-  const baseRevision = state?.remote_revision ?? state?.base_revision ?? 0;
+  const baseRevision = Number(state?.base_revision ?? 0);
   await db.run(
     `INSERT INTO sync_entity_state
-      (owner_id, app_id, entity_kind, entity_id, local_revision, remote_revision, base_revision, digest, deleted, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (owner_id, app_id, entity_kind, entity_id, local_revision, remote_revision, base_revision, digest, deleted, updated_at,
+       revision_counter)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(owner_id, app_id, entity_kind, entity_id) DO UPDATE SET
        local_revision = excluded.local_revision,
+       revision_counter = excluded.revision_counter,
        digest = excluded.digest,
        deleted = excluded.deleted,
        updated_at = excluded.updated_at`,
-    [...key, revision, state?.remote_revision ?? null, baseRevision, digest, mutation.opKind === 'delete' ? 1 : 0, now],
+    [...key, revision, state?.remote_revision ?? null, baseRevision, digest, mutation.opKind === 'delete' ? 1 : 0, now, revision],
   );
 
   // A move comment is a reusable slot of its game. Folders and games are never revived silently.

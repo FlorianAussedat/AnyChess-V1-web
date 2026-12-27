@@ -11,7 +11,7 @@ import {
 } from './nativeBackupRuntime.ts';
 import { recoverCloudRestore, recoverLocalRestore } from './restoreRecovery.ts';
 import { readCloudRestoreJournal } from './sqliteCloudRestoreProtocol.ts';
-import { syncReconcileJournalPath, syncRestoreInFlight } from './sync/restore.ts';
+import { syncReconcilePending, syncRestoreInFlight } from './sync/restore.ts';
 
 export async function resumeSqliteCloudRestoreState(identity: {
   owner: string;
@@ -32,13 +32,13 @@ export async function resumeSqliteCloudRestoreState(identity: {
 export async function resumeNativeOwnerRestoreBeforeOpen(owner: string): Promise<void> {
   const root = await nativeOwnerBackupRoot(owner);
   const runtime = createNativeGenerationBackupRuntime();
-  if (!(await runtime.fs.exists(root))) return;
   const activeDb = await nativeOwnerDatabasePath(owner);
+  const syncPending = await syncReconcilePending(runtime, root, activeDb);
+  if (!syncPending && !(await runtime.fs.exists(root))) return;
   if (syncRestoreInFlight(activeDb)) throw new Error('sqlitepreview_restore_in_progress');
   const localPath = joinBackupPath(root, 'restore.journal.json');
   const localPending = await runtime.fs.exists(localPath);
   const cloudPending = owner !== 'guest' && (await runtime.fs.exists(joinBackupPath(root, 'cloud-restore.journal.json')));
-  const syncPending = await runtime.fs.exists(syncReconcileJournalPath(root));
   if (!localPending && !cloudPending && !syncPending) return;
   if (cloudPending) {
     const journal = await readCloudRestoreJournal(runtime, root);

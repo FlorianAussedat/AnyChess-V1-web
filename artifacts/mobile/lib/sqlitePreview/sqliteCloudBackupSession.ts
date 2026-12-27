@@ -12,7 +12,7 @@ import {
   SQLITE_CLOUD_LOGICAL_DIGEST_VERSION,
 } from './sqliteCloudLogicalDigest.ts';
 import { syncAppIdFromEnv } from './sync/appId.ts';
-import { beginSyncReconcile, resumeSyncReconcileJournal, syncReconcileJournalPath, withSyncRestore } from './sync/restore.ts';
+import { beginSyncReconcile, resumeSyncReconcileJournal, syncReconcilePending, withSyncRestore } from './sync/restore.ts';
 import {
   beginCloudOperationJournal,
   finishCloudOperationJournal,
@@ -469,7 +469,7 @@ async function restoreSqliteCloudBackupOnce(backupId: string): Promise<SqliteClo
     if (await readCloudRestoreJournal(current.runtime, current.root)) {
       throw new SqliteCloudBackupError('sqlite_cloud_restore_pending', 'restauration');
     }
-    if (await current.runtime.fs.exists(syncReconcileJournalPath(current.root))) {
+    if (await syncReconcilePending(current.runtime, current.root, current.activeDb)) {
       throw new SqliteCloudBackupError('sqlite_cloud_restore_pending', 'restauration', { substep: 'reconciliation' });
     }
     if (!injected && syncAppIdFromEnv() !== current.appId) {
@@ -542,9 +542,7 @@ async function restoreSqliteCloudBackupOnce(backupId: string): Promise<SqliteClo
     const failure = sqliteCloudBackupFailure(error, 'restauration');
     if (operation) {
       const pending = await readCloudRestoreJournal(operation.runtime, operation.root).catch(() => true);
-      const reconciling = await operation.runtime.fs
-        .exists(syncReconcileJournalPath(operation.root))
-        .catch(() => true);
+      const reconciling = await syncReconcilePending(operation.runtime, operation.root, operation.activeDb).catch(() => true);
       await finishCloudOperationJournal(operation.runtime.fs, operation.root, failure.code, Boolean(pending) || reconciling);
     }
     throw failure;

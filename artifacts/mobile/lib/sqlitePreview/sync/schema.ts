@@ -27,7 +27,7 @@ export const SYNC_FOUNDATION_COLUMNS: Readonly<Record<(typeof SYNC_FOUNDATION_TA
   sync_meta: ['key', 'value'],
   sync_entity_state: [
     'owner_id', 'app_id', 'entity_kind', 'entity_id', 'local_revision', 'remote_revision',
-    'base_revision', 'digest', 'deleted', 'updated_at',
+    'base_revision', 'digest', 'deleted', 'updated_at', 'revision_counter',
   ],
   sync_outbox: [
     'op_id', 'owner_id', 'app_id', 'seq', 'entity_kind', 'entity_id', 'op_kind', 'local_revision',
@@ -82,6 +82,11 @@ CREATE TABLE IF NOT EXISTS sync_meta (
   value TEXT NOT NULL
 );
 
+-- local_revision, digest and deleted describe one content together.
+-- local_revision = 0 with digest NULL means the content of this file is unknown.
+-- revision_counter is the monotonic high-water mark used to number new operations.
+-- remote_revision is the highest remote revision known to this device.
+-- base_revision is the remote revision on which the current content is based.
 CREATE TABLE IF NOT EXISTS sync_entity_state (
   owner_id TEXT NOT NULL,
   app_id TEXT NOT NULL,
@@ -93,6 +98,7 @@ CREATE TABLE IF NOT EXISTS sync_entity_state (
   digest TEXT,
   deleted INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL,
+  revision_counter INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (owner_id, app_id, entity_kind, entity_id)
 );
 

@@ -271,9 +271,10 @@ async function resumeBackupRoot(
   identity: { owner: string; spaceId: string; generation: string },
 ): Promise<void> {
   const runtime = createNativeGenerationBackupRuntime();
-  if (!(await runtime.fs.exists(root))) return;
+  if (!(await runtime.fs.exists(root)) && !(await runtime.fs.exists(`${activeDb}.sync-required`))) return;
   const { recoverLocalRestore } = await import('./restoreRecovery.ts');
   await recoverLocalRestore(runtime, root, activeDb, identity);
+  if (!(await runtime.fs.exists(root))) return;
   try {
     await resumeInterruptedPublication(runtime, root);
   } catch (error) {
@@ -290,13 +291,14 @@ export async function resumeSqlitePreviewBackupState(identity: {
 } | null): Promise<void> {
   const root = await nativeGuestBackupRoot();
   const runtime = createNativeGenerationBackupRuntime();
-  if (!(await runtime.fs.exists(root))) return;
+  const required = await runtime.fs.exists(`${await nativeGuestDatabasePath()}.sync-required`);
+  if (!required && !(await runtime.fs.exists(root))) return;
   const journal = await runtime.fs.exists(joinBackupPath(root, 'restore.journal.json'));
   if (journal && (!identity || identity.owner !== 'guest' || !identity.spaceId || !identity.generation)) {
     throw new SqlitePreviewError('sqlitepreview_restore_identity_mismatch');
   }
   if (!identity) {
-    if (await runtime.fs.exists(joinBackupPath(root, 'sync-reconcile.journal.json'))) {
+    if (required || (await runtime.fs.exists(joinBackupPath(root, 'sync-reconcile.journal.json')))) {
       throw new SqlitePreviewError('sqlitepreview_restore_identity_mismatch');
     }
     await runtime.fs.remove(joinBackupPath(root, 'publish.lock'));

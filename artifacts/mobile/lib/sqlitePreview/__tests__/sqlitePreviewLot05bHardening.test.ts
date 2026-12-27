@@ -45,6 +45,7 @@ import {
   resumeSyncReconcileJournal,
   setSyncReconcileFaultsForTests,
   syncReconcileJournalPath,
+  syncReconcileObligationPath,
 } from '../sync/restore.ts';
 import { SYNC_FOUNDATION_COLUMNS, SYNC_FOUNDATION_TABLES, SYNC_OUTBOX_STATUSES } from '../sync/schema.ts';
 import { removeSqlitePreviewTempRoot } from './sqlitePreviewTempRoot.ts';
@@ -316,6 +317,108 @@ describe('Lot 05B restore hardening', () => {
       assert.equal(await bootRecovery(dir, OWNER, 'space-a'), 'idle');
     });
 
+    it(`${kind}: a divergent acknowledgement keeps its op_id and proof across restores`, async () => {
+      const dir = await tempDir();
+      const db = await account(dir);
+      const opId = (await use(db, (d) => mutate(d, 'f1', 1)))!;
+      const id = await backup(kind, dir);
+      const acked = await use(db, async (d) => {
+        assert.equal(await mutate(d, 'f1', 2), opId);
+        await outbox.markSyncOpInFlight(d, opId);
+        const [row] = await ops(d, 'f1');
+        await outbox.acknowledgeSyncOp(d, opId, outbox.syncAckProof(row), undefined, 5);
+        return (await ops(d, 'f1'))[0];
+      });
+      for (let round = 0; round < 3; round++) {
+        await restore(kind, dir, id);
+        await closeGuestDatabaseForTests();
+        await use(db, async (d) => {
+          const rows = await ops(d, 'f1');
+          assert.equal(rows.length, 2);
+          const kept = rows.find((row) => row.op_id === opId)!;
+          assert.equal(kept.status, 'acked');
+          assert.equal(kept.payload, acked.payload);
+          assert.equal(kept.digest, acked.digest);
+          assert.equal(kept.ack_proof, acked.ack_proof);
+          const other = rows.find((row) => row.op_id !== opId)!;
+          assert.equal(other.local_revision, 1);
+          assert.equal(other.status, 'conflict');
+          assert.equal(other.ack_proof, null);
+          await assert.rejects(outbox.markSyncOpInFlight(d, other.op_id), /transition_refused/);
+          for (const row of await ops(d)) {
+            assert.equal(row.digest, await outbox.syncPayloadDigest(row.payload));
+            if (row.ack_proof) assert.equal(row.ack_proof, outbox.syncAckProof(row));
+          }
+          const versions = await outbox.listSyncConflictVersions(d, OWNER, 'folder', 'f1');
+          assert.deepEqual(versions.map((v) => v.revision), [1, 2]);
+          await validateGuestSnapshot(d, 'space-a', '1', OWNER);
+        });
+      }
+    });
+
+    it(`${kind}: a journal lost after the file journal closed blocks both restarts`, async () => {
+      const dir = await tempDir();
+      const db = await account(dir);
+      const id = await backup(kind, dir);
+      await use(db, (d) => mutate(d, 'f1', 1));
+      const crashed = child(dir, kind, 'after-file-journal-clear', id);
+      assert.equal(crashed.status, 77, crashed.stderr);
+      const { root } = paths(dir);
+      assert.equal(existsSync(join(root, 'restore.journal.json')), false);
+      assert.equal(existsSync(join(root, 'cloud-restore.journal.json')), false);
+      const journal = syncReconcileJournalPath(root);
+      const saved = readFileSync(journal, 'utf8');
+      await createNodeGenerationBackupRuntime().fs.remove(journal);
+      const before = readFileSync(db);
+      for (let boot = 0; boot < 2; boot++) {
+        const resumed = child(dir, kind, 'resume', id);
+        assert.notEqual(resumed.status, 0);
+        assert.match(resumed.stderr, /sqlitepreview_sync_reconcile_journal_missing/);
+        assert.ok(existsSync(syncReconcileObligationPath(db)));
+        assert.deepEqual(readFileSync(db), before);
+      }
+      await assert.rejects(restore(kind, dir, id));
+      assert.deepEqual(readFileSync(db), before);
+      writeFileSync(journal, saved);
+      assert.equal(await bootRecovery(dir, OWNER, 'space-a'), 'reconciled');
+      assert.equal(await bootRecovery(dir, OWNER, 'space-a'), 'idle');
+      assert.equal(existsSync(syncReconcileObligationPath(db)), false);
+    });
+
+    it(`${kind}: entity state describes the restored content and keeps a separate counter`, async () => {
+      const dir = await tempDir();
+      const db = await account(dir);
+      const first = await use(db, async (d) => {
+        await mutate(d, 'f1', 1);
+        return (await ops(d, 'f1'))[0];
+      });
+      const id = await backup(kind, dir);
+      await use(db, async (d) => {
+        await mutate(d, 'f1', 2, { opKind: 'delete' });
+        await mutate(d, 'only-local', 4);
+      });
+      await restore(kind, dir, id);
+      await use(db, async (d) => {
+        const state = (entity: string) =>
+          d.getFirst<{ local_revision: number; revision_counter: number; digest: string | null; deleted: number; base_revision: number }>(
+            'SELECT local_revision, revision_counter, digest, deleted, base_revision FROM sync_entity_state WHERE entity_id = ?',
+            [entity],
+          );
+        assert.deepEqual({ ...(await state('f1')) }, {
+          local_revision: 1, revision_counter: 2, digest: first.digest, deleted: 0, base_revision: 0,
+        });
+        assert.deepEqual({ ...(await state('only-local')) }, {
+          local_revision: 0, revision_counter: 4, digest: null, deleted: 0, base_revision: 0,
+        });
+        await mutate(d, 'f1', 1);
+        const after = (await state('f1'))!;
+        const latest = (await ops(d, 'f1')).at(-1)!;
+        assert.equal(after.local_revision, 3);
+        assert.equal(after.revision_counter, 3);
+        assert.equal(after.digest, latest.digest);
+      });
+    });
+
     it(`${kind}: restores a vc5 schema 1 backup into schema 2`, async () => {
       const dir = await tempDir();
       const db = await account(dir);
@@ -340,6 +443,7 @@ describe('Lot 05B restore hardening', () => {
 
     const steps: Array<[string, 'old' | 'new']> = [
       ['sync-journal-temp', 'old'],
+      ['journal-only', 'old'],
       ['captured', 'old'],
       ['active-moved', 'old'],
       ['swapped', 'old'],
@@ -369,6 +473,7 @@ describe('Lot 05B restore hardening', () => {
         assert.equal(second.status, 0, second.stderr);
         assert.equal(second.stdout, 'idle');
         assert.equal(existsSync(syncReconcileJournalPath(paths(dir).root)), false);
+        assert.equal(existsSync(syncReconcileObligationPath(db)), false);
         await use(db, async (d) => {
           assert.deepEqual(await ops(d), snapshot);
           const f1 = await ops(d, 'f1');
@@ -465,6 +570,25 @@ describe('Lot 05B restore hardening', () => {
     await assert.rejects(resumeSyncReconcileJournal(runtime, root, db, OWNER), /database_missing/);
     assert.equal(existsSync(db), false);
     assert.ok(existsSync(syncReconcileJournalPath(root)));
+  });
+
+  it('allocates distinct sequences for many divergent operations in one restore', async () => {
+    const db = await memoryAccount();
+    try {
+      for (let i = 0; i < 20; i++) await mutate(db, `e${i}`, 1);
+      const saved = await ops(db);
+      for (let i = 0; i < 20; i++) await mutate(db, `e${i}`, 2);
+      const preserved = await captureSyncStateBeforeRestore(db);
+      await db.run('DELETE FROM sync_outbox');
+      for (const row of saved) await outbox.insertSyncOp(db, row);
+      await reconcileSyncStateAfterRestore(db, preserved);
+      const rows = await ops(db);
+      assert.equal(rows.length, 40);
+      assert.equal(new Set(rows.map((row) => row.seq)).size, 40);
+      assert.ok(Number(await readSyncMeta(db, 'next_seq')) > rows.at(-1)!.seq);
+    } finally {
+      await db.close();
+    }
   });
 
   it('applies the same reconciliation only once', async () => {
@@ -665,6 +789,42 @@ describe('Lot 05B outbox lifecycle', () => {
     }
   });
 
+  it('prunes only expired acknowledgements and never reuses their sequences', async () => {
+    const db = await memoryAccount();
+    try {
+      const old = (await mutate(db, 'old', 1))!;
+      const fresh = (await mutate(db, 'fresh', 1))!;
+      await mutate(db, 'pending', 1);
+      for (const id of [old, fresh]) {
+        await outbox.markSyncOpInFlight(db, id);
+        const row = (await ops(db)).find((op) => op.op_id === id)!;
+        await outbox.acknowledgeSyncOp(db, id, outbox.syncAckProof(row));
+      }
+      await db.run('UPDATE sync_outbox SET updated_at = 0 WHERE op_id = ?', [old]);
+      assert.equal(await outbox.pruneAckedSyncOps(db), 1);
+      assert.deepEqual((await ops(db)).map((op) => op.entity_id), ['fresh', 'pending']);
+      assert.equal(await readSyncMeta(db, 'pruned_seq'), '1');
+      await assert.rejects(outbox.acknowledgeSyncOp(db, old, 'ack:x'), /op_missing/);
+      await mutate(db, 'next', 1);
+      assert.equal((await ops(db, 'next'))[0].seq, 4);
+    } finally {
+      await db.close();
+    }
+  });
+
+  it('refuses an acknowledgement proof bound to another operation', async () => {
+    const db = await memoryAccount();
+    try {
+      const id = (await mutate(db, 'a', 1))!;
+      await outbox.markSyncOpInFlight(db, id);
+      await outbox.acknowledgeSyncOp(db, id, outbox.syncAckProof((await ops(db))[0]));
+      await db.run("UPDATE sync_outbox SET op_id = 'other'");
+      await assert.rejects(readNativeIdentity(db, OWNER), /ack_unproven/);
+    } finally {
+      await db.close();
+    }
+  });
+
   it('expires only tombstones without unresolved work', async () => {
     const db = await memoryAccount();
     try {
@@ -735,7 +895,7 @@ describe('Lot 05B schema 2 integration', () => {
         await db.exec('ROLLBACK TO probe; RELEASE probe');
       }
       assert.equal(business, 92);
-      assert.equal(technical, 57);
+      assert.equal(technical, 58);
       await db.exec('SAVEPOINT probe; DROP TABLE sync_checkpoint');
       assert.equal(await sqliteCloudLogicalDigest(db), null);
       await db.exec('ROLLBACK TO probe; RELEASE probe');

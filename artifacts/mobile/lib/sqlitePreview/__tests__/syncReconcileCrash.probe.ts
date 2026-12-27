@@ -43,6 +43,7 @@ fs.remove = async (path, options) => {
   if (mode === 'after-file-journal-clear' && path.endsWith(`/${fileJournal}`)) die();
 };
 setSyncReconcileFaultsForTests({
+  afterJournal: mode === 'journal-only' ? die : undefined,
   afterCapture: mode === 'captured' ? die : undefined,
   duringReconcile: mode === 'during-reconcile' ? die : undefined,
   afterReconcile: mode === 'reconciled' ? die : undefined,

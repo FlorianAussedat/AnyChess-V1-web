@@ -8,7 +8,7 @@
  * completion marker, so a restart can tell which side survived.
  */
 import type { OpeningsSqlDatabase } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
-import { joinBackupPath } from '../backupFs.ts';
+import { backupDirname, joinBackupPath } from '../backupFs.ts';
 import { SQLITE_PREVIEW_META } from '../constants.ts';
 import { SqlitePreviewError } from '../errors.ts';
 import { sqliteCloudLogicalDigest } from '../sqliteCloudLogicalDigest.ts';
@@ -53,6 +53,7 @@ type EntityRow = {
   digest: string | null;
   deleted: number;
   updated_at: number;
+  revision_counter: number;
 };
 
 type TombstoneRow = {
@@ -95,6 +96,7 @@ export type SyncReconcileJournal = {
 };
 
 export type SyncReconcileFaults = {
+  afterJournal?: () => Promise<void> | void;
   afterCapture?: () => Promise<void> | void;
   beforeReconcile?: () => Promise<void> | void;
   duringReconcile?: () => Promise<void> | void;
@@ -228,14 +230,21 @@ async function reconcileIn(tx: OpeningsSqlDatabase, preserved: PreservedSyncStat
   );
   const local = [...preserved.pending, ...preserved.acked].sort((a, b) => a.seq - b.seq);
   const localIds = new Set(local.map((op) => op.op_id));
+  const localById = new Map(local.map((op) => [op.op_id, op]));
   let next = Math.max(preserved.nextSeq, await syncSequenceFloor(tx), pruned + 1);
   for (const op of local) next = Math.max(next, Number(op.seq) + 1);
   const used = new Set([...restored.values()].map((row) => Number(row.seq)));
-  const ids = new Set([...restored.keys(), ...localIds]);
-  const take = (preferred: number): number => {
-    const seq = used.has(preferred) ? next++ : preferred;
+  const fresh = (): number => {
+    while (used.has(next)) next++;
+    const seq = next++;
     used.add(seq);
     return seq;
+  };
+  const take = (preferred: number): number => {
+    if (used.has(preferred)) return fresh();
+    used.add(preferred);
+    next = Math.max(next, preferred + 1);
+    return preferred;
   };
 
   const holdRestored = async (op: SyncOutboxRow, reason: string) => {
@@ -274,32 +283,31 @@ async function reconcileIn(tx: OpeningsSqlDatabase, preserved: PreservedSyncStat
       continue;
     }
     if (!sameOperation(existing, op)) {
-      const tag = (await syncPayloadDigest(JSON.stringify([op.digest, op.local_revision, op.op_kind, op.base_revision]))).slice(0, 16);
-      let derived = `${op.op_id}~${tag}`;
-      for (let n = 1; ids.has(derived); n++) derived = `${op.op_id}~${tag}-${n}`;
-      ids.add(derived);
-      await insertLocal(op, derived, take(next), `restored_divergent_operation:${op.op_id}`);
-      await holdRestored(existing, 'restored_divergent_operation');
+      await reconcileDivergent(tx, op, existing, {
+        now,
+        nextSeq: fresh,
+        known: (id) => localById.get(id) ?? restored.get(id),
+      });
       continue;
     }
     const attempts = Math.max(Number(op.attempt_count), Number(existing.attempt_count));
-    if (isHeld(op) || isHeld(existing)) {
-      const status = op.status === 'blocked' || existing.status === 'blocked' ? 'blocked' : 'conflict';
-      const reason = (isHeld(op) ? op.last_error : existing.last_error) ?? 'conflict';
-      await tx.run(
-        `UPDATE sync_outbox SET status = ?, attempt_count = ?, ack_proof = COALESCE(ack_proof, ?), last_error = ?, updated_at = ?
-         WHERE op_id = ?`,
-        [status, attempts, op.ack_proof, reason, now, op.op_id],
-      );
-      await rememberSyncVersion(tx, op, 'local', reason, now);
-      continue;
-    }
     const acked = op.status === 'acked' ? op : existing.status === 'acked' ? existing : null;
     if (acked) {
       await tx.run(
         `UPDATE sync_outbox SET status = 'acked', ack_proof = ?, attempt_count = ?, updated_at = ? WHERE op_id = ?`,
         [acked.ack_proof, attempts, acked.updated_at, op.op_id],
       );
+      if (isHeld(op) || isHeld(existing)) await rememberSyncVersion(tx, op, 'local', 'conflict', now);
+      continue;
+    }
+    if (isHeld(op) || isHeld(existing)) {
+      const status = op.status === 'blocked' || existing.status === 'blocked' ? 'blocked' : 'conflict';
+      const reason = (isHeld(op) ? op.last_error : existing.last_error) ?? 'conflict';
+      await tx.run(
+        `UPDATE sync_outbox SET status = ?, attempt_count = ?, last_error = ?, updated_at = ? WHERE op_id = ?`,
+        [status, attempts, reason, now, op.op_id],
+      );
+      await rememberSyncVersion(tx, op, 'local', reason, now);
       continue;
     }
     if (wasSent(op) || wasSent(existing)) {
@@ -310,18 +318,20 @@ async function reconcileIn(tx: OpeningsSqlDatabase, preserved: PreservedSyncStat
     }
   }
 
+  // The restored content keeps its own revision, digest and deletion flag.
+  // Only the counter and the highest known remote revision are merged.
   for (const entity of preserved.entities) {
     await tx.run(
       `INSERT INTO sync_entity_state
-        (owner_id, app_id, entity_kind, entity_id, local_revision, remote_revision, base_revision, digest, deleted, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (owner_id, app_id, entity_kind, entity_id, local_revision, remote_revision, base_revision, digest, deleted, updated_at,
+         revision_counter)
+       VALUES (?, ?, ?, ?, 0, ?, ?, NULL, 0, ?, ?)
        ON CONFLICT(owner_id, app_id, entity_kind, entity_id) DO UPDATE SET
-         local_revision = MAX(local_revision, excluded.local_revision),
+         revision_counter = MAX(revision_counter, local_revision, excluded.revision_counter),
          remote_revision = CASE WHEN excluded.remote_revision IS NULL THEN remote_revision
-           ELSE MAX(COALESCE(remote_revision, 0), excluded.remote_revision) END,
-         base_revision = MAX(base_revision, excluded.base_revision)`,
-      [ownerId, appId, entity.entity_kind, entity.entity_id, entity.local_revision, entity.remote_revision,
-        entity.base_revision, entity.digest, entity.deleted, entity.updated_at],
+           ELSE MAX(COALESCE(remote_revision, 0), excluded.remote_revision) END`,
+      [ownerId, appId, entity.entity_kind, entity.entity_id, entity.remote_revision, 0, now,
+        Math.max(Number(entity.revision_counter), Number(entity.local_revision))],
     );
   }
 
@@ -356,6 +366,58 @@ async function reconcileIn(tx: OpeningsSqlDatabase, preserved: PreservedSyncStat
     await holdEntityOps(tx, op, now, 'restored');
   }
   await writeSyncMeta(tx, SYNC_META_NEXT_SEQ, String(next));
+}
+
+/**
+ * Same op_id with different content. An acknowledged operation, or failing that
+ * a sent one, keeps its identity and proof. The other version is isolated.
+ */
+async function reconcileDivergent(
+  tx: OpeningsSqlDatabase,
+  local: SyncOutboxRow,
+  restored: SyncOutboxRow,
+  ctx: { now: number; nextSeq: () => number; known: (id: string) => SyncOutboxRow | undefined },
+): Promise<void> {
+  const rank = (op: SyncOutboxRow) => (op.status === 'acked' ? 2 : wasSent(op) ? 1 : 0);
+  const localWins = rank(local) > rank(restored);
+  const keeper = localWins ? local : restored;
+  const other = localWins ? restored : local;
+  const keeperOrigin = localWins ? 'local' : 'restored';
+  const otherOrigin = localWins ? 'restored' : 'local';
+  const reason = `restored_divergent_operation:${local.op_id}`;
+  const isolated = (op: SyncOutboxRow, opId: string, seq: number): SyncOutboxRow => ({
+    ...op,
+    op_id: opId,
+    seq,
+    status: op.status === 'blocked' ? 'blocked' : 'conflict',
+    attempt_count: wasSent(op) ? Math.max(1, Number(op.attempt_count)) : 0,
+    updated_at: ctx.now,
+    last_error: reason,
+    ack_proof: null,
+  });
+
+  await tx.run('DELETE FROM sync_outbox WHERE op_id = ?', [restored.op_id]);
+  await insertSyncOp(
+    tx,
+    keeper.status === 'acked'
+      ? { ...keeper, seq: restored.seq }
+      : isolated(keeper, keeper.op_id, Number(restored.seq)),
+  );
+  await rememberSyncVersion(tx, keeper, keeperOrigin, reason, ctx.now);
+
+  if (other.status === 'acked') {
+    // Two different acknowledgements for one op_id: keep the second proof verbatim.
+    const payload = JSON.stringify({ op_id: other.op_id, digest: other.digest, ack_proof: other.ack_proof, payload: other.payload });
+    await rememberSyncVersion(tx, { ...other, payload }, otherOrigin, 'divergent_acknowledgement', ctx.now);
+    return;
+  }
+  const tag = (await syncPayloadDigest(
+    JSON.stringify([other.entity_kind, other.entity_id, other.digest, other.local_revision, other.op_kind, other.base_revision]),
+  )).slice(0, 16);
+  const derived = `${local.op_id}~${tag}`;
+  const present = await tx.getFirst<SyncOutboxRow>('SELECT * FROM sync_outbox WHERE op_id = ?', [derived]);
+  if (!present && !ctx.known(derived)) await insertSyncOp(tx, isolated(other, derived, ctx.nextSeq()));
+  await rememberSyncVersion(tx, { ...other, op_id: derived }, otherOrigin, reason, ctx.now);
 }
 
 const activeRestores = new Map<string, Promise<unknown>>();
@@ -436,34 +498,72 @@ export async function assertSyncReconcileLinked(
   if (journal.id !== expected) throw new SqlitePreviewError('sqlitepreview_sync_reconcile_identity_mismatch');
 }
 
+type SyncReconcileObligation = Omit<SyncReconcileJournal, 'preserved'>;
+
+/** Kept beside the database, apart from the journal, until reconciliation is settled. */
+export function syncReconcileObligationPath(activeDb: string): string {
+  return `${activeDb}.sync-required`;
+}
+
+async function readObligation(runtime: GenerationBackupRuntime, activeDb: string): Promise<SyncReconcileObligation | null> {
+  const raw = await runtime.fs.readText(syncReconcileObligationPath(activeDb));
+  if (raw == null) return null;
+  const cut = raw.indexOf('\n');
+  const body = cut < 0 ? '' : raw.slice(cut + 1);
+  if (body && raw.slice(0, cut) === (await syncPayloadDigest(body))) {
+    try {
+      const o = JSON.parse(body) as SyncReconcileObligation;
+      if (
+        o.version === 1 && typeof o.id === 'string' && o.id && typeof o.owner === 'string' &&
+        o.activeDb === activeDb && typeof o.hadActive === 'boolean' &&
+        [o.sourceFingerprint, o.sourceSha256, o.targetSha256].every((v) => typeof v === 'string')
+      ) return o;
+    } catch {
+      // Reported below without content.
+    }
+  }
+  throw new SqlitePreviewError('sqlitepreview_sync_reconcile_obligation_unreadable');
+}
+
+export async function syncReconcilePending(runtime: GenerationBackupRuntime, root: string, activeDb: string): Promise<boolean> {
+  return (await runtime.fs.exists(syncReconcileJournalPath(root))) || (await runtime.fs.exists(syncReconcileObligationPath(activeDb)));
+}
+
 // Same publication rules as the cloud restore journal: the published file stays
 // authoritative until a verified temporary file replaces it by rename.
-async function writeJournal(runtime: GenerationBackupRuntime, root: string, journal: SyncReconcileJournal) {
+async function publishSealed(runtime: GenerationBackupRuntime, target: string, value: object) {
   const fs = runtime.fs;
-  await fs.mkdir(root);
-  const target = syncReconcileJournalPath(root);
+  const dir = backupDirname(target);
+  await fs.mkdir(dir);
   const temp = `${target}.tmp`;
-  const body = JSON.stringify(journal);
-  parseJournal(body);
+  const body = JSON.stringify(value);
   const sealed = `${await syncPayloadDigest(body)}\n${body}`;
   try {
     await fs.writeText(temp, sealed);
     await fs.syncFile?.(temp);
-    const staged = await fs.readText(temp);
-    if (staged !== sealed) throw new SqlitePreviewError('sqlitepreview_sync_reconcile_journal_incomplete');
-    await decodeJournal(staged);
+    if ((await fs.readText(temp)) !== sealed) throw new SqlitePreviewError('sqlitepreview_sync_reconcile_journal_incomplete');
     await fs.rename(temp, target);
-    await fs.syncDir?.(root);
+    await fs.syncDir?.(dir);
   } catch (error) {
     throw storageFailure(error);
   }
 }
 
-async function clearJournal(runtime: GenerationBackupRuntime, root: string) {
-  const target = syncReconcileJournalPath(root);
-  await runtime.fs.remove(`${target}.tmp`);
-  await runtime.fs.remove(target);
-  await runtime.fs.syncDir?.(root);
+async function writeJournal(runtime: GenerationBackupRuntime, root: string, journal: SyncReconcileJournal) {
+  parseJournal(JSON.stringify(journal));
+  await publishSealed(runtime, syncReconcileJournalPath(root), journal);
+  await faults?.afterJournal?.();
+  const { preserved: _preserved, ...obligation } = journal;
+  await publishSealed(runtime, syncReconcileObligationPath(journal.activeDb), obligation);
+}
+
+async function clearJournal(runtime: GenerationBackupRuntime, root: string, activeDb: string) {
+  // The journal goes first: a remaining obligation is settled from the database state.
+  for (const target of [syncReconcileJournalPath(root), syncReconcileObligationPath(activeDb)]) {
+    await runtime.fs.remove(`${target}.tmp`);
+    await runtime.fs.remove(target);
+    await runtime.fs.syncDir?.(backupDirname(target));
+  }
 }
 
 async function withDatabase<T>(
@@ -558,31 +658,34 @@ export async function resumeSyncReconcileJournal(
   activeDb: string,
   owner: string,
 ): Promise<'idle' | 'discarded' | 'reconciled'> {
-  if (!(await runtime.fs.exists(root))) return 'idle';
-  const journal = await readSyncReconcileJournal(runtime, root);
-  if (!journal) return 'idle';
-  if (journal.activeDb !== activeDb || journal.owner !== owner) {
+  const obligation = await readObligation(runtime, activeDb);
+  const journal = (await runtime.fs.exists(root)) ? await readSyncReconcileJournal(runtime, root) : null;
+  const record = journal ?? obligation;
+  if (!record) return 'idle';
+  if (record.activeDb !== activeDb || record.owner !== owner || (obligation && obligation.id !== record.id)) {
     throw new SqlitePreviewError('sqlitepreview_sync_reconcile_identity_mismatch');
   }
   if (await fileRestorePending(runtime, root)) throw new SqlitePreviewError('sqlitepreview_restore_interrupted');
-  if (!journal.hadActive && !(await runtime.fs.exists(activeDb))) {
-    await clearJournal(runtime, root);
+  if (!record.hadActive && !(await runtime.fs.exists(activeDb))) {
+    await clearJournal(runtime, root, activeDb);
     return 'discarded';
   }
   await faults?.beforeReconcile?.();
   const sha = (await runtime.fs.exists(activeDb)) ? await fileSha(runtime, activeDb) : '';
   const outcome = await withDatabase(runtime, activeDb, async (db) => {
     if ((await ownerOf(db)) !== owner) throw new SqlitePreviewError('sqlitepreview_sync_owner_mismatch');
-    const done = (await hasSyncFoundation(db)) && (await readSyncMeta(db, SYNC_META_RESTORE_RECONCILED)) === journal.id;
-    if (!done && journal.hadActive) {
-      const swappedBytes = sha === journal.targetSha256 && sha !== journal.sourceSha256;
-      if (!swappedBytes && (await fingerprint(db)) === journal.sourceFingerprint) return 'discarded' as const;
+    const done = (await hasSyncFoundation(db)) && (await readSyncMeta(db, SYNC_META_RESTORE_RECONCILED)) === record.id;
+    if (done) return 'reconciled' as const;
+    if (record.hadActive) {
+      const swappedBytes = sha === record.targetSha256 && sha !== record.sourceSha256;
+      if (!swappedBytes && (await fingerprint(db)) === record.sourceFingerprint) return 'discarded' as const;
     }
+    if (!journal) throw new SqlitePreviewError('sqlitepreview_sync_reconcile_journal_missing');
     await reconcileSyncStateAfterRestore(db, journal.preserved, journal);
     return 'reconciled' as const;
   });
   await faults?.afterReconcile?.();
-  await clearJournal(runtime, root);
+  await clearJournal(runtime, root, activeDb);
   await faults?.afterClear?.();
   return outcome;
 }

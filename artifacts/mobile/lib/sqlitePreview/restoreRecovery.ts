@@ -40,6 +40,7 @@ export async function recoverLocalRestore(
   activeDb: string,
   identity: Identity,
 ): Promise<'idle' | 'discarded' | 'reconciled'> {
+  if (!(await runtime.fs.exists(root))) return resumeSyncReconcileJournal(runtime, root, activeDb, identity.owner);
   await runtime.fs.remove(joinBackupPath(root, 'publish.lock'));
   await assertSyncReconcileLinked(runtime, root, await pendingRestoreSyncId(runtime, root));
   await resumeInterruptedRestore(runtime, root, activeDb, identity);

@@ -122,7 +122,9 @@ export async function assertSyncFoundationScope(db: OpeningsSqlDatabase, owner: 
     if (foreign) throw new SqlitePreviewError('sqlitepreview_sync_foreign_rows');
   }
   const unproven = await db.getFirst<{ n: number }>(
-    "SELECT 1 AS n FROM sync_outbox WHERE status = 'acked' AND (ack_proof IS NULL OR ack_proof = '') LIMIT 1",
+    `SELECT 1 AS n FROM sync_outbox
+     WHERE (status = 'acked' AND ack_proof IS NOT ('ack:' || op_id || ':' || digest))
+        OR (status != 'acked' AND ack_proof IS NOT NULL) LIMIT 1`,
   );
   if (unproven) throw new SqlitePreviewError('sqlitepreview_sync_ack_unproven');
   const statuses = await db.getAll<{ status: string }>('SELECT DISTINCT status FROM sync_outbox');

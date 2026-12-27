@@ -80,7 +80,7 @@ export async function projectMoveComments(
 /** A recreated comment continues after the revision of its removal. */
 async function firstRevision(db: OpeningsSqlDatabase, gameId: string, ply: number): Promise<number> {
   const previous = await db.getFirst<{ local_revision: number }>(
-    `SELECT local_revision FROM sync_entity_state
+    `SELECT MAX(local_revision, revision_counter) AS local_revision FROM sync_entity_state
      WHERE owner_id = (SELECT value FROM meta WHERE key = ?)
        AND app_id = (SELECT value FROM sync_meta WHERE key = 'app_id')
        AND entity_kind = 'annotation' AND entity_id = ?`,
