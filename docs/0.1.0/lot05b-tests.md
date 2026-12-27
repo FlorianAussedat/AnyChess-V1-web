@@ -17,15 +17,22 @@ Fichier : `artifacts/mobile/lib/sqlitePreview/__tests__/sqlitePreviewLot05bSyncF
 | Réouverture | Opérations encore présentes |
 | Restauration | `install_id` local rétabli, opération pending conservée en conflit |
 | Digest | Inchangé si seules les tables techniques changent |
-| Propriétaires | Invité et autre compte séparés |
+| Propriétaires | Invité et autre compte séparés ; mutation d’un autre propriétaire refusée |
 | Désarmé | Aucune opération |
+| Même `op_id`, contenu divergent | Les deux versions restent, statut conflit |
+| Séquence après restauration | Trois mutations suivantes, séquences uniques |
+| Séquence partagée | Renumérotation, mutation suivante possible |
+| Conflit non résolu | Pas de nouvelle opération pending |
+| Tombstone puis recréation | Conflit, tombstone conservé |
+| Variante | Preview et Dev refusés s’ils ne correspondent pas |
+| Interruption | Processus tué après capture, remplacement et réconciliation, deux reprises |
 
 ## Résultats de ce lot
 
-- Tests 05B : 8 succès.
-- `test:sqlite-preview` : 245 succès Node, 8 succès Metro.
+- Tests 05B : 17 succès.
+- `test:sqlite-preview` : 254 succès Node, 8 succès Metro.
 - `test:game-library-sqlite` : 287 succès.
 - Typecheck application et typecheck tests : succès.
-- Authentification Preview et variantes Android : succès.
+- Authentification Preview : 50 succès.
 
 Aucune APK n’a été compilée. Aucune mesure appareil n’est revendiquée.

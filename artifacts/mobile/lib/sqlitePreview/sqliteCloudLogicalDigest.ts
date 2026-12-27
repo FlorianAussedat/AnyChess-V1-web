@@ -8,6 +8,20 @@ import { sha256Bytes } from './backupDigest.ts';
 
 export const SQLITE_CLOUD_LOGICAL_DIGEST_VERSION = 2;
 
+/**
+ * Technical sync tables are classified and excluded from logical identity.
+ * A technical-only change must not create a new backup. Business columns,
+ * including game_annotations.revision, stay inside the digest.
+ */
+export const SQLITE_CLOUD_DIGEST_EXCLUDED_TABLES = [
+  'sync_meta',
+  'sync_entity_state',
+  'sync_outbox',
+  'sync_checkpoint',
+  'sync_conflicts',
+  'sync_tombstones',
+] as const;
+
 const PAGE = 100;
 
 function canonical(value: unknown): string {

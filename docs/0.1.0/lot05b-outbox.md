@@ -20,7 +20,11 @@ Les opérations acquittées de plus de 180 jours peuvent être purgées. Les op�
 
 `pending`, `in_flight`, `acked`, `retry`, `conflict`, `blocked`.
 
-Une opération n’est acquittée qu’avec une preuve durable. Le lot 05B n’envoie rien au serveur. La preuve de test n’est pas un accusé distant.
+Transitions autorisées : `pending` et `retry` vers `in_flight`, `conflict` ou `blocked` ; `in_flight` vers `acked`, `retry`, `conflict` ou `blocked` ; `conflict` seulement vers `blocked`. `acked` et `blocked` ne sortent pas. Un conflit non résolu ne redevient pas une opération envoyable.
+
+Une opération n’est acquittée que depuis `in_flight`, avec une preuve liée à son empreinte. Le lot 05B n’envoie rien au serveur. La preuve de test n’est pas un accusé distant.
+
+Une opération `in_flight` ou `acked` n’est pas réécrite. La mutation suivante crée une autre opération. Le propriétaire de la base et la variante Preview ou Dev sont vérifiés avant chaque transition. La recréation d’une entité encore tombstone est enregistrée en conflit, et le tombstone reste.
 
 ## Avant l’activation future
 

@@ -24,6 +24,9 @@ export async function resumeSqliteCloudRestoreState(identity: {
   if (!journal) return null;
   const outcome = await resumeInterruptedCloudRestore(runtime, root, identity);
   if (outcome !== 'completed') return null;
+  const { nativeOwnerDatabasePath } = await import('./nativeBackupRuntime.ts');
+  const { resumeSyncReconcileJournal } = await import('./sync/restore.ts');
+  await resumeSyncReconcileJournal(await nativeOwnerDatabasePath(identity.owner));
   await adoptRestoredNativeAccountSpace(identity.owner, journal.backupSpaceId);
   await finishCloudRestoreJournal(runtime, root);
   return journal.backupSpaceId;

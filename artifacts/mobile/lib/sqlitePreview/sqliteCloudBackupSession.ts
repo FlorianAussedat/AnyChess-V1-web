@@ -6,8 +6,11 @@ import { getActiveCloudEngine } from '../cloud/cloudStore.ts';
 import { admittedGuestSpace } from './guestAccess.ts';
 import {
   captureSyncStateBeforeRestore,
+  finishSyncReconcileJournal,
   openBusinessDatabaseForSync,
+  persistSyncReconcileJournal,
   reconcileSyncStateAfterRestore,
+  resumeSyncReconcileJournal,
 } from './sync/restore.ts';
 import { ownerIdFromSupabaseUser, supabaseUserIdFromOwner } from './remoteOwner.ts';
 import { randomBackupHex } from './backupDigest.ts';
@@ -447,16 +450,15 @@ async function restoreSqliteCloudBackupOnce(backupId: string): Promise<SqliteClo
 
     if (!injected) await createGuestGenerationBackup();
     assertSameAccount(current);
-    const preservedSync = injected
-      ? { installId: null, pending: [] }
-      : await (async () => {
-          const db = await openBusinessDatabaseForSync(current.activeDb);
-          try {
-            return await captureSyncStateBeforeRestore(db);
-          } finally {
-            await db.close();
-          }
-        })();
+    const preservedSync = await (async () => {
+      const db = await openBusinessDatabaseForSync(current.activeDb);
+      try {
+        return await captureSyncStateBeforeRestore(db);
+      } finally {
+        await db.close();
+      }
+    })();
+    await persistSyncReconcileJournal(current.activeDb, preservedSync);
     await current.closeActive();
     const identity = { owner: current.owner, spaceId: current.spaceId, generation: current.generation };
     try {
@@ -464,6 +466,7 @@ async function restoreSqliteCloudBackupOnce(backupId: string): Promise<SqliteClo
       if (pending) {
         const resumed = await resumeInterruptedCloudRestore(current.runtime, current.root, identity);
         if (resumed === 'completed') {
+          await resumeSyncReconcileJournal(current.activeDb);
           await current.adoptRestoredSpace(pending.backupSpaceId);
           await finishCloudRestoreJournal(current.runtime, current.root);
         }
@@ -476,17 +479,16 @@ async function restoreSqliteCloudBackupOnce(backupId: string): Promise<SqliteClo
         current: identity,
         backup: { owner: meta.owner, spaceId: meta.spaceId, generation: meta.generation },
       });
+      const db = await openBusinessDatabaseForSync(current.activeDb);
+      try {
+        await reconcileSyncStateAfterRestore(db, preservedSync);
+      } finally {
+        await db.close();
+      }
+      await finishSyncReconcileJournal(current.activeDb, preservedSync);
       await current.adoptRestoredSpace(meta.spaceId);
       await finishCloudRestoreJournal(current.runtime, current.root);
       await current.reopen();
-      if (!injected) {
-        const db = await openBusinessDatabaseForSync(current.activeDb);
-        try {
-          await reconcileSyncStateAfterRestore(db, preservedSync);
-        } finally {
-          await db.close();
-        }
-      }
       await finishCloudOperationJournal(current.runtime.fs, current.root, null);
       return meta;
     } catch (error) {
@@ -495,6 +497,9 @@ async function restoreSqliteCloudBackupOnce(backupId: string): Promise<SqliteClo
         if (pending) await resumeInterruptedCloudRestore(current.runtime, current.root, identity);
       } catch {
         // Keep the original failure. The journal stays until the original file is back.
+      }
+      if (await current.runtime.fs.exists(current.activeDb)) {
+        await resumeSyncReconcileJournal(current.activeDb).catch(() => undefined);
       }
       if (await current.runtime.fs.exists(current.activeDb)) {
         await current.reopen().catch(() => undefined);

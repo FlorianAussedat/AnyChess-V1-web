@@ -29,8 +29,11 @@ import { backupSavedAtMs } from './guestBackupPresentation.ts';
 import { reloadGuestStoresAfterRestore } from './reloadGuestStoresAfterRestore.ts';
 import {
   captureSyncStateBeforeRestore,
+  finishSyncReconcileJournal,
   openBusinessDatabaseForSync,
+  persistSyncReconcileJournal,
   reconcileSyncStateAfterRestore,
+  resumeSyncReconcileJournal,
 } from './sync/restore.ts';
 
 export type GuestBackupRuntimeContext = {
@@ -150,6 +153,7 @@ export async function restoreGuestGenerationBackup(backupId: string): Promise<Ba
   } finally {
     await captureDb.close();
   }
+  await persistSyncReconcileJournal(current.activeDb, preserved);
   await beginGuestDatabaseRestore();
   let swapped = false;
   try {
@@ -170,6 +174,7 @@ export async function restoreGuestGenerationBackup(backupId: string): Promise<Ba
     } finally {
       await restoredDb.close();
     }
+    await finishSyncReconcileJournal(current.activeDb, preserved);
     await reloadGuestStoresAfterRestore();
     if (admittedGuestSpace()?.spaceId) {
       await readGuestDocument('anychess.preferences.user.v1');
@@ -197,6 +202,7 @@ export async function restoreGuestGenerationBackup(backupId: string): Promise<Ba
     endGuestDatabaseRestore();
     await rebindAfterRestore().catch(() => undefined);
     await reloadGuestStoresAfterRestore().catch(() => undefined);
+    await resumeSyncReconcileJournal(current.activeDb).catch(() => undefined);
     throw error;
   }
 }
