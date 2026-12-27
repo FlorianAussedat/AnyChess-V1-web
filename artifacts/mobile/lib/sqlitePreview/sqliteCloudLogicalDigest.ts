@@ -5,22 +5,12 @@
  */
 import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { sha256Bytes } from './backupDigest.ts';
+import { SYNC_FOUNDATION_COLUMNS, SYNC_FOUNDATION_TABLES } from './sync/schema.ts';
 
+/** vc5 wire format, still computed for schema 1 snapshots. */
+export const SQLITE_CLOUD_LOGICAL_DIGEST_VERSION_V1 = 1;
+/** Schema 2 format: adds game_annotations.revision and excludes the sync foundation. */
 export const SQLITE_CLOUD_LOGICAL_DIGEST_VERSION = 2;
-
-/**
- * Technical sync tables are classified and excluded from logical identity.
- * A technical-only change must not create a new backup. Business columns,
- * including game_annotations.revision, stay inside the digest.
- */
-export const SQLITE_CLOUD_DIGEST_EXCLUDED_TABLES = [
-  'sync_meta',
-  'sync_entity_state',
-  'sync_outbox',
-  'sync_checkpoint',
-  'sync_conflicts',
-  'sync_tombstones',
-] as const;
 
 const PAGE = 100;
 
@@ -43,19 +33,7 @@ async function hashText(text: string): Promise<string> {
   return sha256Bytes(new TextEncoder().encode(text));
 }
 
-async function tableExists(db: OpeningsSqlDatabase, name: string): Promise<boolean> {
-  const row = await db.getFirst<{ name: string }>(
-    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
-    [name],
-  );
-  return Boolean(row?.name);
-}
-
-async function hashQuery(
-  db: OpeningsSqlDatabase,
-  sql: string,
-  order: string,
-): Promise<string> {
+async function hashQuery(db: OpeningsSqlDatabase, sql: string, order: string): Promise<string> {
   let rolling = await hashText('empty');
   let offset = 0;
   for (;;) {
@@ -70,98 +48,154 @@ async function hashQuery(
   return rolling;
 }
 
-/** Digest of restorable rows. Does not include SQLite header or page layout. */
-export async function sqliteCloudLogicalDigest(db: OpeningsSqlDatabase): Promise<string> {
-  const parts = [
-    `v${SQLITE_CLOUD_LOGICAL_DIGEST_VERSION}`,
-    await hashQuery(db, 'SELECT key, value FROM meta', 'key'),
-    await hashQuery(
-      db,
-      'SELECT id, name, parent_id, side, enabled, system_key, sort_index, created_at, updated_at FROM folders',
-      'id',
-    ),
-    await hashQuery(
-      db,
-      'SELECT id, folder_id, filename, display_name, imported_at, updated_at, enabled, priority, sort_index, summary_json, pgn_text FROM files',
-      'id',
-    ),
-    await hashQuery(db, 'SELECT key, value FROM kv_docs', 'key'),
-  ];
-  if (await tableExists(db, 'sync_deleted')) {
-    parts.push(await hashQuery(db, 'SELECT id FROM sync_deleted', 'id'));
+// Order and projections are part of the vc5 wire format. Optional tables
+// may be absent in older snapshots. Never use SELECT * for future sync state.
+const RESTORABLE = [
+  { table: 'meta', columns: 'key, value', order: 'key' },
+  {
+    table: 'folders',
+    columns: 'id, name, parent_id, side, enabled, system_key, sort_index, created_at, updated_at',
+    order: 'id',
+  },
+  {
+    table: 'files',
+    columns:
+      'id, folder_id, filename, display_name, imported_at, updated_at, enabled, priority, sort_index, summary_json, pgn_text',
+    order: 'id',
+  },
+  { table: 'kv_docs', columns: 'key, value', order: 'key' },
+  { table: 'sync_deleted', columns: 'id', order: 'id' },
+  {
+    table: 'migration_operations',
+    columns:
+      'operation_id, owner_id, source_revision, target_generation, state, progress_cursor, counters_json, digests_json, created_at, updated_at, detail_json',
+    order: 'operation_id',
+  },
+  {
+    table: 'game_library_meta',
+    columns: 'workspace_id, generation, key, value',
+    order: 'workspace_id, generation, key',
+  },
+  {
+    table: 'game_folders',
+    columns:
+      'workspace_id, generation, id, name, parent_id, system_key, sort_index, created_at, updated_at, revision',
+    order: 'workspace_id, generation, id',
+  },
+  {
+    table: 'games',
+    columns:
+      'workspace_id, generation, id, folder_id, display_name, moves_fingerprint, content_fingerprint, annotation_fingerprint, headers_json, initial_fen, moves_json, has_variations, result, white, black, game_date, imported_at, updated_at, revision, source_file_name, platform, external_id, unknown_fields_json, analysis_meta_json',
+    order: 'workspace_id, generation, id',
+  },
+  {
+    table: 'game_sources',
+    columns: 'workspace_id, generation, game_id, raw_pgn, raw_pgn_sha256, provenance_json',
+    order: 'workspace_id, generation, game_id',
+  },
+  {
+    table: 'game_annotations',
+    columns: 'workspace_id, generation, game_id, kind, payload_json, updated_at',
+    order: 'workspace_id, generation, game_id, kind',
+  },
+  {
+    table: 'game_deleted_entities',
+    columns: 'workspace_id, generation, id, entity_kind, deleted_at',
+    order: 'workspace_id, generation, id',
+  },
+];
+
+// Key by table or table.column. Every exclusion requires a documented reason.
+export const SQLITE_CLOUD_DIGEST_EXCLUDED: Readonly<Record<string, string>> = {
+  sync_meta: 'Device install identity, arming switch and sequence counter. Restore keeps the local values.',
+  sync_entity_state: 'Per-device sync bookkeeping derived from business rows that are already hashed.',
+  sync_outbox: 'Per-device outgoing queue. Restore reconciles it with the local queue.',
+  sync_checkpoint: 'Per-device transport cursors, invalidated by every restore.',
+  sync_conflicts: 'Per-device conflict records. Restore merges the local records back.',
+  sync_tombstones: 'Per-device deletion records. Restore merges the local records back.',
+};
+const EXCLUDED = SQLITE_CLOUD_DIGEST_EXCLUDED;
+
+type Classification = { present: Set<string>; version: number };
+
+async function classifiedTables(db: OpeningsSqlDatabase): Promise<Classification | null> {
+  const tables = await db.getAll<{ name: string }>(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'",
+  );
+  const present = new Set<string>();
+  const excluded = new Set<string>();
+  let annotationRevision = false;
+  for (const { name } of tables) {
+    const projection = RESTORABLE.find((item) => item.table === name);
+    if (!projection) {
+      if (!Object.prototype.hasOwnProperty.call(EXCLUDED, name) || !EXCLUDED[name].trim()) return null;
+      const known = SYNC_FOUNDATION_COLUMNS[name as (typeof SYNC_FOUNDATION_TABLES)[number]];
+      if (!known) return null;
+      const remaining = new Set(known);
+      const columns = await db.getAll<{ name: string }>('PRAGMA table_xinfo("' + name + '")');
+      for (const column of columns) if (!remaining.delete(column.name)) return null;
+      if (remaining.size) return null;
+      excluded.add(name);
+      continue;
+    }
+    const expected = new Set(projection.columns.split(', '));
+    const columns = await db.getAll<{ name: string }>('PRAGMA table_xinfo("' + name + '")');
+    for (const column of columns) {
+      const key = name + '.' + column.name;
+      if (key === 'game_annotations.revision') {
+        annotationRevision = true;
+        continue;
+      }
+      if (!expected.delete(column.name) && !EXCLUDED[key]?.trim()) return null;
+    }
+    if (expected.size) return null;
+    present.add(name);
   }
-  if (await tableExists(db, 'migration_operations')) {
-    parts.push(
-      await hashQuery(
-        db,
-        'SELECT operation_id, owner_id, source_revision, target_generation, state, progress_cursor, counters_json, digests_json, created_at, updated_at, detail_json FROM migration_operations',
-        'operation_id',
-      ),
-    );
-  }
-  if (await tableExists(db, 'game_library_meta')) {
-    parts.push(await hashQuery(db, 'SELECT workspace_id, generation, key, value FROM game_library_meta', 'workspace_id, generation, key'));
-  }
-  if (await tableExists(db, 'game_folders')) {
-    parts.push(
-      await hashQuery(
-        db,
-        'SELECT workspace_id, generation, id, name, parent_id, system_key, sort_index, created_at, updated_at, revision FROM game_folders',
-        'workspace_id, generation, id',
-      ),
-    );
-  }
-  if (await tableExists(db, 'games')) {
-    parts.push(
-      await hashQuery(
-        db,
-        `SELECT workspace_id, generation, id, folder_id, display_name, moves_fingerprint, content_fingerprint,
-                annotation_fingerprint, headers_json, initial_fen, moves_json, has_variations, result, white, black,
-                game_date, imported_at, updated_at, revision, source_file_name, platform, external_id,
-                unknown_fields_json, analysis_meta_json
-         FROM games`,
-        'workspace_id, generation, id',
-      ),
-    );
-  }
-  if (await tableExists(db, 'game_sources')) {
-    parts.push(
-      await hashQuery(
-        db,
-        'SELECT workspace_id, generation, game_id, raw_pgn, raw_pgn_sha256, provenance_json FROM game_sources',
-        'workspace_id, generation, game_id',
-      ),
-    );
-  }
-  if (await tableExists(db, 'game_annotations')) {
-    const annotationColumns = await db.getAll<{ name: string }>('PRAGMA table_info(game_annotations)');
-    const hasRevision = annotationColumns.some((column) => column.name === 'revision');
-    parts.push(
-      await hashQuery(
-        db,
-        hasRevision
-          ? 'SELECT workspace_id, generation, game_id, kind, payload_json, updated_at, revision FROM game_annotations'
-          : 'SELECT workspace_id, generation, game_id, kind, payload_json, updated_at FROM game_annotations',
-        'workspace_id, generation, game_id, kind',
-      ),
-    );
-  }
-  if (await tableExists(db, 'game_deleted_entities')) {
-    parts.push(
-      await hashQuery(
-        db,
-        'SELECT workspace_id, generation, id, entity_kind, deleted_at FROM game_deleted_entities',
-        'workspace_id, generation, id',
-      ),
-    );
+  if (!excluded.size && !annotationRevision) return { present, version: SQLITE_CLOUD_LOGICAL_DIGEST_VERSION_V1 };
+  // A partial schema 2 is unknown and disables logical deduplication.
+  if (!annotationRevision || !SYNC_FOUNDATION_TABLES.every((name) => excluded.has(name))) return null;
+  return { present, version: SQLITE_CLOUD_LOGICAL_DIGEST_VERSION };
+}
+
+/** Version of the digest that sqliteCloudLogicalDigest computes for this database. */
+export async function sqliteCloudLogicalDigestVersion(db: OpeningsSqlDatabase): Promise<number | null> {
+  return (await classifiedTables(db))?.version ?? null;
+}
+
+/** Unknown schema disables logical deduplication. Physical verification still applies. */
+export async function sqliteCloudLogicalDigest(db: OpeningsSqlDatabase): Promise<string | null> {
+  const classified = await classifiedTables(db);
+  if (!classified) return null;
+  const { present, version } = classified;
+  if (RESTORABLE.slice(0, 4).some((item) => !present.has(item.table))) return null;
+  const parts = [`v${version}`];
+  for (const { table, columns, order } of RESTORABLE) {
+    if (!present.has(table)) continue;
+    const projected =
+      version === SQLITE_CLOUD_LOGICAL_DIGEST_VERSION && table === 'game_annotations'
+        ? `${columns}, revision`
+        : columns;
+    parts.push(await hashQuery(db, `SELECT ${projected} FROM ${table}`, order));
   }
   return hashText(parts.join('|'));
 }
 
-export function logicalDigestFromInventory(inventory: Record<string, unknown> | null | undefined): string | null {
+export function logicalDigestFromInventory(
+  inventory: Record<string, unknown> | null | undefined,
+): string | null {
   if (!inventory) return null;
   if (inventory.logicalVersion !== SQLITE_CLOUD_LOGICAL_DIGEST_VERSION) return null;
   return typeof inventory.logicalDigest === 'string' && /^[a-f0-9]{64}$/.test(inventory.logicalDigest)
     ? inventory.logicalDigest
     : null;
+}
+
+/** A digest recorded under another known version can never match the current one. */
+export function isForeignLogicalDigestVersion(inventory: Record<string, unknown> | null | undefined): boolean {
+  if (!inventory || typeof inventory.logicalVersion !== 'number') return false;
+  return (
+    inventory.logicalVersion !== SQLITE_CLOUD_LOGICAL_DIGEST_VERSION &&
+    typeof inventory.logicalDigest === 'string' &&
+    /^[a-f0-9]{64}$/.test(inventory.logicalDigest)
+  );
 }

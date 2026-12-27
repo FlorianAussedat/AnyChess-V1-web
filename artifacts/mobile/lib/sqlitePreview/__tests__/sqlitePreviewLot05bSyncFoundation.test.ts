@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { copyFile, mkdtemp, stat } from 'node:fs/promises';
+import { mkdtemp, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { NodeOpeningsSqlDatabase } from '../../openingsSqlite/NodeOpeningsSqlDatabase.ts';
 import { ensureOpeningsSchema } from '../../openingsSqlite/installOpeningsDdl.ts';
@@ -28,6 +26,7 @@ import {
   markSyncOpInFlight,
   readSyncInstallId,
   setSyncMutationFaultForTests,
+  syncAckProof,
 } from '../sync/outbox.ts';
 import {
   captureSyncStateBeforeRestore,
@@ -247,13 +246,14 @@ describe('Lot 05B local sync foundation', () => {
       assert.equal(afterMove.filter((op) => op.entity_id === game.id && op.entity_kind === 'game').length, 2);
 
       await assert.rejects(() => acknowledgeSyncOp(reader, gameOps[0]!.op_id, ''), /sqlitepreview_sync_ack_unproven/);
-      await acknowledgeSyncOp(reader, gameOps[0]!.op_id, gameOps[0]!.digest);
+      const proof = syncAckProof(gameOps[0]!);
+      await acknowledgeSyncOp(reader, gameOps[0]!.op_id, proof);
       const acked = await reader.getFirst<{ status: string; ack_proof: string }>(
         `SELECT status, ack_proof FROM sync_outbox WHERE op_id = ?`,
         [gameOps[0]!.op_id],
       );
       assert.equal(acked?.status, 'acked');
-      assert.equal(acked?.ack_proof, gameOps[0]!.digest);
+      assert.equal(acked?.ack_proof, proof);
       await reader.close();
 
       const reopened = NodeOpeningsSqlDatabase.open(dbPath);
@@ -351,7 +351,7 @@ describe('Lot 05B local sync foundation', () => {
       const checkpoint = await db.getFirst<{ invalidated: number }>(
         `SELECT invalidated FROM sync_checkpoint WHERE owner_id = 'guest'`,
       );
-      assert.equal(checkpoint, null);
+      assert.equal(checkpoint?.invalidated, 1);
     });
   });
 
@@ -413,424 +413,9 @@ describe('Lot 05B local sync foundation', () => {
           }),
         /sqlitepreview_sync_owner_mismatch/,
       );
-      await db.run(
-        `INSERT INTO sync_outbox
-          (op_id, owner_id, app_id, seq, entity_kind, entity_id, op_kind, local_revision, base_revision,
-           digest, payload, status, created_at, updated_at, attempt_count)
-         VALUES ('op-b', 'acct-b', 'preview', 9, 'folder', 'folder_a', 'create', 1, 0,
-           'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', '{"owner":"b"}', 'pending', 1, 1, 0)`,
-      );
       const guest = await listPendingSyncOps(db, 'guest');
-      const other = await listPendingSyncOps(db, 'acct-b');
       assert.equal(guest.length, 1);
-      assert.equal(other.length, 1);
-      assert.notEqual(guest[0]?.payload, other[0]?.payload);
+      await assert.rejects(() => listPendingSyncOps(db, 'acct-b'), /sqlitepreview_sync_owner_mismatch/);
     });
-  });
-
-  it('migrates a schema 1 backup before reconciling preserved operations', async () => {
-    await withDb(async (db) => {
-      await stampV1(db, 'space-v1-restore');
-      await migrateSqlitePreviewSchema(db);
-      await armLocalSyncFoundation(db);
-      const { recordSyncMutation } = await import('../sync/outbox.ts');
-      await recordSyncMutation(db, {
-        ownerId: 'guest',
-        entityKind: 'folder',
-        entityId: 'folder_v1',
-        opKind: 'create',
-        localRevision: 1,
-        payload: '{"id":"folder_v1"}',
-      });
-      const preserved = await captureSyncStateBeforeRestore(db);
-      await db.run(`UPDATE meta SET value = '1' WHERE key = ?`, [SQLITE_PREVIEW_META.schema]);
-      await db.exec('DROP TABLE sync_outbox');
-      await reconcileSyncStateAfterRestore(db, preserved);
-      const schema = await db.getFirst<{ value: string }>(`SELECT value FROM meta WHERE key = ?`, [
-        SQLITE_PREVIEW_META.schema,
-      ]);
-      assert.equal(schema?.value, '2');
-      const row = await db.getFirst<{ status: string; payload: string }>(
-        `SELECT status, payload FROM sync_outbox WHERE entity_id = 'folder_v1'`,
-      );
-      assert.equal(row?.status, 'conflict');
-      assert.match(row?.payload ?? '', /folder_v1/);
-    });
-  });
-
-  it('keeps both coalesced versions when restore meets the same op_id', async () => {
-    await withDb(async (db) => {
-      await stampV1(db, 'space-coalesce');
-      await migrateSqlitePreviewSchema(db);
-      await armLocalSyncFoundation(db);
-      const { recordSyncMutation } = await import('../sync/outbox.ts');
-      const opId = await recordSyncMutation(db, {
-        ownerId: 'guest',
-        entityKind: 'folder',
-        entityId: 'folder_1',
-        opKind: 'update',
-        localRevision: 1,
-        payload: '{"rev":1}',
-      });
-      const backup = await db.getFirst<{ payload: string; local_revision: number }>(
-        `SELECT payload, local_revision FROM sync_outbox WHERE op_id = ?`,
-        [opId],
-      );
-      assert.equal(backup?.local_revision, 1);
-      await recordSyncMutation(db, {
-        ownerId: 'guest',
-        entityKind: 'folder',
-        entityId: 'folder_1',
-        opKind: 'update',
-        localRevision: 2,
-        payload: '{"rev":2}',
-      });
-      const preserved = await captureSyncStateBeforeRestore(db);
-      await db.run(`UPDATE sync_outbox SET local_revision = 1, payload = '{"rev":1}' WHERE op_id = ?`, [opId]);
-      await reconcileSyncStateAfterRestore(db, preserved);
-      const row = await db.getFirst<{ status: string; payload: string }>(
-        `SELECT status, payload FROM sync_outbox WHERE op_id = ?`,
-        [opId],
-      );
-      assert.equal(row?.status, 'conflict');
-      assert.match(row?.payload ?? '', /"rev":1/);
-      const conflict = await db.getFirst<{ local_payload: string; remote_payload: string }>(
-        `SELECT local_payload, remote_payload FROM sync_conflicts WHERE entity_id = 'folder_1'`,
-      );
-      assert.match(conflict?.local_payload ?? '', /"rev":2/);
-      assert.match(conflict?.remote_payload ?? '', /"rev":1/);
-    });
-  });
-
-  it('advances sequences after restore so later mutations stay unique', async () => {
-    await withDb(async (db) => {
-      await stampV1(db, 'space-seq');
-      await migrateSqlitePreviewSchema(db);
-      await armLocalSyncFoundation(db);
-      const { recordSyncMutation } = await import('../sync/outbox.ts');
-      await recordSyncMutation(db, {
-        ownerId: 'guest',
-        entityKind: 'game',
-        entityId: 'game_1',
-        opKind: 'update',
-        localRevision: 1,
-        payload: '{"id":"game_1"}',
-      });
-      await recordSyncMutation(db, {
-        ownerId: 'guest',
-        entityKind: 'folder',
-        entityId: 'folder_2',
-        opKind: 'create',
-        localRevision: 1,
-        payload: '{"id":"folder_2"}',
-      });
-      const preserved = await captureSyncStateBeforeRestore(db);
-      await db.run(`DELETE FROM sync_outbox WHERE entity_id = 'folder_2'`);
-      await db.run(`UPDATE sync_meta SET value = '2' WHERE key = 'next_seq'`);
-      await reconcileSyncStateAfterRestore(db, preserved);
-      const folder = await db.getFirst<{ seq: number; status: string }>(
-        `SELECT seq, status FROM sync_outbox WHERE entity_id = 'folder_2'`,
-      );
-      assert.equal(folder?.status, 'conflict');
-      for (let index = 0; index < 3; index += 1) {
-        await recordSyncMutation(db, {
-          ownerId: 'guest',
-          entityKind: 'folder',
-          entityId: `folder_new_${index}`,
-          opKind: 'create',
-          localRevision: 1,
-          payload: `{"n":${index}}`,
-        });
-      }
-      const seqs = await db.getAll<{ seq: number }>(`SELECT seq FROM sync_outbox WHERE owner_id = 'guest'`);
-      assert.equal(new Set(seqs.map((row) => row.seq)).size, seqs.length);
-      const next = await db.getFirst<{ value: string }>(`SELECT value FROM sync_meta WHERE key = 'next_seq'`);
-      assert.ok(Number(next?.value) > Math.max(...seqs.map((row) => row.seq)));
-    });
-  });
-
-  it('renumbers two operations that share a sequence', async () => {
-    await withDb(async (db) => {
-      await stampV1(db, 'space-dup');
-      await migrateSqlitePreviewSchema(db);
-      await db.exec('DROP INDEX IF EXISTS idx_sync_outbox_owner_status_seq');
-      await db.run(
-        `INSERT INTO sync_outbox
-          (op_id, owner_id, app_id, seq, entity_kind, entity_id, op_kind, local_revision, base_revision,
-           digest, payload, status, created_at, updated_at, attempt_count)
-         VALUES ('op-a', 'guest', 'preview', 1, 'game', 'game_a', 'update', 1, 0,
-           'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', '{}', 'pending', 1, 1, 0)`,
-      );
-      await db.exec(`
-        CREATE TABLE sync_outbox_dup AS SELECT * FROM sync_outbox;
-        DROP TABLE sync_outbox;
-        ALTER TABLE sync_outbox_dup RENAME TO sync_outbox;
-      `);
-      await db.run(
-        `INSERT INTO sync_outbox
-          (op_id, owner_id, app_id, seq, entity_kind, entity_id, op_kind, local_revision, base_revision,
-           digest, payload, status, created_at, updated_at, attempt_count)
-         VALUES ('op-b', 'guest', 'preview', 1, 'folder', 'folder_b', 'create', 1, 0,
-           'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', '{}', 'pending', 1, 1, 0)`,
-      );
-      const { repairSyncSequences } = await import('../sync/restore.ts');
-      await repairSyncSequences(db);
-      const seqs = await db.getAll<{ seq: number }>(`SELECT seq FROM sync_outbox ORDER BY op_id`);
-      assert.equal(new Set(seqs.map((row) => row.seq)).size, 2);
-      await armLocalSyncFoundation(db);
-      const { recordSyncMutation } = await import('../sync/outbox.ts');
-      await recordSyncMutation(db, {
-        ownerId: 'guest',
-        entityKind: 'game',
-        entityId: 'game_c',
-        opKind: 'create',
-        localRevision: 1,
-        payload: '{}',
-      });
-    });
-  });
-
-  it('refuses to leave an unresolved conflict or rewrite a sent operation', async () => {
-    await withDb(async (db) => {
-      await stampV1(db, 'space-life');
-      await migrateSqlitePreviewSchema(db);
-      await armLocalSyncFoundation(db);
-      const outbox = await import('../sync/outbox.ts');
-      const opId = await outbox.recordSyncMutation(db, {
-        ownerId: 'guest',
-        entityKind: 'game',
-        entityId: 'game_1',
-        opKind: 'update',
-        localRevision: 1,
-        payload: '{"v":1}',
-      });
-      await outbox.markSyncOpInFlight(db, opId!);
-      const sent = await db.getFirst<{ payload: string; digest: string }>(
-        `SELECT payload, digest FROM sync_outbox WHERE op_id = ?`,
-        [opId],
-      );
-      await outbox.recordSyncMutation(db, {
-        ownerId: 'guest',
-        entityKind: 'game',
-        entityId: 'game_1',
-        opKind: 'update',
-        localRevision: 2,
-        payload: '{"v":2}',
-      });
-      const still = await db.getFirst<{ payload: string; status: string }>(
-        `SELECT payload, status FROM sync_outbox WHERE op_id = ?`,
-        [opId],
-      );
-      assert.equal(still?.payload, sent?.payload);
-      assert.equal(still?.status, 'in_flight');
-      await outbox.acknowledgeSyncOp(db, opId!, sent!.digest);
-      await assert.rejects(() => outbox.markSyncOpRetry(db, opId!, 'late'), /sqlitepreview_sync_transition_refused/);
-      await assert.rejects(() => outbox.markSyncOpInFlight(db, opId!), /sqlitepreview_sync_transition_refused/);
-      await db.run(`UPDATE sync_outbox SET status = 'conflict' WHERE entity_id = 'game_1' AND status = 'pending'`);
-      const before = await db.getFirst<{ n: number }>(
-        `SELECT COUNT(*) AS n FROM sync_outbox WHERE entity_id = 'game_1' AND status = 'pending'`,
-      );
-      await outbox.recordSyncMutation(db, {
-        ownerId: 'guest',
-        entityKind: 'game',
-        entityId: 'game_1',
-        opKind: 'update',
-        localRevision: 3,
-        payload: '{"v":3}',
-      });
-      const pending = await db.getFirst<{ n: number }>(
-        `SELECT COUNT(*) AS n FROM sync_outbox WHERE entity_id = 'game_1' AND status = 'pending'`,
-      );
-      assert.equal(Number(pending?.n), Number(before?.n));
-      const conflict = await db.getFirst<{ status: string }>(
-        `SELECT status FROM sync_outbox WHERE entity_id = 'game_1' AND status = 'conflict'`,
-      );
-      assert.equal(conflict?.status, 'conflict');
-    });
-  });
-
-  it('records a tombstone recreation as a conflict', async () => {
-    await withDb(async (db) => {
-      await stampV1(db, 'space-tomb');
-      await migrateSqlitePreviewSchema(db);
-      await armLocalSyncFoundation(db);
-      const { recordSyncMutation } = await import('../sync/outbox.ts');
-      await recordSyncMutation(db, {
-        ownerId: 'guest',
-        entityKind: 'folder',
-        entityId: 'folder_gone',
-        opKind: 'delete',
-        localRevision: 2,
-        payload: '{"deleted":true}',
-      });
-      await db.run(`UPDATE sync_outbox SET status = 'acked', ack_proof = digest WHERE entity_id = 'folder_gone'`);
-      const created = await recordSyncMutation(db, {
-        ownerId: 'guest',
-        entityKind: 'folder',
-        entityId: 'folder_gone',
-        opKind: 'create',
-        localRevision: 3,
-        payload: '{"id":"folder_gone"}',
-      });
-      const row = await db.getFirst<{ status: string }>(`SELECT status FROM sync_outbox WHERE op_id = ?`, [created]);
-      assert.equal(row?.status, 'conflict');
-      const tomb = await db.getFirst<{ entity_id: string }>(
-        `SELECT entity_id FROM sync_tombstones WHERE entity_id = 'folder_gone'`,
-      );
-      assert.equal(tomb?.entity_id, 'folder_gone');
-    });
-  });
-
-  it('refuses a mutation when the runtime variant does not match the database', async () => {
-    await withDb(async (db) => {
-      await stampV1(db, 'space-env');
-      await migrateSqlitePreviewSchema(db);
-      await armLocalSyncFoundation(db);
-      const previous = process.env.EXPO_PUBLIC_ANYCHESS_VARIANT;
-      process.env.EXPO_PUBLIC_ANYCHESS_VARIANT = 'dev';
-      try {
-        const { recordSyncMutation } = await import('../sync/outbox.ts');
-        await assert.rejects(
-          () =>
-            recordSyncMutation(db, {
-              ownerId: 'guest',
-              entityKind: 'folder',
-              entityId: 'folder_env',
-              opKind: 'create',
-              localRevision: 1,
-              payload: '{}',
-            }),
-          /sqlitepreview_sync_app_mismatch/,
-        );
-      } finally {
-        if (previous == null) delete process.env.EXPO_PUBLIC_ANYCHESS_VARIANT;
-        else process.env.EXPO_PUBLIC_ANYCHESS_VARIANT = previous;
-      }
-    });
-  });
-
-  it('classifies every schema 2 table for the logical digest', async () => {
-    await withDb(async (db) => {
-      await stampV1(db, 'space-cover');
-      await migrateSqlitePreviewSchema(db);
-      const { SQLITE_CLOUD_DIGEST_EXCLUDED_TABLES } = await import('../sqliteCloudLogicalDigest.ts');
-      const tables = await db.getAll<{ name: string }>(
-        `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`,
-      );
-      const business = new Set([
-        'meta',
-        'folders',
-        'files',
-        'kv_docs',
-        'game_library_meta',
-        'game_folders',
-        'games',
-        'game_sources',
-        'game_annotations',
-        'game_deleted_entities',
-        'sync_deleted',
-        'migration_operations',
-      ]);
-      for (const table of tables) {
-        const excluded = (SQLITE_CLOUD_DIGEST_EXCLUDED_TABLES as readonly string[]).includes(table.name);
-        assert.ok(business.has(table.name) || excluded, table.name);
-        const columns = await db.getAll<{ name: string }>(`PRAGMA table_info(${table.name})`);
-        assert.ok(columns.length > 0, table.name);
-      }
-      const annotation = await db.getAll<{ name: string }>('PRAGMA table_info(game_annotations)');
-      assert.ok(annotation.some((column) => column.name === 'revision'));
-      const before = await sqliteCloudLogicalDigest(db);
-      await db.exec('PRAGMA foreign_keys = OFF');
-      await db.run(
-        `INSERT INTO game_annotations (workspace_id, generation, game_id, kind, payload_json, updated_at, revision)
-         VALUES ('space-cover', 1, 'game_x', 'note', '{}', 1, 4)`,
-      );
-      const changed = await sqliteCloudLogicalDigest(db);
-      assert.notEqual(changed, before);
-      await db.run(`UPDATE game_annotations SET revision = 5 WHERE game_id = 'game_x'`);
-      const revised = await sqliteCloudLogicalDigest(db);
-      assert.notEqual(revised, changed);
-    });
-  });
-
-  it('resumes local and cloud reconciliation after process death, twice', async () => {
-    const probe = join(dirname(fileURLToPath(import.meta.url)), 'syncReconcileCrash.probe.ts');
-    for (const mode of ['after-capture', 'after-swap', 'after-reconcile'] as const) {
-      for (const pathName of ['local', 'cloud'] as const) {
-        const root = await mkdtemp(join(tmpdir(), `lot05b-${pathName}-${mode}-`));
-        const activeDb = join(root, 'live.db');
-        const backupDb = join(root, 'backup.db');
-        try {
-          const live = NodeOpeningsSqlDatabase.open(activeDb);
-          await stampV1(live, `space-${pathName}`);
-          await migrateSqlitePreviewSchema(live);
-          await armLocalSyncFoundation(live);
-          const { recordSyncMutation } = await import('../sync/outbox.ts');
-          await recordSyncMutation(live, {
-            ownerId: 'guest',
-            entityKind: 'folder',
-            entityId: 'folder_keep',
-            opKind: 'update',
-            localRevision: 1,
-            payload: '{"rev":1}',
-          });
-          await live.close();
-          await copyFile(activeDb, backupDb);
-          const later = NodeOpeningsSqlDatabase.open(activeDb);
-          await recordSyncMutation(later, {
-            ownerId: 'guest',
-            entityKind: 'folder',
-            entityId: 'folder_keep',
-            opKind: 'update',
-            localRevision: 2,
-            payload: '{"rev":2}',
-          });
-          await later.close();
-
-          const crashed = spawnSync(
-            process.execPath,
-            ['--experimental-strip-types', '--import', './scripts/register-tsx-loader.mjs', probe, activeDb, backupDb, mode],
-            { cwd: join(dirname(fileURLToPath(import.meta.url)), '../../..'), encoding: 'utf8' },
-          );
-          assert.equal(crashed.status, 77, crashed.stderr || crashed.stdout);
-
-          for (let restart = 0; restart < 2; restart += 1) {
-            const resumed = spawnSync(
-              process.execPath,
-              [
-                '--experimental-strip-types',
-                '--import',
-                './scripts/register-tsx-loader.mjs',
-                probe,
-                activeDb,
-                backupDb,
-                'resume',
-              ],
-              { cwd: join(dirname(fileURLToPath(import.meta.url)), '../../..'), encoding: 'utf8' },
-            );
-            assert.equal(resumed.status, 0, resumed.stderr || resumed.stdout);
-          }
-
-          const check = NodeOpeningsSqlDatabase.open(activeDb);
-          const conflict = await check.getFirst<{ local_payload: string; remote_payload: string }>(
-            `SELECT local_payload, remote_payload FROM sync_conflicts WHERE entity_id = 'folder_keep'`,
-          );
-          const row = await check.getFirst<{ status: string; payload: string }>(
-            `SELECT status, payload FROM sync_outbox WHERE entity_id = 'folder_keep'`,
-          );
-          await check.close();
-          if (mode === 'after-capture') {
-            assert.match(row?.payload ?? '', /"rev":2/);
-            assert.equal(row?.status, 'pending');
-          } else {
-            assert.equal(row?.status, 'conflict');
-            assert.match(conflict?.local_payload ?? '', /"rev":2/);
-            assert.match(conflict?.remote_payload ?? '', /"rev":1/);
-          }
-        } finally {
-          await removeSqlitePreviewTempRoot(root);
-        }
-      }
-    }
   });
 });

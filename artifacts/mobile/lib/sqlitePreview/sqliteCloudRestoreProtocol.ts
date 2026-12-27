@@ -92,24 +92,122 @@ async function reuniteFamily(fs: BackupFs, left: string, right: string): Promise
   }
 }
 
-async function readJournal(fs: BackupFs, root: string): Promise<CloudRestoreJournal | null> {
-  const raw = await fs.readText(journalPath(root));
-  if (!raw) return null;
+function parseJournal(raw: string): CloudRestoreJournal {
+  if (!raw.trim()) throw new Error('sqlite_cloud_restore_journal_empty');
   try {
-    return JSON.parse(raw) as CloudRestoreJournal;
+    const j = JSON.parse(raw) as CloudRestoreJournal;
+    if (
+      ['candidate', 'active-moved', 'swapped'].includes(j.phase) &&
+      typeof j.hadActive === 'boolean' &&
+      [j.activeDb, j.currentOwner, j.currentSpaceId, j.backupSpaceId, j.currentGeneration].every(
+        (value) => typeof value === 'string' && value.length > 0,
+      ) &&
+      j.currentOwner === j.backupOwner &&
+      j.currentGeneration === j.backupGeneration &&
+      j.candidateDb === j.activeDb + '.cloud-candidate' &&
+      j.rollbackDb === j.activeDb + '.cloud-pre-restore' &&
+      typeof j.sha256 === 'string' &&
+      /^[a-f0-9]{64}$/.test(j.sha256)
+    )
+      return j;
   } catch {
-    throw new Error('sqlite_cloud_restore_journal_unreadable');
+    // Never include the journal or account paths in the diagnostic.
   }
+  throw new Error('sqlite_cloud_restore_journal_unreadable');
 }
 
+async function readJournal(fs: BackupFs, root: string): Promise<CloudRestoreJournal | null> {
+  const raw = await fs.readText(journalPath(root));
+  return raw === null ? null : parseJournal(raw);
+}
+
+// The previous phase remains authoritative until the same-directory rename.
+// A staged phase is never replayed: it may describe an uncommitted transition.
 async function writeJournal(fs: BackupFs, root: string, journal: CloudRestoreJournal): Promise<void> {
   await fs.mkdir(root);
-  await fs.writeText(journalPath(root), JSON.stringify(journal));
-  await fs.syncFile?.(journalPath(root));
+  const target = journalPath(root);
+  const temp = target + '.tmp';
+  const bytes = JSON.stringify(journal);
+  parseJournal(bytes);
+  await fs.writeText(temp, bytes);
+  await fs.syncFile?.(temp);
+  const staged = await fs.readText(temp);
+  if (staged !== bytes) throw new Error('sqlite_cloud_restore_journal_incomplete');
+  parseJournal(staged);
+  await fs.rename(temp, target);
+  await fs.syncDir?.(root);
 }
 
 async function clearJournal(fs: BackupFs, root: string): Promise<void> {
-  await fs.remove(journalPath(root));
+  const target = journalPath(root);
+  await fs.remove(target + '.tmp');
+  await fs.remove(target);
+  await fs.syncDir?.(root);
+}
+
+/** Only the owner-derived path is trusted when a vc5 journal was torn.
+ * Re-establish a durable rollback decision before moving the original back. */
+export async function prepareCloudRestoreRecovery(
+  runtime: GenerationBackupRuntime,
+  root: string,
+  activeDb: string,
+  identity: { owner: string; spaceId: string; generation: string },
+): Promise<CloudRestoreJournal | null> {
+  const fs = runtime.fs;
+  let journal: CloudRestoreJournal | null = null;
+  let problem = 'sqlite_cloud_restore_journal_missing';
+  try {
+    journal = await readJournal(fs, root);
+  } catch (error) {
+    if (
+      !(error instanceof Error) ||
+      !['sqlite_cloud_restore_journal_empty', 'sqlite_cloud_restore_journal_unreadable'].includes(
+        error.message,
+      )
+    )
+      throw error;
+    problem = error.message;
+  }
+  if (journal) {
+    if (journal.activeDb !== activeDb) throw new Error('sqlite_cloud_restore_identity_mismatch');
+    return journal;
+  }
+  const rollbackDb = activeDb + '.cloud-pre-restore';
+  const candidateDb = activeDb + '.cloud-candidate';
+  if (await fs.exists(activeDb)) {
+    if (problem !== 'sqlite_cloud_restore_journal_missing') throw new Error(problem);
+    return null;
+  }
+  if (!(await fs.exists(rollbackDb))) {
+    if (
+      problem !== 'sqlite_cloud_restore_journal_missing' ||
+      (await familyPresent(fs, rollbackDb)) ||
+      (await familyPresent(fs, rollbackDb + '.retained')) ||
+      (await familyPresent(fs, candidateDb)) ||
+      (await familyPresent(fs, activeDb)) ||
+      (await fs.exists(journalPath(root) + '.tmp'))
+    )
+      throw new Error(problem);
+    return null;
+  }
+  await reuniteFamily(fs, activeDb, rollbackDb);
+  await runtime.validateSnapshot(rollbackDb, identity.spaceId, identity.generation, identity.owner);
+  const recovery: CloudRestoreJournal = {
+    phase: 'active-moved',
+    activeDb,
+    candidateDb,
+    rollbackDb,
+    hadActive: true,
+    currentOwner: identity.owner,
+    currentGeneration: identity.generation,
+    currentSpaceId: identity.spaceId,
+    backupOwner: identity.owner,
+    backupGeneration: identity.generation,
+    backupSpaceId: identity.spaceId,
+    sha256: await digestOf(runtime, rollbackDb),
+  };
+  await writeJournal(fs, root, recovery);
+  return recovery;
 }
 
 async function digestOf(runtime: GenerationBackupRuntime, path: string): Promise<string> {
@@ -219,6 +317,7 @@ export async function restoreVerifiedCloudSnapshot(
   }
   const existing = await readJournal(runtime.fs, input.root);
   if (existing) throw new Error('sqlite_cloud_restore_interrupted');
+
 
   await rotatePreviousCloudRollback(runtime, input.activeDb, input.current);
 

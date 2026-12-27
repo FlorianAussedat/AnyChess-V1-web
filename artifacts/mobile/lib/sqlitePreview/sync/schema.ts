@@ -17,13 +17,36 @@ export const SYNC_FOUNDATION_TABLES = [
 
 export const SYNC_FOUNDATION_INDEXES = [
   'idx_sync_outbox_owner_status_seq',
+  'idx_sync_outbox_entity_seq',
   'idx_sync_tombstones_deleted',
 ] as const;
+
+/** Exact columns of each technical table. Digest classification and validation use this list. */
+export const SYNC_FOUNDATION_COLUMNS: Readonly<Record<(typeof SYNC_FOUNDATION_TABLES)[number], readonly string[]>> = {
+  sync_meta: ['key', 'value'],
+  sync_entity_state: [
+    'owner_id', 'app_id', 'entity_kind', 'entity_id', 'local_revision', 'remote_revision',
+    'base_revision', 'digest', 'deleted', 'updated_at',
+  ],
+  sync_outbox: [
+    'op_id', 'owner_id', 'app_id', 'seq', 'entity_kind', 'entity_id', 'op_kind', 'local_revision',
+    'base_revision', 'digest', 'payload', 'status', 'created_at', 'updated_at', 'attempt_count',
+    'last_error', 'ack_proof',
+  ],
+  sync_checkpoint: ['owner_id', 'app_id', 'pull_cursor', 'push_seq', 'invalidated', 'updated_at'],
+  sync_conflicts: [
+    'owner_id', 'app_id', 'entity_kind', 'entity_id', 'local_payload', 'remote_payload',
+    'local_revision', 'remote_revision', 'created_at',
+  ],
+  sync_tombstones: ['owner_id', 'app_id', 'entity_kind', 'entity_id', 'deleted_at', 'local_revision', 'parent_id'],
+};
 
 export const SYNC_META_INSTALL_ID = 'install_id';
 export const SYNC_META_APP_ID = 'app_id';
 export const SYNC_META_ARMED = 'armed';
 export const SYNC_META_NEXT_SEQ = 'next_seq';
+/** Written inside the reconciliation transaction on the restored database. */
+export const SYNC_META_RESTORE_RECONCILED = 'restore_reconciled';
 
 export const SYNC_OUTBOX_STATUSES = [
   'pending',
@@ -122,6 +145,8 @@ CREATE TABLE IF NOT EXISTS sync_tombstones (
 
 CREATE INDEX IF NOT EXISTS idx_sync_outbox_owner_status_seq
   ON sync_outbox(owner_id, app_id, status, seq);
+CREATE INDEX IF NOT EXISTS idx_sync_outbox_entity_seq
+  ON sync_outbox(owner_id, app_id, entity_kind, entity_id, seq);
 CREATE INDEX IF NOT EXISTS idx_sync_tombstones_deleted
   ON sync_tombstones(owner_id, app_id, deleted_at);
 `;

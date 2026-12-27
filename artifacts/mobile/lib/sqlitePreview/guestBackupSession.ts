@@ -27,14 +27,7 @@ import { SqlitePreviewError } from './errors.ts';
 import { joinBackupPath } from './backupFs.ts';
 import { backupSavedAtMs } from './guestBackupPresentation.ts';
 import { reloadGuestStoresAfterRestore } from './reloadGuestStoresAfterRestore.ts';
-import {
-  captureSyncStateBeforeRestore,
-  finishSyncReconcileJournal,
-  openBusinessDatabaseForSync,
-  persistSyncReconcileJournal,
-  reconcileSyncStateAfterRestore,
-  resumeSyncReconcileJournal,
-} from './sync/restore.ts';
+import { beginSyncReconcile, resumeSyncReconcileJournal, syncReconcileJournalPath, withSyncRestore } from './sync/restore.ts';
 
 export type GuestBackupRuntimeContext = {
   runtime: GenerationBackupRuntime;
@@ -146,35 +139,34 @@ export async function restoreGuestGenerationBackup(backupId: string): Promise<Ba
   const current = await context();
   const published = await readPublishedBackup(current.runtime, current.root, backupId);
   if (published.owner !== space.owner) throw new Error('sqlitepreview_restore_owner_mismatch');
-  const captureDb = await openBusinessDatabaseForSync(current.activeDb);
-  let preserved;
-  try {
-    preserved = await captureSyncStateBeforeRestore(captureDb);
-  } finally {
-    await captureDb.close();
-  }
-  await persistSyncReconcileJournal(current.activeDb, preserved);
   await beginGuestDatabaseRestore();
   let swapped = false;
   try {
-    const manifest = await restoreGenerationToActive(current.runtime, {
-      root: current.root,
-      backupId,
-      activeDb: current.activeDb,
-      expectedSpaceId: space.spaceId,
-      expectedGeneration: space.generation,
-      expectedOwner: space.owner,
+    const admitted = admittedGuestSpace();
+    if (admitted && admitted.owner !== space.owner) throw new SqlitePreviewError('sqlitepreview_restore_owner_mismatch');
+    const manifest = await withSyncRestore(current.activeDb, async () => {
+      await beginSyncReconcile(current.runtime, {
+        root: current.root,
+        activeDb: current.activeDb,
+        owner: space.owner,
+        kind: 'local',
+        targetSha256: published.sha256,
+      });
+      const restored = await restoreGenerationToActive(current.runtime, {
+        root: current.root,
+        backupId,
+        activeDb: current.activeDb,
+        expectedSpaceId: space.spaceId,
+        expectedGeneration: space.generation,
+        expectedOwner: space.owner,
+      });
+      swapped = true;
+      // Reconcile while the database is still closed to every store.
+      await resumeSyncReconcileJournal(current.runtime, current.root, current.activeDb, space.owner);
+      return restored;
     });
-    swapped = true;
     endGuestDatabaseRestore();
     await rebindAfterRestore();
-    const restoredDb = await openBusinessDatabaseForSync(current.activeDb);
-    try {
-      await reconcileSyncStateAfterRestore(restoredDb, preserved);
-    } finally {
-      await restoredDb.close();
-    }
-    await finishSyncReconcileJournal(current.activeDb, preserved);
     await reloadGuestStoresAfterRestore();
     if (admittedGuestSpace()?.spaceId) {
       await readGuestDocument('anychess.preferences.user.v1');
@@ -195,14 +187,19 @@ export async function restoreGuestGenerationBackup(backupId: string): Promise<Ba
           expectedOwner: space.owner,
         });
       }
+      if (await current.runtime.fs.exists(syncReconcileJournalPath(current.root))) {
+        const settled = await resumeSyncReconcileJournal(current.runtime, current.root, current.activeDb, space.owner);
+        if (settled === 'reconciled') throw new SqlitePreviewError('sqlitepreview_restore_rollback_failed');
+      }
     } catch (rollbackError) {
-      endGuestDatabaseRestore();
+      // An unsettled reconciliation must be finished by boot before any store writes.
+      const unsettled = await current.runtime.fs.exists(syncReconcileJournalPath(current.root)).catch(() => true);
+      if (!unsettled) endGuestDatabaseRestore();
       throw rollbackError;
     }
     endGuestDatabaseRestore();
     await rebindAfterRestore().catch(() => undefined);
     await reloadGuestStoresAfterRestore().catch(() => undefined);
-    await resumeSyncReconcileJournal(current.activeDb).catch(() => undefined);
     throw error;
   }
 }

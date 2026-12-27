@@ -72,17 +72,11 @@ async function bootOnce(): Promise<GuestSpaceResult> {
       generation: session.generation,
     });
     await resumeSqlitePreviewBackupState(await guestResumeIdentity(session));
-    const { resumeSyncReconcileJournal } = await import('./sync/restore.ts');
-    const { nativeOwnerDatabasePath } = await import('./nativeBackupRuntime.ts');
-    await resumeSyncReconcileJournal(await nativeOwnerDatabasePath(session.owner));
     const accountSpace = await readBootAccountSpace();
     if (accountSpace) return accountSpace;
   }
   const guestIdentity = await guestResumeIdentity(session);
   await resumeSqlitePreviewBackupState(guestIdentity);
-  const { resumeSyncReconcileJournal } = await import('./sync/restore.ts');
-  const { nativeGuestDatabasePath } = await import('./nativeBackupRuntime.ts');
-  await resumeSyncReconcileJournal(await nativeGuestDatabasePath());
   const fs = await createNativeSqlitePreviewFs({ createDirectory: true });
   return openOrCreateGuestSpace({
     fs,

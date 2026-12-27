@@ -3,17 +3,21 @@
  * A failed migration rolls back. It never replaces the database with an empty file.
  */
 import type { OpeningsSqlDatabase } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
+import { randomBackupHex } from '../backupDigest.ts';
 import { SQLITE_PREVIEW_META } from '../constants.ts';
 import { SqlitePreviewError } from '../errors.ts';
 import {
   SQLITE_PREVIEW_SCHEMA_V1,
   SQLITE_PREVIEW_SCHEMA_V2,
+  SYNC_FOUNDATION_COLUMNS,
+  SYNC_FOUNDATION_INDEXES,
   SYNC_FOUNDATION_SQL,
   SYNC_FOUNDATION_TABLES,
   SYNC_META_APP_ID,
   SYNC_META_ARMED,
   SYNC_META_INSTALL_ID,
   SYNC_META_NEXT_SEQ,
+  SYNC_OUTBOX_STATUSES,
 } from './schema.ts';
 import { syncAppIdFromEnv } from './appId.ts';
 
@@ -33,49 +37,46 @@ async function readMeta(db: OpeningsSqlDatabase, key: string): Promise<string | 
   return row?.value ?? null;
 }
 
+export async function readSyncMeta(db: OpeningsSqlDatabase, key: string): Promise<string | null> {
+  const row = await db.getFirst<{ value: string }>('SELECT value FROM sync_meta WHERE key = ?', [key]);
+  return row?.value ?? null;
+}
+
+export async function writeSyncMeta(db: OpeningsSqlDatabase, key: string, value: string): Promise<void> {
+  await db.run(
+    `INSERT INTO sync_meta (key, value) VALUES (?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    [key, value],
+  );
+}
+
 async function columnNames(db: OpeningsSqlDatabase, table: string): Promise<Set<string>> {
   const rows = await db.getAll<{ name: string }>(`PRAGMA table_info(${table})`);
   return new Set(rows.map((row) => row.name));
 }
 
-function newInstallId(): string {
-  const uuid = globalThis.crypto?.randomUUID?.();
-  if (uuid) return `install-${uuid}`;
-  return `install-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+export async function newInstallId(): Promise<string> {
+  return `install-${await randomBackupHex(16)}`;
+}
+
+export function storageFailure(error: unknown): unknown {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/database or disk is full|disk is full|SQLITE_FULL|ENOSPC|quota/i.test(message)) {
+    return new SqlitePreviewError('sqlitepreview_storage_full');
+  }
+  return error;
 }
 
 async function stampSyncMeta(db: OpeningsSqlDatabase): Promise<void> {
   const appId = syncAppIdFromEnv();
-  const existingApp = await db.getFirst<{ value: string }>(
-    'SELECT value FROM sync_meta WHERE key = ?',
-    [SYNC_META_APP_ID],
-  );
-  if (!existingApp) {
-    await db.run('INSERT INTO sync_meta (key, value) VALUES (?, ?)', [SYNC_META_APP_ID, appId]);
-  } else if (existingApp.value !== appId) {
-    throw new SqlitePreviewError('sqlitepreview_sync_app_mismatch');
+  const existingApp = await readSyncMeta(db, SYNC_META_APP_ID);
+  if (existingApp == null) await writeSyncMeta(db, SYNC_META_APP_ID, appId);
+  else if (existingApp !== appId) throw new SqlitePreviewError('sqlitepreview_sync_app_mismatch');
+  if ((await readSyncMeta(db, SYNC_META_INSTALL_ID)) == null) {
+    await writeSyncMeta(db, SYNC_META_INSTALL_ID, await newInstallId());
   }
-  const install = await db.getFirst<{ value: string }>(
-    'SELECT value FROM sync_meta WHERE key = ?',
-    [SYNC_META_INSTALL_ID],
-  );
-  if (!install) {
-    await db.run('INSERT INTO sync_meta (key, value) VALUES (?, ?)', [SYNC_META_INSTALL_ID, newInstallId()]);
-  }
-  const armed = await db.getFirst<{ value: string }>(
-    'SELECT value FROM sync_meta WHERE key = ?',
-    [SYNC_META_ARMED],
-  );
-  if (!armed) {
-    await db.run('INSERT INTO sync_meta (key, value) VALUES (?, ?)', [SYNC_META_ARMED, '0']);
-  }
-  const seq = await db.getFirst<{ value: string }>(
-    'SELECT value FROM sync_meta WHERE key = ?',
-    [SYNC_META_NEXT_SEQ],
-  );
-  if (!seq) {
-    await db.run('INSERT INTO sync_meta (key, value) VALUES (?, ?)', [SYNC_META_NEXT_SEQ, '1']);
-  }
+  if ((await readSyncMeta(db, SYNC_META_ARMED)) == null) await writeSyncMeta(db, SYNC_META_ARMED, '0');
+  if ((await readSyncMeta(db, SYNC_META_NEXT_SEQ)) == null) await writeSyncMeta(db, SYNC_META_NEXT_SEQ, '1');
 }
 
 async function ensureAnnotationRevision(db: OpeningsSqlDatabase): Promise<void> {
@@ -86,13 +87,46 @@ async function ensureAnnotationRevision(db: OpeningsSqlDatabase): Promise<void> 
 }
 
 async function foundationComplete(db: OpeningsSqlDatabase): Promise<boolean> {
-  const tables = await db.getAll<{ name: string }>(
-    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+  const objects = await db.getAll<{ type: string; name: string }>(
+    "SELECT type, name FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'",
   );
-  const names = new Set(tables.map((row) => row.name));
-  if (!SYNC_FOUNDATION_TABLES.every((name) => names.has(name))) return false;
+  const tables = new Set(objects.filter((row) => row.type === 'table').map((row) => row.name));
+  const indexes = new Set(objects.filter((row) => row.type === 'index').map((row) => row.name));
+  if (!SYNC_FOUNDATION_TABLES.every((name) => tables.has(name))) return false;
+  if (!SYNC_FOUNDATION_INDEXES.every((name) => indexes.has(name))) return false;
   const columns = await columnNames(db, 'game_annotations');
   return columns.has('revision');
+}
+
+/** Refuse a sync foundation that belongs to another owner or application, or is malformed. */
+export async function assertSyncFoundationScope(db: OpeningsSqlDatabase, owner: string): Promise<void> {
+  for (const table of SYNC_FOUNDATION_TABLES) {
+    const columns = await columnNames(db, table);
+    for (const column of SYNC_FOUNDATION_COLUMNS[table]) {
+      if (!columns.has(column)) throw new SqlitePreviewError('sqlitepreview_schema_column_missing');
+    }
+  }
+  const appId = await readSyncMeta(db, SYNC_META_APP_ID);
+  if (appId !== syncAppIdFromEnv()) throw new SqlitePreviewError('sqlitepreview_sync_app_mismatch');
+  if (!(await readSyncMeta(db, SYNC_META_INSTALL_ID))) throw new SqlitePreviewError('sqlitepreview_sync_install_missing');
+  const armed = await readSyncMeta(db, SYNC_META_ARMED);
+  if (armed !== '0' && armed !== '1') throw new SqlitePreviewError('sqlitepreview_sync_meta_invalid');
+  const next = Number(await readSyncMeta(db, SYNC_META_NEXT_SEQ));
+  if (!Number.isSafeInteger(next) || next < 1) throw new SqlitePreviewError('sqlitepreview_sync_seq_invalid');
+  for (const table of SYNC_FOUNDATION_TABLES) {
+    if (table === 'sync_meta') continue;
+    const foreign = await db.getFirst<{ n: number }>(
+      `SELECT 1 AS n FROM ${table} WHERE owner_id != ? OR app_id != ? LIMIT 1`,
+      [owner, appId],
+    );
+    if (foreign) throw new SqlitePreviewError('sqlitepreview_sync_foreign_rows');
+  }
+  const statuses = await db.getAll<{ status: string }>('SELECT DISTINCT status FROM sync_outbox');
+  for (const { status } of statuses) {
+    if (!(SYNC_OUTBOX_STATUSES as readonly string[]).includes(status)) {
+      throw new SqlitePreviewError('sqlitepreview_sync_status_invalid');
+    }
+  }
 }
 
 /** Install schema 2 objects on a database that already has the schema 1 business tables. */
@@ -130,11 +164,7 @@ export async function migrateSqlitePreviewSchema(db: OpeningsSqlDatabase): Promi
       await faults?.beforeCommit?.();
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (/full|disk|quota|ENOSPC/i.test(message)) {
-      throw new SqlitePreviewError('sqlitepreview_storage_full');
-    }
-    throw error;
+    throw storageFailure(error);
   }
   return 'migrated';
 }
@@ -143,5 +173,11 @@ export async function migrateSqlitePreviewSchema(db: OpeningsSqlDatabase): Promi
 export async function installSyncFoundation(db: OpeningsSqlDatabase): Promise<void> {
   await ensureAnnotationRevision(db);
   await db.exec(SYNC_FOUNDATION_SQL);
+  await stampSyncMeta(db);
+}
+
+/** A copied guest file starts the account with no guest sync history or identity. */
+export async function resetSyncFoundationForNewOwner(db: OpeningsSqlDatabase): Promise<void> {
+  for (const table of SYNC_FOUNDATION_TABLES) await db.run(`DELETE FROM ${table}`);
   await stampSyncMeta(db);
 }

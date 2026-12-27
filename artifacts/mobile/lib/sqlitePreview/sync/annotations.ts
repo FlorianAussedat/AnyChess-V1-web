@@ -11,6 +11,8 @@
  * edited independently.
  */
 import type { OpeningsSqlDatabase } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
+import { sha256Bytes } from '../backupDigest.ts';
+import { SQLITE_PREVIEW_META } from '../constants.ts';
 import type { ImportedGameMove } from '../../gameLibrary/types.ts';
 
 export const MOVE_COMMENT_KIND_PREFIX = 'move-comment:';
@@ -42,7 +44,11 @@ export async function projectMoveComments(
       [spaceId, generation, gameId, kind],
     );
     const payload = JSON.stringify({ ply: move.ply, comment });
-    const revision = existing ? existing.revision + (existing.payload_json === payload ? 0 : 1) : 1;
+    if (existing?.payload_json === payload) {
+      kept.push({ ply: move.ply, comment, revision: Number(existing.revision) });
+      continue;
+    }
+    const revision = existing ? Number(existing.revision) + 1 : await firstRevision(db, gameId, move.ply);
     await db.run(
       `INSERT INTO game_annotations
         (workspace_id, generation, game_id, kind, payload_json, updated_at, revision)
@@ -55,10 +61,35 @@ export async function projectMoveComments(
     );
     kept.push({ ply: move.ply, comment, revision });
   }
+  const live = new Set(kept.map((row) => moveCommentKind(row.ply)));
+  const rows = await db.getAll<{ kind: string }>(
+    'SELECT kind FROM game_annotations WHERE workspace_id = ? AND generation = ? AND game_id = ?',
+    [spaceId, generation, gameId],
+  );
+  for (const { kind } of rows) {
+    if (kind.startsWith(MOVE_COMMENT_KIND_PREFIX) && !live.has(kind)) {
+      await db.run(
+        'DELETE FROM game_annotations WHERE workspace_id = ? AND generation = ? AND game_id = ? AND kind = ?',
+        [spaceId, generation, gameId, kind],
+      );
+    }
+  }
   return kept;
+}
+
+/** A recreated comment continues after the revision of its removal. */
+async function firstRevision(db: OpeningsSqlDatabase, gameId: string, ply: number): Promise<number> {
+  const previous = await db.getFirst<{ local_revision: number }>(
+    `SELECT local_revision FROM sync_entity_state
+     WHERE owner_id = (SELECT value FROM meta WHERE key = ?)
+       AND app_id = (SELECT value FROM sync_meta WHERE key = 'app_id')
+       AND entity_kind = 'annotation' AND entity_id = ?`,
+    [SQLITE_PREVIEW_META.owner, annotationEntityId(gameId, ply)],
+  );
+  return Number(previous?.local_revision ?? 0) + 1;
 }
 
 export async function annotationFingerprint(comments: ReadonlyArray<{ ply: number; comment: string }>): Promise<string> {
   if (!comments.length) return 'none';
-  return comments.map((row) => `${row.ply}:${row.comment}`).join('|');
+  return sha256Bytes(new TextEncoder().encode(JSON.stringify(comments.map((row) => [row.ply, row.comment]))));
 }

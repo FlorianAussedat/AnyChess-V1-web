@@ -3,6 +3,7 @@
  * A failed candidate never replaces the last valid copy.
  * Restore never deletes a recoverable copy before another copy is verified.
  */
+import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase.ts';
 import type { BackupFs } from './backupFs.ts';
 import { backupBasename, backupDirname, joinBackupPath } from './backupFs.ts';
 import type { GuestSnapshotIdentity } from './guestSnapshotValidate.ts';
@@ -61,7 +62,10 @@ export type GenerationBackupRuntime = {
   ) => Promise<GuestSnapshotIdentity>;
   sha256: (bytes: Uint8Array) => Promise<string>;
   randomHex: (bytes: number) => Promise<string>;
-  logicalDigest?: (snapshotPath: string) => Promise<string>;
+  logicalDigest?: (snapshotPath: string) => Promise<string | null>;
+  logicalDigestVersion?: (snapshotPath: string) => Promise<number | null>;
+  /** Open an existing database file for restore reconciliation. Never creates a file. */
+  openDatabase?: (path: string) => Promise<OpeningsSqlDatabase>;
 };
 
 const DB_SIDECARS = ['', '-wal', '-shm', '-journal'] as const;

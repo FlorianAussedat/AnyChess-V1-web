@@ -114,6 +114,8 @@ export function createNativeBackupFs(fileSystem?: ExpoFs): BackupFs {
       await fs.makeDirectoryAsync(fileUri(backupDirname(path)), { intermediates: true });
       await fs.writeAsStringAsync(fileUri(path), text);
     },
+    // Expo legacy Android uses File.renameTo for file:// URIs. Never unlink
+    // the destination first or fall back to copying. Expo exposes no fsync.
     async rename(from, to) {
       const fs = await fsPromise;
       await fs.makeDirectoryAsync(fileUri(backupDirname(to)), { intermediates: true });
@@ -170,10 +172,6 @@ export async function nativeGuestDatabasePath(): Promise<string> {
 export async function nativeOwnerDatabasePath(owner: string): Promise<string> {
   const { databaseNameForOwner } = await import('./ownerFiles.ts');
   return canonicalDatabasePath(databaseNameForOwner(owner));
-}
-
-export async function openNativeSnapshotForSync(path: string) {
-  return openNativeSnapshot(path);
 }
 
 async function openNativeSnapshot(path: string) {
@@ -244,6 +242,20 @@ export function createNativeGenerationBackupRuntime(): GenerationBackupRuntime {
     validateSnapshot: validateNativeSnapshot,
     sha256: sha256Bytes,
     randomHex: randomBackupHex,
+    async openDatabase(path) {
+      const fs = await loadFs();
+      if (!(await fs.getInfoAsync(fileUri(path))).exists) throw new SqlitePreviewError('sqlitepreview_backup_empty');
+      return openNativeSnapshot(path);
+    },
+    async logicalDigestVersion(path) {
+      const { sqliteCloudLogicalDigestVersion } = await import('./sqliteCloudLogicalDigest.ts');
+      const db = await openNativeSnapshot(path);
+      try {
+        return await sqliteCloudLogicalDigestVersion(db);
+      } finally {
+        await db.close();
+      }
+    },
     async logicalDigest(path) {
       const { sqliteCloudLogicalDigest } = await import('./sqliteCloudLogicalDigest.ts');
       const db = await openNativeSnapshot(path);
@@ -265,6 +277,8 @@ async function resumeBackupRoot(
   if (!(await runtime.fs.exists(root))) return;
   await runtime.fs.remove(joinBackupPath(root, 'publish.lock'));
   await resumeInterruptedRestore(runtime, root, activeDb, identity);
+  const { resumeSyncReconcileJournal } = await import('./sync/restore.ts');
+  await resumeSyncReconcileJournal(runtime, root, activeDb, identity.owner);
   try {
     await resumeInterruptedPublication(runtime, root);
   } catch (error) {
@@ -287,6 +301,9 @@ export async function resumeSqlitePreviewBackupState(identity: {
     throw new SqlitePreviewError('sqlitepreview_restore_identity_mismatch');
   }
   if (!identity) {
+    if (await runtime.fs.exists(joinBackupPath(root, 'sync-reconcile.journal.json'))) {
+      throw new SqlitePreviewError('sqlitepreview_restore_identity_mismatch');
+    }
     await runtime.fs.remove(joinBackupPath(root, 'publish.lock'));
     try {
       await resumeInterruptedPublication(runtime, root);

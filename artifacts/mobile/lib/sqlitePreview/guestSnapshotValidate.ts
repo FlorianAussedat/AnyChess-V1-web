@@ -17,6 +17,8 @@ import {
   SQLITE_PREVIEW_OWNER,
   SQLITE_PREVIEW_SCHEMA,
 } from './constants.ts';
+import { assertSyncFoundationScope } from './sync/migrate.ts';
+import { MOVE_COMMENT_KIND_PREFIX } from './sync/annotations.ts';
 
 export type GuestSnapshotIdentity = {
   spaceId: string;
@@ -300,6 +302,14 @@ export async function validateGuestSnapshot(
   ) {
     throw new Error('sqlitepreview_backup_identity_mismatch');
   }
+  if (schema === SQLITE_PREVIEW_SCHEMA) {
+    const columns = await db.getAll<{ name: string }>('PRAGMA table_info(game_annotations)');
+    if (!columns.some((column) => column.name === 'revision')) {
+      throw new Error('sqlitepreview_schema_column_missing');
+    }
+    await assertSyncFoundationScope(db, owner);
+  }
+  const comments = new Map<string, Map<number, string>>();
 
   const games = await db.getAll<{
     workspace_id: string;
@@ -318,6 +328,13 @@ export async function validateGuestSnapshot(
     const headers = parseJson(game.headers_json, 'headers_json');
     if (!isRecord(headers)) businessMismatch();
     const moves = assertMovesJson(game.moves_json);
+    const byPly = new Map<number, string>();
+    for (const move of moves) {
+      if (isRecord(move) && typeof move.ply === 'number' && typeof move.comment === 'string' && move.comment.trim()) {
+        byPly.set(move.ply, move.comment.trim());
+      }
+    }
+    comments.set(game.id, byPly);
     const source = await db.getFirst<{ raw_pgn: string; provenance_json: string | null }>(
       'SELECT raw_pgn, provenance_json FROM game_sources WHERE workspace_id = ? AND generation = ? AND game_id = ?',
       [game.workspace_id, game.generation, game.id],
@@ -351,7 +368,14 @@ export async function validateGuestSnapshot(
     }>('SELECT workspace_id, generation, game_id, kind, payload_json FROM game_annotations');
     for (const annotation of annotations) {
       if (!annotation.kind) businessMismatch();
-      parseJson(annotation.payload_json, 'payload_json');
+      const payload = parseJson(annotation.payload_json, 'payload_json');
+      if (annotation.kind.startsWith(MOVE_COMMENT_KIND_PREFIX)) {
+        const ply = Number(annotation.kind.slice(MOVE_COMMENT_KIND_PREFIX.length));
+        const stored = comments.get(annotation.game_id)?.get(ply);
+        if (!isRecord(payload) || payload.ply !== ply || !stored || payload.comment !== stored) {
+          throw new Error('sqlitepreview_backup_business_mismatch:annotation_projection');
+        }
+      }
       const game = await db.getFirst<{ id: string }>(
         'SELECT id FROM games WHERE workspace_id = ? AND generation = ? AND id = ?',
         [annotation.workspace_id, annotation.generation, annotation.game_id],

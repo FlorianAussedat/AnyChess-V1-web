@@ -235,11 +235,15 @@ export default function SqlitePreviewSauvegardesScreen() {
     } catch (caught) {
       const code = caught instanceof SqliteCloudBackupError ? caught.code : caught instanceof Error ? caught.message : '';
       setCloudNote(
-        code === 'sqlite_cloud_network_unavailable' || code === 'sqlite_cloud_timeout'
-          ? t('backup.cloudNetwork')
-          : /integrity|digest|incomplete/.test(code)
-            ? t('backup.cloudIntegrity')
-            : t('backup.restoreFailedVerified'),
+        code === 'sqlite_cloud_restore_applied_reopen_failed'
+          ? t('backup.cloudAppliedReopen')
+          : code.startsWith('sqlite_cloud_restore_')
+            ? t('backup.cloudPending')
+            : code === 'sqlite_cloud_network_unavailable' || code === 'sqlite_cloud_timeout'
+              ? t('backup.cloudNetwork')
+              : /integrity|digest|incomplete/.test(code)
+                ? t('backup.cloudIntegrity')
+                : t('backup.restoreFailedUnconfirmed'),
       );
       setCloudDiagnostic(sqliteCloudBackupDiagnostic(caught, 'restore'));
       setFailedCloudRestore(backup);

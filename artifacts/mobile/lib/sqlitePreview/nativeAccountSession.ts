@@ -36,7 +36,7 @@ import { reloadGuestStoresAfterOwnerChange } from './reloadGuestStoresAfterResto
 import { readLocalAccountEmail, readSessionRow, writeSessionRow } from './accountDirectory.ts';
 import { bindGuestProductStorage } from './bindGuestProductStorage.ts';
 import type { GuestSpaceResult } from './guestSpace.ts';
-import { readNativeIdentity } from './schemaGuard.ts';
+import { inspectNativeIdentity, readNativeIdentity } from './schemaGuard.ts';
 import { ownerIdFromSupabaseUser } from './remoteOwner.ts';
 
 let sessionDb: Awaited<ReturnType<typeof openNativeSqlitePreviewCoordinatorDatabase>> | null = null;
@@ -59,6 +59,8 @@ async function nativeDeps(): Promise<AccountSessionDeps> {
     sessionDb: db,
     async openOwnerDatabase(owner) {
       await closeCoordinatorDatabase();
+      const { resumeNativeOwnerRestoreBeforeOpen } = await import('./sqliteCloudBackupResume.ts');
+      await resumeNativeOwnerRestoreBeforeOpen(owner);
       coordinatorDb = await openNativeSqlitePreviewCoordinatorDatabase(databaseNameForOwner(owner));
       return coordinatorDb;
     },
@@ -258,7 +260,7 @@ export async function adoptRestoredNativeAccountSpace(owner: string, spaceId: st
   }
   const account = await openNativeSqlitePreviewCoordinatorDatabase(databaseNameForOwner(owner));
   try {
-    const identity = await readNativeIdentity(account, owner);
+    const identity = await inspectNativeIdentity(account, owner);
     if (identity.spaceId !== spaceId) throw new Error('sqlite_cloud_restore_identity_mismatch');
     await writeSessionRow(db, {
       ...current,

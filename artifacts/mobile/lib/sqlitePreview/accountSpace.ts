@@ -17,7 +17,7 @@ import {
 } from './constants.ts';
 import { SqlitePreviewError } from './errors.ts';
 import { assertSpaceRowsBelong, readNativeIdentity } from './schemaGuard.ts';
-import { installSyncFoundation } from './sync/migrate.ts';
+import { installSyncFoundation, resetSyncFoundationForNewOwner } from './sync/migrate.ts';
 import type { GuestSpaceResult } from './guestSpace.ts';
 import { isAccountOwnerId } from './ownerFiles.ts';
 
@@ -69,7 +69,10 @@ export async function adoptGuestDatabaseIntoAccount(
   owner: string,
 ): Promise<void> {
   const identity = await readNativeIdentity(accountDb, 'guest');
-  await accountDb.run('UPDATE meta SET value = ? WHERE key = ?', [owner, SQLITE_PREVIEW_META.owner]);
+  await accountDb.withTransaction(async (tx) => {
+    await tx.run('UPDATE meta SET value = ? WHERE key = ?', [owner, SQLITE_PREVIEW_META.owner]);
+    await resetSyncFoundationForNewOwner(tx);
+  });
   await readNativeIdentity(accountDb, owner);
   await assertSpaceRowsBelong(accountDb, identity.spaceId);
 }
