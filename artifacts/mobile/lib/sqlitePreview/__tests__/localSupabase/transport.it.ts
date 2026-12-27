@@ -15,8 +15,14 @@ async function folderOp(opId: string, seq: number, id: string, name = 'Dossier',
   return { opId, seq, entityKind: 'folder', entityId: id, kind: 'upsert', baseRevision, payloadVersion: 2, payload, digest: await syncPayloadDigest(payload) };
 }
 
-async function opaque(opId: string, seq: number, id: string, payload: string, baseRevision = 0): Promise<RemoteOp> {
-  return { opId, seq, entityKind: 'game', entityId: id, kind: 'upsert', baseRevision, payloadVersion: 1, payload, digest: await syncPayloadDigest(payload) };
+/** A valid v2 folder whose payload is exactly `bytes` long. */
+async function sized(opId: string, seq: number, id: string, bytes: number, fill = 'x'): Promise<RemoteOp> {
+  const empty = (await folderOp(opId, seq, id, '')).payload.length;
+  const unit = JSON.stringify(fill).length - 2;
+  const count = Math.floor((bytes - empty) / unit);
+  const op = await folderOp(opId, seq, id, fill.repeat(count) + 'x'.repeat(bytes - empty - count * unit));
+  assert.equal(op.payload.length, bytes);
+  return op;
 }
 
 describe('05D.2A Supabase transport', () => {
@@ -197,14 +203,14 @@ describe('05D.2A Supabase transport', () => {
       const push = (ops: RemoteOp[]) => r.t.push({ ...r.at, settledSeq: 0, ops });
       const many = await Promise.all(Array.from({ length: 51 }, (_, i) => folderOp(`m${i}`, i + 1, `f${i}`)));
       await assert.rejects(push(many), code('batch_too_large'));
-      const big = await Promise.all([1, 2, 3].map((i) => opaque(`b${i}`, 100 + i, `g${i}`, 'x'.repeat(800_000))));
+      const big = await Promise.all([1, 2, 3].map((i) => sized(`b${i}`, 100 + i, `g${i}`, 800_000)));
       await assert.rejects(push(big), code('batch_too_large'));
-      const [tooLarge] = (await push([await opaque('t', 200, 'gt', 'x'.repeat(SYNC_LIMITS.payloadBytes + 1))])).results;
+      const [tooLarge] = (await push([await sized('t', 200, 'gt', SYNC_LIMITS.payloadBytes + 1)])).results;
       assert.deepEqual(tooLarge, { opId: 't', outcome: 'rejected', code: 'payload_too_large' });
       assert.equal(space(account.id)!.head, 0);
 
       // A full-size payload made of characters that expand when escaped.
-      const max = await opaque('max', 300, 'gmax', '\u0001'.repeat(SYNC_LIMITS.payloadBytes));
+      const max = await sized('max', 300, 'gmax', SYNC_LIMITS.payloadBytes, '"');
       assert.equal((await push([max])).results[0]!.outcome, 'applied');
       const page = await r.t.pull({ ...r.at, cursor: r.cursor, limit: 200 });
       assert.equal(page.entities[0]!.payload, max.payload);
@@ -221,7 +227,7 @@ describe('05D.2A Supabase transport', () => {
       assert.equal(second.entities.length, 50);
       assert.equal(second.hasMore, false);
 
-      const bytes = await Promise.all([1, 2, 3, 4].map((i) => opaque(`y${i}`, 2000 + i, `y${i}`, 'y'.repeat(700_000))));
+      const bytes = await Promise.all([1, 2, 3, 4].map((i) => sized(`y${i}`, 2000 + i, `y${i}`, 700_000, 'y')));
       await push(bytes.slice(0, 2));
       await push(bytes.slice(2));
       const bounded = await r.t.pull({ ...r.at, cursor: second.cursor, limit: 200 });

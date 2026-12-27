@@ -23,7 +23,8 @@ export function syncErrorFromRpc(failure: RpcFailure): SyncTransportError {
   const status = failure.status ?? 0;
   let code: SyncErrorCode = 'unavailable';
   if (failure.code && TRANSIENT_SQLSTATES.has(failure.code)) return new SyncTransportError('unavailable');
-  if (status === 401 || failure.code === 'PGRST301' || failure.code === 'PGRST303') code = 'unauthenticated';
+  // 23503: the token outlived its deleted account.
+  if (status === 401 || failure.code === 'PGRST301' || failure.code === 'PGRST303' || failure.code === '23503') code = 'unauthenticated';
   else if (status === 429) code = 'rate_limited';
   else if (status === 402) code = 'quota_exceeded';
   else if (status === 413) code = 'batch_too_large';

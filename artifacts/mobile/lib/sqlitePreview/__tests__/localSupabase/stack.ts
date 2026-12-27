@@ -30,7 +30,7 @@ export const stack = load();
 
 export const lit = (value: string) => `'${value.replace(/'/g, "''")}'`;
 
-const psqlArgs = ['exec', '-i', stack.dbContainer, 'psql', '-X', '-q', '-A', '-t', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'];
+const psqlArgs = ['exec', '-i', '-e', 'PGOPTIONS=-c client_min_messages=warning', stack.dbContainer, 'psql', '-X', '-q', '-A', '-t', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'];
 
 export function sql(text: string): string {
   return execFileSync('docker', psqlArgs, { input: text, encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 }).trim();
