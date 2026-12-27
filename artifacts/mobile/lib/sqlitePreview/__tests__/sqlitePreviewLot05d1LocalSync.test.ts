@@ -665,6 +665,22 @@ describe('Lot 05D.1 bidirectional prototype', () => {
     });
   });
 
+  it('isolates a local entity that cannot be encoded and publishes the others', async () => {
+    await world(async (w) => {
+      const { a, b } = await pair(w);
+      const odd = await a.import(PLAIN_PGN);
+      await a.db.run("UPDATE games SET headers_json = '{\"white\":\"A\",\"ratio\":0.5}' WHERE id = ?", [odd.id]);
+      await a.store.renameGame(odd.id, 'Impubliable');
+      const fine = await a.import(FEN_PGN);
+      const report = await a.sync();
+      assert.equal(report.rejected, 1);
+      await b.sync();
+      assert.ok(await b.store.getGame(fine.id));
+      assert.equal(await b.store.getGame(odd.id), null);
+      assert.equal((await a.store.getGame(odd.id))!.displayName, 'Impubliable');
+    });
+  });
+
   it('preserves unknown stored fields', async () => {
     await world(async (w) => {
       const { a, b } = await pair(w);

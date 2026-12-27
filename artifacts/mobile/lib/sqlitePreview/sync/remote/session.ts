@@ -279,7 +279,7 @@ class Session {
     await this.pushAll();
     this.report.consent = await readPublicationConsent(this.db, this.scope.ownerId);
     if (consentWithheld(this.report.consent)) {
-      this.report.awaitingConfirmation = new Set((await listPendingSyncOps(this.db, this.scope.ownerId)).map((op) => keyOf(op.entity_kind, op.entity_id))).size;
+      this.report.awaitingConfirmation = new Set((await this.pendingHeads(this.db)).map((op) => keyOf(op.entity_kind, op.entity_id))).size;
     } else if (this.report.consent === 'granted' && !this.report.deferred && !this.report.waiting) {
       this.report.consent = await advancePublicationConsent(this.db, this.scope.ownerId, 'granted', 'completed');
     }
@@ -746,15 +746,17 @@ class Session {
       const k = keyOf(local.entityKind, local.entityId);
       if (!seen.has(k)) keys.add(k);
     }
-    for (const op of await listPendingSyncOps(db, this.scope.ownerId)) keys.add(keyOf(op.entity_kind, op.entity_id));
+    for (const op of await this.pendingHeads(db)) keys.add(keyOf(op.entity_kind, op.entity_id));
     return keys.size;
   }
 
   /** Operations that may have reached the server are settled from their receipts. */
   private async settleSent(mode: ReconcileMode | null) {
     const sent: SyncOutboxRow[] = [];
-    for (const op of await listPendingSyncOps(this.db, this.scope.ownerId)) {
+    const pending = this.version !== 1 ? await this.pendingHeads(this.db) : await listPendingSyncOps(this.db, this.scope.ownerId);
+    for (const op of pending) {
       if (Number(op.attempt_count) === 0) continue;
+      if (this.version !== 1) await this.load(this.db, op);
       if (await this.isolateIfInvalid(op)) continue;
       sent.push(op);
     }
@@ -855,10 +857,11 @@ class Session {
       }
       await this.adopt(tx, gone, true);
     }
-    for (const op of await listPendingSyncOps(tx, this.scope.ownerId)) {
+    for (const op of await this.pendingHeads(tx)) {
       const k = keyOf(op.entity_kind, op.entity_id);
       if (seen.has(k) || present.has(k)) continue;
       present.add(k);
+      await this.load(tx, op);
       if (mode === 'initial' && Number(op.base_revision) === 0) continue;
       await this.hold(tx, op, 'absent_remotely', origin);
     }
@@ -896,11 +899,26 @@ class Session {
     return false;
   }
 
+  /** Pending operations without their payloads, so a large outbox is not held in memory. */
+  private pendingHeads(tx: OpeningsSqlDatabase) {
+    return tx.getAll<SyncOutboxRow>(
+      `SELECT op_id, owner_id, app_id, seq, entity_kind, entity_id, op_kind, local_revision, base_revision, digest,
+              '' AS payload, status, created_at, updated_at, attempt_count, last_error, ack_proof, origin_install_id, restore_epoch
+       FROM sync_outbox WHERE owner_id = ? AND app_id = ? AND status IN ('pending', 'retry', 'in_flight') ORDER BY seq ASC`,
+      [this.scope.ownerId, this.scope.appId],
+    );
+  }
+
+  private async load(tx: OpeningsSqlDatabase, row: SyncOutboxRow) {
+    row.payload = (await tx.getFirst<{ payload: string }>('SELECT payload FROM sync_outbox WHERE op_id = ?', [row.op_id]))!.payload;
+  }
+
   private async nextBatch(skip: Set<string>, limit: number): Promise<SyncOutboxRow[]> {
     return this.transaction(async (tx) => {
       // Checked in the transaction that takes the batch, so a recorded deferral stops every later batch.
       if (consentWithheld(await this.consent(tx))) return [];
-      const rows = await listPendingSyncOps(tx, this.scope.ownerId);
+      const lean = this.version !== 1;
+      const rows = lean ? await this.pendingHeads(tx) : await listPendingSyncOps(tx, this.scope.ownerId);
       const heads = new Map<string, SyncOutboxRow>();
       for (const row of rows) {
         const k = keyOf(row.entity_kind, row.entity_id);
@@ -911,10 +929,16 @@ class Session {
       if (this.version !== 1) {
         // Every payload is validated before its references are read.
         for (const [k, row] of heads) {
+          if (this.checked.get(row.op_id) === row.digest && (row.op_kind === 'delete' || row.entity_kind === 'annotation' || this.parents.get(row.op_id)?.digest === row.digest)) continue;
+          await this.load(tx, row);
           const code = await this.invalidOp(row);
-          if (!code) continue;
-          await this.isolate(tx, row, code);
-          heads.delete(k);
+          if (code) {
+            await this.isolate(tx, row, code);
+            heads.delete(k);
+            continue;
+          }
+          await this.parentKey(tx, row);
+          row.payload = '';
         }
       }
       for (const [k, row] of heads) {
@@ -943,6 +967,10 @@ class Session {
         if (blocked) {
           waiting += 1;
           continue;
+        }
+        if (lean) {
+          if (batch.length >= limit) break;
+          await this.load(tx, row);
         }
         if (row.status === 'pending' && Number(row.attempt_count) === 0) {
           const state = await this.state(tx, row.entity_kind, row.entity_id);

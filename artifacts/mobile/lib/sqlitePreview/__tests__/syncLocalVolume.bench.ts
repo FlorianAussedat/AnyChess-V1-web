@@ -100,7 +100,7 @@ for (const n of sizes.length ? sizes : [100, 1000, 5000]) {
   const mb: Meter = { requests: 0, up: 0, down: 0 };
   const a = await new Device(join(dir, 'a.db'), USER_A, 'sa', metered(server.transport(USER_A), ma)).open(false);
   const b = await new Device(join(dir, 'b.db'), USER_A, 'sb', metered(server.transport(USER_A), mb)).open();
-  const folders = [];
+  const folders: string[] = [];
   for (let i = 0; i < 10; i++) folders.push((await a.store.createFolder(`Dossier ${i}`)).id);
   for (let i = 0; i < n; i += 500) {
     await a.store.addGames(Array.from({ length: Math.min(500, n - i) }, (_, j) => game(i + j, folders[(i + j) % 10]!)));
