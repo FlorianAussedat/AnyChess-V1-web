@@ -2,6 +2,20 @@
 
 Tarifs relevés le 27 décembre 2026 sur les sources officielles : [pricing](https://supabase.com/pricing), [taille de base et disque](https://supabase.com/docs/guides/platform/manage-your-usage/database-size), [egress](https://supabase.com/docs/guides/platform/manage-your-usage/egress). Aucun projet Supabase n’a été interrogé ni modifié pour ce lot.
 
+## Orientation
+
+Le forfait gratuit n’est pas une contrainte d’architecture. Une offre payante sera envisagée lorsque l’usage réel le justifiera. Aucun abonnement ni changement d’offre n’est engagé.
+
+Priorités, dans l’ordre :
+
+1. Fiabilité et intégrité des données.
+2. Sécurité et isolation des utilisateurs.
+3. Performances.
+4. Maintenabilité et évolutivité.
+5. Maîtrise des coûts.
+
+Les choix d’économie retenus servent aussi la fiabilité ou les performances : lecture incrémentale, une seule ligne par entité, encodage compact des parties. La rétention de 180 jours, les accusés durables et l’isolation RLS ne sont pas réduits pour tenir dans un quota.
+
 ## Tarifs et quotas
 
 | Ressource | Gratuit | Pro, 25 USD / mois |
@@ -117,3 +131,19 @@ Le passage au payant est probable entre 100 et 200 utilisateurs actifs. Avec l�
 - **Utilisateurs inactifs** : ils ne génèrent plus de trafic, mais leur état reste en base. Après 180 jours, accusés et tombstones sont purgés. Un parc de 1 000 actifs avec 3 000 inactifs occuperait environ 10 Go.
 - **Anciens services** : `user_documents`, avatars et fonctions Edge partagent les mêmes quotas. Leur poids actuel est négligeable. Il ne faut pas écrire les mêmes données dans les deux systèmes.
 - **Second projet** : l’organisation compte déjà deux projets. Sur Pro, garder le second coûterait 10 USD de plus par mois.
+
+## Transition vers une offre payante
+
+Le changement d’offre se fait au niveau de l’organisation Supabase. Le projet, son URL, ses clés, les comptes et le schéma restent les mêmes. Aucune migration de données ni nouvelle version de l’application n’est nécessaire.
+
+1. Suivre chaque mois la taille de base, le stockage fichier, l’egress et la charge du compute.
+2. Préparer la décision vers 70 % d’un quota gratuit, ou plus tôt si l’absence de sauvegarde automatique de la base ou le risque de pause devient inacceptable.
+3. Passer l’organisation à Pro après accord du propriétaire. Décider alors du sort du second projet, facturé 10 USD de plus par mois.
+4. Garder le plafond de dépense actif au départ et le réévaluer selon l’usage.
+5. Augmenter le compute seulement sur mesure de charge.
+
+Les limites propres à AnyChess sont indépendantes de l’offre. `quota_bytes` se règle par espace en base, sans changement de protocole. Il protège contre un abus et ne vise pas à rester sous 500 Mo.
+
+## Croissance des coûts
+
+Le coût croît à peu près linéairement avec le nombre de parties stockées. Le contrat n’utilise ni Realtime, ni fonction Edge, ni interrogation périodique en arrière-plan. Les points à surveiller à grande échelle sont le compactage, à découper par tranches, et l’accumulation des comptes inactifs.

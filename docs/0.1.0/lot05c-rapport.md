@@ -7,6 +7,10 @@
 - [Coûts et volumétrie](lot05c-couts-volumetrie.md).
 - [Tests et validation](lot05c-tests-validation.md).
 
+## Orientation Supabase
+
+L’architecture privilégie l’intégrité, la sécurité, les performances et la maintenabilité avant les coûts. Le passage à une offre payante se fera sur le même projet, sans migration ni refonte. Aucun changement d’offre n’est engagé.
+
 ## Décisions à arbitrer
 
 | # | Sujet | Proposition |

@@ -21,6 +21,8 @@ flowchart LR
   A --> S
 ```
 
+Les priorités sont, dans l’ordre, l’intégrité des données, la sécurité et l’isolation, les performances, la maintenabilité, puis les coûts. Le forfait gratuit de Supabase n’est pas une contrainte d’architecture.
+
 Principes :
 
 - SQLite reste l’autorité locale. Le serveur conserve l’état courant du compte, une ligne par entité.
