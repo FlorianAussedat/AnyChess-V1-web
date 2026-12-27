@@ -17,6 +17,7 @@ import {
   SQLITE_PREVIEW_OWNER,
   SQLITE_PREVIEW_SCHEMA,
 } from './constants.ts';
+import { sha256Bytes } from './backupDigest.ts';
 import { assertSyncFoundationScope } from './sync/migrate.ts';
 import { MOVE_COMMENT_KIND_PREFIX } from './sync/annotations.ts';
 
@@ -148,6 +149,21 @@ function assertGameHistory(rawPgn: string, moves: unknown[], initialFen: string)
       throw new Error('sqlitepreview_backup_business_mismatch:pgn_history');
     }
   }
+}
+
+/**
+ * Histories already accepted in this process, by the SHA-256 of their exact
+ * inputs. A backup or restore validates the same games several times.
+ */
+const acceptedHistories = new Set<string>();
+const ACCEPTED_HISTORIES_MAX = 50_000;
+
+async function checkGameHistory(rawPgn: string, moves: unknown[], movesJson: string, initialFen: string) {
+  const key = await sha256Bytes(new TextEncoder().encode(JSON.stringify([rawPgn, movesJson, initialFen])));
+  if (acceptedHistories.has(key)) return;
+  assertGameHistory(rawPgn, moves, initialFen);
+  if (acceptedHistories.size >= ACCEPTED_HISTORIES_MAX) acceptedHistories.clear();
+  acceptedHistories.add(key);
 }
 
 /** Opening files are validated by the historical repertoire engine, including variations. */
@@ -353,7 +369,7 @@ export async function validateGuestSnapshot(
       [game.workspace_id, game.generation, game.id],
     );
     if (!source?.raw_pgn) throw new Error('sqlitepreview_backup_business_mismatch');
-    assertGameHistory(source.raw_pgn, moves, game.initial_fen);
+    await checkGameHistory(source.raw_pgn, moves, game.moves_json, game.initial_fen);
     if (source.provenance_json) parseJson(source.provenance_json, 'provenance_json');
     if (game.has_variations === 1) {
       const pgnHasVariation = source.raw_pgn.includes('(');

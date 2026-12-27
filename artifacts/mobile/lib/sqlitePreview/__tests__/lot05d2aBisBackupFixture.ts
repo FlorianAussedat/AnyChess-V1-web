@@ -1,4 +1,5 @@
 /** Product local and cloud backup flows around a Device, with an in-memory storage. */
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { publishGenerationBackup } from '../generationBackupProtocol.ts';
 import { admitGuestAccessForTests, closeGuestDatabaseForTests, setGuestDatabaseOpenerForTests } from '../guestAccess.ts';
@@ -39,6 +40,22 @@ export class Bucket implements SqliteCloudBackupRemote {
     const saved = { ...rest, createdAtIso: '2026-12-27T00:00:00.000Z' };
     this.rows.push(saved);
     return saved;
+  }
+}
+
+/** Same bucket with objects on disk, so that memory measurements exclude the storage. */
+export class DiskBucket extends Bucket {
+  private readonly folder: string;
+  constructor(folder: string) { super(); this.folder = folder; }
+  private file(path: string) { return join(this.folder, encodeURIComponent(path)); }
+  override async upload(path: string, bytes: Uint8Array) {
+    await super.upload(path, bytes);
+    writeFileSync(this.file(path), bytes);
+    this.objects.set(path, new Uint8Array(0));
+  }
+  override async download(path: string) {
+    if (!this.objects.has(path)) throw new SqliteCloudBackupError('sqlite_cloud_backup_download_failed');
+    return new Uint8Array(readFileSync(this.file(path)));
   }
 }
 

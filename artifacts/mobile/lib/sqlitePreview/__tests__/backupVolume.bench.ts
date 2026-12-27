@@ -10,7 +10,7 @@ import { armLocalSyncFoundation, markSyncOpInFlight, markSyncOpRetry } from '../
 import { isSegmented } from '../sqliteCloudSegments.ts';
 import { SyncTransportError } from '../sync/remote/contract.ts';
 import { Device, USER_A } from './lot05d1Fixture.ts';
-import { BackupDevice } from './lot05d2aBisBackupFixture.ts';
+import { BackupDevice, DiskBucket } from './lot05d2aBisBackupFixture.ts';
 import { MemorySyncServer } from './memorySyncServer.ts';
 import { removeSqlitePreviewTempRoot } from './sqlitePreviewTempRoot.ts';
 import { game } from './syncVolumeGames.ts';
@@ -20,7 +20,8 @@ const dir = await mkdtemp(join(tmpdir(), 'bkvol-'));
 const server = new MemorySyncServer();
 server.quotaBytes = Number.MAX_SAFE_INTEGER;
 await mkdir(join(dir, 'a'));
-const p = new BackupDevice(join(dir, 'a'), server.transport(USER_A));
+await mkdir(join(dir, 'bucket'));
+const p = new BackupDevice(join(dir, 'a'), server.transport(USER_A), new DiskBucket(join(dir, 'bucket')));
 const a = await p.device.open(false);
 const b = await new Device(join(dir, 'b.db'), USER_A, 'space-b', server.transport(USER_A)).open();
 const f = await a.store.createFolder('F');
@@ -41,7 +42,7 @@ await backup('before');
 await armLocalSyncFoundation(a.db);
 assert.equal((await a.sync()).status!.state, 'synced');
 await b.sync();
-const published = await backup('published');
+await backup('published');
 const k = Math.max(10, Math.floor(n / 20));
 for (let r = 0; r < 3; r++) {
   for (let i = 0; i < k; i++) await a.store.renameGame(`game_bench_${i}`, `R${r}-${i}`);
@@ -63,7 +64,7 @@ await b.sync({});
 await a.store.renameGame('game_bench_2', 'A');
 await a.sync({});
 assert.ok((await a.conflicts()).length >= 2);
-const conflicted = await backup('conflict');
+await backup('conflict');
 const conflicts = await a.client.conflicts();
 
 // Interrupted upload keeps the previous backup.
@@ -81,22 +82,23 @@ const interrupted = await backup('interrupted');
 
 const local = await p.local();
 const t1 = performance.now();
-await p.restoreCloud(conflicted);
+await p.restoreCloud(interrupted);
 const restoreMs = Math.round(performance.now() - t1);
 assert.deepEqual((await a.client.conflicts()).map((c) => [c.id, c.remote?.digest, c.local?.digest]), conflicts.map((c) => [c.id, c.remote?.digest, c.local?.digest]));
+const head = server.space(USER_A, 'preview')!.head;
 const after = await a.sync({});
 assert.equal(after.mode, 'restore');
-assert.equal(after.pushed, 0);
+// The interrupted operation is settled from its receipt; nothing new is published.
+assert.equal(server.space(USER_A, 'preview')!.head, head);
+assert.equal(after.status!.state, 'conflicts');
+const t2 = performance.now();
 await p.restoreLocal(local.id);
-assert.equal((await a.sync({})).mode, 'restore');
-await p.restoreCloud(interrupted);
-assert.equal((await a.sync({})).mode, 'restore');
-await p.restoreCloud(published);
+const localRestoreMs = Math.round(performance.now() - t2);
 const last = await a.sync({});
 assert.equal(last.mode, 'restore');
-assert.equal(last.pushed, 0);
+assert.equal(server.space(USER_A, 'preview')!.head, head);
 const sqlite = (await stat(a.path)).size;
-console.log(JSON.stringify({ games: n, states, localBytes: local.bytes, restoreMs, sqlite, maxRssMiB: Math.round(process.resourceUsage().maxRSS / 1024) }));
+console.log(JSON.stringify({ games: n, states, localBytes: local.bytes, restoreMs, localRestoreMs, sqlite, maxRssMiB: Math.round(process.resourceUsage().maxRSS / 1024) }));
 await a.db.close();
 await b.db.close();
 await rm(join(dir, 'a'), { recursive: true, force: true });

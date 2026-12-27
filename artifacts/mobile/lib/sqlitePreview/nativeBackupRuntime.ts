@@ -239,6 +239,20 @@ async function validateNativeSnapshot(path: string, spaceId: string, generation:
   }
 }
 
+/**
+ * The online backup copies free pages too. Reclaim them in the copy, which no
+ * other connection uses. A failure leaves the copy as it was.
+ */
+async function compactCandidate(dest: { execAsync(sql: string): Promise<void>; getFirstAsync<T>(sql: string): Promise<T | null> }) {
+  try {
+    const free = Number((await dest.getFirstAsync<{ freelist_count: number }>('PRAGMA freelist_count'))?.freelist_count ?? 0);
+    const pages = Number((await dest.getFirstAsync<{ page_count: number }>('PRAGMA page_count'))?.page_count ?? 0);
+    if (free > 256 && free * 10 > pages) await dest.execAsync('VACUUM');
+  } catch {
+    // Compaction is optional.
+  }
+}
+
 async function snapshotLiveGuest(sourceDb: string, candidate: string): Promise<void> {
   const { backupAdmittedOwnerDatabase } = await import('./guestAccess.ts');
   const { admittedGuestSpace } = await import('./guestAccess.ts');
@@ -259,6 +273,7 @@ async function snapshotLiveGuest(sourceDb: string, candidate: string): Promise<v
   const dest = await sqlite.openDatabaseAsync(name, { useNewConnection: true }, directory);
   try {
     await backupAdmittedOwnerDatabase(dest);
+    await compactCandidate(dest);
   } finally {
     await dest.closeAsync();
   }
