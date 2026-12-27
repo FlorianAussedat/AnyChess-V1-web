@@ -2,30 +2,41 @@
 
 ## Garantie
 
-Lorsque la fondation est armée, la mutation métier et l’opération sortante sont dans la même transaction. Si l’outbox échoue, la mutation est annulée. Sans réseau, l’écriture locale reste possible.
-
-Lorsque la fondation est désarmée, la mutation métier réussit et aucune opération n’est enregistrée.
+Lorsque la fondation est armée, la mutation métier et l’opération sortante sont dans la même transaction. Si l’outbox échoue, la mutation est annulée. Lorsque la fondation est désarmée, aucune opération n’est enregistrée.
 
 ## Identité
 
-Chaque opération a un `op_id` stable. La séquence `(owner_id, app_id, seq)` est déterministe. Le propriétaire et la variante isolent les lignes.
+Chaque opération a un `op_id` stable. La séquence `(owner_id, app_id, seq)` est unique et croissante. Le propriétaire de la session doit être celui de la base, et `app_id` doit correspondre à l’application en cours. Ces contrôles s’appliquent à l’enregistrement, à la lecture et à chaque transition.
 
 ## Regroupement
 
-Une opération encore `pending` pour la même entité est mise à jour sur place. Son `op_id` et sa `base_revision` restent ceux de la première écriture non publiée. Une opération déjà `in_flight` n’est pas regroupée : la modification suivante crée une nouvelle opération.
+Seule une opération `pending` jamais envoyée (`attempt_count = 0`) est mise à jour sur place. Une création regroupée reste une création. La charge décrit l’entité complète. La révision ne recule jamais.
 
-Les opérations acquittées de plus de 180 jours peuvent être purgées. Les opérations en attente ne sont pas purgées.
+Une opération envoyée (`in_flight`, `retry`, `acked`) n’est jamais réécrite. La modification suivante crée une nouvelle opération, qui ne peut partir qu’après l’acquittement de la précédente.
 
 ## Statuts
 
-`pending`, `in_flight`, `acked`, `retry`, `conflict`, `blocked`.
+| Depuis | Vers |
+| --- | --- |
+| `pending` | `in_flight`, `conflict`, `blocked` |
+| `retry` | `in_flight`, `conflict`, `blocked` |
+| `in_flight` | `acked`, `retry`, `conflict`, `blocked` |
+| `conflict` | `blocked` |
+| `blocked` | aucun |
+| `acked` | aucun |
 
-Transitions autorisées : `pending` et `retry` vers `in_flight`, `conflict` ou `blocked` ; `in_flight` vers `acked`, `retry`, `conflict` ou `blocked` ; `conflict` seulement vers `blocked`. `acked` et `blocked` ne sortent pas. Un conflit non résolu ne redevient pas une opération envoyable.
+Un conflit non résolu retient toutes les opérations de l’entité. Chaque mutation suivante est conservée comme une version distincte dans `sync_conflicts`.
 
-Une opération n’est acquittée que depuis `in_flight`, avec une preuve liée à son empreinte. Le lot 05B n’envoie rien au serveur. La preuve de test n’est pas un accusé distant.
+## Acquittement
 
-Une opération `in_flight` ou `acked` n’est pas réécrite. La mutation suivante crée une autre opération. Le propriétaire de la base et la variante Preview ou Dev sont vérifiés avant chaque transition. La recréation d’une entité encore tombstone est enregistrée en conflit, et le tombstone reste.
+Uniquement depuis `in_flight`, avec la preuve `ack:<op_id>:<digest>`. Une révision distante fournie fait avancer `remote_revision` et `base_revision`. Rejouer la même preuve est sans effet. Une autre preuve est refusée. Le lot 05B n’envoie rien au serveur.
+
+## Tombstones
+
+Recréer un dossier ou une partie supprimés produit un conflit et conserve le tombstone. Un commentaire de coup est un emplacement réutilisable de sa partie : il peut être recréé avec une révision supérieure.
+
+Les opérations acquittées de plus de 180 jours peuvent être purgées sans réutiliser leurs séquences. Un tombstone de plus de 180 jours n’expire que si aucune opération ni aucun conflit ne reste ouvert pour son entité. Les conflits n’expirent pas.
 
 ## Avant l’activation future
 
-Les données déjà présentes n’ont pas d’historique d’outbox. La première publication devra lire l’état courant, pas supposer que chaque ancienne modification a une opération.
+Les données déjà présentes n’ont pas d’historique d’outbox. La première publication devra lire l’état courant.

@@ -21,16 +21,7 @@ Les modifications faites avant l’armement n’ont pas d’entrée d’outbox. 
 
 ## Lot 04 bis
 
-Au moment de ce lot, aucune branche ni PR de lot 04 bis n’était ouverte. Les fichiers partagés restent :
-
-- `schemaGuard.ts`
-- `sqliteCloudLogicalDigest.ts`
-- `guestSnapshotValidate.ts`
-- `guestBackupSession.ts`
-- `sqliteCloudBackupSession.ts`
-- `sqliteCloudRestoreProtocol.ts`
-
-Le lot 05B ne doit pas être fusionné avant que les protections du lot 04 bis soient intégrées et que leur compatibilité soit vérifiée. Le digest logique passe à la version 2 et inclut `game_annotations.revision` lorsqu’elle existe. Les tables techniques sont exclues de cette empreinte.
+Le lot 04 bis (#268) est intégré depuis `d885c242f5467e85e55204bdaa6a4199eec69888`. Le journal cloud atomique, la vérification des doublons et les tests permanents du lot 04 bis sont conservés. Voir [la fiabilisation](lot05b-fiabilisation.md).
 
 ## Hors périmètre
 
