@@ -1,6 +1,10 @@
+import assert from 'node:assert/strict';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { libraryReaderGame, updateReaderGameInLibrary } from '../../gameLibrary/saveReaderGameToLibrary.ts';
+import { parseReaderPgn } from '../../gameReader/parseReaderPgn.ts';
+import type { ReaderGame } from '../../gameReader/types.ts';
 import { NodeOpeningsSqlDatabase } from '../../openingsSqlite/NodeOpeningsSqlDatabase.ts';
 import { createAccountSpace, openAccountSpace } from '../accountSpace.ts';
 import { createDetachedGuestGameLibraryStoreForTests, type GuestLibraryStore } from '../guestLibraryStore.ts';
@@ -160,4 +164,12 @@ export async function world(run: (w: World) => Promise<void>) {
     for (const d of devices) await d.db.close().catch(() => undefined);
     await removeSqlitePreviewTempRoot(dir);
   }
+}
+
+export async function replaceLine(d: Device, id: string, pgn: string) {
+  const current = libraryReaderGame((await d.store.getGame(id))!);
+  const parsed = parseReaderPgn(pgn, { id });
+  assert.ok(parsed.ok);
+  const next: ReaderGame = { ...parsed.game, headers: current.headers, result: current.result, libraryStamp: current.libraryStamp, libraryBase: current.libraryBase };
+  await updateReaderGameInLibrary({ gameId: id, game: next, store: d.store });
 }

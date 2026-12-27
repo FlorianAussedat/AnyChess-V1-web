@@ -89,6 +89,25 @@ export class LibrarySyncAdapter implements SyncLocalAdapter {
     );
   }
 
+  /** Same target comparison for blocking, durable waiting and atomic replacement. */
+  private async staleComments(db: OpeningsSqlDatabase, space: string, game: GamePayload) {
+    const row = await db.getFirst<{ moves_json: string; initial_fen: string }>(
+      'SELECT moves_json, initial_fen FROM games WHERE workspace_id = ? AND generation = ? AND id = ?', [space, G, game.id],
+    );
+    if (!row) return null;
+    const stale = new Map<number, string>();
+    const before = storedMoves(row.moves_json);
+    const local = commentsOf(before);
+    if (!local.size) return stale;
+    const incoming = game.moves.map(decodeMove);
+    const shared = sharedPrefix(row.initial_fen, before, game.initialFen, incoming);
+    for (const ply of local.keys()) {
+      if (annotationPly(incoming[ply - 1]) !== ply) stale.set(ply, 'move_missing');
+      else if (ply > shared) stale.set(ply, 'target_mismatch');
+    }
+    return stale;
+  }
+
   async blocked(db: OpeningsSqlDatabase, entity: RemoteEntity): Promise<string | null> {
     const space = await this.space(db);
     const kind = entity.entityKind as LibraryKind;
@@ -137,22 +156,28 @@ export class LibrarySyncAdapter implements SyncLocalAdapter {
       if (target !== a.target) return 'target_mismatch';
     }
     if (kind === 'game') {
-      const row = await db.getFirst<{ moves_json: string; initial_fen: string }>('SELECT moves_json, initial_fen FROM games WHERE workspace_id = ? AND generation = ? AND id = ?', [space, G, id]);
-      if (row) {
-        const before = storedMoves(row.moves_json);
-        const local = commentsOf(before);
-        if (local.size) {
-          const g = payload as GamePayload;
-          const incoming = g.moves.map(decodeMove);
-          const shared = sharedPrefix(row.initial_fen, before, g.initialFen, incoming);
-          for (const ply of local.keys()) {
-            if (annotationPly(incoming[ply - 1]) !== ply) return 'move_missing';
-            if (ply > shared) return 'target_mismatch';
-          }
-        }
-      }
+      const stale = await this.staleComments(db, space, payload as GamePayload);
+      return stale?.values().next().value ?? null;
     }
     return null;
+  }
+
+  // A split publication can leave the old target on either side. Only wait
+  // if the other side has no competing local edit or existing conflict.
+  async canDefer(db: OpeningsSqlDatabase, entity: RemoteEntity, reason: string): Promise<boolean> {
+    if (reason !== 'move_missing' && reason !== 'target_mismatch') return false;
+    if (entity.entityKind === 'annotation') {
+      const id = parseAnnotationId(entity.entityId);
+      return !!id && !(await this.unsettled(db, 'game', id.gameId));
+    }
+    if (entity.entityKind !== 'game') return false;
+    const game = decodeLibraryPayload('game', entity.entityId, entity.payload) as GamePayload;
+    const stale = await this.staleComments(db, await this.space(db), game);
+    if (!stale?.size) return false;
+    for (const ply of stale.keys()) {
+      if (await this.unsettled(db, 'annotation', annotationId(game.id, ply))) return false;
+    }
+    return true;
   }
 
   async regroup(db: OpeningsSqlDatabase, parent: RemoteEntity, children: RemoteEntity[]): Promise<boolean> {
@@ -160,8 +185,8 @@ export class LibrarySyncAdapter implements SyncLocalAdapter {
     const game = decodeLibraryPayload('game', parent.entityId, parent.payload) as GamePayload;
     const folder = libraryPayloadParent('game', game.id, game);
     if (folder && !(await this.exists(db, space, 'folder', folder.id))) return false;
-    const row = await db.getFirst<{ moves_json: string; initial_fen: string }>('SELECT moves_json, initial_fen FROM games WHERE workspace_id = ? AND generation = ? AND id = ?', [space, G, game.id]);
-    if (!row) return false;
+    const stale = await this.staleComments(db, space, game);
+    if (!stale) return false;
     const replaced = new Set<number>();
     for (const child of children) {
       const id = parseAnnotationId(child.entityId);
@@ -172,12 +197,8 @@ export class LibrarySyncAdapter implements SyncLocalAdapter {
       }
       replaced.add(id.ply);
     }
-    const before = storedMoves(row.moves_json);
-    const incoming = game.moves.map(decodeMove);
-    const shared = sharedPrefix(row.initial_fen, before, game.initialFen, incoming);
-    const stale = [...commentsOf(before).keys()].filter((ply) => ply > shared || annotationPly(incoming[ply - 1]) !== ply);
-    if (stale.some((ply) => !replaced.has(ply))) return false;
-    for (const ply of stale) await writeComment(db, space, game.id, ply, null);
+    for (const ply of stale.keys()) if (!replaced.has(ply)) return false;
+    for (const ply of stale.keys()) await writeComment(db, space, game.id, ply, null);
     this.dirty = true;
     return true;
   }

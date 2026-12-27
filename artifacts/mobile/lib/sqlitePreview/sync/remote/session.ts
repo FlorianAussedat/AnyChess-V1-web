@@ -70,6 +70,7 @@ import {
   checkComplete,
   checkLookup,
   checkOpen,
+  checkEntity,
   checkPull,
   checkPush,
   checkSnapshot,
@@ -88,8 +89,8 @@ export interface SyncLocalAdapter {
   readonly payloadVersion?: number;
   /**
    * Whether `entity` can be written now. A blocked entity waits for later
-   * entities of the same stream; if it is still blocked at the end, it is kept
-   * as a conflict.
+   * entities of the same stream. Unresolved references become conflicts
+   * unless canDefer identifies an incomplete publication.
    */
   blocked?(db: OpeningsSqlDatabase, entity: RemoteEntity): Promise<string | null>;
   /**
@@ -97,6 +98,8 @@ export interface SyncLocalAdapter {
    * can be written alone. Returns false when the group cannot be written.
    */
   regroup?(db: OpeningsSqlDatabase, parent: RemoteEntity, children: RemoteEntity[]): Promise<boolean>;
+  /** Only for clean entities whose counterpart may arrive in a later cycle. */
+  canDefer?(db: OpeningsSqlDatabase, entity: RemoteEntity, reason: string): Promise<boolean>;
   /** Bounded iteration over local entities. */
   batches?(db: OpeningsSqlDatabase): AsyncIterable<LocalEntity[]>;
   ids?(db: OpeningsSqlDatabase): AsyncIterable<Array<Pick<LocalEntity, 'entityKind' | 'entityId'>>>;
@@ -124,6 +127,8 @@ export type SyncCycleReport = {
   conflicts: number;
   rejected: number;
   seeded: number;
+  /** Remote entities awaiting a compatible game or annotation. */
+  dependencies: number;
   /** Operations waiting for remote space. */
   deferred: number;
   /** Operations waiting for a parent or child entity. */
@@ -151,6 +156,7 @@ type StateRow = {
   revision_counter: number;
 };
 
+const DEPENDENCY_PREFIX = 'remote_dependency:';
 const WHERE = 'owner_id = ? AND app_id = ? AND entity_kind = ? AND entity_id = ?';
 const keyOf = (kind: string, id: string) => `${kind}\n${id}`;
 const running = new WeakMap<OpeningsSqlDatabase, Promise<unknown>>();
@@ -197,7 +203,7 @@ class Session {
   private readonly checked = new Map<string, string>();
   private deferredRemote = new Map<string, RemoteEntity>();
   private readonly report: SyncCycleReport = {
-    mode: null, pulled: 0, pushed: 0, conflicts: 0, rejected: 0, seeded: 0, deferred: 0, waiting: 0, awaitingConfirmation: 0,
+    mode: null, dependencies: 0, pulled: 0, pushed: 0, conflicts: 0, rejected: 0, seeded: 0, deferred: 0, waiting: 0, awaitingConfirmation: 0,
     consent: 'not_requested', verification: 'none',
   };
 
@@ -281,8 +287,10 @@ class Session {
       throw new SyncTransportError('reconcile_required');
     } else {
       await this.settleSent(null);
+      await this.resumeDependencies();
     }
     if (opened.state === 'reconciling' || opened.head !== cursor) await this.pullAll();
+    this.report.dependencies = this.deferredRemote.size;
     await this.verifyState();
     await this.pushAll();
     this.report.consent = await readPublicationConsent(this.db, this.scope.ownerId);
@@ -327,6 +335,21 @@ class Session {
     await writeSyncMeta(this.db, SYNC_META_REPAIR, '1');
   }
 
+  // One row per unresolved entity in this account database. A new snapshot
+  // rebuilds the inbox from scratch, including after restore or discontinuity.
+  private async resumeDependencies() {
+    if (!this.o.adapter.canDefer) return;
+    const rows = await this.db.getAll<{ key: string }>('SELECT key FROM sync_meta WHERE key GLOB ?', [DEPENDENCY_PREFIX + '*']);
+    for (const { key } of rows) {
+      const entity: RemoteEntity = JSON.parse((await readSyncMeta(this.db, key))!);
+      await checkEntity(entity);
+      this.check(entity);
+      const id = keyOf(entity.entityKind, entity.entityId);
+      if (key !== DEPENDENCY_PREFIX + id) throw new InvalidSyncResponse('dependency_key');
+      this.deferredRemote.set(id, entity);
+    }
+  }
+
   /** Compares the local view of live remote entities with the server checksum. */
   private async verifyState() {
     const scope = [this.scope.ownerId, this.scope.appId];
@@ -342,8 +365,12 @@ class Session {
     );
     let total = 0n;
     for (const row of rows) {
+      if (this.deferredRemote.has(keyOf(row.entity_kind, row.entity_id))) continue;
       if (!row.digest) return;
       total = addStateTerm(total, entityStateTerm(row.entity_kind, row.entity_id, Number(row.base_revision), row.digest));
+    }
+    for (const e of this.deferredRemote.values()) {
+      if (!e.deleted) total = addStateTerm(total, entityStateTerm(e.entityKind, e.entityId, e.revision, e.digest));
     }
     if (formatStateHash(total) !== this.stateHash) {
       await this.markRepair();
@@ -366,6 +393,17 @@ class Session {
       [this.scope.ownerId, this.scope.appId, cursor, Date.now()],
     );
     await writeSyncMeta(tx, SYNC_META_CONTINUITY, cursor);
+  }
+
+  private async checkpointPull(tx: OpeningsSqlDatabase, cursor: string) {
+    // Never advance past a dependency without committing its payload as well.
+    await this.writeCursor(tx, cursor);
+    if (this.o.adapter.canDefer) {
+      await tx.run('DELETE FROM sync_meta WHERE key GLOB ?', [DEPENDENCY_PREFIX + '*']);
+      for (const [id, entity] of this.deferredRemote) {
+        await writeSyncMeta(tx, DEPENDENCY_PREFIX + id, JSON.stringify(entity));
+      }
+    }
   }
 
   /** A restore or owner change during a request discards the response. */
@@ -563,7 +601,7 @@ class Session {
       this.floor = Math.max(this.floor, floor.seq);
       for (const entity of page.entities) this.check(entity);
       await this.applyPage(page.entities, mode, !mode && !page.hasMore, async (tx) => {
-        if (!mode && !this.deferredRemote.size) await this.writeCursor(tx, page.cursor);
+        if (!mode && (!this.deferredRemote.size || !page.hasMore)) await this.checkpointPull(tx, page.cursor);
         else if (mode && this.regressed) await this.saveMode(tx, 'discontinuity');
       });
       for (const entity of page.entities) seen?.add(keyOf(entity.entityKind, entity.entityId));
@@ -627,8 +665,10 @@ class Session {
         }
         if (last) {
           for (const [k, entity] of queue) {
+            const reason = (await adapter.blocked!(tx, entity)) ?? 'reference_unresolved';
+            if (await adapter.canDefer?.(tx, entity, reason) && await this.cleanlySynced(tx, [entity], current())) continue;
             queue.delete(k);
-            await this.refuseRemote(tx, entity, (await adapter.blocked!(tx, entity)) ?? 'reference_unresolved', current());
+            await this.refuseRemote(tx, entity, reason, current());
           }
         }
         await after(tx);
@@ -751,7 +791,7 @@ class Session {
       if (consentWithheld(await this.consent(tx))) return false;
       if (mode === 'discontinuity') await this.holdAll(tx);
       await this.settleLocalOnly(tx, mode, seen);
-      await this.writeCursor(tx, cursor);
+      await this.checkpointPull(tx, cursor);
       await this.saveMode(tx, mode);
       return true;
     });

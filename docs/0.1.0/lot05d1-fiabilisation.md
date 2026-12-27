@@ -142,3 +142,81 @@ La version 2 n’ayant jamais été déployée, elle est modifiée sur place.
 ## 10. Verdict
 
 **GO** pour un nouveau contre-audit. **NO-GO** pour l’activation produit, toute migration distante, une APK, 05D.2 ou 05E sans nouvelle décision.
+
+## 11. Deuxième passe après le contre-audit de 3099b859
+
+### Reproduction et résultat après redémarrage
+
+A remplace `1. d4 d5 2. c4 {old} *` par `1. d4 Nf6 2. Nc3 {new} *`.
+B connaît la première ligne. C démarre à vide. Les deux lisent le serveur après
+validation de la partie et avant retour de la première réponse à A. La perte de
+cette réponse donne le même résultat après reprise.
+
+| Installation | Avant | Après |
+| --- | --- | --- |
+| A | Nc3, new, 0 version en conflit | Nc3, new, 0 |
+| B | c4, old, 4 versions en conflit | Nc3, new, 0 |
+| C | Nc3, commentaire absent, 2 versions en conflit | Nc3, new, 0 |
+
+### Décision
+
+La dernière page termine une lecture. Le serveur peut encore recevoir les
+annotations dans plusieurs envois. La conversion systématique des dépendances
+bloquées en conflits à cette frontière empêchait les révisions suivantes de
+déclencher le regroupement. Une transaction limitée à un envoi ne couvre ni
+le dépassement des 50 opérations ni le quota. Un manifeste de publication
+nécessiterait de modifier les deux serveurs et la reprise des groupes abandonnés.
+
+La session prolonge donc sa file interpages dans SQLite. Le curseur et les
+entrées `remote_dependency:…` de `sync_meta` sont validés ensemble dans la base
+du compte. Une entrée conserve la dernière révision distante et sa charge par
+identité. Au retour, la session vérifie le format et le digest et fusionne les
+révisions reçues. Le contrôle de l'état serveur utilise la révision en attente
+à la place de la base locale correspondante, sans avancer cette base. Une
+réconciliation complète reconstruit la file à partir de l'instantané. Ces
+données de protocole restent exclues du digest métier.
+
+Seuls un coup manquant ou une cible incompatible peuvent attendre, avec
+contrôle de la base locale, des opérations et conflits des entités liées.
+En cas de rupture de continuité, la session conserve la politique de conflit.
+B garde ses anciennes annotations sur leur ligne. C peut voir la nouvelle
+ligne sans afficher de commentaire périmé. Le regroupement vérifie toutes
+les cibles remplacées avant de modifier la bibliothèque dans la transaction.
+Les suppressions, la validation du préfixe, les acquittements et le consentement
+suivent le protocole existant. Le compteur `dependencies` expose l'attente.
+Sans nouvelle révision, aucun sondage supplémentaire ni délai de résolution
+ne se déclenche. Si l'émetteur ne reprend jamais ou reste à court de quota,
+l'attente peut durer. Les conflits déjà enregistrés par les anciennes versions
+ne sont pas reclassés automatiquement.
+
+### Tests et limites
+
+Les sept cas supplémentaires couvrent l'interception exacte, la réponse perdue,
+la sortie d'un processus enfant avant le deuxième envoi, le quota puis sa levée,
+le raccourcissement, le remplacement de 53 annotations et une édition concurrente.
+Les vérifications portent sur le contenu, le lecteur, les projections, les
+conflits, l'outbox, le nombre de changements serveur et un cycle à vide.
+La sonde SQL v2 reproduit la lecture intermédiaire sur trois bibliothèques avec
+pages unitaires et réouverture. Aucune modification du contrat SQL.
+
+| Validation locale | Résultat |
+| --- | --- |
+| 05C | 83/83 |
+| 05D.1 | 24/24 et 23/23 |
+| PGlite | 59 étapes de parité 05C, 38 cas v2 et scénario à trois installations |
+
+### Découpage ultérieur de la réconciliation
+
+Les lectures par lots et le chargement différé des charges de l'outbox restent
+en place. La session garde encore les dépendances non résolues en mémoire et
+la finalisation des absences locales peut occuper une grande transaction.
+Pour borner cette étape, persister les identités vues par génération et un
+point de reprise par phase (instantané, rattrapage, absences, finalisation).
+Parcourir les identités par clé stable avec budgets en lignes et en octets.
+Valider chaque tranche avec son dernier identifiant, ses décisions idempotentes
+et ses dépendances. Relire le propriétaire, l'installation, les époques, le
+consentement et les révisions locales à chaque reprise. Invalider le parcours
+si la génération change. Garder la bascule métier d'une partie indivisible,
+avec préparation sur disque pour les grands groupes. Confirmer le curseur
+final au serveur une fois toutes les phases validées. Tester les interruptions
+de chaque côté des validations et mesurer mémoire maximale et durée de verrou.

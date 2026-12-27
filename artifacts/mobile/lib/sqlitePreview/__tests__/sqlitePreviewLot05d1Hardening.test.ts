@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { copyFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath, URL } from 'node:url';
+import { deserialize, serialize } from 'node:v8';
+import { copyFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { Chess } from 'chess.js';
@@ -19,7 +22,7 @@ import { validateGuestSnapshot } from '../guestSnapshotValidate.ts';
 import { annotationTarget } from '../sync/libraryEntities.ts';
 import { listSyncConflictVersions } from '../sync/outbox.ts';
 import { captureSyncStateBeforeRestore, reconcileSyncStateAfterRestore } from '../sync/restore.ts';
-import { Device, FEN_PGN, PLAIN_PGN, RICH_PGN, USER_A, world, type World } from './lot05d1Fixture.ts';
+import { Device, FEN_PGN, PLAIN_PGN, RICH_PGN, USER_A, world, replaceLine, type World } from './lot05d1Fixture.ts';
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
@@ -41,14 +44,6 @@ async function extend(d: Device, id: string, from: string, to: string) {
   const tree = await reader(d, id);
   const last = mainLineNodeIds(tree).at(-1)!;
   const next = playMoveOnReader(goToNode(createGameReaderState(tree), last), from, to).game;
-  await updateReaderGameInLibrary({ gameId: id, game: next, store: d.store });
-}
-
-async function replaceLine(d: Device, id: string, pgn: string) {
-  const current = await reader(d, id);
-  const parsed = parseReaderPgn(pgn, { id });
-  assert.ok(parsed.ok);
-  const next: ReaderGame = { ...parsed.game, headers: current.headers, result: current.result, libraryStamp: current.libraryStamp, libraryBase: current.libraryBase };
   await updateReaderGameInLibrary({ gameId: id, game: next, store: d.store });
 }
 
@@ -478,4 +473,121 @@ describe('Lot 05D.1 interactions', () => {
       assert.equal(w.server.entities(USER_A, 'preview').filter((e) => e.entityKind === 'game').length, 2);
     });
   });
+});
+
+function annotatedLine(first: string, label: string) {
+  const board = new Chess();
+  board.move(first);
+  for (let i = 1; i < 54; i++) {
+    const moves = board.moves();
+    board.move(moves[(i * 13) % moves.length]);
+    board.setComment(label + (i + 1));
+  }
+  return board.pgn();
+}
+
+describe('Lot 05D.1 publications spanning multiple pushes', () => {
+  for (const scenario of ['normal', 'lost ack', 'stop', 'quota', 'shorter', 'many', 'concurrent']) {
+    it(scenario, async () => world(async (w) => {
+      const { a, b } = await pair(w);
+      const many = scenario === 'many';
+      const shorter = scenario === 'shorter';
+      const old = many ? annotatedLine('d4', 'old-') : shorter ? '1. d4 d5 {two} 2. c4 {old} e6 {four} *' : '1. d4 d5 2. c4 {old} *';
+      let next = shorter ? '1. d4 Nf6 {new} *' : '1. d4 Nf6 2. Nc3 {new} *';
+      if (scenario === 'quota') next = '1. d4 Nf6 2. Nc3 {new and longer} *';
+      if (many) next = annotatedLine('e4', 'note-');
+      const { id } = await a.import(old);
+      await a.sync();
+      await b.sync();
+      const before = [...w.server.backup().values()][0]!.head;
+      await replaceLine(a, id, next);
+      const count = (await a.pending()).length;
+      const c = await w.device();
+      const original = a.transport;
+      const options = scenario === 'normal' ? {} : { pageSize: 1 };
+      let pushes = 0;
+      a.use({ ...original, push: async (req) => {
+        const result = await original.push(req);
+        pushes++;
+        if (pushes === 1) {
+          assert.deepEqual(req.ops.map(o => o.entityKind), shorter ? ['game', 'annotation', 'annotation'] : ['game']);
+          for (const d of [b, c]) {
+            const report = await d.sync(options);
+            assert.ok(report.dependencies > 0);
+            assert.equal(report.conflicts, 0);
+          }
+          assert.equal((await b.store.getGame(id))!.moves[shorter ? 1 : 2]!.comment, shorter ? 'two' : many ? 'old-3' : 'old');
+          assert.ok((await c.store.getGame(id))!.moves.every(m => !m.comment));
+          if (scenario === 'lost ack') throw Error('lost ack');
+          if (scenario === 'quota') w.server.quotaBytes = 0;
+          if (scenario === 'concurrent') await b.store.updateGameMoveComment(id, 3, 'local');
+        } else {
+          assert.ok(req.ops.every(o => o.entityKind === 'annotation'));
+          if (many) {
+            for (const d of [b, c]) {
+              const report = await d.sync(options);
+              if (pushes === 2) {
+                assert.ok(report.dependencies > 0);
+                await d.restart();
+              }
+            }
+          }
+        }
+        return result;
+      } });
+      if (scenario === 'stop') {
+        const snapshot = join(w.dir, 'server.bin');
+        await writeFile(snapshot, serialize(w.server.backup()));
+        const child = spawnSync(process.execPath, [
+          '--import', fileURLToPath(new URL('../../../scripts/register-tsx-loader.mjs', import.meta.url)),
+          fileURLToPath(new URL('./lot05d1Crash.probe.ts', import.meta.url)), a.path, a.space, snapshot,
+        ], { encoding: 'utf8' });
+        assert.equal(child.status, 77, child.stderr);
+        assert.deepEqual((await a.pending()).map(op => op.status), ['in_flight']);
+        w.server.restore(deserialize(await readFile(snapshot)));
+        for (const d of [b, c]) assert.equal((await d.sync(options)).dependencies, 1);
+      } else if (scenario === 'lost ack') {
+        await assert.rejects(a.sync(), /lost ack/);
+      } else {
+        const sent = await a.sync();
+        if (scenario === 'quota') assert.equal(sent.deferred, 1);
+        if (many) assert.ok(pushes >= 3);
+      }
+      w.server.quotaBytes = Number.MAX_SAFE_INTEGER;
+      a.use(original);
+      for (const d of [a, b, c]) await d.restart();
+      if (scenario === 'stop' || scenario === 'quota' || scenario === 'lost ack') {
+        for (const d of [b, c]) {
+          const waiting = await d.sync(options);
+          assert.deepEqual([waiting.dependencies, waiting.pulled, waiting.pushed], [1, 0, 0]);
+        }
+      }
+      for (let i = 0; i < 3; i++) for (const d of [a, b, c]) await d.sync(options);
+      for (const d of [a, b, c]) {
+        if (scenario === 'concurrent' && d === b) {
+          const move = (await b.store.getGame(id))!.moves[2]!;
+          assert.equal(move.san, 'c4');
+          assert.equal(move.comment, 'local');
+          assert.ok((await b.conflicts()).length >= 2);
+          continue;
+        }
+        assert.deepEqual(await d.entities(), await a.entities());
+        assert.equal(serializeReaderGamePgn(await reader(d, id)), serializeReaderGamePgn(await reader(a, id)));
+        assert.deepEqual(await d.pending(), []);
+        assert.deepEqual(await d.conflicts(), []);
+        const moves = (await d.store.getGame(id))!.moves;
+        assert.equal(moves.at(-1)!.comment, many ? 'note-54' : scenario === 'quota' ? 'new and longer' : 'new');
+        if (many) {
+          assert.equal(moves[0]!.san, 'e4');
+          assert.deepEqual(moves.slice(1).map(m => m.comment), Array.from({ length: 53 }, (_, i) => 'note-' + (i + 2)));
+        } else {
+          assert.equal(moves.at(-1)!.san, shorter ? 'Nf6' : 'Nc3');
+        }
+        await coherent(d, id);
+        const idle = await d.sync(options);
+        assert.deepEqual([idle.pushed, idle.pulled, idle.dependencies, idle.waiting, idle.deferred], [0, 0, 0, 0, 0]);
+      }
+      assert.equal([...w.server.backup().values()][0]!.head, before + count);
+    }));
+  }
 });

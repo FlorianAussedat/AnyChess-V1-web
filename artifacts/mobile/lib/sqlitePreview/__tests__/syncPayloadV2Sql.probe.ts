@@ -13,7 +13,7 @@ import { syncPayloadDigest } from '../sync/outbox.ts';
 import { canonicalJson, isValidLibraryPayload } from '../sync/payload.ts';
 import type { RemoteOp, SyncRequestScope, SyncTransport } from '../sync/remote/contract.ts';
 import { createRpcSyncTransport } from '../sync/remote/rpcTransport.ts';
-import { Device, FEN_PGN, PLAIN_PGN, RICH_PGN, USER_A, USER_B } from './lot05d1Fixture.ts';
+import { Device, replaceLine, FEN_PGN, PLAIN_PGN, RICH_PGN, USER_A, USER_B } from './lot05d1Fixture.ts';
 import { MemorySyncServer } from './memorySyncServer.ts';
 import { removeSqlitePreviewTempRoot } from './sqlitePreviewTempRoot.ts';
 
@@ -136,6 +136,38 @@ await b.sync();
 await a.sync();
 assert.deepEqual(await a.entities(), await b.entities());
 assert.equal((await a.store.getGame(rich.id))!.displayName, 'Retour');
+
+// A reader and a fresh installation observe a committed game before its annotation.
+const split = await a.import('1. d4 d5 2. c4 {old} *');
+await a.sync();
+await b.sync();
+await replaceLine(a, split.id, '1. d4 Nf6 2. Nc3 {new} *');
+const c = await new Device(join(dir, 'c.db'), USER_A, 'sc', pgTransport(USER_A)).open();
+const transport = a.transport;
+let pushes = 0;
+a.use({
+  ...transport,
+  push: async (request) => {
+    const response = await transport.push(request);
+    if (++pushes === 1) {
+      assert.deepEqual(request.ops.map(op => op.entityKind), ['game']);
+      for (const device of [b, c]) {
+        assert.equal((await device.sync({ pageSize: 1 })).dependencies, 1);
+        await device.restart();
+      }
+    }
+    return response;
+  },
+});
+await a.sync();
+assert.equal(pushes, 2);
+for (const device of [a, b, c]) {
+  assert.equal((await device.sync({ pageSize: 1 })).dependencies, 0);
+  assert.deepEqual(await device.entities(), await a.entities());
+  assert.deepEqual(await device.conflicts(), []);
+  assert.deepEqual(await device.pending(), []);
+}
+await c.db.close();
 
 const t0 = performance.now();
 for (let i = 0; i < 50; i++) await pg.query('select anychess_sync.valid_payload_v2($1, $2, $3, false)', ['game', game.entityId, game.payload]);
