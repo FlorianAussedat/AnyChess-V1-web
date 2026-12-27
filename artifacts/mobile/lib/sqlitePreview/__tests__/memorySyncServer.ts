@@ -3,6 +3,8 @@
  * It mirrors docs/0.1.0/lot05c-supabase/anychess_sync_v1.sql.
  */
 import { syncPayloadDigest } from '../sync/outbox.ts';
+import { payloadTarget } from '../sync/libraryEntities.ts';
+import { LIBRARY_PAYLOAD_VERSION, type AnnotationPayload, type GamePayload } from '../sync/payload.ts';
 import {
   DAY_MS,
   SYNC_LIMITS,
@@ -27,6 +29,7 @@ import {
   utf8Length,
   validRemoteId,
   validateRemoteOp,
+  validatePayload,
   type CompleteReconcileRequest,
   type CompleteReconcileResponse,
   type ConflictReason,
@@ -91,6 +94,17 @@ type Space = {
   installations: Map<string, Installation>;
 };
 
+/** Rollback copy. Entities, receipts and anchors are replaced, never mutated. */
+function snapshotSpace(space: Space): Space {
+  return {
+    ...space,
+    anchors: new Map(space.anchors),
+    entities: new Map(space.entities),
+    receipts: new Map(space.receipts),
+    installations: new Map([...space.installations].map(([k, v]) => [k, { ...v }])),
+  };
+}
+
 export type Fault = { method: keyof SyncTransport; when: 'before' | 'after'; error?: SyncTransportError };
 
 const key = (kind: string, id: string) => `${kind}\n${id}`;
@@ -150,7 +164,7 @@ export class MemorySyncServer {
           if (!validRemoteId(copy.installId)) throw new SyncTransportError('invalid_request');
           const id = `${userId}/${copy.appId}`;
           const before = this.spaces.get(id);
-          const backup = before ? structuredClone(before) : undefined;
+          const backup = before ? snapshotSpace(before) : undefined;
           let response: R;
           try {
             response = await run(userId, copy);
@@ -373,6 +387,11 @@ export class MemorySyncServer {
         results.push({ opId: op.opId, outcome: 'rejected', code: 'digest_mismatch' });
         continue;
       }
+      const schema = validatePayload(op.entityKind, op.entityId, op.payloadVersion, op.payload, op.kind === 'delete');
+      if (schema) {
+        results.push({ opId: op.opId, outcome: 'rejected', code: schema });
+        continue;
+      }
       const receipt = space.receipts.get(op.opId);
       results.push(receipt ? this.replay(space, op, receipt, await remoteOpFingerprint(op)) : null);
     }
@@ -402,6 +421,8 @@ export class MemorySyncServer {
     const invalid = validateRemoteOp(op);
     if (invalid) return { opId: op.opId, outcome: 'rejected', code: invalid };
     if ((await syncPayloadDigest(op.payload)) !== op.digest) return { opId: op.opId, outcome: 'rejected', code: 'digest_mismatch' };
+    const schema = validatePayload(op.entityKind, op.entityId, op.payloadVersion, op.payload, op.kind === 'delete');
+    if (schema) return { opId: op.opId, outcome: 'rejected', code: schema };
     const fingerprint = await remoteOpFingerprint(op);
     const known = space.receipts.get(op.opId);
     if (known) return this.replay(space, op, known, fingerprint);
@@ -435,7 +456,7 @@ export class MemorySyncServer {
       if (!deleting && op.payloadVersion < current.payloadVersion) return conflict('payload_downgrade');
     }
 
-    const reference = this.referenceConflict(space, op);
+    const reference = await this.referenceConflict(space, op);
     if (reference) return conflict(reference);
 
     const payload = deleting ? '' : op.payload;
@@ -461,26 +482,31 @@ export class MemorySyncServer {
     return { opId: op.opId, outcome: 'applied', revision, changeSeq: space.head, proof: remoteAckProof(op.opId, op.digest), replayed: false };
   }
 
-  private referenceConflict(space: Space, op: RemoteOp): ConflictReason | null {
+  private async referenceConflict(space: Space, op: RemoteOp): Promise<ConflictReason | null> {
     const live = (kind: string, id: string) => space.entities.get(key(kind, id));
     if (op.kind === 'delete') {
       for (const e of space.entities.values()) {
         if (e.deleted) continue;
-        const parent = entityParent(e.entityKind, e.entityId, e.payload);
+        const parent = entityParent(e.entityKind, e.entityId, e.payload, e.payloadVersion);
         if (parent && parent.kind === op.entityKind && parent.id === op.entityId) return 'has_children';
       }
       return null;
     }
-    const parent = entityParent(op.entityKind, op.entityId, op.payload);
+    const parent = entityParent(op.entityKind, op.entityId, op.payload, op.payloadVersion);
     if (!parent) return null;
     if (op.entityKind === 'folder' && parent.id === op.entityId) return 'reference_cycle';
     const target = live(parent.kind, parent.id);
     if (!target) return 'parent_missing';
     if (target.deleted) return 'parent_deleted';
+    if (op.entityKind === 'annotation' && op.payloadVersion === LIBRARY_PAYLOAD_VERSION) {
+      if (target.payloadVersion !== LIBRARY_PAYLOAD_VERSION) return 'target_mismatch';
+      const a = JSON.parse(op.payload) as AnnotationPayload;
+      if ((await payloadTarget(JSON.parse(target.payload) as GamePayload, a.ply)) !== a.target) return 'target_mismatch';
+    }
     if (op.entityKind === 'folder') {
       let at: StoredEntity | undefined = target;
       for (let depth = 0; at && depth < SYNC_LIMITS.folderDepth; depth++) {
-        const up = entityParent('folder', at.entityId, at.payload);
+        const up = entityParent('folder', at.entityId, at.payload, at.payloadVersion);
         if (!up) return null;
         if (up.id === op.entityId) return 'reference_cycle';
         at = live('folder', up.id);

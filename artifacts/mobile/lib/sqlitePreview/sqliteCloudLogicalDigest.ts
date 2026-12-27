@@ -107,7 +107,7 @@ const RESTORABLE = [
 
 // Key by table or table.column. Every exclusion requires a documented reason.
 export const SQLITE_CLOUD_DIGEST_EXCLUDED: Readonly<Record<string, string>> = {
-  sync_meta: 'Device install identity, arming switch and sequence counter. Restore keeps the local values.',
+  sync_meta: 'Device identity, arming, counters and protocol state. Deferred remote payloads are rebuilt from the server snapshot after restore.',
   sync_entity_state: 'Per-device sync bookkeeping derived from business rows that are already hashed.',
   sync_outbox: 'Per-device outgoing queue. Restore reconciles it with the local queue.',
   sync_checkpoint: 'Per-device transport cursors, invalidated by every restore.',

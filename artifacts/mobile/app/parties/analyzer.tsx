@@ -92,6 +92,18 @@ import {
   setParkedOpeningEditor,
 } from '@/lib/openingStudy';
 import { CreateOpeningStudyModal } from '@/components/openings/CreateOpeningStudyModal';
+import { ReaderCommentEditor } from '@/components/gameReader/ReaderCommentEditor';
+import { editableGameLibrary } from '@/lib/gameLibrary/gameContent';
+import {
+  bindSavedReaderGame,
+  hasUnsavedReaderEdits,
+  libraryReaderGame,
+  resumeLibraryReaderGame,
+  saveReaderComment,
+  stampLibraryReaderGame,
+  updateReaderGameInLibrary,
+} from '@/lib/gameLibrary/saveReaderGameToLibrary';
+import { setReaderNodeComment } from '@/lib/gameReader/readerEdits';
 import { usePersistedActivity } from '@/hooks/usePersistedActivity';
 
 const RESERVED_CHROME = 340;
@@ -185,14 +197,16 @@ export default function GameWorkspaceScreen() {
           ]);
           await present(() => {
             if (cancelled) return;
+            const editable = editableGameLibrary(library) != null;
             if (session && session.gameId === gameId) {
+              const resumed = editable && imported ? resumeLibraryReaderGame(session.game, imported) : session.game;
               setPgnDraft(
-                session.game.rawPgn?.trim() ||
-                  session.game.source?.rawPgn?.trim() ||
+                resumed.rawPgn?.trim() ||
+                  resumed.source?.rawPgn?.trim() ||
                   '',
               );
               setError(null);
-              setGame(session.game);
+              setGame(resumed);
               setShowPaste(false);
               setSavedLibraryId(gameId);
               setRestoreNodeId(paramNodeId ?? session.currentNodeId);
@@ -202,7 +216,7 @@ export default function GameWorkspaceScreen() {
               setPgnDraft(imported.source.rawPgn?.trim() || '');
               setError(null);
               setGame(
-                readerGameFromImported({
+                editable ? libraryReaderGame(imported) : readerGameFromImported({
                   id: imported.id,
                   fingerprint: imported.fingerprint,
                   headers: imported.headers,
@@ -573,12 +587,75 @@ export default function GameWorkspaceScreen() {
     router.push('/parties/import' as Href);
   }, [persistPosition, router]);
 
+  const editableLibrary = fromLiveWorkflow ? null : editableGameLibrary(getActiveGameLibraryStore());
+  const saveLock = useRef(false);
+  const readerRef = useRef(reader);
+  readerRef.current = reader;
+
+  const reportSaveError = useCallback((e: unknown) => {
+    const message = e instanceof Error ? e.message : '';
+    setExportStatus(message.includes('sqlitepreview_game_changed') ? t('parties.saveConflict') : message || t('errors.generic'));
+  }, [t]);
+
+  useEffect(() => {
+    if (!editableLibrary || !savedLibraryId) return;
+    const library = getActiveGameLibraryStore();
+    return editableLibrary.subscribeChanges(() => {
+      void library.getGame(savedLibraryId).then((stored) => {
+        const live = readerRef.current;
+        if (!stored || !live || saveLock.current || hasUnsavedReaderEdits(live.game)) return;
+        const next = resumeLibraryReaderGame(live.game, stored);
+        if (next !== live.game) live.replaceGame(next);
+      }).catch(() => undefined);
+    });
+  }, [editableLibrary, savedLibraryId]);
+
+  const onCommitComment = useCallback(async (nodeId: string, comment: string) => {
+    const live = readerRef.current;
+    if (!live || saveLock.current) return;
+    const edited = setReaderNodeComment(live.game, nodeId, comment);
+    if (edited === live.game) return;
+    live.replaceGame(edited);
+    if (!savedLibraryId) return;
+    saveLock.current = true;
+    try {
+      const outcome = await saveReaderComment({ gameId: savedLibraryId, game: live.game, nodeId, comment });
+      if (!outcome) return;
+      const now = readerRef.current;
+      if (now) now.replaceGame(stampLibraryReaderGame(now.game, outcome.game, libraryReaderGame(outcome.game)));
+      if (outcome.changed) setExportStatus(t('parties.savedChanges', { name: gameLibraryTitle(outcome.game) }));
+    } catch (e) {
+      reportSaveError(e);
+    } finally {
+      saveLock.current = false;
+    }
+  }, [reportSaveError, savedLibraryId, t]);
+
   const commitSaveToLibrary = useCallback(
     async (displayName?: string) => {
       const current = reader?.game ?? game;
       if (!current) return;
       if (savedLibraryId) {
-        setExportStatus(t('parties.alreadySaved'));
+        if (!editableLibrary) {
+          setExportStatus(t('parties.alreadySaved'));
+          return;
+        }
+        if (saveLock.current) return;
+        saveLock.current = true;
+        try {
+          const outcome = await updateReaderGameInLibrary({ gameId: savedLibraryId, game: current });
+          if (!outcome) {
+            setExportStatus(t('parties.importFailed'));
+            return;
+          }
+          const now = readerRef.current;
+          if (now) now.replaceGame(bindSavedReaderGame(now.game, outcome.game) ?? stampLibraryReaderGame(now.game, outcome.game, libraryReaderGame(outcome.game)));
+          setExportStatus(outcome.changed ? t('parties.savedChanges', { name: gameLibraryTitle(outcome.game) }) : t('parties.alreadySaved'));
+        } catch (e) {
+          reportSaveError(e);
+        } finally {
+          saveLock.current = false;
+        }
         return;
       }
       try {
@@ -588,6 +665,13 @@ export default function GameWorkspaceScreen() {
         });
         if (saved) {
           setSavedLibraryId(saved.id);
+          const now = readerRef.current;
+          if (editableLibrary && now) {
+            const stamped = bindSavedReaderGame(now.game, saved);
+            // An existing duplicate with other content is never bound for later overwrites.
+            if (stamped) now.replaceGame(stamped);
+            else setSavedLibraryId(null);
+          }
           const title = gameLibraryTitle(saved);
           setExportStatus(
             t('parties.savedNamedToUnfiled', { name: title }),
@@ -605,14 +689,15 @@ export default function GameWorkspaceScreen() {
         setExportStatus(e instanceof Error ? e.message : t('errors.generic'));
       }
     },
-    [game, reader?.game, savedLibraryId, t],
+    [editableLibrary, game, reader?.game, reportSaveError, savedLibraryId, t],
   );
 
   const onSaveToLibrary = useCallback(async () => {
     const current = reader?.game ?? game;
     if (!current) return;
     if (savedLibraryId) {
-      setExportStatus(t('parties.alreadySaved'));
+      if (editableLibrary) await commitSaveToLibrary();
+      else setExportStatus(t('parties.alreadySaved'));
       return;
     }
     if (!gameHasUsableName(current.headers)) {
@@ -622,7 +707,7 @@ export default function GameWorkspaceScreen() {
       return;
     }
     await commitSaveToLibrary();
-  }, [commitSaveToLibrary, game, reader?.game, savedLibraryId, t]);
+  }, [commitSaveToLibrary, editableLibrary, game, reader?.game, savedLibraryId, t]);
 
   const onProfileChange = useCallback(
     (id: AnalysisProfileId) => {
@@ -1044,6 +1129,13 @@ export default function GameWorkspaceScreen() {
               ) : null
             }
           />
+          {editableLibrary && reader.currentNodeId && reader.game.nodesById[reader.currentNodeId] ? (
+            <ReaderCommentEditor
+              nodeId={reader.currentNodeId}
+              comment={reader.game.nodesById[reader.currentNodeId]!.comment ?? ''}
+              onCommit={(nodeId, comment) => void onCommitComment(nodeId, comment)}
+            />
+          ) : null}
           {fromOpeningEditor ? (
             <View style={styles.openingActions} testID="anyliseur-opening-editor-actions">
               <Pressable

@@ -4,6 +4,7 @@
  */
 import { syncPayloadDigest } from '../outbox.ts';
 import type { SyncAppId } from '../appId.ts';
+import { decodeLibraryPayload, isValidLibraryPayload, LIBRARY_PAYLOAD_VERSION, libraryPayloadParent } from '../payload.ts';
 
 export const SYNC_PROTOCOL_VERSION = 1;
 export const REMOTE_SYNC_ENABLED = false as const;
@@ -33,11 +34,15 @@ export type RemoteAppId = Exclude<SyncAppId, 'production'>;
 
 export type EntityKindSpec = { minPayload: number; maxPayload: number; recreatable: boolean; rank: number };
 
-/** Kinds accepted by protocol 1. Later lots register more kinds on the server. */
+/**
+ * Kinds accepted by protocol 1. Later lots register more kinds on the server.
+ * Version 1 is the opaque 05C harness format. Version 2 is the validated
+ * canonical library format.
+ */
 export const REMOTE_ENTITY_KINDS: Readonly<Record<string, EntityKindSpec>> = {
-  folder: { minPayload: 1, maxPayload: 1, recreatable: false, rank: 1 },
-  game: { minPayload: 1, maxPayload: 1, recreatable: false, rank: 2 },
-  annotation: { minPayload: 1, maxPayload: 1, recreatable: true, rank: 3 },
+  folder: { minPayload: 1, maxPayload: LIBRARY_PAYLOAD_VERSION, recreatable: false, rank: 1 },
+  game: { minPayload: 1, maxPayload: LIBRARY_PAYLOAD_VERSION, recreatable: false, rank: 2 },
+  annotation: { minPayload: 1, maxPayload: LIBRARY_PAYLOAD_VERSION, recreatable: true, rank: 3 },
 };
 
 export function entityKindSpec(kind: string): EntityKindSpec | null {
@@ -91,11 +96,11 @@ export type RemoteEntity = {
 
 export type ConflictReason =
   | 'revision_mismatch' | 'tombstoned' | 'entity_missing' | 'payload_downgrade' | 'stale_operation'
-  | 'parent_missing' | 'parent_deleted' | 'has_children' | 'reference_cycle';
-export const REJECT_CODES = ['op_id_reused', 'invalid_op', 'payload_too_large', 'unsupported_kind', 'unsupported_payload', 'digest_mismatch'] as const;
+  | 'parent_missing' | 'parent_deleted' | 'has_children' | 'reference_cycle' | 'target_mismatch';
+export const REJECT_CODES = ['op_id_reused', 'invalid_op', 'payload_too_large', 'unsupported_kind', 'unsupported_payload', 'digest_mismatch', 'invalid_payload'] as const;
 export type RejectCode = (typeof REJECT_CODES)[number];
 export const CONFLICT_REASONS: readonly ConflictReason[] = ['revision_mismatch', 'tombstoned', 'entity_missing', 'payload_downgrade', 'stale_operation',
-  'parent_missing', 'parent_deleted', 'has_children', 'reference_cycle'];
+  'parent_missing', 'parent_deleted', 'has_children', 'reference_cycle', 'target_mismatch'];
 
 export type OpResult =
   | { opId: string; outcome: 'applied' | 'converged'; revision: number; changeSeq: number; proof: string; replayed: boolean }
@@ -327,6 +332,12 @@ export function validateRemoteOp(op: RemoteOp): RejectCode | null {
   return null;
 }
 
+/** Schema check of a payload. Runs after the digest check and before any reference is read. */
+export function validatePayload(kind: string, id: string, version: number, payload: string, deleted: boolean): RejectCode | null {
+  if (version !== LIBRARY_PAYLOAD_VERSION) return null;
+  return isValidLibraryPayload(kind, id, payload, deleted) ? null : 'invalid_payload';
+}
+
 export function remoteOpBytes(op: RemoteOp): number {
   return utf8Length(op.payload) + SYNC_LIMITS.opOverheadBytes;
 }
@@ -357,10 +368,17 @@ export function isMassDelete(deletes: number, liveCount: number): boolean {
 
 /**
  * Parent of an entity, read from its payload.
- * 05D must validate each canonical payload before this is trusted: a malformed
- * payload currently yields no parent.
+ * Version 2 payloads are validated first and an invalid one throws.
+ * Version 1 keeps the lenient 05C reading.
  */
-export function entityParent(kind: string, id: string, payload: string): { kind: string; id: string } | null {
+export function entityParent(kind: string, id: string, payload: string, version = 1): { kind: string; id: string } | null {
+  if (version === LIBRARY_PAYLOAD_VERSION) {
+    if (kind === 'annotation' && payload === '') {
+      const cut = id.lastIndexOf(':');
+      return cut > 0 ? { kind: 'game', id: id.slice(0, cut) } : null;
+    }
+    return libraryPayloadParent(kind, id, decodeLibraryPayload(kind, id, payload));
+  }
   if (kind === 'annotation') {
     const cut = id.lastIndexOf(':');
     return cut > 0 ? { kind: 'game', id: id.slice(0, cut) } : null;
