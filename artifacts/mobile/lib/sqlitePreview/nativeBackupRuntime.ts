@@ -114,6 +114,8 @@ export function createNativeBackupFs(fileSystem?: ExpoFs): BackupFs {
       await fs.makeDirectoryAsync(fileUri(backupDirname(path)), { intermediates: true });
       await fs.writeAsStringAsync(fileUri(path), text);
     },
+    // Expo legacy Android uses File.renameTo for file:// URIs. Never unlink
+    // the destination first or fall back to copying. Expo exposes no fsync.
     async rename(from, to) {
       const fs = await fsPromise;
       await fs.makeDirectoryAsync(fileUri(backupDirname(to)), { intermediates: true });

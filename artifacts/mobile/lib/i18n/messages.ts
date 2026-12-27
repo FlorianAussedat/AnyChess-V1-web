@@ -1072,6 +1072,8 @@ export type MessageKey =
   | 'backup.restoreCancel'
   | 'backup.restoreSuccess'
   | 'backup.restoreFailed'
+  | 'backup.cloudAppliedReopen'
+  | 'backup.cloudPending'
   | 'backup.restoreFailedVerified'
   | 'backup.restoreFailedUnconfirmed'
   | 'backup.accountMismatch'
@@ -3958,6 +3960,8 @@ const fr: Dict = {
   'backup.restoreCancel': 'Annuler',
   'backup.restoreSuccess': 'Restauration terminée.',
   'backup.restoreFailed': 'Restauration impossible.',
+  'backup.cloudAppliedReopen': 'Copie restaurée. Le rechargement a échoué. Redémarrez AnyChess sans relancer la restauration.',
+  'backup.cloudPending': 'Restauration interrompue. Redémarrez AnyChess pour reprendre. Ne désinstallez pas l’application.',
   'backup.restoreFailedVerified':
     'Restauration impossible. La génération précédente a été vérifiée et reste active.',
   'backup.restoreFailedUnconfirmed':
@@ -6983,6 +6987,8 @@ const en: Dict = {
   'backup.restoreCancel': 'Cancel',
   'backup.restoreSuccess': 'Restore complete.',
   'backup.restoreFailed': 'Restore failed.',
+  'backup.cloudAppliedReopen': 'Backup restored. Reload failed. Restart AnyChess without restoring again.',
+  'backup.cloudPending': 'Restore interrupted. Restart AnyChess to resume. Do not uninstall the app.',
   'backup.restoreFailedVerified':
     'Restore failed. The previous generation was verified and remains active.',
   'backup.restoreFailedUnconfirmed':

@@ -100,7 +100,7 @@ export function sqliteCloudBackupDiagnostic(
     correlationId: normalized.correlationId && SAFE_CODE.test(normalized.correlationId)
       ? normalized.correlationId
       : randomCorrelationId(),
-    retry: NO_RETRY.has(code) ? null : retry,
+    retry: NO_RETRY.has(code) || code.startsWith('sqlite_cloud_restore_') ? null : retry,
   };
 }
 

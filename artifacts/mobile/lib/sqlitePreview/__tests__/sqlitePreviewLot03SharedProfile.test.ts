@@ -207,7 +207,9 @@ describe('Lot 03 shared profile', () => {
     assert.equal(JSON.parse((await storage.getItem(StorageKeys.userProfile.key))!).hasAvatar, false);
   });
 
-  it('keeps the session when refresh is rate-limited and records Retry-After', async () => {
+  it('keeps the session when refresh is rate-limited and records Retry-After', async (t) => {
+    let now = Date.now();
+    t.mock.method(Date, 'now', () => now);
     const previousUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
     const previousAnon = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
     const originalFetch = globalThis.fetch;
@@ -238,6 +240,8 @@ describe('Lot 03 shared profile', () => {
       assert.equal(await auth.inspectSession(), 'unavailable');
       assert.equal((await auth.getUser())?.id, USER_A);
       assert.equal(auth.retryAfterMs(), 2000);
+      now += 2000;
+      assert.equal(auth.retryAfterMs(), 0);
       assert.equal(session.accessToken, 'old-access');
     } finally {
       globalThis.fetch = originalFetch;

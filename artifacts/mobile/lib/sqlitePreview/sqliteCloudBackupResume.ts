@@ -6,10 +6,11 @@ import { adoptRestoredNativeAccountSpace } from './nativeAccountSession.ts';
 import {
   createNativeGenerationBackupRuntime,
   nativeOwnerBackupRoot,
+  nativeOwnerDatabasePath,
 } from './nativeBackupRuntime.ts';
 import {
+  prepareCloudRestoreRecovery,
   finishCloudRestoreJournal,
-  readCloudRestoreJournal,
   resumeInterruptedCloudRestore,
 } from './sqliteCloudRestoreProtocol.ts';
 
@@ -20,7 +21,7 @@ export async function resumeSqliteCloudRestoreState(identity: {
 }): Promise<string | null> {
   const root = await nativeOwnerBackupRoot(identity.owner);
   const runtime = createNativeGenerationBackupRuntime();
-  const journal = await readCloudRestoreJournal(runtime, root);
+  const journal = await prepareCloudRestoreRecovery(runtime, root, await nativeOwnerDatabasePath(identity.owner), identity);
   if (!journal) return null;
   const outcome = await resumeInterruptedCloudRestore(runtime, root, identity);
   if (outcome !== 'completed') return null;
