@@ -4,7 +4,7 @@ Référence : `major-update/0.1.0` à `54ca3d44c34272ed36c6d6d6e718ff5d13f68f81`
 
 Ce lot fixe le contrat de synchronisation de l’architecture SQLite-first. Il fournit les types TypeScript, une interface de transport, une session de protocole de test, un serveur simulé en mémoire et une proposition SQL locale. Rien n’est appliqué à Supabase. La synchronisation produit reste désactivée.
 
-Documents liés : [modèle Supabase](lot05c-supabase.md), [coûts et volumétrie](lot05c-couts-volumetrie.md), [tests et validation](lot05c-tests-validation.md), [rapport](lot05c-rapport.md).
+Documents liés : [fiabilisation](lot05c-fiabilisation.md), [modèle Supabase](lot05c-supabase.md), [coûts et volumétrie](lot05c-couts-volumetrie.md), [tests et validation](lot05c-tests-validation.md), [rapport](lot05c-rapport.md).
 
 ## 1. Architecture
 
@@ -35,6 +35,7 @@ Principes :
 | --- | --- |
 | `artifacts/mobile/lib/sqlitePreview/sync/remote/contract.ts` | Types, limites, erreurs, curseurs, lots |
 | `artifacts/mobile/lib/sqlitePreview/sync/remote/rpcTransport.ts` | Correspondance vers les RPC, sans connexion |
+| `artifacts/mobile/lib/sqlitePreview/sync/remote/validate.ts` | Contrôle des réponses du serveur |
 | `artifacts/mobile/lib/sqlitePreview/sync/remote/session.ts` | Session de protocole sur l’outbox 05B |
 | `artifacts/mobile/lib/sqlitePreview/__tests__/memorySyncServer.ts` | Serveur simulé, réservé aux tests |
 | `docs/0.1.0/lot05c-supabase/*.sql` | Proposition SQL non appliquée |
@@ -94,6 +95,7 @@ Décision du serveur, dans cet ordre :
 | Condition | Résultat |
 | --- | --- |
 | Enveloppe invalide | `rejected invalid_op` |
+| Charge de plus de 1 Mio | `rejected payload_too_large` |
 | Type ou version de charge inconnus | `rejected unsupported_kind` ou `unsupported_payload` |
 | Empreinte fausse | `rejected digest_mismatch` |
 | `opId` connu, même enveloppe | Résultat d’origine, `replayed: true` |
@@ -107,6 +109,7 @@ Décision du serveur, dans cet ordre :
 | Tombstone et écriture | `conflict tombstoned`, sauf annotation dont la base est le tombstone |
 | Base différente | `conflict revision_mismatch` |
 | Version de charge inférieure | `conflict payload_downgrade` |
+| Quota dépassé par cette opération | `deferred quota_exceeded`, sans accusé |
 | Sinon | `applied`, révision + 1 |
 
 Un conflit ou un rejet n’empêche pas les autres opérations du lot. Une erreur de requête annule tout le lot.
@@ -125,7 +128,7 @@ L’outbox 05B conserve pour B la base connue avant l’accusé de A. Avant le p
 
 ## 6. Lecture, pagination et curseurs
 
-- Curseur : `v1.<space_epoch>.<seq>`. Opaque pour le client, qui ne le modifie pas.
+- Curseur : `v1.<space_epoch>.<seq>.<anchor>`. `anchor` est l’empreinte chaînée des changements jusqu’à cette position.
 - `pull` renvoie les entités dont `changeSeq` dépasse le curseur, au plus 200 lignes ou 2 Mio.
 - La page et le nouveau curseur sont écrits dans la même transaction SQLite. Une interruption reprend au dernier curseur durable.
 - `cursor_expired` si l’époque diffère ou si le curseur précède `floor`. Le client repasse par une réconciliation.
@@ -145,7 +148,8 @@ Chaque RPC est une transaction. Elle verrouille la ligne de l’espace avec `FOR
 3. `open`.
 4. Si réconciliation : la terminer. Sinon régler les opérations déjà envoyées par `lookup`.
 5. `pull` jusqu’à la fin.
-6. `push` par lots, une opération par entité dans chaque lot.
+6. Vérifier la somme de contrôle de l’état si rien n’est en attente.
+7. `push` par lots, une opération par entité dans chaque lot, parents avant enfants.
 
 Un seul cycle tourne par base. Chaque écriture locale revérifie le propriétaire, l’installation et `restore_epoch`. Une réponse arrivée après une restauration est ignorée.
 
@@ -153,12 +157,13 @@ Un seul cycle tourne par base. Chaque écriture locale revérifie le propriétai
 
 | Code | Conduite |
 | --- | --- |
-| `unavailable` | Reprise 2 s, 8 s, 30 s, 2 min, puis 15 min |
+| `unavailable`, `invalid_response` | Reprise 2 s, 8 s, 30 s, 2 min, puis 15 min |
 | `rate_limited` | `Retry-After` plafonné à 60 s, sinon 5 s |
-| `quota_exceeded` | Attente de 15 min, outbox conservée |
+| `quota_exceeded` | Attente de 15 min, outbox conservée. En publication, seule l’opération concernée est différée |
 | `unauthenticated` | Un renouvellement de session, puis reconnexion |
 | `stale_generation`, `reconcile_required`, `cursor_expired`, `invalid_cursor` | Nouveau cycle par `open` |
-| `owner_mismatch`, `unsupported_app`, `unsupported_protocol`, `invalid_request`, `batch_too_large`, `mass_delete_refused` | Arrêt |
+| `owner_mismatch`, `unsupported_app`, `unsupported_protocol`, `invalid_request`, `mass_delete_refused` | Arrêt |
+| `batch_too_large` | Lot réduit de moitié ; une opération seule est isolée |
 
 Aucune erreur n’efface de donnée locale ni d’opération. Un rejet définitif passe l’opération en `blocked` et conserve sa version.
 
@@ -175,6 +180,7 @@ Le compactage retire un tombstone après 180 jours, seulement si toutes les inst
 | `initial` | Installation inconnue et base locale sans historique distant |
 | `restore` | `restore_epoch` a changé |
 | `expired` | Absence de plus de 180 jours, curseur absent ou expiré, ou installation inconnue avec historique local |
+| `discontinuity` | Époque différente, `head` en recul, ancre divergente ou révision en recul |
 
 Déroulement :
 
@@ -193,7 +199,7 @@ Déroulement :
 | Opération en attente sur la bonne base | Conservée | Conservée |
 | Opération en attente divergente | Conflit | Conflit |
 | Locale seulement, jamais synchronisée | Publiée en création | Conflit, ni publiée ni effacée |
-| Locale seulement, anciennement synchronisée | Sans objet | Supprimée localement |
+| Locale seulement, anciennement synchronisée | Sans objet | Supprimée localement seulement si des tombstones ont été compactés et si la disparition n’est pas massive ; sinon conflit |
 | Opération en attente sur une entité absente | Publiée si base 0 | Conflit |
 
 Une réconciliation interrompue recommence depuis le début avec le même mode. L’application est idempotente.
@@ -209,7 +215,7 @@ Une réconciliation interrompue recommence depuis le début avec le même mode. 
 
 ## 13. Première publication
 
-Les données créées avant l’armement n’ont pas d’outbox. En mode `initial`, après la récupération, chaque entité locale absente du serveur reçoit une opération `create` de base 0, dossiers d’abord. L’envoi suit les lots ordinaires et reprend après interruption.
+Les données créées avant l’armement n’ont pas d’outbox. Leur publication exige `confirmInitialPublication`. Sans cet accord, la session s’arrête avant de terminer la réconciliation et renvoie `awaitingConfirmation`. En mode `initial`, après la récupération et l’accord, chaque entité locale absente du serveur reçoit une opération `create` de base 0, dossiers d’abord. L’envoi suit les lots ordinaires et reprend après interruption.
 
 ## 14. Évolution du schéma
 
@@ -226,11 +232,11 @@ Toutes les RPC prennent `p_request jsonb` et renvoient `jsonb`. Champs communs :
 
 | RPC | Entrée supplémentaire | Sortie |
 | --- | --- | --- |
-| `anychess_sync_v1_open` | `restoreEpoch`, `cursor`, `settledSeq` | `protocol`, `spaceEpoch`, `head`, `floor`, `liveCount`, `generation`, `state`, `mode` |
-| `anychess_sync_v1_push` | `generation`, `settledSeq`, `ops[]`, `confirmMassDelete?` | `head`, `results[]` |
+| `anychess_sync_v1_open` | `restoreEpoch`, `cursor`, `settledSeq` | `protocol`, `spaceEpoch`, `head`, `floor`, `liveCount`, `stateHash`, `generation`, `state`, `mode` |
+| `anychess_sync_v1_push` | `generation`, `settledSeq`, `ops[]`, `confirmMassDelete?` | `head`, `stateHash`, `results[]` |
 | `anychess_sync_v1_lookup` | `generation`, `ops[]` | `results[]`, `null` si inconnu |
-| `anychess_sync_v1_pull` | `generation`, `cursor`, `limit` | `entities[]`, `cursor`, `hasMore` |
-| `anychess_sync_v1_snapshot` | `generation`, `page`, `limit` | `entities[]`, `nextPage`, `resumeCursor` |
+| `anychess_sync_v1_pull` | `generation`, `cursor`, `limit` | `entities[]`, `cursor`, `floor`, `hasMore`, `stateHash` |
+| `anychess_sync_v1_snapshot` | `generation`, `page`, `limit` | `entities[]`, `nextPage`, `resumeCursor`, `total` |
 | `anychess_sync_v1_complete_reconcile` | `generation`, `cursor`, `settledSeq` | `state`, `generation` |
 
 Résultats d’opération :
@@ -238,8 +244,9 @@ Résultats d’opération :
 - `{ opId, outcome: "applied" | "converged", revision, changeSeq, proof, replayed }`
 - `{ opId, outcome: "conflict", reason, remote, replayed }`
 - `{ opId, outcome: "rejected", code }`
+- `{ opId, outcome: "deferred", code: "quota_exceeded" }`
 
-Entité : `{ entityKind, entityId, revision, changeSeq, deleted, payloadVersion, payload, digest, originInstallId }`.
+Entité : `{ entityKind, entityId, revision, changeSeq, deleted, payloadVersion, payload, digest, originInstallId, anchor }`.
 
 Les erreurs de requête sont levées avec le message `anychess_sync:<code>`.
 
@@ -250,4 +257,4 @@ Les erreurs de requête sont levées avec le message `anychess_sync:<code>`.
 | Page de lecture | 200 lignes, 2 Mio |
 | Rétention | 180 jours |
 | Installations par espace | 20 |
-| Quota par espace | 256 Mio, à arbitrer |
+| Quota par espace | 256 Mio, configurable |

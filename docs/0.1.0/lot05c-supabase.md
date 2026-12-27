@@ -14,16 +14,18 @@ erDiagram
   spaces ||--o{ installations : enregistre
   spaces ||--o{ entities : contient
   spaces ||--o{ receipts : acquitte
+  spaces ||--o{ anchors : ancre
   entity_kinds ||--o{ entities : type
 ```
 
 | Table | Clé | Contenu |
 | --- | --- | --- |
 | `entity_kinds` | `entity_kind` | Rang de lecture, versions de charge admises, recréation autorisée |
-| `spaces` | `(user_id, app_id)` | `space_epoch`, `head`, `floor`, `live_count`, `bytes_used`, `quota_bytes` |
+| `spaces` | `(user_id, app_id)` | `space_epoch`, `head`, `floor`, `live_count`, `bytes_used`, `quota_bytes`, `chain`, `floor_anchor`, `state_hash` |
 | `installations` | `(user_id, app_id, install_id)` | Génération, état, mode, `restore_epoch`, curseur, `settled_seq`, `receipt_floor`, suivi du snapshot, compteur de suppressions |
-| `entities` | `(user_id, app_id, entity_kind, entity_id)` | Révision, `change_seq`, `deleted`, version, charge texte, empreinte binaire, installation d’origine |
+| `entities` | `(user_id, app_id, entity_kind, entity_id)` | Révision, `change_seq`, `deleted`, version, charge texte, empreinte binaire, installation d’origine, ancre |
 | `receipts` | `(user_id, app_id, op_id)` | Empreinte de l’enveloppe, résultat, révision, installation, `seq` |
+| `anchors` | `(user_id, app_id, seq)` | Ancres des curseurs remis aux clients |
 
 Écarts avec les noms de travail 05A : `sync_tombstones` est fusionné dans `entities`, et `sync_ops` devient `receipts`, sans copie de charge. Cela évite de stocker deux fois chaque partie.
 

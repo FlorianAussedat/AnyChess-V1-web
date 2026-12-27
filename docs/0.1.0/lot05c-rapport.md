@@ -6,23 +6,24 @@
 - [Proposition Supabase](lot05c-supabase.md) : modèle, isolation, migrations.
 - [Coûts et volumétrie](lot05c-couts-volumetrie.md).
 - [Tests et validation](lot05c-tests-validation.md).
+- [Fiabilisation](lot05c-fiabilisation.md).
 
 ## Orientation Supabase
 
 L’architecture privilégie l’intégrité, la sécurité, les performances et la maintenabilité avant les coûts. Le passage à une offre payante se fera sur le même projet, sans migration ni refonte. Aucun changement d’offre n’est engagé.
 
-## Décisions à arbitrer
+## Orientations produit retenues
 
-| # | Sujet | Proposition |
-| --- | --- | --- |
-| 1 | Encodage d’une partie | PGN ou SAN compact, FEN recalculées localement |
-| 2 | Quota par espace | 256 Mio, soit plus de 100 000 parties compactes |
-| 3 | Garde de suppression massive | 200 par jour, ou 20 et plus de la moitié de l’espace |
-| 4 | Données locales inconnues du serveur après restauration ou longue absence | Les garder en conflit jusqu’au choix de l’utilisateur |
-| 5 | Première publication | Automatique à l’activation, ou après confirmation |
-| 6 | Comptes inactifs | Aucune purge aujourd’hui. Définir une politique avant l’ouverture publique |
-| 7 | Environnement de validation | Supabase local d’abord, puis projet distant isolé |
-| 8 | Second projet Supabase inutilisé | Le conserver ou le supprimer avant un passage à Pro |
+| Sujet | Orientation |
+| --- | --- |
+| Encodage d’une partie | Compact, avec conservation intégrale des informations métier |
+| Quota par espace | 256 Mio, configurable |
+| Suppressions massives | Confirmation obligatoire |
+| Données locales inconnues | Conservées |
+| Première publication | Confirmation explicite |
+| Comptes inactifs | Aucune purge automatique |
+| Validation | Environnement local avant tout environnement distant |
+| Projets Supabase actuels | Conservés |
 
 ## Risques et limites
 
@@ -38,7 +39,7 @@ L’architecture privilégie l’intégrité, la sécurité, les performances et
 
 ## Prérequis du lot 05D
 
-1. Validation de ce contrat et arbitrages 1 à 5.
+1. Validation de ce contrat.
 2. Autorisation distincte pour un environnement isolé.
 3. Charge de partie complète et canonique, avec un ordre de clés stable pour que les empreintes concordent.
 4. Adaptateur `SyncLocalAdapter` réel pour dossiers, parties et annotations, qui n’écrit pas dans l’outbox.
@@ -50,6 +51,6 @@ L’architecture privilégie l’intégrité, la sécurité, les performances et
 
 ## Verdict
 
-**GO** pour la revue et la clôture du lot 05C. Le contrat couvre les exigences 05A, les 37 tests du protocole passent, la proposition SQL se comporte comme le simulateur et aucun accès inter-comptes n’a été trouvé.
+**GO** pour la revue et la clôture du lot 05C. Le contrat couvre les exigences 05A, les 60 tests du protocole passent, la proposition SQL se comporte comme le simulateur et aucun accès inter-comptes n’a été trouvé.
 
 **NO-GO** pour toute migration distante, activation de la synchronisation ou démarrage de 05D sans nouvelle décision. Les garanties liées à Supabase restent à démontrer sur un environnement isolé.

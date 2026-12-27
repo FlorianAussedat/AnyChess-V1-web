@@ -4,13 +4,13 @@
 
 | Suite | Résultat |
 | --- | --- |
-| `sqlitePreviewLot05cRemoteContract.test.ts` | 37 / 37 |
-| `npm run test:sqlite-preview` | 377 / 377 et 8 / 8 Metro |
+| `sqlitePreviewLot05cRemoteContract.test.ts` | 60 / 60 |
+| `npm run test:sqlite-preview` | 400 / 400 et 8 / 8 Metro |
 | `npm run test:game-library-sqlite` | 287 / 287 |
 | Authentification (`authFlow`, `authReliability`, `previewAuth`) | 46 / 46 |
 | `npm run typecheck` | Réussi |
 | `check:android-pipeline`, `check:android-autolinking` | Réussis |
-| `syncSqlParity.probe.ts` sur PGlite | 51 étapes identiques au simulateur |
+| `syncSqlParity.probe.ts` sur PGlite | 58 étapes identiques au simulateur |
 
 ## Couverture
 
