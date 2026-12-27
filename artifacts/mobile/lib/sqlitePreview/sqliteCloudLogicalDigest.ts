@@ -5,8 +5,12 @@
  */
 import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { sha256Bytes } from './backupDigest.ts';
+import { SYNC_FOUNDATION_COLUMNS, SYNC_FOUNDATION_TABLES } from './sync/schema.ts';
 
-export const SQLITE_CLOUD_LOGICAL_DIGEST_VERSION = 1;
+/** vc5 wire format, still computed for schema 1 snapshots. */
+export const SQLITE_CLOUD_LOGICAL_DIGEST_VERSION_V1 = 1;
+/** Schema 2 format: adds game_annotations.revision and excludes the sync foundation. */
+export const SQLITE_CLOUD_LOGICAL_DIGEST_VERSION = 2;
 
 const PAGE = 100;
 
@@ -102,38 +106,76 @@ const RESTORABLE = [
 ];
 
 // Key by table or table.column. Every exclusion requires a documented reason.
-const EXCLUDED: Readonly<Record<string, string>> = {};
+export const SQLITE_CLOUD_DIGEST_EXCLUDED: Readonly<Record<string, string>> = {
+  sync_meta: 'Device install identity, arming switch and sequence counter. Restore keeps the local values.',
+  sync_entity_state: 'Per-device sync bookkeeping derived from business rows that are already hashed.',
+  sync_outbox: 'Per-device outgoing queue. Restore reconciles it with the local queue.',
+  sync_checkpoint: 'Per-device transport cursors, invalidated by every restore.',
+  sync_conflicts: 'Per-device conflict records. Restore merges the local records back.',
+  sync_tombstones: 'Per-device deletion records. Restore merges the local records back.',
+};
+const EXCLUDED = SQLITE_CLOUD_DIGEST_EXCLUDED;
 
-async function classifiedTables(db: OpeningsSqlDatabase): Promise<Set<string> | null> {
+type Classification = { present: Set<string>; version: number };
+
+async function classifiedTables(db: OpeningsSqlDatabase): Promise<Classification | null> {
   const tables = await db.getAll<{ name: string }>(
     "SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'",
   );
   const present = new Set<string>();
+  const excluded = new Set<string>();
+  let annotationRevision = false;
   for (const { name } of tables) {
     const projection = RESTORABLE.find((item) => item.table === name);
     if (!projection) {
-      if (Object.prototype.hasOwnProperty.call(EXCLUDED, name) && EXCLUDED[name].trim()) continue;
-      return null;
+      if (!Object.prototype.hasOwnProperty.call(EXCLUDED, name) || !EXCLUDED[name].trim()) return null;
+      const known = SYNC_FOUNDATION_COLUMNS[name as (typeof SYNC_FOUNDATION_TABLES)[number]];
+      if (!known) return null;
+      const remaining = new Set(known);
+      const columns = await db.getAll<{ name: string }>('PRAGMA table_xinfo("' + name + '")');
+      for (const column of columns) if (!remaining.delete(column.name)) return null;
+      if (remaining.size) return null;
+      excluded.add(name);
+      continue;
     }
     const expected = new Set(projection.columns.split(', '));
     const columns = await db.getAll<{ name: string }>('PRAGMA table_xinfo("' + name + '")');
     for (const column of columns) {
       const key = name + '.' + column.name;
+      if (key === 'game_annotations.revision') {
+        annotationRevision = true;
+        continue;
+      }
       if (!expected.delete(column.name) && !EXCLUDED[key]?.trim()) return null;
     }
     if (expected.size) return null;
     present.add(name);
   }
-  return present;
+  if (!excluded.size && !annotationRevision) return { present, version: SQLITE_CLOUD_LOGICAL_DIGEST_VERSION_V1 };
+  // A partial schema 2 is unknown and disables logical deduplication.
+  if (!annotationRevision || !SYNC_FOUNDATION_TABLES.every((name) => excluded.has(name))) return null;
+  return { present, version: SQLITE_CLOUD_LOGICAL_DIGEST_VERSION };
+}
+
+/** Version of the digest that sqliteCloudLogicalDigest computes for this database. */
+export async function sqliteCloudLogicalDigestVersion(db: OpeningsSqlDatabase): Promise<number | null> {
+  return (await classifiedTables(db))?.version ?? null;
 }
 
 /** Unknown schema disables logical deduplication. Physical verification still applies. */
 export async function sqliteCloudLogicalDigest(db: OpeningsSqlDatabase): Promise<string | null> {
-  const present = await classifiedTables(db);
-  if (!present || RESTORABLE.slice(0, 4).some((item) => !present.has(item.table))) return null;
-  const parts = [`v${SQLITE_CLOUD_LOGICAL_DIGEST_VERSION}`];
+  const classified = await classifiedTables(db);
+  if (!classified) return null;
+  const { present, version } = classified;
+  if (RESTORABLE.slice(0, 4).some((item) => !present.has(item.table))) return null;
+  const parts = [`v${version}`];
   for (const { table, columns, order } of RESTORABLE) {
-    if (present.has(table)) parts.push(await hashQuery(db, `SELECT ${columns} FROM ${table}`, order));
+    if (!present.has(table)) continue;
+    const projected =
+      version === SQLITE_CLOUD_LOGICAL_DIGEST_VERSION && table === 'game_annotations'
+        ? `${columns}, revision`
+        : columns;
+    parts.push(await hashQuery(db, `SELECT ${projected} FROM ${table}`, order));
   }
   return hashText(parts.join('|'));
 }
@@ -146,4 +188,14 @@ export function logicalDigestFromInventory(
   return typeof inventory.logicalDigest === 'string' && /^[a-f0-9]{64}$/.test(inventory.logicalDigest)
     ? inventory.logicalDigest
     : null;
+}
+
+/** A digest recorded under another known version can never match the current one. */
+export function isForeignLogicalDigestVersion(inventory: Record<string, unknown> | null | undefined): boolean {
+  if (!inventory || typeof inventory.logicalVersion !== 'number') return false;
+  return (
+    inventory.logicalVersion !== SQLITE_CLOUD_LOGICAL_DIGEST_VERSION &&
+    typeof inventory.logicalDigest === 'string' &&
+    /^[a-f0-9]{64}$/.test(inventory.logicalDigest)
+  );
 }

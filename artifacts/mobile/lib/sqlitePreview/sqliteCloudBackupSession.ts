@@ -6,7 +6,13 @@ import { getActiveCloudEngine } from '../cloud/cloudStore.ts';
 import { admittedGuestSpace } from './guestAccess.ts';
 import { ownerIdFromSupabaseUser, supabaseUserIdFromOwner } from './remoteOwner.ts';
 import { randomBackupHex } from './backupDigest.ts';
-import { logicalDigestFromInventory, SQLITE_CLOUD_LOGICAL_DIGEST_VERSION } from './sqliteCloudLogicalDigest.ts';
+import {
+  isForeignLogicalDigestVersion,
+  logicalDigestFromInventory,
+  SQLITE_CLOUD_LOGICAL_DIGEST_VERSION,
+} from './sqliteCloudLogicalDigest.ts';
+import { syncAppIdFromEnv } from './sync/appId.ts';
+import { beginSyncReconcile, resumeSyncReconcileJournal, syncReconcilePending, withSyncRestore } from './sync/restore.ts';
 import {
   beginCloudOperationJournal,
   finishCloudOperationJournal,
@@ -237,6 +243,7 @@ async function findDuplicateBackup(
   if (match) return verifyDuplicate(current, match);
   for (const row of owned) {
     if (logicalDigestFromInventory(row.inventory) || !current.runtime.logicalDigest) continue;
+    if (isForeignLogicalDigestVersion(row.inventory)) continue;
     try {
       const bytes = await current.remote.download(row.storagePath);
       if (bytes.byteLength !== row.byteSize || (await current.runtime.sha256(bytes)) !== row.contentSha256) continue;
@@ -326,9 +333,13 @@ async function createSqliteCloudBackupOnce(startedKey: string): Promise<{ meta: 
     }
     substep = 'empreinte';
     const sha256 = await current.runtime.sha256(bytes);
-    const logicalDigest = current.runtime.logicalDigest
-      ? await current.runtime.logicalDigest(snapshotPath)
-      : null;
+    const digestVersion = current.runtime.logicalDigestVersion
+      ? await current.runtime.logicalDigestVersion(snapshotPath)
+      : SQLITE_CLOUD_LOGICAL_DIGEST_VERSION;
+    const logicalDigest =
+      current.runtime.logicalDigest && digestVersion === SQLITE_CLOUD_LOGICAL_DIGEST_VERSION
+        ? await current.runtime.logicalDigest(snapshotPath)
+        : null;
     const intentPath = joinBackupPath(current.root, 'cloud-upload.intent.json');
     step = 'consultation';
     substep = 'empreinte';
@@ -458,24 +469,41 @@ async function restoreSqliteCloudBackupOnce(backupId: string): Promise<SqliteClo
     if (await readCloudRestoreJournal(current.runtime, current.root)) {
       throw new SqliteCloudBackupError('sqlite_cloud_restore_pending', 'restauration');
     }
+    if (await syncReconcilePending(current.runtime, current.root, current.activeDb)) {
+      throw new SqliteCloudBackupError('sqlite_cloud_restore_pending', 'restauration', { substep: 'reconciliation' });
+    }
+    if (!injected && syncAppIdFromEnv() !== current.appId) {
+      throw new SqliteCloudBackupError('sqlite_cloud_backup_other_app', 'restauration');
+    }
     assertSameAccount(current);
     await current.closeActive();
     const identity = { owner: current.owner, spaceId: current.spaceId, generation: current.generation };
     let swapped = false;
     let adopted = false;
     try {
-      await restoreVerifiedCloudSnapshot(current.runtime, {
-        root: current.root,
-        activeDb: current.activeDb,
-        bytes,
-        sha256: meta.contentSha256,
-        current: identity,
-        backup: { owner: meta.owner, spaceId: meta.spaceId, generation: meta.generation },
+      await withSyncRestore(current.activeDb, async () => {
+        assertSameAccount(current);
+        const journal = await beginSyncReconcile(current.runtime, {
+          root: current.root,
+          activeDb: current.activeDb,
+          owner: current.owner,
+          kind: 'cloud',
+          targetSha256: meta.contentSha256,
+        });
+        await restoreVerifiedCloudSnapshot(current.runtime, {
+          root: current.root,
+          activeDb: current.activeDb,
+          bytes,
+          sha256: meta.contentSha256,
+          current: identity,
+          backup: { owner: meta.owner, spaceId: meta.spaceId, generation: meta.generation },
+          syncReconcileId: journal.id,
+        });
+        swapped = true;
+        await current.adoptRestoredSpace(meta.spaceId);
+        adopted = true;
+        await finishCloudRestoreJournal(current.runtime, current.root);
       });
-      swapped = true;
-      await current.adoptRestoredSpace(meta.spaceId);
-      adopted = true;
-      await finishCloudRestoreJournal(current.runtime, current.root);
     } catch (error) {
       // A pending swap must be reconciled by boot before any store can write.
       if (swapped) {
@@ -489,8 +517,23 @@ async function restoreSqliteCloudBackupOnce(backupId: string): Promise<SqliteClo
           substep: 'rollback', nativeCategory: sqliteCloudBackupFailure(error, 'restauration').code,
         });
       }
+      try {
+        await resumeSyncReconcileJournal(current.runtime, current.root, current.activeDb, current.owner);
+      } catch {
+        throw new SqliteCloudBackupError('sqlite_cloud_restore_pending', 'restauration', { substep: 'reconciliation' });
+      }
       await reopenAfterRestore(current, false);
       throw error;
+    }
+    // The file journal is closed, so reconciliation may now rewrite the restored file.
+    try {
+      await withSyncRestore(current.activeDb, () =>
+        resumeSyncReconcileJournal(current.runtime, current.root, current.activeDb, current.owner),
+      );
+    } catch (error) {
+      throw new SqliteCloudBackupError('sqlite_cloud_restore_pending', 'restauration', {
+        substep: 'reconciliation', nativeCategory: sqliteCloudBackupFailure(error, 'restauration').code,
+      });
     }
     await reopenAfterRestore(current, true);
     await finishCloudOperationJournal(current.runtime.fs, current.root, null);
@@ -499,7 +542,8 @@ async function restoreSqliteCloudBackupOnce(backupId: string): Promise<SqliteClo
     const failure = sqliteCloudBackupFailure(error, 'restauration');
     if (operation) {
       const pending = await readCloudRestoreJournal(operation.runtime, operation.root).catch(() => true);
-      await finishCloudOperationJournal(operation.runtime.fs, operation.root, failure.code, Boolean(pending));
+      const reconciling = await syncReconcilePending(operation.runtime, operation.root, operation.activeDb).catch(() => true);
+      await finishCloudOperationJournal(operation.runtime.fs, operation.root, failure.code, Boolean(pending) || reconciling);
     }
     throw failure;
   }

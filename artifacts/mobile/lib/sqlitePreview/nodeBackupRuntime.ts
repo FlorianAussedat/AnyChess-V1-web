@@ -127,6 +127,19 @@ export function createNodeGenerationBackupRuntime(): GenerationBackupRuntime {
     validateSnapshot,
     sha256: sha256Bytes,
     randomHex: randomBackupHex,
+    async openDatabase(path) {
+      if (!(await pathExists(path))) throw new Error('sqlitepreview_backup_empty');
+      return NodeOpeningsSqlDatabase.open(path);
+    },
+    async logicalDigestVersion(path) {
+      const { sqliteCloudLogicalDigestVersion } = await import('./sqliteCloudLogicalDigest.ts');
+      const db = NodeOpeningsSqlDatabase.open(path);
+      try {
+        return await sqliteCloudLogicalDigestVersion(db);
+      } finally {
+        await db.close();
+      }
+    },
     async logicalDigest(path) {
       const { sqliteCloudLogicalDigest } = await import('./sqliteCloudLogicalDigest.ts');
       const db = NodeOpeningsSqlDatabase.open(path);

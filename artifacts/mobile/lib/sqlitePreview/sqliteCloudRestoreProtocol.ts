@@ -23,6 +23,8 @@ export type CloudRestoreJournal = {
   backupSpaceId: string;
   backupGeneration: string;
   sha256: string;
+  /** Reconciliation journal that must survive with this restore. */
+  syncReconcileId?: string;
 };
 
 export type CloudRestoreFaults = {
@@ -306,6 +308,7 @@ export async function restoreVerifiedCloudSnapshot(
     current: { owner: string; spaceId: string; generation: string };
     backup: { owner: string; spaceId: string; generation: string };
     faults?: CloudRestoreFaults;
+    syncReconcileId?: string;
   },
 ): Promise<void> {
   if (input.current.owner !== input.backup.owner) throw new Error('sqlite_cloud_restore_owner_mismatch');
@@ -357,6 +360,7 @@ export async function restoreVerifiedCloudSnapshot(
     backupSpaceId: input.backup.spaceId,
     backupGeneration: input.backup.generation,
     sha256: input.sha256,
+    ...(input.syncReconcileId ? { syncReconcileId: input.syncReconcileId } : {}),
   };
   await writeJournal(runtime.fs, input.root, journal);
   await input.faults?.afterCandidate?.();

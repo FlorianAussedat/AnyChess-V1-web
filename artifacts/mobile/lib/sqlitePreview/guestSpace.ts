@@ -13,8 +13,10 @@ import {
   SQLITE_PREVIEW_ORIGIN,
   SQLITE_PREVIEW_OWNER,
   SQLITE_PREVIEW_SCHEMA,
+  SQLITE_PREVIEW_SCHEMA_V1,
   SQLITE_PREVIEW_VALIDATED_FILE,
 } from './constants.ts';
+import { installSyncFoundation } from './sync/migrate.ts';
 import { SqlitePreviewError, sqlitePreviewCode } from './errors.ts';
 import {
   markersEqual,
@@ -28,6 +30,7 @@ import {
   assertEmptyGuest,
   assertSpaceRowsBelong,
   businessIsEmpty,
+  inspectNativeIdentity,
   readNativeIdentity,
 } from './schemaGuard.ts';
 
@@ -78,9 +81,14 @@ function expectedMarkers(markers: SqlitePreviewMarkers): boolean {
     markers.origin === SQLITE_PREVIEW_ORIGIN &&
     markers.owner === SQLITE_PREVIEW_OWNER &&
     markers.generation === SQLITE_PREVIEW_GENERATION &&
-    markers.schema === SQLITE_PREVIEW_SCHEMA &&
+    (markers.schema === SQLITE_PREVIEW_SCHEMA || markers.schema === SQLITE_PREVIEW_SCHEMA_V1) &&
     markers.spaceId.length > 0
   );
+}
+
+/** A vc5 marker still names the same space after the database migrated to schema 2. */
+function migratedMarker(markers: SqlitePreviewMarkers): SqlitePreviewMarkers {
+  return markers.schema === SQLITE_PREVIEW_SCHEMA_V1 ? { ...markers, schema: SQLITE_PREVIEW_SCHEMA } : markers;
 }
 
 async function upsertMeta(db: OpeningsSqlDatabase, key: string, value: string): Promise<void> {
@@ -118,7 +126,8 @@ async function createNativeBlank(
   await db.withTransaction(async (tx) => {
     await ensureOpeningsSchema(tx);
     await ensureGameLibrarySchema(tx);
-    await stampNativeOrigin(tx, markers);
+    await installSyncFoundation(tx);
+    await stampNativeOrigin(tx, { ...markers, schema: SQLITE_PREVIEW_SCHEMA });
     await assertEmptyGuest(tx);
     await faults?.beforeCommit?.();
   });
@@ -130,11 +139,12 @@ async function verifyOpened(
   expected: SqlitePreviewMarkers | null,
   options: { requireEmpty: boolean },
 ): Promise<{ identity: SqlitePreviewMarkers; empty: boolean }> {
-  const identity = await readNativeIdentity(db);
-  if (expected && !markersEqual(identity, expected)) {
+  const stored = await inspectNativeIdentity(db);
+  if (expected && !markersEqual(migratedMarker(stored), migratedMarker(expected))) {
     throw new SqlitePreviewError('sqlitepreview_identity_mismatch');
   }
-  await assertSpaceRowsBelong(db, identity.spaceId);
+  await assertSpaceRowsBelong(db, stored.spaceId);
+  const identity = stored.schema === SQLITE_PREVIEW_SCHEMA ? stored : await readNativeIdentity(db);
   if (options.requireEmpty) await assertEmptyGuest(db);
   return { identity, empty: await businessIsEmpty(db) };
 }
@@ -223,7 +233,7 @@ async function openOrCreateGuestSpaceUnlocked(deps: GuestSpaceDeps): Promise<Gue
   if (
     validated.state === 'ok' &&
     intent.state === 'ok' &&
-    !markersEqual(validated.markers, intent.markers)
+    !markersEqual(migratedMarker(validated.markers), migratedMarker(intent.markers))
   ) {
     return protectedResult('sqlitepreview_marker_conflict');
   }
@@ -281,7 +291,7 @@ async function openOrCreateGuestSpaceUnlocked(deps: GuestSpaceDeps): Promise<Gue
       return okResult(intent.state === 'ok' ? 'resumed' : 'reopened', verified.identity, verified.empty);
     }
     if (intent.state === 'ok') {
-      if (!markersEqual(intent.markers, verified.identity)) {
+      if (!markersEqual(migratedMarker(intent.markers), verified.identity)) {
         return protectedResult('sqlitepreview_intent_mismatch');
       }
       await deps.fs.removeSidecar(SQLITE_PREVIEW_INTENT_FILE);
@@ -322,7 +332,7 @@ async function resumeCreation(
       await createNativeBlank(db, markers, deps.faults);
     } else {
       const existing = await readNativeIdentity(db);
-      if (!markersEqual(existing, markers)) {
+      if (!markersEqual(existing, migratedMarker(markers))) {
         throw new SqlitePreviewError('sqlitepreview_identity_mismatch');
       }
       await assertEmptyGuest(db);

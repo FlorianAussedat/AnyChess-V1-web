@@ -27,6 +27,7 @@ import { SqlitePreviewError } from './errors.ts';
 import { joinBackupPath } from './backupFs.ts';
 import { backupSavedAtMs } from './guestBackupPresentation.ts';
 import { reloadGuestStoresAfterRestore } from './reloadGuestStoresAfterRestore.ts';
+import { beginSyncReconcile, resumeSyncReconcileJournal, syncReconcilePending, withSyncRestore } from './sync/restore.ts';
 
 export type GuestBackupRuntimeContext = {
   runtime: GenerationBackupRuntime;
@@ -141,15 +142,30 @@ export async function restoreGuestGenerationBackup(backupId: string): Promise<Ba
   await beginGuestDatabaseRestore();
   let swapped = false;
   try {
-    const manifest = await restoreGenerationToActive(current.runtime, {
-      root: current.root,
-      backupId,
-      activeDb: current.activeDb,
-      expectedSpaceId: space.spaceId,
-      expectedGeneration: space.generation,
-      expectedOwner: space.owner,
+    const admitted = admittedGuestSpace();
+    if (admitted && admitted.owner !== space.owner) throw new SqlitePreviewError('sqlitepreview_restore_owner_mismatch');
+    const manifest = await withSyncRestore(current.activeDb, async () => {
+      const journal = await beginSyncReconcile(current.runtime, {
+        root: current.root,
+        activeDb: current.activeDb,
+        owner: space.owner,
+        kind: 'local',
+        targetSha256: published.sha256,
+      });
+      const restored = await restoreGenerationToActive(current.runtime, {
+        root: current.root,
+        backupId,
+        activeDb: current.activeDb,
+        expectedSpaceId: space.spaceId,
+        expectedGeneration: space.generation,
+        expectedOwner: space.owner,
+        syncReconcileId: journal.id,
+      });
+      swapped = true;
+      // Reconcile while the database is still closed to every store.
+      await resumeSyncReconcileJournal(current.runtime, current.root, current.activeDb, space.owner);
+      return restored;
     });
-    swapped = true;
     endGuestDatabaseRestore();
     await rebindAfterRestore();
     await reloadGuestStoresAfterRestore();
@@ -172,8 +188,14 @@ export async function restoreGuestGenerationBackup(backupId: string): Promise<Ba
           expectedOwner: space.owner,
         });
       }
+      if (await syncReconcilePending(current.runtime, current.root, current.activeDb)) {
+        const settled = await resumeSyncReconcileJournal(current.runtime, current.root, current.activeDb, space.owner);
+        if (settled === 'reconciled') throw new SqlitePreviewError('sqlitepreview_restore_rollback_failed');
+      }
     } catch (rollbackError) {
-      endGuestDatabaseRestore();
+      // An unsettled reconciliation must be finished by boot before any store writes.
+      const unsettled = await syncReconcilePending(current.runtime, current.root, current.activeDb).catch(() => true);
+      if (!unsettled) endGuestDatabaseRestore();
       throw rollbackError;
     }
     endGuestDatabaseRestore();

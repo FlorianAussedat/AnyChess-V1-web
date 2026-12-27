@@ -8,10 +8,7 @@ import { randomBackupHex, sha256Bytes } from './backupDigest.ts';
 import type { BackupFs } from './backupFs.ts';
 import { backupBasename, backupDirname, joinBackupPath } from './backupFs.ts';
 import type { GenerationBackupRuntime } from './generationBackupProtocol.ts';
-import {
-  resumeInterruptedPublication,
-  resumeInterruptedRestore,
-} from './generationBackupProtocol.ts';
+import { resumeInterruptedPublication } from './generationBackupProtocol.ts';
 import { readGuestBackupInventory, validateGuestSnapshot, type GuestBackupInventory } from './guestSnapshotValidate.ts';
 import { SqlitePreviewError } from './errors.ts';
 
@@ -242,6 +239,20 @@ export function createNativeGenerationBackupRuntime(): GenerationBackupRuntime {
     validateSnapshot: validateNativeSnapshot,
     sha256: sha256Bytes,
     randomHex: randomBackupHex,
+    async openDatabase(path) {
+      const fs = await loadFs();
+      if (!(await fs.getInfoAsync(fileUri(path))).exists) throw new SqlitePreviewError('sqlitepreview_backup_empty');
+      return openNativeSnapshot(path);
+    },
+    async logicalDigestVersion(path) {
+      const { sqliteCloudLogicalDigestVersion } = await import('./sqliteCloudLogicalDigest.ts');
+      const db = await openNativeSnapshot(path);
+      try {
+        return await sqliteCloudLogicalDigestVersion(db);
+      } finally {
+        await db.close();
+      }
+    },
     async logicalDigest(path) {
       const { sqliteCloudLogicalDigest } = await import('./sqliteCloudLogicalDigest.ts');
       const db = await openNativeSnapshot(path);
@@ -260,9 +271,10 @@ async function resumeBackupRoot(
   identity: { owner: string; spaceId: string; generation: string },
 ): Promise<void> {
   const runtime = createNativeGenerationBackupRuntime();
+  if (!(await runtime.fs.exists(root)) && !(await runtime.fs.exists(`${activeDb}.sync-required`))) return;
+  const { recoverLocalRestore } = await import('./restoreRecovery.ts');
+  await recoverLocalRestore(runtime, root, activeDb, identity);
   if (!(await runtime.fs.exists(root))) return;
-  await runtime.fs.remove(joinBackupPath(root, 'publish.lock'));
-  await resumeInterruptedRestore(runtime, root, activeDb, identity);
   try {
     await resumeInterruptedPublication(runtime, root);
   } catch (error) {
@@ -279,12 +291,16 @@ export async function resumeSqlitePreviewBackupState(identity: {
 } | null): Promise<void> {
   const root = await nativeGuestBackupRoot();
   const runtime = createNativeGenerationBackupRuntime();
-  if (!(await runtime.fs.exists(root))) return;
+  const required = await runtime.fs.exists(`${await nativeGuestDatabasePath()}.sync-required`);
+  if (!required && !(await runtime.fs.exists(root))) return;
   const journal = await runtime.fs.exists(joinBackupPath(root, 'restore.journal.json'));
   if (journal && (!identity || identity.owner !== 'guest' || !identity.spaceId || !identity.generation)) {
     throw new SqlitePreviewError('sqlitepreview_restore_identity_mismatch');
   }
   if (!identity) {
+    if (required || (await runtime.fs.exists(joinBackupPath(root, 'sync-reconcile.journal.json')))) {
+      throw new SqlitePreviewError('sqlitepreview_restore_identity_mismatch');
+    }
     await runtime.fs.remove(joinBackupPath(root, 'publish.lock'));
     try {
       await resumeInterruptedPublication(runtime, root);
