@@ -309,11 +309,23 @@ export function createSupabaseSqliteCloudBackupRemote(input: {
       }
     },
     async download(path) {
-      const response = await request('validation', 'telechargement', (token) =>
-        fetch(`${baseUrl()}/storage/v1/object/authenticated/${SQLITE_CLOUD_BACKUP_BUCKET}/${path}`, {
-          headers: headers(token),
-        }),
-      );
+      const downloadOnce = (token: string, bust: boolean) => {
+        const suffix = bust ? `?cache=${Date.now()}` : '';
+        return fetch(`${baseUrl()}/storage/v1/object/authenticated/${SQLITE_CLOUD_BACKUP_BUCKET}/${path}${suffix}`, {
+          headers: headers(token, { 'Cache-Control': 'no-store', Pragma: 'no-cache' }),
+          cache: 'no-store',
+        });
+      };
+      let response = await request('validation', 'telechargement', (token) => downloadOnce(token, false));
+      if (response.status === 304) {
+        response = await request('validation', 'telechargement', (token) => downloadOnce(token, true));
+      }
+      if (response.status === 304) {
+        throw new SqliteCloudBackupError('sqlite_cloud_backup_download_incomplete', 'validation', {
+          substep: 'telechargement',
+          httpStatus: 304,
+        });
+      }
       if (!response.ok) {
         throw httpFailure(
           response.status,
@@ -323,7 +335,27 @@ export function createSupabaseSqliteCloudBackupRemote(input: {
           'sqlite_cloud_backup_download_failed',
         );
       }
-      return new Uint8Array(await response.arrayBuffer());
+      let buffer: ArrayBuffer;
+      try {
+        buffer = await response.arrayBuffer();
+      } catch (error) {
+        throw sqliteCloudBackupFailure(error, 'validation', 'telechargement');
+      }
+      const bytes = new Uint8Array(buffer);
+      const declared = Number(response.headers.get('content-length'));
+      if (Number.isFinite(declared) && declared > 0 && declared !== bytes.byteLength) {
+        throw new SqliteCloudBackupError('sqlite_cloud_backup_download_incomplete', 'validation', {
+          substep: 'telechargement',
+          httpStatus: response.status,
+        });
+      }
+      if (bytes.byteLength === 0) {
+        throw new SqliteCloudBackupError('sqlite_cloud_backup_download_incomplete', 'validation', {
+          substep: 'telechargement',
+          httpStatus: response.status,
+        });
+      }
+      return bytes;
     },
     async insert(meta) {
       const response = await request('validation', 'metadonnees', (token) =>

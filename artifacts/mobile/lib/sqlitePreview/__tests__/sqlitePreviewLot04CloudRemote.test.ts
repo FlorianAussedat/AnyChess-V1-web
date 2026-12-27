@@ -78,6 +78,25 @@ describe('Lot 04 cloud remote transport', () => {
     assert.deepEqual([...new Uint8Array(body as ArrayBuffer)], [1, 2, 3, 4]);
   });
 
+  it('retries a cached 304 download and rejects a truncated body', async () => {
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls += 1;
+      if (calls === 1) return new Response(null, { status: 304 });
+      return new Response(new Uint8Array([1, 2, 3, 4]), {
+        status: 200,
+        headers: { 'content-length': '8' },
+      });
+    };
+    const remote = createSupabaseSqliteCloudBackupRemote({ accessToken: () => 'token' });
+    await assert.rejects(
+      () => remote.download('user/preview/id.db'),
+      (error: unknown) =>
+        error instanceof SqliteCloudBackupError && error.code === 'sqlite_cloud_backup_download_incomplete',
+    );
+    assert.equal(calls, 2);
+  });
+
   it('reports a refused refresh as an expired session', async () => {
     globalThis.fetch = async () => Response.json({ error_code: 'bad_jwt', msg: 'token is expired' }, { status: 403 });
     const remote = createSupabaseSqliteCloudBackupRemote({

@@ -604,7 +604,7 @@ describe('Lot 04 SQLite cloud backup', () => {
       assert.match(copied, /etape: consultation/);
       assert.match(copied, /code: sqlite_cloud_backup_app_unknown/);
       assert.match(copied, /version: 0\.1\.0/);
-      assert.match(copied, /versionCode: 4/);
+      assert.match(copied, /versionCode: 5/);
       assert.doesNotMatch(copied, /eyJ|Bearer|password|@/);
       const redacted = sqliteCloudBackupDiagnostic(new Error('Bearer eyJhbGciOiJIUzI1NiJ9.secret'), 'list');
       assert.equal(redacted.code, 'sqlite_cloud_backup_unavailable');
@@ -687,6 +687,211 @@ describe('Lot 04 SQLite cloud backup', () => {
       assert.equal(second.deduped, true);
       assert.equal(second.meta.contentSha256, first.meta.contentSha256);
       assert.equal(remote.rows.length, 1);
+    } finally {
+      setSqliteCloudBackupContextForTests(null);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('dedupes a second backup when only the SQLite file bytes changed', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lot04-logical-'));
+    const activeDb = join(root, 'account.db');
+    const remote = memoryRemote();
+    try {
+      await openAccount(activeDb, 'space-local', true);
+      setSqliteCloudBackupContextForTests(
+        context({ root: join(root, 'backups'), activeDb, spaceId: 'space-local', remote, adopted: [] }),
+      );
+      const first = await createSqliteCloudBackup();
+      const db = NodeOpeningsSqlDatabase.open(activeDb);
+      await db.exec('PRAGMA user_version = 7');
+      await db.close();
+      const second = await createSqliteCloudBackup();
+      assert.equal(second.deduped, true);
+      assert.equal(second.meta.id, first.meta.id);
+      assert.equal(remote.rows.length, 1);
+      const third = await createSqliteCloudBackup();
+      assert.equal(third.deduped, true);
+      assert.equal(remote.rows.length, 1);
+    } finally {
+      setSqliteCloudBackupContextForTests(null);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('creates a new backup after a restorable change and keeps vc4 rows comparable', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lot04-change-'));
+    const activeDb = join(root, 'account.db');
+    const remote = memoryRemote();
+    try {
+      await openAccount(activeDb, 'space-local', true);
+      setSqliteCloudBackupContextForTests(
+        context({ root: join(root, 'backups'), activeDb, spaceId: 'space-local', remote, adopted: [] }),
+      );
+      const first = await createSqliteCloudBackup();
+      remote.rows[0].inventory = {};
+      const db = NodeOpeningsSqlDatabase.open(activeDb);
+      await db.run(`UPDATE folders SET name = 'Dossier renommé', updated_at = ? WHERE id = 'folder-essai'`, [String(Date.now())]);
+      await db.run(
+        `INSERT INTO game_annotations (workspace_id, generation, game_id, kind, payload_json, updated_at)
+         VALUES ('space-local', 1, 'game-essai', 'note', '{"text":"annotation"}', ?)`,
+        [Date.now()],
+      );
+      await db.close();
+      const changed = await createSqliteCloudBackup();
+      assert.equal(changed.deduped, false);
+      assert.equal(remote.rows.length, 2);
+      const again = await createSqliteCloudBackup();
+      assert.equal(again.deduped, true);
+      assert.equal(remote.rows.length, 2);
+      const learning = NodeOpeningsSqlDatabase.open(activeDb);
+      await learning.run(`INSERT INTO kv_docs (key, value) VALUES ('anychess.openingLineMastery.v1', '{"version":1,"lines":{}}')`);
+      await learning.close();
+      const learned = await createSqliteCloudBackup();
+      assert.equal(learned.deduped, false);
+      const doomed = NodeOpeningsSqlDatabase.open(activeDb);
+      await doomed.run(`DELETE FROM game_sources WHERE game_id = 'game-essai'`);
+      await doomed.run(`DELETE FROM game_annotations WHERE game_id = 'game-essai'`);
+      await doomed.run(`DELETE FROM games WHERE id = 'game-essai'`);
+      await doomed.close();
+      const deleted = await createSqliteCloudBackup();
+      assert.equal(deleted.deduped, false);
+      assert.equal(first.meta.owner, OWNER);
+    } finally {
+      setSqliteCloudBackupContextForTests(null);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps local data and allows a retry when restore download fails', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lot04-restore-net-'));
+    const activeDb = join(root, 'account.db');
+    const remote = memoryRemote();
+    try {
+      await openAccount(activeDb, 'space-local', true);
+      const before = await readFile(activeDb);
+      setSqliteCloudBackupContextForTests(
+        context({ root: join(root, 'backups'), activeDb, spaceId: 'space-local', remote, adopted: [] }),
+      );
+      const created = await createSqliteCloudBackup();
+      const original = remote.download.bind(remote);
+      remote.download = async () => {
+        throw new SqliteCloudBackupError('sqlite_cloud_network_unavailable', 'validation', { substep: 'telechargement' });
+      };
+      await assert.rejects(() => restoreSqliteCloudBackup(created.meta.id), /sqlite_cloud_network_unavailable/);
+      assert.equal(Buffer.compare(before, await readFile(activeDb)), 0);
+      remote.download = async (path) => {
+        const bytes = await original(path);
+        return bytes.subarray(0, Math.max(1, bytes.byteLength - 8));
+      };
+      await assert.rejects(() => restoreSqliteCloudBackup(created.meta.id), /sqlite_cloud_backup_integrity/);
+      assert.equal(Buffer.compare(before, await readFile(activeDb)), 0);
+      remote.download = original;
+      await restoreSqliteCloudBackup(created.meta.id);
+      const restored = NodeOpeningsSqlDatabase.open(activeDb);
+      try {
+        const business = await readGuestBusiness(restored, 'space-local');
+        assert.equal(business.folderName, 'Dossier Essai');
+      } finally {
+        await restored.close();
+      }
+    } finally {
+      setSqliteCloudBackupContextForTests(null);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('dedupes after a restart and across a larger library', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lot04-large-'));
+    const activeDb = join(root, 'account.db');
+    const remote = memoryRemote();
+    try {
+      await openAccount(activeDb, 'space-local', true);
+      const db = NodeOpeningsSqlDatabase.open(activeDb);
+      const source = await db.getFirst<Record<string, string | number | null>>(
+        `SELECT folder_id, display_name, moves_fingerprint, content_fingerprint, annotation_fingerprint,
+                headers_json, initial_fen, moves_json, result, white, black, game_date, imported_at, updated_at, source_file_name
+         FROM games WHERE id = 'game-essai'`,
+      );
+      assert.ok(source);
+      const pgn = await db.getFirst<{ raw_pgn: string; raw_pgn_sha256: string }>(
+        `SELECT raw_pgn, raw_pgn_sha256 FROM game_sources WHERE game_id = 'game-essai'`,
+      );
+      assert.ok(pgn);
+      for (let index = 0; index < 240; index += 1) {
+        const id = `game-${index}`;
+        await db.run(
+          `INSERT INTO games (
+            workspace_id, generation, id, folder_id, display_name, moves_fingerprint, content_fingerprint,
+            annotation_fingerprint, headers_json, initial_fen, moves_json, has_variations, result, white, black,
+            game_date, imported_at, updated_at, revision, source_file_name
+          ) VALUES ('space-local', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, 1, ?)`,
+          [
+            id,
+            source.folder_id,
+            source.display_name,
+            source.moves_fingerprint,
+            source.content_fingerprint,
+            source.annotation_fingerprint,
+            source.headers_json,
+            source.initial_fen,
+            source.moves_json,
+            source.result,
+            source.white,
+            source.black,
+            source.game_date,
+            source.imported_at,
+            source.updated_at,
+            source.source_file_name,
+          ],
+        );
+        await db.run(
+          `INSERT INTO game_sources (workspace_id, generation, game_id, raw_pgn, raw_pgn_sha256, provenance_json)
+           VALUES ('space-local', 1, ?, ?, ?, NULL)`,
+          [id, pgn.raw_pgn, pgn.raw_pgn_sha256],
+        );
+      }
+      await db.close();
+      setSqliteCloudBackupContextForTests(
+        context({ root: join(root, 'backups'), activeDb, spaceId: 'space-local', remote, adopted: [] }),
+      );
+      const first = await createSqliteCloudBackup();
+      assert.equal(first.deduped, false);
+      const restarted = await createSqliteCloudBackup();
+      assert.equal(restarted.deduped, true);
+      assert.equal(remote.rows.length, 1);
+    } finally {
+      setSqliteCloudBackupContextForTests(null);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('does not share one create result across two accounts', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'lot04-accounts-'));
+    const remote = memoryRemote();
+    const otherUser = '11234567-89ab-4def-8123-456789abcdef';
+    const otherOwner = ownerIdFromSupabaseUser(otherUser);
+    try {
+      const firstDb = join(root, 'a.db');
+      const secondDb = join(root, 'b.db');
+      await openAccount(firstDb, 'space-a', true);
+      const second = NodeOpeningsSqlDatabase.open(secondDb);
+      await createAccountSpace(second, otherOwner, 'space-b');
+      await writeSyntheticGuestBusiness(second, 'space-b');
+      await second.close();
+      setSqliteCloudBackupContextForTests(
+        context({ root: join(root, 'backups-a'), activeDb: firstDb, spaceId: 'space-a', remote, adopted: [] }),
+      );
+      const createdA = await createSqliteCloudBackup();
+      setSqliteCloudBackupContextForTests({
+        ...context({ root: join(root, 'backups-b'), activeDb: secondDb, spaceId: 'space-b', remote, adopted: [] }),
+        userId: otherUser,
+        owner: otherOwner,
+      });
+      const createdB = await createSqliteCloudBackup();
+      assert.equal(createdA.meta.owner, OWNER);
+      assert.equal(createdB.meta.owner, otherOwner);
+      assert.notEqual(createdA.meta.id, createdB.meta.id);
     } finally {
       setSqliteCloudBackupContextForTests(null);
       await rm(root, { recursive: true, force: true });

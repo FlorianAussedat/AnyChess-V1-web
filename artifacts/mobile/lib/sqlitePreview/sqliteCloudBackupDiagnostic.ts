@@ -84,7 +84,7 @@ export function sqliteCloudBackupDiagnostic(
   const variant = publicVariant();
   return {
     version: '0.1.0',
-    versionCode: variant === 'dev' ? '1' : '4',
+    versionCode: variant === 'dev' ? '1' : '5',
     gitSha: publicGitSha(),
     variant,
     platform: publicPlatform(),

@@ -61,6 +61,7 @@ export type GenerationBackupRuntime = {
   ) => Promise<GuestSnapshotIdentity>;
   sha256: (bytes: Uint8Array) => Promise<string>;
   randomHex: (bytes: number) => Promise<string>;
+  logicalDigest?: (snapshotPath: string) => Promise<string>;
 };
 
 const DB_SIDECARS = ['', '-wal', '-shm', '-journal'] as const;

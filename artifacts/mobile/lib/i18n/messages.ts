@@ -1133,6 +1133,8 @@ export type MessageKey =
   | 'backup.cloudCopy'
   | 'backup.cloudCopied'
   | 'backup.cloudRetry'
+  | 'backup.cloudJournalCopy'
+  | 'backup.cloudJournalInterrupted'
   | 'backup.cloudStepConsultation'
   | 'backup.cloudStepPreparation'
   | 'backup.cloudStepTransfert'
@@ -4015,7 +4017,7 @@ const fr: Dict = {
   'backup.cloudNetwork': 'Le réseau est indisponible. Les données locales sont conservées.',
   'backup.cloudReconnect': 'Reconnecte-toi pour utiliser la sauvegarde cloud.',
   'backup.cloudCreated': 'Sauvegarde cloud créée et vérifiée.',
-  'backup.cloudDeduped': 'Une sauvegarde cloud identique existe déjà.',
+  'backup.cloudDeduped': 'Une sauvegarde identique existe déjà.',
   'backup.cloudFailed': 'La sauvegarde cloud n’a pas pu être terminée.',
   'backup.cloudRestore': 'Restaurer cette sauvegarde cloud',
   'backup.cloudRestoreWarning':
@@ -4028,6 +4030,8 @@ const fr: Dict = {
   'backup.cloudCopy': 'Copier le diagnostic',
   'backup.cloudCopied': 'Diagnostic copié',
   'backup.cloudRetry': 'Réessayer',
+  'backup.cloudJournalCopy': 'Copier le diagnostic de la dernière opération',
+  'backup.cloudJournalInterrupted': 'Une opération cloud précédente s’est arrêtée avant la fin. Ce journal n’est pas une preuve de crash.',
   'backup.cloudStepConsultation': 'Consultation des sauvegardes',
   'backup.cloudStepPreparation': 'Préparation de l’archive',
   'backup.cloudStepTransfert': 'Transfert',
@@ -7038,7 +7042,7 @@ const en: Dict = {
   'backup.cloudNetwork': 'The network is unavailable. Local data is kept.',
   'backup.cloudReconnect': 'Sign in again to use cloud backup.',
   'backup.cloudCreated': 'Cloud backup created and verified.',
-  'backup.cloudDeduped': 'An identical cloud backup already exists.',
+  'backup.cloudDeduped': 'An identical backup already exists.',
   'backup.cloudFailed': 'The cloud backup could not be finished.',
   'backup.cloudRestore': 'Restore this cloud backup',
   'backup.cloudRestoreWarning':
@@ -7051,6 +7055,8 @@ const en: Dict = {
   'backup.cloudCopy': 'Copy the diagnostic',
   'backup.cloudCopied': 'Diagnostic copied',
   'backup.cloudRetry': 'Try again',
+  'backup.cloudJournalCopy': 'Copy the last operation diagnostic',
+  'backup.cloudJournalInterrupted': 'A previous cloud operation stopped before it finished. This journal is not proof of a crash.',
   'backup.cloudStepConsultation': 'Backup lookup',
   'backup.cloudStepPreparation': 'Archive preparation',
   'backup.cloudStepTransfert': 'Transfer',

@@ -5,6 +5,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -16,6 +17,8 @@ import { OpeningChoiceModal } from '@/components/openings/OpeningChoiceModal';
 import { useAppSafeInsets } from '@/hooks/useAppSafeInsets';
 import { useColors } from '@/hooks/useColors';
 import { useTranslation } from '@/hooks/useTranslation';
+import { backupCountLabel } from '@/lib/i18n/backupCountLabel';
+import { getActiveCloudEngine } from '@/lib/cloud/cloudStore';
 import { DesignTokens } from '@/constants/designTokens';
 import { presentAppDialog } from '@/lib/ui/appDialogStore';
 import {
@@ -29,8 +32,13 @@ import { formatBackupWhen } from '@/lib/sqlitePreview/guestBackupPresentation';
 import {
   createSqliteCloudBackup,
   listSqliteCloudBackups,
+  readInterruptedCloudOperation,
   restoreSqliteCloudBackup,
 } from '@/lib/sqlitePreview/sqliteCloudBackupSession';
+import {
+  formatCloudOperationJournal,
+  noteCloudOperationLifecycle,
+} from '@/lib/sqlitePreview/sqliteCloudOperationJournal';
 import type { SqliteCloudBackupMeta } from '@/lib/sqlitePreview/sqliteCloudBackupRemote';
 import { SqliteCloudBackupError, type SqliteCloudBackupStep } from '@/lib/sqlitePreview/sqliteCloudBackupRemote';
 import {
@@ -80,6 +88,7 @@ export default function SqlitePreviewSauvegardesScreen() {
   const [cloudDiagnostic, setCloudDiagnostic] = useState<SqliteCloudBackupDiagnostic | null>(null);
   const [cloudCopied, setCloudCopied] = useState(false);
   const [failedCloudRestore, setFailedCloudRestore] = useState<SqliteCloudBackupMeta | null>(null);
+  const [interruptedJournal, setInterruptedJournal] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     const catalog = await readGuestBackupCatalog();
@@ -90,6 +99,8 @@ export default function SqlitePreviewSauvegardesScreen() {
       setCloudNote(null);
       setCloudDiagnostic(null);
       setFailedCloudRestore(null);
+      const journal = await readInterruptedCloudOperation();
+      setInterruptedJournal(journal ? formatCloudOperationJournal(journal) : null);
     } catch (caught) {
       setCloudBackups([]);
       const code = caught instanceof SqliteCloudBackupError ? caught.code : '';
@@ -116,6 +127,20 @@ export default function SqlitePreviewSauvegardesScreen() {
     void refresh().catch((caught) => {
       setError(caught instanceof Error ? caught.message : t('backup.createFailed'));
     });
+    const stopAccount = getActiveCloudEngine().subscribe(() => {
+      void refresh().catch(() => undefined);
+    });
+    const stopLifecycle = AppState.addEventListener('change', (state) => {
+      void import('@/lib/sqlitePreview/nativeBackupRuntime').then(async (native) => {
+        const owner = (await import('@/lib/sqlitePreview/guestAccess')).admittedGuestSpace()?.owner;
+        if (!owner) return;
+        await noteCloudOperationLifecycle(native.createNativeBackupFs(), await native.nativeOwnerBackupRoot(owner), state);
+      }).catch(() => undefined);
+    });
+    return () => {
+      stopAccount();
+      stopLifecycle.remove();
+    };
   }, [refresh, t]);
 
   const whenLabel = (card: GuestBackupCard) =>
@@ -125,10 +150,10 @@ export default function SqlitePreviewSauvegardesScreen() {
     const inventory = card.inventory;
     return [
       whenLabel(card),
-      inventory ? t('backup.gameCount', { count: inventory.gameCount }) : t('backup.inventoryUnavailable'),
-      inventory ? t('backup.libraryFolderCount', { count: inventory.libraryFolderCount }) : null,
-      inventory ? t('backup.repertoireFolderCount', { count: inventory.folderCount }) : null,
-      inventory ? t('backup.lineCount', { count: inventory.fileCount }) : null,
+      inventory ? backupCountLabel(language, 'game', inventory.gameCount) : t('backup.inventoryUnavailable'),
+      inventory ? backupCountLabel(language, 'libraryFolder', inventory.libraryFolderCount) : null,
+      inventory ? backupCountLabel(language, 'repertoireFolder', inventory.folderCount) : null,
+      inventory ? backupCountLabel(language, 'line', inventory.fileCount) : null,
       card.manifest ? t('backup.fileSize', { size: formatBytes(card.manifest.bytes) }) : null,
       card.valid ? t('backup.validityValid') : t('backup.validityInvalid'),
     ]
@@ -208,9 +233,13 @@ export default function SqlitePreviewSauvegardesScreen() {
         actions: [{ label: t('common.close'), onPress: () => {} }],
       });
     } catch (caught) {
-      const code = caught instanceof Error ? caught.message : '';
+      const code = caught instanceof SqliteCloudBackupError ? caught.code : caught instanceof Error ? caught.message : '';
       setCloudNote(
-        /integrity|digest/.test(code) ? t('backup.cloudIntegrity') : t('backup.restoreFailedVerified'),
+        code === 'sqlite_cloud_network_unavailable' || code === 'sqlite_cloud_timeout'
+          ? t('backup.cloudNetwork')
+          : /integrity|digest|incomplete/.test(code)
+            ? t('backup.cloudIntegrity')
+            : t('backup.restoreFailedVerified'),
       );
       setCloudDiagnostic(sqliteCloudBackupDiagnostic(caught, 'restore'));
       setFailedCloudRestore(backup);
@@ -367,6 +396,26 @@ export default function SqlitePreviewSauvegardesScreen() {
         </Text>
         <Text style={{ color: colors.mutedForeground, fontSize: 13, lineHeight: 20 }}>{t('backup.cloudHint')}</Text>
         <Text style={{ color: colors.mutedForeground, fontSize: 13, lineHeight: 20 }}>{t('backup.cloudAppNote')}</Text>
+        {interruptedJournal ? (
+          <View style={{ gap: 8 }} testID="sauvegardes-cloud-journal">
+            <Text style={{ color: colors.mutedForeground, fontSize: 13, lineHeight: 20 }}>
+              {t('backup.cloudJournalInterrupted')}
+            </Text>
+            <Pressable
+              onPress={() => {
+                void copyToClipboard(interruptedJournal).then((ok) => {
+                  setCloudCopied(ok);
+                });
+              }}
+              style={({ pressed }) => [styles.secondaryBtn, { borderColor: colors.primary, opacity: pressed ? 0.85 : 1 }]}
+              testID="sauvegardes-cloud-journal-copy"
+            >
+              <Text style={{ color: colors.primary, fontFamily: DesignTokens.typography.weightSemiBold, textAlign: 'center' }}>
+                {cloudCopied ? t('backup.cloudCopied') : t('backup.cloudJournalCopy')}
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
         {cloudNote ? (
           <Text style={{ color: cloudDiagnostic ? colors.destructive : colors.mutedForeground }} testID="sauvegardes-cloud-note">
             {cloudNote}

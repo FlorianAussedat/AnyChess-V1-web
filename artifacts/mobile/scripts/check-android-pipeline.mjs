@@ -38,7 +38,7 @@ expect(dev.android.package === DEV.package, 'Dev package');
 expect(preview.scheme === PREVIEW.scheme, 'Preview scheme');
 expect(dev.scheme === DEV.scheme, 'Dev scheme');
 expect(preview.version === '0.1.0' && dev.version === '0.1.0', 'version 0.1.0');
-expect(preview.android.versionCode === 4 && dev.android.versionCode === 1, 'Preview versionCode 4, Dev versionCode 1');
+expect(preview.android.versionCode === 5 && dev.android.versionCode === 1, 'Preview versionCode 5, Dev versionCode 1');
 expect(preview.extra.openingsDbName === SQLITE.openingsDbName, 'SQLite openings db name');
 expect(eas.build.preview.credentialsSource === 'local', 'Preview credentialsSource local');
 expect(eas.build.development.credentialsSource === 'local', 'Dev credentialsSource local');

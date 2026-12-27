@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { MemoryKeyValueStorage } from '../../storage/KeyValueStorage.ts';
 import { PreferencesStore } from '../../preferences/PreferencesStore.ts';
 import { translate } from '../messages.ts';
+import { backupCountLabel } from '../backupCountLabel.ts';
 import { tMsg } from '../tMsg.ts';
 import { formatSanForDisplay } from '../../chess/notation.ts';
 import { preferencesStore } from '../../preferences/PreferencesStore.ts';
@@ -177,6 +178,14 @@ describe('i18n dictionaries', () => {
     );
     assert.equal(translate('fr', 'backup.folderCount', { count: 4 }), '4 dossiers');
     assert.equal(translate('fr', 'backup.gameCount', { count: 12 }), '12 parties');
+    assert.equal(backupCountLabel('fr', 'game', 0), '0 partie');
+    assert.equal(backupCountLabel('fr', 'game', 1), '1 partie');
+    assert.equal(backupCountLabel('fr', 'game', 2), '2 parties');
+    assert.equal(backupCountLabel('fr', 'libraryFolder', 1), '1 dossier de parties');
+    assert.equal(backupCountLabel('fr', 'repertoireFolder', 1), '1 dossier d’ouverture');
+    assert.equal(backupCountLabel('fr', 'line', 1), '1 ligne');
+    assert.equal(backupCountLabel('en', 'game', 0), '0 games');
+    assert.equal(backupCountLabel('en', 'game', 1), '1 game');
     assert.doesNotMatch(
       translate('fr', 'backup.lastBackup', { when: 'now' }),
       /\{when\}/,
