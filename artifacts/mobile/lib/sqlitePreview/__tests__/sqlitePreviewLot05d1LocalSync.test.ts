@@ -110,7 +110,10 @@ describe('Lot 05D.1 canonical payloads', () => {
       assert.match(payload.source!.pgn, /\[Annotator "Club"\]/);
       assert.match(payload.source!.pgn, /Partie commentée/);
       assert.doesNotMatch(payload.source!.pgn, /Finale berlinoise/);
-      assert.deepEqual(payload.moves[0], ['e4', game.moves[0]!.fenAfter, { clock: '1:29:50' }]);
+      assert.deepEqual(payload.moves[0], ['e4', game.moves[0]!.fenAfter]);
+      const note = JSON.parse((await a.ops()).find((o) => o.entity_id === `${game.id}:1`)!.payload);
+      assert.equal(note.clock, '1:29:50');
+      assert.match(note.target, /^[0-9a-f]{64}$/);
       assert.deepEqual(payload.moves[1], ['e5', game.moves[1]!.fenAfter, { nags: ['$1'] }]);
 
       const bad = (change: (p: Record<string, unknown>) => void) => {
@@ -131,7 +134,7 @@ describe('Lot 05D.1 canonical payloads', () => {
         assert.equal(validatePayload('game', game.id, 2, text, false), 'invalid_payload');
         assert.throws(() => entityParent('game', game.id, text, 2), /invalid_payload/);
       }
-      assert.equal(isValidLibraryPayload('annotation', `${game.id}:2`, canonicalJson({ v: 2, gameId: game.id, ply: 1, comment: 'x' })), false);
+      assert.equal(isValidLibraryPayload('annotation', `${game.id}:2`, canonicalJson({ v: 2, gameId: game.id, ply: 1, target: 'a'.repeat(64), comment: 'x', clock: null })), false);
       assert.equal(isValidLibraryPayload('folder', UNFILED_GAME_FOLDER_ID, canonicalJson({ v: 2, id: UNFILED_GAME_FOLDER_ID, deleted: true }), true), false);
     });
   });

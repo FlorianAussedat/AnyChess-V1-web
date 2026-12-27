@@ -54,7 +54,7 @@ language sql immutable set search_path = '' as $$
   select coalesce(jsonb_typeof(v) = 'string' and (v #>> '{}') ~ '[^ \t\n\r]', false)
 $$;
 
-create function anychess_sync.valid_move(m jsonb) returns boolean
+create function anychess_sync.valid_move(m jsonb, idx integer) returns boolean
 language plpgsql immutable set search_path = '' as $$
 declare
   t text := jsonb_typeof(m);
@@ -69,8 +69,7 @@ begin
       and not anychess_sync.is_comment(x -> 'comment');
   end if;
   if t <> 'object' or not anychess_sync.is_str(m -> 'san') then return false; end if;
-  if anychess_sync.is_comment(m -> 'comment') and anychess_sync.is_int(m -> 'ply')
-     and (m ->> 'ply')::numeric between 1 and 999999 then
+  if anychess_sync.is_comment(m -> 'comment') and m -> 'ply' = to_jsonb(idx + 1) and idx < 999999 then
     return false;
   end if;
   return true;
@@ -113,10 +112,12 @@ begin
       and (jsonb_typeof(b -> 'sortIndex') = 'null' or anychess_sync.is_int(b -> 'sortIndex'))
       and anychess_sync.is_int(b -> 'createdAt') and anychess_sync.is_int(b -> 'updatedAt');
   elsif p_kind = 'annotation' then
-    return anychess_sync.has_keys(b, array['v', 'gameId', 'ply', 'comment'])
+    return anychess_sync.has_keys(b, array['v', 'gameId', 'ply', 'target', 'comment', 'clock'])
       and b -> 'gameId' = to_jsonb(left(p_id, char_length(p_id) - cut))
       and b -> 'ply' = to_jsonb(tail::integer)
-      and anychess_sync.is_comment(b -> 'comment');
+      and anychess_sync.is_comment(b -> 'comment')
+      and anychess_sync.is_str(b -> 'target') and (b ->> 'target') ~ '^[0-9a-f]{64}$'
+      and anychess_sync.opt_str(b -> 'clock');
   elsif p_kind <> 'game' then
     return false;
   end if;
@@ -138,8 +139,8 @@ begin
      or jsonb_typeof(b -> 'extraAnnotations') <> 'array' then
     return false;
   end if;
-  for m in select value from jsonb_array_elements(b -> 'moves') loop
-    if not anychess_sync.valid_move(m) then return false; end if;
+  for m, cut in select value, (ordinality - 1)::integer from jsonb_array_elements(b -> 'moves') with ordinality loop
+    if not anychess_sync.valid_move(m, cut) then return false; end if;
   end loop;
   s := b -> 'source';
   if jsonb_typeof(s) <> 'null' and not (anychess_sync.has_keys(s, array['pgn', 'provenance'])
@@ -216,15 +217,71 @@ begin
   end if;
 end $$;
 
+create function anychess_sync.annotation_target(g jsonb, ply integer) returns text
+language plpgsql immutable set search_path = '' as $$
+declare
+  moves jsonb := g -> 'moves';
+  m jsonb := moves -> (ply - 1);
+  sans jsonb;
+begin
+  if m is null or jsonb_typeof(m) = 'string' then return null; end if;
+  if jsonb_typeof(m) = 'object' and m -> 'ply' is distinct from to_jsonb(ply) then return null; end if;
+  select jsonb_agg(case jsonb_typeof(e) when 'string' then e when 'array' then e -> 0 else e -> 'san' end order by i)
+    into sans from jsonb_array_elements(moves) with ordinality as x(e, i) where i <= ply;
+  return encode(sha256(convert_to(anychess_sync.canonical_json(jsonb_build_array('anychess-move-v1', g -> 'initialFen', sans)), 'UTF8')), 'hex');
+end $$;
+
+create or replace function anychess_sync.reference_conflict(s anychess_sync.spaces, o jsonb) returns text
+language plpgsql stable set search_path = '' as $$
+declare
+  v_kind text := o ->> 'entityKind';
+  v_id text := o ->> 'entityId';
+  p record;
+  t anychess_sync.entities;
+  depth integer := 0;
+begin
+  if o ->> 'kind' = 'delete' then
+    if exists (select 1 from anychess_sync.entities c where c.user_id = s.user_id and c.app_id = s.app_id
+      and c.parent_kind = v_kind and c.parent_id = v_id and not c.deleted) then
+      return 'has_children';
+    end if;
+    return null;
+  end if;
+  select * into p from anychess_sync.parent_of(v_kind, v_id, o ->> 'payload');
+  if p.id is null then return null; end if;
+  if v_kind = 'folder' and p.id = v_id then return 'reference_cycle'; end if;
+  select * into t from anychess_sync.entities where user_id = s.user_id and app_id = s.app_id and entity_kind = p.kind and entity_id = p.id;
+  if not found then return 'parent_missing'; end if;
+  if t.deleted then return 'parent_deleted'; end if;
+  if v_kind = 'annotation' and anychess_sync.num(o -> 'payloadVersion') = 2 then
+    if t.payload_version <> 2 then return 'target_mismatch'; end if;
+    if anychess_sync.annotation_target(t.payload::jsonb, ((o ->> 'payload')::jsonb ->> 'ply')::integer)
+       is distinct from ((o ->> 'payload')::jsonb ->> 'target') then
+      return 'target_mismatch';
+    end if;
+  end if;
+  if v_kind = 'folder' then
+    while depth < 64 loop
+      if t.parent_id is null then return null; end if;
+      if t.parent_id = v_id then return 'reference_cycle'; end if;
+      select * into t from anychess_sync.entities where user_id = s.user_id and app_id = s.app_id and entity_kind = 'folder' and entity_id = t.parent_id;
+      if not found then return null; end if;
+      depth := depth + 1;
+    end loop;
+    return 'reference_cycle';
+  end if;
+  return null;
+end $$;
+
 update anychess_sync.entity_kinds set max_payload = 2 where entity_kind in ('folder', 'game', 'annotation');
 
 revoke all on function anychess_sync.canonical_json(jsonb, integer), anychess_sync.has_keys(jsonb, text[]),
   anychess_sync.is_str(jsonb), anychess_sync.opt_str(jsonb), anychess_sync.is_int(jsonb), anychess_sync.opt_id(jsonb),
-  anychess_sync.is_comment(jsonb), anychess_sync.valid_move(jsonb), anychess_sync.valid_payload_v2(text, text, text, boolean)
+  anychess_sync.is_comment(jsonb), anychess_sync.valid_move(jsonb, integer), anychess_sync.annotation_target(jsonb, integer), anychess_sync.valid_payload_v2(text, text, text, boolean)
   from public, anon, authenticated;
 grant execute on function anychess_sync.canonical_json(jsonb, integer), anychess_sync.has_keys(jsonb, text[]),
   anychess_sync.is_str(jsonb), anychess_sync.opt_str(jsonb), anychess_sync.is_int(jsonb), anychess_sync.opt_id(jsonb),
-  anychess_sync.is_comment(jsonb), anychess_sync.valid_move(jsonb), anychess_sync.valid_payload_v2(text, text, text, boolean)
+  anychess_sync.is_comment(jsonb), anychess_sync.valid_move(jsonb, integer), anychess_sync.annotation_target(jsonb, integer), anychess_sync.valid_payload_v2(text, text, text, boolean)
   to anychess_sync_writer;
 
 commit;

@@ -1,4 +1,4 @@
-import { splitGames } from '../repertoire/pgnParser.ts';
+import { splitGames, tokenize } from '../repertoire/pgnParser.ts';
 /**
  * Serialize a ReaderGame tree to PGN and optionally enrich with evals.
  * Tree-based — never regex-match SAN across variations.
@@ -9,6 +9,43 @@ import type { ReaderGame, ReaderNode } from '@/lib/gameReader';
 
 function escapeHeader(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+/** The parser keeps header values in their escaped PGN form. */
+function headerText(value: string, raw: string | undefined): string {
+  if (raw !== undefined && (value === raw || value === raw.trim())) return value;
+  return escapeHeader(value);
+}
+
+const GLYPH_NAGS: Record<string, string> = { '!': '$1', '?': '$2', '!!': '$3', '??': '$4', '!?': '$5', '?!': '$6' };
+
+/** NAGs are stored as `$n`. Bare numbers and glyphs are accepted. */
+export function formatPgnNag(nag: string): string | null {
+  const value = nag.trim();
+  if (GLYPH_NAGS[value]) return GLYPH_NAGS[value]!;
+  if (!value) return null;
+  return `$${value.replace(/^\$+/, '')}`;
+}
+
+function movetextResult(raw: string): string | undefined {
+  try {
+    const text = splitGames(raw)[0]?.movetext ?? '';
+    const tokens = tokenize(text);
+    let depth = 0;
+    let found: string | undefined;
+    for (const t of tokens) {
+      if (t.t === 'open') depth++;
+      else if (t.t === 'close') depth--;
+      else if (depth === 0 && t.t === 'symbol' && ['1-0', '0-1', '1/2-1/2', '*'].includes(t.v)) found = t.v;
+    }
+    return found;
+  } catch {
+    return undefined;
+  }
+}
+
+function resultOf(game: ReaderGame): string {
+  return game.headers.result ?? game.result ?? movetextResult(game.rawPgn ?? game.source?.rawPgn ?? '') ?? '*';
 }
 
 function evalComment(node: GameNodeAnalysis): string | null {
@@ -73,17 +110,18 @@ function writeNode(
     : opts.nodes[`${game.id}::start`];
   const bits: string[] = [];
 
+  if (node.commentBefore) bits.push(`{ ${node.commentBefore} }`);
   if (node.color === 'white' || opts.forceNumber) {
     bits.push(
       node.color === 'white' ? `${node.moveNumber}.` : `${node.moveNumber}...`,
     );
   }
-  if (node.commentBefore) bits.push(`{ ${node.commentBefore} }`);
   // Keep +/# attached to SAN — never split.
   bits.push(node.san);
 
   for (const nag of node.nags ?? []) {
-    bits.push(`$${nag}`);
+    const formatted = formatPgnNag(nag);
+    if (formatted) bits.push(formatted);
   }
 
   const comment = commentForNode(
@@ -150,7 +188,7 @@ function headersBlock(game: ReaderGame, keepAll = false): string {
   rawTags.delete('FEN');
   const push = (key: string, value: string | undefined) => {
     if (value != null && value !== '') {
-      tags.push([key, value]);
+      tags.push([key, headerText(value, rawHeaders[key])]);
       rawTags.delete(key);
     }
   };
@@ -159,7 +197,7 @@ function headersBlock(game: ReaderGame, keepAll = false): string {
   push('Date', h.date ?? '????.??.??');
   push('White', h.white ?? 'White');
   push('Black', h.black ?? 'Black');
-  push('Result', h.result ?? game.result ?? '*');
+  push('Result', resultOf(game));
   push('Opening', h.opening);
   push('ECO', h.eco);
   if (keepAll) {
@@ -178,8 +216,41 @@ function headersBlock(game: ReaderGame, keepAll = false): string {
     push('FEN', game.initialFen);
   }
 
-  tags.push(...rawTags);
-  return tags.map(([k, v]) => `[${k} "${escapeHeader(v)}"]`).join('\n');
+  for (const [k, v] of rawTags) tags.push([k, v]);
+  return tags.map(([k, v]) => `[${k} "${v}"]`).join('\n');
+}
+
+const KNOWN_HEADERS: Array<[string, keyof ReaderGame['headers']]> = [
+  ['Event', 'event'], ['Site', 'site'], ['Date', 'date'], ['Round', 'round'], ['White', 'white'], ['Black', 'black'],
+  ['Result', 'result'], ['WhiteElo', 'whiteElo'], ['BlackElo', 'blackElo'], ['TimeControl', 'timeControl'],
+  ['ECO', 'eco'], ['Opening', 'opening'], ['Variation', 'variation'],
+];
+
+/** Keeps the stored header block and only rewrites the headers the reader changed. */
+function preservedHeadersBlock(game: ReaderGame): string {
+  let rawHeaders: Record<string, string> = {};
+  try {
+    rawHeaders = splitGames(game.rawPgn ?? game.source?.rawPgn ?? '')[0]?.headers ?? {};
+  } catch {
+    /* Fall back to the reader headers. */
+  }
+  const tags = new Map(Object.entries(rawHeaders));
+  for (const [key, field] of KNOWN_HEADERS) {
+    const value = game.headers[field];
+    const raw = rawHeaders[key];
+    if (value != null && value !== '') tags.set(key, headerText(value, raw));
+    else if (raw !== undefined && raw.trim() && raw.trim() !== '?') tags.delete(key);
+  }
+  if (game.initialFen && game.initialFen !== 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1') {
+    if (rawHeaders.FEN?.trim() !== game.initialFen) {
+      tags.set('SetUp', '1');
+      tags.set('FEN', game.initialFen);
+    }
+  } else if (rawHeaders.FEN !== undefined && rawHeaders.FEN.trim() !== game.initialFen) {
+    tags.delete('SetUp');
+    tags.delete('FEN');
+  }
+  return [...tags].map(([k, v]) => `[${k} "${v}"]`).join('\n');
 }
 
 export type SerializeReaderPgnOptions = {
@@ -189,6 +260,8 @@ export type SerializeReaderPgnOptions = {
   nodes?: Record<string, GameNodeAnalysis>;
   /** Also write the secondary headers held by the reader. */
   keepAllHeaders?: boolean;
+  /** Keeps the original header block of the stored PGN. */
+  preserveHeaders?: boolean;
 };
 
 /** Full PGN from the reader tree (main line + nested variations). */
@@ -214,9 +287,10 @@ export function serializeReaderGamePgn(
         game.rootIds.slice(1),
       ),
     );
-  const result = game.headers.result ?? game.result ?? '*';
+  const result = resultOf(game);
   const movetext = `${parts.join(' ').replace(/\s+/g, ' ').trim()} ${result}`;
-  return `${headersBlock(game, options.keepAllHeaders)}\n\n${movetext}\n`;
+  const headers = options.preserveHeaders ? preservedHeadersBlock(game) : headersBlock(game, options.keepAllHeaders);
+  return `${headers}\n\n${movetext}\n`;
 }
 
 /**

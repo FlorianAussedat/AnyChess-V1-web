@@ -1,3 +1,4 @@
+import { stripMainLineComments } from './mainLineComments.ts';
 import type { ImportedChessGame, ImportedGameMove } from './types.ts';
 
 /** Replacement content of a stored game, produced by the reader. */
@@ -15,7 +16,15 @@ export type GameContentUpdate = {
 
 /** Identity of the stored content of a game, used to detect a concurrent change. */
 export function gameContentStamp(game: Pick<ImportedChessGame, 'headers' | 'initialFen' | 'moves' | 'hasVariations' | 'source'>): string {
-  return contentHash(JSON.stringify([game.headers, game.initialFen, game.moves, game.hasVariations, game.source.rawPgn ?? '']));
+  const raw = game.source.rawPgn ?? '';
+  const sorted = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(sorted);
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined).sort(([x], [y]) => (x < y ? -1 : 1)).map(([k, v]) => [k, sorted(v)]));
+    }
+    return value;
+  };
+  return contentHash(JSON.stringify(sorted([game.headers, game.initialFen, game.moves, game.hasVariations, stripMainLineComments(raw) ?? raw])));
 }
 
 export function contentHash(text: string): string {

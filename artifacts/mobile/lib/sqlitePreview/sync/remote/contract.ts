@@ -96,11 +96,11 @@ export type RemoteEntity = {
 
 export type ConflictReason =
   | 'revision_mismatch' | 'tombstoned' | 'entity_missing' | 'payload_downgrade' | 'stale_operation'
-  | 'parent_missing' | 'parent_deleted' | 'has_children' | 'reference_cycle';
+  | 'parent_missing' | 'parent_deleted' | 'has_children' | 'reference_cycle' | 'target_mismatch';
 export const REJECT_CODES = ['op_id_reused', 'invalid_op', 'payload_too_large', 'unsupported_kind', 'unsupported_payload', 'digest_mismatch', 'invalid_payload'] as const;
 export type RejectCode = (typeof REJECT_CODES)[number];
 export const CONFLICT_REASONS: readonly ConflictReason[] = ['revision_mismatch', 'tombstoned', 'entity_missing', 'payload_downgrade', 'stale_operation',
-  'parent_missing', 'parent_deleted', 'has_children', 'reference_cycle'];
+  'parent_missing', 'parent_deleted', 'has_children', 'reference_cycle', 'target_mismatch'];
 
 export type OpResult =
   | { opId: string; outcome: 'applied' | 'converged'; revision: number; changeSeq: number; proof: string; replayed: boolean }

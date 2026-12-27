@@ -70,7 +70,8 @@ function reconstructRawPgn(
   headers: Record<string, string>,
   movetext: string,
 ): string {
-  const lines = Object.entries(headers).map(([k, v]) => `[${k} "${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`);
+  // splitGames keeps header values in their escaped PGN form.
+  const lines = Object.entries(headers).map(([k, v]) => `[${k} "${v}"]`);
   return `${lines.join('\n')}\n\n${movetext.trim()}`.trim();
 }
 

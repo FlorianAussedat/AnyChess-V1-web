@@ -60,7 +60,15 @@ export type GamePayload = {
   extraAnnotations: Array<{ kind: string; payload: string; updatedAt: number }>;
 };
 
-export type AnnotationPayload = { v: 2; gameId: string; ply: number; comment: string };
+export type AnnotationPayload = {
+  v: 2;
+  gameId: string;
+  ply: number;
+  /** Digest of the initial position and every move up to and including the annotated one. */
+  target: string;
+  comment: string;
+  clock: string | null;
+};
 
 export type DeletePayload = { v: 2; id: string; deleted: true };
 
@@ -82,6 +90,15 @@ const encoder = new TextEncoder();
 
 function compareKeys(a: string, b: string): number {
   if (a === b) return 0;
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const p = a.charCodeAt(i);
+    const q = b.charCodeAt(i);
+    if (p > 0x7f || q > 0x7f) break;
+    if (p !== q) return p - q;
+    if (i === len - 1) return a.length - b.length;
+  }
+  if (len === 0) return a.length - b.length;
   const x = encoder.encode(a);
   const y = encoder.encode(b);
   const n = Math.min(x.length, y.length);
@@ -143,7 +160,7 @@ export const GAME_FIELDS = [
   'hasVariations', 'result', 'white', 'black', 'gameDate', 'importedAt', 'sourceFileName', 'platform',
   'externalId', 'unknownFields', 'analysisMeta', 'source', 'extraAnnotations',
 ] as const;
-export const ANNOTATION_FIELDS = ['v', 'gameId', 'ply', 'comment'] as const;
+export const ANNOTATION_FIELDS = ['v', 'gameId', 'ply', 'target', 'comment', 'clock'] as const;
 const DELETE_FIELDS = ['v', 'id', 'deleted'] as const;
 
 export function annotationId(gameId: string, ply: number): string {
@@ -158,7 +175,7 @@ export function parseAnnotationId(id: string): { gameId: string; ply: number } |
   return { gameId: id.slice(0, cut), ply: Number(tail) };
 }
 
-function checkMove(move: unknown) {
+function checkMove(move: unknown, index: number) {
   if (isStr(move)) return;
   if (Array.isArray(move)) {
     if ((move.length !== 2 && move.length !== 3) || !isStr(move[0]) || !isStr(move[1])) fail('move');
@@ -171,7 +188,7 @@ function checkMove(move: unknown) {
     return;
   }
   if (!isObject(move) || !isStr(move.san)) fail('move');
-  if (isAnnotationComment(move.comment) && isInt(move.ply) && move.ply >= 1 && move.ply <= 999999) fail('move_comment');
+  if (isAnnotationComment(move.comment) && move.ply === index + 1 && index < 999999) fail('move_comment');
 }
 
 function checkFolder(o: JsonObject, id: string) {
@@ -194,7 +211,7 @@ function checkGame(o: JsonObject, id: string) {
   for (const k of ['fingerprint', 'movesFingerprint', 'initialFen']) if (!isStr(o[k])) fail(`game_${k}`);
   if (!isObject(o.headers)) fail('game_headers');
   if (!Array.isArray(o.moves)) fail('game_moves');
-  for (const move of o.moves) checkMove(move);
+  o.moves.forEach(checkMove);
   if (typeof o.hasVariations !== 'boolean') fail('game_variations');
   if (!isInt(o.importedAt)) fail('game_imported');
   if (o.source !== null) {
@@ -218,6 +235,8 @@ function checkAnnotation(o: JsonObject, id: string) {
   const parsed = parseAnnotationId(id);
   if (!parsed || o.gameId !== parsed.gameId || o.ply !== parsed.ply) fail('annotation_id');
   if (!isAnnotationComment(o.comment)) fail('annotation_comment');
+  if (!isStr(o.target) || !/^[0-9a-f]{64}$/.test(o.target)) fail('annotation_target');
+  if (!optStr(o.clock)) fail('annotation_clock');
 }
 
 /** Parses and validates a version 2 payload. Throws PayloadError. */
@@ -285,7 +304,10 @@ export function annotationPly(move: unknown): number | null {
 export function encodeMove(move: unknown, index: number): MovePayload {
   if (typeof move === 'string') return move;
   const rest = { ...(move as JsonObject) };
-  if (annotationPly(rest) !== null && isAnnotationComment(rest.comment)) delete rest.comment;
+  if (annotationPly(rest) === index + 1 && isAnnotationComment(rest.comment)) {
+    delete rest.comment;
+    if (rest.clock === undefined || isStr(rest.clock)) delete rest.clock;
+  }
   if (rest.ply === index + 1 && isStr(rest.san) && isStr(rest.fenAfter)) {
     const { ply: _ply, san, fenAfter, ...extra } = rest;
     return Object.keys(extra).length ? [san as string, fenAfter as string, extra] : [san as string, fenAfter as string];
@@ -301,4 +323,22 @@ export function decodeMove(move: MovePayload, index: number): JsonObject | strin
 
 export function sortExtraAnnotations<T extends { kind: string }>(rows: T[]): T[] {
   return rows.sort((a, b) => compareKeys(a.kind, b.kind));
+}
+
+/** Text whose SHA-256 identifies the move at `ply` of a game. */
+export function annotationTargetText(initialFen: string, sans: readonly string[], ply: number): string {
+  return canonicalJson(['anychess-move-v1', initialFen, sans.slice(0, ply)]);
+}
+
+export function moveSan(move: MovePayload): string {
+  if (typeof move === 'string') return move;
+  return Array.isArray(move) ? move[0] : (move.san as string);
+}
+
+/** Whether ply `ply` of a game payload can carry an annotation. */
+export function annotatable(moves: readonly MovePayload[], ply: number): boolean {
+  const move = moves[ply - 1];
+  if (move === undefined || typeof move === 'string') return false;
+  if (Array.isArray(move)) return true;
+  return move.ply === ply;
 }

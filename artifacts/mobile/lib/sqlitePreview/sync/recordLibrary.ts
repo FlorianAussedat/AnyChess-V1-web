@@ -3,7 +3,7 @@ import { SQLITE_PREVIEW_META } from '../constants.ts';
 import { SqlitePreviewError } from '../errors.ts';
 import { annotationEntityId, moveCommentKind } from './annotations.ts';
 import {
-  annotationPayloadOf,
+  annotationOf,
   commentsOf,
   encodablePayload,
   folderPayloadOf,
@@ -108,21 +108,29 @@ export async function recordAnnotationSync(
   scope: LibrarySyncScope | null,
   gameId: string,
   ply: number,
-  comment: string,
   revision: number,
   opKind: SyncOpKind,
 ) {
   if (!scope) return;
   const entityId = annotationEntityId(gameId, ply);
+  let payload: string;
+  if (opKind === 'delete') payload = encodeDeletePayload(entityId);
+  else {
+    const row = await db.getFirst<{ moves_json: string; initial_fen: string }>(
+      'SELECT moves_json, initial_fen FROM games WHERE workspace_id = ? AND generation = ? AND id = ?',
+      [scope.spaceId, scope.generation, gameId],
+    );
+    if (!row) return;
+    const moves = storedMoves(row.moves_json);
+    payload = await encodablePayload(entityId, async () => encodeLibraryPayload((await annotationOf(gameId, row.initial_fen, moves, ply))!));
+  }
   await recordLibrarySync(db, {
     ownerId: scope.ownerId,
     entityKind: 'annotation',
     entityId,
     opKind,
     localRevision: revision,
-    payload: opKind === 'delete'
-      ? encodeDeletePayload(entityId)
-      : await encodablePayload(entityId, () => encodeLibraryPayload(annotationPayloadOf(gameId, ply, comment))),
+    payload,
     parentId: gameId,
   });
 }

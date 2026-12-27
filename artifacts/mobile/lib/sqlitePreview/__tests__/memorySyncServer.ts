@@ -3,6 +3,8 @@
  * It mirrors docs/0.1.0/lot05c-supabase/anychess_sync_v1.sql.
  */
 import { syncPayloadDigest } from '../sync/outbox.ts';
+import { payloadTarget } from '../sync/libraryEntities.ts';
+import { LIBRARY_PAYLOAD_VERSION, type AnnotationPayload, type GamePayload } from '../sync/payload.ts';
 import {
   DAY_MS,
   SYNC_LIMITS,
@@ -454,7 +456,7 @@ export class MemorySyncServer {
       if (!deleting && op.payloadVersion < current.payloadVersion) return conflict('payload_downgrade');
     }
 
-    const reference = this.referenceConflict(space, op);
+    const reference = await this.referenceConflict(space, op);
     if (reference) return conflict(reference);
 
     const payload = deleting ? '' : op.payload;
@@ -480,7 +482,7 @@ export class MemorySyncServer {
     return { opId: op.opId, outcome: 'applied', revision, changeSeq: space.head, proof: remoteAckProof(op.opId, op.digest), replayed: false };
   }
 
-  private referenceConflict(space: Space, op: RemoteOp): ConflictReason | null {
+  private async referenceConflict(space: Space, op: RemoteOp): Promise<ConflictReason | null> {
     const live = (kind: string, id: string) => space.entities.get(key(kind, id));
     if (op.kind === 'delete') {
       for (const e of space.entities.values()) {
@@ -496,6 +498,11 @@ export class MemorySyncServer {
     const target = live(parent.kind, parent.id);
     if (!target) return 'parent_missing';
     if (target.deleted) return 'parent_deleted';
+    if (op.entityKind === 'annotation' && op.payloadVersion === LIBRARY_PAYLOAD_VERSION) {
+      if (target.payloadVersion !== LIBRARY_PAYLOAD_VERSION) return 'target_mismatch';
+      const a = JSON.parse(op.payload) as AnnotationPayload;
+      if ((await payloadTarget(JSON.parse(target.payload) as GamePayload, a.ply)) !== a.target) return 'target_mismatch';
+    }
     if (op.entityKind === 'folder') {
       let at: StoredEntity | undefined = target;
       for (let depth = 0; at && depth < SYNC_LIMITS.folderDepth; depth++) {

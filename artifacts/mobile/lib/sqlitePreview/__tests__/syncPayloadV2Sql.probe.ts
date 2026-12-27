@@ -92,7 +92,10 @@ cases.push(['game', game.entityId, 'nope', false]);
 cases.push(['game', 'x', canonicalJson({ v: 2, id: 'x', deleted: true }), true]);
 cases.push(['game', 'x', canonicalJson({ v: 2, id: 'y', deleted: true }), true]);
 cases.push(['annotation', 'x:0', canonicalJson({ v: 2, id: 'x:0', deleted: true }), true]);
-cases.push(['annotation', 'x:1', canonicalJson({ v: 2, gameId: 'x', ply: 1, comment: '  ' }), false]);
+cases.push(['annotation', 'x:1', canonicalJson({ v: 2, gameId: 'x', ply: 1, target: 'a'.repeat(64), comment: '  ', clock: null }), false]);
+cases.push(['annotation', 'x:1', canonicalJson({ v: 2, gameId: 'x', ply: 1, comment: 'c' }), false]);
+cases.push(['annotation', `${game.entityId}:3`, canonicalJson({ v: 2, gameId: game.entityId, ply: 3, target: 'a'.repeat(64), comment: 'c', clock: null }), false]);
+cases.push(['annotation', `${game.entityId}:3`, canonicalJson({ v: 2, gameId: game.entityId, ply: 3, target: 'zz', comment: 'c', clock: null }), false]);
 cases.push(['folder', 'folder_system_unfiled', canonicalJson({ v: 2, id: 'folder_system_unfiled', deleted: true }), true]);
 let deep: unknown = 1;
 for (let i = 0; i < 31; i++) deep = [deep];
@@ -119,7 +122,9 @@ async function outcomes(t: SyncTransport) {
   const res = await t.push({ ...s, generation, settledSeq: 0, ops });
   return res.results.map((r) => [r.outcome, 'code' in r ? r.code : 'reason' in r ? r.reason : '']);
 }
-assert.deepEqual(await outcomes(pgTransport(USER_B)), await outcomes(new MemorySyncServer().transport(USER_B)));
+const sqlOutcomes = await outcomes(pgTransport(USER_B));
+assert.deepEqual(sqlOutcomes, await outcomes(new MemorySyncServer().transport(USER_B)));
+assert.ok(sqlOutcomes.some(([, code]) => code === 'target_mismatch'));
 
 // Two real libraries through the SQL functions.
 await a.sync({ initialPublication: 'grant' });
@@ -134,7 +139,48 @@ assert.equal((await a.store.getGame(rich.id))!.displayName, 'Retour');
 
 const t0 = performance.now();
 for (let i = 0; i < 50; i++) await pg.query('select anychess_sync.valid_payload_v2($1, $2, $3, false)', ['game', game.entityId, game.payload]);
-console.log(JSON.stringify({ cases: cases.length, accepted, validationMs: Number(((performance.now() - t0) / 50).toFixed(2)) }));
+const validationMs = Number(((performance.now() - t0) / 50).toFixed(2));
+
+// Storage of real version 2 payloads for generated legal games.
+const { Chess } = await import('chess.js');
+const { importPgnGames } = await import('../../gameLibrary/importPgnGames.ts');
+const sample = await new Device(join(dir, 's.db'), USER_A, 'ss', pgTransport(USER_A)).open(false);
+let seed = 42;
+const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+const games: import("../../gameLibrary/types.ts").ImportedChessGame[] = [];
+while (games.length < 200) {
+  const chess = new Chess();
+  const plies = 50 + Math.floor(rand() * 70);
+  for (let i = 0; i < plies && !chess.isGameOver(); i++) {
+    const moves = chess.moves();
+    chess.move(moves[Math.floor(rand() * moves.length)]);
+  }
+  chess.setHeader('Event', `Tournoi ${games.length % 40}`);
+  chess.setHeader('White', `Joueur ${games.length}`);
+  chess.setHeader('Black', `Adversaire ${games.length % 300}`);
+  chess.setHeader('Date', '2026.12.01');
+  const g = importPgnGames(chess.pgn(), { fileName: 'mesure.pgn' }).imported[0];
+  if (g) games.push(g);
+}
+await sample.store.addGames(games);
+const rows = (await sample.client.adapter.list(sample.db)).filter((e) => e.entityKind === 'game').map((e) => e.payload);
+await sample.db.close();
+const size = async () => Number((await pg.query<{ b: number }>(`select pg_total_relation_size('anychess_sync.entities')::bigint as b`)).rows[0].b);
+const before = await size();
+await pg.query(
+  `insert into anychess_sync.entities (user_id, app_id, entity_kind, entity_id, rank, revision, change_seq, payload_version, payload, digest, origin_install_id, anchor)
+   select $1, 'preview', 'game', 'game_m' || g, 2, 1, 100000 + g, 2, p, sha256(convert_to(p, 'UTF8')), 'install-' || repeat('a', 32), repeat('0', 16)
+   from jsonb_array_elements_text($2::jsonb) with ordinality as t(p, g)`,
+  [USER_A, JSON.stringify(rows)],
+);
+const storedBytes = Math.round(((await size()) - before) / rows.length);
+const payloadBytes = Math.round(rows.reduce((n, r) => n + Buffer.byteLength(r), 0) / rows.length);
+const wire = JSON.stringify(rows.map((payload) => ({ entityKind: 'game', entityId: 'game_mabcdefgh_12345678', revision: 1, changeSeq: 1000, deleted: false, payloadVersion: 2, payload, digest: 'f'.repeat(64), originInstallId: 'install-' + 'a'.repeat(32), anchor: 'a'.repeat(16) })));
+const { gzipSync } = await import('node:zlib');
+console.log(JSON.stringify({
+  cases: cases.length, accepted, validationMs, payloadBytes, storedBytes,
+  wireBytes: Math.round(Buffer.byteLength(wire) / rows.length), gzipBytes: Math.round(gzipSync(wire).length / rows.length),
+}));
 await a.db.close();
 await b.db.close();
 await pg.close();

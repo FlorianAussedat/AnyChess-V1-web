@@ -9,6 +9,7 @@ import { collectDescendantFolderIds } from '../gameLibrary/folders.ts';
 import { fingerprintGame, importPgnGames } from '../gameLibrary/importPgnGames.ts';
 import { subscribeLibraryChanges } from '../gameLibrary/libraryChanges.ts';
 import { normalizeMoveComment } from '../gameLibrary/mainLineComments.ts';
+import { extractClkFromComment } from '../gameLibrary/clk.ts';
 import { gameContentStamp, type GameContentUpdate } from '../gameLibrary/gameContent.ts';
 import { importSelectedPgnGames } from '../gameLibrary/importSelectedPgnGames.ts';
 import { indexPgnGamesLight, type PgnGameIndexEntry } from '../gameLibrary/indexPgnGamesLight.ts';
@@ -29,7 +30,7 @@ import { withGuestDatabase } from './guestAccess.ts';
 import { ensureGuestLibrary } from './guestLibrary.ts';
 import { assertOwnerSessionActive, requireActiveOwnerSession, type OwnerSessionContext } from './ownerSessionContext.ts';
 import { annotationFingerprint, moveCommentKind, projectMoveComments } from './sync/annotations.ts';
-import { coherentSource, commentsOf, projectComments, readGameRow, storedMoves, writeComment, writeSource } from './sync/libraryEntities.ts';
+import { coherentSource, commentsOf, gameEntityPayload, projectComments, readGameRow, sharedPrefix, storedMoves, writeComment, writeSource } from './sync/libraryEntities.ts';
 import {
   librarySyncScope,
   recordAnnotationSync,
@@ -323,8 +324,8 @@ async function insertGame(
   if (!scope) return;
   const exact = commentsOf(storedMoves(JSON.stringify(game.moves)));
   const revisions = new Map(projected.map((c) => [c.ply, c.revision]));
-  for (const [ply, comment] of exact) {
-    await recordAnnotationSync(db, scope, game.id, ply, comment, revisions.get(ply) ?? 1, 'create');
+  for (const ply of exact.keys()) {
+    await recordAnnotationSync(db, scope, game.id, ply, revisions.get(ply) ?? 1, 'create');
   }
 }
 
@@ -752,15 +753,18 @@ class GuestGameLibraryStore {
           'SELECT revision FROM game_annotations WHERE workspace_id = ? AND generation = ? AND game_id = ? AND kind = ?',
           [spaceId, GENERATION, gameId, moveCommentKind(ply)],
         );
-        const projected = await writeComment(tx, spaceId, gameId, ply, next || null);
         const scope = await this.syncScope(tx, spaceId);
+        const gameBefore = scope ? await gameEntityPayload(tx, spaceId, (await readGameRow(tx, spaceId, gameId))!).catch(() => null) : null;
+        const projected = await writeComment(tx, spaceId, gameId, ply, next || null);
+        if (scope && gameBefore !== (await gameEntityPayload(tx, spaceId, (await readGameRow(tx, spaceId, gameId))!).catch(() => null))) {
+          await recordGameSync(tx, scope, gameId, 'update');
+        }
         const row = projected.find((item) => item.ply === ply);
         await recordAnnotationSync(
           tx,
           scope,
           gameId,
           ply,
-          next,
           row ? row.revision : Number(before?.revision ?? game.revision) + 1,
           !next ? 'delete' : previous ? 'update' : 'create',
         );
@@ -798,17 +802,28 @@ class GuestGameLibraryStore {
         const wanted = commentsOf(incoming);
         const moves = update.structureChanged
           ? incoming
-          : previousMoves.map((move) => {
-              if (typeof move === 'string' || typeof move.ply !== 'number') return move;
+          : previousMoves.map((move, index) => {
+              if (typeof move === 'string' || move.ply !== index + 1) return move;
               const next = { ...move };
-              const comment = wanted.get(move.ply);
-              if (comment !== undefined) next.comment = comment;
-              else if (before.has(move.ply)) delete next.comment;
+              const comment = wanted.get(index + 1);
+              if (comment === before.get(index + 1)) return next;
+              delete next.comment;
+              if (typeof next.clock === 'string') delete next.clock;
+              if (comment !== undefined) {
+                next.comment = comment;
+                const clock = extractClkFromComment(comment);
+                if (clock) next.clock = clock;
+              }
               return next;
             });
         const after = commentsOf(moves);
-        const changed = [...new Set([...before.keys(), ...after.keys()])].filter((ply) => before.get(ply) !== after.get(ply)).sort((a, b) => a - b);
+        const shared = update.structureChanged ? sharedPrefix(row.initial_fen, previousMoves, update.initialFen, moves) : moves.length;
+        const changed = [...new Set([...before.keys(), ...after.keys()])]
+          .filter((ply) => before.get(ply) !== after.get(ply) || ply > shared)
+          .sort((a, b) => a - b);
         if (!update.structureChanged && !changed.length) return true;
+        const scope = await this.syncScope(tx, spaceId);
+        const gameBefore = scope && !update.structureChanged ? await gameEntityPayload(tx, spaceId, row).catch(() => null) : null;
         const now = Date.now();
         const { projected, fingerprint } = await projectComments(tx, spaceId, gameId, moves, now);
         if (update.structureChanged) {
@@ -835,13 +850,15 @@ class GuestGameLibraryStore {
             if (next !== raw) await writeSource(tx, spaceId, gameId, next, row.provenance_json);
           }
         }
-        const scope = await this.syncScope(tx, spaceId);
         if (update.structureChanged) await recordGameSync(tx, scope, gameId, 'update');
+        else if (scope && gameBefore !== (await gameEntityPayload(tx, spaceId, (await readGameRow(tx, spaceId, gameId))!).catch(() => null))) {
+          await recordGameSync(tx, scope, gameId, 'update');
+        }
         for (const ply of changed) {
           const comment = after.get(ply);
           const live = projected.find((item) => item.ply === ply);
           const revision = live ? live.revision : (revisions.get(moveCommentKind(ply)) ?? Number(row.revision)) + 1;
-          await recordAnnotationSync(tx, scope, gameId, ply, comment ?? '', revision, !comment ? 'delete' : before.has(ply) ? 'update' : 'create');
+          await recordAnnotationSync(tx, scope, gameId, ply, revision, !comment ? 'delete' : before.has(ply) ? 'update' : 'create');
         }
         return true;
       }),

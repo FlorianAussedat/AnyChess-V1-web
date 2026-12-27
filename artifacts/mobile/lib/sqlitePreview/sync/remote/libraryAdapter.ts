@@ -11,7 +11,12 @@ import {
   commentsOf,
   LIBRARY_GENERATION as G,
   librarySpaceId,
+  libraryEntityBatches,
+  libraryEntityIds,
   listLibraryEntities,
+  payloadTarget,
+  sharedPrefix,
+  storedTarget,
   readLibraryEntity,
   removeFolder,
   removeGame,
@@ -54,6 +59,14 @@ export class LibrarySyncAdapter implements SyncLocalAdapter {
 
   async list(db: OpeningsSqlDatabase): Promise<LocalEntity[]> {
     return listLibraryEntities(db, await this.space(db));
+  }
+
+  async *batches(db: OpeningsSqlDatabase): AsyncGenerator<LocalEntity[]> {
+    yield* libraryEntityBatches(db, await this.space(db));
+  }
+
+  async *ids(db: OpeningsSqlDatabase): AsyncGenerator<Array<Pick<LocalEntity, 'entityKind' | 'entityId'>>> {
+    yield* libraryEntityIds(db, await this.space(db));
   }
 
   async read(db: OpeningsSqlDatabase, entityKind: SyncEntityKind, entityId: string): Promise<LocalEntity | null> {
@@ -118,20 +131,55 @@ export class LibrarySyncAdapter implements SyncLocalAdapter {
     }
     if (kind === 'annotation') {
       const a = payload as AnnotationPayload;
-      const row = await db.getFirst<{ moves_json: string }>('SELECT moves_json FROM games WHERE workspace_id = ? AND generation = ? AND id = ?', [space, G, a.gameId]);
-      if (!row || !storedMoves(row.moves_json).some((m) => annotationPly(m) === a.ply)) return 'move_missing';
+      const row = await db.getFirst<{ moves_json: string; initial_fen: string }>('SELECT moves_json, initial_fen FROM games WHERE workspace_id = ? AND generation = ? AND id = ?', [space, G, a.gameId]);
+      const target = row ? await storedTarget(row.initial_fen, storedMoves(row.moves_json), a.ply) : null;
+      if (target === null) return 'move_missing';
+      if (target !== a.target) return 'target_mismatch';
     }
     if (kind === 'game') {
-      const row = await db.getFirst<{ moves_json: string }>('SELECT moves_json FROM games WHERE workspace_id = ? AND generation = ? AND id = ?', [space, G, id]);
+      const row = await db.getFirst<{ moves_json: string; initial_fen: string }>('SELECT moves_json, initial_fen FROM games WHERE workspace_id = ? AND generation = ? AND id = ?', [space, G, id]);
       if (row) {
-        const local = commentsOf(storedMoves(row.moves_json));
+        const before = storedMoves(row.moves_json);
+        const local = commentsOf(before);
         if (local.size) {
-          const plies = new Set((payload as GamePayload).moves.map((m, i) => annotationPly(decodeMove(m, i))));
-          for (const ply of local.keys()) if (!plies.has(ply)) return 'move_missing';
+          const g = payload as GamePayload;
+          const incoming = g.moves.map(decodeMove);
+          const shared = sharedPrefix(row.initial_fen, before, g.initialFen, incoming);
+          for (const ply of local.keys()) {
+            if (annotationPly(incoming[ply - 1]) !== ply) return 'move_missing';
+            if (ply > shared) return 'target_mismatch';
+          }
         }
       }
     }
     return null;
+  }
+
+  async regroup(db: OpeningsSqlDatabase, parent: RemoteEntity, children: RemoteEntity[]): Promise<boolean> {
+    const space = await this.space(db);
+    const game = decodeLibraryPayload('game', parent.entityId, parent.payload) as GamePayload;
+    const folder = libraryPayloadParent('game', game.id, game);
+    if (folder && !(await this.exists(db, space, 'folder', folder.id))) return false;
+    const row = await db.getFirst<{ moves_json: string; initial_fen: string }>('SELECT moves_json, initial_fen FROM games WHERE workspace_id = ? AND generation = ? AND id = ?', [space, G, game.id]);
+    if (!row) return false;
+    const replaced = new Set<number>();
+    for (const child of children) {
+      const id = parseAnnotationId(child.entityId);
+      if (!id) return false;
+      if (!child.deleted) {
+        const a = decodeLibraryPayload('annotation', child.entityId, child.payload) as AnnotationPayload;
+        if ((await payloadTarget(game, a.ply)) !== a.target) return false;
+      }
+      replaced.add(id.ply);
+    }
+    const before = storedMoves(row.moves_json);
+    const incoming = game.moves.map(decodeMove);
+    const shared = sharedPrefix(row.initial_fen, before, game.initialFen, incoming);
+    const stale = [...commentsOf(before).keys()].filter((ply) => ply > shared || annotationPly(incoming[ply - 1]) !== ply);
+    if (stale.some((ply) => !replaced.has(ply))) return false;
+    for (const ply of stale) await writeComment(db, space, game.id, ply, null);
+    this.dirty = true;
+    return true;
   }
 
   async apply(db: OpeningsSqlDatabase, entity: RemoteEntity): Promise<void> {
@@ -158,7 +206,11 @@ export class LibrarySyncAdapter implements SyncLocalAdapter {
     else if (kind === 'game') await writeGame(db, space, payload as GamePayload);
     else {
       const a = payload as AnnotationPayload;
-      await writeComment(db, space, a.gameId, a.ply, a.comment);
+      const row = await db.getFirst<{ moves_json: string; initial_fen: string }>('SELECT moves_json, initial_fen FROM games WHERE workspace_id = ? AND generation = ? AND id = ?', [space, G, a.gameId]);
+      if (!row || (await storedTarget(row.initial_fen, storedMoves(row.moves_json), a.ply)) !== a.target) {
+        throw new SqlitePreviewError('sqlitepreview_annotation_target_mismatch');
+      }
+      await writeComment(db, space, a.gameId, a.ply, a.comment, a.clock);
     }
   }
 

@@ -5,32 +5,32 @@
     "node": "v22.24.0",
     "cpus": "Intel(R) Xeon(R) Processor"
   },
-  "measuredAt": "2026-12-23T22:00:14.592Z",
+  "measuredAt": "2026-12-27T09:08:10.873Z",
   "note": "Unit bench (Node). Warm = cachedTrainingPathsForPgn mean of 20 hits. Rebuild = buildRepertoire mean. Not device UI timings.",
   "rows": [
     {
       "games": 200,
       "paths": 200,
-      "coldMs": 81.25,
+      "coldMs": 79.82,
       "warmMs": 0.005,
-      "rebuildMs": 76.26,
-      "speedup": 14581.8
+      "rebuildMs": 72.11,
+      "speedup": 15058.9
     },
     {
       "games": 1000,
       "paths": 1000,
-      "coldMs": 362.52,
-      "warmMs": 0.001,
-      "rebuildMs": 333.4,
-      "speedup": 281340.3
+      "coldMs": 353.44,
+      "warmMs": 0.002,
+      "rebuildMs": 320.8,
+      "speedup": 161156.1
     },
     {
       "games": 5000,
       "paths": 5000,
-      "coldMs": 1802.7,
-      "warmMs": 0.002,
-      "rebuildMs": 1700.71,
-      "speedup": 1133239.4
+      "coldMs": 1646.1,
+      "warmMs": 0.001,
+      "rebuildMs": 1603.95,
+      "speedup": 1365298.2
     }
   ]
 }

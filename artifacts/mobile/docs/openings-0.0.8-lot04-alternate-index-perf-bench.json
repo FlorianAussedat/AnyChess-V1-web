@@ -5,37 +5,37 @@
     "node": "v22.24.0",
     "cpus": "Intel(R) Xeon(R) Processor"
   },
-  "measuredAt": "2026-12-23T22:00:38.983Z",
+  "measuredAt": "2026-12-27T09:08:45.109Z",
   "note": "Unit bench (Node). Cold = buildAlternateMoveIndex. Warm = mean rebuild same metas. Lookup = mean O(1) position→uci. Launch/nextLine = buildScopedExerciseRepertoire (per-file cache). Not device UI timings.",
   "rows": [
     {
       "lines": 200,
-      "coldBuildMs": 62.29,
-      "warmBuildMs": 62.964,
+      "coldBuildMs": 78.44,
+      "warmBuildMs": 63.693,
       "lookupMs": 0.14,
-      "launchMs": 163.45,
-      "nextLineMs": 141.35,
-      "heapMbAfter": 42.6,
+      "launchMs": 187.33,
+      "nextLineMs": 149.07,
+      "heapMbAfter": 49.7,
       "plyCount": 1200
     },
     {
       "lines": 1000,
-      "coldBuildMs": 337.53,
-      "warmBuildMs": 319.672,
-      "lookupMs": 0.056,
-      "launchMs": 794.64,
-      "nextLineMs": 739.8,
-      "heapMbAfter": 49.7,
+      "coldBuildMs": 305.34,
+      "warmBuildMs": 317.446,
+      "lookupMs": 0.059,
+      "launchMs": 809.06,
+      "nextLineMs": 723.86,
+      "heapMbAfter": 66.8,
       "plyCount": 6000
     },
     {
       "lines": 5000,
-      "coldBuildMs": 1653.51,
-      "warmBuildMs": 1677.942,
-      "lookupMs": 0.223,
-      "launchMs": 3672.31,
-      "nextLineMs": 3619.43,
-      "heapMbAfter": 291.7,
+      "coldBuildMs": 1568.49,
+      "warmBuildMs": 1566.956,
+      "lookupMs": 0.209,
+      "launchMs": 3359.79,
+      "nextLineMs": 3319.73,
+      "heapMbAfter": 243.6,
       "plyCount": 30000
     }
   ]

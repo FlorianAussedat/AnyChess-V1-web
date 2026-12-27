@@ -139,17 +139,31 @@ for (const n of sizes.length ? sizes : [100, 1000, 5000]) {
   const idle = await phase(ma, () => a.sync());
   assert.equal(idle.requests, 1);
 
+  const entities = server.entities(USER_A, 'preview').length;
+  const serverPayloadBytes = server.space(USER_A, 'preview')!.bytes;
+  const heap = () => {
+    globalThis.gc?.();
+    return process.memoryUsage().heapUsed / 2 ** 20;
+  };
+  const bytesOf = (list: Array<{ payload: string }>) => list.reduce((n, e) => n + Buffer.byteLength(e.payload), 0) / 2 ** 20;
+  const listMiB = bytesOf(await a.client.adapter.list(a.db));
+  let batchMiB = 0;
+  for await (const batch of a.client.adapter.batches(a.db)) batchMiB = Math.max(batchMiB, bytesOf(batch));
+  const h2 = heap();
+  server.restore(new Map());
+  const serverMiB = h2 - heap();
   const strip = ({ result: _r, ...rest }: Awaited<ReturnType<typeof phase>>) => rest;
   console.log(JSON.stringify({
     games: n,
-    entities: server.entities(USER_A, 'preview').length,
+    entities,
+    retainedMiB: { fullList: +listMiB.toFixed(1), oneBatch: +batchMiB.toFixed(1), simulatedServer: +serverMiB.toFixed(1) },
     publish: strip(publish),
     fetch: strip(fetch),
     isolated: { up: strip(oneUp), down: strip(oneDown) },
     delta20: { up: strip(deltaUp), down: strip(deltaDown) },
     idle: strip(idle),
     sqlite: { beforeSync: before, a: sizeA, b: sizeB },
-    serverPayloadBytes: server.space(USER_A, 'preview')!.bytes,
+    serverPayloadBytes,
     outbox: { peakRows: peakOutbox, afterPublish: outboxAfterPublish, afterOneEdit: outboxOne, end: await outbox(a), receiver: await outbox(b) },
   }));
   await a.db.close();

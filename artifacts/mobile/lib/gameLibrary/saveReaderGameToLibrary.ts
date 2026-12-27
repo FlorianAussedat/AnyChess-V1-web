@@ -132,12 +132,17 @@ export async function updateReaderGameInLibrary(input: {
     if ((previous ?? '').trim() === text.trim()) return previous;
     return normalizeMoveComment(text) || undefined;
   };
+  const line = mainLineMoves(input.game);
+  let shared = 0;
+  if (stored.initialFen === input.game.initialFen) {
+    while (shared < line.length && stored.moves[shared]?.san === line[shared]!.san) shared++;
+  }
   const moves: ImportedGameMove[] = structureChanged
-    ? mainLineMoves(input.game).map((move, index) => {
-        const old = stored.moves[index];
-        const same = old && old.san === move.san ? old : undefined;
+    ? line.map((move, index) => {
+        const same = index < shared ? stored.moves[index] : undefined;
         const comment = commentAt(index, same?.comment);
-        const next: ImportedGameMove = { ...same, ...move, comment, clock: extractClkFromComment(comment) };
+        const clock = same && comment === same.comment ? same.clock : extractClkFromComment(comment);
+        const next: ImportedGameMove = { ...same, ...move, comment, clock };
         if (!comment) delete next.comment;
         if (!next.clock) delete next.clock;
         if (!next.nags) delete next.nags;
@@ -150,7 +155,7 @@ export async function updateReaderGameInLibrary(input: {
         return next;
       });
   const rawPgn = structureChanged
-    ? serializeReaderGamePgn(input.game, { includeEvals: false, includeBest: false, keepAllHeaders: true })
+    ? serializeReaderGamePgn({ ...input.game, rawPgn: stored.source.rawPgn }, { includeEvals: false, includeBest: false, preserveHeaders: true })
     : stored.source.rawPgn ?? '';
   const hasVariations = input.game.rootIds.length > 1 || Object.values(input.game.nodesById).some((n) => n.childIds.length > 1);
   const game = await editable.updateGameContent(input.gameId, {

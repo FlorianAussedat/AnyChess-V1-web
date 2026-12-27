@@ -92,6 +92,14 @@ export interface SyncLocalAdapter {
    * as a conflict.
    */
   blocked?(db: OpeningsSqlDatabase, entity: RemoteEntity): Promise<string | null>;
+  /**
+   * Applies a blocked parent together with its blocked children when neither
+   * can be written alone. Returns false when the group cannot be written.
+   */
+  regroup?(db: OpeningsSqlDatabase, parent: RemoteEntity, children: RemoteEntity[]): Promise<boolean>;
+  /** Bounded iteration over local entities. */
+  batches?(db: OpeningsSqlDatabase): AsyncIterable<LocalEntity[]>;
+  ids?(db: OpeningsSqlDatabase): AsyncIterable<Array<Pick<LocalEntity, 'entityKind' | 'entityId'>>>;
   /** Called after remote changes were committed. */
   committed?(): void;
 }
@@ -597,6 +605,26 @@ class Session {
             progress = true;
           }
         }
+        if (adapter.regroup && queue.size) {
+          for (const [k, parent] of [...queue]) {
+            if (parent.deleted || parent.entityKind !== 'game') continue;
+            const children = [...queue].filter(([, e]) => e.entityKind === 'annotation' && e.entityId.slice(0, e.entityId.lastIndexOf(':')) === parent.entityId);
+            if (!children.length) continue;
+            if (mode && !(await this.cleanlySynced(tx, [parent, ...children.map(([, e]) => e)], current()))) continue;
+            if (!(await adapter.regroup(tx, parent, children.map(([, e]) => e)))) continue;
+            queue.delete(k);
+            await this.applyRemote(tx, parent, current());
+            for (const [ck, child] of children) {
+              queue.delete(ck);
+              await this.applyRemote(tx, child, current());
+            }
+          }
+          for (const [k, entity] of queue) {
+            if (await this.mustWait(tx, entity)) continue;
+            queue.delete(k);
+            await this.applyRemote(tx, entity, current());
+          }
+        }
         if (last) {
           for (const [k, entity] of queue) {
             queue.delete(k);
@@ -610,6 +638,18 @@ class Session {
       throw error;
     }
     if (entities.length) adapter.committed?.();
+  }
+
+  private async cleanlySynced(tx: OpeningsSqlDatabase, entities: RemoteEntity[], mode: ReconcileMode | null): Promise<boolean> {
+    if (mode === 'discontinuity') return false;
+    for (const e of entities) {
+      const local = await this.o.adapter.read(tx, e.entityKind as SyncEntityKind, e.entityId);
+      if (!local) continue;
+      const state = await this.state(tx, e.entityKind, e.entityId);
+      const base = Number(state?.base_revision ?? 0);
+      if (base === 0 || e.revision <= base || state?.digest !== (await syncPayloadDigest(local.payload))) return false;
+    }
+    return true;
   }
 
   private async mustWait(tx: OpeningsSqlDatabase, entity: RemoteEntity): Promise<boolean> {
@@ -742,9 +782,13 @@ class Session {
   /** Local entities that a first publication would send, whatever their outbox state. */
   private async unpublished(db: OpeningsSqlDatabase, seen: Set<string>): Promise<number> {
     const keys = new Set<string>();
-    for (const local of await this.o.adapter.list(db)) {
-      const k = keyOf(local.entityKind, local.entityId);
-      if (!seen.has(k)) keys.add(k);
+    const adapter = this.o.adapter;
+    const source = adapter.ids ? adapter.ids(db) : [await adapter.list(db)];
+    for await (const batch of source) {
+      for (const local of batch) {
+        const k = keyOf(local.entityKind, local.entityId);
+        if (!seen.has(k)) keys.add(k);
+      }
     }
     for (const op of await this.pendingHeads(db)) keys.add(keyOf(op.entity_kind, op.entity_id));
     return keys.size;
@@ -798,14 +842,16 @@ class Session {
 
   private async settleLocalOnly(tx: OpeningsSqlDatabase, mode: ReconcileMode, seen: Set<string>) {
     const origin: SyncConflictOrigin = mode === 'restore' ? 'restored' : 'local';
-    const locals = await this.o.adapter.list(tx);
     const present = new Set<string>();
     const rank = (kind: string) => entityKindSpec(kind)?.rank ?? 99;
-    locals.sort((a, b) => rank(a.entityKind) - rank(b.entityKind) || compareIds(a.entityId, b.entityId));
+    const adapter = this.o.adapter;
+    const source = adapter.batches
+      ? adapter.batches(tx)
+      : [(await adapter.list(tx)).sort((a, b) => rank(a.entityKind) - rank(b.entityKind) || compareIds(a.entityId, b.entityId))];
 
     const vanished: Array<{ local: LocalEntity; state: StateRow; digest: string }> = [];
     let synced = 0;
-    for (const local of locals) {
+    for await (const batch of source) for (const local of batch) {
       const k = keyOf(local.entityKind, local.entityId);
       present.add(k);
       const state = await this.state(tx, local.entityKind, local.entityId);
@@ -838,7 +884,28 @@ class Session {
       this.report.conflicts += 1;
     }
     const mass = isMassDelete(vanished.length, synced);
-    if (this.o.adapter.blocked) vanished.reverse();
+    if (this.o.adapter.blocked && !mass) {
+      vanished.sort((a, b) => rank(b.local.entityKind) - rank(a.local.entityKind) || compareIds(b.local.entityId, a.local.entityId));
+      const ordered: typeof vanished = [];
+      let rest = vanished.splice(0);
+      while (rest.length) {
+        const later: typeof vanished = [];
+        for (const item of rest) {
+          const gone: RemoteEntity = {
+            entityKind: item.local.entityKind, entityId: item.local.entityId, revision: Number(item.state.remote_revision ?? item.state.base_revision),
+            changeSeq: 0, deleted: true, payloadVersion: this.version, payload: '', digest: item.digest, originInstallId: '', anchor: '',
+          };
+          if (await this.o.adapter.blocked(tx, gone)) later.push(item);
+          else await this.adopt(tx, gone, true);
+        }
+        if (later.length === rest.length) {
+          ordered.push(...later);
+          break;
+        }
+        rest = later;
+      }
+      vanished.push(...ordered);
+    }
     for (const { local, state, digest } of vanished) {
       if (mass) {
         await this.rememberLocal(tx, local.entityKind, local.entityId, local.payload, Number(state.local_revision), origin, 'mass_absence');

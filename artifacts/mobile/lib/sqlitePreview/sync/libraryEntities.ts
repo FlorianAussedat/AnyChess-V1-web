@@ -2,6 +2,7 @@
  * Reads and writes library rows as canonical sync entities.
  * Callers own the transaction. Nothing here records an outbox operation.
  */
+import { extractClkFromComment } from '../../gameLibrary/clk.ts';
 import { stripMainLineComments, writeMainLineComments } from '../../gameLibrary/mainLineComments.ts';
 import type { ImportedGameMove } from '../../gameLibrary/types.ts';
 import { UNFILED_GAME_FOLDER_ID } from '../../gameLibrary/unfiledFolder.ts';
@@ -13,6 +14,9 @@ import { syncPayloadDigest } from './outbox.ts';
 import {
   annotationId,
   annotationPly,
+  annotationTargetText,
+  annotatable,
+  moveSan,
   decodeMove,
   encodeLibraryPayload,
   encodeMove,
@@ -73,11 +77,39 @@ export function storedMoves(raw: string): StoredMove[] {
 
 export function commentsOf(moves: readonly StoredMove[]): Map<number, string> {
   const out = new Map<number, string>();
-  for (const move of moves) {
+  moves.forEach((move, index) => {
     const ply = annotationPly(move);
-    if (ply !== null && isAnnotationComment((move as JsonObject).comment)) out.set(ply, (move as JsonObject).comment as string);
-  }
+    if (ply === index + 1 && isAnnotationComment((move as JsonObject).comment)) out.set(ply, (move as JsonObject).comment as string);
+  });
   return out;
+}
+
+export function sansOf(moves: readonly StoredMove[]): string[] {
+  return moves.map((m) => (typeof m === 'string' ? m : (m.san as string)));
+}
+
+export function annotationTarget(initialFen: string, sans: readonly string[], ply: number): Promise<string> {
+  return syncPayloadDigest(annotationTargetText(initialFen, sans, ply));
+}
+
+export function payloadTarget(game: GamePayload, ply: number): Promise<string> | null {
+  return annotatable(game.moves, ply) ? annotationTarget(game.initialFen, game.moves.slice(0, ply).map(moveSan), ply) : null;
+}
+
+export function storedTarget(initialFen: string, moves: readonly StoredMove[], ply: number): Promise<string> | null {
+  return annotationPly(moves[ply - 1]) === ply ? annotationTarget(initialFen, sansOf(moves.slice(0, ply)), ply) : null;
+}
+
+function clockOf(move: StoredMove | undefined): string | null {
+  return move && typeof move !== 'string' && typeof move.clock === 'string' ? move.clock : null;
+}
+
+export async function annotationOf(gameId: string, initialFen: string, moves: readonly StoredMove[], ply: number): Promise<AnnotationPayload | null> {
+  const move = moves[ply - 1];
+  if (annotationPly(move) !== ply) return null;
+  const comment = (move as JsonObject).comment;
+  if (!isAnnotationComment(comment)) return null;
+  return annotationPayloadOf(gameId, ply, comment, await annotationTarget(initialFen, sansOf(moves.slice(0, ply)), ply), clockOf(move));
 }
 
 /** PGN source without main-line comments when those comments are carried by annotations. */
@@ -114,8 +146,8 @@ export function gamePayloadOf(row: GameRow, extras: readonly ExtraRow[]): GamePa
   };
 }
 
-export function annotationPayloadOf(gameId: string, ply: number, comment: string): AnnotationPayload {
-  return { v: 2, gameId, ply, comment };
+export function annotationPayloadOf(gameId: string, ply: number, comment: string, target: string, clock: string | null): AnnotationPayload {
+  return { v: 2, gameId, ply, target, comment, clock };
 }
 
 export function readFolderRow(db: OpeningsSqlDatabase, space: string, id: string) {
@@ -166,36 +198,84 @@ export async function readLibraryEntity(db: OpeningsSqlDatabase, space: string, 
   }
   const parsed = parseAnnotationId(id);
   if (!parsed) return null;
-  const row = await db.getFirst<{ moves_json: string }>('SELECT moves_json FROM games WHERE workspace_id = ? AND generation = ? AND id = ?', [space, G, parsed.gameId]);
-  const comment = row ? commentsOf(storedMoves(row.moves_json)).get(parsed.ply) : undefined;
-  return comment === undefined ? null : encodablePayload(id, () => encodeLibraryPayload(annotationPayloadOf(parsed.gameId, parsed.ply, comment)));
+  const row = await db.getFirst<{ moves_json: string; initial_fen: string }>('SELECT moves_json, initial_fen FROM games WHERE workspace_id = ? AND generation = ? AND id = ?', [space, G, parsed.gameId]);
+  if (!row) return null;
+  const moves = storedMoves(row.moves_json);
+  if (!commentsOf(moves).has(parsed.ply)) return null;
+  return encodablePayload(id, async () => encodeLibraryPayload((await annotationOf(parsed.gameId, row.initial_fen, moves, parsed.ply))!));
 }
 
-export async function listLibraryEntities(db: OpeningsSqlDatabase, space: string): Promise<Array<{ entityKind: LibraryKind; entityId: string; payload: string }>> {
-  const out: Array<{ entityKind: LibraryKind; entityId: string; payload: string }> = [];
+export type LibraryEntity = { entityKind: LibraryKind; entityId: string; payload: string };
+
+export async function listLibraryEntities(db: OpeningsSqlDatabase, space: string): Promise<LibraryEntity[]> {
+  const out: LibraryEntity[] = [];
+  for await (const batch of libraryEntityBatches(db, space)) out.push(...batch);
+  return out;
+}
+
+/** Yields library entities in bounded batches read page by page from SQLite. */
+export async function* libraryEntityBatches(db: OpeningsSqlDatabase, space: string, size = 100): AsyncGenerator<LibraryEntity[]> {
   const folders = await db.getAll<FolderRow>(
     'SELECT id, name, parent_id, system_key, sort_index, created_at, updated_at, revision FROM game_folders WHERE workspace_id = ? AND generation = ? AND id != ? ORDER BY id',
     [space, G, UNFILED_GAME_FOLDER_ID],
   );
-  for (const f of folders) out.push({ entityKind: 'folder', entityId: f.id, payload: await encodablePayload(f.id, () => encodeLibraryPayload(folderPayloadOf(f))) });
-  const extras = new Map<string, ExtraRow[]>();
-  for (const e of await db.getAll<ExtraRow>(
-    `SELECT game_id, kind, payload_json, updated_at FROM game_annotations WHERE workspace_id = ? AND generation = ? AND substr(kind, 1, ?) != ?`,
-    [space, G, MOVE_COMMENT_KIND_PREFIX.length, MOVE_COMMENT_KIND_PREFIX],
-  )) {
-    const list = extras.get(e.game_id) ?? [];
-    list.push(e);
-    extras.set(e.game_id, list);
+  for (let i = 0; i < folders.length; i += size) {
+    const batch: LibraryEntity[] = [];
+    for (const f of folders.slice(i, i + size)) batch.push({ entityKind: 'folder', entityId: f.id, payload: await encodablePayload(f.id, () => encodeLibraryPayload(folderPayloadOf(f))) });
+    yield batch;
   }
-  const games = await db.getAll<GameRow>(`SELECT ${GAME_COLUMNS} ${GAME_FROM} WHERE g.workspace_id = ? AND g.generation = ? ORDER BY g.id`, [space, G]);
-  for (const g of games) {
-    out.push({ entityKind: 'game', entityId: g.id, payload: await encodablePayload(g.id, () => encodeLibraryPayload(gamePayloadOf(g, extras.get(g.id) ?? []))) });
-    for (const [ply, comment] of commentsOf(storedMoves(g.moves_json))) {
-      const id = annotationId(g.id, ply);
-      out.push({ entityKind: 'annotation', entityId: id, payload: await encodablePayload(id, () => encodeLibraryPayload(annotationPayloadOf(g.id, ply, comment))) });
+  let after: string | null = null;
+  for (;;) {
+    const games: GameRow[] = await db.getAll<GameRow>(
+      `SELECT ${GAME_COLUMNS} ${GAME_FROM} WHERE g.workspace_id = ? AND g.generation = ? AND (? IS NULL OR g.id > ?) ORDER BY g.id LIMIT ?`,
+      [space, G, after, after, size],
+    );
+    if (!games.length) return;
+    after = games[games.length - 1]!.id;
+    const extras = new Map<string, ExtraRow[]>();
+    for (const e of await db.getAll<ExtraRow>(
+      `SELECT game_id, kind, payload_json, updated_at FROM game_annotations
+       WHERE workspace_id = ? AND generation = ? AND game_id >= ? AND game_id <= ? AND substr(kind, 1, ?) != ?`,
+      [space, G, games[0]!.id, after, MOVE_COMMENT_KIND_PREFIX.length, MOVE_COMMENT_KIND_PREFIX],
+    )) {
+      const list = extras.get(e.game_id) ?? [];
+      list.push(e);
+      extras.set(e.game_id, list);
     }
+    const batch: LibraryEntity[] = [];
+    for (const g of games) {
+      batch.push({ entityKind: 'game', entityId: g.id, payload: await encodablePayload(g.id, () => encodeLibraryPayload(gamePayloadOf(g, extras.get(g.id) ?? []))) });
+      const moves = storedMoves(g.moves_json);
+      for (const ply of commentsOf(moves).keys()) {
+        const id = annotationId(g.id, ply);
+        batch.push({ entityKind: 'annotation', entityId: id, payload: await encodablePayload(id, async () => encodeLibraryPayload((await annotationOf(g.id, g.initial_fen, moves, ply))!)) });
+      }
+    }
+    yield batch;
+    if (games.length < size) return;
   }
-  return out;
+}
+
+/** Identities of every library entity, without building payloads. */
+export async function* libraryEntityIds(db: OpeningsSqlDatabase, space: string, size = 200): AsyncGenerator<Array<{ entityKind: LibraryKind; entityId: string }>> {
+  const folders = await db.getAll<{ id: string }>('SELECT id FROM game_folders WHERE workspace_id = ? AND generation = ? AND id != ? ORDER BY id', [space, G, UNFILED_GAME_FOLDER_ID]);
+  yield folders.map((f) => ({ entityKind: 'folder' as const, entityId: f.id }));
+  let after: string | null = null;
+  for (;;) {
+    const games: Array<{ id: string; moves_json: string }> = await db.getAll<{ id: string; moves_json: string }>(
+      'SELECT id, moves_json FROM games WHERE workspace_id = ? AND generation = ? AND (? IS NULL OR id > ?) ORDER BY id LIMIT ?',
+      [space, G, after, after, size],
+    );
+    if (!games.length) return;
+    after = games[games.length - 1]!.id;
+    const out: Array<{ entityKind: LibraryKind; entityId: string }> = [];
+    for (const g of games) {
+      out.push({ entityKind: 'game', entityId: g.id });
+      for (const ply of commentsOf(storedMoves(g.moves_json)).keys()) out.push({ entityKind: 'annotation', entityId: annotationId(g.id, ply) });
+    }
+    yield out;
+    if (games.length < size) return;
+  }
 }
 
 export async function ensureUnfiledRow(db: OpeningsSqlDatabase, space: string) {
@@ -219,14 +299,27 @@ export async function writeFolder(db: OpeningsSqlDatabase, space: string, f: Fol
   );
 }
 
-function withComments(moves: StoredMove[], comments: Map<number, string>): StoredMove[] {
-  return moves.map((move) => {
+type Note = { comment: string; clock: string | null };
+
+function notesOf(moves: readonly StoredMove[]): Map<number, Note> {
+  return new Map([...commentsOf(moves)].map(([ply, comment]) => [ply, { comment, clock: clockOf(moves[ply - 1]) }]));
+}
+
+function withNotes(moves: StoredMove[], notes: Map<number, Note>): StoredMove[] {
+  return moves.map((move, index) => {
     const ply = annotationPly(move);
-    if (ply === null) return move;
+    if (ply !== index + 1) return move;
     const next = { ...(move as JsonObject) };
-    const comment = comments.get(ply);
-    if (comment !== undefined) next.comment = comment;
-    else if (isAnnotationComment(next.comment)) delete next.comment;
+    const note = notes.get(ply);
+    if (isAnnotationComment(next.comment)) {
+      delete next.comment;
+      if (typeof next.clock === 'string') delete next.clock;
+    }
+    if (note) {
+      next.comment = note.comment;
+      if (note.clock !== null) next.clock = note.clock;
+      else if (typeof next.clock === 'string') delete next.clock;
+    }
     return next;
   });
 }
@@ -260,9 +353,18 @@ export async function projectComments(db: OpeningsSqlDatabase, space: string, id
 
 export async function writeGame(db: OpeningsSqlDatabase, space: string, g: GamePayload) {
   if (g.folderId === UNFILED_GAME_FOLDER_ID) await ensureUnfiledRow(db, space);
-  const existing = await db.getFirst<{ moves_json: string }>('SELECT moves_json FROM games WHERE workspace_id = ? AND generation = ? AND id = ?', [space, G, g.id]);
-  const kept = existing ? commentsOf(storedMoves(existing.moves_json)) : new Map<number, string>();
-  const moves = withComments(g.moves.map(decodeMove), kept);
+  const existing = await db.getFirst<{ moves_json: string; initial_fen: string }>('SELECT moves_json, initial_fen FROM games WHERE workspace_id = ? AND generation = ? AND id = ?', [space, G, g.id]);
+  const incoming = g.moves.map(decodeMove);
+  const kept = new Map<number, Note>();
+  if (existing) {
+    const before = storedMoves(existing.moves_json);
+    const shared = sharedPrefix(existing.initial_fen, before, g.initialFen, incoming);
+    for (const [ply, note] of notesOf(before)) {
+      if (ply > shared || annotationPly(incoming[ply - 1]) !== ply) throw new SqlitePreviewError('sqlitepreview_annotation_target_mismatch');
+      kept.set(ply, note);
+    }
+  }
+  const moves = withNotes(incoming, kept);
   const now = Date.now();
   await db.run(
     `INSERT INTO games (workspace_id, generation, id, folder_id, display_name, moves_fingerprint, content_fingerprint,
@@ -297,16 +399,33 @@ export async function writeGame(db: OpeningsSqlDatabase, space: string, g: GameP
   await db.run('UPDATE games SET annotation_fingerprint = ? WHERE workspace_id = ? AND generation = ? AND id = ?', [fingerprint, space, G, g.id]);
 }
 
+/** Number of leading moves two lines have in common. */
+export function sharedPrefix(fenA: string, a: readonly StoredMove[], fenB: string, b: readonly StoredMove[]): number {
+  if (fenA !== fenB) return 0;
+  const n = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < n) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if ((typeof x === 'string' ? x : x.san) !== (typeof y === 'string' ? y : y.san)) break;
+    i++;
+  }
+  return i;
+}
+
 /** Sets or clears one main-line comment in moves_json, the projection and the PGN source. */
-export async function writeComment(db: OpeningsSqlDatabase, space: string, gameId: string, ply: number, comment: string | null) {
+export async function writeComment(
+  db: OpeningsSqlDatabase, space: string, gameId: string, ply: number, comment: string | null,
+  clock: string | null = comment === null ? null : extractClkFromComment(comment) ?? null,
+) {
   const row = await readGameRow(db, space, gameId);
   if (!row) throw new SqlitePreviewError('sqlitepreview_game_missing', false);
   const current = storedMoves(row.moves_json);
-  if (!current.some((m) => annotationPly(m) === ply)) throw new SqlitePreviewError('sqlitepreview_move_missing', false);
-  const comments = commentsOf(current);
-  if (comment === null) comments.delete(ply);
-  else comments.set(ply, comment);
-  const moves = withComments(current, comments);
+  if (annotationPly(current[ply - 1]) !== ply) throw new SqlitePreviewError('sqlitepreview_move_missing', false);
+  const notes = notesOf(current);
+  if (comment === null) notes.delete(ply);
+  else notes.set(ply, { comment, clock });
+  const moves = withNotes(current, notes);
   const now = Date.now();
   const { projected, fingerprint } = await projectComments(db, space, gameId, moves, now);
   await db.run(
