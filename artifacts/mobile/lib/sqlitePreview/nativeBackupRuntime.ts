@@ -5,12 +5,14 @@
  */
 import { SQLITE_PREVIEW_DB_NAME, SQLITE_PREVIEW_DIR } from './constants.ts';
 import { randomBackupHex, sha256Bytes } from './backupDigest.ts';
+import { portableSha256 } from './backupStream.ts';
 import type { BackupFs } from './backupFs.ts';
 import { backupBasename, backupDirname, joinBackupPath } from './backupFs.ts';
 import type { GenerationBackupRuntime } from './generationBackupProtocol.ts';
 import { resumeInterruptedPublication } from './generationBackupProtocol.ts';
 import { readGuestBackupInventory, validateGuestSnapshot, type GuestBackupInventory } from './guestSnapshotValidate.ts';
 import { SqlitePreviewError } from './errors.ts';
+import { nativeSqlitePreviewFsInjected } from './nativeExpo.ts';
 
 type ExpoFs = {
   documentDirectory: string | null;
@@ -66,7 +68,37 @@ async function closeOpened(db: { closeAsync(): Promise<void> } | null): Promise<
 
 export function createNativeBackupFs(fileSystem?: ExpoFs): BackupFs {
   const fsPromise = fileSystem ? Promise.resolve(fileSystem) : loadFs();
+  // Simulated file systems keep the whole-file path.
+  const ranged: Partial<BackupFs> = fileSystem || nativeSqlitePreviewFsInjected() ? {} : {
+    async size(path) {
+      const fs = await fsPromise;
+      const info = await fs.getInfoAsync(fileUri(path));
+      if (!info.exists) throw new Error('sqlitepreview_backup_empty');
+      return info.size ?? 0;
+    },
+    async readRange(path, offset, length) {
+      const { File } = await import('expo-file-system');
+      const handle = new File(fileUri(path)).open();
+      try {
+        handle.offset = offset;
+        return handle.readBytes(length);
+      } finally {
+        handle.close();
+      }
+    },
+    async append(path, data) {
+      const { File } = await import('expo-file-system');
+      const handle = new File(fileUri(path)).open();
+      try {
+        handle.offset = handle.size ?? 0;
+        handle.writeBytes(data);
+      } finally {
+        handle.close();
+      }
+    },
+  };
   return {
+    ...ranged,
     async mkdir(path) {
       const fs = await fsPromise;
       await fs.makeDirectoryAsync(fileUri(path), { intermediates: true });
@@ -238,6 +270,7 @@ export function createNativeGenerationBackupRuntime(): GenerationBackupRuntime {
     snapshotSource: snapshotLiveGuest,
     validateSnapshot: validateNativeSnapshot,
     sha256: sha256Bytes,
+    hasher: portableSha256,
     randomHex: randomBackupHex,
     async openDatabase(path) {
       const fs = await loadFs();

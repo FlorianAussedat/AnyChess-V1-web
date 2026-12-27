@@ -5,6 +5,7 @@
  * Rollback never deletes the original database before that copy is back in place.
  */
 import type { BackupFs } from './backupFs.ts';
+import { copyFileExclusive, fileDigest, fileSize } from './backupStream.ts';
 import { backupDirname, joinBackupPath } from './backupFs.ts';
 import type { GenerationBackupRuntime } from './generationBackupProtocol.ts';
 
@@ -213,7 +214,7 @@ export async function prepareCloudRestoreRecovery(
 }
 
 async function digestOf(runtime: GenerationBackupRuntime, path: string): Promise<string> {
-  return runtime.sha256(await runtime.fs.readBytes(path));
+  return (await fileDigest(runtime, path)).sha256;
 }
 
 async function assertOriginalSnapshot(
@@ -222,8 +223,7 @@ async function assertOriginalSnapshot(
   journal: CloudRestoreJournal,
 ): Promise<void> {
   if (!(await runtime.fs.exists(path))) throw new Error('sqlite_cloud_restore_rollback_failed');
-  const bytes = await runtime.fs.readBytes(path);
-  if (bytes.byteLength === 0) throw new Error('sqlite_cloud_restore_rollback_failed');
+  if ((await fileSize(runtime, path)) === 0) throw new Error('sqlite_cloud_restore_rollback_failed');
   await runtime.validateSnapshot(path, journal.currentSpaceId, journal.currentGeneration, journal.currentOwner);
 }
 
@@ -303,7 +303,9 @@ export async function restoreVerifiedCloudSnapshot(
   input: {
     root: string;
     activeDb: string;
-    bytes: Uint8Array;
+    bytes?: Uint8Array;
+    /** A verified file assembled on disk, used instead of `bytes` for large snapshots. */
+    sourcePath?: string;
     sha256: string;
     current: { owner: string; spaceId: string; generation: string };
     backup: { owner: string; spaceId: string; generation: string };
@@ -315,7 +317,8 @@ export async function restoreVerifiedCloudSnapshot(
   if (input.current.generation !== input.backup.generation) {
     throw new Error('sqlite_cloud_restore_generation_mismatch');
   }
-  if ((await runtime.sha256(input.bytes)) !== input.sha256) {
+  const given = input.sourcePath ? await digestOf(runtime, input.sourcePath) : await runtime.sha256(input.bytes!);
+  if (given !== input.sha256) {
     throw new Error('sqlite_cloud_restore_digest_mismatch');
   }
   const existing = await readJournal(runtime.fs, input.root);
@@ -330,7 +333,8 @@ export async function restoreVerifiedCloudSnapshot(
   if (await familyPresent(runtime.fs, candidateDb)) await removeFamily(runtime.fs, candidateDb);
 
   await runtime.fs.mkdir(backupDirname(candidateDb));
-  await runtime.fs.writeExclusive(candidateDb, input.bytes);
+  if (input.sourcePath) await copyFileExclusive(runtime, input.sourcePath, candidateDb);
+  else await runtime.fs.writeExclusive(candidateDb, input.bytes!);
   await runtime.fs.syncFile?.(candidateDb);
   await runtime.validateSnapshot(candidateDb, input.backup.spaceId, input.backup.generation, input.backup.owner);
   if ((await digestOf(runtime, candidateDb)) !== input.sha256) {

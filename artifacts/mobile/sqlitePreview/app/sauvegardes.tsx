@@ -502,7 +502,7 @@ export default function SqlitePreviewSauvegardesScreen() {
             <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
               {formatBackupWhen(Date.parse(backup.createdAtIso), language, t('backup.dateUnknown'))}
               {'\n'}
-              {t('backup.fileSize', { size: formatBytes(backup.byteSize) })}
+              {t('backup.fileSize', { size: formatBytes(typeof backup.inventory.snapshotBytes === 'number' ? backup.inventory.snapshotBytes : backup.byteSize) })}
             </Text>
             <Pressable
               onPress={() => setCloudPreview(backup)}

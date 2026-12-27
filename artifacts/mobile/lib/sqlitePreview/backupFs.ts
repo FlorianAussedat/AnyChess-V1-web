@@ -15,6 +15,10 @@ export type BackupFs = {
   listDir?(path: string): Promise<string[]>;
   /** Modification time in milliseconds, or null when the path is absent. */
   modifiedAt?(path: string): Promise<number | null>;
+  /** Ranged access used for files larger than the in-memory threshold. */
+  size?(path: string): Promise<number>;
+  readRange?(path: string, offset: number, length: number): Promise<Uint8Array>;
+  append?(path: string, data: Uint8Array): Promise<void>;
 };
 
 export function joinBackupPath(root: string, ...parts: string[]): string {

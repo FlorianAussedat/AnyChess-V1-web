@@ -305,7 +305,12 @@ export function createSupabaseSqliteCloudBackupRemote(input: {
         throw new SqliteCloudBackupError('sqlite_cloud_backup_exists', 'transfert', { substep: 'envoi', httpStatus: 409 });
       }
       if (!response.ok) {
-        throw httpFailure(response.status, await response.text().catch(() => ''), 'transfert', 'envoi', 'sqlite_cloud_backup_upload_failed');
+        const text = await response.text().catch(() => '');
+        // Storage reports an existing object as HTTP 400 with an inner 409.
+        if (response.status === 400 && /"statusCode"\s*:\s*"?409|"error"\s*:\s*"Duplicate"/.test(text)) {
+          throw new SqliteCloudBackupError('sqlite_cloud_backup_exists', 'transfert', { substep: 'envoi', httpStatus: 409 });
+        }
+        throw httpFailure(response.status, text, 'transfert', 'envoi', 'sqlite_cloud_backup_upload_failed');
       }
     },
     async download(path) {

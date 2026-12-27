@@ -267,6 +267,19 @@ function assertKnownDocument(key: string, value: string): void {
  * Unknown optional document keys are kept. Known documents, PGN, moves,
  * variations, and annotations must be readable.
  */
+/** Reads a table in pages so that validating a large library stays bounded in memory. */
+async function* pages<T extends object>(db: OpeningsSqlDatabase, table: string, columns: string, size = 100): AsyncGenerator<T> {
+  let after: number | null = null;
+  for (;;) {
+    const rows: Array<T & { validation_rowid: number }> = await db.getAll(
+      `SELECT rowid AS validation_rowid, ${columns} FROM ${table}${after === null ? '' : ' WHERE rowid > ?'} ORDER BY rowid LIMIT ?`,
+      after === null ? [size] : [after, size]);
+    for (const row of rows) yield row as T;
+    if (rows.length < size) return;
+    after = rows[rows.length - 1]!.validation_rowid;
+  }
+}
+
 export async function validateGuestSnapshot(
   db: OpeningsSqlDatabase,
   expectedSpaceId: string,
@@ -311,7 +324,7 @@ export async function validateGuestSnapshot(
   }
   const comments = new Map<string, Map<number, string>>();
 
-  const games = await db.getAll<{
+  const games = pages<{
     workspace_id: string;
     generation: number;
     id: string;
@@ -320,8 +333,8 @@ export async function validateGuestSnapshot(
     initial_fen: string;
     moves_json: string;
     has_variations: number;
-  }>('SELECT workspace_id, generation, id, folder_id, headers_json, initial_fen, moves_json, has_variations FROM games');
-  for (const game of games) {
+  }>(db, 'games', 'workspace_id, generation, id, folder_id, headers_json, initial_fen, moves_json, has_variations');
+  for await (const game of games) {
     if (game.workspace_id !== spaceId || String(game.generation) !== generation) {
       throw new Error('sqlitepreview_backup_business_mismatch');
     }
@@ -359,14 +372,14 @@ export async function validateGuestSnapshot(
   }
 
   if (names.has('game_annotations')) {
-    const annotations = await db.getAll<{
+    const annotations = pages<{
       workspace_id: string;
       generation: number;
       game_id: string;
       kind: string;
       payload_json: string;
-    }>('SELECT workspace_id, generation, game_id, kind, payload_json FROM game_annotations');
-    for (const annotation of annotations) {
+    }>(db, 'game_annotations', 'workspace_id, generation, game_id, kind, payload_json');
+    for await (const annotation of annotations) {
       if (!annotation.kind) businessMismatch();
       const payload = parseJson(annotation.payload_json, 'payload_json');
       if (annotation.kind.startsWith(MOVE_COMMENT_KIND_PREFIX)) {
@@ -384,10 +397,8 @@ export async function validateGuestSnapshot(
     }
   }
 
-  const files = await db.getAll<{ id: string; folder_id: string; pgn_text: string; summary_json: string }>(
-    'SELECT id, folder_id, pgn_text, summary_json FROM files',
-  );
-  for (const file of files) {
+  const files = pages<{ id: string; folder_id: string; pgn_text: string; summary_json: string }>(db, 'files', 'id, folder_id, pgn_text, summary_json');
+  for await (const file of files) {
     const folder = await db.getFirst<{ id: string }>('SELECT id FROM folders WHERE id = ?', [file.folder_id]);
     if (!folder) throw new Error('sqlitepreview_backup_business_mismatch');
     parseJson(file.summary_json, 'summary_json');

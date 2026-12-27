@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
@@ -75,6 +76,27 @@ export function createNodeBackupFs(): BackupFs {
         throw error;
       }
     },
+    async size(path) {
+      return (await stat(path)).size;
+    },
+    async readRange(path, offset, length) {
+      const handle = await open(path, 'r');
+      try {
+        const out = new Uint8Array(length);
+        const { bytesRead } = await handle.read(out, 0, length, offset);
+        return out.subarray(0, bytesRead);
+      } finally {
+        await handle.close();
+      }
+    },
+    async append(path, data) {
+      const handle = await open(path, 'a');
+      try {
+        await handle.writeFile(data);
+      } finally {
+        await handle.close();
+      }
+    },
     async modifiedAt(path) {
       try {
         return (await stat(path)).mtimeMs;
@@ -126,6 +148,10 @@ export function createNodeGenerationBackupRuntime(): GenerationBackupRuntime {
     snapshotSource,
     validateSnapshot,
     sha256: sha256Bytes,
+    hasher: () => {
+      const h = createHash('sha256');
+      return { update: (b) => void h.update(b), digest: () => h.digest('hex') };
+    },
     randomHex: randomBackupHex,
     async openDatabase(path) {
       if (!(await pathExists(path))) throw new Error('sqlitepreview_backup_empty');
