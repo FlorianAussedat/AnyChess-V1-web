@@ -24,10 +24,12 @@ import {
 } from './migrate.ts';
 import {
   holdEntityOps,
+  insertSyncConflictVersion,
   insertSyncOp,
-  rememberSyncConflict,
+  rememberSyncVersion,
   syncPayloadDigest,
   syncSequenceFloor,
+  type SyncConflictVersion,
   type SyncOutboxRow,
 } from './outbox.ts';
 import {
@@ -35,19 +37,22 @@ import {
   SYNC_META_ARMED,
   SYNC_META_INSTALL_ID,
   SYNC_META_NEXT_SEQ,
+  SYNC_META_PRUNED_SEQ,
+  SYNC_META_RESTORE_EPOCH,
   SYNC_META_RESTORE_RECONCILED,
 } from './schema.ts';
 
-type ConflictRow = {
+type EntityRow = {
   owner_id: string;
   app_id: string;
   entity_kind: string;
   entity_id: string;
-  local_payload: string;
-  remote_payload: string;
   local_revision: number;
-  remote_revision: number;
-  created_at: number;
+  remote_revision: number | null;
+  base_revision: number;
+  digest: string | null;
+  deleted: number;
+  updated_at: number;
 };
 
 type TombstoneRow = {
@@ -66,10 +71,13 @@ export type PreservedSyncState = {
   installId: string | null;
   armed: boolean;
   nextSeq: number;
+  restoreEpoch: number;
+  prunedSeq: number;
   pending: SyncOutboxRow[];
   acked: SyncOutboxRow[];
-  conflicts: ConflictRow[];
+  conflicts: SyncConflictVersion[];
   tombstones: TombstoneRow[];
+  entities: EntityRow[];
 };
 
 export type SyncReconcileJournal = {
@@ -117,7 +125,10 @@ async function hasSyncFoundation(db: OpeningsSqlDatabase): Promise<boolean> {
 }
 
 function emptyState(ownerId: string, installId: string | null): PreservedSyncState {
-  return { ownerId, appId: syncAppIdFromEnv(), installId, armed: false, nextSeq: 1, pending: [], acked: [], conflicts: [], tombstones: [] };
+  return {
+    ownerId, appId: syncAppIdFromEnv(), installId, armed: false, nextSeq: 1, restoreEpoch: 0, prunedSeq: 0,
+    pending: [], acked: [], conflicts: [], tombstones: [], entities: [],
+  };
 }
 
 /** Read-only capture. The database that is about to be replaced is never rewritten. */
@@ -133,10 +144,13 @@ export async function captureSyncStateBeforeRestore(db: OpeningsSqlDatabase): Pr
     installId: await readSyncMeta(db, SYNC_META_INSTALL_ID),
     armed: (await readSyncMeta(db, SYNC_META_ARMED)) === '1',
     nextSeq: await syncSequenceFloor(db),
+    restoreEpoch: Number((await readSyncMeta(db, SYNC_META_RESTORE_EPOCH)) ?? '0'),
+    prunedSeq: Number((await readSyncMeta(db, SYNC_META_PRUNED_SEQ)) ?? '0'),
     pending: ops.filter((op) => op.status !== 'acked'),
     acked: ops.filter((op) => op.status === 'acked'),
-    conflicts: plain(await db.getAll<ConflictRow>('SELECT * FROM sync_conflicts ORDER BY entity_kind, entity_id')),
+    conflicts: plain(await db.getAll<SyncConflictVersion>('SELECT * FROM sync_conflicts ORDER BY version_id')),
     tombstones: plain(await db.getAll<TombstoneRow>('SELECT * FROM sync_tombstones ORDER BY entity_kind, entity_id')),
+    entities: plain(await db.getAll<EntityRow>('SELECT * FROM sync_entity_state ORDER BY entity_kind, entity_id')),
   };
 }
 
@@ -161,28 +175,45 @@ function wasSent(op: SyncOutboxRow): boolean {
 export async function reconcileSyncStateAfterRestore(
   db: OpeningsSqlDatabase,
   preserved: PreservedSyncState,
-  marker: { id: string; at: number } = { id: 'manual', at: Date.now() },
+  marker?: { id: string; at: number },
 ): Promise<void> {
+  const stamp = marker ?? { id: await syncPayloadDigest(JSON.stringify(preserved)), at: Date.now() };
   try {
     await db.withTransaction(async (tx) => {
       if ((await ownerOf(tx)) !== preserved.ownerId) throw new SqlitePreviewError('sqlitepreview_sync_owner_mismatch');
       if (preserved.appId !== syncAppIdFromEnv()) throw new SqlitePreviewError('sqlitepreview_sync_app_mismatch');
       await migrateSqlitePreviewSchema(tx);
       await assertSyncFoundationScope(tx, preserved.ownerId);
-      if ((await readSyncMeta(tx, SYNC_META_RESTORE_RECONCILED)) === marker.id && marker.id !== 'manual') return;
-      await reconcileIn(tx, preserved, marker.at);
+      if ((await readSyncMeta(tx, SYNC_META_RESTORE_RECONCILED)) === stamp.id) return;
+      await reconcileIn(tx, preserved, stamp.at);
       await faults?.duringReconcile?.();
-      await writeSyncMeta(tx, SYNC_META_RESTORE_RECONCILED, marker.id);
+      await writeSyncMeta(tx, SYNC_META_RESTORE_RECONCILED, stamp.id);
     });
   } catch (error) {
     throw storageFailure(error);
   }
 }
 
+const isHeld = (op: SyncOutboxRow) => op.status === 'conflict' || op.status === 'blocked';
+const entityKey = (row: { entity_kind: string; entity_id: string }) => `${row.entity_kind}\u0000${row.entity_id}`;
+
+/**
+ * Merge the device's technical state into a restored business file.
+ * The restored business rows are the user's choice. Technical operations are
+ * never republished unless this device still holds the same unsent operation.
+ */
 async function reconcileIn(tx: OpeningsSqlDatabase, preserved: PreservedSyncState, now: number): Promise<void> {
   const { ownerId, appId } = preserved;
+  const scoped = [...preserved.pending, ...preserved.acked, ...preserved.conflicts, ...preserved.tombstones, ...preserved.entities];
+  if (scoped.some((row) => row.owner_id !== ownerId || row.app_id !== appId)) {
+    throw new SqlitePreviewError('sqlitepreview_sync_foreign_rows');
+  }
   await writeSyncMeta(tx, SYNC_META_INSTALL_ID, preserved.installId ?? (await newInstallId()));
   await writeSyncMeta(tx, SYNC_META_ARMED, preserved.armed ? '1' : '0');
+  const epoch = Math.max(preserved.restoreEpoch, Number((await readSyncMeta(tx, SYNC_META_RESTORE_EPOCH)) ?? '0')) + 1;
+  await writeSyncMeta(tx, SYNC_META_RESTORE_EPOCH, String(epoch));
+  const pruned = Math.max(preserved.prunedSeq, Number((await readSyncMeta(tx, SYNC_META_PRUNED_SEQ)) ?? '0'));
+  if (pruned) await writeSyncMeta(tx, SYNC_META_PRUNED_SEQ, String(pruned));
   await tx.run(
     `INSERT INTO sync_checkpoint (owner_id, app_id, pull_cursor, push_seq, invalidated, updated_at)
      VALUES (?, ?, '0', 0, 1, ?)
@@ -190,149 +221,108 @@ async function reconcileIn(tx: OpeningsSqlDatabase, preserved: PreservedSyncStat
     [ownerId, appId, now],
   );
 
+  for (const version of preserved.conflicts) await insertSyncConflictVersion(tx, version);
+
   const restored = new Map(
     (await tx.getAll<SyncOutboxRow>('SELECT * FROM sync_outbox ORDER BY seq ASC')).map((row) => [row.op_id, row]),
   );
   const local = [...preserved.pending, ...preserved.acked].sort((a, b) => a.seq - b.seq);
-  for (const op of local) {
-    if (op.owner_id !== ownerId || op.app_id !== appId) throw new SqlitePreviewError('sqlitepreview_sync_foreign_rows');
-  }
   const localIds = new Set(local.map((op) => op.op_id));
-
-  let next = Math.max(preserved.nextSeq, await syncSequenceFloor(tx));
+  let next = Math.max(preserved.nextSeq, await syncSequenceFloor(tx), pruned + 1);
   for (const op of local) next = Math.max(next, Number(op.seq) + 1);
   const used = new Set([...restored.values()].map((row) => Number(row.seq)));
+  const ids = new Set([...restored.keys(), ...localIds]);
   const take = (preferred: number): number => {
     const seq = used.has(preferred) ? next++ : preferred;
     used.add(seq);
     return seq;
   };
-  const held: SyncOutboxRow[] = [];
 
-  const hold = async (op: SyncOutboxRow, reason: string) => {
+  const holdRestored = async (op: SyncOutboxRow, reason: string) => {
     await tx.run(
-      `UPDATE sync_outbox SET status = 'conflict', last_error = ?, updated_at = ? WHERE op_id = ? AND status != 'blocked'`,
+      `UPDATE sync_outbox SET status = CASE WHEN status = 'blocked' THEN 'blocked' ELSE 'conflict' END,
+         last_error = ?, updated_at = ? WHERE op_id = ?`,
       [reason, now, op.op_id],
     );
-    held.push(op);
+    await rememberSyncVersion(tx, op, 'restored', reason, now);
+  };
+  const insertLocal = async (op: SyncOutboxRow, opId: string, seq: number, reason: string) => {
+    const row: SyncOutboxRow = {
+      ...op,
+      op_id: opId,
+      seq,
+      status: op.status === 'blocked' ? 'blocked' : 'conflict',
+      attempt_count: wasSent(op) ? Math.max(1, Number(op.attempt_count)) : 0,
+      updated_at: now,
+      last_error: reason,
+    };
+    await insertSyncOp(tx, row);
+    await rememberSyncVersion(tx, row, 'local', reason, now);
   };
 
-  for (const conflict of preserved.conflicts) {
-    const key = [ownerId, appId, conflict.entity_kind, conflict.entity_id];
-    const current = await tx.getFirst<ConflictRow>(
-      'SELECT * FROM sync_conflicts WHERE owner_id = ? AND app_id = ? AND entity_kind = ? AND entity_id = ?',
-      key,
-    );
-    if (!current) {
-      await tx.run(
-        `INSERT INTO sync_conflicts
-          (owner_id, app_id, entity_kind, entity_id, local_payload, remote_payload, local_revision, remote_revision, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [...key, conflict.local_payload, conflict.remote_payload, conflict.local_revision, conflict.remote_revision, conflict.created_at],
-      );
-    } else if (current.local_payload !== conflict.local_payload || current.remote_payload !== conflict.remote_payload) {
-      const payload = JSON.stringify({ local: conflict.local_payload, remote: conflict.remote_payload });
-      const digest = await syncPayloadDigest(payload);
-      await insertSyncOp(tx, {
-        op_id: `conflict-${digest.slice(0, 24)}-${next}`,
-        owner_id: ownerId,
-        app_id: appId,
-        seq: take(next),
-        entity_kind: conflict.entity_kind,
-        entity_id: conflict.entity_id,
-        op_kind: 'update',
-        local_revision: conflict.local_revision,
-        base_revision: conflict.remote_revision,
-        digest,
-        payload,
-        status: 'conflict',
-        created_at: conflict.created_at,
-        updated_at: now,
-        attempt_count: 0,
-        last_error: 'restored_conflict_record',
-        ack_proof: null,
-      });
-    }
-  }
-
-  // Operations that exist only in the backup are unknown to this device.
   for (const op of restored.values()) {
     if (localIds.has(op.op_id) || op.status === 'acked') continue;
-    if (op.status === 'conflict' || op.status === 'blocked') {
-      held.push(op);
-      continue;
-    }
-    await hold(op, 'restored_backup_operation');
-    await rememberSyncConflict(tx, op, '', op.base_revision, now);
+    const reason = isHeld(op) ? (op.last_error ?? 'conflict') : 'restored_backup_operation';
+    await holdRestored(op, reason);
   }
 
   for (const op of local) {
     const existing = restored.get(op.op_id);
     if (!existing) {
-      const status = op.status === 'acked' || op.status === 'blocked' ? op.status : 'conflict';
-      const row: SyncOutboxRow = {
-        ...op,
-        seq: take(Number(op.seq)),
-        status,
-        attempt_count: wasSent(op) ? Math.max(1, Number(op.attempt_count)) : 0,
-        updated_at: status === 'acked' ? op.updated_at : now,
-        last_error: status === 'conflict' ? 'restored_pending_operation' : op.last_error,
-      };
-      await insertSyncOp(tx, row);
-      if (status !== 'acked') {
-        held.push(row);
-        await rememberSyncConflict(tx, row, '', op.base_revision, now);
-      }
+      if (op.status === 'acked') await insertSyncOp(tx, { ...op, seq: take(Number(op.seq)) });
+      else await insertLocal(op, op.op_id, take(Number(op.seq)), isHeld(op) ? (op.last_error ?? 'conflict') : 'restored_pending_operation');
       continue;
     }
-    if (sameOperation(existing, op)) {
-      if (op.status === 'acked') {
-        if (existing.status === 'conflict' || existing.status === 'blocked') {
-          held.push(existing);
-        } else if (existing.status !== 'acked') {
-          await tx.run(
-            `UPDATE sync_outbox SET status = 'acked', ack_proof = ?, attempt_count = ?, updated_at = ? WHERE op_id = ?`,
-            [op.ack_proof, Math.max(Number(op.attempt_count), Number(existing.attempt_count)), op.updated_at, op.op_id],
-          );
-        }
-        continue;
-      }
-      if (op.status === 'blocked') {
-        await tx.run(`UPDATE sync_outbox SET status = 'blocked', updated_at = ? WHERE op_id = ?`, [now, op.op_id]);
-        held.push(op);
-        continue;
-      }
-      if (op.status === 'conflict') {
-        await hold(op, op.last_error ?? 'conflict');
-        continue;
-      }
-      if (existing.status === 'conflict' || existing.status === 'blocked') {
-        held.push(existing);
-        continue;
-      }
-      if (existing.status === 'acked') continue;
-      if (wasSent(op) || wasSent(existing)) {
-        await tx.run(
-          `UPDATE sync_outbox SET status = 'retry', attempt_count = ?, updated_at = ? WHERE op_id = ?`,
-          [Math.max(1, Number(op.attempt_count), Number(existing.attempt_count)), now, op.op_id],
-        );
-      }
+    if (!sameOperation(existing, op)) {
+      const tag = (await syncPayloadDigest(JSON.stringify([op.digest, op.local_revision, op.op_kind, op.base_revision]))).slice(0, 16);
+      let derived = `${op.op_id}~${tag}`;
+      for (let n = 1; ids.has(derived); n++) derived = `${op.op_id}~${tag}-${n}`;
+      ids.add(derived);
+      await insertLocal(op, derived, take(next), `restored_divergent_operation:${op.op_id}`);
+      await holdRestored(existing, 'restored_divergent_operation');
       continue;
     }
-    // Same op_id, different content: keep both versions under distinct rows.
-    const kept: SyncOutboxRow = {
-      ...op,
-      op_id: `${op.op_id}~local-${(await syncPayloadDigest(`${op.digest}:${op.local_revision}:${op.op_kind}`)).slice(0, 16)}`,
-      seq: take(next),
-      status: op.status === 'blocked' ? 'blocked' : 'conflict',
-      attempt_count: wasSent(op) ? Math.max(1, Number(op.attempt_count)) : 0,
-      updated_at: now,
-      last_error: `restored_divergent_operation:${op.op_id}`,
-    };
-    await insertSyncOp(tx, kept);
-    await hold(existing, 'restored_divergent_operation');
-    held.push(kept);
-    await rememberSyncConflict(tx, op, existing.payload, existing.local_revision, now);
+    const attempts = Math.max(Number(op.attempt_count), Number(existing.attempt_count));
+    if (isHeld(op) || isHeld(existing)) {
+      const status = op.status === 'blocked' || existing.status === 'blocked' ? 'blocked' : 'conflict';
+      const reason = (isHeld(op) ? op.last_error : existing.last_error) ?? 'conflict';
+      await tx.run(
+        `UPDATE sync_outbox SET status = ?, attempt_count = ?, ack_proof = COALESCE(ack_proof, ?), last_error = ?, updated_at = ?
+         WHERE op_id = ?`,
+        [status, attempts, op.ack_proof, reason, now, op.op_id],
+      );
+      await rememberSyncVersion(tx, op, 'local', reason, now);
+      continue;
+    }
+    const acked = op.status === 'acked' ? op : existing.status === 'acked' ? existing : null;
+    if (acked) {
+      await tx.run(
+        `UPDATE sync_outbox SET status = 'acked', ack_proof = ?, attempt_count = ?, updated_at = ? WHERE op_id = ?`,
+        [acked.ack_proof, attempts, acked.updated_at, op.op_id],
+      );
+      continue;
+    }
+    if (wasSent(op) || wasSent(existing)) {
+      await tx.run(
+        `UPDATE sync_outbox SET status = 'retry', attempt_count = ?, updated_at = ? WHERE op_id = ?`,
+        [Math.max(1, attempts), now, op.op_id],
+      );
+    }
+  }
+
+  for (const entity of preserved.entities) {
+    await tx.run(
+      `INSERT INTO sync_entity_state
+        (owner_id, app_id, entity_kind, entity_id, local_revision, remote_revision, base_revision, digest, deleted, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(owner_id, app_id, entity_kind, entity_id) DO UPDATE SET
+         local_revision = MAX(local_revision, excluded.local_revision),
+         remote_revision = CASE WHEN excluded.remote_revision IS NULL THEN remote_revision
+           ELSE MAX(COALESCE(remote_revision, 0), excluded.remote_revision) END,
+         base_revision = MAX(base_revision, excluded.base_revision)`,
+      [ownerId, appId, entity.entity_kind, entity.entity_id, entity.local_revision, entity.remote_revision,
+        entity.base_revision, entity.digest, entity.deleted, entity.updated_at],
+    );
   }
 
   for (const tomb of preserved.tombstones) {
@@ -346,27 +336,25 @@ async function reconcileIn(tx: OpeningsSqlDatabase, preserved: PreservedSyncStat
     );
   }
 
-  const seen = new Set<string>();
-  for (const op of held) {
-    const key = `${op.entity_kind}\u0000${op.entity_id}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    await holdEntityOps(tx, op, now);
+  const conflicted = new Set(
+    (await tx.getAll<{ entity_kind: string; entity_id: string }>('SELECT DISTINCT entity_kind, entity_id FROM sync_conflicts')).map(entityKey),
+  );
+  const deleted = new Set(
+    (await tx.getAll<{ entity_kind: string; entity_id: string }>('SELECT entity_kind, entity_id FROM sync_tombstones')).map(entityKey),
+  );
+  const sendable = await tx.getAll<SyncOutboxRow>(
+    "SELECT * FROM sync_outbox WHERE status IN ('pending', 'retry', 'in_flight') ORDER BY seq",
+  );
+  const done = new Set<string>();
+  for (const op of sendable) {
+    const key = entityKey(op);
+    if (done.has(key)) continue;
+    const revived = deleted.has(key) && op.op_kind !== 'delete' && op.entity_kind !== 'annotation';
+    if (!conflicted.has(key) && !revived) continue;
+    done.add(key);
+    if (revived) await rememberSyncVersion(tx, op, 'restored', 'tombstone_recreation', now);
+    await holdEntityOps(tx, op, now, 'restored');
   }
-  await tx.run(
-    `UPDATE sync_outbox SET status = 'conflict', last_error = COALESCE(last_error, 'entity_in_conflict'), updated_at = ?
-     WHERE status IN ('pending', 'retry', 'in_flight') AND EXISTS (
-       SELECT 1 FROM sync_conflicts c WHERE c.owner_id = sync_outbox.owner_id AND c.app_id = sync_outbox.app_id
-         AND c.entity_kind = sync_outbox.entity_kind AND c.entity_id = sync_outbox.entity_id)`,
-    [now],
-  );
-  await tx.run(
-    `UPDATE sync_outbox SET status = 'conflict', last_error = 'tombstone_recreation', updated_at = ?
-     WHERE status IN ('pending', 'retry', 'in_flight') AND op_kind != 'delete' AND entity_kind != 'annotation' AND EXISTS (
-       SELECT 1 FROM sync_tombstones t WHERE t.owner_id = sync_outbox.owner_id AND t.app_id = sync_outbox.app_id
-         AND t.entity_kind = sync_outbox.entity_kind AND t.entity_id = sync_outbox.entity_id)`,
-    [now],
-  );
   await writeSyncMeta(tx, SYNC_META_NEXT_SEQ, String(next));
 }
 
@@ -393,6 +381,7 @@ export function syncReconcileJournalPath(root: string): string {
 }
 
 function parseJournal(raw: string): SyncReconcileJournal {
+  if (!raw.trim()) throw new SqlitePreviewError('sqlitepreview_sync_reconcile_journal_empty');
   try {
     const j = JSON.parse(raw) as SyncReconcileJournal;
     const p = j.preserved;
@@ -406,8 +395,8 @@ function parseJournal(raw: string): SyncReconcileJournal {
       [j.sourceFingerprint, j.sourceSha256, j.targetSha256].every((v) => typeof v === 'string') &&
       Number.isSafeInteger(j.at) &&
       p && p.ownerId === j.owner && typeof p.appId === 'string' &&
-      Number.isSafeInteger(p.nextSeq) &&
-      [p.pending, p.acked, p.conflicts, p.tombstones].every(Array.isArray)
+      [p.nextSeq, p.restoreEpoch, p.prunedSeq].every(Number.isSafeInteger) &&
+      [p.pending, p.acked, p.conflicts, p.tombstones, p.entities].every(Array.isArray)
     ) {
       return j;
     }
@@ -417,26 +406,52 @@ function parseJournal(raw: string): SyncReconcileJournal {
   throw new SqlitePreviewError('sqlitepreview_sync_reconcile_journal_unreadable');
 }
 
+async function decodeJournal(raw: string): Promise<SyncReconcileJournal> {
+  if (!raw.trim()) throw new SqlitePreviewError('sqlitepreview_sync_reconcile_journal_empty');
+  const cut = raw.indexOf('\n');
+  const body = cut < 0 ? '' : raw.slice(cut + 1);
+  if (!body || raw.slice(0, cut) !== (await syncPayloadDigest(body))) {
+    throw new SqlitePreviewError('sqlitepreview_sync_reconcile_journal_unreadable');
+  }
+  return parseJournal(body);
+}
+
 export async function readSyncReconcileJournal(
   runtime: GenerationBackupRuntime,
   root: string,
 ): Promise<SyncReconcileJournal | null> {
   const raw = await runtime.fs.readText(syncReconcileJournalPath(root));
-  return raw == null ? null : parseJournal(raw);
+  return raw == null ? null : decodeJournal(raw);
 }
 
+/** A file restore journal that names a reconciliation requires that reconciliation journal. */
+export async function assertSyncReconcileLinked(
+  runtime: GenerationBackupRuntime,
+  root: string,
+  expected: string | undefined,
+): Promise<void> {
+  if (!expected) return;
+  const journal = await readSyncReconcileJournal(runtime, root);
+  if (!journal) throw new SqlitePreviewError('sqlitepreview_sync_reconcile_journal_missing');
+  if (journal.id !== expected) throw new SqlitePreviewError('sqlitepreview_sync_reconcile_identity_mismatch');
+}
+
+// Same publication rules as the cloud restore journal: the published file stays
+// authoritative until a verified temporary file replaces it by rename.
 async function writeJournal(runtime: GenerationBackupRuntime, root: string, journal: SyncReconcileJournal) {
   const fs = runtime.fs;
   await fs.mkdir(root);
   const target = syncReconcileJournalPath(root);
   const temp = `${target}.tmp`;
   const body = JSON.stringify(journal);
+  parseJournal(body);
+  const sealed = `${await syncPayloadDigest(body)}\n${body}`;
   try {
-    await fs.writeText(temp, body);
+    await fs.writeText(temp, sealed);
     await fs.syncFile?.(temp);
     const staged = await fs.readText(temp);
-    if (staged !== body) throw new SqlitePreviewError('sqlitepreview_sync_reconcile_journal_incomplete');
-    parseJournal(staged);
+    if (staged !== sealed) throw new SqlitePreviewError('sqlitepreview_sync_reconcile_journal_incomplete');
+    await decodeJournal(staged);
     await fs.rename(temp, target);
     await fs.syncDir?.(root);
   } catch (error) {

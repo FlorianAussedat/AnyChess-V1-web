@@ -145,7 +145,7 @@ export async function restoreGuestGenerationBackup(backupId: string): Promise<Ba
     const admitted = admittedGuestSpace();
     if (admitted && admitted.owner !== space.owner) throw new SqlitePreviewError('sqlitepreview_restore_owner_mismatch');
     const manifest = await withSyncRestore(current.activeDb, async () => {
-      await beginSyncReconcile(current.runtime, {
+      const journal = await beginSyncReconcile(current.runtime, {
         root: current.root,
         activeDb: current.activeDb,
         owner: space.owner,
@@ -159,6 +159,7 @@ export async function restoreGuestGenerationBackup(backupId: string): Promise<Ba
         expectedSpaceId: space.spaceId,
         expectedGeneration: space.generation,
         expectedOwner: space.owner,
+        syncReconcileId: journal.id,
       });
       swapped = true;
       // Reconcile while the database is still closed to every store.

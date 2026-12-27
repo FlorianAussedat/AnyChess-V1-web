@@ -41,6 +41,7 @@ type RestoreJournal = {
   expectedGeneration: string;
   expectedOwner: string;
   sha256: string;
+  syncReconcileId?: string;
 };
 
 export type BackupFaults = {
@@ -604,20 +605,34 @@ export async function restoreGenerationToQuarantine(
   return manifest;
 }
 
+// The published phase stays in place until a verified temporary file replaces it.
 async function writeRestoreJournal(
   runtime: GenerationBackupRuntime,
   root: string,
   journal: RestoreJournal,
 ): Promise<void> {
-  await writeDurableText(
-    runtime,
-    joinBackupPath(root, 'restore.journal.json'),
-    `${JSON.stringify(journal)}\n`,
-  );
+  const target = joinBackupPath(root, 'restore.journal.json');
+  const temp = `${target}.tmp`;
+  const text = `${JSON.stringify(journal)}\n`;
+  await runtime.fs.writeText(temp, text);
+  await syncFile(runtime, temp);
+  if ((await runtime.fs.readText(temp)) !== text) throw new Error('sqlitepreview_backup_metadata_truncated');
+  await runtime.fs.rename(temp, target);
+  await syncDir(runtime, root);
+}
+
+/** Reconciliation named by a pending local restore journal. */
+export async function pendingRestoreSyncId(runtime: GenerationBackupRuntime, root: string): Promise<string | undefined> {
+  if (!(await runtime.fs.exists(root))) return undefined;
+  const journal = await readRestoreJournal(runtime, root);
+  return journal && journal !== 'unreadable' ? journal.syncReconcileId : undefined;
 }
 
 async function clearRestoreJournal(runtime: GenerationBackupRuntime, root: string): Promise<void> {
-  await runtime.fs.remove(joinBackupPath(root, 'restore.journal.json'));
+  const target = joinBackupPath(root, 'restore.journal.json');
+  await runtime.fs.remove(`${target}.tmp`);
+  await runtime.fs.remove(`${target}.prev`);
+  await runtime.fs.remove(target);
   await syncDir(runtime, root);
 }
 
@@ -747,6 +762,7 @@ export async function restoreGenerationToActive(
     expectedGeneration: string;
     expectedOwner: string;
     faults?: BackupFaults;
+    syncReconcileId?: string;
   },
 ): Promise<BackupManifest> {
   return withPublishLock(runtime, input.root, async () => {
@@ -785,6 +801,7 @@ export async function restoreGenerationToActive(
       expectedGeneration: input.expectedGeneration,
       expectedOwner: input.expectedOwner,
       sha256: manifest.sha256,
+      ...(input.syncReconcileId ? { syncReconcileId: input.syncReconcileId } : {}),
     };
     await writeRestoreJournal(runtime, input.root, journal);
     try {

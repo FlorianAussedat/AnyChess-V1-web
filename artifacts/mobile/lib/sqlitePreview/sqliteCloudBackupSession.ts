@@ -483,7 +483,7 @@ async function restoreSqliteCloudBackupOnce(backupId: string): Promise<SqliteClo
     try {
       await withSyncRestore(current.activeDb, async () => {
         assertSameAccount(current);
-        await beginSyncReconcile(current.runtime, {
+        const journal = await beginSyncReconcile(current.runtime, {
           root: current.root,
           activeDb: current.activeDb,
           owner: current.owner,
@@ -497,6 +497,7 @@ async function restoreSqliteCloudBackupOnce(backupId: string): Promise<SqliteClo
           sha256: meta.contentSha256,
           current: identity,
           backup: { owner: meta.owner, spaceId: meta.spaceId, generation: meta.generation },
+          syncReconcileId: journal.id,
         });
         swapped = true;
         await current.adoptRestoredSpace(meta.spaceId);

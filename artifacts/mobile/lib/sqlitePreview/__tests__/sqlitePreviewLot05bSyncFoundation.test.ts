@@ -334,9 +334,9 @@ describe('Lot 05B local sync foundation', () => {
       await db.run(
         `INSERT INTO sync_outbox
           (op_id, owner_id, app_id, seq, entity_kind, entity_id, op_kind, local_revision, base_revision,
-           digest, payload, status, created_at, updated_at, attempt_count)
+           digest, payload, status, created_at, updated_at, attempt_count, origin_install_id)
          VALUES ('op-pending', 'guest', 'preview', 1, 'game', 'game_1', 'update', 2, 1,
-           'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', '{"id":"game_1"}', 'pending', 1, 1, 0)`,
+           'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', '{"id":"game_1"}', 'pending', 1, 1, 0, 'install')`,
       );
       const preserved = await captureSyncStateBeforeRestore(db);
       await db.run(`DELETE FROM sync_outbox`);

@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NodeOpeningsSqlDatabase } from '../../openingsSqlite/NodeOpeningsSqlDatabase.ts';
-import { resumeInterruptedRestore, type GenerationBackupRuntime } from '../generationBackupProtocol.ts';
+import type { GenerationBackupRuntime } from '../generationBackupProtocol.ts';
+import { recoverCloudRestore, recoverLocalRestore } from '../restoreRecovery.ts';
 import { admitGuestAccessForTests, setGuestDatabaseOpenerForTests } from '../guestAccess.ts';
 import { setGuestBackupRebindForTests, setGuestBackupRuntimeForTests } from '../guestBackupSession.ts';
 import { createNodeGenerationBackupRuntime } from '../nodeBackupRuntime.ts';
@@ -9,13 +10,6 @@ import { ownerIdFromSupabaseUser } from '../remoteOwner.ts';
 import { inspectNativeIdentity } from '../schemaGuard.ts';
 import type { SqliteCloudBackupMeta, SqliteCloudBackupRemote } from '../sqliteCloudBackupRemote.ts';
 import { setSqliteCloudBackupContextForTests } from '../sqliteCloudBackupSession.ts';
-import {
-  finishCloudRestoreJournal,
-  prepareCloudRestoreRecovery,
-  resumeInterruptedCloudRestore,
-} from '../sqliteCloudRestoreProtocol.ts';
-import { resumeSyncReconcileJournal } from '../sync/restore.ts';
-
 export const USER = '01234567-89ab-4def-8123-456789abcdef';
 export const OWNER = ownerIdFromSupabaseUser(USER);
 
@@ -108,21 +102,16 @@ export function bindCloud(
   });
 }
 
-/** Same order as boot: cloud file journal, local file journal, then sync reconciliation. */
+/** Same recovery order as boot. */
 export async function bootRecovery(dir: string, owner: string, spaceId: string) {
   const { activeDb, root } = paths(dir);
   const runtime = createNodeGenerationBackupRuntime();
   let current = existsSync(join(dir, 'space')) ? readFileSync(join(dir, 'space'), 'utf8') : spaceId;
   if (owner !== 'guest') {
-    const identity = { owner, spaceId: current, generation: '1' };
-    const journal = await prepareCloudRestoreRecovery(runtime, root, activeDb, identity);
-    if (journal && (await resumeInterruptedCloudRestore(runtime, root, identity)) === 'completed') {
-      current = journal.backupSpaceId;
-      writeFileSync(join(dir, 'space'), current);
-      await finishCloudRestoreJournal(runtime, root);
-    }
+    const restored = await recoverCloudRestore(runtime, root, activeDb, { owner, spaceId: current, generation: '1' }, async (id) => {
+      writeFileSync(join(dir, 'space'), id);
+    });
+    current = restored ?? current;
   }
-  await runtime.fs.remove(join(root, 'publish.lock'));
-  await resumeInterruptedRestore(runtime, root, activeDb, { owner, spaceId: current, generation: '1' });
-  return resumeSyncReconcileJournal(runtime, root, activeDb, owner);
+  return recoverLocalRestore(runtime, root, activeDb, { owner, spaceId: current, generation: '1' });
 }

@@ -8,10 +8,7 @@ import { randomBackupHex, sha256Bytes } from './backupDigest.ts';
 import type { BackupFs } from './backupFs.ts';
 import { backupBasename, backupDirname, joinBackupPath } from './backupFs.ts';
 import type { GenerationBackupRuntime } from './generationBackupProtocol.ts';
-import {
-  resumeInterruptedPublication,
-  resumeInterruptedRestore,
-} from './generationBackupProtocol.ts';
+import { resumeInterruptedPublication } from './generationBackupProtocol.ts';
 import { readGuestBackupInventory, validateGuestSnapshot, type GuestBackupInventory } from './guestSnapshotValidate.ts';
 import { SqlitePreviewError } from './errors.ts';
 
@@ -275,10 +272,8 @@ async function resumeBackupRoot(
 ): Promise<void> {
   const runtime = createNativeGenerationBackupRuntime();
   if (!(await runtime.fs.exists(root))) return;
-  await runtime.fs.remove(joinBackupPath(root, 'publish.lock'));
-  await resumeInterruptedRestore(runtime, root, activeDb, identity);
-  const { resumeSyncReconcileJournal } = await import('./sync/restore.ts');
-  await resumeSyncReconcileJournal(runtime, root, activeDb, identity.owner);
+  const { recoverLocalRestore } = await import('./restoreRecovery.ts');
+  await recoverLocalRestore(runtime, root, activeDb, identity);
   try {
     await resumeInterruptedPublication(runtime, root);
   } catch (error) {

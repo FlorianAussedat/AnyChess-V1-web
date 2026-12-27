@@ -18,6 +18,7 @@ export const SYNC_FOUNDATION_TABLES = [
 export const SYNC_FOUNDATION_INDEXES = [
   'idx_sync_outbox_owner_status_seq',
   'idx_sync_outbox_entity_seq',
+  'idx_sync_conflicts_entity',
   'idx_sync_tombstones_deleted',
 ] as const;
 
@@ -31,12 +32,12 @@ export const SYNC_FOUNDATION_COLUMNS: Readonly<Record<(typeof SYNC_FOUNDATION_TA
   sync_outbox: [
     'op_id', 'owner_id', 'app_id', 'seq', 'entity_kind', 'entity_id', 'op_kind', 'local_revision',
     'base_revision', 'digest', 'payload', 'status', 'created_at', 'updated_at', 'attempt_count',
-    'last_error', 'ack_proof',
+    'last_error', 'ack_proof', 'origin_install_id', 'restore_epoch',
   ],
   sync_checkpoint: ['owner_id', 'app_id', 'pull_cursor', 'push_seq', 'invalidated', 'updated_at'],
   sync_conflicts: [
-    'owner_id', 'app_id', 'entity_kind', 'entity_id', 'local_payload', 'remote_payload',
-    'local_revision', 'remote_revision', 'created_at',
+    'version_id', 'owner_id', 'app_id', 'entity_kind', 'entity_id', 'op_id', 'op_kind', 'revision',
+    'digest', 'payload', 'origin', 'reason', 'created_at',
   ],
   sync_tombstones: ['owner_id', 'app_id', 'entity_kind', 'entity_id', 'deleted_at', 'local_revision', 'parent_id'],
 };
@@ -47,6 +48,10 @@ export const SYNC_META_ARMED = 'armed';
 export const SYNC_META_NEXT_SEQ = 'next_seq';
 /** Written inside the reconciliation transaction on the restored database. */
 export const SYNC_META_RESTORE_RECONCILED = 'restore_reconciled';
+/** Incremented by every restore. Operations from an older epoch are never republished blindly. */
+export const SYNC_META_RESTORE_EPOCH = 'restore_epoch';
+/** Highest sequence of a pruned acknowledgement. */
+export const SYNC_META_PRUNED_SEQ = 'pruned_seq';
 
 export const SYNC_OUTBOX_STATUSES = [
   'pending',
@@ -67,6 +72,9 @@ export type SyncOpKind = (typeof SYNC_OP_KINDS)[number];
 
 /** Acked rows older than the tombstone retention window may be pruned. */
 export const SYNC_ACKED_RETENTION_MS = 180 * 24 * 60 * 60 * 1000;
+export const SYNC_TOMBSTONE_RETENTION_MS = SYNC_ACKED_RETENTION_MS;
+
+export type SyncConflictOrigin = 'local' | 'restored' | 'remote';
 
 export const SYNC_FOUNDATION_SQL = `
 CREATE TABLE IF NOT EXISTS sync_meta (
@@ -106,6 +114,8 @@ CREATE TABLE IF NOT EXISTS sync_outbox (
   attempt_count INTEGER NOT NULL DEFAULT 0,
   last_error TEXT,
   ack_proof TEXT,
+  origin_install_id TEXT NOT NULL,
+  restore_epoch INTEGER NOT NULL DEFAULT 0,
   UNIQUE (owner_id, app_id, seq)
 );
 
@@ -120,16 +130,19 @@ CREATE TABLE IF NOT EXISTS sync_checkpoint (
 );
 
 CREATE TABLE IF NOT EXISTS sync_conflicts (
+  version_id TEXT PRIMARY KEY NOT NULL,
   owner_id TEXT NOT NULL,
   app_id TEXT NOT NULL,
   entity_kind TEXT NOT NULL,
   entity_id TEXT NOT NULL,
-  local_payload TEXT NOT NULL,
-  remote_payload TEXT NOT NULL,
-  local_revision INTEGER NOT NULL,
-  remote_revision INTEGER NOT NULL,
-  created_at INTEGER NOT NULL,
-  PRIMARY KEY (owner_id, app_id, entity_kind, entity_id)
+  op_id TEXT,
+  op_kind TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  digest TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  origin TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  created_at INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS sync_tombstones (
@@ -147,6 +160,8 @@ CREATE INDEX IF NOT EXISTS idx_sync_outbox_owner_status_seq
   ON sync_outbox(owner_id, app_id, status, seq);
 CREATE INDEX IF NOT EXISTS idx_sync_outbox_entity_seq
   ON sync_outbox(owner_id, app_id, entity_kind, entity_id, seq);
+CREATE INDEX IF NOT EXISTS idx_sync_conflicts_entity
+  ON sync_conflicts(owner_id, app_id, entity_kind, entity_id, revision);
 CREATE INDEX IF NOT EXISTS idx_sync_tombstones_deleted
   ON sync_tombstones(owner_id, app_id, deleted_at);
 `;

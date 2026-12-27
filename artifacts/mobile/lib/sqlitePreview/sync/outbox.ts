@@ -14,7 +14,12 @@ import {
   SYNC_ENTITY_KINDS,
   SYNC_META_APP_ID,
   SYNC_META_ARMED,
+  SYNC_META_INSTALL_ID,
   SYNC_META_NEXT_SEQ,
+  SYNC_META_PRUNED_SEQ,
+  SYNC_META_RESTORE_EPOCH,
+  SYNC_TOMBSTONE_RETENTION_MS,
+  type SyncConflictOrigin,
   SYNC_OP_KINDS,
   type SyncEntityKind,
   type SyncOpKind,
@@ -49,6 +54,24 @@ export type SyncOutboxRow = {
   attempt_count: number;
   last_error: string | null;
   ack_proof: string | null;
+  origin_install_id: string;
+  restore_epoch: number;
+};
+
+export type SyncConflictVersion = {
+  version_id: string;
+  owner_id: string;
+  app_id: string;
+  entity_kind: string;
+  entity_id: string;
+  op_id: string | null;
+  op_kind: string;
+  revision: number;
+  digest: string;
+  payload: string;
+  origin: string;
+  reason: string;
+  created_at: number;
 };
 
 export type SyncScope = { ownerId: string; appId: string };
@@ -139,30 +162,70 @@ export async function insertSyncOp(db: OpeningsSqlDatabase, row: SyncOutboxRow):
   await db.run(
     `INSERT INTO sync_outbox
       (op_id, owner_id, app_id, seq, entity_kind, entity_id, op_kind, local_revision, base_revision,
-       digest, payload, status, created_at, updated_at, attempt_count, last_error, ack_proof)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       digest, payload, status, created_at, updated_at, attempt_count, last_error, ack_proof,
+       origin_install_id, restore_epoch)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       row.op_id, row.owner_id, row.app_id, row.seq, row.entity_kind, row.entity_id, row.op_kind,
       row.local_revision, row.base_revision, row.digest, row.payload, row.status, row.created_at,
-      row.updated_at, row.attempt_count, row.last_error, row.ack_proof,
+      row.updated_at, row.attempt_count, row.last_error, row.ack_proof, row.origin_install_id, row.restore_epoch,
     ],
   );
 }
 
-/** Keep the first recorded conflict for an entity. Later versions stay in their own outbox rows. */
-export async function rememberSyncConflict(
-  db: OpeningsSqlDatabase,
-  op: Pick<SyncOutboxRow, 'owner_id' | 'app_id' | 'entity_kind' | 'entity_id' | 'payload' | 'local_revision'>,
-  otherPayload: string,
-  otherRevision: number,
-  now: number,
-): Promise<void> {
+export async function insertSyncConflictVersion(db: OpeningsSqlDatabase, v: SyncConflictVersion): Promise<void> {
   await db.run(
     `INSERT INTO sync_conflicts
-      (owner_id, app_id, entity_kind, entity_id, local_payload, remote_payload, local_revision, remote_revision, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(owner_id, app_id, entity_kind, entity_id) DO NOTHING`,
-    [op.owner_id, op.app_id, op.entity_kind, op.entity_id, op.payload, otherPayload, op.local_revision, otherRevision, now],
+      (version_id, owner_id, app_id, entity_kind, entity_id, op_id, op_kind, revision, digest, payload, origin, reason, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(version_id) DO NOTHING`,
+    [v.version_id, v.owner_id, v.app_id, v.entity_kind, v.entity_id, v.op_id, v.op_kind, v.revision,
+      v.digest, v.payload, v.origin, v.reason, v.created_at],
+  );
+}
+
+/** Append one unresolved version. The same content is stored once, however often it is seen. */
+export async function rememberSyncVersion(
+  db: OpeningsSqlDatabase,
+  op: Pick<SyncOutboxRow, 'owner_id' | 'app_id' | 'entity_kind' | 'entity_id' | 'op_kind' | 'payload' | 'local_revision'> & {
+    op_id: string | null;
+  },
+  origin: SyncConflictOrigin,
+  reason: string,
+  now: number,
+): Promise<void> {
+  const digest = await syncPayloadDigest(op.payload);
+  const versionId = await syncPayloadDigest(
+    JSON.stringify([op.owner_id, op.app_id, op.entity_kind, op.entity_id, op.op_kind, Number(op.local_revision), digest]),
+  );
+  await insertSyncConflictVersion(db, {
+    version_id: versionId,
+    owner_id: op.owner_id,
+    app_id: op.app_id,
+    entity_kind: op.entity_kind,
+    entity_id: op.entity_id,
+    op_id: op.op_id,
+    op_kind: op.op_kind,
+    revision: Number(op.local_revision),
+    digest,
+    payload: op.payload,
+    origin,
+    reason,
+    created_at: now,
+  });
+}
+
+export async function listSyncConflictVersions(
+  db: OpeningsSqlDatabase,
+  ownerId: string,
+  entityKind: SyncEntityKind,
+  entityId: string,
+): Promise<SyncConflictVersion[]> {
+  const scope = await assertSyncScope(db, ownerId);
+  return db.getAll<SyncConflictVersion>(
+    `SELECT * FROM sync_conflicts WHERE owner_id = ? AND app_id = ? AND entity_kind = ? AND entity_id = ?
+     ORDER BY revision, version_id`,
+    [scope.ownerId, scope.appId, entityKind, entityId],
   );
 }
 
@@ -212,7 +275,7 @@ export async function recordSyncMutation(db: OpeningsSqlDatabase, mutation: Sync
     `SELECT * FROM sync_outbox WHERE ${where} AND status IN ('conflict', 'blocked') ORDER BY seq DESC LIMIT 1`,
     key,
   );
-  const recordedConflict = await db.getFirst<{ n: number }>(`SELECT 1 AS n FROM sync_conflicts WHERE ${where}`, key);
+  const recordedConflict = await db.getFirst<{ n: number }>(`SELECT 1 AS n FROM sync_conflicts WHERE ${where} LIMIT 1`, key);
   const previousRevision = Math.max(
     Number(state?.local_revision ?? 0),
     Number(tombstone?.local_revision ?? 0),
@@ -253,23 +316,18 @@ export async function recordSyncMutation(db: OpeningsSqlDatabase, mutation: Sync
   const held = Boolean(unresolved || recordedConflict || revivalConflict);
   const reason = revivalConflict ? 'tombstone_recreation' : 'conflict_followup';
 
-  if (latest && neverSent(latest)) {
-    const mergePending = !held && latest.status === 'pending';
-    const mergeFollowup =
-      held &&
-      latest.status === 'conflict' &&
-      (latest.last_error === 'conflict_followup' || latest.last_error === 'tombstone_recreation');
-    if (mergePending || mergeFollowup) {
-      await db.run(
-        `UPDATE sync_outbox
-         SET op_kind = ?, local_revision = ?, digest = ?, payload = ?, updated_at = ?
-         WHERE op_id = ? AND status = ? AND attempt_count = 0`,
-        [coalescedKind(latest.op_kind, mutation.opKind), revision, digest, mutation.payload, now, latest.op_id, latest.status],
-      );
-      return latest.op_id;
-    }
+  if (latest && !held && latest.status === 'pending' && neverSent(latest)) {
+    await db.run(
+      `UPDATE sync_outbox
+       SET op_kind = ?, local_revision = ?, digest = ?, payload = ?, updated_at = ?
+       WHERE op_id = ? AND status = 'pending' AND attempt_count = 0 AND ack_proof IS NULL`,
+      [coalescedKind(latest.op_kind, mutation.opKind), revision, digest, mutation.payload, now, latest.op_id],
+    );
+    return latest.op_id;
   }
 
+  const installId = await readSyncMeta(db, SYNC_META_INSTALL_ID);
+  if (!installId) throw new SqlitePreviewError('sqlitepreview_sync_install_missing');
   const row: SyncOutboxRow = {
     op_id: await newOpId(),
     owner_id: ownerId,
@@ -288,17 +346,13 @@ export async function recordSyncMutation(db: OpeningsSqlDatabase, mutation: Sync
     attempt_count: 0,
     last_error: held ? reason : null,
     ack_proof: null,
+    origin_install_id: installId,
+    restore_epoch: Number((await readSyncMeta(db, SYNC_META_RESTORE_EPOCH)) ?? '0'),
   };
   await insertSyncOp(db, row);
   if (held) {
-    const other = unresolved ?? latest;
-    await rememberSyncConflict(
-      db,
-      row,
-      other?.payload ?? '',
-      Number(other?.local_revision ?? tombstone?.local_revision ?? 0),
-      now,
-    );
+    if (latest && !unresolved) await rememberSyncVersion(db, latest, 'local', reason, now);
+    await rememberSyncVersion(db, row, 'local', reason, now);
     await holdEntityOps(db, row, now);
   }
   return row.op_id;
@@ -309,13 +363,22 @@ export async function holdEntityOps(
   db: OpeningsSqlDatabase,
   op: Pick<SyncOutboxRow, 'owner_id' | 'app_id' | 'entity_kind' | 'entity_id'>,
   now: number,
+  origin: SyncConflictOrigin = 'local',
 ): Promise<void> {
-  await db.run(
-    `UPDATE sync_outbox SET status = 'conflict', last_error = COALESCE(last_error, 'entity_in_conflict'), updated_at = ?
-     WHERE owner_id = ? AND app_id = ? AND entity_kind = ? AND entity_id = ?
-       AND status IN ('pending', 'retry', 'in_flight')`,
-    [now, op.owner_id, op.app_id, op.entity_kind, op.entity_id],
+  const key = [op.owner_id, op.app_id, op.entity_kind, op.entity_id];
+  const where = 'owner_id = ? AND app_id = ? AND entity_kind = ? AND entity_id = ?';
+  const rows = await db.getAll<SyncOutboxRow>(
+    `SELECT * FROM sync_outbox WHERE ${where} AND status IN ('pending', 'retry', 'in_flight')`,
+    key,
   );
+  for (const row of rows) {
+    await rememberSyncVersion(db, row, origin, 'entity_in_conflict', now);
+    await db.run(
+      `UPDATE sync_outbox SET status = 'conflict', last_error = COALESCE(last_error, 'entity_in_conflict'), updated_at = ?
+       WHERE op_id = ?`,
+      [now, row.op_id],
+    );
+  }
 }
 
 export async function listPendingSyncOps(db: OpeningsSqlDatabase, ownerId: string): Promise<SyncOutboxRow[]> {
@@ -366,7 +429,7 @@ export async function markSyncOpInFlight(db: OpeningsSqlDatabase, opId: string, 
          AND (status IN ('conflict', 'blocked') OR (seq < ? AND status != 'acked')) LIMIT 1`,
       [...key, row.seq],
     );
-    const conflict = await tx.getFirst<{ n: number }>(`SELECT 1 AS n FROM sync_conflicts WHERE ${where}`, key);
+    const conflict = await tx.getFirst<{ n: number }>(`SELECT 1 AS n FROM sync_conflicts WHERE ${where} LIMIT 1`, key);
     if (blocked || conflict) throw new SqlitePreviewError('sqlitepreview_sync_op_held');
     if ((await syncPayloadDigest(row.payload)) !== row.digest) {
       throw new SqlitePreviewError('sqlitepreview_sync_digest_mismatch');
@@ -386,6 +449,7 @@ export async function acknowledgeSyncOp(
   opId: string,
   proof: string,
   scope?: SyncScope,
+  remoteRevision?: number,
 ): Promise<void> {
   if (!proof.trim()) throw new SqlitePreviewError('sqlitepreview_sync_ack_unproven');
   await db.withTransaction(async (tx) => {
@@ -398,6 +462,17 @@ export async function acknowledgeSyncOp(
       throw new SqlitePreviewError('sqlitepreview_sync_ack_unproven');
     }
     await applyTransition(tx, row, 'acked', { proof });
+    if (remoteRevision !== undefined) {
+      if (!Number.isSafeInteger(remoteRevision) || remoteRevision < 0) {
+        throw new SqlitePreviewError('sqlitepreview_sync_revision_invalid');
+      }
+      await tx.run(
+        `UPDATE sync_entity_state
+         SET remote_revision = MAX(COALESCE(remote_revision, 0), ?), base_revision = MAX(base_revision, ?)
+         WHERE owner_id = ? AND app_id = ? AND entity_kind = ? AND entity_id = ?`,
+        [remoteRevision, remoteRevision, row.owner_id, row.app_id, row.entity_kind, row.entity_id],
+      );
+    }
   });
 }
 
@@ -409,7 +484,9 @@ export async function markSyncOpBlocked(db: OpeningsSqlDatabase, opId: string, e
   await db.withTransaction(async (tx) => {
     const row = await scopedOp(tx, opId, scope);
     await applyTransition(tx, row, 'blocked', { error });
-    await holdEntityOps(tx, row, Date.now());
+    const now = Date.now();
+    await rememberSyncVersion(tx, row, 'local', 'blocked', now);
+    await holdEntityOps(tx, row, now);
   });
 }
 
@@ -423,7 +500,16 @@ export async function markSyncOpConflict(
     const row = await scopedOp(tx, opId, scope);
     await applyTransition(tx, row, 'conflict', { error: 'conflict' });
     const now = Date.now();
-    await rememberSyncConflict(tx, row, remote.payload, remote.revision, now);
+    await rememberSyncVersion(tx, row, 'local', 'conflict', now);
+    if (remote.payload || remote.revision) {
+      await rememberSyncVersion(
+        tx,
+        { ...row, op_id: null, op_kind: 'update', payload: remote.payload, local_revision: remote.revision },
+        'remote',
+        'conflict',
+        now,
+      );
+    }
     await holdEntityOps(tx, row, now);
   });
 }
@@ -444,11 +530,30 @@ export async function pruneAckedSyncOps(db: OpeningsSqlDatabase, now = Date.now(
   const cutoff = now - SYNC_ACKED_RETENTION_MS;
   return db.withTransaction(async (tx) => {
     await writeSyncMeta(tx, SYNC_META_NEXT_SEQ, String(await syncSequenceFloor(tx)));
-    const before = await tx.getFirst<{ n: number }>(
-      `SELECT COUNT(*) AS n FROM sync_outbox WHERE status = 'acked' AND updated_at < ?`,
+    const before = await tx.getFirst<{ n: number; m: number | null }>(
+      `SELECT COUNT(*) AS n, MAX(seq) AS m FROM sync_outbox WHERE status = 'acked' AND updated_at < ?`,
       [cutoff],
     );
+    if (before?.m != null) {
+      const pruned = Number((await readSyncMeta(tx, SYNC_META_PRUNED_SEQ)) ?? '0');
+      await writeSyncMeta(tx, SYNC_META_PRUNED_SEQ, String(Math.max(pruned, Number(before.m))));
+    }
     await tx.run(`DELETE FROM sync_outbox WHERE status = 'acked' AND updated_at < ?`, [cutoff]);
+    return Number(before?.n ?? 0);
+  });
+}
+
+/** Expire old tombstones only when nothing unresolved remains for their entity. */
+export async function pruneSyncTombstones(db: OpeningsSqlDatabase, now = Date.now()): Promise<number> {
+  const cutoff = now - SYNC_TOMBSTONE_RETENTION_MS;
+  const eligible = `deleted_at < ?
+    AND NOT EXISTS (SELECT 1 FROM sync_outbox o WHERE o.owner_id = sync_tombstones.owner_id AND o.app_id = sync_tombstones.app_id
+      AND o.entity_kind = sync_tombstones.entity_kind AND o.entity_id = sync_tombstones.entity_id AND o.status != 'acked')
+    AND NOT EXISTS (SELECT 1 FROM sync_conflicts c WHERE c.owner_id = sync_tombstones.owner_id AND c.app_id = sync_tombstones.app_id
+      AND c.entity_kind = sync_tombstones.entity_kind AND c.entity_id = sync_tombstones.entity_id)`;
+  return db.withTransaction(async (tx) => {
+    const before = await tx.getFirst<{ n: number }>(`SELECT COUNT(*) AS n FROM sync_tombstones WHERE ${eligible}`, [cutoff]);
+    await tx.run(`DELETE FROM sync_tombstones WHERE ${eligible}`, [cutoff]);
     return Number(before?.n ?? 0);
   });
 }
