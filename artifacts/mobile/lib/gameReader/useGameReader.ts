@@ -20,6 +20,7 @@ import {
   goToPly as goToPlyState,
   goToPrevious as goToPreviousState,
   goToStart as goToStartState,
+  replaceReaderGame as replaceReaderGameState,
   setBoardFlipped as setBoardFlippedState,
 } from './gameReaderState.ts';
 import {
@@ -68,6 +69,8 @@ export type GameReaderApi = GameReaderState & {
   setBoardFlipped: (flipped: boolean) => void;
   playMove: (from: string, to: string, promotion?: string) => void;
   returnToExplorationOrigin: () => void;
+  /** Replaces the tree while keeping the current position when possible. */
+  replaceGame: (game: ReaderGame) => void;
 };
 
 const EMPTY_HEADERS: ReaderHeaders = {};
@@ -225,6 +228,10 @@ export function useGameReader(
     setState((prev) => (prev ? returnToExplorationOriginState(prev) : prev));
   }, []);
 
+  const replaceGame = useCallback((next: ReaderGame) => {
+    setState((prev) => (prev ? replaceReaderGameState(prev, next) : prev));
+  }, []);
+
   return useMemo(() => {
     if (!state || !game) return null;
     return {
@@ -241,6 +248,7 @@ export function useGameReader(
       setBoardFlipped,
       playMove,
       returnToExplorationOrigin,
+      replaceGame,
     };
   }, [
     state,
@@ -255,5 +263,6 @@ export function useGameReader(
     setBoardFlipped,
     playMove,
     returnToExplorationOrigin,
+    replaceGame,
   ]);
 }

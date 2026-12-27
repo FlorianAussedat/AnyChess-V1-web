@@ -1,8 +1,19 @@
 import type { OpeningsSqlDatabase } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { SQLITE_PREVIEW_META } from '../constants.ts';
 import { SqlitePreviewError } from '../errors.ts';
-import { annotationEntityId, MOVE_COMMENT_KIND_PREFIX } from './annotations.ts';
+import { annotationEntityId, moveCommentKind } from './annotations.ts';
+import {
+  annotationPayloadOf,
+  commentsOf,
+  encodablePayload,
+  folderPayloadOf,
+  gameEntityPayload,
+  readFolderRow,
+  readGameRow,
+  storedMoves,
+} from './libraryEntities.ts';
 import { isLocalSyncArmed, recordSyncMutation, syncMutationFault } from './outbox.ts';
+import { encodeDeletePayload, encodeLibraryPayload } from './payload.ts';
 import type { SyncOpKind } from './schema.ts';
 
 export async function recordLibrarySync(
@@ -13,22 +24,14 @@ export async function recordLibrarySync(
     entityId: string;
     opKind: SyncOpKind;
     localRevision: number;
-    payload: unknown;
+    payload: string;
     parentId?: string | null;
   },
 ): Promise<void> {
   if (syncMutationFault() === 'mutation') {
     throw new Error('sqlitepreview_sync_mutation_failed');
   }
-  await recordSyncMutation(db, {
-    ownerId: input.ownerId,
-    entityKind: input.entityKind,
-    entityId: input.entityId,
-    opKind: input.opKind,
-    localRevision: input.localRevision,
-    payload: JSON.stringify(input.payload),
-    parentId: input.parentId,
-  });
+  await recordSyncMutation(db, input);
 }
 
 export type LibrarySyncScope = { ownerId: string; spaceId: string; generation: number };
@@ -50,10 +53,7 @@ export async function librarySyncScope(
 /** Payloads carry the whole entity so that coalescing never drops a field. */
 export async function recordFolderSync(db: OpeningsSqlDatabase, scope: LibrarySyncScope | null, id: string, opKind: SyncOpKind) {
   if (!scope) return;
-  const row = await db.getFirst<{ name: string; parent_id: string | null; revision: number }>(
-    'SELECT name, parent_id, revision FROM game_folders WHERE workspace_id = ? AND generation = ? AND id = ?',
-    [scope.spaceId, scope.generation, id],
-  );
+  const row = await readFolderRow(db, scope.spaceId, id);
   if (!row) return;
   const deleted = opKind === 'delete';
   await recordLibrarySync(db, {
@@ -62,39 +62,32 @@ export async function recordFolderSync(db: OpeningsSqlDatabase, scope: LibrarySy
     entityId: id,
     opKind,
     localRevision: Number(row.revision) + (deleted ? 1 : 0),
-    payload: deleted ? { id, deleted: true } : { id, name: row.name, parentId: row.parent_id },
+    payload: deleted ? encodeDeletePayload(id) : await encodablePayload(id, () => encodeLibraryPayload(folderPayloadOf(row))),
     parentId: row.parent_id,
   });
 }
 
 export async function recordGameSync(db: OpeningsSqlDatabase, scope: LibrarySyncScope | null, id: string, opKind: SyncOpKind) {
   if (!scope) return;
-  const row = await db.getFirst<{
-    folder_id: string | null;
-    display_name: string | null;
-    content_fingerprint: string;
-    revision: number;
-  }>(
-    'SELECT folder_id, display_name, content_fingerprint, revision FROM games WHERE workspace_id = ? AND generation = ? AND id = ?',
-    [scope.spaceId, scope.generation, id],
-  );
+  const row = await readGameRow(db, scope.spaceId, id);
   if (!row) return;
   const deleted = opKind === 'delete';
   if (deleted) {
-    const annotations = await db.getAll<{ kind: string; revision: number }>(
-      'SELECT kind, revision FROM game_annotations WHERE workspace_id = ? AND generation = ? AND game_id = ? ORDER BY kind',
-      [scope.spaceId, scope.generation, id],
+    const revisions = new Map(
+      (await db.getAll<{ kind: string; revision: number }>(
+        'SELECT kind, revision FROM game_annotations WHERE workspace_id = ? AND generation = ? AND game_id = ?',
+        [scope.spaceId, scope.generation, id],
+      )).map((a) => [a.kind, Number(a.revision)]),
     );
-    for (const annotation of annotations) {
-      if (!annotation.kind.startsWith(MOVE_COMMENT_KIND_PREFIX)) continue;
-      const ply = Number(annotation.kind.slice(MOVE_COMMENT_KIND_PREFIX.length));
+    for (const ply of [...commentsOf(storedMoves(row.moves_json)).keys()].sort((a, b) => a - b)) {
+      const entityId = annotationEntityId(id, ply);
       await recordLibrarySync(db, {
         ownerId: scope.ownerId,
         entityKind: 'annotation',
-        entityId: annotationEntityId(id, ply),
+        entityId,
         opKind: 'delete',
-        localRevision: Number(annotation.revision) + 1,
-        payload: { gameId: id, ply, comment: '' },
+        localRevision: (revisions.get(moveCommentKind(ply)) ?? Number(row.revision)) + 1,
+        payload: encodeDeletePayload(entityId),
         parentId: id,
       });
     }
@@ -105,9 +98,7 @@ export async function recordGameSync(db: OpeningsSqlDatabase, scope: LibrarySync
     entityId: id,
     opKind,
     localRevision: Number(row.revision) + (deleted ? 1 : 0),
-    payload: deleted
-      ? { id, deleted: true }
-      : { id, folderId: row.folder_id, displayName: row.display_name, fingerprint: row.content_fingerprint },
+    payload: deleted ? encodeDeletePayload(id) : await encodablePayload(id, () => gameEntityPayload(db, scope.spaceId, row)),
     parentId: row.folder_id,
   });
 }
@@ -122,13 +113,16 @@ export async function recordAnnotationSync(
   opKind: SyncOpKind,
 ) {
   if (!scope) return;
+  const entityId = annotationEntityId(gameId, ply);
   await recordLibrarySync(db, {
     ownerId: scope.ownerId,
     entityKind: 'annotation',
-    entityId: annotationEntityId(gameId, ply),
+    entityId,
     opKind,
     localRevision: revision,
-    payload: { gameId, ply, comment },
+    payload: opKind === 'delete'
+      ? encodeDeletePayload(entityId)
+      : await encodablePayload(entityId, () => encodeLibraryPayload(annotationPayloadOf(gameId, ply, comment))),
     parentId: gameId,
   });
 }

@@ -17,6 +17,7 @@ import {
   remoteAckProof,
   utf8Length,
   validRemoteId,
+  validatePayload,
   type CompleteReconcileResponse,
   type LookupResponse,
   type OpenResponse,
@@ -58,7 +59,10 @@ export async function checkEntity(e: RemoteEntity): Promise<void> {
   need(typeof e.payload === 'string' && typeof e.digest === 'string' && /^[0-9a-f]{64}$/.test(e.digest), 'entity_payload');
   need(validRemoteId(e.originInstallId) && typeof e.anchor === 'string' && /^[0-9a-f]{16}$/.test(e.anchor), 'entity_origin');
   if (e.deleted) need(e.payload === '', 'tombstone_payload');
-  else need((await syncPayloadDigest(e.payload)) === e.digest, 'entity_digest');
+  else {
+    need((await syncPayloadDigest(e.payload)) === e.digest, 'entity_digest');
+    need(validatePayload(e.entityKind, e.entityId, e.payloadVersion, e.payload, false) === null, 'entity_schema');
+  }
 }
 
 async function checkPage(page: PageCheck & { entities: RemoteEntity[] }, limit: number) {

@@ -43,6 +43,8 @@ import {
   type RepertoireSide,
 } from '@/lib/repertoire';
 
+import { editableGameLibrary } from '@/lib/gameLibrary/gameContent';
+
 function importedGameToPgn(game: ImportedChessGame): string | null {
   const raw = game.source.rawPgn?.trim();
   if (raw) return raw;
@@ -209,7 +211,11 @@ export default function PartiesLibraryScreen() {
     useCallback(() => {
       setLoading(true);
       void reload();
-      return () => { lastRead.current++; };
+      const unsubscribe = editableGameLibrary(getActiveGameLibraryStore())?.subscribeChanges(() => void reload());
+      return () => {
+        unsubscribe?.();
+        lastRead.current++;
+      };
     }, [reload]),
   );
 

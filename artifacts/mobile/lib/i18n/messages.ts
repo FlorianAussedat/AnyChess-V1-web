@@ -1342,6 +1342,12 @@ export type MessageKey =
   | 'parties.saveNameTitle'
   | 'parties.saveNameHint'
   | 'parties.alreadySaved'
+  | 'parties.savedChanges'
+  | 'parties.saveConflict'
+  | 'parties.editComment'
+  | 'parties.addComment'
+  | 'parties.deleteComment'
+  | 'parties.commentPlaceholder'
   | 'parties.importTitle'
   | 'parties.importLibraryNotice'
   | 'parties.fenNotForLibrary'
@@ -4267,6 +4273,12 @@ const fr: Dict = {
   'parties.saveNameTitle': 'Nommer la partie',
   'parties.saveNameHint': 'Choisis un nom avant l’enregistrement. Sans nom utilisable, la bibliothèque affiche « ? – ? ».',
   'parties.alreadySaved': 'Cette analyse est déjà enregistrée.',
+  'parties.savedChanges': 'Modifications de « {name} » enregistrées.',
+  'parties.saveConflict': 'Cette partie a été modifiée ailleurs. Vos modifications ne l’ont pas remplacée.',
+  'parties.editComment': 'Modifier le commentaire',
+  'parties.addComment': 'Ajouter un commentaire',
+  'parties.deleteComment': 'Supprimer le commentaire',
+  'parties.commentPlaceholder': 'Commentaire sur ce coup',
   'parties.importTitle': 'Importer mes parties',
   'parties.importLibraryNotice':
     'Les parties importées rejoignent ta bibliothèque de parties — jamais le répertoire d’ouvertures.',
@@ -7294,6 +7306,12 @@ const en: Dict = {
   'parties.saveNameTitle': 'Name this game',
   'parties.saveNameHint': 'Choose a name before saving. Without a usable name the library shows “? – ?”.',
   'parties.alreadySaved': 'This analysis is already saved.',
+  'parties.savedChanges': 'Changes to “{name}” saved.',
+  'parties.saveConflict': 'This game was changed elsewhere. Your edits did not replace it.',
+  'parties.editComment': 'Edit comment',
+  'parties.addComment': 'Add a comment',
+  'parties.deleteComment': 'Delete comment',
+  'parties.commentPlaceholder': 'Comment on this move',
   'parties.importTitle': 'Import my games',
   'parties.importLibraryNotice':
     'Imported games join your game library — never the openings repertoire.',

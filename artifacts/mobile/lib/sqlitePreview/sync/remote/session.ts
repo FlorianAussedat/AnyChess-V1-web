@@ -47,6 +47,7 @@ import {
   isMassDelete,
   remoteOpBytes,
   utf8Length,
+  validatePayload,
   validateRemoteOp,
   type OpResult,
   type SyncCursor,
@@ -83,6 +84,16 @@ export interface SyncLocalAdapter {
   read(db: OpeningsSqlDatabase, entityKind: SyncEntityKind, entityId: string): Promise<LocalEntity | null>;
   /** Writes remote content inside the caller's transaction and records no outbox operation. */
   apply(db: OpeningsSqlDatabase, entity: RemoteEntity): Promise<void>;
+  /** Payload version this adapter reads and writes. Defaults to the 05C harness version 1. */
+  readonly payloadVersion?: number;
+  /**
+   * Whether `entity` can be written now. A blocked entity waits for later
+   * entities of the same stream; if it is still blocked at the end, it is kept
+   * as a conflict.
+   */
+  blocked?(db: OpeningsSqlDatabase, entity: RemoteEntity): Promise<string | null>;
+  /** Called after remote changes were committed. */
+  committed?(): void;
 }
 
 export type SyncSessionOptions = {
@@ -136,7 +147,7 @@ const WHERE = 'owner_id = ? AND app_id = ? AND entity_kind = ? AND entity_id = ?
 const keyOf = (kind: string, id: string) => `${kind}\n${id}`;
 const running = new WeakMap<OpeningsSqlDatabase, Promise<unknown>>();
 
-export function remoteOpFromOutbox(row: SyncOutboxRow): RemoteOp {
+export function remoteOpFromOutbox(row: SyncOutboxRow, payloadVersion = 1): RemoteOp {
   return {
     opId: row.op_id,
     seq: Number(row.seq),
@@ -144,7 +155,7 @@ export function remoteOpFromOutbox(row: SyncOutboxRow): RemoteOp {
     entityId: row.entity_id,
     kind: row.op_kind === 'delete' ? 'delete' : 'upsert',
     baseRevision: Number(row.base_revision),
-    payloadVersion: 1,
+    payloadVersion,
     payload: row.payload,
     digest: row.digest,
   };
@@ -174,6 +185,9 @@ class Session {
   private regressed = false;
   private floor = 0;
   private stateHash = '';
+  private readonly parents = new Map<string, { digest: string; parent: string | null }>();
+  private readonly checked = new Map<string, string>();
+  private deferredRemote = new Map<string, RemoteEntity>();
   private readonly report: SyncCycleReport = {
     mode: null, pulled: 0, pushed: 0, conflicts: 0, rejected: 0, seeded: 0, deferred: 0, waiting: 0, awaitingConfirmation: 0,
     consent: 'not_requested', verification: 'none',
@@ -186,6 +200,25 @@ class Session {
 
   private get pageSize() {
     return this.o.pageSize ?? SYNC_LIMITS.pullRows;
+  }
+
+  private get version() {
+    return this.o.adapter.payloadVersion ?? 1;
+  }
+
+  private remoteOp(row: SyncOutboxRow): RemoteOp {
+    return remoteOpFromOutbox(row, this.version);
+  }
+
+  private async invalidOp(row: SyncOutboxRow): Promise<string | null> {
+    const op = this.remoteOp(row);
+    const code = validateRemoteOp(op);
+    if (code) return code;
+    if (this.checked.get(row.op_id) === row.digest) return null;
+    if ((await syncPayloadDigest(row.payload)) !== row.digest) return 'digest_mismatch';
+    const schema = validatePayload(op.entityKind, op.entityId, op.payloadVersion, op.payload, op.kind === 'delete');
+    if (!schema) this.checked.set(row.op_id, row.digest);
+    return schema;
   }
 
   private key(kind: string, id: string) {
@@ -369,6 +402,9 @@ class Session {
   private check(entity: RemoteEntity) {
     const spec = entityKindSpec(entity.entityKind);
     if (!spec || entity.payloadVersion > spec.maxPayload) throw new SqlitePreviewError('sqlitepreview_remote_sync_unsupported');
+    if (this.o.adapter.payloadVersion !== undefined && entity.payloadVersion !== this.version) {
+      throw new SqlitePreviewError('sqlitepreview_remote_sync_unsupported');
+    }
   }
 
   private async rememberRemote(tx: OpeningsSqlDatabase, entity: RemoteEntity, reason: string) {
@@ -518,10 +554,9 @@ class Session {
       const { floor } = await checkPull(page, from, this.pageSize);
       this.floor = Math.max(this.floor, floor.seq);
       for (const entity of page.entities) this.check(entity);
-      await this.transaction(async (tx) => {
-        for (const entity of page.entities) await this.applyRemote(tx, entity, this.regressed && mode ? 'discontinuity' : mode);
-        if (!mode) await this.writeCursor(tx, page.cursor);
-        else if (this.regressed) await this.saveMode(tx, 'discontinuity');
+      await this.applyPage(page.entities, mode, !mode && !page.hasMore, async (tx) => {
+        if (!mode && !this.deferredRemote.size) await this.writeCursor(tx, page.cursor);
+        else if (mode && this.regressed) await this.saveMode(tx, 'discontinuity');
       });
       for (const entity of page.entities) seen?.add(keyOf(entity.entityKind, entity.entityId));
       this.report.pulled += page.entities.length;
@@ -529,6 +564,70 @@ class Session {
       cursor = page.cursor;
       if (!page.hasMore) return cursor;
     }
+  }
+
+  /** Applies one page. Entities whose references are not ready wait for a later page. */
+  private async applyPage(entities: RemoteEntity[], mode: ReconcileMode | null, last: boolean, after: (tx: OpeningsSqlDatabase) => Promise<void>) {
+    const adapter = this.o.adapter;
+    if (!adapter.blocked) {
+      await this.transaction(async (tx) => {
+        for (const entity of entities) await this.applyRemote(tx, entity, this.regressed && mode ? 'discontinuity' : mode);
+        await after(tx);
+      });
+      return;
+    }
+    const queue = new Map(this.deferredRemote);
+    for (const entity of entities) {
+      const k = keyOf(entity.entityKind, entity.entityId);
+      const held = queue.get(k);
+      if (!held || entity.revision >= held.revision) queue.set(k, entity);
+    }
+    const previous = this.deferredRemote;
+    this.deferredRemote = queue;
+    try {
+      await this.transaction(async (tx) => {
+        const current = () => (this.regressed && mode ? 'discontinuity' : mode);
+        let progress = true;
+        while (progress && queue.size) {
+          progress = false;
+          for (const [k, entity] of queue) {
+            if (await this.mustWait(tx, entity)) continue;
+            queue.delete(k);
+            await this.applyRemote(tx, entity, current());
+            progress = true;
+          }
+        }
+        if (last) {
+          for (const [k, entity] of queue) {
+            queue.delete(k);
+            await this.refuseRemote(tx, entity, (await adapter.blocked!(tx, entity)) ?? 'reference_unresolved', current());
+          }
+        }
+        await after(tx);
+      });
+    } catch (error) {
+      this.deferredRemote = previous;
+      throw error;
+    }
+    if (entities.length) adapter.committed?.();
+  }
+
+  private async mustWait(tx: OpeningsSqlDatabase, entity: RemoteEntity): Promise<boolean> {
+    const state = await this.state(tx, entity.entityKind, entity.entityId);
+    if (state && entity.revision <= Number(state.base_revision)) return false;
+    if (await this.inConflict(tx, entity.entityKind, entity.entityId)) return false;
+    if ((await this.openOps(tx, entity.entityKind, entity.entityId)).length) return false;
+    return (await this.o.adapter.blocked!(tx, entity)) !== null;
+  }
+
+  private async refuseRemote(tx: OpeningsSqlDatabase, entity: RemoteEntity, reason: string, mode: ReconcileMode | null) {
+    const local = await this.o.adapter.read(tx, entity.entityKind as SyncEntityKind, entity.entityId);
+    const state = await this.state(tx, entity.entityKind, entity.entityId);
+    if (local) {
+      await this.rememberLocal(tx, entity.entityKind, entity.entityId, local.payload, Number(state?.local_revision ?? 0), mode === 'restore' ? 'restored' : 'local', reason);
+    }
+    await this.rememberRemote(tx, entity, reason);
+    this.report.conflicts += 1;
   }
 
   private async transaction<T>(work: (tx: OpeningsSqlDatabase) => Promise<T>): Promise<T> {
@@ -579,8 +678,7 @@ class Session {
       const response = await this.o.transport.snapshot({ ...this.req, generation: this.generation, page, limit: this.pageSize });
       position = await checkSnapshot(response, this.spaceEpoch, this.generation, this.pageSize, position, resume);
       for (const entity of response.entities) this.check(entity);
-      await this.transaction(async (tx) => {
-        for (const entity of response.entities) await this.applyRemote(tx, entity, this.regressed ? 'discontinuity' : mode);
+      await this.applyPage(response.entities, mode, false, async (tx) => {
         if (this.regressed) await this.saveMode(tx, 'discontinuity');
       });
       for (const entity of response.entities) seen.add(keyOf(entity.entityKind, entity.entityId));
@@ -592,6 +690,7 @@ class Session {
     if (seen.size < total) throw new InvalidSyncResponse('snapshot_incomplete');
 
     const cursor = await this.pullAll(mode, resume, seen);
+    if (this.deferredRemote.size) await this.applyPage([], mode, true, async () => undefined);
     if (this.regressed) mode = 'discontinuity';
     this.report.mode = mode;
 
@@ -616,6 +715,7 @@ class Session {
       await this.saveMode(tx, mode);
       return true;
     });
+    if (settled) this.o.adapter.committed?.();
     if (!settled) {
       this.report.awaitingConfirmation = await this.unpublished(this.db, seen);
       this.report.verification = 'pages';
@@ -659,7 +759,7 @@ class Session {
       sent.push(op);
     }
     const byId = new Map(sent.map((op) => [op.op_id, op]));
-    for (const batch of batchRemoteOps(sent.map(remoteOpFromOutbox))) {
+    for (const batch of batchRemoteOps(sent.map((row) => this.remoteOp(row)))) {
       const response = await this.o.transport.lookup({ ...this.req, generation: this.generation, ops: batch });
       await checkLookup(response, batch);
       for (let i = 0; i < batch.length; i++) {
@@ -683,9 +783,7 @@ class Session {
 
   /** A permanently unpublishable operation is set aside with its content kept. */
   private async isolateIfInvalid(row: SyncOutboxRow): Promise<boolean> {
-    const op = remoteOpFromOutbox(row);
-    let code: string | null = validateRemoteOp(op);
-    if (!code && (await syncPayloadDigest(row.payload)) !== row.digest) code = 'digest_mismatch';
+    const code = await this.invalidOp(row);
     if (!code) return false;
     await this.transaction((tx) => this.isolate(tx, row, code!));
     return true;
@@ -738,16 +836,24 @@ class Session {
       this.report.conflicts += 1;
     }
     const mass = isMassDelete(vanished.length, synced);
+    if (this.o.adapter.blocked) vanished.reverse();
     for (const { local, state, digest } of vanished) {
       if (mass) {
         await this.rememberLocal(tx, local.entityKind, local.entityId, local.payload, Number(state.local_revision), origin, 'mass_absence');
         this.report.conflicts += 1;
         continue;
       }
-      await this.adopt(tx, {
+      const gone: RemoteEntity = {
         entityKind: local.entityKind, entityId: local.entityId, revision: Number(state.remote_revision ?? state.base_revision),
-        changeSeq: 0, deleted: true, payloadVersion: 1, payload: '', digest, originInstallId: '', anchor: '',
-      }, true);
+        changeSeq: 0, deleted: true, payloadVersion: this.version, payload: '', digest, originInstallId: '', anchor: '',
+      };
+      const blocked = this.o.adapter.blocked ? await this.o.adapter.blocked(tx, gone) : null;
+      if (blocked) {
+        await this.rememberLocal(tx, local.entityKind, local.entityId, local.payload, Number(state.local_revision), origin, blocked);
+        this.report.conflicts += 1;
+        continue;
+      }
+      await this.adopt(tx, gone, true);
     }
     for (const op of await listPendingSyncOps(tx, this.scope.ownerId)) {
       const k = keyOf(op.entity_kind, op.entity_id);
@@ -759,8 +865,23 @@ class Session {
   }
 
   private async parentKey(tx: OpeningsSqlDatabase, row: SyncOutboxRow): Promise<string | null> {
-    const parent = entityParent(row.entity_kind, row.entity_id, row.payload);
-    if (parent) return keyOf(parent.kind, parent.id);
+    if (this.version !== 1) {
+      if (row.entity_kind === 'annotation') {
+        const cut = row.entity_id.lastIndexOf(':');
+        return cut > 0 ? keyOf('game', row.entity_id.slice(0, cut)) : null;
+      }
+      if (row.op_kind !== 'delete') {
+        const cached = this.parents.get(row.op_id);
+        if (cached?.digest === row.digest) return cached.parent;
+        const parent = entityParent(row.entity_kind, row.entity_id, row.payload, this.version);
+        const k = parent ? keyOf(parent.kind, parent.id) : null;
+        this.parents.set(row.op_id, { digest: row.digest, parent: k });
+        return k;
+      }
+    } else {
+      const parent = entityParent(row.entity_kind, row.entity_id, row.payload);
+      if (parent) return keyOf(parent.kind, parent.id);
+    }
     if (row.op_kind !== 'delete' || row.entity_kind === 'annotation') return null;
     const tomb = await tx.getFirst<{ parent_id: string | null }>(`SELECT parent_id FROM sync_tombstones WHERE ${WHERE}`, this.key(row.entity_kind, row.entity_id));
     return tomb?.parent_id ? keyOf('folder', tomb.parent_id) : null;
@@ -787,6 +908,15 @@ class Session {
       }
       const parents = new Map<string, string | null>();
       const deletingChildren = new Map<string, string[]>();
+      if (this.version !== 1) {
+        // Every payload is validated before its references are read.
+        for (const [k, row] of heads) {
+          const code = await this.invalidOp(row);
+          if (!code) continue;
+          await this.isolate(tx, row, code);
+          heads.delete(k);
+        }
+      }
       for (const [k, row] of heads) {
         const parent = await this.parentKey(tx, row);
         parents.set(k, parent);
@@ -825,9 +955,8 @@ class Session {
             row.base_revision = base;
           }
         }
-        const op = remoteOpFromOutbox(row);
-        let code: string | null = validateRemoteOp(op);
-        if (!code && (await syncPayloadDigest(row.payload)) !== row.digest) code = 'digest_mismatch';
+        const op = this.remoteOp(row);
+        const code = await this.invalidOp(row);
         if (code) {
           await this.isolate(tx, row, code);
           continue;
@@ -858,7 +987,7 @@ class Session {
         this.report.deferred = deferred.size;
         return;
       }
-      const ops = rows.map(remoteOpFromOutbox);
+      const ops = rows.map((row) => this.remoteOp(row));
       let results: OpResult[];
       let head: SyncCursor;
       try {
@@ -956,7 +1085,7 @@ export async function listIsolatedSyncOps(db: OpeningsSqlDatabase, ownerId: stri
  * The isolated operation is retired and a new operation carries the corrected content.
  */
 export async function recoverIsolatedSyncEntity(
-  db: OpeningsSqlDatabase, ownerId: string, entityKind: SyncEntityKind, entityId: string, payload: string,
+  db: OpeningsSqlDatabase, ownerId: string, entityKind: SyncEntityKind, entityId: string, payload: string, payloadVersion = 1,
 ): Promise<string> {
   return db.withTransaction(async (tx) => {
     const scope = await assertSyncScope(tx, ownerId);
@@ -968,8 +1097,8 @@ export async function recoverIsolatedSyncEntity(
     if (remote) throw new SqlitePreviewError('sqlitepreview_remote_sync_conflict_open');
     const digest = await syncPayloadDigest(payload);
     const deleting = rows[rows.length - 1].op_kind === 'delete';
-    const probe: RemoteOp = { ...remoteOpFromOutbox(isolated), opId: 'probe', kind: deleting ? 'delete' : 'upsert', payload, digest };
-    const invalid = validateRemoteOp(probe);
+    const probe: RemoteOp = { ...remoteOpFromOutbox(isolated, payloadVersion), opId: 'probe', kind: deleting ? 'delete' : 'upsert', payload, digest };
+    const invalid = validateRemoteOp(probe) ?? validatePayload(entityKind, entityId, payloadVersion, payload, deleting);
     if (invalid) throw new SqlitePreviewError(`sqlitepreview_remote_sync_${invalid}`);
     await tx.run(`DELETE FROM sync_outbox WHERE ${WHERE} AND status != 'acked'`, key);
     await tx.run(`DELETE FROM sync_conflicts WHERE ${WHERE}`, key);

@@ -276,7 +276,7 @@ describe('Lot 05C server contract', () => {
     const server = new MemorySyncServer();
     const r = await raw(server);
     const op = await r.op('op-1', 'g1', 'x');
-    const results = await r.push({ ...op, entityKind: 'puzzle' }, { ...op, payloadVersion: 2 });
+    const results = await r.push({ ...op, entityKind: 'puzzle' }, { ...op, payloadVersion: 3 });
     assert.deepEqual(results.map((x) => x.outcome === 'rejected' && x.code), ['unsupported_kind', 'unsupported_payload']);
   });
 });

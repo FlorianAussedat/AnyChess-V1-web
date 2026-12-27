@@ -135,7 +135,7 @@ function writeLine(
   return writeNode(game, startId, opts, []);
 }
 
-function headersBlock(game: ReaderGame): string {
+function headersBlock(game: ReaderGame, keepAll = false): string {
   const h = game.headers;
   const tags: Array<[string, string]> = [];
   let rawHeaders: Record<string, string> = {};
@@ -162,6 +162,13 @@ function headersBlock(game: ReaderGame): string {
   push('Result', h.result ?? game.result ?? '*');
   push('Opening', h.opening);
   push('ECO', h.eco);
+  if (keepAll) {
+    push('Round', h.round);
+    push('WhiteElo', h.whiteElo);
+    push('BlackElo', h.blackElo);
+    push('TimeControl', h.timeControl);
+    push('Variation', h.variation);
+  }
   const nonStandardStart =
     game.initialFen &&
     game.initialFen !==
@@ -180,6 +187,8 @@ export type SerializeReaderPgnOptions = {
   includeBest?: boolean;
   /** Analysis keyed by nodeId (must match this game's tree). */
   nodes?: Record<string, GameNodeAnalysis>;
+  /** Also write the secondary headers held by the reader. */
+  keepAllHeaders?: boolean;
 };
 
 /** Full PGN from the reader tree (main line + nested variations). */
@@ -207,7 +216,7 @@ export function serializeReaderGamePgn(
     );
   const result = game.headers.result ?? game.result ?? '*';
   const movetext = `${parts.join(' ').replace(/\s+/g, ' ').trim()} ${result}`;
-  return `${headersBlock(game)}\n\n${movetext}\n`;
+  return `${headersBlock(game, options.keepAllHeaders)}\n\n${movetext}\n`;
 }
 
 /**

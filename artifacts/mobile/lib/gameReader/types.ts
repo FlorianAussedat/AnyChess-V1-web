@@ -68,6 +68,10 @@ export type ReaderGame = {
   hasVariations: boolean;
   result?: string;
   rawPgn?: string;
+  /** Content stamp of the library game this tree was loaded from. */
+  libraryStamp?: string;
+  /** Signature of the tree as it was loaded from the library. */
+  libraryBase?: string;
   source?: {
     fileName?: string;
     importedAt: number;
