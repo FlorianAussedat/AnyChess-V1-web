@@ -8,9 +8,12 @@ import { assertOwnerSessionActive, type OwnerSessionContext } from '../../ownerS
 import { SqlitePreviewError } from '../../errors.ts';
 import { librarySpaceId } from '../libraryEntities.ts';
 import { assertSyncScope } from '../outbox.ts';
-import type { SyncTransport } from './contract.ts';
+import { SYNC_RPC, type SyncTransport } from './contract.ts';
+import { listDependencies, markDependencyAbandoned } from './dependencies.ts';
+import { listConflictRecords } from './conflicts.ts';
+import { readSyncStatus, type SyncStatus } from './status.ts';
 import { LibrarySyncAdapter } from './libraryAdapter.ts';
-import { runSyncCycle, type SyncCycleReport, type SyncSessionOptions } from './session.ts';
+import { isSyncRunning, runSyncCycle, type SyncCycleReport, type SyncSessionOptions } from './session.ts';
 
 export type LibrarySyncClientOptions = {
   db: OpeningsSqlDatabase;
@@ -39,13 +42,37 @@ export class LibrarySyncClient {
         guard();
         return response;
       }) as SyncTransport[K];
-    this.transport = {
-      open: wrap('open'), push: wrap('push'), lookup: wrap('lookup'), pull: wrap('pull'),
-      snapshot: wrap('snapshot'), completeReconcile: wrap('completeReconcile'),
-    };
+    this.transport = Object.fromEntries((Object.keys(SYNC_RPC) as Array<keyof SyncTransport>).map((m) => [m, wrap(m)])) as unknown as SyncTransport;
   }
 
-  async sync(extra: Pick<SyncSessionOptions, 'pageSize' | 'confirmMassDelete' | 'initialPublication'> = {}): Promise<SyncCycleReport> {
+  status(): Promise<SyncStatus> {
+    const { db, ownerId, session } = this.options;
+    if (session) assertOwnerSessionActive(session);
+    return readSyncStatus(db, ownerId, isSyncRunning(db));
+  }
+
+  private active() {
+    const { db, ownerId, session } = this.options;
+    if (session) assertOwnerSessionActive(session);
+    return { db, ownerId };
+  }
+
+  conflicts(after?: string, limit?: number) {
+    const { db, ownerId } = this.active();
+    return listConflictRecords(db, ownerId, after, limit);
+  }
+
+  dependencies(after?: string, limit?: number) {
+    const { db, ownerId } = this.active();
+    return listDependencies(db, ownerId, after, limit);
+  }
+
+  abandonDependency(kind: string, id: string, revision: number) {
+    const { db, ownerId } = this.active();
+    return markDependencyAbandoned(db, ownerId, kind, id, revision);
+  }
+
+  async sync(extra: Omit<SyncSessionOptions, 'db' | 'ownerId' | 'transport' | 'adapter' | 'harness'> = {}): Promise<SyncCycleReport> {
     const { db, ownerId, session } = this.options;
     if (session) assertOwnerSessionActive(session);
     await assertSyncScope(db, ownerId);

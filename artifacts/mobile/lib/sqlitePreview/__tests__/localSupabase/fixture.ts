@@ -127,7 +127,7 @@ export const code = (expected: string) => (error: unknown) => {
 
 /** A protocol-level installation driven directly through the transport. */
 export async function rawInstall(t: SyncTransport, user: string, appId: RemoteAppId = 'preview', installId = 'raw') {
-  const scope: SyncRequestScope = { protocol: 1, expectedUserId: user, appId, installId };
+  const scope: SyncRequestScope = { protocol: 2, expectedUserId: user, appId, installId };
   const opened = await t.open({ ...scope, restoreEpoch: 0, cursor: null, settledSeq: 0 });
   const generation = opened.generation;
   let page: string | null = null;

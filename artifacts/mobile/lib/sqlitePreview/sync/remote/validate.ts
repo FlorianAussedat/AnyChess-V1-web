@@ -11,6 +11,14 @@ import {
   compareIds,
   decodeCursor,
   entityKindSpec,
+  entityWireBytes,
+  LEGACY_05C_ENTITY_KINDS,
+  type ContentChunk,
+  type ContentItem,
+  type ContentResponse,
+  type OpRef,
+  type VersionRef,
+  type WireEntity,
   isCounter,
   pageHash,
   type PageCheck,
@@ -51,33 +59,63 @@ function cursorIn(raw: unknown, epoch: string, detail: string): SyncCursor {
   return c;
 }
 
-export async function checkEntity(e: RemoteEntity): Promise<void> {
+const digest = (v: unknown) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v);
+
+function checkHeader(e: Omit<RemoteEntity, 'payload'>) {
   need(object(e), 'entity');
   need(typeof e.entityKind === 'string' && validRemoteId(e.entityId), 'entity_id');
   need(isCounter(e.revision) && e.revision >= 1 && isCounter(e.changeSeq) && e.changeSeq >= 1, 'entity_revision');
   need(typeof e.deleted === 'boolean' && isCounter(e.payloadVersion) && e.payloadVersion >= 1, 'entity_flags');
-  need(typeof e.payload === 'string' && typeof e.digest === 'string' && /^[0-9a-f]{64}$/.test(e.digest), 'entity_payload');
+  need(digest(e.digest), 'entity_payload');
   need(validRemoteId(e.originInstallId) && typeof e.anchor === 'string' && /^[0-9a-f]{16}$/.test(e.anchor), 'entity_origin');
+}
+
+export function checkVersionRef(r: VersionRef): void {
+  checkHeader(r);
+  need(!('payload' in r), 'version_inline');
+  need(isCounter(r.bytes) && r.bytes <= SYNC_LIMITS.payloadBytes && (!r.deleted || r.bytes === 0), 'version_bytes');
+}
+
+export async function checkEntity(e: RemoteEntity): Promise<void> {
+  checkHeader(e);
+  need(typeof e.payload === 'string', 'entity_payload');
+  need((e as WireEntity).content === undefined, 'entity_unresolved');
   if (e.deleted) need(e.payload === '', 'tombstone_payload');
   else {
+    need(utf8Length(e.payload) <= SYNC_LIMITS.payloadBytes, 'entity_size');
     need((await syncPayloadDigest(e.payload)) === e.digest, 'entity_digest');
     need(validatePayload(e.entityKind, e.entityId, e.payloadVersion, e.payload, false) === null, 'entity_schema');
   }
 }
 
-async function checkPage(page: PageCheck & { entities: RemoteEntity[] }, limit: number) {
+async function checkWire(e: WireEntity, known: ReadonlySet<string>) {
+  if (object(e) && e.content !== undefined) {
+    checkHeader(e);
+    need(e.content === 'deferred' || e.content === 'held', 'entity_content');
+    need(!e.deleted && e.payload === '' && isCounter(e.bytes) && e.bytes <= SYNC_LIMITS.payloadBytes, 'entity_content');
+    if (e.content === 'held') need(known.has(e.digest), 'entity_held');
+    return;
+  }
+  need(!object(e) || e.bytes === undefined, 'entity_content');
+  await checkEntity(e);
+}
+
+export type PageLimits = { maxBytes?: number; known?: readonly string[] };
+
+async function checkPage(page: PageCheck & { entities: WireEntity[] }, limit: number, limits: PageLimits = {}) {
   const entities = page.entities;
   need(Array.isArray(entities) && entities.length <= limit, 'page_size');
+  const known = new Set(limits.known ?? []);
   const seen = new Set<string>();
-  let bytes = 0;
+  let bytes = SYNC_LIMITS.envelopeBytes as number;
   for (const e of entities) {
-    await checkEntity(e);
+    await checkWire(e, known);
     const k = `${e.entityKind}\n${e.entityId}`;
     need(!seen.has(k), 'page_duplicate');
     seen.add(k);
-    bytes += utf8Length(e.payload) + SYNC_LIMITS.entityOverheadBytes;
+    bytes += entityWireBytes(e);
   }
-  need(entities.length <= 1 || bytes <= SYNC_LIMITS.pullBytes, 'page_bytes');
+  need(bytes <= (limits.maxBytes ?? SYNC_LIMITS.responseBytes), 'page_bytes');
   need(page.rangeCount === entities.length, 'page_count');
   need(page.pageHash === pageHash(entities), 'page_hash');
 }
@@ -102,12 +140,12 @@ export function checkOpen(r: OpenResponse): { head: SyncCursor; floor: SyncCurso
  * Compaction raises floor to the newest removed change, and a cursor below floor
  * is refused, so no removed change can lie after a valid cursor.
  */
-export async function checkPull(r: PullResponse, from: SyncCursor, limit: number): Promise<{ to: SyncCursor; floor: SyncCursor }> {
+export async function checkPull(r: PullResponse, from: SyncCursor, limit: number, limits?: PageLimits): Promise<{ to: SyncCursor; floor: SyncCursor }> {
   need(object(r) && typeof r.hasMore === 'boolean' && hash(r.stateHash), 'pull');
   const to = cursorIn(r.cursor, from.spaceEpoch, 'pull_cursor');
   const floor = cursorIn(r.floor, from.spaceEpoch, 'pull_floor');
   need(floor.seq <= from.seq, 'pull_floor_order');
-  await checkPage(r, limit);
+  await checkPage(r, limit, limits);
   let last = from.seq;
   for (const e of r.entities) {
     need(e.changeSeq > last, 'pull_order');
@@ -123,15 +161,15 @@ export async function checkPull(r: PullResponse, from: SyncCursor, limit: number
 export type SnapshotPosition = { rank: number; id: string };
 
 export async function checkSnapshot(
-  r: SnapshotResponse, epoch: string, generation: number, limit: number, previous: SnapshotPosition | null, resume: string | null,
+  r: SnapshotResponse, epoch: string, generation: number, limit: number, previous: SnapshotPosition | null, resume: string | null, limits?: PageLimits,
 ): Promise<SnapshotPosition | null> {
   need(object(r) && (previous === null ? isCounter(r.total) : r.total === null), 'snapshot');
   cursorIn(r.resumeCursor, epoch, 'snapshot_resume');
   need(resume === null || resume === r.resumeCursor, 'snapshot_resume_changed');
-  await checkPage(r, limit);
+  await checkPage(r, limit, limits);
   let pos = previous;
   for (const e of r.entities) {
-    const rank = entityKindSpec(e.entityKind)?.rank;
+    const rank = entityKindSpec(e.entityKind, LEGACY_05C_ENTITY_KINDS)?.rank;
     if (rank === undefined) return pos;
     if (pos) need(rank > pos.rank || (rank === pos.rank && compareIds(e.entityId, pos.id) > 0), 'snapshot_order');
     pos = { rank, id: e.entityId };
@@ -149,7 +187,7 @@ export async function checkSnapshot(
   return pos;
 }
 
-export async function checkResult(op: RemoteOp, r: OpResult): Promise<void> {
+export async function checkResult(op: OpRef, r: OpResult): Promise<void> {
   need(object(r) && r.opId === op.opId, 'result_id');
   switch (r.outcome) {
     case 'applied':
@@ -166,7 +204,7 @@ export async function checkResult(op: RemoteOp, r: OpResult): Promise<void> {
     case 'conflict':
       need(CONFLICT_REASONS.includes(r.reason) && typeof r.replayed === 'boolean', 'result_conflict');
       if (r.remote !== null) {
-        await checkEntity(r.remote);
+        checkVersionRef(r.remote);
         need(r.remote.entityKind === op.entityKind && r.remote.entityId === op.entityId, 'result_remote');
       }
       return;
@@ -199,7 +237,7 @@ export async function checkPush(r: PushResponse, ops: RemoteOp[], epoch: string)
   return head;
 }
 
-export async function checkLookup(r: LookupResponse, ops: RemoteOp[]): Promise<void> {
+export async function checkLookup(r: LookupResponse, ops: OpRef[]): Promise<void> {
   need(object(r) && Array.isArray(r.results) && r.results.length === ops.length, 'lookup');
   for (let i = 0; i < ops.length; i++) {
     const res = r.results[i];
@@ -211,4 +249,44 @@ export async function checkLookup(r: LookupResponse, ops: RemoteOp[]): Promise<v
 
 export function checkComplete(r: CompleteReconcileResponse, generation: number): void {
   need(object(r) && r.state === 'ready' && r.generation === generation, 'complete');
+}
+
+const B64 = /^[A-Za-z0-9+/]*={0,2}$/;
+
+export function decodeBase64(text: string): Uint8Array {
+  const binary = atob(text);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+export function encodeBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x1000) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x1000) as unknown as number[]);
+  return btoa(binary);
+}
+
+export type CheckedChunk = { item: ContentItem; bytes: Uint8Array; total: number } | { item: ContentItem; missing: true };
+
+/** Chunks must answer a non-empty prefix of the requested items and make progress. */
+export function checkContent(r: ContentResponse, items: ContentItem[], maxBytes: number = SYNC_LIMITS.responseBytes): CheckedChunk[] {
+  need(object(r) && Array.isArray(r.chunks) && r.chunks.length >= 1 && r.chunks.length <= items.length, 'content');
+  let wire = 0;
+  return r.chunks.map((c: ContentChunk, i) => {
+    const item = items[i]!;
+    need(object(c) && c.entityKind === item.entityKind && c.entityId === item.entityId && c.revision === item.revision &&
+      c.digest === item.digest && c.offset === item.offset, 'content_item');
+    if ('missing' in c) {
+      need(c.missing === true && !('data' in c), 'content_missing');
+      return { item, missing: true as const };
+    }
+    need(typeof c.data === 'string' && c.data.length % 4 === 0 && B64.test(c.data), 'content_data');
+    wire += c.data.length;
+    need(wire <= maxBytes, 'content_bytes');
+    need(isCounter(c.total) && c.total <= SYNC_LIMITS.payloadBytes && item.offset <= c.total, 'content_total');
+    const bytes = decodeBase64(c.data);
+    need(item.offset + bytes.length <= c.total, 'content_range');
+    need(bytes.length > 0 || item.offset === c.total, 'content_progress');
+    return { item, bytes, total: c.total };
+  });
 }

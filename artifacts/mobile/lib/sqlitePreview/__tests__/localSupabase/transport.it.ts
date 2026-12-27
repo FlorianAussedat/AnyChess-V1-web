@@ -5,6 +5,8 @@ import { pruneAckedSyncOps, syncPayloadDigest } from '../../sync/outbox.ts';
 import { canonicalJson } from '../../sync/payload.ts';
 import { SYNC_LIMITS, SYNC_RPC, syncErrorDisposition, SyncTransportError, type RemoteOp } from '../../sync/remote/contract.ts';
 import { remoteOpFromOutbox } from '../../sync/remote/session.ts';
+import { ARCHIVED_PAYLOAD } from '../../sync/technical.ts';
+import { checkContent } from '../../sync/remote/validate.ts';
 import { createSupabaseSyncTransport, SUPABASE_SYNC_LIMITS } from '../../sync/remote/supabaseTransport.ts';
 import { PLAIN_PGN, RICH_PGN } from '../lot05d1Fixture.ts';
 import { code, converged, localWorld, pgn, rawInstall, settle, trio } from './fixture.ts';
@@ -42,7 +44,7 @@ describe('05D.2A Supabase transport', () => {
     });
   });
 
-  it('calls the six RPCs through PostgREST and round-trips Unicode payloads', async () => {
+  it('calls the seven RPCs through PostgREST and round-trips Unicode payloads', async () => {
     await localWorld(async (w) => {
       const account = await w.account();
       const a = await w.install(account);
@@ -59,6 +61,19 @@ describe('05D.2A Supabase transport', () => {
       await assert.rejects(a.sync({}), code('unavailable'));
       await settle([a, b]);
       await converged([a, b]);
+      await a.store.renameGame(game.id, 'Version A');
+      await b.store.renameGame(game.id, 'Version B');
+      await a.sync({});
+      // B discovers the conflict on push, so it reads the remote version through content.
+      const base = b.transport;
+      const held = { ...base, pull: async (q: Parameters<typeof base.pull>[0]) => {
+        const page = await base.pull({ ...q, limit: 1 });
+        return { ...page, entities: [], cursor: q.cursor, hasMore: false, rangeCount: 0, pageHash: '000000000000' };
+      } };
+      b.use(held);
+      await b.sync({});
+      b.use(base);
+      assert.equal((await b.client.conflicts()).length, 1);
       const used = new Set([...a.meter.calls, ...b.meter.calls].map((c) => c.rpc));
       assert.deepEqual([...used].sort(), Object.values(SYNC_RPC).sort());
     });
@@ -69,7 +84,7 @@ describe('05D.2A Supabase transport', () => {
       const account = await w.account();
       const d = await w.install(account);
       const r = await rawInstall(d.transport, account.id);
-      await assert.rejects(r.t.open({ ...r.scope, protocol: 2, restoreEpoch: 0, cursor: null, settledSeq: 0 }), code('unsupported_protocol'));
+      await assert.rejects(r.t.open({ ...r.scope, protocol: 1, restoreEpoch: 0, cursor: null, settledSeq: 0 }), code('unsupported_protocol'));
       await assert.rejects(r.t.pull({ ...r.at, generation: r.generation + 1, cursor: r.cursor, limit: 1 }), code('stale_generation'));
       await assert.rejects(r.t.pull({ ...r.at, cursor: 'garbage', limit: 1 }), code('invalid_cursor'));
       await assert.rejects(r.t.pull({ ...r.at, cursor: r.cursor, limit: 201 }), code('invalid_request'));
@@ -87,7 +102,9 @@ describe('05D.2A Supabase transport', () => {
         [413, '<html>too large</html>', 'batch_too_large'],
         [429, '{}', 'rate_limited'],
         [404, '{"code":"PGRST202","message":"missing"}', 'unsupported_protocol'],
-        [403, '{"code":"42501","message":"permission denied"}', 'owner_mismatch'],
+        [403, '{"code":"42501","message":"permission denied"}', 'forbidden'],
+        [403, '{"code":"42501","message":"permission denied for function anychess_sync_v1_pull"}', 'service_disabled'],
+        [400, '{"code":"P0001","message":"anychess_sync:owner_mismatch"}', 'owner_mismatch'],
         [400, '{"code":"P0001","message":"anychess_sync:unknown"}', 'invalid_request'],
       ];
       for (const [status, body, expected] of cases) {
@@ -168,7 +185,7 @@ describe('05D.2A Supabase transport', () => {
       await assert.rejects(a.sync({}), code('unavailable'));
       const [op] = await a.pending();
       const installId = op!.origin_install_id;
-      const at = { protocol: 1, expectedUserId: account.id, appId: 'preview' as const, installId, generation: 1 };
+      const at = { protocol: 2, expectedUserId: account.id, appId: 'preview' as const, installId, generation: 1 };
       const remote = remoteOpFromOutbox(op!, 2);
       const [looked] = (await a.transport.lookup({ ...at, ops: [remote] })).results;
       const [again] = (await a.transport.push({ ...at, settledSeq: 0, ops: [remote] })).results;
@@ -184,7 +201,8 @@ describe('05D.2A Supabase transport', () => {
       const [acked] = await a.ops();
       assert.equal(acked!.status, 'acked');
       assert.equal(acked!.ack_proof, `ack:${op!.op_id}:${op!.digest}`);
-      assert.equal(acked!.payload, op!.payload);
+      assert.equal(acked!.payload, ARCHIVED_PAYLOAD);
+      assert.equal(acked!.digest, op!.digest);
       assert.equal(await pruneAckedSyncOps(a.db, Date.now() + 179 * 86400_000), 0);
       assert.equal(entity(account.id, 'game', game.id)!.revision, 1);
       await a.sync({});
@@ -213,8 +231,21 @@ describe('05D.2A Supabase transport', () => {
       const max = await sized('max', 300, 'gmax', SYNC_LIMITS.payloadBytes, '"');
       assert.equal((await push([max])).results[0]!.outcome, 'applied');
       const page = await r.t.pull({ ...r.at, cursor: r.cursor, limit: 200 });
-      assert.equal(page.entities[0]!.payload, max.payload);
-      assert.ok(JSON.stringify(page).length < SUPABASE_SYNC_LIMITS.pageBytes);
+      const deferred = page.entities[0]!;
+      assert.equal(deferred.content, 'deferred');
+      assert.equal(deferred.bytes, SYNC_LIMITS.payloadBytes);
+      assert.ok(Buffer.byteLength(JSON.stringify(page)) <= SUPABASE_SYNC_LIMITS.pageBytes);
+      const parts: Uint8Array[] = [];
+      for (let offset = 0; offset < deferred.bytes!;) {
+        const items = [{ entityKind: deferred.entityKind, entityId: deferred.entityId, revision: deferred.revision, digest: deferred.digest, offset }];
+        const response = await r.t.content({ ...r.at, items });
+        assert.ok(Buffer.byteLength(JSON.stringify(response)) <= SUPABASE_SYNC_LIMITS.pageBytes);
+        const [chunk] = checkContent(response, items, SYNC_LIMITS.responseBytes);
+        assert.ok(chunk && !('missing' in chunk));
+        parts.push(chunk.bytes);
+        offset += chunk.bytes.length;
+      }
+      assert.equal(Buffer.concat(parts).toString('utf8'), max.payload);
 
       for (let i = 0; i < 5; i++) {
         const batch = await Promise.all(Array.from({ length: 50 }, (_, j) => folderOp(`p${i}-${j}`, 1000 + i * 50 + j, `p${i}-${j}`)));
@@ -231,8 +262,9 @@ describe('05D.2A Supabase transport', () => {
       await push(bytes.slice(0, 2));
       await push(bytes.slice(2));
       const bounded = await r.t.pull({ ...r.at, cursor: second.cursor, limit: 200 });
-      assert.equal(bounded.entities.length, 2);
+      assert.equal(bounded.entities.length, 1);
       assert.equal(bounded.hasMore, true);
+      assert.ok(Buffer.byteLength(JSON.stringify(bounded)) <= SUPABASE_SYNC_LIMITS.pageBytes);
     });
   });
 
@@ -294,7 +326,7 @@ describe('05D.2A Supabase transport', () => {
   it('rejects anonymous and service-role callers', async () => {
     await localWorld(async (w) => {
       const account = await w.account();
-      const request = { protocol: 1, expectedUserId: account.id, appId: 'preview', installId: 'i', restoreEpoch: 0, cursor: null, settledSeq: 0 };
+      const request = { protocol: 2, expectedUserId: account.id, appId: 'preview', installId: 'i', restoreEpoch: 0, cursor: null, settledSeq: 0 };
       for (const method of Object.keys(SYNC_RPC) as Array<keyof typeof SYNC_RPC>) {
         assert.equal((await rawRpc(method, stack.anonKey, request)).status, 401);
         const service = await rawHttp(`/rest/v1/rpc/${SYNC_RPC[method]}`, { token: stack.serviceKey, headers: { apikey: stack.serviceKey }, body: { p_request: request } });

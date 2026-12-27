@@ -1,12 +1,29 @@
 /**
  * In-memory reference server for the 05C protocol. Test-only.
- * It mirrors docs/0.1.0/lot05c-supabase/anychess_sync_v1.sql.
+ * It mirrors the final SQL chain in docs/0.1.0 (05C, 05D.1, 05D.2A and 05D.2A bis).
+ * The default profile admits only version 2 payloads.
  */
 import { syncPayloadDigest } from '../sync/outbox.ts';
 import { payloadTarget } from '../sync/libraryEntities.ts';
+import { encodeBase64 } from '../sync/remote/validate.ts';
 import { LIBRARY_PAYLOAD_VERSION, type AnnotationPayload, type GamePayload } from '../sync/payload.ts';
 import {
   DAY_MS,
+  base64Length,
+  chunkWireBytes,
+  contentCapacity,
+  entityWireBytes,
+  responseBudget,
+  validateOpRef,
+  versionRef,
+  REMOTE_ENTITY_KINDS,
+  type ContentChunk,
+  type ContentRequest,
+  type ContentResponse,
+  type EntityKinds,
+  type OpRef,
+  type PageBudget,
+  type WireEntity,
   SYNC_LIMITS,
   SYNC_PROTOCOL_VERSION,
   SyncTransportError,
@@ -92,6 +109,8 @@ type Space = {
   entities: Map<string, StoredEntity>;
   receipts: Map<string, Receipt>;
   installations: Map<string, Installation>;
+  /** Versions pinned by conflict receipts. */
+  versions: Map<string, StoredEntity>;
 };
 
 /** Rollback copy. Entities, receipts and anchors are replaced, never mutated. */
@@ -101,6 +120,7 @@ function snapshotSpace(space: Space): Space {
     anchors: new Map(space.anchors),
     entities: new Map(space.entities),
     receipts: new Map(space.receipts),
+    versions: new Map(space.versions),
     installations: new Map([...space.installations].map(([k, v]) => [k, { ...v }])),
   };
 }
@@ -108,6 +128,7 @@ function snapshotSpace(space: Space): Space {
 export type Fault = { method: keyof SyncTransport; when: 'before' | 'after'; error?: SyncTransportError };
 
 const key = (kind: string, id: string) => `${kind}\n${id}`;
+const versionKey = (kind: string, id: string, revision: number) => `${kind}\n${id}\n${revision}`;
 const RETENTION = SYNC_LIMITS.retentionDays * DAY_MS;
 
 function publicEntity(entity: StoredEntity): RemoteEntity {
@@ -125,6 +146,13 @@ export class MemorySyncServer {
   private static instances = 0;
   private readonly epochPrefix = `00000000-0000-4000-${(0x8000 + MemorySyncServer.instances++).toString(16)}-`;
   private lock: Promise<unknown> = Promise.resolve();
+
+  readonly kinds: EntityKinds;
+  disabled = false;
+
+  constructor(kinds: EntityKinds = REMOTE_ENTITY_KINDS) {
+    this.kinds = kinds;
+  }
 
   fault(fault: Fault) {
     this.faults.push(fault);
@@ -156,6 +184,7 @@ export class MemorySyncServer {
           const index = this.faults.findIndex((f) => f.method === method);
           const fault = index >= 0 ? this.faults.splice(index, 1)[0] : null;
           if (fault?.when === 'before') throw fault.error ?? new SyncTransportError('unavailable');
+          if (this.disabled) throw new SyncTransportError('service_disabled');
           if (!userId) throw new SyncTransportError('unauthenticated');
           const copy = structuredClone(request);
           if (copy.protocol !== SYNC_PROTOCOL_VERSION) throw new SyncTransportError('unsupported_protocol');
@@ -186,6 +215,7 @@ export class MemorySyncServer {
       pull: call('pull', (u, q: PullRequest) => this.pull(u, q)),
       snapshot: call('snapshot', (u, q: SnapshotRequest) => this.snapshot(u, q)),
       completeReconcile: call('completeReconcile', (u, q: CompleteReconcileRequest) => this.complete(u, q)),
+      content: call('content', (u, q: ContentRequest) => this.content(u, q)),
     };
   }
 
@@ -217,9 +247,13 @@ export class MemorySyncServer {
         if (receipt.createdAt >= cutoff) continue;
         const install = space.installations.get(receipt.installId);
         if (install && install.lastSeen >= cutoff && receipt.seq > install.settledSeq) continue;
+        // An unsettled conflict stays recoverable however long its installation is away.
+        if (receipt.outcome === 'conflict' && (!install || receipt.seq > install.settledSeq)) continue;
         if (install) install.receiptFloor = Math.max(install.receiptFloor, receipt.seq);
         space.receipts.delete(opId);
       }
+      const pinned = new Set([...space.receipts.values()].filter((r) => r.outcome === 'conflict').map((r) => r.changeSeq));
+      for (const [k, v] of space.versions) if (!pinned.has(v.changeSeq)) space.versions.delete(k);
       const held = new Set(active.flatMap((i) => [i.cursor, i.issued, i.snapshotCursor ?? -1]));
       for (const [seq, a] of space.anchors) {
         if (seq < space.floor || (a.at < cutoff && !held.has(seq))) space.anchors.delete(seq);
@@ -240,7 +274,7 @@ export class MemorySyncServer {
         stateHash: 0n,
         anchors: new Map(),
         head: 0, floor: 0, live: 0, bytes: 0,
-        entities: new Map(), receipts: new Map(), installations: new Map(),
+        entities: new Map(), receipts: new Map(), installations: new Map(), versions: new Map(),
       };
       this.spaces.set(id, space);
     }
@@ -354,18 +388,23 @@ export class MemorySyncServer {
     return c.seq;
   }
 
-  private checkBatch(ops: RemoteOp[]) {
+  private checkBatch(ops: Array<RemoteOp | OpRef>) {
     if (!Array.isArray(ops) || ops.length === 0) throw new SyncTransportError('invalid_request');
     if (ops.length > SYNC_LIMITS.pushOps) throw new SyncTransportError('batch_too_large');
-    const bytes = ops.reduce((sum, op) => sum + (typeof op?.payload === 'string' ? remoteOpBytes(op) : 512), 0);
+    const bytes = ops.reduce((sum, op) => sum + (typeof (op as RemoteOp)?.payload === 'string' ? remoteOpBytes(op as RemoteOp) : 512), 0);
     if (bytes > SYNC_LIMITS.pushBytes) throw new SyncTransportError('batch_too_large');
   }
 
-  private replay(space: Space, op: RemoteOp, receipt: Receipt, fingerprint: string): OpResult {
+  private pinned(space: Space, op: OpRef, receipt: Receipt) {
+    if (receipt.revision === 0) return null;
+    const v = space.versions.get(versionKey(op.entityKind, op.entityId, receipt.revision));
+    return v ? versionRef(publicEntity(v)) : null;
+  }
+
+  private replay(space: Space, op: OpRef, receipt: Receipt, fingerprint: string): OpResult {
     if (receipt.fingerprint !== fingerprint) return { opId: op.opId, outcome: 'rejected', code: 'op_id_reused' };
     if (receipt.outcome === 'conflict') {
-      const current = space.entities.get(key(op.entityKind, op.entityId));
-      return { opId: op.opId, outcome: 'conflict', reason: receipt.reason!, remote: current ? publicEntity(current) : null, replayed: true };
+      return { opId: op.opId, outcome: 'conflict', reason: receipt.reason!, remote: this.pinned(space, op, receipt), replayed: true };
     }
     return {
       opId: op.opId, outcome: receipt.outcome, revision: receipt.revision, changeSeq: receipt.changeSeq,
@@ -377,8 +416,16 @@ export class MemorySyncServer {
     const { space } = this.session(user, q);
     this.checkBatch(q.ops);
     const results: Array<OpResult | null> = [];
-    for (const op of q.ops) {
-      const invalid = validateRemoteOp(op);
+    for (const ref of q.ops) {
+      if (ref && typeof ref === 'object' && !('payload' in ref)) {
+        const invalid = validateOpRef(ref, this.kinds);
+        if (invalid) { results.push({ opId: ref.opId, outcome: 'rejected', code: invalid }); continue; }
+        const receipt = space.receipts.get(ref.opId);
+        results.push(receipt ? this.replay(space, ref, receipt, await remoteOpFingerprint(ref)) : null);
+        continue;
+      }
+      const op = ref as RemoteOp;
+      const invalid = validateRemoteOp(op, this.kinds);
       if (invalid) {
         results.push({ opId: op.opId, outcome: 'rejected', code: invalid });
         continue;
@@ -418,7 +465,7 @@ export class MemorySyncServer {
   }
 
   private async apply(space: Space, install: Installation, installId: string, op: RemoteOp): Promise<OpResult> {
-    const invalid = validateRemoteOp(op);
+    const invalid = validateRemoteOp(op, this.kinds);
     if (invalid) return { opId: op.opId, outcome: 'rejected', code: invalid };
     if ((await syncPayloadDigest(op.payload)) !== op.digest) return { opId: op.opId, outcome: 'rejected', code: 'digest_mismatch' };
     const schema = validatePayload(op.entityKind, op.entityId, op.payloadVersion, op.payload, op.kind === 'delete');
@@ -429,13 +476,14 @@ export class MemorySyncServer {
 
     const k = key(op.entityKind, op.entityId);
     const current = space.entities.get(k);
-    const spec = entityKindSpec(op.entityKind)!;
+    const spec = entityKindSpec(op.entityKind, this.kinds)!;
     const deleting = op.kind === 'delete';
     const remember = (outcome: Receipt['outcome'], reason: ConflictReason | null, revision: number, changeSeq: number) =>
       space.receipts.set(op.opId, { fingerprint, outcome, reason, revision, changeSeq, installId, seq: op.seq, createdAt: this.now });
     const conflict = (reason: ConflictReason): OpResult => {
       remember('conflict', reason, current?.revision ?? 0, current?.changeSeq ?? 0);
-      return { opId: op.opId, outcome: 'conflict', reason, remote: current ? publicEntity(current) : null, replayed: false };
+      if (current) space.versions.set(versionKey(current.entityKind, current.entityId, current.revision), current);
+      return { opId: op.opId, outcome: 'conflict', reason, remote: current ? versionRef(publicEntity(current)) : null, replayed: false };
     };
     const converged = (): OpResult => {
       const revision = current?.revision ?? 0;
@@ -516,17 +564,64 @@ export class MemorySyncServer {
     return null;
   }
 
-  private page(rows: StoredEntity[], limit: number) {
+  private page(rows: StoredEntity[], q: PageBudget & { limit: number }) {
+    const limit = q.limit;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > SYNC_LIMITS.pullRows) throw new SyncTransportError('invalid_request');
+    const budget = responseBudget(q.maxBytes);
+    const known = q.known ?? [];
+    if (budget === null || !Array.isArray(known) || known.length > SYNC_LIMITS.knownDigests || known.some((d) => typeof d !== 'string' || !/^[0-9a-f]{64}$/.test(d))) {
+      throw new SyncTransportError('invalid_request');
+    }
+    const held = new Set(known);
     const out: StoredEntity[] = [];
-    let bytes = 0;
+    const wire: WireEntity[] = [];
+    let bytes: number = SYNC_LIMITS.envelopeBytes;
     for (const row of rows) {
-      const size = utf8Length(row.payload) + 256;
-      if (out.length >= limit || (out.length && bytes + size > SYNC_LIMITS.pullBytes)) return { out, more: true };
+      if (out.length >= limit) return { out, wire, more: true };
+      const e = publicEntity(row);
+      const bare = { ...e, payload: '' };
+      let item: WireEntity = e;
+      if (!e.deleted && held.has(e.digest)) item = { ...bare, content: 'held', bytes: utf8Length(e.payload) };
+      let size = entityWireBytes(item);
+      if (bytes + size > budget) {
+        if (out.length) return { out, wire, more: true };
+        item = { ...bare, content: 'deferred', bytes: utf8Length(e.payload) };
+        size = entityWireBytes(item);
+      }
       out.push(row);
+      wire.push(item);
       bytes += size;
     }
-    return { out, more: false };
+    return { out, wire, more: false };
+  }
+
+  private content(user: string, q: ContentRequest): ContentResponse {
+    const { space } = this.session(user, q);
+    const budget = responseBudget(q.maxBytes);
+    if (budget === null || !Array.isArray(q.items) || q.items.length === 0) throw new SyncTransportError('invalid_request');
+    if (q.items.length > SYNC_LIMITS.contentItems) throw new SyncTransportError('batch_too_large');
+    for (const it of q.items) {
+      if (!it || typeof it.entityKind !== 'string' || !validRemoteId(it.entityId) || !isCounter(it.revision) || it.revision < 1 ||
+          typeof it.digest !== 'string' || !/^[0-9a-f]{64}$/.test(it.digest) || !isCounter(it.offset)) throw new SyncTransportError('invalid_request');
+    }
+    const chunks: ContentChunk[] = [];
+    let free = budget - SYNC_LIMITS.envelopeBytes;
+    for (const raw of q.items) {
+      const it = { entityKind: raw.entityKind, entityId: raw.entityId, revision: raw.revision, digest: raw.digest, offset: raw.offset };
+      free -= chunkWireBytes(it);
+      const room = contentCapacity(free);
+      if (room === 0 && chunks.length) break;
+      const current = space.entities.get(key(it.entityKind, it.entityId));
+      const v = current && current.revision === it.revision && current.digest === it.digest ? current : space.versions.get(versionKey(it.entityKind, it.entityId, it.revision));
+      if (!v || v.digest !== it.digest) { chunks.push({ ...it, missing: true }); continue; }
+      const all = new TextEncoder().encode(v.payload);
+      if (it.offset > all.length) throw new SyncTransportError('invalid_request');
+      const part = all.subarray(it.offset, it.offset + Math.max(room, 3));
+      chunks.push({ ...it, data: encodeBase64(part), total: all.length });
+      free -= base64Length(part.length);
+      if (it.offset + part.length < all.length) break;
+    }
+    return { chunks };
   }
 
   private async pull(user: string, q: PullRequest): Promise<PullResponse> {
@@ -537,10 +632,10 @@ export class MemorySyncServer {
     }
     install.cursor = Math.max(install.cursor, from);
     const rows = [...space.entities.values()].filter((e) => e.changeSeq > from).sort((a, b) => a.changeSeq - b.changeSeq);
-    const { out, more } = this.page(rows, q.limit);
+    const { out, wire, more } = this.page(rows, q);
     const next = out.length ? out[out.length - 1].changeSeq : from;
     return {
-      entities: out.map(publicEntity), cursor: await this.issue(space, next, install), floor: await this.floorCursor(space),
+      entities: wire, cursor: await this.issue(space, next, install), floor: await this.floorCursor(space),
       hasMore: more, stateHash: formatStateHash(space.stateHash),
       rangeCount: [...space.entities.values()].filter((e) => e.changeSeq > from && e.changeSeq <= next).length,
       pageHash: pageHash(out),
@@ -572,10 +667,10 @@ export class MemorySyncServer {
     const order = (e: StoredEntity): [number, string] => [entityKindSpec(e.entityKind)!.rank, e.entityId];
     const cmp = (a: [number, string], b: [number, string]) => a[0] - b[0] || compareIds(a[1], b[1]);
     const rows = [...space.entities.values()].filter((e) => !after || cmp(order(e), after) > 0).sort((a, b) => cmp(order(a), order(b)));
-    const { out, more } = this.page(rows, q.limit);
+    const { out, wire, more } = this.page(rows, q);
     if (!more) install.snapshotDone = true;
     return {
-      entities: out.map(publicEntity),
+      entities: wire,
       nextPage: more ? JSON.stringify([install.generation, ...order(out[out.length - 1])]) : null,
       resumeCursor: await this.issue(space, install.snapshotCursor!, install),
       total: after ? null : space.entities.size,

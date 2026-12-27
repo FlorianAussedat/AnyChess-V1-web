@@ -142,7 +142,7 @@ describe('Lot 05D.1 canonical payloads', () => {
   it('rejects invalid payloads on the server before reading references', async () => {
     const server = new MemorySyncServer();
     const t = server.transport(USER_A);
-    const scope: SyncRequestScope = { protocol: 1, expectedUserId: USER_A, appId: 'preview', installId: 'i' };
+    const scope: SyncRequestScope = { protocol: 2, expectedUserId: USER_A, appId: 'preview', installId: 'i' };
     const { generation } = await t.open({ ...scope, restoreEpoch: 0, cursor: null, settledSeq: 0 });
     const snap = await t.snapshot({ ...scope, generation, page: null, limit: 10 });
     await t.completeReconcile({ ...scope, generation, cursor: snap.resumeCursor, settledSeq: 0 });
@@ -381,7 +381,7 @@ describe('Lot 05D.1 bidirectional prototype', () => {
       const offline = async () => {
         throw new SyncTransportError('unavailable');
       };
-      a.use({ open: offline, push: offline, lookup: offline, pull: offline, snapshot: offline, completeReconcile: offline });
+      a.use({ open: offline, push: offline, lookup: offline, pull: offline, snapshot: offline, completeReconcile: offline, content: offline });
       const game = await a.import(RICH_PGN);
       await a.store.renameGame(game.id, 'Hors ligne');
       await assert.rejects(a.sync(), /unavailable/);

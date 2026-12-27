@@ -5,7 +5,7 @@
 import { SYNC_LIMITS, type RemoteAppId, type SyncTransport } from '../../sync/remote/contract.ts';
 import { USER_A, USER_B } from '../lot05d1Fixture.ts';
 import type { Fault, MemorySyncServer } from '../memorySyncServer.ts';
-import { createAccount, entities, entity, FaultProxy, resetSpaces, setQuota, signIn, space, type Account, type Session } from './stack.ts';
+import { createAccount, entities, entity, FaultProxy, resetSpaces, setQuota, signIn, space, sql, type Account, type Session } from './stack.ts';
 
 export type ReplaySnapshot = Map<string, { head: number; localSupabase: Account }>;
 
@@ -38,6 +38,23 @@ export class ReplayBackend {
     this.proxy.fault(f.method, { kind: f.when === 'before' ? 'drop-before' : 'drop-after' });
   }
 
+  set disabled(on: boolean) {
+    sql(`update anychess_sync.service set suspended = ${on ? 'true' : 'false'};`);
+  }
+
+  /** Ages every stored timestamp, as if `days` had passed. */
+  advanceDays(days: number) {
+    const d = `interval '${Math.floor(days)} days'`;
+    sql(`update anychess_sync.installations set last_seen_at = last_seen_at - ${d}, delete_window_at = delete_window_at - ${d};
+         update anychess_sync.entities set updated_at = updated_at - ${d};
+         update anychess_sync.receipts set created_at = created_at - ${d};
+         update anychess_sync.anchors set issued_at = issued_at - ${d};`);
+  }
+
+  compact() {
+    sql('select anychess_sync.compact();');
+  }
+
   space(user: string, app: RemoteAppId) {
     return space(user, app);
   }
@@ -57,7 +74,7 @@ export class ReplayBackend {
         this.calls.push(m);
         return (real[m] as (q: typeof r) => Promise<unknown>)(r);
       }) as SyncTransport[K];
-    return { open: wrap('open'), push: wrap('push'), lookup: wrap('lookup'), pull: wrap('pull'), snapshot: wrap('snapshot'), completeReconcile: wrap('completeReconcile') };
+    return { open: wrap('open'), push: wrap('push'), lookup: wrap('lookup'), pull: wrap('pull'), snapshot: wrap('snapshot'), completeReconcile: wrap('completeReconcile'), content: wrap('content') };
   }
 
   backup(): ReplaySnapshot {

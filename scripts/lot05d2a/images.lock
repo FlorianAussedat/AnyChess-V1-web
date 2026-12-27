@@ -1,0 +1,5 @@
+# Images used by Supabase CLI 3.8.0 for this stack, with their registry digests.
+postgres 17.12.0.012 sha256:407e2a430da86b95e9bd135dc2fab113265a6074d9c64b20e4f098829c98f626
+gotrue v2.200.0 sha256:d802683e59043f37d2e08be01cdbdc496f0003d971b0baff6963060180cc601e
+postgrest v16.8 sha256:ffef8afee67c1496cf617f21720073295ea5cf8809e8b9b9c1adbb58853f68fe
+kong 2.8.1 sha256:1b53405d8680a09d6f44494b7990bf7da2ea43f84a258c59717d4539abf09f6d

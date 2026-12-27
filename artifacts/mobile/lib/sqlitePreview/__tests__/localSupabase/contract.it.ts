@@ -4,7 +4,7 @@ import { fileURLToPath, URL } from 'node:url';
 import { describe, it } from 'node:test';
 import { syncPayloadDigest } from '../../sync/outbox.ts';
 import { canonicalJson, encodeDeletePayload } from '../../sync/payload.ts';
-import { SyncTransportError, type RemoteOp, type SyncRequestScope, type SyncTransport } from '../../sync/remote/contract.ts';
+import { opRef, SyncTransportError, type RemoteOp, type SyncRequestScope, type SyncTransport } from '../../sync/remote/contract.ts';
 import { remoteOpFromOutbox } from '../../sync/remote/session.ts';
 import { FEN_PGN, PLAIN_PGN, RICH_PGN } from '../lot05d1Fixture.ts';
 import { MemorySyncServer } from '../memorySyncServer.ts';
@@ -43,7 +43,7 @@ async function scenario(t: SyncTransport, user: string, library: RemoteOp[]) {
       return undefined as T;
     }
   };
-  const scope = (installId: string): SyncRequestScope => ({ protocol: 1, expectedUserId: user, appId: 'preview', installId });
+  const scope = (installId: string): SyncRequestScope => ({ protocol: 2, expectedUserId: user, appId: 'preview', installId });
   const join = async (id: string) => {
     const s = scope(id);
     const o = await step(() => t.open({ ...s, restoreEpoch: 0, cursor: null, settledSeq: 0 }));
@@ -74,6 +74,7 @@ async function scenario(t: SyncTransport, user: string, library: RemoteOp[]) {
   await step(() => t.push({ ...a.at, settledSeq: 0, ops: batch }));
   await step(() => t.push({ ...a.at, settledSeq: 0, ops: batch }));
   await step(async () => t.lookup({ ...a.at, ops: [...batch, await op(folder, 'none', 9)] }));
+  await step(async () => t.lookup({ ...a.at, ops: [...batch.map(opRef), opRef(await op(folder, 'none', 9))] }));
   await step(async () => t.push({ ...b.at, settledSeq: 0, ops: [
     await op(folder, 'b1', 1),
     await op(folder, 'b2', 2, { payload: edit(folder, { name: 'Autre' }) }),
@@ -88,6 +89,9 @@ async function scenario(t: SyncTransport, user: string, library: RemoteOp[]) {
     await op(folder, 'f1', 11, { baseRevision: 1 }),
   ] }));
   await step(async () => t.push({ ...a.at, settledSeq: 5, ops: [await del(note, 'n2', 6, 1), await op(note, 'n3', 7, { baseRevision: 1, payload: edit(note, { comment: 'x' }) }), await op(note, 'n4', 8, { baseRevision: 2 })] }));
+  const item = (o: RemoteOp, revision: number, offset = 0) => ({ entityKind: o.entityKind, entityId: o.entityId, revision, digest: o.digest, offset });
+  await step(() => t.content({ ...b.at, items: [item(folder, 1), item(game, 1, 7), item(note, 1), item(folder, 9)] }));
+  await step(() => t.pull({ ...a.at, cursor: a.cursor, limit: 5, known: [folder.digest], maxBytes: 65536 }));
   let cursor = a.cursor;
   for (;;) {
     const page = await step(() => t.pull({ ...a.at, cursor, limit: 1 }));
@@ -145,11 +149,11 @@ describe('05D.2A contract on local Supabase', () => {
       await d.import(RICH_PGN);
       await d.sync();
       sql(`delete from auth.users where id = '${account.id}';`);
-      for (const t of ['spaces', 'installations', 'entities', 'receipts', 'anchors']) {
+      for (const t of ['spaces', 'installations', 'entities', 'receipts', 'anchors', 'versions', 'blobs']) {
         assert.equal(sql(`select count(*) from anychess_sync.${t} where user_id = '${account.id}';`), '0');
       }
       await d.import(PLAIN_PGN);
-      await assert.rejects(d.sync({}), code('unauthenticated'));
+      await assert.rejects(d.sync({}), code('account_deleted'));
       assert.equal((await d.pending()).length, 1);
       assert.equal(space(account.id), undefined);
     });
@@ -189,11 +193,22 @@ describe('05D.2A contract on local Supabase', () => {
       await d.import(PLAIN_PGN);
       await d.sync();
       const before = space(account.id);
+      assert.throws(() => sql(doc('lot05d2a-bis-supabase/anychess_sync_protocol_v2_rollback.sql')), /rollback_refused/);
       assert.throws(() => sql(doc('lot05c-supabase/anychess_sync_v1_rollback.sql')), /rollback_refused/);
-      sql(doc('lot05c-supabase/anychess_sync_v1_disable.sql'));
+      sql(doc('lot05d2a-bis-supabase/anychess_sync_protocol_v2_disable.sql'));
       try {
         await d.import(RICH_PGN);
-        await assert.rejects(d.sync({}), code('owner_mismatch'));
+        await assert.rejects(d.sync({}), code('service_disabled'));
+        assert.deepEqual(space(account.id), before);
+        assert.ok((await d.pending()).every((o) => o.status === 'pending'));
+        assert.equal((await d.client.status()).error?.reason, 'service_disabled');
+      } finally {
+        sql('update anychess_sync.service set suspended = false;');
+      }
+      // The historical cut-off, which revokes the functions, reads the same way.
+      sql(doc('lot05c-supabase/anychess_sync_v1_disable.sql'));
+      try {
+        await assert.rejects(d.sync({}), code('service_disabled'));
         assert.deepEqual(space(account.id), before);
         assert.ok((await d.pending()).every((o) => o.status === 'pending'));
       } finally {
@@ -205,10 +220,11 @@ describe('05D.2A contract on local Supabase', () => {
       assert.deepEqual(await d.pending(), []);
 
       sql('delete from anychess_sync.spaces;');
+      sql(doc('lot05d2a-bis-supabase/anychess_sync_protocol_v2_rollback.sql'));
       sql(doc('lot05c-supabase/anychess_sync_v1_rollback.sql'));
       sql("notify pgrst, 'reload schema';");
       await until(async () => (await rawRpc('open', d.session.auth.token()!, {})).status === 404, 'rollback visible');
-      for (const f of ['lot05c-supabase/anychess_sync_v1.sql', 'lot05d1-supabase/anychess_sync_payload_v2.sql', 'lot05d2a-supabase/anychess_sync_hardening.sql']) sql(doc(f));
+      for (const f of ['lot05c-supabase/anychess_sync_v1.sql', 'lot05d1-supabase/anychess_sync_payload_v2.sql', 'lot05d2a-supabase/anychess_sync_hardening.sql', 'lot05d2a-bis-supabase/anychess_sync_protocol_v2.sql']) sql(doc(f));
       sql("notify pgrst, 'reload schema';");
       await until(async () => (await rawRpc('open', d.session.auth.token()!, {})).status === 400, 'reinstall visible');
       const r = await d.sync({});

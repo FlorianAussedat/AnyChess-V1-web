@@ -23,7 +23,7 @@ function metered(base: SyncTransport, meter: Meter): SyncTransport {
       meter.down += Buffer.byteLength(JSON.stringify(res));
       return res;
     }) as SyncTransport[K];
-  return { open: wrap('open'), push: wrap('push'), lookup: wrap('lookup'), pull: wrap('pull'), snapshot: wrap('snapshot'), completeReconcile: wrap('completeReconcile') };
+  return { open: wrap('open'), push: wrap('push'), lookup: wrap('lookup'), pull: wrap('pull'), snapshot: wrap('snapshot'), completeReconcile: wrap('completeReconcile'), content: wrap('content') };
 }
 
 async function outbox(d: Device) {

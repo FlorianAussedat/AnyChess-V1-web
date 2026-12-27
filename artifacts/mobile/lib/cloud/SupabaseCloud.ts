@@ -34,6 +34,8 @@ import type {
 } from './types.ts';
 
 type RefreshOutcome = 'renewed' | 'offline' | 'unavailable' | 'refused';
+/** Typed result of one session renewal, for callers that must tell an outage from a refusal. */
+export type SessionRenewal = { outcome: RefreshOutcome; rateLimited: boolean; retryAfter: string | null; observedAt: number };
 
 /**
  * Language stored on the new account (`raw_user_meta_data.language`).
@@ -118,6 +120,8 @@ export class SupabaseCloudAuth implements CloudAuth {
   private generation = 0;
   private refreshFlight: Promise<boolean> | null = null;
   private refreshOutcomeFlight: Promise<RefreshOutcome> | null = null;
+  private refreshLimited: { header: string | null; at: number } | null = null;
+  private refreshDelay: { header: string; at: number } | null = null;
   private inspectFlight: Promise<AuthSessionVerdict> | null = null;
   private refreshGeneration = 0;
   private sessionWrites: Promise<unknown> = Promise.resolve();
@@ -445,6 +449,17 @@ export class SupabaseCloudAuth implements CloudAuth {
     return this.refreshSessionOutcome().then((outcome) => outcome === 'renewed');
   }
 
+  renewalLimit(): Pick<SessionRenewal, 'retryAfter' | 'observedAt'> | null {
+    return this.refreshLimited && this.rateLimited() ? { retryAfter: this.refreshLimited.header, observedAt: this.refreshLimited.at } : null;
+  }
+
+  async renewSession(): Promise<SessionRenewal> {
+    const outcome = await this.refreshSessionOutcome();
+    const limited = outcome === 'unavailable' ? this.refreshLimited : null;
+    const delay = limited ?? (outcome === 'unavailable' ? this.refreshDelay : null);
+    return { outcome, rateLimited: limited !== null, retryAfter: delay?.header ?? null, observedAt: delay?.at ?? Date.now() };
+  }
+
   /**
    * Return a usable access token. An expired token is renewed once through the
    * shared refresh flight. A missing or refused refresh asks for a new sign-in.
@@ -519,7 +534,12 @@ export class SupabaseCloudAuth implements CloudAuth {
   private async refreshSessionOnce(): Promise<RefreshOutcome> {
     const url = resolveSupabaseUrl();
     if (!url) return 'unavailable';
-    if (this.rateLimited()) return 'unavailable';
+    if (this.rateLimited()) {
+      this.refreshLimited ??= { header: String(Math.ceil(this.retryAfterMs() / 1000)), at: Date.now() };
+      return 'unavailable';
+    }
+    this.refreshLimited = null;
+    this.refreshDelay = null;
     if (!this.refreshToken) return 'refused';
     const originalToken = this.accessToken;
     const originalRefresh = this.refreshToken;
@@ -540,10 +560,15 @@ export class SupabaseCloudAuth implements CloudAuth {
       });
       if (this.accessToken !== originalToken || this.refreshToken !== originalRefresh) return 'unavailable';
       if (response.status === 429) {
+        this.refreshLimited = { header: response.headers.get('retry-after'), at: Date.now() };
         this.noteRateLimit(response.headers.get('retry-after'));
         return 'unavailable';
       }
-      if (response.status >= 500 || response.status === 0) return 'unavailable';
+      if (response.status >= 500 || response.status === 0) {
+        const header = response.headers.get('retry-after');
+        if (header) this.refreshDelay = { header, at: Date.now() };
+        return 'unavailable';
+      }
       if (!response.ok || !json.access_token || !json.user?.id || json.user.id !== this.user?.id) return 'refused';
       const user = { id: json.user.id, email: json.user.email ?? this.user?.email ?? '' };
       const current = () =>

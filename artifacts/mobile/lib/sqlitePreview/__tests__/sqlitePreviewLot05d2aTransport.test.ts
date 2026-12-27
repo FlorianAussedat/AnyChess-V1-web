@@ -12,7 +12,7 @@ import { USER_A, USER_B } from './lot05d1Fixture.ts';
 
 const jwt = (body: object) => `e30.${Buffer.from(JSON.stringify(body)).toString('base64url')}.sig`;
 const KEY = jwt({ role: 'anon' });
-const request: OpenRequest = { protocol: 1, expectedUserId: USER_A, appId: 'preview', installId: 'i', restoreEpoch: 0, cursor: null, settledSeq: 0 };
+const request: OpenRequest = { protocol: 2, expectedUserId: USER_A, appId: 'preview', installId: 'i', restoreEpoch: 0, cursor: null, settledSeq: 0 };
 
 function auth(user: string | null = USER_A, token = jwt({ sub: user, role: 'authenticated' })) {
   const state = { user, token, refreshes: 0, refresh: true };
@@ -74,7 +74,8 @@ describe('Lot 05D.2A Supabase transport', () => {
 
   it('classifies transient PostgreSQL failures and deleted accounts', () => {
     for (const c of ['40001', '40P01', '55P03', '57014']) assert.equal(syncErrorFromRpc({ status: 409, code: c }).code, 'unavailable');
-    assert.equal(syncErrorFromRpc({ status: 409, code: '23503' }).code, 'unauthenticated');
+    assert.equal(syncErrorFromRpc({ status: 400, code: 'P0001', message: 'anychess_sync:account_deleted' }).code, 'account_deleted');
+    assert.equal(syncErrorFromRpc({ status: 409, code: '23503' }).code, 'invalid_request');
     assert.equal(syncErrorFromRpc({ status: 409, code: '23505' }).code, 'invalid_request');
   });
 

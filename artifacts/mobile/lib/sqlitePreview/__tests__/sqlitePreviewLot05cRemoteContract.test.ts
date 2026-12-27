@@ -28,6 +28,8 @@ import {
   batchRemoteOps,
   syncErrorDisposition,
   syncRetryDelayMs,
+  LEGACY_05C_ENTITY_KINDS,
+  opRef,
   utf8Length,
   validateRemoteOp,
   type RemoteAppId,
@@ -39,13 +41,19 @@ import { createRpcSyncTransport, syncErrorFromRpc } from '../sync/remote/rpcTran
 import { listIsolatedSyncOps, recoverIsolatedSyncEntity, remoteOpFromOutbox, runSyncCycle, type LocalEntity, type SyncLocalAdapter } from '../sync/remote/session.ts';
 import { InvalidSyncResponse } from '../sync/remote/validate.ts';
 import { decidePublicationConsent, readPublicationConsent } from '../sync/remote/consent.ts';
-import { MemorySyncServer } from './memorySyncServer.ts';
+import { MemorySyncServer as FinalSyncServer } from './memorySyncServer.ts';
+
+/** The 05C scenarios keep the historical profile that admits opaque version 1 payloads. */
+class MemorySyncServer extends FinalSyncServer {
+  constructor() { super(LEGACY_05C_ENTITY_KINDS); }
+}
 import { removeSqlitePreviewTempRoot } from './sqlitePreviewTempRoot.ts';
 
 const A = '01234567-89ab-4def-8123-456789abcdef';
 const B = 'fedcba98-7654-4321-8fed-cba987654321';
 
 const adapter: SyncLocalAdapter = {
+  kinds: LEGACY_05C_ENTITY_KINDS,
   async list(db) {
     const rows = await db.getAll<{ kind: string; id: string; payload: string }>('SELECT kind, id, payload FROM harness_entities');
     return rows.map((r) => ({ entityKind: r.kind as SyncEntityKind, entityId: r.id, payload: r.payload }));
@@ -148,7 +156,7 @@ const code = (expected: string) => (error: unknown) => error instanceof SyncTran
 
 async function raw(server: MemorySyncServer, user = A, appId: RemoteAppId = 'preview', installId = 'install-raw') {
   const t = server.transport(user);
-  const scope: SyncRequestScope = { protocol: 1, expectedUserId: user, appId, installId };
+  const scope: SyncRequestScope = { protocol: 2, expectedUserId: user, appId, installId };
   const opened = await t.open({ ...scope, restoreEpoch: 0, cursor: null, settledSeq: 0 });
   const generation = opened.generation;
   const snap = await t.snapshot({ ...scope, generation, page: null, limit: 200 });
@@ -224,13 +232,13 @@ describe('Lot 05C server contract', () => {
     await assert.rejects(dev.t.pull({ ...dev.scope, generation: dev.generation, cursor: a.cursor, limit: 10 }), code('cursor_expired'));
     await assert.rejects(server.transport(null).open({ ...a.scope, restoreEpoch: 0, cursor: null, settledSeq: 0 }), code('unauthenticated'));
     await assert.rejects(a.t.open({ ...a.scope, appId: 'production' as RemoteAppId, restoreEpoch: 0, cursor: null, settledSeq: 0 }), code('unsupported_app'));
-    await assert.rejects(a.t.open({ ...a.scope, protocol: 2, restoreEpoch: 0, cursor: null, settledSeq: 0 }), code('unsupported_protocol'));
+    await assert.rejects(a.t.open({ ...a.scope, protocol: 1, restoreEpoch: 0, cursor: null, settledSeq: 0 }), code('unsupported_protocol'));
   });
 
   it('refuses pushes before reconciliation and rolls back a failed batch', async () => {
     const server = new MemorySyncServer();
     const t = server.transport(A);
-    const scope: SyncRequestScope = { protocol: 1, expectedUserId: A, appId: 'preview', installId: 'i' };
+    const scope: SyncRequestScope = { protocol: 2, expectedUserId: A, appId: 'preview', installId: 'i' };
     const opened = await t.open({ ...scope, restoreEpoch: 0, cursor: null, settledSeq: 0 });
     const r = await raw(server);
     const op = await r.op('op-1', 'g1', 'x');
@@ -383,9 +391,13 @@ describe('Lot 05C protocol over the 05B outbox', () => {
       await assert.rejects(d.sync(), code('unavailable'));
       assert.equal(server.entities(A, 'preview').length, 0);
       const before = (await d.ops())[0];
+      const base = d.transport;
+      const sent: RemoteOp[] = [];
+      d.transport = { ...base, push: (r) => (sent.push(...r.ops), base.push(r)) };
       await d.sync();
       const after = (await d.ops())[0];
-      assert.deepEqual(remoteOpFromOutbox(after), remoteOpFromOutbox(before));
+      assert.deepEqual(sent, [remoteOpFromOutbox(before, 1)]);
+      assert.deepEqual(opRef(remoteOpFromOutbox(after, 1)), opRef(remoteOpFromOutbox(before, 1)));
       assert.equal(after.status, 'acked');
     });
   });
@@ -798,7 +810,7 @@ describe('Lot 05C transport', () => {
     assert.deepEqual(names, Object.values(SYNC_RPC));
     assert.equal(syncErrorFromRpc({ message: 'anychess_sync:cursor_expired' }).code, 'cursor_expired');
     assert.equal(syncErrorDisposition(syncErrorFromRpc({ status: 401 }).code), 'refresh_session');
-    assert.equal(syncRetryDelayMs(1, syncErrorFromRpc({ status: 429, retryAfterSeconds: 300 })), 60_000);
+    assert.equal(syncRetryDelayMs(1, syncErrorFromRpc({ status: 429, retryAfterSeconds: 300 })), 300_000);
     assert.equal(syncRetryDelayMs(1, syncErrorFromRpc({ status: 429 })), 5_000);
     assert.deepEqual([1, 2, 3, 4, 5, 9].map((n) => syncRetryDelayMs(n)), [2000, 8000, 30000, 120000, 900000, 900000]);
     const down = createRpcSyncTransport(async () => { throw new TypeError('fetch failed'); });
@@ -816,7 +828,8 @@ describe('Lot 05C transport', () => {
 
   it('declares every RPC in the unapplied SQL proposal', () => {
     const sql = readFileSync(join(fileURLToPath(import.meta.url), '..', '../../../../../docs/0.1.0/lot05c-supabase/anychess_sync_v1.sql'), 'utf8');
-    for (const name of Object.values(SYNC_RPC)) assert.ok(sql.includes(`function public.${name}(`), name);
+    const v2 = readFileSync(join(fileURLToPath(import.meta.url), '..', '../../../../../docs/0.1.0/lot05d2a-bis-supabase/anychess_sync_protocol_v2.sql'), 'utf8');
+    for (const name of Object.values(SYNC_RPC)) assert.ok((sql + v2).includes(`function public.${name}(`), name);
     assert.ok(!/user_documents|library_sync_events/.test(sql));
   });
 });
@@ -988,10 +1001,10 @@ describe('Lot 05C hardening: unpublishable operations', () => {
       const [iso] = await listIsolatedSyncOps(d.db, d.owner);
       assert.deepEqual([iso.entityId, iso.code, iso.bytes], ['big', 'payload_too_large', 2_200_000]);
 
-      await assert.rejects(recoverIsolatedSyncEntity(d.db, d.owner, 'game', 'big', 'a'.repeat(2_000_000)), /payload_too_large/);
+      await assert.rejects(recoverIsolatedSyncEntity(d.db, d.owner, 'game', 'big', 'a'.repeat(2_000_000), 1, LEGACY_05C_ENTITY_KINDS), /payload_too_large/);
       const fixed = JSON.stringify({ id: 'big', value: 'fixed' });
       await d.db.run("UPDATE harness_entities SET payload = ? WHERE id = 'big'", [fixed]);
-      await recoverIsolatedSyncEntity(d.db, d.owner, 'game', 'big', fixed);
+      await recoverIsolatedSyncEntity(d.db, d.owner, 'game', 'big', fixed, 1, LEGACY_05C_ENTITY_KINDS);
       assert.equal((await d.sync()).pushed, 1);
       assert.equal(server.entity(A, 'preview', 'game', 'big')!.payload, fixed);
     });
@@ -1003,13 +1016,13 @@ describe('Lot 05C hardening: unpublishable operations', () => {
       opId: 'o', seq: 1, entityKind: 'game', entityId: 'g', kind: 'upsert', baseRevision: 0, payloadVersion: 1,
       payload, digest: await syncPayloadDigest(payload),
     });
-    assert.equal(validateRemoteOp(await make('a'.repeat(max))), null);
-    assert.equal(validateRemoteOp(await make('a'.repeat(max + 1))), 'payload_too_large');
-    assert.equal(validateRemoteOp(await make('é'.repeat(max / 2))), null);
+    assert.equal(validateRemoteOp(await make('a'.repeat(max)), LEGACY_05C_ENTITY_KINDS), null);
+    assert.equal(validateRemoteOp(await make('a'.repeat(max + 1)), LEGACY_05C_ENTITY_KINDS), 'payload_too_large');
+    assert.equal(validateRemoteOp(await make('é'.repeat(max / 2)), LEGACY_05C_ENTITY_KINDS), null);
     assert.equal(validateRemoteOp(await make('é'.repeat(max / 2) + 'a')), 'payload_too_large');
-    assert.equal(validateRemoteOp(await make('♔'.repeat(Math.floor(max / 3)))), null);
-    assert.equal(validateRemoteOp(await make('♔'.repeat(Math.floor(max / 3) + 1))), 'payload_too_large');
-    assert.equal(validateRemoteOp(await make('😀'.repeat(max / 4))), null);
+    assert.equal(validateRemoteOp(await make('♔'.repeat(Math.floor(max / 3))), LEGACY_05C_ENTITY_KINDS), null);
+    assert.equal(validateRemoteOp(await make('♔'.repeat(Math.floor(max / 3) + 1)), LEGACY_05C_ENTITY_KINDS), 'payload_too_large');
+    assert.equal(validateRemoteOp(await make('😀'.repeat(max / 4)), LEGACY_05C_ENTITY_KINDS), null);
     assert.equal(validateRemoteOp(await make('\ud800')), 'invalid_op');
     assert.equal(validateRemoteOp(await make('a\u0000b')), 'invalid_op');
 

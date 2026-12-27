@@ -334,7 +334,7 @@ export function meter() {
   return m;
 }
 
-const TABLES = ['spaces', 'installations', 'entities', 'receipts', 'anchors'];
+const TABLES = ['spaces', 'installations', 'entities', 'receipts', 'anchors', 'versions', 'blobs'];
 
 /** Copies one account's server rows, as a database backup would. */
 export function backupSpace(user: string) {

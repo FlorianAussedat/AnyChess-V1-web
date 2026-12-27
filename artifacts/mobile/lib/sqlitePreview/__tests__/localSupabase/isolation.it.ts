@@ -68,26 +68,28 @@ describe('05D.2A account isolation', () => {
       const B = await w.account();
       const a = await w.install(A);
       await a.import(RICH_PGN);
-      await a.sync();
       const op = remoteOpFromOutbox((await a.ops())[0]!, 2);
+      await a.sync();
       const installA = (await a.ops())[0]!.origin_install_id;
       const cursorA = (await a.db.getFirst<{ pull_cursor: string }>('SELECT pull_cursor FROM sync_checkpoint'))!.pull_cursor;
       const sb = await signIn(B);
       const token = sb.auth.token()!;
-      const forged = { protocol: 1, expectedUserId: A.id, appId: 'preview', installId: installA, generation: 1, cursor: cursorA, limit: 10, ops: [op], settledSeq: 0, restoreEpoch: 0, page: null };
-      for (const m of ['open', 'push', 'lookup', 'pull', 'snapshot', 'completeReconcile'] as const) {
+      const forged = { protocol: 2, expectedUserId: A.id, appId: 'preview', installId: installA, generation: 1, cursor: cursorA, limit: 10, ops: [op], settledSeq: 0, restoreEpoch: 0, page: null,
+        items: [{ entityKind: op.entityKind, entityId: op.entityId, revision: 1, digest: op.digest, offset: 0 }] };
+      for (const m of ['open', 'push', 'lookup', 'pull', 'snapshot', 'completeReconcile', 'content'] as const) {
         const res = await rawRpc(m, token, forged);
         assert.equal(res.json.message, 'anychess_sync:owner_mismatch', m);
       }
       // Same installation id and operation id under B's own identity.
       const rb = await rawInstall(sb.transport(), B.id, 'preview', installA);
       assert.deepEqual((await rb.t.lookup({ ...rb.at, ops: [op] })).results, [null]);
+      assert.deepEqual((await rb.t.content({ ...rb.at, items: forged.items })).chunks, [{ ...forged.items[0], missing: true }]);
       await assert.rejects(rb.t.pull({ ...rb.at, cursor: cursorA, limit: 10 }), code('cursor_expired'));
       assert.equal((await rb.t.pull({ ...rb.at, cursor: rb.cursor, limit: 10 })).entities.length, 0);
       const [own] = (await rb.t.push({ ...rb.at, settledSeq: 0, ops: [op] })).results;
       assert.equal(own!.outcome === 'applied' && own.replayed, false);
 
-      for (const table of ['spaces', 'installations', 'entities', 'receipts', 'anchors', 'entity_kinds']) {
+      for (const table of ['spaces', 'installations', 'entities', 'receipts', 'anchors', 'entity_kinds', 'versions', 'blobs', 'service']) {
         assert.equal((await rawHttp(`/rest/v1/${table}`, { token, headers: { 'Accept-Profile': 'anychess_sync' } })).status, 406);
         assert.equal((await rawHttp(`/rest/v1/${table}`, { token })).status, 404);
       }
@@ -100,7 +102,7 @@ describe('05D.2A account isolation', () => {
       const visible = sql(`begin; select set_config('request.jwt.claims', '{"sub":"${B.id}"}', true); set local role anychess_sync_writer; select count(distinct user_id) || ':' || min(user_id::text) from anychess_sync.entities; rollback;`);
       assert.ok(visible.endsWith(`1:${B.id}`), visible);
       const fns = rows<{ proname: string }>(`select proname from pg_proc where pronamespace = 'anychess_sync'::regnamespace and has_function_privilege('authenticated', oid, 'execute') order by 1`);
-      assert.deepEqual(fns.map((f) => f.proname), ['complete_reconcile', 'lookup', 'open', 'pull', 'push', 'snapshot']);
+      assert.deepEqual(fns.map((f) => f.proname), ['complete_reconcile', 'content', 'lookup', 'open', 'pull', 'push', 'snapshot']);
       assert.equal(sql(`select count(*) from pg_proc where proname like 'anychess_sync_v1_%' and has_function_privilege('anon', oid, 'execute');`), '0');
     });
   });
@@ -121,7 +123,7 @@ describe('05D.2A account isolation', () => {
       const dev2 = await w.install(A, { app: 'dev' });
       await dev2.sync();
       assert.ok(await dev2.store.getGame(d.id));
-      await assert.rejects(dev.session.transport({ appId: 'preview' }).open({ protocol: 1, expectedUserId: A.id, appId: 'dev', installId: 'x', restoreEpoch: 0, cursor: null, settledSeq: 0 }), code('unsupported_app'));
+      await assert.rejects(dev.session.transport({ appId: 'preview' }).open({ protocol: 2, expectedUserId: A.id, appId: 'dev', installId: 'x', restoreEpoch: 0, cursor: null, settledSeq: 0 }), code('unsupported_app'));
       const cursorPreview = (await preview.db.getFirst<{ pull_cursor: string }>('SELECT pull_cursor FROM sync_checkpoint'))!.pull_cursor;
       const rd = await rawInstall(dev.transport, A.id, 'dev', 'raw-dev');
       await assert.rejects(rd.t.pull({ ...rd.at, cursor: cursorPreview, limit: 5 }), code('cursor_expired'));

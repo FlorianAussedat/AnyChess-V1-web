@@ -3,6 +3,7 @@
  * access token of one signed-in user. While product sync is disabled it only
  * reaches a loopback Supabase stack.
  */
+import type { SessionRenewal } from '../../../cloud/SupabaseCloud.ts';
 import type { SessionEnsureResult } from '../../../cloud/types.ts';
 import { SqlitePreviewError } from '../../errors.ts';
 import {
@@ -17,12 +18,16 @@ import {
   type SyncTransport,
 } from './contract.ts';
 import { createRpcSyncTransport, type RpcCaller, type RpcFailure } from './rpcTransport.ts';
+import { collect, nowMs } from './metrics.ts';
 import { InvalidSyncResponse } from './validate.ts';
 
 /** The part of SupabaseCloudAuth this transport relies on. */
 export interface SupabaseSyncAuth {
   ensureAccessToken(): Promise<SessionEnsureResult>;
   refreshSession(): Promise<boolean>;
+  /** Preferred over refreshSession: it tells an outage from a refusal. */
+  renewSession?(): Promise<SessionRenewal>;
+  renewalLimit?(): Pick<SessionRenewal, 'retryAfter' | 'observedAt'> | null;
   getUser(): Promise<{ id: string } | null>;
 }
 
@@ -30,8 +35,13 @@ export type SupabaseSyncExchange = {
   rpc: string;
   status: number;
   requestBytes: number;
+  /** Body bytes received, including those of an interrupted response. */
   responseBytes: number;
   durationMs: number;
+  /** Bytes handed to the decoder and accepted as JSON. */
+  processedBytes?: number;
+  outcome?: 'complete' | 'partial' | 'failed' | 'too_large' | 'decode_error';
+  decodeMs?: number;
 };
 
 export type SupabaseSyncTransportOptions = {
@@ -46,24 +56,26 @@ export type SupabaseSyncTransportOptions = {
   fetch?: typeof fetch;
   observe?: (exchange: SupabaseSyncExchange) => void;
   harness?: boolean;
+  now?: () => number;
 };
 
-/** JSON escaping turns one payload byte into at most six. */
-const ESCAPE = 6;
 export const SUPABASE_SYNC_LIMITS = {
   timeoutMs: 30_000,
-  requestBytes: SYNC_LIMITS.pushBytes * ESCAPE + 64 * 1024,
-  pageBytes: SYNC_LIMITS.pullBytes * ESCAPE + 64 * 1024,
-  /** Every operation of a batch may come back as a conflict carrying a remote entity. */
-  resultBytes: SYNC_LIMITS.pushOps * (SYNC_LIMITS.payloadBytes * ESCAPE + 4096),
+  /** One operation of the largest payload, fully escaped, plus its envelope. */
+  requestBytes: Math.max(SYNC_LIMITS.requestBytes, SYNC_LIMITS.payloadBytes * 6) + 64 * 1024,
+  pageBytes: SYNC_LIMITS.responseBytes,
+  resultBytes: SYNC_LIMITS.resultBytes,
   smallBytes: 64 * 1024,
 } as const;
 
 const METHODS = new Map(Object.entries(SYNC_RPC).map(([method, name]) => [name, method as keyof SyncTransport]));
 
-function responseLimit(method: keyof SyncTransport): number {
+function responseLimit(method: keyof SyncTransport, scope: { maxBytes?: unknown }): number {
   if (method === 'push' || method === 'lookup') return SUPABASE_SYNC_LIMITS.resultBytes;
-  if (method === 'pull' || method === 'snapshot') return SUPABASE_SYNC_LIMITS.pageBytes;
+  if (method === 'pull' || method === 'snapshot' || method === 'content') {
+    const asked = scope.maxBytes;
+    return typeof asked === 'number' && asked >= SYNC_LIMITS.minResponseBytes && asked < SUPABASE_SYNC_LIMITS.pageBytes ? asked : SUPABASE_SYNC_LIMITS.pageBytes;
+  }
   return SUPABASE_SYNC_LIMITS.smallBytes;
 }
 
@@ -105,47 +117,76 @@ function assertPublicKey(key: string) {
   throw new SqlitePreviewError('sqlitepreview_remote_sync_key');
 }
 
-function retryAfter(value: string | null): number | undefined {
-  if (!value) return undefined;
-  const seconds = Number(value);
-  if (Number.isFinite(seconds) && seconds >= 0) return seconds;
-  const date = Date.parse(value);
-  return Number.isFinite(date) ? Math.max(0, (date - Date.now()) / 1000) : undefined;
+const HTTP_DATE = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/;
+
+/** Retry-After in seconds (RFC 9110): delay-seconds or an IMF-fixdate. Anything else is ignored. */
+export function parseRetryAfter(value: string | null | undefined, now: number): number | undefined {
+  const text = value?.trim();
+  if (!text) return undefined;
+  if (/^\d{1,10}$/.test(text)) return Number(text);
+  if (!HTTP_DATE.test(text)) return undefined;
+  const date = Date.parse(text);
+  return Number.isFinite(date) ? Math.max(0, Math.ceil((date - now) / 1000)) : undefined;
 }
 
-async function readBody(response: Response, limit: number): Promise<{ text: string; bytes: number }> {
+class TooLarge extends InvalidSyncResponse {
+  constructor() {
+    super('response_too_large');
+  }
+}
+
+type Reading = { bytes: number; decodeMs: number };
+
+/**
+ * Reads a body incrementally and stops at `limit` decoded bytes. The count is
+ * taken after any transfer decompression, so a compressed body cannot exceed it.
+ */
+async function readBody(response: Response, limit: number, reading: Reading): Promise<string> {
   const declared = Number(response.headers.get('content-length') ?? 0);
-  if (declared > limit) throw new InvalidSyncResponse('response_too_large');
+  if (declared > limit) {
+    await response.body?.cancel?.().catch(() => undefined);
+    throw new TooLarge();
+  }
   const reader = response.body?.getReader?.();
   if (!reader) {
-    const text = await response.text();
-    const bytes = utf8Length(text);
-    if (bytes > limit) throw new InvalidSyncResponse('response_too_large');
-    return { text, bytes };
-  }
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    bytes += value.byteLength;
-    if (bytes > limit) {
-      await reader.cancel().catch(() => undefined);
-      throw new InvalidSyncResponse('response_too_large');
+    // Without a stream the size can only be bounded by a declared length.
+    if (!response.headers.has('content-length') || response.headers.get('content-encoding')) {
+      if (response.status === 204 || response.body === null) return '';
+      throw new InvalidSyncResponse('response_unbounded');
     }
-    chunks.push(value);
+    const t0 = nowMs();
+    const text = await response.text();
+    reading.bytes = utf8Length(text);
+    reading.decodeMs += nowMs() - t0;
+    if (reading.bytes > limit) throw new TooLarge();
+    return text;
   }
-  const all = new Uint8Array(bytes);
-  let at = 0;
-  for (const chunk of chunks) {
-    all.set(chunk, at);
-    at += chunk.byteLength;
-  }
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const parts: string[] = [];
+  const decode = (chunk?: Uint8Array) => {
+    const t0 = nowMs();
+    try {
+      parts.push(chunk ? decoder.decode(chunk, { stream: true }) : decoder.decode());
+    } catch {
+      throw new InvalidSyncResponse('response_encoding');
+    } finally {
+      reading.decodeMs += nowMs() - t0;
+    }
+  };
   try {
-    return { text: new TextDecoder('utf-8', { fatal: true }).decode(all), bytes };
-  } catch {
-    throw new InvalidSyncResponse('response_encoding');
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      reading.bytes += value.byteLength;
+      if (reading.bytes > limit) throw new TooLarge();
+      decode(value);
+    }
+    decode();
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    throw error;
   }
+  return parts.join('');
 }
 
 export function createSupabaseSyncTransport(options: SupabaseSyncTransportOptions): SyncTransport {
@@ -155,13 +196,39 @@ export function createSupabaseSyncTransport(options: SupabaseSyncTransportOption
   const { auth, userId, appId } = options;
   if (!UUID_PATTERN.test(userId)) throw new SqlitePreviewError('sqlitepreview_sync_owner_mismatch');
   if (appId !== 'preview' && appId !== 'dev') throw new SyncTransportError('unsupported_app');
-  const send = options.fetch ?? ((input, init) => fetch(input, init));
+  // React Native's global fetch buffers whole bodies; expo/fetch exposes a stream.
+  const native = typeof navigator !== 'undefined' && navigator.product === 'ReactNative';
+  const send: typeof fetch = options.fetch ?? (native
+    ? async (input, init) => (await import('expo/fetch')).fetch(input as string, init as never) as unknown as Response
+    : (input, init) => fetch(input, init));
   const timeoutMs = options.timeoutMs ?? SUPABASE_SYNC_LIMITS.timeoutMs;
 
+  const now = options.now ?? Date.now;
+  const delayOf = (header: string | null, at: number) => {
+    const seconds = parseRetryAfter(header, at);
+    return seconds === undefined ? null : Math.max(0, at + seconds * 1000 - now());
+  };
+  const limitedError = (header: string | null, at: number) => new SyncTransportError('rate_limited', delayOf(header, at), 'refresh_unavailable');
+
   const token = async (): Promise<string> => {
-    const session = await auth.ensureAccessToken();
-    if (session.status === 'offline' || session.status === 'unavailable') throw new SyncTransportError('unavailable');
-    if (session.status !== 'ready') throw new SyncTransportError('unauthenticated');
+    let session: SessionEnsureResult;
+    try {
+      session = await auth.ensureAccessToken();
+    } catch {
+      throw new SyncTransportError('unavailable', null, 'refresh_unavailable');
+    }
+    if (session.status === 'absent') {
+      const user = await auth.getUser();
+      if (user && user.id !== userId) throw new SyncTransportError('owner_mismatch');
+    }
+    if (session.status === 'offline') throw new SyncTransportError('unavailable', null, 'offline');
+    if (session.status === 'unavailable') {
+      const limited = auth.renewalLimit?.();
+      if (limited) throw limitedError(limited.retryAfter, limited.observedAt);
+      throw new SyncTransportError('unavailable', null, 'refresh_unavailable');
+    }
+    if (session.status === 'expired') throw new SyncTransportError('unauthenticated', null, 'auth_refused');
+    if (session.status !== 'ready') throw new SyncTransportError('unauthenticated', null, 'session_expired');
     if (session.userId !== userId) throw new SyncTransportError('owner_mismatch');
     const body = claims(session.token);
     if (!body || body.role !== 'authenticated') throw new SyncTransportError('unauthenticated');
@@ -175,10 +242,43 @@ export function createSupabaseSyncTransport(options: SupabaseSyncTransportOption
     if (user.id !== userId) throw new SyncTransportError('owner_mismatch');
   };
 
-  const exchange = async (name: string, body: string, bearer: string, limit: number) => {
+  const renew = async () => {
+    if (!auth.renewSession) {
+      let ok = false;
+      try { ok = await auth.refreshSession(); } catch { throw new SyncTransportError('unavailable', null, 'refresh_unavailable'); }
+      await stillSignedIn();
+      if (!ok) throw new SyncTransportError('unauthenticated', null, 'auth_refused');
+      return;
+    }
+    let renewal: SessionRenewal;
+    try {
+      renewal = await auth.renewSession();
+    } catch {
+      await stillSignedIn();
+      throw new SyncTransportError('unavailable', null, 'refresh_unavailable');
+    }
+    const user = await auth.getUser();
+    if (user && user.id !== userId) throw new SyncTransportError('owner_mismatch');
+    if (renewal.outcome === 'renewed') return;
+    if (renewal.outcome === 'refused') throw new SyncTransportError('unauthenticated', null, 'auth_refused');
+    if (renewal.outcome === 'offline') throw new SyncTransportError('unavailable', null, 'offline');
+    if (renewal.rateLimited) throw limitedError(renewal.retryAfter, renewal.observedAt);
+    throw new SyncTransportError('unavailable', delayOf(renewal.retryAfter, renewal.observedAt), 'refresh_unavailable');
+  };
+
+  type Exchange = { status: number; retry: number | undefined; text: string; report: (o: SupabaseSyncExchange['outcome'], processed: number, decode: number) => void };
+
+  const exchange = async (name: string, body: string, requestBytes: number, bearer: string, limit: number): Promise<Exchange> => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const started = Date.now();
+    const started = nowMs();
+    const reading: Reading = { bytes: 0, decodeMs: 0 };
+    let status = 0;
+    const report: Exchange['report'] = (outcome, processedBytes, decode) =>
+      collect(options.observe, () => ({
+        rpc: name, status, requestBytes, responseBytes: reading.bytes, durationMs: Math.round(nowMs() - started),
+        processedBytes, outcome, decodeMs: reading.decodeMs + decode,
+      }));
     const work = (async () => {
       const response = await send(`${origin}/rest/v1/rpc/${name}`, {
         method: 'POST',
@@ -187,11 +287,19 @@ export function createSupabaseSyncTransport(options: SupabaseSyncTransportOption
         body,
         signal: controller.signal,
       });
-      const read = await readBody(response, response.ok ? limit : SUPABASE_SYNC_LIMITS.smallBytes);
-      return { status: response.status, retry: retryAfter(response.headers.get('retry-after')), ...read };
+      status = response.status;
+      const retry = parseRetryAfter(response.headers.get('retry-after'), now());
+      let text = '';
+      try {
+        text = await readBody(response, response.ok ? limit : SUPABASE_SYNC_LIMITS.smallBytes, reading);
+      } catch (error) {
+        // The status of a refusal is enough when its body cannot be read.
+        if (response.ok || !(error instanceof InvalidSyncResponse)) throw error;
+      }
+      return { status, retry, text, report };
     })();
     try {
-      const result = await Promise.race([
+      return await Promise.race([
         work,
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
@@ -200,12 +308,10 @@ export function createSupabaseSyncTransport(options: SupabaseSyncTransportOption
           }, timeoutMs);
         }),
       ]);
-      options.observe?.({ rpc: name, status: result.status, requestBytes: utf8Length(body), responseBytes: result.bytes, durationMs: Date.now() - started });
-      return result;
     } catch (error) {
       controller.abort();
       work.catch(() => undefined);
-      options.observe?.({ rpc: name, status: 0, requestBytes: utf8Length(body), responseBytes: 0, durationMs: Date.now() - started });
+      report(error instanceof TooLarge ? 'too_large' : error instanceof InvalidSyncResponse ? 'decode_error' : reading.bytes > 0 ? 'partial' : 'failed', 0, 0);
       throw error;
     } finally {
       clearTimeout(timer);
@@ -215,30 +321,53 @@ export function createSupabaseSyncTransport(options: SupabaseSyncTransportOption
   const rpc: RpcCaller = async (name, args) => {
     const method = METHODS.get(name);
     if (!method) throw new SyncTransportError('unsupported_protocol');
-    const scope = args.p_request as SyncRequestScope;
+    const scope = args.p_request as SyncRequestScope & { maxBytes?: unknown };
     if (scope.expectedUserId !== userId) throw new SyncTransportError('owner_mismatch');
     if (scope.appId !== appId) throw new SyncTransportError('unsupported_app');
     const body = JSON.stringify(args);
-    if (utf8Length(body) > SUPABASE_SYNC_LIMITS.requestBytes) throw new SyncTransportError('batch_too_large');
+    const requestBytes = utf8Length(body);
+    if (requestBytes > SUPABASE_SYNC_LIMITS.requestBytes) throw new SyncTransportError('batch_too_large');
+    const limit = responseLimit(method, scope);
 
     let bearer = await token();
-    let result = await exchange(name, body, bearer, responseLimit(method));
-    await stillSignedIn();
+    let result = await exchange(name, body, requestBytes, bearer, limit);
+    try {
+      await stillSignedIn();
+    } catch (error) {
+      result.report('complete', 0, 0);
+      throw error;
+    }
     if (result.status === 401) {
       // PostgREST refuses the token before running the function, so one retry is safe.
-      if (!(await auth.refreshSession())) throw new SyncTransportError('unauthenticated');
+      result.report('complete', 0, 0);
+      await renew();
       bearer = await token();
-      result = await exchange(name, body, bearer, responseLimit(method));
-      await stillSignedIn();
+      result = await exchange(name, body, requestBytes, bearer, limit);
+      try {
+        await stillSignedIn();
+      } catch (error) {
+        result.report('complete', 0, 0);
+        throw error;
+      }
+      if (result.status === 401) {
+        result.report('complete', 0, 0);
+        throw new SyncTransportError('unauthenticated', null, 'auth_refused');
+      }
     }
 
     let parsed: unknown = null;
+    const success = result.status >= 200 && result.status < 300;
+    const t0 = nowMs();
     try {
       parsed = JSON.parse(result.text);
     } catch {
-      if (result.status >= 200 && result.status < 300) throw new InvalidSyncResponse('response_json');
+      if (success) {
+        result.report('decode_error', 0, nowMs() - t0);
+        throw new InvalidSyncResponse('response_json');
+      }
     }
-    if (result.status >= 200 && result.status < 300) return { data: parsed, error: null };
+    result.report('complete', utf8Length(result.text), nowMs() - t0);
+    if (success) return { data: parsed, error: null };
     const failure = (parsed && typeof parsed === 'object' ? parsed : {}) as { message?: unknown; code?: unknown };
     const error: RpcFailure = {
       status: result.status,

@@ -9,11 +9,13 @@
  */
 import type { OpeningsSqlDatabase } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { backupDirname, joinBackupPath } from '../backupFs.ts';
+import { fileDigest } from '../backupStream.ts';
 import { SQLITE_PREVIEW_META } from '../constants.ts';
 import { SqlitePreviewError } from '../errors.ts';
 import { sqliteCloudLogicalDigest } from '../sqliteCloudLogicalDigest.ts';
 import type { GenerationBackupRuntime } from '../generationBackupProtocol.ts';
 import { syncAppIdFromEnv } from './appId.ts';
+import { collectPreservedMeta, deleteMetaPrefix, EPOCH_META, isArchivedAck, PRESERVED_META } from './technical.ts';
 import {
   assertSyncFoundationScope,
   migrateSqlitePreviewSchema,
@@ -79,6 +81,8 @@ export type PreservedSyncState = {
   conflicts: SyncConflictVersion[];
   tombstones: TombstoneRow[];
   entities: EntityRow[];
+  /** Conflict links and unresolved conflict descriptors. Absent from older journals. */
+  technical?: Array<{ key: string; value: string }>;
 };
 
 export type SyncReconcileJournal = {
@@ -140,7 +144,9 @@ export async function captureSyncStateBeforeRestore(db: OpeningsSqlDatabase): Pr
   await assertSyncFoundationScope(db, ownerId);
   const appId = (await readSyncMeta(db, SYNC_META_APP_ID))!;
   const ops = plain(await db.getAll<SyncOutboxRow>('SELECT * FROM sync_outbox ORDER BY seq ASC'));
+  const technical = await collectPreservedMeta(db);
   return {
+    ...(technical.length ? { technical } : {}),
     ownerId,
     appId,
     installId: await readSyncMeta(db, SYNC_META_INSTALL_ID),
@@ -160,7 +166,7 @@ function sameOperation(left: SyncOutboxRow, right: SyncOutboxRow): boolean {
   return (
     left.owner_id === right.owner_id &&
     left.app_id === right.app_id &&
-    left.payload === right.payload &&
+    (left.payload === right.payload || isArchivedAck(left) || isArchivedAck(right)) &&
     left.digest === right.digest &&
     Number(left.local_revision) === Number(right.local_revision) &&
     Number(left.base_revision) === Number(right.base_revision) &&
@@ -224,6 +230,15 @@ async function reconcileIn(tx: OpeningsSqlDatabase, preserved: PreservedSyncStat
   );
 
   for (const version of preserved.conflicts) await insertSyncConflictVersion(tx, version);
+  for (const prefix of EPOCH_META) {
+    if (prefix.endsWith(':')) await deleteMetaPrefix(tx, prefix);
+    else await tx.run('DELETE FROM sync_meta WHERE key = ?', [prefix]);
+  }
+  for (const { key, value } of preserved.technical ?? []) {
+    if (!PRESERVED_META.some((p) => key.startsWith(p))) throw new SqlitePreviewError('sqlitepreview_sync_meta_invalid');
+    // The device's own record of a conflict wins over the older copy in the backup.
+    await writeSyncMeta(tx, key, value);
+  }
 
   const restored = new Map(
     (await tx.getAll<SyncOutboxRow>('SELECT * FROM sync_outbox ORDER BY seq ASC')).map((row) => [row.op_id, row]),
@@ -297,7 +312,10 @@ async function reconcileIn(tx: OpeningsSqlDatabase, preserved: PreservedSyncStat
         `UPDATE sync_outbox SET status = 'acked', ack_proof = ?, attempt_count = ?, updated_at = ? WHERE op_id = ?`,
         [acked.ack_proof, attempts, acked.updated_at, op.op_id],
       );
-      if (isHeld(op) || isHeld(existing)) await rememberSyncVersion(tx, op, 'local', 'conflict', now);
+      if (isHeld(op) || isHeld(existing)) await rememberSyncVersion(tx, isArchivedAck(op) ? existing : op, 'local', 'conflict', now);
+      if (isArchivedAck(op) && !isArchivedAck(existing)) {
+        await tx.run('UPDATE sync_outbox SET payload = ? WHERE op_id = ?', [op.payload, op.op_id]);
+      }
       continue;
     }
     if (isHeld(op) || isHeld(existing)) {
@@ -403,11 +421,16 @@ async function reconcileDivergent(
       ? { ...keeper, seq: restored.seq }
       : isolated(keeper, keeper.op_id, Number(restored.seq)),
   );
-  await rememberSyncVersion(tx, keeper, keeperOrigin, reason, ctx.now);
+  if (isArchivedAck(keeper)) {
+    const payload = JSON.stringify({ op_id: keeper.op_id, digest: keeper.digest, ack_proof: keeper.ack_proof, archived: true });
+    await rememberSyncVersion(tx, { ...keeper, payload }, keeperOrigin, reason, ctx.now);
+  } else await rememberSyncVersion(tx, keeper, keeperOrigin, reason, ctx.now);
 
   if (other.status === 'acked') {
     // Two different acknowledgements for one op_id: keep the second proof verbatim.
-    const payload = JSON.stringify({ op_id: other.op_id, digest: other.digest, ack_proof: other.ack_proof, payload: other.payload });
+    const payload = JSON.stringify(isArchivedAck(other)
+      ? { op_id: other.op_id, digest: other.digest, ack_proof: other.ack_proof, archived: true }
+      : { op_id: other.op_id, digest: other.digest, ack_proof: other.ack_proof, payload: other.payload });
     await rememberSyncVersion(tx, { ...other, payload }, otherOrigin, 'divergent_acknowledgement', ctx.now);
     return;
   }
@@ -613,7 +636,7 @@ async function fingerprint(db: OpeningsSqlDatabase): Promise<string> {
 }
 
 async function fileSha(runtime: GenerationBackupRuntime, path: string): Promise<string> {
-  return runtime.sha256(await runtime.fs.readBytes(path));
+  return (await fileDigest(runtime, path)).sha256;
 }
 
 /** Capture the closed active database and publish the reconciliation journal before any swap. */
