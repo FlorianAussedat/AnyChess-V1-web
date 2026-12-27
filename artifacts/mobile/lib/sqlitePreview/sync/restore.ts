@@ -566,6 +566,12 @@ async function clearJournal(runtime: GenerationBackupRuntime, root: string, acti
   }
 }
 
+/** Only after the account database itself was purged. */
+export async function clearPurgedSyncReconcile(runtime: GenerationBackupRuntime, root: string, activeDb: string) {
+  if (await runtime.fs.exists(activeDb)) throw new SqlitePreviewError('sqlitepreview_sync_reconcile_identity_mismatch');
+  if (await syncReconcilePending(runtime, root, activeDb)) await clearJournal(runtime, root, activeDb);
+}
+
 async function withDatabase<T>(
   runtime: GenerationBackupRuntime,
   path: string,

@@ -121,7 +121,7 @@ export async function removeIncompleteAccountDatabase(databaseName: string): Pro
     throw new Error('sqlitepreview_refuse_guest_delete');
   }
   const FileSystem = await loadFs();
-  for (const suffix of ['', '-wal', '-shm', '-journal', '.sync-required', '.sync-required.tmp']) {
+  for (const suffix of ['', '-wal', '-shm', '-journal']) {
     const uri = normalizeAndroidFileUri(await canonicalDatabaseUri(`${databaseName}${suffix}`));
     await FileSystem.deleteAsync(uri, { idempotent: true });
   }

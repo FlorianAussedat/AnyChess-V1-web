@@ -278,6 +278,13 @@ export async function purgeNativeRemoteAccount(userId: string): Promise<void> {
   const current = admittedGuestSpace();
   if (current?.owner === owner) await signOutNativeSqlitePreviewAccount();
   await removeIncompleteAccountDatabase(databaseNameForOwner(owner));
+  const native = await import('./nativeBackupRuntime.ts');
+  const { clearPurgedSyncReconcile } = await import('./sync/restore.ts');
+  await clearPurgedSyncReconcile(
+    native.createNativeGenerationBackupRuntime(),
+    await native.nativeOwnerBackupRoot(owner),
+    await native.nativeOwnerDatabasePath(owner),
+  );
 }
 
 export async function reconcileNativeAuthOwner(userId: string | null): Promise<void> {
