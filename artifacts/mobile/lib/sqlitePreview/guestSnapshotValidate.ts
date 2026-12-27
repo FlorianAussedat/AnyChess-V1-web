@@ -296,7 +296,7 @@ export async function validateGuestSnapshot(
     generation !== SQLITE_PREVIEW_GENERATION ||
     owner !== expectedOwner ||
     origin !== SQLITE_PREVIEW_ORIGIN ||
-    schema !== SQLITE_PREVIEW_SCHEMA
+    (schema !== SQLITE_PREVIEW_SCHEMA && schema !== '1')
   ) {
     throw new Error('sqlitepreview_backup_identity_mismatch');
   }

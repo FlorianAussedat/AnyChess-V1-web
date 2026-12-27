@@ -6,7 +6,7 @@
 import type { OpeningsSqlDatabase } from '../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { sha256Bytes } from './backupDigest.ts';
 
-export const SQLITE_CLOUD_LOGICAL_DIGEST_VERSION = 1;
+export const SQLITE_CLOUD_LOGICAL_DIGEST_VERSION = 2;
 
 const PAGE = 100;
 
@@ -120,10 +120,14 @@ export async function sqliteCloudLogicalDigest(db: OpeningsSqlDatabase): Promise
     );
   }
   if (await tableExists(db, 'game_annotations')) {
+    const annotationColumns = await db.getAll<{ name: string }>('PRAGMA table_info(game_annotations)');
+    const hasRevision = annotationColumns.some((column) => column.name === 'revision');
     parts.push(
       await hashQuery(
         db,
-        'SELECT workspace_id, generation, game_id, kind, payload_json, updated_at FROM game_annotations',
+        hasRevision
+          ? 'SELECT workspace_id, generation, game_id, kind, payload_json, updated_at, revision FROM game_annotations'
+          : 'SELECT workspace_id, generation, game_id, kind, payload_json, updated_at FROM game_annotations',
         'workspace_id, generation, game_id, kind',
       ),
     );

@@ -14,7 +14,9 @@ export const SQLITE_PREVIEW_VALIDATED_FILE = 'space.validated.json';
 
 export const SQLITE_PREVIEW_ORIGIN = 'native_blank_v1';
 export const SQLITE_PREVIEW_OWNER = 'guest';
-export const SQLITE_PREVIEW_SCHEMA = '1';
+export const SQLITE_PREVIEW_SCHEMA = '2';
+/** Schema written by Preview vc5. Opened databases migrate to schema 2. */
+export const SQLITE_PREVIEW_SCHEMA_V1 = '1';
 export const SQLITE_PREVIEW_GENERATION = '1';
 
 export const SQLITE_PREVIEW_META = {

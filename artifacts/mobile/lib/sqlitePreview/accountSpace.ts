@@ -17,6 +17,7 @@ import {
 } from './constants.ts';
 import { SqlitePreviewError } from './errors.ts';
 import { assertSpaceRowsBelong, readNativeIdentity } from './schemaGuard.ts';
+import { installSyncFoundation } from './sync/migrate.ts';
 import type { GuestSpaceResult } from './guestSpace.ts';
 import { isAccountOwnerId } from './ownerFiles.ts';
 
@@ -37,6 +38,7 @@ export async function createAccountSpace(
   await db.withTransaction(async (tx) => {
     await ensureOpeningsSchema(tx);
     await ensureGameLibrarySchema(tx);
+    await installSyncFoundation(tx);
     await upsertMeta(tx, SQLITE_PREVIEW_META.origin, SQLITE_PREVIEW_ORIGIN);
     await upsertMeta(tx, SQLITE_PREVIEW_META.spaceId, spaceId);
     await upsertMeta(tx, SQLITE_PREVIEW_META.owner, owner);

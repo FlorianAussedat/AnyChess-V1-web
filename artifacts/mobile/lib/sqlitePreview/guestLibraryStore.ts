@@ -25,6 +25,9 @@ import { SqlitePreviewError } from './errors.ts';
 import { withGuestDatabase } from './guestAccess.ts';
 import { ensureGuestLibrary } from './guestLibrary.ts';
 import { assertOwnerSessionActive, requireActiveOwnerSession, type OwnerSessionContext } from './ownerSessionContext.ts';
+import { annotationEntityId, annotationFingerprint, projectMoveComments } from './sync/annotations.ts';
+import { recordLibrarySync } from './sync/recordLibrary.ts';
+import { SQLITE_PREVIEW_META } from './constants.ts';
 
 const GENERATION = Number(SQLITE_PREVIEW_GENERATION);
 
@@ -258,6 +261,12 @@ function sortGames(games: ImportedChessGame[], folderId?: string | null): Import
   return [...rows].sort((a, b) => (b.source.importedAt ?? 0) - (a.source.importedAt ?? 0));
 }
 
+async function ownerOf(db: OpeningsSqlDatabase): Promise<string> {
+  const row = await db.getFirst<{ value: string }>('SELECT value FROM meta WHERE key = ?', [SQLITE_PREVIEW_META.owner]);
+  if (!row?.value) throw inputError('sqlitepreview_identity_incoherent');
+  return row.value;
+}
+
 async function insertGame(
   db: OpeningsSqlDatabase,
   spaceId: string,
@@ -267,6 +276,10 @@ async function insertGame(
   const now = Date.now();
   const raw = game.source.rawPgn ?? '';
   const rawSha = await sha256Hex(raw);
+  const comments = game.moves
+    .filter((move) => (move.comment ?? '').trim())
+    .map((move) => ({ ply: move.ply, comment: move.comment!.trim() }));
+  const annotationFp = await annotationFingerprint(comments);
   await db.run(
     `INSERT INTO games (
       workspace_id, generation, id, folder_id, display_name, moves_fingerprint, content_fingerprint,
@@ -281,7 +294,7 @@ async function insertGame(
       game.displayName ?? null,
       game.fingerprint,
       game.fingerprint,
-      'none',
+      annotationFp,
       JSON.stringify(game.headers),
       game.initialFen,
       JSON.stringify(game.moves),
@@ -300,6 +313,28 @@ async function insertGame(
      VALUES (?, ?, ?, ?, ?, ?)`,
     [spaceId, GENERATION, game.id, raw, rawSha, JSON.stringify({ source: 'sqlitepreview-library' })],
   );
+  const projected = await projectMoveComments(db, spaceId, GENERATION, game.id, game.moves, now);
+  const ownerId = await ownerOf(db);
+  await recordLibrarySync(db, {
+    ownerId,
+    entityKind: 'game',
+    entityId: game.id,
+    opKind: 'create',
+    localRevision: 1,
+    payload: { id: game.id, folderId, displayName: game.displayName ?? null },
+    parentId: folderId,
+  });
+  for (const comment of projected) {
+    await recordLibrarySync(db, {
+      ownerId,
+      entityKind: 'annotation',
+      entityId: annotationEntityId(game.id, comment.ply),
+      opKind: 'create',
+      localRevision: comment.revision,
+      payload: { gameId: game.id, ply: comment.ply, comment: comment.comment },
+      parentId: game.id,
+    });
+  }
 }
 
 class GuestGameLibraryStore {
@@ -445,12 +480,23 @@ class GuestGameLibraryStore {
     const id = newId('folder');
     const now = Date.now();
     await withLibrary(this.session, async (db, spaceId) => {
-      await db.run(
-        `INSERT INTO game_folders
-          (workspace_id, generation, id, name, parent_id, system_key, sort_index, created_at, updated_at, revision)
-         VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, 1)`,
-        [spaceId, GENERATION, id, trimmed, parentId, now, now],
-      );
+      await db.withTransaction(async (tx) => {
+        await tx.run(
+          `INSERT INTO game_folders
+            (workspace_id, generation, id, name, parent_id, system_key, sort_index, created_at, updated_at, revision)
+           VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, 1)`,
+          [spaceId, GENERATION, id, trimmed, parentId, now, now],
+        );
+        await recordLibrarySync(tx, {
+          ownerId: await ownerOf(tx),
+          entityKind: 'folder',
+          entityId: id,
+          opKind: 'create',
+          localRevision: 1,
+          payload: { id, name: trimmed, parentId },
+          parentId,
+        });
+      });
     });
     const folder = await this.getFolder(id);
     if (!folder) throw inputError('sqlitepreview_folder_missing');
@@ -463,11 +509,25 @@ class GuestGameLibraryStore {
     const folder = await this.getFolder(id);
     if (!folder || isUnfiledGameFolder(folder)) return null;
     await withLibrary(this.session, async (db, spaceId) => {
-      await db.run(
-        `UPDATE game_folders SET name = ?, updated_at = ?, revision = revision + 1
-         WHERE workspace_id = ? AND generation = ? AND id = ?`,
-        [trimmed, Date.now(), spaceId, GENERATION, id],
-      );
+      await db.withTransaction(async (tx) => {
+        await tx.run(
+          `UPDATE game_folders SET name = ?, updated_at = ?, revision = revision + 1
+           WHERE workspace_id = ? AND generation = ? AND id = ?`,
+          [trimmed, Date.now(), spaceId, GENERATION, id],
+        );
+        const row = await tx.getFirst<{ revision: number }>(
+          'SELECT revision FROM game_folders WHERE workspace_id = ? AND generation = ? AND id = ?',
+          [spaceId, GENERATION, id],
+        );
+        await recordLibrarySync(tx, {
+          ownerId: await ownerOf(tx),
+          entityKind: 'folder',
+          entityId: id,
+          opKind: 'rename',
+          localRevision: Number(row?.revision ?? 1),
+          payload: { id, name: trimmed },
+        });
+      });
     });
     return this.getFolder(id);
   }
@@ -530,6 +590,14 @@ class GuestGameLibraryStore {
               (workspace_id, generation, id, entity_kind, deleted_at) VALUES (?, ?, ?, 'folder', ?)`,
             [spaceId, GENERATION, id, now],
           );
+          await recordLibrarySync(tx, {
+            ownerId: await ownerOf(tx),
+            entityKind: 'folder',
+            entityId: id,
+            opKind: 'delete',
+            localRevision: 1,
+            payload: { id, deleted: true },
+          });
         }
       });
     });
@@ -542,11 +610,26 @@ class GuestGameLibraryStore {
     if (!(await this.getFolder(destination))) throw inputError('sqlitepreview_folder_missing');
     if (!(await this.getGame(gameId))) throw inputError('sqlitepreview_game_missing');
     await withLibrary(this.session, async (db, spaceId) => {
-      await db.run(
-        `UPDATE games SET folder_id = ?, updated_at = ?, revision = revision + 1
-         WHERE workspace_id = ? AND generation = ? AND id = ?`,
-        [destination, Date.now(), spaceId, GENERATION, gameId],
-      );
+      await db.withTransaction(async (tx) => {
+        await tx.run(
+          `UPDATE games SET folder_id = ?, updated_at = ?, revision = revision + 1
+           WHERE workspace_id = ? AND generation = ? AND id = ?`,
+          [destination, Date.now(), spaceId, GENERATION, gameId],
+        );
+        const row = await tx.getFirst<{ revision: number }>(
+          'SELECT revision FROM games WHERE workspace_id = ? AND generation = ? AND id = ?',
+          [spaceId, GENERATION, gameId],
+        );
+        await recordLibrarySync(tx, {
+          ownerId: await ownerOf(tx),
+          entityKind: 'game',
+          entityId: gameId,
+          opKind: 'move',
+          localRevision: Number(row?.revision ?? 1),
+          payload: { id: gameId, folderId: destination },
+          parentId: destination,
+        });
+      });
     });
     return this.getGame(gameId);
   }
@@ -556,11 +639,25 @@ class GuestGameLibraryStore {
     if (!trimmed) throw inputError('sqlitepreview_game_name_empty');
     if (!(await this.getGame(gameId))) return null;
     await withLibrary(this.session, async (db, spaceId) => {
-      await db.run(
-        `UPDATE games SET display_name = ?, updated_at = ?, revision = revision + 1
-         WHERE workspace_id = ? AND generation = ? AND id = ?`,
-        [trimmed, Date.now(), spaceId, GENERATION, gameId],
-      );
+      await db.withTransaction(async (tx) => {
+        await tx.run(
+          `UPDATE games SET display_name = ?, updated_at = ?, revision = revision + 1
+           WHERE workspace_id = ? AND generation = ? AND id = ?`,
+          [trimmed, Date.now(), spaceId, GENERATION, gameId],
+        );
+        const row = await tx.getFirst<{ revision: number }>(
+          'SELECT revision FROM games WHERE workspace_id = ? AND generation = ? AND id = ?',
+          [spaceId, GENERATION, gameId],
+        );
+        await recordLibrarySync(tx, {
+          ownerId: await ownerOf(tx),
+          entityKind: 'game',
+          entityId: gameId,
+          opKind: 'rename',
+          localRevision: Number(row?.revision ?? 1),
+          payload: { id: gameId, displayName: trimmed },
+        });
+      });
     });
     return this.getGame(gameId);
   }
@@ -663,10 +760,57 @@ class GuestGameLibraryStore {
             (workspace_id, generation, id, entity_kind, deleted_at) VALUES (?, ?, ?, 'game', ?)`,
           [spaceId, GENERATION, id, Date.now()],
         );
+        await recordLibrarySync(tx, {
+          ownerId: await ownerOf(tx),
+          entityKind: 'game',
+          entityId: id,
+          opKind: 'delete',
+          localRevision: 1,
+          payload: { id, deleted: true },
+        });
       });
     });
     this.viewEpoch += 1;
     return this.getSnapshot();
+  }
+
+  async updateGameMoveComment(gameId: string, ply: number, comment: string): Promise<ImportedChessGame | null> {
+    const game = await this.getGame(gameId);
+    if (!game) return null;
+    const moves = game.moves.map((move) => (move.ply === ply ? { ...move, comment: comment.trim() || undefined } : move));
+    if (!game.moves.some((move) => move.ply === ply)) throw inputError('sqlitepreview_move_missing');
+    await withLibrary(this.session, async (db, spaceId) => {
+      await db.withTransaction(async (tx) => {
+        const now = Date.now();
+        const projected = await projectMoveComments(tx, spaceId, GENERATION, gameId, moves, now);
+        const fingerprint = await annotationFingerprint(projected);
+        await tx.run(
+          `UPDATE games SET moves_json = ?, annotation_fingerprint = ?, updated_at = ?, revision = revision + 1
+           WHERE workspace_id = ? AND generation = ? AND id = ?`,
+          [JSON.stringify(moves), fingerprint, now, spaceId, GENERATION, gameId],
+        );
+        if (!comment.trim()) {
+          await tx.run(
+            `DELETE FROM game_annotations WHERE workspace_id = ? AND generation = ? AND game_id = ? AND kind = ?`,
+            [spaceId, GENERATION, gameId, `move-comment:${ply}`],
+          );
+        }
+        const row = await tx.getFirst<{ revision: number }>(
+          'SELECT revision FROM game_annotations WHERE workspace_id = ? AND generation = ? AND game_id = ? AND kind = ?',
+          [spaceId, GENERATION, gameId, `move-comment:${ply}`],
+        );
+        await recordLibrarySync(tx, {
+          ownerId: await ownerOf(tx),
+          entityKind: 'annotation',
+          entityId: annotationEntityId(gameId, ply),
+          opKind: comment.trim() ? 'update' : 'delete',
+          localRevision: Number(row?.revision ?? 1),
+          payload: { gameId, ply, comment: comment.trim() },
+          parentId: gameId,
+        });
+      });
+    });
+    return this.getGame(gameId);
   }
 
   async markAnalyzed(

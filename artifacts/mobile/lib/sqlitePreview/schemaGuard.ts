@@ -18,6 +18,8 @@ import {
 } from './constants.ts';
 import { SqlitePreviewError } from './errors.ts';
 import type { SqlitePreviewMarkers } from './filesystem.ts';
+import { migrateSqlitePreviewSchema } from './sync/migrate.ts';
+import { SYNC_FOUNDATION_INDEXES, SYNC_FOUNDATION_TABLES } from './sync/schema.ts';
 
 const REQUIRED_TABLES = [
   'meta',
@@ -32,6 +34,7 @@ const REQUIRED_TABLES = [
   'game_annotations',
   'game_deleted_entities',
   'migration_operations',
+  ...SYNC_FOUNDATION_TABLES,
 ] as const;
 
 const REQUIRED_INDEXES = [
@@ -46,10 +49,12 @@ const REQUIRED_INDEXES = [
   'idx_games_external',
   'idx_game_deleted_kind',
   'idx_migration_ops_owner',
+  ...SYNC_FOUNDATION_INDEXES,
 ] as const;
 
 const REQUIRED_COLUMNS: Record<string, readonly string[]> = {
   games: ['workspace_id', 'generation', 'id', 'folder_id', 'moves_json', 'headers_json'],
+  game_annotations: ['workspace_id', 'generation', 'game_id', 'kind', 'payload_json', 'revision'],
   game_folders: ['workspace_id', 'generation', 'id', 'name', 'parent_id'],
   game_library_meta: ['workspace_id', 'generation', 'key', 'value'],
   files: ['id', 'folder_id', 'filename', 'pgn_text'],
@@ -77,6 +82,7 @@ async function readMeta(db: OpeningsSqlDatabase, key: string): Promise<string | 
 }
 
 export async function assertAuthorizedSchema(db: OpeningsSqlDatabase): Promise<void> {
+  await migrateSqlitePreviewSchema(db);
   const version = await db.getFirst<{ user_version: number }>('PRAGMA user_version');
   if (version?.user_version !== 0) throw new SqlitePreviewError('sqlite_unknown_version');
   const foreignKeys = await db.getFirst<{ foreign_keys: number }>('PRAGMA foreign_keys');

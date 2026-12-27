@@ -27,6 +27,11 @@ import { SqlitePreviewError } from './errors.ts';
 import { joinBackupPath } from './backupFs.ts';
 import { backupSavedAtMs } from './guestBackupPresentation.ts';
 import { reloadGuestStoresAfterRestore } from './reloadGuestStoresAfterRestore.ts';
+import {
+  captureSyncStateBeforeRestore,
+  openBusinessDatabaseForSync,
+  reconcileSyncStateAfterRestore,
+} from './sync/restore.ts';
 
 export type GuestBackupRuntimeContext = {
   runtime: GenerationBackupRuntime;
@@ -138,6 +143,13 @@ export async function restoreGuestGenerationBackup(backupId: string): Promise<Ba
   const current = await context();
   const published = await readPublishedBackup(current.runtime, current.root, backupId);
   if (published.owner !== space.owner) throw new Error('sqlitepreview_restore_owner_mismatch');
+  const captureDb = await openBusinessDatabaseForSync(current.activeDb);
+  let preserved;
+  try {
+    preserved = await captureSyncStateBeforeRestore(captureDb);
+  } finally {
+    await captureDb.close();
+  }
   await beginGuestDatabaseRestore();
   let swapped = false;
   try {
@@ -152,6 +164,12 @@ export async function restoreGuestGenerationBackup(backupId: string): Promise<Ba
     swapped = true;
     endGuestDatabaseRestore();
     await rebindAfterRestore();
+    const restoredDb = await openBusinessDatabaseForSync(current.activeDb);
+    try {
+      await reconcileSyncStateAfterRestore(restoredDb, preserved);
+    } finally {
+      await restoredDb.close();
+    }
     await reloadGuestStoresAfterRestore();
     if (admittedGuestSpace()?.spaceId) {
       await readGuestDocument('anychess.preferences.user.v1');

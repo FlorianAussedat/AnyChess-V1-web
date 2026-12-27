@@ -13,8 +13,10 @@ import {
   SQLITE_PREVIEW_ORIGIN,
   SQLITE_PREVIEW_OWNER,
   SQLITE_PREVIEW_SCHEMA,
+  SQLITE_PREVIEW_SCHEMA_V1,
   SQLITE_PREVIEW_VALIDATED_FILE,
 } from './constants.ts';
+import { installSyncFoundation } from './sync/migrate.ts';
 import { SqlitePreviewError, sqlitePreviewCode } from './errors.ts';
 import {
   markersEqual,
@@ -78,7 +80,7 @@ function expectedMarkers(markers: SqlitePreviewMarkers): boolean {
     markers.origin === SQLITE_PREVIEW_ORIGIN &&
     markers.owner === SQLITE_PREVIEW_OWNER &&
     markers.generation === SQLITE_PREVIEW_GENERATION &&
-    markers.schema === SQLITE_PREVIEW_SCHEMA &&
+    (markers.schema === SQLITE_PREVIEW_SCHEMA || markers.schema === SQLITE_PREVIEW_SCHEMA_V1) &&
     markers.spaceId.length > 0
   );
 }
@@ -118,7 +120,8 @@ async function createNativeBlank(
   await db.withTransaction(async (tx) => {
     await ensureOpeningsSchema(tx);
     await ensureGameLibrarySchema(tx);
-    await stampNativeOrigin(tx, markers);
+    await installSyncFoundation(tx);
+    await stampNativeOrigin(tx, { ...markers, schema: SQLITE_PREVIEW_SCHEMA });
     await assertEmptyGuest(tx);
     await faults?.beforeCommit?.();
   });
@@ -131,7 +134,10 @@ async function verifyOpened(
   options: { requireEmpty: boolean },
 ): Promise<{ identity: SqlitePreviewMarkers; empty: boolean }> {
   const identity = await readNativeIdentity(db);
-  if (expected && !markersEqual(identity, expected)) {
+  const comparable = expected
+    ? { ...expected, schema: identity.schema === SQLITE_PREVIEW_SCHEMA ? SQLITE_PREVIEW_SCHEMA : expected.schema }
+    : null;
+  if (comparable && !markersEqual(identity, comparable) && !(expected?.schema === SQLITE_PREVIEW_SCHEMA_V1 && identity.schema === SQLITE_PREVIEW_SCHEMA && expected.spaceId === identity.spaceId && expected.owner === identity.owner && expected.generation === identity.generation && expected.origin === identity.origin)) {
     throw new SqlitePreviewError('sqlitepreview_identity_mismatch');
   }
   await assertSpaceRowsBelong(db, identity.spaceId);
@@ -274,6 +280,9 @@ async function openOrCreateGuestSpaceUnlocked(deps: GuestSpaceDeps): Promise<Gue
     await db.close();
     db = null;
 
+    if (validated.state === 'ok' && validated.markers.schema === SQLITE_PREVIEW_SCHEMA_V1) {
+      await deps.fs.writeText(SQLITE_PREVIEW_VALIDATED_FILE, markerJson(verified.identity));
+    }
     if (validated.state !== 'ok') {
       await deps.faults?.beforeValidatedMarker?.();
       await deps.fs.writeText(SQLITE_PREVIEW_VALIDATED_FILE, markerJson(verified.identity));
@@ -281,7 +290,8 @@ async function openOrCreateGuestSpaceUnlocked(deps: GuestSpaceDeps): Promise<Gue
       return okResult(intent.state === 'ok' ? 'resumed' : 'reopened', verified.identity, verified.empty);
     }
     if (intent.state === 'ok') {
-      if (!markersEqual(intent.markers, verified.identity)) {
+      const intentComparable = { ...intent.markers, schema: verified.identity.schema };
+      if (!markersEqual(intentComparable, verified.identity)) {
         return protectedResult('sqlitepreview_intent_mismatch');
       }
       await deps.fs.removeSidecar(SQLITE_PREVIEW_INTENT_FILE);

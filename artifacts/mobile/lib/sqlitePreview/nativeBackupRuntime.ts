@@ -172,6 +172,10 @@ export async function nativeOwnerDatabasePath(owner: string): Promise<string> {
   return canonicalDatabasePath(databaseNameForOwner(owner));
 }
 
+export async function openNativeSnapshotForSync(path: string) {
+  return openNativeSnapshot(path);
+}
+
 async function openNativeSnapshot(path: string) {
   const sqlite = await loadSqlite();
   const directory = backupDirname(path);

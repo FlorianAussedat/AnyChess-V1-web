@@ -4,9 +4,14 @@
  */
 import { getActiveCloudEngine } from '../cloud/cloudStore.ts';
 import { admittedGuestSpace } from './guestAccess.ts';
+import {
+  captureSyncStateBeforeRestore,
+  openBusinessDatabaseForSync,
+  reconcileSyncStateAfterRestore,
+} from './sync/restore.ts';
 import { ownerIdFromSupabaseUser, supabaseUserIdFromOwner } from './remoteOwner.ts';
 import { randomBackupHex } from './backupDigest.ts';
-import { logicalDigestFromInventory } from './sqliteCloudLogicalDigest.ts';
+import { logicalDigestFromInventory, SQLITE_CLOUD_LOGICAL_DIGEST_VERSION } from './sqliteCloudLogicalDigest.ts';
 import {
   beginCloudOperationJournal,
   finishCloudOperationJournal,
@@ -369,7 +374,7 @@ async function createSqliteCloudBackupOnce(startedKey: string): Promise<{ meta: 
         contentSha256: sha256,
         byteSize: bytes.byteLength,
         inventory: logicalDigest
-          ? { logicalVersion: 1, logicalDigest }
+          ? { logicalVersion: SQLITE_CLOUD_LOGICAL_DIGEST_VERSION, logicalDigest }
           : {},
         storagePath,
       });
@@ -442,6 +447,16 @@ async function restoreSqliteCloudBackupOnce(backupId: string): Promise<SqliteClo
 
     if (!injected) await createGuestGenerationBackup();
     assertSameAccount(current);
+    const preservedSync = injected
+      ? { installId: null, pending: [] }
+      : await (async () => {
+          const db = await openBusinessDatabaseForSync(current.activeDb);
+          try {
+            return await captureSyncStateBeforeRestore(db);
+          } finally {
+            await db.close();
+          }
+        })();
     await current.closeActive();
     const identity = { owner: current.owner, spaceId: current.spaceId, generation: current.generation };
     try {
@@ -464,6 +479,14 @@ async function restoreSqliteCloudBackupOnce(backupId: string): Promise<SqliteClo
       await current.adoptRestoredSpace(meta.spaceId);
       await finishCloudRestoreJournal(current.runtime, current.root);
       await current.reopen();
+      if (!injected) {
+        const db = await openBusinessDatabaseForSync(current.activeDb);
+        try {
+          await reconcileSyncStateAfterRestore(db, preservedSync);
+        } finally {
+          await db.close();
+        }
+      }
       await finishCloudOperationJournal(current.runtime.fs, current.root, null);
       return meta;
     } catch (error) {
