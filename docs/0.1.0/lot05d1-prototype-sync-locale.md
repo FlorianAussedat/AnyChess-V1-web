@@ -91,9 +91,9 @@ Partie (`game`) :
 | `source.provenance` | `game_sources.provenance_json`, texte brut |
 | `extraAnnotations` | lignes `game_annotations` d’un autre type que `move-comment:` |
 
-Un coup est codé `[san, fenAfter]` ou `[san, fenAfter, autresChamps]` lorsque `ply` vaut sa position. `autresChamps` contient `clock`, `nags` et tout champ inconnu. Les autres formes sont transmises telles quelles.
+Un coup est codé `[san, fenAfter]` ou `[san, fenAfter, autresChamps]` lorsque `ply` vaut sa position. `autresChamps` contient `nags`, tout champ inconnu et `clock` lorsque le coup n’a pas d’annotation. Les autres formes sont transmises telles quelles.
 
-Annotation (`annotation`, identifiant `<gameId>:<ply>`) : `gameId`, `ply`, `comment`, texte exact de `moves_json`.
+Annotation (`annotation`, identifiant `<gameId>:<ply>`) : `gameId`, `ply`, `target`, `comment` et `clock`. Voir la [fiabilisation](lot05d1-fiabilisation.md).
 
 ### Couverture des informations d’échecs
 
@@ -189,7 +189,7 @@ Ces mesures incluent le serveur simulé et le comptage des octets. Elles ne qual
 
 - Une partie pèse environ 8 Ko, contre 1,3 Ko pour l’encodage compact de 05C. Les estimations de coût de 05C doivent être revues ou un encodage sans perte plus compact doit être étudié.
 - L’outbox acquittée conserve les charges complètes pendant 180 jours.
-- La réconciliation charge toute la bibliothèque en mémoire.
+- La réconciliation reste une seule transaction.
 - La mise en forme autour des commentaires de la ligne principale peut être normalisée dans le PGN stocké du récepteur. Le contenu est identique.
 - Les commentaires de variantes voyagent avec la partie.
 - Le store produit n’a pas d’action de déplacement de dossier. `parentId` est néanmoins synchronisé.
