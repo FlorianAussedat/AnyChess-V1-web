@@ -35,11 +35,15 @@ async function device(dir: string, name: string, account: Awaited<ReturnType<typ
   });
   const d = await new Device(join(dir, `${name}.db`), account.id, `s-${name}`, transport).open(armed);
   const original = d.db.withTransaction.bind(d.db);
+  let depth = 0;
   d.db.withTransaction = async <T>(fn: (tx: OpeningsSqlDatabase) => Promise<T>) => {
+    if (depth > 0) return original(fn);
     const t0 = performance.now();
+    depth++;
     try {
       return await original(fn);
     } finally {
+      depth--;
       meter.tx.push(performance.now() - t0);
     }
   };
@@ -57,6 +61,7 @@ async function phase<T>(meter: Meter, work: () => Promise<T>) {
   meter.calls.length = 0;
   meter.tx.length = 0;
   meter.gzip = 0;
+  await new Promise((r) => setImmediate(r));
   globalThis.gc?.();
   const start = process.memoryUsage();
   let peakHeap = start.heapUsed;
@@ -73,6 +78,9 @@ async function phase<T>(meter: Meter, work: () => Promise<T>) {
   const end = process.memoryUsage();
   peakHeap = Math.max(peakHeap, end.heapUsed);
   peakRss = Math.max(peakRss, end.rss);
+  await new Promise((r) => setImmediate(r));
+  globalThis.gc?.();
+  const retained = process.memoryUsage().heapUsed;
   const sum = (f: (c: SupabaseSyncExchange) => number) => meter.calls.reduce((n, c) => n + f(c), 0);
   const tx = [...meter.tx].sort((x, y) => x - y);
   return {
@@ -91,6 +99,7 @@ async function phase<T>(meter: Meter, work: () => Promise<T>) {
       txMaxMs: Math.round(tx.at(-1) ?? 0),
       heapPeakMiB: +(peakHeap / 2 ** 20).toFixed(1),
       heapDeltaMiB: +((peakHeap - start.heapUsed) / 2 ** 20).toFixed(1),
+      heapRetainedMiB: +(retained / 2 ** 20).toFixed(1),
       rssPeakMiB: +(peakRss / 2 ** 20).toFixed(1),
     },
   };

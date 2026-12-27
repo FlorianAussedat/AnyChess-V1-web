@@ -899,7 +899,8 @@ export function createDetachedGuestGameLibraryStoreForTests(db: OpeningsSqlDatab
       await ensureGuestLibrary(db, spaceId);
       return work(db, spaceId);
     });
-    chain = run.catch(() => undefined);
+    // The chain must not keep the last result alive.
+    chain = run.then(() => undefined, () => undefined);
     return run;
   };
   return new GuestGameLibraryStore(session, access) as unknown as GuestLibraryStore;
