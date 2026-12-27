@@ -1,0 +1,1 @@
+{"initialRequest":21526,"conflicts":50,"ms":6521,"requests":52,"down":209716793,"up":34510,"maxResponse":104855304,"by":{"anychess_sync_v1_open":{"calls":1,"bytes":306},"anychess_sync_v1_lookup":{"calls":1,"bytes":104855304},"anychess_sync_v1_pull":{"calls":50,"bytes":104861183}},"rssStartMiB":173,"rssPeakMiB":456,"heapPeakMiB":190,"maxRssMiB":456}

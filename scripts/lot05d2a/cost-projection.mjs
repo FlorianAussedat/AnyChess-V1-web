@@ -8,7 +8,8 @@ const measured = {
   receiptBytes: 348,
   wireBytesPerGame: 8926,
   backupBytesPerGame: 13141, // compacted snapshot after publication
-  compressedBackupBytesPerGame: Number(process.env.COMPRESSED_PER_GAME ?? 13141),
+  // Measured 2 035 on synthetic games; a conservative ratio of one third is used.
+  compressedBackupBytesPerGame: 4380,
   segmentThreshold: 32 * 1024 * 1024,
 };
 
