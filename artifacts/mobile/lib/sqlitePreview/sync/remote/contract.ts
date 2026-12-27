@@ -24,6 +24,7 @@ export const SYNC_LIMITS = {
   /** Proposed per-space quota. Needs owner arbitration. */
   spaceBytes: 256 * 1024 * 1024,
   installations: 20,
+  folderDepth: 64,
   opOverheadBytes: 512,
   entityOverheadBytes: 256,
 } as const;
@@ -88,10 +89,13 @@ export type RemoteEntity = {
   anchor: string;
 };
 
-export type ConflictReason = 'revision_mismatch' | 'tombstoned' | 'entity_missing' | 'payload_downgrade' | 'stale_operation';
+export type ConflictReason =
+  | 'revision_mismatch' | 'tombstoned' | 'entity_missing' | 'payload_downgrade' | 'stale_operation'
+  | 'parent_missing' | 'parent_deleted' | 'has_children' | 'reference_cycle';
 export const REJECT_CODES = ['op_id_reused', 'invalid_op', 'payload_too_large', 'unsupported_kind', 'unsupported_payload', 'digest_mismatch'] as const;
 export type RejectCode = (typeof REJECT_CODES)[number];
-export const CONFLICT_REASONS: readonly ConflictReason[] = ['revision_mismatch', 'tombstoned', 'entity_missing', 'payload_downgrade', 'stale_operation'];
+export const CONFLICT_REASONS: readonly ConflictReason[] = ['revision_mismatch', 'tombstoned', 'entity_missing', 'payload_downgrade', 'stale_operation',
+  'parent_missing', 'parent_deleted', 'has_children', 'reference_cycle'];
 
 export type OpResult =
   | { opId: string; outcome: 'applied' | 'converged'; revision: number; changeSeq: number; proof: string; replayed: boolean }
@@ -135,10 +139,12 @@ export type LookupRequest = SyncRequestScope & { generation: number; ops: Remote
 export type LookupResponse = { results: Array<OpResult | null> };
 
 export type PullRequest = SyncRequestScope & { generation: number; cursor: string; limit: number };
-export type PullResponse = { entities: RemoteEntity[]; cursor: string; floor: string; hasMore: boolean; stateHash: string };
+/** Independent description of a page, computed by the server over the covered range. */
+export type PageCheck = { rangeCount: number; pageHash: string };
+export type PullResponse = PageCheck & { entities: RemoteEntity[]; cursor: string; floor: string; hasMore: boolean; stateHash: string };
 
 export type SnapshotRequest = SyncRequestScope & { generation: number; page: string | null; limit: number };
-export type SnapshotResponse = {
+export type SnapshotResponse = PageCheck & {
   entities: RemoteEntity[];
   nextPage: string | null;
   /** Cursor to pull from once every page is applied. */
@@ -373,4 +379,10 @@ export function compareIds(a: string, b: string): number {
   const n = Math.min(x.length, y.length);
   for (let i = 0; i < n; i++) if (x[i] !== y[i]) return x[i] - y[i];
   return x.length - y.length;
+}
+
+export function pageHash(entities: readonly Pick<RemoteEntity, 'entityKind' | 'entityId' | 'revision' | 'digest' | 'changeSeq'>[]): string {
+  let total = 0n;
+  for (const e of entities) total = addStateTerm(total, entityStateTerm(e.entityKind, e.entityId, e.revision, e.digest) + BigInt(e.changeSeq));
+  return formatStateHash(total);
 }

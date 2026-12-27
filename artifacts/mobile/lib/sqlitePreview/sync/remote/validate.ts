@@ -12,6 +12,8 @@ import {
   decodeCursor,
   entityKindSpec,
   isCounter,
+  pageHash,
+  type PageCheck,
   remoteAckProof,
   utf8Length,
   validRemoteId,
@@ -59,7 +61,8 @@ export async function checkEntity(e: RemoteEntity): Promise<void> {
   else need((await syncPayloadDigest(e.payload)) === e.digest, 'entity_digest');
 }
 
-async function checkPage(entities: RemoteEntity[], limit: number) {
+async function checkPage(page: PageCheck & { entities: RemoteEntity[] }, limit: number) {
+  const entities = page.entities;
   need(Array.isArray(entities) && entities.length <= limit, 'page_size');
   const seen = new Set<string>();
   let bytes = 0;
@@ -71,6 +74,8 @@ async function checkPage(entities: RemoteEntity[], limit: number) {
     bytes += utf8Length(e.payload) + SYNC_LIMITS.entityOverheadBytes;
   }
   need(entities.length <= 1 || bytes <= SYNC_LIMITS.pullBytes, 'page_bytes');
+  need(page.rangeCount === entities.length, 'page_count');
+  need(page.pageHash === pageHash(entities), 'page_hash');
 }
 
 export function checkOpen(r: OpenResponse): { head: SyncCursor; floor: SyncCursor } {
@@ -98,7 +103,7 @@ export async function checkPull(r: PullResponse, from: SyncCursor, limit: number
   const to = cursorIn(r.cursor, from.spaceEpoch, 'pull_cursor');
   const floor = cursorIn(r.floor, from.spaceEpoch, 'pull_floor');
   need(floor.seq <= from.seq, 'pull_floor_order');
-  await checkPage(r.entities, limit);
+  await checkPage(r, limit);
   let last = from.seq;
   for (const e of r.entities) {
     need(e.changeSeq > last, 'pull_order');
@@ -119,7 +124,7 @@ export async function checkSnapshot(
   need(object(r) && (previous === null ? isCounter(r.total) : r.total === null), 'snapshot');
   cursorIn(r.resumeCursor, epoch, 'snapshot_resume');
   need(resume === null || resume === r.resumeCursor, 'snapshot_resume_changed');
-  await checkPage(r.entities, limit);
+  await checkPage(r, limit);
   let pos = previous;
   for (const e of r.entities) {
     const rank = entityKindSpec(e.entityKind)?.rank;

@@ -57,6 +57,7 @@ import {
   type SyncRequestScope,
   type SyncTransport,
 } from './contract.ts';
+import { readPublicationConsent, writePublicationConsent, type ConsentState } from './consent.ts';
 import {
   InvalidSyncResponse,
   checkComplete,
@@ -87,8 +88,8 @@ export type SyncSessionOptions = {
   harness?: boolean;
   pageSize?: number;
   confirmMassDelete?: boolean;
-  /** Explicit consent to publish data that existed before sync was enabled. */
-  confirmInitialPublication?: boolean;
+  /** Explicit answer of the user for the first publication. Omit it on ordinary cycles. */
+  initialPublication?: 'grant' | 'defer';
 };
 
 export type SyncCycleReport = {
@@ -104,6 +105,9 @@ export type SyncCycleReport = {
   waiting: number;
   /** Number of existing local entities that need consent before publication. */
   awaitingConfirmation: number;
+  consent: ConsentState;
+  /** `pages` means only the received pages were checked. */
+  verification: 'none' | 'pages' | 'complete';
 };
 
 export const SYNC_META_REMOTE_MODE = 'remote_reconcile';
@@ -166,6 +170,7 @@ class Session {
   private stateHash = '';
   private readonly report: SyncCycleReport = {
     mode: null, pulled: 0, pushed: 0, conflicts: 0, rejected: 0, seeded: 0, deferred: 0, waiting: 0, awaitingConfirmation: 0,
+    consent: 'not_requested', verification: 'none',
   };
 
   constructor(options: SyncSessionOptions) {
@@ -193,6 +198,10 @@ class Session {
     this.req = { protocol: SYNC_PROTOCOL_VERSION, expectedUserId: userId, appId: this.scope.appId as RemoteAppId, installId };
 
     await recoverInFlightSyncOps(this.db, this.scope.ownerId);
+    this.report.consent = await readPublicationConsent(this.db, this.scope.ownerId);
+    if (this.o.initialPublication && this.report.consent !== 'completed') {
+      await this.setConsent(this.o.initialPublication === 'grant' ? 'granted' : 'deferred');
+    }
     const checkpoint = await this.checkpoint();
     const cursor = checkpoint && !Number(checkpoint.invalidated) && decodeCursor(checkpoint.pull_cursor) ? checkpoint.pull_cursor : null;
     const continuity = await this.continuity();
@@ -229,8 +238,17 @@ class Session {
     }
     if (opened.state === 'reconciling' || opened.head !== cursor) await this.pullAll();
     await this.verifyState();
+    if (this.report.consent === 'pending' || this.report.consent === 'deferred') {
+      throw new SqlitePreviewError('sqlitepreview_remote_sync_consent_required');
+    }
     await this.pushAll();
+    if (this.report.consent === 'granted' && !this.report.deferred && !this.report.waiting) await this.setConsent('completed');
     return this.report;
+  }
+
+  private async setConsent(state: Exclude<ConsentState, 'not_requested'>) {
+    await writePublicationConsent(this.db, this.scope.ownerId, state);
+    this.report.consent = state;
   }
 
   private async continuity(): Promise<string | null> {
@@ -267,6 +285,7 @@ class Session {
     const busy =
       (await this.db.getFirst<{ n: number }>(`SELECT 1 AS n FROM sync_outbox WHERE owner_id = ? AND app_id = ? AND status != 'acked' LIMIT 1`, scope)) ||
       (await this.db.getFirst<{ n: number }>(`SELECT 1 AS n FROM sync_conflicts WHERE owner_id = ? AND app_id = ? LIMIT 1`, scope));
+    this.report.verification = 'pages';
     if (busy) return;
     const rows = await this.db.getAll<{ entity_kind: string; entity_id: string; base_revision: number; digest: string | null }>(
       `SELECT entity_kind, entity_id, base_revision, digest FROM sync_entity_state
@@ -282,6 +301,7 @@ class Session {
       await this.markRepair();
       throw new InvalidSyncResponse('state_hash');
     }
+    this.report.verification = 'complete';
   }
 
   private checkpoint() {
@@ -568,11 +588,17 @@ class Session {
     if (this.regressed) mode = 'discontinuity';
     this.report.mode = mode;
 
-    if (mode === 'initial' && !this.o.confirmInitialPublication) {
-      const pending = await this.unseeded(this.db, seen);
-      if (pending > 0) {
-        this.report.awaitingConfirmation = pending;
-        return false;
+    if (mode === 'initial' || this.report.consent === 'pending' || this.report.consent === 'deferred') {
+      const consent = this.report.consent;
+      const pending = await this.unpublished(this.db, seen);
+      if (consent !== 'granted' && consent !== 'completed') {
+        if (pending > 0 || consent === 'pending' || consent === 'deferred') {
+          if (consent === 'not_requested') await this.setConsent('pending');
+          this.report.awaitingConfirmation = pending;
+          this.report.verification = 'pages';
+          return false;
+        }
+        await this.setConsent('completed');
       }
     }
     await this.transaction(async (tx) => {
@@ -599,15 +625,15 @@ class Session {
     }
   }
 
-  private async unseeded(db: OpeningsSqlDatabase, seen: Set<string>): Promise<number> {
-    let count = 0;
+  /** Local entities that a first publication would send, whatever their outbox state. */
+  private async unpublished(db: OpeningsSqlDatabase, seen: Set<string>): Promise<number> {
+    const keys = new Set<string>();
     for (const local of await this.o.adapter.list(db)) {
-      if (seen.has(keyOf(local.entityKind, local.entityId))) continue;
-      if (await this.inConflict(db, local.entityKind, local.entityId)) continue;
-      if ((await this.openOps(db, local.entityKind, local.entityId)).length) continue;
-      count += 1;
+      const k = keyOf(local.entityKind, local.entityId);
+      if (!seen.has(k)) keys.add(k);
     }
-    return count;
+    for (const op of await listPendingSyncOps(db, this.scope.ownerId)) keys.add(keyOf(op.entity_kind, op.entity_id));
+    return keys.size;
   }
 
   /** Operations that may have reached the server are settled from their receipts. */

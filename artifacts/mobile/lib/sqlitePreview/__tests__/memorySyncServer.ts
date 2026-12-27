@@ -11,7 +11,9 @@ import {
   addStateTerm,
   compareIds,
   decodeCursor,
+  entityParent,
   entityStateTerm,
+  pageHash,
   formatStateHash,
   genesisAnchor,
   isCounter,
@@ -251,7 +253,8 @@ export class MemorySyncServer {
 
   private async issue(space: Space, seq: number, install?: Installation): Promise<string> {
     const anchor = (await this.anchorAt(space, seq))!;
-    if (seq > 0) space.anchors.set(seq, { anchor, at: this.now });
+    const kept = space.anchors.get(seq);
+    if (seq > 0 && (!kept || this.now - kept.at > DAY_MS)) space.anchors.set(seq, { anchor, at: this.now });
     if (install) install.issued = seq;
     return encodeCursor(space.epoch, seq, anchor);
   }
@@ -432,6 +435,9 @@ export class MemorySyncServer {
       if (!deleting && op.payloadVersion < current.payloadVersion) return conflict('payload_downgrade');
     }
 
+    const reference = this.referenceConflict(space, op);
+    if (reference) return conflict(reference);
+
     const payload = deleting ? '' : op.payload;
     const delta = utf8Length(payload) - (current ? utf8Length(current.payload) : 0);
     if (delta > 0 && space.bytes + delta > this.quotaBytes) return { opId: op.opId, outcome: 'deferred', code: 'quota_exceeded' };
@@ -453,6 +459,35 @@ export class MemorySyncServer {
     });
     remember('applied', null, revision, space.head);
     return { opId: op.opId, outcome: 'applied', revision, changeSeq: space.head, proof: remoteAckProof(op.opId, op.digest), replayed: false };
+  }
+
+  private referenceConflict(space: Space, op: RemoteOp): ConflictReason | null {
+    const live = (kind: string, id: string) => space.entities.get(key(kind, id));
+    if (op.kind === 'delete') {
+      for (const e of space.entities.values()) {
+        if (e.deleted) continue;
+        const parent = entityParent(e.entityKind, e.entityId, e.payload);
+        if (parent && parent.kind === op.entityKind && parent.id === op.entityId) return 'has_children';
+      }
+      return null;
+    }
+    const parent = entityParent(op.entityKind, op.entityId, op.payload);
+    if (!parent) return null;
+    if (op.entityKind === 'folder' && parent.id === op.entityId) return 'reference_cycle';
+    const target = live(parent.kind, parent.id);
+    if (!target) return 'parent_missing';
+    if (target.deleted) return 'parent_deleted';
+    if (op.entityKind === 'folder') {
+      let at: StoredEntity | undefined = target;
+      for (let depth = 0; at && depth < SYNC_LIMITS.folderDepth; depth++) {
+        const up = entityParent('folder', at.entityId, at.payload);
+        if (!up) return null;
+        if (up.id === op.entityId) return 'reference_cycle';
+        at = live('folder', up.id);
+      }
+      if (at) return 'reference_cycle';
+    }
+    return null;
   }
 
   private page(rows: StoredEntity[], limit: number) {
@@ -481,6 +516,8 @@ export class MemorySyncServer {
     return {
       entities: out.map(publicEntity), cursor: await this.issue(space, next, install), floor: await this.floorCursor(space),
       hasMore: more, stateHash: formatStateHash(space.stateHash),
+      rangeCount: [...space.entities.values()].filter((e) => e.changeSeq > from && e.changeSeq <= next).length,
+      pageHash: pageHash(out),
     };
   }
 
@@ -516,6 +553,8 @@ export class MemorySyncServer {
       nextPage: more ? JSON.stringify([install.generation, ...order(out[out.length - 1])]) : null,
       resumeCursor: await this.issue(space, install.snapshotCursor!, install),
       total: after ? null : space.entities.size,
+      rangeCount: more ? rows.filter((e) => cmp(order(e), order(out[out.length - 1])) <= 0).length : rows.length,
+      pageHash: pageHash(out),
     };
   }
 

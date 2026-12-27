@@ -100,6 +100,8 @@ create table anychess_sync.entities (
   digest bytea not null check (octet_length(digest) = 32),
   origin_install_id text not null,
   anchor text not null check (anchor ~ '^[0-9a-f]{16}$'),
+  parent_kind text,
+  parent_id text collate "C",
   updated_at timestamptz not null default now(),
   primary key (user_id, app_id, entity_kind, entity_id),
   foreign key (user_id, app_id) references anychess_sync.spaces on delete cascade,
@@ -108,6 +110,7 @@ create table anychess_sync.entities (
 );
 create unique index entities_change_idx on anychess_sync.entities (user_id, app_id, change_seq);
 create index entities_snapshot_idx on anychess_sync.entities (user_id, app_id, rank, entity_id);
+create index entities_parent_idx on anychess_sync.entities (user_id, app_id, parent_kind, parent_id) where parent_id is not null;
 create index entities_tombstone_idx on anychess_sync.entities (updated_at) where deleted;
 
 -- Accusés durables. Aucune charge n'y est dupliquée.
@@ -247,7 +250,8 @@ declare
 begin
   if p_seq > 0 then
     insert into anychess_sync.anchors (user_id, app_id, seq, anchor) values (s.user_id, s.app_id, p_seq, v)
-    on conflict (user_id, app_id, seq) do update set issued_at = now();
+    on conflict (user_id, app_id, seq) do update set issued_at = now()
+      where anychess_sync.anchors.issued_at < now() - interval '1 day';
   end if;
   if p_install is not null then
     update anychess_sync.installations set issued_seq = p_seq where user_id = s.user_id and app_id = s.app_id and install_id = p_install;
@@ -399,6 +403,75 @@ begin
     'proof', 'ack:' || r.op_id || ':' || (o ->> 'digest'), 'replayed', p_replayed);
 end $$;
 
+create function anychess_sync.parent_of(p_kind text, p_id text, p_payload text, out kind text, out id text)
+language plpgsql immutable set search_path = '' as $$
+declare
+  body jsonb;
+  v jsonb;
+  cut integer;
+begin
+  if p_kind = 'annotation' then
+    cut := strpos(reverse(p_id), ':');
+    if cut > 0 and cut < char_length(p_id) then
+      kind := 'game';
+      id := left(p_id, char_length(p_id) - cut);
+    end if;
+    return;
+  end if;
+  if p_kind not in ('game', 'folder') then return; end if;
+  begin
+    body := p_payload::jsonb;
+  exception when others then
+    return;
+  end;
+  if jsonb_typeof(body) <> 'object' then return; end if;
+  v := body -> case when p_kind = 'game' then 'folderId' else 'parentId' end;
+  if jsonb_typeof(v) = 'string' and (v #>> '{}') <> '' then
+    kind := 'folder';
+    id := v #>> '{}';
+  end if;
+end $$;
+
+create function anychess_sync.reference_conflict(s anychess_sync.spaces, o jsonb) returns text
+language plpgsql stable set search_path = '' as $$
+declare
+  v_kind text := o ->> 'entityKind';
+  v_id text := o ->> 'entityId';
+  p record;
+  t anychess_sync.entities;
+  depth integer := 0;
+begin
+  if o ->> 'kind' = 'delete' then
+    if exists (select 1 from anychess_sync.entities c where c.user_id = s.user_id and c.app_id = s.app_id
+      and c.parent_kind = v_kind and c.parent_id = v_id and not c.deleted) then
+      return 'has_children';
+    end if;
+    return null;
+  end if;
+  select * into p from anychess_sync.parent_of(v_kind, v_id, o ->> 'payload');
+  if p.id is null then return null; end if;
+  if v_kind = 'folder' and p.id = v_id then return 'reference_cycle'; end if;
+  select * into t from anychess_sync.entities where user_id = s.user_id and app_id = s.app_id and entity_kind = p.kind and entity_id = p.id;
+  if not found then return 'parent_missing'; end if;
+  if t.deleted then return 'parent_deleted'; end if;
+  if v_kind = 'folder' then
+    while depth < 64 loop
+      if t.parent_id is null then return null; end if;
+      if t.parent_id = v_id then return 'reference_cycle'; end if;
+      select * into t from anychess_sync.entities where user_id = s.user_id and app_id = s.app_id and entity_kind = 'folder' and entity_id = t.parent_id;
+      if not found then return null; end if;
+      depth := depth + 1;
+    end loop;
+    return 'reference_cycle';
+  end if;
+  return null;
+end $$;
+
+create function anychess_sync.page_term(e anychess_sync.entities) returns bigint
+language sql immutable set search_path = '' as $$
+  select mod(anychess_sync.state_term(e.entity_kind, e.entity_id, e.revision, e.digest) + e.change_seq, 281474976710656)
+$$;
+
 -- Opérations du protocole -----------------------------------------------------
 
 create function anychess_sync.open(p_request jsonb) returns jsonb
@@ -522,6 +595,7 @@ declare
   v_change bigint;
   v_payload text;
   v_delta bigint;
+  v_parent record;
 begin
   if i.state <> 'ready' then perform anychess_sync.fail('reconcile_required'); end if;
   perform anychess_sync.check_batch(p_request -> 'ops');
@@ -574,6 +648,7 @@ begin
     elsif v_base <> e.revision then v_reason := 'revision_mismatch';
     elsif not v_deleting and v_version < e.payload_version then v_reason := 'payload_downgrade';
     end if;
+    if v_reason is null and v_outcome = 'applied' then v_reason := anychess_sync.reference_conflict(s, o); end if;
     if v_reason is not null then v_outcome := 'conflict'; end if;
 
     v_revision := case when v_exists then e.revision else 0 end;
@@ -602,14 +677,16 @@ begin
         s.state_hash := mod(s.state_hash + anychess_sync.state_term(k.entity_kind, o ->> 'entityId', v_revision, v_digest), 281474976710656);
       end if;
       s.chain := anychess_sync.next_anchor(s.chain, v_change, k.entity_kind, o ->> 'entityId', v_revision, o ->> 'digest');
+      select * into v_parent from anychess_sync.parent_of(k.entity_kind, o ->> 'entityId', v_payload);
       insert into anychess_sync.entities (user_id, app_id, entity_kind, entity_id, rank, revision, change_seq, deleted,
-        payload_version, payload, digest, origin_install_id, anchor, updated_at)
+        payload_version, payload, digest, origin_install_id, anchor, parent_kind, parent_id, updated_at)
       values (s.user_id, s.app_id, k.entity_kind, o ->> 'entityId', k.rank, v_revision, v_change, v_deleting,
-        v_version, v_payload, v_digest, i.install_id, s.chain, now())
+        v_version, v_payload, v_digest, i.install_id, s.chain,
+        case when v_deleting then null else v_parent.kind end, case when v_deleting then null else v_parent.id end, now())
       on conflict (user_id, app_id, entity_kind, entity_id) do update set
         revision = excluded.revision, change_seq = excluded.change_seq, deleted = excluded.deleted,
         payload_version = excluded.payload_version, payload = excluded.payload, digest = excluded.digest,
-        origin_install_id = excluded.origin_install_id, anchor = excluded.anchor, updated_at = excluded.updated_at;
+        origin_install_id = excluded.origin_install_id, anchor = excluded.anchor, parent_kind = excluded.parent_kind, parent_id = excluded.parent_id, updated_at = excluded.updated_at;
     end if;
 
     insert into anychess_sync.receipts (user_id, app_id, op_id, fingerprint, outcome, reason, revision, change_seq, install_id, seq)
@@ -648,6 +725,7 @@ declare
   v_bytes bigint := 0;
   v_more boolean := false;
   v_last bigint := v_from;
+  v_hash bigint := 0;
 begin
   if i.state = 'reconciling' and (not i.snapshot_done or v_from < i.snapshot_cursor) then
     perform anychess_sync.fail('reconcile_required');
@@ -664,10 +742,14 @@ begin
     v_rows := v_rows || anychess_sync.entity_json(e);
     v_bytes := v_bytes + octet_length(e.payload) + 256;
     v_last := e.change_seq;
+    v_hash := mod(v_hash + anychess_sync.page_term(e), 281474976710656);
   end loop;
   return jsonb_build_object('entities', to_jsonb(v_rows),
     'cursor', anychess_sync.issue(s, v_last, i.install_id), 'floor', anychess_sync.floor_cursor(s),
-    'hasMore', v_more, 'stateHash', anychess_sync.state_text(s.state_hash));
+    'hasMore', v_more, 'stateHash', anychess_sync.state_text(s.state_hash),
+    'rangeCount', (select count(*) from anychess_sync.entities x where x.user_id = s.user_id and x.app_id = s.app_id
+      and x.change_seq > v_from and x.change_seq <= v_last),
+    'pageHash', anychess_sync.state_text(v_hash));
 end $$;
 
 create function anychess_sync.snapshot(p_request jsonb) returns jsonb
@@ -684,6 +766,7 @@ declare
   v_bytes bigint := 0;
   v_more boolean := false;
   v_last anychess_sync.entities;
+  v_hash bigint := 0;
 begin
   if i.state <> 'reconciling' then perform anychess_sync.fail('invalid_request'); end if;
   if coalesce(jsonb_typeof(p_request -> 'page'), 'null') = 'null' then
@@ -715,6 +798,7 @@ begin
     v_rows := v_rows || anychess_sync.entity_json(e);
     v_bytes := v_bytes + octet_length(e.payload) + 256;
     v_last := e;
+    v_hash := mod(v_hash + anychess_sync.page_term(e), 281474976710656);
   end loop;
   if not v_more then
     update anychess_sync.installations set snapshot_done = true
@@ -723,6 +807,10 @@ begin
   return jsonb_build_object('entities', to_jsonb(v_rows),
     'nextPage', case when v_more then jsonb_build_array(i.generation, v_last.rank, v_last.entity_id)::text end,
     'resumeCursor', anychess_sync.issue(s, i.snapshot_cursor, i.install_id),
+    'rangeCount', (select count(*) from anychess_sync.entities x where x.user_id = s.user_id and x.app_id = s.app_id
+      and (x.rank, x.entity_id) > (v_rank::smallint, v_id collate "C")
+      and (not v_more or (x.rank, x.entity_id) <= (v_last.rank, v_last.entity_id))),
+    'pageHash', anychess_sync.state_text(v_hash),
     'total', case when v_page is null then (select count(*) from anychess_sync.entities where user_id = s.user_id and app_id = s.app_id) end);
 end $$;
 

@@ -140,9 +140,10 @@ async function scenario(make: (user: string) => SyncTransport, quota: (bytes: nu
     await op('o8', 8, 'g1', 'z', 3),
     await op('o9', 9, 'g9', 'z', 4),
     await op('o10', 10, 'g9', '', 0, 'delete'),
-    await op('o11', 11, 'g1:1', 'c', 0, 'upsert', 'annotation'),
-    await op('o12', 12, 'g1:1', '', 1, 'delete', 'annotation'),
-    await op('o13', 13, 'g1:1', 'd', 2, 'upsert', 'annotation'),
+    await op('o10b', 10, 'host', 'h'),
+    await op('o11', 11, 'host:1', 'c', 0, 'upsert', 'annotation'),
+    await op('o12', 12, 'host:1', '', 1, 'delete', 'annotation'),
+    await op('o13', 13, 'host:1', 'd', 2, 'upsert', 'annotation'),
     await op('o14', 14, 'f1', 'f', 0, 'upsert', 'folder'),
   ]);
   await push([await op('o5', 5, 'g1', 'z')]);
@@ -175,6 +176,24 @@ async function scenario(make: (user: string) => SyncTransport, quota: (bytes: nu
   await dpush([await op('q1', 2, 'q1', 'y'.repeat(50)), await op('q2', 3, 'q0', 'x', 1), await op('q1', 2, 'q1', 'y'.repeat(50))]);
   await dpush([await op('q3', 4, 'q3', 'z'.repeat(1048576))]);
   await quota(268435456);
+  const json = async (opId: string, seq: number, kind: string, id: string, body: object, base = 0, k: RemoteOp['kind'] = 'upsert'): Promise<RemoteOp> => {
+    const payload = JSON.stringify(body);
+    return { opId, seq, entityKind: kind, entityId: id, kind: k, baseRevision: base, payloadVersion: 1, payload, digest: await syncPayloadDigest(payload) };
+  };
+  await dpush([
+    await json('r1', 10, 'folder', 'fa', { parentId: null }),
+    await json('r2', 11, 'folder', 'fb', { parentId: 'fa' }),
+    await json('r3', 12, 'folder', 'fa', { parentId: 'fb' }, 1),
+    await json('r4', 13, 'folder', 'fc', { parentId: 'fc' }),
+    await json('r5', 14, 'game', 'ga', { folderId: 'fb' }),
+    await json('r6', 15, 'folder', 'fb', {}, 1, 'delete'),
+    await json('r7', 16, 'game', 'gb', { folderId: 'none' }),
+    await json('r8', 17, 'annotation', 'ga:3', { comment: 'x' }),
+    await json('r9', 18, 'game', 'ga', {}, 1, 'delete'),
+    await json('r10', 19, 'annotation', 'ga:3', {}, 1, 'delete'),
+    await json('r11', 20, 'game', 'ga', {}, 1, 'delete'),
+    await json('r12', 21, 'annotation', 'ga:4', { comment: 'y' }),
+  ]);
   const head = (await open(A, 'dev', 'i1', dev.o.head)).o.head;
   const parts = head.split('.');
   await open(A, 'dev', 'i1', [...parts.slice(0, 3), 'f'.repeat(16)].join('.'));
@@ -208,7 +227,7 @@ await pg.exec(`update anychess_sync.entities set updated_at = now() - interval '
   update anychess_sync.receipts set created_at = now() - interval '200 days';
   update anychess_sync.installations set cursor_seq = (select head from anychess_sync.spaces s where s.user_id = installations.user_id and s.app_id = installations.app_id), settled_seq = 1000;`);
 const compacted = (await pg.query<{ r: { tombstones: number; receipts: number } }>('select anychess_sync.compact() as r')).rows[0].r;
-assert.equal(compacted.tombstones, 26);
+assert.equal(compacted.tombstones, 28);
 assert.ok(compacted.receipts > 50);
 const floor = (await pg.query<{ receipt_floor: number }>(`select receipt_floor::int from anychess_sync.installations where install_id = 'i1' and user_id = '${A}' and app_id = 'preview'`)).rows[0];
 assert.equal(floor.receipt_floor, 74);
@@ -237,7 +256,7 @@ for (const db of devices) {
   await armLocalSyncFoundation(db);
   for (let n = 0; n < 5; n++) await db.run('insert into h values (?, ?, ?)', ['game', `legacy${devices.indexOf(db)}-${n}`, `{"n":${n}}`]);
 }
-const cycle = (db: NodeOpeningsSqlDatabase) => runSyncCycle({ db, ownerId: owner, transport: pgTransport(B), adapter, harness: true, pageSize: 3, confirmInitialPublication: true });
+const cycle = (db: NodeOpeningsSqlDatabase) => runSyncCycle({ db, ownerId: owner, transport: pgTransport(B), adapter, harness: true, pageSize: 3, initialPublication: 'grant' });
 assert.equal((await cycle(devices[0])).pushed, 5);
 assert.equal((await cycle(devices[1])).pushed, 5);
 await devices[0].withTransaction(async (tx) => {
@@ -298,6 +317,10 @@ await pg.query(
 );
 const ra = (await pg.query<{ b: number }>(`select pg_total_relation_size('anychess_sync.receipts')::bigint as b`)).rows[0].b;
 
+const ab = (await pg.query<{ b: number }>(`select pg_total_relation_size('anychess_sync.anchors')::bigint as b`)).rows[0].b;
+await pg.query(`insert into anychess_sync.anchors (user_id, app_id, seq, anchor) select $1, 'dev', 1000 + g, left(md5(g::text), 16) from generate_series(1, 10000) g`, [A]);
+const aa = (await pg.query<{ b: number }>(`select pg_total_relation_size('anychess_sync.anchors')::bigint as b`)).rows[0].b;
+
 // Rollback refuses to drop data, account deletion cascades, empty rollback succeeds.
 await assert.rejects(pg.exec(sql('anychess_sync_v1_rollback.sql')), /rollback_refused/);
 await pg.exec('rollback');
@@ -314,5 +337,6 @@ console.log(JSON.stringify({
   compacted,
   compactSize,
   fullSize,
+  storedBytesPerAnchor: Math.round((Number(aa) - Number(ab)) / 10000),
   storedBytesPerReceipt: Math.round((Number(ra) - Number(rb)) / 10000),
 }, null, 2));
