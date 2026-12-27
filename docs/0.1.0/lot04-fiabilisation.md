@@ -68,3 +68,53 @@ La Preview vc4 est construite depuis `b57fa67da16103bb3322e48b88751f72b1d9a822`.
 GO pour compiler la Preview 0.1.0 vc4 et lancer la recette Pixel.
 NO-GO pour la validation finale du lot 04 tant que le cycle réel n’est pas démontré.
 NO-GO production.
+
+## Preview vc5 — après la recette Pixel vc4
+
+La recette Pixel vc4 a été faite sur le Pixel 8 Pro. 18 tests sont validés. Les tests B2, E2 et D3 ont échoué. Cinq tests n’ont pas été réalisés. Le test E4 d’isolation des comptes est validé. Le signalement initial d’isolation était une erreur d’interprétation. Aucune refonte de l’isolation n’a été faite.
+
+### D3 — fermeture pendant une restauration
+
+La cause exacte de la fermeture n’est pas confirmée. Aucun journal Logcat du Pixel n’est disponible ici. L’émulateur de cet environnement n’a pas de gestionnaire de paquets utilisable.
+
+Les journaux Supabase du 26 décembre 2026 montrent deux téléchargements de restauration répondus en `304`, à 23:59:31 UTC et à 00:01:03 UTC, soit 10:59 et 11:01 heure de Sydney. La vc4 traitait toute réponse non `ok`, y compris `304`, comme un échec de téléchargement. Une réponse `304` n’a pas de corps. Les journaux montrent ensuite une nouvelle liste des sauvegardes. Ils ne montrent pas l’exception qui a fermé l’application. Le `304` est un fait observé. Il n’est pas établi comme la cause du crash.
+
+Le téléchargement et le contrôle SHA-256 avaient lieu avant la fermeture de la base active. Une coupure réseau à ce stade ne devait donc pas remplacer les données locales. La recette vc4 a d’ailleurs constaté que les données locales restaient accessibles après réouverture.
+
+Corrections : le téléchargement demande `no-store`, réessaie une fois après un `304`, et refuse un corps vide ou plus court que `Content-Length`. Le fichier candidat est écrit et validé avant la fermeture de la base active. Un échec réseau reste une erreur affichée. La base locale reste en place. Une nouvelle tentative est possible. Le bouton n’est pas laissé bloqué.
+
+### B2 et E2 — sauvegardes cloud en double
+
+Les trois copies vc4 du 26 décembre 2026 ont des empreintes physiques distinctes :
+
+- 23:53:38 UTC, 155648 octets ;
+- 23:54:47 UTC, 286720 octets ;
+- 23:55:57 UTC, 286720 octets.
+
+Les deux dernières ont la même taille et des SHA-256 différents. La taille seule ne prouve donc pas l’identité. Les fichiers eux-mêmes n’ont pas été relus ici, donc le contenu exact qui a changé entre ces copies n’est pas établi. Dans un essai Node, un changement limité à l’en-tête SQLite a suffi à changer le SHA-256 du fichier sans changer l’empreinte logique des lignes.
+
+La vc4 comparait uniquement le SHA-256 du fichier. Deux fichiers différents du même contenu restaurable créaient donc deux lignes.
+
+Correction : le SHA-256 physique reste le contrôle d’intégrité. Une empreinte logique versionnée est calculée par pages sur les tables restaurables, y compris annotations, dossiers, parties, documents et données d’apprentissage présentes. Elle est enregistrée dans le champ `inventory` déjà existant. Les anciennes lignes sans cette empreinte sont téléchargées et comparées. Si la comparaison échoue, une nouvelle sauvegarde est créée. Aucune ligne existante n’est modifiée ni supprimée. Aucune migration de schéma n’est nécessaire.
+
+### Autres corrections
+
+- Les compteurs de l’écran Mes sauvegardes suivent le singulier français pour 0 et 1.
+- Une création en cours n’est réutilisée que pour le même compte.
+- Création et restauration sont sérialisées.
+- Un journal local borné peut être copié après une opération interrompue. Il ne contient pas de secret.
+
+### Vérifications vc5
+
+- Typecheck mobile : succès.
+- Tests Lot 04, y compris restauration interrompue et doublons : succès.
+- Suite SQLite Preview : 236 tests Node et 8 tests Metro, succès.
+- Contrôles d’identité Preview et pipeline Android : succès.
+- APK vérifiée : paquet `com.anychess.next.preview`, `0.1.0`, versionCode `5`, certificat inchangé, SHA embarqué `1b35f08f217795f6c2ed7ce8223f5a05e55d9e89`, SHA-256 `b3dedcb1aa1933d2b9ce50ac603d25fd7cf56d2cfdbac753beba5152a68cbc9e`.
+- Aucun test Android réel ni nouvelle écriture Supabase n’a été exécuté dans cet environnement.
+- La recette Pixel vc5 reste à faire.
+
+GO pour compiler la Preview 0.1.0 vc5 et lancer la recette Pixel.
+NO-GO pour la validation finale du lot 04 tant que le cycle réel n’est pas démontré.
+NO-GO production.
+

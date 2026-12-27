@@ -62,3 +62,15 @@ Preview passe à versionCode `4` pour s’installer par-dessus la vc3. La sessio
 APK construite depuis `b57fa67da16103bb3322e48b88751f72b1d9a822`. SHA-256 : `a0421f40a4d4c508c86f6939435b0dbf671655f199d2b2d578bc8f36587749ba`. Certificat inchangé. Recette : `docs/0.1.0/lot04-recette-pixel.md`.
 
 Lot 04 reste NO-GO tant que la recette Pixel vc4 n’est pas réussie.
+
+## Preview vc5
+
+La recette Pixel vc4 a validé 18 tests. Trois tests ont échoué : l’interruption réseau pendant une restauration, et la détection de deux sauvegardes cloud sans modification utile. Cinq tests n’ont pas été réalisés.
+
+Preview passe à versionCode `5` pour s’installer par-dessus la vc4. Le SHA-256 du fichier reste le contrôle d’intégrité du transfert. Une seconde empreinte, logique et versionnée, compare les données restaurables. Si elles n’ont pas changé, le message est « Une sauvegarde identique existe déjà. » et la liste ne change pas. Une sauvegarde vc4 sans cette empreinte est téléchargée et comparée avant d’être considérée comme identique. En cas de doute, une nouvelle copie est créée. Aucune sauvegarde existante n’est supprimée. Aucune migration Supabase n’est appliquée.
+
+Le téléchargement d’une restauration refuse une réponse incomplète et réessaie une réponse `304`. Le fichier candidat est validé avant la fermeture de la base active. Un journal local borné conserve la dernière étape d’une opération cloud. Une opération non terminée n’est pas présentée comme un crash confirmé.
+
+APK construite depuis `1b35f08f217795f6c2ed7ce8223f5a05e55d9e89`. SHA-256 : `b3dedcb1aa1933d2b9ce50ac603d25fd7cf56d2cfdbac753beba5152a68cbc9e`. Certificat inchangé. Recette : `docs/0.1.0/lot04-recette-pixel.md`.
+
+Lot 04 reste NO-GO tant que la recette Pixel vc5 n’est pas réussie.
