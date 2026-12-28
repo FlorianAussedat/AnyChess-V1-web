@@ -24,7 +24,7 @@ import { joinBackupPath } from './backupFs.ts';
 import { canStream, fileDigest } from './backupStream.ts';
 import {
   assembleSegments, buildSegmentManifest, isSegmented, manifestBytes, parseSegmentManifest, SEGMENT_FORMAT, SEGMENT_VERSION,
-  uploadSegments, type SegmentManifest,
+  repairSegments, uploadSegments, type SegmentManifest,
 } from './sqliteCloudSegments.ts';
 import { unresolvedSyncDigest } from './sync/unresolvedDigest.ts';
 import type { GenerationBackupRuntime } from './generationBackupProtocol.ts';
@@ -33,6 +33,7 @@ import {
   SQLITE_CLOUD_BACKUP_MAX_BYTES,
   SqliteCloudBackupError,
   createSupabaseSqliteCloudBackupRemote,
+  isMissingObject,
   sqliteCloudBackupFailure,
   type SqliteCloudAppId,
   type SqliteCloudBackupMeta,
@@ -238,21 +239,66 @@ async function verifyDuplicate(current: SqliteCloudBackupContext, row: SqliteClo
   return row;
 }
 
+type Candidate = { sha256: string; bytes: Uint8Array; manifest: SegmentManifest | null; path: string };
+
+/**
+ * Verifies a duplicate. An object that storage reports missing is uploaded again
+ * when the candidate holds the same bytes. Returns null when it cannot be rebuilt.
+ */
+async function usableDuplicate(current: SqliteCloudBackupContext, row: SqliteCloudBackupMeta, c: Candidate): Promise<SqliteCloudBackupMeta | null> {
+  if (row.owner !== current.owner || row.appId !== current.appId) {
+    throw new SqliteCloudBackupError('sqlite_cloud_backup_owner_mismatch', 'validation');
+  }
+  let bytes: Uint8Array;
+  try {
+    bytes = await current.remote.download(row.storagePath);
+  } catch (error) {
+    if (!isMissingObject(error)) throw error;
+    if (row.contentSha256 !== c.sha256 || row.byteSize !== c.bytes.byteLength || row.storagePath !== `${current.userId}/${current.appId}/${row.id}.db`) return null;
+    assertSameAccount(current);
+    await uploadVerifiedSnapshot(current, row.storagePath, c.bytes, c.sha256);
+    bytes = c.bytes;
+  }
+  if (bytes.byteLength !== row.byteSize || await current.runtime.sha256(bytes) !== row.contentSha256) {
+    throw new SqliteCloudBackupError('sqlite_cloud_backup_integrity', 'validation');
+  }
+  if (isSegmented(row.inventory)) {
+    const manifest = parseSegmentManifest(bytes, current.owner, current.appId);
+    const prefix = `${current.userId}/${current.appId}`;
+    try {
+      await assembleSegments(current.runtime, current.remote, prefix, manifest);
+    } catch (error) {
+      if (!isMissingObject(error)) throw error;
+      if (!(await repairSegments(current.runtime, current.remote, prefix, manifest, c.path, c.manifest, () => assertSameAccount(current)))) return null;
+      await assembleSegments(current.runtime, current.remote, prefix, manifest);
+    }
+  }
+  return row;
+}
+
 async function findDuplicateBackup(
   current: SqliteCloudBackupContext,
-  sha256: string,
+  candidate: Candidate,
   logicalDigest: string | null,
-  snapshotPath: string,
   unresolved: string | null = null,
 ): Promise<SqliteCloudBackupMeta | null> {
+  const { sha256, path: snapshotPath } = candidate;
   const physical = await current.remote.findByDigest(current.userId, current.appId, sha256);
-  if (physical) return verifyDuplicate(current, physical);
+  if (physical) {
+    const usable = await usableDuplicate(current, physical, candidate);
+    // The same digest cannot be registered twice, so an irreparable copy is reported.
+    if (!usable) throw new SqliteCloudBackupError('sqlite_cloud_backup_integrity', 'validation', { substep: 'reparation' });
+    return usable;
+  }
   if (!logicalDigest) return null;
   const listed = await current.remote.list(current.userId, current.appId);
   const owned = listed.filter(row => row.owner === current.owner && row.appId === current.appId);
   // A copy with the same business content but other unresolved sync work is not a duplicate.
-  const match = owned.find(row => logicalDigestFromInventory(row.inventory) === logicalDigest && (row.inventory.syncDigest ?? null) === unresolved);
-  if (match) return verifyDuplicate(current, match);
+  for (const match of owned) {
+    if (logicalDigestFromInventory(match.inventory) !== logicalDigest || (match.inventory.syncDigest ?? null) !== unresolved) continue;
+    const usable = await usableDuplicate(current, match, candidate);
+    if (usable) return usable;
+  }
   for (const row of owned) {
     if (logicalDigestFromInventory(row.inventory) || !current.runtime.logicalDigest || unresolved || isSegmented(row.inventory)) continue;
     if (isForeignLogicalDigestVersion(row.inventory)) continue;
@@ -333,6 +379,10 @@ async function createSqliteCloudBackupOnce(startedKey: string): Promise<{ meta: 
   try {
     await beginCloudOperationJournal(current.runtime.fs, current.root, 'create', 'preparation');
     await current.runtime.fs.mkdir(current.root);
+    // Upload snapshots are private to this serialized operation.
+    for (const name of (await current.runtime.fs.listDir?.(current.root)) ?? []) {
+      if (/^cloud-upload-\d+\.db(\.legacy-[^/]+\.db)?(-wal|-shm|-journal)?$/.test(name)) await current.runtime.fs.remove(joinBackupPath(current.root, name));
+    }
     snapshotPath = joinBackupPath(current.root, `cloud-upload-${Date.now()}.db`);
     substep = 'snapshot';
     await current.runtime.snapshotSource(current.activeDb, snapshotPath);
@@ -369,7 +419,8 @@ async function createSqliteCloudBackupOnce(startedKey: string): Promise<{ meta: 
     step = 'consultation';
     substep = 'empreinte';
     await noteCloudOperationStep(current.runtime.fs, current.root, 'consultation');
-    const existing = await findDuplicateBackup(current, sha256, logicalDigest, snapshotPath, unresolved);
+    const candidate: Candidate = { sha256, bytes, manifest, path: snapshotPath };
+    const existing = await findDuplicateBackup(current, candidate, logicalDigest, unresolved);
     assertSameAccount(current);
     if (existing) {
       if (existing.owner !== current.owner || existing.appId !== current.appId) {
@@ -436,7 +487,7 @@ async function createSqliteCloudBackupOnce(startedKey: string): Promise<{ meta: 
       if (!recovered || recovered.owner !== current.owner || recovered.appId !== current.appId) {
         throw sqliteCloudBackupFailure(error, 'validation', 'metadonnees');
       }
-      meta = await verifyDuplicate(current, recovered);
+      meta = (await usableDuplicate(current, recovered, candidate)) ?? (await verifyDuplicate(current, recovered));
     }
     assertSameAccount(current);
     await current.runtime.fs.remove(intentPath).catch(() => undefined);
@@ -447,7 +498,7 @@ async function createSqliteCloudBackupOnce(startedKey: string): Promise<{ meta: 
     await finishCloudOperationJournal(current.runtime.fs, current.root, failure.code);
     throw failure;
   } finally {
-    if (snapshotPath) await current.runtime.fs.remove(snapshotPath).catch(() => undefined);
+    if (snapshotPath) for (const suffix of ['', '-wal', '-shm', '-journal']) await current.runtime.fs.remove(snapshotPath + suffix).catch(() => undefined);
   }
 }
 

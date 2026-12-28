@@ -32,6 +32,8 @@ export type SyncStatus = {
   error: { code: SyncErrorCode; reason: SyncErrorCause } | null;
   retryAt: number | null;
   lastSyncedAt: number | null;
+  /** True while an interrupted pull or reconciliation still has pages to apply. */
+  resumePending: boolean;
 };
 
 type Last = { error: SyncStatus['error']; deferred: number; waiting: number; lastSyncedAt: number | null; at: number };
@@ -62,6 +64,7 @@ export async function readSyncStatus(db: OpeningsSqlDatabase, ownerId: string, r
   const consent = await readPublicationConsent(db, ownerId);
   const checkpoint = await db.getFirst<{ invalidated: number }>('SELECT invalidated FROM sync_checkpoint WHERE owner_id = ? AND app_id = ?', owner);
   const reconciling = (await readSyncMeta(db, SYNC_META_REMOTE_MODE)) !== null || (await readSyncMeta(db, SYNC_META_REPAIR)) === '1';
+  const resumePending = reconciling || (await readSyncMeta(db, META.resume)) !== null || (await readSyncMeta(db, META.reconcile)) !== null;
   const outcome = await last(db);
   const retry = await readRetryDeadline(db);
   const pending = counts.get('pending') ?? 0;
@@ -80,12 +83,12 @@ export async function readSyncStatus(db: OpeningsSqlDatabase, ownerId: string, r
   add('consent_pending', consent === 'pending');
   add('conflicts', conflictEntities > 0 || (counts.get('conflict') ?? 0) > 0 || pendingConflict > 0);
   add('dependencies', dependencies > 0);
-  add('incomplete', pending > 0 || uncertain > 0 || reconciling || !checkpoint || Number(checkpoint.invalidated) || !outcome);
+  add('incomplete', pending > 0 || uncertain > 0 || resumePending || !checkpoint || Number(checkpoint.invalidated) || !outcome);
   add('syncing', running);
   const state: SyncBusinessState = running ? 'syncing' : (conditions[0] ?? 'synced');
   return {
     state, conditions, pending, uncertain, waiting: outcome?.waiting ?? 0, deferred, isolated,
     conflicts: conflictEntities + pendingConflict, dependencies, abandoned, consent, error,
-    retryAt: retry && retry.at > 0 && error ? retry.at : null, lastSyncedAt: outcome?.lastSyncedAt ?? null,
+    retryAt: retry && retry.at > 0 && error ? retry.at : null, lastSyncedAt: outcome?.lastSyncedAt ?? null, resumePending,
   };
 }

@@ -68,12 +68,28 @@ describe('A12 error classification', () => {
     assert.deepEqual(await transport(auth, () => (n++ ? ok() : denied())).open(request), { protocol: 2 });
   });
 
-  it('honours 429 during renewal', async () => {
+  it('honours 429 during renewal', async (t) => {
+    let clock = Date.now();
+    t.mock.method(Date, 'now', () => clock);
+    const now = () => clock;
     const { auth } = await session();
-    refresh = () => new Response('{}', { status: 429, headers: { 'retry-after': '180' } });
-    await assert.rejects(transport(auth, denied).open(request), (e: SyncTransportError) => e.code === 'rate_limited' && e.retryAfterMs! > 179_000);
+    let refreshes = 0;
+    refresh = () => { refreshes++; return new Response('{}', { status: 429, headers: { 'retry-after': '180' } }); };
+    await assert.rejects(transport(auth, denied, { now }).open(request), (e: SyncTransportError) => e.code === 'rate_limited' && e.retryAfterMs === 180_000);
+    assert.equal(refreshes, 1);
+    clock += 30_000;
+    await assert.rejects(transport(auth, denied, { now }).open(request), (e: SyncTransportError) => e.code === 'rate_limited' && e.retryAfterMs === 150_000);
+    assert.equal(refreshes, 1);
+    refresh = () => { refreshes++; return new Response('{}', { status: 429, headers: { 'retry-after': '40' } }); };
     const expired = await session(token(USER_A, 1));
-    await assert.rejects(transport(expired.auth, ok).open(request), (e: SyncTransportError) => e.code === 'rate_limited' && e.retryAfterMs! > 179_000);
+    await assert.rejects(transport(expired.auth, ok, { now }).open(request), (e: SyncTransportError) => e.code === 'rate_limited' && e.retryAfterMs === 40_000);
+    clock += 39_000;
+    await assert.rejects(transport(expired.auth, ok, { now }).open(request), (e: SyncTransportError) => e.code === 'rate_limited' && e.retryAfterMs === 1_000);
+    assert.equal(refreshes, 2);
+    clock += 1_000;
+    refresh = () => { refreshes++; return renewed(); };
+    assert.deepEqual(await transport(expired.auth, ok, { now }).open(request), { protocol: 2 });
+    assert.equal(refreshes, 3);
   });
 
   it('reports an interrupted renewal as offline', async () => {

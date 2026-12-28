@@ -494,7 +494,14 @@ export async function publishGenerationBackup(
       `candidate-${input.id}-${await runtime.randomHex(4)}`,
     );
     await runtime.fs.mkdir(candidateDir);
-    await writeJournal(runtime, input.root, { id: input.id, phase: 'candidate', candidateDir });
+    try {
+      await writeJournal(runtime, input.root, { id: input.id, phase: 'candidate', candidateDir });
+    } catch (error) {
+      if (!(await runtime.fs.exists(joinBackupPath(input.root, 'publish.journal.json')).catch(() => true))) {
+        await runtime.fs.remove(candidateDir, { recursive: true }).catch(() => undefined);
+      }
+      throw error;
+    }
     try {
       const candidate = joinBackupPath(candidateDir, 'snapshot.db');
       await runtime.snapshotSource(input.sourceDb, candidate);
@@ -785,30 +792,41 @@ export async function restoreGenerationToActive(
     const quarantine = `${input.activeDb}.quarantine-${await runtime.randomHex(4)}`;
     const rollback = `${input.activeDb}.pre-restore`;
     if (await familyPresent(runtime, rollback)) throw new Error('sqlitepreview_restore_rollback_exists');
-    const manifest = await restoreGenerationToQuarantine(runtime, {
-      root: input.root,
-      backupId: input.backupId,
-      quarantineDb: quarantine,
-      expectedSpaceId: input.expectedSpaceId,
-      expectedGeneration: input.expectedGeneration,
-      expectedOwner: input.expectedOwner,
-      forbiddenPaths: [input.activeDb, rollback],
-    });
-    const hadActive = await runtime.fs.exists(input.activeDb);
-    const journal: RestoreJournal = {
-      backupId: input.backupId,
-      phase: 'quarantine',
-      activeDb: input.activeDb,
-      quarantineDb: quarantine,
-      rollbackDb: rollback,
-      hadActive,
-      expectedSpaceId: input.expectedSpaceId,
-      expectedGeneration: input.expectedGeneration,
-      expectedOwner: input.expectedOwner,
-      sha256: manifest.sha256,
-      ...(input.syncReconcileId ? { syncReconcileId: input.syncReconcileId } : {}),
-    };
-    await writeRestoreJournal(runtime, input.root, journal);
+    let manifest: BackupManifest;
+    let journal: RestoreJournal;
+    let hadActive: boolean;
+    try {
+      manifest = await restoreGenerationToQuarantine(runtime, {
+        root: input.root,
+        backupId: input.backupId,
+        quarantineDb: quarantine,
+        expectedSpaceId: input.expectedSpaceId,
+        expectedGeneration: input.expectedGeneration,
+        expectedOwner: input.expectedOwner,
+        forbiddenPaths: [input.activeDb, rollback],
+      });
+      hadActive = await runtime.fs.exists(input.activeDb);
+      journal = {
+        backupId: input.backupId,
+        phase: 'quarantine',
+        activeDb: input.activeDb,
+        quarantineDb: quarantine,
+        rollbackDb: rollback,
+        hadActive,
+        expectedSpaceId: input.expectedSpaceId,
+        expectedGeneration: input.expectedGeneration,
+        expectedOwner: input.expectedOwner,
+        sha256: manifest.sha256,
+        ...(input.syncReconcileId ? { syncReconcileId: input.syncReconcileId } : {}),
+      };
+      await writeRestoreJournal(runtime, input.root, journal);
+    } catch (error) {
+      // No published journal names this copy yet.
+      if (!(await runtime.fs.exists(joinBackupPath(input.root, 'restore.journal.json')).catch(() => true))) {
+        await removeDatabaseFamily(runtime, quarantine).catch(() => undefined);
+      }
+      throw error;
+    }
     try {
       if (hadActive) {
         await moveDatabaseFamily(runtime, input.activeDb, rollback);
@@ -985,6 +1003,19 @@ export async function recoverActiveFromRollback(
   }
   await moveDatabaseFamily(runtime, rollback, input.activeDb);
   await runtime.validateSnapshot(input.activeDb, input.expectedSpaceId, input.expectedGeneration, input.expectedOwner);
+}
+
+/** Removes quarantine copies left by an interrupted restore that no journal refers to. */
+export async function removeOrphanQuarantines(runtime: GenerationBackupRuntime, root: string, activeDb: string): Promise<void> {
+  const fs = runtime.fs;
+  if (!fs.listDir || !(await fs.exists(activeDb))) return;
+  const journal = joinBackupPath(root, 'restore.journal.json');
+  for (const suffix of ['', '.prev', '.unreadable']) if (await fs.exists(journal + suffix)) return;
+  const dir = backupDirname(activeDb);
+  const prefix = `${backupBasename(activeDb)}.quarantine-`;
+  for (const name of await fs.listDir(dir)) {
+    if (name.startsWith(prefix) && /^[0-9a-f]{8}(-wal|-shm|-journal)?$/.test(name.slice(prefix.length))) await fs.remove(joinBackupPath(dir, name));
+  }
 }
 
 export async function removeFailedCandidate(

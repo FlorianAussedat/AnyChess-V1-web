@@ -27,6 +27,8 @@ export const META = {
   maintenance: 'remote_maintenance',
   /** A pull stream stored dependencies that were not examined at its end. */
   streaming: 'remote_streaming',
+  /** A pull stream started and has not reached its last page. */
+  resume: 'remote_resume',
   checkedDependencies: 'remote_checked_dependencies',
   abandoned: 'remote_abandoned:',
 } as const;
@@ -35,7 +37,7 @@ export const META = {
 export const PRESERVED_META = [META.conflict, META.current, META.pendingConflict, META.chunk] as const;
 
 /** Progress that belongs to one restore epoch and is rebuilt afterwards. */
-export const EPOCH_META = [META.reconcile, META.seen, META.vanished, META.verified, META.status, META.limits, META.streaming, META.checkedDependencies, META.abandoned, `${META.maintenance}_seq`] as const;
+export const EPOCH_META = [META.reconcile, META.seen, META.vanished, META.verified, META.status, META.limits, META.streaming, META.resume, META.checkedDependencies, META.abandoned, `${META.maintenance}_seq`] as const;
 
 /** Upper bound of a prefix range, so SQLite uses the primary key index. */
 export function prefixEnd(prefix: string): string {

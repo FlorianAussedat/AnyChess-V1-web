@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import { syncPayloadDigest } from '../../sync/outbox.ts';
 import { canonicalJson } from '../../sync/payload.ts';
 import { jsonStringBytes, SYNC_LIMITS, SyncTransportError, type RemoteOp } from '../../sync/remote/contract.ts';
+import { readRetryDeadline } from '../../sync/remote/limits.ts';
 import { PLAIN_PGN, RICH_PGN } from '../lot05d1Fixture.ts';
 import { blind } from '../lot05d2aBisFixture.ts';
 import { code, localWorld, rawInstall } from './fixture.ts';
@@ -116,31 +117,39 @@ describe('05D.2A bis reliability on local Supabase', () => {
     });
   });
 
-  it('classifies a renewal outage and a rate limit from the real auth client', async () => {
+  it('classifies a renewal outage and a rate limit from the real auth client', async (t) => {
     await localWorld(async (w) => {
       const account = await w.account();
       const d = await w.install(account);
       await d.sync();
       await d.import(RICH_PGN);
       const real = globalThis.fetch;
+      let clock = Date.now();
+      t.mock.method(Date, 'now', () => clock);
+      const now = () => clock;
       for (const [status, expected, reason] of [[503, 'unavailable', 'refresh_unavailable'], [429, 'rate_limited', 'refresh_unavailable']] as const) {
         await d.session.hydrate({ ...d.session.saved!, accessToken: `${localToken(account.id, 3600)}x` });
-        let clock = Date.now();
-        d.connect({ now: () => clock });
+        d.connect({ now });
         globalThis.fetch = (async (input: any, init?: any) => String(input).includes('grant_type=refresh_token')
           ? new Response('{}', { status, headers: { 'retry-after': '180' } }) : real(input, init)) as typeof fetch;
         try {
-          await assert.rejects(d.sync({ now: () => clock, random: () => 0 }), (e: SyncTransportError) => e.code === expected && e.reason === reason && e.retryAfterMs! > 179_000);
+          await assert.rejects(d.sync({ now, random: () => 0 }), (e: SyncTransportError) => e.code === expected && e.reason === reason && e.retryAfterMs === 180_000);
         } finally {
           globalThis.fetch = real;
         }
+        assert.equal((await readRetryDeadline(d.db))!.at, clock + 180_000);
         assert.ok((await d.pending()).every((o) => o.status === 'pending'));
-        await assert.rejects(d.sync({ now: () => clock }), code(expected));
-        clock += 181_000;
+        await d.restart();
+        d.meter.reset();
+        clock += 179_999;
+        await assert.rejects(d.sync({ now }), (e: SyncTransportError) => e.code === expected && e.retryAfterMs === 1);
+        assert.equal(d.meter.requests, 0);
+        clock += 1;
         await d.session.hydrate(d.session.saved!);
-        d.connect({ now: () => clock });
-        await d.sync({ now: () => clock });
+        d.connect({ now });
+        await d.sync({ now });
         assert.deepEqual(await d.pending(), []);
+        assert.equal(await readRetryDeadline(d.db), null);
         await d.import(PLAIN_PGN.replace('Rapide', `R${status}`));
       }
     });

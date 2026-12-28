@@ -10,7 +10,7 @@
 import pako from 'pako';
 import { canStream, fileChunks } from './backupStream.ts';
 import type { GenerationBackupRuntime } from './generationBackupProtocol.ts';
-import { SqliteCloudBackupError, type SqliteCloudBackupRemote } from './sqliteCloudBackupRemote.ts';
+import { isMissingObject, SqliteCloudBackupError, type SqliteCloudBackupRemote } from './sqliteCloudBackupRemote.ts';
 
 export const SEGMENT_FORMAT = 'anychess-sqlite-segments';
 export const SEGMENT_VERSION = 1;
@@ -144,4 +144,36 @@ export async function assembleSegments(runtime: GenerationBackupRuntime, remote:
   }
   if (whole.digest() !== m.sha256) throw integrity();
   if (target) await runtime.fs.syncFile?.(target);
+}
+
+/**
+ * Restores missing segments of a stored manifest from a local snapshot that holds
+ * the same bytes. Returns false when a missing segment cannot be rebuilt.
+ */
+export async function repairSegments(runtime: GenerationBackupRuntime, remote: SqliteCloudBackupRemote, prefix: string, stored: SegmentManifest, path: string, local: SegmentManifest | null, guard: () => void): Promise<boolean> {
+  const available = new Map<string, number>();
+  local?.segments.forEach((s, i) => available.set(s.storedSha256, i * local.segmentBytes));
+  const checked = new Set<string>();
+  for (const s of stored.segments) {
+    if (checked.has(s.storedSha256)) continue;
+    checked.add(s.storedSha256);
+    try {
+      await readSegment(runtime, remote, prefix, s);
+      continue;
+    } catch (error) {
+      if (!isMissingObject(error)) throw error;
+    }
+    const offset = available.get(s.storedSha256);
+    if (offset === undefined) return false;
+    const { stored: bytes } = encode(await runtime.fs.readRange!(path, offset, s.bytes));
+    if ((await runtime.sha256(bytes)) !== s.storedSha256) throw integrity();
+    guard();
+    try {
+      await remote.upload(segmentPath(prefix, s.storedSha256), bytes);
+    } catch (error) {
+      if (!(error instanceof SqliteCloudBackupError) || error.code !== 'sqlite_cloud_backup_exists') throw error;
+    }
+    await readSegment(runtime, remote, prefix, s);
+  }
+  return true;
 }

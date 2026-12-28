@@ -180,6 +180,8 @@ class Session {
           await recordRetryDeadline(tx, error, this.now(), (this.o.random ?? Math.random)());
           await recordCycleOutcome(tx, { error: { code: error.code, reason: error.reason }, deferred: this.report.deferred, waiting: this.report.waiting, at: this.now(), synced: false });
         }).catch(() => undefined);
+      } else if (this.store) {
+        await this.store.transaction((tx) => recordCycleOutcome(tx, { error: { code: 'unavailable', reason: 'unavailable' }, deferred: this.report.deferred, waiting: this.report.waiting, at: this.now(), synced: false })).catch(() => undefined);
       }
       throw error;
     }
@@ -255,7 +257,7 @@ class Session {
       }
       this.unsettledDependencies = (await readSyncMeta(this.db, META.streaming)) !== null;
     }
-    if (opened.state === 'reconciling' || opened.head !== cursor || this.unsettledDependencies) await this.pullAll();
+    if (opened.state === 'reconciling' || opened.head !== cursor || this.unsettledDependencies || (await readSyncMeta(this.db, META.resume))) await this.pullAll();
     this.report.dependencies = await dependencyCount(this.db);
     await this.verifyState();
     await this.pushAll();
@@ -404,7 +406,6 @@ class Session {
 
   /** Completes deferred and held entities. Null when a deferred version changed meanwhile. */
   private async materialize(entities: WireEntity[]): Promise<RemoteEntity[] | null> {
-    for (const e of entities) this.check(e);
     const out: RemoteEntity[] = [];
     const deferred = new Map<number, ReturnType<typeof refOf>>();
     for (const [i, e] of entities.entries()) {
@@ -427,10 +428,36 @@ class Session {
     return missing ? null : out;
   }
 
+  /**
+   * Resolves and applies a page in groups of bounded content. `after` runs with
+   * the last group only, so an interruption replays the page from its start.
+   */
+  private async applyWire(entities: WireEntity[], mode: ReconcileMode | null, after: (tx: OpeningsSqlDatabase) => Promise<void>, each: (tx: OpeningsSqlDatabase, part: RemoteEntity[]) => Promise<void>): Promise<boolean> {
+    for (const e of entities) this.check(e);
+    let at = 0;
+    for (;;) {
+      const start = at;
+      let bytes = 0;
+      while (at < entities.length) {
+        const e = entities[at]!;
+        const size = e.content ? (e.bytes ?? 0) : e.payload.length;
+        if (at > start && bytes + size > SYNC_LIMITS.responseBytes) break;
+        bytes += size;
+        at++;
+      }
+      const group = await this.materialize(entities.slice(start, at));
+      if (!group) return false;
+      const last = at >= entities.length;
+      await this.applier.applySliced(group, mode, last ? after : async () => undefined, each);
+      if (last) return true;
+    }
+  }
+
   private async pullAll(progress?: ReconcileProgress): Promise<string> {
     const { store } = this;
     let cursor = progress ? progress.cursor! : (await store.checkpoint())!.pull_cursor;
     let retries = 0;
+    if (!progress && !(await readSyncMeta(this.db, META.resume))) await store.transaction((tx) => writeSyncMeta(tx, META.resume, '1'));
     for (;;) {
       const from = decodeCursor(cursor)!;
       const page = await this.page(
@@ -439,14 +466,8 @@ class Session {
         (r, q) => checkPull(r, from, q.limit, q),
       );
       this.floor = Math.max(this.floor, decodeCursor(page.floor)!.seq);
-      const entities = await this.materialize(page.entities);
-      if (!entities) {
-        if (++retries > 5) throw new SyncTransportError('unavailable');
-        continue;
-      }
-      retries = 0;
       const mode = progress?.mode ?? null;
-      await this.applier.applySliced(entities, mode, async (tx) => {
+      const applied = await this.applyWire(page.entities, mode, async (tx) => {
         if (!progress) {
           await store.writeCursor(tx, page.cursor);
         }
@@ -461,15 +482,23 @@ class Session {
         if (progress) for (const e of part) await markSeen(tx, e.entityKind, e.entityId);
         else if (this.applier.touched.size) await writeSyncMeta(tx, META.streaming, '1');
       });
-      this.report.pulled += entities.length;
+      if (!applied) {
+        if (++retries > 5) throw new SyncTransportError('unavailable');
+        continue;
+      }
+      retries = 0;
+      this.report.pulled += page.entities.length;
       this.stateHash = page.stateHash;
       cursor = page.cursor;
       if (!page.hasMore) {
         if (!progress) {
           await this.settleDependencies(null);
-          if (await readSyncMeta(this.db, META.streaming)) await store.transaction(async (tx) => {
-            await tx.run('DELETE FROM sync_meta WHERE key = ?', [META.streaming]);
-            await writeSyncMeta(tx, META.checkedDependencies, cursor);
+          await store.transaction(async (tx) => {
+            await tx.run('DELETE FROM sync_meta WHERE key = ?', [META.resume]);
+            if (await readSyncMeta(tx, META.streaming)) {
+              await tx.run('DELETE FROM sync_meta WHERE key = ?', [META.streaming]);
+              await writeSyncMeta(tx, META.checkedDependencies, cursor);
+            }
           });
         }
         return cursor;
@@ -564,14 +593,8 @@ class Session {
           (r, q) => checkSnapshot(r, this.spaceEpoch, this.generation, q.limit, progress.position, progress.resume, q),
         );
         const position = await checkSnapshotPosition(response, progress);
-        const entities = await this.materialize(response.entities);
-        if (!entities) {
-          if (++retries > 5) throw new SyncTransportError('unavailable');
-          continue;
-        }
-        retries = 0;
         const next = { ...progress };
-        await this.applier.applySliced(entities, progress.mode, async (tx) => {
+        const applied = await this.applyWire(response.entities, progress.mode, async (tx) => {
           if (this.applier.regressed) { next.mode = 'discontinuity'; await this.saveMode(tx, 'discontinuity'); }
           if (progress.page === null) next.total = response.total!;
           next.resume = response.resumeCursor;
@@ -587,8 +610,13 @@ class Session {
           for (const e of part) await markSeen(tx, e.entityKind, e.entityId);
           if (this.applier.regressed) await this.saveMode(tx, 'discontinuity');
         });
+        if (!applied) {
+          if (++retries > 5) throw new SyncTransportError('unavailable');
+          continue;
+        }
+        retries = 0;
         Object.assign(progress, next);
-        this.report.pulled += entities.length;
+        this.report.pulled += response.entities.length;
       }
       if (progress.phase === 'catchup') await this.pullAll(progress);
     } catch (error) {

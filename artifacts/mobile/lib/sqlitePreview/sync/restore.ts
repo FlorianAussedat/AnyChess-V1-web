@@ -19,7 +19,7 @@ import type { GenerationBackupRuntime } from '../generationBackupProtocol.ts';
 import { syncAppIdFromEnv } from './appId.ts';
 import { readLegacyJournal } from './legacyRestoreJournal.ts';
 import { blocksRoot, JournalReader, JournalWriter, scanTable, TextHash, validIndex, type JournalIndex, type Position, type Row, type Section } from './restoreJournal.ts';
-import { collectPreservedMeta, deleteMetaPrefix, EPOCH_META, isArchivedAck, prefixEnd, PRESERVED_META } from './technical.ts';
+import { collectPreservedMeta, deleteMetaPrefix, EPOCH_META, isArchivedAck, META, prefixEnd, PRESERVED_META } from './technical.ts';
 import {
   assertSyncFoundationScope,
   migrateSqlitePreviewSchema,
@@ -87,6 +87,8 @@ export type PreservedSyncState = {
   entities: EntityRow[];
   /** Conflict links and unresolved conflict descriptors. Absent from older journals. */
   technical?: Array<{ key: string; value: string }>;
+  /** Retry deadline requested by the server. Absent from older journals. */
+  retryAt?: string;
 };
 
 export type SyncReconcileFaults = {
@@ -136,8 +138,10 @@ export async function captureSyncStateBeforeRestore(db: OpeningsSqlDatabase): Pr
   const appId = (await readSyncMeta(db, SYNC_META_APP_ID))!;
   const ops = plain(await db.getAll<SyncOutboxRow>('SELECT * FROM sync_outbox ORDER BY seq ASC'));
   const technical = await collectPreservedMeta(db);
+  const retryAt = await readSyncMeta(db, META.retryAt);
   return {
     ...(technical.length ? { technical } : {}),
+    ...(retryAt ? { retryAt } : {}),
     ownerId,
     appId,
     installId: await readSyncMeta(db, SYNC_META_INSTALL_ID),
@@ -327,6 +331,11 @@ async function start(tx: OpeningsSqlDatabase, h: Header, stamp: { id: string; at
   for (const prefix of EPOCH_META) {
     if (prefix.endsWith(':')) await deleteMetaPrefix(tx, prefix);
     else await tx.run('DELETE FROM sync_meta WHERE key = ?', [prefix]);
+  }
+  if (h.retryAt) {
+    const deadline = (raw: string | null) => { try { const at = (JSON.parse(raw ?? 'null') as { at?: unknown } | null)?.at; return typeof at === 'number' && Number.isFinite(at) ? at : -1; } catch { return -1; } };
+    // The later of the two deadlines applies.
+    if (deadline(h.retryAt) > deadline(await readSyncMeta(tx, META.retryAt))) await writeSyncMeta(tx, META.retryAt, h.retryAt);
   }
   const next = Math.max(h.nextSeq, await syncSequenceFloor(tx), pruned + 1, h.maxSeq + 1);
   return { id: stamp.id, phase: 'conflicts', pos: {}, key: null, next, epoch, install };
@@ -878,7 +887,9 @@ async function headerOf(db: OpeningsSqlDatabase): Promise<Omit<Header, 'maxSeq'>
   const ownerId = await ownerOf(db);
   if (!(await hasSyncFoundation(db))) return null;
   await assertSyncFoundationScope(db, ownerId);
+  const retryAt = await readSyncMeta(db, META.retryAt);
   return {
+    ...(retryAt ? { retryAt } : {}),
     ownerId,
     appId: (await readSyncMeta(db, SYNC_META_APP_ID))!,
     installId: await readSyncMeta(db, SYNC_META_INSTALL_ID),
@@ -953,7 +964,8 @@ async function legacyFingerprint(runtime: GenerationBackupRuntime, db: OpeningsS
     return !first;
   };
   if (await list('technical', (async function* () { for await (const r of technicalRows(db)) yield { key: r.key, value: r.value }; })())) hash.add('],');
-  hash.add(JSON.stringify(header).slice(1, -1));
+  const { retryAt: _retry, ...legacy } = header;
+  hash.add(JSON.stringify(legacy).slice(1, -1));
   const ops = (acked: boolean) => scanTable<SyncOutboxRow>(db, 'sync_outbox', ['owner_id', 'app_id', 'seq'], acked ? "status = 'acked'" : "status != 'acked'");
   const sections: Array<[string, AsyncIterable<object>]> = [['pending', ops(false)], ['acked', ops(true)],
     ...TABLES.map(([s, t, k]) => [s, scanTable(db, t, s === 'conflicts' ? k : ['owner_id', 'app_id', ...k])] as [string, AsyncIterable<object>])];
