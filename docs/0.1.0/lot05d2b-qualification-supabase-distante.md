@@ -136,7 +136,7 @@ Exécuté localement : charges mixtes `" \ é 😀`, groupes recalculés sous 1 
 
 ## Résultats des tests
 
-Les validations ci-dessous ont été exécutées sur l'arbre de travail du lot, avant le commit de documentation. Le SHA de livraison est celui de la PR. Les suites distantes n'ont pas été lancées contre Supabase.
+SHA applicatif des validations : `e0335498294c21ac4e610562b1abf766e07cf0ca`. Les suites distantes n'ont pas été lancées contre Supabase.
 
 | Environnement | Suite | Résultat |
 | --- | --- | --- |
