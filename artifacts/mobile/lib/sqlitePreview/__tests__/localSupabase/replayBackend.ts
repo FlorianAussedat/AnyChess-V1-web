@@ -69,10 +69,11 @@ export class ReplayBackend {
 
   transport(user: string): SyncTransport {
     const real = this.sessions.get(user)!.transport({ url: this.proxy.url });
+    const dev = this.sessions.get(user)!.transport({ url: this.proxy.url, appId: 'dev' });
     const wrap = <K extends keyof SyncTransport>(m: K) =>
       ((r: Parameters<SyncTransport[K]>[0]) => {
         this.calls.push(m);
-        return (real[m] as (q: typeof r) => Promise<unknown>)(r);
+        return ((r.appId === 'dev' ? dev : real)[m] as (q: typeof r) => Promise<unknown>)(r);
       }) as SyncTransport[K];
     return { open: wrap('open'), push: wrap('push'), lookup: wrap('lookup'), pull: wrap('pull'), snapshot: wrap('snapshot'), completeReconcile: wrap('completeReconcile'), content: wrap('content') };
   }

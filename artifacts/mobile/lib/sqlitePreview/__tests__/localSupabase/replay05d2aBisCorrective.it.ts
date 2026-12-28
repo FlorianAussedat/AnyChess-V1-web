@@ -21,6 +21,7 @@ after(async () => {
 });
 
 await import('../sqlitePreviewLot05d2aBisPaging.test.ts');
+await import('../sqlitePreviewLot05d2aBisRequestSize.test.ts');
 
 describe('B01 on direct PostgreSQL', () => {
   it('returns pages that satisfy the client contract', async () => localWorld(async (w) => {

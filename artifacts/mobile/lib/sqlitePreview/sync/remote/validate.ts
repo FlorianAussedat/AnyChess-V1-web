@@ -273,7 +273,7 @@ export function encodeBase64(bytes: Uint8Array): string {
 export type CheckedChunk = { item: ContentItem; bytes: Uint8Array; total: number } | { item: ContentItem; missing: true };
 
 /** Chunks must answer a non-empty prefix of the requested items and make progress. */
-export function checkContent(r: ContentResponse, items: ContentItem[], maxBytes: number = SYNC_LIMITS.responseBytes): CheckedChunk[] {
+export function checkContent(r: ContentResponse, items: ContentItem[], maxBytes: number = SYNC_LIMITS.responseBytes, fragmentBytes: number = SYNC_LIMITS.payloadBytes): CheckedChunk[] {
   need(object(r) && Array.isArray(r.chunks) && r.chunks.length >= 1 && r.chunks.length <= items.length, 'content');
   let wire = 0;
   return r.chunks.map((c: ContentChunk, i) => {
@@ -290,6 +290,7 @@ export function checkContent(r: ContentResponse, items: ContentItem[], maxBytes:
     need(isCounter(c.total) && c.total <= SYNC_LIMITS.payloadBytes && item.offset <= c.total, 'content_total');
     const bytes = decodeBase64(c.data);
     need(item.offset + bytes.length <= c.total, 'content_range');
+    need(bytes.length <= fragmentBytes, 'content_fragment');
     need(bytes.length > 0 || item.offset === c.total, 'content_progress');
     return { item, bytes, total: c.total };
   });

@@ -10,14 +10,14 @@ import type { OpeningsSqlDatabase } from '../../../openingsSqlite/OpeningsSqlite
 import {
   acknowledgeSyncOp, markSyncOpBlocked, markSyncOpConflict, markSyncOpInFlight, markSyncOpRetry, syncVersionId, type SyncOutboxRow,
 } from '../outbox.ts';
-import { ARCHIVED_PAYLOAD } from '../technical.ts';
+import { ARCHIVED_PAYLOAD, META } from '../technical.ts';
 import { remoteOpFromOutbox } from './adapter.ts';
 import type { Applier } from './applier.ts';
 import { dropPendingConflict, pendingConflicts, recordConflict, savePendingConflict, type PendingConflict } from './conflicts.ts';
 import { dropChunks, fetchVersions, type ContentContext } from './content.ts';
-import { opRef, utf8Length, type OpResult, type ReconcileMode, type RemoteEntity } from './contract.ts';
+import { opRef, utf8Length, type SyncTransportError, type OpResult, type ReconcileMode, type RemoteEntity } from './contract.ts';
 import { tooLarge } from './limits.ts';
-import { HEAD_COLUMNS, type SyncStore } from './store.ts';
+import { HEAD_COLUMNS, keyOf, type SyncStore } from './store.ts';
 import { checkLookup, InvalidSyncResponse } from './validate.ts';
 
 export type ReceiptHooks = {
@@ -33,6 +33,9 @@ export class Receipts {
   private readonly applier: Applier;
   private readonly content: ContentContext;
   private readonly hooks: ReceiptHooks;
+  /** Conflicts whose content could not be requested in this cycle. Their descriptors stay stored. */
+  readonly blocked = new Set<string>();
+  blockedError: SyncTransportError | null = null;
 
   constructor(store: SyncStore, applier: Applier, content: ContentContext, hooks: ReceiptHooks) {
     this.store = store;
@@ -95,7 +98,7 @@ export class Receipts {
           continue;
         }
         this.hooks.check(p.remote);
-        live.push(p);
+        if (!this.blocked.has(keyOf(p.remote.entityKind, p.remote.entityId))) live.push(p);
       }
       await fetchVersions(this.content, live.map((p) => p.remote), async (ref, entity) => {
         const p = byRef.get(ref)!;
@@ -117,6 +120,9 @@ export class Receipts {
           await dropPendingConflict(tx, p.opId);
           await dropChunks(tx, p.remote);
         });
+      }, (ref, error) => {
+        this.blocked.add(keyOf(ref.entityKind, ref.entityId));
+        this.blockedError = error;
       });
     }
   }
@@ -131,10 +137,11 @@ export class Receipts {
       const size = limits.get('lookup');
       const heads = await store.db.getAll<SyncOutboxRow>(
         `SELECT ${HEAD_COLUMNS} FROM sync_outbox WHERE owner_id = ? AND app_id = ? AND status = 'retry' AND attempt_count > 0 AND seq > ?
+           AND NOT EXISTS (SELECT 1 FROM sync_meta m WHERE m.key = ? || sync_outbox.op_id)
            AND NOT EXISTS (SELECT 1 FROM sync_outbox p WHERE p.owner_id = sync_outbox.owner_id AND p.app_id = sync_outbox.app_id
              AND p.entity_kind = sync_outbox.entity_kind AND p.entity_id = sync_outbox.entity_id AND p.seq < sync_outbox.seq AND p.status != 'acked')
          ORDER BY seq LIMIT ?`,
-        [...store.owner, after, size],
+        [...store.owner, after, META.pendingConflict, size],
       );
       if (!heads.length) return;
       const batch: SyncOutboxRow[] = [];

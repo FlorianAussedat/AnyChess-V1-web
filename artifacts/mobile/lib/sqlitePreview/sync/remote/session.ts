@@ -12,7 +12,7 @@ import {
   syncPayloadDigest, syncSequenceFloor, type SyncOutboxRow,
 } from '../outbox.ts';
 import { SYNC_META_INSTALL_ID, SYNC_META_RESTORE_EPOCH, type SyncEntityKind } from '../schema.ts';
-import { META } from '../technical.ts';
+import { META, metaCount } from '../technical.ts';
 import { profileOf, remoteOpFromOutbox, type SyncLocalAdapter } from './adapter.ts';
 import { Applier } from './applier.ts';
 import { noteAbsent } from './conflicts.ts';
@@ -25,7 +25,7 @@ import {
   type SyncRequestScope, type SyncTransport, type WireEntity,
 } from './contract.ts';
 import { checkDependencies, clearDependencies, dependencyCount, dependencyKeys, readDependency, waitingOn } from './dependencies.ts';
-import { clearRetryDeadline, readRetryDeadline, recordRetryDeadline, SyncLimits, tooLarge, withLimit, type LimitKind } from './limits.ts';
+import { adaptiveRead, clearRetryDeadline, readRetryDeadline, recordRetryDeadline, requestSize, responseTooLarge, SyncLimits, tooLarge, type LimitKind } from './limits.ts';
 import { collect, nowMs, type SyncCollector, type SyncMeasure } from './metrics.ts';
 import { OutboxIndex } from './outboxIndex.ts';
 import { clearProgress, DEFAULT_SLICE, markSeen, readProgress, seenCount, wasSeen, writeProgress, type ReconcileProgress, type SliceBudget } from './progress.ts';
@@ -239,7 +239,10 @@ class Session {
 
     if (opened.state === 'reconciling') {
       const done = await this.reconcile(broken ? 'discontinuity' : (opened.mode ?? 'expired'));
-      if (!done) return;
+      if (!done) {
+        if (this.receipts.blockedError) throw this.receipts.blockedError;
+        return;
+      }
     } else if (!cursor) {
       await store.markRepair();
       throw new SyncTransportError('reconcile_required');
@@ -256,6 +259,7 @@ class Session {
     this.report.dependencies = await dependencyCount(this.db);
     await this.verifyState();
     await this.pushAll();
+    if (this.receipts.blockedError) throw this.receipts.blockedError;
     this.report.consent = await readPublicationConsent(this.db, owner);
     if (consentWithheld(this.report.consent)) {
       const n = await this.db.getFirst<{ n: number }>(
@@ -361,13 +365,40 @@ class Session {
     return rows.map((r) => r.digest);
   }
 
-  private async page<R>(request: (budget: PageBudget) => Promise<R>, check: (r: R, budget: PageBudget) => Promise<unknown>): Promise<R> {
-    const known = await this.knownDigests();
-    return withLimit(this.limits, 'page', async (maxBytes) => {
-      const budget: PageBudget = { ...(maxBytes < SYNC_LIMITS.responseBytes ? { maxBytes } : {}), ...(known.length ? { known } : {}) };
-      const r = await request(budget);
-      await this.validated('page', () => check(r, budget));
+  private async page<Q extends PageBudget & { limit: number }, R>(build: (limit: number, budget: PageBudget) => Q, send: (q: Q) => Promise<R>, check: (r: R, q: Q) => Promise<unknown>): Promise<R> {
+    const all = await this.knownDigests();
+    const { limits } = this;
+    let sent!: Q;
+    let size = 0;
+    let rows = 0;
+    return adaptiveRead(limits, ['page', 'pageRows', 'known', 'pageRequest'], async () => {
+      const maxBytes = limits.get('page');
+      const limit = Math.min(this.pageSize, limits.get('pageRows'));
+      const budget: PageBudget = maxBytes < SYNC_LIMITS.responseBytes ? { maxBytes } : {};
+      let count = Math.min(all.length, limits.get('known'));
+      if (count) {
+        const base = requestSize(build(limit, { ...budget, known: [] }));
+        count = Math.max(0, Math.min(count, Math.floor((limits.get('pageRequest') - base) / 67)));
+      }
+      sent = build(limit, count ? { ...budget, known: all.slice(0, count) } : budget);
+      size = requestSize(sent);
+      rows = limit;
+      const r = await send(sent);
+      const entities = (r as { entities?: unknown } | null)?.entities;
+      if (Array.isArray(entities) && entities.length) rows = Math.min(limit, entities.length);
+      await this.validated('page', () => check(r, sent));
       return r;
+    }, async (error) => {
+      if (error instanceof InvalidSyncResponse && error.detail === 'page_bytes') return limits.shrink('pageRows', rows);
+      let reduced = false;
+      const known = sent.known?.length ?? 0;
+      if (!responseTooLarge(error) && known) {
+        reduced = (await limits.shrink('known', known, 4)) || reduced;
+        reduced = (await limits.shrink('pageRequest', size)) || reduced;
+      }
+      if (await limits.shrink('page', sent.maxBytes ?? SYNC_LIMITS.responseBytes)) reduced = true;
+      else if (responseTooLarge(error) && (await limits.shrink('pageRows', sent.limit))) reduced = true;
+      return reduced;
     });
   }
 
@@ -403,8 +434,9 @@ class Session {
     for (;;) {
       const from = decodeCursor(cursor)!;
       const page = await this.page(
-        (b) => this.o.transport.pull({ ...this.scope, cursor, limit: this.pageSize, ...b }),
-        (r, b) => checkPull(r, from, this.pageSize, b),
+        (limit, b) => ({ ...this.scope, cursor, limit, ...b }),
+        (q) => this.o.transport.pull(q),
+        (r, q) => checkPull(r, from, q.limit, q),
       );
       this.floor = Math.max(this.floor, decodeCursor(page.floor)!.seq);
       const entities = await this.materialize(page.entities);
@@ -510,6 +542,7 @@ class Session {
         );
       });
       await this.receipts.settleSent(mode);
+      if (this.receipts.blockedError) throw this.receipts.blockedError;
       if (mode === 'discontinuity') await local.holdAll();
       p = {
         ownerId: owner, appId: store.scope.appId, installId: store.installId, epoch: store.epoch, spaceEpoch: this.spaceEpoch,
@@ -526,8 +559,9 @@ class Session {
       let retries = 0;
       while (progress.phase === 'snapshot') {
         const response = await this.page(
-          (b) => this.o.transport.snapshot({ ...this.scope, page: progress.page, limit: this.pageSize, ...b }),
-          (r, b) => checkSnapshot(r, this.spaceEpoch, this.generation, this.pageSize, progress.position, progress.resume, b),
+          (limit, b) => ({ ...this.scope, page: progress.page, limit, ...b }),
+          (q) => this.o.transport.snapshot(q),
+          (r, q) => checkSnapshot(r, this.spaceEpoch, this.generation, q.limit, progress.position, progress.resume, q),
         );
         const position = await checkSnapshotPosition(response, progress);
         const entities = await this.materialize(response.entities);
@@ -662,14 +696,18 @@ class Session {
 
   private async pushAll() {
     const { store } = this;
+    // A conflict still waiting for its content is never published again.
+    if (await metaCount(this.db, META.pendingConflict)) await this.receipts.resolveConflicts();
     const index = new OutboxIndex(store, { version: this.version, invalid: (r) => this.invalidOp(r), isolate: (tx, r, c) => this.receipts.isolate(tx, r, c) });
     const deferred = new Set<string>();
     let freed = false;
     let empty = 0;
     for (;;) {
-      const rows = await this.nextBatch(index, deferred, this.limits.get('push'));
+      const blocked = this.receipts.blocked;
+      const skip = blocked.size ? new Set([...deferred, ...blocked]) : deferred;
+      const rows = await this.nextBatch(index, skip, this.limits.get('push'));
       if (!rows.length) {
-        if (!consentWithheld(this.report.consent) && index.size > deferred.size + this.report.waiting && empty++ < 3) {
+        if (!consentWithheld(this.report.consent) && index.size > skip.size + this.report.waiting && empty++ < 3) {
           await index.resync();
           continue;
         }

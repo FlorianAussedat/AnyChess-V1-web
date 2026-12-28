@@ -34,6 +34,8 @@ export const SYNC_LIMITS = {
   /** push and lookup carry only proofs and references. */
   resultBytes: 256 * 1024,
   contentItems: 50,
+  /** Smallest content chunk a client may ask for, in raw bytes. */
+  minFragmentBytes: 1024,
   /** Digests a client may declare as already held on one page request. */
   knownDigests: 200,
   /** Serialized bytes of a push request carrying more than one operation. */
@@ -206,7 +208,11 @@ export type CompleteReconcileRequest = SyncRequestScope & { generation: number; 
 export type CompleteReconcileResponse = { state: 'ready'; generation: number };
 
 export type ContentItem = { entityKind: string; entityId: string; revision: number; digest: string; offset: number };
-export type ContentRequest = SyncRequestScope & { generation: number; items: ContentItem[]; maxBytes?: number };
+export type ContentRequest = SyncRequestScope & {
+  generation: number; items: ContentItem[]; maxBytes?: number;
+  /** Largest raw chunk, between minFragmentBytes and payloadBytes. */
+  fragmentBytes?: number;
+};
 /**
  * Chunks answer the leading items in order. `data` is base64 of UTF-8 bytes from
  * `offset`. `missing` means that version is no longer available on the server.

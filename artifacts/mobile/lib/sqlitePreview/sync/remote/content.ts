@@ -8,8 +8,8 @@ import { readSyncMeta, writeSyncMeta } from '../migrate.ts';
 import { syncPayloadDigest } from '../outbox.ts';
 import type { SyncEntityKind } from '../schema.ts';
 import { ARCHIVED_PAYLOAD, deleteMetaPrefix, META, metaRange } from '../technical.ts';
-import { SYNC_LIMITS, utf8Length, type ContentItem, type RemoteEntity, type SyncRequestScope, type SyncTransport, type VersionRef, type WireEntity } from './contract.ts';
-import { withLimit, type SyncLimits } from './limits.ts';
+import { SYNC_LIMITS, SyncTransportError, contentCapacity, chunkWireBytes, utf8Length, type ContentItem, type ContentRequest, type RemoteEntity, type SyncRequestScope, type SyncTransport, type VersionRef, type WireEntity } from './contract.ts';
+import { adaptiveRead, requestSize, responseTooLarge, type SyncLimits } from './limits.ts';
 import { collect, type SyncMeasure } from './metrics.ts';
 import { ENTITY_WHERE, type SyncStore } from './store.ts';
 import { checkContent, checkEntity, decodeBase64, encodeBase64, InvalidSyncResponse } from './validate.ts';
@@ -79,6 +79,7 @@ export const dropChunks = (db: OpeningsSqlDatabase, r: VersionRef) => deleteMeta
  */
 export async function fetchVersions(
   ctx: ContentContext, refs: VersionRef[], use: (ref: VersionRef, entity: RemoteEntity | null) => Promise<void>,
+  unsendable?: (ref: VersionRef, error: SyncTransportError) => void,
 ): Promise<void> {
   const { store } = ctx;
   const queue: Array<{ ref: VersionRef; offset: number }> = [];
@@ -121,11 +122,51 @@ export async function fetchVersions(
     queue.push({ ref, offset });
   }
 
+  const { limits } = ctx;
+  let sent!: { request: ContentRequest; size: number };
   while (queue.length) {
-    const batch = queue.slice(0, SYNC_LIMITS.contentItems);
-    const items: ContentItem[] = batch.map(({ ref, offset }) => ({ entityKind: ref.entityKind, entityId: ref.entityId, revision: ref.revision, digest: ref.digest, offset }));
-    const chunks = await withLimit(ctx.limits, 'content', async (maxBytes) =>
-      checkContent(await ctx.transport.content({ ...ctx.scope, items, maxBytes }), items, maxBytes));
+    let batch: typeof queue = [];
+    let chunks: Awaited<ReturnType<typeof checkContent>>;
+    try {
+      chunks = await adaptiveRead(limits, ['content', 'contentItems', 'contentRequest', 'fragment'], async () => {
+        const maxBytes = limits.get('content');
+        const fragmentBytes = limits.get('fragment');
+        const request: ContentRequest = { ...ctx.scope, items: [], maxBytes, ...(fragmentBytes < SYNC_LIMITS.payloadBytes ? { fragmentBytes } : {}) };
+        let size = requestSize(request);
+        const room = limits.get('contentRequest');
+        batch = [];
+        for (const entry of queue) {
+          if (batch.length >= limits.get('contentItems')) break;
+          const { ref, offset } = entry;
+          const item: ContentItem = { entityKind: ref.entityKind, entityId: ref.entityId, revision: ref.revision, digest: ref.digest, offset };
+          const bytes = utf8Length(JSON.stringify(item)) + 1;
+          if (batch.length && size + bytes > room) break;
+          request.items.push(item);
+          batch.push(entry);
+          size += bytes;
+        }
+        sent = { request, size: requestSize(request) };
+        return checkContent(await ctx.transport.content(request), request.items, maxBytes, fragmentBytes);
+      }, async (error) => {
+        const { request, size } = sent;
+        let reduced = false;
+        if (!responseTooLarge(error) && request.items.length > 1) {
+          reduced = (await limits.shrink('contentItems', request.items.length)) || reduced;
+          reduced = (await limits.shrink('contentRequest', size)) || reduced;
+        }
+        if (await limits.shrink('content', request.maxBytes!)) reduced = true;
+        else {
+          const used = Math.min(limits.get('fragment'), contentCapacity(request.maxBytes! - SYNC_LIMITS.envelopeBytes - chunkWireBytes(request.items[0]!)));
+          if (await limits.shrink('fragment', used)) reduced = true;
+        }
+        return reduced;
+      });
+    } catch (error) {
+      if (!unsendable || !(error instanceof SyncTransportError) || error.code !== 'response_too_large' || batch.length !== 1) throw error;
+      queue.splice(queue.indexOf(batch[0]!), 1);
+      unsendable(batch[0]!.ref, error);
+      continue;
+    }
     for (const [i, chunk] of chunks.entries()) {
       const entry = batch[i]!;
       if ('missing' in chunk) {
@@ -152,5 +193,5 @@ export async function fetchVersions(
     }
   }
   if (reused || fetched) collect<SyncMeasure>(store.measure, () => ({ kind: 'content', reused, fetched }));
-  if (later.length) await fetchVersions(ctx, later, use);
+  if (later.length) await fetchVersions(ctx, later, use, unsendable);
 }

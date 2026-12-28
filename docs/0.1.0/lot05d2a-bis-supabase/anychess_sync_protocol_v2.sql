@@ -207,7 +207,12 @@ declare
   v_digest bytea;
   v_head jsonb;
   v_found boolean;
+  v_fragment bigint := 1048576;
 begin
+  if p_request ? 'fragmentBytes' then
+    v_fragment := anychess_sync.num(p_request -> 'fragmentBytes');
+    if v_fragment is null or v_fragment < 1024 or v_fragment > 1048576 then perform anychess_sync.fail('invalid_request'); end if;
+  end if;
   if v_items is null or jsonb_typeof(v_items) <> 'array' or jsonb_array_length(v_items) = 0 then
     perform anychess_sync.fail('invalid_request');
   end if;
@@ -227,7 +232,7 @@ begin
     v_head := jsonb_build_object('entityKind', it ->> 'entityKind', 'entityId', it ->> 'entityId',
       'revision', v_rev, 'digest', it ->> 'digest', 'offset', v_off);
     v_free := v_free - 512 - anychess_sync.json_bytes(it ->> 'entityId');
-    v_room := greatest(0, (v_free / 4) * 3);
+    v_room := least(v_fragment, greatest(0, (v_free / 4) * 3));
     exit when v_room = 0 and cardinality(v_out) > 0;
     select e.payload into v_payload from anychess_sync.entities e
       where e.user_id = s.user_id and e.app_id = s.app_id and e.entity_kind = it ->> 'entityKind'

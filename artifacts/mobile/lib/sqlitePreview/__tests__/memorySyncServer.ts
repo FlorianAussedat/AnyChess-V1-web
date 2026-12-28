@@ -600,6 +600,8 @@ export class MemorySyncServer {
   private content(user: string, q: ContentRequest): ContentResponse {
     const { space } = this.session(user, q);
     const budget = responseBudget(q.maxBytes);
+    const fragment = q.fragmentBytes ?? SYNC_LIMITS.payloadBytes;
+    if (!isCounter(fragment) || fragment < SYNC_LIMITS.minFragmentBytes || fragment > SYNC_LIMITS.payloadBytes) throw new SyncTransportError('invalid_request');
     if (budget === null || !Array.isArray(q.items) || q.items.length === 0) throw new SyncTransportError('invalid_request');
     if (q.items.length > SYNC_LIMITS.contentItems) throw new SyncTransportError('batch_too_large');
     for (const it of q.items) {
@@ -611,7 +613,7 @@ export class MemorySyncServer {
     for (const raw of q.items) {
       const it = { entityKind: raw.entityKind, entityId: raw.entityId, revision: raw.revision, digest: raw.digest, offset: raw.offset };
       free -= chunkWireBytes(it);
-      const room = contentCapacity(free);
+      const room = Math.min(fragment, contentCapacity(free));
       if (room === 0 && chunks.length) break;
       const current = space.entities.get(key(it.entityKind, it.entityId));
       const v = current && current.revision === it.revision && current.digest === it.digest ? current : space.versions.get(versionKey(it.entityKind, it.entityId, it.revision));
