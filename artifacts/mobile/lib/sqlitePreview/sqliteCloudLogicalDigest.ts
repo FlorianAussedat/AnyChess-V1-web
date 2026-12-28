@@ -36,14 +36,22 @@ async function hashText(text: string): Promise<string> {
 async function hashQuery(db: OpeningsSqlDatabase, sql: string, order: string): Promise<string> {
   let rolling = await hashText('empty');
   let offset = 0;
+  // Page length follows the size of the rows read; the digest does not depend on it.
+  let page = 8;
   for (;;) {
     const rows = await db.getAll<Record<string, string | number | null>>(
-      `${sql} ORDER BY ${order} LIMIT ${PAGE} OFFSET ${offset}`,
+      `${sql} ORDER BY ${order} LIMIT ${page} OFFSET ${offset}`,
     );
     if (rows.length === 0) break;
-    for (const row of rows) rolling = await hashText(`${rolling}:${await hashText(canonical(row))}`);
-    if (rows.length < PAGE) break;
-    offset += PAGE;
+    let chars = 0;
+    for (const row of rows) {
+      const text = canonical(row);
+      chars += text.length;
+      rolling = await hashText(`${rolling}:${await hashText(text)}`);
+    }
+    if (rows.length < page) break;
+    offset += page;
+    page = Math.max(1, Math.min(PAGE, Math.floor(1024 * 1024 / Math.max(1, chars / rows.length))));
   }
   return rolling;
 }

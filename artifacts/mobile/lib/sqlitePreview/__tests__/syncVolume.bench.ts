@@ -2,7 +2,7 @@
  * Local volume measurements for the sync foundation. Not part of the test suite.
  * node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs lib/sqlitePreview/__tests__/syncVolume.bench.ts
  */
-import { mkdtemp, stat } from 'node:fs/promises';
+import { mkdtemp, readdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { NodeOpeningsSqlDatabase } from '../../openingsSqlite/NodeOpeningsSqlDatabase.ts';
@@ -13,8 +13,19 @@ import { restoreGuestGenerationBackup } from '../guestBackupSession.ts';
 import { createNodeGenerationBackupRuntime } from '../nodeBackupRuntime.ts';
 import * as outbox from '../sync/outbox.ts';
 import { beginSyncReconcile, resumeSyncReconcileJournal, syncReconcileJournalPath } from '../sync/restore.ts';
+import { blocksRoot } from '../sync/restoreJournal.ts';
 import { removeSqlitePreviewTempRoot } from './sqlitePreviewTempRoot.ts';
 import { bindLocal, OWNER, paths } from './syncRestoreFixture.ts';
+
+async function treeBytes(path: string): Promise<number> {
+  const s = await stat(path).catch(() => null);
+  if (!s) return 0;
+  if (!s.isDirectory()) return s.size;
+  let n = 0;
+  for (const f of await readdir(path)) n += await treeBytes(join(path, f));
+  return n;
+}
+const journalSize = async (root: string) => (await treeBytes(syncReconcileJournalPath(root))) + (await treeBytes(blocksRoot(root)));
 
 const ms = async (work: () => Promise<unknown>) => {
   const start = performance.now();
@@ -66,7 +77,7 @@ for (const count of [100, 1000, 5000]) {
     const captureMs = await ms(() =>
       beginSyncReconcile(runtime, { root, activeDb, owner: OWNER, kind: 'local', targetSha256: manifest.sha256 }),
     );
-    const journalBytes = (await stat(syncReconcileJournalPath(root))).size;
+    const journalBytes = await journalSize(root);
     await resumeSyncReconcileJournal(runtime, root, activeDb, OWNER);
     const rounds = [];
     for (let round = 1; round <= 3; round++) {
@@ -78,7 +89,7 @@ for (const count of [100, 1000, 5000]) {
         conflicts: (await db.getFirst<{ n: number }>('SELECT COUNT(*) AS n FROM sync_conflicts'))!.n,
       }));
       await beginSyncReconcile(runtime, { root, activeDb, owner: OWNER, kind: 'local', targetSha256: manifest.sha256 });
-      const nextJournalBytes = (await stat(syncReconcileJournalPath(root))).size;
+      const nextJournalBytes = await journalSize(root);
       await resumeSyncReconcileJournal(runtime, root, activeDb, OWNER);
       rounds.push({ round, restoreMs, ...counts, dbBytes: (await stat(activeDb)).size, nextJournalBytes });
     }
