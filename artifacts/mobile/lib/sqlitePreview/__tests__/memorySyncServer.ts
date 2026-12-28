@@ -585,8 +585,10 @@ export class MemorySyncServer {
       let size = entityWireBytes(item);
       if (bytes + size > budget) {
         if (out.length) return { out, wire, more: true };
+        if (item.content || e.deleted) throw new SyncTransportError('response_too_large');
         item = { ...bare, content: 'deferred', bytes: utf8Length(e.payload) };
         size = entityWireBytes(item);
+        if (bytes + size > budget) throw new SyncTransportError('response_too_large');
       }
       out.push(row);
       wire.push(item);
@@ -634,12 +636,12 @@ export class MemorySyncServer {
     const rows = [...space.entities.values()].filter((e) => e.changeSeq > from).sort((a, b) => a.changeSeq - b.changeSeq);
     const { out, wire, more } = this.page(rows, q);
     const next = out.length ? out[out.length - 1].changeSeq : from;
-    return {
+    return withinBudget(q, {
       entities: wire, cursor: await this.issue(space, next, install), floor: await this.floorCursor(space),
       hasMore: more, stateHash: formatStateHash(space.stateHash),
       rangeCount: [...space.entities.values()].filter((e) => e.changeSeq > from && e.changeSeq <= next).length,
       pageHash: pageHash(out),
-    };
+    });
   }
 
   private async snapshot(user: string, q: SnapshotRequest): Promise<SnapshotResponse> {
@@ -669,14 +671,14 @@ export class MemorySyncServer {
     const rows = [...space.entities.values()].filter((e) => !after || cmp(order(e), after) > 0).sort((a, b) => cmp(order(a), order(b)));
     const { out, wire, more } = this.page(rows, q);
     if (!more) install.snapshotDone = true;
-    return {
+    return withinBudget(q, {
       entities: wire,
       nextPage: more ? JSON.stringify([install.generation, ...order(out[out.length - 1])]) : null,
       resumeCursor: await this.issue(space, install.snapshotCursor!, install),
       total: after ? null : space.entities.size,
       rangeCount: more ? rows.filter((e) => cmp(order(e), order(out[out.length - 1])) <= 0).length : rows.length,
       pageHash: pageHash(out),
-    };
+    });
   }
 
   private async complete(user: string, q: CompleteReconcileRequest): Promise<CompleteReconcileResponse> {
@@ -691,4 +693,9 @@ export class MemorySyncServer {
     install.settledSeq = Math.max(install.settledSeq, q.settledSeq);
     return { state: 'ready', generation: install.generation };
   }
+}
+
+function withinBudget<T>(q: PageBudget, page: T): T {
+  if (utf8Length(JSON.stringify(page)) > responseBudget(q.maxBytes)!) throw new SyncTransportError('response_too_large');
+  return page;
 }

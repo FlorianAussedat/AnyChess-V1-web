@@ -502,6 +502,7 @@ declare
   v_known text[] := anychess_sync.known(p_request);
   v_size bigint;
   v_item jsonb;
+  v_page_out jsonb;
   v_more boolean := false;
   v_last bigint := v_from;
   v_hash bigint := 0;
@@ -518,33 +519,39 @@ begin
       v_more := true;
       exit;
     end if;
+    -- Représentation effective d'abord, contrôle de capacité ensuite pour toutes les formes.
     if not e.deleted and encode(e.digest, 'hex') = any (v_known) then
       v_item := anychess_sync.wire_ref(e, 'held');
       v_size := anychess_sync.wire_bytes(e, '');
     else
+      v_item := null;
       v_size := anychess_sync.wire_bytes(e, e.payload);
-      if v_bytes + v_size > v_budget then
-        if cardinality(v_rows) > 0 then
-          v_more := true;
-          exit;
-        end if;
-        v_item := anychess_sync.wire_ref(e, 'deferred');
-        v_size := anychess_sync.wire_bytes(e, '');
-      else
-        v_item := anychess_sync.entity_json(e);
+    end if;
+    if v_bytes + v_size > v_budget then
+      if cardinality(v_rows) > 0 then
+        v_more := true;
+        exit;
       end if;
+      if v_item is not null or e.deleted then perform anychess_sync.fail('response_too_large'); end if;
+      v_item := anychess_sync.wire_ref(e, 'deferred');
+      v_size := anychess_sync.wire_bytes(e, '');
+      if v_bytes + v_size > v_budget then perform anychess_sync.fail('response_too_large'); end if;
+    elsif v_item is null then
+      v_item := anychess_sync.entity_json(e);
     end if;
     v_rows := v_rows || v_item;
     v_bytes := v_bytes + v_size;
     v_last := e.change_seq;
     v_hash := mod(v_hash + anychess_sync.page_term(e), 281474976710656);
   end loop;
-  return jsonb_build_object('entities', to_jsonb(v_rows),
+  v_page_out := jsonb_build_object('entities', to_jsonb(v_rows),
     'cursor', anychess_sync.issue(s, v_last, i.install_id), 'floor', anychess_sync.floor_cursor(s),
     'hasMore', v_more, 'stateHash', anychess_sync.state_text(s.state_hash),
     'rangeCount', (select count(*) from anychess_sync.entities x where x.user_id = s.user_id and x.app_id = s.app_id
       and x.change_seq > v_from and x.change_seq <= v_last),
     'pageHash', anychess_sync.state_text(v_hash));
+  if octet_length(v_page_out::text) > v_budget then perform anychess_sync.fail('response_too_large'); end if;
+  return v_page_out;
 end $$;
 
 create or replace function anychess_sync.snapshot(p_request jsonb) returns jsonb
@@ -563,6 +570,7 @@ declare
   v_known text[] := anychess_sync.known(p_request);
   v_size bigint;
   v_item jsonb;
+  v_page_out jsonb;
   v_more boolean := false;
   v_last anychess_sync.entities;
   v_hash bigint := 0;
@@ -594,21 +602,25 @@ begin
       v_more := true;
       exit;
     end if;
+    -- Représentation effective d'abord, contrôle de capacité ensuite pour toutes les formes.
     if not e.deleted and encode(e.digest, 'hex') = any (v_known) then
       v_item := anychess_sync.wire_ref(e, 'held');
       v_size := anychess_sync.wire_bytes(e, '');
     else
+      v_item := null;
       v_size := anychess_sync.wire_bytes(e, e.payload);
-      if v_bytes + v_size > v_budget then
-        if cardinality(v_rows) > 0 then
-          v_more := true;
-          exit;
-        end if;
-        v_item := anychess_sync.wire_ref(e, 'deferred');
-        v_size := anychess_sync.wire_bytes(e, '');
-      else
-        v_item := anychess_sync.entity_json(e);
+    end if;
+    if v_bytes + v_size > v_budget then
+      if cardinality(v_rows) > 0 then
+        v_more := true;
+        exit;
       end if;
+      if v_item is not null or e.deleted then perform anychess_sync.fail('response_too_large'); end if;
+      v_item := anychess_sync.wire_ref(e, 'deferred');
+      v_size := anychess_sync.wire_bytes(e, '');
+      if v_bytes + v_size > v_budget then perform anychess_sync.fail('response_too_large'); end if;
+    elsif v_item is null then
+      v_item := anychess_sync.entity_json(e);
     end if;
     v_rows := v_rows || v_item;
     v_bytes := v_bytes + v_size;
@@ -619,7 +631,7 @@ begin
     update anychess_sync.installations set snapshot_done = true
       where user_id = s.user_id and app_id = s.app_id and install_id = i.install_id;
   end if;
-  return jsonb_build_object('entities', to_jsonb(v_rows),
+  v_page_out := jsonb_build_object('entities', to_jsonb(v_rows),
     'nextPage', case when v_more then jsonb_build_array(i.generation, v_last.rank, v_last.entity_id)::text end,
     'resumeCursor', anychess_sync.issue(s, i.snapshot_cursor, i.install_id),
     'rangeCount', (select count(*) from anychess_sync.entities x where x.user_id = s.user_id and x.app_id = s.app_id
@@ -627,6 +639,8 @@ begin
       and (not v_more or (x.rank, x.entity_id) <= (v_last.rank, v_last.entity_id))),
     'pageHash', anychess_sync.state_text(v_hash),
     'total', case when v_page is null then (select count(*) from anychess_sync.entities where user_id = s.user_id and app_id = s.app_id) end);
+  if octet_length(v_page_out::text) > v_budget then perform anychess_sync.fail('response_too_large'); end if;
+  return v_page_out;
 end $$;
 
 create function anychess_sync.compact_space(s anychess_sync.spaces, v_cutoff timestamptz, out tombstones bigint, out receipts bigint)

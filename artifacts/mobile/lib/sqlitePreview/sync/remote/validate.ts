@@ -113,8 +113,12 @@ async function checkPage(page: PageCheck & { entities: WireEntity[] }, limit: nu
     const k = `${e.entityKind}\n${e.entityId}`;
     need(!seen.has(k), 'page_duplicate');
     seen.add(k);
+    // The contract bound holds only while the real header fits its fixed allowance.
+    const header = utf8Length(JSON.stringify({ ...e, entityId: '', originInstallId: '', payload: '' }));
+    need(header <= SYNC_LIMITS.entityWireBytes, 'page_bytes');
     bytes += entityWireBytes(e);
   }
+  need(utf8Length(JSON.stringify({ ...page, entities: [] })) <= SYNC_LIMITS.envelopeBytes, 'page_bytes');
   need(bytes <= (limits.maxBytes ?? SYNC_LIMITS.responseBytes), 'page_bytes');
   need(page.rangeCount === entities.length, 'page_count');
   need(page.pageHash === pageHash(entities), 'page_hash');
