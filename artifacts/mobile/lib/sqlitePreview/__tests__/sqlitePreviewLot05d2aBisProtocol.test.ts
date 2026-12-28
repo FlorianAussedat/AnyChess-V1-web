@@ -5,6 +5,7 @@ import { runSyncMaintenance } from '../sync/maintenance.ts';
 import { readSyncMeta } from '../sync/migrate.ts';
 import { syncPayloadDigest } from '../sync/outbox.ts';
 import { DAY_MS, entityWireBytes, jsonStringBytes, SYNC_LIMITS, SyncTransportError, utf8Length } from '../sync/remote/contract.ts';
+import { MAX_READ_ATTEMPTS } from '../sync/remote/limits.ts';
 import { listIsolatedSyncOps, recoverIsolatedSyncEntity } from '../sync/remote/session.ts';
 import { META, metaCount } from '../sync/technical.ts';
 import { PLAIN_PGN, USER_A, world } from './lot05d1Fixture.ts';
@@ -242,7 +243,8 @@ describe('A02 resumption after HTTP 413', () => {
     let tries = 0;
     b.use(spy(b.transport, (m) => { if (m === 'pull') { tries++; throw tooLarge(); } }).transport);
     await assert.rejects(b.sync({}), code('response_too_large'));
-    assert.ok(tries <= 6);
+    // After the 64 KiB page floor, a persistent refusal still reduces rows.
+    assert.ok(tries > 6 && tries <= MAX_READ_ATTEMPTS);
   }));
 
   it('probes a larger size after the server limit changes', async () => world(async (w) => {

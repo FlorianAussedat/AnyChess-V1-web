@@ -1,7 +1,8 @@
 /**
  * Supabase transport for the sync protocol: PostgREST RPC calls made with the
  * access token of one signed-in user. While product sync is disabled it only
- * reaches a loopback Supabase stack.
+ * reaches a loopback Supabase stack, or the isolated 05D.2B staging project
+ * when that qualification is unlocked outside a distributed build.
  */
 import type { SessionRenewal } from '../../../cloud/SupabaseCloud.ts';
 import type { SessionEnsureResult } from '../../../cloud/types.ts';
@@ -56,7 +57,23 @@ export type SupabaseSyncTransportOptions = {
   fetch?: typeof fetch;
   observe?: (exchange: SupabaseSyncExchange) => void;
   harness?: boolean;
+  /**
+   * Explicit 05D.2B qualification destination. Product builds never pass this.
+   * The process must also set ANYCHESS_REMOTE_SYNC_STAGING=1.
+   */
+  staging?: StagingSyncAuthorization;
   now?: () => number;
+};
+
+/** Isolated staging project reserved for lot 05D.2B. */
+export const STAGING_SYNC_PROJECT_REF = 'ovpjzkkqoecqrrvxpygf';
+export const STAGING_SYNC_ORIGIN = `https://${STAGING_SYNC_PROJECT_REF}.supabase.co`;
+/** Hosted projects that this transport must never contact. */
+export const FORBIDDEN_SYNC_PROJECT_REFS = ['zqfxnzwtptepulmgpxhb', 'ennjmfxmjqkxqmjazqqy'] as const;
+
+export type StagingSyncAuthorization = {
+  kind: 'staging-qualification';
+  projectRef: typeof STAGING_SYNC_PROJECT_REF;
 };
 
 export const SUPABASE_SYNC_LIMITS = {
@@ -106,6 +123,42 @@ export function loopbackOrigin(raw: string): string {
   const loopback = url.hostname === '127.0.0.1' || url.hostname === '[::1]';
   if (!loopback || (url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password ||
       url.pathname !== '/' || url.search || url.hash) {
+    throw new SqlitePreviewError('sqlitepreview_remote_sync_endpoint');
+  }
+  return url.origin;
+}
+
+function projectRefOf(hostname: string): string | null {
+  const hosted = hostname.match(/^([a-z0-9]+)\.supabase\.co$/);
+  return hosted ? hosted[1]! : null;
+}
+
+function stagingUnlocked(): boolean {
+  return process.env.ANYCHESS_REMOTE_SYNC_STAGING === '1';
+}
+
+/** Loopback stays available. Staging requires an explicit qualification lock. */
+export function resolveSyncOrigin(raw: string, staging?: StagingSyncAuthorization): string {
+  try {
+    return loopbackOrigin(raw);
+  } catch (error) {
+    if (!(error instanceof SqlitePreviewError) || error.message !== 'sqlitepreview_remote_sync_endpoint') throw error;
+  }
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new SqlitePreviewError('sqlitepreview_remote_sync_endpoint');
+  }
+  const ref = projectRefOf(url.hostname);
+  if (ref && (FORBIDDEN_SYNC_PROJECT_REFS as readonly string[]).includes(ref)) {
+    throw new SqlitePreviewError('sqlitepreview_remote_sync_endpoint');
+  }
+  if (
+    !staging || staging.kind !== 'staging-qualification' || staging.projectRef !== STAGING_SYNC_PROJECT_REF ||
+    !stagingUnlocked() || url.protocol !== 'https:' || url.hostname !== `${STAGING_SYNC_PROJECT_REF}.supabase.co` ||
+    url.username || url.password || url.pathname !== '/' || url.search || url.hash
+  ) {
     throw new SqlitePreviewError('sqlitepreview_remote_sync_endpoint');
   }
   return url.origin;
@@ -191,7 +244,7 @@ async function readBody(response: Response, limit: number, reading: Reading): Pr
 
 export function createSupabaseSyncTransport(options: SupabaseSyncTransportOptions): SyncTransport {
   if (!REMOTE_SYNC_ENABLED && options.harness !== true) throw new SqlitePreviewError('sqlitepreview_remote_sync_disabled');
-  const origin = loopbackOrigin(options.url);
+  const origin = resolveSyncOrigin(options.url, options.staging);
   assertPublicKey(options.apiKey);
   const { auth, userId, appId } = options;
   if (!UUID_PATTERN.test(userId)) throw new SqlitePreviewError('sqlitepreview_sync_owner_mismatch');

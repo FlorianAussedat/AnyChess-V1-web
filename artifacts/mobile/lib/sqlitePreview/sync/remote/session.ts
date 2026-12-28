@@ -20,7 +20,8 @@ import { advancePublicationConsent, consentWithheld, decidePublicationConsent, r
 import { entityFrom, fetchVersions, heldContent, refOf, type ContentContext } from './content.ts';
 import {
   REMOTE_SYNC_ENABLED, SYNC_LIMITS, SYNC_PROTOCOL_VERSION, SyncTransportError, addStateTerm, decodeCursor, encodeCursor,
-  entityKindSpec, entityStateTerm, formatStateHash, opRef, remoteOpBytes, remoteOpWireBytes, validatePayload, validateRemoteOp,
+  contentMemoryBytes, entityKindSpec, entityStateTerm, entityWireBytes, formatStateHash, opRef, remoteOpBytes, remoteOpWireBytes,
+  validatePayload, validateRemoteOp, wireGroupBytes,
   type OpResult, type PageBudget, type ReconcileMode, type RemoteAppId, type RemoteEntity, type RemoteOp, type SyncCursor,
   type SyncRequestScope, type SyncTransport, type WireEntity,
 } from './contract.ts';
@@ -399,7 +400,9 @@ class Session {
         reduced = (await limits.shrink('pageRequest', size)) || reduced;
       }
       if (await limits.shrink('page', sent.maxBytes ?? SYNC_LIMITS.responseBytes)) reduced = true;
-      else if (responseTooLarge(error) && (await limits.shrink('pageRows', sent.limit))) reduced = true;
+      // HTTP 413 stays ambiguous, but a page already at the 64 KiB floor can still
+      // exceed a tighter path limit. Reducing rows is then the remaining progress.
+      else if ((responseTooLarge(error) || tooLarge(error)) && (await limits.shrink('pageRows', sent.limit))) reduced = true;
       return reduced;
     });
   }
@@ -434,22 +437,38 @@ class Session {
    */
   private async applyWire(entities: WireEntity[], mode: ReconcileMode | null, after: (tx: OpeningsSqlDatabase) => Promise<void>, each: (tx: OpeningsSqlDatabase, part: RemoteEntity[]) => Promise<void>): Promise<boolean> {
     for (const e of entities) this.check(e);
+    if (!entities.length) {
+      await this.applier.applySliced([], mode, after, each);
+      return true;
+    }
     let at = 0;
     for (;;) {
       const start = at;
       let bytes = 0;
       while (at < entities.length) {
         const e = entities[at]!;
-        const size = e.content ? (e.bytes ?? 0) : e.payload.length;
+        const size = wireGroupBytes(e);
         if (at > start && bytes + size > SYNC_LIMITS.responseBytes) break;
         bytes += size;
         at++;
       }
       const group = await this.materialize(entities.slice(start, at));
       if (!group) return false;
-      const last = at >= entities.length;
-      await this.applier.applySliced(group, mode, last ? after : async () => undefined, each);
-      if (last) return true;
+      let from = 0;
+      while (from < group.length) {
+        let used = 0;
+        let to = from;
+        while (to < group.length) {
+          const size = contentMemoryBytes(group[to]!.payload) + entityWireBytes(group[to]!);
+          if (to > from && used + size > SYNC_LIMITS.responseBytes) break;
+          used += size;
+          to++;
+        }
+        const last = at >= entities.length && to >= group.length;
+        await this.applier.applySliced(group.slice(from, to), mode, last ? after : async () => undefined, each);
+        from = to;
+      }
+      if (at >= entities.length) return true;
     }
   }
 

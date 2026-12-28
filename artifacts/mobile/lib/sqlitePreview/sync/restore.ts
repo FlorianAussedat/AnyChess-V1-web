@@ -805,7 +805,22 @@ async function publishSealed(runtime: GenerationBackupRuntime, target: string, v
     await fs.rename(temp, target);
     await fs.syncDir?.(dir);
   } catch (error) {
+    // The published file stays authoritative. A leftover temporary is never replayed.
+    if (await fs.exists(target).catch(() => false)) await fs.remove(temp).catch(() => undefined);
     throw storageFailure(error);
+  }
+}
+
+/** Removes unpublished temporaries once no active reconciliation still needs them. */
+export async function discardStaleReconcileTemps(runtime: GenerationBackupRuntime, root: string, activeDb: string) {
+  const fs = runtime.fs;
+  const journal = syncReconcileJournalPath(root);
+  const obligation = syncReconcileObligationPath(activeDb);
+  if (await fs.exists(journal)) await fs.remove(`${journal}.tmp`).catch(() => undefined);
+  if (await fs.exists(obligation)) await fs.remove(`${obligation}.tmp`).catch(() => undefined);
+  if (!(await fs.exists(journal)) && !(await fs.exists(obligation))) {
+    await fs.remove(`${journal}.tmp`).catch(() => undefined);
+    await fs.remove(`${obligation}.tmp`).catch(() => undefined);
   }
 }
 
@@ -1070,12 +1085,22 @@ export async function resumeSyncReconcileJournal(
   owner: string,
 ): Promise<'idle' | 'discarded' | 'reconciled'> {
   const obligation = await readObligation(runtime, activeDb);
-  const journal = (await runtime.fs.exists(root)) ? await readSyncReconcileJournal(runtime, root) : null;
+  let journal: SyncReconcileJournal | LegacySyncReconcileJournal | null = null;
+  try {
+    journal = (await runtime.fs.exists(root)) ? await readSyncReconcileJournal(runtime, root) : null;
+  } catch (error) {
+    if (await runtime.fs.exists(syncReconcileJournalPath(root))) {
+      await runtime.fs.remove(`${syncReconcileJournalPath(root)}.tmp`).catch(() => undefined);
+    }
+    throw error;
+  }
   const record = journal ?? obligation;
   if (!record) {
+    await discardStaleReconcileTemps(runtime, root, activeDb);
     await dropBlocks(runtime, root);
     return 'idle';
   }
+  await discardStaleReconcileTemps(runtime, root, activeDb);
   if (record.activeDb !== activeDb || record.owner !== owner || (obligation && obligation.id !== record.id)) {
     throw new SqlitePreviewError('sqlitepreview_sync_reconcile_identity_mismatch');
   }

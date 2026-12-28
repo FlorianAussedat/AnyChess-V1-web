@@ -419,6 +419,22 @@ export function entityWireBytes(e: Pick<RemoteEntity, 'entityId' | 'originInstal
   return SYNC_LIMITS.entityWireBytes + jsonStringBytes(e.entityId) + jsonStringBytes(e.originInstallId) + jsonStringBytes(e.payload);
 }
 
+/**
+ * Memory held while one payload is applied: UTF-8 octets, the JSON-escaped form,
+ * and the UTF-16 string. A mixed Unicode payload can exceed 1 MiB of this sum
+ * even when its UTF-8 length alone stays under the response budget.
+ */
+export function contentMemoryBytes(payload: string): number {
+  return utf8Length(payload) + jsonStringBytes(payload) + payload.length * 2;
+}
+
+/** Conservative size of one wire entity before deferred or held content is fetched. */
+export function wireGroupBytes(e: WireEntity): number {
+  if (!e.content) return contentMemoryBytes(e.payload) + entityWireBytes(e);
+  const raw = e.bytes ?? 0;
+  return raw + raw * 2 + raw * 2 + SYNC_LIMITS.entityWireBytes + jsonStringBytes(e.entityId) + jsonStringBytes(e.originInstallId);
+}
+
 export function responseBudget(requested: number | undefined): number | null {
   if (requested === undefined) return SYNC_LIMITS.responseBytes;
   return Number.isSafeInteger(requested) && requested >= SYNC_LIMITS.minResponseBytes && requested <= SYNC_LIMITS.responseBytes ? requested : null;

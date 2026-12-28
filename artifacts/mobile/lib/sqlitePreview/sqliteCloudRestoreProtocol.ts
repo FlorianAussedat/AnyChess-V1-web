@@ -137,8 +137,19 @@ async function writeJournal(fs: BackupFs, root: string, journal: CloudRestoreJou
   const staged = await fs.readText(temp);
   if (staged !== bytes) throw new Error('sqlite_cloud_restore_journal_incomplete');
   parseJournal(staged);
-  await fs.rename(temp, target);
-  await fs.syncDir?.(root);
+  try {
+    await fs.rename(temp, target);
+    await fs.syncDir?.(root);
+  } catch (error) {
+    if (await fs.exists(target).catch(() => false)) await fs.remove(temp).catch(() => undefined);
+    throw error;
+  }
+}
+
+/** A published journal stays authoritative. The unpublished temporary is never replayed. */
+export async function discardStaleCloudJournalTemp(fs: BackupFs, root: string, activeDb: string): Promise<void> {
+  const published = await fs.exists(journalPath(root));
+  if (published || (await fs.exists(activeDb))) await fs.remove(journalPath(root) + '.tmp').catch(() => undefined);
 }
 
 async function clearJournal(fs: BackupFs, root: string): Promise<void> {
@@ -404,6 +415,7 @@ export async function restoreVerifiedCloudSnapshot(
 /** Removes cloud restore copies that no journal refers to, while the active database is present. */
 export async function removeOrphanCloudCopies(runtime: GenerationBackupRuntime, root: string, activeDb: string): Promise<void> {
   const fs = runtime.fs;
+  await discardStaleCloudJournalTemp(fs, root, activeDb);
   if (!(await fs.exists(activeDb)) || (await fs.exists(journalPath(root)))) return;
   for (const suffix of ['.cloud-candidate', '.cloud-download']) {
     if (await familyPresent(fs, activeDb + suffix)) await removeFamily(fs, activeDb + suffix);

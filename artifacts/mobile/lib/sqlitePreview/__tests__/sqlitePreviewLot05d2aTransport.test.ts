@@ -36,7 +36,7 @@ describe('Lot 05D.2A Supabase transport', () => {
     assert.equal(REMOTE_SYNC_ENABLED, false);
     const base = { url: 'http://127.0.0.1:9', apiKey: KEY, auth: auth().api, userId: USER_A, appId: 'preview' as const };
     assert.throws(() => createSupabaseSyncTransport(base), /remote_sync_disabled/);
-    for (const url of ['https://zqfxnzwtptepulmgpxhb.supabase.co', 'http://localhost:1', 'http://192.168.1.2', 'http://127.0.0.1:1/path']) {
+    for (const url of ['https://zqfxnzwtptepulmgpxhb.supabase.co', 'https://ovpjzkkqoecqrrvxpygf.supabase.co', 'http://localhost:1', 'http://192.168.1.2', 'http://127.0.0.1:1/path']) {
       assert.throws(() => createSupabaseSyncTransport({ ...base, url, harness: true }), /remote_sync_endpoint/);
     }
     assert.throws(() => createSupabaseSyncTransport({ ...base, apiKey: jwt({ role: 'service_role' }), harness: true }), /remote_sync_key/);
