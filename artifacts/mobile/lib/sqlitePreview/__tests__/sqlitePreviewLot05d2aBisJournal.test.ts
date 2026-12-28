@@ -22,7 +22,7 @@ import {
   beginSyncReconcile, captureSyncStateBeforeRestore, readSyncReconcileJournal, reconcileSyncStateAfterRestore, resumeSyncReconcileJournal,
   setSyncReconcileFaultsForTests, SYNC_META_RESTORE_PROGRESS, syncReconcileJournalPath, syncReconcileObligationPath, type SyncReconcileJournal,
 } from '../sync/restore.ts';
-import { blocksDir, blocksRoot, compareKeys } from '../sync/restoreJournal.ts';
+import { blocksDir, blocksRoot, compareKeys, JOURNAL_BLOCK_CHARS, scanTable } from '../sync/restoreJournal.ts';
 import { ARCHIVED_PAYLOAD, META } from '../sync/technical.ts';
 import { Device, replaceLine, USER_A, world } from './lot05d1Fixture.ts';
 import { backupOf, blind, converged, largeRivals, pair, raw, spy } from './lot05d2aBisFixture.ts';
@@ -119,6 +119,24 @@ describe('B10 block reconciliation journal', () => {
     await db.exec('CREATE TABLE k (v TEXT)');
     for (const k of keys) await db.run('INSERT INTO k VALUES (?)', [k]);
     assert.deepEqual((await db.getAll<{ v: string }>('SELECT v FROM k ORDER BY v')).map((r) => r.v), [...keys].sort(compareKeys));
+    await db.close();
+  });
+
+  it('reads mixed small and large rows in bounded pages', async () => {
+    const db = NodeOpeningsSqlDatabase.open();
+    await db.exec('CREATE TABLE sync_meta (key TEXT PRIMARY KEY, value TEXT)');
+    for (let i = 0; i < 40; i++) await db.run('INSERT INTO sync_meta VALUES (?, ?)', [String(i).padStart(3, '0'), i % 4 === 3 ? 'x'.repeat(600_000) : 's']);
+    const all = db.getAll.bind(db);
+    let largest = 0;
+    db.getAll = (async (q: string, p?: any) => {
+      const rows = await all(q, p);
+      largest = Math.max(largest, rows.reduce((n: number, r: any) => n + (typeof r.value === 'string' ? r.value.length : 0), 0));
+      return rows;
+    }) as typeof db.getAll;
+    let n = 0;
+    for await (const _ of scanTable(db, 'sync_meta', ['key'])) n++;
+    assert.equal(n, 40);
+    assert.ok(largest <= JOURNAL_BLOCK_CHARS, String(largest));
     await db.close();
   });
 

@@ -82,6 +82,9 @@ if (first === '--phase') {
     assert.deepEqual(child(['--seed', dir, String(n)]), {});
     const { activeDb, root } = paths(dir);
     const active = statSync(activeDb).size;
+    const capture128 = child(['--phase', 'capture', dir], 128);
+    await rm(root, { recursive: true, force: true });
+    await rm(`${activeDb}.sync-required`, { force: true });
     const capture = child(['--phase', 'capture', dir]);
     const resume: Record<string, unknown> = {};
     if (!capture.failed) {
@@ -103,7 +106,7 @@ if (first === '--phase') {
         resume[heap ? `heap${heap}` : 'default'] = out;
       }
     }
-    console.log(JSON.stringify({ conflicts: n, active, capture, resume }));
+    console.log(JSON.stringify({ conflicts: n, active, capture, captureHeap128: capture128, resume }));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

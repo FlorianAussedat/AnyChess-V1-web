@@ -109,6 +109,7 @@ class SectionWriter {
 
   async add(row: Row) {
     const field = BODY[this.section];
+    if (field && this.head.length && this.chars + String(row[field] ?? '').length > JOURNAL_BLOCK_CHARS) await this.flush();
     let meta: Row = row;
     let length = -1;
     if (field && typeof row[field] === 'string' && wellFormed(row[field])) {
@@ -327,20 +328,31 @@ export async function* scanTable<T extends Record<string, SqlValue>>(
   db: OpeningsSqlDatabase, table: string, keys: string[], where = '1', params: SqlValue[] = [], after: SqlValue[] | null = null,
 ): AsyncGenerator<T> {
   const order = keys.join(', ');
+  const body = table === 'sync_meta' ? 'value' : table === 'sync_outbox' || table === 'sync_conflicts' ? 'payload' : null;
   let last = after;
-  let page = 4;
+  let sizes: number[] = [];
   for (;;) {
     const cond = last ? `AND (${order}) > (${keys.map(() => '?').join(', ')})` : '';
-    const rows = await db.getAll<T>(`SELECT * FROM ${table} WHERE ${where} ${cond} ORDER BY ${order} LIMIT ${page}`, last ? [...params, ...last] : params);
-    let chars = 0;
-    for (const row of rows) {
-      for (const v of Object.values(row)) if (typeof v === 'string') chars += v.length;
-      yield row;
+    const args = last ? [...params, ...last] : params;
+    let page = 500;
+    if (body) {
+      // Sizes are read first, so a page never holds more content than one block.
+      if (!sizes.length) sizes = (await db.getAll<{ n: number }>(`SELECT length(${body}) AS n FROM ${table} WHERE ${where} ${cond} ORDER BY ${order} LIMIT 500`, args)).map((r) => Number(r.n));
+      if (!sizes.length) return;
+      let chars = 0;
+      page = 0;
+      for (const n of sizes) {
+        chars += n + 256;
+        if (page && chars > JOURNAL_BLOCK_CHARS) break;
+        page++;
+      }
+      sizes = sizes.slice(page);
     }
+    const rows = await db.getAll<T>(`SELECT * FROM ${table} WHERE ${where} ${cond} ORDER BY ${order} LIMIT ${page}`, args);
+    for (const row of rows) yield row;
     if (rows.length < page) return;
     const tail = rows[rows.length - 1]!;
     last = keys.map((k) => tail[k]!);
-    page = Math.max(1, Math.min(500, Math.floor(JOURNAL_BLOCK_CHARS / Math.max(256, chars / rows.length))));
   }
 }
 
