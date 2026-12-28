@@ -33,17 +33,31 @@ async function hashText(text: string): Promise<string> {
   return sha256Bytes(new TextEncoder().encode(text));
 }
 
-async function hashQuery(db: OpeningsSqlDatabase, sql: string, order: string): Promise<string> {
+async function hashQuery(db: OpeningsSqlDatabase, sql: string, order: string, columns: string): Promise<string> {
   let rolling = await hashText('empty');
   let offset = 0;
+  // Row sizes are read first so that one page holds a bounded amount of content.
+  // The digest itself does not depend on the page length.
+  const size = columns.split(', ').map((c) => `COALESCE(length(${c}), 0)`).join(' + ');
+  const from = sql.slice(sql.indexOf(' FROM '));
   for (;;) {
-    const rows = await db.getAll<Record<string, string | number | null>>(
-      `${sql} ORDER BY ${order} LIMIT ${PAGE} OFFSET ${offset}`,
-    );
-    if (rows.length === 0) break;
-    for (const row of rows) rolling = await hashText(`${rolling}:${await hashText(canonical(row))}`);
-    if (rows.length < PAGE) break;
-    offset += PAGE;
+    const sizes = await db.getAll<{ n: number }>(`SELECT ${size} AS n${from} ORDER BY ${order} LIMIT ${PAGE} OFFSET ${offset}`);
+    for (let at = 0; at < sizes.length; ) {
+      let page = 0;
+      let chars = 0;
+      while (at + page < sizes.length) {
+        chars += Number(sizes[at + page]!.n) + 64;
+        if (page && chars > 1024 * 1024) break;
+        page++;
+      }
+      const rows = await db.getAll<Record<string, string | number | null>>(
+        `${sql} ORDER BY ${order} LIMIT ${page} OFFSET ${offset}`,
+      );
+      for (const row of rows) rolling = await hashText(`${rolling}:${await hashText(canonical(row))}`);
+      offset += page;
+      at += page;
+    }
+    if (sizes.length < PAGE) break;
   }
   return rolling;
 }
@@ -175,7 +189,7 @@ export async function sqliteCloudLogicalDigest(db: OpeningsSqlDatabase): Promise
       version === SQLITE_CLOUD_LOGICAL_DIGEST_VERSION && table === 'game_annotations'
         ? `${columns}, revision`
         : columns;
-    parts.push(await hashQuery(db, `SELECT ${projected} FROM ${table}`, order));
+    parts.push(await hashQuery(db, `SELECT ${projected} FROM ${table}`, order, projected));
   }
   return hashText(parts.join('|'));
 }

@@ -193,11 +193,9 @@ export async function rememberSyncVersion(
   origin: SyncConflictOrigin,
   reason: string,
   now: number,
-): Promise<void> {
+): Promise<string> {
   const digest = await syncPayloadDigest(op.payload);
-  const versionId = await syncPayloadDigest(
-    JSON.stringify([op.owner_id, op.app_id, op.entity_kind, op.entity_id, op.op_kind, Number(op.local_revision), digest]),
-  );
+  const versionId = await syncVersionId(op, digest);
   await insertSyncConflictVersion(db, {
     version_id: versionId,
     owner_id: op.owner_id,
@@ -213,6 +211,13 @@ export async function rememberSyncVersion(
     reason,
     created_at: now,
   });
+  return versionId;
+}
+
+export function syncVersionId(
+  op: Pick<SyncOutboxRow, 'owner_id' | 'app_id' | 'entity_kind' | 'entity_id' | 'op_kind' | 'local_revision'>, digest: string,
+): Promise<string> {
+  return syncPayloadDigest(JSON.stringify([op.owner_id, op.app_id, op.entity_kind, op.entity_id, op.op_kind, Number(op.local_revision), digest]));
 }
 
 export async function listSyncConflictVersions(

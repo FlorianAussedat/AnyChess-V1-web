@@ -5,12 +5,14 @@
  */
 import { SQLITE_PREVIEW_DB_NAME, SQLITE_PREVIEW_DIR } from './constants.ts';
 import { randomBackupHex, sha256Bytes } from './backupDigest.ts';
+import { portableSha256 } from './backupStream.ts';
 import type { BackupFs } from './backupFs.ts';
 import { backupBasename, backupDirname, joinBackupPath } from './backupFs.ts';
 import type { GenerationBackupRuntime } from './generationBackupProtocol.ts';
 import { resumeInterruptedPublication } from './generationBackupProtocol.ts';
 import { readGuestBackupInventory, validateGuestSnapshot, type GuestBackupInventory } from './guestSnapshotValidate.ts';
 import { SqlitePreviewError } from './errors.ts';
+import { nativeSqlitePreviewFsInjected } from './nativeExpo.ts';
 
 type ExpoFs = {
   documentDirectory: string | null;
@@ -66,7 +68,37 @@ async function closeOpened(db: { closeAsync(): Promise<void> } | null): Promise<
 
 export function createNativeBackupFs(fileSystem?: ExpoFs): BackupFs {
   const fsPromise = fileSystem ? Promise.resolve(fileSystem) : loadFs();
+  // Simulated file systems keep the whole-file path.
+  const ranged: Partial<BackupFs> = fileSystem || nativeSqlitePreviewFsInjected() ? {} : {
+    async size(path) {
+      const fs = await fsPromise;
+      const info = await fs.getInfoAsync(fileUri(path));
+      if (!info.exists) throw new Error('sqlitepreview_backup_empty');
+      return info.size ?? 0;
+    },
+    async readRange(path, offset, length) {
+      const { File } = await import('expo-file-system');
+      const handle = new File(fileUri(path)).open();
+      try {
+        handle.offset = offset;
+        return handle.readBytes(length);
+      } finally {
+        handle.close();
+      }
+    },
+    async append(path, data) {
+      const { File } = await import('expo-file-system');
+      const handle = new File(fileUri(path)).open();
+      try {
+        handle.offset = handle.size ?? 0;
+        handle.writeBytes(data);
+      } finally {
+        handle.close();
+      }
+    },
+  };
   return {
+    ...ranged,
     async mkdir(path) {
       const fs = await fsPromise;
       await fs.makeDirectoryAsync(fileUri(path), { intermediates: true });
@@ -207,6 +239,20 @@ async function validateNativeSnapshot(path: string, spaceId: string, generation:
   }
 }
 
+/**
+ * The online backup copies free pages too. Reclaim them in the copy, which no
+ * other connection uses. A failure leaves the copy as it was.
+ */
+async function compactCandidate(dest: { execAsync(sql: string): Promise<void>; getFirstAsync<T>(sql: string): Promise<T | null> }) {
+  try {
+    const free = Number((await dest.getFirstAsync<{ freelist_count: number }>('PRAGMA freelist_count'))?.freelist_count ?? 0);
+    const pages = Number((await dest.getFirstAsync<{ page_count: number }>('PRAGMA page_count'))?.page_count ?? 0);
+    if (free > 256 && free * 10 > pages) await dest.execAsync('VACUUM');
+  } catch {
+    // Compaction is optional.
+  }
+}
+
 async function snapshotLiveGuest(sourceDb: string, candidate: string): Promise<void> {
   const { backupAdmittedOwnerDatabase } = await import('./guestAccess.ts');
   const { admittedGuestSpace } = await import('./guestAccess.ts');
@@ -227,6 +273,7 @@ async function snapshotLiveGuest(sourceDb: string, candidate: string): Promise<v
   const dest = await sqlite.openDatabaseAsync(name, { useNewConnection: true }, directory);
   try {
     await backupAdmittedOwnerDatabase(dest);
+    await compactCandidate(dest);
   } finally {
     await dest.closeAsync();
   }
@@ -238,6 +285,7 @@ export function createNativeGenerationBackupRuntime(): GenerationBackupRuntime {
     snapshotSource: snapshotLiveGuest,
     validateSnapshot: validateNativeSnapshot,
     sha256: sha256Bytes,
+    hasher: portableSha256,
     randomHex: randomBackupHex,
     async openDatabase(path) {
       const fs = await loadFs();

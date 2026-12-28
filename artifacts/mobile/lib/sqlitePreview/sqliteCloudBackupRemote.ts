@@ -45,6 +45,8 @@ export type SqliteCloudBackupErrorDetails = {
   httpStatus?: number;
   nativeCategory?: string;
   correlationId?: string;
+  /** Storage explicitly reported that this object does not exist. */
+  objectMissing?: boolean;
 };
 
 export class SqliteCloudBackupError extends Error {
@@ -54,6 +56,7 @@ export class SqliteCloudBackupError extends Error {
   readonly httpStatus?: number;
   readonly nativeCategory?: string;
   readonly correlationId?: string;
+  readonly objectMissing?: boolean;
   constructor(
     code: string,
     step: SqliteCloudBackupStep = 'consultation',
@@ -66,6 +69,7 @@ export class SqliteCloudBackupError extends Error {
     this.httpStatus = details.httpStatus;
     this.nativeCategory = details.nativeCategory;
     this.correlationId = details.correlationId;
+    this.objectMissing = details.objectMissing;
   }
 }
 
@@ -153,6 +157,8 @@ function mapMeta(row: Record<string, unknown>): SqliteCloudBackupMeta {
     storagePath: row.storage_path,
   };
 }
+
+export const isMissingObject = (error: unknown) => error instanceof SqliteCloudBackupError && error.objectMissing === true;
 
 function httpFailure(
   status: number,
@@ -305,7 +311,12 @@ export function createSupabaseSqliteCloudBackupRemote(input: {
         throw new SqliteCloudBackupError('sqlite_cloud_backup_exists', 'transfert', { substep: 'envoi', httpStatus: 409 });
       }
       if (!response.ok) {
-        throw httpFailure(response.status, await response.text().catch(() => ''), 'transfert', 'envoi', 'sqlite_cloud_backup_upload_failed');
+        const text = await response.text().catch(() => '');
+        // Storage reports an existing object as HTTP 400 with an inner 409.
+        if (response.status === 400 && /"statusCode"\s*:\s*"?409|"error"\s*:\s*"Duplicate"/.test(text)) {
+          throw new SqliteCloudBackupError('sqlite_cloud_backup_exists', 'transfert', { substep: 'envoi', httpStatus: 409 });
+        }
+        throw httpFailure(response.status, text, 'transfert', 'envoi', 'sqlite_cloud_backup_upload_failed');
       }
     },
     async download(path) {
@@ -327,13 +338,12 @@ export function createSupabaseSqliteCloudBackupRemote(input: {
         });
       }
       if (!response.ok) {
-        throw httpFailure(
-          response.status,
-          await response.text().catch(() => ''),
-          'validation',
-          'telechargement',
-          'sqlite_cloud_backup_download_failed',
-        );
+        const text = await response.text().catch(() => '');
+        const failure = httpFailure(response.status, text, 'validation', 'telechargement', 'sqlite_cloud_backup_download_failed');
+        if ((response.status === 400 || response.status === 404) && /"error"\s*:\s*"not_found"|Object not found|NoSuchKey/.test(text) && !/Bucket not found/i.test(text)) {
+          throw new SqliteCloudBackupError(failure.code, failure.step, { substep: failure.substep, httpStatus: failure.httpStatus, objectMissing: true });
+        }
+        throw failure;
       }
       let buffer: ArrayBuffer;
       try {

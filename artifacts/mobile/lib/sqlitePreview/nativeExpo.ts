@@ -48,6 +48,10 @@ export function setNativeSqlitePreviewExpoForTests(next: {
   injectedSqlite = next?.sqlite ?? null;
 }
 
+export function nativeSqlitePreviewFsInjected(): boolean {
+  return injectedFs !== null;
+}
+
 export async function loadNativeSqlitePreviewFs(): Promise<NativeExpoFs> {
   if (injectedFs) return injectedFs;
   return (await import('expo-file-system/legacy')) as unknown as NativeExpoFs;

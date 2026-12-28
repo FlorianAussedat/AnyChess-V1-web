@@ -11,7 +11,8 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { syncPayloadDigest } from '../sync/outbox.ts';
 import { canonicalJson, isValidLibraryPayload } from '../sync/payload.ts';
-import type { RemoteOp, SyncRequestScope, SyncTransport } from '../sync/remote/contract.ts';
+import { jsonStringBytes, opRef, SYNC_RPC, type RemoteOp, type SyncRequestScope, type SyncTransport } from '../sync/remote/contract.ts';
+import { raw } from './lot05d2aBisFixture.ts';
 import { createRpcSyncTransport } from '../sync/remote/rpcTransport.ts';
 import { Device, replaceLine, FEN_PGN, PLAIN_PGN, RICH_PGN, USER_A, USER_B } from './lot05d1Fixture.ts';
 import { MemorySyncServer } from './memorySyncServer.ts';
@@ -29,6 +30,9 @@ await pg.exec(`
 `);
 await pg.exec(readFileSync(join(docs, 'lot05c-supabase/anychess_sync_v1.sql'), 'utf8'));
 await pg.exec(readFileSync(join(docs, 'lot05d1-supabase/anychess_sync_payload_v2.sql'), 'utf8'));
+await pg.exec('create role service_role nologin; alter default privileges in schema public grant execute on functions to service_role;');
+await pg.exec(readFileSync(join(docs, 'lot05d2a-supabase/anychess_sync_hardening.sql'), 'utf8'));
+await pg.exec(readFileSync(join(docs, 'lot05d2a-bis-supabase/anychess_sync_protocol_v2.sql'), 'utf8'));
 
 let chain: Promise<unknown> = Promise.resolve();
 const pgTransport = (user: string): SyncTransport =>
@@ -111,7 +115,7 @@ for (const [kind, id, text, deleted] of cases) {
 
 // Same outcomes from the simulator and SQL for a mixed batch.
 async function outcomes(t: SyncTransport) {
-  const s: SyncRequestScope = { protocol: 1, expectedUserId: USER_B, appId: 'preview', installId: 'p' };
+  const s: SyncRequestScope = { protocol: 2, expectedUserId: USER_B, appId: 'preview', installId: 'p' };
   const { generation } = await t.open({ ...s, restoreEpoch: 0, cursor: null, settledSeq: 0 });
   const snap = await t.snapshot({ ...s, generation, page: null, limit: 10 });
   await t.completeReconcile({ ...s, generation, cursor: snap.resumeCursor, settledSeq: 0 });
@@ -168,6 +172,39 @@ for (const device of [a, b, c]) {
   assert.deepEqual(await device.pending(), []);
 }
 await c.db.close();
+
+// Protocol 2: same sizes, pages, references and chunks on SQL and the simulator.
+for (const text of ['', 'é😀', '"\\\n\t\u0001', '\u2028']) {
+  const { rows: [r] } = await pg.query<{ n: number }>('select anychess_sync.json_bytes($1)::int as n', [text]);
+  assert.equal(r!.n, jsonStringBytes(text));
+}
+for (const fn of Object.values(SYNC_RPC)) {
+  const { rows: [r] } = await pg.query<{ ok: boolean }>(`select has_function_privilege('service_role', 'public.${fn}(jsonb)', 'execute') as ok`);
+  assert.equal(r!.ok, false, fn);
+}
+async function protocol2(t: SyncTransport) {
+  const x = await raw(t, 'x', USER_B);
+  const y = await raw(t, 'y', USER_B);
+  const log: unknown[] = [];
+  const big = await x.folder('big', '"\\é'.repeat(30_000));
+  await x.push(big);
+  const rival = await y.folder('big', 'other');
+  const [conflict] = await y.push(rival);
+  assert.equal(conflict!.outcome, 'conflict');
+  await x.push(await x.folder('big', 'next', 1));
+  log.push(await t.lookup({ ...y.at, ops: [opRef(rival)] }));
+  const item = { entityKind: 'folder', entityId: 'big', revision: 1, digest: big.digest, offset: 0 };
+  log.push(await t.content({ ...y.at, items: [item, { ...item, revision: 9 }], maxBytes: 65536 }));
+  log.push(await t.content({ ...y.at, items: [{ ...item, offset: 40000 }, { ...item, revision: 9 }] }));
+  log.push(await t.pull({ ...y.at, cursor: y.cursor, limit: 10, maxBytes: 65536 }));
+  log.push(await t.pull({ ...y.at, cursor: y.cursor, limit: 10, known: [(await x.folder('big', 'next', 1)).digest] }));
+  return JSON.parse(JSON.stringify(log).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(\d+)\.[0-9a-f]{16}/g, 'E.$1').replace(/"anchor":"[^"]+"/g, '"anchor":"A"'));
+}
+await pg.exec(`delete from anychess_sync.spaces where user_id = '${USER_B}'`);
+assert.deepEqual(await protocol2(pgTransport(USER_B)), await protocol2(new MemorySyncServer().transport(USER_B)));
+await pg.exec(readFileSync(join(docs, 'lot05d2a-bis-supabase/anychess_sync_protocol_v2_disable.sql'), 'utf8'));
+await assert.rejects(a.sync({}), /service_disabled/);
+await pg.exec('update anychess_sync.service set suspended = false');
 
 const t0 = performance.now();
 for (let i = 0; i < 50; i++) await pg.query('select anychess_sync.valid_payload_v2($1, $2, $3, false)', ['game', game.entityId, game.payload]);

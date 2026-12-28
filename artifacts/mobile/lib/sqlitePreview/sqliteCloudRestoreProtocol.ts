@@ -5,6 +5,7 @@
  * Rollback never deletes the original database before that copy is back in place.
  */
 import type { BackupFs } from './backupFs.ts';
+import { copyFileExclusive, fileDigest, fileSize } from './backupStream.ts';
 import { backupDirname, joinBackupPath } from './backupFs.ts';
 import type { GenerationBackupRuntime } from './generationBackupProtocol.ts';
 
@@ -213,7 +214,7 @@ export async function prepareCloudRestoreRecovery(
 }
 
 async function digestOf(runtime: GenerationBackupRuntime, path: string): Promise<string> {
-  return runtime.sha256(await runtime.fs.readBytes(path));
+  return (await fileDigest(runtime, path)).sha256;
 }
 
 async function assertOriginalSnapshot(
@@ -222,8 +223,7 @@ async function assertOriginalSnapshot(
   journal: CloudRestoreJournal,
 ): Promise<void> {
   if (!(await runtime.fs.exists(path))) throw new Error('sqlite_cloud_restore_rollback_failed');
-  const bytes = await runtime.fs.readBytes(path);
-  if (bytes.byteLength === 0) throw new Error('sqlite_cloud_restore_rollback_failed');
+  if ((await fileSize(runtime, path)) === 0) throw new Error('sqlite_cloud_restore_rollback_failed');
   await runtime.validateSnapshot(path, journal.currentSpaceId, journal.currentGeneration, journal.currentOwner);
 }
 
@@ -303,7 +303,9 @@ export async function restoreVerifiedCloudSnapshot(
   input: {
     root: string;
     activeDb: string;
-    bytes: Uint8Array;
+    bytes?: Uint8Array;
+    /** A verified file assembled on disk, used instead of `bytes` for large snapshots. */
+    sourcePath?: string;
     sha256: string;
     current: { owner: string; spaceId: string; generation: string };
     backup: { owner: string; spaceId: string; generation: string };
@@ -315,7 +317,8 @@ export async function restoreVerifiedCloudSnapshot(
   if (input.current.generation !== input.backup.generation) {
     throw new Error('sqlite_cloud_restore_generation_mismatch');
   }
-  if ((await runtime.sha256(input.bytes)) !== input.sha256) {
+  const given = input.sourcePath ? await digestOf(runtime, input.sourcePath) : await runtime.sha256(input.bytes!);
+  if (given !== input.sha256) {
     throw new Error('sqlite_cloud_restore_digest_mismatch');
   }
   const existing = await readJournal(runtime.fs, input.root);
@@ -329,40 +332,49 @@ export async function restoreVerifiedCloudSnapshot(
   if (await familyPresent(runtime.fs, rollbackDb)) throw new Error('sqlite_cloud_restore_rollback_exists');
   if (await familyPresent(runtime.fs, candidateDb)) await removeFamily(runtime.fs, candidateDb);
 
-  await runtime.fs.mkdir(backupDirname(candidateDb));
-  await runtime.fs.writeExclusive(candidateDb, input.bytes);
-  await runtime.fs.syncFile?.(candidateDb);
-  await runtime.validateSnapshot(candidateDb, input.backup.spaceId, input.backup.generation, input.backup.owner);
-  if ((await digestOf(runtime, candidateDb)) !== input.sha256) {
-    await removeFamily(runtime.fs, candidateDb);
-    throw new Error('sqlite_cloud_restore_digest_mismatch');
-  }
+  let hadActive: boolean;
+  let journal: CloudRestoreJournal;
+  try {
+    await runtime.fs.mkdir(backupDirname(candidateDb));
+    if (input.sourcePath) await copyFileExclusive(runtime, input.sourcePath, candidateDb);
+    else await runtime.fs.writeExclusive(candidateDb, input.bytes!);
+    await runtime.fs.syncFile?.(candidateDb);
+    await runtime.validateSnapshot(candidateDb, input.backup.spaceId, input.backup.generation, input.backup.owner);
+    if ((await digestOf(runtime, candidateDb)) !== input.sha256) {
+      await removeFamily(runtime.fs, candidateDb);
+      throw new Error('sqlite_cloud_restore_digest_mismatch');
+    }
 
-  const hadActive = await runtime.fs.exists(input.activeDb);
-  if (hadActive) {
-    await runtime.validateSnapshot(
-      input.activeDb,
-      input.current.spaceId,
-      input.current.generation,
-      input.current.owner,
-    );
+    hadActive = await runtime.fs.exists(input.activeDb);
+    if (hadActive) {
+      await runtime.validateSnapshot(
+        input.activeDb,
+        input.current.spaceId,
+        input.current.generation,
+        input.current.owner,
+      );
+    }
+    journal = {
+      phase: 'candidate',
+      activeDb: input.activeDb,
+      candidateDb,
+      rollbackDb,
+      hadActive,
+      currentOwner: input.current.owner,
+      currentSpaceId: input.current.spaceId,
+      currentGeneration: input.current.generation,
+      backupOwner: input.backup.owner,
+      backupSpaceId: input.backup.spaceId,
+      backupGeneration: input.backup.generation,
+      sha256: input.sha256,
+      ...(input.syncReconcileId ? { syncReconcileId: input.syncReconcileId } : {}),
+    };
+    await writeJournal(runtime.fs, input.root, journal);
+  } catch (error) {
+    // No published journal names this candidate yet.
+    if (!(await runtime.fs.exists(journalPath(input.root)).catch(() => true))) await removeFamily(runtime.fs, candidateDb).catch(() => undefined);
+    throw error;
   }
-  const journal: CloudRestoreJournal = {
-    phase: 'candidate',
-    activeDb: input.activeDb,
-    candidateDb,
-    rollbackDb,
-    hadActive,
-    currentOwner: input.current.owner,
-    currentSpaceId: input.current.spaceId,
-    currentGeneration: input.current.generation,
-    backupOwner: input.backup.owner,
-    backupSpaceId: input.backup.spaceId,
-    backupGeneration: input.backup.generation,
-    sha256: input.sha256,
-    ...(input.syncReconcileId ? { syncReconcileId: input.syncReconcileId } : {}),
-  };
-  await writeJournal(runtime.fs, input.root, journal);
   await input.faults?.afterCandidate?.();
   try {
     if (hadActive) {
@@ -386,6 +398,15 @@ export async function restoreVerifiedCloudSnapshot(
     }
     await clearJournal(runtime.fs, input.root);
     throw error;
+  }
+}
+
+/** Removes cloud restore copies that no journal refers to, while the active database is present. */
+export async function removeOrphanCloudCopies(runtime: GenerationBackupRuntime, root: string, activeDb: string): Promise<void> {
+  const fs = runtime.fs;
+  if (!(await fs.exists(activeDb)) || (await fs.exists(journalPath(root)))) return;
+  for (const suffix of ['.cloud-candidate', '.cloud-download']) {
+    if (await familyPresent(fs, activeDb + suffix)) await removeFamily(fs, activeDb + suffix);
   }
 }
 

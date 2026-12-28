@@ -458,3 +458,64 @@ export async function removeFolder(db: OpeningsSqlDatabase, space: string, id: s
     [space, G, id, Date.now()],
   );
 }
+
+export type LibraryScan = { entities: LibraryEntity[]; next: string | null };
+
+/**
+ * One resumable step over the library: folders by id, then games by id with
+ * their annotations. `after` is the `next` of the previous step.
+ */
+export async function scanLibraryEntities(db: OpeningsSqlDatabase, space: string, after: string | null, size: number, withPayload = true): Promise<LibraryScan> {
+  const [stage, from] = after === null ? ['f', null] : (JSON.parse(after) as [string, string | null]);
+  const range = (col: string) => (from === null ? '' : ` AND ${col} > ?`);
+  const bound = from === null ? [] : [from];
+  if (stage === 'f') {
+    const folders = await db.getAll<FolderRow>(
+      `SELECT id, name, parent_id, system_key, sort_index, created_at, updated_at, revision FROM game_folders
+       WHERE workspace_id = ? AND generation = ? AND id != ? ${range('id')} ORDER BY id LIMIT ?`,
+      [space, G, UNFILED_GAME_FOLDER_ID, ...bound, size],
+    );
+    const entities: LibraryEntity[] = [];
+    for (const f of folders) entities.push({ entityKind: 'folder', entityId: f.id, payload: withPayload ? await encodablePayload(f.id, () => encodeLibraryPayload(folderPayloadOf(f))) : '' });
+    const next = folders.length === size ? JSON.stringify(['f', folders[folders.length - 1]!.id]) : JSON.stringify(['g', null]);
+    return { entities, next };
+  }
+  if (!withPayload) {
+    const games = await db.getAll<{ id: string; moves_json: string }>(
+      `SELECT id, moves_json FROM games WHERE workspace_id = ? AND generation = ?${range('id')} ORDER BY id LIMIT ?`,
+      [space, G, ...bound, size],
+    );
+    const entities: LibraryEntity[] = [];
+    for (const g of games) {
+      entities.push({ entityKind: 'game', entityId: g.id, payload: '' });
+      for (const ply of commentsOf(storedMoves(g.moves_json)).keys()) entities.push({ entityKind: 'annotation', entityId: annotationId(g.id, ply), payload: '' });
+    }
+    return { entities, next: games.length === size ? JSON.stringify(['g', games[games.length - 1]!.id]) : null };
+  }
+  const games = await db.getAll<GameRow>(
+    `SELECT ${GAME_COLUMNS} ${GAME_FROM} WHERE g.workspace_id = ? AND g.generation = ? ${range('g.id')} ORDER BY g.id LIMIT ?`,
+    [space, G, ...bound, size],
+  );
+  if (!games.length) return { entities: [], next: null };
+  const last = games[games.length - 1]!.id;
+  const extras = new Map<string, ExtraRow[]>();
+  for (const e of await db.getAll<ExtraRow>(
+    `SELECT game_id, kind, payload_json, updated_at FROM game_annotations
+     WHERE workspace_id = ? AND generation = ? AND game_id >= ? AND game_id <= ? AND substr(kind, 1, ?) != ?`,
+    [space, G, games[0]!.id, last, MOVE_COMMENT_KIND_PREFIX.length, MOVE_COMMENT_KIND_PREFIX],
+  )) {
+    const list = extras.get(e.game_id) ?? [];
+    list.push(e);
+    extras.set(e.game_id, list);
+  }
+  const entities: LibraryEntity[] = [];
+  for (const g of games) {
+    entities.push({ entityKind: 'game', entityId: g.id, payload: await encodablePayload(g.id, () => encodeLibraryPayload(gamePayloadOf(g, extras.get(g.id) ?? []))) });
+    const moves = storedMoves(g.moves_json);
+    for (const ply of commentsOf(moves).keys()) {
+      const id = annotationId(g.id, ply);
+      entities.push({ entityKind: 'annotation', entityId: id, payload: await encodablePayload(id, async () => encodeLibraryPayload((await annotationOf(g.id, g.initial_fen, moves, ply))!)) });
+    }
+  }
+  return { entities, next: games.length === size ? JSON.stringify(['g', last]) : null };
+}

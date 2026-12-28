@@ -5,12 +5,14 @@
 import { joinBackupPath } from './backupFs.ts';
 import {
   pendingRestoreSyncId,
+  removeOrphanQuarantines,
   resumeInterruptedRestore,
   type GenerationBackupRuntime,
 } from './generationBackupProtocol.ts';
 import {
   finishCloudRestoreJournal,
   prepareCloudRestoreRecovery,
+  removeOrphanCloudCopies,
   resumeInterruptedCloudRestore,
 } from './sqliteCloudRestoreProtocol.ts';
 import { assertSyncReconcileLinked, resumeSyncReconcileJournal } from './sync/restore.ts';
@@ -44,5 +46,9 @@ export async function recoverLocalRestore(
   await runtime.fs.remove(joinBackupPath(root, 'publish.lock'));
   await assertSyncReconcileLinked(runtime, root, await pendingRestoreSyncId(runtime, root));
   await resumeInterruptedRestore(runtime, root, activeDb, identity);
-  return resumeSyncReconcileJournal(runtime, root, activeDb, identity.owner);
+  const outcome = await resumeSyncReconcileJournal(runtime, root, activeDb, identity.owner);
+  // Only once every journal is settled are leftover copies known to be unused.
+  await removeOrphanQuarantines(runtime, root, activeDb);
+  await removeOrphanCloudCopies(runtime, root, activeDb);
+  return outcome;
 }

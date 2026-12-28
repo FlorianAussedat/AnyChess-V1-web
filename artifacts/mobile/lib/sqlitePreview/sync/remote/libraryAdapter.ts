@@ -18,6 +18,7 @@ import {
   sharedPrefix,
   storedTarget,
   readLibraryEntity,
+  scanLibraryEntities,
   removeFolder,
   removeGame,
   storedMoves,
@@ -41,7 +42,7 @@ import {
 } from '../payload.ts';
 import type { SyncEntityKind } from '../schema.ts';
 import type { RemoteEntity } from './contract.ts';
-import type { LocalEntity, SyncLocalAdapter } from './session.ts';
+import type { LocalEntity, SyncLocalAdapter } from './adapter.ts';
 
 export class LibrarySyncAdapter implements SyncLocalAdapter {
   readonly payloadVersion = LIBRARY_PAYLOAD_VERSION;
@@ -67,6 +68,10 @@ export class LibrarySyncAdapter implements SyncLocalAdapter {
 
   async *ids(db: OpeningsSqlDatabase): AsyncGenerator<Array<Pick<LocalEntity, 'entityKind' | 'entityId'>>> {
     yield* libraryEntityIds(db, await this.space(db));
+  }
+
+  async scan(db: OpeningsSqlDatabase, after: string | null, size: number, withPayload = true) {
+    return scanLibraryEntities(db, await this.space(db), after, size, withPayload);
   }
 
   async read(db: OpeningsSqlDatabase, entityKind: SyncEntityKind, entityId: string): Promise<LocalEntity | null> {

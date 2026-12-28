@@ -17,7 +17,7 @@ import { createAccountSpace } from '../accountSpace.ts';
 import { ownerIdFromSupabaseUser } from '../remoteOwner.ts';
 import { armLocalSyncFoundation, recordSyncMutation, syncPayloadDigest } from '../sync/outbox.ts';
 import type { SyncEntityKind } from '../sync/schema.ts';
-import { SyncTransportError, type RemoteOp, type SyncRequestScope, type SyncTransport } from '../sync/remote/contract.ts';
+import { LEGACY_05C_ENTITY_KINDS, SyncTransportError, type RemoteOp, type SyncRequestScope, type SyncTransport } from '../sync/remote/contract.ts';
 import { createRpcSyncTransport } from '../sync/remote/rpcTransport.ts';
 import { runSyncCycle, type SyncLocalAdapter } from '../sync/remote/session.ts';
 import { MemorySyncServer } from './memorySyncServer.ts';
@@ -43,6 +43,7 @@ await pg.exec(`
   grant usage on schema public to anon, authenticated;
 `);
 await pg.exec(sql('anychess_sync_v1.sql'));
+await pg.exec(sql('../lot05d2a-bis-supabase/anychess_sync_protocol_v2.sql'));
 
 async function as<T>(role: string, user: string | null, run: () => Promise<T>): Promise<T> {
   await pg.query(`select set_config('request.jwt.claims', $1, false)`, [user ? JSON.stringify({ sub: user, role }) : '']);
@@ -106,7 +107,7 @@ async function scenario(make: (user: string) => SyncTransport, quota: (bytes: nu
   };
   const open = async (user: string, appId: 'preview' | 'dev', installId: string, cursor: string | null = null, restoreEpoch = 0) => {
     const t = make(user);
-    const s: SyncRequestScope = { protocol: 1, expectedUserId: user, appId, installId };
+    const s: SyncRequestScope = { protocol: 2, expectedUserId: user, appId, installId };
     const o = await t.open({ ...s, restoreEpoch, cursor, settledSeq: 0 });
     if (!epochs.has(o.spaceEpoch)) epochs.set(o.spaceEpoch, `E${epochs.size}`);
     log.push(norm(o));
@@ -202,7 +203,7 @@ async function scenario(make: (user: string) => SyncTransport, quota: (bytes: nu
   return log;
 }
 
-const memory = new MemorySyncServer();
+const memory = new MemorySyncServer(LEGACY_05C_ENTITY_KINDS);
 const expected = await scenario((u) => memory.transport(u), async (n) => { memory.quotaBytes = n; });
 const actual = await scenario((u) => pgTransport(u), async (n) => { await pg.query('update anychess_sync.spaces set quota_bytes = $1', [n]); });
 assert.equal(actual.length, expected.length);
@@ -234,6 +235,7 @@ assert.equal(floor.receipt_floor, 74);
 
 // The protocol session drives the SQL functions end to end.
 const adapter: SyncLocalAdapter = {
+  kinds: LEGACY_05C_ENTITY_KINDS,
   async list(db) {
     const rows = await db.getAll<{ kind: string; id: string; payload: string }>('select kind, id, payload from h');
     return rows.map((r) => ({ entityKind: r.kind as SyncEntityKind, entityId: r.id, payload: r.payload }));
@@ -328,6 +330,7 @@ await pg.exec(sql('anychess_sync_v1_disable.sql'));
 await assert.rejects(as('authenticated', A, () => pg.query(`select public.anychess_sync_v1_open('{}'::jsonb)`)), /permission denied/);
 await pg.exec('delete from auth.users');
 assert.equal((await pg.query<{ n: number }>('select count(*)::int as n from anychess_sync.entities')).rows[0].n, 0);
+await pg.exec(sql('../lot05d2a-bis-supabase/anychess_sync_protocol_v2_rollback.sql'));
 await pg.exec(sql('anychess_sync_v1_rollback.sql'));
 assert.equal((await pg.query<{ n: number }>(`select count(*)::int as n from pg_namespace where nspname = 'anychess_sync'`)).rows[0].n, 0);
 await pg.close();
