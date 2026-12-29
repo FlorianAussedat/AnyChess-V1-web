@@ -1,0 +1,14 @@
+-- Lot 05D.2B — proposition différentielle NON APPLIQUÉE.
+-- Le contrat installé n'accorde que SELECT et INSERT aux utilisateurs authentifiés.
+-- Le nettoyage d'une campagne synthétique, ou la suppression produit d'une sauvegarde,
+-- exigerait un droit DELETE borné au dossier auth.uid().
+-- Ne pas exécuter sans autorisation explicite.
+
+-- drop policy if exists sqlite_cloud_backups_objects_delete on storage.objects;
+-- create policy sqlite_cloud_backups_objects_delete
+--   on storage.objects for delete to authenticated
+--   using (
+--     bucket_id = 'sqlite-cloud-backups'
+--     and (storage.foldername(name))[1] = (select auth.uid())::text
+--   );
+-- grant delete on public.sqlite_cloud_backups to authenticated;

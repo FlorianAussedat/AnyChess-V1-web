@@ -232,15 +232,29 @@ Accès requis, hors conversation : MCP ou CLI sur l'organisation `AnyChess-Stagi
 
 Recette consolidée de fin de lot 05, inchangée : mise à jour depuis vc5, migration SQLite, sauvegardes anciennes et segmentées, interruptions, journaux, mémoire Hermes, lecteur pendant sync, grandes bibliothèques, isolation, conflits. Aucune APK dans ce lot.
 
+## Deuxième passe — banc distant
+
+Codex a installé le schéma : migration `20261229123214`, nom `anychess_lot05d2b_staging_sync_v2_backups`. Cette passe ne rejoue pas les cinq scripts et n'appelle pas `apply-staging.sh`. La vérification d'un staging existant est `scripts/lot05d2b/verify-existing.sql`.
+
+Le MCP Cursor ne voit toujours pas `AnyChess-Staging`. Aucune clé publiable ni aucun compte synthétique n'était injecté. **Tests distants réellement exécutés : 0.**
+
+Le banc livré compte 16 scénarios `*.it.ts` : environnement, auth, transport, première synchronisation, différentiel, convergence, isolation, concurrence, incidents, conflits, Storage, restauration, performances, nettoyage, plus le garde de configuration. Le lanceur accepte un groupe ou `all` et écrit `summary.json`. Passation : [`lot05d2b-passation-codex.md`](lot05d2b-passation-codex.md).
+
+Sans clé publiable, le lanceur marque les scénarios `blocked` et sort avec le code 3. Ce n'est pas une qualification distante réussie.
+
+Les droits Storage installés restent SELECT et INSERT. La proposition [`differential-storage-cleanup.sql`](lot05d2b-supabase/differential-storage-cleanup.sql) n'est pas appliquée.
+
+Validations locales de cette passe : `test:sqlite-preview` 626 / 626, Metro 8 / 8, typecheck, pipeline et autolinking Android. Client de cette VM : Ashburn, Virginie, États-Unis.
+
 ## Verdicts
 
-1. **Installation du schéma distant : NO-GO.** Accès staging absent. Scripts prêts pour Codex.
-2. **Transport Supabase réel : NO-GO distant.** Ouverture contrôlée implémentée et testée hors ligne. Boucle locale conservée.
-3. **Convergence multi-installations : NO-GO distant.** Non exécutée sur le staging.
-4. **Isolation fonctionnelle des comptes : NO-GO distant.** Verrous d'origine testés localement.
-5. **Sauvegardes Supabase Storage : NO-GO.** SQL préparé, Storage réel non exercé.
-6. **Restauration et récupération : NO-GO distant.** N3 traité localement. Restauration Storage réelle non exercée.
-7. **Performances et coûts : NO-GO distant.** Aucune mesure Sydney. Projections 05D.2A bis non actualisées par des mesures réelles.
-8. **Passage en contre-audit indépendant : GO pour le code, les tests locaux et le dossier de passation.** La qualification distante reste à faire dès que l'accès staging est disponible.
-9. **Préparation future du lot 05E : NO-GO.** Les conflits distants n'ont pas été observés sur le staging.
+1. **Complétude du banc distant : GO pour le code et le lanceur.** Les scénarios existent. Leur exécution distante reste à faire.
+2. **Première synchronisation réelle : NO-GO.** Non exécutée : clé publiable et comptes absents.
+3. **Convergence multi-installations : NO-GO.** Non exécutée à distance.
+4. **Isolation fonctionnelle : NO-GO.** Non exécutée à distance.
+5. **Sauvegardes Storage réelles : NO-GO.** Non exécutées.
+6. **Restauration : NO-GO.** Non exécutée à distance.
+7. **Résistance aux interruptions : NO-GO distant.** Injections client prêtes, non exercées contre le staging.
+8. **Performances distantes : NO-GO.** Aucune mesure.
+9. **Passage en contre-audit indépendant : GO pour le banc, les refus du lanceur et la non-régression locale.** Le lot n'est pas terminé.
 10. **Activation produit : NO-GO.** `REMOTE_SYNC_ENABLED=false`.
