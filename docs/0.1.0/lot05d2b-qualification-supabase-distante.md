@@ -244,7 +244,7 @@ Sans clé publiable, le lanceur marque les scénarios `blocked` et sort avec le 
 
 Les droits Storage installés restent SELECT et INSERT. La proposition [`differential-storage-cleanup.sql`](lot05d2b-supabase/differential-storage-cleanup.sql) n'est pas appliquée.
 
-Validations locales de cette passe : `test:sqlite-preview` 626 / 626, Metro 8 / 8, typecheck, pipeline et autolinking Android. Client de cette VM : Ashburn, Virginie, États-Unis.
+SHA applicatif de cette passe : `da1149510b03795dd73f015398b952761a5f1590`. Validations locales : `test:sqlite-preview` 626 / 626, Metro 8 / 8, bibliothèque SQLite 287 / 287, typecheck, pipeline et autolinking Android. Client de cette VM : Ashburn, Virginie, États-Unis.
 
 ## Verdicts
 
