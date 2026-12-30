@@ -12,6 +12,7 @@ import {
 import {
   finishCloudRestoreJournal,
   prepareCloudRestoreRecovery,
+  discardStaleCloudJournalTemp,
   removeOrphanCloudCopies,
   resumeInterruptedCloudRestore,
 } from './sqliteCloudRestoreProtocol.ts';
@@ -27,7 +28,10 @@ export async function recoverCloudRestore(
   adopt: (spaceId: string) => Promise<void>,
 ): Promise<string | null> {
   const journal = await prepareCloudRestoreRecovery(runtime, root, activeDb, identity);
-  if (!journal) return null;
+  if (!journal) {
+    await discardStaleCloudJournalTemp(runtime.fs, root, activeDb);
+    return null;
+  }
   await assertSyncReconcileLinked(runtime, root, journal.syncReconcileId);
   const outcome = await resumeInterruptedCloudRestore(runtime, root, identity);
   if (outcome !== 'completed') return null;
