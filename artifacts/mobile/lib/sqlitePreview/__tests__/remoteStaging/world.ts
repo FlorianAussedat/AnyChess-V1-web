@@ -1,5 +1,6 @@
 /** Independent SQLite installations talking to the staging project over HTTP. */
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,12 +9,36 @@ import { libraryReaderGame } from '../../../gameLibrary/saveReaderGameToLibrary.
 import { readerTreeSignature } from '../../../gameReader/readerEdits.ts';
 import { SupabaseCloudAuth } from '../../../cloud/SupabaseCloud.ts';
 import type { CloudSession } from '../../../cloud/types.ts';
+import { readSyncInstallId } from '../../sync/outbox.ts';
 import type { RemoteAppId, SyncTransport } from '../../sync/remote/contract.ts';
 import { createSupabaseSyncTransport } from '../../sync/remote/supabaseTransport.ts';
 import { Device } from '../lot05d1Fixture.ts';
-import { removeSqlitePreviewTempRoot } from '../sqlitePreviewTempRoot.ts';
 import { bindStagingPublicEnv, stagingAccount, stagingConfig, type StagingAccount } from './env.ts';
 import { StagingFaultProxy } from './proxy.ts';
+import { blockedQuota, rememberInstallId, reserveSlot } from './registry.ts';
+
+let variantLock: Promise<void> = Promise.resolve();
+
+async function withApp<T>(app: RemoteAppId, run: () => Promise<T>): Promise<T> {
+  let release!: () => void;
+  const previous = variantLock;
+  variantLock = new Promise<void>((resolve) => { release = resolve; });
+  await previous;
+  const variant = process.env.EXPO_PUBLIC_ANYCHESS_VARIANT;
+  const client = process.env.EXPO_PUBLIC_APP_CLIENT;
+  const plain = process.env.ANYCHESS_VARIANT;
+  process.env.EXPO_PUBLIC_ANYCHESS_VARIANT = app;
+  process.env.EXPO_PUBLIC_APP_CLIENT = app;
+  process.env.ANYCHESS_VARIANT = app;
+  try {
+    return await run();
+  } finally {
+    if (variant === undefined) delete process.env.EXPO_PUBLIC_ANYCHESS_VARIANT; else process.env.EXPO_PUBLIC_ANYCHESS_VARIANT = variant;
+    if (client === undefined) delete process.env.EXPO_PUBLIC_APP_CLIENT; else process.env.EXPO_PUBLIC_APP_CLIENT = client;
+    if (plain === undefined) delete process.env.ANYCHESS_VARIANT; else process.env.ANYCHESS_VARIANT = plain;
+    release();
+  }
+}
 
 export class StagingSession {
   auth: SupabaseCloudAuth;
@@ -26,7 +51,7 @@ export class StagingSession {
     this.auth = this.client();
   }
 
-  private client() {
+  client() {
     return new SupabaseCloudAuth({ load: async () => this.saved, save: async (s) => void (this.saved = s) });
   }
 
@@ -55,16 +80,54 @@ export class StagingInstall extends Device {
   session!: StagingSession;
   proxy!: StagingFaultProxy;
   app: RemoteAppId = 'preview';
+  slot = '';
+  reused = false;
 
   connect(extraUrl?: string) {
     this.use(this.session.transport(this.app, extraUrl ?? this.proxy.url));
+  }
+
+  async open(armed = true) {
+    return withApp(this.app, async () => {
+      if (this.reused) {
+        this.db = (await import('../../../openingsSqlite/NodeOpeningsSqlDatabase.ts')).NodeOpeningsSqlDatabase.open(this.path);
+        const { openAccountSpace } = await import('../../accountSpace.ts');
+        await openAccountSpace(this.db, this.owner);
+        if (armed) {
+          const { armLocalSyncFoundation } = await import('../../sync/outbox.ts');
+          await armLocalSyncFoundation(this.db);
+        }
+        this.use(this.transport);
+        await this.store.ensureUnfiledFolder();
+        return this;
+      }
+      return super.open(armed);
+    });
+  }
+
+  async restart() {
+    return withApp(this.app, () => super.restart());
+  }
+
+  async sync(extra: Parameters<Device['sync']>[0] = { initialPublication: 'grant' }) {
+    try {
+      const report = await withApp(this.app, () => super.sync(extra));
+      const installId = await readSyncInstallId(this.db);
+      if (installId) rememberInstallId(this.slot, installId);
+      return report;
+    } catch (error) {
+      if (blockedQuota(error)) {
+        throw Object.assign(new Error(`blocked: quota_exceeded for ${this.session.account.label} ${this.app}; reuse ${this.slot} or free a synthetic install`), { blocked: true });
+      }
+      throw error;
+    }
   }
 }
 
 export type StagingWorld = {
   dir: string;
   session: (label: 'A' | 'B') => Promise<StagingSession>;
-  install: (session: StagingSession, options?: { app?: RemoteAppId; armed?: boolean }) => Promise<StagingInstall>;
+  install: (session: StagingSession, options?: { app?: RemoteAppId; armed?: boolean; slot?: number }) => Promise<StagingInstall>;
 };
 
 export async function stagingWorld(run: (w: StagingWorld) => Promise<void>) {
@@ -73,6 +136,7 @@ export async function stagingWorld(run: (w: StagingWorld) => Promise<void>) {
   const dir = await mkdtemp(join(tmpdir(), 'lot05d2b-'));
   const sessions = new Map<string, StagingSession>();
   const installs: StagingInstall[] = [];
+  const taken = new Map<string, number>();
   try {
     await run({
       dir,
@@ -84,13 +148,18 @@ export async function stagingWorld(run: (w: StagingWorld) => Promise<void>) {
         return session;
       },
       install: async (session, options = {}) => {
-        const n = installs.length;
-        const proxy = await new StagingFaultProxy(url).start();
         const app = options.app ?? 'preview';
-        const device = new StagingInstall(join(dir, `install-${n}.db`), session.userId, `space-${n}`, session.transport(app, proxy.url));
+        const spaceKey = `${session.account.label}-${app}`;
+        const slot = options.slot ?? ((taken.get(spaceKey) ?? 0) + 1);
+        taken.set(spaceKey, Math.max(taken.get(spaceKey) ?? 0, slot));
+        const reserved = reserveSlot(session.account.label, app, slot);
+        const proxy = await new StagingFaultProxy(url).start();
+        const device = new StagingInstall(reserved.path, session.userId, `space-${reserved.key}`, session.transport(app, proxy.url));
         device.session = session;
         device.proxy = proxy;
         device.app = app;
+        device.slot = reserved.key;
+        device.reused = existsSync(reserved.path);
         installs.push(device);
         await device.open(options.armed ?? true);
         device.connect();
@@ -102,7 +171,6 @@ export async function stagingWorld(run: (w: StagingWorld) => Promise<void>) {
       await d.db?.close().catch(() => undefined);
       await d.proxy.close().catch(() => undefined);
     }
-    await removeSqlitePreviewTempRoot(dir);
   }
 }
 

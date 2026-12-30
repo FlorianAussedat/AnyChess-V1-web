@@ -3,7 +3,10 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 group="${1:-all}"
-report="${ANYCHESS_STAGING_REPORT_DIR:-/tmp/anychess-lot05d2b}"
+base="${ANYCHESS_STAGING_REPORT_DIR:-/tmp/anychess-lot05d2b}"
+campaign="${ANYCHESS_REMOTE_CAMPAIGN_ID:-c03-$(date -u +%Y%m%dT%H%M%SZ)}"
+report="$base/$campaign"
+state="${ANYCHESS_STAGING_STATE_DIR:-/tmp/anychess-lot05d2b-state}"
 
 if [[ "${ANYCHESS_REMOTE_SYNC_STAGING:-}" != 1 ]]; then
   echo "lot05d2b: remote suite is closed; set ANYCHESS_REMOTE_SYNC_STAGING=1" >&2
@@ -22,20 +25,32 @@ if [[ "${ANYCHESS_STAGING_SUPABASE_URL}" == *zqfxnzwtptepulmgpxhb* || "${ANYCHES
   exit 2
 fi
 
-mkdir -p "$report"
-rm -f "$report/results.jsonl" "$report/summary.json"
+mkdir -p "$report" "$state"
 export ANYCHESS_STAGING_REPORT_DIR="$report"
 export ANYCHESS_REMOTE_STAGING_GROUP="$group"
+export ANYCHESS_REMOTE_CAMPAIGN_ID="$campaign"
+export ANYCHESS_STAGING_STATE_DIR="$state"
+sha="$(git -C "$root" rev-parse HEAD)"
+printf '{"campaignId":"%s","sha":"%s","group":"%s","startedAt":"%s","node":"%s"}\n' \
+  "$campaign" "$sha" "$group" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(node -v)" > "$report/campaign.json"
 
 cd "$root/artifacts/mobile"
-# A parent `node --test` must not capture this child run.
 unset NODE_TEST_CONTEXT NODE_CHANNEL_FD
 set +e
-node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test \
-  lib/sqlitePreview/__tests__/remoteStaging/*.it.ts
-suite=$?
+if [[ "$group" == all ]]; then
+  status=0
+  for name in environment auth transport first-sync differential convergence isolation concurrency incidents conflicts storage restore perf cleanup; do
+    ANYCHESS_REMOTE_STAGING_GROUP="$name" node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test --test-concurrency=1 \
+      lib/sqlitePreview/__tests__/remoteStaging/*.it.ts || status=1
+  done
+  suite=$status
+else
+  node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test --test-concurrency=1 \
+    lib/sqlitePreview/__tests__/remoteStaging/*.it.ts
+  suite=$?
+fi
 set -e
-node "$root/scripts/lot05d2b/summarize-report.mjs"
+ANYCHESS_REMOTE_REQUIRED_GROUPS="$group" node "$root/scripts/lot05d2b/summarize-report.mjs"
 summary=$?
 if [[ "$suite" -ne 0 || "$summary" -ne 0 ]]; then
   echo "lot05d2b: remote qualification incomplete; see $report/summary.json" >&2

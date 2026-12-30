@@ -1,7 +1,7 @@
 /** Local checks of the remote launcher. No staging traffic. */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -47,7 +47,8 @@ describe('Lot 05D.2B remote launcher', () => {
       ANYCHESS_REMOTE_STAGING_GROUP: 'environment',
     }, ['environment']);
     assert.equal(out.status, 3, `${out.stderr}\n${out.stdout.slice(-500)}`);
-    const summary = JSON.parse(readFileSync(join(dir, 'summary.json'), 'utf8')) as { remotePassed: number; blocked: number; results: unknown[] };
+    const runDir = join(dir, readdirSync(dir)[0]!);
+    const summary = JSON.parse(readFileSync(join(runDir, 'summary.json'), 'utf8')) as { remotePassed: number; blocked: number; results: unknown[] };
     assert.equal(summary.remotePassed, 0);
     assert.ok(summary.blocked >= 1, JSON.stringify(summary));
   });

@@ -8,11 +8,11 @@ describe('05D.2B remote conflicts', { skip: !groupEnabled('conflicts') }, () => 
   it('keeps both original versions of a concurrent folder rename', async () => {
     await scenario('conflicts', 'rename-rename', true, async () => stagingWorld(async (w) => {
       const session = await w.session('A');
-      const a1 = await w.install(session);
-      const a2 = await w.install(session);
+      const a1 = await w.install(session, { slot: 1 });
+      const a2 = await w.install(session, { slot: 2 });
       await a1.sync({ initialPublication: 'grant' });
       await a2.sync({ initialPublication: 'grant' });
-      const folder = await a1.store.createFolder('Base');
+      const folder = await a1.store.createFolder(`Base-${Date.now()}`);
       await a1.sync({});
       await a2.sync({});
       await a1.store.renameFolder(folder.id, 'Depuis A1');

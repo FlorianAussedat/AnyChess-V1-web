@@ -8,16 +8,16 @@ describe('05D.2B remote concurrency', { skip: !groupEnabled('concurrency') }, ()
   it('serializes two publications of distinct folders from A1 and A2', async () => {
     await scenario('concurrency', 'parallel-folders', true, async () => stagingWorld(async (w) => {
       const session = await w.session('A');
-      const a1 = await w.install(session);
-      const a2 = await w.install(session);
+      const a1 = await w.install(session, { slot: 1 });
+      const a2 = await w.install(session, { slot: 2 });
       await a1.sync({ initialPublication: 'grant' });
       await a2.sync({ initialPublication: 'grant' });
-      await a1.store.createFolder('Parallèle 1');
-      await a2.store.createFolder('Parallèle 2');
+      const left = await a1.store.createFolder(`Parallele-1-${Date.now()}`);
+      const right = await a2.store.createFolder(`Parallele-2-${Date.now()}`);
       await Promise.all([a1.sync({}), a2.sync({})]);
       await settle([a1, a2], {}, 3);
-      assert.ok(await a1.store.getFolder((await a2.store.listFolders()).find((f) => f.name === 'Parallèle 2')!.id));
-      assert.ok(await a2.store.getFolder((await a1.store.listFolders()).find((f) => f.name === 'Parallèle 1')!.id));
+      assert.ok(await a1.store.getFolder(right.id));
+      assert.ok(await a2.store.getFolder(left.id));
     }));
   });
 });
