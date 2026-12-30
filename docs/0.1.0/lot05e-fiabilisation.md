@@ -3,8 +3,8 @@
 ## SHA
 
 1. SHA de départ : `f140767e00a1c5e3dc3412526c9d8748f8f18ba0`
-2. SHA applicatif testé : voir le commit de livraison de cette branche
-3. SHA final livré : tête de `cursor/lot05e-conflits-reprise-252d` après publication
+2. SHA applicatif testé : `d99aeeec995b3244d81b2eba38fe476e359e12a0`
+3. SHA final livré : tête documentaire de cette branche après le présent rapport
 
 Base officielle : `bcb410ff8d7bcf229382acc4afd8d37fe8d7cdd6`. Checkpoint `checkpoint/0.1.0-lot05d2b` publié, objet `994aa9e83cce2da2a081ba3b7e2413e6d1fe553e`, cible déréférencée `bcb410ff8d7bcf229382acc4afd8d37fe8d7cdd6`.
 
