@@ -6,6 +6,7 @@
 | --- | --- |
 | PR | #274, brouillon |
 | SHA de départ | `62c93e732a4c9e0082ba842e8f91e3de7dfa6b9a` |
+| SHA applicatif testé | `69837284d63faf092f090bf16b39464a5516749b` |
 | SHA audité C02 | `62c93e732a4c9e0082ba842e8f91e3de7dfa6b9a` |
 | Base | `major-update/0.1.0` à `fc362d3bd4348324424886e12762ee599de9cee4` |
 | Staging | `ovpjzkkqoecqrrvxpygf` uniquement |

@@ -2,6 +2,8 @@
 
 Projet unique : `ovpjzkkqoecqrrvxpygf` / `https://ovpjzkkqoecqrrvxpygf.supabase.co`.
 
+SHA applicatif à qualifier : `69837284d63faf092f090bf16b39464a5516749b`. Si la tête de PR a avancé seulement pour cette passation, qualifier la tête et noter les deux SHA.
+
 Ne pas rejouer les migrations. Ne rien supprimer. Ne pas utiliser le projet principal ni le projet en pause. Ne coller aucun secret dans un rapport.
 
 ## Dépendances
