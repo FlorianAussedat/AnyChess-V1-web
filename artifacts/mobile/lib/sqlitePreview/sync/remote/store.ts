@@ -2,6 +2,7 @@
 import type { OpeningsSqlDatabase } from '../../../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { SqlitePreviewError } from '../../errors.ts';
 import { readSyncMeta, storageFailure, writeSyncMeta } from '../migrate.ts';
+import { entityConflictOpen } from '../conflictState.ts';
 import { assertSyncScope, rememberSyncVersion, type SyncOutboxRow, type SyncScope } from '../outbox.ts';
 import { SYNC_META_INSTALL_ID, SYNC_META_RESTORE_EPOCH, type SyncConflictOrigin } from '../schema.ts';
 import type { RemoteEntity } from './contract.ts';
@@ -114,10 +115,7 @@ export class SyncStore {
 
   async inConflict(tx: OpeningsSqlDatabase, kind: string, id: string) {
     const key = this.key(kind, id);
-    return Boolean(
-      (await tx.getFirst<{ n: number }>(`SELECT 1 AS n FROM sync_conflicts WHERE ${ENTITY_WHERE} LIMIT 1`, key)) ||
-        (await tx.getFirst<{ n: number }>(`SELECT 1 AS n FROM sync_outbox WHERE ${ENTITY_WHERE} AND status IN ('conflict', 'blocked') LIMIT 1`, key)),
-    );
+    return entityConflictOpen(tx, this.scope.ownerId, this.scope.appId, kind, id);
   }
 
   async rememberRemote(tx: OpeningsSqlDatabase, entity: RemoteEntity, reason: string): Promise<string> {

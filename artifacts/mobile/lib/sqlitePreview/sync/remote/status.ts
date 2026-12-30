@@ -4,6 +4,7 @@
  */
 import type { OpeningsSqlDatabase } from '../../../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { readSyncMeta, writeSyncMeta } from '../migrate.ts';
+import { entityConflictOpen } from '../conflictState.ts';
 import { assertSyncScope } from '../outbox.ts';
 import { META, metaCount } from '../technical.ts';
 import { readPublicationConsent, type ConsentState } from './consent.ts';
@@ -57,7 +58,14 @@ export async function readSyncStatus(db: OpeningsSqlDatabase, ownerId: string, r
   )).map((r) => [r.status, Number(r.n)]));
   const count = async (sql: string) => Number((await db.getFirst<{ n: number }>(sql, owner))?.n ?? 0);
   const quota = await count(`SELECT COUNT(*) AS n FROM sync_outbox WHERE owner_id = ? AND app_id = ? AND status = 'retry' AND last_error = 'quota_exceeded'`);
-  const conflictEntities = await count(`SELECT COUNT(*) AS n FROM (SELECT DISTINCT entity_kind, entity_id FROM sync_conflicts WHERE owner_id = ? AND app_id = ?)`);
+  const conflictGroups = await db.getAll<{ entity_kind: string; entity_id: string }>(
+    `SELECT DISTINCT entity_kind, entity_id FROM sync_conflicts WHERE owner_id = ? AND app_id = ?`,
+    owner,
+  );
+  let conflictEntities = 0;
+  for (const group of conflictGroups) {
+    if (await entityConflictOpen(db, scope.ownerId, scope.appId, group.entity_kind, group.entity_id)) conflictEntities++;
+  }
   const pendingConflict = await metaCount(db, META.pendingConflict);
   const dependencies = await metaCount(db, META.dependency);
   const abandoned = await metaCount(db, META.abandoned);

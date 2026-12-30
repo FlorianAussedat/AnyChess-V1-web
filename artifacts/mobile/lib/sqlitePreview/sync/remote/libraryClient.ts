@@ -10,6 +10,7 @@ import { librarySpaceId } from '../libraryEntities.ts';
 import { assertSyncScope } from '../outbox.ts';
 import { SYNC_RPC, type SyncTransport } from './contract.ts';
 import { listDependencies, markDependencyAbandoned } from './dependencies.ts';
+import { confirmPendingResolutions, inspectConflict, resolveConflict, type ResolveConflictInput } from '../conflictResolution.ts';
 import { listConflictRecords } from './conflicts.ts';
 import { readSyncStatus, type SyncStatus } from './status.ts';
 import { LibrarySyncAdapter } from './libraryAdapter.ts';
@@ -62,6 +63,17 @@ export class LibrarySyncClient {
     return listConflictRecords(db, ownerId, after, limit);
   }
 
+  inspect(kind: ResolveConflictInput['entityKind'], id: string) {
+    const { db, ownerId } = this.active();
+    return inspectConflict(db, ownerId, kind, id);
+  }
+
+  resolve(input: Omit<ResolveConflictInput, 'ownerId' | 'session'>) {
+    const { db, ownerId, session } = this.options;
+    if (session) assertOwnerSessionActive(session);
+    return resolveConflict(db, { ...input, ownerId, session });
+  }
+
   dependencies(after?: string, limit?: number) {
     const { db, ownerId } = this.active();
     return listDependencies(db, ownerId, after, limit);
@@ -77,6 +89,8 @@ export class LibrarySyncClient {
     if (session) assertOwnerSessionActive(session);
     await assertSyncScope(db, ownerId);
     await ensureGuestLibrary(db, await librarySpaceId(db));
-    return runSyncCycle({ ...extra, db, ownerId, transport: this.transport, adapter: this.adapter, harness: true });
+    const report = await runSyncCycle({ ...extra, db, ownerId, transport: this.transport, adapter: this.adapter, harness: true });
+    await confirmPendingResolutions(db, ownerId);
+    return report;
   }
 }

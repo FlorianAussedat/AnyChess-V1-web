@@ -503,6 +503,28 @@ class GuestGameLibraryStore {
     return folder;
   }
 
+  async moveFolder(id: string, parentId: string | null): Promise<GameLibraryFolder | null> {
+    const folder = await this.getFolder(id);
+    if (!folder || isUnfiledGameFolder(folder)) return null;
+    if (parentId === id) throw inputError('sqlitepreview_folder_cycle');
+    if (parentId && !(await this.getFolder(parentId))) throw inputError('sqlitepreview_folder_missing');
+    if (parentId) {
+      const descendants = collectDescendantFolderIds((await this.getSnapshot()).folders, id);
+      if (descendants.includes(parentId)) throw inputError('sqlitepreview_folder_cycle');
+    }
+    await this.access(async (db, spaceId) => {
+      await db.withTransaction(async (tx) => {
+        await tx.run(
+          `UPDATE game_folders SET parent_id = ?, updated_at = ?, revision = revision + 1
+           WHERE workspace_id = ? AND generation = ? AND id = ?`,
+          [parentId, Date.now(), spaceId, GENERATION, id],
+        );
+        await recordFolderSync(tx, await this.syncScope(tx, spaceId), id, 'move');
+      });
+    });
+    return this.getFolder(id);
+  }
+
   async renameFolder(id: string, name: string): Promise<GameLibraryFolder | null> {
     const trimmed = name.trim();
     if (!trimmed) return null;
@@ -882,7 +904,7 @@ export function createGuestGameLibraryStore(
   return new GuestGameLibraryStore(session) as unknown as GameLibraryStore;
 }
 
-export type GuestLibraryStore = GameLibraryStore & Pick<GuestGameLibraryStore, 'updateGameMoveComment' | 'updateGameContent' | 'subscribeChanges'>;
+export type GuestLibraryStore = GameLibraryStore & Pick<GuestGameLibraryStore, 'updateGameMoveComment' | 'updateGameContent' | 'subscribeChanges' | 'moveFolder'>;
 
 /**
  * Test harness only: the product store bound to one explicit database, so that

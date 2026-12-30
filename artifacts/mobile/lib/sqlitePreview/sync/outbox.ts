@@ -8,6 +8,7 @@ import { randomBackupHex, sha256Bytes } from '../backupDigest.ts';
 import { SQLITE_PREVIEW_META } from '../constants.ts';
 import { SqlitePreviewError } from '../errors.ts';
 import { syncAppIdFromEnv } from './appId.ts';
+import { entityConflictOpen } from './conflictState.ts';
 import { readSyncMeta, writeSyncMeta } from './migrate.ts';
 import {
   SYNC_ACKED_RETENTION_MS,
@@ -282,7 +283,7 @@ export async function recordSyncMutation(db: OpeningsSqlDatabase, mutation: Sync
     `SELECT * FROM sync_outbox WHERE ${where} AND status IN ('conflict', 'blocked') ORDER BY seq DESC LIMIT 1`,
     key,
   );
-  const recordedConflict = await db.getFirst<{ n: number }>(`SELECT 1 AS n FROM sync_conflicts WHERE ${where} LIMIT 1`, key);
+  const recordedConflict = await entityConflictOpen(db, ownerId, appId, mutation.entityKind, mutation.entityId);
   const conflictRevision = await db.getFirst<{ n: number | null }>(
     `SELECT MAX(revision) AS n FROM sync_conflicts WHERE ${where} AND origin != 'remote'`,
     key,
@@ -444,7 +445,7 @@ export async function markSyncOpInFlight(db: OpeningsSqlDatabase, opId: string, 
          AND (status IN ('conflict', 'blocked') OR (seq < ? AND status != 'acked')) LIMIT 1`,
       [...key, row.seq],
     );
-    const conflict = await tx.getFirst<{ n: number }>(`SELECT 1 AS n FROM sync_conflicts WHERE ${where} LIMIT 1`, key);
+    const conflict = await entityConflictOpen(tx, row.owner_id, row.app_id, row.entity_kind, row.entity_id);
     if (blocked || conflict) throw new SqlitePreviewError('sqlitepreview_sync_op_held');
     if ((await syncPayloadDigest(row.payload)) !== row.digest) {
       throw new SqlitePreviewError('sqlitepreview_sync_digest_mismatch');

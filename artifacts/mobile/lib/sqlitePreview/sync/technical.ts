@@ -31,10 +31,14 @@ export const META = {
   resume: 'remote_resume',
   checkedDependencies: 'remote_checked_dependencies',
   abandoned: 'remote_abandoned:',
+  /** 05E resolution decisions. Original versions stay in sync_conflicts. */
+  resolution: 'conflict_resolution:',
+  /** Last converged payload captured when a conflict is recorded, when still available. */
+  conflictBase: 'conflict_base:',
 } as const;
 
 /** Records that describe unresolved conflicts and follow them through a restore. */
-export const PRESERVED_META = [META.conflict, META.current, META.pendingConflict, META.chunk] as const;
+export const PRESERVED_META = [META.conflict, META.current, META.pendingConflict, META.chunk, META.resolution, META.conflictBase] as const;
 
 /** Progress that belongs to one restore epoch and is rebuilt afterwards. */
 export const EPOCH_META = [META.reconcile, META.seen, META.vanished, META.verified, META.status, META.limits, META.streaming, META.resume, META.checkedDependencies, META.abandoned, `${META.maintenance}_seq`] as const;

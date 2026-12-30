@@ -1,5 +1,9 @@
 import type { OpeningsSqlDatabase } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
+import { inspectConflict } from './conflictResolution.ts';
+import { entityConflictOpen, readResolution } from './conflictState.ts';
+import { presentConflict } from './conflictPresentation.ts';
 import { assertSyncScope, syncPayloadDigest, type SyncConflictVersion } from './outbox.ts';
+import type { SyncEntityKind } from './schema.ts';
 
 export type ConflictKey = { entity_kind: string; entity_id: string };
 export type ConflictSummary = ConflictKey & { versions: number; deletions: number };
@@ -50,4 +54,36 @@ export async function reviewContent(db: OpeningsSqlDatabase, owner: string, sele
   );
   if (!row || await syncPayloadDigest(row.payload) !== selected.digest) throw new Error('conflict_review_changed');
   return row.payload;
+}
+
+/** Open groups only. Conserved versions of a decided conflict stay readable through reviewEntities. */
+export async function reviewOpenEntities(db: OpeningsSqlDatabase, owner: string, after?: ConflictKey, limit = 20) {
+  const page = await reviewEntities(db, owner, after, 50);
+  const scope = await assertSyncScope(db, owner);
+  const open = [];
+  for (const row of page) {
+    if (await entityConflictOpen(db, owner, scope.appId, row.entity_kind, row.entity_id)) open.push(row);
+    if (open.length >= pageSize(limit)) break;
+  }
+  return open;
+}
+
+export async function reviewConflict(db: OpeningsSqlDatabase, owner: string, key: ConflictKey) {
+  const detail = await inspectConflict(db, owner, key.entity_kind as SyncEntityKind, key.entity_id);
+  const resolution = await readResolution(db, key.entity_kind, key.entity_id);
+  const local = detail.versions.find((v) => v.origin !== 'remote');
+  const remote = [...detail.versions].reverse().find((v) => v.origin === 'remote');
+  return {
+    ...detail,
+    presentation: presentConflict({
+      entityKind: key.entity_kind,
+      displayName: null,
+      localDeleted: local?.op_kind === 'delete',
+      remoteDeleted: remote?.op_kind === 'delete',
+      mergePossible: detail.ancestorAvailable && !detail.versions.some((v) => v.op_kind === 'delete'),
+      stale: Boolean(resolution && resolution.examinedFingerprint && detail.open && resolution.status !== 'deferred'),
+      pendingSend: resolution?.status === 'pending_publish',
+      versionCount: detail.versions.length,
+    }),
+  };
 }

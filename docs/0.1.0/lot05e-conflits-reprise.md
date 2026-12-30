@@ -1,25 +1,60 @@
-# 05E — Examiner les versions conservées avant de choisir
+# 05E — Gestion des conflits, suppressions et reprise
 
-Point de départ du lot, fusion de #274 sur bcb410ff8d7bcf229382acc4afd8d37fe8d7cdd6. La campagne C04 porte sur le staging. Les volumes au-delà de 100 parties, les sauvegardes segmentées distantes au-delà de 32 Mio et la qualification Pixel restent ouverts.
+Point de départ : fusion de #274 sur `bcb410ff8d7bcf229382acc4afd8d37fe8d7cdd6`. SHA initial de la PR #275 : `f140767e00a1c5e3dc3412526c9d8748f8f18ba0`. `REMOTE_SYNC_ENABLED` reste faux. Aucun écran de résolution n’est branché. Le schéma SQLite reste `2`.
 
-## Première étape en lecture seule
+## Architecture
 
-Le module sync/conflictReview.ts expose les entités ayant des versions conservées, y compris celles issues d’une restauration sans reçu distant. Le compteur donne le nombre de versions enregistrées. Il ne mesure ni les décisions à prendre ni les publications incomplètes.
+La consultation paginée de Codex est conservée. Les versions originales restent dans `sync_conflicts`. Les décisions vivent dans `sync_meta` sous `conflict_resolution:` et l’ancêtre éventuellement capturé sous `conflict_base:`. Ces clés suivent une restauration avec les autres métadonnées préservées.
 
-La liste des entités et celle des versions sont paginées séparément, par défaut à 20 et au maximum à 50. Reprendre avec le dernier élément de la page. Les deux listes excluent les charges. L’ouverture d’une version lit uniquement son contenu, vérifie le compte, la variante, l’entité, la révision, l’opération et l’empreinte. Une erreur impose de relire la liste. Une suppression se reconnaît au type d’opération, jamais au texte vide.
+Un groupe de versions n’est un conflit ouvert que si aucune décision ne couvre exactement l’ensemble courant. Une troisième version invalide la décision précédente. Les versions restent lisibles après résolution.
 
-Les pages reflètent la base à chaque lecture. Repartir de la première page après synchronisation ou restauration. L’ordre de lecture ne donne aucune priorité. Conserver séparément le conflit initial et le dernier état distant suivi par le moteur. Une nouvelle version peut arriver après affichage.
+Le moteur `sync/conflictResolution.ts` valide, dans la même transaction SQLite : compte, variante, installation, époque de restauration, versions examinées, empreintes et révision distante. Un double appel identique est rejoué sans seconde copie. Une interruption avant validation annule tout.
 
-## Suite et critères de validation
+Choix :
 
-Reprendre les onze cas de [la matrice 05A](lot05-conflits-restauration.md).
+| Choix | Effet |
+| --- | --- |
+| Conserver ma version | Applique le contenu local. Si l’identité distante est déjà supprimée, le contenu est recopié sous un nouvel identifiant, car dossiers et parties ne sont pas recréables. |
+| Conserver la version distante | Applique le contenu distant examiné. |
+| Conserver les deux versions | Conserve une identité et crée une copie déterministe de l’autre contenu. Recommandé si aucune fusion n’est démontrable. |
+| Fusionner | Uniquement si un ancêtre commun est disponible et que les champs divergents sont indépendants. |
+| Reporter | Enregistre l’intention sans modifier la bibliothèque. |
 
-- Cas 1 et 9. Deux imports indépendants doivent survivre, même à empreinte égale.
-- Cas 2 et 3. Proposer de conserver les deux versions. Vérifier la cible du commentaire et préserver la suppression en conservant la modification sous forme de copie si nécessaire.
-- Cas 4, 5 et 8. Fusionner les champs indépendants, refuser les cycles et protéger les enfants modifiés avant toute suppression de dossier.
-- Cas 6 et 7. Préparer les contrats des domaines à venir pour l’union des tentatives et la fusion des préférences par champ. Garder le choix Wi-Fi local.
-- Cas 10 et 11. Rejouer les retours tardifs avec suppression encore connue puis expirée, horloges décalées et modifications locales non publiées.
+Une décision qui doit encore être publiée reste `pending_publish` jusqu’à l’acquittement des opérations créées. Hors réseau, le choix local demeure et l’envoi reprend plus tard. Le conflit n’est déclaré confirmé qu’après cet acquittement.
 
-Avant toute résolution, vérifier à nouveau la session, l’époque de restauration, la cible, toutes les versions et la révision distante. Tester l’arrivée d’une troisième version pendant le choix. Valider ensemble la décision, les écritures métier et l’outbox. Interrompre avant et après validation, puis vérifier deux redémarrages, l’expiration de session et la perte d’acquittement. Aucune décision implicite par date.
+## Copies
 
-Cette étape ne branche aucun écran, ne tranche aucun conflit et ne modifie ni schéma ni activation produit.
+L’identifiant de copie est dérivé de la décision et de la version source. Le nom reçoit le suffixe ` (copie)`. Une annotation incompatible est conservée en copiant la partie entière, afin de ne jamais rattacher un commentaire à une autre ligne. Un dossier copié ne duplique pas toute l’arborescence : les enfants restent sur l’identité d’origine.
+
+## Fusions autorisées
+
+- Dossier : nom, parent et ordre, s’ils n’ont pas divergé tous les deux.
+- Partie : nom, dossier et en-têtes indépendants. Les coups et la FEN ne sont jamais fusionnés textuellement.
+- Annotation : uniquement si la cible est identique et qu’un seul côté a changé le commentaire.
+- Sans ancêtre : conflit explicite.
+
+Les dates locales n’entrent dans aucune de ces règles.
+
+## Suppressions
+
+Une suppression distante ne ressuscite pas l’identité d’origine. Le contenu modifié concurrent reste en conflit ou en copie. L’absence d’une entité après rupture de continuité n’est pas une preuve de suppression. La rétention des tombstones reste 180 jours.
+
+## Situations distinctes
+
+`conflictClassify.ts` sépare conflit métier, publication incomplète, dépendance manquante, erreur réseau, validation permanente, quota, rupture de continuité, opération acquittée, reprise et modification locale en attente. Une panne réseau n’est pas présentée comme un choix définitif.
+
+## Lots suivants
+
+Les contrats `unionTrainingAttempts` et `mergePreferenceFields` préparent 05G et 05H. Ils ne synchronisent pas ces domaines. Les ouvertures 05F restent hors périmètre. `syncOnWifiOnly` reste local.
+
+## Serveur
+
+Le contrat actuel refuse un second écrasement par révision. Aucune RPC de résolution n’est ajoutée. La résolution est locale, puis une nouvelle opération porte la révision distante examinée. Une résolution concurrente sur un autre appareil redevient un conflit si la révision a bougé. Aucune migration distante n’a été appliquée.
+
+## Consultation et libellés
+
+`reviewOpenEntities` et `reviewConflict` préparent l’interface. Les libellés n’emploient pas tombstone, payload, outbox, digest, RPC ni op_id.
+
+## Limites
+
+Pas de qualification Pixel, pas d’essai staging nouveau, pas d’activation produit. Les volumes 5 000 et 10 000 parties, les sauvegardes segmentées distantes au-delà de 32 Mio et la révocation d’installation restent ouverts comme en 05D.2B.

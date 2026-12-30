@@ -1,5 +1,6 @@
 /** Applies remote entities to the local database inside the caller's transaction. */
 import type { OpeningsSqlDatabase } from '../../../openingsSqlite/OpeningsSqliteDatabase.ts';
+import { captureConflictBase } from '../conflictState.ts';
 import { holdEntityOps, syncPayloadDigest, syncVersionId, type SyncOutboxRow } from '../outbox.ts';
 import type { SyncConflictOrigin, SyncEntityKind } from '../schema.ts';
 import type { SyncLocalAdapter } from './adapter.ts';
@@ -64,6 +65,7 @@ export class Applier {
 
   /** Stores both original versions and links them. */
   async conflict(tx: OpeningsSqlDatabase, input: { id: string; opId: string | null; reason: string; local: string | null; remote: RemoteEntity }) {
+    await captureConflictBase(tx, this.store.scope.ownerId, this.store.scope.appId, input.remote.entityKind, input.remote.entityId);
     const remoteId = await this.store.rememberRemote(tx, input.remote, input.reason);
     await recordConflict(this.store, tx, {
       id: input.id, kind: input.remote.entityKind, entityId: input.remote.entityId, opId: input.opId, reason: input.reason,
