@@ -16,6 +16,7 @@ const remotePassed = results.filter((r) => r.status === 'passed' && r.remote ===
 const requested = process.env.ANYCHESS_REMOTE_REQUIRED_GROUPS?.trim() || process.env.ANYCHESS_REMOTE_STAGING_GROUP?.trim() || 'all';
 const required = requested === 'all' ? ALL : [requested];
 const missing = required.filter((group) => !results.some((r) => r.group === group && r.status === 'passed' && r.remote === true));
+const falsePass = results.filter((r) => r.status === 'passed' && r.remote !== true);
 const summary = {
   generatedAt: new Date().toISOString(),
   campaignId: process.env.ANYCHESS_REMOTE_CAMPAIGN_ID ?? null,
@@ -26,7 +27,8 @@ const summary = {
   blocked: count('blocked'),
   not_run: count('not_run'),
   missingRequired: missing,
+  falsePass: falsePass.map((r) => r.name),
   results,
 };
 writeFileSync(join(dir, 'summary.json'), `${JSON.stringify(summary, null, 2)}\n`);
-if (!results.length || summary.failed || summary.blocked || remotePassed === 0 || missing.length) process.exit(3);
+if (!results.length || summary.failed || summary.blocked || remotePassed === 0 || missing.length || falsePass.length) process.exit(3);

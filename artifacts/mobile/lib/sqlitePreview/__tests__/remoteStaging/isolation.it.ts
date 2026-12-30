@@ -16,23 +16,41 @@ describe('05D.2B functional isolation', { skip: !groupEnabled('isolation') }, ()
       const a1 = await w.install(a, { slot: 1 });
       const a2 = await w.install(a, { slot: 2 });
       const b1 = await w.install(b, { slot: 1 });
-      const dev = await w.install(a, { app: 'dev', slot: 1 });
+      const aDev = await w.install(a, { app: 'dev', slot: 1 });
+      const bDev = await w.install(b, { app: 'dev', slot: 1 });
       assert.equal(await readSyncMeta(a1.db, SYNC_META_APP_ID), 'preview');
-      assert.equal(await readSyncMeta(dev.db, SYNC_META_APP_ID), 'dev');
+      assert.equal(await readSyncMeta(aDev.db, SYNC_META_APP_ID), 'dev');
+      assert.equal(await readSyncMeta(bDev.db, SYNC_META_APP_ID), 'dev');
+
       const folderA = await a1.store.createFolder(marker('Chez-A'));
       const folderB = await b1.store.createFolder(marker('Chez-B'));
+      const folderDev = await aDev.store.createFolder(marker('Chez-A-Dev'));
+      const folderBDev = await bDev.store.createFolder(marker('Chez-B-Dev'));
       await a1.import(PLAIN_PGN.replace('Rapide', marker('A')));
       await b1.import(PLAIN_PGN.replace('Rapide', marker('B')));
+      await aDev.import(PLAIN_PGN.replace('Rapide', marker('A-Dev')));
       await a1.sync({ initialPublication: 'grant' });
       await a2.sync({ initialPublication: 'grant' });
       await b1.sync({ initialPublication: 'grant' });
-      await dev.sync({ initialPublication: 'grant' });
+      await aDev.sync({ initialPublication: 'grant' });
+      await bDev.sync({ initialPublication: 'grant' });
       await a2.sync({});
+      await aDev.restart();
+      aDev.connect();
+      await aDev.sync({});
+
       assert.ok(await a2.store.getFolder(folderA.id));
       assert.equal(await b1.store.getFolder(folderA.id), null);
       assert.equal(await a2.store.getFolder(folderB.id), null);
-      assert.equal(await dev.store.getFolder(folderA.id), null);
+      assert.equal(await aDev.store.getFolder(folderA.id), null);
+      assert.equal(await a1.store.getFolder(folderDev.id), null);
+      assert.ok(await aDev.store.getFolder(folderDev.id));
       assert.ok(await b1.store.getFolder(folderB.id));
+      assert.ok(await bDev.store.getFolder(folderBDev.id));
+      assert.equal(await b1.store.getFolder(folderBDev.id), null);
+      assert.equal(await bDev.store.getFolder(folderB.id), null);
+      assert.equal(await readSyncMeta(aDev.db, SYNC_META_APP_ID), 'dev');
+
       await a1.session.signOut();
       await assert.rejects(a1.sync({}));
       assert.ok(await a1.store.getFolder(folderA.id));

@@ -50,7 +50,7 @@ describe('05D.2B remote incidents', { skip: !groupEnabled('incidents') }, () => 
       await a1.store.createFolder(marker('Pendant-reseau'));
       a1.proxy.inject('anychess_sync_v1_push', { kind: 'hang-before' });
       const pending = a1.sync({});
-      await new Promise((r) => setTimeout(r, 50));
+      await a1.proxy.waitFor('anychess_sync_v1_push');
       await session.signOut();
       a1.proxy.offline = true;
       await assert.rejects(pending);

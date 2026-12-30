@@ -1,7 +1,7 @@
 /** Local checks of the remote launcher. No staging traffic. */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -47,9 +47,19 @@ describe('Lot 05D.2B remote launcher', () => {
       ANYCHESS_REMOTE_STAGING_GROUP: 'environment',
     }, ['environment']);
     assert.equal(out.status, 3, `${out.stderr}\n${out.stdout.slice(-500)}`);
-    const runDir = join(dir, readdirSync(dir)[0]!);
+    const runDir = join(dir, readdirSync(dir).find((name) => statSync(join(dir, name)).isDirectory())!);
     const summary = JSON.parse(readFileSync(join(runDir, 'summary.json'), 'utf8')) as { remotePassed: number; blocked: number; results: unknown[] };
     assert.equal(summary.remotePassed, 0);
     assert.ok(summary.blocked >= 1, JSON.stringify(summary));
+    const again = run({
+      ANYCHESS_REMOTE_SYNC_STAGING: '1',
+      ANYCHESS_STAGING_PROJECT_REF: 'ovpjzkkqoecqrrvxpygf',
+      ANYCHESS_STAGING_SUPABASE_URL: 'https://ovpjzkkqoecqrrvxpygf.supabase.co',
+      ANYCHESS_STAGING_ANON_KEY: '',
+      ANYCHESS_STAGING_REPORT_DIR: dir,
+      ANYCHESS_REMOTE_STAGING_GROUP: 'environment',
+    }, ['environment']);
+    assert.equal(again.status, 3);
+    assert.equal(readdirSync(dir).filter((name) => statSync(join(dir, name)).isDirectory()).length, 2);
   });
 });

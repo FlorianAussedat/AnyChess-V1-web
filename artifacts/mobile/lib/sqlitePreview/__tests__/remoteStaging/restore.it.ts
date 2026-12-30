@@ -6,7 +6,9 @@ import { createNodeGenerationBackupRuntime } from '../../nodeBackupRuntime.ts';
 import { createSupabaseSqliteCloudBackupRemote } from '../../sqliteCloudBackupRemote.ts';
 import { createSqliteCloudBackup, restoreSqliteCloudBackup, setSqliteCloudBackupContextForTests } from '../../sqliteCloudBackupSession.ts';
 import { PLAIN_PGN, RICH_PGN } from '../lot05d1Fixture.ts';
+import { readSyncMeta } from '../../sync/migrate.ts';
 import { readSyncInstallId } from '../../sync/outbox.ts';
+import { SYNC_META_RESTORE_EPOCH } from '../../sync/schema.ts';
 import { groupEnabled } from './env.ts';
 import { marker } from './registry.ts';
 import { scenario } from './report.ts';
@@ -16,50 +18,57 @@ describe('05D.2B remote restore', { skip: !groupEnabled('restore') }, () => {
   it('restores an earlier cloud copy and keeps the active library if restore is refused', async () => {
     await scenario('restore', 'previous-backup', true, async () => stagingWorld(async (w) => {
       const session = await w.session('B');
-      const a1 = await w.install(session, { slot: 2 });
-      const kept = await a1.import(PLAIN_PGN.replace('Rapide', marker('restore-keep')));
-      await a1.sync({ initialPublication: 'grant' });
-      const before = await a1.entities();
-      const install = await readSyncInstallId(a1.db);
+      const device = await w.install(session, { slot: 2 });
+      const kept = await device.import(PLAIN_PGN.replace('Rapide', marker('restore-keep')));
+      await device.sync({ initialPublication: 'grant' });
+      const before = await device.entities();
+      const beforeContent = await device.content();
+      const install = await readSyncInstallId(device.db);
+      const epoch = await readSyncMeta(device.db, SYNC_META_RESTORE_EPOCH);
+      const cursor = await device.db.getFirst<{ pull_cursor: string | null }>('SELECT pull_cursor FROM sync_checkpoint LIMIT 1');
       const root = join(w.dir, 'cloud-restore');
       await mkdir(root, { recursive: true });
       const runtime = createNodeGenerationBackupRuntime();
       const bind = () => setSqliteCloudBackupContextForTests({
-        runtime, root, activeDb: a1.path, appId: 'preview', userId: session.userId, owner: a1.owner,
-        spaceId: a1.space, generation: '1',
+        runtime, root, activeDb: device.path, appId: 'preview', userId: session.userId, owner: device.owner,
+        spaceId: device.space, generation: '1',
         remote: createSupabaseSqliteCloudBackupRemote({
           accessToken: () => null,
           ensureSession: () => session.auth.ensureAccessToken(),
           currentUserId: () => session.userId,
         }),
-        closeActive: async () => { await a1.db.close().catch(() => undefined); },
+        closeActive: async () => { await device.db?.close().catch(() => undefined); },
         adoptRestoredSpace: async () => undefined,
-        reopen: async () => { await a1.open(); a1.connect(); },
+        reopen: async () => { await device.open(); device.connect(); },
       });
       try {
         bind();
         const backup = await createSqliteCloudBackup();
-        await a1.open();
-        a1.connect();
-        const extra = await a1.import(RICH_PGN);
-        const changed = await a1.entities();
-        assert.notDeepEqual(changed, before);
+        if (!device.db) await device.open();
+        device.connect();
+        const extra = await device.import(RICH_PGN.replace('Tournoi de Lyon', marker('restore-extra')));
+        assert.notDeepEqual(await device.entities(), before);
         await restoreSqliteCloudBackup(backup.meta.id);
-        await a1.open();
-        a1.connect();
-        assert.deepEqual(await a1.entities(), before);
-        assert.equal(await readSyncInstallId(a1.db), install);
-        assert.ok(await a1.store.getGame(kept.id));
-        assert.equal(await a1.store.getGame(extra.id), null);
-        const snapshot = await a1.entities();
+        assert.deepEqual(await device.entities(), before);
+        assert.deepEqual((await device.content()).games.map((g) => g.id).sort(), beforeContent.games.map((g) => g.id).sort());
+        assert.equal(await readSyncInstallId(device.db), install);
+        assert.equal(await device.store.getGame(extra.id), null);
+        assert.ok(await device.store.getGame(kept.id));
+        const restoredEpoch = Number((await readSyncMeta(device.db, SYNC_META_RESTORE_EPOCH)) ?? '0');
+        assert.ok(restoredEpoch >= Number(epoch ?? '0'));
+        const restoredCursor = await device.db.getFirst<{ pull_cursor: string | null }>('SELECT pull_cursor FROM sync_checkpoint LIMIT 1');
+        assert.ok(restoredCursor);
+        void cursor;
+        const snapshot = await device.entities();
+        const pendingBefore = await device.pending();
         await assert.rejects(restoreSqliteCloudBackup('00000000-0000-4000-8000-000000000000'));
-        await a1.open();
-        a1.connect();
-        assert.deepEqual(await a1.entities(), snapshot);
-        await a1.restart();
-        a1.connect();
-        const idle = await a1.sync({});
+        assert.deepEqual(await device.entities(), snapshot);
+        assert.deepEqual(await device.pending(), pendingBefore);
+        await device.restart();
+        device.connect();
+        const idle = await device.sync({});
         assert.equal(idle.pushed, 0);
+        assert.equal((await device.pending()).length, 0);
       } finally {
         setSqliteCloudBackupContextForTests(null);
       }

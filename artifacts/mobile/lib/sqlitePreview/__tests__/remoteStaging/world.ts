@@ -7,36 +7,58 @@ import { join } from 'node:path';
 import { serializeReaderGamePgn } from '../../../analysis/exportEnrichedPgn.ts';
 import { libraryReaderGame } from '../../../gameLibrary/saveReaderGameToLibrary.ts';
 import { readerTreeSignature } from '../../../gameReader/readerEdits.ts';
+import { NodeOpeningsSqlDatabase } from '../../../openingsSqlite/NodeOpeningsSqlDatabase.ts';
 import { SupabaseCloudAuth } from '../../../cloud/SupabaseCloud.ts';
 import type { CloudSession } from '../../../cloud/types.ts';
-import { readSyncInstallId } from '../../sync/outbox.ts';
+import { openAccountSpace } from '../../accountSpace.ts';
+import { armLocalSyncFoundation, readSyncInstallId } from '../../sync/outbox.ts';
 import type { RemoteAppId, SyncTransport } from '../../sync/remote/contract.ts';
 import { createSupabaseSyncTransport } from '../../sync/remote/supabaseTransport.ts';
 import { Device } from '../lot05d1Fixture.ts';
 import { bindStagingPublicEnv, stagingAccount, stagingConfig, type StagingAccount } from './env.ts';
 import { StagingFaultProxy } from './proxy.ts';
-import { blockedQuota, rememberInstallId, reserveSlot } from './registry.ts';
+import { blockedQuota, rememberInstallId, reserveSlot, slotMode } from './registry.ts';
 
-let variantLock: Promise<void> = Promise.resolve();
+let currentApp: RemoteAppId | null = null;
+let active = 0;
+let gate: Promise<void> = Promise.resolve();
+let idleWaiters: Array<() => void> = [];
 
-async function withApp<T>(app: RemoteAppId, run: () => Promise<T>): Promise<T> {
-  let release!: () => void;
-  const previous = variantLock;
-  variantLock = new Promise<void>((resolve) => { release = resolve; });
-  await previous;
-  const variant = process.env.EXPO_PUBLIC_ANYCHESS_VARIANT;
-  const client = process.env.EXPO_PUBLIC_APP_CLIENT;
-  const plain = process.env.ANYCHESS_VARIANT;
+function applyApp(app: RemoteAppId) {
   process.env.EXPO_PUBLIC_ANYCHESS_VARIANT = app;
   process.env.EXPO_PUBLIC_APP_CLIENT = app;
   process.env.ANYCHESS_VARIANT = app;
+  currentApp = app;
+}
+
+function notifyIdle() {
+  if (active !== 0) return;
+  const waiters = idleWaiters;
+  idleWaiters = [];
+  for (const waiter of waiters) waiter();
+}
+
+/** Same variant may overlap. A different variant waits until the current one is idle. */
+export async function withApp<T>(app: RemoteAppId, run: () => Promise<T>): Promise<T> {
+  let release!: () => void;
+  const previous = gate;
+  gate = new Promise<void>((resolve) => { release = resolve; });
+  await previous;
+  while (currentApp !== null && currentApp !== app && active > 0) {
+    release();
+    await new Promise<void>((resolve) => idleWaiters.push(resolve));
+    const again = gate;
+    gate = new Promise<void>((resolve) => { release = resolve; });
+    await again;
+  }
+  if (currentApp !== app) applyApp(app);
+  active += 1;
+  release();
   try {
     return await run();
   } finally {
-    if (variant === undefined) delete process.env.EXPO_PUBLIC_ANYCHESS_VARIANT; else process.env.EXPO_PUBLIC_ANYCHESS_VARIANT = variant;
-    if (client === undefined) delete process.env.EXPO_PUBLIC_APP_CLIENT; else process.env.EXPO_PUBLIC_APP_CLIENT = client;
-    if (plain === undefined) delete process.env.ANYCHESS_VARIANT; else process.env.ANYCHESS_VARIANT = plain;
-    release();
+    active -= 1;
+    notifyIdle();
   }
 }
 
@@ -82,6 +104,7 @@ export class StagingInstall extends Device {
   app: RemoteAppId = 'preview';
   slot = '';
   reused = false;
+  mode: 'virgin-local' | 'resume' = 'virgin-local';
 
   connect(extraUrl?: string) {
     this.use(this.session.transport(this.app, extraUrl ?? this.proxy.url));
@@ -90,13 +113,10 @@ export class StagingInstall extends Device {
   async open(armed = true) {
     return withApp(this.app, async () => {
       if (this.reused) {
-        this.db = (await import('../../../openingsSqlite/NodeOpeningsSqlDatabase.ts')).NodeOpeningsSqlDatabase.open(this.path);
-        const { openAccountSpace } = await import('../../accountSpace.ts');
+        if (this.db) await this.db.close().catch(() => undefined);
+        this.db = NodeOpeningsSqlDatabase.open(this.path);
         await openAccountSpace(this.db, this.owner);
-        if (armed) {
-          const { armLocalSyncFoundation } = await import('../../sync/outbox.ts');
-          await armLocalSyncFoundation(this.db);
-        }
+        if (armed) await armLocalSyncFoundation(this.db);
         this.use(this.transport);
         await this.store.ensureUnfiledFolder();
         return this;
@@ -117,7 +137,10 @@ export class StagingInstall extends Device {
       return report;
     } catch (error) {
       if (blockedQuota(error)) {
-        throw Object.assign(new Error(`blocked: quota_exceeded for ${this.session.account.label} ${this.app}; reuse ${this.slot} or free a synthetic install`), { blocked: true });
+        throw Object.assign(
+          new Error(`blocked: quota_exceeded for ${this.session.account.label} ${this.app}; reuse the SQLite file of slot ${this.slot} or obtain a separate decision on synthetic installs`),
+          { blocked: true },
+        );
       }
       throw error;
     }
@@ -127,7 +150,7 @@ export class StagingInstall extends Device {
 export type StagingWorld = {
   dir: string;
   session: (label: 'A' | 'B') => Promise<StagingSession>;
-  install: (session: StagingSession, options?: { app?: RemoteAppId; armed?: boolean; slot?: number }) => Promise<StagingInstall>;
+  install: (session: StagingSession, options: { slot: number; app?: RemoteAppId; armed?: boolean }) => Promise<StagingInstall>;
 };
 
 export async function stagingWorld(run: (w: StagingWorld) => Promise<void>) {
@@ -136,7 +159,6 @@ export async function stagingWorld(run: (w: StagingWorld) => Promise<void>) {
   const dir = await mkdtemp(join(tmpdir(), 'lot05d2b-'));
   const sessions = new Map<string, StagingSession>();
   const installs: StagingInstall[] = [];
-  const taken = new Map<string, number>();
   try {
     await run({
       dir,
@@ -147,18 +169,18 @@ export async function stagingWorld(run: (w: StagingWorld) => Promise<void>) {
         sessions.set(label, session);
         return session;
       },
-      install: async (session, options = {}) => {
+      install: async (session, options) => {
         const app = options.app ?? 'preview';
-        const spaceKey = `${session.account.label}-${app}`;
-        const slot = options.slot ?? ((taken.get(spaceKey) ?? 0) + 1);
-        taken.set(spaceKey, Math.max(taken.get(spaceKey) ?? 0, slot));
-        const reserved = reserveSlot(session.account.label, app, slot);
+        const reserved = reserveSlot(session.account.label, app, options.slot);
+        const already = installs.find((d) => d.slot === reserved.key);
+        if (already) return already;
         const proxy = await new StagingFaultProxy(url).start();
         const device = new StagingInstall(reserved.path, session.userId, `space-${reserved.key}`, session.transport(app, proxy.url));
         device.session = session;
         device.proxy = proxy;
         device.app = app;
         device.slot = reserved.key;
+        device.mode = slotMode(reserved.path);
         device.reused = existsSync(reserved.path);
         installs.push(device);
         await device.open(options.armed ?? true);

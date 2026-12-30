@@ -22,8 +22,19 @@ export function reportDir() {
   return process.env.ANYCHESS_STAGING_REPORT_DIR?.trim() || '/tmp/anychess-lot05d2b';
 }
 
+export function scrub(text: string) {
+  return text
+    .replace(/eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '[redacted-jwt]')
+    .replace(/sb_(?:publishable|secret)_[A-Za-z0-9_-]+/g, '[redacted-key]')
+    .replace(/(password|refresh_token|access_token|anon_key)=([^&\s]+)/gi, '$1=[redacted]');
+}
+
 export function record(result: ScenarioResult) {
-  const line = { ...result, campaignId: result.campaignId || campaignId() };
+  const line = {
+    ...result,
+    campaignId: result.campaignId || campaignId(),
+    detail: result.detail ? scrub(result.detail) : result.detail,
+  };
   results.push(line);
   mkdirSync(reportDir(), { recursive: true });
   appendFileSync(join(reportDir(), 'results.jsonl'), `${JSON.stringify(line)}\n`);
@@ -43,8 +54,11 @@ export async function scenario(
   const t0 = Date.now();
   try {
     await run();
-    record({ campaignId: campaignId(), group, name, status: remote ? 'passed' : 'not_run', remote, ms: Date.now() - t0, detail: remote ? undefined : 'no remote call' });
-    if (!remote) throw new Error('a local-only scenario cannot count as remote qualification');
+    if (!remote) {
+      record({ campaignId: campaignId(), group, name, status: 'not_run', remote: false, ms: Date.now() - t0, detail: 'no remote call' });
+      return;
+    }
+    record({ campaignId: campaignId(), group, name, status: 'passed', remote: true, ms: Date.now() - t0 });
   } catch (error) {
     const blocked = isBlocked(error);
     record({

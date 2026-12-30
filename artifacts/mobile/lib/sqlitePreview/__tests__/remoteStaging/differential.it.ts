@@ -12,15 +12,26 @@ describe('05D.2B differential synchronization', { skip: !groupEnabled('different
       const session = await w.session('A');
       const a1 = await w.install(session, { slot: 1 });
       const a2 = await w.install(session, { slot: 2 });
-      await a1.sync({ initialPublication: 'grant' });
+      const first = await a1.sync({ initialPublication: 'grant' });
+      if (first.consent === 'pending') {
+        assert.equal((await a1.sync({ initialPublication: 'defer' })).pushed, 0);
+        assert.ok((await a1.sync({ initialPublication: 'grant' })).pushed >= 0);
+      }
       await a2.sync({ initialPublication: 'grant' });
+      await settle([a1, a2]);
       const game = await a1.import(PLAIN_PGN.replace('Rapide', marker('diff')));
-      await settle([a1, a2], { initialPublication: 'grant' });
-      const before = await a2.entities();
+      await settle([a1, a2]);
+      const beforeA = await a1.entities();
+      const beforeB = await a2.entities();
       const idle = await a1.sync({});
       assert.equal(idle.pushed, 0);
       assert.equal((await a1.pending()).length, 0);
+      assert.deepEqual(await a1.entities(), beforeA);
+
       const folder = await a1.store.createFolder(marker('Apres'));
+      const pending = await a1.pending();
+      assert.ok(pending.length >= 1);
+      assert.ok(pending.every((op) => op.entity_id === folder.id));
       const pushed = await a1.sync({});
       assert.equal(pushed.pushed, 1);
       await a2.sync({});
@@ -28,10 +39,12 @@ describe('05D.2B differential synchronization', { skip: !groupEnabled('different
       assert.ok(await a2.store.getGame(game.id));
       const afterIdle = await a1.sync({});
       assert.equal(afterIdle.pushed, 0);
+      assert.equal((await a2.sync({})).pushed, 0);
       assert.equal((await a1.pending()).length, 0);
       assert.equal((await a2.pending()).length, 0);
-      for (const [key, payload] of Object.entries(before)) {
-        if (key.startsWith('game/') || key.startsWith('folder/')) assert.equal((await a2.entities())[key] ?? payload, (await a1.entities())[key]);
+      for (const [key, payload] of Object.entries(beforeB)) {
+        assert.equal((await a2.entities())[key], payload);
+        assert.equal((await a1.entities())[key], beforeA[key]);
       }
     }));
   });

@@ -70,13 +70,15 @@ describe('05D.2B three-installation convergence', { skip: !groupEnabled('converg
       await settle(all);
       await b!.store.updateGameMoveComment(saved.id, 1, marker('un'));
       await settle(all);
-      const ids = (await a!.store.importPgnText(`${COMPLEX}\n${RICH_PGN}\n${FEN_PGN}`, 'multi.pgn')).imported.map((g) => g.id);
+      const stamped = `${COMPLEX.replace('Coupe', marker('Coupe'))}\n${RICH_PGN.replace('Tournoi de Lyon', marker('Riche'))}\n${FEN_PGN.replace('Étude', marker('Etude'))}`;
+      const ids = (await a!.store.importPgnText(stamped, `${marker('multi')}.pgn`)).imported.map((g) => g.id);
+      assert.equal(ids.length, 3);
       await settle(all);
-      if (ids[0]) {
-        const onC = (await c!.store.getGame(ids[0]))!;
-        assert.equal(onC.moves[0]!.clock, '0:09:58');
-        assert.equal(parsePgn(onC.source.rawPgn!)[0]!.headers.Board, '4');
-      }
+      const onC = (await c!.store.getGame(ids[0]!))!;
+      assert.equal(onC.moves[0]!.clock, '0:09:58');
+      assert.equal(parsePgn(onC.source.rawPgn!)[0]!.headers.Board, '4');
+      assert.ok(await c!.store.getGame(ids[1]!));
+      assert.ok(await c!.store.getGame(ids[2]!));
       for (let i = 0; i < 53; i++) await a!.store.createFolder(marker(`Lot-${i}`));
       await settle(all, {}, 3);
       await a!.restart();

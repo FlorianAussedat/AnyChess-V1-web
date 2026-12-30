@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { groupEnabled } from './env.ts';
+import { marker } from './registry.ts';
 import { scenario } from './report.ts';
 import { settle, stagingWorld } from './world.ts';
 
@@ -12,8 +13,8 @@ describe('05D.2B remote concurrency', { skip: !groupEnabled('concurrency') }, ()
       const a2 = await w.install(session, { slot: 2 });
       await a1.sync({ initialPublication: 'grant' });
       await a2.sync({ initialPublication: 'grant' });
-      const left = await a1.store.createFolder(`Parallele-1-${Date.now()}`);
-      const right = await a2.store.createFolder(`Parallele-2-${Date.now()}`);
+      const left = await a1.store.createFolder(marker('Parallele-1'));
+      const right = await a2.store.createFolder(marker('Parallele-2'));
       await Promise.all([a1.sync({}), a2.sync({})]);
       await settle([a1, a2], {}, 3);
       assert.ok(await a1.store.getFolder(right.id));
