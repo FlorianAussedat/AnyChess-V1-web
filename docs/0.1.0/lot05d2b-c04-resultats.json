@@ -1,0 +1,453 @@
+{
+  "c04-all": {
+    "generatedAt": "2026-12-30T10:51:22.668Z",
+    "remotePassed": 13,
+    "failed": 4,
+    "blocked": 0,
+    "missingRequired": [
+      "isolation",
+      "storage",
+      "restore",
+      "perf"
+    ],
+    "invalid": false,
+    "suiteFailed": true,
+    "cases": [
+      {
+        "group": "environment",
+        "name": "origin-and-anon-rpc",
+        "status": "passed",
+        "exchanges": 1,
+        "ms": 8237
+      },
+      {
+        "group": "first-sync",
+        "name": "a1-a2-reference",
+        "status": "passed",
+        "exchanges": 27,
+        "ms": 8550
+      },
+      {
+        "group": "auth",
+        "name": "session-lifecycle",
+        "status": "passed",
+        "exchanges": 8,
+        "ms": 10721
+      },
+      {
+        "group": "transport",
+        "name": "open-preview",
+        "status": "passed",
+        "exchanges": 1,
+        "ms": 5815
+      },
+      {
+        "group": "differential",
+        "name": "one-folder",
+        "status": "passed",
+        "exchanges": 24,
+        "ms": 6914
+      },
+      {
+        "group": "convergence",
+        "name": "duplicate-cases",
+        "status": "passed",
+        "exchanges": 22,
+        "ms": 6663
+      },
+      {
+        "group": "convergence",
+        "name": "three-installs",
+        "status": "passed",
+        "exchanges": 78,
+        "ms": 4661
+      },
+      {
+        "group": "isolation",
+        "name": "accounts-and-variants",
+        "status": "failed",
+        "ms": 3843
+      },
+      {
+        "group": "concurrency",
+        "name": "parallel-folders",
+        "status": "passed",
+        "exchanges": 14,
+        "ms": 9517
+      },
+      {
+        "group": "incidents",
+        "name": "lost-push-response",
+        "status": "passed",
+        "exchanges": 8,
+        "ms": 6664
+      },
+      {
+        "group": "incidents",
+        "name": "sign-out-before-cycle",
+        "status": "passed",
+        "exchanges": 3,
+        "ms": 4145
+      },
+      {
+        "group": "incidents",
+        "name": "sign-out-during-network",
+        "status": "passed",
+        "exchanges": 5,
+        "ms": 37923
+      },
+      {
+        "group": "conflicts",
+        "name": "rename-rename",
+        "status": "passed",
+        "exchanges": 12,
+        "ms": 6989
+      },
+      {
+        "group": "storage",
+        "name": "simple-backup",
+        "status": "failed",
+        "ms": 9314
+      },
+      {
+        "group": "restore",
+        "name": "previous-backup",
+        "status": "failed",
+        "ms": 18052
+      },
+      {
+        "group": "perf",
+        "name": "level-1",
+        "status": "failed",
+        "ms": 6700
+      },
+      {
+        "group": "cleanup",
+        "name": "read-only-inventory",
+        "status": "passed",
+        "exchanges": 1,
+        "ms": 6273
+      }
+    ],
+    "mode": "virgin-local-on-existing-or-empty-server"
+  },
+  "c04b-all": {
+    "generatedAt": "2026-12-30T10:55:12.323Z",
+    "remotePassed": 16,
+    "failed": 1,
+    "blocked": 0,
+    "missingRequired": [
+      "storage"
+    ],
+    "invalid": false,
+    "suiteFailed": true,
+    "cases": [
+      {
+        "group": "environment",
+        "name": "origin-and-anon-rpc",
+        "status": "passed",
+        "exchanges": 1,
+        "ms": 6089
+      },
+      {
+        "group": "first-sync",
+        "name": "a1-a2-reference",
+        "status": "passed",
+        "exchanges": 22,
+        "ms": 9764
+      },
+      {
+        "group": "auth",
+        "name": "session-lifecycle",
+        "status": "passed",
+        "exchanges": 4,
+        "ms": 11559
+      },
+      {
+        "group": "transport",
+        "name": "open-preview",
+        "status": "passed",
+        "exchanges": 1,
+        "ms": 6441
+      },
+      {
+        "group": "differential",
+        "name": "one-folder",
+        "status": "passed",
+        "exchanges": 24,
+        "ms": 10212
+      },
+      {
+        "group": "convergence",
+        "name": "duplicate-cases",
+        "status": "passed",
+        "exchanges": 19,
+        "ms": 9489
+      },
+      {
+        "group": "convergence",
+        "name": "three-installs",
+        "status": "passed",
+        "exchanges": 78,
+        "ms": 10999
+      },
+      {
+        "group": "isolation",
+        "name": "accounts-and-variants",
+        "status": "passed",
+        "exchanges": 20,
+        "ms": 8910
+      },
+      {
+        "group": "concurrency",
+        "name": "parallel-folders",
+        "status": "passed",
+        "exchanges": 14,
+        "ms": 10436
+      },
+      {
+        "group": "incidents",
+        "name": "lost-push-response",
+        "status": "passed",
+        "exchanges": 8,
+        "ms": 6536
+      },
+      {
+        "group": "incidents",
+        "name": "sign-out-before-cycle",
+        "status": "passed",
+        "exchanges": 3,
+        "ms": 3382
+      },
+      {
+        "group": "incidents",
+        "name": "sign-out-during-network",
+        "status": "passed",
+        "exchanges": 5,
+        "ms": 1149
+      },
+      {
+        "group": "conflicts",
+        "name": "rename-rename",
+        "status": "passed",
+        "exchanges": 12,
+        "ms": 6971
+      },
+      {
+        "group": "storage",
+        "name": "simple-backup",
+        "status": "failed",
+        "ms": 8913
+      },
+      {
+        "group": "restore",
+        "name": "previous-backup",
+        "status": "passed",
+        "exchanges": 8,
+        "ms": 17740
+      },
+      {
+        "group": "perf",
+        "name": "level-1",
+        "status": "passed",
+        "exchanges": 17,
+        "ms": 10508
+      },
+      {
+        "group": "cleanup",
+        "name": "read-only-inventory",
+        "status": "passed",
+        "exchanges": 1,
+        "ms": 6625
+      }
+    ],
+    "mode": "resume-existing-install",
+    "games-10": {
+      "temperature": "cold",
+      "publishMs": 254,
+      "recoverMs": 185,
+      "idleMs": 78,
+      "warmIdleMs": 58,
+      "created": 10,
+      "requests": 4,
+      "bytesOut": 15036,
+      "bytesIn": 1457,
+      "rss": 162942976,
+      "sqliteBytes": 512000,
+      "client": "node-vm"
+    },
+    "games-100": {
+      "temperature": "warm",
+      "publishMs": 789,
+      "recoverMs": 365,
+      "idleMs": 99,
+      "warmIdleMs": 59,
+      "created": 100,
+      "requests": 5,
+      "bytesOut": 143093,
+      "bytesIn": 7285,
+      "rss": 171593728,
+      "sqliteBytes": 851968,
+      "client": "node-vm"
+    }
+  },
+  "c04c-all": {
+    "generatedAt": "2026-12-30T10:58:07.716Z",
+    "remotePassed": 17,
+    "failed": 0,
+    "blocked": 0,
+    "missingRequired": [],
+    "invalid": false,
+    "suiteFailed": false,
+    "cases": [
+      {
+        "group": "environment",
+        "name": "origin-and-anon-rpc",
+        "status": "passed",
+        "exchanges": 1,
+        "ms": 7171
+      },
+      {
+        "group": "first-sync",
+        "name": "a1-a2-reference",
+        "status": "passed",
+        "exchanges": 21,
+        "ms": 7541
+      },
+      {
+        "group": "auth",
+        "name": "session-lifecycle",
+        "status": "passed",
+        "exchanges": 4,
+        "ms": 10331
+      },
+      {
+        "group": "transport",
+        "name": "open-preview",
+        "status": "passed",
+        "exchanges": 1,
+        "ms": 6147
+      },
+      {
+        "group": "differential",
+        "name": "one-folder",
+        "status": "passed",
+        "exchanges": 24,
+        "ms": 8567
+      },
+      {
+        "group": "convergence",
+        "name": "duplicate-cases",
+        "status": "passed",
+        "exchanges": 15,
+        "ms": 7895
+      },
+      {
+        "group": "convergence",
+        "name": "three-installs",
+        "status": "passed",
+        "exchanges": 78,
+        "ms": 8850
+      },
+      {
+        "group": "isolation",
+        "name": "accounts-and-variants",
+        "status": "passed",
+        "exchanges": 12,
+        "ms": 6652
+      },
+      {
+        "group": "concurrency",
+        "name": "parallel-folders",
+        "status": "passed",
+        "exchanges": 14,
+        "ms": 9704
+      },
+      {
+        "group": "incidents",
+        "name": "lost-push-response",
+        "status": "passed",
+        "exchanges": 8,
+        "ms": 6421
+      },
+      {
+        "group": "incidents",
+        "name": "sign-out-before-cycle",
+        "status": "passed",
+        "exchanges": 3,
+        "ms": 3414
+      },
+      {
+        "group": "incidents",
+        "name": "sign-out-during-network",
+        "status": "passed",
+        "exchanges": 5,
+        "ms": 1155
+      },
+      {
+        "group": "conflicts",
+        "name": "rename-rename",
+        "status": "passed",
+        "exchanges": 12,
+        "ms": 6948
+      },
+      {
+        "group": "storage",
+        "name": "simple-backup",
+        "status": "passed",
+        "exchanges": 3,
+        "ms": 12280
+      },
+      {
+        "group": "restore",
+        "name": "previous-backup",
+        "status": "passed",
+        "exchanges": 9,
+        "ms": 10255
+      },
+      {
+        "group": "perf",
+        "name": "level-1",
+        "status": "passed",
+        "exchanges": 17,
+        "ms": 7885
+      },
+      {
+        "group": "cleanup",
+        "name": "read-only-inventory",
+        "status": "passed",
+        "exchanges": 1,
+        "ms": 3320
+      }
+    ],
+    "mode": "resume-existing-install",
+    "games-10": {
+      "temperature": "cold",
+      "publishMs": 341,
+      "recoverMs": 162,
+      "idleMs": 66,
+      "warmIdleMs": 90,
+      "created": 10,
+      "requests": 4,
+      "bytesOut": 15036,
+      "bytesIn": 1458,
+      "rss": 182071296,
+      "sqliteBytes": 991232,
+      "client": "node-vm"
+    },
+    "games-100": {
+      "temperature": "warm",
+      "publishMs": 472,
+      "recoverMs": 322,
+      "idleMs": 46,
+      "warmIdleMs": 48,
+      "created": 100,
+      "requests": 5,
+      "bytesOut": 143093,
+      "bytesIn": 7264,
+      "rss": 190861312,
+      "sqliteBytes": 1323008,
+      "client": "node-vm"
+    }
+  }
+}

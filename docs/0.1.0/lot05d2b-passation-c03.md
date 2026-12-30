@@ -1,3 +1,5 @@
+> Mise à jour C04 — suivre en priorité [la procédure C04](lot05d2b-c04.md) pour les créneaux réservés et le contrôle des rapports.
+
 # Passation C03 — qualification distante indépendante
 
 Projet unique : `ovpjzkkqoecqrrvxpygf` / `https://ovpjzkkqoecqrrvxpygf.supabase.co`.
