@@ -14,6 +14,8 @@ export type ScenarioResult = {
   remote: boolean;
   ms: number;
   detail?: string;
+  exchanges?: number;
+  terminal?: boolean;
 };
 
 const results: ScenarioResult[] = [];
@@ -45,12 +47,17 @@ export function isBlocked(error: unknown): boolean {
     || (error instanceof Error && error.message.startsWith('blocked:'));
 }
 
+// Scenarios run sequentially in a dedicated test process.
+let exchanges = 0;
+export function observedResponse() { exchanges += 1; }
+
 export async function scenario(
   group: StagingGroup | 'guard',
   name: string,
   remote: boolean,
   run: () => Promise<void>,
 ): Promise<void> {
+  exchanges = 0;
   const t0 = Date.now();
   try {
     await run();
@@ -58,7 +65,8 @@ export async function scenario(
       record({ campaignId: campaignId(), group, name, status: 'not_run', remote: false, ms: Date.now() - t0, detail: 'no remote call' });
       return;
     }
-    record({ campaignId: campaignId(), group, name, status: 'passed', remote: true, ms: Date.now() - t0 });
+    if (!exchanges) throw new Error('missing remote response');
+    record({ terminal: true, exchanges, campaignId: campaignId(), group, name, status: 'passed', remote: true, ms: Date.now() - t0 });
   } catch (error) {
     const blocked = isBlocked(error);
     record({

@@ -52,7 +52,8 @@ describe('05D.2B remote Storage', { skip: !groupEnabled('storage') }, () => {
       });
       try {
         bind(interrupted);
-        await assert.rejects(createSqliteCloudBackup(), /interruption/);
+        await assert.rejects(createSqliteCloudBackup(), { code: 'sqlite_cloud_backup_unavailable' });
+        assert.equal(uploads, 1);
         const first = await createSqliteCloudBackup();
         assert.equal(first.deduped, false);
         assert.equal(first.meta.owner, a1.owner);
@@ -71,7 +72,9 @@ describe('05D.2B remote Storage', { skip: !groupEnabled('storage') }, () => {
         await assert.rejects(real.download(`${a.userId}/preview/missing-object.db`));
         const listedB = await remoteOf(b).list(b.userId, 'preview');
         assert.equal(listedB.some((row) => row.id === first.meta.id), false);
-        await assert.rejects(remoteOf(b).download(first.meta.storagePath));
+        assert.equal((await remoteOf(b).list(a.userId, 'preview')).length, 0);
+        await assert.rejects(remoteOf(b).download(first.meta.storagePath),
+          (e: { httpStatus?: number; objectMissing?: boolean }) => e.httpStatus === 403 || e.httpStatus === 404 || e.objectMissing === true);
       } finally {
         setSqliteCloudBackupContextForTests(null);
         await a1.open();

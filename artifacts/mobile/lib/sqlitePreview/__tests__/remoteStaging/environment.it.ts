@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { groupEnabled, stagingConfig } from './env.ts';
-import { record, scenario } from './report.ts';
+import { observedResponse, record, scenario } from './report.ts';
 import { remoteRpc } from './world.ts';
 
 describe('05D.2B remote environment', { skip: !groupEnabled('environment') }, () => {
@@ -19,6 +19,7 @@ describe('05D.2B remote environment', { skip: !groupEnabled('environment') }, ()
         body: { p_request: { protocol: 2, expectedUserId: '01234567-89ab-4def-8123-456789abcdef', appId: 'preview', installId: 'anon', restoreEpoch: 0, cursor: null, settledSeq: 0 } },
       });
       assert.ok(anon.status === 401 || anon.status === 403, `anon rpc ${anon.status}`);
+      observedResponse();
     });
   });
 });

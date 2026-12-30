@@ -54,3 +54,73 @@ describe('Lot 05D.2B bis harness', () => {
     assert.ok(summary.missingRequired.includes('cleanup'));
   });
 });
+
+describe('C04 qualification regressions', () => {
+  it('arming does not enqueue existing content or bypass consent', async () => {
+    const { world, PLAIN_PGN } = await import('./lot05d1Fixture.ts');
+    const { armLocalSyncFoundation } = await import('../sync/outbox.ts');
+    await world(async w => {
+      const device = await w.device(undefined, false);
+      const game = await device.import(PLAIN_PGN);
+      await armLocalSyncFoundation(device.db);
+      assert.equal((await device.pending()).length, 0);
+      assert.equal((await device.sync({})).consent, 'pending');
+      assert.equal((await device.sync({ initialPublication: 'defer' })).pushed, 0);
+      assert.ok((await device.sync({ initialPublication: 'grant' })).pushed > 0);
+      const peer = await w.device();
+      await peer.sync();
+      assert.ok(await peer.store.getGame(game.id));
+    });
+  });
+
+  it('fails closed on lost files, damaged registry and duplicate identities', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'slot-loss-'));
+    process.env.ANYCHESS_STAGING_STATE_DIR = dir;
+    const a = reserveSlot('A', 'preview', 1);
+    const b = reserveSlot('B', 'preview', 1);
+    rememberInstallId(a.key, 'original');
+    assert.throws(() => reserveSlot('A', 'preview', 1), /missing registered/);
+    assert.throws(() => rememberInstallId(b.key, 'original'), /duplicate/);
+    writeFileSync(join(dir, 'registry.json'), '{');
+    assert.throws(() => reserveSlot('A', 'preview', 1));
+    assert.equal(readFileSync(join(dir, 'registry.json'), 'utf8'), '{');
+  });
+
+  it('rejects a mode-only pass, partial groups, duplicate results and stale campaigns', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'terminal-'));
+    const row = { group: 'first-sync', name: 'a1-a2-reference', status: 'passed', remote: true,
+      ms: 1, terminal: true, campaignId: 'test', exchanges: 2 };
+    function check(rows: unknown[], group = 'first-sync') {
+      writeFileSync(join(dir, 'results.jsonl'), rows.map(r => JSON.stringify(r)).join('\n'));
+      return spawnSync(process.execPath, [join(root, 'scripts/lot05d2b/summarize-report.mjs')], {
+        env: { ...process.env, ANYCHESS_STAGING_REPORT_DIR: dir, ANYCHESS_REMOTE_REQUIRED_GROUPS: group,
+          ANYCHESS_REMOTE_CAMPAIGN_ID: 'test' },
+      }).status;
+    }
+    assert.equal(check([row]), 0);
+    assert.equal(check([{ ...row, name: 'mode' }]), 3);
+    assert.equal(check([{ ...row, exchanges: 0 }]), 3);
+    assert.equal(check([{ ...row, campaignId: 'prior' }]), 3);
+    assert.equal(check([row, row]), 3);
+    assert.equal(check([{ ...row, group: 'convergence', name: 'duplicate-cases' }], 'convergence'), 3);
+  });
+
+  it('inventory leaves a pending operation and registry untouched', async () => {
+    const { world } = await import('./lot05d1Fixture.ts');
+    const dir = mkdtempSync(join(tmpdir(), 'inventory-'));
+    process.env.ANYCHESS_STAGING_STATE_DIR = dir;
+    reserveSlot('A', 'preview', 1);
+    const original = readFileSync(join(dir, 'registry.json'), 'utf8');
+    await world(async w => {
+      const d = await w.device();
+      await d.store.createFolder('local only');
+      const pending = await d.pending();
+      assert.ok(pending.length);
+      inventory();
+      assert.deepEqual(await d.pending(), pending);
+      assert.equal(readFileSync(join(dir, 'registry.json'), 'utf8'), original);
+      const source = readFileSync(join(root, 'artifacts/mobile/lib/sqlitePreview/__tests__/remoteStaging/cleanup.it.ts'), 'utf8');
+      assert.doesNotMatch(source, /\.(sync|install|upload|insert|delete)\s*\(/);
+    });
+  });
+});

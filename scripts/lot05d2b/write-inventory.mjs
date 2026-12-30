@@ -9,7 +9,7 @@ if (!out) {
   console.error('usage: write-inventory.mjs <output.json>');
   process.exit(2);
 }
-const plan = { 'A-preview': [1, 2], 'A-dev': [1], 'B-preview': [1, 2, 3], 'B-dev': [1] };
+const plan = { 'A-preview': [1, 2, 3], 'A-dev': [1], 'B-preview': [1, 2, 3, 4], 'B-dev': [1] };
 let slots = [];
 try { slots = JSON.parse(readFileSync(join(state, 'registry.json'), 'utf8')); } catch { slots = []; }
 const missing = {};

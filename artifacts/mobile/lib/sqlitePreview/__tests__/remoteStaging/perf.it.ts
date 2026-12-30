@@ -20,7 +20,7 @@ describe('05D.2B remote performance', { skip: !groupEnabled('perf') }, () => {
     await scenario('perf', `level-${level}`, true, async () => stagingWorld(async (w) => {
       const session = await w.session('B');
       const a1 = await w.install(session, { slot: 1 });
-      const a2 = await w.install(session, { slot: 2 });
+      const a2 = await w.install(session, { slot: 3 });
       await a1.sync({ initialPublication: 'grant' });
       await a2.sync({ initialPublication: 'grant' });
       for (const [index, n] of sizes.entries()) {
@@ -37,6 +37,9 @@ describe('05D.2B remote performance', { skip: !groupEnabled('perf') }, () => {
         const t1 = Date.now();
         await a2.sync({});
         const recoverMs = Date.now() - t1;
+        const sent = await a1.entities();
+        const received = await a2.entities();
+        assert.deepEqual(received, sent);
         for (const id of ids) {
           const left = await a1.store.getGame(id);
           const right = await a2.store.getGame(id);

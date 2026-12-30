@@ -32,7 +32,7 @@ describe('05D.2B three-installation convergence', { skip: !groupEnabled('converg
   it('keeps independent imports and ignores a later known reimport', async () => {
     await scenario('convergence', 'duplicate-cases', true, async () => stagingWorld(async (w) => {
       const session = await w.session('B');
-      const all = [await w.install(session, { slot: 1 }), await w.install(session, { slot: 2 }), await w.install(session, { slot: 3 })];
+      const all = [await w.install(session, { slot: 1 }), await w.install(session, { slot: 4 }), await w.install(session, { slot: 3 })];
       for (const d of all) await d.sync({ initialPublication: 'grant' });
       const pgn = PLAIN_PGN.replace('Rapide', marker('twin'));
       const left = await all[0]!.import(pgn);
@@ -52,7 +52,7 @@ describe('05D.2B three-installation convergence', { skip: !groupEnabled('converg
   it('converges folders, games, annotations and Unicode across three installations', async () => {
     await scenario('convergence', 'three-installs', true, async () => stagingWorld(async (w) => {
       const session = await w.session('B');
-      const all = [await w.install(session, { slot: 1 }), await w.install(session, { slot: 2 }), await w.install(session, { slot: 3 })];
+      const all = [await w.install(session, { slot: 1 }), await w.install(session, { slot: 4 }), await w.install(session, { slot: 3 })];
       const [a, b, c] = all;
       for (const d of all) await d!.sync({ initialPublication: 'grant' });
       const root = await a!.store.createFolder(marker('Racine'));

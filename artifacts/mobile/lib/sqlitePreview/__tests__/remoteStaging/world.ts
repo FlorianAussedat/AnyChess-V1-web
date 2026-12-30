@@ -11,7 +11,7 @@ import { NodeOpeningsSqlDatabase } from '../../../openingsSqlite/NodeOpeningsSql
 import { SupabaseCloudAuth } from '../../../cloud/SupabaseCloud.ts';
 import type { CloudSession } from '../../../cloud/types.ts';
 import { openAccountSpace } from '../../accountSpace.ts';
-import { armLocalSyncFoundation, readSyncInstallId } from '../../sync/outbox.ts';
+import { armLocalSyncFoundation, readSyncAppId, readSyncInstallId } from '../../sync/outbox.ts';
 import type { RemoteAppId, SyncTransport } from '../../sync/remote/contract.ts';
 import { createSupabaseSyncTransport } from '../../sync/remote/supabaseTransport.ts';
 import { Device } from '../lot05d1Fixture.ts';
@@ -110,18 +110,30 @@ export class StagingInstall extends Device {
     this.use(this.session.transport(this.app, extraUrl ?? this.proxy.url));
   }
 
+  private async verifyIdentity() {
+    const id = await readSyncInstallId(this.db);
+    assert.equal(await readSyncAppId(this.db), this.app);
+    if (!id) throw new Error('missing SQLite installation identity');
+    rememberInstallId(this.slot, id);
+  }
+
   async open(armed = true) {
     return withApp(this.app, async () => {
       if (this.reused) {
         if (this.db) await this.db.close().catch(() => undefined);
         this.db = NodeOpeningsSqlDatabase.open(this.path);
-        await openAccountSpace(this.db, this.owner);
+        const identity = await openAccountSpace(this.db, this.owner);
+        assert.equal(identity.spaceId, this.space);
+        await this.verifyIdentity();
         if (armed) await armLocalSyncFoundation(this.db);
         this.use(this.transport);
         await this.store.ensureUnfiledFolder();
         return this;
       }
-      return super.open(armed);
+      await super.open(armed);
+      await this.verifyIdentity();
+      this.reused = true;
+      return this;
     });
   }
 
@@ -131,9 +143,8 @@ export class StagingInstall extends Device {
 
   async sync(extra: Parameters<Device['sync']>[0] = { initialPublication: 'grant' }) {
     try {
+      await this.verifyIdentity();
       const report = await withApp(this.app, () => super.sync(extra));
-      const installId = await readSyncInstallId(this.db);
-      if (installId) rememberInstallId(this.slot, installId);
       return report;
     } catch (error) {
       if (blockedQuota(error)) {
@@ -174,6 +185,7 @@ export async function stagingWorld(run: (w: StagingWorld) => Promise<void>) {
         const reserved = reserveSlot(session.account.label, app, options.slot);
         const already = installs.find((d) => d.slot === reserved.key);
         if (already) return already;
+        if (existsSync(reserved.path) && !reserved.installId) throw new Error('database lacks registry identity');
         const proxy = await new StagingFaultProxy(url).start();
         const device = new StagingInstall(reserved.path, session.userId, `space-${reserved.key}`, session.transport(app, proxy.url));
         device.session = session;

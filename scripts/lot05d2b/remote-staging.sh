@@ -25,7 +25,16 @@ if [[ "${ANYCHESS_STAGING_SUPABASE_URL}" == *zqfxnzwtptepulmgpxhb* || "${ANYCHES
   exit 2
 fi
 
-mkdir -p "$report" "$state"
+case "$group" in
+  all|environment|first-sync|auth|transport|differential|convergence|isolation|concurrency|incidents|conflicts|storage|restore|perf|cleanup) ;;
+  *) exit 2 ;;
+esac
+umask 077
+[[ "$campaign" =~ ^[a-zA-Z0-9_-]+$ ]] || exit 2
+mkdir -p "$base" "$state"
+mkdir "$report" || { echo 'campaign already exists' >&2; exit 3; }
+mkdir "$state/.running" || { echo 'state in use' >&2; exit 3; }
+trap 'rmdir "$state/.running"' EXIT
 export ANYCHESS_STAGING_REPORT_DIR="$report"
 export ANYCHESS_REMOTE_STAGING_GROUP="$group"
 export ANYCHESS_REMOTE_CAMPAIGN_ID="$campaign"
@@ -56,20 +65,22 @@ unset NODE_TEST_CONTEXT NODE_CHANNEL_FD
 set +e
 if [[ "$group" == all ]]; then
   status=0
-  for name in environment auth transport first-sync differential convergence isolation concurrency incidents conflicts storage restore perf cleanup; do
+  for name in environment first-sync auth transport differential convergence isolation concurrency incidents conflicts storage restore perf cleanup; do
     ANYCHESS_REMOTE_STAGING_GROUP="$name" node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test --test-concurrency=1 \
-      lib/sqlitePreview/__tests__/remoteStaging/*.it.ts || status=1
+      lib/sqlitePreview/__tests__/remoteStaging/guard.it.ts lib/sqlitePreview/__tests__/remoteStaging/"$name".it.ts || status=1
   done
   suite=$status
 else
   node --experimental-strip-types --import ./scripts/register-tsx-loader.mjs --test --test-concurrency=1 \
-    lib/sqlitePreview/__tests__/remoteStaging/*.it.ts
+    lib/sqlitePreview/__tests__/remoteStaging/guard.it.ts lib/sqlitePreview/__tests__/remoteStaging/"$group".it.ts
   suite=$?
 fi
 set -e
 node "$root/scripts/lot05d2b/write-inventory.mjs" "$report/inventory-after.json"
-ANYCHESS_REMOTE_REQUIRED_GROUPS="$group" node "$root/scripts/lot05d2b/summarize-report.mjs"
+set +e
+ANYCHESS_REMOTE_SUITE_STATUS="$suite" ANYCHESS_REMOTE_REQUIRED_GROUPS="$group" node "$root/scripts/lot05d2b/summarize-report.mjs"
 summary=$?
+set -e
 printf '%s end %s suite=%s summary=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$campaign" "$suite" "$summary" >> "$base/attempts.log"
 if [[ "$suite" -ne 0 || "$summary" -ne 0 ]]; then
   echo "lot05d2b: remote qualification incomplete; see $report/summary.json" >&2

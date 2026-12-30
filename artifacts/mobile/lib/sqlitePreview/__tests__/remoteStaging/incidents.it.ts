@@ -10,7 +10,7 @@ describe('05D.2B remote incidents', { skip: !groupEnabled('incidents') }, () => 
     await scenario('incidents', 'lost-push-response', true, async () => stagingWorld(async (w) => {
       const session = await w.session('A');
       const a1 = await w.install(session, { slot: 1 });
-      const a2 = await w.install(session, { slot: 2 });
+      const a2 = await w.install(session, { slot: 3 });
       await a1.sync({ initialPublication: 'grant' });
       await a2.sync({ initialPublication: 'grant' });
       const folder = await a1.store.createFolder(marker('Apres-coupure'));
@@ -52,10 +52,10 @@ describe('05D.2B remote incidents', { skip: !groupEnabled('incidents') }, () => 
       const pending = a1.sync({});
       await a1.proxy.waitFor('anychess_sync_v1_push');
       await session.signOut();
-      a1.proxy.offline = true;
+      a1.proxy.abortPending();
       await assert.rejects(pending);
       assert.ok((await a1.pending()).length >= 1);
-      a1.proxy.offline = false;
+      assert.ok(a1.proxy.requests > 0);
       await session.signIn();
       a1.connect();
       await a1.sync({});

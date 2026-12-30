@@ -6,7 +6,7 @@ import { SYNC_META_APP_ID } from '../../sync/schema.ts';
 import { groupEnabled } from './env.ts';
 import { marker } from './registry.ts';
 import { scenario } from './report.ts';
-import { stagingWorld } from './world.ts';
+import { stagingWorld, withApp } from './world.ts';
 
 describe('05D.2B functional isolation', { skip: !groupEnabled('isolation') }, () => {
   it('keeps accounts A and B and Preview/Dev spaces apart', async () => {
@@ -14,7 +14,7 @@ describe('05D.2B functional isolation', { skip: !groupEnabled('isolation') }, ()
       const a = await w.session('A');
       const b = await w.session('B');
       const a1 = await w.install(a, { slot: 1 });
-      const a2 = await w.install(a, { slot: 2 });
+      const a2 = await w.install(a, { slot: 3 });
       const b1 = await w.install(b, { slot: 1 });
       const aDev = await w.install(a, { app: 'dev', slot: 1 });
       const bDev = await w.install(b, { app: 'dev', slot: 1 });
@@ -22,13 +22,13 @@ describe('05D.2B functional isolation', { skip: !groupEnabled('isolation') }, ()
       assert.equal(await readSyncMeta(aDev.db, SYNC_META_APP_ID), 'dev');
       assert.equal(await readSyncMeta(bDev.db, SYNC_META_APP_ID), 'dev');
 
-      const folderA = await a1.store.createFolder(marker('Chez-A'));
-      const folderB = await b1.store.createFolder(marker('Chez-B'));
-      const folderDev = await aDev.store.createFolder(marker('Chez-A-Dev'));
-      const folderBDev = await bDev.store.createFolder(marker('Chez-B-Dev'));
-      await a1.import(PLAIN_PGN.replace('Rapide', marker('A')));
-      await b1.import(PLAIN_PGN.replace('Rapide', marker('B')));
-      await aDev.import(PLAIN_PGN.replace('Rapide', marker('A-Dev')));
+      const folderA = await withApp('preview', () => a1.store.createFolder(marker('Chez-A')));
+      const folderB = await withApp('preview', () => b1.store.createFolder(marker('Chez-B')));
+      const folderDev = await withApp('dev', () => aDev.store.createFolder(marker('Chez-A-Dev')));
+      const folderBDev = await withApp('dev', () => bDev.store.createFolder(marker('Chez-B-Dev')));
+      await withApp('preview', () => a1.import(PLAIN_PGN.replace('Rapide', marker('A'))));
+      await withApp('preview', () => b1.import(PLAIN_PGN.replace('Rapide', marker('B'))));
+      await withApp('dev', () => aDev.import(PLAIN_PGN.replace('Rapide', marker('A-Dev'))));
       await a1.sync({ initialPublication: 'grant' });
       await a2.sync({ initialPublication: 'grant' });
       await b1.sync({ initialPublication: 'grant' });

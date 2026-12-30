@@ -1,3 +1,4 @@
+import { observedResponse } from './report.ts';
 /** Client-side relay in front of the staging origin. Faults stay local to the test process. */
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import { request as httpsRequest } from 'node:https';
@@ -65,6 +66,7 @@ export class StagingFaultProxy {
             const headers = { ...up.headers };
             delete headers['transfer-encoding'];
             delete headers['content-length'];
+            if (up.statusCode === 200 && this.target.origin === 'https://ovpjzkkqoecqrrvxpygf.supabase.co') observedResponse();
             res.writeHead(up.statusCode ?? 502, headers);
             res.end(body);
           });
@@ -84,6 +86,10 @@ export class StagingFaultProxy {
       if (Date.now() - start > timeoutMs) throw new Error(`proxy did not see ${rpc}`);
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
+  }
+
+  abortPending() {
+    this.server.closeAllConnections();
   }
 
   close() {

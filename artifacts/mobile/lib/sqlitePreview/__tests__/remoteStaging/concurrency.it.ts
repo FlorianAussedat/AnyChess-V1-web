@@ -10,7 +10,7 @@ describe('05D.2B remote concurrency', { skip: !groupEnabled('concurrency') }, ()
     await scenario('concurrency', 'parallel-folders', true, async () => stagingWorld(async (w) => {
       const session = await w.session('A');
       const a1 = await w.install(session, { slot: 1 });
-      const a2 = await w.install(session, { slot: 2 });
+      const a2 = await w.install(session, { slot: 3 });
       await a1.sync({ initialPublication: 'grant' });
       await a2.sync({ initialPublication: 'grant' });
       const left = await a1.store.createFolder(marker('Parallele-1'));

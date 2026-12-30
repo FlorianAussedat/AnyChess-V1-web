@@ -11,7 +11,7 @@ describe('05D.2B differential synchronization', { skip: !groupEnabled('different
     await scenario('differential', 'one-folder', true, async () => stagingWorld(async (w) => {
       const session = await w.session('A');
       const a1 = await w.install(session, { slot: 1 });
-      const a2 = await w.install(session, { slot: 2 });
+      const a2 = await w.install(session, { slot: 3 });
       const first = await a1.sync({ initialPublication: 'grant' });
       if (first.consent === 'pending') {
         assert.equal((await a1.sync({ initialPublication: 'defer' })).pushed, 0);

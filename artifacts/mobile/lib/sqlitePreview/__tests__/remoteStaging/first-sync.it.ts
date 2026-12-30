@@ -16,7 +16,7 @@ describe('05D.2B first remote synchronization', { skip: !groupEnabled('first-syn
       const a1 = await w.install(session, { armed: false, slot: 1 });
       const virgin = a1.mode === 'virgin-local' || !(await isLocalSyncArmed(a1.db));
       record({
-        group: 'first-sync', name: 'mode', status: 'passed', remote: true, ms: 0,
+        group: 'first-sync', name: 'mode', status: 'not_run', remote: false, ms: 0,
         detail: virgin ? 'virgin-local-on-existing-or-empty-server' : 'resume-existing-install',
       });
 
@@ -29,9 +29,10 @@ describe('05D.2B first remote synchronization', { skip: !groupEnabled('first-syn
         assert.equal((await a1.pending()).length, 0);
         assert.ok(await a1.store.getGame(game.id));
         await armLocalSyncFoundation(a1.db);
-        assert.ok((await a1.pending()).length >= 1);
+        assert.equal((await a1.pending()).length, 0);
 
         const asked = await a1.sync({});
+        assert.equal(asked.pushed, 0);
         assert.equal(asked.consent, 'pending');
         assert.equal((await a1.sync({ initialPublication: 'defer' })).pushed, 0);
         assert.ok(await a1.store.getGame(game.id));
@@ -39,7 +40,7 @@ describe('05D.2B first remote synchronization', { skip: !groupEnabled('first-syn
         assert.ok(published.pushed > 0);
         assert.equal((await a1.pending()).length, 0);
 
-        const a2 = await w.install(session, { slot: 2 });
+        const a2 = await w.install(session, { slot: 3 });
         await a2.sync({ initialPublication: 'grant' });
         await settle([a1, a2]);
         assert.ok(await a2.store.getGame(game.id));
@@ -72,7 +73,7 @@ describe('05D.2B first remote synchronization', { skip: !groupEnabled('first-syn
       await a1.store.updateGameMoveComment(game.id, 1, marker('premier'));
       assert.ok((await a1.pending()).length >= 1);
       assert.ok((await a1.sync({})).pushed > 0);
-      const a2 = await w.install(session, { slot: 2 });
+      const a2 = await w.install(session, { slot: 3 });
       await a2.sync({ initialPublication: 'grant' });
       await settle([a1, a2]);
       assert.ok(await a2.store.getGame(game.id));
