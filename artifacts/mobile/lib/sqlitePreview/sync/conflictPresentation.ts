@@ -41,6 +41,7 @@ export function presentConflict(input: {
   stale: boolean;
   pendingSend: boolean;
   versionCount: number;
+  needsSelection?: boolean;
 }): ConflictPresentation {
   const deletionInvolved = input.localDeleted || input.remoteDeleted;
   const title = deletionInvolved
@@ -50,7 +51,7 @@ export function presentConflict(input: {
       : input.entityKind === 'folder'
         ? CONFLICT_LABELS.folderEditedTwoDevices
         : CONFLICT_LABELS.gameEditedTwoDevices;
-  const recommended: ResolutionChoice = input.mergePossible ? 'merge' : 'keep_both';
+  const recommended: ResolutionChoice = input.needsSelection ? 'defer' : input.mergePossible ? 'merge' : 'keep_both';
   return {
     title,
     entityLabel: input.displayName?.trim() || (input.entityKind === 'folder' ? 'Dossier' : input.entityKind === 'annotation' ? 'Commentaire' : 'Partie'),
@@ -58,14 +59,14 @@ export function presentConflict(input: {
     remoteLabel: input.remoteDeleted ? 'Supprimée sur l’autre appareil' : 'Version de l’autre appareil',
     deletionInvolved,
     recommended,
-    choices: [
+    choices: input.needsSelection ? [{ id: 'defer', label: CONFLICT_LABELS.decideLater }] : [
       { id: 'keep_both', label: CONFLICT_LABELS.keepBoth },
       { id: 'keep_local', label: CONFLICT_LABELS.keepMine },
       { id: 'keep_remote', label: CONFLICT_LABELS.keepRemote },
       ...(input.mergePossible ? [{ id: 'merge' as const, label: CONFLICT_LABELS.mergeAvailable }] : []),
       { id: 'defer', label: CONFLICT_LABELS.decideLater },
     ],
-    notice: input.stale ? CONFLICT_LABELS.newVersionAvailable : input.pendingSend ? CONFLICT_LABELS.waitingToSend : input.versionCount > 2 ? 'Plusieurs versions distinctes sont conservées.' : null,
+    notice: input.needsSelection ? 'Toutes les versions sont conservées. Leur examen individuel reste nécessaire.' : input.stale ? CONFLICT_LABELS.newVersionAvailable : input.pendingSend ? CONFLICT_LABELS.waitingToSend : input.versionCount > 2 ? 'Plusieurs versions distinctes sont conservées.' : null,
     pendingSend: input.pendingSend,
   };
 }

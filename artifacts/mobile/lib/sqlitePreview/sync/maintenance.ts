@@ -15,7 +15,7 @@ import { ARCHIVED_PAYLOAD, META, metaRange } from './technical.ts';
 
 export type MaintenanceReport = { archived: number; archivedBytes: number; expired: number; tombstones: number; orphans: number; done: boolean };
 
-const UNRESOLVED = `(EXISTS (SELECT 1 FROM sync_outbox o WHERE o.owner_id = sync_outbox.owner_id AND o.app_id = sync_outbox.app_id
+const UNRESOLVED = `(EXISTS (SELECT 1 FROM sync_meta WHERE key = '${META.obligation}' || sync_outbox.op_id) OR EXISTS (SELECT 1 FROM sync_outbox o WHERE o.owner_id = sync_outbox.owner_id AND o.app_id = sync_outbox.app_id
     AND o.entity_kind = sync_outbox.entity_kind AND o.entity_id = sync_outbox.entity_id AND o.status != 'acked')
   OR EXISTS (SELECT 1 FROM sync_conflicts c WHERE c.owner_id = sync_outbox.owner_id AND c.app_id = sync_outbox.app_id
     AND c.entity_kind = sync_outbox.entity_kind AND c.entity_id = sync_outbox.entity_id))`;

@@ -91,7 +91,7 @@ export async function readSyncStatus(db: OpeningsSqlDatabase, ownerId: string, r
   add('consent_pending', consent === 'pending');
   add('conflicts', conflictEntities > 0 || (counts.get('conflict') ?? 0) > 0 || pendingConflict > 0);
   add('dependencies', dependencies > 0);
-  add('incomplete', pending > 0 || uncertain > 0 || resumePending || !checkpoint || Number(checkpoint.invalidated) || !outcome);
+  add('incomplete', (await metaCount(db, META.obligation)) > 0 || pending > 0 || uncertain > 0 || resumePending || !checkpoint || Number(checkpoint.invalidated) || !outcome);
   add('syncing', running);
   const state: SyncBusinessState = running ? 'syncing' : (conditions[0] ?? 'synced');
   return {

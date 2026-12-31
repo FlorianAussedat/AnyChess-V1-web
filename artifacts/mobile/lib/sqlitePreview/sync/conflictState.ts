@@ -22,12 +22,15 @@ export type ConflictResolutionRecord = {
   choice: ResolutionChoice;
   status: ResolutionStatus;
   examinedVersionIds: string[];
+  previouslyResolved?: string[];
   examinedFingerprint: string;
   remoteRevision: number | null;
   restoreEpoch: number;
   installId: string;
   copyIds: string[];
   publishOpIds: string[];
+  /** Exact contents of every required operation, including child annotations. */
+  publication?: { id: string; digest: string }[];
   decidedAt: number;
 };
 
@@ -74,19 +77,22 @@ export async function readConflictBase(
   }
 }
 
-/** Capture the last acknowledged payload when it is still available. */
-export async function captureConflictBase(
-  db: OpeningsSqlDatabase, ownerId: string, appId: string, kind: string, id: string,
-): Promise<void> {
-  if (await readConflictBase(db, kind, id)) return;
-  const acked = await db.getFirst<{ payload: string; local_revision: number }>(
-    `SELECT payload, local_revision FROM sync_outbox
-      WHERE owner_id = ? AND app_id = ? AND entity_kind = ? AND entity_id = ? AND status = 'acked'
-        AND payload != 'anychess:archived-ack:v1'
-      ORDER BY seq DESC LIMIT 1`,
-    [ownerId, appId, kind, id],
-  );
-  if (acked) await rememberConflictBase(db, kind, id, acked.payload, Number(acked.local_revision));
+/** Capture only a demonstrably synchronized pre-edit image. An arbitrary
+ * acknowledged operation can belong to an older generation of this entity. */
+export async function captureFolderBase(db: OpeningsSqlDatabase, space: string, owner: string, id: string) {
+  const { assertSyncScope, syncPayloadDigest } = await import('./outbox.ts');
+  const { readLibraryEntity } = await import('./libraryEntities.ts');
+  const { appId } = await assertSyncScope(db, owner);
+  const state = await db.getFirst<{ digest: string; base_revision: number; remote_revision: number }>(
+    "SELECT digest, base_revision, remote_revision FROM sync_entity_state WHERE owner_id=? AND app_id=? AND entity_kind='folder' AND entity_id=?",
+    [owner, appId, id]);
+  if (!state?.base_revision || state.base_revision !== state.remote_revision) return;
+  const text = await readLibraryEntity(db, space, 'folder', id);
+  if (!text || await syncPayloadDigest(text) !== state.digest) return;
+  const pending = await db.getFirst<{ n: number }>(
+    "SELECT 1 AS n FROM sync_outbox WHERE owner_id=? AND app_id=? AND entity_kind='folder' AND entity_id=? AND status!='acked' LIMIT 1",
+    [owner, appId, id]);
+  if (!pending) await writeSyncMeta(db, baseKey('folder', id), JSON.stringify({ payload: text, revision: state.base_revision }));
 }
 
 export async function currentVersionIds(
@@ -118,6 +124,10 @@ export async function entityConflictOpen(
   if (!ids.length && !held) return false;
   const resolution = await readResolution(db, kind, id);
   if (!resolution || resolution.status === 'deferred') return ids.length > 0 || Boolean(held);
+  if (resolution.status === 'pending_publish') {
+    const identity = await currentInstallAndEpoch(db);
+    if (identity.installId !== resolution.installId || identity.restoreEpoch !== resolution.restoreEpoch) return true;
+  }
   if (!ids.length) return Boolean(held) && resolution.status !== 'confirmed' && resolution.status !== 'pending_publish';
   return (await versionFingerprint(ids)) !== resolution.examinedFingerprint;
 }

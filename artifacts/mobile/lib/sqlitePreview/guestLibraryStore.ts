@@ -29,6 +29,7 @@ import { SqlitePreviewError } from './errors.ts';
 import { withGuestDatabase } from './guestAccess.ts';
 import { ensureGuestLibrary } from './guestLibrary.ts';
 import { assertOwnerSessionActive, requireActiveOwnerSession, type OwnerSessionContext } from './ownerSessionContext.ts';
+import { captureFolderBase } from './sync/conflictState.ts';
 import { annotationFingerprint, moveCommentKind, projectMoveComments } from './sync/annotations.ts';
 import { coherentSource, commentsOf, gameEntityPayload, projectComments, readGameRow, sharedPrefix, storedMoves, writeComment, writeSource } from './sync/libraryEntities.ts';
 import {
@@ -514,12 +515,14 @@ class GuestGameLibraryStore {
     }
     await this.access(async (db, spaceId) => {
       await db.withTransaction(async (tx) => {
+        const scope = await this.syncScope(tx, spaceId);
+        if (scope) await captureFolderBase(tx, spaceId, scope.ownerId, id);
         await tx.run(
           `UPDATE game_folders SET parent_id = ?, updated_at = ?, revision = revision + 1
            WHERE workspace_id = ? AND generation = ? AND id = ?`,
           [parentId, Date.now(), spaceId, GENERATION, id],
         );
-        await recordFolderSync(tx, await this.syncScope(tx, spaceId), id, 'move');
+        await recordFolderSync(tx, scope, id, 'move');
       });
     });
     return this.getFolder(id);
@@ -532,12 +535,14 @@ class GuestGameLibraryStore {
     if (!folder || isUnfiledGameFolder(folder)) return null;
     await this.access(async (db, spaceId) => {
       await db.withTransaction(async (tx) => {
+        const scope = await this.syncScope(tx, spaceId);
+        if (scope) await captureFolderBase(tx, spaceId, scope.ownerId, id);
         await tx.run(
           `UPDATE game_folders SET name = ?, updated_at = ?, revision = revision + 1
            WHERE workspace_id = ? AND generation = ? AND id = ?`,
           [trimmed, Date.now(), spaceId, GENERATION, id],
         );
-        await recordFolderSync(tx, await this.syncScope(tx, spaceId), id, 'rename');
+        await recordFolderSync(tx, scope, id, 'rename');
       });
     });
     return this.getFolder(id);

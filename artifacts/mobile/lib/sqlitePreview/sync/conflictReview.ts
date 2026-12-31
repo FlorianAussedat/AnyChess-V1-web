@@ -58,14 +58,19 @@ export async function reviewContent(db: OpeningsSqlDatabase, owner: string, sele
 
 /** Open groups only. Conserved versions of a decided conflict stay readable through reviewEntities. */
 export async function reviewOpenEntities(db: OpeningsSqlDatabase, owner: string, after?: ConflictKey, limit = 20) {
-  const page = await reviewEntities(db, owner, after, 50);
+  const size = pageSize(limit);
   const scope = await assertSyncScope(db, owner);
-  const open = [];
-  for (const row of page) {
-    if (await entityConflictOpen(db, owner, scope.appId, row.entity_kind, row.entity_id)) open.push(row);
-    if (open.length >= pageSize(limit)) break;
+  const open: ConflictSummary[] = [];
+  let cursor = after;
+  for (;;) {
+    const page = await reviewEntities(db, owner, cursor, 50);
+    for (const row of page) {
+      if (await entityConflictOpen(db, owner, scope.appId, row.entity_kind, row.entity_id)) open.push(row);
+      if (open.length === size) return open;
+    }
+    if (page.length < 50) return open;
+    cursor = page[page.length - 1];
   }
-  return open;
 }
 
 export async function reviewConflict(db: OpeningsSqlDatabase, owner: string, key: ConflictKey) {
@@ -84,6 +89,7 @@ export async function reviewConflict(db: OpeningsSqlDatabase, owner: string, key
       stale: Boolean(resolution && resolution.examinedFingerprint && detail.open && resolution.status !== 'deferred'),
       pendingSend: resolution?.status === 'pending_publish',
       versionCount: detail.versions.length,
+      needsSelection: detail.needsSelection,
     }),
   };
 }
