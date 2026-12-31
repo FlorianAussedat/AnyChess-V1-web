@@ -2,6 +2,8 @@
 
 Point de départ : fusion de #274 sur `bcb410ff8d7bcf229382acc4afd8d37fe8d7cdd6`. SHA initial de la PR #275 : `f140767e00a1c5e3dc3412526c9d8748f8f18ba0`. `REMOTE_SYNC_ENABLED` reste faux. Aucun écran de résolution n’est branché. Le schéma SQLite reste `2`.
 
+Voir le [rapport 05E bis](lot05e-bis.md) pour les reproductions et la procédure de contre-audit.
+
 ## Architecture
 
 La consultation paginée de Codex est conservée. Les versions originales restent dans `sync_conflicts`. Les décisions vivent dans `sync_meta` sous `conflict_resolution:` et l’ancêtre éventuellement capturé sous `conflict_base:`. Ces clés suivent une restauration avec les autres métadonnées préservées.
@@ -22,9 +24,11 @@ Choix :
 
 Une décision qui doit encore être publiée reste `pending_publish` jusqu’à l’acquittement des opérations créées. Hors réseau, le choix local demeure et l’envoi reprend plus tard. Le conflit n’est déclaré confirmé qu’après cet acquittement.
 
+Chaque opération requise, y compris une annotation enfant, est liée à son empreinte et à sa preuve. Une décision en attente dont l’installation ou l’époque a changé demande un réexamen. Quand plus de deux versions restent à arbitrer, ou que deux versions proviennent du même côté, seul le report est proposé. Les versions restent consultables.
+
 ## Copies
 
-L’identifiant de copie est dérivé de la décision et de la version source. Le nom reçoit le suffixe ` (copie)`. Une annotation incompatible est conservée en copiant la partie entière, afin de ne jamais rattacher un commentaire à une autre ligne. Un dossier copié ne duplique pas toute l’arborescence : les enfants restent sur l’identité d’origine.
+Pour une partie, l’identité source et le contenu copié, annotations comprises, déterminent l’identifiant de la copie. Deux installations qui préservent le même contenu distant peuvent ainsi reconnaître la même copie. Pour un dossier, l’identifiant reste lié à la décision et à la version source. Le nom reçoit le suffixe ` (copie)`. Une annotation incompatible est conservée en copiant la partie entière, afin de ne jamais rattacher un commentaire à une autre ligne. Un dossier copié ne duplique pas toute l’arborescence : les enfants restent sur l’identité d’origine.
 
 ## Fusions autorisées
 
