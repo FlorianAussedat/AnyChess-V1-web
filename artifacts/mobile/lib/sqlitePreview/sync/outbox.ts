@@ -8,6 +8,8 @@ import { randomBackupHex, sha256Bytes } from '../backupDigest.ts';
 import { SQLITE_PREVIEW_META } from '../constants.ts';
 import { SqlitePreviewError } from '../errors.ts';
 import { syncAppIdFromEnv } from './appId.ts';
+import { META } from './technical.ts';
+import { entityConflictOpen } from './conflictState.ts';
 import { readSyncMeta, writeSyncMeta } from './migrate.ts';
 import {
   SYNC_ACKED_RETENTION_MS,
@@ -282,7 +284,7 @@ export async function recordSyncMutation(db: OpeningsSqlDatabase, mutation: Sync
     `SELECT * FROM sync_outbox WHERE ${where} AND status IN ('conflict', 'blocked') ORDER BY seq DESC LIMIT 1`,
     key,
   );
-  const recordedConflict = await db.getFirst<{ n: number }>(`SELECT 1 AS n FROM sync_conflicts WHERE ${where} LIMIT 1`, key);
+  const recordedConflict = await entityConflictOpen(db, ownerId, appId, mutation.entityKind, mutation.entityId);
   const conflictRevision = await db.getFirst<{ n: number | null }>(
     `SELECT MAX(revision) AS n FROM sync_conflicts WHERE ${where} AND origin != 'remote'`,
     key,
@@ -331,7 +333,8 @@ export async function recordSyncMutation(db: OpeningsSqlDatabase, mutation: Sync
   const held = Boolean(unresolved || recordedConflict || revivalConflict);
   const reason = revivalConflict ? 'tombstone_recreation' : 'conflict_followup';
 
-  if (latest && !held && latest.status === 'pending' && neverSent(latest)) {
+  if (latest && !held && latest.status === 'pending' && neverSent(latest) &&
+      !(await readSyncMeta(db, META.obligation + latest.op_id))) {
     await db.run(
       `UPDATE sync_outbox
        SET op_kind = ?, local_revision = ?, digest = ?, payload = ?, updated_at = ?
@@ -444,7 +447,7 @@ export async function markSyncOpInFlight(db: OpeningsSqlDatabase, opId: string, 
          AND (status IN ('conflict', 'blocked') OR (seq < ? AND status != 'acked')) LIMIT 1`,
       [...key, row.seq],
     );
-    const conflict = await tx.getFirst<{ n: number }>(`SELECT 1 AS n FROM sync_conflicts WHERE ${where} LIMIT 1`, key);
+    const conflict = await entityConflictOpen(tx, row.owner_id, row.app_id, row.entity_kind, row.entity_id);
     if (blocked || conflict) throw new SqlitePreviewError('sqlitepreview_sync_op_held');
     if ((await syncPayloadDigest(row.payload)) !== row.digest) {
       throw new SqlitePreviewError('sqlitepreview_sync_digest_mismatch');
@@ -477,6 +480,12 @@ export async function acknowledgeSyncOp(
       throw new SqlitePreviewError('sqlitepreview_sync_ack_unproven');
     }
     await applyTransition(tx, row, 'acked', { proof });
+    if (row.entity_kind==='game') {
+      const prefix = META.savedNote + row.entity_id + ':';
+      await tx.run(`DELETE FROM sync_meta WHERE key>=? AND key<? AND
+        CASE WHEN json_valid(value) THEN json_extract(value,'$.parentRevision')<=? ELSE 0 END`,
+        [prefix,META.savedNote+row.entity_id+';',row.local_revision]);
+    }
     if (remoteRevision !== undefined) {
       if (!Number.isSafeInteger(remoteRevision) || remoteRevision < 0) {
         throw new SqlitePreviewError('sqlitepreview_sync_revision_invalid');
@@ -546,14 +555,14 @@ export async function pruneAckedSyncOps(db: OpeningsSqlDatabase, now = Date.now(
   return db.withTransaction(async (tx) => {
     await writeSyncMeta(tx, SYNC_META_NEXT_SEQ, String(await syncSequenceFloor(tx)));
     const before = await tx.getFirst<{ n: number; m: number | null }>(
-      `SELECT COUNT(*) AS n, MAX(seq) AS m FROM sync_outbox WHERE status = 'acked' AND updated_at < ?`,
+      `SELECT COUNT(*) AS n, MAX(seq) AS m FROM sync_outbox WHERE status = 'acked' AND updated_at < ? AND NOT EXISTS (SELECT 1 FROM sync_meta WHERE key = '${META.obligation}' || sync_outbox.op_id)`,
       [cutoff],
     );
     if (before?.m != null) {
       const pruned = Number((await readSyncMeta(tx, SYNC_META_PRUNED_SEQ)) ?? '0');
       await writeSyncMeta(tx, SYNC_META_PRUNED_SEQ, String(Math.max(pruned, Number(before.m))));
     }
-    await tx.run(`DELETE FROM sync_outbox WHERE status = 'acked' AND updated_at < ?`, [cutoff]);
+    await tx.run(`DELETE FROM sync_outbox WHERE status = 'acked' AND updated_at < ? AND NOT EXISTS (SELECT 1 FROM sync_meta WHERE key = '${META.obligation}' || sync_outbox.op_id)`, [cutoff]);
     return Number(before?.n ?? 0);
   });
 }

@@ -1,5 +1,9 @@
 /** Applies remote entities to the local database inside the caller's transaction. */
 import type { OpeningsSqlDatabase } from '../../../openingsSqlite/OpeningsSqliteDatabase.ts';
+import { currentInstallAndEpoch } from '../conflictState.ts';
+import { writeSyncMeta } from '../migrate.ts';
+import { META } from '../technical.ts';
+import { parseAnnotationId } from '../payload.ts';
 import { holdEntityOps, syncPayloadDigest, syncVersionId, type SyncOutboxRow } from '../outbox.ts';
 import type { SyncConflictOrigin, SyncEntityKind } from '../schema.ts';
 import type { SyncLocalAdapter } from './adapter.ts';
@@ -39,6 +43,23 @@ export class Applier {
     const state = await this.store.state(tx, entity.entityKind, entity.entityId);
     const revision = Math.max(Number(state?.revision_counter ?? 0), Number(state?.local_revision ?? 0)) + 1;
     const now = Date.now();
+    // A parent deletion can arrive pages after its child tombstones. Keep
+    // the pre-deletion text for the pending local game, across restarts.
+    if (write && entity.entityKind === 'annotation') {
+      await tx.run('DELETE FROM sync_meta WHERE key=?', [META.savedNote + entity.entityId]);
+    }
+    if (write && entity.deleted && entity.entityKind === 'annotation') {
+      const id = parseAnnotationId(entity.entityId);
+      if (id && ((await this.store.openOps(tx, 'game', id.gameId)).length ||
+          await this.store.inConflict(tx, 'game', id.gameId))) {
+        const prior = await this.adapter.read(tx, 'annotation', entity.entityId);
+        const parent = await this.store.state(tx, 'game', id.gameId);
+        if (prior && parent) await writeSyncMeta(tx, META.savedNote + entity.entityId,
+          JSON.stringify({ payload: prior.payload, parentDigest: parent.digest,
+            parentRevision: parent.local_revision, deletionRevision: entity.revision,
+            epoch: (await currentInstallAndEpoch(tx)).restoreEpoch }));
+      }
+    }
     if (write) await this.adapter.apply(tx, entity);
     await tx.run(
       `INSERT INTO sync_entity_state

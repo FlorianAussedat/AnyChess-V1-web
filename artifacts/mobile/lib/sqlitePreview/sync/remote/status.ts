@@ -4,6 +4,7 @@
  */
 import type { OpeningsSqlDatabase } from '../../../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { readSyncMeta, writeSyncMeta } from '../migrate.ts';
+import { openPage } from '../conflictState.ts';
 import { assertSyncScope } from '../outbox.ts';
 import { META, metaCount } from '../technical.ts';
 import { readPublicationConsent, type ConsentState } from './consent.ts';
@@ -57,7 +58,18 @@ export async function readSyncStatus(db: OpeningsSqlDatabase, ownerId: string, r
   )).map((r) => [r.status, Number(r.n)]));
   const count = async (sql: string) => Number((await db.getFirst<{ n: number }>(sql, owner))?.n ?? 0);
   const quota = await count(`SELECT COUNT(*) AS n FROM sync_outbox WHERE owner_id = ? AND app_id = ? AND status = 'retry' AND last_error = 'quota_exceeded'`);
-  const conflictEntities = await count(`SELECT COUNT(*) AS n FROM (SELECT DISTINCT entity_kind, entity_id FROM sync_conflicts WHERE owner_id = ? AND app_id = ?)`);
+  let cursor: {entity_kind:string;entity_id:string}|undefined;
+  let conflictEntities = 0;
+  do {
+    const page = await openPage(db,scope.ownerId,scope.appId,cursor);
+    conflictEntities += page.open.length;
+    cursor = page.next;
+  } while (cursor);
+  const legacyPending = await db.getFirst(
+    `SELECT 1 FROM sync_meta WHERE key>=? AND key<? AND
+       CASE WHEN json_valid(value) THEN json_extract(value,'$.status')='pending_publish'
+         AND coalesce(json_array_length(value,'$.publication'),0)=0 ELSE 1 END LIMIT 1`,
+    [META.resolution,'conflict_resolution;']);
   const pendingConflict = await metaCount(db, META.pendingConflict);
   const dependencies = await metaCount(db, META.dependency);
   const abandoned = await metaCount(db, META.abandoned);
@@ -83,7 +95,7 @@ export async function readSyncStatus(db: OpeningsSqlDatabase, ownerId: string, r
   add('consent_pending', consent === 'pending');
   add('conflicts', conflictEntities > 0 || (counts.get('conflict') ?? 0) > 0 || pendingConflict > 0);
   add('dependencies', dependencies > 0);
-  add('incomplete', pending > 0 || uncertain > 0 || resumePending || !checkpoint || Number(checkpoint.invalidated) || !outcome);
+  add('incomplete', Boolean(legacyPending) || (await metaCount(db, META.obligation)) > 0 || pending > 0 || uncertain > 0 || resumePending || !checkpoint || Number(checkpoint.invalidated) || !outcome);
   add('syncing', running);
   const state: SyncBusinessState = running ? 'syncing' : (conditions[0] ?? 'synced');
   return {

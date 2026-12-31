@@ -33,12 +33,12 @@ export async function unresolvedSyncDigest(db: OpeningsSqlDatabase): Promise<str
     if (rows.length < 500) break;
     version = rows[rows.length - 1]!.version_id;
   }
-  for (const prefix of [META.conflict, META.current, META.pendingConflict]) {
+  for (const prefix of [META.conflict, META.current, META.pendingConflict, META.savedNote, META.resolution, META.attempt, META.obligation]) {
     let key = '';
     for (;;) {
-      const rows = await metaRange(db, prefix, key);
+      const rows = await metaRange(db, prefix, key, 10);
       for (const r of rows) add([r.key, r.value]);
-      if (rows.length < 200) break;
+      if (rows.length < 10) break;
       key = rows[rows.length - 1]!.key;
     }
   }

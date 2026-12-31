@@ -26,6 +26,7 @@ import {
   writeFolder,
   writeGame,
 } from '../libraryEntities.ts';
+import { entityConflictOpen } from '../conflictState.ts';
 import { assertSyncScope } from '../outbox.ts';
 import {
   annotationId,
@@ -90,7 +91,7 @@ export class LibrarySyncAdapter implements SyncLocalAdapter {
     const where = 'owner_id = ? AND app_id = ? AND entity_kind = ? AND entity_id = ?';
     return Boolean(
       (await db.getFirst<{ n: number }>(`SELECT 1 AS n FROM sync_outbox WHERE ${where} AND status != 'acked' LIMIT 1`, key)) ||
-        (await db.getFirst<{ n: number }>(`SELECT 1 AS n FROM sync_conflicts WHERE ${where} LIMIT 1`, key)),
+        (await entityConflictOpen(db, scope.ownerId, scope.appId, kind, id)),
     );
   }
 
