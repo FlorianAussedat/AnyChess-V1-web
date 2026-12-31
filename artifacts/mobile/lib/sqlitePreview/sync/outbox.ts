@@ -480,6 +480,12 @@ export async function acknowledgeSyncOp(
       throw new SqlitePreviewError('sqlitepreview_sync_ack_unproven');
     }
     await applyTransition(tx, row, 'acked', { proof });
+    if (row.entity_kind==='game') {
+      const prefix = META.savedNote + row.entity_id + ':';
+      await tx.run(`DELETE FROM sync_meta WHERE key>=? AND key<? AND
+        CASE WHEN json_valid(value) THEN json_extract(value,'$.parentRevision')<=? ELSE 0 END`,
+        [prefix,META.savedNote+row.entity_id+';',row.local_revision]);
+    }
     if (remoteRevision !== undefined) {
       if (!Number.isSafeInteger(remoteRevision) || remoteRevision < 0) {
         throw new SqlitePreviewError('sqlitepreview_sync_revision_invalid');

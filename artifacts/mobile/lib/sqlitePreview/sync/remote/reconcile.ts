@@ -3,7 +3,9 @@
  * Every slice re-reads consent and the current local state of each entity.
  */
 import type { OpeningsSqlDatabase } from '../../../openingsSqlite/OpeningsSqliteDatabase.ts';
-import { writeSyncMeta } from '../migrate.ts';
+import { currentInstallAndEpoch, readResolution } from '../conflictState.ts';
+import { parseAnnotationId } from '../payload.ts';
+import { readSyncMeta, writeSyncMeta } from '../migrate.ts';
 import { recordSyncMutation, syncPayloadDigest, syncSequenceFloor, type SyncOutboxRow } from '../outbox.ts';
 import type { SyncConflictOrigin, SyncEntityKind } from '../schema.ts';
 import { META, metaCount, metaRange } from '../technical.ts';
@@ -23,6 +25,33 @@ export type ReconcileHooks = {
 };
 
 const vanishKey = (kind: string, id: string) => `${META.vanished}${9 - Math.min(rankOf(kind), 9)}:${keyOf(kind, id)}`;
+
+// Only a newly reviewed, never-sent copy of this restore epoch may be
+// absent in a restore snapshot. Never relax the discontinuity path.
+async function explicitCopy(tx:OpeningsSqlDatabase, op:SyncOutboxRow) {
+  if (op.status!=='pending' || op.attempt_count || op.base_revision || op.ack_proof) return false;
+  const parent = op.entity_kind==='annotation'? parseAnnotationId(op.entity_id)?.gameId:op.entity_id;
+  if (!parent?.startsWith('copy_')) return false;
+  const identity = await currentInstallAndEpoch(tx);
+  if (op.restore_epoch!==identity.restoreEpoch || op.origin_install_id!==identity.installId) return false;
+  const pin = await readSyncMeta(tx,META.obligation+op.op_id);
+  if (!pin) return false;
+  let decision = await readResolution(tx,op.entity_kind,op.entity_id);
+  if (decision?.id!==pin) {
+    // A copy first created *after* restoration has no conflict headers
+    // of its own. Its authorizing manifest belongs to the original.
+    const parentDecision = await tx.getFirst<{value:string}>(
+      `SELECT value FROM sync_meta WHERE key>=? AND key<? AND
+        CASE WHEN json_valid(value) THEN json_extract(value,'$.id')=? ELSE 0 END LIMIT 1`,
+      [META.resolution,'conflict_resolution;',pin]);
+    if (!parentDecision) return false;
+    decision = JSON.parse(parentDecision.value);
+  }
+  return decision?.status==='pending_publish' && decision.restoreEpoch===identity.restoreEpoch &&
+    decision.installId===identity.installId && decision.copyIds.includes(parent) &&
+    decision.id===pin &&
+    decision.publication?.some(ref=>ref.id===op.op_id && ref.digest===op.digest);
+}
 
 export class LocalReconciler {
   private readonly store: SyncStore;
@@ -186,6 +215,8 @@ export class LocalReconciler {
     if ((await wasSeen(tx, kind, id)) || (await store.inConflict(tx, kind, id))) return;
     const ops = await store.openOps(tx, kind, id);
     const known = Number(state?.base_revision ?? 0) > 0 || Number(state?.remote_revision ?? 0) > 0;
+    if (p.mode==='restore' && !known && ops.length===1 && await explicitCopy(tx,ops[0]!) &&
+        await syncPayloadDigest(local.payload)===ops[0]!.digest) return;
     if (p.mode === 'initial' && !known) {
       if (!ops.length) {
         await recordSyncMutation(tx, { ownerId: store.scope.ownerId, entityKind: kind, entityId: id, opKind: 'create', localRevision: 1, payload: local.payload });
@@ -255,6 +286,10 @@ export class LocalReconciler {
       p.orphanSeq = Number(op.seq);
       if (await wasSeen(tx, op.entity_kind, op.entity_id)) continue;
       if (p.mode === 'initial' && Number(op.base_revision) === 0) continue;
+      if (p.mode==='restore' && await explicitCopy(tx,op)) {
+        const live = await this.applier.adapter.read(tx,op.entity_kind as SyncEntityKind,op.entity_id);
+        if (live && await syncPayloadDigest(live.payload)===op.digest) continue;
+      }
       const now = await tx.getFirst<{ status: string }>('SELECT status FROM sync_outbox WHERE op_id = ?', [op.op_id]);
       if (now?.status !== op.status) continue;
       if (p.mode === 'initial' && (await this.applier.adapter.read(tx, op.entity_kind as SyncEntityKind, op.entity_id))) continue;

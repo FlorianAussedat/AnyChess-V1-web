@@ -6,10 +6,12 @@
  * pending until the corresponding operations are acknowledged.
  */
 import type { OpeningsSqlDatabase } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
+import { UNFILED_GAME_FOLDER_ID } from '../../gameLibrary/unfiledFolder.ts';
 import { notifyLibraryChanged } from '../../gameLibrary/libraryChanges.ts';
 import { SqlitePreviewError } from '../errors.ts';
 import { assertOwnerSessionActive, type OwnerSessionContext } from '../ownerSessionContext.ts';
 import {
+  LIBRARY_GENERATION, ensureUnfiledRow, readFolderRow,
   commentsOf,
   annotationOf,
   payloadTarget,
@@ -27,7 +29,7 @@ import {
   recordSyncMutation,
   syncPayloadDigest,
   syncAckProof,
-  type SyncConflictVersion,
+  type SyncConflictVersion, type SyncOutboxRow,
 } from './outbox.ts';
 import {
   annotationId,
@@ -65,6 +67,8 @@ export type ResolveConflictInput = {
   entityId: string;
   choice: ResolutionChoice;
   examined: ExaminedVersion[];
+  /** Required at the client boundary. Older local fixtures call the primitive directly. */
+  reviewToken?: string;
   remoteRevision: number | null;
   restoreEpoch: number;
   installId: string;
@@ -161,6 +165,63 @@ async function annotationsOfGame(db: OpeningsSqlDatabase, ownerId: string, appId
   );
 }
 
+async function childReviewToken(db:OpeningsSqlDatabase,owner:string,app:string,kind:string,id:string) {
+  const game = kind==='game'?id:kind==='annotation'?parseAnnotationId(id)?.gameId:null;
+  if (!game) return '';
+  const versions = await annotationsOfGame(db,owner,app,game);
+  const prefix = game + ':';
+  const states = await db.getAll<{entity_id:string;digest:string;local_revision:number;remote_revision:number}>(
+    `SELECT entity_id,digest,local_revision,remote_revision FROM sync_entity_state
+      WHERE owner_id=? AND app_id=? AND entity_kind='annotation' AND entity_id>=? AND entity_id<? ORDER BY entity_id`,
+    [owner,app,prefix,game+';']);
+  return syncPayloadDigest(JSON.stringify([versions.map(v=>[v.version_id,v.digest]),states]));
+}
+
+async function openChildren(db: OpeningsSqlDatabase, owner: string, app: string, gameId: string) {
+  const groups = new Map<string,Header[]>();
+  for (const h of await annotationsOfGame(db,owner,app,gameId)) {
+    if (!groups.has(h.entity_id)) groups.set(h.entity_id,[]);
+    groups.get(h.entity_id)!.push(h);
+  }
+  const result: Header[][] = [];
+  for (const [id, rows] of groups) {
+    if (!await entityConflictOpen(db,owner,app,'annotation',id)) continue;
+    const previous = await readResolution(db,'annotation',id);
+    const covered = new Set(previous?.status === 'confirmed' ? previous.examinedVersionIds : previous?.previouslyResolved);
+    const active = rows.filter(v=>!covered.has(v.version_id));
+    if (!active.length || active.length > 2 ||
+        new Set(active.map(v=>v.origin==='remote')).size !== active.length) fail('conflict_review_children');
+    result.push(active);
+  }
+  return result;
+}
+
+async function safeFolder(db: OpeningsSqlDatabase, space: string, id: string | null) {
+  if (!id || id === UNFILED_GAME_FOLDER_ID) return id;
+  const current = await readSyncMeta(db, META.current + 'folder\n' + id);
+  if ((current && JSON.parse(current).deleted) || !await readFolderRow(db,space,id) ||
+      await db.getFirst("SELECT 1 FROM sync_tombstones WHERE entity_kind='folder' AND entity_id=?", [id])) return UNFILED_GAME_FOLDER_ID;
+  return id;
+}
+
+async function detachChildren(db: OpeningsSqlDatabase, space: string, owner: string, app: string, id: string, publication:string[]) {
+  await ensureUnfiledRow(db,space);
+  for (const kind of ['game','folder'] as const) {
+    const table = kind === 'game' ? 'games' : 'game_folders';
+    const field = kind === 'game' ? 'folder_id' : 'parent_id';
+    const dest = kind === 'game' ? UNFILED_GAME_FOLDER_ID : null;
+    const children = await db.getAll<{id:string}>(`SELECT id FROM ${table} WHERE workspace_id=? AND generation=? AND ${field}=?`,[space,LIBRARY_GENERATION,id]);
+    for (const child of children) {
+      await db.run(`UPDATE ${table} SET ${field}=?, revision=revision+1 WHERE workspace_id=? AND generation=? AND id=?`,[dest,space,LIBRARY_GENERATION,child.id]);
+      // A child awaiting review retains its original versions and owns its publication.
+      if (await entityConflictOpen(db,owner,app,kind,child.id)) continue;
+      const live = await readLibraryEntity(db,space,kind,child.id);
+      if (!live) fail('conflict_review_children');
+      await recordCurrent(db,publication,owner,kind,child.id,false,live,dest);
+    }
+  }
+}
+
 async function writeGameWithNotes(
   db: OpeningsSqlDatabase, space: string, game: GamePayload, notes: AnnotationPayload[],
 ) {
@@ -186,26 +247,31 @@ async function collectNotesForVersion(
   }
   if (recoverDigest) {
     const prefix = META.savedNote + gameId + ':';
+    const epoch = (await currentInstallAndEpoch(db)).restoreEpoch;
+    const parent = await db.getFirst<{local_revision:number}>(
+      "SELECT local_revision FROM sync_entity_state WHERE owner_id=? AND app_id=? AND entity_kind='game' AND entity_id=?",
+      [ownerId,appId,gameId]);
     let after = '';
     for (;;) {
       const page = await metaRange(db, prefix, after, 10);
       for (const r of page) {
         after = r.key;
         const saved = JSON.parse(r.value);
-        if (saved.parentDigest !== recoverDigest) continue;
+        if (saved.parentDigest !== recoverDigest || saved.epoch !== epoch || saved.parentRevision !== parent?.local_revision) continue;
+        const childId = r.key.slice(META.savedNote.length);
+        if (!await db.getFirst("SELECT 1 FROM sync_entity_state WHERE owner_id=? AND app_id=? AND entity_kind='annotation' AND entity_id=? AND deleted=1 AND remote_revision=?",
+          [ownerId,appId,childId,saved.deletionRevision])) continue;
         const note = decodeLibraryPayload('annotation', r.key.slice(META.savedNote.length), saved.payload) as AnnotationPayload;
         if (!notes.has(note.ply)) notes.set(note.ply, note);
       }
       if (page.length < 10) break;
     }
   }
-  const seen = new Set<number>();
-  for (const v of await annotationsOfGame(db, ownerId, appId, gameId)) {
-    if ((v.origin === 'remote') !== (prefer === 'remote')) continue;
+  for (const group of await openChildren(db,ownerId,appId,gameId)) {
+    const v = group.find(v => (v.origin === 'remote') === (prefer === 'remote'));
+    if (!v) continue;
     const parsed = parseAnnotationId(v.entity_id);
-    if (!parsed || seen.has(parsed.ply)) continue;
-    if (!(await entityConflictOpen(db, ownerId, appId, 'annotation', v.entity_id))) continue;
-    seen.add(parsed.ply);
+    if (!parsed) fail('conflict_review_children');
     if (v.op_kind === 'delete') notes.delete(parsed.ply);
     else {
       notes.set(parsed.ply, decodeLibraryPayload('annotation', v.entity_id, (await checkedVersion(db, v)).payload) as AnnotationPayload);
@@ -224,11 +290,40 @@ async function createGameCopy(
   // Two devices retaining the same original remote game must agree on
   // the identity, even when their respective local edits differ.
   const content = await syncPayloadDigest(JSON.stringify([source.payload, notes]));
-  const copyId = await copyEntityId(source.entity_id, content, 'game');
   const space = await librarySpaceId(db);
-  const existing = await readGameRow(db, space, copyId);
-  if (existing) fail('conflict_copy_exists');
-  const game = rewriteGameCopy(source.payload, source.entity_id, copyId);
+  let copyId = await copyEntityId(source.entity_id, content, 'game');
+  const original = decodeLibraryPayload('game',source.entity_id,source.payload) as GamePayload;
+  const folderId = await safeFolder(db,space,original.folderId);
+  for (let generation=0; ; generation++) {
+    const existing = await readGameRow(db,space,copyId);
+    const deleted = await db.getFirst("SELECT 1 FROM sync_tombstones WHERE owner_id=? AND entity_kind='game' AND entity_id=?",[ownerId,copyId]);
+    if (!existing && !deleted) break;
+    if (existing && !deleted) {
+      const expected = {...rewriteGameCopy(source.payload,source.entity_id,copyId),folderId};
+      const actual = await readLibraryEntity(db,space,'game',copyId);
+      const moves = storedMoves(existing.moves_json);
+      let equal = actual === encodeCopy(expected) && commentsOf(moves).size === notes.length;
+      for (const note of notes) {
+        const live = await readLibraryEntity(db,space,'annotation',annotationId(copyId,note.ply));
+        if (live !== encodeLibraryPayload({...note,gameId:copyId})) equal = false;
+      }
+      if (equal) {
+        // The second decision must wait for the complete reused copy too.
+        const required = await db.getAll<{op_id:string;status:string}>(
+          `SELECT op_id,status FROM sync_outbox WHERE owner_id=? AND status!='acked'
+            AND ((entity_kind='game' AND entity_id=?) OR
+              (entity_kind='annotation' AND entity_id>=? AND entity_id<?))`,
+          [ownerId,copyId,copyId+':',copyId+';']);
+        for (const op of required) {
+          if (op.status==='conflict' || op.status==='blocked') fail('conflict_review_children');
+          if (!publication.includes(op.op_id)) publication.push(op.op_id);
+        }
+        return copyId;
+      }
+    }
+    copyId = await copyEntityId(source.entity_id,content + ':' + (generation+1),'game');
+  }
+  const game = {...rewriteGameCopy(source.payload, source.entity_id, copyId),folderId};
   const copiedNotes = notes.map((note) => rewriteAnnotationCopy(encodeLibraryPayload(note), annotationId(source.entity_id, note.ply), copyId).payload);
   await writeGameWithNotes(db, space, game, copiedNotes);
   await recordCurrent(db, publication, ownerId, 'game', copyId, false, encodeCopy(game), game.folderId);
@@ -244,6 +339,7 @@ async function createFolderCopy(
   const copyId = await copyEntityId(resolutionId, source.version_id, 'folder');
   const space = await librarySpaceId(db);
   const folder = rewriteFolderCopy(source.payload, source.entity_id, copyId);
+  if (await safeFolder(db,space,folder.parentId) !== folder.parentId) folder.parentId = null;
   await writeFolder(db, space, folder);
   await recordCurrent(db, publication, ownerId, 'folder', copyId, false, encodeCopy(folder), folder.parentId);
   return copyId;
@@ -266,6 +362,113 @@ async function deleteGameTree(db: OpeningsSqlDatabase, publication: string[], ad
     entityKind: 'game', entityId: gameId, revision: 1, changeSeq: 0, payloadVersion: 2,
     digest: await syncPayloadDigest(encodeDeletePayload(gameId)), payload: '', deleted: true, originInstallId: '', anchor: '',
   });
+}
+
+// A report or a new review must not erase the evidence linking old pins to
+// their publication. Reconcile acknowledged pins, never infer a missing proof.
+async function supersede(db: OpeningsSqlDatabase, record:ConflictResolutionRecord) {
+  const key = META.attempt + JSON.stringify([record.entityKind,record.entityId,record.id,record.restoreEpoch,record.decidedAt]);
+  const receipts: {id:string;proof:string}[] = [];
+  for (const {id,digest} of record.publication ?? []) {
+    const op = await db.getFirst<SyncOutboxRow>('SELECT * FROM sync_outbox WHERE op_id=?',[id]);
+    if (op?.status==='acked' && op.digest===digest && op.ack_proof===syncAckProof(op)) {
+      receipts.push({id,proof:op.ack_proof});
+    }
+    // A superseded pin cannot count towards confirmation. Preserve the
+    // immutable conflict version or receipt even after the pin is retired.
+    if (receipts.at(-1)?.id===id || (op?.status==='conflict' && op.digest===digest &&
+      await db.getFirst('SELECT 1 FROM sync_conflicts WHERE op_id=? AND digest=?',[id,digest]))) {
+      await db.run('DELETE FROM sync_meta WHERE key=? AND value=?',[META.obligation+id,record.id]);
+    }
+  }
+  await writeSyncMeta(db,key,JSON.stringify({record,receipts}));
+  return key;
+}
+
+function distinctActive(headers: Header[], existing: ConflictResolutionRecord|null) {
+  const previous = new Set(existing?.status==='confirmed'?existing.examinedVersionIds:existing?.previouslyResolved);
+  const active = headers.filter(h=>!previous.has(h.version_id));
+  // Restoration can preserve the same local payload twice with different
+  // operation ids. Keep both proofs but offer the content only once.
+  const seen = new Set<string>();
+  return active.filter(h=>{
+    const key = JSON.stringify([h.digest,h.origin==='remote',h.op_kind==='delete']);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+async function priorPublication(db:OpeningsSqlDatabase, current:ConflictResolutionRecord|null) {
+  if (current?.status==='pending_publish') return current;
+  if (!current?.previousAttempt?.startsWith(META.attempt)) return undefined;
+  const attempt = JSON.parse(await readSyncMeta(db,current.previousAttempt) ?? '{}').record as ConflictResolutionRecord|undefined;
+  if (attempt?.entityId===current.entityId && attempt.entityKind===current.entityKind) return attempt;
+}
+
+// Only collapse the previously chosen local side when the exact pinned
+// operation is followed by one unsent edit from that same installation.
+// All other multi-way conflicts still require individual review.
+async function activeForReview(db:OpeningsSqlDatabase, headers:Header[], existing:ConflictResolutionRecord|null, epoch:number) {
+  const active=distinctActive(headers,existing);
+  if (active.length!==3 || active.filter(h=>h.origin==='remote').length!==1) return active;
+  const prior=await priorPublication(db,existing);
+  if (!prior || prior.restoreEpoch===epoch || prior.choice!=='keep_both' || !prior.publication) return active;
+  const locals=active.filter(h=>h.origin!=='remote');
+  const ops=await db.getAll<Pick<SyncOutboxRow,'op_id'|'digest'|'origin_install_id'|'restore_epoch'|'attempt_count'|'status'>>(
+    "SELECT op_id,digest,origin_install_id,restore_epoch,attempt_count,status FROM sync_outbox WHERE entity_kind=? AND entity_id=? AND status!='acked' ORDER BY seq",
+    [prior.entityKind,prior.entityId]);
+  const [base,edit]=ops;
+  if (ops.length!==2 || !base || !edit || !prior.publication.some(r=>r.id===base.op_id && r.digest===base.digest) ||
+      !locals.some(h=>h.digest===base.digest) || !locals.some(h=>h.digest===edit.digest && h.op_id===edit.op_id) ||
+      ops.some(op=>op.origin_install_id!==prior.installId || op.restore_epoch!==prior.restoreEpoch ||
+        op.status!=='conflict' || op.attempt_count!==0)) return active;
+  return active.filter(h=>h.origin==='remote' || h.digest===edit.digest);
+}
+
+async function restoredCopies(db:OpeningsSqlDatabase, owner:string, app:string, old:ConflictResolutionRecord,
+  draft:ConflictResolutionRecord, related:ConflictResolutionRecord[]) {
+  if (!old.publication?.length || old.installId!==draft.installId) fail('conflict_review_children');
+  const space = await librarySpaceId(db);
+  for (const ref of old.publication) {
+    const op = await db.getFirst<SyncOutboxRow>('SELECT * FROM sync_outbox WHERE owner_id=? AND app_id=? AND op_id=?',[owner,app,ref.id]);
+    if (!op || op.digest!==ref.digest) fail('conflict_operation_missing');
+    if (op.status==='acked' && op.ack_proof===syncAckProof(op)) continue;
+    // Unknown delivery must be looked up, never replayed as a new operation.
+    if (op.attempt_count || op.ack_proof || !['pending','conflict'].includes(op.status) ||
+        await syncPayloadDigest(op.payload)!==ref.digest) fail('conflict_review_children');
+    if (op.entity_kind===old.entityKind && op.entity_id===old.entityId) continue;
+    if (op.entity_kind!=='game' && op.entity_kind!=='annotation') fail('conflict_review_children');
+    const id = op.entity_id;
+    const parent = op.entity_kind==='annotation'?parseAnnotationId(id)?.gameId:id;
+    if (!parent || !old.copyIds.includes(parent)) fail('conflict_review_children');
+    const rows = await loadVersions(db,owner,app,op.entity_kind,id);
+    if (rows.some(h=>h.digest!==ref.digest)) fail('conflict_review_children');
+    const live = await readLibraryEntity(db,space,op.entity_kind,id);
+    if (live && await syncPayloadDigest(live)!==ref.digest) fail('conflict_review_children');
+    const ids = rows.map(h=>h.version_id);
+    if (ids.length) {
+      const record = {...draft,entityKind:op.entity_kind,entityId:id,examinedVersionIds:ids,
+        examinedFingerprint:await versionFingerprint(ids),remoteRevision:op.base_revision};
+      await writeResolution(db,record);
+      related.push(record);
+    }
+    // A second restore may also have reinstated the earlier copy's operations.
+    // Retire only identical, provably unsent versions retained as evidence.
+    const held = await db.getAll<SyncOutboxRow>("SELECT * FROM sync_outbox WHERE owner_id=? AND app_id=? AND entity_kind=? AND entity_id=? AND status!='acked'",[owner,app,op.entity_kind,id]);
+    for (const other of held) {
+      if (other.attempt_count || other.ack_proof || other.digest!==ref.digest ||
+          !['pending','conflict'].includes(other.status) || await syncPayloadDigest(other.payload)!==ref.digest) fail('conflict_review_children');
+      if (other.op_id!==ref.id && !rows.some(h=>h.op_id===other.op_id)) fail('conflict_review_children');
+      await db.run('DELETE FROM sync_meta WHERE key=?',[META.obligation+other.op_id]);
+      await db.run('DELETE FROM sync_outbox WHERE op_id=?',[other.op_id]);
+    }
+    await db.run("DELETE FROM sync_meta WHERE key=? AND value=?",[META.obligation+ref.id,old.id]);
+    if (live) {
+      await recordCurrent(db,draft.publishOpIds,owner,op.entity_kind,id,false,live,
+        op.entity_kind==='annotation'?parent:(decodeLibraryPayload('game',id,live) as GamePayload).folderId);
+    }
+  }
 }
 
 export async function resolveConflict(db: OpeningsSqlDatabase, input: ResolveConflictInput): Promise<ResolveConflictResult> {
@@ -299,17 +502,24 @@ export async function resolveConflict(db: OpeningsSqlDatabase, input: ResolveCon
 
     const existing = await readResolution(tx, input.entityKind, input.entityId);
     if (input.session) assertOwnerSessionActive(input.session);
-    if (existing?.status === 'pending_publish' &&
-        (existing.installId !== installId || existing.restoreEpoch !== restoreEpoch)) fail('conflict_resolution_stale');
-    const resolutionId = `res-${fingerprint.slice(0, 24)}`;
-    if (existing && existing.id === resolutionId && existing.choice === input.choice && existing.examinedFingerprint === fingerprint) {
-      return { ...existing, replayed: true };
+    const priorKey = existing?.previousAttempt;
+    const old = await priorPublication(tx,existing);
+    const restored = old && (old.restoreEpoch!==restoreEpoch || old.installId!==installId);
+    const resolutionId = `res-${fingerprint.slice(0,24)}-${restoreEpoch}`;
+    const sameEpoch = existing?.restoreEpoch===restoreEpoch && existing.installId===installId;
+    if (sameEpoch && existing.choice===input.choice && existing.examinedFingerprint===fingerprint) {
+      return {...existing,replayed:true};
     }
-    if (existing && existing.status !== 'deferred' && existing.examinedFingerprint === fingerprint) fail('conflict_already_resolved');
-
+    if (existing && (sameEpoch || existing.status==='confirmed') && existing.status!=='deferred' &&
+        existing.examinedFingerprint===fingerprint) fail('conflict_already_resolved');
+    if (input.reviewToken!==undefined && input.reviewToken!==await childReviewToken(tx,scope.ownerId,scope.appId,input.entityKind,input.entityId)) {
+      fail('conflict_resolution_stale');
+    }
+    const previousAttempt = existing?.status==='pending_publish' ? await supersede(tx,existing) : priorKey;
     if (input.choice === 'defer') {
       const record: ConflictResolutionRecord = {
         id: resolutionId, entityKind: input.entityKind, entityId: input.entityId, choice: 'defer', status: 'deferred',
+        previousAttempt,
         previouslyResolved: existing?.status === 'confirmed' ? existing.examinedVersionIds : existing?.previouslyResolved,
         examinedVersionIds: ids, examinedFingerprint: fingerprint, remoteRevision: input.remoteRevision,
         restoreEpoch, installId, copyIds: [], publishOpIds: [], decidedAt: Date.now(),
@@ -320,8 +530,7 @@ export async function resolveConflict(db: OpeningsSqlDatabase, input: ResolveCon
     }
 
     // Never silently narrow a many-way decision to the last two rows.
-    const previous = new Set(existing?.status === 'confirmed' ? existing.examinedVersionIds : existing?.previouslyResolved ?? []);
-    const active = headers.filter(h => !previous.has(h.version_id));
+    const active = await activeForReview(tx,headers,existing,restoreEpoch);
     if (active.length > 2 || (active.length === 2 && (active[0]!.origin === 'remote') === (active[1]!.origin === 'remote'))) {
       fail('conflict_multiple_versions');
     }
@@ -356,6 +565,18 @@ export async function resolveConflict(db: OpeningsSqlDatabase, input: ResolveCon
     const tombstonedIdentity = Boolean(remoteDeleted || (currentRaw && JSON.parse(currentRaw).deleted));
 
     const related: ConflictResolutionRecord[] = [];
+    let copiedComments: string[] | undefined;
+    if (restored && old && old.copyIds.length) {
+      if (input.choice!=='keep_both' || input.entityKind!=='game') fail('conflict_review_children');
+      await restoredCopies(tx,scope.ownerId,scope.appId,old,{
+        id:resolutionId,entityKind:input.entityKind,entityId:input.entityId,choice:input.choice,status:'pending_publish',
+        examinedVersionIds:ids,examinedFingerprint:fingerprint,remoteRevision:input.remoteRevision,
+        restoreEpoch,installId,copyIds,publishOpIds,decidedAt:Date.now(),
+      },related);
+    }
+    if (input.entityKind === 'folder' && (tombstonedIdentity || chosen.op_kind === 'delete')) {
+      await detachChildren(tx, await librarySpaceId(tx),scope.ownerId,scope.appId,input.entityId,publishOpIds);
+    }
     if (input.entityKind === 'game') {
       const gameId = input.entityId;
       const space = await librarySpaceId(tx);
@@ -391,18 +612,22 @@ export async function resolveConflict(db: OpeningsSqlDatabase, input: ResolveCon
               changed.add(ply);
             }
           }
-          // Only a one-sided, target-bound child belongs to this decision.
-          // Independent competing annotations must keep their own review.
-          for (const child of await annotationsOfGame(tx, scope.ownerId, scope.appId, gameId)) {
-            if (child.origin !== 'remote' || child.op_kind === 'delete' ||
-                !['target_mismatch','move_missing'].includes(child.reason)) continue;
+          // A competing line and its target-bound comments form one decision.
+          for (const group of await openChildren(tx,scope.ownerId,scope.appId,gameId)) {
+            const child = group.find(v=>v.origin==='remote');
+            if (!child || !remote || remoteDeleted) fail('conflict_review_children');
             const id = child.entity_id;
-            if (!(await entityConflictOpen(tx, scope.ownerId, scope.appId, 'annotation', id))) continue;
-            const childIds = await currentVersionIds(tx, scope.ownerId, scope.appId, 'annotation', id);
-            if (childIds.length !== 1 || !remote || remoteDeleted) fail('conflict_review_children');
-            const n = decodeLibraryPayload('annotation', id, (await checkedVersion(tx, child)).payload) as AnnotationPayload;
-            const original = decodeLibraryPayload('game', gameId, remote.payload) as GamePayload;
-            if (await payloadTarget(original, n.ply) !== n.target) fail('conflict_review_children');
+            const ply = parseAnnotationId(id)!.ply;
+            for (const h of group) {
+              if (h.op_kind === 'delete') fail('conflict_review_children');
+              const side = h.origin==='remote' ? remote : local;
+              if (!side || side.op_kind==='delete') fail('conflict_review_children');
+              const n = decodeLibraryPayload('annotation',id,(await checkedVersion(tx,h)).payload) as AnnotationPayload;
+              const line = decodeLibraryPayload('game',gameId,side.payload) as GamePayload;
+              if (await payloadTarget(line,ply) !== n.target) fail('conflict_review_children');
+            }
+            const childIds = await currentVersionIds(tx,scope.ownerId,scope.appId,'annotation',id);
+            await retireHeldOps(tx,scope.ownerId,scope.appId,'annotation',id);
             const childRecord: ConflictResolutionRecord = {
               id: resolutionId, entityKind: 'annotation', entityId: id, choice: input.choice, status: 'pending_publish',
               examinedVersionIds: childIds, examinedFingerprint: await versionFingerprint(childIds),
@@ -410,9 +635,9 @@ export async function resolveConflict(db: OpeningsSqlDatabase, input: ResolveCon
             };
             related.push(childRecord);
             await writeResolution(tx, childRecord);
-            changed.add(n.ply);
+            changed.add(ply);
           }
-          await writeGameWithNotes(tx, space, game, notes);
+          await writeGameWithNotes(tx, space, {...game,folderId:await safeFolder(tx,space,game.folderId)}, notes);
           for (const ply of changed) {
             const id = annotationId(gameId, ply);
             const live = await readLibraryEntity(tx, space, 'annotation', id);
@@ -448,6 +673,29 @@ export async function resolveConflict(db: OpeningsSqlDatabase, input: ResolveCon
           if (await payloadTarget(targetGame, parsed.ply) !== note.target) fail('annotation_target_mismatch');
         }
         const remoteNotes = await collectNotesForVersion(tx, scope.ownerId, scope.appId, parsed.gameId, 'remote', targetGame);
+        // A sibling decision may already have copied this exact remote
+        // comment. Reconstruct that same complete snapshot, never an arbitrary
+        // local/remote hybrid. Only reuse a still equivalent, live copy.
+        const siblings = await annotationsOfGame(tx,scope.ownerId,scope.appId,parsed.gameId);
+        copiedComments = [];
+        for (const sibling of siblings) {
+          if (sibling.origin!=='remote' || sibling.op_kind==='delete') continue;
+          const siblingId = sibling.entity_id;
+          const recorded = await readResolution(tx,'annotation',siblingId);
+          if (recorded?.choice==='keep_both' && recorded.copiedComments?.includes(gameRemote.version_id) &&
+              recorded.copiedComments.includes(sibling.version_id) &&
+              !await entityConflictOpen(tx,scope.ownerId,scope.appId,'annotation',siblingId)) {
+            const note = decodeLibraryPayload('annotation',siblingId,(await checkedVersion(tx,sibling)).payload) as AnnotationPayload;
+            if (note.target!==await payloadTarget(targetGame,note.ply)) fail('conflict_review_children');
+            const index = remoteNotes.findIndex(n=>n.ply===note.ply);
+            if (index>=0) remoteNotes[index]=note;
+            else remoteNotes.push(note);
+          }
+          const ply = parseAnnotationId(siblingId)?.ply;
+          const included = remoteNotes.find(n=>n.ply===ply);
+          if (included && await syncPayloadDigest(encodeLibraryPayload(included))===sibling.digest) copiedComments.push(sibling.version_id);
+        }
+        remoteNotes.sort((a,b)=>a.ply-b.ply);
         await applyVersion(adapter, tx, gameLocal);
         copyIds.push(await createGameCopy(tx, publishOpIds, scope.ownerId, fakeGame, remoteNotes));
       } else if (input.entityKind === 'folder') {
@@ -476,6 +724,12 @@ export async function resolveConflict(db: OpeningsSqlDatabase, input: ResolveCon
       }
     }
 
+    if (restored) {
+      for (const h of headers) if (h.op_id) {
+        await tx.run(`DELETE FROM sync_meta WHERE key=? AND EXISTS (SELECT 1 FROM sync_outbox WHERE op_id=?
+           AND status='conflict' AND attempt_count=0 AND digest=?)`,[META.obligation+h.op_id,h.op_id,h.digest]);
+      }
+    }
     await retireHeldOps(tx, scope.ownerId, scope.appId, input.entityKind, input.entityId);
     await alignBase(tx, scope.ownerId, scope.appId, input.entityKind, input.entityId, input.remoteRevision);
 
@@ -509,9 +763,14 @@ export async function resolveConflict(db: OpeningsSqlDatabase, input: ResolveCon
       const row = await tx.getFirst<{ digest: string }>('SELECT digest FROM sync_outbox WHERE op_id=?', [id]);
       if (!row) fail('conflict_operation_missing');
       publication.push({ id, digest: row.digest });
-      await writeSyncMeta(tx, META.obligation + id, resolutionId);
+      if (!await readSyncMeta(tx,META.obligation+id)) await writeSyncMeta(tx, META.obligation + id, resolutionId);
     }
-    const record: ConflictResolutionRecord = { ...pendingRecord, copyIds, publishOpIds, publication, status: 'pending_publish' };
+    const reviewedChildren = [];
+    for (const child of related) {
+      const rows = await loadVersions(tx,scope.ownerId,scope.appId,child.entityKind,child.entityId);
+      reviewedChildren.push({id:child.entityId,versions:rows.map(h=>({id:h.version_id,digest:h.digest}))});
+    }
+    const record: ConflictResolutionRecord = { ...pendingRecord, copiedComments, reviewedChildren, copyIds, publishOpIds, publication, status: 'pending_publish' };
     await writeResolution(tx, record);
     for (const child of related) await writeResolution(tx, { ...child, publication });
     if (input.session) assertOwnerSessionActive(input.session);
@@ -526,7 +785,9 @@ export async function confirmPendingResolutions(db: OpeningsSqlDatabase, ownerId
   let confirmed = 0;
   let cursor = '';
   for (;;) {
-    const rows = await metaRange(db, META.resolution, cursor, 50);
+    const rows = await db.getAll<{key:string;value:string}>(
+      "SELECT key,value FROM sync_meta WHERE key>=? AND key<? AND key>? AND value LIKE ? ORDER BY key LIMIT 50",
+      [META.resolution,'conflict_resolution;',cursor,'%"pending_publish"%']);
     for (const row of rows) {
       cursor = row.key;
       const candidate = JSON.parse(row.value) as ConflictResolutionRecord;
@@ -537,6 +798,11 @@ export async function confirmPendingResolutions(db: OpeningsSqlDatabase, ownerId
         const identity = await currentInstallAndEpoch(tx);
         if (record.installId !== identity.installId || record.restoreEpoch !== identity.restoreEpoch) return 0;
         if (await versionFingerprint(await currentVersionIds(tx, ownerId, scope.appId, record.entityKind, record.entityId)) !== record.examinedFingerprint) return 0;
+        for (const child of record.reviewedChildren ?? []) {
+          const kind = parseAnnotationId(child.id) ? 'annotation' : 'game';
+          const rows = await loadVersions(tx,ownerId,scope.appId,kind,child.id);
+          if (rows.length!==child.versions.length || rows.some((v,i)=>v.version_id!==child.versions[i]?.id || v.digest!==child.versions[i]?.digest)) return 0;
+        }
         // Legacy decisions lacking a complete manifest cannot be proven complete.
         if (!record.publication?.length) return 0;
         for (const { id, digest } of record.publication) {
@@ -566,11 +832,29 @@ export async function inspectConflict(db: OpeningsSqlDatabase, ownerId: string, 
   const state = base && await db.getFirst<{ base_revision: number }>(
     'SELECT base_revision FROM sync_entity_state WHERE owner_id=? AND app_id=? AND entity_kind=? AND entity_id=?',
     [ownerId, scope.appId, kind, id]);
-  const covered = new Set(resolution?.status === 'confirmed' ? resolution.examinedVersionIds : resolution?.previouslyResolved);
-  const active = versions.filter(v => !covered.has(v.version_id));
+  const active = await activeForReview(db,versions,resolution,epoch);
   const needsSelection = active.length > 2 ||
     (active.length === 2 && (active[0]!.origin === 'remote') === (active[1]!.origin === 'remote'));
+  let mergePossible = false;
+  const local = active.find(v=>v.origin!=='remote');
+  const remote = active.find(v=>v.origin==='remote');
+  if (!needsSelection && base && base.revision===state?.base_revision && local && remote &&
+      local.op_kind!=='delete' && remote.op_kind!=='delete') {
+    mergePossible = tryMerge(kind,id,base.payload,(await checkedVersion(db,local)).payload,(await checkedVersion(db,remote)).payload,false,false).ok;
+  }
+  let reviewChildren = false;
+  if (kind==='game' && open && !needsSelection) {
+    try { await openChildren(db,ownerId,scope.appId,id); }
+    catch (err) {
+      if (!(err instanceof Error) || !err.message.includes('conflict_review_children')) throw err;
+      reviewChildren = true;
+    }
+  }
+  const previousPublication = await priorPublication(db,resolution);
   return {
+    reviewToken: await childReviewToken(db,scope.ownerId,scope.appId,kind,id),
+    restoredCopy: Boolean(previousPublication?.copyIds.length && previousPublication.restoreEpoch!==epoch),
+    active: active.map(({owner_id:_o,app_id:_a,...h})=>h), mergePossible, reviewChildren,
     entityKind: kind,
     entityId: id,
     open,

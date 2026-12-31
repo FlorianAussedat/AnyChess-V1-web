@@ -1,3 +1,6 @@
+import { libraryReaderGame } from '../../gameLibrary/saveReaderGameToLibrary.ts';
+import { serializeReaderGamePgn } from '../../analysis/exportEnrichedPgn.ts';
+import { importPgnGames } from '../../gameLibrary/importPgnGames.ts';
 import { copyFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { NodeOpeningsSqlDatabase } from '../../openingsSqlite/NodeOpeningsSqlDatabase.ts';
@@ -26,6 +29,7 @@ async function decide(d: Device, kind: 'folder' | 'game' | 'annotation', id: str
     entityKind: kind,
     entityId: id,
     choice,
+    reviewToken: detail.reviewToken,
     examined: headers.map((h) => ({ versionId: h.version_id, digest: h.digest, revision: Number(h.revision) })),
     remoteRevision: detail.current?.revision ?? null,
     restoreEpoch: detail.restoreEpoch,
@@ -160,7 +164,8 @@ it('05E refuses a stale decision after a third version and keeps every content',
     await assert.rejects(
       resolveConflict(b.db, {
         ownerId: b.owner, entityKind: 'game', entityId: game.id, choice: 'keep_local',
-        examined: headers.map((h) => ({ versionId: h.version_id, digest: h.digest, revision: Number(h.revision) })),
+        reviewToken: detail.reviewToken,
+    examined: headers.map((h) => ({ versionId: h.version_id, digest: h.digest, revision: Number(h.revision) })),
         remoteRevision: detail.current?.revision ?? null,
         restoreEpoch: detail.restoreEpoch,
         installId: (await readSyncInstallId(b.db))!,
@@ -528,12 +533,15 @@ it('05E restoration cannot confirm an earlier pending decision or replay its cop
     const view = await b.client.inspect('game', id);
     assert.notEqual(view.restoreEpoch, r.restoreEpoch);
     assert.ok(view.open);
-    await assert.rejects(decide(b, 'game', id, 'keep_both'), /stale/);
+    await assert.rejects(resolveConflict(b.db, { ownerId:b.owner, entityKind:'game', entityId:id, choice:'keep_both', installId:r.installId, restoreEpoch:r.restoreEpoch, examined:[], remoteRevision:r.remoteRevision }), /epoch_mismatch/);
     assert.notEqual(view.resolution?.status, 'confirmed');
     for (const v of r.examinedVersionIds) assert.ok(view.versions.some(x => x.version_id === v));
     const report = await b.sync();
     assert.equal(report.pushed, 0);
     assert.equal(await a.store.getGame(r.copyIds[0]!), null);
+    await decide(b, "game", id, "keep_both");
+    await settleReviewed([b,a,await device()]);
+    assert.ok(await a.store.getGame(r.copyIds[0]!));
   });
 });
 
@@ -554,5 +562,254 @@ it('05E rejects an obsolete folder ancestor without changing the folder', async 
     await assert.rejects(decide(b, 'folder', folder.id, 'merge'), /ancestor_missing/);
     assert.deepEqual(await b.store.getFolder(folder.id), before);
     assert.equal((await b.client.inspect('folder', folder.id)).open, true);
+  });
+});
+
+async function settleReviewed(devices: Device[]) {
+  for (const d of devices) { await d.restart(); await d.restart(); }
+  for (let i = 0; i < 8; i++) for (const d of devices) await d.sync();
+  const expected = await devices[0]!.entities();
+  for (const d of devices) {
+    assert.deepEqual(await d.entities(), expected);
+    assert.deepEqual(await d.pending(), []);
+    assert.deepEqual(await d.client.dependencies(), []);
+    assert.deepEqual(await reviewOpenEntities(d.db, d.owner), []);
+    assert.equal((await d.db.getFirst<{n:number}>("SELECT count(*) n FROM sync_meta WHERE key LIKE 'resolution_op:%'"))!.n, 0);
+  }
+}
+
+for (const name of ['Changed','Fresh']) it('05E N1 deletion survives another rename ' + name, async () => {
+  await world(async ({device}) => {
+    const {a,b} = await pair(device), c = await device();
+    const {id} = await a.import(RICH_PGN);
+    for (const d of [a,b,c]) await d.sync();
+    await a.store.updateGameMoveComment(id,1,'');
+    await b.store.renameGame(id,'Changed');
+    for (const d of [a,b,a,b,c]) await d.sync();
+    await b.store.renameGame(id,'Temp');
+    for (const d of [b,a,c]) await d.sync();
+    await a.store.deleteGame(id);
+    await b.store.renameGame(id,name);
+    await a.sync(); await b.sync();
+    await decide(b,'game',id,'keep_both');
+    await settleReviewed([b,a,c]);
+    for (const d of [a,b,c]) {
+      const games = await d.store.listGames();
+      assert.equal(games.length,1);
+      const exported=serializeReaderGamePgn(libraryReaderGame(games[0]!));
+      assert.doesNotMatch(exported,/Le centre/);
+      assert.match(exported,/Finale berlinoise/);
+      assert.equal(importPgnGames(exported).imported.length,1);
+      assert.deepEqual(games[0]!.moves.flatMap((m,i)=>m.comment?[i+1]:[]),[16]);
+    }
+  });
+});
+
+for (const first of ['A','B']) for (const choice of ['keep_both','keep_local','keep_remote'] as const) {
+  it('05E N2 paired lines ' + first + choice, async () => {
+    await world(async ({device}) => {
+      const {a,b} = await pair(device), c = await device();
+      const {id} = await a.import(PLAIN_PGN);
+      for (const d of [a,b,c]) await d.sync();
+      await replaceLine(a,id,'1. d4 d5 2. c4 e6 3. Nc3 {A3} *');
+      await replaceLine(b,id,'1. d4 d5 2. c4 e6 3. Nf3 {B3} *');
+      const [x,y] = first==='A' ? [a,b] : [b,a];
+      await x.sync(); await y.sync();
+      const r = await decide(y,'game',id,choice);
+      await settleReviewed([y,x,c]);
+      const expected = choice==='keep_both'?['Nc3:A3','Nf3:B3']:[(first==='A')===(choice==='keep_remote')?'Nc3:A3':'Nf3:B3'];
+      for (const d of [a,b,c]) {
+        const games = await d.store.listGames();
+        assert.deepEqual(games.map(g=>g.moves[4]!.san+':'+g.moves[4]!.comment).sort(),expected);
+        assert.deepEqual(games.map(g=>g.id).sort(),[id,...r.copyIds].sort());
+      }
+      assert.equal((await y.client.inspect('game',id)).resolution?.status,'confirmed');
+    });
+  });
+}
+
+for (const first of [true,false]) it('05E N4 folder first ' + first, async () => {
+  await world(async ({device}) => {
+    const {a,b} = await pair(device), c = await device();
+    const f = await a.store.createFolder('F');
+    const {id} = await a.import(RICH_PGN,f.id);
+    for (const d of [a,b,c]) await d.sync();
+    await a.store.deleteFolder(f.id);
+    await b.store.renameGame(id,'keep');
+    await a.sync(); await b.sync();
+    if (first) await decide(b,'folder',f.id,'keep_both');
+    const r = await decide(b,'game',id,'keep_both');
+    if (!first) await decide(b,'folder',f.id,'keep_remote');
+    await settleReviewed([b,a,c]);
+    for (const d of [a,b,c]) {
+      const copy = await d.store.getGame(r.copyIds[0]!);
+      assert.ok(copy);
+      assert.notEqual(copy.folderId,f.id);
+      assert.equal(copy.moves.filter(m=>m.comment).length,2);
+    }
+  });
+});
+
+for (const mode of ['same','renamed','deleted']) it('05E N5 repeated double ' + mode, async () => {
+  await world(async ({device}) => {
+    const {a,b} = await pair(device), c = await device();
+    const {id} = await a.import(RICH_PGN);
+    for (const d of [a,b,c]) await d.sync();
+    async function both(name:string) {
+      await a.store.renameGame(id,'Remote'); await b.store.renameGame(id,name);
+      await a.sync(); await b.sync();
+      const r = await decide(b,'game',id,'keep_both');
+      await settleReviewed([b,a,c]);
+      return r.copyIds[0]!;
+    }
+    const old = await both('Local');
+    if (mode==='renamed') await b.store.renameGame(old,'MY SAVED COPY');
+    if (mode==='deleted') await b.store.deleteGame(old);
+    for (const d of [b,a,c]) await d.sync();
+    const next = await both('Other');
+    assert.equal(old===next,mode==='same');
+    if (mode==='renamed') assert.equal((await a.store.getGame(old))!.displayName,'MY SAVED COPY');
+  });
+});
+
+it('05E N6 no implicit third comment', async () => {
+  await world(async ({device})=>{
+    const {a,b} = await pair(device), c = await device();
+    const {id} = await a.import(RICH_PGN);
+    for (const d of [a,b,c]) await d.sync();
+    await a.store.renameGame(id,'A'); await b.store.renameGame(id,'B');
+    await a.store.updateGameMoveComment(id,1,'A-text'); await b.store.updateGameMoveComment(id,1,'B-text');
+    for (const d of [a,b,c]) await d.sync();
+    await c.store.updateGameMoveComment(id,1,'C-text'); await c.sync(); await b.sync();
+    await assert.rejects(decide(b,'game',id,'keep_both'),/review_children/);
+    assert.equal((await b.store.listGames()).length,1);
+    assert.equal((await b.client.inspect('annotation',id+':1')).versions.length,3);
+  });
+});
+
+for (const first of [1,16]) it('05E N11 reuses the complete remote pair '+first,async()=>{
+  await world(async ({device})=>{
+    const {a,b}=await pair(device),c=await device();
+    const {id}=await a.import(RICH_PGN);
+    for (const d of [a,b,c]) await d.sync();
+    for (const d of [a,b]) {
+      await d.store.updateGameMoveComment(id,1,d===a?'α':'β');
+      await d.store.updateGameMoveComment(id,16,d===a?'γ':'δ');
+    }
+    await a.sync();await b.sync();
+    for (const ply of [first,17-first]) await decide(b,'annotation',id+':'+ply,'keep_both');
+    await settleReviewed([b,a,c]);
+    const games=await a.store.listGames();
+    assert.deepEqual(games.map(g=>g.moves.map(m=>m.comment).join('')).sort(),['αγ','βδ']);
+  });
+});
+
+it('05E N8/N9 same-revision tampering and incompatible edits are not mergeable',async()=>{
+  await world(async ({device})=>{
+    const {a,b}=await pair(device);
+    const f=await a.store.createFolder('Original');
+    await a.sync(); await b.sync();
+    await a.store.renameFolder(f.id,'Alice'); await b.store.renameFolder(f.id,'Bob');
+    await a.sync(); await b.sync();
+    const view=await reviewConflict(b.db,b.owner,{entity_kind:'folder',entity_id:f.id});
+    assert.ok(view.ancestorAvailable);
+    assert.ok(!view.presentation.choices.some(c=>c.id==='merge'));
+    await b.db.run("UPDATE sync_meta SET value=json_set(value,'$.payload',json_set(json_extract(value,'$.payload'),'$.name','Alice')) WHERE key=?",['conflict_base:folder\n'+f.id]);
+    await assert.rejects(decide(b,'folder',f.id,'merge'),/ancestor_missing/);
+  });
+});
+
+it('05E N7 flags a manifest missing after upgrade',async()=>{
+  await world(async ({device})=>{
+    const {a,b}=await pair(device);
+    const {id}=await a.import(PLAIN_PGN);
+    await a.sync(); await b.sync();
+    await a.store.renameGame(id,'A'); await b.store.renameGame(id,'B');
+    await a.sync(); await b.sync();
+    await decide(b,'game',id,'keep_both');
+    await b.db.run("UPDATE sync_meta SET value=json_remove(value,'$.publication') WHERE key LIKE 'conflict_resolution:%'");
+    await b.db.run("DELETE FROM sync_meta WHERE key LIKE 'resolution_op:%'");
+    await b.sync(); await b.restart(); await b.sync();
+    assert.equal((await b.client.inspect('game',id)).resolution?.status,'pending_publish');
+    assert.ok((await b.client.status()).conditions.includes('incomplete'));
+  });
+});
+
+it('05E N6 client rejects a child changed after review',async()=>{
+  await world(async ({device})=>{
+    const {a,b}=await pair(device);
+    const {id}=await a.import(RICH_PGN);
+    await a.sync(); await b.sync();
+    await a.store.renameGame(id,'A'); await b.store.renameGame(id,'B');
+    await a.sync(); await b.sync();
+    const v=await b.client.inspect('game',id);
+    await b.store.updateGameMoveComment(id,1,'later');
+    await assert.rejects(b.client.resolve({
+      entityKind:'game',entityId:id,choice:'keep_both',reviewToken:v.reviewToken,
+      examined:v.versions.map(h=>({versionId:h.version_id,digest:h.digest,revision:h.revision})),
+      remoteRevision:v.current.revision,restoreEpoch:v.restoreEpoch,installId:(await readSyncInstallId(b.db))!,
+    }),/stale/);
+    assert.equal((await b.store.listGames()).length,1);
+  });
+});
+
+for (const stage of ['pending','withCopy','newEdit']) it('05E N3 restores twice then publishes once '+stage,async()=>{
+  await world(async ({device,dir})=>{
+    const {a,b}=await pair(device), c=await device();
+    const {id}=await a.import(RICH_PGN);
+    for(const d of [a,b,c]) await d.sync();
+    const path=join(dir,'saved.sqlite');
+    async function save(){await b.db.close();await copyFile(b.path,path);await b.open();}
+    if(stage!=='withCopy') await save();
+    await a.store.renameGame(id,'A'); await b.store.renameGame(id,'B'); await a.sync(); await b.sync();
+    const r=await decide(b,'game',id,'keep_both');
+    if(stage==='withCopy') await save();
+    for(let i=0;i<2;i++){
+      if(i===1 && stage==='newEdit') await b.store.renameGame(id,'New local');
+      const saved=await captureSyncStateBeforeRestore(b.db);
+      await b.db.close();await copyFile(path,b.path);b.db=NodeOpeningsSqlDatabase.open(b.path);
+      await reconcileSyncStateAfterRestore(b.db,saved);await b.restart();await b.restart();
+      assert.equal(await confirmPendingResolutions(b.db,b.owner),0);
+      await decide(b,'game',id,'defer');
+      const next=await decide(b,'game',id,'keep_both');
+      assert.deepEqual(next.copyIds,r.copyIds);
+      assert.notEqual(next.id,r.id);
+    }
+    await settleReviewed([b,a,c]);
+    assert.equal((await a.store.listGames()).length,2);
+    assert.equal((await a.store.getGame(id))!.displayName,stage==='newEdit'?'New local':'B');
+    assert.equal((await b.client.inspect('game',id)).resolution?.status,'confirmed');
+  });
+});
+
+it('05E N4 nested folder and game survive parent first',async()=>{
+  await world(async ({device})=>{
+    const {a,b}=await pair(device),c=await device();
+    const f=await a.store.createFolder('Root');
+    const sub=await a.store.createFolder('Sub',f.id);
+    const {id}=await a.import(RICH_PGN,sub.id);
+    for(const d of [a,b,c]) await d.sync();
+    await a.store.deleteFolder(f.id,{deleteContents:true});
+    await b.store.renameGame(id,'Keep');await b.store.renameFolder(sub.id,'Child');
+    await a.sync();await b.sync();
+    for (const folder of [f,sub]) {
+      if ((await b.client.inspect('folder',folder.id)).open) await decide(b,'folder',folder.id,'keep_both');
+    }
+    const r=await decide(b,'game',id,'keep_both');
+    await settleReviewed([b,a,c]);
+    assert.equal((await c.store.getGame(r.copyIds[0]!))!.moves.filter(m=>m.comment).length,2);
+  });
+});
+
+it('05E N9 a deleted comment cannot offer a two-text copy',async()=>{
+  await world(async ({device})=>{
+    const {a,b}=await pair(device);
+    const {id}=await a.import(RICH_PGN);
+    await a.sync();await b.sync();
+    await a.store.updateGameMoveComment(id,1,'');
+    await b.store.updateGameMoveComment(id,1,'B');
+    await a.sync();await b.sync();
+    const view=await reviewConflict(b.db,b.owner,{entity_kind:'annotation',entity_id:id+':1'});
+    assert.deepEqual(view.presentation.choices.map(c=>c.id),['keep_local','keep_remote','defer']);
   });
 });

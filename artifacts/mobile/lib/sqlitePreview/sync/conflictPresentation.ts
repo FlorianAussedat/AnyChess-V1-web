@@ -42,6 +42,9 @@ export function presentConflict(input: {
   pendingSend: boolean;
   versionCount: number;
   needsSelection?: boolean;
+  missingLocal?: boolean;
+  missingRemote?: boolean;
+  restoredCopy?: boolean;
 }): ConflictPresentation {
   const deletionInvolved = input.localDeleted || input.remoteDeleted;
   const title = deletionInvolved
@@ -51,7 +54,8 @@ export function presentConflict(input: {
       : input.entityKind === 'folder'
         ? CONFLICT_LABELS.folderEditedTwoDevices
         : CONFLICT_LABELS.gameEditedTwoDevices;
-  const recommended: ResolutionChoice = input.needsSelection ? 'defer' : input.mergePossible ? 'merge' : 'keep_both';
+  const both = input.entityKind!=='annotation' || !(deletionInvolved || input.missingLocal || input.missingRemote);
+  const recommended: ResolutionChoice = input.needsSelection ? 'defer' : input.mergePossible ? 'merge' : both ? 'keep_both' : 'defer';
   return {
     title,
     entityLabel: input.displayName?.trim() || (input.entityKind === 'folder' ? 'Dossier' : input.entityKind === 'annotation' ? 'Commentaire' : 'Partie'),
@@ -60,9 +64,9 @@ export function presentConflict(input: {
     deletionInvolved,
     recommended,
     choices: input.needsSelection ? [{ id: 'defer', label: CONFLICT_LABELS.decideLater }] : [
-      { id: 'keep_both', label: CONFLICT_LABELS.keepBoth },
-      { id: 'keep_local', label: CONFLICT_LABELS.keepMine },
-      { id: 'keep_remote', label: CONFLICT_LABELS.keepRemote },
+      ...(both ? [{ id: 'keep_both' as const, label: CONFLICT_LABELS.keepBoth }] : []),
+      ...(!input.missingLocal && !input.restoredCopy ? [{ id: 'keep_local' as const, label: CONFLICT_LABELS.keepMine }] : []),
+      ...(!input.missingRemote && !input.restoredCopy ? [{ id: 'keep_remote' as const, label: CONFLICT_LABELS.keepRemote }] : []),
       ...(input.mergePossible ? [{ id: 'merge' as const, label: CONFLICT_LABELS.mergeAvailable }] : []),
       { id: 'defer', label: CONFLICT_LABELS.decideLater },
     ],

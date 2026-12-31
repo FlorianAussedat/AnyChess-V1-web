@@ -68,9 +68,10 @@ export class LibrarySyncClient {
     return inspectConflict(db, ownerId, kind, id);
   }
 
-  resolve(input: Omit<ResolveConflictInput, 'ownerId' | 'session'>) {
+  resolve(input: Omit<ResolveConflictInput, 'ownerId' | 'session'> & { reviewToken: string }) {
     const { db, ownerId, session } = this.options;
     if (session) assertOwnerSessionActive(session);
+    if (typeof input.reviewToken!=='string') throw new Error('sqlitepreview_conflict_resolution_stale');
     return resolveConflict(db, { ...input, ownerId, session });
   }
 

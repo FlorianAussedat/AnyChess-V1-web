@@ -1,6 +1,6 @@
 import type { OpeningsSqlDatabase } from '../../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { inspectConflict } from './conflictResolution.ts';
-import { entityConflictOpen, readResolution } from './conflictState.ts';
+import { openPage, readResolution } from './conflictState.ts';
 import { presentConflict } from './conflictPresentation.ts';
 import { assertSyncScope, syncPayloadDigest, type SyncConflictVersion } from './outbox.ts';
 import type { SyncEntityKind } from './schema.ts';
@@ -18,7 +18,7 @@ function pageSize(limit: number) {
  * A group is evidence to review, not an instruction to apply its latest revision. */
 export async function reviewEntities(db: OpeningsSqlDatabase, owner: string, after?: ConflictKey, limit = 20) {
   const scope = await assertSyncScope(db, owner);
-  return db.getAll<ConflictSummary>(
+  const rows = await db.getAll<ConflictSummary>(
     `SELECT entity_kind, entity_id, COUNT(*) AS versions,
             SUM(CASE WHEN op_kind = 'delete' THEN 1 ELSE 0 END) AS deletions
        FROM sync_conflicts
@@ -26,6 +26,7 @@ export async function reviewEntities(db: OpeningsSqlDatabase, owner: string, aft
       GROUP BY entity_kind, entity_id ORDER BY entity_kind, entity_id LIMIT ?`,
     [owner, scope.appId, after?.entity_kind ?? '', after?.entity_id ?? '', pageSize(limit)],
   );
+  return rows.map(row=>({...row}));
 }
 
 /** Page independently within a group. Never transfer payloads to JS for a listing. */
@@ -63,21 +64,18 @@ export async function reviewOpenEntities(db: OpeningsSqlDatabase, owner: string,
   const open: ConflictSummary[] = [];
   let cursor = after;
   for (;;) {
-    const page = await reviewEntities(db, owner, cursor, 50);
-    for (const row of page) {
-      if (await entityConflictOpen(db, owner, scope.appId, row.entity_kind, row.entity_id)) open.push(row);
-      if (open.length === size) return open;
-    }
-    if (page.length < 50) return open;
-    cursor = page[page.length - 1];
+    const page = await openPage(db,owner,scope.appId,cursor);
+    open.push(...page.open.slice(0,size-open.length));
+    if (open.length===size || !page.next) return open;
+    cursor=page.next;
   }
 }
 
 export async function reviewConflict(db: OpeningsSqlDatabase, owner: string, key: ConflictKey) {
   const detail = await inspectConflict(db, owner, key.entity_kind as SyncEntityKind, key.entity_id);
   const resolution = await readResolution(db, key.entity_kind, key.entity_id);
-  const local = detail.versions.find((v) => v.origin !== 'remote');
-  const remote = [...detail.versions].reverse().find((v) => v.origin === 'remote');
+  const local = detail.active.find((v) => v.origin !== 'remote');
+  const remote = [...detail.active].reverse().find((v) => v.origin === 'remote');
   return {
     ...detail,
     presentation: presentConflict({
@@ -85,11 +83,13 @@ export async function reviewConflict(db: OpeningsSqlDatabase, owner: string, key
       displayName: null,
       localDeleted: local?.op_kind === 'delete',
       remoteDeleted: remote?.op_kind === 'delete',
-      mergePossible: detail.ancestorAvailable && !detail.versions.some((v) => v.op_kind === 'delete'),
+      mergePossible: detail.mergePossible,
+      missingLocal: !local, missingRemote: !remote,
+      restoredCopy: detail.restoredCopy,
       stale: Boolean(resolution && resolution.examinedFingerprint && detail.open && resolution.status !== 'deferred'),
       pendingSend: resolution?.status === 'pending_publish',
       versionCount: detail.versions.length,
-      needsSelection: detail.needsSelection,
+      needsSelection: detail.needsSelection || detail.reviewChildren,
     }),
   };
 }
