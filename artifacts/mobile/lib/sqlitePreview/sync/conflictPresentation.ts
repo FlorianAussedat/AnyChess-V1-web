@@ -45,6 +45,7 @@ export function presentConflict(input: {
   missingLocal?: boolean;
   missingRemote?: boolean;
   restoredCopy?: boolean;
+  recoveryNotice?: string;
 }): ConflictPresentation {
   const deletionInvolved = input.localDeleted || input.remoteDeleted;
   const title = deletionInvolved
@@ -70,7 +71,7 @@ export function presentConflict(input: {
       ...(input.mergePossible ? [{ id: 'merge' as const, label: CONFLICT_LABELS.mergeAvailable }] : []),
       { id: 'defer', label: CONFLICT_LABELS.decideLater },
     ],
-    notice: input.needsSelection ? 'Toutes les versions sont conservées. Leur examen individuel reste nécessaire.' : input.stale ? CONFLICT_LABELS.newVersionAvailable : input.pendingSend ? CONFLICT_LABELS.waitingToSend : input.versionCount > 2 ? 'Plusieurs versions distinctes sont conservées.' : null,
+    notice: input.recoveryNotice ? input.recoveryNotice : input.needsSelection ? 'Toutes les versions sont conservées. Leur examen individuel reste nécessaire.' : input.stale ? CONFLICT_LABELS.newVersionAvailable : input.pendingSend ? CONFLICT_LABELS.waitingToSend : input.versionCount > 2 ? 'Plusieurs versions distinctes sont conservées.' : null,
     pendingSend: input.pendingSend,
   };
 }

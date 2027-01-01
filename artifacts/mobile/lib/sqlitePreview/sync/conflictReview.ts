@@ -76,6 +76,7 @@ export async function reviewConflict(db: OpeningsSqlDatabase, owner: string, key
   const resolution = await readResolution(db, key.entity_kind, key.entity_id);
   const local = detail.active.find((v) => v.origin !== 'remote');
   const remote = [...detail.active].reverse().find((v) => v.origin === 'remote');
+  const reviewNotes = detail.recoverableComments.length > 0;
   return {
     ...detail,
     presentation: presentConflict({
@@ -89,7 +90,10 @@ export async function reviewConflict(db: OpeningsSqlDatabase, owner: string, key
       stale: Boolean(resolution && resolution.examinedFingerprint && detail.open && resolution.status !== 'deferred'),
       pendingSend: resolution?.status === 'pending_publish',
       versionCount: detail.versions.length,
-      needsSelection: detail.needsSelection || detail.reviewChildren,
+      recoveryNotice: detail.recoveryNotice ?? (reviewNotes
+        ? 'Des commentaires ont été supprimés avant la partie. Sélectionnez ceux à récupérer ou reportez la décision.'
+        : undefined),
+      needsSelection: detail.needsSelection || detail.reviewChildren || !!detail.recoveryNotice,
     }),
   };
 }

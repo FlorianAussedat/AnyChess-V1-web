@@ -151,7 +151,19 @@ export class OutboxIndex {
     for (const [k, { row, parent }] of ordered) {
       if (skip.has(k)) continue;
       let blocked = false;
-      if (row.op_kind === 'delete') blocked = (this.deleting.get(k)?.size ?? 0) > 0;
+      if (row.op_kind === 'delete') {
+        blocked = (this.deleting.get(k)?.size ?? 0) > 0;
+        // Do not strip notes from the surviving remote game during review.
+        if (row.entity_kind === 'annotation' && parent && !this.heads.has(parent)) {
+          blocked ||= await this.store.inConflict(tx, ...splitKey(parent));
+        }
+        if (row.entity_kind === 'folder' && !blocked) {
+          blocked = !!await tx.getFirst(`SELECT 1 FROM sync_tombstones t JOIN sync_outbox o
+            USING(owner_id,app_id,entity_kind,entity_id) WHERE t.owner_id=? AND t.app_id=?
+            AND t.parent_id=? AND o.status IN ('conflict','blocked') LIMIT 1`,
+            [...this.store.owner,row.entity_id]);
+        }
+      }
       else if (parent) {
         if (this.heads.has(parent)) blocked = !this.cyclic(k);
         else {

@@ -62,3 +62,24 @@ Le contrat actuel refuse un second écrasement par révision. Aucune RPC de rés
 ## Limites
 
 Pas de qualification Pixel, pas d’essai staging nouveau, pas d’activation produit. Les volumes 5 000 et 10 000 parties, les sauvegardes segmentées distantes au-delà de 32 Mio et la révocation d’installation restent ouverts comme en 05D.2B.
+
+## Qualification fonctionnelle 05E et suivi des réserves
+
+### P1-1 — Suppression interrompue puis renommage sur un autre appareil
+
+Le moteur conserve dans la base du compte le texte qui précède une suppression distante de commentaire, y compris si la partie ne fait encore l’objet d’aucune modification locale. Dans ce dernier cas, la suppression peut être indépendante. La capture reste hors de la partie et ne doit jamais être réinsérée automatiquement. Une capture peut rester dans les métadonnées après un effacement isolé, jusqu’au remplacement de l’annotation ou au traitement de la partie. Cette protection ne reconstitue pas les textes déjà perdus avant la mise à jour.
+
+Si la partie est ensuite supprimée à distance alors que la version locale a changé, consulter la partie via `reviewConflict` ou `LibrarySyncClient.inspect`. Afficher les textes de `recoverableComments` avec leurs demi-coups. Laisser le choix de reporter. Pour conserver les deux versions, soumettre à `LibrarySyncClient.resolve` le jeton de cette revue et les demi-coups explicitement choisis dans `recoverCommentPlies`. L’absence de sélection explicite bloque la confirmation. Une liste vide signifie que la personne a choisi de ne reprendre aucun texte. Ne jamais l’envoyer par défaut. Un texte incompatible avec la ligne retenue ne doit pas être ajouté. La reprise est exercée par les tests du moteur local. La sélection sur écran reste à vérifier avant activation.
+
+### Limites acceptées pour la poursuite du développement
+
+| Suivi | Situation et conséquence | Conduite provisoire |
+|---|---|---|
+| P1-2 | Après restauration, décider sur un commentaire avant la partie peut laisser une obligation sans opération. | Réexaminer la partie en premier. Une obligation déjà orpheline n’est pas réparée par cette précaution. |
+| P1-3 | Une copie retouchée pendant la reprise peut rester bloquée. Le contenu local peut ne plus être visible dans la bibliothèque courante. | Si possible terminer la reprise avant de retoucher la copie. Conserver la base locale. |
+| P1-4 | Si les reçus restent introuvables après un envoi incertain et une restauration, la publication peut rester incomplète. | Reconnecter puis réexaminer si les preuves reviennent. Ne pas forcer le renvoi. |
+| P1-5 | Plusieurs versions concurrentes peuvent ne pas converger, notamment avec trois appareils. | Reporter les choix ambigus et préserver les versions. |
+
+### Passage à 05F
+
+Périmètre prévu pour la suite du développement : répertoires d’ouvertures, fichiers PGN, ordre et enrichissements. Partir de l’état intégrant les correctifs locaux 05E ter et P1-1. Prévoir comme témoins le renommage et le déplacement concurrents, ainsi que la conservation des contenus PGN. La synchronisation produit reste désactivée. Qualification distante et recette physique téléphone/tablette à réaliser avant activation générale.

@@ -12,7 +12,9 @@ import {
   readGameRow,
   storedMoves,
 } from './libraryEntities.ts';
-import { isLocalSyncArmed, recordSyncMutation, syncMutationFault } from './outbox.ts';
+import { writeSyncMeta } from './migrate.ts';
+import { META } from './technical.ts';
+import { syncPayloadDigest, isLocalSyncArmed, recordSyncMutation, syncMutationFault } from './outbox.ts';
 import { encodeDeletePayload, encodeLibraryPayload } from './payload.ts';
 import type { SyncOpKind } from './schema.ts';
 
@@ -72,6 +74,9 @@ export async function recordGameSync(db: OpeningsSqlDatabase, scope: LibrarySync
   const row = await readGameRow(db, scope.spaceId, id);
   if (!row) return;
   const deleted = opKind === 'delete';
+  // Bind the pre-delete contents to this exact outbox operation. A later
+  // rename can have the same business digest, but never the same deletion.
+  const snapshot: string[] = [];
   if (deleted) {
     const revisions = new Map(
       (await db.getAll<{ kind: string; revision: number }>(
@@ -79,8 +84,12 @@ export async function recordGameSync(db: OpeningsSqlDatabase, scope: LibrarySync
         [scope.spaceId, scope.generation, id],
       )).map((a) => [a.kind, Number(a.revision)]),
     );
-    for (const ply of [...commentsOf(storedMoves(row.moves_json)).keys()].sort((a, b) => a - b)) {
+    const moves = storedMoves(row.moves_json);
+    for (const ply of [...commentsOf(moves).keys()].sort((a, b) => a - b)) {
       const entityId = annotationEntityId(id, ply);
+      const note = await annotationOf(id, row.initial_fen, moves, ply);
+      if (!note) throw new SqlitePreviewError('sqlitepreview_annotation_target_mismatch');
+      snapshot.push(encodeLibraryPayload(note));
       await recordLibrarySync(db, {
         ownerId: scope.ownerId,
         entityKind: 'annotation',
@@ -101,6 +110,16 @@ export async function recordGameSync(db: OpeningsSqlDatabase, scope: LibrarySync
     payload: deleted ? encodeDeletePayload(id) : await encodablePayload(id, () => gameEntityPayload(db, scope.spaceId, row)),
     parentId: row.folder_id,
   });
+  if (deleted) {
+    const op = await db.getFirst<{op_id:string;local_revision:number}>(
+      "SELECT op_id,local_revision FROM sync_outbox WHERE owner_id=? AND entity_kind='game' AND entity_id=? AND op_kind='delete' ORDER BY seq DESC LIMIT 1",
+      [scope.ownerId,id]);
+    if (!op) throw new SqlitePreviewError('sqlitepreview_sync_op_missing');
+    const body = JSON.stringify([op.op_id,op.local_revision,snapshot,[]]);
+    await writeSyncMeta(db,META.savedNote+id+':local',JSON.stringify({
+      opId:op.op_id, parentRevision:op.local_revision, excluded:[], notes:snapshot, digest:await syncPayloadDigest(body),
+    }));
+  }
 }
 
 export async function recordAnnotationSync(

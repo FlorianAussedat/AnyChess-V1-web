@@ -1,7 +1,7 @@
 /** Applies remote entities to the local database inside the caller's transaction. */
 import type { OpeningsSqlDatabase } from '../../../openingsSqlite/OpeningsSqliteDatabase.ts';
 import { currentInstallAndEpoch } from '../conflictState.ts';
-import { writeSyncMeta } from '../migrate.ts';
+import { readSyncMeta, writeSyncMeta } from '../migrate.ts';
 import { META } from '../technical.ts';
 import { parseAnnotationId } from '../payload.ts';
 import { holdEntityOps, syncPayloadDigest, syncVersionId, type SyncOutboxRow } from '../outbox.ts';
@@ -44,18 +44,32 @@ export class Applier {
     const revision = Math.max(Number(state?.revision_counter ?? 0), Number(state?.local_revision ?? 0)) + 1;
     const now = Date.now();
     // A parent deletion can arrive pages after its child tombstones. Keep
-    // the pre-deletion text for the pending local game, across restarts.
+    // the text even before a local edit. In that case a standalone removal
+    // looks identical, so recovery must be opt-in.
+    if (write && entity.entityKind === 'game' && entity.deleted) {
+      // Only discard provisional notes. A local deletion may have its own proof.
+      const key = META.savedNote + entity.entityId;
+      await tx.run(
+        `DELETE FROM sync_meta WHERE key >= ? AND key < ?
+          AND CASE WHEN json_valid(value) THEN json_extract(value, '$.reviewOnly') = 1 ELSE 0 END`,
+        [key + ':', key + ';'],
+      );
+    }
     if (write && entity.entityKind === 'annotation') {
       await tx.run('DELETE FROM sync_meta WHERE key=?', [META.savedNote + entity.entityId]);
     }
     if (write && entity.deleted && entity.entityKind === 'annotation') {
       const id = parseAnnotationId(entity.entityId);
-      if (id && ((await this.store.openOps(tx, 'game', id.gameId)).length ||
-          await this.store.inConflict(tx, 'game', id.gameId))) {
+      if (id) {
+        const pending = (await this.store.openOps(tx, 'game', id.gameId)).length ||
+          await this.store.inConflict(tx, 'game', id.gameId) ||
+          await tx.getFirst(`SELECT 1 FROM sync_outbox WHERE owner_id=? AND app_id=? AND entity_kind='annotation'
+            AND entity_id>=? AND entity_id<? AND status!='acked' LIMIT 1`,
+            [...this.store.owner,id.gameId+':',id.gameId+';']);
         const prior = await this.adapter.read(tx, 'annotation', entity.entityId);
         const parent = await this.store.state(tx, 'game', id.gameId);
         if (prior && parent) await writeSyncMeta(tx, META.savedNote + entity.entityId,
-          JSON.stringify({ payload: prior.payload, parentDigest: parent.digest,
+          JSON.stringify({ reviewOnly: !pending, payload: prior.payload, parentDigest: parent.digest,
             parentRevision: parent.local_revision, deletionRevision: entity.revision,
             epoch: (await currentInstallAndEpoch(tx)).restoreEpoch }));
       }
@@ -133,7 +147,25 @@ export class Applier {
       const firstBase = Number(first.attempt_count) === 0 ? Math.max(Number(first.base_revision), base) : Number(first.base_revision);
       if (entity.revision <= firstBase) return;
       const same = entity.deleted ? first.op_kind === 'delete' : first.op_kind !== 'delete' && first.digest === entity.digest;
-      if (same) return;
+      if (same) {
+        // The other installation independently erased this note. Keep the
+        // original evidence, but exclude this ply from the surviving line.
+        if (entity.deleted && kind === 'annotation' && entity.originInstallId !== this.store.installId) {
+          const child = parseAnnotationId(id);
+          if (!child) return;
+          const key = META.savedNote + child.gameId + ':local';
+          const raw = await readSyncMeta(tx, key);
+          if (!raw) return;
+          const saved = JSON.parse(raw);
+          const digest = () => syncPayloadDigest(JSON.stringify([saved.opId, saved.parentRevision, saved.notes, saved.excluded]));
+          if (await digest() === saved.digest && !saved.excluded.includes(child.ply)) {
+            saved.excluded.push(child.ply);
+            saved.digest = await digest();
+            await writeSyncMeta(tx, key, JSON.stringify(saved));
+          }
+        }
+        return;
+      }
       // Our own sent operation may have landed. Its replay settles the question.
       if (Number(first.attempt_count) > 0 && entity.originInstallId === this.store.installId) return;
       await this.diverge(tx, first, entity, 'remote_divergence', mode === 'restore' ? 'restored' : 'local');

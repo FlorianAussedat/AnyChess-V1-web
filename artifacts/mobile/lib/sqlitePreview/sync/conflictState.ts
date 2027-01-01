@@ -24,6 +24,7 @@ export type ConflictResolutionRecord = {
   examinedVersionIds: string[];
   previouslyResolved?: string[];
   previousAttempt?: string;
+  parentDecision?: string;
   copiedComments?: string[];
   reviewedChildren?: { id:string; versions: {id:string; digest:string}[] }[];
   examinedFingerprint: string;

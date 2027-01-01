@@ -136,12 +136,14 @@ export class Receipts {
     for (;;) {
       const size = limits.get('lookup');
       const heads = await store.db.getAll<SyncOutboxRow>(
-        `SELECT ${HEAD_COLUMNS} FROM sync_outbox WHERE owner_id = ? AND app_id = ? AND status = 'retry' AND attempt_count > 0 AND seq > ?
+        `SELECT ${HEAD_COLUMNS} FROM sync_outbox WHERE owner_id = ? AND app_id = ? AND attempt_count > 0 AND seq > ?
+           AND (status='retry' OR (status='conflict' AND restore_epoch<? AND origin_install_id=?
+             AND EXISTS (SELECT 1 FROM sync_meta WHERE key=? || sync_outbox.op_id)))
            AND NOT EXISTS (SELECT 1 FROM sync_meta m WHERE m.key = ? || sync_outbox.op_id)
            AND NOT EXISTS (SELECT 1 FROM sync_outbox p WHERE p.owner_id = sync_outbox.owner_id AND p.app_id = sync_outbox.app_id
              AND p.entity_kind = sync_outbox.entity_kind AND p.entity_id = sync_outbox.entity_id AND p.seq < sync_outbox.seq AND p.status != 'acked')
          ORDER BY seq LIMIT ?`,
-        [...store.owner, after, META.pendingConflict, size],
+        [...store.owner, after, store.epoch, store.installId, META.obligation, META.pendingConflict, size],
       );
       if (!heads.length) return;
       const batch: SyncOutboxRow[] = [];
@@ -169,8 +171,18 @@ export class Receipts {
       await store.transaction(async (tx) => {
         for (let i = 0; i < batch.length; i++) {
           const current = await tx.getFirst<SyncOutboxRow>('SELECT * FROM sync_outbox WHERE op_id = ?', [batch[i]!.op_id]);
-          if (!current || current.status !== 'retry') continue;
+          if (!current || current.digest!==batch[i]!.digest || current.status!==batch[i]!.status) continue;
           const result = results[i];
+          if (current.status==='conflict') {
+            // A restored pin is never eligible for push. Only a validated
+            // receipt can complete the original transmission, inside this tx.
+            if (result?.outcome==='applied' || result?.outcome==='converged') {
+              await tx.run("UPDATE sync_outbox SET status='in_flight' WHERE op_id=? AND status='conflict'",[current.op_id]);
+              await this.settleIn(tx,current,result);
+            }
+            continue;
+          }
+          if (current.status!=='retry') continue;
           if (result) {
             await markSyncOpInFlight(tx, current.op_id, store.scope);
             await this.settleIn(tx, current, result);
